@@ -68,7 +68,11 @@ impl<'e, 'w> Kernel<'e, 'w> {
         let r = (|| {
             let ba = self.instantiate(a, x)?;
             let bc = self.instantiate(c, x)?;
-            self.defeq(ba, bc)
+            if matches!(self.vals[a as usize], Val::Lam(_)) {
+                self.defeq(ba, bc)
+            } else {
+                self.defeq_types(ba, bc)
+            }
         })();
         self.close_local();
         r

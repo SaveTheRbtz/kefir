@@ -307,7 +307,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
         if xa == xc {
             return Ok(true);
         }
-        let (xa, xc) = match self.lazy_delta(xa, xc, false)? {
+        let (xa, xc) = match self.lazy_delta(xa, xc, false, false)? {
             Lazy::Decided(true) => return Ok(true),
             Lazy::Decided(false) => return Ok(false),
             Lazy::Stuck(xa, xc) => (xa, xc),

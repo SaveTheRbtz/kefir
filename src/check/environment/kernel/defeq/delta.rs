@@ -10,27 +10,30 @@ impl<'e, 'w> Kernel<'e, 'w> {
         mut a: u32,
         mut c: u32,
         arguments: bool,
+        types: bool,
     ) -> R<Lazy> {
         loop {
-            if self.compare_before_natural_reduction(a, c)? {
-                return Ok(Lazy::Decided(true));
-            }
-            let mut reduced = false;
-            if let Some(n) = self.nat_reduce_in(a, true)? {
-                a = self.whnf_core(n)?;
-                reduced = true;
-            }
-            if let Some(n) = self.nat_reduce_in(c, true)? {
-                c = self.whnf_core(n)?;
-                reduced = true;
-            }
-            // A literal reduction can settle the comparison by itself.
-            if reduced {
-                if a == c {
+            if !types {
+                if self.compare_before_natural_reduction(a, c)? {
                     return Ok(Lazy::Decided(true));
                 }
-                if let Some(r) = self.quick(a, c)? {
-                    return Ok(Lazy::Decided(r));
+                let mut reduced = false;
+                if let Some(n) = self.nat_reduce_in(a, true)? {
+                    a = self.whnf_core(n)?;
+                    reduced = true;
+                }
+                if let Some(n) = self.nat_reduce_in(c, true)? {
+                    c = self.whnf_core(n)?;
+                    reduced = true;
+                }
+                // A literal reduction can settle the comparison by itself.
+                if reduced {
+                    if a == c {
+                        return Ok(Lazy::Decided(true));
+                    }
+                    if let Some(r) = self.quick(a, c)? {
+                        return Ok(Lazy::Decided(r));
+                    }
                 }
             }
             let pa = self.delta_of(a)?;

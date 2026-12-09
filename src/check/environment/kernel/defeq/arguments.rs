@@ -234,7 +234,15 @@ impl<'e, 'w> Kernel<'e, 'w> {
                     Err(e) => return Err(e),
                 }
             }
-            if !self.defeq_with(x, y, not_proof)? {
+            if !self.defeq_with(
+                x,
+                y,
+                if not_proof {
+                    Compared::NonProof
+                } else {
+                    Compared::Terms
+                },
+            )? {
                 return Ok(Some(false));
             }
         }
