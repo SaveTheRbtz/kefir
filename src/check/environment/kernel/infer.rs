@@ -84,7 +84,32 @@ impl<'e, 'w> Kernel<'e, 'w> {
     #[inline(always)]
     pub(super) fn infer(&mut self, e: ExprId, env: u32, li: u32, check: bool) -> R<u32> {
         let node = self.exprs.get(e, self.b)?;
-        let env_key = if node.loose_range() == 0 { 0 } else { env };
+        let env_key = if node.loose_range() == 0 {
+            0
+        } else if node.is_application()
+            && let Some(mask) = node.plain_binding_mask()
+            && mask & 1 == 0
+            && mask != 0
+        {
+            // For this fixed source expression, all reads skip the same
+            // innermost bindings. The retained suffix fixes both values and
+            // type annotations at every remaining position.
+            let skip = mask.trailing_zeros().min(8);
+            self.steps_by(u64::from(skip))?;
+            let mut suffix = env;
+            for _ in 0..skip {
+                if suffix == 0 {
+                    return no();
+                }
+                suffix = self.envs[suffix as usize].parent;
+            }
+            if suffix == 0 {
+                return no();
+            }
+            suffix
+        } else {
+            env
+        };
         let key = (e.slot(), env_key, li);
         if let Some(&(t, checked)) = self.infer_cache.get(&key)
             && (checked || !check)
