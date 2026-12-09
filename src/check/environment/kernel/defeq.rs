@@ -23,6 +23,11 @@ impl<'e, 'w> Kernel<'e, 'w> {
     pub(super) fn defeq(&mut self, a: u32, c: u32) -> R<bool> {
         self.defeq_with(a, c, false)
     }
+    /// Each operand is a type, so its own type reduces to a sort.
+    /// Sorts inhabit successor universes and cannot be propositions.
+    pub(super) fn defeq_types(&mut self, a: u32, c: u32) -> R<bool> {
+        self.defeq_with(a, c, true)
+    }
     /// `not_proof`: the caller knows `a`'s type is not a proposition (its
     /// sort is not zero), so proof irrelevance cannot apply to this pair and
     /// its type is not inferred. Types are preserved by reduction, so the
@@ -128,7 +133,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
             && let Some(ta) = self.is_proof(a)?
             && let Some(tc) = self.infer_value(c)?
         {
-            return self.defeq(ta, tc);
+            return self.defeq_types(ta, tc);
         }
         let offered = (a, c);
         let (a, c) = match self.lazy_delta(a, c, true)? {

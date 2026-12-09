@@ -24,7 +24,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
         }
         let d = self.binder_dom(lam)?;
         let od = self.binder_dom(w)?;
-        if !self.defeq(d, od)? {
+        if !self.defeq_types(d, od)? {
             return Ok(false);
         }
         let x = self.open_local(d)?;
@@ -80,7 +80,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
         let (Some(tx), Some(tc)) = (self.infer_value(x)?, self.infer_value(ctor)?) else {
             return Ok(false);
         };
-        if !self.defeq(tx, tc)? {
+        if !self.defeq_types(tx, tc)? {
             return Ok(false);
         }
         let Some(args) = self.spine_args_opt(spine)? else {
@@ -146,6 +146,6 @@ impl<'e, 'w> Kernel<'e, 'w> {
         let Some(tc) = self.infer_value(c)? else {
             return Ok(false);
         };
-        self.defeq(w, tc)
+        self.defeq_types(w, tc)
     }
 }

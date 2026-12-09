@@ -594,7 +594,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
         let Some(cty) = self.infer_value(c)? else {
             return Ok(None);
         };
-        if !self.defeq(cty, ty)? {
+        if !self.defeq_types(cty, ty)? {
             return Ok(None);
         }
         Ok(Some((cci, cspine)))

@@ -802,7 +802,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
                     self.sort_of(dt)?;
                     let dv = self.eval(d, env, 0)?;
                     let pd = self.binder_dom(w)?;
-                    if !self.defeq(dv, pd)? {
+                    if !self.defeq_types(dv, pd)? {
                         return no();
                     }
                     let x = self.open_local(dv)?;
@@ -861,7 +861,11 @@ impl<'e, 'w> Kernel<'e, 'w> {
             _ => {}
         }
         let t = self.infer(e, env, 0, true)?;
-        if self.defeq(t, ty)? { Ok(()) } else { no() }
+        if self.defeq_types(t, ty)? {
+            Ok(())
+        } else {
+            no()
+        }
     }
     #[inline]
     pub(super) fn cached_type(&self, v: u32) -> u32 {

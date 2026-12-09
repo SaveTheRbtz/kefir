@@ -61,7 +61,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
         }
         let da = self.binder_dom(a)?;
         let dc = self.binder_dom(c)?;
-        if !self.defeq(da, dc)? {
+        if !self.defeq_types(da, dc)? {
             return Ok(false);
         }
         let x = self.open_local(da)?;
