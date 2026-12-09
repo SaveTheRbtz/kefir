@@ -464,7 +464,13 @@ impl<'e, 'w> Kernel<'e, 'w> {
                                 let w = self.pi_like(fty)?;
                                 match self.vals[w as usize] {
                                     Val::Pi(c) => c,
-                                    // Lambda types and arrows: the ordinary rule.
+                                    Val::Arrow { dom, cod } => {
+                                        if check {
+                                            self.check_expr(a, dom, env)?;
+                                        }
+                                        fty = cod;
+                                        continue;
+                                    }
                                     _ => {
                                         if check {
                                             let dom = self.binder_dom(w)?;
@@ -481,13 +487,22 @@ impl<'e, 'w> Kernel<'e, 'w> {
                             let dom = self.eval(pi.dom, pi.env, pi.li)?;
                             self.check_expr(a, dom, env)?;
                         }
-                        let av = self.thunk(a, env, li)?;
-                        let bound = self.env_push(pi.env, av, NONE)?;
+                        let body_node = self.exprs.get(pi.body, self.b)?;
+                        let bound = match body_node.plain_binding_mask() {
+                            Some(0) => 0,
+                            Some(mask) if mask & 1 == 0 => {
+                                // The source never reads the new binding. Preserve the offset
+                                // of its outer variables using an existing, valid value ID.
+                                self.env_push(pi.env, 0, NONE)?
+                            }
+                            _ => {
+                                let av = self.thunk(a, env, li)?;
+                                self.env_push(pi.env, av, NONE)?
+                            }
+                        };
                         if i != 0
-                            && let ExprKind::Pi(_, dom, body, _) = self
-                                .exprs
-                                .get(pi.body, self.b)?
-                                .kind(self.exprs, self.levels, self.b)?
+                            && let ExprKind::Pi(_, dom, body, _) =
+                                body_node.kind(self.exprs, self.levels, self.b)?
                         {
                             pending = Some(Clo {
                                 dom,

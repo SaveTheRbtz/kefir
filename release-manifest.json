@@ -42,7 +42,7 @@
     "src/check/environment/kernel/derived.rs": "3f8fb057866ad3eb2e97c9f8dc42432ee00f78b6b1020da8ef291928b5f99688",
     "src/check/environment/kernel/derived/enum_handler.rs": "aecd8329474b2fa841b6722c66a892e8b30b88d4005ab33e100119a3ffe2aea2",
     "src/check/environment/kernel/eval.rs": "d8cdb2eb1924c04655fb6dc25ca28bba9050217f9f238f2e463c3911495865fd",
-    "src/check/environment/kernel/infer.rs": "a9d93656844d4715bc257e47f5ec295b09f47168d8a2b5c3e0255b12e6dea21e",
+    "src/check/environment/kernel/infer.rs": "0a5105efeff2127fdd18daddab985f56946a50a7d30e380a7a790bee9d0c280e",
     "src/check/environment/kernel/infer/keys.rs": "dd49c0bfd117199c9a41c0363525b6d1481fc69b25597340344708cb0f232092",
     "src/check/environment/kernel/levels.rs": "505e1b76a95a0f8a896a9dd1e7a0cb6dec3bc3b1ca36aec777e07b92df51af50",
     "src/check/environment/kernel/natural.rs": "113a30e2ab17199edaf57ee4f5d9a94615bd4e50e84d9ebc734bd37863f2972f",
