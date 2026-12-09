@@ -92,9 +92,10 @@ answers mean, and how it computes.
   the form "if these arguments are these constructors, the call is this field,
   this argument or this recursive call", and applies them instead of unfolding
   while they match. Nothing is keyed by name.
-- **Work carries over between declarations, within 20 MiB.** Lean's kernel
+- **Work carries over between declarations.** Lean's kernel
   starts each declaration with empty caches. kefir keeps up to 20 MiB of
-  evaluator state from one declaration to the next, and recognizes a theorem
+  evaluator state from one declaration to the next (512 MiB with the
+  optional `large-graph-cache` feature), and recognizes a theorem
   whose statement and proof repeat one already checked.
 - **Caches are small and forgetful.** Most caches are fixed-size tables of at
   most 2¹⁹ slots that overwrite on collision, so a large input pays memory only

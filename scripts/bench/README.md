@@ -31,6 +31,14 @@ instructions by 1.76% and increased L2 fills by 12.11%. Same-core Cedar
 repeats measured 1.78% fewer instructions and 5.11% more L2 fills. The
 default uses the original hash.
 
+## Evaluator memory budget
+
+Build with `--features large-graph-cache` to raise the per-checker limit on
+retained evaluator state from 20 MiB to 512 MiB. The checker builds this
+state while checking each export. Its numerical universe handles and proof
+judgments belong to that input's live environment. Each independent checker
+process can use the larger allowance.
+
 ## Native baseline
 
 The December 2026 run used the Intel Core i5-10210U, Rust 1.95.0, glibc 2.44

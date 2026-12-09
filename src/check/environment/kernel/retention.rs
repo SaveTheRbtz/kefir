@@ -174,7 +174,12 @@ struct Snapshot {
     reserved: u64,
 }
 
-const QUOTA: u64 = 20 << 20;
+// Both configurations charge the retained allocation to the live run budget.
+const QUOTA: u64 = if cfg!(feature = "large-graph-cache") {
+    512 << 20
+} else {
+    20 << 20
+};
 
 // Constant-size reachability evidence in test binaries only; no production
 // state, event, charge or per-declaration telemetry is added.

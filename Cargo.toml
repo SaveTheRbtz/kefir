@@ -21,6 +21,7 @@ debug = "line-tables-only"
 default = []
 introspection = []
 short-graph-hash = []
+large-graph-cache = []
 
 [dependencies]
 num-bigint = { version = "=0.4.6", default-features = false, features = ["std"] }
