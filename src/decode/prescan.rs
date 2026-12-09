@@ -240,10 +240,23 @@ fn nondigit(w: u64) -> u32 {
     (high(w) | high(w.wrapping_add(0x0606_0606_0606_0606))).trailing_zeros() / 8
 }
 
-/// The index of the first newline in `s`, eight bytes at a time.
+/// The index of the first newline in `s`.
 #[inline(always)]
 fn newline(s: &[u8]) -> Option<usize> {
     let mut i = 0;
+    #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+    while let Some(bytes) = s.get(i..i + 32) {
+        use std::arch::x86_64::*;
+        // SAFETY: this slice contains 32 readable bytes and AVX2 is enabled.
+        let mask = unsafe {
+            let lanes = _mm256_loadu_si256(bytes.as_ptr().cast());
+            _mm256_movemask_epi8(_mm256_cmpeq_epi8(lanes, _mm256_set1_epi8(b'\n' as i8))) as u32
+        };
+        if mask != 0 {
+            return Some(i + mask.trailing_zeros() as usize);
+        }
+        i += 32;
+    }
     while let Some(bytes) = s.get(i..i + 8) {
         let w = u64::from_le_bytes(bytes.try_into().ok()?);
         let x = w ^ 0x0A0A_0A0A_0A0A_0A0A;
@@ -262,11 +275,9 @@ fn newline(s: &[u8]) -> Option<usize> {
 /// line to the checked paths.
 ///
 /// Safety contract, checked by `lines`: `data[i..]` holds at least
-/// READ_LIMIT bytes, and a newline ends every line before the padding. Each
-/// layout reads fewer than READ_LIMIT bytes past `i` (the longest, a
-/// constant with twelve universe arguments, reads under 180), except the
-/// name and level scan, which reads eight bytes at a time and stops at the
-/// word holding the line's newline.
+/// READ_LIMIT bytes, and a newline ends every line before the padding.
+/// All unchecked loads stay within READ_LIMIT bytes of `i`. Name and level
+/// records search the remaining slice for their newline.
 /// Unchecked reads for `tight` (see its safety contract).
 #[derive(Clone, Copy)]
 struct Tight(*const u8);
@@ -419,15 +430,8 @@ fn tight(data: &[u8], i: usize) -> Option<(Option<Rec>, usize)> {
     }
     if h & low(6) == word(b"{\"in\":") || h & low(6) == word(b"{\"il\":") {
         // Name and level records carry no expression references.
-        let mut q = i + 6;
-        loop {
-            let x = p.ld8(q) ^ 0x0A0A_0A0A_0A0A_0A0A;
-            let z = x.wrapping_sub(0x0101_0101_0101_0101) & !x & 0x8080_8080_8080_8080;
-            if z != 0 {
-                return Some((None, q + z.trailing_zeros() as usize / 8 + 1));
-            }
-            q += 8;
-        }
+        let start = i + 6;
+        return Some((None, start + newline(&data[start..])? + 1));
     }
     if h == word(b"{\"const\"") {
         if !(p.is(i + 8, b":{\"name\"") && p.is(i + 16, b":")) {
