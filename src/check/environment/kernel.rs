@@ -28,7 +28,7 @@ use crate::check::natural::Operation;
 use crate::decode::primitive_decode::declarations::{Hint, Kind, Request, Safety};
 use crate::resource::{Budget, ResourceError};
 use crate::syntax::expressions::{ExprId, ExprKind, Expression, Expressions};
-use crate::syntax::hash::FastHasher;
+use crate::syntax::hash::{FastHasher, GraphHasher};
 use crate::syntax::levels::{
     LevelId, LevelKind, LevelNames, LevelZero, Levels, NameId, UniverseComparison,
 };
@@ -66,7 +66,7 @@ use natural::*;
 use scratch::Scratch;
 use table::*;
 
-type Map<K, V> = HashMap<K, V, BuildHasherDefault<FastHasher>>;
+type Map<K, V> = HashMap<K, V, BuildHasherDefault<GraphHasher>>;
 type ValueKey = (u32, u32, u32, u32, u32);
 
 /// A bounded, lossy direct-mapped cache. Every use is an optimisation: a

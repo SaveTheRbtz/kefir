@@ -6,34 +6,49 @@
 //! not a verdict. The function is fixed (no per-process seed): equal inputs hash
 //! equally in every run, mode and build, which keeps charges reproducible.
 //!
-//! Integers are absorbed whole with a multiply-rotate step; `finish` applies a
-//! full 64-bit avalanche so the low bits used to index power-of-two tables
-//! depend on every input bit.
+//! Syntax tables mix all 64 bits in `finish`. Exact evaluator maps mostly use
+//! small integer handles and fold each word before selecting the bucket and
+//! control tag with a rotation.
 use std::hash::Hasher;
 
 const SEED: u64 = 0x243f_6a88_85a3_08d3;
 const MULTIPLY: u64 = 0x9e37_79b9_7f4a_7c15;
 
-#[derive(Clone, Copy)]
-pub(crate) struct FastHasher(u64);
+pub(crate) type FastHasher = LookupHasher<false>;
+/// Compare full keys in both modes. The shorter hash trades some locality
+/// for fewer instructions on large native checks.
+#[cfg(feature = "short-graph-hash")]
+pub(crate) type GraphHasher = LookupHasher<true>;
+#[cfg(not(feature = "short-graph-hash"))]
+pub(crate) type GraphHasher = FastHasher;
 
-impl FastHasher {
+#[derive(Clone, Copy)]
+pub(crate) struct LookupHasher<const GRAPH: bool>(u64);
+
+impl<const GRAPH: bool> LookupHasher<GRAPH> {
     pub(crate) fn new() -> Self {
-        Self(SEED)
+        Self(if GRAPH { 0 } else { SEED })
     }
 
     fn absorb(&mut self, word: u64) {
-        self.0 = (self.0.rotate_left(23) ^ word).wrapping_mul(MULTIPLY);
+        self.0 = if GRAPH {
+            self.0
+                .rotate_left(5)
+                .wrapping_add(word)
+                .wrapping_mul(MULTIPLY)
+        } else {
+            (self.0.rotate_left(23) ^ word).wrapping_mul(MULTIPLY)
+        };
     }
 }
 
-impl Default for FastHasher {
+impl<const GRAPH: bool> Default for LookupHasher<GRAPH> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl Hasher for FastHasher {
+impl<const GRAPH: bool> Hasher for LookupHasher<GRAPH> {
     fn write(&mut self, bytes: &[u8]) {
         let (chunks, tail) = bytes.as_chunks::<8>();
         for chunk in chunks {
@@ -68,6 +83,10 @@ impl Hasher for FastHasher {
     }
 
     fn finish(&self) -> u64 {
+        if GRAPH {
+            // Rotate mixed bits into the bucket index and the seven-bit control tag.
+            return self.0.rotate_left(23);
+        }
         let mut x = self.0;
         x ^= x >> 33;
         x = x.wrapping_mul(0xff51_afd7_ed55_8ccd);

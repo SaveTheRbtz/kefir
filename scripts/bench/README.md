@@ -22,6 +22,14 @@ launches, checking and report comparisons. The runner hashes the exports after
 timing and reports that duration separately. It starts with an empty result set
 on every invocation.
 
+## Evaluator hash
+
+Build with `--features short-graph-hash` to use a shorter integer hash in
+the evaluator’s exact maps. In a two-worker full Arena run this reduced
+instructions by 1.76% and increased L2 fills by 12.11%. Same-core Cedar
+repeats measured 1.78% fewer instructions and 5.11% more L2 fills. The
+default uses the original hash.
+
 ## Native baseline
 
 The December 2026 run used the Intel Core i5-10210U, Rust 1.95.0, glibc 2.44
