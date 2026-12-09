@@ -116,6 +116,10 @@ cargo build --release --locked
 IN=path/to/export.ndjson ./target/release/kefir
 ```
 
+On Linux, `--single-pass` reads large files once and keeps their decoded proof
+rows in memory. The default file reader pre-scans files of at least 640 MiB
+so that it can release proof rows. Both modes check every declaration.
+
 For a build tuned to the machine it runs on, use
 `RUSTFLAGS="-C target-cpu=native" cargo build --release --locked`.
 The Lean Kernel Arena uses this target-native command for its native entry.

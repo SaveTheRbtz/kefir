@@ -20,7 +20,8 @@ checker and its threads. Choose events available on the host. The JSON includes
 per-case counts and counter coverage. `elapsed_seconds` covers all process
 launches, checking and report comparisons. The runner hashes the exports after
 timing and reports that duration separately. It starts with an empty result set
-on every invocation.
+on every invocation. Pass `--single-pass` to measure the resident, one-pass file
+reader and record the selected mode in the JSON.
 
 ## Evaluator hash
 

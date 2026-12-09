@@ -9,14 +9,22 @@ fn exit_code(outcome: Outcome) -> i32 {
         Outcome::InputError | Outcome::InternalError => 3,
     }
 }
+#[derive(Default)]
+struct Arguments {
+    declarations: bool,
+    single_pass: bool,
+    policy: AxiomPolicy,
+}
 fn arguments_from(
     args: impl IntoIterator<Item = std::ffi::OsString>,
-) -> Result<(bool, AxiomPolicy), InputError> {
-    let mut declarations = false;
+) -> Result<Arguments, InputError> {
+    let mut flags = Arguments::default();
     let mut policy = None;
     for arg in args {
-        if cfg!(feature = "introspection") && arg == "--declarations" && !declarations {
-            declarations = true;
+        if cfg!(feature = "introspection") && arg == "--declarations" && !flags.declarations {
+            flags.declarations = true;
+        } else if arg == "--single-pass" && !flags.single_pass {
+            flags.single_pass = true;
         } else if arg == "--axiom-policy=exclude-native-marked" && policy.is_none() {
             policy = Some(AxiomPolicy::ExcludeNativeMarked);
         } else if arg == "--axiom-policy=allow-all-declared-axioms" && policy.is_none() {
@@ -25,9 +33,10 @@ fn arguments_from(
             return Err(InputError::Arguments);
         }
     }
-    Ok((declarations, policy.unwrap_or_default()))
+    flags.policy = policy.unwrap_or_default();
+    Ok(flags)
 }
-fn arguments() -> Result<(bool, AxiomPolicy), InputError> {
+fn arguments() -> Result<Arguments, InputError> {
     arguments_from(std::env::args_os().skip(1))
 }
 fn main() {
@@ -67,7 +76,10 @@ fn run_main() -> i32 {
     std::panic::set_hook(Box::new(|_| {}));
     let setup = catch_unwind(|| {
         let arguments = arguments();
-        let (declarations, policy) = arguments.unwrap_or_default();
+        let (declarations, policy) = arguments
+            .as_ref()
+            .map(|args| (args.declarations, args.policy))
+            .unwrap_or_default();
         (new_run(declarations, policy), arguments)
     });
     let (mut run, arguments) = match setup {
@@ -79,9 +91,10 @@ fn run_main() -> i32 {
     // the unlocked handle is.
     let mut output = std::io::stdout();
     let outcome = catch_unwind(AssertUnwindSafe(|| {
-        if let Err(error) = arguments {
-            return run.input_error(error, &mut output);
-        }
+        let args = match arguments {
+            Ok(args) => args,
+            Err(error) => return run.input_error(error, &mut output),
+        };
         if let Some(outcome) = run.bootstrap_error(&mut output) {
             return outcome;
         }
@@ -92,7 +105,11 @@ fn run_main() -> i32 {
             Ok(input) => input,
             Err(_) => return run.input_error(InputError::Io, &mut output),
         };
-        run.check_file(&mut input, &mut output)
+        if args.single_pass {
+            run.check(&mut input, &mut output)
+        } else {
+            run.check_file(&mut input, &mut output)
+        }
     }))
     .unwrap_or_else(|_| {
         catch_unwind(AssertUnwindSafe(|| run.report_panic(&mut output)))
