@@ -1,0 +1,68 @@
+# Fresh Arena benchmarks
+
+`arena.py` starts a new checker process for every export. Give it the published
+`results.json` and the original exports arranged as `<test name>.ndjson`,
+including subdirectories such as `perf/`. It checks each exit status and JSON
+report against the published Kefir result. Build and specification digests
+identify the source snapshot and are excluded from comparison. An optional
+accounting mode records each change in charged work or peak managed capacity.
+
+```sh
+python3 scripts/bench/arena.py --checker target/pgo/kefir \
+  --exports target/arena-corpus/exports --results target/arena-corpus/results.json \
+  --jobs 4 --events instructions:u,l2_lines_in.all:u,l2_lines_out.non_silent:u \
+  --output target/arena.json
+```
+
+Python 3.11 or later is required. `--case cedar` selects a local comparison.
+Omit `--case` for the entire suite. `--events` uses Linux `perf stat` on each
+checker and its threads. Choose events available on the host. The JSON includes
+per-case counts and counter coverage. `elapsed_seconds` covers all process
+launches, checking and report comparisons. The runner hashes the exports after
+timing and reports that duration separately. It starts with an empty result set
+on every invocation.
+
+## Native baseline
+
+The December 2026 run used the Intel Core i5-10210U, Rust 1.95.0, glibc 2.44
+and 13,036,233,018 bytes of original input. All 278 checks matched the reference,
+including accounting, with 162 accepts and 116 rejects. The PGO build trained
+on Init.Data.List and two small Arena cases, `gf3-matrix-product` and
+`grind-field-kernel-cancel`. The eight complete library and application exports
+were held out. [Pinned Arena revision](https://github.com/leanprover/lean-kernel-arena/tree/0dd088221d2a36ce0479ee4652ca35a09a16cb97)
+
+| Release build and allocator | User instructions (trillions) | Sum of checker times (s) | Largest peak RSS (MiB) |
+| --- | ---: | ---: | ---: |
+| Native, glibc | 3.50241 | 956.9 | 2,143 |
+| PGO and bounded AVX2, glibc | 3.26174 | 934.5 | 2,140 |
+| PGO and bounded AVX2, jemalloc | 3.27307 | 864.2 | 2,680 |
+| PGO and bounded AVX2, mimalloc | 3.25559 | 853.3 | 2,963 |
+
+These measurements ran one checker at a time. For the eight largest workloads
+the table uses the first sample where sibling CPU load stayed under 10% and
+mean load on the other cores stayed under 15%. The first-pass time sums were
+956.9, 934.5, 879.3 and 948.0 seconds, respectively. The mimalloc Mathlib
+check alone took 438.4 seconds. Commit messages give the instruction-count
+delta against each change's parent.
+
+A second full run used four independent PGO checkers with tuned mimalloc on
+the shared host. All 278 reports matched, including accounting. It retired
+3,255,458,300,657 user instructions in 1,363.7 seconds of elapsed time.
+Per-checker counters totaled 7,549.6 GiB of L2 fills, 2,633.5 GiB of modified
+L2 evictions and 503.1 GiB of demand data reads served by local DRAM, at
+100% counter coverage. These correspond to 5.54, 1.93 and 0.37 GiB/s over
+the suite. The DRAM event excludes prefetches and writes. This measurement
+verified the input hashes before timing. The current runner verifies them
+afterward.
+
+The jemalloc 5.4.0 run set `MALLOC_CONF=abort_conf:true,background_thread:true,metadata_thp:auto,dirty_decay_ms:30000,muzzy_decay_ms:30000`
+with `LD_PRELOAD` pointing to `libjemalloc.so.2`. The mimalloc 3.7.1 run set
+`MIMALLOC_PURGE_DELAY=-1 MIMALLOC_ALLOW_THP=2 MIMALLOC_ARENA_EAGER_COMMIT=1`
+with `LD_PRELOAD` pointing to `libmimalloc.so`. [jemalloc tuning](https://github.com/jemalloc/jemalloc/blob/5.4.0/TUNING.md) · [mimalloc environment options](https://github.com/microsoft/mimalloc/blob/v3.7.1/readme.md#environment-options)
+
+On a native Mathlib sample, Intel top-down analysis attributed 42.2% of slots
+to the front end, 10.5% to the back end, 15.3% to bad speculation and 32.0%
+to retiring. Evaluation, inference and thunk creation led the cycle profile.
+Three 30-second Mathlib `perf c2c` samples across the allocators recorded
+365,290 memory samples with zero local or remote HITM loads. The run-owned
+atomic lookup already uses relaxed ordering.
