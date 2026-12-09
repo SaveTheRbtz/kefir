@@ -39,7 +39,7 @@
     "src/check/environment/kernel/defeq/delta.rs": "80b52e3b34159c73aefa0908c2ad6ea32a7261e886abd51c4bb77b2dc57f678e",
     "src/check/environment/kernel/defeq/eta.rs": "434ac38fbc9566ea7c5abb0151571a65eabcb6bb6a8d9e0066e1fb7c4590eaf6",
     "src/check/environment/kernel/defeq/nat.rs": "51f5abf3a5f7d86f50671a69f6fc2fb5fcea1ceb9906ba39a481d7712cefacbb",
-    "src/check/environment/kernel/defeq/syntax.rs": "9e1218a365287ea6c1177a6add53ee72f925c663a869dbbd21879f2b89a1ee16",
+    "src/check/environment/kernel/defeq/syntax.rs": "f5a4453093f219c8749a6877eee850632275f6b22649ba7085bb3ab5805b7b19",
     "src/check/environment/kernel/derived.rs": "3f8fb057866ad3eb2e97c9f8dc42432ee00f78b6b1020da8ef291928b5f99688",
     "src/check/environment/kernel/derived/enum_handler.rs": "aecd8329474b2fa841b6722c66a892e8b30b88d4005ab33e100119a3ffe2aea2",
     "src/check/environment/kernel/eval.rs": "84bce24f3e971fafb32ded20def865ffcad780117baf7ecd7b68d80bd4219392",

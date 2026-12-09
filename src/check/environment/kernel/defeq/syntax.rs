@@ -223,10 +223,31 @@ impl<'e, 'w> Kernel<'e, 'w> {
     #[allow(clippy::too_many_arguments)]
     fn syn_eq(&mut self, e1: ExprId, v1: u32, l1: u32, e2: ExprId, v2: u32, l2: u32) -> R<bool> {
         self.step()?;
-        if e1 == e2 && l1 == l2 {
-            let r = self.exprs.get(e1, self.b)?.loose_range();
-            if r == 0 || v1 == v2 {
-                return Ok(true);
+        if e1 == e2 {
+            let node = self.exprs.get(e1, self.b)?;
+            if l1 == l2 || (!node.has_param() && !node.has_free()) {
+                if node.loose_range() == 0 || v1 == v2 {
+                    return Ok(true);
+                }
+                if let Some(mut reads) = node.plain_binding_mask()
+                    && reads < 256
+                {
+                    let (mut a, mut b) = (v1, v2);
+                    self.steps_by(u64::from(u32::BITS - reads.leading_zeros()))?;
+                    while reads != 0 && a != 0 && b != 0 {
+                        let x = self.envs[a as usize];
+                        let y = self.envs[b as usize];
+                        if reads & 1 != 0 && x.val != y.val {
+                            break;
+                        }
+                        reads >>= 1;
+                        a = x.parent;
+                        b = y.parent;
+                    }
+                    if reads == 0 {
+                        return Ok(true);
+                    }
+                }
             }
         }
         let key = (e1.slot(), v1, l1, e2.slot(), v2, l2);
