@@ -1404,10 +1404,14 @@ fn attempt(
         k.source_judgments = Some(judgments);
         graph = Some(snapshot);
     }
+
+    let mut graph_started = false;
     let mut restored_graph = false;
     let mut checked_original_judgment = false;
     let result = (|| -> R<()> {
         let restored = if retain {
+            k.levels.start_graph()?;
+            graph_started = true;
             graph
                 .as_deref_mut()
                 .ok_or(ResourceError::Invariant)?
@@ -1504,8 +1508,8 @@ fn attempt(
     // Only a completed attempt may stage a snapshot. Publication belongs to
     // State, after all attempt/session cleanup and declaration installation.
     let result = match result {
-        // Only completed cold checking can earn initial admission. Copy work
-        // starts inside capture below; an already earned graph may survive a
+        // Only completed cold checking can earn initial admission.
+        // An already earned graph may survive a
         // cheap consumer. A failed restore leaves restored_graph false.
         Ok(()) if retain && (restored_graph || k.steps >= CHARGE_BLOCK) => graph
             .ok_or(ResourceError::Invariant)
@@ -1552,7 +1556,17 @@ fn attempt(
     drop(k);
     let charge = budget.charge_work(steps);
     let release = budget.release(reserved);
-    let finished = finish_attempt(result, charge, release, wants_quot);
+    let cleanup = if graph_started {
+        levels.end_graph(budget)
+    } else {
+        Ok(())
+    };
+    let finished = finish_attempt(
+        result,
+        charge,
+        select_cleanup([release, cleanup]),
+        wants_quot,
+    );
     if let Some(owner) = retention {
         if matches!(finished, Ok((true, _))) {
             owner.record_checked_judgment(checked_original_judgment);

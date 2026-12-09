@@ -111,6 +111,10 @@ const _: () = assert!(std::mem::size_of::<LevelKind>() == 12);
 const _: () = assert!(std::mem::size_of::<Level>() == 24);
 
 impl Level {
+    pub(crate) fn allocation_bytes(capacity: usize) -> u64 {
+        capacity as u64 * crate::resource::charged::bytes::<Self>() as u64
+    }
+
     /// Collision-prone structural filter; never evidence of equality by itself.
     pub(crate) fn structural_hash(self) -> u32 {
         self.hash
@@ -148,6 +152,15 @@ impl Level {
     }
 }
 
+// Original syntax grows from zero. An eligible evaluator keeps its generated
+// rows in a distinct range so extending the original prefix cannot recycle
+// a retained handle. Each separately charged vector fits below the tag bit.
+const GENERATED: usize = 1 << 31;
+const _: () = assert!(
+    crate::resource::profile::MANAGED_LIVE_BYTES
+        / (<Level as crate::resource::charged::Charged>::BYTES as u64)
+        < GENERATED as u64
+);
 const DECODED_PARAM_CAPACITY: usize = 256;
 // The binary-search work bound uses the exact base-two logarithm.
 const _: () = assert!(DECODED_PARAM_CAPACITY.is_power_of_two());
@@ -162,6 +175,7 @@ pub(crate) struct Levels {
     raw_imax_rebuild: bool,
     profile: crate::check::rules::RuleProfile,
     nodes: Vec<Level>,
+    graph: Option<Vec<Level>>,
 }
 
 impl Levels {
@@ -192,6 +206,7 @@ impl Levels {
             raw_imax_rebuild: false,
             profile: crate::check::rules::RuleProfile::LeanExport310,
             nodes,
+            graph: None,
         })
     }
 
@@ -266,8 +281,46 @@ impl Levels {
         self.raw_imax_rebuild
     }
 
+    /// Exclusive slot frontier. While a kernel graph is active, membership
+    /// below this frontier still requires resolving a row in one of its stores.
     pub(crate) fn len(&self) -> usize {
-        self.nodes.len()
+        match &self.graph {
+            Some(rows) => GENERATED + rows.len(),
+            None => self.nodes.len(),
+        }
+    }
+    pub(crate) fn start_graph(&mut self) -> Result<(), ResourceError> {
+        if self.graph.is_some() {
+            return Err(ResourceError::Invariant);
+        }
+        self.graph = Some(Vec::new());
+        Ok(())
+    }
+    /// The allocation stays charged while it moves between this table and the
+    /// evaluator snapshot, including any spare capacity after truncation.
+    pub(crate) fn graph_bytes(&self) -> u64 {
+        self.graph
+            .as_ref()
+            .map_or(0, |rows| Level::allocation_bytes(rows.capacity()))
+    }
+    pub(crate) fn take_graph(&mut self) -> Result<Vec<Level>, ResourceError> {
+        self.graph
+            .as_mut()
+            .map(std::mem::take)
+            .ok_or(ResourceError::Invariant)
+    }
+    pub(crate) fn restore_graph(&mut self, rows: Vec<Level>) -> Result<(), ResourceError> {
+        let dst = self.graph.as_mut().ok_or(ResourceError::Invariant)?;
+        if dst.capacity() != 0 {
+            return Err(ResourceError::Invariant);
+        }
+        *dst = rows;
+        Ok(())
+    }
+    pub(crate) fn end_graph(&mut self, b: &mut Budget) -> Result<(), ResourceError> {
+        let bytes = self.graph_bytes();
+        drop(self.graph.take());
+        b.release(bytes)
     }
 
     /// No-retained-root rollback: `end` was captured from this store before
@@ -281,6 +334,14 @@ impl Levels {
         budget: &mut Budget,
     ) -> Result<(), ResourceError> {
         budget.charge_work(2)?;
+        if let Some(rows) = &mut self.graph {
+            let n = end.checked_sub(GENERATED).ok_or(ResourceError::Invariant)?;
+            if n > rows.len() {
+                return Err(ResourceError::Invariant);
+            }
+            rows.truncate(n);
+            return Ok(());
+        }
         if end == 0 || end > self.nodes.len() {
             return Err(ResourceError::Invariant);
         }
@@ -303,10 +364,18 @@ impl Levels {
         self.raw_resolve_slot(slot)
     }
     fn raw_resolve_slot(&self, slot: u32) -> Result<LevelId, ResourceError> {
-        self.nodes
-            .get(slot as usize)
-            .map(|_| LevelId(slot))
-            .ok_or(ResourceError::Invariant)
+        let slot = slot as usize;
+        if slot < self.nodes.len()
+            || (slot >= GENERATED
+                && self
+                    .graph
+                    .as_ref()
+                    .is_some_and(|rows| slot - GENERATED < rows.len()))
+        {
+            Ok(LevelId(slot as u32))
+        } else {
+            Err(ResourceError::Invariant)
+        }
     }
 
     pub(crate) fn get(&self, id: LevelId, budget: &mut Budget) -> Result<Level, ResourceError> {
@@ -314,47 +383,16 @@ impl Levels {
         self.raw_get(id)
     }
 
-    /// Unobserved implementation hook; semantic callers must use get.
-    // Internal snapshot. The caller coarsely charges copied rows and
-    // charges the owned copy while both buffers coexist. These immutable rows
-    // came from this store's completed append operations, never from input.
-    pub(crate) fn retained_nodes_since(&self, base: usize) -> Result<&[Level], ResourceError> {
-        if base == 0 {
-            return Err(ResourceError::Invariant);
-        }
-        self.nodes.get(base..).ok_or(ResourceError::Invariant)
-    }
-
-    /// Internal bulk replay, never a constructor for input metadata.
-    /// Construction invariant: rows were copied from this exact run/store's
-    /// suffix at `base`, the original prefix and name origin are unchanged, and
-    /// every row/child keeps its exact numeric slot. The retained owner must
-    /// check its source frontier before calling. Thus all hash/depth/flag
-    /// summaries remain the ones derived by append; no revalidation is needed.
-    /// Caller charges row-copy work once, before this fallible mutation.
-    pub(crate) fn restore_retained_nodes(
-        &mut self,
-        base: usize,
-        rows: &[Level],
-        budget: &mut Budget,
-    ) -> Result<(), ResourceError> {
-        budget.charge_work(1)?;
-        if base == 0 || self.nodes.len() != base {
-            return Err(ResourceError::Invariant);
-        }
-        let end = base.checked_add(rows.len()).ok_or(ResourceError::Counter)?;
-        if end != 0 && u32::try_from(end - 1).is_err() {
-            return Err(ResourceError::Storage);
-        }
-        budget.grow_vec(&mut self.nodes, end)?;
-        self.nodes.extend_from_slice(rows);
-        Ok(())
-    }
     fn raw_get(&self, id: LevelId) -> Result<Level, ResourceError> {
-        self.nodes
-            .get(id.0 as usize)
-            .copied()
-            .ok_or(ResourceError::Invariant)
+        let slot = id.0 as usize;
+        let row = if slot < GENERATED {
+            self.nodes.get(slot)
+        } else {
+            self.graph
+                .as_ref()
+                .and_then(|rows| rows.get(slot - GENERATED))
+        };
+        row.copied().ok_or(ResourceError::Invariant)
     }
 
     /// Fixed work per child, one coarse charge per construction. The caller
@@ -412,16 +450,14 @@ impl Levels {
         }) {
             return Err(ResourceError::StructureDepth);
         }
-        let slot = crate::resource::traced!("levels.slot_limit", self.nodes.len(), {
-            u32::try_from(self.nodes.len()).map_err(|_| ResourceError::Storage)
+        let next = self.len();
+        let slot = crate::resource::traced!("levels.slot_limit", next, {
+            u32::try_from(next).map_err(|_| ResourceError::Storage)
         })?;
-        let required = self
-            .nodes
-            .len()
-            .checked_add(1)
-            .ok_or(ResourceError::Counter)?;
-        budget.grow_vec(&mut self.nodes, required)?;
-        self.nodes.push(Level {
+        let rows = self.graph.as_mut().unwrap_or(&mut self.nodes);
+        let required = rows.len().checked_add(1).ok_or(ResourceError::Counter)?;
+        budget.grow_vec(rows, required)?;
+        rows.push(Level {
             kind,
             hash,
             depth,
@@ -443,4 +479,58 @@ crate::resource::charged::charged! {
     LevelId => 4,
     NameId => 4,
     Level => 24,
+}
+
+#[cfg(test)]
+mod graph_tests {
+    use super::*;
+    use crate::syntax::names::Names;
+
+    #[test]
+    fn retained_handles_survive_original_growth_and_retire_with_their_allocation() {
+        let mut budget = Budget::new();
+        let names = Names::new(&mut budget).unwrap();
+        let mut levels = Levels::new(&mut budget).unwrap();
+        let original = levels
+            .append(LevelKind::Succ(LevelId::ZERO), &names, &mut budget)
+            .unwrap();
+        let before = budget.snapshot().live_capacity_bytes;
+        levels.start_graph().unwrap();
+        let generated = levels
+            .append(LevelKind::Succ(original), &names, &mut budget)
+            .unwrap();
+        let frontier = levels.len();
+        let retired = levels
+            .append(LevelKind::Succ(generated), &names, &mut budget)
+            .unwrap();
+        levels.discard_since(frontier, &mut budget).unwrap();
+        assert!(levels.resolve_slot(retired.slot(), &mut budget).is_err());
+        assert!(
+            levels
+                .resolve_slot(original.slot() + 1, &mut budget)
+                .is_err()
+        );
+        let bytes = levels.graph_bytes();
+        let rows = levels.take_graph().unwrap();
+        levels.end_graph(&mut budget).unwrap();
+        assert_eq!(budget.snapshot().live_capacity_bytes, before + bytes);
+        assert!(levels.resolve_slot(generated.slot(), &mut budget).is_err());
+        let newer = levels
+            .append(LevelKind::Max(original, original), &names, &mut budget)
+            .unwrap();
+        assert_eq!(newer.slot(), original.slot() + 1);
+        levels.start_graph().unwrap();
+        levels.restore_graph(rows).unwrap();
+        assert_eq!(
+            levels.get(generated, &mut budget).unwrap().kind(),
+            LevelKind::Succ(original)
+        );
+        assert_eq!(
+            levels.get(newer, &mut budget).unwrap().kind(),
+            LevelKind::Max(original, original)
+        );
+        levels.end_graph(&mut budget).unwrap();
+        assert_eq!(budget.snapshot().live_capacity_bytes, before);
+        assert!(levels.resolve_slot(generated.slot(), &mut budget).is_err());
+    }
 }

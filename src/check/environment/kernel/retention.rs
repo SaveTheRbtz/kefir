@@ -165,9 +165,10 @@ impl Owned {
 }
 
 struct Snapshot {
+    raw_imax_rebuild: bool,
     state: Owned,
     levels: Vec<crate::syntax::levels::Level>,
-    base: usize,
+    source_level_end: usize,
     before: usize,
     // Payload only. The persistent one-slot allocation belongs to Retention.
     reserved: u64,
@@ -360,7 +361,8 @@ impl GraphRetention {
         let Some(snapshot) = self.slot.pop() else {
             return Ok(false);
         };
-        if snapshot.base != k.level_end
+        if snapshot.source_level_end > k.level_end
+            || snapshot.raw_imax_rebuild != k.levels.has_raw_imax_rebuild()
             || snapshot.before > k.before
             || snapshot.state.constant_epoch == u32::MAX
         {
@@ -370,20 +372,22 @@ impl GraphRetention {
         let Snapshot {
             state,
             levels,
-            base,
+            source_level_end: _,
             before: _,
+            raw_imax_rebuild: _,
             reserved,
         } = snapshot;
-        k.reserved = reserved;
-        // Same State means the same syntax/name origin. Root universe scope was
-        // checked by validation before entry. Exact explicit levels and typed
-        // bindings, not ambient parameter-list positions, key retained facts.
-        k.steps_by(levels.len() as u64)?;
-        k.levels.restore_retained_nodes(base, &levels, k.b)?;
-        drop_vec(k, levels)?;
+        // The graph owns its generated level handles independently of the
+        // decoder. Transfer its charged allocation without copying any rows.
+        k.reserved = reserved
+            .checked_sub(crate::syntax::levels::Level::allocation_bytes(
+                levels.capacity(),
+            ))
+            .ok_or(ResourceError::Invariant)?;
+        k.levels.restore_graph(levels)?;
         state.install(k);
-        // Taking the graph ends its old attempt. Replayed generated levels
-        // remain values only; subst_end stays the original source frontier.
+        // The substitution frontier remains the original source frontier.
+        // Restoring generated rows grants no additional input scope.
         Ok(true)
     }
 
@@ -399,17 +403,8 @@ impl GraphRetention {
         if !self.slot.is_empty() || self.published {
             return Err(ResourceError::Invariant.into());
         }
-        let base = k.level_end;
-        let count = k
-            .levels
-            .len()
-            .checked_sub(base)
-            .ok_or(ResourceError::Invariant)?;
-        let level_bytes = if count == 0 {
-            0
-        } else {
-            logical(count) * crate::resource::charged::bytes::<crate::syntax::levels::Level>()
-        };
+
+        let level_bytes = k.levels.graph_bytes();
         // Borrowed metadata and speculative/failed-route receipts never escape.
         let views = std::mem::take(&mut k.consts);
         drop_vec(k, views)?;
@@ -426,7 +421,7 @@ impl GraphRetention {
         // Count the persistent header exactly once, even before its allocation.
         let footprint = k
             .reserved
-            .saturating_add(level_bytes as u64)
+            .saturating_add(level_bytes)
             .saturating_add(crate::resource::charged::bytes::<Snapshot>() as u64);
         if footprint > QUOTA {
             let need = footprint - QUOTA;
@@ -466,20 +461,20 @@ impl GraphRetention {
             }
         }
         self.allocate_header(k.b)?;
-        k.steps_by(count as u64)?;
-        let mut levels = Vec::new();
-        if count != 0 {
-            room(k.b, &mut k.reserved, &mut levels, count)?;
-            levels.extend_from_slice(k.levels.retained_nodes_since(base)?);
-        }
+        k.reserved = k
+            .reserved
+            .checked_add(level_bytes)
+            .ok_or(ResourceError::Counter)?;
+        let levels = k.levels.take_graph()?;
         // No semantic operation may use k after this take; only attempt cleanup
         // follows. Every retained reference is original or inside this graph.
         let state = Owned::take(k);
         let reserved = std::mem::replace(&mut k.reserved, 0);
         self.slot.push(Snapshot {
+            raw_imax_rebuild: k.levels.has_raw_imax_rebuild(),
             state,
             levels,
-            base,
+            source_level_end: k.level_end,
             before: k.before,
             reserved,
         });
@@ -516,5 +511,5 @@ impl GraphRetention {
 
 // Charged sizes (64-bit layout) of this module's stored types.
 crate::resource::charged::charged! {
-    Snapshot => 1880,
+    Snapshot => 1888,
 }
