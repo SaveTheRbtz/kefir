@@ -82,7 +82,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
     /// memoised evaluation shares results across repeated applications.
     #[inline(always)]
     pub(super) fn env_push(&mut self, parent: u32, val: u32, ty: u32) -> R<u32> {
-        let hash = Lossy::<(u32, u32, u32), u32>::key_hash(&(parent, val, ty)) as u32 & 0x3fff_ffff;
+        let hash = NodeIndex::hash_three(parent, val, ty) & 0x3fff_ffff;
         let at = match self.env_index.probe(hash, |id| {
             let e = self.envs[id as usize];
             (e.parent, e.val, e.ty) == (parent, val, ty)
@@ -382,8 +382,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
     /// Standalone cell construction reuses equal triples. A terminal cell
     /// published with its head can have a different ID for the same triple.
     pub(super) fn cell(&mut self, prev: u32, item: u32, tag: u32) -> R<u32> {
-        let hash = Lossy::<(u32, u32, u32), u32>::key_hash(&(prev, item, tag)) as u32 & 0x3fff_ffff
-            | 0x4000_0000;
+        let hash = NodeIndex::hash_three(prev, item, tag) & 0x3fff_ffff | 0x4000_0000;
         let at = match self.env_index.probe(hash, |id| {
             let c = self.cells[id as usize];
             (c.prev, c.item, c.tag) == (prev, item, tag)
@@ -419,7 +418,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
             NeutralHead::Constant(ci, li) => (0xc000_0000, ci, li),
         };
         let key = (name, levels, prev, item, tag);
-        let hash = Lossy::<ValueKey, u32>::key_hash(&key) as u32 & 0x3fff_ffff | domain;
+        let hash = NodeIndex::hash_neutral(key) & 0x3fff_ffff | domain;
         let at = match self.env_index.probe(hash, |id| {
             let spine = match (head, self.vals[id as usize]) {
                 (NeutralHead::Local(local), Val::Local { id, spine }) if id == local => spine,

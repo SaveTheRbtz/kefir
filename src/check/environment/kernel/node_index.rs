@@ -18,6 +18,46 @@ pub(super) enum Probe {
 }
 
 impl NodeIndex {
+    // The hash only selects probes. IDs are issued in insertion order and
+    // every hit checks the complete key against its original graph node.
+    #[inline]
+    pub(super) fn hash_three(a: u32, b: u32, c: u32) -> u32 {
+        #[cfg(all(target_arch = "x86_64", target_feature = "sse4.2"))]
+        {
+            use std::arch::x86_64::{_mm_crc32_u32, _mm_crc32_u64};
+            // SAFETY: this build requires SSE4.2.
+            unsafe {
+                _mm_crc32_u32(
+                    _mm_crc32_u64(0, u64::from(a) | (u64::from(b) << 32)) as u32,
+                    c,
+                )
+            }
+        }
+        #[cfg(not(all(target_arch = "x86_64", target_feature = "sse4.2")))]
+        {
+            Lossy::<(u32, u32, u32), u32>::key_hash(&(a, b, c)) as u32
+        }
+    }
+
+    #[inline]
+    pub(super) fn hash_neutral(key: ValueKey) -> u32 {
+        #[cfg(all(target_arch = "x86_64", target_feature = "sse4.2"))]
+        {
+            use std::arch::x86_64::{_mm_crc32_u32, _mm_crc32_u64};
+            // SAFETY: this build requires SSE4.2.
+            unsafe {
+                let first = u64::from(key.0) | (u64::from(key.1) << 32);
+                let second = u64::from(key.2) | (u64::from(key.3) << 32);
+                let hash = _mm_crc32_u64(_mm_crc32_u64(0, first), second);
+                _mm_crc32_u32(hash as u32, key.4)
+            }
+        }
+        #[cfg(not(all(target_arch = "x86_64", target_feature = "sse4.2")))]
+        {
+            Lossy::<ValueKey, u32>::key_hash(&key) as u32
+        }
+    }
+
     pub(super) fn clear(&mut self) {
         self.slots.clear();
         self.used = 0;
