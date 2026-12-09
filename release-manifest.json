@@ -170,7 +170,7 @@
     "src/decode/primitive_decode/stream.rs": "8e9e251167f0df5c40c678478f3b9e65d3d966fef46b9045793c67ac1d025507",
     "src/decode/primitive_decode/stream/diagnostic.rs": "52db2cfc91bb767f6f59da986a795f5aa38fff33afa8692ba3f8f26a318e8f61",
     "src/decode/primitive_decode/typed.rs": "a948ff77c8f4b85658866dd63077a9e460c4b83f4fdbbe2b2c9047653873297e",
-    "src/decode/primitive_decode/typed/fast.rs": "69c5f8aa371716d47666d4574e005037e6f9f9166c6cd0392fd787b573625975",
+    "src/decode/primitive_decode/typed/fast.rs": "bc0812ffeb8550e45f850f248c14d1d2c1e713e158b2d09917117d4f087a2e1b",
     "src/decode/primitive_decode/typed/integrity.rs": "d8f0b42a301f11feb0ba6c059d9bf55bc2228773acf34f342fa3df4d0adb454e",
     "src/decode/record_references.rs": "f90d16e9a6fd94005aa0e5a3dffdf8acc6c3da5104838e02c7417f5981a8c4eb",
     "src/decode/record_schema.rs": "4c45b0fcc7aa46bd83f3e74c0570462b8244a82b0fd75fe1a9b3c37aa132ec3c",

@@ -238,9 +238,70 @@ impl<'a> Cursor<'a> {
     }
 }
 
+#[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+#[inline]
+fn packed_app(input: &[u8]) -> Option<(usize, super::DenseApp)> {
+    use std::arch::x86_64::{
+        _mm256_add_epi64, _mm256_extract_epi32, _mm256_madd_epi16, _mm256_maddubs_epi16,
+        _mm256_mul_epu32, _mm256_set_epi64x, _mm256_set1_epi16, _mm256_set1_epi32,
+        _mm256_srli_epi64,
+    };
+    const HEAD: &[u8] = br#"{"app":{"arg":"#;
+    let body = input.strip_prefix(HEAD)?;
+    // A bounded 40-byte suffix covers the three eight-digit tokens, separators
+    // and LF. The ordinary path handles chunk boundaries and longer u32 values.
+    let bytes: &[u8; 40] = body.get(..40)?.try_into().ok()?;
+    #[inline(always)]
+    fn digits(bytes: &[u8], at: usize) -> Option<(u64, usize)> {
+        let word = u64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?);
+        let digits = word ^ 0x3030_3030_3030_3030;
+        let nondigit =
+            (digits | digits.wrapping_add(0x0606_0606_0606_0606)) & 0xf0f0_f0f0_f0f0_f0f0;
+        let n = (nondigit.trailing_zeros() / 8) as usize;
+        if n == 0 || (n > 1 && bytes[at] == b'0') {
+            return None;
+        }
+        Some((digits << (8 * (8 - n)), at + n))
+    }
+    let (arg, a) = digits(bytes, 0)?;
+    if bytes.get(a..a + 6)? != br#","fn":"# {
+        return None;
+    }
+    let (fun, f) = digits(bytes, a + 6)?;
+    if bytes.get(f..f + 7)? != br#"},"ie":"# {
+        return None;
+    }
+    let (id, end) = digits(bytes, f + 7)?;
+    if bytes.get(end..end + 2)? != b"}\n" {
+        return None;
+    }
+    // Adjacent decimal digits become two-digit pairs, then groups of four.
+    // This build guarantees AVX2. All input loads above are bounded.
+    let result = unsafe {
+        let x = _mm256_set_epi64x(0, id as i64, fun as i64, arg as i64);
+        let pairs = _mm256_maddubs_epi16(x, _mm256_set1_epi16(0x010a));
+        let groups = _mm256_madd_epi16(pairs, _mm256_set1_epi32(0x0001_0064));
+        let high = _mm256_mul_epu32(groups, _mm256_set1_epi32(10_000));
+        let values = _mm256_add_epi64(high, _mm256_srli_epi64::<32>(groups));
+        super::DenseApp {
+            argument: _mm256_extract_epi32::<0>(values) as u32,
+            function: _mm256_extract_epi32::<2>(values) as u32,
+            id: _mm256_extract_epi32::<4>(values) as u32,
+        }
+    };
+    Some((HEAD.len() + end + 2, result))
+}
+
 pub(in crate::decode::primitive_decode) fn app_line(
     input: &[u8],
 ) -> Option<(usize, super::DenseApp)> {
+    #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+    if let Some(result) = packed_app(input) {
+        return Some(result);
+    }
+    scalar_app_line(input)
+}
+fn scalar_app_line(input: &[u8]) -> Option<(usize, super::DenseApp)> {
     let mut c = Cursor::new(input);
     let fields = c.app_tokens()?;
     c.literal(b"\n")?;
@@ -687,5 +748,60 @@ pub(super) fn recognize_with<'a, R>(
         (Some(b'd'), _) => definition(input, found),
         (Some(b'o'), _) => opaque(input, found),
         _ => None,
+    }
+}
+
+#[cfg(all(test, target_arch = "x86_64", target_feature = "avx2"))]
+mod packed_tests {
+    use super::*;
+    fn values(result: Option<(usize, super::DenseApp)>) -> Option<(usize, [u32; 3])> {
+        result.map(|(used, fields)| (used, [fields.argument, fields.function, fields.id]))
+    }
+
+    #[test]
+    fn packed_decimals_match_the_record_grammar() {
+        let tokens = [
+            "0",
+            "9",
+            "19",
+            "918",
+            "9012",
+            "64523",
+            "573621",
+            "1234567",
+            "98765432",
+            "100000000",
+            "4294967295",
+        ];
+        for a in tokens {
+            for f in tokens {
+                for id in tokens {
+                    let text = format!("{{\"app\":{{\"arg\":{a},\"fn\":{f}}},\"ie\":{id}}}\n");
+                    let mut data = text.into_bytes();
+                    data.extend_from_slice(&[0x80; 48]);
+                    assert_eq!(values(app_line(&data)), values(scalar_app_line(&data)));
+                    if [a, f, id].iter().all(|n| n.len() <= 8) {
+                        assert!(packed_app(&data).is_some());
+                    }
+                }
+            }
+        }
+        let mut line = b"{\"app\":{\"arg\":312,\"fn\":12345678},\"ie\":70}\n".to_vec();
+        let len = line.len();
+        line.extend_from_slice(&[0xa0; 48]);
+        for n in 0..=line.len() {
+            assert_eq!(
+                values(app_line(&line[..n])),
+                values(scalar_app_line(&line[..n]))
+            );
+        }
+        for pos in 0..len {
+            let old = line[pos];
+            for byte in [b'0', b'/', b':', b' ', b'.', b'-', 0x80, 0xff] {
+                line[pos] = byte;
+                assert_eq!(values(app_line(&line)), values(scalar_app_line(&line)));
+            }
+            line[pos] = old;
+        }
     }
 }
