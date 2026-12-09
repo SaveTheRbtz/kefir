@@ -126,18 +126,23 @@ For a build tuned to the machine it runs on, use
 The Lean Kernel Arena uses this target-native command for its native entry.
 The ordinary build above remains the reference build.
 
-For a profile-guided native build, train on exports representative of the work
-you plan to check. Run these commands from the repository root.
+For a profile-guided native build, the following command generates its own
+training exports. It needs Python 3.9 or newer and the Rust LLVM tools.
+Run it from the repository root.
 
 ```sh
 rustup component add llvm-tools-preview
-scripts/pgo/build.sh train-a.ndjson train-b.ndjson
-IN=path/to/export.ndjson ./target/pgo/kefir
+KEFIR_PGO_FEATURES=short-graph-hash,large-graph-cache scripts/pgo/build.sh --synthetic
+IN=path/to/export.ndjson ./target/pgo/kefir --single-pass
 ```
 
-The script builds for the current CPU and writes the optimized checker to
-`target/pgo/kefir` (under `CARGO_TARGET_DIR` when set). To train with a
-different axiom policy, pass the CLI's `--axiom-policy=...` before the files.
+The generated workload exercises dependent functions, universe instantiation,
+proof comparison and rejection. For training on your own exports, pass their
+paths to `scripts/pgo/build.sh`. The script builds for the current CPU and
+writes the checker to `target/pgo/kefir` (under `CARGO_TARGET_DIR` when set).
+`KEFIR_PGO_FEATURES` selects Cargo features for both build stages and defaults
+to the standard feature set. To select a training axiom policy, pass the CLI's
+`--axiom-policy=...` as the first argument.
 
 The CLI reads the file named by `IN` and writes its JSON report to stdout.
 It does not elaborate Lean source or run tactics. The same checker is available

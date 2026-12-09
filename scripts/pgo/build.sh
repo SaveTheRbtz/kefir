@@ -1,5 +1,5 @@
 #!/bin/sh
-# Train a native release build on the supplied lean4export files.
+# Train a native release build on generated or user-supplied lean4export files.
 set -eu
 
 policy=--axiom-policy=exclude-native-marked
@@ -9,8 +9,16 @@ case ${1-} in
         shift
         ;;
 esac
-if [ "$#" -eq 0 ]; then
-    echo "Usage: $0 [--axiom-policy=POLICY] export.ndjson ..." >&2
+synthetic=false
+if [ "${1-}" = "--synthetic" ]; then
+    synthetic=true
+    shift
+    if [ "$#" -ne 0 ]; then
+        echo "--synthetic takes no export paths." >&2
+        exit 2
+    fi
+elif [ "$#" -eq 0 ]; then
+    echo "Usage: $0 [--axiom-policy=POLICY] (--synthetic | export.ndjson ...)" >&2
     exit 2
 fi
 for input do
@@ -38,14 +46,26 @@ trap 'exit 1' HUP INT TERM
 separator=$(printf '\037')
 build() {
     CARGO_ENCODED_RUSTFLAGS="-Ctarget-cpu=native${separator}$1" \
-        cargo build --release --locked --target "$host" --target-dir "$work"
+        cargo build --release --locked --target "$host" --target-dir "$work" \
+            --features "${KEFIR_PGO_FEATURES:-}"
 }
+
+if [ "$synthetic" = true ]; then
+    python3 "$(dirname "$0")/workload.py" "$work/training.ndjson" "$work/invalid.ndjson"
+    set -- "$work/training.ndjson" "$work/invalid.ndjson"
+fi
 
 build -Cprofile-generate
 checker=$work/$host/release/kefir
 for input do
     status=0
     IN="$input" LLVM_PROFILE_FILE="$work/%m.profraw" "$checker" "$policy" >/dev/null || status=$?
+    if [ "$synthetic" = true ]; then
+        case "$input:$status" in
+            "$work/training.ndjson:0"|"$work/invalid.ndjson:1") ;;
+            *) echo "Unexpected generated training result for $input (exit $status)." >&2; exit 1 ;;
+        esac
+    fi
     case $status in
         0|1|2) echo "Trained on $input (exit $status)." >&2 ;;
         *) echo "Training stopped on $input (exit $status)." >&2; exit "$status" ;;

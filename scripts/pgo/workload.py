@@ -1,0 +1,159 @@
+"""Generate two deterministic lean4export inputs without an installed Lean library."""
+from functools import cache
+from itertools import count
+import json
+from pathlib import Path
+import sys
+
+
+class Export:
+    def __init__(self, output):
+        self.output = output
+        self.names = count(1)
+        self.levels = count(1)
+        self.expressions = count()
+        self.emit({"meta": {"exporter": {"name": "synthetic", "version": "1"},
+                            "format": {"version": "3.1.0"},
+                            "lean": {"version": "synthetic", "githash": "0" * 40}}})
+
+    def emit(self, row):
+        self.output.write(json.dumps(row, sort_keys=True, separators=(",", ":")) + "\n")
+
+    @cache
+    def name(self, text):
+        index = next(self.names)
+        self.emit({"in": index, "str": {"pre": 0, "str": text}})
+        return index
+
+    @cache
+    def level(self, kind, argument):
+        index = next(self.levels)
+        self.emit({"il": index, kind: argument})
+        return index
+
+    @cache
+    def write_expression(self, tag, *fields):
+        if tag in ("sort", "bvar"):
+            value, = fields
+        elif tag == "app":
+            value = dict(zip(("fn", "arg"), fields))
+        elif tag == "const":
+            value = dict(zip(("name", "us"), fields))
+        elif tag == "letE":
+            value = dict(zip(("name", "type", "value", "body"), fields), nondep=False)
+        else:
+            value = dict(zip(("name", "type", "body"), fields), binderInfo="default")
+        index = next(self.expressions)
+        self.emit({"ie": index, tag: value})
+        return index
+
+    @cache
+    def lower(self, term, context=()):
+        if isinstance(term, int):
+            return term
+        if isinstance(term, str):
+            if term in context:
+                return self.write_expression("bvar", context.index(term))
+            return self.write_expression("const", self.name(term), ())
+        tag, *parts = term
+        if tag == "app":
+            return self.write_expression(tag, *(self.lower(part, context) for part in parts))
+        name, domain, *bodies = parts
+        inner = (name,) + context
+        values = [self.lower(value, context) for value in bodies[:-1]] + [self.lower(bodies[-1], inner)]
+        return self.write_expression(tag, self.name(name), self.lower(domain, context), *values)
+
+    def declare(self, kind, name, ty, body=None, params=(), height=None):
+        key = self.name(name)
+        data = {"name": key, "type": self.lower(ty), "levelParams": [self.name(p) for p in params]}
+        if kind == "axiom":
+            data["isUnsafe"] = False
+        else:
+            data.update(value=self.lower(body), all=[key])
+            if kind == "def":
+                data.update(safety="safe", hints="abbrev" if height is None else {"regular": height})
+        self.emit({kind: data})
+
+
+def app(function, *arguments):
+    for argument in arguments:
+        function = ("app", function, argument)
+    return function
+
+
+def pi(name, domain, body):
+    return ("forallE", name, domain, body)
+
+
+def lam(name, domain, body):
+    return ("lam", name, domain, body)
+
+
+def generate(output, rounds, invalid):
+    export = Export(output)
+    declare = export.declare
+    one = export.level("succ", 0)
+    type_ = export.write_expression("sort", one)
+    prop = export.write_expression("sort", 0)
+    sort_u = export.write_expression("sort", export.level("param", export.name("u")))
+    identity = export.write_expression("const", export.name("identity"), (one,))
+    declare("def", "identity", pi("A", sort_u, pi("x", "A", "A")),
+            lam("A", sort_u, lam("x", "A", "x")), ("u",))
+    declare("axiom", "Carrier", type_)
+    carrier = "Carrier"
+    endomorphism = pi("x", carrier, carrier)
+    declare("axiom", "advance", endomorphism)
+    declare("axiom", "Predicate", pi("x", carrier, prop))
+    declare("axiom", "Item", pi("x", carrier, type_))
+    item = app("Item", "x")
+    declare("axiom", "make", pi("x", carrier, item))
+    declare("axiom", "Property", pi("x", carrier, pi("y", item, prop)))
+    declare("axiom", "establish", pi("x", carrier, pi("y", item, app("Property", "x", "y"))))
+    predicate = app("Predicate", "x")
+    declare("axiom", "witness", pi("x", carrier, predicate))
+    declare("axiom", "Family", pi("x", carrier, pi("h", predicate, type_)))
+    declare("axiom", "introduce", pi("x", carrier, pi("h", predicate, app("Family", "x", "h"))))
+    declare("def", "Numeral", type_, pi("f", endomorphism, endomorphism))
+    declare("def", "number0", "Numeral", lam("f", endomorphism, lam("x", carrier, "x")))
+    declare("def", "successor", pi("n", "Numeral", "Numeral"),
+            lam("n", "Numeral", lam("f", endomorphism, lam("x", carrier, app("f", app("n", "f", "x"))))), height=1)
+    for n in range(1, 12):
+        declare("def", f"number{n}", "Numeral", app("successor", f"number{n-1}"), height=n+1)
+
+    proof_type = pi("P", prop, pi("h", "P", "P"))
+    for i in range(rounds):
+        n = i % 12
+        lhs = app(f"number{n}", "advance", "x")
+        rhs = "x"
+        for _ in range(n):
+            rhs = app("advance", rhs)
+        if i % 3 == 0:
+            rhs = ("letE", "y", carrier, rhs, app(identity, carrier, "y"))
+        walk = f"walk{i}"
+        declare("def", walk, endomorphism, lam("x", carrier, rhs), height=2 + i % 19)
+        result = app(walk, "x")
+        family = f"item{i}"
+        declare("def", family, pi("x", carrier, type_), lam("x", carrier, app("Item", result)))
+        member = f"member{i}"
+        declare("def", member, pi("x", carrier, app(family, "x")), lam("x", carrier, app("make", lhs)))
+        declare("thm", f"property{i}", pi("x", carrier, app("Property", result, app(member, "x"))),
+                lam("x", carrier, app("establish", lhs, app("make", lhs))))
+        witness = f"witness{i}"
+        declare("thm", witness, pi("x", carrier, app("Predicate", result)), lam("x", carrier, app("witness", lhs)))
+        declare("def", f"dependent{i}", pi("x", carrier, app("Family", result, app(witness, "x"))),
+                lam("x", carrier, app("introduce", lhs, app("witness", lhs))), height=2 + i % 10)
+        proof = "h"
+        if i % 11:
+            for _ in range(1 + i % 4):
+                proof = app(f"proof{i-1}", "P", proof)
+        declare("thm", f"proof{i}", proof_type, lam("P", prop, lam("h", "P", proof)))
+
+    if invalid:
+        # Carrier is a type in Type and cannot serve as a theorem statement.
+        declare("thm", "invalid", carrier, type_)
+
+
+if __name__ == "__main__":
+    for destination, rounds, invalid in [(sys.argv[1], 900, False), (sys.argv[2], 2, True)]:
+        with Path(destination).open("w", encoding="utf-8") as output:
+            generate(output, rounds, invalid)
