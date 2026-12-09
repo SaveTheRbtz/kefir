@@ -118,6 +118,27 @@ impl<'e, 'w> Kernel<'e, 'w> {
         kind: ExprKind<'w>,
     ) -> R<u32> {
         let li = self.evaluation_instance(node, li);
+        if matches!(kind, ExprKind::Constant(..) | ExprKind::Sort(_)) {
+            let at = (e.slot().wrapping_add(li.wrapping_mul(0x9e37_79b9)) as usize) & 127;
+            let (source, instance, value) = self.leaf_results[at];
+            if source == e.slot() && instance == li && value != NONE {
+                return Ok(value);
+            }
+            let value = self.eval_memoized(e, env, li, node, kind)?;
+            self.leaf_results[at] = (e.slot(), li, value);
+            return Ok(value);
+        }
+        self.eval_memoized(e, env, li, node, kind)
+    }
+    #[inline(always)]
+    fn eval_memoized(
+        &mut self,
+        e: ExprId,
+        env: u32,
+        li: u32,
+        node: Expression<'w>,
+        kind: ExprKind<'w>,
+    ) -> R<u32> {
         let loose = node.loose_range();
         // Variables and closures need neither the memo nor a decode later.
         match kind {

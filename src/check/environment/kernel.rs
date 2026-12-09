@@ -737,6 +737,7 @@ pub(crate) struct Kernel<'e, 'w> {
     span_work: u64,
     completed_value_keys: read_key_cache::ReadKeyCache,
     completed_type_keys: read_key_cache::ReadKeyCache,
+    leaf_results: [(u32, u32, u32); 128],
     source_support: Map<u32, u64>,
     /// Bounded eval/thunk environment representatives.
     /// Exact raw values at complete source-fixed positions select an actual
@@ -890,6 +891,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
             renamed_envs: Map::default(),
             completed_value_keys: Default::default(),
             completed_type_keys: Default::default(),
+            leaf_results: [(0, 0, NONE); 128],
             source_support: Map::default(),
             read_environments: Map::default(),
             wide_read_environments: Map::default(),
