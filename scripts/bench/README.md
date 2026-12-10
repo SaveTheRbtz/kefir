@@ -23,6 +23,14 @@ timing and reports that duration separately. It starts with an empty result set
 on every invocation. Pass `--single-pass` to measure the resident, one-pass file
 reader and record the selected mode in the JSON.
 
+Use `--system-events uncore_imc/data_reads/,uncore_imc/data_writes/` on
+hosts exposing these Intel memory-controller events. The runner enables
+them before starting the checker pool and disables them before verifying
+the input hashes. The `system_counters` object gives each event's total,
+perf unit and coverage percentage. For a total in MiB, divide by 1,024
+and by `elapsed_seconds` to obtain GiB/s. Memory-controller totals include
+traffic from every process on the monitored host.
+
 ## Evaluator hash
 
 Build with `--features short-graph-hash` to use a shorter integer hash in

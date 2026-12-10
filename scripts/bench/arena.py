@@ -4,11 +4,14 @@
 import argparse
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import csv
 import hashlib
 import json
 import os
 from pathlib import Path
+import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -32,6 +35,62 @@ def counters(path, events):
     if counts.keys() != set(events) or min(coverage.values()) <= 0:
         raise ValueError(f"missing perf counters for {events}: {path.read_text()}")
     return counts, coverage
+
+
+@contextmanager
+def system_counters(events):
+    totals = {}
+    if not events:
+        yield totals
+        return
+
+    # perf acknowledges each command. The measured interval covers the
+    # checker pool, including the gaps between processes, on the whole host.
+    control, peer = socket.socketpair()
+    with control, peer, control.makefile("rb") as replies, tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "system.stat"
+        fd = peer.fileno()
+        command = ["perf", "stat", "-a", "--delay=-1", "--control", f"fd:{fd},{fd}",
+                   "--no-big-num", "-x", ";", "-o", str(path), "-e", ",".join(events)]
+        control.settimeout(10)
+
+        def switch(action):
+            control.sendall(action + b"\n")
+            # perf versions may include a trailing NUL after the newline.
+            if replies.readline().strip(b"\0\r\n") != b"ack":
+                raise OSError("perf did not acknowledge the system counter command")
+
+        with subprocess.Popen(command, pass_fds=(fd,), stderr=subprocess.PIPE,
+                              env={**os.environ, "LC_ALL": "C"}) as perf:
+            peer.close()
+            try:
+                switch(b"enable")
+                yield totals
+                switch(b"disable")
+            finally:
+                if perf.poll() is None:
+                    perf.send_signal(signal.SIGINT)
+                try:
+                    _, errors = perf.communicate(timeout=10)
+                except subprocess.TimeoutExpired:
+                    perf.kill()
+                    perf.communicate()
+                    raise OSError("perf did not stop its system counters") from None
+                if perf.returncode not in (0, -signal.SIGINT, 128 + signal.SIGINT):
+                    raise OSError(f"system perf failed: {errors.decode(errors='replace').strip()}")
+
+        with path.open() as stream:
+            for row in csv.reader(stream, delimiter=";"):
+                if len(row) < 5 or row[2] not in events:
+                    continue
+                event = row[2]
+                if event in totals:
+                    raise ValueError(f"duplicate system counter {event}")
+                value = int(row[0]) if row[0].isdigit() else float(row[0])
+                totals[event] = dict(value=value, unit=row[1],
+                                     coverage_percent=float(row[4]))
+        if totals.keys() != set(events) or any(v["coverage_percent"] <= 0 for v in totals.values()):
+            raise ValueError(f"missing system counters for {events}: {path.read_text()}")
 
 
 def check(case, reference, args, events):
@@ -81,6 +140,8 @@ def main():
     parser.add_argument("--case", action="append", help="select a named case (default: full Arena)")
     parser.add_argument("--jobs", type=int, default=1, help="number of independent checker processes")
     parser.add_argument("--events", default="", help="comma-separated perf hardware count events")
+    parser.add_argument("--system-events", default="",
+                        help="comma-separated system-wide perf events over the checker interval")
     parser.add_argument("--proof-threads", type=int, choices=range(1, 9), metavar="N",
                         help="number of proof workers per checker process")
     parser.add_argument("--single-pass", action="store_true", help="pass --single-pass to the checker")
@@ -102,10 +163,11 @@ def main():
         parser.error("unknown or duplicate case")
     cases = sorted((inputs[n] for n in names), key=lambda case: -case["size"])
     binary_hash = digest(args.checker)
-    start = monotonic()
-    with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        results = list(pool.map(lambda c: check(c, refs[c["name"]], args, events), cases))
-    elapsed = monotonic() - start
+    with system_counters(args.system_events.split(",") if args.system_events else []) as system:
+        start = monotonic()
+        with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+            results = list(pool.map(lambda c: check(c, refs[c["name"]], args, events), cases))
+        elapsed = monotonic() - start
     # Verify corpus identity after timing so the runner itself never warms inputs.
     verify = monotonic()
     for case in cases:
@@ -121,6 +183,8 @@ def main():
                    elapsed_seconds=elapsed, outcomes=Counter(r["outcome"] for r in results),
                    counts=counts, accounting_changed=sum(bool(r["accounting_changes"]) for r in results),
                    minimum_coverage_percent={e: min(r["coverage_percent"][e] for r in results) for e in events})
+    if system:
+        summary["system_counters"] = system
     if args.output:
         args.output.write_text(json.dumps({**summary, "results": results}, indent=2) + "\n")
     print(json.dumps(summary, indent=2))
