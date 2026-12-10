@@ -193,6 +193,25 @@ During the 249.85-second run the memory controller counted
 2,261.51 GiB read and 776.34 GiB written
 (9.05 and 3.11 GiB/s). These totals cover the socket during checking.
 
+Two counterbalanced pairs compared the two fixed declaration ranges per
+worker with a shared queue. The queue let a worker claim its next contiguous
+range after completing the previous one. Both builds used four proof workers
+per process, two checker processes, native code and tuned mimalloc. Each
+run freshly checked all 278 exports. The intervals are paired 95% Student
+intervals on log ratios. Each per-export time includes contention from the
+other checker process.
+
+| Input | Fixed ranges, mean s | Shared queue, mean s | Wall time change (95% CI) | Instruction change (95% CI) |
+| --- | ---: | ---: | ---: | ---: |
+| Cedar | 29.87 | 27.49 | −7.97% [−26.53%, +15.29%] | +0.113% [+0.106%, +0.119%] |
+| Mathlib | 245.93 | 247.58 | +0.67% [−1.04%, +2.41%] | +0.0082% [+0.0079%, +0.0086%] |
+| All 278 | 253.76 | 253.16 | −0.23% [−3.23%, +2.85%] | +0.1168% [+0.1166%, +0.1169%] |
+
+Across the suite, whole-socket read bandwidth changed by +0.45%
+[−14.03%, +17.38%] and write bandwidth by +0.40% [−6.09%, +7.34%].
+Both intervals span gains and losses. All four runs agreed with the
+published 162 accepts and 116 rejects and had 100% counter coverage.
+
 ## Native baseline
 
 The December 2026 run used the Intel Core i5-10210U, Rust 1.95.0, glibc 2.44
