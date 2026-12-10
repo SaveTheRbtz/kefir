@@ -17,26 +17,28 @@ T95 = (12.707, 4.303, 3.183, 2.777, 2.571, 2.447, 2.365, 2.307, 2.263, 2.229,
        2.080, 2.074, 2.069, 2.064, 2.060, 2.056, 2.052, 2.049, 2.046, 2.043)
 
 
-def interval(values):
+def sample(values):
     n = len(values)
-    if n < 2:
-        return None
     mean = fmean(values)
-    radius = T95[min(n - 1, len(T95)) - 1] * stdev(values) / sqrt(n)
-    return [mean - radius, mean + radius]
+    if n < 2:
+        return mean, None, None
+    sd = stdev(values, xbar=mean)
+    radius = T95[min(n - 1, len(T95)) - 1] * sd / sqrt(n)
+    return mean, sd, [mean - radius, mean + radius]
 
 
 def estimate(observations):
     before, after = zip(*observations)
     changes = [b - a for a, b in observations]
-    result = dict(baseline_mean=fmean(before), candidate_mean=fmean(after),
-                  baseline_sd=stdev(before) if len(before) > 1 else None,
-                  candidate_sd=stdev(after) if len(after) > 1 else None,
-                  difference=fmean(changes), difference_ci95=interval(changes))
+    baseline, baseline_sd, baseline_ci = sample(before)
+    candidate, candidate_sd, candidate_ci = sample(after)
+    difference, _, difference_ci = sample(changes)
+    result = dict(baseline_mean=baseline, baseline_sd=baseline_sd, baseline_mean_ci95=baseline_ci,
+                  candidate_mean=candidate, candidate_sd=candidate_sd, candidate_mean_ci95=candidate_ci,
+                  difference=difference, difference_ci95=difference_ci)
     if min(before) > 0 and min(after) > 0:
-        ratios = [log(b / a) for a, b in observations]
-        limits = interval(ratios)
-        result.update(change_percent=100 * expm1(fmean(ratios)),
+        log_ratio, _, limits = sample([log(b / a) for a, b in observations])
+        result.update(change_percent=100 * expm1(log_ratio),
                       change_percent_ci95=[100 * expm1(x) for x in limits] if limits else None)
     return result
 

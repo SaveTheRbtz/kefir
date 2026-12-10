@@ -21,8 +21,19 @@ def run(seconds, count=100, sha="build"):
 class VariationTests(unittest.TestCase):
     def test_one_pair_has_no_measured_interval(self):
         summary = summarize([(run(10), run(9))])
-        self.assertIsNone(summary["suite"]["elapsed_seconds"]["difference_ci95"])
+        wall = summary["suite"]["elapsed_seconds"]
+        for field in ("baseline_mean_ci95", "candidate_mean_ci95", "difference_ci95"):
+            self.assertIsNone(wall[field])
         self.assertIsNone(summary["by_case"]["first"]["seconds"]["change_percent_ci95"])
+
+    def test_absolute_means_retain_variation_shared_by_the_pair(self):
+        wall = estimate([(59, 58), (61, 60), (63, 62)])
+        self.assertEqual(wall["candidate_mean"], 60)
+        self.assertEqual(wall["difference_ci95"], [-1, -1])
+        for mean, key in [(61, "baseline_mean_ci95"), (60, "candidate_mean_ci95")]:
+            lo, hi = wall[key]
+            self.assertAlmostEqual(mean - lo, 4.969, places=3)
+            self.assertAlmostEqual(hi - mean, 4.969, places=3)
 
     def test_whole_runs_are_paired_and_rates_use_their_own_times(self):
         pairs = [(run(100), run(100 + d)) for d in (-10, 0, 10)]

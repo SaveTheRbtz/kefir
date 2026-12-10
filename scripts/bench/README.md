@@ -51,7 +51,10 @@ per-arm sample standard deviations, and approximate two-sided 95% intervals
 for the mean paired difference and the geometric mean percentage change.
 Intervals for counts per second use each trial's own elapsed time. With a
 single pair the interval is `null`. Counts that include zero have an
-absolute difference only.
+absolute difference only. To assess an elapsed-time target, use
+`suite.elapsed_seconds.candidate_mean_ci95`. This two-sided interval
+estimates the candidate's mean from the same timed runs. The paired
+difference answers how much the change saved.
 
 When several builds share a control, append `--also NAME CHECKER` for
 each extra build. For example, add `--also fat-lto target/fat-lto/kefir`
