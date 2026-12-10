@@ -230,15 +230,18 @@ impl Pending {
         // Adjacent declarations share source subterms and often access the
         // same library entries. Partition contiguous ranges using both the
         // original expression frontier and the declaration ordinal.
-        let mut boundaries = [0; crate::Run::MAX_PROOF_THREADS + 1];
+        // Give each lane an early range and a late range. Each lane still
+        // advances its declaration frontier monotonically in source order.
+        let parts = n * 2;
+        let mut boundaries = [0; crate::Run::MAX_PROOF_THREADS * 2 + 1];
         let last = self.jobs.last()?;
         let cost = |j: &Job| u128::from(j.expr_end) + u128::from(j.ordinal) * 32;
         let total = cost(last);
-        for (id, boundary) in boundaries[1..n].iter_mut().enumerate() {
-            let target = total * (id + 1) as u128 / n as u128;
+        for (id, boundary) in boundaries[1..parts].iter_mut().enumerate() {
+            let target = total * (id + 1) as u128 / parts as u128;
             *boundary = self.jobs.partition_point(|j| cost(j) < target);
         }
-        boundaries[n] = self.jobs.len();
+        boundaries[parts] = self.jobs.len();
         type ResultSlot = (crate::resource::Snapshot, Vec<u32>);
         let mut slots: [ResultSlot; crate::Run::MAX_PROOF_THREADS] =
             std::array::from_fn(|_| Default::default());
@@ -256,7 +259,16 @@ impl Pending {
                 *handle = std::thread::Builder::new()
                     .stack_size(kernel::CHECK_STACK)
                     .spawn_scoped(scope, move || {
-                        self.worker(boundaries[id]..boundaries[id + 1], env, syntax, budget)
+                        let late = parts - 1 - id;
+                        self.worker(
+                            [
+                                boundaries[id]..boundaries[id + 1],
+                                boundaries[late]..boundaries[late + 1],
+                            ],
+                            env,
+                            syntax,
+                            budget,
+                        )
                     })
                     .ok();
                 if handle.is_none() {
@@ -290,7 +302,7 @@ impl Pending {
         })?;
         b.reserve(capacity).ok()?;
         let checked = b.progress().checked_declarations;
-        let completed = self.repair(workers, &boundaries[..=n], env, decoder, policy, b);
+        let completed = self.repair(workers, &boundaries[..=parts], env, decoder, policy, b);
         b.checked_declarations(checked);
         b.release(capacity).ok()?;
         completed
@@ -305,12 +317,14 @@ impl Pending {
         b: &mut Budget,
     ) -> Option<bool> {
         let mut env = Environment::default();
-        let mut id = workers.len() - 1;
+        let last_part = boundaries.len() - 2;
+        let mut part = last_part;
         for (index, job) in self.jobs.iter().enumerate().rev() {
-            while id > 0 && index < boundaries[id] {
-                id -= 1;
+            while part > 0 && index < boundaries[part] {
+                part -= 1;
             }
-            let last = &mut workers[id].1;
+            let owner = part.min(last_part - part);
+            let last = &mut workers[owner].1;
             if last.last().copied() != Some(u32::try_from(index).ok()?) {
                 continue;
             }
@@ -347,7 +361,7 @@ impl Pending {
     }
     fn worker(
         &self,
-        range: std::ops::Range<usize>,
+        ranges: [std::ops::Range<usize>; 2],
         source: &Environment,
         syntax: (&Names, &Levels, &Expressions),
         mut b: Budget,
@@ -360,7 +374,7 @@ impl Pending {
         let mut lane = kernel::Lane::default();
         lane.set_stack_base(&anchor);
         let mut missed = Vec::new();
-        for index in range {
+        for index in ranges.into_iter().flatten() {
             let job = &self.jobs[index];
             let authority = self.authorities.get(job.authority as usize)?;
             let universes = self.universes.get(job.universes as usize)?;
