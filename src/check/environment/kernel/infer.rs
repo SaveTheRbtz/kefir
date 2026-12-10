@@ -80,6 +80,9 @@ impl<'e, 'w> Kernel<'e, 'w> {
         result
     }
     pub(super) fn sort_of(&mut self, ty: u32) -> R<LevelId> {
+        if let Val::Sort(l) = self.vals[ty as usize] {
+            return Ok(l);
+        }
         let w = self.whnf(ty)?;
         match self.vals[w as usize] {
             Val::Sort(l) => Ok(l),
@@ -87,6 +90,12 @@ impl<'e, 'w> Kernel<'e, 'w> {
         }
     }
     pub(super) fn pi_like(&mut self, ty: u32) -> R<u32> {
+        if matches!(
+            self.vals[ty as usize],
+            Val::Pi(_) | Val::LamTy(_) | Val::Arrow { .. }
+        ) {
+            return Ok(ty);
+        }
         let w = self.whnf(ty)?;
         match self.vals[w as usize] {
             Val::Pi(_) | Val::LamTy(_) | Val::Arrow { .. } => Ok(w),
