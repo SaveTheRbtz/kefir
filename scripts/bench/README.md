@@ -310,6 +310,26 @@ Across the suite, whole-socket read bandwidth changed by +0.45%
 Both intervals span gains and losses. All four runs agreed with the
 published 162 accepts and 116 rejects and had 100% counter coverage.
 
+With eight proof workers, a second experiment used two bounded Crossbeam
+queues. Workers claimed a pair of original proof ranges from the first
+queue. A worker that found the queue empty could retry a range's unresolved
+declarations from the second queue. Each pair kept its own evaluator state.
+The control assigned the same ranges directly. Both checkers used native
+fat-LTO PGO and tuned mimalloc on the i5-10210U.
+
+| Input | Matched pairs | Fixed ranges, mean s | Two queues, mean s | Wall change (95% CI) | Instruction change (95% CI) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Init and grind-ring-5 | 4 | 5.144 | 5.307 | +3.05% [−3.87%, +10.48%] | +0.481% [+0.478%, +0.483%] |
+| All 278 exports | 2 | 234.995 | 235.937 | +0.40% [−4.81%, +5.89%] | +0.3463% [+0.3461%, +0.3465%] |
+
+Batch size mattered in a separate dispatch test with 262,144 items and
+eight consumers. A shared queue delivering one item per claim took 7.69
+times the dispatch time of static assignment (95% CI 4.00–14.77). With
+256 items per packet the ratio was 1.34 (1.01–1.79). Per-worker deques
+stealing up to eight of those packets at once gave a ratio of 1.06
+(0.81–1.38). Each of the eight matched blocks checked that every packet
+was consumed once. [Crossbeam ArrayQueue](https://docs.rs/crossbeam-queue/0.3.14/crossbeam_queue/struct.ArrayQueue.html) · [Crossbeam batch stealing](https://docs.rs/crossbeam-deque/0.8.8/crossbeam_deque/struct.Stealer.html#method.steal_batch_with_limit_and_pop)
+
 For cache-line contention on the i5-10210U, collect
 `--events instructions:u,mem_inst_retired.lock_loads:u,mem_load_l3_hit_retired.xsnp_hitm:u`.
 The `counts_per_1000_instructions` field gives locked loads and loads that hit
