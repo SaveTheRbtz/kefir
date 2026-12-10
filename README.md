@@ -145,8 +145,9 @@ IN=path/to/export.ndjson ./target/pgo/kefir --single-pass
 ```
 
 The generated workload exercises dependent functions, universe instantiation,
-proof comparison and rejection. For training on your own exports, pass their
-paths to `scripts/pgo/build.sh`. The script builds for the current CPU and
+finite inductives and their recursors, proof comparison and rejection. To train
+on your own exports, pass their paths to `scripts/pgo/build.sh`. The script
+builds for the current CPU and
 writes the checker to `target/pgo/kefir` (under `CARGO_TARGET_DIR` when set).
 `KEFIR_PGO_FEATURES` selects Cargo features for both build stages and defaults
 to the standard feature set. To select a training axiom policy, pass the CLI's

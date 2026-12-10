@@ -21,8 +21,10 @@ class Export:
 
     @cache
     def name(self, text):
+        parent, _, component = text.rpartition(".")
+        prefix = self.name(parent) if parent else 0
         index = next(self.names)
-        self.emit({"in": index, "str": {"pre": 0, "str": text}})
+        self.emit({"in": index, "str": {"pre": prefix, "str": component}})
         return index
 
     @cache
@@ -149,6 +151,66 @@ def conversions(export, rounds):
         declare("thm", f"reverseTwice{i}", bind(binders, statement), bind(binders, double, lam), params=("u",))
 
 
+def finite_conversions(export, rounds):
+    """Check dependent elimination and reduction for a generated two-point type."""
+    lower, name, declare = export.lower, export.name, export.declare
+    one = export.level("succ", 0)
+    data = export.write_expression("sort", one)
+    prop = export.write_expression("sort", 0)
+    u = export.level("param", name("u"))
+    sort_u = export.write_expression("sort", u)
+    family = "Switch"
+    low, high = "Switch.low", "Switch.high"
+    recursor = "Switch.rec"
+    motive = pi("s", family, sort_u)
+    branches = [("motive", motive), ("lo", app("motive", low)), ("hi", app("motive", high))]
+
+    def bind(frames, body, binder):
+        for arg, domain in reversed(frames):
+            body = binder(arg, domain, body)
+        return body
+
+    signature = bind(branches, pi("s", family, app("motive", "s")), pi)
+    family_name = name(family)
+    ctors = [name(low), name(high)]
+    type_row = dict(name=family_name, levelParams=[], type=data, numParams=0, numIndices=0,
+                    all=[family_name], ctors=ctors, numNested=0, isRec=False, isUnsafe=False,
+                    isReflexive=False)
+    constructors = [dict(name=c, levelParams=[], type=lower(family), induct=family_name,
+                         cidx=i, numParams=0, numFields=0, isUnsafe=False)
+                    for i, c in enumerate(ctors)]
+    rules = [dict(ctor=c, nfields=0, rhs=lower(bind(branches, branch, lam)))
+             for c, branch in zip(ctors, ("lo", "hi"))]
+    rec = dict(name=name(recursor), levelParams=[name("u")], type=lower(signature),
+               all=[family_name], numParams=0, numIndices=0, numMotives=1, numMinors=2,
+               rules=rules, k=False, isUnsafe=False)
+    export.emit({"inductive": dict(types=[type_row], ctors=constructors, recs=[rec])})
+    data_rec = export.write_expression("const", name(recursor), (one,))
+    proof_rec = export.write_expression("const", name(recursor), (0,))
+    pred = "switchProperty"
+    declare("axiom", pred, pi("s", family, prop))
+    declare("axiom", "atLow", app(pred, low))
+    declare("axiom", "atHigh", app(pred, high))
+    function = pi("s", family, family)
+    constant_motive = lam("s", family, family)
+    declare("def", "flipSwitch", function, lam("s", family, app(data_rec, constant_motive, high, low, "s")))
+    for i in range(rounds):
+        path = f"switchPath{i}"
+        term = "s"
+        length = 1 + i % 6
+        for _ in range(length):
+            term = app("flipSwitch", term)
+        declare("def", path, function, lam("s", family, term), height=2 + i % 8)
+        start = (low, high)[i % 2]
+        finish = ("atLow", "atHigh")[(i + length) % 2]
+        declare("thm", f"switchEndpoint{i}", app(pred, app(path, start)), finish)
+        motive = lam("s", family, app(pred, app(path, "s")))
+        lo = ("atLow", "atHigh")[length % 2]
+        hi = ("atHigh", "atLow")[length % 2]
+        decide = lam("s", family, app(proof_rec, motive, lo, hi, "s"))
+        declare("thm", f"switchAll{i}", pi("s", family, app(pred, app(path, "s"))), decide)
+
+
 def generate(output, rounds, invalid):
     export = Export(output)
     declare = export.declare
@@ -209,6 +271,7 @@ def generate(output, rounds, invalid):
         declare("thm", f"proof{i}", proof_type, lam("P", prop, lam("h", "P", proof)))
 
     conversions(export, rounds)
+    finite_conversions(export, max(1, rounds // 2))
 
     if invalid:
         # Carrier is a type in Type and cannot serve as a theorem statement.
