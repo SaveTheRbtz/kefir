@@ -81,6 +81,9 @@ or pass `--pair before.json after.json` once per measured pair. Supply each
 observation once. Keep hardware, allocator, affinity, flags and counter
 sets consistent within each arm. Earlier reports may omit host metadata.
 Pass `--arm fat-lto` to reanalyze that named candidate from a saved batch.
+For successive builds in the same batch, pass both names, for example
+`--reference-arm finite --arm fat-lto`. The estimate uses their measured
+ratio within each block and includes a confidence interval for that change.
 
 Three full runs of the same eight-worker PGO checker at `5b3eac3`
 used two concurrent processes on CPUs 0–7 with tuned mimalloc. The

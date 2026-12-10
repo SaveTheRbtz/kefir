@@ -1,3 +1,4 @@
+import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -5,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import arena
+import variation
 from variation import estimate, summarize
 
 
@@ -55,6 +57,25 @@ class VariationTests(unittest.TestCase):
         baseline = dict(run(10), run_id="baseline")
         with self.assertRaises(ValueError):
             summarize([(baseline, run(9)), (baseline, run(11))])
+
+    def test_compare_two_named_builds_from_the_same_blocks(self):
+        with TemporaryDirectory() as tmp:
+            batch = Path(tmp) / "batch.json"
+            output = Path(tmp) / "comparison.json"
+            trials = [dict(finite=run(40, sha="first"), lto=run(38, sha="second")),
+                      dict(finite=run(20, sha="first"), lto=run(19, sha="second"))]
+            batch.write_text(json.dumps({"trials": trials}))
+            args = ["variation.py", "--batch", str(batch), "--reference-arm", "finite",
+                    "--arm", "lto", "--output", str(output)]
+            with patch("sys.argv", args), patch("builtins.print"):
+                variation.main()
+            measured = json.loads(output.read_text())
+        self.assertEqual(measured["pairs"], 2)
+        self.assertEqual(measured["baseline"]["checker_sha256"], "first")
+        elapsed = measured["suite"]["elapsed_seconds"]
+        self.assertEqual((elapsed["baseline_mean"], elapsed["candidate_mean"]), (30, 28.5))
+        for limit in elapsed["change_percent_ci95"]:
+            self.assertAlmostEqual(limit, -5)
 
     def test_extra_candidates_share_one_fresh_control_per_block(self):
         with TemporaryDirectory() as tmp:

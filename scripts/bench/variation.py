@@ -121,13 +121,16 @@ def main():
                         help="one independently measured baseline and candidate report")
     parser.add_argument("--batch", type=Path, action="append", default=[],
                         help="include all trials from a saved paired Arena run")
-    parser.add_argument("--arm", default="candidate", help="candidate name to select in each saved batch")
+    parser.add_argument("--reference-arm", default="baseline", help="reference run in each saved batch")
+    parser.add_argument("--arm", default="candidate", help="run to compare with the reference in each batch")
     parser.add_argument("--output", type=Path, help="include all per-case estimates in this JSON file")
     args = parser.parse_args()
     if not (args.batch or args.pair):
         parser.error("supply --pair or --batch")
-    if args.arm in ("baseline", "order") or (args.arm != "candidate" and not args.batch):
-        parser.error("--arm selects a candidate in a saved batch")
+    if args.reference_arm == args.arm:
+        parser.error("select two distinct runs for the comparison")
+    if not args.batch and (args.reference_arm, args.arm) != ("baseline", "candidate"):
+        parser.error("--reference-arm and --arm select runs from --batch")
     paths = [p.resolve() for p in args.batch] + [p.resolve() for pair in args.pair for p in pair]
     if len(set(paths)) != len(paths):
         parser.error("each observation needs a separate run report")
@@ -144,7 +147,11 @@ def main():
         trials = json.loads(path.read_bytes())["trials"]
         if not trials:
             parser.error(f"{path} contains no paired trials")
-        pairs.extend((identify(t["baseline"]), identify(t[args.arm])) for t in trials)
+        for trial in trials:
+            for name in (args.reference_arm, args.arm):
+                if not isinstance(trial.get(name), dict):
+                    parser.error(f"{path} has no run named {name!r} in a trial")
+            pairs.append((identify(trial[args.reference_arm]), identify(trial[args.arm])))
     summary = summarize(pairs)
     if args.output:
         args.output.write_text(json.dumps(summary, indent=2) + "\n")
