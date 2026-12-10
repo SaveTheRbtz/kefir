@@ -77,9 +77,10 @@ answers mean, and how it computes.
   evaluating the same term in the same environment. This evaluator only ever
   confirms; when it cannot finish, the declaration is re-checked by a separate
   substitution-based checker, which can also reject.
-- **Variables under binders are reused.** Going under a binder, the evaluator
-  names the new variable by its type and binder depth, so the same binder met
-  again yields the same variable and the work done under it is found again.
+- **Variables under binders are reused.** In a shallow ordinary scope, the
+  evaluator names a new variable by its type and the number of open binders
+  of that same type. Adding a binder of another type preserves the identities
+  used by cached judgments. Deeper or specialized scopes use absolute depths.
 - **Proof arguments are not compared.** When two applications of the same
   function are compared, an argument whose type is a proposition is skipped,
   since any two proofs of a proposition are equal. Which arguments are proofs

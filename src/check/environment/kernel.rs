@@ -14,11 +14,11 @@
 //! is immutable; copied generated levels replay exact slots only at a matching
 //! source frontier. No generated expression syntax is published.
 //! Value identity implies equal denotation: values are immutable apart from a
-//! thunk's redirection to its own value. Binder locals are canonical by
-//! (type value, binder depth); binders open together have distinct depths, so
-//! every cache keyed by value ids is sound for that exact graph (,
-//! invariants). Universe substitution creates level nodes in the session's
-//! level store, which the enclosing declaration session rolls back.
+//! thunk's redirection to its own value. Simultaneously open binders have
+//! distinct local IDs. In ordinary shallow scopes, a type's successive
+//! binders receive successive ranks. In other scopes they use absolute
+//! depths in a separate key range. Universe substitution creates nodes in the
+//! session's level store, which the enclosing declaration session rolls back.
 use super::constant_use::{ConstantUse, UseError};
 use super::{
     Environment, Formation, NullaryRule, QuotientRole, SignatureKind, StoredKind, TypeSource,
@@ -694,6 +694,7 @@ pub(crate) struct Kernel<'e, 'w> {
     val_index: Lossy<(u32, u32, u32, u32, u32), u32>,
     cell_index: Lossy<(u32, u32, u32), u32>,
     lexical: source_judgments::Lexical,
+    // Types of currently open binders, outermost first.
     binders: Vec<u32>,
     markers: u32,
     marker_vals: Map<u32, u32>,

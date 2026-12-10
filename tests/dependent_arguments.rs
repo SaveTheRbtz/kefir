@@ -49,3 +49,54 @@ fn dependent_argument_uses_the_checked_bound_variable() {
         assert_eq!(result, expected, "{}", String::from_utf8_lossy(&report));
     }
 }
+
+#[test]
+fn weakening_preserves_distinct_dependent_arguments_at_the_rank_cutoff() {
+    use std::fmt::Write;
+    for outer in [3, 7, 8, 31, 32, 127, 128, 129] {
+        for (swapped, expected) in [(false, Outcome::Accept), (true, Outcome::Reject)] {
+            // First check the original proof, then reuse its source under
+            // additional binders. The second proof still distinguishes x and y.
+            let mut input = INPUT.replace("INDEX", "5");
+            input.push_str(r#"{"in":7,"str":{"pre":0,"str":"weakened"}}"#);
+            input.push('\n');
+            let mut next = 21;
+            let mut append = |tag: &str, data: serde_json::Value| {
+                let id = next;
+                next += 1;
+                writeln!(input, "{}", serde_json::json!({"ie": id, (tag): data})).unwrap();
+                id
+            };
+            let binder = |domain, body| serde_json::json!({"binderInfo":"default", "name":0, "type":domain, "body":body});
+            let mut value = 18;
+            let mut ty = 20;
+            if swapped {
+                let wrong = append("app", serde_json::json!({"fn":10, "arg":4}));
+                let body = append("app", serde_json::json!({"fn":14, "arg":wrong}));
+                let inner = append("lam", binder(2, body));
+                value = append("lam", binder(2, inner));
+            }
+            for i in 0..outer {
+                let domain = if i % 2 == 0 { 2 } else { 3 };
+                value = append("lam", binder(domain, value));
+                ty = append("forallE", binder(domain, ty));
+            }
+            writeln!(
+                input,
+                "{}",
+                serde_json::json!({"thm": {
+                    "all":[7], "levelParams":[], "name":7, "type":ty, "value":value
+                }})
+            )
+            .unwrap();
+            let mut report = Vec::new();
+            let result = Run::new(false).check(&mut Cursor::new(input), &mut report);
+            assert_eq!(
+                result,
+                expected,
+                "outer={outer}, {swapped}: {}",
+                String::from_utf8_lossy(&report)
+            );
+        }
+    }
+}

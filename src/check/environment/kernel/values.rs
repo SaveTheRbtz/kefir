@@ -8,6 +8,45 @@ pub(super) enum NeutralHead {
     Constant(u32, u32),
 }
 
+#[inline]
+fn binder_rank(active: &[u32], ty: u32) -> u32 {
+    #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+    let (count, rest) = {
+        use std::arch::x86_64::{
+            _mm256_castsi256_ps, _mm256_cmpeq_epi32, _mm256_loadu_si256, _mm256_movemask_ps,
+            _mm256_set1_epi32,
+        };
+        let mut count = 0u32;
+        let (blocks, tail) = active.as_chunks::<8>();
+        // SAFETY: each complete block holds eight u32s; AVX2 is enabled
+        // on this build target. The unaligned load has no alignment premise.
+        unsafe {
+            let needle = _mm256_set1_epi32(ty as i32);
+            for block in blocks {
+                let lanes = _mm256_loadu_si256(block.as_ptr().cast());
+                let equal = _mm256_cmpeq_epi32(lanes, needle);
+                count += (_mm256_movemask_ps(_mm256_castsi256_ps(equal)) as u32).count_ones();
+            }
+        }
+        (count, tail)
+    };
+    #[cfg(not(all(target_arch = "x86_64", target_feature = "avx2")))]
+    let (count, rest) = (0u32, active);
+    count + rest.iter().filter(|&&v| v == ty).count() as u32
+}
+
+#[cfg(test)]
+#[test]
+fn binder_rank_counts_each_lane_and_tail() {
+    let active: [u32; 128] = std::array::from_fn(|i| [0, 17, u32::MAX][i % 3]);
+    for length in 0..=active.len() {
+        for key in [0, 17, u32::MAX, 9] {
+            let expected = active[..length].iter().filter(|&&ty| ty == key).count();
+            assert_eq!(binder_rank(&active[..length], key), expected as u32);
+        }
+    }
+}
+
 impl<'e, 'w> Kernel<'e, 'w> {
     /// Structural key of a value form; thunks and redirections are not interned.
     fn intern_key(&self, v: &Val) -> Option<ValueKey> {
@@ -682,13 +721,27 @@ impl<'e, 'w> Kernel<'e, 'w> {
         }
         result
     }
-    /// Open a binder: the local for (`ty`, current binder depth), a de Bruijn
-    /// level. Binders open at the same time have distinct depths, so they never
-    /// share a variable; a local's type mentions only shallower locals, so
-    /// equal keys denote the same context position, and every value and cache
-    /// entry built under it is shared by all scopes that reach that position.
+    /// Locals of one exact type are numbered by how many binders of that
+    /// type are already open. Weakening by unrelated types preserves identity.
+    /// Every active local of this type was opened at a strictly smaller count.
+    /// Deep and non-ordinary scopes use a disjoint range of absolute depths.
     pub(super) fn open_local(&mut self, ty: u32) -> R<u32> {
-        let top = self.binders.len() as u32;
+        const DEPTH_KEY: u32 = 1 << 31;
+        let depth = self.binders.len();
+        let top = if depth <= 128
+            && self.checked_context.is_none()
+            && self.formation.is_none()
+            && self.markers == 0
+        {
+            self.b.charge_work(depth as u64)?;
+            binder_rank(&self.binders, ty)
+        } else {
+            let level = u32::try_from(depth).map_err(|_| ResourceError::Counter)?;
+            if level & DEPTH_KEY != 0 {
+                return no();
+            }
+            DEPTH_KEY | level
+        };
         let x = match self.local_index.get(&(ty, top)) {
             Some(&x) => x,
             None => {
@@ -706,7 +759,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
         // The binder stack shrinks as binders close, so it is a temporary
         // bounded by the nesting depth limit, not a charged store.
         spare(&mut self.binders, 1)?;
-        self.binders.push(x);
+        self.binders.push(ty);
         Ok(x)
     }
     pub(super) fn close_local(&mut self) {
