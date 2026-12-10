@@ -1437,6 +1437,19 @@ fn attempt(
         if checked_alias && request.kind == Kind::Definition {
             return Ok(());
         }
+        if retain
+            && request.kind == Kind::Theorem
+            && alias_source.is_none()
+            && request.all == [request.name]
+            && let Some(value) = request.value
+            && let Some(level) = k.joint_telescope(request.ty, value, 0, 0)?
+        {
+            if !k.is_zero(level)? {
+                return no();
+            }
+            checked_original_judgment = true;
+            return Ok(());
+        }
         if !checked_alias {
             let tt = k.infer(request.ty, 0, 0, true)?;
             let s = k.sort_of(tt)?;
