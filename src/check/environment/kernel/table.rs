@@ -3,42 +3,68 @@
 use super::*;
 
 #[inline]
-fn mix2(h: u64, x: u32) -> u64 {
-    (h ^ u64::from(x))
-        .wrapping_mul(0x9e37_79b9_7f4a_7c15)
-        .rotate_left(29)
+fn hash_words<const N: usize>(words: [u32; N]) -> u64 {
+    #[cfg(all(
+        feature = "short-graph-hash",
+        target_arch = "x86_64",
+        target_feature = "sse4.2"
+    ))]
+    {
+        use std::arch::x86_64::{_mm_crc32_u32, _mm_crc32_u64};
+        let mut hash = 0x243f_6a88u64;
+        let (pairs, last) = words.as_chunks::<2>();
+        // SAFETY: the native target enables SSE4.2.
+        unsafe {
+            for &[lo, hi] in pairs {
+                hash = _mm_crc32_u64(hash, u64::from(lo) | (u64::from(hi) << 32));
+            }
+            if let &[word] = last {
+                hash = u64::from(_mm_crc32_u32(hash as u32, word));
+            }
+        }
+        hash
+    }
+    #[cfg(not(all(
+        feature = "short-graph-hash",
+        target_arch = "x86_64",
+        target_feature = "sse4.2"
+    )))]
+    {
+        words.into_iter().fold(0x243f_6a88u64, |h, x| {
+            (h ^ u64::from(x))
+                .wrapping_mul(0x9e37_79b9_7f4a_7c15)
+                .rotate_left(29)
+        })
+    }
 }
-
 impl LossyKey for EnvKey {
     #[inline]
     fn mix(&self) -> u64 {
-        (self.parent, self.val, NONE).mix()
+        hash_words([self.parent, self.val, NONE])
     }
 }
 impl LossyKey for (u32, u32) {
     #[inline]
     fn mix(&self) -> u64 {
-        mix2(mix2(0x243f_6a88, self.0), self.1)
+        hash_words([self.0, self.1])
     }
 }
 impl LossyKey for (u32, u32, u32) {
     #[inline]
     fn mix(&self) -> u64 {
-        mix2(mix2(mix2(0x243f_6a88, self.0), self.1), self.2)
+        hash_words([self.0, self.1, self.2])
     }
 }
 impl LossyKey for (u32, u32, u32, u32, u32, u32) {
     #[inline]
     fn mix(&self) -> u64 {
-        let h = mix2(mix2(mix2(0x243f_6a88, self.0), self.1), self.2);
-        mix2(mix2(mix2(h, self.3), self.4), self.5)
+        hash_words([self.0, self.1, self.2, self.3, self.4, self.5])
     }
 }
 impl LossyKey for (u32, u32, u32, u32, u32) {
     #[inline]
     fn mix(&self) -> u64 {
-        let h = mix2(mix2(mix2(0x243f_6a88, self.0), self.1), self.2);
-        mix2(mix2(h, self.3), self.4)
+        hash_words([self.0, self.1, self.2, self.3, self.4])
     }
 }
 impl<K: LossyKey, V: Copy> Default for Lossy<K, V> {
@@ -264,6 +290,24 @@ impl Exact {
         [x ^ (x >> 16), instance, first, second]
     }
 
+    #[cfg(all(
+        feature = "short-graph-hash",
+        target_arch = "x86_64",
+        target_feature = "sse4.2"
+    ))]
+    #[inline]
+    fn salt(instance: u32, first: u32, second: u32) -> u32 {
+        // Instance seeds the CRC and both binding words form one operand.
+        // The reversible expression permutation still retains the complete key.
+        let bindings = u64::from(first) | (u64::from(second) << 32);
+        // SAFETY: this native target requires SSE4.2.
+        unsafe { std::arch::x86_64::_mm_crc32_u64(u64::from(instance), bindings) as u32 }
+    }
+    #[cfg(not(all(
+        feature = "short-graph-hash",
+        target_arch = "x86_64",
+        target_feature = "sse4.2"
+    )))]
     #[inline]
     fn salt(instance: u32, first: u32, second: u32) -> u32 {
         let bindings = (u64::from(second) << 32) | u64::from(first);

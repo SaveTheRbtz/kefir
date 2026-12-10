@@ -114,13 +114,13 @@ where
         self.reset();
     }
 }
-/// Keys of lossy tables: small tuples of u32, hashed by one multiply chain.
+/// Lossy table hashes select a bucket. A hit still compares the entire key.
 trait LossyKey: Copy + Eq {
     fn mix(&self) -> u64;
 }
 // Only the untyped env_lossy branch owns this key: its omitted ty is NONE.
 // Equality therefore matches the legacy (parent, val, NONE) domain exactly.
-// Keep the third hash word so placement and growth winners remain unchanged.
+// The third word preserves the tuple representation used by this table.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 struct EnvKey {
     parent: u32,

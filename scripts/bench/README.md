@@ -29,7 +29,10 @@ Build with `--features short-graph-hash` to use a shorter integer hash in
 the evaluator’s exact maps. In a two-worker full Arena run this reduced
 instructions by 1.76% and increased L2 fills by 12.11%. Same-core Cedar
 repeats measured 1.78% fewer instructions and 5.11% more L2 fills. The
-default uses the original hash.
+default uses the original hash. On SSE4.2 targets this feature also uses
+CRC32C for evaluator tuple keys. In a separate 278-export A/B run this
+removed 30.40 billion retired instructions (1.08%), including 16.87
+billion on Mathlib. Every hash hit requires exact key equality.
 
 ## Evaluator memory budget
 
