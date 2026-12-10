@@ -247,35 +247,32 @@ impl Expressions {
     }
 }
 impl Map {
-    /// Mark a handle as scheduled in this call's discovery set.
-    #[inline(always)]
-    fn discover(&mut self, a: u32, budget: &mut Budget) -> Result<bool, ResourceError> {
+    /// One exact set bit per scheduled handle, grouped in the same word
+    /// as its 31 neighbours. A word is keyed by its full block index.
+    fn discover(&mut self, id: u32, budget: &mut Budget) -> Result<bool, ResourceError> {
+        let a = id >> 5;
+        let bit = 1u32 << (id & 31);
         if !self.entries.is_empty() {
             let key = Entry {
                 a,
                 hash: Self::hash(a),
-                value: 0,
+                value: bit,
             };
-            let slot = Self::position(&self.entries, key, budget)?;
-            if self.entries[slot].hash != 0 {
-                return Ok(false);
+            let index = Self::position(&self.entries, key, budget)?;
+            let can_insert = self.used < self.entries.len() / 4 * 3;
+            let word = &mut self.entries[index];
+            if word.hash != 0 {
+                let fresh = word.value & bit == 0;
+                word.value |= bit;
+                return Ok(fresh);
             }
-            if self.used < self.entries.len() / 4 * 3 {
-                // No mutation or growth separates lookup and insertion. Both
-                // searches visit the same linear run, including its vacant end.
-                // Replay the insertion's unit charges before publishing the key.
-                let mask = self.entries.len() - 1;
-                let home = key.hash as usize & mask;
-                let distance = slot.wrapping_sub(home) & mask;
-                for _ in 0..=distance {
-                    budget.charge_work(1)?;
-                }
+            if can_insert {
+                *word = key;
                 self.used += 1;
-                self.entries[slot] = key;
                 return Ok(true);
             }
         }
-        self.insert(a, 0, budget)?;
+        self.insert(a, bit, budget)?;
         Ok(true)
     }
 }
