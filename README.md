@@ -140,12 +140,15 @@ Run it from the repository root.
 
 ```sh
 rustup component add llvm-tools-preview
-KEFIR_PGO_FEATURES=short-graph-hash,large-graph-cache scripts/pgo/build.sh --synthetic
-IN=path/to/export.ndjson ./target/pgo/kefir --single-pass
+KEFIR_PGO_PROOF_THREADS=8 KEFIR_PGO_FEATURES=short-graph-hash,large-graph-cache \
+  scripts/pgo/build.sh --synthetic
+IN=path/to/export.ndjson ./target/pgo/kefir --single-pass --proof-threads=8
 ```
 
 The generated workload exercises dependent functions, universe instantiation,
-finite inductives and their recursors, proof comparison and rejection. To train
+finite inductives and their recursors, proof comparison and rejection. The
+command trains the serial and eight-worker paths on the same generated inputs.
+The default training setting uses just the serial path. To train
 on your own exports, pass their paths to `scripts/pgo/build.sh`. The script
 builds for the current CPU and
 writes the checker to `target/pgo/kefir` (under `CARGO_TARGET_DIR` when set).
