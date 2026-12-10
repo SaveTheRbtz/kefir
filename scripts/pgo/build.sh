@@ -49,8 +49,12 @@ trap 'exit 1' HUP INT TERM
 # Encoded flags preserve spaces in the profile path. An explicit host target
 # applies instrumentation to the checker and its dependencies only.
 separator=$(printf '\037')
+cpu_flags="-Ctarget-cpu=${KEFIR_PGO_TARGET_CPU:-native}"
+if [ -n "${KEFIR_PGO_TUNE_CPU:-}" ]; then
+    cpu_flags="${cpu_flags}${separator}-Ztune-cpu=$KEFIR_PGO_TUNE_CPU"
+fi
 build() {
-    CARGO_ENCODED_RUSTFLAGS="-Ctarget-cpu=native${separator}$1" \
+    CARGO_ENCODED_RUSTFLAGS="${cpu_flags}${separator}$1" \
         cargo build --release --locked --target "$host" --target-dir "$work" \
             --features "${KEFIR_PGO_FEATURES:-}"
 }

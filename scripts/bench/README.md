@@ -222,6 +222,37 @@ and 1,393.527B instructions respectively. Both runs used the same generated
 inputs, native release features, two checker processes and tuned mimalloc.
 Their verdicts, diagnostics and resource accounting matched on every export.
 
+### Compiler and CPU selection
+
+`KEFIR_PGO_TARGET_CPU` selects the instruction set for both PGO passes.
+Its default is `native`. Use `rustc --print target-cpus` to list targets.
+On nightly, `KEFIR_PGO_TUNE_CPU` selects the processor used for instruction
+scheduling. For example, the tested pair was `x86-64-v3` and `skylake` on
+`nightly-2026-12-10`. The training host must support the selected instruction
+set. [rustc target CPU](https://doc.rust-lang.org/rustc/codegen-options/index.html#target-cpu) · [nightly CPU tuning](https://doc.rust-lang.org/nightly/unstable-book/compiler-flags/tune-cpu.html)
+
+The following command reproduces the native Rust 1.100.1 level-2 build
+configuration used on the i5-10210U. Install its `llvm-tools-preview`
+component alongside the toolchain.
+
+```sh
+RUSTUP_TOOLCHAIN=1.100.1 CARGO_PROFILE_RELEASE_OPT_LEVEL=2 \
+  KEFIR_PGO_PROOF_THREADS=8 KEFIR_PGO_FEATURES=short-graph-hash,large-graph-cache \
+  sh scripts/pgo/build.sh --synthetic
+```
+
+At checker revision `45c862d`, each compiler trained on the generated inputs
+with fat LTO and one codegen unit. Changes below are relative to native Rust
+1.95.0 at level 3, with paired 95% intervals. Local measurements used four
+blocks of Init and grind-ring-5. The full Arena used two counterbalanced
+blocks of all 278 exports, two checker processes and eight proof workers.
+Each full run matched all 162 accepts and 116 rejects.
+
+| Native build | Local retired instructions | Full retired instructions | Full elapsed time |
+| --- | ---: | ---: | ---: |
+| 1.100.1 level 3 | +0.243% [+0.237, +0.249] | +0.024% [+0.023, +0.025] | +0.09% [−0.46, +0.64] |
+| 1.100.1 level 2 | −0.226% [−0.232, −0.220] | −0.411% [−0.414, −0.407] | −1.21% [−3.64, +1.28] |
+
 ## Proof workers and SMT
 
 The Core i5-10210U has four physical cores and two hardware threads per
