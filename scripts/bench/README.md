@@ -101,6 +101,24 @@ For successive builds in the same batch, pass both names, for example
 `--reference-arm finite --arm fat-lto`. The estimate uses their measured
 ratio within each block and includes a confidence interval for that change.
 
+An executable used in several campaigns can contribute more observations
+to its absolute time, instruction and bandwidth estimates. Select its arm
+in each batch, even when the other checkers in those batches differ.
+
+```sh
+python3 scripts/bench/variation.py \
+  --repeat-arm candidate target/first-batch.json \
+  --repeat-arm baseline target/second-batch.json
+```
+
+Add `--run path/to/run.json` for a standalone observation. The executable
+hash, checker settings, reported environment, export order and counters
+must agree. Older reports list any missing configuration fields in
+`unrecorded_settings`. Check those settings against the launch records
+before interpreting a pooled interval. Supply each independent run once.
+The 95% interval for absolute time is `suite.elapsed_seconds.mean_ci95`.
+Estimating the effect of a change still uses both builds from each matched block.
+
 Three full runs of the same eight-worker PGO checker at `5b3eac3`
 used two concurrent processes on CPUs 0–7 with tuned mimalloc. The
 following values are means ± sample standard deviations across those runs.

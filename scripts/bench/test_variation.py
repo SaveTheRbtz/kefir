@@ -85,6 +85,40 @@ class VariationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             summarize([(baseline, run(9)), (baseline, run(11))])
 
+    def test_absolute_repeats_pool_the_same_binary_across_batches(self):
+        with TemporaryDirectory() as tmp:
+            first, second, single, out = [Path(tmp) / n for n in ("first", "second", "single", "out")]
+            first.write_text(json.dumps({"trials": [{"candidate": run(9)}, {"candidate": run(11)}]}))
+            second.write_text(json.dumps({"trials": [{"baseline": run(10)}]}))
+            single.write_text(json.dumps(run(12)))
+            args = ["variation.py", "--repeat-arm", "candidate", str(first),
+                    "--repeat-arm", "baseline", str(second), "--run", str(single), "--output", str(out)]
+            with patch("sys.argv", args), patch("builtins.print"):
+                variation.main()
+            summary = json.loads(out.read_text())
+            # A copied report keeps the identity of an earlier measurement even without a run_id.
+            single.write_text(json.dumps(run(9)))
+            with patch("sys.argv", args), self.assertRaisesRegex(ValueError, "more than once"):
+                variation.main()
+        self.assertEqual(summary["runs"], 4)
+        self.assertIn("environment", summary["unrecorded_settings"])
+        self.assertEqual(summary["suite"]["elapsed_seconds"]["mean"], 10.5)
+        self.assertAlmostEqual(summary["by_case"]["first"]["seconds"]["mean_ci95"][0],
+                               (10.5 - 3.183 * (5 / 3) ** 0.5 / 2) / 2)
+        rate = summary["suite"]["system_counters"]["reads"]["per_second"]["mean"]
+        self.assertAlmostEqual(rate, sum(100 / x for x in (9, 11, 10, 12)) / 4)
+
+    def test_absolute_repeats_require_matching_build_and_schedule(self):
+        first = run(10)
+        for other in (run(9, sha="other"), dict(run(9), proof_threads=2),
+                      dict(run(9), proof_threads=None),
+                      dict(run(9), results=list(reversed(first["results"])))):
+            with self.assertRaises(ValueError):
+                summarize([[first], [other]], repeated=True)
+        with self.assertRaises(ValueError):
+            summarize([[dict(first, checker_sha256=None)]], repeated=True)
+        self.assertIsNone(summarize([[first]], repeated=True)["suite"]["elapsed_seconds"]["mean_ci95"])
+
     def test_compare_two_named_builds_from_the_same_blocks(self):
         with TemporaryDirectory() as tmp:
             batch = Path(tmp) / "batch.json"

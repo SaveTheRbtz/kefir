@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Estimate paired changes from fresh Arena benchmark reports."""
+"""Estimate paired changes or absolute means from fresh Arena benchmark reports."""
 
 import argparse
 from hashlib import sha256
@@ -43,21 +43,26 @@ def estimate(observations):
     return result
 
 
-def measurements(rows, seconds):
+def absolute_estimate(observations):
+    mean, sd, ci = sample([value for value, in observations])
+    return dict(mean=mean, sd=sd, mean_ci95=ci)
+
+
+def measurements(rows, seconds, statistic):
     def metric(fn):
-        return estimate([(fn(a), fn(b)) for a, b in rows])
+        return statistic([[fn(run) for run in block] for block in rows])
 
     events = rows[0][0]["counts"].keys()
-    if any(row["counts"].keys() != events for pair in rows for row in pair):
+    if any(row["counts"].keys() != events for block in rows for row in block):
         raise ValueError("perf event sets differ across runs")
     report = {seconds: metric(lambda r: r[seconds]), "counts": {}, "counts_per_second": {}}
     for event in events:
         report["counts"][event] = metric(lambda r: r["counts"][event])
         report["counts_per_second"][event] = metric(lambda r: r["counts"][event] / r[seconds])
     coverage = "coverage_percent" if seconds == "seconds" else "minimum_coverage_percent"
-    if events and all(coverage in row for pair in rows for row in pair):
+    if events and all(coverage in row for block in rows for row in block):
         report["minimum_coverage_percent"] = {
-            event: min(row[coverage][event] for pair in rows for row in pair) for event in events
+            event: min(row[coverage][event] for block in rows for row in block) for event in events
         }
     return report
 
@@ -79,64 +84,75 @@ def process_pool(run):
     return pool
 
 
-def summarize(pairs):
+def summarize(blocks, *, repeated=False):
+    width = 1 if repeated else 2
+    if not blocks or any(len(block) != width for block in blocks):
+        raise ValueError(f"each block must contain {width} run(s)")
+    statistic = absolute_estimate if repeated else estimate
     seen = set()
-    for pair in pairs:
-        for run in pair:
+    for block in blocks:
+        for run in block:
             if "run_id" in run:
                 if run["run_id"] in seen:
                     raise ValueError("a run appears more than once in this comparison")
                 seen.add(run["run_id"])
-    first = pairs[0][0]
+    first = blocks[0][0]
     by_case = {row["name"]: [] for row in first["results"]}
     if len(by_case) != first["cases"]:
         raise ValueError("case count does not match distinct case names")
     configurations = []
-    for index in range(2):
-        config = {k: pairs[0][index].get(k) for k in
+    for index in range(width):
+        config = {k: blocks[0][index].get(k) for k in
                   ("checker_sha256", "jobs", "proof_threads", "single_pass", "cpus", "environment")}
-        if any(any(pair[index].get(k) != v for k, v in config.items()) for pair in pairs):
+        if repeated and not config["checker_sha256"]:
+            raise ValueError("repeated runs must identify the checker executable")
+        if repeated and any((key in block[index]) != (key in first) for block in blocks for key in config):
+            raise ValueError("configuration fields recorded by the runs differ")
+        if any(any(block[index].get(k) != v for k, v in config.items()) for block in blocks):
             raise ValueError("checker or configuration changed within one comparison arm")
         configurations.append(config)
     outcomes = {r["name"]: r["outcome"] for r in first["results"]}
-    for pair in pairs:
+    for block in blocks:
         cases = []
-        for run in pair:
+        for run in block:
             rows = {r["name"]: r for r in run["results"]}
             if (run["arena"] != first["arena"] or run["cases"] != len(by_case)
-                    or len(run["results"]) != len(by_case)
+                    or len(run["results"]) != len(by_case) or (repeated and list(rows) != list(by_case))
                     or {name: r["outcome"] for name, r in rows.items()} != outcomes):
-                raise ValueError("Arena revision, cases or outcomes differ across runs")
+                raise ValueError("Arena revision, case order or outcomes differ across runs")
             cases.append(rows)
         for name in by_case:
-            by_case[name].append((cases[0][name], cases[1][name]))
-    suite = measurements(pairs, "elapsed_seconds")
-    pools = [(process_pool(a), process_pool(b)) for a, b in pairs]
+            by_case[name].append([rows[name] for rows in cases])
+    suite = measurements(blocks, "elapsed_seconds", statistic)
+    pools = [[process_pool(run) for run in block] for block in blocks]
     suite["process_pool"] = {
-        key: estimate([(a[key], b[key]) for a, b in pools])
-        for key in pools[0][0] if all(key in a and key in b for a, b in pools)
+        key: statistic([[pool[key] for pool in block] for block in pools])
+        for key in pools[0][0] if all(key in pool for block in pools for pool in block)
     }
     system = first.get("system_counters", {})
     if any(row.get("system_counters", {}).keys() != system.keys()
-           for pair in pairs for row in pair):
+           for block in blocks for row in block):
         raise ValueError("system event sets differ across runs")
     if system:
         suite["system_counters"] = {}
     for event, baseline in system.items():
         unit = baseline["unit"]
-        if any(row["system_counters"][event]["unit"] != unit for p in pairs for row in p):
+        if any(row["system_counters"][event]["unit"] != unit for block in blocks for row in block):
             raise ValueError(f"system counter unit differs for {event}")
-        totals = [[r["system_counters"][event]["value"] for r in p] for p in pairs]
-        rates = [[v / r["elapsed_seconds"] for v, r in zip(values, p)]
-                 for values, p in zip(totals, pairs)]
-        suite["system_counters"][event] = dict(unit=unit, total=estimate(totals),
-                                               per_second=estimate(rates))
-        if all("coverage_percent" in row["system_counters"][event] for p in pairs for row in p):
+        totals = [[r["system_counters"][event]["value"] for r in block] for block in blocks]
+        rates = [[v / r["elapsed_seconds"] for v, r in zip(values, block)]
+                 for values, block in zip(totals, blocks)]
+        suite["system_counters"][event] = dict(unit=unit, total=statistic(totals),
+                                               per_second=statistic(rates))
+        if all("coverage_percent" in row["system_counters"][event] for block in blocks for row in block):
             suite["system_counters"][event]["minimum_coverage_percent"] = min(
-                row["system_counters"][event]["coverage_percent"] for p in pairs for row in p)
-    return dict(pairs=len(pairs), cases=first["cases"], arena=first["arena"],
-                baseline=configurations[0], candidate=configurations[1], suite=suite,
-                by_case={name: measurements(rows, "seconds") for name, rows in by_case.items()})
+                row["system_counters"][event]["coverage_percent"] for block in blocks for row in block)
+    design = (dict(runs=len(blocks), checker=configurations[0]) if repeated
+              else dict(pairs=len(blocks), baseline=configurations[0], candidate=configurations[1]))
+    if repeated:
+        design["unrecorded_settings"] = [key for key in configurations[0] if key not in first]
+    return dict(**design, cases=first["cases"], arena=first["arena"], suite=suite,
+                by_case={name: measurements(rows, "seconds", statistic) for name, rows in by_case.items()})
 
 
 def main():
@@ -145,18 +161,26 @@ def main():
                         help="one independently measured baseline and candidate report")
     parser.add_argument("--batch", type=Path, action="append", default=[],
                         help="include all trials from a saved paired Arena run")
+    parser.add_argument("--run", type=Path, action="append", default=[], metavar="REPORT",
+                        help="include one standalone run in an absolute mean")
+    parser.add_argument("--repeat-arm", nargs=2, action="append", default=[], metavar=("ARM", "BATCH"),
+                        help="include one named checker from each block of a batch in an absolute mean")
     parser.add_argument("--reference-arm", default="baseline", help="reference run in each saved batch")
     parser.add_argument("--arm", default="candidate", help="run to compare with the reference in each batch")
     parser.add_argument("--output", type=Path, help="include all per-case estimates in this JSON file")
     args = parser.parse_args()
-    if not (args.batch or args.pair):
-        parser.error("supply --pair or --batch")
+    repeated = bool(args.run or args.repeat_arm)
+    if repeated == bool(args.batch or args.pair):
+        parser.error("select paired comparisons (--pair/--batch) or repeated runs (--run/--repeat-arm)")
     if args.reference_arm == args.arm:
         parser.error("select two distinct runs for the comparison")
     if not args.batch and (args.reference_arm, args.arm) != ("baseline", "candidate"):
         parser.error("--reference-arm and --arm select runs from --batch")
-    paths = [p.resolve() for p in args.batch] + [p.resolve() for pair in args.pair for p in pair]
-    if len(set(paths)) != len(paths):
+    batches = [(p, (args.reference_arm, args.arm)) for p in args.batch]
+    batches.extend((Path(p), (name,)) for name, p in args.repeat_arm)
+    reports = [[p] for p in args.run] if repeated else args.pair
+    paths = [p for p, _ in batches] + [p for block in reports for p in block]
+    if len({p.resolve() for p in paths}) != len(paths):
         parser.error("each observation needs a separate run report")
     def identify(run):
         # Early reports predate run IDs. Import copies of the same saved
@@ -166,17 +190,17 @@ def main():
             run["run_id"] = sha256(data).hexdigest()
         return run
 
-    pairs = [[identify(json.loads(p.read_bytes())) for p in pair] for pair in args.pair]
-    for path in args.batch:
+    blocks = [[identify(json.loads(p.read_bytes())) for p in block] for block in reports]
+    for path, names in batches:
         trials = json.loads(path.read_bytes())["trials"]
         if not trials:
             parser.error(f"{path} contains no paired trials")
         for trial in trials:
-            for name in (args.reference_arm, args.arm):
+            for name in names:
                 if not isinstance(trial.get(name), dict):
                     parser.error(f"{path} has no run named {name!r} in a trial")
-            pairs.append((identify(trial[args.reference_arm]), identify(trial[args.arm])))
-    summary = summarize(pairs)
+            blocks.append([identify(trial[name]) for name in names])
+    summary = summarize(blocks, repeated=repeated)
     if args.output:
         args.output.write_text(json.dumps(summary, indent=2) + "\n")
     print(json.dumps({k: v for k, v in summary.items() if k != "by_case"}, indent=2))
