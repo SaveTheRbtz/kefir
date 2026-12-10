@@ -257,9 +257,22 @@ impl<'e, 'w> Kernel<'e, 'w> {
         }
         let ty = match sig.ty {
             TypeSource::Original(t) => Some(t),
-            // Validated quotient schemas, built by the caller only on demand.
+            // Explicit schemas belong to the current private checking session.
+            // Ordinary checks can also read a structurally confirmed original.
             TypeSource::Quotient(role) => match self.quot_types {
                 Some(q) => Some(q[role.index()]),
+                None if self.formation.is_none()
+                    && self.checked_context.is_none()
+                    && self.mode == Mode::Safe
+                    && !self.exprs.is_renumbered()
+                    && !self.levels.has_raw_imax_rebuild()
+                    && let Some(ty) =
+                        self.env.quotient.as_ref().and_then(|package| {
+                            package.original_type(role, self.expression_end)
+                        }) =>
+                {
+                    Some(ty)
+                }
                 None => {
                     self.wants_quot = true;
                     None

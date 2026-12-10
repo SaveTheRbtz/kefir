@@ -99,7 +99,7 @@ impl Rejection {
 }
 // Includes the exact Nat.div/Nat.mod frontiers.
 #[cfg(target_pointer_width = "64")]
-const _: [(); 1160
+const _: [(); 1176
     + std::mem::size_of::<super::theorem_judgments::RootCaches>()
     + std::mem::size_of::<Option<super::OriginalScopeSummary>>()] =
     [(); std::mem::size_of::<Complete>()];

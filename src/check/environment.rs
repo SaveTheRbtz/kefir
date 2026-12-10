@@ -217,7 +217,7 @@ pub(crate) struct Environment {
 // Fixed certificates include the160-byte remaining-Nat certificate, for 744 bytes
 // total. Entry layout remains48bytes; no per-declaration stage/certificate field.
 #[cfg(target_pointer_width = "64")]
-const _: [(); 864] = [(); size_of::<Environment>()];
+const _: [(); 880] = [(); size_of::<Environment>()];
 // Preparation-only, same-owner checkpoint minted before begin_stage. It cannot
 // authorize publication or generated-root lookup; it only bounds retirement.
 struct SignatureStageCheckpoint {

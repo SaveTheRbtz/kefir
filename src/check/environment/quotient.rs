@@ -7,9 +7,27 @@ pub(super) mod schema;
 pub(super) struct Package {
     pub names: [NameId; 7],
     pub seen: NonZeroU8,
+    // The seen bit for a role is set only after exact structural comparison
+    // with its independently derived schema. Each slot is original input.
+    pub descriptors: [u32; 4],
 }
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(size_of::<Option<Package>>() == 32);
+const _: () = assert!(size_of::<Option<Package>>() == 48);
+
+impl Package {
+    /// The worker's package is the snapshot taken at this declaration.
+    /// A confirmed role can refer only to an original row below its frontier.
+    pub(super) fn original_type(
+        &self,
+        role: QuotientRole,
+        expression_end: usize,
+    ) -> Option<ExprId> {
+        let slot = self.descriptors[role.index()];
+        (self.seen.get() & role.mask() != 0 && (slot as usize) < expression_end)
+            .then(|| ExprId::from_stored_original(slot))
+    }
+}
+
 impl QuotientRole {
     pub(super) const fn index(self) -> usize {
         match self {
@@ -26,6 +44,7 @@ impl QuotientRole {
         if matches!(self, Self::Lift) { 2 } else { 1 }
     }
 }
+
 impl Environment {
     /// Caller has completely checked this derived schema in the supplied private
     /// phase. Its root is session scratch and intentionally is not an argument.
@@ -88,5 +107,35 @@ impl Environment {
             environment: self,
             natural: natural::Certificate::default(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn confirmed_descriptors_respect_the_captured_role_and_frontier() {
+        let first = Package {
+            names: [NameId::ANONYMOUS; 7],
+            seen: NonZeroU8::new(QuotientRole::Type.mask()).unwrap(),
+            descriptors: [0; 4],
+        };
+        let mut later = first;
+        later.seen = NonZeroU8::new(first.seen.get() | QuotientRole::Lift.mask()).unwrap();
+        later.descriptors[QuotientRole::Lift.index()] = 7;
+
+        assert_eq!(first.original_type(QuotientRole::Type, 0), None);
+        assert_eq!(
+            first.original_type(QuotientRole::Type, 1).unwrap().slot(),
+            0
+        );
+        assert_eq!(first.original_type(QuotientRole::Lift, 8), None);
+        assert_eq!(later.original_type(QuotientRole::Lift, 7), None);
+        assert_eq!(
+            later.original_type(QuotientRole::Lift, 8).unwrap().slot(),
+            7
+        );
+        assert_eq!(later.original_type(QuotientRole::Induction, 8), None);
     }
 }

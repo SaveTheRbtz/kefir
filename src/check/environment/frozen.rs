@@ -59,7 +59,7 @@ struct Job {
     ty: ExprId,
     body: ExprId,
 }
-charged! {Job=>104, Authorities=>648, OriginalUniverseScope=>2064}
+charged! {Job=>104, Authorities=>664, OriginalUniverseScope=>2064}
 impl Job {
     fn request<'a>(&self, source: &'a Environment) -> Option<Request<'a>> {
         let e = *source.entries.get(self.before as usize)?;
