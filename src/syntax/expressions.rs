@@ -382,6 +382,38 @@ impl Expression<'_> {
         let [function, argument] = self.stored.fields;
         Some((ExprId(function), ExprId(argument)))
     }
+    /// Read only the domain and body from a stored Pi or lambda. Both
+    /// variants use the original row's inline or escaped body encoding.
+    #[inline]
+    pub(crate) fn pi_operands(
+        self,
+        expressions: &Expressions,
+        budget: &mut Budget,
+    ) -> Result<Option<(ExprId, ExprId)>, ResourceError> {
+        budget.observe(crate::resource::Event::TableLookups, 1);
+        if self.tag() != 5 {
+            return Ok(None);
+        }
+        Ok(Some((
+            ExprId(self.stored.fields[1]),
+            ExprId(self.body(expressions)?),
+        )))
+    }
+    #[inline]
+    pub(crate) fn lambda_operands(
+        self,
+        expressions: &Expressions,
+        budget: &mut Budget,
+    ) -> Result<Option<(ExprId, ExprId)>, ResourceError> {
+        budget.observe(crate::resource::Event::TableLookups, 1);
+        if self.tag() != 4 {
+            return Ok(None);
+        }
+        Ok(Some((
+            ExprId(self.stored.fields[1]),
+            ExprId(self.body(expressions)?),
+        )))
+    }
     pub(crate) fn has_free(self) -> bool {
         self.flags() & FREE != 0
     }

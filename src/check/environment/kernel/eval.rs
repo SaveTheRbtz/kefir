@@ -455,9 +455,9 @@ impl<'e, 'w> Kernel<'e, 'w> {
                         match self
                             .exprs
                             .get(body, self.b)?
-                            .kind(self.exprs, self.levels, self.b)?
+                            .lambda_operands(self.exprs, self.b)?
                         {
-                            ExprKind::Lambda(_, _, inner, _) => {
+                            Some((_, inner)) => {
                                 env = self.env_push(env, args[i], NONE)?;
                                 i += 1;
                                 body = inner;

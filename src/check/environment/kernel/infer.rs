@@ -42,10 +42,10 @@ impl<'e, 'w> Kernel<'e, 'w> {
         }
         let t = self.exprs.get(ty, self.b)?;
         let q = self.exprs.get(term, self.b)?;
-        let ExprKind::Pi(_, domain, cod, _) = t.kind(self.exprs, self.levels, self.b)? else {
+        let Some((domain, cod)) = t.pi_operands(self.exprs, self.b)? else {
             return Ok(None);
         };
-        let ExprKind::Lambda(_, other, body, _) = q.kind(self.exprs, self.levels, self.b)? else {
+        let Some((other, body)) = q.lambda_operands(self.exprs, self.b)? else {
             return Ok(None);
         };
         if domain != other {
@@ -576,8 +576,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
                             }
                         };
                         if i != 0
-                            && let ExprKind::Pi(_, dom, body, _) =
-                                body_node.kind(self.exprs, self.levels, self.b)?
+                            && let Some((dom, body)) = body_node.pi_operands(self.exprs, self.b)?
                         {
                             pending = Some(Clo {
                                 dom,
@@ -586,7 +585,8 @@ impl<'e, 'w> Kernel<'e, 'w> {
                                 li: pi.li,
                             });
                         } else {
-                            fty = self.eval(pi.body, bound, pi.li)?;
+                            let kind = body_node.kind(self.exprs, self.levels, self.b)?;
+                            fty = self.eval_decoded(pi.body, bound, pi.li, body_node, kind)?;
                         }
                     }
                     // The last argument always evaluates its codomain.
