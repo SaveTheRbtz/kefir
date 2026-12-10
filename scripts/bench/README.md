@@ -46,29 +46,36 @@ To measure parallel proofs, add `--proof-threads 4` to the benchmark
 command. Each checker process uses that many proof workers on eligible
 files. The report records both the process and proof-worker settings.
 
-## Library-independent PGO
+## Library-independent PGO and allocator tuning
 
-The native release and generated-profile builds at `fbcfc2f` freshly checked
-all 278 exports at Arena revision `0dd088221d2a`. Each export ran in its own
-process with `--single-pass` and the allow-all axiom policy. Both builds used
-`short-graph-hash,large-graph-cache` and tuned mimalloc 3.7.1. The PGO build
-used `scripts/pgo/build.sh --synthetic`. The compiler trained entirely on
-programmatically generated proof terms. All exit statuses and semantic reports
-matched the reference, and both builds produced identical resource accounting.
+At checker revision `0861e9d`, three serial-checker configurations freshly
+checked all 278 exports at Arena revision `0dd088221d2a`. Two processes
+ran concurrently on the Core i5-10210U with `--single-pass` and the
+allow-all axiom policy. Both builds used Rust 1.95.0, native release code
+and the `short-graph-hash,large-graph-cache` features.
+`scripts/pgo/build.sh --synthetic` trained the compiler on generated proof
+terms. The allocator comparison used the same PGO executable for both runs.
+All three produced identical verdicts, diagnostics and resource accounting.
 
-| Input | Native instructions (billions) | PGO instructions (billions) | Change |
+| Input | Native + mimalloc (B instructions) | PGO + mimalloc (B instructions) | PGO + jemalloc (B instructions) |
 | --- | ---: | ---: | ---: |
-| Init | 53.645 | 51.106 | −4.73% |
-| Cedar | 142.981 | 137.158 | −4.07% |
-| Mathlib | 1,429.269 | 1,367.688 | −4.31% |
-| All 278 | 2,740.551 | 2,628.216 | −4.10% |
+| Init | 51.563 | 49.673 | 49.818 |
+| Cedar | 137.667 | 133.302 | 133.719 |
+| Mathlib | 1,386.128 | 1,344.699 | 1,350.063 |
+| All 278 | 2,656.921 | 2,581.247 | 2,591.824 |
 
-With two concurrent processes on the Core i5-10210U, L2 fills totaled
-4,261.55 GiB for native and 4,824.36 GiB for PGO. Dirty L2 evictions were
-1,827.64 and 1,907.07 GiB. Demand reads served by local DRAM were 301.57 and
-309.55 GiB, or 0.601 and 0.602 GiB/s. All four counters had 100% coverage.
-Elapsed time was 501.9 and 514.1 seconds on the shared host. Input hash
-verification took another 31.0 and 37.4 seconds, respectively.
+| All 278 exports | Native + mimalloc | PGO + mimalloc | PGO + jemalloc |
+| --- | ---: | ---: | ---: |
+| L2 fills (GiB) | 4,267.40 | 4,651.70 | 4,606.48 |
+| Dirty L2 evictions (GiB) | 1,908.36 | 1,824.76 | 1,812.33 |
+| Local DRAM demand reads (GiB) | 324.28 | 288.80 | 294.32 |
+| Local DRAM demand reads (GiB/s) | 0.557 | 0.590 | 0.582 |
+| Elapsed on the shared host (s) | 582.2 | 489.3 | 505.3 |
+
+The four perf events ran at 100% coverage on every export. Each cache-line
+event counts 64 bytes. The DRAM event measures demand data reads served
+by local memory. Input hash verification took another 37.0, 36.2 and
+33.8 seconds. The native baseline below gives both allocator configurations.
 
 ## Native baseline
 
