@@ -53,6 +53,19 @@ Intervals for counts per second use each trial's own elapsed time. With a
 single pair the interval is `null`. Counts that include zero have an
 absolute difference only.
 
+When several builds share a control, append `--also NAME CHECKER` for
+each extra build. For example, add `--also fat-lto target/fat-lto/kefir`
+to the command above. Each block measures the control once and each
+candidate once. The first two blocks run in opposite orders. Later block
+pairs rotate the starting configuration. With two candidates and two
+blocks, this gives six fresh suite runs, saving two control runs.
+Each interval pairs a candidate with the control from its own block.
+Comparisons that share that control are correlated. Each interval covers
+one comparison. Selecting the fastest of several builds can overstate
+its gain, so confirm a selected change in a fresh comparison with its parent.
+An extra build inherits the host environment and can take its own
+allocator settings after the executable path, as `KEY=VALUE` arguments.
+
 Omit `--case` to measure the whole suite. Its wall-time interval uses
 independent repetitions of the entire concurrent pool. Per-export intervals
 describe those exports under the selected concurrency. Choose the number of
@@ -67,6 +80,7 @@ use `python3 scripts/bench/variation.py --batch target/paired-init.json`
 or pass `--pair before.json after.json` once per measured pair. Supply each
 observation once. Keep hardware, allocator, affinity, flags and counter
 sets consistent within each arm. Earlier reports may omit host metadata.
+Pass `--arm fat-lto` to reanalyze that named candidate from a saved batch.
 
 Three full runs of the same eight-worker PGO checker at `5b3eac3`
 used two concurrent processes on CPUs 0–7 with tuned mimalloc. The

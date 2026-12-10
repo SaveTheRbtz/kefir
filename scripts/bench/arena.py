@@ -191,25 +191,44 @@ def compare(args, cases, refs, events, arena):
     baseline.checker = args.baseline.resolve(strict=True)
     baseline.allocator_env = args.baseline_allocator_env
     arms = {"baseline": baseline, "candidate": args}
+    for spec in args.also:
+        if len(spec) < 2:
+            raise ValueError("--also needs a name and a checker path")
+        name, executable, *settings = spec
+        if not name or name in arms or name == "order":
+            raise ValueError(f"reserved or duplicate comparison name: {name!r}")
+        extra = copy(args)
+        extra.checker = Path(executable).resolve(strict=True)
+        try:
+            extra.allocator_env = [allocator_setting(s) for s in settings]
+        except argparse.ArgumentTypeError as error:
+            raise ValueError(f"{name}: {error}") from error
+        arms[name] = extra
     # Check for replacement or mutation between trials. Read the fixed
     # corpus to verify its hashes once, after both arms finish.
-    paths = [options.checker for options in arms.values()]
-    paths.extend(args.exports / (c["name"] + ".ndjson") for c in cases)
+    executables = set(arm.checker for arm in arms.values())
+    paths = [*executables, *(args.exports / (c["name"] + ".ndjson") for c in cases)]
 
     def identity():
         stats = (path.stat() for path in paths)
         return [(s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns) for s in stats]
 
     initial = identity()
-    hashes = {name: digest(options.checker) for name, options in arms.items()}
+    hashes = {path: digest(path) for path in executables}
     trials = []
     for block in range(args.pairs):
-        order = ["baseline", "candidate"]
+        order = list(arms)
+        if len(order) > 2:
+            # Every pair of blocks mirrors the same order. Rotate later pairs
+            # so a third arm need not always occupy the middle position.
+            offset = (block // 2) % len(order)
+            order = order[offset:] + order[:offset]
         if (block + int(args.candidate_first)) % 2:
             order.reverse()
         trial = {"order": order}
         for arm in order:
-            trial[arm] = measure(arms[arm], cases, refs, events, hashes[arm], arena)
+            options = arms[arm]
+            trial[arm] = measure(options, cases, refs, events, hashes[options.checker], arena)
             seconds = trial[arm]["elapsed_seconds"]
             print(f"pair {block + 1}/{args.pairs} {arm} {seconds:.3f}s", file=sys.stderr, flush=True)
             if identity() != initial:
@@ -220,7 +239,15 @@ def compare(args, cases, refs, events, arena):
         raise ValueError("a checker or export changed during hash verification")
     comparison = summarize([(t["baseline"], t["candidate"]) for t in trials])
     report = dict(comparison=comparison, trials=trials, verification_seconds=verification)
-    return report, {k: v for k, v in comparison.items() if k != "by_case"}
+    summary = {k: v for k, v in comparison.items() if k != "by_case"}
+    if len(arms) > 2:
+        report["additional_comparisons"] = {}
+        summary["additional_comparisons"] = {}
+        for name in list(arms)[2:]:
+            result = summarize([(t["baseline"], t[name]) for t in trials])
+            report["additional_comparisons"][name] = result
+            summary["additional_comparisons"][name] = {k: v for k, v in result.items() if k != "by_case"}
+    return report, summary
 
 
 def main():
@@ -229,6 +256,8 @@ def main():
     parser.add_argument("--results", type=Path, required=True, help="published Arena results.json")
     parser.add_argument("--checker", type=Path, required=True)
     parser.add_argument("--baseline", type=Path, help="checker to pair with --checker")
+    parser.add_argument("--also", nargs="+", action="append", default=[], metavar="ARG",
+                        help="compare NAME CHECKER [KEY=VALUE ...] against the same fresh baseline per block")
     parser.add_argument("--allocator-env", type=allocator_setting, action="append", default=[],
                         metavar="KEY=VALUE", help="override an allocator setting for --checker")
     parser.add_argument("--baseline-allocator-env", type=allocator_setting, action="append", default=[],
@@ -265,8 +294,8 @@ def main():
             parser.error("--pairs must be positive")
         report, summary = compare(args, cases, refs, events, arena)
     else:
-        if args.pairs != 1 or args.candidate_first or args.baseline_allocator_env:
-            parser.error("--pairs, --candidate-first and --baseline-allocator-env require --baseline")
+        if args.pairs != 1 or args.candidate_first or args.baseline_allocator_env or args.also:
+            parser.error("--pairs, --candidate-first, --baseline-allocator-env and --also require --baseline")
         report = measure(args, cases, refs, events, digest(args.checker), arena)
         report["verification_seconds"] = verify_inputs(cases, args.exports)
         summary = {k: v for k, v in report.items() if k != "results"}

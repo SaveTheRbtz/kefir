@@ -121,15 +121,17 @@ def main():
                         help="one independently measured baseline and candidate report")
     parser.add_argument("--batch", type=Path, action="append", default=[],
                         help="include all trials from a saved paired Arena run")
+    parser.add_argument("--arm", default="candidate", help="candidate name to select in each saved batch")
     parser.add_argument("--output", type=Path, help="include all per-case estimates in this JSON file")
     args = parser.parse_args()
     if not (args.batch or args.pair):
         parser.error("supply --pair or --batch")
+    if args.arm in ("baseline", "order") or (args.arm != "candidate" and not args.batch):
+        parser.error("--arm selects a candidate in a saved batch")
     paths = [p.resolve() for p in args.batch] + [p.resolve() for pair in args.pair for p in pair]
     if len(set(paths)) != len(paths):
         parser.error("each observation needs a separate run report")
-    def read_run(path):
-        run = json.loads(path.read_bytes())
+    def identify(run):
         # Early reports predate run IDs. Import copies of the same saved
         # observation with one identity, irrespective of their file names.
         if "run_id" not in run:
@@ -137,12 +139,12 @@ def main():
             run["run_id"] = sha256(data).hexdigest()
         return run
 
-    pairs = [[read_run(p) for p in pair] for pair in args.pair]
+    pairs = [[identify(json.loads(p.read_bytes())) for p in pair] for pair in args.pair]
     for path in args.batch:
         trials = json.loads(path.read_bytes())["trials"]
         if not trials:
             parser.error(f"{path} contains no paired trials")
-        pairs.extend((t["baseline"], t["candidate"]) for t in trials)
+        pairs.extend((identify(t["baseline"]), identify(t[args.arm])) for t in trials)
     summary = summarize(pairs)
     if args.output:
         args.output.write_text(json.dumps(summary, indent=2) + "\n")

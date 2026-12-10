@@ -1,5 +1,10 @@
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import patch
 
+import arena
 from variation import estimate, summarize
 
 
@@ -50,3 +55,32 @@ class VariationTests(unittest.TestCase):
         baseline = dict(run(10), run_id="baseline")
         with self.assertRaises(ValueError):
             summarize([(baseline, run(9)), (baseline, run(11))])
+
+    def test_extra_candidates_share_one_fresh_control_per_block(self):
+        with TemporaryDirectory() as tmp:
+            base = Path(tmp) / "checker"
+            base.touch()
+            cases = [dict(name=n) for n in ("first", "second")]
+            for case in cases:
+                (Path(tmp) / (case["name"] + ".ndjson")).touch()
+            args = SimpleNamespace(checker=base, baseline=base, exports=Path(tmp), pairs=2,
+                                   allocator_env=[], baseline_allocator_env=[], candidate_first=False,
+                                   also=[["jemalloc", str(base), "MALLOC_CONF=dirty_decay_ms:30000"]])
+            observed = []
+
+            def measure(options, *_):
+                observed.append(dict(options.allocator_env))
+                return dict(run(len(observed)), run_id=str(len(observed)))
+
+            with (patch.object(arena, "measure", side_effect=measure),
+                  patch.object(arena, "verify_inputs", return_value=0) as verify):
+                report, _ = arena.compare(args, cases, {}, [], {})
+        verify.assert_called_once()
+        self.assertEqual([t["order"] for t in report["trials"]],
+                         [["baseline", "candidate", "jemalloc"], ["jemalloc", "candidate", "baseline"]])
+        self.assertEqual(observed, [{}, {}, {"MALLOC_CONF": "dirty_decay_ms:30000"},
+                                    {"MALLOC_CONF": "dirty_decay_ms:30000"}, {}, {}])
+        first = report["comparison"]["suite"]["elapsed_seconds"]
+        second = report["additional_comparisons"]["jemalloc"]["suite"]["elapsed_seconds"]
+        self.assertEqual((first["baseline_mean"], second["baseline_mean"]), (3.5, 3.5))
+        self.assertNotEqual(first["difference_ci95"], second["difference_ci95"])
