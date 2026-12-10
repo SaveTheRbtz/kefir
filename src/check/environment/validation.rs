@@ -510,7 +510,11 @@ impl State {
                     return Ok(());
                 }
                 let originals = [request.ty, request.value.unwrap_or(request.ty)];
-                work.check_input_scope(request.parameters, &originals)?;
+                work.check_input_scope_with_summary(
+                    request.parameters,
+                    &originals,
+                    pending.as_deref_mut().map(|p| &mut p.scope_summary),
+                )?;
                 // Isolated value-kernel trial: a completed positive check
                 // replaces the ordinary route; anything else falls through
                 // to it unchanged. Mandatory resource errors stay terminal.

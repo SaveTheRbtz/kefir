@@ -8,7 +8,7 @@ use crate::resource::{Budget, ResourceError, STRUCTURE_DEPTH};
 mod helpers;
 pub(crate) use helpers::UniverseComparison;
 pub(crate) use helpers::substitution::expressions::Instance;
-pub(crate) use helpers::substitution::scope::ScopeError;
+pub(crate) use helpers::substitution::scope::{OriginalScopeSummary, ScopeError};
 pub(crate) use helpers::{SharedMemo, SharedTable};
 
 /// Valid only in the originating run's level table. A numeric bounds check

@@ -88,3 +88,62 @@ fn parallel_proofs_respect_source_order_and_input_offset() {
         }
     }
 }
+
+#[test]
+fn parallel_universe_coverage_handles_aliases_and_overflow() {
+    let mut data = theorem_chain(false, 4096);
+    let mut emit = |row: Value| writeln!(data, "{row}").unwrap();
+    // The first fifteen distinct parameters fit in the coordinator's mask.
+    // Later parameters still need the ordinary universe-scope traversal.
+    for i in 0..18 {
+        let name = 2055 + 2 * i;
+        emit(json!({"in":name,"str":{"pre":0,"str":format!("u{i}")}}));
+        emit(json!({"in":name+1,"str":{"pre":0,"str":format!("A{i}")}}));
+        emit(json!({"il":i+1,"param":name}));
+        emit(json!({"ie":2054+i,"sort":i+1}));
+        emit(json!({"axiom":{"isUnsafe":false,"levelParams":[name],"name":name+1,"type":2054+i}}));
+    }
+    emit(json!({"in":2091,"str":{"pre":0,"str":"u0"}}));
+    emit(json!({"in":2092,"str":{"pre":0,"str":"last"}}));
+    emit(json!({"il":19,"max":[1,18]}));
+    emit(json!({"ie":2072,"sort":19}));
+    let end = data.len();
+    let path = std::env::temp_dir().join(format!("kefir-proof-universes-{}", std::process::id()));
+    let mut file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .unwrap();
+    remove_file(path).unwrap();
+    for (params, valid) in [
+        (vec![2091, 2089], true),
+        (vec![2091], false),
+        (vec![2055, 2091, 2089], false),
+    ] {
+        data.truncate(end);
+        writeln!(
+            data,
+            "{}",
+            json!({"axiom":{"isUnsafe":false,"levelParams":params,"name":2092,"type":2072}})
+        )
+        .unwrap();
+        let mut output = Vec::new();
+        let outcome = Run::new(false).check(&mut Cursor::new(&data), &mut output);
+        assert_eq!(outcome == Outcome::Accept, valid);
+        file.rewind().unwrap();
+        file.set_len(0).unwrap();
+        file.write_all(&data).unwrap();
+        file.rewind().unwrap();
+        let expected: Value = serde_json::from_slice(&output).unwrap();
+        output.clear();
+        assert_eq!(
+            Run::new(false).check_file_parallel(&mut file, &mut output, 4),
+            outcome
+        );
+        let actual: Value = serde_json::from_slice(&output).unwrap();
+        for field in ["code", "location", "checked_declarations", "assumed_axioms"] {
+            assert_eq!(actual[field], expected[field]);
+        }
+    }
+}
