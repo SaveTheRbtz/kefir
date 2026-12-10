@@ -356,8 +356,18 @@ impl<'e, 'w> Kernel<'e, 'w> {
         node: Expression<'w>,
         key: (u32, u32, u32),
     ) -> R<u32> {
-        let key_admitted = self.steps >= ALPHA_MIN_STEPS
+        let enough_work = self.steps >= ALPHA_MIN_STEPS
             && (self.formation.is_none() || self.steps >= FORMATION_CONTEXT_KEY_MIN_STEPS);
+        // This presence bit decides only whether to build an extra key. Every
+        // successful reuse still compares the complete scoped reference list.
+        let key_admitted = enough_work && node.depth() != 0 && node.loose_range() != 0 && {
+            let bit = (e.slot().wrapping_mul(0x9e37_79b1) >> 20) as usize;
+            let mask = 1u64 << (bit % 64);
+            let row = &mut self.context_sources[bit / 64];
+            let seen = *row & mask != 0;
+            *row |= mask;
+            seen
+        };
         let large_key =
             if key_admitted && node.depth() != 0 && (9..=256).contains(&node.loose_range()) {
                 self.large_type_key(e, env, li, check)?
