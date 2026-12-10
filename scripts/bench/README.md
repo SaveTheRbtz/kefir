@@ -343,9 +343,29 @@ The same observations give these 95% intervals for each allocator's mean wall ti
 
 All four full runs matched 162 accepts and 116 rejects. Socket events include other host traffic.
 
-On a native Mathlib sample, Intel top-down analysis attributed 42.2% of slots
-to the front end, 10.5% to the back end, 15.3% to bad speculation and 32.0%
-to retiring. Evaluation, inference and thunk creation led the cycle profile.
+### Top-down CPU analysis
+
+Collect the four Intel top-down categories together during a fresh check.
+Repeat the command on the same executable and export to estimate variation.
+
+```sh
+IN=target/arena-corpus/exports/mathlib.ndjson perf stat --metric-no-group \
+  --metric-no-threshold -M tma_frontend_bound,tma_bad_speculation,tma_retiring,tma_backend_bound \
+  -- target/pgo/kefir --single-pass --proof-threads=8 --axiom-policy=allow-all-declared-axioms
+```
+
+The eight-worker generated PGO checker before fat LTO became the default
+ran each export alone on the i5-10210U with tuned mimalloc. Entries show
+mean percent of pipeline slots and two-sided 95% Student intervals across
+fresh runs. Minimum event coverage was 57% on both workloads.
+
+| Category | Init, four runs | Mathlib, two runs |
+| --- | ---: | ---: |
+| Front-end bound | 32.94 [32.58, 33.29] | 33.46 [33.05, 33.87] |
+| Bad speculation | 16.55 [16.45, 16.65] | 16.051 [16.049, 16.054] |
+| Retiring | 31.62 [31.46, 31.77] | 33.90 [33.50, 34.30] |
+| Back-end bound | 18.89 [18.67, 19.12] | 16.59 [15.77, 17.40] |
+
 Three 30-second Mathlib `perf c2c` samples across the allocators recorded
 365,290 memory samples with zero local or remote HITM loads. The run-owned
 atomic lookup already uses relaxed ordering.
