@@ -227,6 +227,18 @@ impl Pending {
             return Some(true);
         }
         let n = if self.jobs.len() < 2048 { 1 } else { threads };
+        // Adjacent declarations share source subterms and often access the
+        // same library entries. Partition contiguous ranges using both the
+        // original expression frontier and the declaration ordinal.
+        let mut boundaries = [0; crate::Run::MAX_PROOF_THREADS + 1];
+        let last = self.jobs.last()?;
+        let cost = |j: &Job| u128::from(j.expr_end) + u128::from(j.ordinal) * 32;
+        let total = cost(last);
+        for (id, boundary) in boundaries[1..n].iter_mut().enumerate() {
+            let target = total * (id + 1) as u128 / n as u128;
+            *boundary = self.jobs.partition_point(|j| cost(j) < target);
+        }
+        boundaries[n] = self.jobs.len();
         type ResultSlot = (crate::resource::Snapshot, Vec<u32>);
         let mut slots: [ResultSlot; crate::Run::MAX_PROOF_THREADS] =
             std::array::from_fn(|_| Default::default());
@@ -243,7 +255,9 @@ impl Pending {
                 };
                 *handle = std::thread::Builder::new()
                     .stack_size(kernel::CHECK_STACK)
-                    .spawn_scoped(scope, move || self.worker(id, n, env, syntax, budget))
+                    .spawn_scoped(scope, move || {
+                        self.worker(boundaries[id]..boundaries[id + 1], env, syntax, budget)
+                    })
                     .ok();
                 if handle.is_none() {
                     complete = false;
@@ -276,7 +290,7 @@ impl Pending {
         })?;
         b.reserve(capacity).ok()?;
         let checked = b.progress().checked_declarations;
-        let completed = self.repair(workers, env, decoder, policy, b);
+        let completed = self.repair(workers, &boundaries[..=n], env, decoder, policy, b);
         b.checked_declarations(checked);
         b.release(capacity).ok()?;
         completed
@@ -284,15 +298,19 @@ impl Pending {
     fn repair(
         &self,
         workers: &mut [(crate::resource::Snapshot, Vec<u32>)],
+        boundaries: &[usize],
         source: &Environment,
         decoder: &mut Decoder,
         policy: crate::AxiomPolicy,
         b: &mut Budget,
     ) -> Option<bool> {
         let mut env = Environment::default();
-        let n = workers.len();
+        let mut id = workers.len() - 1;
         for (index, job) in self.jobs.iter().enumerate().rev() {
-            let last = &mut workers[index / 128 % n].1;
+            while id > 0 && index < boundaries[id] {
+                id -= 1;
+            }
+            let last = &mut workers[id].1;
             if last.last().copied() != Some(u32::try_from(index).ok()?) {
                 continue;
             }
@@ -329,8 +347,7 @@ impl Pending {
     }
     fn worker(
         &self,
-        id: usize,
-        n: usize,
+        range: std::ops::Range<usize>,
         source: &Environment,
         syntax: (&Names, &Levels, &Expressions),
         mut b: Budget,
@@ -343,12 +360,8 @@ impl Pending {
         let mut lane = kernel::Lane::default();
         lane.set_stack_base(&anchor);
         let mut missed = Vec::new();
-        let assigned = self.jobs.chunks(128).enumerate().skip(id).step_by(n);
-        for (index, job) in assigned.flat_map(|(block, rows)| {
-            rows.iter()
-                .enumerate()
-                .map(move |(offset, job)| (block * 128 + offset, job))
-        }) {
+        for index in range {
+            let job = &self.jobs[index];
             let authority = self.authorities.get(job.authority as usize)?;
             let universes = self.universes.get(job.universes as usize)?;
             let names = Names::try_from((syntax.0, job.name_end as usize)).ok()?;
