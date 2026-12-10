@@ -42,6 +42,30 @@ state while checking each export. Its numerical universe handles and proof
 judgments belong to that input's live environment. Each independent checker
 process can use the larger allowance.
 
+## Library-independent PGO
+
+The native release and generated-profile builds at `fbcfc2f` freshly checked
+all 278 exports at Arena revision `0dd088221d2a`. Each export ran in its own
+process with `--single-pass` and the allow-all axiom policy. Both builds used
+`short-graph-hash,large-graph-cache` and tuned mimalloc 3.7.1. The PGO build
+used `scripts/pgo/build.sh --synthetic`. The compiler trained entirely on
+programmatically generated proof terms. All exit statuses and semantic reports
+matched the reference, and both builds produced identical resource accounting.
+
+| Input | Native instructions (billions) | PGO instructions (billions) | Change |
+| --- | ---: | ---: | ---: |
+| Init | 53.645 | 51.106 | −4.73% |
+| Cedar | 142.981 | 137.158 | −4.07% |
+| Mathlib | 1,429.269 | 1,367.688 | −4.31% |
+| All 278 | 2,740.551 | 2,628.216 | −4.10% |
+
+With two concurrent processes on the Core i5-10210U, L2 fills totaled
+4,261.55 GiB for native and 4,824.36 GiB for PGO. Dirty L2 evictions were
+1,827.64 and 1,907.07 GiB. Demand reads served by local DRAM were 301.57 and
+309.55 GiB, or 0.601 and 0.602 GiB/s. All four counters had 100% coverage.
+Elapsed time was 501.9 and 514.1 seconds on the shared host. Input hash
+verification took another 31.0 and 37.4 seconds, respectively.
+
 ## Native baseline
 
 The December 2026 run used the Intel Core i5-10210U, Rust 1.95.0, glibc 2.44
