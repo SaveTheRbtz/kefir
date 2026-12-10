@@ -250,6 +250,41 @@ with `LD_PRELOAD` pointing to `libjemalloc.so.2`. The mimalloc 3.7.1 run set
 `MIMALLOC_PURGE_DELAY=-1 MIMALLOC_ALLOW_THP=2 MIMALLOC_ARENA_EAGER_COMMIT=1`
 with `LD_PRELOAD` pointing to `libmimalloc.so`. [jemalloc tuning](https://github.com/jemalloc/jemalloc/blob/5.4.0/TUNING.md) · [mimalloc environment options](https://github.com/microsoft/mimalloc/blob/v3.7.1/readme.md#environment-options)
 
+For a paired allocator comparison, pass the same executable to both
+`--baseline` and `--checker`. Add the following options to the paired
+command above, using the installed library paths on the measurement host.
+Each arm inherits the runner's environment, then applies its own overrides.
+The report records the effective allocator settings for both arms.
+
+```sh
+--baseline-allocator-env LD_PRELOAD=/path/to/libmimalloc.so \
+--baseline-allocator-env MIMALLOC_PURGE_DELAY=-1 \
+--baseline-allocator-env MIMALLOC_ALLOW_THP=2 \
+--baseline-allocator-env MIMALLOC_ARENA_EAGER_COMMIT=1 \
+--allocator-env LD_PRELOAD=/path/to/libjemalloc.so.2 \
+--allocator-env MALLOC_CONF=abort_conf:true,background_thread:true,metadata_thp:auto,dirty_decay_ms:30000,muzzy_decay_ms:30000
+```
+
+The same eight-worker PGO executable checked Init in four pairs and
+all 278 original exports in two pairs on the i5-10210U. Each pair used
+both allocator configurations above. The full suite ran two checker
+processes concurrently. Entries show the change from mimalloc to jemalloc
+and its paired 95% interval.
+
+| Measurement | Init | Full Arena |
+| --- | ---: | ---: |
+| Wall time | +1.14% [−1.61%, +3.97%] | +0.31% [−0.15%, +0.77%] |
+| Retired instructions | +0.272% [+0.265%, +0.278%] | +0.463% [+0.354%, +0.573%] |
+| L2 fills | +0.20% [−0.75%, +1.15%] | +0.93% [−1.86%, +3.80%] |
+| Dirty L2 evictions | −0.97% [−1.34%, −0.60%] | −1.69% [−3.12%, −0.24%] |
+| Local DRAM demand reads | −1.59% [−2.58%, −0.60%] | −1.29% [−3.27%, +0.75%] |
+| Socket read bandwidth | −2.11% [−3.45%, −0.75%] | −3.59% [−13.83%, +7.87%] |
+| Socket write bandwidth | −5.42% [−7.44%, −3.35%] | −5.80% [−9.91%, −1.51%] |
+
+Full-suite mean wall time was 248.36 s with mimalloc and
+249.12 s with jemalloc. All four full runs matched 162
+accepts and 116 rejects. Socket events include other host traffic.
+
 On a native Mathlib sample, Intel top-down analysis attributed 42.2% of slots
 to the front end, 10.5% to the back end, 15.3% to bad speculation and 32.0%
 to retiring. Evaluation, inference and thunk creation led the cycle profile.

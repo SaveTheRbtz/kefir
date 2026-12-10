@@ -26,6 +26,17 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def allocator_key(key):
+    return key in ("LD_PRELOAD", "MALLOC_CONF", "GLIBC_TUNABLES") or key.startswith("MIMALLOC_")
+
+
+def allocator_setting(option):
+    key, separator, value = option.partition("=")
+    if not separator or not allocator_key(key):
+        raise argparse.ArgumentTypeError("expected an allocator setting such as LD_PRELOAD=path")
+    return key, value
+
+
 def counters(path, events):
     counts = {}
     coverage = {}
@@ -103,7 +114,8 @@ def check(case, reference, args, events):
         command.append("--single-pass")
     if args.proof_threads is not None:
         command.append(f"--proof-threads={args.proof_threads}")
-    env = {**os.environ, "IN": str(args.exports / (name + ".ndjson")), "LC_ALL": "C"}
+    env = {**os.environ, **dict(getattr(args, "allocator_env", ())),
+           "IN": str(args.exports / (name + ".ndjson")), "LC_ALL": "C"}
     with tempfile.TemporaryDirectory() as directory:
         stat = Path(directory) / "stat"
         if events:
@@ -112,6 +124,8 @@ def check(case, reference, args, events):
         start = monotonic()
         run = subprocess.run(command, env=env, capture_output=True)
         seconds = monotonic() - start
+        if env.get("LD_PRELOAD") and b"cannot be preloaded" in run.stderr:
+            raise ValueError(f"{name}: {run.stderr.decode(errors='replace').strip()}")
         if run.returncode != reference["exit_code"]:
             raise ValueError(f"{name}: exit {run.returncode}, expected {reference['exit_code']}: "
                              f"{run.stderr.decode(errors='replace')}")
@@ -151,10 +165,10 @@ def measure(args, cases, refs, events, binary_hash, arena):
                    minimum_coverage_percent={e: min(r["coverage_percent"][e] for r in results) for e in events})
     if hasattr(os, "sched_getaffinity"):
         summary["cpus"] = ",".join(map(str, sorted(os.sched_getaffinity(0))))
-    summary["environment"] = dict(host=platform.node(), arch=platform.machine(), kernel=platform.release(),
-                                  allocator={k: v for k, v in os.environ.items()
-                                             if k in ("LD_PRELOAD", "MALLOC_CONF", "GLIBC_TUNABLES")
-                                             or k.startswith("MIMALLOC_")})
+    allocator = {k: v for k, v in os.environ.items() if allocator_key(k)}
+    allocator.update(args.allocator_env)
+    summary["environment"] = dict(host=platform.node(), arch=platform.machine(),
+                                  kernel=platform.release(), allocator=allocator)
     if system:
         summary["system_counters"] = system
     return {**summary, "results": results}
@@ -175,6 +189,7 @@ def compare(args, cases, refs, events, arena):
 
     baseline = copy(args)
     baseline.checker = args.baseline.resolve(strict=True)
+    baseline.allocator_env = args.baseline_allocator_env
     arms = {"baseline": baseline, "candidate": args}
     # Check for replacement or mutation between trials. Read the fixed
     # corpus to verify its hashes once, after both arms finish.
@@ -214,6 +229,10 @@ def main():
     parser.add_argument("--results", type=Path, required=True, help="published Arena results.json")
     parser.add_argument("--checker", type=Path, required=True)
     parser.add_argument("--baseline", type=Path, help="checker to pair with --checker")
+    parser.add_argument("--allocator-env", type=allocator_setting, action="append", default=[],
+                        metavar="KEY=VALUE", help="override an allocator setting for --checker")
+    parser.add_argument("--baseline-allocator-env", type=allocator_setting, action="append", default=[],
+                        metavar="KEY=VALUE", help="override an allocator setting for --baseline")
     parser.add_argument("--pairs", type=int, default=1, help="number of fresh comparison pairs")
     parser.add_argument("--candidate-first", action="store_true", help="reverse the first pair's order")
     parser.add_argument("--case", action="append", help="select a named case (default: full Arena)")
@@ -246,8 +265,8 @@ def main():
             parser.error("--pairs must be positive")
         report, summary = compare(args, cases, refs, events, arena)
     else:
-        if args.pairs != 1 or args.candidate_first:
-            parser.error("--pairs and --candidate-first require --baseline")
+        if args.pairs != 1 or args.candidate_first or args.baseline_allocator_env:
+            parser.error("--pairs, --candidate-first and --baseline-allocator-env require --baseline")
         report = measure(args, cases, refs, events, digest(args.checker), arena)
         report["verification_seconds"] = verify_inputs(cases, args.exports)
         summary = {k: v for k, v in report.items() if k != "results"}
