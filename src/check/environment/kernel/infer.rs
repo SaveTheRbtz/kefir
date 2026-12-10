@@ -543,9 +543,11 @@ impl<'e, 'w> Kernel<'e, 'w> {
                     }
                 }
             };
-            if check {
-                self.check_applied_argument(a, env, pi)?;
-            }
+            let checked_value = if check {
+                self.check_applied_argument(a, env, pi)?
+            } else {
+                None
+            };
             let body_node = self.exprs.get(pi.body, self.b)?;
             let bound = match body_node.plain_binding_mask() {
                 Some(0) => 0,
@@ -555,7 +557,10 @@ impl<'e, 'w> Kernel<'e, 'w> {
                     self.env_push(pi.env, 0, NONE)?
                 }
                 _ => {
-                    let av = self.thunk(a, env, li)?;
+                    let av = match checked_value {
+                        Some(value) => value,
+                        None => self.thunk(a, env, li)?,
+                    };
                     self.env_push(pi.env, av, NONE)?
                 }
             };
@@ -732,22 +737,27 @@ impl<'e, 'w> Kernel<'e, 'w> {
     /// domain already has its substitution. Exact value identity settles a
     /// common dependent application without evaluating either source again.
     #[inline(always)]
-    fn check_applied_argument(&mut self, arg: ExprId, env: u32, pi: Clo) -> R<()> {
+    fn check_applied_argument(&mut self, arg: ExprId, env: u32, pi: Clo) -> R<Option<u32>> {
         let row = self.exprs.get(pi.dom, self.b)?;
-        if let Some(index) = row.bound_index() {
-            let expected = self.env_at(pi.env, index)?.val;
-            let subject = self.exprs.get(arg, self.b)?;
-            if let Some(i) = subject.bound_index() {
-                let actual = self.env_at(env, i)?.ty;
-                if actual != NONE && (actual == expected || self.defeq_types(actual, expected)?) {
-                    return Ok(());
+        let expected = if let Some(index) = row.bound_index() {
+            self.env_at(pi.env, index)?.val
+        } else {
+            let kind = row.kind(self.exprs, self.levels, self.b)?;
+            self.eval_decoded(pi.dom, pi.env, pi.li, row, kind)?
+        };
+        let subject = self.exprs.get(arg, self.b)?;
+        if let Some(index) = subject.bound_index() {
+            let entry = self.env_at(env, index)?;
+            if entry.ty != NONE {
+                if entry.ty == expected || self.defeq_types(entry.ty, expected)? {
+                    // This is the very binding thunk would read for the codomain.
+                    return Ok(Some(entry.val));
                 }
+                return no();
             }
-            return self.check_expr(arg, expected, env);
         }
-        let kind = row.kind(self.exprs, self.levels, self.b)?;
-        let expected = self.eval_decoded(pi.dom, pi.env, pi.li, row, kind)?;
-        self.check_expr(arg, expected, env)
+        self.check_expr(arg, expected, env)?;
+        Ok(None)
     }
     /// A checked constructor domain headed by a fully applied inductive with
     /// literal result sort Prop is a proposition for every term and universe
