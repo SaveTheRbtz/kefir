@@ -90,7 +90,7 @@ fn parallel_proofs_respect_source_order_and_input_offset() {
 }
 
 #[test]
-fn parallel_universe_coverage_handles_aliases_and_overflow() {
+fn serial_and_parallel_universe_coverage_handles_aliases_and_overflow() {
     let mut data = theorem_chain(false, 4096);
     let mut emit = |row: Value| writeln!(data, "{row}").unwrap();
     // The first fifteen distinct parameters fit in the coordinator's mask.
@@ -106,7 +106,25 @@ fn parallel_universe_coverage_handles_aliases_and_overflow() {
     emit(json!({"in":2091,"str":{"pre":0,"str":"u0"}}));
     emit(json!({"in":2092,"str":{"pre":0,"str":"last"}}));
     emit(json!({"il":19,"max":[1,18]}));
-    emit(json!({"ie":2072,"sort":19}));
+    // The high-memory serial checker starts its summary at 65,536 original
+    // rows. Reuse high slots with both covered and out-of-table parameters.
+    for slot in 2072..65_534 {
+        writeln!(data, r#"{{"ie":{slot},"sort":0}}"#).unwrap();
+    }
+    writeln!(data, r#"{{"ie":65534,"sort":1}}"#).unwrap();
+    writeln!(data, r#"{{"ie":65535,"sort":19}}"#).unwrap();
+    writeln!(
+        data,
+        "{}",
+        json!({"axiom":{"isUnsafe":false,"levelParams":[2055],"name":2092,"type":65534}})
+    )
+    .unwrap();
+    writeln!(
+        data,
+        "{}",
+        json!({"in":2093,"str":{"pre":0,"str":"lastCheck"}})
+    )
+    .unwrap();
     let end = data.len();
     let path = std::env::temp_dir().join(format!("kefir-proof-universes-{}", std::process::id()));
     let mut file = OpenOptions::new()
@@ -116,16 +134,18 @@ fn parallel_universe_coverage_handles_aliases_and_overflow() {
         .open(&path)
         .unwrap();
     remove_file(path).unwrap();
-    for (params, valid) in [
-        (vec![2091, 2089], true),
-        (vec![2091], false),
-        (vec![2055, 2091, 2089], false),
+    for (root, params, valid) in [
+        (65534, vec![2091], true),
+        (65534, vec![2089], false),
+        (65535, vec![2091, 2089], true),
+        (65535, vec![2091], false),
+        (65535, vec![2055, 2091, 2089], false),
     ] {
         data.truncate(end);
         writeln!(
             data,
             "{}",
-            json!({"axiom":{"isUnsafe":false,"levelParams":params,"name":2092,"type":2072}})
+            json!({"axiom":{"isUnsafe":false,"levelParams":params,"name":2093,"type":root}})
         )
         .unwrap();
         let mut output = Vec::new();

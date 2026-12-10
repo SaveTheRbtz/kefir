@@ -88,7 +88,6 @@ impl Job {
 }
 #[derive(Default)]
 pub(super) struct Pending {
-    pub(super) scope_summary: crate::syntax::levels::OriginalScopeSummary,
     // Buckets select an earlier job. Reuse requires the full original type,
     // declaration kind and ordered universe parameters to match.
     statements: Vec<u32>,
@@ -201,19 +200,13 @@ impl Pending {
         Ok(())
     }
     pub(super) fn verify(
-        mut self,
+        self,
         env: &Environment,
         decoder: &mut Decoder,
         policy: crate::AxiomPolicy,
         threads: usize,
         b: &mut Budget,
     ) -> bool {
-        let summary = std::mem::take(&mut self.scope_summary);
-        let bytes_held = summary.bytes();
-        drop(summary);
-        if b.release(bytes_held).is_err() {
-            return false;
-        }
         let allocation = self.statements.capacity() as u64 * bytes::<u32>() as u64
             + self.jobs.capacity() as u64 * bytes::<Job>() as u64
             + self.authorities.capacity() as u64 * bytes::<Authorities>() as u64

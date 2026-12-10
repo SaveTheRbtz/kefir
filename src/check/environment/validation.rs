@@ -22,7 +22,14 @@ pub(crate) mod stream;
 mod theorem_judgments;
 mod unsafe_candidate;
 
+use crate::syntax::levels::OriginalScopeSummary;
+
+// A serial stream builds its first table by scanning the preceding original
+// rows. Small exports can check their declaration roots directly.
+const SERIAL_SCOPE_MIN_EXPRESSIONS: usize = 1 << 16;
+
 pub(crate) struct State {
+    scope_summary: Option<OriginalScopeSummary>,
     environment: Environment,
     retention: super::kernel::Retention,
     theorem_judgments: theorem_judgments::RootCaches,
@@ -32,7 +39,9 @@ pub(crate) struct State {
 }
 // Declaration entries remain unchanged.
 #[cfg(target_pointer_width = "64")]
-const _: [(); 1120 + size_of::<theorem_judgments::RootCaches>()] = [(); size_of::<State>()];
+const _: [(); 1120
+    + size_of::<theorem_judgments::RootCaches>()
+    + size_of::<Option<OriginalScopeSummary>>()] = [(); size_of::<State>()];
 fn unsupported() -> FailureReport {
     FailureReport {
         outcome: FailureOutcome::Decline,
@@ -193,6 +202,7 @@ impl State {
     pub(crate) fn new(budget: &mut Budget) -> Result<Self, ResourceError> {
         budget.charge_work(1)?; // prepay flat final owner retirement
         Ok(Self {
+            scope_summary: None,
             environment: Environment::default(),
             retention: super::kernel::Retention::default(),
             theorem_judgments: theorem_judgments::RootCaches::new(),
@@ -513,7 +523,9 @@ impl State {
                 work.check_input_scope_with_summary(
                     request.parameters,
                     &originals,
-                    pending.as_deref_mut().map(|p| &mut p.scope_summary),
+                    self.scope_summary.as_mut().filter(|_| {
+                        pending.is_some() || expression_end >= SERIAL_SCOPE_MIN_EXPRESSIONS
+                    }),
                 )?;
                 // Isolated value-kernel trial: a completed positive check
                 // replaces the ordinary route; anything else falls through
@@ -685,16 +697,22 @@ impl State {
     pub(super) fn retire_retention(&mut self, budget: &mut Budget) -> Result<(), ResourceError> {
         let retained = self.retention.retire(budget);
         let judgments = self.theorem_judgments.retire(budget);
-        super::kernel::select_cleanup([retained, judgments])
+        let summary = self
+            .scope_summary
+            .take()
+            .map_or(Ok(()), |s| s.retire(budget));
+        super::kernel::select_cleanup([retained, judgments, summary])
     }
     pub(crate) fn retire(self, budget: &mut Budget) -> Result<(), ResourceError> {
         let Self {
             environment,
             mut retention,
+            scope_summary,
             theorem_judgments: mut judgments,
             axioms,
             ..
         } = self;
+        let summary_release = scope_summary.map_or(Ok(()), |s| s.retire(budget));
         let retained_release = retention.retire(budget);
         let judgment_release = judgments.retire(budget);
         let env_release = environment.retire(budget);
@@ -702,6 +720,7 @@ impl State {
         super::kernel::select_cleanup([
             retained_release,
             judgment_release,
+            summary_release,
             env_release,
             axiom_release,
         ])

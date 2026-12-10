@@ -99,7 +99,9 @@ impl Rejection {
 }
 // Includes the exact Nat.div/Nat.mod frontiers.
 #[cfg(target_pointer_width = "64")]
-const _: [(); 1160 + std::mem::size_of::<super::theorem_judgments::RootCaches>()] =
+const _: [(); 1160
+    + std::mem::size_of::<super::theorem_judgments::RootCaches>()
+    + std::mem::size_of::<Option<super::OriginalScopeSummary>>()] =
     [(); std::mem::size_of::<Complete>()];
 impl Complete {
     pub(crate) fn rejection(&self) -> Option<Rejection> {
@@ -218,6 +220,11 @@ pub(crate) fn check_with_axiom_policy<R: Read>(
     // Only this invocation can see provisional entries. Its caller publishes a
     // result after the pending jobs succeed, or rechecks the file serially.
     let mut pending = (proof_threads > 1).then(super::super::frozen::Pending::default);
+    // Only a forward stream owns a stable sequence of original source rows.
+    // A reverse prefix repair creates a State without this summary.
+    if proof_threads > 1 || cfg!(feature = "large-graph-cache") {
+        state.scope_summary = Some(super::OriginalScopeSummary::default());
+    }
     let mut attempted = 0u64;
     let mut rejection = None;
     let mut kind;

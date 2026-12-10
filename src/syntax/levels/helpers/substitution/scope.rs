@@ -155,8 +155,10 @@ pub(crate) struct OriginalScopeSummary {
 }
 impl OriginalScopeSummary {
     const UNKNOWN: u16 = 1 << 15;
-    pub(crate) fn bytes(&self) -> u64 {
-        (self.levels.capacity() as u64 + self.expressions.capacity() as u64) * 2
+    pub(crate) fn retire(self, budget: &mut Budget) -> Result<(), ResourceError> {
+        let bytes = (self.levels.capacity() as u64 + self.expressions.capacity() as u64) * 2;
+        drop(self);
+        budget.release(bytes)
     }
     fn known(&self, canonical: u32) -> u16 {
         self.parameters[..self.used]
