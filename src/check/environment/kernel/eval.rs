@@ -468,6 +468,9 @@ impl<'e, 'w> Kernel<'e, 'w> {
                     f = self.eval(body, env, c.li)?;
                 }
                 Val::Local { id, spine } => {
+                    if (2..=8).contains(&(args.len() - i)) && !self.cell_index.off {
+                        return self.extend_sequence(f, NeutralHead::Local(id), spine, &args[i..]);
+                    }
                     let mut spine = spine;
                     for &a in &args[i..args.len() - 1] {
                         spine = self.cell(spine, a, 0)?;
@@ -480,6 +483,14 @@ impl<'e, 'w> Kernel<'e, 'w> {
                     );
                 }
                 Val::Const { ci, li, spine } => {
+                    if (2..=8).contains(&(args.len() - i)) && !self.cell_index.off {
+                        return self.extend_sequence(
+                            f,
+                            NeutralHead::Constant(ci, li),
+                            spine,
+                            &args[i..],
+                        );
+                    }
                     let mut spine = spine;
                     for &a in &args[i..args.len() - 1] {
                         spine = self.cell(spine, a, 0)?;

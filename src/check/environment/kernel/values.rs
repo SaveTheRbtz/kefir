@@ -453,6 +453,82 @@ impl<'e, 'w> Kernel<'e, 'w> {
             .insert(at, hash, id, self.b, &mut self.reserved)?;
         Ok(id)
     }
+    /// A neutral application denotes its head followed by this ordered
+    /// sequence. A fingerprint locates candidates, never proves an equality.
+    pub(super) fn extend_sequence(
+        &mut self,
+        base: u32,
+        head: NeutralHead,
+        prev: u32,
+        args: &[u32],
+    ) -> R<u32> {
+        let mut digest = 0u32;
+        for &arg in args {
+            digest = digest.rotate_left(7).wrapping_mul(0x85ebca6b) ^ arg;
+        }
+        let key = (base, digest, args.len() as u32);
+        let hash = Lossy::<(u32, u32, u32), u32>::key_hash(&key);
+        if let Some(value) = self.cell_index.probe_hashed(&key, hash) {
+            let mut tail = match (head, self.vals[value as usize]) {
+                (NeutralHead::Local(a), Val::Local { id, spine }) if a == id => spine,
+                (NeutralHead::Constant(a, l), Val::Const { ci, li, spine })
+                    if a == ci && l == li =>
+                {
+                    spine
+                }
+                _ => return Err(ResourceError::Invariant.into()),
+            };
+            let mut matches = true;
+            for &arg in args.iter().rev() {
+                if tail == 0 {
+                    matches = false;
+                    break;
+                }
+                let c = self.cells[tail as usize];
+                if c.tag != 0 || c.item != arg {
+                    matches = false;
+                    break;
+                }
+                tail = c.prev;
+            }
+            if matches && tail == prev {
+                return Ok(value);
+            }
+        }
+        let offset = self.cells.len();
+        let end = offset
+            .checked_add(args.len())
+            .ok_or(ResourceError::Counter)?;
+        u32::try_from(end - 1).map_err(|_| ResourceError::Storage)?;
+        let mut len = self.cells[prev as usize].len;
+        len.checked_add(args.len() as u32)
+            .ok_or(ResourceError::Counter)?;
+        room(self.b, &mut self.reserved, &mut self.cells, args.len())?;
+        let mut spine = prev;
+        #[allow(
+            clippy::explicit_counter_loop,
+            reason = "the final u32 spine length was checked before publishing any cells"
+        )]
+        for &item in args {
+            len += 1;
+            let next = self.cells.len() as u32;
+            self.cells.push(Cell {
+                prev: spine,
+                item,
+                tag: 0,
+                len,
+            });
+            spine = next;
+        }
+        let v = match head {
+            NeutralHead::Local(id) => Val::Local { id, spine },
+            NeutralHead::Constant(ci, li) => Val::Const { ci, li, spine },
+        };
+        let id = self.push_fresh(v, None)?;
+        self.cell_index
+            .insert_hashed(key, id, hash, self.b, &mut self.reserved)?;
+        Ok(id)
+    }
     /// Spine cells from root to tip, in a reusable buffer.
     pub(super) fn spine_items(&mut self, s: u32) -> R<Scratch> {
         self.spine_items_from(s, 0)
