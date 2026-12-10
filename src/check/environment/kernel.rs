@@ -718,6 +718,8 @@ pub(crate) struct Kernel<'e, 'w> {
     /// Cached min(bounds.total, bounds.arguments + span_work), saturated.
     /// steps_by uses only this total-step bound; no second clock in its hot path.
     limit: u64,
+    /// Largest step count that passes the current soft limit and needs no ledger flush.
+    fast_step_limit: u64,
     natural_probe_depth: u8,
     neutral_head_only: bool,
     /// Scheduling only, reset at every new attempt. A failed full comparison
@@ -872,6 +874,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
             charged: 0,
             reserved: 0,
             limit: u64::MAX,
+            fast_step_limit: CHARGE_BLOCK - 1,
             natural_probe_depth: 0,
             neutral_head_only: false,
             full_capture_after: 0,
@@ -946,6 +949,9 @@ impl<'e, 'w> Kernel<'e, 'w> {
             .bounds
             .total
             .min(self.bounds.arguments.saturating_add(self.span_work));
+        self.fast_step_limit = self
+            .limit
+            .min(self.charged.saturating_add(CHARGE_BLOCK - 1));
     }
     fn limit_arguments(&mut self, end: u64) {
         self.bounds.arguments = self.bounds.arguments.min(end);
@@ -981,7 +987,12 @@ impl<'e, 'w> Kernel<'e, 'w> {
 
     #[inline]
     fn step(&mut self) -> R<()> {
-        self.steps_by(1)
+        if self.steps < self.fast_step_limit {
+            self.steps = self.steps.wrapping_add(1);
+            Ok(())
+        } else {
+            self.advance_steps(1)
+        }
     }
     /// The original loop contains only unit steps. Between two charge flushes
     /// those steps only advance the counter. At any possible flush, local limit
@@ -989,8 +1000,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
     #[inline]
     fn precharge_congruence_spine(&mut self, count: u64) -> R<()> {
         if let Some(end) = self.steps.checked_add(count)
-            && end <= self.limit
-            && end - self.charged < CHARGE_BLOCK
+            && end <= self.fast_step_limit
         {
             self.steps = end;
             return Ok(());
@@ -1006,6 +1016,17 @@ impl<'e, 'w> Kernel<'e, 'w> {
     /// count this work even on the cheap Bound-thunk path.
     #[inline]
     fn steps_by(&mut self, count: u64) -> R<()> {
+        if let Some(end) = self.steps.checked_add(count)
+            && end <= self.fast_step_limit
+        {
+            self.steps = end;
+            Ok(())
+        } else {
+            self.advance_steps(count)
+        }
+    }
+    #[cold]
+    fn advance_steps(&mut self, count: u64) -> R<()> {
         self.steps = self
             .steps
             .checked_add(count)
@@ -1025,6 +1046,9 @@ impl<'e, 'w> Kernel<'e, 'w> {
     fn flush_steps(&mut self, pending: u64) -> R<()> {
         self.b.charge_work(pending)?;
         self.charged = self.steps;
+        self.fast_step_limit = self
+            .limit
+            .min(self.charged.saturating_add(CHARGE_BLOCK - 1));
         self.env_lossy.review();
         self.val_index.review();
         self.cell_index.review();
