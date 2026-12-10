@@ -577,23 +577,45 @@ fn separated_product(
             next = pos + width;
             let start = (pos / 32) as usize;
             let shift = pos % 32;
-            let mut carry = 0;
-            let mut end = start;
             #[cfg(target_pointer_width = "64")]
-            let short_digits = digits.iter().copied();
+            append_shifted_words(&mut out[start..], digits, shift as u32);
             #[cfg(target_pointer_width = "32")]
-            let short_digits = short.iter_u32_digits();
-            for word in short_digits {
-                let part = (u64::from(word) << shift) | carry;
-                out[end] |= part as u32;
-                carry = part >> 32;
-                end += 1;
-            }
-            if carry != 0 {
-                out[end] |= carry as u32
+            {
+                let mut carry = 0;
+                let mut end = start;
+                let short_digits = short.iter_u32_digits();
+                for word in short_digits {
+                    let part = (u64::from(word) << shift) | carry;
+                    out[end] |= part as u32;
+                    carry = part >> 32;
+                    end += 1;
+                }
+                if carry != 0 {
+                    out[end] |= carry as u32
+                }
             }
             bits &= bits - 1;
         }
     }
     Ok(Some(BigUint::new(out)))
+}
+
+/// Earlier disjoint placements can share the first output word. Every later
+/// word starts past the previous placement; its two source limbs determine it.
+#[cfg(target_pointer_width = "64")]
+fn append_shifted_words(output: &mut [u32], digits: &[u32], shift: u32) {
+    output[0] |= digits[0] << shift;
+    let n = digits.len();
+    if shift == 0 {
+        output[1..n].copy_from_slice(&digits[1..]);
+    } else {
+        let reverse = u32::BITS - shift;
+        for (dst, pair) in output[1..n].iter_mut().zip(digits.windows(2)) {
+            *dst = (pair[1] << shift) | (pair[0] >> reverse);
+        }
+        let carry = digits[n - 1] >> reverse;
+        if carry != 0 {
+            output[n] = carry;
+        }
+    }
 }

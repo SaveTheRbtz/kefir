@@ -139,7 +139,7 @@
     "src/check/environment/validation/unsafe_candidate.rs": "51e7a7fc8115a302b92b9a0e32b10c28fb1321c8f472e30a8a92ae779f4eb156",
     "src/check/mod.rs": "41ae94000592b08a5eea520ea3e15f68f3ec3ca13392d762ed77f6c0c27abfa3",
     "src/check/natural.rs": "2d0b24333ad68617fb283379e9d32565f81fe81453ab1637570ce6a7540eb2c5",
-    "src/check/natural/arithmetic.rs": "ff4fe3e98445a90b93738c033f646d3d581f91952af9263bf5a0a67fda3289ca",
+    "src/check/natural/arithmetic.rs": "b67a8c13ad0af21c70a2b1eb45e0ed5af340499733fc05f096061920dd581967",
     "src/check/natural/plans.rs": "5523a38e24d8ad649da9d1c3ff4d4ce2173d9c687746c1bd249b6b33d30f9107",
     "src/check/rules.rs": "c46cf3353c5f09adea3b828fd163ba3ee1565766cd6d1c30955485dec4d3daf0",
     "src/check/theorem_copy.rs": "6b19a0105b06d97d55fe15ab5238e1dde21be3f9c6e06fabf44ba77037cb9dfc",
