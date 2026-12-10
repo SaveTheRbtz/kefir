@@ -190,7 +190,7 @@ def compare(args, cases, refs, events, arena):
     baseline = copy(args)
     baseline.checker = args.baseline.resolve(strict=True)
     baseline.allocator_env = args.baseline_allocator_env
-    arms = {"baseline": baseline, "candidate": args}
+    arms = {"baseline": baseline, "candidate": copy(args)}
     for spec in args.also:
         if len(spec) < 2:
             raise ValueError("--also needs a name and a checker path")
@@ -204,6 +204,16 @@ def compare(args, cases, refs, events, arena):
         except argparse.ArgumentTypeError as error:
             raise ValueError(f"{name}: {error}") from error
         arms[name] = extra
+    configured = set()
+    for name, jobs, workers in args.concurrency:
+        if name not in arms or name in configured:
+            raise ValueError(f"unknown or repeated --concurrency arm: {name!r}")
+        jobs, workers = int(jobs), int(workers)
+        if jobs < 1 or workers not in range(1, 9):
+            raise ValueError("--concurrency requires a positive job count and 1–8 proof workers")
+        arms[name].jobs = jobs
+        arms[name].proof_threads = workers
+        configured.add(name)
     # Check for replacement or mutation between trials. Read the fixed
     # corpus to verify its hashes once, after both arms finish.
     executables = set(arm.checker for arm in arms.values())
@@ -258,6 +268,9 @@ def main():
     parser.add_argument("--baseline", type=Path, help="checker to pair with --checker")
     parser.add_argument("--also", nargs="+", action="append", default=[], metavar="ARG",
                         help="compare NAME CHECKER [KEY=VALUE ...] against the same fresh baseline per block")
+    parser.add_argument("--concurrency", nargs=3, action="append", default=[],
+                        metavar=("ARM", "JOBS", "WORKERS"),
+                        help="set the process count and proof workers per process for one comparison arm")
     parser.add_argument("--allocator-env", type=allocator_setting, action="append", default=[],
                         metavar="KEY=VALUE", help="override an allocator setting for --checker")
     parser.add_argument("--baseline-allocator-env", type=allocator_setting, action="append", default=[],
@@ -294,8 +307,8 @@ def main():
             parser.error("--pairs must be positive")
         report, summary = compare(args, cases, refs, events, arena)
     else:
-        if args.pairs != 1 or args.candidate_first or args.baseline_allocator_env or args.also:
-            parser.error("--pairs, --candidate-first, --baseline-allocator-env and --also require --baseline")
+        if args.pairs != 1 or args.candidate_first or args.baseline_allocator_env or args.also or args.concurrency:
+            parser.error("--pairs, --candidate-first, --baseline-allocator-env, --also and --concurrency require --baseline")
         report = measure(args, cases, refs, events, digest(args.checker), arena)
         report["verification_seconds"] = verify_inputs(cases, args.exports)
         summary = {k: v for k, v in report.items() if k != "results"}

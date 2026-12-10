@@ -97,12 +97,14 @@ class VariationTests(unittest.TestCase):
                 (Path(tmp) / (case["name"] + ".ndjson")).touch()
             args = SimpleNamespace(checker=base, baseline=base, exports=Path(tmp), pairs=2,
                                    allocator_env=[], baseline_allocator_env=[], candidate_first=False,
+                                   jobs=2, proof_threads=8, concurrency=[["jemalloc", "4", "3"]],
                                    also=[["jemalloc", str(base), "MALLOC_CONF=dirty_decay_ms:30000"]])
             observed = []
 
             def measure(options, *_):
-                observed.append(dict(options.allocator_env))
-                return dict(run(len(observed)), run_id=str(len(observed)))
+                observed.append((dict(options.allocator_env), options.jobs, options.proof_threads))
+                return dict(run(len(observed)), run_id=str(len(observed)), jobs=options.jobs,
+                            proof_threads=options.proof_threads)
 
             with (patch.object(arena, "measure", side_effect=measure),
                   patch.object(arena, "verify_inputs", return_value=0) as verify):
@@ -110,8 +112,10 @@ class VariationTests(unittest.TestCase):
         verify.assert_called_once()
         self.assertEqual([t["order"] for t in report["trials"]],
                          [["baseline", "candidate", "jemalloc"], ["jemalloc", "candidate", "baseline"]])
-        self.assertEqual(observed, [{}, {}, {"MALLOC_CONF": "dirty_decay_ms:30000"},
-                                    {"MALLOC_CONF": "dirty_decay_ms:30000"}, {}, {}])
+        control = ({}, 2, 8)
+        extra = ({"MALLOC_CONF": "dirty_decay_ms:30000"}, 4, 3)
+        self.assertEqual(observed, [control, control, extra, extra, control, control])
+        self.assertEqual(report["additional_comparisons"]["jemalloc"]["candidate"]["jobs"], 4)
         first = report["comparison"]["suite"]["elapsed_seconds"]
         second = report["additional_comparisons"]["jemalloc"]["suite"]["elapsed_seconds"]
         self.assertEqual((first["baseline_mean"], second["baseline_mean"]), (3.5, 3.5))

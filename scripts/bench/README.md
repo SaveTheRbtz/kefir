@@ -69,6 +69,11 @@ its gain, so confirm a selected change in a fresh comparison with its parent.
 An extra build inherits the host environment and can take its own
 allocator settings after the executable path, as `KEY=VALUE` arguments.
 
+To compare scheduling on one executable, use it for both arms. For
+example, `--jobs 2 --proof-threads 8 --concurrency candidate 4 8`
+compares two and four checker processes with eight workers each.
+The same option accepts the name of any `--also` arm.
+
 Omit `--case` to measure the whole suite. Its wall-time interval uses
 independent repetitions of the entire concurrent pool. Per-export intervals
 describe those exports under the selected concurrency. Choose the number of
