@@ -72,6 +72,25 @@ impl<'e, 'w> Kernel<'e, 'w> {
         }
         let li = self.evaluation_instance(node, li);
         let loose = node.loose_range();
+        let normalized_env = if loose == 0 { 0 } else { env };
+        let at = (e.slot().wrapping_mul(0x9e37_79b9) >> 27) as usize;
+        let [old, scope, instance, value] = self.nearby_thunks[at];
+        if old == e.slot() && scope == normalized_env && instance == li && value != NONE {
+            return Ok(value);
+        }
+        let value = self.delayed_source(e, env, li, node, loose)?;
+        self.nearby_thunks[at] = [e.slot(), normalized_env, li, value];
+        Ok(value)
+    }
+
+    fn delayed_source(
+        &mut self,
+        e: ExprId,
+        env: u32,
+        li: u32,
+        node: Expression<'w>,
+        loose: u32,
+    ) -> R<u32> {
         let exact = self.source_memo_key(e, node, env, loose, li);
         let (_, _, kt, k1, k2) = exact;
         let (cached, mut vacancy) = self.memo.probe(&exact);

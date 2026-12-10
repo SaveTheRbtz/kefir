@@ -742,6 +742,9 @@ pub(crate) struct Kernel<'e, 'w> {
     completed_type_keys: read_key_cache::ReadKeyCache,
     context_sources: [u64; 64],
     leaf_results: [(u32, u32, u32); 128],
+    // Attempt-local application recipes. An equal raw environment fixes all
+    // bindings. Each value remains valid if ordinary evaluation redirects it.
+    nearby_thunks: [[u32; 4]; 32],
     source_support: Map<u32, u64>,
     /// Bounded eval/thunk environment representatives.
     /// Exact raw values at complete source-fixed positions select an actual
@@ -898,6 +901,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
             completed_type_keys: Default::default(),
             context_sources: [0; 64],
             leaf_results: [(0, 0, NONE); 128],
+            nearby_thunks: [[NONE; 4]; 32],
             source_support: Map::default(),
             read_environments: Map::default(),
             wide_read_environments: Map::default(),
