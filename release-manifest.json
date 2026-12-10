@@ -10,7 +10,7 @@
     "images/kefir-pareto-eight-inputs-public-20261208-0014.png": "2f8a5fcd05ac514f3964dbadc053e8ef50b184b1aa0fb09e88c193217e1e0cf7",
     "images/kefir-pareto-mathlib-public-20261208-0014.png": "89362fb028a3e893235bc1ec380b69648b7f228f89b28d8162a95aba8aa0dcd9",
     "rust-toolchain.toml": "24ef3b9d3edbd850aa386cb0a98e10450b0030991a4537cb359f54d49dbbb33a",
-    "scripts/bench/README.md": "7d8069eda23ba75ffdd976e8101bad9f7a668a0fc75910eeee0cd48cc7a3850b",
+    "scripts/bench/README.md": "3550d36d1aabf3761d13e09991e68b2c05e17302c965752b353cca4fda6e1685",
     "scripts/bench/arena.py": "7f91638ebeb4b2aa939c005dfb2868eda4a420eb713d8d694c26eebd2eb395de",
     "scripts/bench/test_variation.py": "4c2811d98ecf4b79de807f8846a9ec08408639546d81f13149d34bdb83ebbd7d",
     "scripts/bench/variation.py": "dcd7b88e62e3a936188233f1df92d7cab34f588289ff4ccc514a1f0f2bee98d3",

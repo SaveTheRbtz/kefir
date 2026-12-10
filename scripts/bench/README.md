@@ -301,9 +301,14 @@ and its paired 95% interval.
 | Socket read bandwidth | −2.11% [−3.45%, −0.75%] | −3.59% [−13.83%, +7.87%] |
 | Socket write bandwidth | −5.42% [−7.44%, −3.35%] | −5.80% [−9.91%, −1.51%] |
 
-Full-suite mean wall time was 248.36 s with mimalloc and
-249.12 s with jemalloc. All four full runs matched 162
-accepts and 116 rejects. Socket events include other host traffic.
+The same observations give these 95% intervals for each allocator's mean wall time.
+
+| Workload | Tuned mimalloc | Tuned jemalloc |
+| --- | ---: | ---: |
+| Init, four runs per allocator | 5.46 s [4.71, 6.21] | 5.52 s [4.85, 6.19] |
+| Full Arena, two runs per allocator | 248.36 s [234.05, 262.66] | 249.12 s [235.92, 262.32] |
+
+All four full runs matched 162 accepts and 116 rejects. Socket events include other host traffic.
 
 On a native Mathlib sample, Intel top-down analysis attributed 42.2% of slots
 to the front end, 10.5% to the back end, 15.3% to bad speculation and 32.0%
