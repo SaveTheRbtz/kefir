@@ -428,6 +428,146 @@ impl<'e, 'w> Kernel<'e, 'w> {
         )?;
         Ok(t)
     }
+    #[inline]
+    fn inference_operand(
+        &mut self,
+        head: ExprId,
+        split_closed: bool,
+        head_env: &mut u32,
+    ) -> R<Option<(ExprId, ExprId)>> {
+        let node = self.exprs.get(head, self.b)?;
+        let Some(pair) = node.application_operands(self.b) else {
+            return Ok(None);
+        };
+        if split_closed && node.loose_range() == 0 && !node.has_free() {
+            *head_env = 0;
+            return Ok(None);
+        }
+        Ok(Some(pair))
+    }
+
+    /// Gather original argument slots from the outside in. A closed prefix can
+    /// be inferred at the empty environment under the existing judgment rules.
+    fn infer_application(
+        &mut self,
+        mut head: ExprId,
+        first_argument: ExprId,
+        env: u32,
+        li: u32,
+        check: bool,
+        split_closed: bool,
+    ) -> R<u32> {
+        let mut inline = [0; 8];
+        inline[0] = first_argument.slot();
+        let mut len = 1;
+        let mut head_env = env;
+        while let Some((function, argument)) =
+            self.inference_operand(head, split_closed, &mut head_env)?
+        {
+            if len == inline.len() {
+                let mut args = self.scratch.pop().unwrap_or_default();
+                args.clear();
+                let result = (|| {
+                    self.scratch_room(&mut args, len + 1)?;
+                    args.extend_from_slice(&inline);
+                    args.push(argument.slot());
+                    head = function;
+                    while let Some((function, argument)) =
+                        self.inference_operand(head, split_closed, &mut head_env)?
+                    {
+                        self.scratch_room(&mut args, 1)?;
+                        args.push(argument.slot());
+                        head = function;
+                    }
+                    let fty = self.infer(head, head_env, li, check)?;
+                    self.infer_arguments(fty, &args, env, li, check)
+                })();
+                return self.scratch_finish(result, [args]);
+            }
+            inline[len] = argument.slot();
+            len += 1;
+            head = function;
+        }
+        let fty = self.infer(head, head_env, li, check)?;
+        self.infer_arguments(fty, &inline[..len], env, li, check)
+    }
+
+    fn infer_arguments(
+        &mut self,
+        mut fty: u32,
+        args: &[u32],
+        env: u32,
+        li: u32,
+        check: bool,
+    ) -> R<u32> {
+        // Syntactic Pi telescope. `pending` is a Pi whose
+        // closure was never built: it denotes exactly the Pi value
+        // `instantiate` would return (evaluating a syntactic Pi
+        // gives that closure, and a Pi closure is its own weak head
+        // normal form). Private loop state, never published.
+        let mut pending: Option<Clo> = None;
+        for i in (0..args.len()).rev() {
+            let a = ExprId::from_stored_original(args[i]);
+            let pi = match pending.take() {
+                Some(c) => c,
+                None => {
+                    let w = self.pi_like(fty)?;
+                    match self.vals[w as usize] {
+                        Val::Pi(c) => c,
+                        Val::Arrow { dom, cod } => {
+                            if check {
+                                self.check_expr(a, dom, env)?;
+                            }
+                            fty = cod;
+                            continue;
+                        }
+                        _ => {
+                            if check {
+                                let dom = self.binder_dom(w)?;
+                                self.check_expr(a, dom, env)?;
+                            }
+                            let av = self.thunk(a, env, li)?;
+                            fty = self.instantiate(w, av)?;
+                            continue;
+                        }
+                    }
+                }
+            };
+            if check {
+                self.check_applied_argument(a, env, pi)?;
+            }
+            let body_node = self.exprs.get(pi.body, self.b)?;
+            let bound = match body_node.plain_binding_mask() {
+                Some(0) => 0,
+                Some(mask) if mask & 1 == 0 => {
+                    // The source never reads the new binding. Preserve the offset
+                    // of its outer variables using an existing, valid value ID.
+                    self.env_push(pi.env, 0, NONE)?
+                }
+                _ => {
+                    let av = self.thunk(a, env, li)?;
+                    self.env_push(pi.env, av, NONE)?
+                }
+            };
+            if i != 0
+                && let Some((dom, body)) = body_node.pi_operands(self.exprs, self.b)?
+            {
+                pending = Some(Clo {
+                    dom,
+                    body,
+                    env: bound,
+                    li: pi.li,
+                });
+            } else {
+                let kind = body_node.kind(self.exprs, self.levels, self.b)?;
+                fty = self.eval_decoded(pi.body, bound, pi.li, body_node, kind)?;
+            }
+        }
+        // The last argument always evaluates its codomain.
+        debug_assert!(pending.is_none());
+        Ok(fty)
+    }
+
     fn infer_inner(
         &mut self,
         e: ExprId,
@@ -502,98 +642,9 @@ impl<'e, 'w> Kernel<'e, 'w> {
                 let cli = self.intern_li(ci, levels)?;
                 self.const_type(ci, cli)
             }
-            ExprKind::App(..) => {
-                let mut args = self.scratch.pop().unwrap_or_default();
-                args.clear();
-                let res = (|| {
-                    let mut head = e;
-                    let split_closed = node.loose_range() != 0 && self.source_judgments.is_some();
-                    let mut head_env = env;
-                    loop {
-                        let part = self.exprs.get(head, self.b)?;
-                        let ExprKind::App(f, a) = part.kind(self.exprs, self.levels, self.b)?
-                        else {
-                            break;
-                        };
-                        if split_closed && part.loose_range() == 0 && !part.has_free() {
-                            // This proper prefix reads no binding in the current context.
-                            // Its ordinary checkedness and universe premises still apply.
-                            head_env = 0;
-                            break;
-                        }
-                        self.scratch_room(&mut args, 1)?;
-                        args.push(a.slot());
-                        head = f;
-                    }
-                    let mut fty = self.infer(head, head_env, li, check)?;
-                    // Syntactic Pi telescope. `pending` is a Pi whose
-                    // closure was never built: it denotes exactly the Pi value
-                    // `instantiate` would return (evaluating a syntactic Pi
-                    // gives that closure, and a Pi closure is its own weak head
-                    // normal form). Private loop state, never published.
-                    let mut pending: Option<Clo> = None;
-                    for i in (0..args.len()).rev() {
-                        let a = ExprId::from_stored_original(args[i]);
-                        let pi = match pending.take() {
-                            Some(c) => c,
-                            None => {
-                                let w = self.pi_like(fty)?;
-                                match self.vals[w as usize] {
-                                    Val::Pi(c) => c,
-                                    Val::Arrow { dom, cod } => {
-                                        if check {
-                                            self.check_expr(a, dom, env)?;
-                                        }
-                                        fty = cod;
-                                        continue;
-                                    }
-                                    _ => {
-                                        if check {
-                                            let dom = self.binder_dom(w)?;
-                                            self.check_expr(a, dom, env)?;
-                                        }
-                                        let av = self.thunk(a, env, li)?;
-                                        fty = self.instantiate(w, av)?;
-                                        continue;
-                                    }
-                                }
-                            }
-                        };
-                        if check {
-                            self.check_applied_argument(a, env, pi)?;
-                        }
-                        let body_node = self.exprs.get(pi.body, self.b)?;
-                        let bound = match body_node.plain_binding_mask() {
-                            Some(0) => 0,
-                            Some(mask) if mask & 1 == 0 => {
-                                // The source never reads the new binding. Preserve the offset
-                                // of its outer variables using an existing, valid value ID.
-                                self.env_push(pi.env, 0, NONE)?
-                            }
-                            _ => {
-                                let av = self.thunk(a, env, li)?;
-                                self.env_push(pi.env, av, NONE)?
-                            }
-                        };
-                        if i != 0
-                            && let Some((dom, body)) = body_node.pi_operands(self.exprs, self.b)?
-                        {
-                            pending = Some(Clo {
-                                dom,
-                                body,
-                                env: bound,
-                                li: pi.li,
-                            });
-                        } else {
-                            let kind = body_node.kind(self.exprs, self.levels, self.b)?;
-                            fty = self.eval_decoded(pi.body, bound, pi.li, body_node, kind)?;
-                        }
-                    }
-                    // The last argument always evaluates its codomain.
-                    debug_assert!(pending.is_none());
-                    Ok(fty)
-                })();
-                self.scratch_finish(res, [args])
+            ExprKind::App(first_function, first_argument) => {
+                let split_closed = node.loose_range() != 0 && self.source_judgments.is_some();
+                self.infer_application(first_function, first_argument, env, li, check, split_closed)
             }
             ExprKind::Lambda(_, d, body, _) => {
                 if check {
