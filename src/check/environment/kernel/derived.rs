@@ -530,11 +530,9 @@ impl Kernel<'_, '_> {
                         }
                         self.push(Val::Const { ci, li, spine: sp })?
                     }
-                    TNode::Delayed { e, li, env } => self.push(Val::Delayed {
-                        e,
-                        env: at(env, &out),
-                        li,
-                    })?,
+                    // Reconstructed suspensions use the same creation path as
+                    // source arguments, including scope normalization and sharing.
+                    TNode::Delayed { e, li, env } => self.thunk(e, at(env, &out), li)?,
                     TNode::Clo {
                         form,
                         loose,

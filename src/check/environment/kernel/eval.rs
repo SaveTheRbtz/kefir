@@ -4,15 +4,28 @@ use super::values::NeutralHead;
 use super::*;
 
 impl<'e, 'w> Kernel<'e, 'w> {
+    #[inline(never)]
+    fn force_recipe(&mut self, v: u32, e: ExprId, env: u32, li: u32) -> R<u32> {
+        // Creating this suspension has already fixed the source, the normalized
+        // universe instance and every binding it reads. The memo points to this
+        // value whenever the key is representable. Following that same key here
+        // would return the very recipe we are forcing.
+        let node = self.exprs.get(e, self.b)?;
+        let kind = node.kind(self.exprs, self.levels, self.b)?;
+        self.enter()?;
+        let result = self.eval_inner(e, env, li, kind);
+        self.leave();
+        let result = result?;
+        self.vals[v as usize] = Val::Ind(result);
+        Ok(result)
+    }
+
+    #[inline]
     pub(super) fn force(&mut self, mut v: u32) -> R<u32> {
         loop {
             match self.vals[v as usize] {
                 Val::Ind(t) => v = t,
-                Val::Delayed { e, env, li } => {
-                    let r = self.eval(e, env, li)?;
-                    self.vals[v as usize] = Val::Ind(r);
-                    v = r;
-                }
+                Val::Delayed { e, env, li } => v = self.force_recipe(v, e, env, li)?,
                 _ => return Ok(v),
             }
         }
