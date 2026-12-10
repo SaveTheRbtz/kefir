@@ -56,6 +56,31 @@ class VariationTests(unittest.TestCase):
         self.assertEqual(zero["difference_ci95"], [0, 0])
         self.assertNotIn("change_percent", zero)
 
+    def test_instruction_rates_pair_totals_at_each_scope(self):
+        blocks = []
+        for instructions, locks in [(100, 2), (1000, 80)]:
+            pair = []
+            for count in (locks, locks // 2):
+                r = run(5)
+                r["counts"] = {"instructions:u": instructions, "locked:u": count, "locked:k": 7,
+                               "cpu_core/instructions/u": instructions * 2, "cpu_core/misses/u": 2}
+                for i, row in enumerate(r["results"]):
+                    row["counts"] = {key: (value if i == 0 else 0) for key, value in r["counts"].items()}
+                pair.append(r)
+            blocks.append(pair)
+        summary = summarize(blocks, selected_cases=["first", "second"])
+        key = "counts_per_1000_instructions"
+        for scope in (summary["suite"], summary["by_case"]["first"], summary["selected_cases"]):
+            self.assertEqual(set(scope[key]), {"locked:u", "cpu_core/misses/u"})
+            self.assertEqual(scope[key]["locked:u"]["baseline_mean"], 50)
+            self.assertEqual(scope[key]["locked:u"]["candidate_mean"], 25)
+            for bound in scope[key]["locked:u"]["change_percent_ci95"]:
+                self.assertAlmostEqual(bound, -50)
+            self.assertAlmostEqual(scope[key]["cpu_core/misses/u"]["baseline_mean"], 5.5)
+        self.assertNotIn(key, summary["by_case"]["second"])
+        repeats = summarize([[a] for a, _ in blocks], repeated=True)
+        self.assertEqual(repeats["suite"][key]["locked:u"]["mean"], 50)
+
     def test_group_cases_before_estimating_uncertainty(self):
         pairs = []
         for left, total in [(10, 100), (30, 80), (20, 50)]:

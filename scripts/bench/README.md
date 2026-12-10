@@ -279,6 +279,16 @@ Across the suite, whole-socket read bandwidth changed by +0.45%
 Both intervals span gains and losses. All four runs agreed with the
 published 162 accepts and 116 rejects and had 100% counter coverage.
 
+For cache-line contention on the i5-10210U, collect
+`--events instructions:u,mem_inst_retired.lock_loads:u,mem_load_l3_hit_retired.xsnp_hitm:u`.
+The `counts_per_1000_instructions` field gives locked loads and loads that hit
+a modified line in another core's cache per thousand retired instructions.
+The report divides each run's counters before estimating its mean and paired
+confidence interval. For a group of exports it sums both counters before
+dividing. The instruction counter must have the same PMU and event modifiers,
+and a positive count in each observation. Reanalyzing saved runs with
+`variation.py` uses their original counters.
+
 ## Native baseline
 
 The December 2026 run used the Intel Core i5-10210U, Rust 1.95.0, glibc 2.44
