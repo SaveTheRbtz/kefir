@@ -108,6 +108,22 @@ class VariationTests(unittest.TestCase):
         rate = summary["suite"]["system_counters"]["reads"]["per_second"]["mean"]
         self.assertAlmostEqual(rate, sum(100 / x for x in (9, 11, 10, 12)) / 4)
 
+    def test_a_copy_without_its_run_id_is_still_one_observation(self):
+        with TemporaryDirectory() as tmp:
+            paths = [Path(tmp) / name for name in ("old", "first", "second")]
+            args = ["variation.py"]
+            for path, observation in zip(paths, (run(11), dict(run(9), run_id="first"),
+                                                 dict(run(9), run_id="second"))):
+                path.write_text(json.dumps(observation))
+                args.extend(["--run", str(path)])
+            with patch("sys.argv", args), patch("builtins.print"):
+                variation.main()
+            paths[0].write_text(json.dumps(run(9)))
+            for a, b in ((paths[0], paths[1]), (paths[1], paths[0])):
+                with patch("sys.argv", ["variation.py", "--run", str(a), "--run", str(b)]), \
+                        self.assertRaisesRegex(ValueError, "more than once"):
+                    variation.main()
+
     def test_absolute_repeats_require_matching_build_and_schedule(self):
         first = run(10)
         for other in (run(9, sha="other"), dict(run(9), proof_threads=2),

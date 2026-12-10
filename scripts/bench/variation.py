@@ -182,15 +182,8 @@ def main():
     paths = [p for p, _ in batches] + [p for block in reports for p in block]
     if len({p.resolve() for p in paths}) != len(paths):
         parser.error("each observation needs a separate run report")
-    def identify(run):
-        # Early reports predate run IDs. Import copies of the same saved
-        # observation with one identity, irrespective of their file names.
-        if "run_id" not in run:
-            data = json.dumps(run, sort_keys=True, separators=(",", ":")).encode()
-            run["run_id"] = sha256(data).hexdigest()
-        return run
 
-    blocks = [[identify(json.loads(p.read_bytes())) for p in block] for block in reports]
+    blocks = [[json.loads(p.read_bytes()) for p in block] for block in reports]
     for path, names in batches:
         trials = json.loads(path.read_bytes())["trials"]
         if not trials:
@@ -199,7 +192,20 @@ def main():
             for name in names:
                 if not isinstance(trial.get(name), dict):
                     parser.error(f"{path} has no run named {name!r} in a trial")
-            blocks.append([identify(trial[name]) for name in names])
+            blocks.append([trial[name] for name in names])
+    runs = [run for block in blocks for run in block]
+    if any("run_id" not in run for run in runs):
+        # An old report can also be a copy of an identified observation. Two
+        # distinct recorded IDs can legitimately have identical measurements.
+        identified_by_payload = {}
+        for run in runs:
+            identified = "run_id" in run
+            payload = {k: v for k, v in run.items() if k != "run_id"}
+            data = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+            key = sha256(data).digest()
+            if key in identified_by_payload and not (identified and identified_by_payload[key]):
+                raise ValueError("a run appears more than once in this comparison")
+            identified_by_payload[key] = identified
     summary = summarize(blocks, repeated=repeated)
     if args.output:
         args.output.write_text(json.dumps(summary, indent=2) + "\n")
