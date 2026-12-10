@@ -118,6 +118,18 @@ Arena runner with `taskset -c 0,2,4,6` or `taskset -c 0-7` and pass
 All three runs agreed on all 278 verdicts and their resource accounting.
 Every hardware counter ran at 100% coverage on every export.
 
+On the same PGO executable, changing to `--proof-threads 8` on CPUs 0–7
+took 251.02 and 249.85 seconds in two full runs. Mathlib took 240.97 and
+240.98 seconds. The first eight-worker run retired 2,585.957B instructions
+and read 386.86 GiB of demand data from local DRAM. Compared with four
+workers on the same CPUs, all verdicts and diagnostics matched and 11
+exports changed their charged work and peak capacity. Both eight-worker
+runs agreed on the full reports, including accounting.
+
+During the 249.85-second run the memory controller counted
+2,261.51 GiB read and 776.34 GiB written
+(9.05 and 3.11 GiB/s). These totals cover the socket during checking.
+
 ## Native baseline
 
 The December 2026 run used the Intel Core i5-10210U, Rust 1.95.0, glibc 2.44
