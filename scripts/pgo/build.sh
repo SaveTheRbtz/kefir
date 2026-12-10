@@ -9,6 +9,11 @@ case ${1-} in
         shift
         ;;
 esac
+workers=${KEFIR_PGO_PROOF_THREADS:-1}
+case $workers in
+    [1-8]) ;;
+    *) echo "KEFIR_PGO_PROOF_THREADS must be between 1 and 8." >&2; exit 2 ;;
+esac
 synthetic=false
 if [ "${1-}" = "--synthetic" ]; then
     synthetic=true
@@ -55,11 +60,24 @@ if [ "$synthetic" = true ]; then
     set -- "$work/training.ndjson" "$work/invalid.ndjson"
 fi
 
-build -Cprofile-generate
+instrument=-Cprofile-generate
+if [ "$workers" != 1 ]; then
+    instrument="$instrument${separator}-Cllvm-args=--instrprof-atomic-counter-update-all"
+fi
+build "$instrument"
 checker=$work/$host/release/kefir
 for input do
     status=0
     IN="$input" LLVM_PROFILE_FILE="$work/%m.profraw" "$checker" "$policy" >/dev/null || status=$?
+    if [ "$workers" != 1 ]; then
+        parallel_status=0
+        IN="$input" LLVM_PROFILE_FILE="$work/worker-%m.profraw" \
+            "$checker" "$policy" "--proof-threads=$workers" >/dev/null || parallel_status=$?
+        if [ "$parallel_status" -ne "$status" ]; then
+            echo "Training exit codes differ on $input ($status and $parallel_status)." >&2
+            exit 1
+        fi
+    fi
     if [ "$synthetic" = true ]; then
         case "$input:$status" in
             "$work/training.ndjson:0"|"$work/invalid.ndjson:1") ;;

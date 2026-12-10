@@ -77,6 +77,19 @@ event counts 64 bytes. The DRAM event measures demand data reads served
 by local memory. Input hash verification took another 37.0, 36.2 and
 33.8 seconds. The native baseline below gives both allocator configurations.
 
+Set `KEFIR_PGO_PROOF_THREADS=4` to train on each input in both serial and
+four-worker mode. Instrumentation uses atomic profile counters in this mode.
+The generated training uses the selected axiom policy in both passes.
+
+With four workers per checker at `bd98e28`, serial-only training retired
+2,683.332B instructions across all 278 fresh checks. Adding the four-worker
+training pass reduced that to 2,667.227B. L2 fills fell from 5,381.61 to
+5,280.24 GiB, dirty L2 evictions from 2,142.78 to 2,124.99 GiB, and local
+DRAM demand reads from 389.55 to 381.36 GiB. Mathlib retired 1,402.090B
+and 1,393.527B instructions respectively. Both runs used the same generated
+inputs, native release features, two checker processes and tuned mimalloc.
+Their verdicts, diagnostics and resource accounting matched on every export.
+
 ## Native baseline
 
 The December 2026 run used the Intel Core i5-10210U, Rust 1.95.0, glibc 2.44
