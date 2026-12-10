@@ -67,14 +67,34 @@ const _: () = assert!(size_of::<Entry>() == 16);
 /// still requires remapping this table separately.
 /// These flat stores own their charged capacities until the run ledger is
 /// retired; dropping Names is not permission to reuse that ledger's live count.
-pub(crate) struct Names {
+pub(crate) struct Names<'a> {
+    prefix: Option<(&'a Names<'a>, usize)>,
     nodes: Vec<Name>,
     bytes: Vec<u8>,
     entries: Vec<Entry>,
     unique: usize,
 }
 
-impl Names {
+/// A view borrows the original storage and its canonical index. A prefix
+/// of a prefix can only narrow what the first view made visible.
+impl<'a> TryFrom<(&'a Names<'a>, usize)> for Names<'a> {
+    type Error = ResourceError;
+    fn try_from((names, end): (&'a Names<'a>, usize)) -> Result<Self, Self::Error> {
+        if end == 0 || end > names.len() {
+            return Err(ResourceError::Invariant);
+        }
+        let owner = names.prefix.map_or(names, |(source, _)| source);
+        Ok(Self {
+            prefix: Some((owner, end)),
+            nodes: Vec::new(),
+            bytes: Vec::new(),
+            entries: Vec::new(),
+            unique: 0,
+        })
+    }
+}
+
+impl<'a> Names<'a> {
     /// Optional diagnostics read exact validated components without semantic
     /// lookup events or work charges. The returned bytes borrow this table.
     #[cfg(feature = "introspection")]
@@ -110,9 +130,10 @@ impl Names {
         Ok((n.tag != 0).then_some(NameId(n.prefix)))
     }
     pub(crate) fn len(&self) -> usize {
-        self.nodes.len()
+        self.prefix
+            .as_ref()
+            .map_or(self.nodes.len(), |(_, end)| *end)
     }
-
     /// Read the existing canonical component index without creating a raw name.
     /// This supplies name identity only; callers must still check declaration
     /// visibility and authority. Component bytes obey the append contract.
@@ -122,6 +143,16 @@ impl Names {
         component: Component<'_>,
         b: &mut Budget,
     ) -> Result<Option<NameId>, ResourceError> {
+        if let Some((source, end)) = &self.prefix {
+            if prefix.0 as usize >= *end {
+                return Err(ResourceError::Invariant);
+            }
+            // The immutable index returns the first raw representative. A
+            // later first occurrence did not exist in this declaration prefix.
+            return Ok(source
+                .find_component(prefix, component, b)?
+                .filter(|n| (n.0 as usize) < *end));
+        }
         let (tag, bytes) = match component {
             Component::Number(n) => (1, n),
             Component::String(s) => (2, s.as_bytes()),
@@ -156,7 +187,7 @@ impl Names {
         b: &mut Budget,
     ) -> Result<(), ResourceError> {
         b.charge_work(1)?;
-        if end == 0 || end > self.nodes.len() {
+        if self.prefix.is_some() || end == 0 || end > self.nodes.len() {
             return Err(ResourceError::Invariant);
         }
         while self.nodes.len() > end {
@@ -268,11 +299,16 @@ impl Names {
             bytes: Vec::new(),
             entries: Vec::new(),
             unique: 0,
+            prefix: None,
         })
     }
 
     fn get(&self, id: NameId) -> Result<Name, ResourceError> {
-        self.nodes
+        let nodes = match &self.prefix {
+            Some((source, end)) => source.nodes.get(..*end).ok_or(ResourceError::Invariant)?,
+            None => self.nodes.as_slice(),
+        };
+        nodes
             .get(id.0 as usize)
             .copied()
             .ok_or(ResourceError::Invariant)
@@ -287,7 +323,11 @@ impl Names {
     fn payload(&self, n: Name) -> &[u8] {
         // Construction checks this span before append. Storage is append-only;
         // a name never references record-buffer memory or an uncommitted prefix.
-        &self.bytes[n.offset as usize..n.offset as usize + n.len as usize]
+        let bytes = self
+            .prefix
+            .as_ref()
+            .map_or(&self.bytes, |(source, _)| &source.bytes);
+        &bytes[n.offset as usize..n.offset as usize + n.len as usize]
     }
 
     fn hash(prefix: u32, tag: u32, bytes: &[u8]) -> u64 {
@@ -384,6 +424,9 @@ impl Names {
         component: Component<'_>,
         b: &mut Budget,
     ) -> Result<NameId, NameError> {
+        if self.prefix.is_some() {
+            return Err(ResourceError::Invariant.into());
+        }
         let (tag, bytes) = match component {
             Component::Number(n) => (1, n),
             Component::String(s) => (2, s.as_bytes()),
@@ -531,7 +574,7 @@ impl Names {
     }
 }
 
-impl LevelNames for Names {
+impl LevelNames for Names<'_> {
     fn raw_summary(&self, id: NameId) -> Result<NameSummary, ResourceError> {
         let n = self.get(id)?;
         Ok(NameSummary {
@@ -541,7 +584,7 @@ impl LevelNames for Names {
     }
 }
 
-impl OrderedLevelNames for Names {
+impl OrderedLevelNames for Names<'_> {
     fn compare_names(
         &self,
         a: NameId,
@@ -568,4 +611,62 @@ fn release<T: Copy + crate::resource::charged::Charged>(
 crate::resource::charged::charged! {
     Name => 24,
     Entry => 16,
+}
+
+#[cfg(test)]
+mod prefix_tests {
+    use super::*;
+    #[test]
+    fn visible_components_and_raw_handles_follow_the_prefix() {
+        let mut budget = Budget::new();
+        let mut names = Names::new(&mut budget).unwrap();
+        let root = NameId::ANONYMOUS;
+        let a = names
+            .append(root, Component::String("A"), &mut budget)
+            .unwrap();
+        let alias = names
+            .append(root, Component::String("A"), &mut budget)
+            .unwrap();
+        let n = names
+            .append(alias, Component::Number(b"42"), &mut budget)
+            .unwrap();
+        let complete = names.len();
+        let mut view = Names::try_from((&names, complete)).unwrap();
+        assert_eq!(
+            view.find_component(a, Component::Number(b"42"), &mut budget)
+                .unwrap(),
+            Some(n)
+        );
+        assert!(
+            matches!(view.view(n,&mut budget),Ok(Some((p,Component::Number(b"42")))) if p==alias)
+        );
+        let earlier = Names::try_from((&view, alias.0 as usize)).unwrap();
+        assert_eq!(
+            earlier
+                .find_component(root, Component::String("A"), &mut budget)
+                .unwrap(),
+            Some(a)
+        );
+        assert!(
+            earlier
+                .find_component(a, Component::Number(b"42"), &mut budget)
+                .unwrap()
+                .is_none()
+        );
+        assert!(earlier.resolve_slot(alias.0, &mut budget).is_err());
+        assert!(
+            earlier
+                .find_component(alias, Component::Number(b"42"), &mut budget)
+                .is_err()
+        );
+        assert!(Names::try_from((&earlier, complete)).is_err());
+        assert!(Names::try_from((&names, 0)).is_err());
+        assert!(Names::try_from((&names, complete + 1)).is_err());
+        assert!(
+            view.append(root, Component::String("new"), &mut budget)
+                .is_err()
+        );
+        assert!(view.discard_since(1, &mut budget).is_err());
+        assert_eq!(names.len(), complete);
+    }
 }

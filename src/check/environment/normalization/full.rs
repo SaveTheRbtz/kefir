@@ -196,7 +196,7 @@ pub(crate) struct Session<'a> {
     environment: &'a Environment,
     expressions: &'a mut Expressions,
     levels: &'a mut Levels,
-    names: &'a Names,
+    names: &'a Names<'a>,
     locals: &'a mut LocalContext,
     ledger: &'a mut SessionCacheBudget,
     budget: &'a mut Budget,

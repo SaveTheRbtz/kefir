@@ -159,7 +159,7 @@ impl Scratch {
 /// an unreachable raw node, never a published mapping or reusable session.
 pub(crate) struct Decoder {
     lane: crate::check::environment::kernel::Lane,
-    names: Names,
+    names: Names<'static>,
     levels: Levels,
     expressions: Expressions,
     name_ids: IdIndex,
@@ -206,7 +206,7 @@ fn canonical_u32(digits: &[u8]) -> Option<u32> {
 impl Decoder {
     /// Read-only original syntax access for the owning semantic validator.
     /// Handles retain this decoder's origin; availability is not checkedness.
-    pub(crate) fn syntax(&self) -> (&Names, &Levels, &Expressions) {
+    pub(crate) fn syntax(&self) -> (&Names<'static>, &Levels, &Expressions) {
         (&self.names, &self.levels, &self.expressions)
     }
 

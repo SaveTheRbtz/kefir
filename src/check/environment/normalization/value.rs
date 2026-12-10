@@ -201,7 +201,7 @@ struct Evaluator<'a, 's> {
     declarations: &'a Environment,
     expressions: &'a mut Expressions,
     levels: &'a mut Levels,
-    names: &'a Names,
+    names: &'a Names<'a>,
     budget: &'a mut Budget,
     values: Vec<Value>,
     bindings: Vec<Binding>,
