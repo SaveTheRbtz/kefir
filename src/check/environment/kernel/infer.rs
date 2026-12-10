@@ -560,8 +560,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
                             }
                         };
                         if check {
-                            let dom = self.eval(pi.dom, pi.env, pi.li)?;
-                            self.check_expr(a, dom, env)?;
+                            self.check_applied_argument(a, env, pi)?;
                         }
                         let body_node = self.exprs.get(pi.body, self.b)?;
                         let bound = match body_node.plain_binding_mask() {
@@ -667,6 +666,27 @@ impl<'e, 'w> Kernel<'e, 'w> {
             ExprKind::String(_) => self.str_type(),
             _ => no(),
         }
+    }
+    /// A typed source variable already has its intrinsic type. A bound Pi
+    /// domain already has its substitution. Exact value identity settles a
+    /// common dependent application without evaluating either source again.
+    #[inline(always)]
+    fn check_applied_argument(&mut self, arg: ExprId, env: u32, pi: Clo) -> R<()> {
+        let row = self.exprs.get(pi.dom, self.b)?;
+        if let Some(index) = row.bound_index() {
+            let expected = self.env_at(pi.env, index)?.val;
+            let subject = self.exprs.get(arg, self.b)?;
+            if let Some(i) = subject.bound_index() {
+                let actual = self.env_at(env, i)?.ty;
+                if actual != NONE && (actual == expected || self.defeq_types(actual, expected)?) {
+                    return Ok(());
+                }
+            }
+            return self.check_expr(arg, expected, env);
+        }
+        let kind = row.kind(self.exprs, self.levels, self.b)?;
+        let expected = self.eval_decoded(pi.dom, pi.env, pi.li, row, kind)?;
+        self.check_expr(arg, expected, env)
     }
     /// A checked constructor domain headed by a fully applied inductive with
     /// literal result sort Prop is a proposition for every term and universe

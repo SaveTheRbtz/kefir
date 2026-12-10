@@ -109,7 +109,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
     /// Construction contract: e, node and kind describe the same source slot
     /// in self.exprs; lifetimes alone do not prove their identity correspondence.
     #[inline(always)]
-    fn eval_decoded(
+    pub(super) fn eval_decoded(
         &mut self,
         e: ExprId,
         env: u32,
