@@ -37,7 +37,7 @@
     "src/check/environment/kernel/constants.rs": "85348234a6efcab83e8c80cf521cfc77b30df9026f7a98032ce903dbecca809b",
     "src/check/environment/kernel/declaration_witness.rs": "44992d532e2b188713d0491b50d019ae3430c4c5284dc07ded0588b1abfbb335",
     "src/check/environment/kernel/defeq.rs": "3c0d96fcbec965c4a2f3d46c41ac396f33811f871a6460b16243a1c1bdc1e555",
-    "src/check/environment/kernel/defeq/arguments.rs": "e2f6535c247c0844c0f1c3bcd600671e3123c6154d10cfe59fe97bfba6c05697",
+    "src/check/environment/kernel/defeq/arguments.rs": "82abe1a6a8bc034a916f82d69eb8b69ad4a4a96dc70d17c067db7b31cb9175fa",
     "src/check/environment/kernel/defeq/congruence.rs": "d94c72a17452845f160fda1468bdbe5416ccbb2280b8cd0171d9bf1592b325d6",
     "src/check/environment/kernel/defeq/delta.rs": "80b52e3b34159c73aefa0908c2ad6ea32a7261e886abd51c4bb77b2dc57f678e",
     "src/check/environment/kernel/defeq/eta.rs": "434ac38fbc9566ea7c5abb0151571a65eabcb6bb6a8d9e0066e1fb7c4590eaf6",

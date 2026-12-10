@@ -131,7 +131,17 @@ impl<'e, 'w> Kernel<'e, 'w> {
                 p = cp.prev;
                 q = cq.prev;
             }
-            return self.same_args(&xs[..n], &ys[..n], head, skip);
+            let different = differing_lanes(&xs, &ys);
+            let mut remaining = different & !(skip as u8);
+            let positions = std::iter::from_fn(move || {
+                if remaining == 0 {
+                    return None;
+                }
+                let i = remaining.trailing_zeros() as usize;
+                remaining &= remaining - 1;
+                Some(i)
+            });
+            return self.compare_positions(&xs[..n], &ys[..n], head, positions);
         }
         let Some(xs) = self.spine_args_opt(sa)? else {
             return self.same_cells(sa, sc).map(Some);
@@ -179,17 +189,27 @@ impl<'e, 'w> Kernel<'e, 'w> {
         head: Result<u32, (u32, u32)>,
         skip: u64,
     ) -> R<Option<bool>> {
+        let positions =
+            (0..xs.len()).filter(|&i| xs[i] != ys[i] && (i >= 64 || skip & (1u64 << i) == 0));
+        self.compare_positions(xs, ys, head, positions)
+    }
+    // Each traversal visits the same unequal, non-erased positions in order.
+    // Keep every argument available for dependent Pi instantiation.
+    fn compare_positions<I: Iterator<Item = usize> + Clone>(
+        &mut self,
+        xs: &[u32],
+        ys: &[u32],
+        head: Result<u32, (u32, u32)>,
+        positions: I,
+    ) -> R<Option<bool>> {
         // A non-proof argument pair that is visibly different ends this
         // route before any earlier, possibly expensive, pair is compared.
         // `false` here is not a conclusion: argument-first comparison then
         // unfolds, and anywhere else the attempt may only be abandoned.
         let mut constant_type = None;
         let (mut fty, mut at) = (NONE, 0usize);
-        for i in 0..xs.len() {
-            if xs[i] != ys[i]
-                && (i >= 64 || (skip >> i) & 1 == 0)
-                && self.visibly_distinct(xs[i], ys[i])?
-            {
+        for i in positions.clone() {
+            if self.visibly_distinct(xs[i], ys[i])? {
                 match self.arg_is_proof_with_type(
                     &mut fty,
                     &mut at,
@@ -207,12 +227,9 @@ impl<'e, 'w> Kernel<'e, 'w> {
         let mut fty = NONE;
         let mut at = 0usize;
         let mut typed = true;
-        for i in 0..xs.len() {
+        for i in positions {
             let (x, y) = (xs[i], ys[i]);
-            if i < 64 && (skip >> i) & 1 == 1 {
-                continue;
-            }
-            if x == y || self.eq_ok.contains(&(x.min(y), x.max(y))) {
+            if self.eq_ok.contains(&(x.min(y), x.max(y))) {
                 continue;
             }
             let mut not_proof = false;
@@ -381,5 +398,50 @@ impl<'e, 'w> Kernel<'e, 'w> {
             y = cy.prev;
         }
         Ok(true)
+    }
+}
+
+/// Both unused suffixes are initialized to zero by the caller.
+#[inline]
+fn differing_lanes(xs: &[u32; 8], ys: &[u32; 8]) -> u8 {
+    #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+    {
+        use std::arch::x86_64::{
+            _mm256_castsi256_ps, _mm256_cmpeq_epi32, _mm256_loadu_si256, _mm256_movemask_ps,
+        };
+        // SAFETY: both arrays contain 32 bytes and AVX2 is enabled for this target.
+        unsafe {
+            let x = _mm256_loadu_si256(xs.as_ptr().cast());
+            let y = _mm256_loadu_si256(ys.as_ptr().cast());
+            let equal = _mm256_cmpeq_epi32(x, y);
+            !(_mm256_movemask_ps(_mm256_castsi256_ps(equal)) as u8)
+        }
+    }
+    #[cfg(not(all(target_arch = "x86_64", target_feature = "avx2")))]
+    {
+        xs.iter()
+            .zip(ys)
+            .enumerate()
+            .fold(0, |bits, (i, (x, y))| bits | (u8::from(x != y) << i))
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn differing_lanes_preserves_each_argument_position() {
+    let values = [u32::MAX, 0, 1 << 31, 127, 4096, 1, 17, 2];
+    for len in 0..=values.len() {
+        let mut xs = [0; 8];
+        xs[..len].copy_from_slice(&values[..len]);
+        for mask in 0..=u8::MAX {
+            let mut ys = xs;
+            for (i, y) in ys[..len].iter_mut().enumerate() {
+                if mask & (1 << i) != 0 {
+                    *y ^= 0x8000_0001;
+                }
+            }
+            let occupied = ((1u16 << len) - 1) as u8;
+            assert_eq!(differing_lanes(&xs, &ys), mask & occupied);
+        }
     }
 }
