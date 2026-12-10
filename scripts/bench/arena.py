@@ -5,17 +5,20 @@ import argparse
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from copy import copy
 import csv
 import hashlib
 import json
 import os
 from pathlib import Path
+import platform
 import signal
 import socket
 import subprocess
 import sys
 import tempfile
 from time import monotonic
+from uuid import uuid4
 
 
 def digest(path):
@@ -132,11 +135,87 @@ def check(case, reference, args, events):
                 coverage_percent=coverage, accounting_changes=accounting_changes)
 
 
+def measure(args, cases, refs, events, binary_hash, arena):
+    with system_counters(args.system_events.split(",") if args.system_events else []) as system:
+        start = monotonic()
+        with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+            results = list(pool.map(lambda c: check(c, refs[c["name"]], args, events), cases))
+        elapsed = monotonic() - start
+    counts = Counter()
+    for row in results:
+        counts.update(row["counts"])
+    summary = dict(run_id=uuid4().hex, arena=arena["meta"]["git_revision"], checker_sha256=binary_hash,
+                   cases=len(results), jobs=args.jobs, single_pass=args.single_pass, proof_threads=args.proof_threads,
+                   elapsed_seconds=elapsed, outcomes=Counter(r["outcome"] for r in results),
+                   counts=counts, accounting_changed=sum(bool(r["accounting_changes"]) for r in results),
+                   minimum_coverage_percent={e: min(r["coverage_percent"][e] for r in results) for e in events})
+    if hasattr(os, "sched_getaffinity"):
+        summary["cpus"] = ",".join(map(str, sorted(os.sched_getaffinity(0))))
+    summary["environment"] = dict(host=platform.node(), arch=platform.machine(), kernel=platform.release(),
+                                  allocator={k: v for k, v in os.environ.items()
+                                             if k in ("LD_PRELOAD", "MALLOC_CONF", "GLIBC_TUNABLES")
+                                             or k.startswith("MIMALLOC_")})
+    if system:
+        summary["system_counters"] = system
+    return {**summary, "results": results}
+
+
+def verify_inputs(cases, exports):
+    # Verify corpus identity after timing so the runner itself never warms inputs.
+    verify = monotonic()
+    for case in cases:
+        path = exports / (case["name"] + ".ndjson")
+        if path.stat().st_size != case["size"] or digest(path) != case["sha256"]:
+            raise ValueError(f"{path}: export differs from Arena")
+    return monotonic() - verify
+
+
+def compare(args, cases, refs, events, arena):
+    from variation import summarize
+
+    baseline = copy(args)
+    baseline.checker = args.baseline.resolve(strict=True)
+    arms = {"baseline": baseline, "candidate": args}
+    # Check for replacement or mutation between trials. Read the fixed
+    # corpus to verify its hashes once, after both arms finish.
+    paths = [options.checker for options in arms.values()]
+    paths.extend(args.exports / (c["name"] + ".ndjson") for c in cases)
+
+    def identity():
+        stats = (path.stat() for path in paths)
+        return [(s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns) for s in stats]
+
+    initial = identity()
+    hashes = {name: digest(options.checker) for name, options in arms.items()}
+    trials = []
+    for block in range(args.pairs):
+        order = ["baseline", "candidate"]
+        if (block + int(args.candidate_first)) % 2:
+            order.reverse()
+        trial = {"order": order}
+        for arm in order:
+            trial[arm] = measure(arms[arm], cases, refs, events, hashes[arm], arena)
+            seconds = trial[arm]["elapsed_seconds"]
+            print(f"pair {block + 1}/{args.pairs} {arm} {seconds:.3f}s", file=sys.stderr, flush=True)
+            if identity() != initial:
+                raise ValueError("a checker or export changed during the comparison")
+        trials.append(trial)
+    verification = verify_inputs(cases, args.exports)
+    if identity() != initial:
+        raise ValueError("a checker or export changed during hash verification")
+    comparison = summarize([(t["baseline"], t["candidate"]) for t in trials])
+    report = dict(comparison=comparison, trials=trials, verification_seconds=verification)
+    return report, {k: v for k, v in comparison.items() if k != "by_case"}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exports", type=Path, required=True, help="directory of <case name>.ndjson files")
     parser.add_argument("--results", type=Path, required=True, help="published Arena results.json")
     parser.add_argument("--checker", type=Path, required=True)
+    parser.add_argument("--baseline", type=Path, help="checker to pair with --checker")
+    parser.add_argument("--pairs", type=int, default=1, help="number of fresh comparison pairs")
+    parser.add_argument("--candidate-first", action="store_true", help="reverse the first pair's order")
     parser.add_argument("--case", action="append", help="select a named case (default: full Arena)")
     parser.add_argument("--jobs", type=int, default=1, help="number of independent checker processes")
     parser.add_argument("--events", default="", help="comma-separated perf hardware count events")
@@ -162,31 +241,18 @@ def main():
     if len(set(names)) != len(names) or set(names) - inputs.keys():
         parser.error("unknown or duplicate case")
     cases = sorted((inputs[n] for n in names), key=lambda case: -case["size"])
-    binary_hash = digest(args.checker)
-    with system_counters(args.system_events.split(",") if args.system_events else []) as system:
-        start = monotonic()
-        with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-            results = list(pool.map(lambda c: check(c, refs[c["name"]], args, events), cases))
-        elapsed = monotonic() - start
-    # Verify corpus identity after timing so the runner itself never warms inputs.
-    verify = monotonic()
-    for case in cases:
-        path = args.exports / (case["name"] + ".ndjson")
-        if path.stat().st_size != case["size"] or digest(path) != case["sha256"]:
-            raise ValueError(f"{path}: export differs from Arena")
-    verification = monotonic() - verify
-    counts = Counter()
-    for row in results:
-        counts.update(row["counts"])
-    summary = dict(arena=arena["meta"]["git_revision"], checker_sha256=binary_hash,
-                   cases=len(results), jobs=args.jobs, single_pass=args.single_pass, proof_threads=args.proof_threads, verification_seconds=verification,
-                   elapsed_seconds=elapsed, outcomes=Counter(r["outcome"] for r in results),
-                   counts=counts, accounting_changed=sum(bool(r["accounting_changes"]) for r in results),
-                   minimum_coverage_percent={e: min(r["coverage_percent"][e] for r in results) for e in events})
-    if system:
-        summary["system_counters"] = system
+    if args.baseline is not None:
+        if args.pairs < 1:
+            parser.error("--pairs must be positive")
+        report, summary = compare(args, cases, refs, events, arena)
+    else:
+        if args.pairs != 1 or args.candidate_first:
+            parser.error("--pairs and --candidate-first require --baseline")
+        report = measure(args, cases, refs, events, digest(args.checker), arena)
+        report["verification_seconds"] = verify_inputs(cases, args.exports)
+        summary = {k: v for k, v in report.items() if k != "results"}
     if args.output:
-        args.output.write_text(json.dumps({**summary, "results": results}, indent=2) + "\n")
+        args.output.write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(summary, indent=2))
 
 

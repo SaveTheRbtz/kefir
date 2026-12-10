@@ -31,6 +31,60 @@ perf unit and coverage percentage. For a total in MiB, divide by 1,024
 and by `elapsed_seconds` to obtain GiB/s. Memory-controller totals include
 traffic from every process on the monitored host.
 
+## Timing variation
+
+For a short comparison, select an export and a fixed number of pairs.
+Each pair runs both checkers on the same inputs. Successive pairs reverse
+their order to balance warm-up and roughly linear host drift.
+
+```sh
+python3 scripts/bench/arena.py --baseline target/before/kefir --checker target/after/kefir \
+  --exports target/arena-corpus/exports --results target/arena-corpus/results.json \
+  --case init --pairs 4 --proof-threads 8 --single-pass --allow-accounting-changes \
+  --events instructions:u,l2_lines_in.all:u --output target/paired-init.json
+```
+
+An ordinary single run keeps its usual cost. A paired batch verifies every
+exit and report, then hashes the fixed corpus once. Every trial starts fresh
+checker processes. The JSON retains the measurements, execution order,
+per-arm sample standard deviations, and approximate two-sided 95% intervals
+for the mean paired difference and the geometric mean percentage change.
+Intervals for counts per second use each trial's own elapsed time. With a
+single pair the interval is `null`. Counts that include zero have an
+absolute difference only.
+
+Omit `--case` to measure the whole suite. Its wall-time interval uses
+independent repetitions of the entire concurrent pool. Per-export intervals
+describe those exports under the selected concurrency. Choose the number of
+pairs before timing. The paired Student intervals assume independent blocks
+and approximately normal differences (log ratios for percentages). With
+few pairs they can be wide. Local repeats can screen a change cheaply. A
+claim about the full-suite timing effect needs full-suite measurements.
+[NIST paired confidence intervals](https://www.itl.nist.gov/div898/handbook/prc/section3/prc312.htm)
+
+To pool independently collected batches or reanalyze saved single runs,
+use `python3 scripts/bench/variation.py --batch target/paired-init.json`
+or pass `--pair before.json after.json` once per measured pair. Supply each
+observation once. Keep hardware, allocator, affinity, flags and counter
+sets consistent within each arm. Earlier reports may omit host metadata.
+
+Three full runs of the same eight-worker PGO checker at `5b3eac3`
+used two concurrent processes on CPUs 0–7 with tuned mimalloc. The
+following values are means ± sample standard deviations across those runs.
+
+| Measurement | Full Arena (278 exports) |
+| --- | ---: |
+| Wall time | 269.1 ± 16.5 s |
+| Retired user instructions | 2,552.030 ± 0.014 billion |
+| L2 fills | 5,616.8 ± 42.3 GiB |
+| Dirty L2 evictions | 2,213.5 ± 21.9 GiB |
+| Local DRAM demand reads | 402.6 ± 15.8 GiB |
+| Local DRAM demand reads per second | 1.498 ± 0.034 GiB/s |
+
+The historical comparisons below give individual full-suite observations
+unless a repeat count is specified. A single observation per configuration
+leaves its run-to-run uncertainty unknown.
+
 ## Evaluator hash
 
 Build with `--features short-graph-hash` to use a shorter integer hash in
@@ -127,7 +181,8 @@ All three runs agreed on all 278 verdicts and their resource accounting.
 Every hardware counter ran at 100% coverage on every export.
 
 On the same PGO executable, changing to `--proof-threads 8` on CPUs 0–7
-took 251.02 and 249.85 seconds in two full runs. Mathlib took 240.97 and
+took 251.02 and 249.85 seconds (250.43 ± 0.83 s, mean ± sample SD,
+two full runs). Mathlib took 240.97 and
 240.98 seconds. The first eight-worker run retired 2,585.957B instructions
 and read 386.86 GiB of demand data from local DRAM. Compared with four
 workers on the same CPUs, all verdicts and diagnostics matched and 11
