@@ -34,7 +34,7 @@ const _: () = assert!(size_of::<LetPayload>() == 20);
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(size_of::<Name>() == 24);
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub(super) struct Certificate([u32; 10]);
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(size_of::<Certificate>() == 40);

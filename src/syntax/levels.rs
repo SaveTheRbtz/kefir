@@ -178,7 +178,52 @@ pub(crate) struct Levels {
     graph: Option<Vec<Level>>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct OriginalUniverseScope {
+    decoded_params: [(u32, LevelId); DECODED_PARAM_CAPACITY],
+    count: usize,
+    raw: bool,
+    profile: crate::check::rules::RuleProfile,
+}
+
 impl Levels {
+    pub(crate) fn original_scope(&self) -> OriginalUniverseScope {
+        OriginalUniverseScope {
+            decoded_params: self.decoded_params,
+            count: self.decoded_param_count,
+            raw: self.raw_imax_rebuild,
+            profile: self.profile,
+        }
+    }
+    pub(crate) fn advance_original(
+        &mut self,
+        end: usize,
+        source: &Self,
+        scope: Option<&OriginalUniverseScope>,
+        b: &mut Budget,
+    ) -> Result<(), ResourceError> {
+        if self.graph.is_some() || source.graph.is_some() {
+            return Err(ResourceError::Invariant);
+        }
+        let next = source
+            .nodes
+            .get(self.nodes.len()..end)
+            .ok_or(ResourceError::Invariant)?;
+        b.grow_vec(&mut self.nodes, end)?;
+        b.charge_work(next.len() as u64)?;
+        self.nodes.extend_from_slice(next);
+        if let Some(s) = scope {
+            self.restore_original_scope(s);
+        }
+        Ok(())
+    }
+    pub(crate) fn restore_original_scope(&mut self, scope: &OriginalUniverseScope) {
+        self.decoded_params = scope.decoded_params;
+        self.decoded_param_count = scope.count;
+        self.raw_imax_rebuild = scope.raw;
+        self.profile = scope.profile;
+    }
+
     /// Optional read-only inspection; unlike semantic accessors this is uncharged.
     #[cfg(feature = "introspection")]
     pub(crate) fn diagnostic_kind(&self, id: LevelId) -> Result<LevelKind, ResourceError> {

@@ -16,7 +16,7 @@ mod modulus_mask;
 /// original role slots: checked public typing signatures, and exact pinned
 /// closures for stronger interpretation. Partial masks/slots authorize neither.
 /// Each completed frontier covers its own full witness and committed visibility.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub(super) struct Certificate {
     masks: [[u32; manifest::MASK_WORDS]; PIN_COUNT],
     slots: [u32; 7],

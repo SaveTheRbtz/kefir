@@ -170,6 +170,7 @@ pub(crate) fn check_with_axiom_policy<R: Read>(
     decoder: &mut Decoder,
     budget: &mut Budget,
     axiom_policy: crate::AxiomPolicy,
+    proof_threads: usize,
 ) -> Result<Complete, Stopped> {
     let mut state = match State::new(budget) {
         Ok(state) => state,
@@ -214,6 +215,9 @@ pub(crate) fn check_with_axiom_policy<R: Read>(
             return Err(stopped);
         }
     };
+    // Only this invocation can see provisional entries. Its caller publishes a
+    // result after the pending jobs succeed, or rechecks the file serially.
+    let mut pending = (proof_threads > 1).then(super::super::frozen::Pending::default);
     let mut attempted = 0u64;
     let mut rejection = None;
     let mut kind;
@@ -245,6 +249,7 @@ pub(crate) fn check_with_axiom_policy<R: Read>(
                         decoder,
                         budget,
                         axiom_policy,
+                        pending.as_mut(),
                     )?,
                     Item::Inductive(request) => {
                         state.check_inductive(&request, attempted, decoder, budget)?
@@ -292,7 +297,22 @@ pub(crate) fn check_with_axiom_policy<R: Read>(
     let retained_cleanup = state.retire_retention(budget);
     let stream_cleanup = stream.retire(budget);
     let cleanup = super::super::kernel::select_cleanup([retained_cleanup, stream_cleanup]).err();
-    let result_cause = result.err();
+    let result_cause = result.err().or_else(|| {
+        if cleanup.is_none()
+            && rejection.is_none()
+            && let Some(jobs) = pending
+            && !jobs.verify(
+                &state.environment,
+                decoder,
+                axiom_policy,
+                proof_threads,
+                budget,
+            )
+        {
+            return Some(Mapped::Consumer(super::unsupported()));
+        }
+        None
+    });
     #[cfg(feature = "introspection")]
     let cleanup_supplies_selected = stream_cleanup_selected(result_cause.as_ref(), cleanup);
     let cause = result_cause

@@ -66,6 +66,7 @@ pub struct Run {
     requested: bool,
     axiom_policy: AxiomPolicy,
     release: bool,
+    proof_threads: usize,
 }
 impl Run {
     fn identities() -> Identities {
@@ -89,6 +90,7 @@ impl Run {
             requested: declarations,
             axiom_policy,
             release: false,
+            proof_threads: 1,
         }
     }
     /// Opt in to releasing checked proof rows in `check_file`.
@@ -338,6 +340,61 @@ impl Run {
         None
     }
 
+    /// Maximum number of concurrent proof workers in the native file checker.
+    pub const MAX_PROOF_THREADS: usize = 8;
+
+    /// Check a regular file in one pass and verify independent proofs at
+    /// their original declaration frontiers. Restart from the caller's file
+    /// offset if any proof or diagnostic needs the serial checker.
+    ///
+    /// The native checker supports one through eight workers. Small inputs,
+    /// nonseekable files and detailed reports use the ordinary reader.
+    pub fn check_file_parallel(
+        &mut self,
+        file: &mut std::fs::File,
+        output: &mut (impl Write + Send),
+        threads: usize,
+    ) -> Outcome {
+        if threads == 0 || threads > Self::MAX_PROOF_THREADS {
+            return self.input_error(InputError::Arguments, output);
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            if threads > 1 {
+                return self.input_error(InputError::Arguments, output);
+            }
+            self.check(file, output)
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            use std::io::{Seek, SeekFrom};
+            if threads == 1
+                || self.requested
+                || !file
+                    .metadata()
+                    .is_ok_and(|m| m.is_file() && m.len() >= 1 << 20)
+            {
+                return self.check(file, output);
+            }
+            let Ok(start) = file.stream_position() else {
+                return self.check(file, output);
+            };
+            self.on_check_thread(output, move |this, output| {
+                this.proof_threads = threads;
+                match this.check_here(file, None, output) {
+                    Ok(outcome) => outcome,
+                    Err(Restart) => {
+                        *this = Self::new_with_axiom_policy(this.requested, this.axiom_policy);
+                        if file.seek(SeekFrom::Start(start)).is_err() {
+                            return this.input_error(InputError::Io, output);
+                        }
+                        this.check_streaming(file, output)
+                    }
+                }
+            })
+        }
+    }
+
     fn check_here(
         &mut self,
         reader: &mut impl Read,
@@ -371,7 +428,11 @@ impl Run {
             &mut decoder,
             &mut self.budget,
             self.axiom_policy,
+            self.proof_threads,
         );
+        if self.proof_threads > 1 && !matches!(&result,Ok(c) if c.rejection().is_none()) {
+            return Err(Restart);
+        }
         if decoder.contradicted() {
             return Err(Restart);
         }

@@ -9,7 +9,7 @@ mod matching;
 
 const PIN_COUNT: usize = manifest::PIN_CLOSURE_MASKS.len();
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub(super) struct Certificate {
     masks: [[u32; manifest::MASK_WORDS]; PIN_COUNT],
     slots: [u32; 6],

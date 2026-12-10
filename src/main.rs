@@ -13,6 +13,7 @@ fn exit_code(outcome: Outcome) -> i32 {
 struct Arguments {
     declarations: bool,
     single_pass: bool,
+    proof_threads: Option<usize>,
     policy: AxiomPolicy,
 }
 fn arguments_from(
@@ -23,6 +24,16 @@ fn arguments_from(
     for arg in args {
         if cfg!(feature = "introspection") && arg == "--declarations" && !flags.declarations {
             flags.declarations = true;
+        } else if let Some(value) = arg
+            .to_str()
+            .and_then(|s| s.strip_prefix("--proof-threads="))
+        {
+            let threads = value.parse::<usize>().map_err(|_| InputError::Arguments)?;
+            if !(1..=Run::MAX_PROOF_THREADS).contains(&threads)
+                || flags.proof_threads.replace(threads).is_some()
+            {
+                return Err(InputError::Arguments);
+            }
         } else if arg == "--single-pass" && !flags.single_pass {
             flags.single_pass = true;
         } else if arg == "--axiom-policy=exclude-native-marked" && policy.is_none() {
@@ -105,7 +116,9 @@ fn run_main() -> i32 {
             Ok(input) => input,
             Err(_) => return run.input_error(InputError::Io, &mut output),
         };
-        if args.single_pass {
+        if let Some(threads) = args.proof_threads {
+            run.check_file_parallel(&mut input, &mut output, threads)
+        } else if args.single_pass {
             run.check(&mut input, &mut output)
         } else {
             run.check_file(&mut input, &mut output)

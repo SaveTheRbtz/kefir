@@ -3,7 +3,7 @@ use super::*;
 use std::num::NonZeroU8;
 pub(super) mod schema;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Package {
     pub names: [NameId; 7],
     pub seen: NonZeroU8,

@@ -204,6 +204,20 @@ fn canonical_u32(digits: &[u8]) -> Option<u32> {
 }
 
 impl Decoder {
+    /// Rewind the checker to an original record frontier before replaying a proof.
+    pub(crate) fn restore_original_prefix(
+        &mut self,
+        mark: crate::syntax::expressions::Watermark,
+        names: usize,
+        levels: usize,
+        scope: &crate::syntax::levels::OriginalUniverseScope,
+        b: &mut Budget,
+    ) -> Result<(), ResourceError> {
+        self.expressions.discard_since(mark, b)?;
+        self.levels.discard_since(levels, b)?;
+        self.levels.restore_original_scope(scope);
+        self.names.discard_since(names, b)
+    }
     /// Read-only original syntax access for the owning semantic validator.
     /// Handles retain this decoder's origin; availability is not checkedness.
     pub(crate) fn syntax(&self) -> (&Names<'static>, &Levels, &Expressions) {

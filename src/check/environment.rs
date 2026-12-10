@@ -44,6 +44,7 @@ pub(crate) use nullary::{
 
 pub(crate) mod normalization;
 
+mod frozen;
 pub(crate) mod validation;
 
 /// Internal storage kinds are not input declaration kinds or axiom policy.
@@ -174,7 +175,10 @@ const _: () = assert!(size_of::<Template>() == 48);
 /// publication. `publish_validated` is private to this module and its validator child;
 /// no public or crate-wide raw-request installer exists. Storage-only unit tests
 /// bypass validation explicitly; the validator child establishes supported typing.
-/// Committed entries are fully checked. Inductive stages have checked-signature
+/// A serial run installs checked entries. In a parallel file run, ordinary
+/// proof obligations can remain provisional until every worker has verified its
+/// original frontier. A failed obligation discards that run before publication.
+/// Inductive stages have checked-signature
 /// authority; the unsafe-body phase alone also exposes its full candidate.
 /// All retained roots are original decoded syntax.
 /// State owns failure poisoning and retires every capacity, including abandoned

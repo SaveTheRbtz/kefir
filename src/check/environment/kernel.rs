@@ -1214,6 +1214,7 @@ fn check_inner(
         None,
         retention,
         lane,
+        false,
     )?;
     if ok || !wants_quot {
         return Ok(ok);
@@ -1268,6 +1269,7 @@ fn check_inner(
         Some(types),
         None, // private quotient-schema retry never sees the ordinary cache
         lane,
+        false,
     );
     // Nothing built for the attempt survives it; the existing checker, if it
     // runs next, sees the session exactly as before.
@@ -1402,6 +1404,42 @@ pub(crate) fn formation_check(
 }
 
 #[allow(clippy::too_many_arguments)]
+pub(super) fn frozen_declaration(
+    environment: &Environment,
+    request: &Request<'_>,
+    scope: &Scope<'_>,
+    names: &Names,
+    exprs: &Expressions,
+    levels: &mut Levels,
+    budget: &mut Budget,
+    retention: &mut Retention,
+    lane: &mut Lane,
+    formation_proven: bool,
+) -> Result<bool, super::normalization::HeadError> {
+    if !eligible(request, scope)
+        || !matches!(request.kind, Kind::Theorem | Kind::Definition)
+        || levels.has_raw_imax_rebuild()
+    {
+        return Ok(false);
+    }
+    environment.check_scope(scope.before, None, scope.expression_end, scope.level_end)?;
+    let (ok, _) = attempt(
+        environment,
+        request,
+        scope,
+        names,
+        exprs,
+        levels,
+        budget,
+        None,
+        Some(retention),
+        lane,
+        formation_proven,
+    )?;
+    Ok(ok)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn attempt(
     environment: &Environment,
     request: &Request<'_>,
@@ -1413,6 +1451,7 @@ fn attempt(
     quot_types: Option<[ExprId; 4]>,
     mut retention: Option<&mut Retention>,
     lane: &mut Lane,
+    formation_proven: bool,
 ) -> Result<(bool, bool), super::normalization::HeadError> {
     let mut k = Kernel::new_in(environment, names, exprs, levels, budget, scope, lane);
     k.quot_types = quot_types;
@@ -1462,6 +1501,7 @@ fn attempt(
             return Ok(());
         }
         if retain
+            && !formation_proven
             && request.kind == Kind::Theorem
             && alias_source.is_none()
             && request.all == [request.name]
@@ -1474,7 +1514,7 @@ fn attempt(
             checked_original_judgment = true;
             return Ok(());
         }
-        if !checked_alias {
+        if !checked_alias && !formation_proven {
             let tt = k.infer(request.ty, 0, 0, true)?;
             let s = k.sort_of(tt)?;
             if request.kind == Kind::Theorem && !k.is_zero(s)? {

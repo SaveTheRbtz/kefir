@@ -201,13 +201,30 @@ impl State {
             failure: None,
         })
     }
-    pub(crate) fn check_with_axiom_policy(
+    pub(super) fn verify_original_declaration(
+        env: &mut Environment,
+        req: &Request<'_>,
+        ordinal: u64,
+        decoder: &mut Decoder,
+        budget: &mut Budget,
+        policy: crate::AxiomPolicy,
+    ) -> Option<bool> {
+        let mut state = Self::new(budget).ok()?;
+        state.checked = ordinal.checked_sub(1)?;
+        state.environment = std::mem::take(env);
+        let verdict = state.check_with_axiom_policy(req, ordinal, decoder, budget, policy, None);
+        *env = std::mem::take(&mut state.environment);
+        state.retire(budget).ok()?;
+        Some(matches!(verdict, Ok(Admission::Installed)))
+    }
+    pub(super) fn check_with_axiom_policy(
         &mut self,
         request: &Request<'_>,
         ordinal: u64,
         decoder: &mut Decoder,
         budget: &mut Budget,
         axiom_policy: crate::AxiomPolicy,
+        pending: Option<&mut super::frozen::Pending>,
     ) -> Result<Admission, FailureReport> {
         if let Some(failure) = self.failure {
             return Err(failure);
@@ -216,7 +233,7 @@ impl State {
         budget.begin_declaration(ordinal, request.name, decoder.syntax().0);
         #[cfg(feature = "introspection")]
         let expected_ordinal = self.checked.checked_add(1);
-        let mut result = self.check_inner(request, ordinal, decoder, budget, axiom_policy);
+        let mut result = self.check_inner(request, ordinal, decoder, budget, axiom_policy, pending);
         if matches!(result, Ok(Admission::Installed)) {
             // All fallible checks, session rollback, publication and checked-count
             // updates completed. This phase flip cannot allocate or fail.
@@ -263,6 +280,7 @@ impl State {
         decoder: &mut Decoder,
         budget: &mut Budget,
         axiom_policy: crate::AxiomPolicy,
+        mut pending: Option<&mut super::frozen::Pending>,
     ) -> Result<Admission, FailureReport> {
         budget
             .charge_work(1)
@@ -507,6 +525,17 @@ impl State {
                         // Session cleanup and all publication checks below
                         // remain mandatory. Admitted axioms are monotonic
                         // in this State, collected at every axiom install.
+                        return Ok(());
+                    }
+                    if let Some(jobs) = pending.as_deref_mut()
+                        && matches!(request.kind, Kind::Theorem | Kind::Definition)
+                        && request.safety == Safety::Safe
+                        && request.all == [request.name]
+                        && request.value.is_some()
+                    {
+                        jobs.submit(&self.environment, work, expression_end, ordinal, request)
+                            .map_err(Stop::Resource)?;
+                        producer_key = None;
                         return Ok(());
                     }
                     if super::kernel::check(

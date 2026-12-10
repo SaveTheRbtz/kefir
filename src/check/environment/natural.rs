@@ -6,7 +6,7 @@ use crate::syntax::expressions::{ExprKind, Expressions};
 use crate::syntax::levels::{LevelKind, Levels};
 use crate::syntax::names::Component;
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
 // Minimum committed frontier, original Nat/zero/succ names, original zero type.
 pub(super) struct Certificate(pub(super) [u32; 5]);
 #[cfg(target_pointer_width = "64")]

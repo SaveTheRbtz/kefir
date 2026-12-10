@@ -531,7 +531,7 @@ pub(crate) struct Expressions {
     /// Renumbered mode; None in streaming mode.
     renumber: Option<Box<renumber::Plan>>,
     /// A renumbered decode contradicted the hint (see renumber.rs).
-    contradicted: std::cell::Cell<bool>,
+    contradicted: std::sync::atomic::AtomicBool,
 }
 
 /// O(1) declaration-entry snapshot of node/escape and side-payload frontiers.
@@ -804,7 +804,7 @@ impl Expressions {
     /// Whether a renumbered decode contradicted its hint. The run must then
     /// discard every result and restart in streaming mode.
     pub(crate) fn contradicted(&self) -> bool {
-        self.contradicted.get()
+        self.contradicted.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Switch an empty store to renumbered mode. False, with the
@@ -1227,7 +1227,8 @@ impl Expressions {
 
     #[cold]
     fn contradiction(&self) -> ResourceError {
-        self.contradicted.set(true);
+        self.contradicted
+            .store(true, std::sync::atomic::Ordering::Relaxed);
         ResourceError::Invariant
     }
 
