@@ -119,6 +119,20 @@ before interpreting a pooled interval. Supply each independent run once.
 The 95% interval for absolute time is `suite.elapsed_seconds.mean_ci95`.
 Estimating the effect of a change still uses both builds from each matched block.
 
+To report local work alongside the full result, choose the exports in a saved
+campaign. This command uses the existing observations.
+
+```sh
+python3 scripts/bench/variation.py --batch target/paired.json \
+  --case init --case perf/grind-ring-5
+```
+
+`selected_cases` sums the selected exports' counters within each run, then
+estimates variation across runs. It also reports the group's percentage of
+each positive suite counter. `summed_checker_seconds` adds the individual
+checker durations, including any overlap with other cases. Use `suite`
+for the measured whole-suite wall time and socket memory bandwidth.
+
 Three full runs of the same eight-worker PGO checker at `5b3eac3`
 used two concurrent processes on CPUs 0–7 with tuned mimalloc. The
 following values are means ± sample standard deviations across those runs.

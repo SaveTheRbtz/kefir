@@ -84,7 +84,32 @@ def process_pool(run):
     return pool
 
 
-def summarize(blocks, *, repeated=False):
+def selected_work(blocks, by_case, names, statistic):
+    if len(set(names)) != len(names) or set(names) - by_case.keys():
+        raise ValueError("unknown or duplicate case in selection")
+    events = blocks[0][0]["counts"].keys()
+    observations = []
+    for i, block in enumerate(blocks):
+        group = []
+        for arm, run in enumerate(block):
+            rows = [by_case[name][i][arm] for name in names]
+            counts = {event: sum(row["counts"][event] for row in rows) for event in events}
+            group.append(dict(checker_seconds=sum(row["seconds"] for row in rows),
+                              counts=counts, suite_counts=run["counts"]))
+        observations.append(group)
+
+    def metric(read):
+        return statistic([[read(run) for run in block] for block in observations])
+
+    return dict(names=list(names), summed_checker_seconds=metric(lambda r: r["checker_seconds"]),
+                counts={e: metric(lambda r: r["counts"][e]) for e in events},
+                suite_count_share_percent={
+                    e: metric(lambda r: 100 * r["counts"][e] / r["suite_counts"][e])
+                    for e in events if all(run["counts"][e] > 0 for block in blocks for run in block)
+                })
+
+
+def summarize(blocks, *, repeated=False, selected_cases=()):
     width = 1 if repeated else 2
     if not blocks or any(len(block) != width for block in blocks):
         raise ValueError(f"each block must contain {width} run(s)")
@@ -151,6 +176,8 @@ def summarize(blocks, *, repeated=False):
               else dict(pairs=len(blocks), baseline=configurations[0], candidate=configurations[1]))
     if repeated:
         design["unrecorded_settings"] = [key for key in configurations[0] if key not in first]
+    if selected_cases:
+        design["selected_cases"] = selected_work(blocks, by_case, selected_cases, statistic)
     return dict(**design, cases=first["cases"], arena=first["arena"], suite=suite,
                 by_case={name: measurements(rows, "seconds", statistic) for name, rows in by_case.items()})
 
@@ -167,6 +194,8 @@ def main():
                         help="include one named checker from each block of a batch in an absolute mean")
     parser.add_argument("--reference-arm", default="baseline", help="reference run in each saved batch")
     parser.add_argument("--arm", default="candidate", help="run to compare with the reference in each batch")
+    parser.add_argument("--case", action="append", default=[], metavar="NAME",
+                        help="group these exports' checker times and counters within each saved run")
     parser.add_argument("--output", type=Path, help="include all per-case estimates in this JSON file")
     args = parser.parse_args()
     repeated = bool(args.run or args.repeat_arm)
@@ -206,7 +235,7 @@ def main():
             if key in identified_by_payload and not (identified and identified_by_payload[key]):
                 raise ValueError("a run appears more than once in this comparison")
             identified_by_payload[key] = identified
-    summary = summarize(blocks, repeated=repeated)
+    summary = summarize(blocks, repeated=repeated, selected_cases=args.case)
     if args.output:
         args.output.write_text(json.dumps(summary, indent=2) + "\n")
     print(json.dumps({k: v for k, v in summary.items() if k != "by_case"}, indent=2))

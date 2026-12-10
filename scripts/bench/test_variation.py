@@ -56,6 +56,35 @@ class VariationTests(unittest.TestCase):
         self.assertEqual(zero["difference_ci95"], [0, 0])
         self.assertNotIn("change_percent", zero)
 
+    def test_group_cases_before_estimating_uncertainty(self):
+        pairs = []
+        for left, total in [(10, 100), (30, 80), (20, 50)]:
+            block = []
+            for gain in (0, 2):
+                report = run(8, total)
+                report["cases"] = 3
+                report["results"].append(dict(report["results"][0], name="third"))
+                for row, count in zip(report["results"], (left, 40 - left + gain, total - 40 - gain)):
+                    row["counts"] = {"instructions": count, "zero": 0}
+                    row["seconds"] = 6 if row["name"] != "third" else 1
+                report["counts"]["zero"] = 0
+                block.append(report)
+            pairs.append(block)
+        names = ["second", "first"]
+        selected = summarize(pairs, selected_cases=names)["selected_cases"]
+        counts = selected["counts"]["instructions"]
+        self.assertEqual(counts["difference_ci95"], [2, 2])
+        self.assertEqual(counts["candidate_mean_ci95"], [42, 42])
+        self.assertEqual(selected["summed_checker_seconds"]["candidate_mean"], 12)
+        shares = selected["suite_count_share_percent"]
+        self.assertNotIn("zero", shares)
+        self.assertAlmostEqual(shares["instructions"]["baseline_mean"], (40 + 50 + 80) / 3)
+        repeats = summarize([[a] for a, _ in pairs], repeated=True, selected_cases=names)
+        self.assertEqual(repeats["selected_cases"]["counts"]["instructions"]["mean_ci95"], [40, 40])
+        for invalid in (["missing"], ["first", "first"]):
+            with self.assertRaisesRegex(ValueError, "unknown or duplicate"):
+                summarize(pairs, selected_cases=invalid)
+
     def test_pool_overlap_and_final_checker_tail(self):
         base, candidate = run(10), run(10)
         for row, start in zip(base["results"], (0, 2)):
@@ -143,12 +172,13 @@ class VariationTests(unittest.TestCase):
                       dict(finite=run(20, sha="first"), lto=run(19, sha="second"))]
             batch.write_text(json.dumps({"trials": trials}))
             args = ["variation.py", "--batch", str(batch), "--reference-arm", "finite",
-                    "--arm", "lto", "--output", str(output)]
+                    "--arm", "lto", "--case", "first", "--output", str(output)]
             with patch("sys.argv", args), patch("builtins.print"):
                 variation.main()
             measured = json.loads(output.read_text())
         self.assertEqual(measured["pairs"], 2)
         self.assertEqual(measured["baseline"]["checker_sha256"], "first")
+        self.assertEqual(measured["selected_cases"]["names"], ["first"])
         elapsed = measured["suite"]["elapsed_seconds"]
         self.assertEqual((elapsed["baseline_mean"], elapsed["candidate_mean"]), (30, 28.5))
         for limit in elapsed["change_percent_ci95"]:
