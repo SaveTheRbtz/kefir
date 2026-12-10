@@ -89,6 +89,66 @@ def lam(name, domain, body):
     return ("lam", name, domain, body)
 
 
+def conversions(export, rounds):
+    declare = export.declare
+    level = export.level("param", export.name("u"))
+    sort = export.write_expression("sort", level)
+    prop = export.write_expression("sort", 0)
+
+    def poly(name):
+        return export.write_expression("const", export.name(name), (level,))
+
+    def bind(binders, tail, make=pi):
+        for name, domain in reversed(binders):
+            tail = make(name, domain, tail)
+        return tail
+
+    def related(left, right):
+        return app(poly("Related"), "A", left, right)
+
+    a = ("A", sort)
+    x = ("x", "A")
+    y = ("y", "A")
+    z = ("z", "A")
+    f = ("map", pi("t", "A", "A"))
+    xy = related("x", "y")
+    declare("axiom", "Related", bind([a, x, y], prop), params=("u",))
+    declare("axiom", "reflexive", bind([a, x], related("x", "x")), params=("u",))
+    declare("axiom", "symmetric",
+            bind([a, x, y, ("h", xy)], related("y", "x")), params=("u",))
+    declare("axiom", "compose",
+            bind([a, x, y, z, ("p", xy), ("q", related("y", "z"))], related("x", "z")),
+            params=("u",))
+    declare("axiom", "congruence",
+            bind([a, f, x, y, ("h", xy)], related(app("map", "x"), app("map", "y"))),
+            params=("u",))
+    for i in range(rounds):
+        sides = ["x", "y"]
+        binders = [a, f, x, y, ("base", related(*sides))]
+        proof = "base"
+        for j in range(i % 9):
+            name = f"next{j}"
+            h = f"link{j}"
+            binders += [(name, "A"), (h, related(sides[1], name))]
+            proof = app(poly("compose"), "A", *sides, name, proof, h)
+            sides[1] = name
+        for _ in range(1 + i % 4):
+            proof = app(poly("congruence"), "A", "map", *sides, proof)
+            sides = [app("map", t) for t in sides]
+        if i % 3:
+            proof = app(poly("symmetric"), "A", *sides, proof)
+            sides.reverse()
+        if i % 2:
+            proof = ("letE", "conclusion", related(*sides), proof, "conclusion")
+        statement = related(*sides)
+        name = f"composition{i}"
+        declare("thm", name, bind(binders, statement), bind(binders, proof, lam), params=("u",))
+        applied = app(poly(name), *(n for n, _ in binders))
+        reversed_proof = app(poly("symmetric"), "A", *sides, applied)
+        double = app(poly("symmetric"), "A", sides[1], sides[0], reversed_proof)
+        declare("thm", f"reverseTwice{i}", bind(binders, statement), bind(binders, double, lam), params=("u",))
+
+
 def generate(output, rounds, invalid):
     export = Export(output)
     declare = export.declare
@@ -147,6 +207,8 @@ def generate(output, rounds, invalid):
             for _ in range(1 + i % 4):
                 proof = app(f"proof{i-1}", "P", proof)
         declare("thm", f"proof{i}", proof_type, lam("P", prop, lam("h", "P", proof)))
+
+    conversions(export, rounds)
 
     if invalid:
         # Carrier is a type in Type and cannot serve as a theorem statement.
