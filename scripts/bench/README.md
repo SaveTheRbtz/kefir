@@ -83,6 +83,14 @@ few pairs they can be wide. Local repeats can screen a change cheaply. A
 claim about the full-suite timing effect needs full-suite measurements.
 [NIST paired confidence intervals](https://www.itl.nist.gov/div898/handbook/prc/section3/prc312.htm)
 
+`suite.process_pool` reports the mean number of concurrent checker commands
+and the integral of unused process slots in slot-seconds. Both use the
+export durations already present in saved reports. New reports also record
+each command's start relative to the pool and give the time the last checker
+ran alone after its peers finished. These intervals cover process launches
+and waits, including the per-checker perf wrapper when enabled. They measure
+process overlap. A single checker may itself use several proof workers.
+
 To pool independently collected batches or reanalyze saved single runs,
 use `python3 scripts/bench/variation.py --batch target/paired-init.json`
 or pass `--pair before.json after.json` once per measured pair. Supply each

@@ -56,6 +56,22 @@ class VariationTests(unittest.TestCase):
         self.assertEqual(zero["difference_ci95"], [0, 0])
         self.assertNotIn("change_percent", zero)
 
+    def test_pool_overlap_and_final_checker_tail(self):
+        base, candidate = run(10), run(10)
+        for row, start in zip(base["results"], (0, 2)):
+            row["start_seconds"], row["seconds"] = start, 8
+        for row, start in zip(candidate["results"], (1, 7)):
+            row["start_seconds"], row["seconds"] = start, 2
+        pool = summarize([(base, candidate)])["suite"]["process_pool"]
+        self.assertEqual(pool["mean_active_checkers"]["baseline_mean"], 1.6)
+        self.assertEqual(pool["unoccupied_slot_seconds"]["candidate_mean"], 16)
+        self.assertEqual(pool["last_checker_alone_seconds"]["difference"], 0)
+        candidate["results"][1]["start_seconds"] = 1
+        self.assertEqual(variation.process_pool(candidate)["last_checker_alone_seconds"], 0)
+        del candidate["results"][1]["start_seconds"]
+        mixed = summarize([(base, candidate)])["suite"]["process_pool"]
+        self.assertNotIn("last_checker_alone_seconds", mixed)
+
     def test_different_corpus_or_changing_executable_rejected(self):
         different = run(9)
         different["arena"] = "other revision"

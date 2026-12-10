@@ -62,6 +62,23 @@ def measurements(rows, seconds):
     return report
 
 
+def process_pool(run):
+    elapsed = run["elapsed_seconds"]
+    rows = run["results"]
+    occupied = sum(r["seconds"] for r in rows)
+    pool = dict(mean_active_checkers=occupied / elapsed)
+    if run.get("jobs") is not None:
+        pool["unoccupied_slot_seconds"] = max(0.0, run["jobs"] * elapsed - occupied)
+    if rows and all("start_seconds" in row for row in rows):
+        # The last process can start after all its peers have finished. In
+        # that case only its own duration contributes to the terminal tail.
+        ends = sorted((r["start_seconds"] + r["seconds"], r["start_seconds"]) for r in rows)
+        end, start = ends[-1]
+        previous_end = ends[-2][0] if len(ends) > 1 else start
+        pool["last_checker_alone_seconds"] = end - max(start, previous_end)
+    return pool
+
+
 def summarize(pairs):
     seen = set()
     for pair in pairs:
@@ -94,6 +111,11 @@ def summarize(pairs):
         for name in by_case:
             by_case[name].append((cases[0][name], cases[1][name]))
     suite = measurements(pairs, "elapsed_seconds")
+    pools = [(process_pool(a), process_pool(b)) for a, b in pairs]
+    suite["process_pool"] = {
+        key: estimate([(a[key], b[key]) for a, b in pools])
+        for key in pools[0][0] if all(key in a and key in b for a, b in pools)
+    }
     system = first.get("system_counters", {})
     if any(row.get("system_counters", {}).keys() != system.keys()
            for pair in pairs for row in pair):

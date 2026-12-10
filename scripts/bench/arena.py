@@ -107,7 +107,7 @@ def system_counters(events):
             raise ValueError(f"missing system counters for {events}: {path.read_text()}")
 
 
-def check(case, reference, args, events):
+def check(case, reference, args, events, pool_start):
     name = case["name"]
     command = [str(args.checker), "--axiom-policy=allow-all-declared-axioms"]
     if args.single_pass:
@@ -145,7 +145,7 @@ def check(case, reference, args, events):
         if actual != expected:
             raise ValueError(f"{name}: report differs from Arena\nexpected {expected}\nactual {actual}")
         counts, coverage = counters(stat, events) if events else ({}, {})
-    return dict(name=name, outcome=actual["outcome"], seconds=seconds, counts=counts,
+    return dict(name=name, outcome=actual["outcome"], start_seconds=start - pool_start, seconds=seconds, counts=counts,
                 coverage_percent=coverage, accounting_changes=accounting_changes)
 
 
@@ -153,7 +153,7 @@ def measure(args, cases, refs, events, binary_hash, arena):
     with system_counters(args.system_events.split(",") if args.system_events else []) as system:
         start = monotonic()
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-            results = list(pool.map(lambda c: check(c, refs[c["name"]], args, events), cases))
+            results = list(pool.map(lambda c: check(c, refs[c["name"]], args, events, start), cases))
         elapsed = monotonic() - start
     counts = Counter()
     for row in results:
