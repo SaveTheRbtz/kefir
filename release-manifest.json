@@ -198,7 +198,7 @@
     "src/resource/mod.rs": "36b4877633acd8d20fdc2468ae862ede0f12d87b676f0a0e57e59671b0c424d3",
     "src/resource/profile.rs": "afdc5d3f1e2779df919637095921a7c0ab8bc0c42e19a54eb1d06e2b72835e8a",
     "src/resource/wasm_layout.rs": "4188311e5f050b302f49d7a5ff1233a28ffa212eb3396171b153dc45e7481398",
-    "src/run.rs": "998d0ad68cc55e892b095f1d012bc9f15296f3d901c73c7b92e854d2742a5711",
+    "src/run.rs": "76e56fba5ebf02ed664952a3d65863ba9ae6faf909d6479101fbd25cdf63c9d9",
     "src/syntax/expressions.rs": "9e0dad09b68f7929371fd46a53e5c9ab7ed5b6b47021b2fd0459fdccf99173cb",
     "src/syntax/expressions/binding.rs": "690e802a26156e0c7697fc7da6f81128a29cf7aa8be011891d5f5b5b2a44ce22",
     "src/syntax/expressions/binding/plan.rs": "c1f03c03357ec12690531a9e69e526bf047b8c2415596f0f389a8fe1897386d6",
@@ -221,7 +221,7 @@
     "src/syntax/mod.rs": "b3f9b493accc305eee2b6ae45bf80017044639c89779c128e00af346a2c5b4a6",
     "src/syntax/names.rs": "49d6c0f032a99939676d8c4cab5ac6ba919dcf6db0d9079e05a53efd233c2499",
     "src/syntax/names/diagnostic.rs": "6c794773c028bf66fc9f71cefa4af292c5b9e367cfe67eaf740f5d9709721b3b",
-    "tests/proof_workers.rs": "0a9429d7cc1e1ed2474b4944fb7ba98803d31f5f8a99f75fa5705fdf182bb053"
+    "tests/proof_workers.rs": "cb160991018df155c952d0c540836c65e23861cec3766bd4f544b9cffbbfc355"
   },
   "license_supplied": true,
   "schema": "kefir-public-source-v1",

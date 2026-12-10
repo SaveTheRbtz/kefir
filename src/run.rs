@@ -368,17 +368,24 @@ impl Run {
         #[cfg(not(target_family = "wasm"))]
         {
             use std::io::{Seek, SeekFrom};
-            if threads == 1
-                || self.requested
-                || !file
-                    .metadata()
-                    .is_ok_and(|m| m.is_file() && m.len() >= 1 << 20)
-            {
+            const MIN_PARALLEL_BYTES: u64 = 8 << 20;
+            if threads == 1 || self.requested {
+                return self.check(file, output);
+            }
+            let Ok(metadata) = file.metadata() else {
+                return self.check(file, output);
+            };
+            if !metadata.is_file() || metadata.len() < MIN_PARALLEL_BYTES {
                 return self.check(file, output);
             }
             let Ok(start) = file.stream_position() else {
                 return self.check(file, output);
             };
+            // The caller may be checking an export after a preamble or another
+            // document in a large file. Worker startup depends on the suffix.
+            if metadata.len().saturating_sub(start) < MIN_PARALLEL_BYTES {
+                return self.check(file, output);
+            }
             self.on_check_thread(output, move |this, output| {
                 this.proof_threads = threads;
                 match this.check_here(file, None, output) {

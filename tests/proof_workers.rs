@@ -5,9 +5,9 @@ use serde_json::{Value, json};
 use std::fs::{OpenOptions, remove_file};
 use std::io::{Cursor, Seek, SeekFrom, Write};
 
-// Every theorem has a different original proof. Together they cross both the
-// file-size and job-count thresholds for multiple verification workers.
-fn theorem_chain(forward_reference: bool) -> Vec<u8> {
+// Every theorem has a different original proof. The long names exercise the
+// file-size threshold independently of the number of pending proof jobs.
+fn theorem_chain(forward_reference: bool, padding: usize) -> Vec<u8> {
     let mut data = Vec::new();
     let mut emit = |row: Value| writeln!(data, "{row}").unwrap();
     emit(
@@ -19,7 +19,7 @@ fn theorem_chain(forward_reference: bool) -> Vec<u8> {
     emit(json!({"in":2,"str":{"pre":0,"str":"p"}}));
     emit(json!({"ie":1,"const":{"name":1,"us":[]}}));
     emit(json!({"axiom":{"isUnsafe":false,"levelParams":[],"name":2,"type":1}}));
-    let padding = "x".repeat(448);
+    let padding = "x".repeat(padding);
     for name in 3..=2054 {
         emit(json!({"in":name,"str":{"pre":0,"str":format!("t{name}{padding}")}}));
     }
@@ -49,8 +49,10 @@ fn parallel_proofs_respect_source_order_and_input_offset() {
         .unwrap();
     remove_file(path).unwrap();
     let prefix = b"skip these bytes before checking\n";
-    for forward_reference in [false, true] {
-        let data = theorem_chain(forward_reference);
+    for (forward_reference, padding) in [(false, 448), (false, 4096), (true, 4096)] {
+        let data = theorem_chain(forward_reference, padding);
+        let parallel_size = data.len() >= 8 << 20;
+        assert_eq!(parallel_size, padding == 4096);
         let mut output = Vec::new();
         let serial = Run::new(false).check(&mut Cursor::new(&data), &mut output);
         let mut expected: Value = serde_json::from_slice(&output).unwrap();
@@ -60,18 +62,21 @@ fn parallel_proofs_respect_source_order_and_input_offset() {
             Outcome::Accept | Outcome::Reject | Outcome::Decline
         ));
         file.set_len(0).unwrap();
-        file.rewind().unwrap();
+        // A small export at a large file offset still takes the ordinary path.
+        let base = if parallel_size { 0 } else { 8 << 20 };
+        file.seek(SeekFrom::Start(base)).unwrap();
         file.write_all(prefix).unwrap();
         file.write_all(&data).unwrap();
         for workers in [2, 4] {
-            file.seek(SeekFrom::Start(prefix.len() as u64)).unwrap();
+            file.seek(SeekFrom::Start(base + prefix.len() as u64))
+                .unwrap();
             output.clear();
             assert_eq!(
                 Run::new(false).check_file_parallel(&mut file, &mut output, workers),
                 serial
             );
             let mut actual: Value = serde_json::from_slice(&output).unwrap();
-            if !forward_reference {
+            if parallel_size && !forward_reference {
                 // A successful parallel run accounts for its own scratch and
                 // work. A serial replay must reproduce the complete ledger.
                 for key in ["work_charged", "peak_live_capacity_bytes"] {
