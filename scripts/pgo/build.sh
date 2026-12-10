@@ -56,6 +56,7 @@ build() {
 }
 
 if [ "$synthetic" = true ]; then
+    export CARGO_PROFILE_RELEASE_LTO="${CARGO_PROFILE_RELEASE_LTO-fat}"
     rounds=900
     if [ "$workers" != 1 ]; then
         # Generate enough declarations and bytes to exercise the worker path.

@@ -156,11 +156,11 @@ writes the checker to `target/pgo/kefir` (under `CARGO_TARGET_DIR` when set).
 to the standard feature set. To select a training axiom policy, pass the CLI's
 `--axiom-policy=...` as the first argument.
 
-Set `CARGO_PROFILE_RELEASE_LTO=fat` when invoking the build script to use
-cross-crate link-time optimization in both the training and final builds.
-Across two paired full Arena runs on the i5-10210U, fat LTO retired 1.674%
-fewer instructions (95% CI 1.673–1.674% fewer). Wall time changed by +0.51%
-(95% CI −5.06% to +6.42%).
+Generated PGO builds use fat LTO during training and final compilation.
+Set `CARGO_PROFILE_RELEASE_LTO` to choose another Cargo setting for both
+stages. Across two paired full Arena runs on the i5-10210U, fat LTO retired
+1.494% fewer instructions (95% CI 1.487–1.501% fewer). Wall time changed
+by −0.93% (95% CI −2.65% to +0.81%).
 
 The CLI reads the file named by `IN` and writes its JSON report to stdout.
 It does not elaborate Lean source or run tactics. The same checker is available
