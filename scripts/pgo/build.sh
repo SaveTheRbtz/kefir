@@ -56,7 +56,12 @@ build() {
 }
 
 if [ "$synthetic" = true ]; then
-    python3 "$(dirname "$0")/workload.py" "$work/training.ndjson" "$work/invalid.ndjson"
+    rounds=900
+    if [ "$workers" != 1 ]; then
+        # Generate enough declarations and bytes to exercise the worker path.
+        rounds=2048
+    fi
+    python3 "$(dirname "$0")/workload.py" "$work/training.ndjson" "$work/invalid.ndjson" "$rounds"
     set -- "$work/training.ndjson" "$work/invalid.ndjson"
 fi
 

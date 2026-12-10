@@ -79,7 +79,10 @@ by local memory. Input hash verification took another 37.0, 36.2 and
 
 Set `KEFIR_PGO_PROOF_THREADS=4` to train on each input in both serial and
 four-worker mode. Instrumentation uses atomic profile counters in this mode.
-The generated training uses the selected axiom policy in both passes.
+The generated training uses the selected axiom policy in both passes. With multiple
+proof workers, the generated valid input has 2,048 rounds (8,975,207 bytes
+and 18,462 declarations), which exercises the 8 MiB worker threshold.
+The default serial profile uses 900 rounds.
 
 With four workers per checker at `bd98e28`, serial-only training retired
 2,683.332B instructions across all 278 fresh checks. Adding the four-worker

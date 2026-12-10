@@ -216,6 +216,7 @@ def generate(output, rounds, invalid):
 
 
 if __name__ == "__main__":
-    for destination, rounds, invalid in [(sys.argv[1], 900, False), (sys.argv[2], 2, True)]:
+    valid_rounds = int(sys.argv[3]) if len(sys.argv) > 3 else 900
+    for destination, rounds, invalid in [(sys.argv[1], valid_rounds, False), (sys.argv[2], 2, True)]:
         with Path(destination).open("w", encoding="utf-8") as output:
             generate(output, rounds, invalid)
