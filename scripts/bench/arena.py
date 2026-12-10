@@ -39,6 +39,8 @@ def check(case, reference, args, events):
     command = [str(args.checker), "--axiom-policy=allow-all-declared-axioms"]
     if args.single_pass:
         command.append("--single-pass")
+    if args.proof_threads is not None:
+        command.append(f"--proof-threads={args.proof_threads}")
     env = {**os.environ, "IN": str(args.exports / (name + ".ndjson")), "LC_ALL": "C"}
     with tempfile.TemporaryDirectory() as directory:
         stat = Path(directory) / "stat"
@@ -79,6 +81,8 @@ def main():
     parser.add_argument("--case", action="append", help="select a named case (default: full Arena)")
     parser.add_argument("--jobs", type=int, default=1, help="number of independent checker processes")
     parser.add_argument("--events", default="", help="comma-separated perf hardware count events")
+    parser.add_argument("--proof-threads", type=int, choices=range(1, 9), metavar="N",
+                        help="number of proof workers per checker process")
     parser.add_argument("--single-pass", action="store_true", help="pass --single-pass to the checker")
     parser.add_argument("--allow-accounting-changes", action="store_true",
                         help="record differences in charged work and peak capacity")
@@ -113,7 +117,7 @@ def main():
     for row in results:
         counts.update(row["counts"])
     summary = dict(arena=arena["meta"]["git_revision"], checker_sha256=binary_hash,
-                   cases=len(results), jobs=args.jobs, single_pass=args.single_pass, verification_seconds=verification,
+                   cases=len(results), jobs=args.jobs, single_pass=args.single_pass, proof_threads=args.proof_threads, verification_seconds=verification,
                    elapsed_seconds=elapsed, outcomes=Counter(r["outcome"] for r in results),
                    counts=counts, accounting_changed=sum(bool(r["accounting_changes"]) for r in results),
                    minimum_coverage_percent={e: min(r["coverage_percent"][e] for r in results) for e in events})

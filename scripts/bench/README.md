@@ -42,6 +42,10 @@ state while checking each export. Its numerical universe handles and proof
 judgments belong to that input's live environment. Each independent checker
 process can use the larger allowance.
 
+To measure parallel proofs, add `--proof-threads 4` to the benchmark
+command. Each checker process uses that many proof workers on eligible
+files. The report records both the process and proof-worker settings.
+
 ## Library-independent PGO
 
 The native release and generated-profile builds at `fbcfc2f` freshly checked
