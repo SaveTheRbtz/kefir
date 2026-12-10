@@ -879,6 +879,15 @@ impl<'e, 'w> Kernel<'e, 'w> {
     }
     fn check_inner(&mut self, e: ExprId, ty: u32, env: u32) -> R<()> {
         let node = self.exprs.get(e, self.b)?;
+        if let Some(index) = node.bound_index() {
+            let actual = self.env_at(env, index)?.ty;
+            if actual != NONE {
+                if actual == ty || self.defeq_types(actual, ty)? {
+                    return Ok(());
+                }
+                return no();
+            }
+        }
         let kind = node.kind(self.exprs, self.levels, self.b)?;
         match kind {
             ExprKind::Lambda(_, d, body, _) => {
