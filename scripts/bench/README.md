@@ -93,6 +93,31 @@ and 1,393.527B instructions respectively. Both runs used the same generated
 inputs, native release features, two checker processes and tuned mimalloc.
 Their verdicts, diagnostics and resource accounting matched on every export.
 
+## Proof workers and SMT
+
+The Core i5-10210U has four physical cores and two hardware threads per
+core. At checker revision `dae2a30`, two concurrent checker processes
+each requested four proof workers. The PGO build trained on generated
+exports with `KEFIR_PGO_PROOF_THREADS=4`. Each run freshly checked all
+278 Arena exports at `0dd088221d2a` with tuned mimalloc and the native
+features above. The two PGO runs used the same executable.
+
+| Full Arena measurement | Native, four physical cores | PGO, four physical cores | PGO, all eight logical CPUs |
+| --- | ---: | ---: | ---: |
+| Retired user instructions (billions) | 2,645.037 | 2,573.242 | 2,573.272 |
+| L2 fills (GiB) | 4,800.48 | 5,024.46 | 5,525.53 |
+| Dirty L2 evictions (GiB) | 1,990.74 | 2,045.28 | 2,185.75 |
+| Local DRAM demand reads (GiB) | 373.64 | 375.24 | 394.06 |
+| Local DRAM demand reads (GiB/s) | 0.985 | 1.029 | 1.292 |
+| Elapsed on the shared host (s) | 379.4 | 364.7 | 305.1 |
+| Subsequent input hash verification (s) | 37.2 | 48.6 | 32.1 |
+
+To reproduce the affinity comparison on this CPU topology, prefix the
+Arena runner with `taskset -c 0,2,4,6` or `taskset -c 0-7` and pass
+`--single-pass --jobs 2 --proof-threads 4 --allow-accounting-changes`.
+All three runs agreed on all 278 verdicts and their resource accounting.
+Every hardware counter ran at 100% coverage on every export.
+
 ## Native baseline
 
 The December 2026 run used the Intel Core i5-10210U, Rust 1.95.0, glibc 2.44
