@@ -208,6 +208,46 @@ impl StoredExpression {
             BoundReads::Mask(self.loose)
         }
     }
+    // Only applications lack a third operand. Their ordinal records the cost
+    // of traversing the tree, counting a shared child once per incoming edge.
+    // The escape bit records any bound variable in function position.
+    const MAX_NEUTRAL_COST: u32 = STORED_ORDINAL_MASK >> STORED_ORDINAL_SHIFT;
+    const BOUND_HEAD: u32 = Self::MAX_NEUTRAL_COST + 1;
+    const UNKNOWN_HEAD: u32 = Self::BOUND_HEAD << 1;
+
+    fn neutral_operand(self, argument: bool) -> u32 {
+        let ordinal = (self.header & STORED_ORDINAL_MASK) >> STORED_ORDINAL_SHIFT;
+        match self.header & TAG_MASK {
+            0 if argument => 0,
+            0 => Self::BOUND_HEAD,
+            6 if self.header & STORED_ESCAPE == 0 && ordinal <= 4 => 0,
+            3 if ordinal != 0 => {
+                ordinal
+                    | if self.header & STORED_ESCAPE != 0 {
+                        Self::BOUND_HEAD
+                    } else {
+                        0
+                    }
+            }
+            _ => Self::UNKNOWN_HEAD,
+        }
+    }
+
+    fn neutral_application_bits(self, argument: Self) -> u32 {
+        let f = self.neutral_operand(false);
+        let a = argument.neutral_operand(true);
+        let cost = 1 + (f & Self::MAX_NEUTRAL_COST) + (a & Self::MAX_NEUTRAL_COST);
+        let flags = f | a;
+        if flags >= Self::UNKNOWN_HEAD || cost > Self::MAX_NEUTRAL_COST {
+            return 0;
+        }
+        (cost << STORED_ORDINAL_SHIFT)
+            | if flags & Self::BOUND_HEAD != 0 {
+                STORED_ESCAPE
+            } else {
+                0
+            }
+    }
     fn flags(&self) -> u32 {
         (self.header >> FLAGS_SHIFT) & FLAGS_MASK
     }
@@ -269,6 +309,9 @@ impl Expression<'_> {
     // argument; callers must never exchange stores or origin identities.
     #[cfg_attr(not(debug_assertions), inline(always))]
     fn third(self, expressions: &Expressions) -> Result<u32, ResourceError> {
+        if self.tag() == 3 {
+            return Ok(0);
+        }
         if matches!(self.tag(), 4 | 5) {
             return self.body(expressions);
         }
@@ -370,6 +413,15 @@ impl Expression<'_> {
     #[inline(always)]
     pub(crate) fn is_application(self) -> bool {
         self.tag() == 3
+    }
+    pub(crate) fn neutral_application_reads(self) -> Option<u32> {
+        if self.tag() != 3 || self.stored.header & STORED_ORDINAL_MASK == 0 {
+            return None;
+        }
+        if self.stored.header & STORED_ESCAPE == 0 {
+            return Some(0);
+        }
+        self.plain_binding_mask()
     }
     /// Read the two inline operands when walking an application spine.
     /// A non-application is decoded by kind() at the head of the spine.
@@ -1247,7 +1299,7 @@ impl Expressions {
             .max(y.depth())
             .checked_add(1)
             .ok_or(ResourceError::Counter)?;
-        let (slot, plan) = self.prepare_append::<EXPORT>(
+        let (slot, mut plan) = self.prepare_append::<EXPORT>(
             AppendFacts {
                 tag: 3,
                 binder: BinderInfo::Default,
@@ -1258,6 +1310,7 @@ impl Expressions {
             },
             budget,
         )?;
+        plan.node.header |= x.neutral_application_bits(y);
         self.publish_node::<EXPORT>(plan);
         Ok(ExprId(slot))
     }
@@ -1603,4 +1656,43 @@ crate::resource::charged::charged! {
     (NameId, ExprId, BinderInfo) => 12,
     (ExprId, bool) => 8,
     (ExprId, u32, bool) => 12,
+}
+
+#[cfg(test)]
+mod neutral_shape_tests {
+    use super::*;
+
+    fn node(header: u32) -> StoredExpression {
+        StoredExpression {
+            header,
+            fields: [0; 2],
+            loose: 0,
+        }
+    }
+
+    #[test]
+    fn neutral_applications_count_shared_children_and_bound_heads() {
+        let constant = node(6);
+        let bound = node(0);
+        let lambda = node(4);
+        assert_eq!(
+            constant.neutral_application_bits(bound),
+            1 << STORED_ORDINAL_SHIFT
+        );
+        assert_eq!(
+            bound.neutral_application_bits(constant),
+            STORED_ESCAPE | (1 << STORED_ORDINAL_SHIFT)
+        );
+        assert_eq!(lambda.neutral_application_bits(constant), 0);
+        assert_eq!(constant.neutral_application_bits(lambda), 0);
+        let mut shared = constant;
+        for cost in [1, 3, 7, 15] {
+            let bits = shared.neutral_application_bits(shared);
+            assert_eq!(bits, cost << STORED_ORDINAL_SHIFT);
+            shared = node(3 | bits);
+        }
+        assert_eq!(shared.neutral_application_bits(shared), 0);
+        let unknown_constant = node(6 | STORED_ESCAPE);
+        assert_eq!(unknown_constant.neutral_application_bits(bound), 0);
+    }
 }

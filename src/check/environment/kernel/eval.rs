@@ -64,11 +64,9 @@ impl<'e, 'w> Kernel<'e, 'w> {
     /// Same source/node identity as the caller. No fresh get or cache scope.
     #[inline(never)]
     fn thunk_general(&mut self, e: ExprId, env: u32, li: u32, node: Expression<'w>) -> R<u32> {
-        // Variables and cheap forms first: they never need a thunk, and the
-        // memo is consulted (once) only for delayed computations.
+        // These non-application forms already have a direct evaluator.
         if node.is_application() {
-            // Delaying an application does not use its operands. Keep the
-            // lookup observation made by kind() and decode them on demand.
+            // Probe the recent-thunk table before loading application operands.
             self.b.observe(crate::resource::Event::TableLookups, 1);
         } else {
             let kind = node.kind(self.exprs, self.levels, self.b)?;
@@ -93,7 +91,23 @@ impl<'e, 'w> Kernel<'e, 'w> {
         if hit {
             return Ok(value);
         }
-        let value = self.delayed_source(e, env, li, node, loose)?;
+        // An already neutral head only accumulates argument cells. Building a
+        // bounded neutral tree here cannot beta-reduce or demand a discarded
+        // function body. Missing evidence leaves the original recipe available.
+        let ready = match node.neutral_application_reads() {
+            Some(reads) => self.ready_function_bindings(env, reads)?,
+            None => false,
+        };
+        cache_event!(NeutralSourceDemand, lookup(ready));
+        let value = if ready {
+            let (f, a) = node
+                .application_operands(self.b)
+                .ok_or(ResourceError::Invariant)?;
+            self.eval_decoded(e, env, li, node, ExprKind::App(f, a))?
+        } else {
+            self.delayed_source(e, env, li, node, loose)?
+        };
+
         #[cfg(feature = "cache-stats")]
         if self.nearby_thunks[at][3] != NONE {
             crate::cache_stats::Cache::Nearby.evict();
@@ -103,6 +117,28 @@ impl<'e, 'w> Kernel<'e, 'w> {
         Ok(value)
     }
 
+    fn ready_function_bindings(&mut self, mut env: u32, mut reads: u32) -> R<bool> {
+        if reads != 0 {
+            self.steps_by(u64::from(u32::BITS - reads.leading_zeros()))?;
+        }
+        while reads != 0 {
+            if env == 0 {
+                return Ok(false);
+            }
+            let n = self.envs[env as usize];
+            if reads & 1 != 0
+                && !matches!(
+                    self.vals[n.val as usize],
+                    Val::Const { .. } | Val::Local { .. }
+                )
+            {
+                return Ok(false);
+            }
+            env = n.parent;
+            reads >>= 1;
+        }
+        Ok(true)
+    }
     fn delayed_source(
         &mut self,
         e: ExprId,
