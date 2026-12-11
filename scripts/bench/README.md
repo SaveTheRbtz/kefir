@@ -7,6 +7,9 @@ report against the published Kefir result. Build and specification digests
 identify the source snapshot and are excluded from comparison. An optional
 accounting mode records each change in charged work or peak managed capacity.
 
+For choosing experiments, interpreting profiles and deciding whether a change
+improves a fresh full check, see the [performance engineering guide](PERFORMANCE.md).
+
 ```sh
 python3 scripts/bench/arena.py --checker target/pgo/kefir \
   --exports target/arena-corpus/exports --results target/arena-corpus/results.json \
