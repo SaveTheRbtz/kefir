@@ -9,10 +9,11 @@ case ${1-} in
         shift
         ;;
 esac
-workers=${KEFIR_PGO_PROOF_THREADS:-1}
+workers=${KEFIR_PGO_PROOF_THREADS:-auto}
 case $workers in
-    [1-8]) ;;
-    *) echo "KEFIR_PGO_PROOF_THREADS must be between 1 and 8." >&2; exit 2 ;;
+    auto) ;;
+    ''|0*|*[!0-9]*) echo "KEFIR_PGO_PROOF_THREADS must be auto or a positive integer." >&2; exit 2 ;;
+    *) ;;
 esac
 synthetic=false
 if [ "${1-}" = "--synthetic" ]; then
@@ -78,11 +79,16 @@ build "$instrument"
 checker=$work/$host/release/kefir
 for input do
     status=0
-    IN="$input" LLVM_PROFILE_FILE="$work/%m.profraw" "$checker" "$policy" >/dev/null || status=$?
+    IN="$input" LLVM_PROFILE_FILE="$work/%m.profraw" "$checker" "$policy" --proof-threads=1 >/dev/null || status=$?
     if [ "$workers" != 1 ]; then
         parallel_status=0
+        if [ "$workers" = auto ]; then
+            worker_option=--single-pass
+        else
+            worker_option=--proof-threads=$workers
+        fi
         IN="$input" LLVM_PROFILE_FILE="$work/worker-%m.profraw" \
-            "$checker" "$policy" "--proof-threads=$workers" >/dev/null || parallel_status=$?
+            "$checker" "$policy" "$worker_option" >/dev/null || parallel_status=$?
         if [ "$parallel_status" -ne "$status" ]; then
             echo "Training exit codes differ on $input ($status and $parallel_status)." >&2
             exit 1

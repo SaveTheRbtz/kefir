@@ -119,7 +119,7 @@ fn run_main() -> i32 {
         if let Some(threads) = args.proof_threads {
             run.check_file_parallel(&mut input, &mut output, threads)
         } else if args.single_pass {
-            run.check(&mut input, &mut output)
+            run.check_file_single_pass(&mut input, &mut output)
         } else {
             run.check_file(&mut input, &mut output)
         }

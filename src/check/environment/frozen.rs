@@ -59,7 +59,15 @@ struct Job {
     ty: ExprId,
     body: ExprId,
 }
-charged! {Job=>104, Authorities=>664, OriginalUniverseScope=>2064}
+type WorkerResult = (crate::resource::Snapshot, Vec<u32>);
+type WorkerHandle<'scope> = std::thread::ScopedJoinHandle<'scope, Option<WorkerResult>>;
+charged! {
+    Job => 104,
+    Authorities => 664,
+    OriginalUniverseScope => 2064,
+    WorkerResult => 48,
+    WorkerHandle<'_> => 24,
+}
 impl Job {
     fn request<'a>(&self, source: &'a Environment) -> Option<Request<'a>> {
         let e = *source.entries.get(self.before as usize)?;
@@ -226,14 +234,41 @@ impl Pending {
         if self.jobs.is_empty() {
             return Some(true);
         }
-        let n = if self.jobs.len() < 2048 { 1 } else { threads };
+        let n = if self.jobs.len() < 2048 {
+            1
+        } else {
+            threads.min(self.jobs.len())
+        };
+        let parts = n.checked_mul(2)?;
+        // Each worker has two boundary entries, one result and one join handle.
+        // Reserve the control tables before splitting the remaining worker budgets.
+        let control = (parts + 1)
+            .checked_mul(bytes::<usize>())?
+            .checked_add(n.checked_mul(bytes::<WorkerResult>() + bytes::<WorkerHandle<'_>>())?)?;
+        let control = u64::try_from(control).ok()?;
+        b.reserve(control).ok()?;
+        let result = self.verify_partition(env, decoder, policy, n, parts, b);
+        b.release(control).ok()?;
+        result
+    }
+
+    fn verify_partition(
+        &self,
+        env: &Environment,
+        decoder: &mut Decoder,
+        policy: crate::AxiomPolicy,
+        n: usize,
+        parts: usize,
+        b: &mut Budget,
+    ) -> Option<bool> {
         // Adjacent declarations share source subterms and often access the
         // same library entries. Partition contiguous ranges using both the
         // original expression frontier and the declaration ordinal.
         // Give each lane an early range and a late range. Each lane still
         // advances its declaration frontier monotonically in source order.
-        let parts = n * 2;
-        let mut boundaries = [0; crate::Run::MAX_PROOF_THREADS * 2 + 1];
+        let mut boundaries = Vec::new();
+        boundaries.try_reserve_exact(parts + 1).ok()?;
+        boundaries.resize(parts + 1, 0);
         let last = self.jobs.last()?;
         let cost = |j: &Job| u128::from(j.expr_end) + u128::from(j.ordinal) * 32;
         let total = cost(last);
@@ -242,21 +277,20 @@ impl Pending {
             *boundary = self.jobs.partition_point(|j| cost(j) < target);
         }
         boundaries[parts] = self.jobs.len();
-        type ResultSlot = (crate::resource::Snapshot, Vec<u32>);
-        let mut slots: [ResultSlot; crate::Run::MAX_PROOF_THREADS] =
-            std::array::from_fn(|_| Default::default());
-        let workers = slots.get_mut(..n)?;
+        let mut workers = Vec::<WorkerResult>::new();
+        workers.try_reserve_exact(n).ok()?;
         let syntax = decoder.syntax();
+        let boundaries = boundaries.as_slice();
         std::thread::scope(|scope| {
-            let mut handles: [Option<std::thread::ScopedJoinHandle<'_, Option<ResultSlot>>>;
-                crate::Run::MAX_PROOF_THREADS] = std::array::from_fn(|_| None);
+            let mut handles = Vec::new();
+            handles.try_reserve_exact(n).ok()?;
             let mut complete = true;
-            for (id, handle) in handles[..n].iter_mut().enumerate() {
+            for id in 0..n {
                 let Some(budget) = b.worker_budget(n as u64) else {
                     complete = false;
                     break;
                 };
-                *handle = std::thread::Builder::new()
+                let handle = std::thread::Builder::new()
                     .stack_size(kernel::CHECK_STACK)
                     .spawn_scoped(scope, move || {
                         let late = parts - 1 - id;
@@ -271,14 +305,16 @@ impl Pending {
                         )
                     })
                     .ok();
-                if handle.is_none() {
+                if let Some(handle) = handle {
+                    handles.push(handle);
+                } else {
                     complete = false;
                     break;
                 }
             }
-            for (handle, slot) in handles[..n].iter_mut().zip(workers.iter_mut()) {
-                if let Some(result) = handle.take().and_then(|h| h.join().ok()).flatten() {
-                    *slot = result;
+            for handle in handles {
+                if let Some(result) = handle.join().ok().flatten() {
+                    workers.push(result);
                 } else {
                     complete = false;
                 }
@@ -302,14 +338,14 @@ impl Pending {
         })?;
         b.reserve(capacity).ok()?;
         let checked = b.progress().checked_declarations;
-        let completed = self.repair(workers, &boundaries[..=parts], env, decoder, policy, b);
+        let completed = self.repair(&mut workers, boundaries, env, decoder, policy, b);
         b.checked_declarations(checked);
         b.release(capacity).ok()?;
         completed
     }
     fn repair(
         &self,
-        workers: &mut [(crate::resource::Snapshot, Vec<u32>)],
+        workers: &mut [WorkerResult],
         boundaries: &[usize],
         source: &Environment,
         decoder: &mut Decoder,

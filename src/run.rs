@@ -12,6 +12,9 @@ use crate::{
 };
 use std::io::{Read, Write};
 
+#[cfg(not(target_family = "wasm"))]
+mod parallelism;
+
 /// Smallest input that `check_file` pre-scans.
 #[cfg(target_os = "linux")]
 const PRESCAN_MIN_BYTES: u64 = 640 << 20;
@@ -215,20 +218,28 @@ impl Run {
         })
     }
 
-    /// Read and check a lean4export file, then publish one report.
-    ///
-    /// On Linux, a regular file of at least 640 MiB is first pre-scanned and
-    /// then checked with renumbered expression ids. Proof rows stay
-    /// in memory unless the run opted in with `with_proof_row_release`; then
-    /// each checked theorem's proof rows are released when the temporary
-    /// directory (`std::env::temp_dir`) is disk-backed. Any other input, a pre-scan that stops, or another
-    /// platform checks the file exactly as `check` would. If the renumbered
-    /// decode contradicts its pre-scan (for example, the file changed), every
-    /// result is discarded and the file is checked again from its start in
-    /// streaming mode; nothing is published before. Verdicts agree in both
-    /// modes with sufficient resources; budget charges may differ slightly.
-    /// Release never changes a charge or a result of a run that completes.
+    /// Check a file with the CPUs available to this process. Regular files with
+    /// enough independent declarations use parallel proofs at their source frontiers.
+    /// A regular file starts at byte zero. Other readers start at the current position.
     pub fn check_file(
+        &mut self,
+        file: &mut std::fs::File,
+        output: &mut (impl Write + Send),
+    ) -> Outcome {
+        self.check_file_workers(file, output, None, false)
+    }
+
+    /// Use the same automatic worker selection and stream from the current file position.
+    pub fn check_file_single_pass(
+        &mut self,
+        file: &mut std::fs::File,
+        output: &mut (impl Write + Send),
+    ) -> Outcome {
+        self.check_file_workers(file, output, None, true)
+    }
+
+    /// The serial file reader can release checked proof rows on Linux.
+    fn check_file_serial(
         &mut self,
         file: &mut std::fs::File,
         output: &mut (impl Write + Send),
@@ -340,14 +351,15 @@ impl Run {
         None
     }
 
-    /// Maximum number of concurrent proof workers in the native file checker.
-    pub const MAX_PROOF_THREADS: usize = 8;
+    /// Largest representable request for two contiguous partitions per worker.
+    /// The running team is limited by available CPUs and independent proof jobs.
+    pub const MAX_PROOF_THREADS: usize = usize::MAX / 2;
 
     /// Check a regular file in one pass and verify independent proofs at
     /// their original declaration frontiers. Restart from the caller's file
     /// offset if any proof or diagnostic needs the serial checker.
     ///
-    /// The native checker supports one through eight workers. Small inputs,
+    /// A positive request limits the team size. Small inputs,
     /// nonseekable files and detailed reports use the ordinary reader.
     pub fn check_file_parallel(
         &mut self,
@@ -358,40 +370,75 @@ impl Run {
         if threads == 0 || threads > Self::MAX_PROOF_THREADS {
             return self.input_error(InputError::Arguments, output);
         }
+        self.check_file_workers(file, output, Some(threads), true)
+    }
+
+    fn check_file_workers(
+        &mut self,
+        file: &mut std::fs::File,
+        output: &mut (impl Write + Send),
+        requested: Option<usize>,
+        single_pass: bool,
+    ) -> Outcome {
+        let serial = |this: &mut Self, file: &mut std::fs::File, output: &mut _| {
+            if single_pass {
+                this.check(file, output)
+            } else {
+                this.check_file_serial(file, output)
+            }
+        };
         #[cfg(target_family = "wasm")]
         {
-            if threads > 1 {
+            if requested.is_some_and(|n| n > 1) {
                 return self.input_error(InputError::Arguments, output);
             }
-            self.check(file, output)
+            serial(self, file, output)
         }
         #[cfg(not(target_family = "wasm"))]
         {
             use std::io::{Seek, SeekFrom};
             const MIN_PARALLEL_BYTES: u64 = 8 << 20;
-            if threads == 1 || self.requested {
-                return self.check(file, output);
+            if requested == Some(1) || self.requested {
+                return serial(self, file, output);
             }
             let Ok(metadata) = file.metadata() else {
-                return self.check(file, output);
+                return serial(self, file, output);
             };
             if !metadata.is_file() || metadata.len() < MIN_PARALLEL_BYTES {
-                return self.check(file, output);
+                return serial(self, file, output);
             }
-            let Ok(start) = file.stream_position() else {
-                return self.check(file, output);
+            // check_file starts regular files at byte zero. The streaming
+            // entry points preserve the caller's current input position.
+            let start = if single_pass {
+                let Ok(position) = file.stream_position() else {
+                    return serial(self, file, output);
+                };
+                position
+            } else {
+                if file.rewind().is_err() {
+                    return self.input_error(InputError::Io, output);
+                }
+                0
             };
-            // The caller may be checking an export after a preamble or another
-            // document in a large file. Worker startup depends on the suffix.
             if metadata.len().saturating_sub(start) < MIN_PARALLEL_BYTES {
-                return self.check(file, output);
+                return serial(self, file, output);
+            }
+            let available = parallelism::available();
+            let threads = requested.map_or(available, |n| n.min(available));
+            if threads == 1 {
+                return serial(self, file, output);
             }
             self.on_check_thread(output, move |this, output| {
                 this.proof_threads = threads;
                 match this.check_here(file, None, output) {
                     Ok(outcome) => outcome,
                     Err(Restart) => {
+                        let release = this.release;
                         *this = Self::new_with_axiom_policy(this.requested, this.axiom_policy);
+                        this.release = release;
+                        if !single_pass {
+                            return this.check_file_here(file, output);
+                        }
                         if file.seek(SeekFrom::Start(start)).is_err() {
                             return this.input_error(InputError::Io, output);
                         }

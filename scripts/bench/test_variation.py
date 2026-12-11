@@ -218,7 +218,7 @@ class VariationTests(unittest.TestCase):
                 (Path(tmp) / (case["name"] + ".ndjson")).touch()
             args = SimpleNamespace(checker=base, baseline=base, exports=Path(tmp), pairs=2,
                                    allocator_env=[], baseline_allocator_env=[], candidate_first=False,
-                                   jobs=2, proof_threads=8, concurrency=[["jemalloc", "4", "3"]],
+                                   jobs=2, proof_threads=8, concurrency=[["jemalloc", "4", "24"]],
                                    also=[["jemalloc", str(base), "MALLOC_CONF=dirty_decay_ms:30000"]])
             observed = []
 
@@ -234,7 +234,7 @@ class VariationTests(unittest.TestCase):
         self.assertEqual([t["order"] for t in report["trials"]],
                          [["baseline", "candidate", "jemalloc"], ["jemalloc", "candidate", "baseline"]])
         control = ({}, 2, 8)
-        extra = ({"MALLOC_CONF": "dirty_decay_ms:30000"}, 4, 3)
+        extra = ({"MALLOC_CONF": "dirty_decay_ms:30000"}, 4, 24)
         self.assertEqual(observed, [control, control, extra, extra, control, control])
         self.assertEqual(report["additional_comparisons"]["jemalloc"]["candidate"]["jobs"], 4)
         first = report["comparison"]["suite"]["elapsed_seconds"]

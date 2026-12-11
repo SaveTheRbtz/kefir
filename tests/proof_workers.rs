@@ -90,6 +90,47 @@ fn parallel_proofs_respect_source_order_and_input_offset() {
 }
 
 #[test]
+fn automatic_file_workers_preserve_the_reader_position_contracts() {
+    let data = theorem_chain(false, 4096);
+    let path = std::env::temp_dir().join(format!("kefir-auto-workers-{}", std::process::id()));
+    let mut file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .unwrap();
+    remove_file(path).unwrap();
+    file.write_all(&data).unwrap();
+    // An ordinary file check always checks the complete export, even when
+    // enough of it remains after this offset to qualify for parallel work.
+    file.seek(SeekFrom::Start(1)).unwrap();
+    let mut default = Vec::new();
+    assert_eq!(
+        Run::new(false).check_file(&mut file, &mut default),
+        Outcome::Accept
+    );
+    file.rewind().unwrap();
+    let mut explicit = Vec::new();
+    let available = std::thread::available_parallelism().map_or(1, |n| n.get());
+    assert_eq!(
+        Run::new(false).check_file_parallel(&mut file, &mut explicit, available),
+        Outcome::Accept
+    );
+    assert_eq!(default, explicit);
+    file.rewind().unwrap();
+    let prefix = b"skip before checking\n";
+    file.write_all(prefix).unwrap();
+    file.write_all(&data).unwrap();
+    file.seek(SeekFrom::Start(prefix.len() as u64)).unwrap();
+    let mut streaming = Vec::new();
+    assert_eq!(
+        Run::new(false).check_file_single_pass(&mut file, &mut streaming),
+        Outcome::Accept
+    );
+    assert_eq!(streaming, explicit);
+}
+
+#[test]
 fn serial_and_parallel_universe_coverage_handles_aliases_and_overflow() {
     let mut data = theorem_chain(false, 4096);
     let mut emit = |row: Value| writeln!(data, "{row}").unwrap();

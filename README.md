@@ -118,16 +118,15 @@ cargo build --release --locked
 IN=path/to/export.ndjson ./target/release/kefir
 ```
 
-On Linux, `--single-pass` reads large files once and keeps their decoded proof
-rows in memory. The default file reader pre-scans files of at least 640 MiB
-so that it can release proof rows. Both modes check every declaration.
-
-`--proof-threads=4` uses four workers for a single-pass check of a regular
-file. Values from 1 through 8 are supported on native targets. Each worker
-checks proofs against the declarations available when the proof appeared.
-The checker retries serially from the original file position if it needs
-to reproduce a failure. Small files and detailed reports use the ordinary
-checker. The equivalent Rust entry point is `Run::check_file_parallel`.
+The native file checker uses the number of CPUs available to the process for
+parallel proof verification. `--proof-threads=N` sets a smaller team, and
+`--proof-threads=1` selects serial checking. Each proof sees the declarations
+available at its original position. A failure that needs a serial diagnostic
+restarts at the original input offset. Small files and detailed reports use the
+serial reader. In serial mode, the ordinary Linux file reader can pre-scan
+files of at least 640 MiB to release proof rows. `--single-pass` uses the
+streaming reader. The Rust file entry points are `Run::check_file`,
+`Run::check_file_single_pass` and `Run::check_file_parallel`.
 
 For a build tuned to the machine it runs on, use
 `RUSTFLAGS="-C target-cpu=native" cargo build --release --locked`.
@@ -140,17 +139,18 @@ Run it from the repository root.
 
 ```sh
 rustup component add llvm-tools-preview
-KEFIR_PGO_PROOF_THREADS=8 KEFIR_PGO_FEATURES=short-graph-hash,large-graph-cache \
+KEFIR_PGO_FEATURES=short-graph-hash,large-graph-cache \
   scripts/pgo/build.sh --synthetic
-IN=path/to/export.ndjson ./target/pgo/kefir --single-pass --proof-threads=8
+IN=path/to/export.ndjson ./target/pgo/kefir --single-pass
 ```
 
 The generated workload exercises dependent functions, universe instantiation,
 finite inductives and their recursors, proof comparison and rejection. The
-command trains the serial and eight-worker paths on the same generated inputs.
-The default training setting uses just the serial path. To train
-on your own exports, pass their paths to `scripts/pgo/build.sh`. The script
-builds for the current CPU and
+command trains the serial and parallel paths on the same generated inputs.
+The parallel pass uses the CPUs available to the process.
+`KEFIR_PGO_PROOF_THREADS=N` limits its worker count, and `1` selects
+serial-only training. To train on your own exports, pass their paths to
+`scripts/pgo/build.sh`. The script builds for the current CPU and
 writes the checker to `target/pgo/kefir` (under `CARGO_TARGET_DIR` when set).
 `KEFIR_PGO_FEATURES` selects Cargo features for both build stages and defaults
 to the standard feature set. To select a training axiom policy, pass the CLI's
@@ -212,7 +212,7 @@ that needs more ends with an internal failure (exit 3), never a verdict.
 Resource budgets are part of checking and are fixed in this release. Exhausting a budget
 declines; it never accepts or rejects.
 
-- **Stack:** checking runs on one thread with a 2 GiB stack reservation. This is address
+- **Stack:** each native checking thread reserves a 2 GiB stack. This is address
   space, used only as deep recursion needs it. The evaluator tracks its own stack use and
   gives up an attempt before the end of the reservation.
 - **Storage:** up to 16 GiB of managed live storage, plus fixed limits on input size,

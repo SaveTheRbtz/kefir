@@ -209,8 +209,8 @@ def compare(args, cases, refs, events, arena):
         if name not in arms or name in configured:
             raise ValueError(f"unknown or repeated --concurrency arm: {name!r}")
         jobs, workers = int(jobs), int(workers)
-        if jobs < 1 or workers not in range(1, 9):
-            raise ValueError("--concurrency requires a positive job count and 1–8 proof workers")
+        if jobs < 1 or workers < 1:
+            raise ValueError("--concurrency requires positive job and proof-worker counts")
         arms[name].jobs = jobs
         arms[name].proof_threads = workers
         configured.add(name)
@@ -282,13 +282,15 @@ def main():
     parser.add_argument("--events", default="", help="comma-separated perf hardware count events")
     parser.add_argument("--system-events", default="",
                         help="comma-separated system-wide perf events over the checker interval")
-    parser.add_argument("--proof-threads", type=int, choices=range(1, 9), metavar="N",
+    parser.add_argument("--proof-threads", type=int, metavar="N",
                         help="number of proof workers per checker process")
     parser.add_argument("--single-pass", action="store_true", help="pass --single-pass to the checker")
     parser.add_argument("--allow-accounting-changes", action="store_true",
                         help="record differences in charged work and peak capacity")
     parser.add_argument("--output", type=Path, help="write the summary and per-case counts as JSON")
     args = parser.parse_args()
+    if args.proof_threads is not None and args.proof_threads < 1:
+        parser.error("--proof-threads must be positive")
     if args.jobs < 1:
         parser.error("--jobs must be positive")
     args.checker = args.checker.resolve(strict=True)

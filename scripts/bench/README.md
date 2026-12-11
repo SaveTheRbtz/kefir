@@ -204,12 +204,14 @@ event counts 64 bytes. The DRAM event measures demand data reads served
 by local memory. Input hash verification took another 37.0, 36.2 and
 33.8 seconds. The native baseline below gives both allocator configurations.
 
-Set `KEFIR_PGO_PROOF_THREADS=4` to train on each input in both serial and
-four-worker mode. Instrumentation uses atomic profile counters in this mode.
+Training checks each input in serial mode and again with as many proof
+workers as the process can use. Set `KEFIR_PGO_PROOF_THREADS=N` to limit
+the second pass, or set it to `1` for serial-only training. The parallel
+training build uses atomic profile counters.
 The generated training uses the selected axiom policy in both passes. With multiple
 proof workers, the generated valid input has 2,048 rounds, 10,122,180 bytes
 and 21,539 checked declarations, which exercises the 8 MiB worker threshold.
-The default serial profile uses 900 rounds, 4,446,778 bytes and 9,485
+The serial-only profile uses 900 rounds, 4,446,778 bytes and 9,485
 checked declarations. Both configurations also check a 26,244-byte input
 that rejects after 56 checked declarations.
 
