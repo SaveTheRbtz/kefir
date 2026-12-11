@@ -89,6 +89,7 @@ impl Seen {
         if !self.entries.is_empty() {
             let slot = Self::position(&self.entries, key, b)?;
             if self.entries[slot].hash != 0 {
+                cache_event!(HeadPairs, lookup(true));
                 return Ok(false);
             }
         }
@@ -98,6 +99,15 @@ impl Seen {
         let slot = Self::position(&self.entries, key, b)?;
         self.entries[slot] = key;
         self.used = self.used.checked_add(1).ok_or(ResourceError::Counter)?;
+        cache_event!(HeadPairs, lookup(false));
+        cache_event!(
+            HeadPairs,
+            admit(
+                self.used,
+                self.entries.len(),
+                self.entries.capacity() as u64 * crate::resource::charged::bytes::<Entry>() as u64
+            )
+        );
         Ok(true)
     }
 }

@@ -84,6 +84,7 @@ impl Seen {
         if !self.entries.is_empty() {
             let i = Self::position(&self.entries, key, b)?;
             if self.entries[i].hash != 0 {
+                cache_event!(UniverseWalk, lookup(true));
                 return Ok(false);
             }
             slot = Some(i);
@@ -115,6 +116,16 @@ impl Seen {
         }
         self.entries[slot.ok_or(ResourceError::Invariant)?] = key;
         self.used += 1;
+        cache_event!(UniverseWalk, lookup(false));
+        cache_event!(
+            UniverseWalk,
+            admit(
+                self.used,
+                self.entries.len(),
+                self.entries.capacity() as u64
+                    * crate::resource::charged::bytes::<SeenEntry>() as u64
+            )
+        );
         Ok(true)
     }
 }

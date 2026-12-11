@@ -7,7 +7,9 @@ use std::sync::Mutex;
 enum Measures {
     Probes,
     Entries,
+    Direct,
     Bytes,
+    Limited,
 }
 macro_rules! caches {
     ($($id:ident => $name:literal, $measures:ident;)+) => {
@@ -17,6 +19,32 @@ macro_rules! caches {
     };
 }
 caches! {
+    Normalized => "full_normalization", Limited;
+    Templates => "ordinary_instantiations", Bytes;
+    RulePrefixes => "closed_rule_prefixes", Probes;
+    Exposed => "ordinary_heads", Bytes;
+    SessionInference => "session_inference", Probes;
+    Dependencies => "inference_dependencies", Probes;
+    BindingsMemo => "binding_substitutions", Bytes;
+    BindingPlans => "binding_plans", Probes;
+    SharedLevels => "shared_normalized_levels", Bytes;
+    LevelPairs => "universe_pairs", Probes;
+    LevelOffsets => "universe_offsets", Probes;
+    LevelTemplates => "universe_substitutions", Bytes;
+    Schema => "schema_matches", Probes;
+    FieldWalk => "fieldless_walks", Probes;
+    NoRule => "negative_recursor_rules", Probes;
+    Interned => "interned_graph_nodes", Bytes;
+    WeakHeads => "weak_head_values", Probes;
+    CoreHeads => "delta_free_values", Probes;
+    Views => "restored_constant_views", Probes;
+    Nearby => "nearby_thunks", Direct;
+    Leaves => "leaf_results", Direct;
+    CopiedNodes => "theorem_copy_nodes", Bytes;
+    NormalValues => "normalization_values", Bytes;
+    UniverseWalk => "universe_walk", Bytes;
+    HeadPairs => "compared_head_keys", Bytes;
+    Readback => "derived_readback", Entries;
     Theorems => "completed_theorems", Bytes;
     Absent => "absent", Entries;
     AlphaTypes => "alpha_types", Entries;
@@ -52,7 +80,7 @@ caches! {
     KnownTypes => "evaluated_value_types", Probes;
     Producers => "committed_producers", Bytes;
     Naturals => "computed_naturals", Bytes;
-    Graph => "retained_graph", Bytes;
+    Graph => "retained_graph", Limited;
     Donors => "proof_statement_donors", Bytes;
     Evaluation => "evaluation_memo", Bytes;
     Closures => "closure_index", Bytes;
@@ -61,8 +89,8 @@ caches! {
     Values => "value_index", Bytes;
     Cells => "cell_index", Bytes;
     Syntax => "syntax_equality", Bytes;
-    EvalReadKeys => "evaluation_read_keys", Bytes;
-    TypeReadKeys => "type_read_keys", Bytes;
+    EvalReadKeys => "evaluation_read_keys", Direct;
+    TypeReadKeys => "type_read_keys", Direct;
 }
 const COUNT: usize = CACHES.len();
 
@@ -177,12 +205,18 @@ pub fn write(mut out: impl Write) -> std::io::Result<()> {
     for ((name, measures), counts) in CACHES.iter().copied().zip(snapshot) {
         let mut row = serde_json::to_value(counts)?;
         let fields = row.as_object_mut().expect("named counter fields");
+        if !matches!(measures, Measures::Limited) {
+            fields.remove("capacity_rejections");
+        }
         match measures {
             Measures::Probes => fields.retain(|key, _| key == "hits" || key == "misses"),
             Measures::Entries => {
                 fields.remove("peak_bytes");
             }
-            Measures::Bytes => {}
+            Measures::Direct => {
+                fields.remove("peak_entries");
+            }
+            Measures::Bytes | Measures::Limited => {}
         }
         caches.insert(name, row);
     }

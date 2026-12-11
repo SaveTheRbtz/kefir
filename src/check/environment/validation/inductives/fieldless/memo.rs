@@ -53,6 +53,11 @@ impl Memo {
         depth: u32,
         b: &mut Budget,
     ) -> Result<bool, ResourceError> {
+        let found = self.has_key(node, depth, b)?;
+        cache_event!(FieldWalk, lookup(found));
+        Ok(found)
+    }
+    fn has_key(&self, node: ExprId, depth: u32, b: &mut Budget) -> Result<bool, ResourceError> {
         b.charge_work(1)?;
         if self.entries.is_empty() {
             return Ok(false);
@@ -65,7 +70,7 @@ impl Memo {
         depth: u32,
         b: &mut Budget,
     ) -> Result<(), ResourceError> {
-        if self.contains(node, depth, b)? {
+        if self.has_key(node, depth, b)? {
             return Ok(());
         }
         if self.used + 1 > self.entries.len() / 4 * 3 {

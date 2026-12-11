@@ -1217,7 +1217,13 @@ impl Kernel<'_, '_> {
                 .try_reserve(rb.memo.len().max(16))
                 .map_err(|_| alloc_failed())?;
         }
+        #[cfg(feature = "cache-stats")]
+        let previous = rb.memo.len();
         rb.memo.insert(key, t);
+        #[cfg(feature = "cache-stats")]
+        if rb.memo.len() > previous {
+            crate::cache_stats::Cache::Readback.admit(rb.memo.len(), rb.memo.capacity(), 0);
+        }
         Ok(())
     }
 
@@ -1238,7 +1244,7 @@ impl Kernel<'_, '_> {
         while let Val::Ind(t) = self.vals[v as usize] {
             v = t;
         }
-        if let Some(&t) = rb.memo.get(&(false, v)) {
+        if let Some(&t) = cache_get!(Readback, rb.memo, &(false, v)) {
             return Ok(Some(t));
         }
         if v < rb.closed_below.0 {
@@ -1442,7 +1448,7 @@ impl Kernel<'_, '_> {
         if env == 0 || env < rb.closed_below.1 {
             return Ok(Some(TRef::Closed(env)));
         }
-        if let Some(&t) = rb.memo.get(&(true, env)) {
+        if let Some(&t) = cache_get!(Readback, rb.memo, &(true, env)) {
             return Ok(Some(t));
         }
         rb.visits += 1;

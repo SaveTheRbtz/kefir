@@ -62,6 +62,7 @@ impl Map {
     #[inline(always)]
     pub(super) fn get(&self, a: u32, budget: &mut Budget) -> Result<Option<Entry>, ResourceError> {
         if self.entries.is_empty() {
+            cache_event!(LevelTemplates, lookup(false));
             return Ok(None);
         }
         let key = Entry {
@@ -70,6 +71,7 @@ impl Map {
             value: 0,
         };
         let e = self.entries[Self::position(&self.entries, key, budget)?];
+        cache_event!(LevelTemplates, lookup(e.hash != 0));
         Ok((e.hash != 0).then_some(e))
     }
 
@@ -91,6 +93,14 @@ impl Map {
         let slot = Self::position(&self.entries, key, budget)?;
         if self.entries[slot].hash == 0 {
             self.used += 1;
+            cache_event!(
+                LevelTemplates,
+                admit(
+                    self.used,
+                    self.entries.len(),
+                    self.entries.capacity() as u64 * 12
+                )
+            );
         } else if self.entries[slot].value != value {
             // A completed immutable query cannot acquire another result.
             return Err(ResourceError::Invariant);

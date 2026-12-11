@@ -88,10 +88,17 @@ impl<'e, 'w> Kernel<'e, 'w> {
         let normalized_env = if loose == 0 { 0 } else { env };
         let at = (e.slot().wrapping_mul(0x9e37_79b9) >> 27) as usize;
         let [old, scope, instance, value] = self.nearby_thunks[at];
-        if old == e.slot() && scope == normalized_env && instance == li && value != NONE {
+        let hit = old == e.slot() && scope == normalized_env && instance == li && value != NONE;
+        cache_event!(Nearby, lookup(hit));
+        if hit {
             return Ok(value);
         }
         let value = self.delayed_source(e, env, li, node, loose)?;
+        #[cfg(feature = "cache-stats")]
+        if self.nearby_thunks[at][3] != NONE {
+            crate::cache_stats::Cache::Nearby.evict();
+        }
+        cache_event!(Nearby, admit(0, 32, 512));
         self.nearby_thunks[at] = [e.slot(), normalized_env, li, value];
         Ok(value)
     }
@@ -153,10 +160,17 @@ impl<'e, 'w> Kernel<'e, 'w> {
         if matches!(kind, ExprKind::Constant(..) | ExprKind::Sort(_)) {
             let at = (e.slot().wrapping_add(li.wrapping_mul(0x9e37_79b9)) as usize) & 127;
             let (source, instance, value) = self.leaf_results[at];
-            if source == e.slot() && instance == li && value != NONE {
+            let hit = source == e.slot() && instance == li && value != NONE;
+            cache_event!(Leaves, lookup(hit));
+            if hit {
                 return Ok(value);
             }
             let value = self.eval_memoized(e, env, li, node, kind)?;
+            #[cfg(feature = "cache-stats")]
+            if self.leaf_results[at].2 != NONE {
+                crate::cache_stats::Cache::Leaves.evict();
+            }
+            cache_event!(Leaves, admit(0, 128, 1536));
             self.leaf_results[at] = (e.slot(), li, value);
             return Ok(value);
         }
@@ -661,6 +675,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
     pub(super) fn whnf_core(&mut self, v: u32) -> R<u32> {
         let v = self.force(v)?;
         let cached = self.meta[v as usize].core;
+        cache_event!(CoreHeads, lookup(cached != NONE));
         if cached != NONE {
             return Ok(cached);
         }
@@ -711,6 +726,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
     pub(super) fn whnf(&mut self, v: u32) -> R<u32> {
         let v = self.force(v)?;
         let cached = self.meta[v as usize].whnf;
+        cache_event!(WeakHeads, lookup(cached != NONE));
         if cached != NONE {
             return Ok(cached);
         }

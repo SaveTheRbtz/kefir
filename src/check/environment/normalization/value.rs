@@ -132,9 +132,11 @@ impl Table {
         b: &mut Budget,
     ) -> Result<Option<u32>, ResourceError> {
         if self.entries.is_empty() {
+            cache_event!(NormalValues, lookup(false));
             return Ok(None);
         }
         let slot = Self::position(&self.entries, tag, left, right, b)?;
+        cache_event!(NormalValues, lookup(self.entries[slot].tag != 0));
         Ok((self.entries[slot].tag != 0).then_some(self.entries[slot].result))
     }
 
@@ -173,6 +175,15 @@ impl Table {
         let slot = Self::position(&self.entries, tag, left, right, b)?;
         if self.entries[slot].tag == 0 {
             self.used += 1;
+            cache_event!(
+                NormalValues,
+                admit(
+                    self.used,
+                    self.entries.len(),
+                    self.entries.capacity() as u64
+                        * crate::resource::charged::bytes::<Entry>() as u64
+                )
+            );
         }
         self.entries[slot] = Entry {
             left,

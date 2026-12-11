@@ -143,9 +143,11 @@ impl Memo {
     #[inline(always)]
     fn get(&self, source: u32, offset: u32, b: &mut Budget) -> Result<Option<u32>, ResourceError> {
         if self.entries.is_empty() {
+            cache_event!(BindingsMemo, lookup(false));
             return Ok(None);
         }
         let e = self.entries[Self::position(&self.entries, Self::key(source, offset), b)?];
+        cache_event!(BindingsMemo, lookup(e.hash != 0));
         Ok((e.hash != 0).then_some(e.result))
     }
     #[inline(always)]
@@ -164,6 +166,15 @@ impl Memo {
         let slot = Self::position(&self.entries, key, b)?;
         if self.entries[slot].hash == 0 {
             self.used += 1;
+            cache_event!(
+                BindingsMemo,
+                admit(
+                    self.used,
+                    self.entries.len(),
+                    self.entries.capacity() as u64
+                        * crate::resource::charged::bytes::<Entry>() as u64
+                )
+            );
         } else if self.entries[slot].result != result {
             return Err(ResourceError::Invariant);
         }

@@ -55,12 +55,14 @@ fn position(slots: &[Key], key: Key, budget: &mut Budget) -> Result<usize, Resou
 }
 impl Memo {
     pub(super) fn contains(&self, key: Key, budget: &mut Budget) -> Result<bool, ResourceError> {
-        if self.slots.is_empty() {
+        let found = if self.slots.is_empty() {
             budget.charge_work(self.used as u64 + 1)?;
-            Ok(self.inline[..self.used].contains(&key))
+            self.inline[..self.used].contains(&key)
         } else {
-            Ok(self.slots[position(&self.slots, key, budget)?] == key)
-        }
+            self.slots[position(&self.slots, key, budget)?] == key
+        };
+        cache_event!(Schema, lookup(found));
+        Ok(found)
     }
     pub(super) fn insert(&mut self, key: Key, budget: &mut Budget) -> Result<(), ResourceError> {
         if self.slots.is_empty() && self.used < 8 {

@@ -82,9 +82,11 @@ impl SharedMemo {
     /// serving them, matching the cache discipline.
     pub(crate) fn get(&self, source: u32, b: &mut Budget) -> Result<Option<u32>, ResourceError> {
         if self.entries.is_empty() {
+            cache_event!(SharedLevels, lookup(false));
             return Ok(None);
         }
         let entry = self.entries[Self::position(&self.entries, Self::key(source), b)?];
+        cache_event!(SharedLevels, lookup(entry.hash != 0));
         Ok((entry.hash != 0).then_some(entry.value))
     }
 
@@ -131,6 +133,14 @@ impl SharedMemo {
         };
         self.entries[slot] = key;
         self.used += 1;
+        cache_event!(
+            SharedLevels,
+            admit(
+                self.used,
+                self.entries.len(),
+                self.entries.capacity() as u64 * 12
+            )
+        );
         Ok(true)
     }
 

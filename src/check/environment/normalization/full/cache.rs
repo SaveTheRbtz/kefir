@@ -78,10 +78,12 @@ impl Cache {
         b.observe(Event::NormalizationCacheProbes, 1);
         b.charge_work(1)?;
         if self.entries.is_empty() {
+            cache_event!(Normalized, lookup(false));
             return Ok(None);
         }
         let entry = self.entries[Self::position(&self.entries, Self::key(source), b)?];
         if entry.hash == 0 {
+            cache_event!(Normalized, lookup(false));
             return Ok(None);
         }
         incoming.after_height(entry.height)?;
@@ -90,6 +92,7 @@ impl Cache {
             height: entry.height,
         };
         b.observe(Event::NormalizationCacheHits, 1);
+        cache_event!(Normalized, lookup(true));
         Ok(Some(result))
     }
     pub(super) fn insert(
@@ -104,6 +107,7 @@ impl Cache {
             return Err(ResourceError::Invariant);
         }
         if self.stopped {
+            cache_event!(Normalized, capacity_rejection());
             return Ok(());
         }
         let mut key = Self::key(source);
@@ -125,6 +129,7 @@ impl Cache {
         }
         if self.used + 1 > self.entries.len() / 4 * 3 {
             if !self.grow(session, b)? {
+                cache_event!(Normalized, capacity_rejection());
                 return Ok(());
             }
             available = None;
@@ -137,6 +142,14 @@ impl Cache {
         self.used += 1;
         // Exactly one new completed entry is now installed in this cache.
         b.observe(Event::NormalizationCacheInsertions, 1);
+        cache_event!(
+            Normalized,
+            admit(
+                self.used,
+                self.entries.len(),
+                self.entries.capacity() as u64 * 16
+            )
+        );
         Ok(())
     }
     fn grow(

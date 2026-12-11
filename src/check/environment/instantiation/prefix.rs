@@ -66,7 +66,9 @@ impl Cache {
             && previous.source == key.source
             && previous.len == key.len
             && previous.arguments[..arguments.len()] == key.arguments[..arguments.len()];
-        if same && previous.state == 2 {
+        let cached = same && previous.state == 2;
+        cache_event!(RulePrefixes, lookup(cached));
+        if cached {
             // The certificate's height is the exact number of consumed binders;
             // reuse cannot evade a near-cap demanded route.
             let path = incoming.after_height(arguments.len() as u32)?;

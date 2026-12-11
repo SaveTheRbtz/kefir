@@ -75,6 +75,7 @@ impl Index {
         mut equal: impl FnMut(u32, &mut Budget) -> Result<bool, ResourceError>,
     ) -> Result<Option<u32>, ResourceError> {
         if self.entries.is_empty() {
+            cache_event!(CopiedNodes, lookup(false));
             return Ok(None);
         }
         let mask = self.entries.len() - 1;
@@ -83,9 +84,11 @@ impl Index {
             b.charge_work(1)?;
             let e = self.entries[slot];
             if e.value == 0 {
+                cache_event!(CopiedNodes, lookup(false));
                 return Ok(None);
             }
             if e.key == key && equal(e.value, b)? {
+                cache_event!(CopiedNodes, lookup(true));
                 return Ok(Some(e.value));
             }
             slot = (slot + 1) & mask;
@@ -139,6 +142,14 @@ impl Index {
         let slot = Self::empty(&self.entries, self.hash(key), b)?;
         self.entries[slot] = Bucket { key, value };
         self.used += 1;
+        cache_event!(
+            CopiedNodes,
+            admit(
+                self.used,
+                self.entries.len(),
+                self.entries.capacity() as u64 * crate::resource::charged::bytes::<Bucket>() as u64
+            )
+        );
         Ok(())
     }
 }

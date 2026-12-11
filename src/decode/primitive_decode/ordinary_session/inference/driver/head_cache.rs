@@ -128,6 +128,7 @@ impl Cache {
         work: &mut Working<'_>,
     ) -> Result<Option<Completed>, ResourceError> {
         if self.entries.is_empty() || !closed(source, work.expressions, work.budget)? {
+            cache_event!(Exposed, lookup(false));
             return Ok(None);
         }
         let hash = Self::hash(source, exposure, work.expressions, work.budget)?;
@@ -140,10 +141,12 @@ impl Cache {
             work.budget,
         )?
         else {
+            cache_event!(Exposed, lookup(false));
             return Ok(None);
         };
         let entry = self.entries[slot];
         if entry.hash == 0 {
+            cache_event!(Exposed, lookup(false));
             return Ok(None);
         }
         let result = work.expressions.resolve_slot(entry.result, work.budget)?;
@@ -154,6 +157,7 @@ impl Cache {
             expression: result,
             path: incoming.after_height(entry.height)?,
         };
+        cache_event!(Exposed, lookup(true));
         Ok(Some(if entry.source == entry.result {
             Completed::UnchangedHead(head)
         } else {
@@ -270,6 +274,14 @@ impl Cache {
             permission: permission(exposure),
         };
         self.used += 1;
+        cache_event!(
+            Exposed,
+            admit(
+                self.used,
+                self.entries.len(),
+                self.entries.capacity() as u64 * 20
+            )
+        );
         Ok(())
     }
     pub(super) fn retire(self, work: &mut Working<'_>) -> Result<(), ResourceError> {

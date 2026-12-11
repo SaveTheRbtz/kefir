@@ -217,6 +217,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
             .constant_slots
             .get(ci as usize)
             .ok_or(ResourceError::Invariant)?;
+        cache_event!(Views, lookup(slot.epoch == self.constant_epoch));
         if slot.epoch == self.constant_epoch {
             return Ok(&self.consts[slot.view as usize]);
         }

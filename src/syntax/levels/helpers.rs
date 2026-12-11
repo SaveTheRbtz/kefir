@@ -80,6 +80,12 @@ impl<const PAIR: bool> Memo<PAIR> {
 
     fn get(&self, a: u32, b: u32, budget: &mut Budget) -> Result<Option<Entry>, ResourceError> {
         if self.entries.is_empty() {
+            #[cfg(feature = "cache-stats")]
+            if PAIR {
+                crate::cache_stats::Cache::LevelPairs.lookup(false);
+            } else {
+                crate::cache_stats::Cache::LevelOffsets.lookup(false);
+            }
             return Ok(None);
         }
         let key = Entry {
@@ -89,6 +95,12 @@ impl<const PAIR: bool> Memo<PAIR> {
             value: 0,
         };
         let e = self.entries[Self::position(&self.entries, key, budget)?];
+        #[cfg(feature = "cache-stats")]
+        if PAIR {
+            crate::cache_stats::Cache::LevelPairs.lookup(e.hash != 0);
+        } else {
+            crate::cache_stats::Cache::LevelOffsets.lookup(e.hash != 0);
+        }
         Ok((e.hash != 0).then_some(e))
     }
 

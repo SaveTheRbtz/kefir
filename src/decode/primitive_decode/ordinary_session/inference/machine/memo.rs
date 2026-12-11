@@ -113,9 +113,11 @@ impl Memo {
         b: &mut Budget,
     ) -> Result<Option<Option<u64>>, ResourceError> {
         if self.entries.is_empty() {
+            cache_event!(Dependencies, lookup(false));
             return Ok(None);
         }
         let entry = self.entries[Self::position(&self.entries, Self::dependency_key(source), b)?];
+        cache_event!(Dependencies, lookup(entry.hash != 0));
         Ok((entry.hash != 0).then_some((entry.height == 0).then_some(entry.dependencies)))
     }
     fn save(&mut self, key: Entry, work: &mut Working<'_>) -> Result<bool, ResourceError> {
@@ -350,16 +352,20 @@ impl Memo {
         work.budget.charge_work(1)?;
         let key = self.lookup_key(view, context, environments, work)?;
         if self.entries.is_empty() {
+            cache_event!(SessionInference, lookup(false));
             return Ok(None);
         }
         let entry = self.entries[self.locate(key, environments, work)?];
         if entry.hash == 0 {
+            cache_event!(SessionInference, lookup(false));
             return Ok(None);
         }
-        Ok(Some(Inferred {
+        let inferred = Inferred {
             ty: work.expressions.resolve_slot(entry.result, work.budget)?,
             path: incoming.after_height(entry.height)?,
-        }))
+        };
+        cache_event!(SessionInference, lookup(true));
+        Ok(Some(inferred))
     }
     pub(super) fn insert(
         &mut self,

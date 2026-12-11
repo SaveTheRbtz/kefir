@@ -75,6 +75,7 @@ impl NodeIndex {
     #[inline]
     pub(super) fn probe(&self, hash: u32, same: impl Fn(u32) -> bool) -> Probe {
         if self.slots.is_empty() {
+            cache_event!(Interned, lookup(false));
             return Probe::Vacant(0);
         }
         let mask = self.slots.len() - 1;
@@ -82,9 +83,11 @@ impl NodeIndex {
         loop {
             let (tag, id) = self.slots[at];
             if id == 0 {
+                cache_event!(Interned, lookup(false));
                 return Probe::Vacant(at);
             }
             if tag == hash && same(id) {
+                cache_event!(Interned, lookup(true));
                 return Probe::Found(id);
             }
             at = (at + 1) & mask;
@@ -112,6 +115,14 @@ impl NodeIndex {
         }
         self.slots[at] = (hash, id);
         self.used += 1;
+        cache_event!(
+            Interned,
+            admit(
+                self.used,
+                self.slots.len(),
+                self.slots.capacity() as u64 * 8
+            )
+        );
         Ok(())
     }
 

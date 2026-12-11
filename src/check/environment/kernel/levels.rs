@@ -326,9 +326,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
             h.write_u32(l.slot());
         }
         let key = h.finish();
-        let mut cur = cache_get!(LinstIndex, self.linst_index, &key)
-            .copied()
-            .unwrap_or(NONE);
+        let mut cur = self.linst_index.get(&key).copied().unwrap_or(NONE);
         let head = cur;
         while cur != NONE {
             // The caller's initial span does not bound a collision chain.
@@ -339,10 +337,12 @@ impl<'e, 'w> Kernel<'e, 'w> {
             }
             let inst = self.linsts[cur as usize];
             if self.same_instance_owner(inst.owner, owner)? && self.li_levels(cur) == levels {
+                cache_event!(LinstIndex, lookup(true));
                 return Ok(cur);
             }
             cur = inst.next;
         }
+        cache_event!(LinstIndex, lookup(false));
         let id = self.linsts.len() as u32;
         let start = self.linst_levels.len() as u32;
         room(

@@ -46,9 +46,7 @@ impl<const TYPED: bool> ReadKeyCache<TYPED> {
                 if old.mask != 0 {
                     Self::stats().evict();
                 }
-                let entries =
-                    self.0.iter().filter(|r| r.mask != 0).count() + usize::from(old.mask == 0);
-                Self::stats().admit(entries, self.0.len(), std::mem::size_of_val(self) as u64);
+                Self::stats().admit(0, self.0.len(), std::mem::size_of_val(self) as u64);
             }
         }
         self.0[index] = Row { mask, env, result };

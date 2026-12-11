@@ -93,26 +93,38 @@ def measurements(rows, seconds, statistic):
 
 
 def cache_efficiency(blocks, statistic):
-    """Pool requests across exports before comparing hit rates between fresh runs."""
-    first = blocks[0][0]["cache_stats"]
-    for block in blocks:
-        for run in block:
-            if run["cache_stats"].keys() != first.keys():
-                raise ValueError("cache names differ across benchmark runs")
-    summary = {}
-    for name in first:
-        totals = [[run["cache_stats"][name] for run in block] for block in blocks]
-        report = {}
-        if any(row.keys() != first[name].keys() for block in totals for row in block):
-            raise ValueError(f"cache fields differ for {name}")
-        for field in first[name]:
-            report[field] = statistic([[r[field] for r in block] for block in totals])
-        if all(r["hits"] + r["misses"] for block in totals for r in block):
-            report["hit_percent"] = statistic([
-                [100 * r["hits"] / (r["hits"] + r["misses"]) for r in block] for block in totals
-            ])
-        summary[name] = report
-    return summary
+    """Weight every lookup equally and preserve counters available in just one build."""
+    arms = list(zip(*blocks))
+    samples = []
+    for runs in arms:
+        caches = [r.get("cache_stats", {}) for r in runs]
+        schema = {name: row.keys() for name, row in caches[0].items()}
+        if any({name: row.keys() for name, row in tables.items()} != schema for tables in caches):
+            raise ValueError("cache names or fields changed within a benchmark arm")
+        metrics = {}
+        for name, fields in schema.items():
+            rows = [tables[name] for tables in caches]
+            for key in fields:
+                metrics[name, key] = [r[key] for r in rows]
+            if all(r["hits"] + r["misses"] for r in rows):
+                metrics[name, "hit_percent"] = [
+                    100 * r["hits"] / (r["hits"] + r["misses"]) for r in rows
+                ]
+        samples.append(metrics)
+
+    report = {}
+    for name, key in sorted(set().union(*samples)):
+        values = [arm.get((name, key)) for arm in samples]
+        if all(series is not None for series in values):
+            result = statistic(list(zip(*values)))
+        else:
+            # The absent arm supplies no observations, including no artificial zeros.
+            i = next(i for i, series in enumerate(values) if series is not None)
+            mean, sd, interval = sample(values[i])
+            arm = ("baseline", "candidate")[i]
+            result = {f"{arm}_mean": mean, f"{arm}_sd": sd, f"{arm}_mean_ci95": interval}
+        report.setdefault(name, {})[key] = result
+    return report
 
 
 def process_pool(run):
@@ -198,7 +210,7 @@ def summarize(blocks, *, repeated=False, selected_cases=()):
         for name in by_case:
             by_case[name].append([rows[name] for rows in cases])
     suite = measurements(blocks, "elapsed_seconds", statistic)
-    if all("cache_stats" in run for block in blocks for run in block):
+    if any("cache_stats" in run for block in blocks for run in block):
         suite["cache_efficiency"] = cache_efficiency(blocks, statistic)
     pools = [[process_pool(run) for run in block] for block in blocks]
     suite["process_pool"] = {

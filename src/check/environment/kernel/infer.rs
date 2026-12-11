@@ -171,11 +171,13 @@ impl<'e, 'w> Kernel<'e, 'w> {
             env
         };
         let key = (e.slot(), env_key, li);
-        if let Some(&(t, checked)) = cache_get!(InferCache, self.infer_cache, &key)
+        if let Some(&(t, checked)) = self.infer_cache.get(&key)
             && (checked || !check)
         {
+            cache_event!(InferCache, lookup(true));
             return Ok(t);
         }
+        cache_event!(InferCache, lookup(false));
         self.infer_miss(e, env, li, check, node, key)
     }
     // Construction contract: node is the unchanged source e read by infer,
@@ -206,12 +208,14 @@ impl<'e, 'w> Kernel<'e, 'w> {
                     && self.markers == 0
                     && node.loose_range() as usize <= frames.len()
             };
-            if let Some(rows) = self.source_judgments.as_ref()
-                && rows.open.might_match(e.slot())
-                && scope_ok()
-                && rows.open.contains(e.slot(), frames, self.params, self.b)?
-            {
-                return self.infer(e, env, 0, false);
+            if let Some(rows) = self.source_judgments.as_ref() {
+                let hit = rows.open.might_match(e.slot())
+                    && scope_ok()
+                    && rows.open.contains(e.slot(), frames, self.params, self.b)?;
+                cache_event!(OpenChecks, lookup(hit));
+                if hit {
+                    return self.infer(e, env, 0, false);
+                }
             }
             if let Some((root, target)) = self.equation_body
                 && target == e
@@ -394,7 +398,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
             None
         };
         if let Some((k, new)) = alpha
-            && let Some(&(t, old)) = cache_get!(AlphaTypes, self.alpha_types, &k)
+            && let Some(&(t, old)) = self.alpha_types.get(&k)
         {
             let rk = (k.2, old, new);
             let rn = match cache_get!(RenameIds, self.rename_ids, &rk) {
@@ -414,6 +418,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
             };
             match self.rename_value(t, rn, &old, &new, k.2) {
                 Ok(v) => {
+                    cache_event!(AlphaTypes, lookup(true));
                     cache_map_put!(
                         InferCache,
                         self.b,
@@ -427,6 +432,10 @@ impl<'e, 'w> Kernel<'e, 'w> {
                 Err(KErr::Unsupported) => {}
                 Err(e) => return Err(e),
             }
+        }
+        #[cfg(feature = "cache-stats")]
+        if alpha.is_some() {
+            crate::cache_stats::Cache::AlphaTypes.lookup(false);
         }
         self.enter()?;
         // Introspection event only; a no-op in production builds.
@@ -992,10 +1001,8 @@ impl<'e, 'w> Kernel<'e, 'w> {
                 let key = (e.slot(), if loose == 0 { 0 } else { env }, 0);
                 // A lambda already checked in this environment (DAG sharing)
                 // only needs its recorded type compared with this one.
-                let seen = matches!(
-                    cache_get!(InferCache, self.infer_cache, &key),
-                    Some(&(_, true))
-                );
+                let seen = matches!(self.infer_cache.get(&key), Some(&(_, true)));
+                cache_event!(InferCache, lookup(seen));
                 let w = self.whnf(ty)?;
                 if !seen
                     && matches!(

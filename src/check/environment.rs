@@ -231,9 +231,12 @@ impl Environment {
     /// Whether the memo records no rule for canonical name `canon`.
     pub(crate) fn no_rule(&self, canon: u32) -> bool {
         use std::sync::atomic::Ordering::Relaxed;
-        self.no_rule
+        let found = self
+            .no_rule
             .get(canon as usize / 64)
-            .is_some_and(|w| w.load(Relaxed) >> (canon % 64) & 1 == 1)
+            .is_some_and(|w| w.load(Relaxed) >> (canon % 64) & 1 == 1);
+        cache_event!(NoRule, lookup(found));
+        found
     }
     /// Record no rule for `canon`; a name outside `by_name` is not recorded.
     pub(crate) fn set_no_rule(&self, canon: u32) {

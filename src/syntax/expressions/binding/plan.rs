@@ -306,8 +306,10 @@ impl Cache {
             self.grow_table(session, b)?;
         }
         let Some(slot) = Self::position(&self.entries, key, b)? else {
+            cache_event!(BindingPlans, lookup(false));
             return e.bind_validated_mode::<true, true>(root, cutoff, op, levels, names, b);
         };
+        cache_event!(BindingPlans, lookup(self.entries[slot].state == 3));
         match self.entries[slot].state {
             0 => {
                 self.entries[slot] = Entry { state: 1, ..key };

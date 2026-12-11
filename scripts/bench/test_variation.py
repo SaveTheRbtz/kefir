@@ -51,6 +51,19 @@ class VariationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             summarize([[first], [second]], repeated=True)
 
+    def test_comparing_a_new_cache_does_not_invent_old_probes(self):
+        old, new = run(10), run(9)
+        old["cache_stats"] = {"stable": {"hits": 2, "misses": 0}}
+        new["cache_stats"] = {"stable": {"hits": 3, "misses": 1},
+                              "added": {"hits": 1, "misses": 2}}
+        metrics = summarize([(old, new)])["suite"]["cache_efficiency"]
+        self.assertEqual(metrics["stable"]["hit_percent"]["difference"], -25)
+        self.assertNotIn("baseline_mean", metrics["added"]["hits"])
+        self.assertEqual(metrics["added"]["hits"]["candidate_mean"], 1)
+        del old["cache_stats"]
+        metrics = summarize([(old, new)])["suite"]["cache_efficiency"]
+        self.assertEqual(metrics["stable"]["misses"]["candidate_mean"], 1)
+
     def test_file_scheduling_uses_the_available_cpus_and_preserves_input_order(self):
         cases = [dict(size=8 << 20, i=0), dict(size=8 << 20, i=1)]
         cases.extend(dict(size=1, i=i) for i in range(2, 31))

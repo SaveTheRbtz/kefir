@@ -41,7 +41,9 @@ traffic from every process on the monitored host.
 
 Build with the `cache-stats` Cargo feature and pass `--cache-stats` when running
 the checker. The CLI writes one JSON line to stderr after the checker threads
-join. Stdout retains the usual verdict, diagnostics, and resource ledger.
+join. The feature collects counters on every check. The flag requests their
+output. The default build compiles out the probes. Stdout retains the usual
+verdict, diagnostics, and resource ledger.
 
 ```sh
 cargo build --release --features short-graph-hash,large-graph-cache,cache-stats
@@ -54,20 +56,30 @@ means this input made no eligible probes. Full-key caches count a hit only
 after key comparison. The computed-natural store counts observations of an
 existing result and excludes the initial touch when arithmetic creates it.
 The proof-donor index counts a matching formation, including complete body reuse.
+An inference hit must supply the requested checked or inferred judgment.
+Universe instances must match their owner and complete level vector.
+Open source checks include misses rejected by the initial tag comparison.
+An alpha-equivalent type counts as a hit after its local names are restored.
 
 For caches with measured insertions, the report includes admissions,
 evictions, and the largest observed entry count and slot capacity of one
 instance. An eviction displaces a resident entry inside a live table.
 Attempt teardown and generation resets end the instance. Byte peaks are
 reported where the checker owns a measured entry, payload or graph allocation.
-The retained graph also counts captures refused by its capacity limit.
-Closed and open source-check caches and evaluated value types currently
-report probes. Counters sum across workers and across a serial replay in
+The retained graph and full-normalization tables also count admissions
+refused by their capacity limits. Tables that expose only probes report
+hits and misses. The direct thunk, leaf and read-key tables also report
+replacements and slot capacity. A binding plan counts as a hit when a
+completed plan was available on entry. Restored constant views count lookups
+in restored epochs. Counters sum across workers and across a serial replay in
 one checker process. The feature uses thread-local writes during checking
 and merges the counters once per worker, including on unwind.
 
-Use `scripts/bench/arena.py --cache-stats` to retain per-export counters and
-whole-corpus totals. Hit rates weight each cache probe equally.
+Use `scripts/bench/arena.py --cache-stats` to keep per-export counters and
+whole-corpus totals. The variation report weights each probe equally and
+reports a hit-rate interval when every repetition in that arm observed
+requests. A counter introduced in a newer build gets an estimate for that
+build alone.
 
 ## Timing variation
 

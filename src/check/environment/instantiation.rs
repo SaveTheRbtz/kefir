@@ -180,14 +180,18 @@ impl Cache {
     ) -> Result<Option<ExprId>, ResourceError> {
         b.charge_work(1)?;
         if self.entries.is_empty() {
+            cache_event!(Templates, lookup(false));
             return Ok(None);
         }
         let hash = Self::hash::<RULE>(declaration, rule, arguments, b)?;
         let entry = self.entries[self.position::<RULE>(declaration, rule, arguments, hash, b)?];
         if entry.hash == 0 {
+            cache_event!(Templates, lookup(false));
             return Ok(None);
         }
-        Ok(Some(expressions.resolve_slot(entry.result, b)?))
+        let result = expressions.resolve_slot(entry.result, b)?;
+        cache_event!(Templates, lookup(true));
+        Ok(Some(result))
     }
     fn insert_kind<const RULE: bool>(
         &mut self,
@@ -280,6 +284,15 @@ impl Cache {
             hash,
         };
         self.used += 1;
+        cache_event!(
+            Templates,
+            admit(
+                self.used,
+                self.entries.len(),
+                (self.entries.capacity() * crate::resource::charged::bytes::<Entry>()
+                    + self.arguments.capacity() * 4) as u64
+            )
+        );
         Ok(())
     }
     fn grow_entries(
