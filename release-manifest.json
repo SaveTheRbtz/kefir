@@ -35,7 +35,7 @@
     "src/check/environment/instantiation.rs": "21b40a3155c54ed15c184748d849d0cd7fdac1151ae6c1013394cc4dba93ab0e",
     "src/check/environment/instantiation/prefix.rs": "1b0734789a0f23044fd68297019c4d7741227fa19a569dc44b3ad98f6e50f5d2",
     "src/check/environment/kernel.rs": "66f4e1d280e85024c9c7a0c03fa87b2a910b15ab53a1aaa839595704f7b57897",
-    "src/check/environment/kernel/constants.rs": "c6004e3b11f7664523e04c991132eb09a685db2e6604f1d12649312461c81d9f",
+    "src/check/environment/kernel/constants.rs": "675de09eb608fbe90e07fe1c36747eb214e12b3830074875615f3e1faac7246a",
     "src/check/environment/kernel/declaration_witness.rs": "44992d532e2b188713d0491b50d019ae3430c4c5284dc07ded0588b1abfbb335",
     "src/check/environment/kernel/defeq.rs": "29618c1511334091a522ac6bfbe10a2c6973f91dfbfcc0379eed2db5c7d41b35",
     "src/check/environment/kernel/defeq/arguments.rs": "9d4122a5c3fb9b1f03056382cba21d01e141b7d4e06506f7498717d117401678",

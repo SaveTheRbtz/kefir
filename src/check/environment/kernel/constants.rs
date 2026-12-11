@@ -264,8 +264,10 @@ impl<'e, 'w> Kernel<'e, 'w> {
             // Ordinary checks can also read a structurally confirmed original.
             TypeSource::Quotient(role) => match self.quot_types {
                 Some(q) => Some(q[role.index()]),
-                None if self.formation.is_none()
-                    && self.checked_context.is_none()
+                // A staged consumer can use an older committed quotient. Its
+                // closed descriptor was compared with the independently built
+                // schema. A quotient currently being staged has no such slot.
+                None if sig.slot.is_some_and(|slot| (slot as usize) < env.len())
                     && self.mode == Mode::Safe
                     && !self.exprs.is_renumbered()
                     && !self.levels.has_raw_imax_rebuild()
