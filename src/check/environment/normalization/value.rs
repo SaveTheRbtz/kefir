@@ -1140,6 +1140,8 @@ pub(crate) fn try_equal(
                 std::thread::Builder::new()
                     .stack_size(64 * 1024 * 1024)
                     .spawn_scoped(scope_thread, move || {
+                        #[cfg(feature = "cache-stats")]
+                        let _flush = crate::cache_stats::Worker;
                         try_equal_inner(
                             left,
                             right,

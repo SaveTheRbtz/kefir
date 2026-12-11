@@ -171,7 +171,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
             env
         };
         let key = (e.slot(), env_key, li);
-        if let Some(&(t, checked)) = self.infer_cache.get(&key)
+        if let Some(&(t, checked)) = cache_get!(InferCache, self.infer_cache, &key)
             && (checked || !check)
         {
             return Ok(t);
@@ -384,7 +384,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
                 None
             };
         if let Some(ref k) = large_key
-            && let Some(&t) = self.large_read_types.get(k)
+            && let Some(&t) = cache_get!(LargeReadTypes, self.large_read_types, k)
         {
             return Ok(t);
         }
@@ -394,20 +394,28 @@ impl<'e, 'w> Kernel<'e, 'w> {
             None
         };
         if let Some((k, new)) = alpha
-            && let Some(&(t, old)) = self.alpha_types.get(&k)
+            && let Some(&(t, old)) = cache_get!(AlphaTypes, self.alpha_types, &k)
         {
             let rk = (k.2, old, new);
-            let rn = match self.rename_ids.get(&rk) {
+            let rn = match cache_get!(RenameIds, self.rename_ids, &rk) {
                 Some(&n) => n,
                 None => {
                     let n = self.rename_ids.len() as u32;
-                    map_put(self.b, &mut self.reserved, &mut self.rename_ids, rk, n)?;
+                    cache_map_put!(
+                        RenameIds,
+                        self.b,
+                        &mut self.reserved,
+                        &mut self.rename_ids,
+                        rk,
+                        n
+                    )?;
                     n
                 }
             };
             match self.rename_value(t, rn, &old, &new, k.2) {
                 Ok(v) => {
-                    map_put(
+                    cache_map_put!(
+                        InferCache,
                         self.b,
                         &mut self.reserved,
                         &mut self.infer_cache,
@@ -427,10 +435,18 @@ impl<'e, 'w> Kernel<'e, 'w> {
         self.leave();
         let t = r?;
         if let Some(k) = large_key {
-            map_put(self.b, &mut self.reserved, &mut self.large_read_types, k, t)?;
+            cache_map_put!(
+                LargeReadTypes,
+                self.b,
+                &mut self.reserved,
+                &mut self.large_read_types,
+                k,
+                t
+            )?;
         }
         if let Some((key, ids)) = alpha {
-            map_put(
+            cache_map_put!(
+                AlphaTypes,
                 self.b,
                 &mut self.reserved,
                 &mut self.alpha_types,
@@ -438,7 +454,8 @@ impl<'e, 'w> Kernel<'e, 'w> {
                 (t, ids),
             )?;
         }
-        map_put(
+        cache_map_put!(
+            InferCache,
             self.b,
             &mut self.reserved,
             &mut self.infer_cache,
@@ -975,7 +992,10 @@ impl<'e, 'w> Kernel<'e, 'w> {
                 let key = (e.slot(), if loose == 0 { 0 } else { env }, 0);
                 // A lambda already checked in this environment (DAG sharing)
                 // only needs its recorded type compared with this one.
-                let seen = matches!(self.infer_cache.get(&key), Some(&(_, true)));
+                let seen = matches!(
+                    cache_get!(InferCache, self.infer_cache, &key),
+                    Some(&(_, true))
+                );
                 let w = self.whnf(ty)?;
                 if !seen
                     && matches!(
@@ -1013,7 +1033,8 @@ impl<'e, 'w> Kernel<'e, 'w> {
                         env: key.1,
                         li: 0,
                     }))?;
-                    map_put(
+                    cache_map_put!(
+                        InferCache,
                         self.b,
                         &mut self.reserved,
                         &mut self.infer_cache,
@@ -1054,6 +1075,12 @@ impl<'e, 'w> Kernel<'e, 'w> {
     }
     #[inline]
     pub(super) fn cached_type(&self, v: u32) -> u32 {
+        let ty = self.cached_type_slot(v);
+        cache_event!(KnownTypes, lookup(ty != NONE));
+        ty
+    }
+    #[inline]
+    fn cached_type_slot(&self, v: u32) -> u32 {
         let Some(&page) = self.type_cache.directory.get((v >> 8) as usize) else {
             return NONE;
         };

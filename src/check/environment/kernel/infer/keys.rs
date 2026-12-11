@@ -26,7 +26,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
                         return Ok(Some(u64::from(bits)));
                     }
                 }
-                return Ok(self.source_support.get(&e.slot()).copied());
+                return Ok(cache_get!(SourceSupport, self.source_support, &e.slot()).copied());
             }
         };
         Ok(Some(mask))
@@ -39,7 +39,8 @@ impl<'e, 'w> Kernel<'e, 'w> {
         // calculation below. Remember demand for the representative table.
         if let Some(bits) = self.exprs.get(e, self.b)?.plain_binding_mask() {
             let m = u64::from(bits);
-            map_put(
+            cache_map_put!(
+                SourceSupport,
                 self.b,
                 &mut self.reserved,
                 &mut self.source_support,
@@ -88,7 +89,8 @@ impl<'e, 'w> Kernel<'e, 'w> {
         })();
         self.leave();
         let m = r?;
-        map_put(
+        cache_map_put!(
+            SourceSupport,
             self.b,
             &mut self.reserved,
             &mut self.source_support,
@@ -183,7 +185,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
         if mask == u64::MAX || env == 0 {
             return no();
         }
-        if let Some(&v) = self.renamed_envs.get(&(env, mask, rn)) {
+        if let Some(&v) = cache_get!(RenamedEnvs, self.renamed_envs, &(env, mask, rn)) {
             return Ok(v);
         }
         self.enter()?;
@@ -205,7 +207,8 @@ impl<'e, 'w> Kernel<'e, 'w> {
         })();
         self.leave();
         let v = r?;
-        map_put(
+        cache_map_put!(
+            RenamedEnvs,
             self.b,
             &mut self.reserved,
             &mut self.renamed_envs,
@@ -225,7 +228,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
         if sp == 0 {
             return Ok(0);
         }
-        if let Some(&v) = self.renamed_spines.get(&(sp, rn)) {
+        if let Some(&v) = cache_get!(RenamedSpines, self.renamed_spines, &(sp, rn)) {
             return Ok(v);
         }
         self.enter()?;
@@ -241,7 +244,8 @@ impl<'e, 'w> Kernel<'e, 'w> {
         })();
         self.leave();
         let v = r?;
-        map_put(
+        cache_map_put!(
+            RenamedSpines,
             self.b,
             &mut self.reserved,
             &mut self.renamed_spines,
@@ -258,7 +262,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
         new: &[u32; 8],
         len: u32,
     ) -> R<u32> {
-        if let Some(&v) = self.renamed_values.get(&(t, rn)) {
+        if let Some(&v) = cache_get!(RenamedValues, self.renamed_values, &(t, rn)) {
             return Ok(v);
         }
         self.enter()?;
@@ -314,7 +318,8 @@ impl<'e, 'w> Kernel<'e, 'w> {
         })();
         self.leave();
         let v = r?;
-        map_put(
+        cache_map_put!(
+            RenamedValues,
             self.b,
             &mut self.reserved,
             &mut self.renamed_values,

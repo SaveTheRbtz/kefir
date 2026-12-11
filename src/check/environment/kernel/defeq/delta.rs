@@ -81,7 +81,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
                     ) = (self.vals[a as usize], self.vals[c as usize])
                         && ca == cc
                         && x.0 == 1
-                        && !self.args_fail.contains_key(&(a, c))
+                        && !cache_get!(ArgsFail, self.args_fail, &(a, c)).is_some()
                     {
                         // Outside the argument allowance: computed once per head.
                         let skip = self.absent_args(ca)?;
@@ -241,7 +241,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
     pub(in super::super) fn try_alternative_exposure(&mut self, a: u32, c: u32) -> R<bool> {
         if self.bounds.total != u64::MAX
             || self.bounds.arguments != u64::MAX
-            || self.args_fail.contains_key(&(a, c))
+            || cache_get!(ArgsFail, self.args_fail, &(a, c)).is_some()
         {
             return Ok(false);
         }

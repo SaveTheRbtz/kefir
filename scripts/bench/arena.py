@@ -108,9 +108,43 @@ def system_counters(events):
             raise ValueError(f"missing system counters for {events}: {path.read_text()}")
 
 
+def cache_report(stderr):
+    prefix = b'{"cache_stats_version":'
+    lines = [line for line in stderr.splitlines() if line.startswith(prefix)]
+    if len(lines) != 1:
+        raise ValueError("expected one checker cache report on stderr")
+    report = json.loads(lines[0])
+    caches = report.get("caches")
+    if report.get("cache_stats_version") != 1 or not isinstance(caches, dict) or not caches:
+        raise ValueError("unrecognized checker cache report")
+    for row in caches.values():
+        if (not isinstance(row, dict) or not {"hits", "misses"} <= row.keys()
+                or any(type(count) is not int or count < 0 for count in row.values())):
+            raise ValueError("invalid checker cache counters")
+    return caches
+
+
+def aggregate_caches(results):
+    first = results[0]["cache_stats"]
+    totals = {name: dict.fromkeys(row, 0) for name, row in first.items()}
+    for result in results:
+        caches = result["cache_stats"]
+        if caches.keys() != first.keys():
+            raise ValueError("cache names differ across checker reports")
+        for name, row in caches.items():
+            if row.keys() != totals[name].keys():
+                raise ValueError(f"cache fields differ for {name}")
+            sums = totals[name]
+            for key, value in row.items():
+                sums[key] = max(sums[key], value) if key.startswith("peak_") else sums[key] + value
+    return totals
+
+
 def check(case, reference, args, events, pool_start, background=False):
     name = case["name"]
     command = [str(args.checker), "--axiom-policy=allow-all-declared-axioms"]
+    if getattr(args, "cache_stats", False):
+        command.append("--cache-stats")
     if args.single_pass:
         command.append("--single-pass")
     if args.proof_threads is not None:
@@ -147,8 +181,11 @@ def check(case, reference, args, events, pool_start, background=False):
         if actual != expected:
             raise ValueError(f"{name}: report differs from Arena\nexpected {expected}\nactual {actual}")
         counts, coverage = counters(stat, events) if events else ({}, {})
-    return dict(name=name, outcome=actual["outcome"], start_seconds=start - pool_start, seconds=seconds, counts=counts,
+    row = dict(name=name, outcome=actual["outcome"], start_seconds=start - pool_start, seconds=seconds, counts=counts,
                 coverage_percent=coverage, accounting_changes=accounting_changes)
+    if getattr(args, "cache_stats", False):
+        row["cache_stats"] = cache_report(run.stderr)
+    return row
 
 
 def available_cpus():
@@ -236,6 +273,9 @@ def measure(args, cases, refs, events, binary_hash, arena):
                                   kernel=platform.release(), allocator=allocator)
     if system:
         summary["system_counters"] = system
+    if getattr(args, "cache_stats", False):
+        summary["cache_stats_enabled"] = True
+        summary["cache_stats"] = aggregate_caches(results)
     return {**summary, "results": results}
 
 
@@ -351,6 +391,8 @@ def main():
     parser.add_argument("--proof-threads", type=int, metavar="N",
                         help="number of proof workers per checker process")
     parser.add_argument("--single-pass", action="store_true", help="pass --single-pass to the checker")
+    parser.add_argument("--cache-stats", action="store_true",
+                        help="include per-export cache counts and suite totals from a cache-stats build")
     parser.add_argument("--allow-accounting-changes", action="store_true",
                         help="record differences in charged work and peak capacity")
     parser.add_argument("--output", type=Path, help="write the summary and per-case counts as JSON")

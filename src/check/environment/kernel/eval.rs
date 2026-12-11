@@ -368,7 +368,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
     /// Expand a string literal to `String.ofList [Char.ofNat c₁, …]` under the
     /// committed String certificate, as the existing route does.
     pub(super) fn expand_str(&mut self, e: ExprId) -> R<u32> {
-        if let Some(&v) = self.str_expansion.get(&e.slot()) {
+        if let Some(&v) = cache_get!(StrExpansion, self.str_expansion, &e.slot()) {
             return Ok(v);
         }
         let env = self.env;
@@ -440,7 +440,8 @@ impl<'e, 'w> Kernel<'e, 'w> {
             li: 0,
             spine: sp,
         })?;
-        map_put(
+        cache_map_put!(
+            StrExpansion,
             self.b,
             &mut self.reserved,
             &mut self.str_expansion,

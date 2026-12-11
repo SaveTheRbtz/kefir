@@ -207,6 +207,11 @@ code through. A trap, an engine-stack overflow or any other host failure exits 3
 never a verdict. The wasm build can address at most 4 GiB of memory. An input
 that needs more ends with an internal failure (exit 3), never a verdict.
 
+Build with the Cargo feature `cache-stats` and pass `--cache-stats` to the
+checker to write per-cache hits, misses and capacity measurements to stderr.
+The [Arena benchmark guide](scripts/bench/README.md#cache-efficiency) describes
+how to aggregate these counters over an export corpus.
+
 ## Resource limits
 
 Resource budgets are part of checking and are fixed in this release. Exhausting a budget

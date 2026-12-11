@@ -18,7 +18,7 @@ impl Kernel<'_, '_> {
         let original = (3, env, 0);
         // None is incomplete eligibility, never equality. Every error, including
         // an inherited Abort, propagates; there is no new local allowance.
-        let plan = if let Some(&plan) = self.read_plans.get(&e.slot()) {
+        let plan = if let Some(&plan) = cache_get!(ReadPlans, self.read_plans, &e.slot()) {
             plan
         } else {
             // A direct beta step can expose a much smaller source. Avoid
@@ -79,7 +79,9 @@ impl Kernel<'_, '_> {
         // Full Eq compares all four mask words and all sixteen value slots;
         // unused slots are zero-filled. Look up before testing the shared cap,
         // so saturation loses only new opportunities, never existing facts.
-        if let Some(&representative) = self.wide_read_environments.get(&key) {
+        if let Some(&representative) =
+            cache_get!(WideReadEnvironments, self.wide_read_environments, &key)
+        {
             return Ok((3, representative, 0));
         }
         if self.read_environments.len() + self.wide_read_environments.len() < 131_072 {
@@ -91,7 +93,8 @@ impl Kernel<'_, '_> {
     /// Generic exact-table admission includes physical rehash overlap. Failed
     /// operations keep all successful reservations with normal cleanup.
     fn insert_wide_read_environment(&mut self, key: RepresentativeKey, env: u32) -> R<()> {
-        map_put(
+        cache_map_put!(
+            WideReadEnvironments,
             self.b,
             &mut self.reserved,
             &mut self.wide_read_environments,

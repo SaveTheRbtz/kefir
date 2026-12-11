@@ -11,7 +11,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
         if !node.has_param() {
             return Ok(l);
         }
-        if let Some(&r) = self.level_subst.get(&(l.slot(), li)) {
+        if let Some(&r) = cache_get!(LevelSubst, self.level_subst, &(l.slot(), li)) {
             return Ok(r);
         }
         let inst = self.linsts[li as usize];
@@ -59,7 +59,8 @@ impl<'e, 'w> Kernel<'e, 'w> {
             self.levels
                 .with_substitution(names, self.subst_end, params, args, self.b, |s| s.apply(l))?
         };
-        map_put(
+        cache_map_put!(
+            LevelSubst,
             self.b,
             &mut self.reserved,
             &mut self.level_subst,
@@ -75,7 +76,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
         if l == LevelId::ZERO {
             return Ok(l);
         }
-        if let Some(&c) = self.canon_of.get(&l.slot()) {
+        if let Some(&c) = cache_get!(CanonOf, self.canon_of, &l.slot()) {
             return Ok(c);
         }
         let key = match self.levels.get(l, self.b)?.kind() {
@@ -85,22 +86,43 @@ impl<'e, 'w> Kernel<'e, 'w> {
             LevelKind::IMax(a, c) => (3, self.canon_level(a)?.slot(), self.canon_level(c)?.slot()),
             LevelKind::Param(n) => (4, self.canon(n)?, 0),
         };
-        let c = match self.level_index.get(&key) {
+        let c = match cache_get!(LevelIndex, self.level_index, &key) {
             Some(&c) => c,
             None => {
-                map_put(self.b, &mut self.reserved, &mut self.level_index, key, l)?;
+                cache_map_put!(
+                    LevelIndex,
+                    self.b,
+                    &mut self.reserved,
+                    &mut self.level_index,
+                    key,
+                    l
+                )?;
                 l
             }
         };
-        map_put(self.b, &mut self.reserved, &mut self.canon_of, l.slot(), c)?;
+        cache_map_put!(
+            CanonOf,
+            self.b,
+            &mut self.reserved,
+            &mut self.canon_of,
+            l.slot(),
+            c
+        )?;
         Ok(c)
     }
     pub(super) fn succ(&mut self, l: LevelId) -> R<LevelId> {
-        if let Some(&r) = self.succ_of.get(&l.slot()) {
+        if let Some(&r) = cache_get!(SuccOf, self.succ_of, &l.slot()) {
             return Ok(r);
         }
         let r = self.levels.append(LevelKind::Succ(l), self.names, self.b)?;
-        map_put(self.b, &mut self.reserved, &mut self.succ_of, l.slot(), r)?;
+        cache_map_put!(
+            SuccOf,
+            self.b,
+            &mut self.reserved,
+            &mut self.succ_of,
+            l.slot(),
+            r
+        )?;
         Ok(r)
     }
     pub(super) fn imax(&mut self, a: LevelId, c: LevelId) -> R<LevelId> {
@@ -116,7 +138,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
         } else {
             (c.slot(), a.slot())
         };
-        if let Some(&r) = self.level_eq.get(&key) {
+        if let Some(&r) = cache_get!(LevelEq, self.level_eq, &key) {
             return Ok(r);
         }
         let names = self.names;
@@ -124,7 +146,14 @@ impl<'e, 'w> Kernel<'e, 'w> {
             .levels
             .with_helpers(names, self.b, |h| h.compare_universes(a, c))?
             == UniverseComparison::Equal;
-        map_put(self.b, &mut self.reserved, &mut self.level_eq, key, r)?;
+        cache_map_put!(
+            LevelEq,
+            self.b,
+            &mut self.reserved,
+            &mut self.level_eq,
+            key,
+            r
+        )?;
         Ok(r)
     }
     pub(super) fn is_zero(&mut self, l: LevelId) -> R<bool> {
@@ -297,7 +326,9 @@ impl<'e, 'w> Kernel<'e, 'w> {
             h.write_u32(l.slot());
         }
         let key = h.finish();
-        let mut cur = self.linst_index.get(&key).copied().unwrap_or(NONE);
+        let mut cur = cache_get!(LinstIndex, self.linst_index, &key)
+            .copied()
+            .unwrap_or(NONE);
         let head = cur;
         while cur != NONE {
             // The caller's initial span does not bound a collision chain.
@@ -327,7 +358,14 @@ impl<'e, 'w> Kernel<'e, 'w> {
             start,
             next: head,
         });
-        map_put(self.b, &mut self.reserved, &mut self.linst_index, key, id)?;
+        cache_map_put!(
+            LinstIndex,
+            self.b,
+            &mut self.reserved,
+            &mut self.linst_index,
+            key,
+            id
+        )?;
         Ok(id)
     }
     /// Same constant use under two instances: equal universe arguments.

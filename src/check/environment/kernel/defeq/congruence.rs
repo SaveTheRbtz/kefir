@@ -142,7 +142,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
         };
         if ca != cc
             || !matches!(self.const_view(ca)?.delta, Some((2, _)))
-            || self.args_fail.contains_key(&(a, c))
+            || cache_get!(ArgsFail, self.args_fail, &(a, c)).is_some()
         {
             return Ok(false);
         }

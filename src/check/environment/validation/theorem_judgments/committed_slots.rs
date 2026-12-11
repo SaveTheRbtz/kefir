@@ -12,6 +12,8 @@ const LARGE_WORDS: usize = 1 << 19;
 pub(super) struct CommittedSlots {
     poisoned: bool,
     words: Vec<u32>,
+    #[cfg(feature = "cache-stats")]
+    occupied: usize,
     pending: Option<(usize, u32)>,
 }
 
@@ -42,6 +44,7 @@ impl CommittedSlots {
         }
         let Some(key) = key else { return Ok(false) };
         if self.words.is_empty() {
+            cache_event!(Producers, lookup(false));
             return Ok(false);
         }
         budget.charge_work(Self::lookup_work(key)?)?;
@@ -78,6 +81,7 @@ impl CommittedSlots {
         }
         let charge = Self::lookup_work(key)?;
         if self.words.is_empty() || !budget.has_work_headroom(charge) {
+            cache_event!(Producers, lookup(false));
             return Ok(false);
         }
         let Ok(Some(found)) = self.find(key, environment) else {
@@ -135,9 +139,11 @@ impl CommittedSlots {
                 && (key.kind != Kind::Definition
                     || view(&environment.names, entry.all)? == [entry.name])
             {
+                cache_event!(Producers, lookup(true));
                 return Ok(Some((start, i)));
             }
         }
+        cache_event!(Producers, lookup(false));
         Ok(None)
     }
 
@@ -232,6 +238,19 @@ impl CommittedSlots {
         if let Some((start, word)) = self.pending.take()
             && installed
         {
+            #[cfg(feature = "cache-stats")]
+            {
+                if self.words[start + WAYS - 1] == 0 {
+                    self.occupied += 1;
+                } else {
+                    crate::cache_stats::Cache::Producers.evict();
+                }
+                crate::cache_stats::Cache::Producers.admit(
+                    self.occupied,
+                    self.words.len(),
+                    self.words.capacity() as u64 * 4,
+                );
+            }
             let set = &mut self.words[start..start + WAYS];
             // Slot zero holds the most recently confirmed producer. Seed an
             // empty set with its first installation to keep all eight slots
@@ -243,6 +262,10 @@ impl CommittedSlots {
     }
 
     pub(super) fn retire(&mut self, budget: &mut Budget) -> Result<(), ResourceError> {
+        #[cfg(feature = "cache-stats")]
+        {
+            self.occupied = 0;
+        }
         self.poisoned = false;
         self.pending = None;
         let words = std::mem::take(&mut self.words);

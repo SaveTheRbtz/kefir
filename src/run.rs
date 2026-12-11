@@ -266,7 +266,11 @@ impl Run {
             let output = &mut *output;
             let thread = std::thread::Builder::new()
                 .stack_size(crate::check::environment::kernel::CHECK_STACK)
-                .spawn_scoped(scope, move || check(this, output));
+                .spawn_scoped(scope, move || {
+                    #[cfg(feature = "cache-stats")]
+                    let _flush = crate::cache_stats::Worker;
+                    check(this, output)
+                });
             thread
                 .ok()
                 .map(|t| t.join().unwrap_or_else(|p| std::panic::resume_unwind(p)))

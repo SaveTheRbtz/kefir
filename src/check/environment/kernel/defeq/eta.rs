@@ -47,7 +47,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
         let Some((family, _)) = self.const_view(ci)?.ctor else {
             return Ok(false);
         };
-        let fci = match self.const_by_canon.get(&family) {
+        let fci = match cache_get!(ConstByCanon, self.const_by_canon, &family) {
             Some(&fci) => fci,
             None => {
                 // Committed constructor metadata fixes the original family.

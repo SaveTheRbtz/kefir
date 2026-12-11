@@ -25,7 +25,7 @@ impl Kernel<'_, '_> {
         if n.loose_range() == 0 {
             return Ok(Some([0; 4]));
         }
-        if let Some(&m) = self.read_plans.get(&e.slot()) {
+        if let Some(&m) = cache_get!(ReadPlans, self.read_plans, &e.slot()) {
             return Ok(m);
         }
         self.enter()?;
@@ -55,7 +55,8 @@ impl Kernel<'_, '_> {
         })();
         self.leave();
         let m = result?;
-        map_put(
+        cache_map_put!(
+            ReadPlans,
             self.b,
             &mut self.reserved,
             &mut self.read_plans,
@@ -122,14 +123,15 @@ impl Kernel<'_, '_> {
                     return Ok(None);
                 }
                 let key = (token, node.val, node.ty);
-                token = match self.large_read_nodes.get(&key) {
+                token = match cache_get!(LargeReadNodes, self.large_read_nodes, &key) {
                     Some(&id) => id,
                     None => {
                         let id = u32::try_from(self.large_read_nodes.len())
                             .ok()
                             .and_then(|x| x.checked_add(1))
                             .ok_or(ResourceError::Counter)?;
-                        map_put(
+                        cache_map_put!(
+                            LargeReadNodes,
                             self.b,
                             &mut self.reserved,
                             &mut self.large_read_nodes,

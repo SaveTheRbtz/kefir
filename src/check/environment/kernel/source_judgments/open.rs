@@ -108,6 +108,18 @@ impl Open {
         params: &[NameId],
         b: &mut Budget,
     ) -> Result<bool, ResourceError> {
+        let found = self.lookup_installed(expr, frames, params, b)?;
+        cache_event!(OpenChecks, lookup(found));
+        Ok(found)
+    }
+
+    fn lookup_installed(
+        &self,
+        expr: u32,
+        frames: &[Frame],
+        params: &[NameId],
+        b: &mut Budget,
+    ) -> Result<bool, ResourceError> {
         if !(1..=DEPTH).contains(&frames.len()) || params.len() > PARAMS {
             return Ok(false);
         }

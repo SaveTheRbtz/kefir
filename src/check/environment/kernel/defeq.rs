@@ -22,7 +22,14 @@ impl<'e, 'w> Kernel<'e, 'w> {
     /// continues ordinary comparison. No entry establishes inequality.
     fn remember_failed_argument_probe(&mut self, a: u32, c: u32) -> R<()> {
         if self.args_fail.len() < MAX_FAILED_ARGUMENT_PROBES {
-            map_put(self.b, &mut self.reserved, &mut self.args_fail, (a, c), ())?;
+            cache_map_put!(
+                ArgsFail,
+                self.b,
+                &mut self.reserved,
+                &mut self.args_fail,
+                (a, c),
+                ()
+            )?;
         }
         Ok(())
     }

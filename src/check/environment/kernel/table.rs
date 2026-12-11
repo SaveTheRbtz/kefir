@@ -38,30 +38,54 @@ fn hash_words<const N: usize>(words: [u32; N]) -> u64 {
     }
 }
 impl LossyKey for EnvKey {
+    #[cfg(feature = "cache-stats")]
+    fn cache<V>() -> crate::cache_stats::Cache {
+        crate::cache_stats::Cache::Bindings
+    }
     #[inline]
     fn mix(&self) -> u64 {
         hash_words([self.parent, self.val, NONE])
     }
 }
 impl LossyKey for (u32, u32) {
+    #[cfg(feature = "cache-stats")]
+    fn cache<V>() -> crate::cache_stats::Cache {
+        crate::cache_stats::Cache::Equality
+    }
     #[inline]
     fn mix(&self) -> u64 {
         hash_words([self.0, self.1])
     }
 }
 impl LossyKey for (u32, u32, u32) {
+    #[cfg(feature = "cache-stats")]
+    fn cache<V>() -> crate::cache_stats::Cache {
+        crate::cache_stats::Cache::Cells
+    }
     #[inline]
     fn mix(&self) -> u64 {
         hash_words([self.0, self.1, self.2])
     }
 }
 impl LossyKey for (u32, u32, u32, u32, u32, u32) {
+    #[cfg(feature = "cache-stats")]
+    fn cache<V>() -> crate::cache_stats::Cache {
+        if std::mem::size_of::<V>() == 0 {
+            crate::cache_stats::Cache::Syntax
+        } else {
+            crate::cache_stats::Cache::Closures
+        }
+    }
     #[inline]
     fn mix(&self) -> u64 {
         hash_words([self.0, self.1, self.2, self.3, self.4, self.5])
     }
 }
 impl LossyKey for (u32, u32, u32, u32, u32) {
+    #[cfg(feature = "cache-stats")]
+    fn cache<V>() -> crate::cache_stats::Cache {
+        crate::cache_stats::Cache::Values
+    }
     #[inline]
     fn mix(&self) -> u64 {
         hash_words([self.0, self.1, self.2, self.3, self.4])
@@ -95,6 +119,8 @@ where
     #[inline]
     pub(super) fn get(&self, k: &K) -> Option<&V> {
         if self.size == 0 {
+            #[cfg(feature = "cache-stats")]
+            K::cache::<V>().lookup(false);
             return None;
         }
         self.get_hashed(k, Self::key_hash(k))
@@ -106,12 +132,17 @@ where
     pub(super) fn get_hashed(&self, k: &K, hash: usize) -> Option<&V> {
         debug_assert_eq!(hash, Self::key_hash(k));
         if self.size == 0 {
+            #[cfg(feature = "cache-stats")]
+            K::cache::<V>().lookup(false);
             return None;
         }
-        match &self.slots[hash & (self.size - 1)] {
+        let result = match &self.slots[hash & (self.size - 1)] {
             Some((g, key, v)) if *g == self.generation && key == k => Some(v),
             _ => None,
-        }
+        };
+        #[cfg(feature = "cache-stats")]
+        K::cache::<V>().lookup(result.is_some());
+        result
     }
     /// Reuse the same folded full-key hash, never an old
     /// bucket index. A later growth still masks with the new logical size.
@@ -199,6 +230,16 @@ where
         let i = hash & (self.size - 1);
         if !matches!(self.slots[i], Some((x, ..)) if x == g) {
             self.used += 1;
+        }
+        #[cfg(feature = "cache-stats")]
+        {
+            let current = self.slots[i].as_ref().filter(|(old, ..)| *old == g);
+            if current.is_none_or(|(_, key, _)| key != &k) {
+                if current.is_some() {
+                    K::cache::<V>().evict();
+                }
+                K::cache::<V>().admit(self.used, self.size, (self.size * Self::SLOT) as u64);
+            }
         }
         self.slots[i] = Some((g, k, v));
         Ok(())
@@ -326,6 +367,12 @@ impl Exact {
     }
     #[inline]
     pub(super) fn probe(&self, k: &MemoKey) -> (Option<u32>, Option<MemoVacancy>) {
+        let result = self.probe_key(k);
+        cache_event!(Evaluation, lookup(result.0.is_some()));
+        result
+    }
+    #[inline]
+    fn probe_key(&self, k: &MemoKey) -> (Option<u32>, Option<MemoVacancy>) {
         if self.size == 0 {
             return (None, None);
         }
@@ -378,6 +425,14 @@ impl Exact {
                 val: v,
             };
             self.used += 1;
+            cache_event!(
+                Evaluation,
+                admit(
+                    self.used,
+                    self.size,
+                    (self.size * std::mem::size_of::<MemoSlot>()) as u64
+                )
+            );
             Ok(())
         } else {
             self.insert(k, v, b, reserved)
@@ -463,6 +518,14 @@ impl Exact {
             if s.val == NONE {
                 *s = MemoSlot { key: k, val: v };
                 self.used += 1;
+                cache_event!(
+                    Evaluation,
+                    admit(
+                        self.used,
+                        self.size,
+                        (self.size * std::mem::size_of::<MemoSlot>()) as u64
+                    )
+                );
                 return Ok(());
             }
             if s.key == k {

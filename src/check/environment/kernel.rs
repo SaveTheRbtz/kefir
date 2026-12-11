@@ -116,6 +116,8 @@ where
 }
 /// Lossy table hashes select a bucket. A hit still compares the entire key.
 trait LossyKey: Copy + Eq {
+    #[cfg(feature = "cache-stats")]
+    fn cache<V>() -> crate::cache_stats::Cache;
     fn mix(&self) -> u64;
 }
 // Only the untyped env_lossy branch owns this key: its omitted ty is NONE.
@@ -739,7 +741,7 @@ pub(crate) struct Kernel<'e, 'w> {
     bounds: ProbeBounds,
     span_work: u64,
     completed_value_keys: read_key_cache::ReadKeyCache,
-    completed_type_keys: read_key_cache::ReadKeyCache,
+    completed_type_keys: read_key_cache::ReadKeyCache<true>,
     context_sources: [u64; 64],
     leaf_results: [(u32, u32, u32); 128],
     // Attempt-local application recipes. An equal raw environment fixes all

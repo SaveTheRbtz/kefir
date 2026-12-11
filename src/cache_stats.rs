@@ -1,0 +1,202 @@
+//! Per-thread cache observations for the optional profiling build.
+use std::cell::Cell;
+use std::io::Write;
+use std::sync::Mutex;
+
+#[derive(Clone, Copy)]
+enum Measures {
+    Probes,
+    Entries,
+    Bytes,
+}
+macro_rules! caches {
+    ($($id:ident => $name:literal, $measures:ident;)+) => {
+        #[derive(Clone,Copy)]
+        pub(crate) enum Cache { $($id),+ }
+        const CACHES: &[(&str,Measures)] = &[$(($name,Measures::$measures)),+];
+    };
+}
+caches! {
+    Theorems => "completed_theorems", Bytes;
+    Absent => "absent", Entries;
+    AlphaTypes => "alpha_types", Entries;
+    ArgProofStatus => "arg_proof_status", Entries;
+    ArgsFail => "args_fail", Entries;
+    CanonOf => "canon_of", Entries;
+    ConstBody => "const_body", Entries;
+    ConstByCanon => "const_by_canon", Entries;
+    ConstType => "const_type", Entries;
+    FreeValues => "free_values", Entries;
+    InferCache => "infer_cache", Entries;
+    LargeReadNodes => "large_read_nodes", Entries;
+    LargeReadTypes => "large_read_types", Entries;
+    LevelEq => "level_eq", Entries;
+    LevelIndex => "level_index", Entries;
+    LevelSubst => "level_subst", Entries;
+    LinstIndex => "linst_index", Entries;
+    LocalIndex => "local_index", Entries;
+    MarkerVals => "marker_vals", Entries;
+    ReadEnvironments => "read_environments", Entries;
+    ReadPlans => "read_plans", Entries;
+    RenameIds => "rename_ids", Entries;
+    RenamedEnvs => "renamed_envs", Entries;
+    RenamedSpines => "renamed_spines", Entries;
+    RenamedValues => "renamed_values", Entries;
+    RuleRhs => "rule_rhs", Entries;
+    SourceSupport => "source_support", Entries;
+    StrExpansion => "str_expansion", Entries;
+    SuccOf => "succ_of", Entries;
+    WideReadEnvironments => "wide_read_environments", Entries;
+    ClosedChecks => "closed_source_checks", Probes;
+    OpenChecks => "open_source_checks", Probes;
+    KnownTypes => "evaluated_value_types", Probes;
+    Producers => "committed_producers", Bytes;
+    Naturals => "computed_naturals", Bytes;
+    Graph => "retained_graph", Bytes;
+    Donors => "proof_statement_donors", Bytes;
+    Evaluation => "evaluation_memo", Bytes;
+    Closures => "closure_index", Bytes;
+    Bindings => "binding_index", Bytes;
+    Equality => "value_equality", Bytes;
+    Values => "value_index", Bytes;
+    Cells => "cell_index", Bytes;
+    Syntax => "syntax_equality", Bytes;
+    EvalReadKeys => "evaluation_read_keys", Bytes;
+    TypeReadKeys => "type_read_keys", Bytes;
+}
+const COUNT: usize = CACHES.len();
+
+#[derive(Clone, Copy, Default, serde::Serialize)]
+struct Counts {
+    hits: u64,
+    misses: u64,
+    admissions: u64,
+    evictions: u64,
+    capacity_rejections: u64,
+    peak_entries: u64,
+    peak_slots: u64,
+    peak_bytes: u64,
+}
+impl Counts {
+    const EMPTY: Self = Self {
+        hits: 0,
+        misses: 0,
+        admissions: 0,
+        evictions: 0,
+        capacity_rejections: 0,
+        peak_entries: 0,
+        peak_slots: 0,
+        peak_bytes: 0,
+    };
+    fn merge(&mut self, other: Self) {
+        self.hits = self.hits.saturating_add(other.hits);
+        self.misses = self.misses.saturating_add(other.misses);
+        self.admissions = self.admissions.saturating_add(other.admissions);
+        self.evictions = self.evictions.saturating_add(other.evictions);
+        self.capacity_rejections = self
+            .capacity_rejections
+            .saturating_add(other.capacity_rejections);
+        self.peak_entries = self.peak_entries.max(other.peak_entries);
+        self.peak_slots = self.peak_slots.max(other.peak_slots);
+        self.peak_bytes = self.peak_bytes.max(other.peak_bytes);
+    }
+}
+
+// A constant, destructor-free TLS block keeps every lookup thread-private.
+// Each worker merges its block once after it has finished checking.
+thread_local! {
+    static LOCAL: [Cell<Counts>; COUNT] = const { [const { Cell::new(Counts::EMPTY) }; COUNT] };
+}
+static TOTAL: Mutex<[Counts; COUNT]> = Mutex::new([Counts::EMPTY; COUNT]);
+
+impl Cache {
+    #[inline(always)]
+    fn change(self, f: impl FnOnce(&mut Counts)) {
+        LOCAL.with(|table| {
+            let slot = &table[self as usize];
+            let mut counts = slot.get();
+            f(&mut counts);
+            slot.set(counts);
+        });
+    }
+
+    #[inline(always)]
+    pub(crate) fn lookup(self, hit: bool) {
+        self.change(|counts| {
+            if hit {
+                counts.hits = counts.hits.wrapping_add(1);
+            } else {
+                counts.misses = counts.misses.wrapping_add(1);
+            }
+        });
+    }
+
+    #[inline(always)]
+    pub(crate) fn admit(self, entries: usize, slots: usize, bytes: u64) {
+        self.change(|c| {
+            c.admissions = c.admissions.wrapping_add(1);
+            c.peak_entries = c.peak_entries.max(entries as u64);
+            c.peak_slots = c.peak_slots.max(slots as u64);
+            c.peak_bytes = c.peak_bytes.max(bytes);
+        });
+    }
+
+    #[inline(always)]
+    pub(crate) fn capacity_rejection(self) {
+        self.change(|c| c.capacity_rejections = c.capacity_rejections.wrapping_add(1));
+    }
+    #[inline(always)]
+    pub(crate) fn evict(self) {
+        self.change(|c| c.evictions = c.evictions.wrapping_add(1));
+    }
+}
+
+fn flush() {
+    LOCAL.with(|table| {
+        let mut accumulated = TOTAL.lock().unwrap_or_else(|e| e.into_inner());
+        for (total, local) in accumulated.iter_mut().zip(table) {
+            total.merge(local.take());
+        }
+    });
+}
+
+/// Flush on worker return or unwind. Nested calls on the same thread are safe.
+pub(crate) struct Worker;
+impl Drop for Worker {
+    fn drop(&mut self) {
+        flush();
+    }
+}
+
+/// Write one JSON line with process-wide counts from joined checker threads
+/// and the caller. Each peak describes the largest individual cache instance.
+pub fn write(mut out: impl Write) -> std::io::Result<()> {
+    flush();
+    let snapshot = *TOTAL.lock().unwrap_or_else(|e| e.into_inner());
+    let mut caches = std::collections::BTreeMap::new();
+    for ((name, measures), counts) in CACHES.iter().copied().zip(snapshot) {
+        let mut row = serde_json::to_value(counts)?;
+        let fields = row.as_object_mut().expect("named counter fields");
+        match measures {
+            Measures::Probes => fields.retain(|key, _| key == "hits" || key == "misses"),
+            Measures::Entries => {
+                fields.remove("peak_bytes");
+            }
+            Measures::Bytes => {}
+        }
+        caches.insert(name, row);
+    }
+    #[derive(serde::Serialize)]
+    struct Report<T> {
+        cache_stats_version: u8,
+        caches: T,
+    }
+    serde_json::to_writer(
+        &mut out,
+        &Report {
+            cache_stats_version: 1,
+            caches,
+        },
+    )?;
+    out.write_all(b"\n")
+}

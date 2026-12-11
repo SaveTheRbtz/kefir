@@ -506,11 +506,18 @@ impl<'e, 'w> Kernel<'e, 'w> {
         }
         let res = (|| {
             let key = (ci, li, index);
-            let rhs = match self.rule_rhs.get(&key) {
+            let rhs = match cache_get!(RuleRhs, self.rule_rhs, &key) {
                 Some(&v) => v,
                 None => {
                     let v = self.eval(rule.rhs, 0, li)?;
-                    map_put(self.b, &mut self.reserved, &mut self.rule_rhs, key, v)?;
+                    cache_map_put!(
+                        RuleRhs,
+                        self.b,
+                        &mut self.reserved,
+                        &mut self.rule_rhs,
+                        key,
+                        v
+                    )?;
                     v
                 }
             };
@@ -610,7 +617,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
         // A warm ineligible family still avoids type observation. A cold
         // metadata slot is not evidence of ineligibility: observing the major's
         // type can itself load its committed family.
-        if let Some(&fci) = self.const_by_canon.get(&family)
+        if let Some(&fci) = cache_get!(ConstByCanon, self.const_by_canon, &family)
             && !self
                 .const_view(fci)?
                 .ind

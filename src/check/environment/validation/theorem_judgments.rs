@@ -400,6 +400,7 @@ impl<const CAPACITY: usize> ClockJudgments<CAPACITY> {
     ) -> Result<bool, ResourceError> {
         let Some(key) = key else { return Ok(false) };
         let (link, _) = self.find(key, budget)?;
+        cache_event!(Theorems, lookup(link != 0));
         if link == 0 {
             return Ok(false);
         }
@@ -497,6 +498,7 @@ impl<const CAPACITY: usize> ClockJudgments<CAPACITY> {
             return;
         }
         let link = if self.entries.len() == CAPACITY {
+            cache_event!(Theorems, evict());
             let hand = usize::from(self.hand);
             for offset in 0..skip {
                 self.entries[(hand + offset) & (CAPACITY - 1)].visited = false;
@@ -523,6 +525,16 @@ impl<const CAPACITY: usize> ClockJudgments<CAPACITY> {
             self.entries.len() as u16
         };
         self.attach(link, new_bucket);
+        cache_event!(
+            Theorems,
+            admit(
+                self.entries.len(),
+                CAPACITY,
+                (self.entries.capacity() * crate::resource::charged::bytes::<Entry>()
+                    + self.buckets.capacity() * crate::resource::charged::bytes::<Bucket>())
+                    as u64
+            )
+        );
     }
     pub(super) fn retire(&mut self, budget: &mut Budget) -> Result<(), ResourceError> {
         // Accept poisoned hand: flat cleanup must not promote a Work/Storage

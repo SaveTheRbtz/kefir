@@ -208,3 +208,53 @@ fn serial_and_parallel_universe_coverage_handles_aliases_and_overflow() {
         }
     }
 }
+
+#[cfg(feature = "cache-stats")]
+#[test]
+fn cache_statistics_follow_joined_workers_and_preserve_the_verdict() {
+    use std::process::Command;
+    let path = std::env::temp_dir().join(format!("kefir-cache-stats-{}", std::process::id()));
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .unwrap();
+    file.write_all(&theorem_chain(false, 4096)).unwrap();
+    drop(file);
+    let run = |threads: usize, stats: bool| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_kefir"));
+        cmd.env("IN", &path)
+            .arg(format!("--proof-threads={threads}"));
+        if stats {
+            cmd.arg("--cache-stats");
+        }
+        cmd.output().unwrap()
+    };
+    for threads in [1, 2] {
+        let normal = run(threads, false);
+        let observed = run(threads, true);
+        assert!(normal.status.success() && observed.status.success());
+        assert_eq!(normal.stdout, observed.stdout);
+        assert!(normal.stderr.is_empty());
+        let report: Value = serde_json::from_slice(&observed.stderr).unwrap();
+        assert_eq!(report["cache_stats_version"], 1);
+        let rows = report["caches"].as_object().unwrap();
+        for required in [
+            "completed_theorems",
+            "committed_producers",
+            "computed_naturals",
+            "retained_graph",
+            "evaluation_memo",
+            "infer_cache",
+        ] {
+            assert!(rows[required]["hits"].is_u64() && rows[required]["misses"].is_u64());
+        }
+        let probes =
+            |k: &str| rows[k]["hits"].as_u64().unwrap() + rows[k]["misses"].as_u64().unwrap();
+        assert!(probes("completed_theorems") + probes("proof_statement_donors") > 0);
+        if threads == 2 && std::thread::available_parallelism().is_ok_and(|n| n.get() >= 2) {
+            assert!(probes("proof_statement_donors") > 2000);
+        }
+    }
+    remove_file(path).unwrap();
+}

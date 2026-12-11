@@ -20,6 +20,37 @@ def run(seconds, count=100, sha="build"):
 
 
 class VariationTests(unittest.TestCase):
+    def test_cache_counters_sum_events_and_take_capacity_peaks(self):
+        from arena import aggregate_caches, cache_report
+        def parse(hits, misses, slots):
+            report = {"cache_stats_version": 1, "caches": {
+                "table": {"hits": hits, "misses": misses, "peak_slots": slots}}}
+            return {"cache_stats": cache_report(json.dumps(report,separators=(",", ":")).encode())}
+        a, b = parse(2, 6, 8), parse(4, 2, 4)
+        self.assertEqual(aggregate_caches([a,b]), {"table":{"hits":6,"misses":8,"peak_slots":8}})
+        with self.assertRaises(ValueError):
+            cache_report(b"")
+        with self.assertRaises(ValueError):
+            parse(-1, 2, 4)
+        with self.assertRaises(ValueError):
+            aggregate_caches([a, {"cache_stats":{"other":{}}}])
+
+    def test_cache_efficiency_weights_each_lookup_and_omits_unobserved_rates(self):
+        first, second = run(10), run(9)
+        for r in (first, second):
+            r["cache_stats_enabled"] = True
+            for row, (hits, misses) in zip(r["results"], [(99, 1), (0, 1)]):
+                row["cache_stats"] = {"active": {"hits": hits, "misses": misses},
+                                      "unused": {"hits": 0, "misses": 0}}
+            r["cache_stats"] = arena.aggregate_caches(r["results"])
+        summary = summarize([[first], [second]], repeated=True)["suite"]["cache_efficiency"]
+        self.assertAlmostEqual(summary["active"]["hit_percent"]["mean"], 100 * 99 / 101)
+        self.assertEqual(summary["active"]["hits"]["mean_ci95"], [99, 99])
+        self.assertNotIn("hit_percent", summary["unused"])
+        del second["cache_stats"]["unused"]
+        with self.assertRaises(ValueError):
+            summarize([[first], [second]], repeated=True)
+
     def test_file_scheduling_uses_the_available_cpus_and_preserves_input_order(self):
         cases = [dict(size=8 << 20, i=0), dict(size=8 << 20, i=1)]
         cases.extend(dict(size=1, i=i) for i in range(2, 31))

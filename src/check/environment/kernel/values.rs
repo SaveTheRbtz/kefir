@@ -283,7 +283,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
     ) -> R<(u32, u32, u32)> {
         if loose > 2
             && loose <= 63
-            && let Some(&mask) = self.source_support.get(&e.slot())
+            && let Some(&mask) = cache_get!(SourceSupport, self.source_support, &e.slot())
         {
             if let Some(key) = self.sparse_read_key(env, mask) {
                 return Ok(key);
@@ -346,7 +346,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
             bits >>= 1;
         }
         let key = (mask, values);
-        if let Some(&representative) = self.read_environments.get(&key) {
+        if let Some(&representative) = cache_get!(ReadEnvironments, self.read_environments, &key) {
             self.completed_value_keys.put(env, mask, representative);
             return Ok((3, representative, 0));
         }
@@ -359,7 +359,8 @@ impl<'e, 'w> Kernel<'e, 'w> {
     /// The exact-table helper owns logical growth and physical rehash overlap.
     /// Required failures retain their successful reservations for cleanup.
     pub(super) fn insert_read_environment(&mut self, key: (u64, [u32; 16]), env: u32) -> R<()> {
-        map_put(
+        cache_map_put!(
+            ReadEnvironments,
             self.b,
             &mut self.reserved,
             &mut self.read_environments,
@@ -742,11 +743,12 @@ impl<'e, 'w> Kernel<'e, 'w> {
             }
             DEPTH_KEY | level
         };
-        let x = match self.local_index.get(&(ty, top)) {
+        let x = match cache_get!(LocalIndex, self.local_index, &(ty, top)) {
             Some(&x) => x,
             None => {
                 let x = self.fresh_local(ty)?;
-                map_put(
+                cache_map_put!(
+                    LocalIndex,
                     self.b,
                     &mut self.reserved,
                     &mut self.local_index,
@@ -769,7 +771,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
     /// Types/values mention only earlier active locals; insertion follows completed
     /// evaluation, and the cache is dropped before the borrowed context can change.
     pub(super) fn checked_free(&mut self, id: u32) -> R<u32> {
-        if let Some(&v) = self.free_values.get(&id) {
+        if let Some(&v) = cache_get!(FreeValues, self.free_values, &id) {
             return Ok(v);
         }
         let Some(context) = self.checked_context else {
@@ -781,7 +783,14 @@ impl<'e, 'w> Kernel<'e, 'w> {
             Some(value) => self.eval(value, 0, 0)?,
             None => self.fresh_local(ty)?,
         };
-        map_put(self.b, &mut self.reserved, &mut self.free_values, id, value)?;
+        cache_map_put!(
+            FreeValues,
+            self.b,
+            &mut self.reserved,
+            &mut self.free_values,
+            id,
+            value
+        )?;
         Ok(value)
     }
 

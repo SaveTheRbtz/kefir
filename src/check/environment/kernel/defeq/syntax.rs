@@ -210,11 +210,18 @@ impl<'e, 'w> Kernel<'e, 'w> {
     pub(in super::super) fn marker(&mut self) -> R<u32> {
         let id = MARKER_BASE + self.markers;
         self.markers += 1;
-        if let Some(&v) = self.marker_vals.get(&id) {
+        if let Some(&v) = cache_get!(MarkerVals, self.marker_vals, &id) {
             return Ok(v);
         }
         let v = self.push(Val::Local { id, spine: 0 })?;
-        map_put(self.b, &mut self.reserved, &mut self.marker_vals, id, v)?;
+        cache_map_put!(
+            MarkerVals,
+            self.b,
+            &mut self.reserved,
+            &mut self.marker_vals,
+            id,
+            v
+        )?;
         Ok(v)
     }
     fn is_marker(&self, v: u32) -> bool {

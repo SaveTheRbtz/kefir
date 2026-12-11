@@ -135,7 +135,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
         let Val::Const { ci, li, spine: 0 } = self.vals[value as usize] else {
             return Ok(());
         };
-        if li == 0 || self.const_type.contains_key(&(ci, li)) {
+        if li == 0 || cache_get!(ConstType, self.const_type, &(ci, li)).is_some() {
             return Ok(());
         }
         let params = self.const_view(ci)?.params;
@@ -156,7 +156,8 @@ impl<'e, 'w> Kernel<'e, 'w> {
                 return Ok(());
             }
         }
-        map_put(
+        cache_map_put!(
+            ConstType,
             self.b,
             &mut self.reserved,
             &mut self.const_type,
@@ -174,7 +175,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
     // visible-safe-constant lookup. A missing view grants no result.
     pub(super) fn const_info(&mut self, n: NameId) -> R<u32> {
         let canon = self.canon(n)?;
-        if let Some(&ci) = self.const_by_canon.get(&canon) {
+        if let Some(&ci) = cache_get!(ConstByCanon, self.const_by_canon, &canon) {
             return Ok(ci);
         }
         let info = self.read_const_info(n, canon)?;
@@ -190,7 +191,8 @@ impl<'e, 'w> Kernel<'e, 'w> {
         self.consts.push(info);
         self.constant_slots[ci as usize].view = at;
         self.constant_slots[ci as usize].epoch = self.constant_epoch;
-        map_put(
+        cache_map_put!(
+            ConstByCanon,
             self.b,
             &mut self.reserved,
             &mut self.const_by_canon,
@@ -391,14 +393,15 @@ impl<'e, 'w> Kernel<'e, 'w> {
         Ok(info)
     }
     pub(super) fn const_type(&mut self, ci: u32, li: u32) -> R<u32> {
-        if let Some(&v) = self.const_type.get(&(ci, li)) {
+        if let Some(&v) = cache_get!(ConstType, self.const_type, &(ci, li)) {
             return Ok(v);
         }
         let Some(ty) = self.const_view(ci)?.ty else {
             return no();
         };
         let v = self.eval(ty, 0, li)?;
-        map_put(
+        cache_map_put!(
+            ConstType,
             self.b,
             &mut self.reserved,
             &mut self.const_type,
@@ -408,14 +411,15 @@ impl<'e, 'w> Kernel<'e, 'w> {
         Ok(v)
     }
     pub(super) fn const_body(&mut self, ci: u32, li: u32) -> R<u32> {
-        if let Some(&v) = self.const_body.get(&(ci, li)) {
+        if let Some(&v) = cache_get!(ConstBody, self.const_body, &(ci, li)) {
             return Ok(v);
         }
         let Some(body) = self.const_view(ci)?.value else {
             return no();
         };
         let v = self.eval(body, 0, li)?;
-        map_put(
+        cache_map_put!(
+            ConstBody,
             self.b,
             &mut self.reserved,
             &mut self.const_body,

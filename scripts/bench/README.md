@@ -37,6 +37,38 @@ perf unit and coverage percentage. For a total in MiB, divide by 1,024
 and by `elapsed_seconds` to obtain GiB/s. Memory-controller totals include
 traffic from every process on the monitored host.
 
+## Cache efficiency
+
+Build with the `cache-stats` Cargo feature and pass `--cache-stats` when running
+the checker. The CLI writes one JSON line to stderr after the checker threads
+join. Stdout retains the usual verdict, diagnostics, and resource ledger.
+
+```sh
+cargo build --release --features short-graph-hash,large-graph-cache,cache-stats
+IN=export.ndjson target/release/kefir --single-pass --cache-stats 2> cache.json
+```
+
+Each named cache reports hits and misses. Compute its hit rate as
+`hits / (hits + misses)` when the denominator is positive. A zero denominator
+means this input made no eligible probes. Full-key caches count a hit only
+after key comparison. The computed-natural store counts observations of an
+existing result and excludes the initial touch when arithmetic creates it.
+The proof-donor index counts a matching formation, including complete body reuse.
+
+For caches with measured insertions, the report includes admissions,
+evictions, and the largest observed entry count and slot capacity of one
+instance. An eviction displaces a resident entry inside a live table.
+Attempt teardown and generation resets end the instance. Byte peaks are
+reported where the checker owns a measured entry, payload or graph allocation.
+The retained graph also counts captures refused by its capacity limit.
+Closed and open source-check caches and evaluated value types currently
+report probes. Counters sum across workers and across a serial replay in
+one checker process. The feature uses thread-local writes during checking
+and merges the counters once per worker, including on unwind.
+
+Use `scripts/bench/arena.py --cache-stats` to retain per-export counters and
+whole-corpus totals. Hit rates weight each cache probe equally.
+
 ## Timing variation
 
 For a short comparison, select an export and a fixed number of pairs.

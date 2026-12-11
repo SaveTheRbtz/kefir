@@ -364,6 +364,7 @@ impl GraphRetention {
         }
         self.published = false; // clear before any fallible work or ownership move
         let Some(snapshot) = self.slot.pop() else {
+            cache_event!(Graph, lookup(false));
             return Ok(false);
         };
         if snapshot.source_level_end > k.level_end
@@ -371,6 +372,8 @@ impl GraphRetention {
             || snapshot.before > k.before
             || snapshot.state.constant_epoch == u32::MAX
         {
+            cache_event!(Graph, lookup(false));
+            cache_event!(Graph, evict());
             retire_snapshot(snapshot, k.b)?;
             return Ok(false);
         }
@@ -391,6 +394,7 @@ impl GraphRetention {
             .ok_or(ResourceError::Invariant)?;
         k.levels.restore_graph(levels)?;
         state.install(k);
+        cache_event!(Graph, lookup(true));
         // The substitution frontier remains the original source frontier.
         // Restoring generated rows grants no additional input scope.
         Ok(true)
@@ -462,7 +466,10 @@ impl GraphRetention {
                     discard!(clo_index);
                     discard!(env_lossy);
                 }
-                None => return Ok(()),
+                None => {
+                    cache_event!(Graph, capacity_rejection());
+                    return Ok(());
+                }
             }
         }
         self.allocate_header(k.b)?;
@@ -475,6 +482,7 @@ impl GraphRetention {
         // follows. Every retained reference is original or inside this graph.
         let state = Owned::take(k);
         let reserved = std::mem::replace(&mut k.reserved, 0);
+        cache_event!(Graph, admit(1, 1, reserved));
         self.slot.push(Snapshot {
             raw_imax_rebuild: k.levels.has_raw_imax_rebuild(),
             state,

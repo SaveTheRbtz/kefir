@@ -92,6 +92,29 @@ def measurements(rows, seconds, statistic):
     return report
 
 
+def cache_efficiency(blocks, statistic):
+    """Pool requests across exports before comparing hit rates between fresh runs."""
+    first = blocks[0][0]["cache_stats"]
+    for block in blocks:
+        for run in block:
+            if run["cache_stats"].keys() != first.keys():
+                raise ValueError("cache names differ across benchmark runs")
+    summary = {}
+    for name in first:
+        totals = [[run["cache_stats"][name] for run in block] for block in blocks]
+        report = {}
+        if any(row.keys() != first[name].keys() for block in totals for row in block):
+            raise ValueError(f"cache fields differ for {name}")
+        for field in first[name]:
+            report[field] = statistic([[r[field] for r in block] for block in totals])
+        if all(r["hits"] + r["misses"] for block in totals for r in block):
+            report["hit_percent"] = statistic([
+                [100 * r["hits"] / (r["hits"] + r["misses"]) for r in block] for block in totals
+            ])
+        summary[name] = report
+    return summary
+
+
 def process_pool(run):
     elapsed = run["elapsed_seconds"]
     rows = run["results"]
@@ -154,7 +177,7 @@ def summarize(blocks, *, repeated=False, selected_cases=()):
     configurations = []
     for index in range(width):
         config = {k: blocks[0][index].get(k) for k in
-                  ("checker_sha256", "jobs", "file_scheduling", "proof_threads", "single_pass", "cpus", "environment")}
+                  ("checker_sha256", "jobs", "file_scheduling", "cache_stats_enabled", "proof_threads", "single_pass", "cpus", "environment")}
         if repeated and not config["checker_sha256"]:
             raise ValueError("repeated runs must identify the checker executable")
         if repeated and any((key in block[index]) != (key in first) for block in blocks for key in config):
@@ -175,6 +198,8 @@ def summarize(blocks, *, repeated=False, selected_cases=()):
         for name in by_case:
             by_case[name].append([rows[name] for rows in cases])
     suite = measurements(blocks, "elapsed_seconds", statistic)
+    if all("cache_stats" in run for block in blocks for run in block):
+        suite["cache_efficiency"] = cache_efficiency(blocks, statistic)
     pools = [[process_pool(run) for run in block] for block in blocks]
     suite["process_pool"] = {
         key: statistic([[pool[key] for pool in block] for block in pools])

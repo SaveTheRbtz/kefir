@@ -51,7 +51,7 @@ impl Kernel<'_, '_> {
         let id = self.nats.len() as u32;
         let v = self.nat(r)?;
         self.remember_natural(id, recipe, bytes, NONE)?;
-        self.observe_natural(id, NONE)?;
+        self.touch_natural(id)?;
         Ok(v)
     }
     pub(super) fn adjacent_computed(&mut self, id: u32, op: Operation) -> R<u32> {
@@ -108,6 +108,7 @@ impl Kernel<'_, '_> {
             }
             let Some((index, _)) = oldest else { break };
             let entry = store.entries.swap_remove(index);
+            cache_event!(Naturals, evict());
             self.nats[entry.id as usize] = NatLit::Evicted(entry.recipe);
             self.b.release(entry.bytes)?;
             self.reserved = self
@@ -123,6 +124,7 @@ impl Kernel<'_, '_> {
         room(self.b, &mut self.reserved, &mut store.entries, 1)?;
         store.entries.push(Resident { id, recipe, bytes });
         store.bytes += bytes;
+        cache_event!(Naturals, admit(store.entries.len(), SLOTS, store.bytes));
         if power {
             store.power_bytes += bytes;
             store.power_slots += 1;
@@ -134,6 +136,12 @@ impl Kernel<'_, '_> {
         if id == NONE {
             return Ok(());
         }
+        #[cfg(feature = "cache-stats")]
+        match &self.nats[id as usize] {
+            NatLit::Evicted(_) => crate::cache_stats::Cache::Naturals.lookup(false),
+            NatLit::Computed(..) => crate::cache_stats::Cache::Naturals.lookup(true),
+            _ => {}
+        }
         if let NatLit::Evicted(recipe) = self.nats[id as usize] {
             let old = self.reserved;
             let value = replay(&self.nats, recipe, self.b, &mut self.reserved, 0)?;
@@ -143,6 +151,10 @@ impl Kernel<'_, '_> {
             self.nats[id as usize] = value;
             self.remember_natural(id, recipe, self.reserved - old, pin)?;
         }
+        self.touch_natural(id)
+    }
+
+    fn touch_natural(&mut self, id: u32) -> R<()> {
         if let NatLit::Computed(_, touched) = &self.nats[id as usize] {
             self.natural_store.clock = self
                 .natural_store

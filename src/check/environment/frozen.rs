@@ -99,6 +99,8 @@ pub(super) struct Pending {
     // Buckets select an earlier job. Reuse requires the full original type,
     // declaration kind and ordered universe parameters to match.
     statements: Vec<u32>,
+    #[cfg(feature = "cache-stats")]
+    occupied_statements: usize,
     jobs: Vec<Job>,
     authorities: Vec<Authorities>,
     universes: Vec<OriginalUniverseScope>,
@@ -166,12 +168,14 @@ impl Pending {
                 b.charge_work(1 + request.parameters.len() as u64)?;
                 if previous.kind == request.kind && previous.parameters == request.parameters {
                     if previous.value == request.value {
+                        cache_event!(Donors, lookup(true));
                         return Ok(());
                     }
                     formed_by = Some(donor);
                 }
             }
         }
+        cache_event!(Donors, lookup(formed_by.is_some()));
         b.charge_work((bytes::<Authorities>() + bytes::<OriginalUniverseScope>()) as u64)?;
         let authority = snapshot(&mut self.authorities, Authorities::from(env), b)?;
         let universes = if let Some(last) = self.jobs.last()
@@ -203,6 +207,19 @@ impl Pending {
             b,
         )?;
         if let Some(cell) = self.statements.get_mut(slot) {
+            #[cfg(feature = "cache-stats")]
+            {
+                if *cell == 0 {
+                    self.occupied_statements += 1;
+                } else {
+                    crate::cache_stats::Cache::Donors.evict();
+                }
+                crate::cache_stats::Cache::Donors.admit(
+                    self.occupied_statements,
+                    65_536,
+                    65_536 * 4,
+                );
+            }
             *cell = u32len(self.jobs.len())?;
         }
         Ok(())
@@ -293,6 +310,8 @@ impl Pending {
                 let handle = std::thread::Builder::new()
                     .stack_size(kernel::CHECK_STACK)
                     .spawn_scoped(scope, move || {
+                        #[cfg(feature = "cache-stats")]
+                        let _flush = crate::cache_stats::Worker;
                         let late = parts - 1 - id;
                         self.worker(
                             [

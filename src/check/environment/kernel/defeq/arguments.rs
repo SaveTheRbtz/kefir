@@ -25,7 +25,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
     /// must be definitional for `ci` wherever this is consulted (regular
     /// definitions in lazy delta). At most 62 binders; cached per attempt.
     pub(super) fn absent_args(&mut self, ci: u32) -> R<u64> {
-        if let Some(&m) = self.absent.get(&ci) {
+        if let Some(&m) = cache_get!(Absent, self.absent, &ci) {
             return Ok(m);
         }
         let m = match self.compute_absent(ci) {
@@ -33,7 +33,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
             Err(KErr::Unsupported) => 0,
             Err(e) => return Err(e),
         };
-        map_put(self.b, &mut self.reserved, &mut self.absent, ci, m)?;
+        cache_map_put!(Absent, self.b, &mut self.reserved, &mut self.absent, ci, m)?;
         Ok(m)
     }
     fn compute_absent(&mut self, ci: u32) -> R<u64> {
@@ -310,7 +310,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
         }
         let head_key = original.filter(|_| i < 8).map(|ty| (ty, i as u32 + 1));
         if let Some(key) = head_key
-            && let Some(&status) = self.arg_proof_status.get(&key)
+            && let Some(&status) = cache_get!(ArgProofStatus, self.arg_proof_status, &key)
         {
             // Leave the instantiation cursor unchanged. A later unguarded
             // argument still has to instantiate the complete missing prefix.
@@ -331,7 +331,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
         // always fixes the instantiated denotation within this attempt. Head
         // reuse additionally requires the explicit-prefix formation premise.
         let key = (dom, 0);
-        if let Some(&status) = self.arg_proof_status.get(&key) {
+        if let Some(&status) = cache_get!(ArgProofStatus, self.arg_proof_status, &key) {
             return Ok(Some(status));
         }
         let status = self.prop_status(dom)?;
@@ -344,7 +344,8 @@ impl<'e, 'w> Kernel<'e, 'w> {
             // Trial: completed proof observations use the same explicit-prefix
             // premise as non-proof observations. Domain-only fallback remains
             // non-proof-only; zero and nonzero positions are disjoint keys.
-            map_put(
+            cache_map_put!(
+                ArgProofStatus,
                 self.b,
                 &mut self.reserved,
                 &mut self.arg_proof_status,

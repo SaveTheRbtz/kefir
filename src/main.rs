@@ -13,6 +13,7 @@ fn exit_code(outcome: Outcome) -> i32 {
 struct Arguments {
     declarations: bool,
     single_pass: bool,
+    cache_stats: bool,
     proof_threads: Option<usize>,
     policy: AxiomPolicy,
 }
@@ -34,6 +35,8 @@ fn arguments_from(
             {
                 return Err(InputError::Arguments);
             }
+        } else if cfg!(feature = "cache-stats") && arg == "--cache-stats" && !flags.cache_stats {
+            flags.cache_stats = true;
         } else if arg == "--single-pass" && !flags.single_pass {
             flags.single_pass = true;
         } else if arg == "--axiom-policy=exclude-native-marked" && policy.is_none() {
@@ -101,6 +104,8 @@ fn run_main() -> i32 {
     // `Run::check` checks on its own thread, so the writer must be `Send`;
     // the unlocked handle is.
     let mut output = std::io::stdout();
+    #[cfg(feature = "cache-stats")]
+    let cache_stats = arguments.as_ref().is_ok_and(|args| args.cache_stats);
     let outcome = catch_unwind(AssertUnwindSafe(|| {
         let args = match arguments {
             Ok(args) => args,
@@ -128,6 +133,10 @@ fn run_main() -> i32 {
         catch_unwind(AssertUnwindSafe(|| run.report_panic(&mut output)))
             .unwrap_or(Outcome::InternalError)
     });
+    #[cfg(feature = "cache-stats")]
+    if cache_stats {
+        let _ = kefir::cache_stats::write(std::io::stderr().lock());
+    }
     // Reports have been flushed. Do not run session destructors after publication.
     std::process::exit(exit_code(outcome));
 }

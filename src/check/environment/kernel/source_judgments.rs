@@ -35,7 +35,9 @@ pub(super) struct SourceJudgments {
 
 impl SourceJudgments {
     pub(super) fn contains(&self, expr: u32, params: &[NameId]) -> bool {
-        self.matching(SLOTS + slot(expr), expr, params).is_some()
+        let hit = self.matching(SLOTS + slot(expr), expr, params).is_some();
+        cache_event!(ClosedChecks, lookup(hit));
+        hit
     }
 
     fn matching(&self, index: usize, expr: u32, params: &[NameId]) -> Option<&Key> {
