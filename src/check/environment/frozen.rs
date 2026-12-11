@@ -435,12 +435,23 @@ impl Pending {
             let universes = self.universes.get(job.universes as usize)?;
             let names = Names::try_from((syntax.0, job.name_end as usize)).ok()?;
             let change = (last_universes != Some(job.universes)).then_some(universes);
-            levels
-                .advance_original(job.level_end as usize, syntax.1, change, &mut b)
-                .ok()?;
+            // Prefix growth can need the space held by a previously checked
+            // graph. Retry with the same source frontier and the remaining work.
+            let mut previous_graph = retention.has_published_graph();
+            loop {
+                let advance = levels
+                    .advance_original(job.level_end as usize, syntax.1, change, &mut b)
+                    .and_then(|()| env.advance_prefix(source, job, authority, &names, &mut b));
+                match advance {
+                    Ok(()) => break,
+                    Err(ResourceError::Storage) if previous_graph => {
+                        retention.retire(&mut b).ok()?;
+                        previous_graph = false;
+                    }
+                    Err(_) => return None,
+                }
+            }
             last_universes = Some(job.universes);
-            env.advance_prefix(source, job, authority, &names, &mut b)
-                .ok()?;
             let request = job.request(source)?;
             let scope = Scope {
                 formation: None,
@@ -453,25 +464,38 @@ impl Pending {
             if job.formed_by.is_some_and(|v| v.get() as usize > index) {
                 return None;
             }
-            if kernel::frozen_declaration(
-                &env,
-                &request,
-                &scope,
-                &names,
-                syntax.2,
-                &mut levels,
-                &mut b,
-                &mut retention,
-                &mut lane,
-                job.formed_by.is_some(),
-            )
-            .ok()?
-            {
+            // Optional results from earlier jobs can exhaust this worker's
+            // private allowance. Retry this exact declaration once with the
+            // graph retired. The source, scope and remaining work are identical.
+            let mut retry_cold = retention.has_published_graph();
+            let checked = loop {
+                match kernel::frozen_declaration(
+                    &env,
+                    &request,
+                    &scope,
+                    &names,
+                    syntax.2,
+                    &mut levels,
+                    &mut b,
+                    &mut retention,
+                    &mut lane,
+                    job.formed_by.is_some(),
+                ) {
+                    Ok(checked) => break checked,
+                    Err(e) if e == ResourceError::Storage.into() && retry_cold => {
+                        retention.retire(&mut b).ok()?;
+                        retry_cold = false;
+                    }
+                    Err(e) if e == ResourceError::Storage.into() => break false,
+                    Err(_) => return None,
+                }
+            };
+            if checked {
                 retention.take_checked_judgment();
                 retention.publish();
             } else {
-                append(&mut missed, u32::try_from(index).ok()?, &mut b).ok()?;
                 retention.retire(&mut b).ok()?;
+                append(&mut missed, u32::try_from(index).ok()?, &mut b).ok()?;
             }
         }
         retention.retire(&mut b).ok()?;
@@ -523,9 +547,6 @@ impl Environment {
         names: &Names,
         b: &mut Budget,
     ) -> Result<(), ResourceError> {
-        let before = job.before as usize;
-        let old = self.entries.len();
-        extend(&mut self.entries, &source.entries, before, b)?;
         extend(&mut self.names, &source.names, job.labels as usize, b)?;
         extend(&mut self.hints, &source.hints, job.hints as usize, b)?;
         b.grow_vec(&mut self.by_name, job.index_end as usize)?;
@@ -533,17 +554,6 @@ impl Environment {
         let words = (job.index_end as usize).div_ceil(64);
         b.grow_vec(&mut self.no_rule, words)?;
         self.no_rule.resize_with(words, Default::default);
-        for (offset, e) in self.entries[old..].iter().enumerate() {
-            let canonical = names.summary(e.name, b)?.canonical as usize;
-            let slot = self
-                .by_name
-                .get_mut(canonical)
-                .ok_or(ResourceError::Invariant)?;
-            if *slot != 0 {
-                return Err(ResourceError::Invariant);
-            }
-            *slot = u32len(old + offset + 1)?;
-        }
         let [constructors, recursors, families, rules] = a.metadata;
         self.constructors.truncate(constructors);
         self.recursors.truncate(recursors);
@@ -558,6 +568,23 @@ impl Environment {
         extend(&mut self.recursors, &source.recursors, recursors, b)?;
         extend(&mut self.families, &source.families, families, b)?;
         extend(&mut self.rules, &source.rules, rules, b)?;
+        // The entry count is also the publication cursor for by_name. Grow
+        // every other table first so a refused allocation can resume at each
+        // vector's length, and install all new names only after entries grow.
+        let before = job.before as usize;
+        let old = self.entries.len();
+        extend(&mut self.entries, &source.entries, before, b)?;
+        for (offset, e) in self.entries[old..].iter().enumerate() {
+            let canonical = names.summary(e.name, b)?.canonical as usize;
+            let slot = self
+                .by_name
+                .get_mut(canonical)
+                .ok_or(ResourceError::Invariant)?;
+            if *slot != 0 {
+                return Err(ResourceError::Invariant);
+            }
+            *slot = u32len(old + offset + 1)?;
+        }
         self.natural = a.natural;
         self.native_natural = a.native;
         self.string = a.string;

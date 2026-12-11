@@ -277,6 +277,10 @@ where
 }
 
 impl Retention {
+    pub(in crate::check::environment) fn has_published_graph(&self) -> bool {
+        self.graph.published
+    }
+
     pub(super) fn stores_for_attempt(&mut self) -> (&mut GraphRetention, &mut SourceJudgments) {
         (&mut self.graph, &mut self.source)
     }
