@@ -47,6 +47,16 @@ impl LossyKey for EnvKey {
         hash_words([self.parent, self.val, NONE])
     }
 }
+impl LossyKey for SequenceKey {
+    #[cfg(feature = "cache-stats")]
+    fn cache<V>() -> crate::cache_stats::Cache {
+        crate::cache_stats::Cache::Cells
+    }
+    #[inline]
+    fn mix(&self) -> u64 {
+        u64::from(self.0)
+    }
+}
 impl LossyKey for (u32, u32) {
     #[cfg(feature = "cache-stats")]
     fn cache<V>() -> crate::cache_stats::Cache {
@@ -130,19 +140,22 @@ where
     /// mandatory; a hash alone authorizes no reuse.
     #[inline]
     pub(super) fn get_hashed(&self, k: &K, hash: usize) -> Option<&V> {
-        debug_assert_eq!(hash, Self::key_hash(k));
-        if self.size == 0 {
-            #[cfg(feature = "cache-stats")]
-            K::cache::<V>().lookup(false);
-            return None;
-        }
-        let result = match &self.slots[hash & (self.size - 1)] {
-            Some((g, key, v)) if *g == self.generation && key == k => Some(v),
-            _ => None,
-        };
+        let result = self.candidate_hashed(k, hash);
         #[cfg(feature = "cache-stats")]
         K::cache::<V>().lookup(result.is_some());
         result
+    }
+
+    #[inline]
+    pub(super) fn candidate_hashed(&self, k: &K, hash: usize) -> Option<&V> {
+        debug_assert_eq!(hash, Self::key_hash(k));
+        if self.size == 0 {
+            return None;
+        }
+        match &self.slots[hash & (self.size - 1)] {
+            Some((g, key, v)) if *g == self.generation && key == k => Some(v),
+            _ => None,
+        }
     }
     /// Reuse the same folded full-key hash, never an old
     /// bucket index. A later growth still masks with the new logical size.

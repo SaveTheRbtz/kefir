@@ -37,7 +37,7 @@ struct Owned {
     succ_of: Map<u32, LevelId>,
     eq_ok: Lossy<(u32, u32), ()>,
     val_index: Lossy<(u32, u32, u32, u32, u32), u32>,
-    cell_index: Lossy<(u32, u32, u32), u32>,
+    cell_index: Lossy<SequenceKey, u32>,
     local_index: Map<(u32, u32), u32>,
     str_expansion: Map<u32, u32>,
     scratch: Vec<Scratch>,

@@ -128,6 +128,8 @@ struct EnvKey {
     parent: u32,
     val: u32,
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct SequenceKey(u32);
 /// An exact open-addressing table (linear probing) for the evaluation memo:
 /// call-by-need sharing must never be lost, or a DAG-shaped term re-evaluates
 /// shared subterms (measured: shared-subterm 13× with a lossy memo). It grows
@@ -568,7 +570,7 @@ struct Arena {
     infer_cache: Map<(u32, u32, u32), (u32, bool)>,
     eq_ok: Lossy<(u32, u32), ()>,
     val_index: Lossy<(u32, u32, u32, u32, u32), u32>,
-    cell_index: Lossy<(u32, u32, u32), u32>,
+    cell_index: Lossy<SequenceKey, u32>,
     syn_ok: Lossy<(u32, u32, u32, u32, u32, u32), ()>,
     args_fail: Map<(u32, u32), ()>,
     local_index: Map<(u32, u32), u32>,
@@ -694,7 +696,7 @@ pub(crate) struct Kernel<'e, 'w> {
     eq_ok: Lossy<(u32, u32), ()>,
     /// Structural interning of value forms and spine cells (hash-consing).
     val_index: Lossy<(u32, u32, u32, u32, u32), u32>,
-    cell_index: Lossy<(u32, u32, u32), u32>,
+    cell_index: Lossy<SequenceKey, u32>,
     lexical: source_judgments::Lexical,
     // Types of currently open binders, outermost first.
     binders: Vec<u32>,
@@ -1721,6 +1723,7 @@ crate::resource::charged::charged! {
     Option<(NonZeroU32, (u32, u32, u32, u32, u32, u32), u32)> => 32,
     Option<(NonZeroU32, (u32, u32, u32, u32, u32, u32), ())> => 28,
     Option<(NonZeroU32, (u32, u32, u32), u32)> => 20,
+    Option<(NonZeroU32, SequenceKey, u32)> => 12,
     Option<(NonZeroU32, (u32, u32, u32, u32, u32), u32)> => 28,
     Option<(NonZeroU32, (u32, u32), ())> => 12,
     Option<(NonZeroU32, EnvKey, u32)> => 16,

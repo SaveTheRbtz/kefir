@@ -8,6 +8,64 @@ pub(super) enum NeutralHead {
     Constant(u32, u32),
 }
 
+impl SequenceKey {
+    #[inline]
+    fn new(base: u32, args: &[u32]) -> Self {
+        debug_assert!((2..=8).contains(&args.len()));
+        #[cfg(all(
+            feature = "short-graph-hash",
+            target_arch = "x86_64",
+            target_feature = "sse4.2"
+        ))]
+        let hash = {
+            use std::arch::x86_64::{_mm_crc32_u32, _mm_crc32_u64};
+            let mut hash = u64::from(base);
+            let (pairs, last) = args.as_chunks::<2>();
+            // SAFETY: the native target enables SSE4.2.
+            unsafe {
+                for &[lo, hi] in pairs {
+                    hash = _mm_crc32_u64(hash, u64::from(lo) | u64::from(hi) << 32);
+                }
+                if let &[word] = last {
+                    hash = u64::from(_mm_crc32_u32(hash as u32, word));
+                }
+            }
+            hash as u32
+        };
+        #[cfg(not(all(
+            feature = "short-graph-hash",
+            target_arch = "x86_64",
+            target_feature = "sse4.2"
+        )))]
+        let hash = args.iter().fold(base, |h, &word| {
+            h.rotate_left(7).wrapping_mul(0x85eb_ca6b) ^ word
+        });
+        // A matching tag fixes the extent of the suffix in the producer's cell arena.
+        Self((hash & 0x1fff_ffff) | ((args.len() as u32 - 2) << 29))
+    }
+}
+
+#[inline]
+fn sequence_matches(
+    value: Val,
+    cells: &[Cell],
+    head: NeutralHead,
+    prev: u32,
+    args: &[u32],
+) -> bool {
+    let tail = match (head, value) {
+        (NeutralHead::Local(a), Val::Local { id, spine }) if a == id => spine,
+        (NeutralHead::Constant(a, l), Val::Const { ci, li, spine }) if a == ci && l == li => spine,
+        _ => return false,
+    };
+    // Only extend_sequence publishes here. It appends all argument cells
+    // contiguously, with tag zero and successive predecessor IDs. The tag
+    // fixes the count. Compare the original prefix and every argument ID.
+    let end = tail as usize + 1;
+    let suffix = &cells[end - args.len()..end];
+    suffix[0].prev == prev && suffix.iter().zip(args).all(|(c, &arg)| c.item == arg)
+}
+
 #[inline]
 fn binder_rank(active: &[u32], ty: u32) -> u32 {
     #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
@@ -502,38 +560,18 @@ impl<'e, 'w> Kernel<'e, 'w> {
         prev: u32,
         args: &[u32],
     ) -> R<u32> {
-        let mut digest = 0u32;
-        for &arg in args {
-            digest = digest.rotate_left(7).wrapping_mul(0x85ebca6b) ^ arg;
-        }
-        let key = (base, digest, args.len() as u32);
-        let hash = Lossy::<(u32, u32, u32), u32>::key_hash(&key);
-        if let Some(value) = self.cell_index.probe_hashed(&key, hash) {
-            let mut tail = match (head, self.vals[value as usize]) {
-                (NeutralHead::Local(a), Val::Local { id, spine }) if a == id => spine,
-                (NeutralHead::Constant(a, l), Val::Const { ci, li, spine })
-                    if a == ci && l == li =>
-                {
-                    spine
-                }
-                _ => return Err(ResourceError::Invariant.into()),
-            };
-            let mut matches = true;
-            for &arg in args.iter().rev() {
-                if tail == 0 {
-                    matches = false;
-                    break;
-                }
-                let c = self.cells[tail as usize];
-                if c.tag != 0 || c.item != arg {
-                    matches = false;
-                    break;
-                }
-                tail = c.prev;
-            }
-            if matches && tail == prev {
-                return Ok(value);
-            }
+        let key = SequenceKey::new(base, args);
+        let hash = Lossy::<SequenceKey, u32>::key_hash(&key);
+        let found = self
+            .cell_index
+            .candidate_hashed(&key, hash)
+            .copied()
+            .filter(|&id| sequence_matches(self.vals[id as usize], &self.cells, head, prev, args));
+        self.cell_index.lookups += 1;
+        self.cell_index.hits += u64::from(found.is_some());
+        cache_event!(Cells, lookup(found.is_some()));
+        if let Some(id) = found {
+            return Ok(id);
         }
         let offset = self.cells.len();
         let end = offset
@@ -811,4 +849,52 @@ impl<'e, 'w> Kernel<'e, 'w> {
     }
 
     // ---------- levels ----------
+}
+
+#[cfg(test)]
+mod sequence_tests {
+    use super::*;
+
+    #[test]
+    fn candidate_requires_the_same_head_prefix_and_all_arguments() {
+        let cell = |prev, item, len| Cell {
+            prev,
+            item,
+            tag: 0,
+            len,
+        };
+        let cells = [
+            cell(0, 0, 0),
+            cell(0, 12, 1),
+            cell(1, 15, 2),
+            cell(2, 21, 3),
+        ];
+        let value = Val::Const {
+            ci: 19,
+            li: 2,
+            spine: 3,
+        };
+        let head = NeutralHead::Constant(19, 2);
+        assert!(sequence_matches(value, &cells, head, 1, &[15, 21]));
+        assert!(!sequence_matches(value, &cells, head, 0, &[15, 21]));
+        assert!(!sequence_matches(value, &cells, head, 1, &[15, 22]));
+        assert!(!sequence_matches(value, &cells, head, 1, &[14, 21]));
+        assert!(!sequence_matches(
+            value,
+            &cells,
+            NeutralHead::Constant(19, 1),
+            1,
+            &[15, 21]
+        ));
+        assert!(!sequence_matches(
+            value,
+            &cells,
+            NeutralHead::Local(19),
+            1,
+            &[15, 21]
+        ));
+        for n in 2..=8 {
+            assert_eq!(SequenceKey::new(3, &[3; 8][..n]).0 >> 29, n as u32 - 2);
+        }
+    }
 }
