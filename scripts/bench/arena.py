@@ -4,7 +4,7 @@
 import argparse
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from copy import copy
 import csv
 import hashlib
@@ -38,17 +38,18 @@ def allocator_setting(option):
     return key, value
 
 
-def counters(path, events):
+def counters(stream, events):
     counts = {}
     coverage = {}
-    with path.open() as stream:
-        for row in csv.reader(stream, delimiter=";"):
-            if len(row) < 5 or row[2] not in events:
-                continue
-            counts[row[2]] = int(row[0])
-            coverage[row[2]] = float(row[4])
+    stream.seek(0)
+    data = stream.read()
+    for row in csv.reader(data.splitlines(), delimiter=";"):
+        if len(row) < 5 or row[2] not in events:
+            continue
+        counts[row[2]] = int(row[0])
+        coverage[row[2]] = float(row[4])
     if counts.keys() != set(events) or min(coverage.values()) <= 0:
-        raise ValueError(f"missing perf counters for {events}: {path.read_text()}")
+        raise ValueError(f"missing perf counters for {events}: {data}")
     return counts, coverage
 
 
@@ -62,11 +63,10 @@ def system_counters(events):
     # perf acknowledges each command. The measured interval covers the
     # checker pool, including the gaps between processes, on the whole host.
     control, peer = socket.socketpair()
-    with control, peer, control.makefile("rb") as replies, tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "system.stat"
+    with control, peer, control.makefile("rb") as replies, tempfile.TemporaryFile(mode="w+") as stat:
         fd = peer.fileno()
         command = ["perf", "stat", "-a", "--delay=-1", "--control", f"fd:{fd},{fd}",
-                   "--no-big-num", "-x", ";", "-o", str(path), "-e", ",".join(events)]
+                   "--no-big-num", "-x", ";", "--log-fd", str(stat.fileno()), "-e", ",".join(events)]
         control.settimeout(10)
 
         def switch(action):
@@ -75,7 +75,7 @@ def system_counters(events):
             if replies.readline().strip(b"\0\r\n") != b"ack":
                 raise OSError("perf did not acknowledge the system counter command")
 
-        with subprocess.Popen(command, pass_fds=(fd,), stderr=subprocess.PIPE,
+        with subprocess.Popen(command, pass_fds=(fd, stat.fileno()), stderr=subprocess.PIPE,
                               env={**os.environ, "LC_ALL": "C"}) as perf:
             peer.close()
             try:
@@ -94,18 +94,19 @@ def system_counters(events):
                 if perf.returncode not in (0, -signal.SIGINT, 128 + signal.SIGINT):
                     raise OSError(f"system perf failed: {errors.decode(errors='replace').strip()}")
 
-        with path.open() as stream:
-            for row in csv.reader(stream, delimiter=";"):
-                if len(row) < 5 or row[2] not in events:
-                    continue
-                event = row[2]
-                if event in totals:
-                    raise ValueError(f"duplicate system counter {event}")
-                value = int(row[0]) if row[0].isdigit() else float(row[0])
-                totals[event] = dict(value=value, unit=row[1],
-                                     coverage_percent=float(row[4]))
+        stat.seek(0)
+        data = stat.read()
+        for row in csv.reader(data.splitlines(), delimiter=";"):
+            if len(row) < 5 or row[2] not in events:
+                continue
+            event = row[2]
+            if event in totals:
+                raise ValueError(f"duplicate system counter {event}")
+            value = int(row[0]) if row[0].isdigit() else float(row[0])
+            totals[event] = dict(value=value, unit=row[1],
+                                 coverage_percent=float(row[4]))
         if totals.keys() != set(events) or any(v["coverage_percent"] <= 0 for v in totals.values()):
-            raise ValueError(f"missing system counters for {events}: {path.read_text()}")
+            raise ValueError(f"missing system counters for {events}: {data}")
 
 
 def cache_report(stderr):
@@ -151,14 +152,15 @@ def check(case, reference, args, events, pool_start, background=False):
         command.append(f"--proof-threads={args.proof_threads}")
     env = {**os.environ, **dict(getattr(args, "allocator_env", ())),
            "IN": str(args.exports / (name + ".ndjson")), "LC_ALL": "C"}
-    with tempfile.TemporaryDirectory() as directory:
-        stat = Path(directory) / "stat"
+    with (tempfile.TemporaryFile(mode="w+") if events else nullcontext()) as stat:
+        perf_fds = ()
         if events:
-            command = ["perf", "stat", "--no-big-num", "-x", ";", "-o", str(stat),
+            perf_fds = (stat.fileno(),)
+            command = ["perf", "stat", "--no-big-num", "-x", ";", "--log-fd", str(stat.fileno()),
                        "-e", ",".join(events), "--", *command]
         start = monotonic()
         flags = getattr(subprocess, "IDLE_PRIORITY_CLASS", 0) if background else 0
-        run = subprocess.run(command, env=env, capture_output=True, creationflags=flags)
+        run = subprocess.run(command, env=env, capture_output=True, creationflags=flags, pass_fds=perf_fds)
         seconds = monotonic() - start
         if env.get("LD_PRELOAD") and b"cannot be preloaded" in run.stderr:
             raise ValueError(f"{name}: {run.stderr.decode(errors='replace').strip()}")

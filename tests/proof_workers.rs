@@ -2,8 +2,19 @@
 
 use kefir::{Outcome, Run};
 use serde_json::{Value, json};
-use std::fs::{OpenOptions, remove_file};
+use std::fs::{File, remove_file};
 use std::io::{Cursor, Seek, SeekFrom, Write};
+use std::path::Path;
+
+// Keep the seekable fixture in Cargo's test directory. Unlink before writing
+// so that even an interrupted test releases its data when the last fd closes.
+fn fixture_file(name: &str) -> File {
+    let path =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("kefir-{name}-{}", std::process::id()));
+    let file = File::create_new(&path).unwrap();
+    remove_file(path).unwrap();
+    file
+}
 
 // Every theorem has a different original proof. The long names exercise the
 // file-size threshold independently of the number of pending proof jobs.
@@ -40,14 +51,7 @@ fn theorem_chain(forward_reference: bool, padding: usize) -> Vec<u8> {
 
 #[test]
 fn parallel_proofs_respect_source_order_and_input_offset() {
-    let path = std::env::temp_dir().join(format!("kefir-proof-workers-{}", std::process::id()));
-    let mut file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create_new(true)
-        .open(&path)
-        .unwrap();
-    remove_file(path).unwrap();
+    let mut file = fixture_file("proof-workers");
     let prefix = b"skip these bytes before checking\n";
     for (forward_reference, padding) in [(false, 448), (false, 4096), (true, 4096)] {
         let data = theorem_chain(forward_reference, padding);
@@ -92,14 +96,7 @@ fn parallel_proofs_respect_source_order_and_input_offset() {
 #[test]
 fn automatic_file_workers_preserve_the_reader_position_contracts() {
     let data = theorem_chain(false, 4096);
-    let path = std::env::temp_dir().join(format!("kefir-auto-workers-{}", std::process::id()));
-    let mut file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create_new(true)
-        .open(&path)
-        .unwrap();
-    remove_file(path).unwrap();
+    let mut file = fixture_file("auto-workers");
     file.write_all(&data).unwrap();
     // An ordinary file check always checks the complete export, even when
     // enough of it remains after this offset to qualify for parallel work.
@@ -167,14 +164,7 @@ fn serial_and_parallel_universe_coverage_handles_aliases_and_overflow() {
     )
     .unwrap();
     let end = data.len();
-    let path = std::env::temp_dir().join(format!("kefir-proof-universes-{}", std::process::id()));
-    let mut file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create_new(true)
-        .open(&path)
-        .unwrap();
-    remove_file(path).unwrap();
+    let mut file = fixture_file("proof-universes");
     for (root, params, valid) in [
         (65534, vec![2091], true),
         (65534, vec![2089], false),
@@ -213,17 +203,13 @@ fn serial_and_parallel_universe_coverage_handles_aliases_and_overflow() {
 #[test]
 fn cache_statistics_follow_joined_workers_and_preserve_the_verdict() {
     use std::process::Command;
-    let path = std::env::temp_dir().join(format!("kefir-cache-stats-{}", std::process::id()));
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)
-        .unwrap();
+    let mut file = fixture_file("cache-stats");
     file.write_all(&theorem_chain(false, 4096)).unwrap();
-    drop(file);
-    let run = |threads: usize, stats: bool| {
+    let mut run = |threads: usize, stats: bool| {
+        file.rewind().unwrap();
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_kefir"));
-        cmd.env("IN", &path)
+        cmd.stdin(file.try_clone().unwrap())
+            .env("IN", "/dev/stdin")
             .arg(format!("--proof-threads={threads}"));
         if stats {
             cmd.arg("--cache-stats");
@@ -273,5 +259,4 @@ fn cache_statistics_follow_joined_workers_and_preserve_the_verdict() {
             assert!(probes("proof_statement_donors") > 2000);
         }
     }
-    remove_file(path).unwrap();
 }
