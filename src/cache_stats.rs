@@ -71,6 +71,8 @@ caches! {
     RenamedEnvs => "renamed_envs", Entries;
     RenamedSpines => "renamed_spines", Entries;
     RenamedValues => "renamed_values", Entries;
+    RuleTrees => "derived_rule_trees", Entries;
+    RuleFailures => "attempt_rule_failures", Entries;
     RuleRhs => "rule_rhs", Entries;
     SourceSupport => "source_support", Entries;
     StrExpansion => "str_expansion", Entries;

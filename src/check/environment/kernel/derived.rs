@@ -208,7 +208,10 @@ struct Tree {
 #[derive(Default)]
 pub(super) struct Derived {
     heat: Map<u32, u32>,
-    /// `(constant, level instance)` → tree index + 1, or 0 for no rule.
+    /// Failed derivations can depend on the remaining step allowance. They
+    /// expire with the attempt even if its successful trees survive.
+    failures: Map<(u32, u32), ()>,
+    /// Every entry is an index plus one into the graph's completed trees.
     trees: Map<(u32, u32), u32>,
     list: Vec<Tree>,
     rules: Vec<Rule>,
@@ -306,10 +309,11 @@ impl Kernel<'_, '_> {
         {
             self.derived.native = true;
         }
-        let tree = match self.derived.trees.get(&(ci, li)) {
+        let tree = match cache_get!(RuleTrees, self.derived.trees, &(ci, li)) {
             Some(&t) => t,
             None => {
-                if self.derived.deriving
+                if cache_get!(RuleFailures, self.derived.failures, &(ci, li)).is_some()
+                    || self.derived.deriving
                     || self.derived.derivations >= MAX_DERIVATIONS
                     || self.env.no_rule(self.const_view(ci)?.canon)
                 {
@@ -715,24 +719,13 @@ impl Kernel<'_, '_> {
         Ok(c)
     }
 
-    /// Capture: release heat and "no rule" entries, which belong to
-    /// this attempt (a starved derivation's 0 says nothing about a later
-    /// one), and keep only positive trees in `trees`. `list` and `rules` hold
-    /// positive trees only and are kept as they are, with their templates.
+    /// Successful trees and their index already have the graph's lifetime.
+    /// Only attempt-local lookup failures and heat need retirement here.
     pub(super) fn keep_trees(&mut self) -> R<()> {
-        self.steps_by(self.derived.trees.len() as u64 + 1)?;
         let heat = std::mem::take(&mut self.derived.heat);
         retention::drop_map(self, heat)?;
-        let all = std::mem::take(&mut self.derived.trees);
-        let mut kept = Map::default();
-        for (&key, &tree) in &all {
-            if tree != 0 {
-                map_put(self.b, &mut self.reserved, &mut kept, key, tree)?;
-            }
-        }
-        retention::drop_map(self, all)?;
-        self.derived.trees = kept;
-        Ok(())
+        let failures = std::mem::take(&mut self.derived.failures);
+        retention::drop_map(self, failures)
     }
 
     /// Derive and install a tree for `(ci, li)`; returns its index + 1 or 0.
@@ -796,13 +789,25 @@ impl Kernel<'_, '_> {
                 self.env.set_no_rule(info.canon);
             }
         }
-        map_put(
-            self.b,
-            &mut self.reserved,
-            &mut self.derived.trees,
-            (ci, li),
-            tree,
-        )?;
+        if tree == 0 {
+            cache_map_put!(
+                RuleFailures,
+                self.b,
+                &mut self.reserved,
+                &mut self.derived.failures,
+                (ci, li),
+                ()
+            )?;
+        } else {
+            cache_map_put!(
+                RuleTrees,
+                self.b,
+                &mut self.reserved,
+                &mut self.derived.trees,
+                (ci, li),
+                tree
+            )?;
+        }
         Ok(tree)
     }
 
