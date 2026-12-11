@@ -1,4 +1,5 @@
 import json
+from threading import Event
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -19,6 +20,36 @@ def run(seconds, count=100, sha="build"):
 
 
 class VariationTests(unittest.TestCase):
+    def test_file_scheduling_uses_the_available_cpus_and_preserves_input_order(self):
+        cases = [dict(size=8 << 20, i=0), dict(size=8 << 20, i=1)]
+        cases.extend(dict(size=1, i=i) for i in range(2, 31))
+        started = Event()
+
+        def check(case, idle=False):
+            if idle:
+                self.assertLess(case["size"], 8 << 20)
+                started.set()
+            elif case["i"] < 2:
+                self.assertTrue(started.wait(5))
+            return case["i"]
+
+        with patch.object(arena, "available_cpus", return_value=24):
+            rows, foreground, background = arena.run_files(cases, None, check)
+            self.assertEqual((rows, foreground, background), (list(range(31)), 2, 22))
+            self.assertEqual(arena.run_files(cases[2:], None, lambda c: c["i"])[1:], (24, 0))
+            self.assertEqual(arena.run_files(cases, 3, lambda c: c["i"])[1:], (3, 0))
+        with patch.object(arena, "available_cpus", return_value=1):
+            self.assertEqual(arena.run_files(cases, None, lambda c: c["i"])[1:], (1, 0))
+
+    def test_empty_schedule_starts_no_workers(self):
+        self.assertEqual(arena.run_files([], None, None), ([], 0, 0))
+
+    def test_different_file_admission_cannot_be_pooled_as_repeats(self):
+        fixed, auto = run(10), run(11)
+        auto["file_scheduling"] = {"foreground_jobs": 1, "background_jobs": 1}
+        with self.assertRaises(ValueError):
+            summarize([[fixed], [auto]], repeated=True)
+
     def test_one_pair_has_no_measured_interval(self):
         summary = summarize([(run(10), run(9))])
         wall = summary["suite"]["elapsed_seconds"]

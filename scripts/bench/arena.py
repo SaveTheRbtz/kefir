@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import queue
 import signal
 import socket
 import subprocess
@@ -107,7 +108,7 @@ def system_counters(events):
             raise ValueError(f"missing system counters for {events}: {path.read_text()}")
 
 
-def check(case, reference, args, events, pool_start):
+def check(case, reference, args, events, pool_start, background=False):
     name = case["name"]
     command = [str(args.checker), "--axiom-policy=allow-all-declared-axioms"]
     if args.single_pass:
@@ -122,7 +123,8 @@ def check(case, reference, args, events, pool_start):
             command = ["perf", "stat", "--no-big-num", "-x", ";", "-o", str(stat),
                        "-e", ",".join(events), "--", *command]
         start = monotonic()
-        run = subprocess.run(command, env=env, capture_output=True)
+        flags = getattr(subprocess, "IDLE_PRIORITY_CLASS", 0) if background else 0
+        run = subprocess.run(command, env=env, capture_output=True, creationflags=flags)
         seconds = monotonic() - start
         if env.get("LD_PRELOAD") and b"cannot be preloaded" in run.stderr:
             raise ValueError(f"{name}: {run.stderr.decode(errors='replace').strip()}")
@@ -149,20 +151,83 @@ def check(case, reference, args, events, pool_start):
                 coverage_percent=coverage, accounting_changes=accounting_changes)
 
 
+def available_cpus():
+    if hasattr(os, "process_cpu_count"):
+        return os.process_cpu_count() or 1
+    if hasattr(os, "sched_getaffinity"):
+        return len(os.sched_getaffinity(0)) or 1
+    return os.cpu_count() or 1
+
+
+def idle_file_worker():
+    # Linux scheduler policy is per thread and inherited by its child checker.
+    if hasattr(os, "SCHED_IDLE") and hasattr(os, "sched_setscheduler"):
+        try:
+            os.sched_setscheduler(0, os.SCHED_IDLE, os.sched_param(0))
+        except PermissionError:
+            pass
+
+
+def run_files(cases, jobs, check_one):
+    if not cases:
+        return [], 0, 0
+    if jobs is None:
+        cpus = min(available_cpus(), len(cases))
+        # A large checker can use every CPU after its serial input phase.
+        # Two readers can overlap. Smaller exports stay eligible on idle CPUs.
+        large = sum(case["size"] >= 8 << 20 for case in cases)
+        normal_jobs = min(2, cpus, large) if large else cpus
+        idle_jobs = min(cpus - normal_jobs, len(cases) - large)
+    else:
+        normal_jobs, idle_jobs = jobs, 0
+    if not idle_jobs:
+        with ThreadPoolExecutor(max_workers=normal_jobs) as pool:
+            return list(pool.map(check_one, cases)), normal_jobs, 0
+
+    large_files, small_files = queue.SimpleQueue(), queue.SimpleQueue()
+    results = [None] * len(cases)
+    for index, case in enumerate(cases):
+        pending = large_files if case["size"] >= 8 << 20 else small_files
+        pending.put((index, case))
+
+    def drain(pending, idle=False):
+        for work in pending:
+            while True:
+                try:
+                    index, case = work.get_nowait()
+                except queue.Empty:
+                    break
+                results[index] = check_one(case, idle)
+
+    with ThreadPoolExecutor(normal_jobs) as normal, ThreadPoolExecutor(
+        idle_jobs, initializer=idle_file_worker
+    ) as idle:
+        work = [normal.submit(drain, (large_files, small_files)) for _ in range(normal_jobs)]
+        work.extend(idle.submit(drain, (small_files,), True) for _ in range(idle_jobs))
+        for future in work:
+            future.result()
+    return results, normal_jobs, idle_jobs
+
+
 def measure(args, cases, refs, events, binary_hash, arena):
     with system_counters(args.system_events.split(",") if args.system_events else []) as system:
         start = monotonic()
-        with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-            results = list(pool.map(lambda c: check(c, refs[c["name"]], args, events, start), cases))
+
+        def check_one(case, background=False):
+            return check(case, refs[case["name"]], args, events, start, background)
+
+        results, normal, idle = run_files(cases, args.jobs, check_one)
         elapsed = monotonic() - start
     counts = Counter()
     for row in results:
         counts.update(row["counts"])
     summary = dict(run_id=uuid4().hex, arena=arena["meta"]["git_revision"], checker_sha256=binary_hash,
-                   cases=len(results), jobs=args.jobs, single_pass=args.single_pass, proof_threads=args.proof_threads,
+                   cases=len(results), jobs=normal + idle, single_pass=args.single_pass, proof_threads=args.proof_threads,
                    elapsed_seconds=elapsed, outcomes=Counter(r["outcome"] for r in results),
                    counts=counts, accounting_changed=sum(bool(r["accounting_changes"]) for r in results),
                    minimum_coverage_percent={e: min(r["coverage_percent"][e] for r in results) for e in events})
+    if args.jobs is None:
+        summary["file_scheduling"] = dict(foreground_jobs=normal, background_jobs=idle)
     if hasattr(os, "sched_getaffinity"):
         summary["cpus"] = ",".join(map(str, sorted(os.sched_getaffinity(0))))
     allocator = {k: v for k, v in os.environ.items() if allocator_key(k)}
@@ -278,7 +343,8 @@ def main():
     parser.add_argument("--pairs", type=int, default=1, help="number of fresh comparison pairs")
     parser.add_argument("--candidate-first", action="store_true", help="reverse the first pair's order")
     parser.add_argument("--case", action="append", help="select a named case (default: full Arena)")
-    parser.add_argument("--jobs", type=int, default=1, help="number of independent checker processes")
+    parser.add_argument("--jobs", type=int,
+                        help="fixed number of checker processes (default: use available CPUs)")
     parser.add_argument("--events", default="", help="comma-separated perf hardware count events")
     parser.add_argument("--system-events", default="",
                         help="comma-separated system-wide perf events over the checker interval")
@@ -291,7 +357,7 @@ def main():
     args = parser.parse_args()
     if args.proof_threads is not None and args.proof_threads < 1:
         parser.error("--proof-threads must be positive")
-    if args.jobs < 1:
+    if args.jobs is not None and args.jobs < 1:
         parser.error("--jobs must be positive")
     args.checker = args.checker.resolve(strict=True)
     events = args.events.split(",") if args.events else []
@@ -301,6 +367,8 @@ def main():
     if len(inputs) != len(arena["tests"]) or inputs.keys() != refs.keys():
         parser.error("Arena must contain a Kefir reference for each distinct input")
     names = args.case if args.case is not None else list(inputs)
+    if not names:
+        parser.error("Arena must contain at least one selected export")
     if len(set(names)) != len(names) or set(names) - inputs.keys():
         parser.error("unknown or duplicate case")
     cases = sorted((inputs[n] for n in names), key=lambda case: -case["size"])

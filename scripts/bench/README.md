@@ -15,6 +15,12 @@ python3 scripts/bench/arena.py --checker target/pgo/kefir \
 ```
 
 Python 3.11 or later is required. `--case cedar` selects a local comparison.
+By default the runner uses the CPUs available to the process. Up to two
+large exports (8 MiB or larger) start at foreground priority. When small
+exports are available, remaining slots check them at background priority.
+Foreground slots also take small files once all large files have started.
+For comparisons with a fixed process count, use `--jobs N`.
+
 Omit `--case` for the entire suite. `--events` uses Linux `perf stat` on each
 checker and its threads. Choose events available on the host. The JSON includes
 per-case counts and counter coverage. `elapsed_seconds` covers all process
