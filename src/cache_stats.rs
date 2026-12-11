@@ -88,6 +88,7 @@ caches! {
     Evaluation => "evaluation_memo", Bytes;
     Closures => "closure_index", Bytes;
     Bindings => "binding_index", Bytes;
+    PowerComparisons => "natural_power_comparisons", Probes;
     Equality => "value_equality", Bytes;
     Values => "value_index", Bytes;
     Cells => "cell_index", Bytes;

@@ -2,6 +2,8 @@
 
 use super::*;
 
+mod powers;
+
 impl<'e, 'w> Kernel<'e, 'w> {
     pub(super) fn let_bit(&self, bit: u64) -> bool {
         self.let_marks
@@ -262,11 +264,16 @@ impl<'e, 'w> Kernel<'e, 'w> {
         if lazy && !self.admit_native_query(v)? {
             return Ok(None);
         }
-        let Some(args) = self.spine_args_opt(spine)? else {
+        let Some((a, c)) = self.natural_arguments(spine) else {
             return Ok(None);
         };
-        let (a, c) = (args[0], args[1]);
-        self.recycle(args)?;
+        if let Some(equality) = pred {
+            let answer = self.compare_power_terms(a, c, equality, lazy)?;
+            cache_event!(PowerComparisons, lookup(answer.is_some()));
+            if let Some(answer) = answer {
+                return self.predicate_answer(answer);
+            }
+        }
         let Some(x) = self.nat_value_in(a, lazy)? else {
             return Ok(None);
         };
@@ -288,15 +295,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
             } else {
                 !order.is_gt()
             };
-            let Some(name) = self.env.natural_predicate_constructor(answer) else {
-                return no();
-            };
-            let bci = self.const_info(name)?;
-            return Ok(Some(self.push(Val::Const {
-                ci: bci,
-                li: 0,
-                spine: 0,
-            })?));
+            return self.predicate_answer(answer);
         };
         // At most 129 machine remainders for u64 Euclid, admitted once.
         if op == crate::check::natural::Operation::Gcd {
