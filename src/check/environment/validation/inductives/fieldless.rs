@@ -817,6 +817,7 @@ impl State {
                                 constructor: name,
                                 rhs: rule.rhs,
                                 num_fields: fields,
+                                inputs: None,
                             },
                         )?;
                     }
@@ -939,8 +940,8 @@ impl State {
                         work.budget,
                     )?;
                     let scope = scope(Some(phase), rec_parameters);
-                    for (i, rule) in rules.iter().enumerate() {
-                        let rhs = s.rhs(work, recursor.name, i)?;
+                    for (i, rule) in rules.iter_mut().enumerate() {
+                        let (rhs, inputs) = s.rhs(work, recursor.name, i)?;
                         work.check_root_scope(rec_parameters, &[rhs])?;
                         s.recheck(work, rhs, i, scope, &self.environment)?;
                         if !scheme::matches(work, rhs, rule.rhs)? {
@@ -963,6 +964,7 @@ impl State {
                             matched = false;
                             break;
                         }
+                        rule.inputs = inputs;
                     }
                     Ok(())
                 })

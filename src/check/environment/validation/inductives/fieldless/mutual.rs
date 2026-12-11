@@ -469,6 +469,7 @@ impl State {
                                     constructor: name,
                                     rhs: rule.rhs,
                                     num_fields: fields,
+                                    inputs: None,
                                 },
                             )?;
                             offset += 1;
@@ -569,13 +570,14 @@ impl State {
                     for (member, family) in request.types.iter().enumerate() {
                         let recursor = &request.recursors[plan.recursors[member] as usize];
                         for _ in list(request.names, family.constructors)? {
-                            let generated = s.rhs(work, recursor.name, offset)?;
+                            let (generated, inputs) = s.rhs(work, recursor.name, offset)?;
                             work.check_root_scope(rec_parameters, &[generated])?;
                             s.recheck(work, generated, offset, scope, &self.environment)?;
                             if !scheme::matches(work, generated, rules[offset].rhs)? {
                                 valid = false;
                                 return Ok(());
                             }
+                            rules[offset].inputs = inputs;
                             offset += 1;
                         }
                     }

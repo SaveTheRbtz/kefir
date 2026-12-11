@@ -388,13 +388,14 @@ impl<'e, 'w> Kernel<'e, 'w> {
             };
         }
         let args = self.spine_args(spine)?;
-        let r = self.iota_args(ci, li, rec, &args, major_at);
+        let r = self.iota_args(ci, li, spine, rec, &args, major_at);
         self.scratch_finish(r, [args])
     }
     fn iota_args(
         &mut self,
         ci: u32,
         li: u32,
+        spine: u32,
         rec: Rec<'e>,
         args: &[u32],
         major_at: usize,
@@ -497,7 +498,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
         let Some((index, rule)) = found else {
             return Ok(None);
         };
-        let Some(cargs) = self.spine_args_opt(cspine)? else {
+        let Some(mut cargs) = self.spine_args_opt(cspine)? else {
             return Ok(None);
         };
         if cargs.len() != (rec.cparams + rule.num_fields) as usize {
@@ -505,6 +506,46 @@ impl<'e, 'w> Kernel<'e, 'w> {
             return Ok(None);
         }
         let res = (|| {
+            if let Some(inputs) = rule.inputs
+                && inputs.minor.get() < rec.common
+                && inputs
+                    .self_field
+                    .is_none_or(|f| rec.nidx == 0 && f.get() <= rule.num_fields)
+            {
+                let extra = &args[major_at + 1..];
+                let extra_slots = extra
+                    .len()
+                    .checked_add(usize::from(inputs.self_field.is_some()))
+                    .ok_or(ResourceError::Counter)?;
+                self.scratch_room(&mut cargs, extra_slots)?;
+                if let Some(field) = inputs.self_field {
+                    // The outer immutable spine already holds the exact common
+                    // arguments. Replace the major by this real constructor
+                    // field and leave the recursive call in neutral form.
+                    let child = cargs[rec.cparams as usize..][field.get() as usize - 1];
+                    self.steps_by(extra.len() as u64 + 1)?;
+                    let mut prefix = spine;
+                    for _ in 0..=extra.len() {
+                        prefix = self.cells[prefix as usize].prev;
+                    }
+                    let ih = self.extend_neutral(
+                        values::NeutralHead::Constant(ci, li),
+                        prefix,
+                        child,
+                        0,
+                    )?;
+                    cargs.push(ih);
+                }
+                cargs.extend_from_slice(extra);
+                let operands = &cargs[rec.cparams as usize..];
+                let minor = args[inputs.minor.get() as usize];
+                return if operands.is_empty() {
+                    self.force(minor)
+                } else {
+                    self.apply_many(minor, operands)
+                }
+                .map(Some);
+            }
             let key = (ci, li, index);
             let rhs = match cache_get!(RuleRhs, self.rule_rhs, &key) {
                 Some(&v) => v,

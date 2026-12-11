@@ -108,6 +108,7 @@ impl Publication {
                         constructor: rule.constructor,
                         rhs: rule.rhs,
                         num_fields: rule.num_fields,
+                        inputs: None,
                     });
                 }
             }

@@ -5,10 +5,18 @@ mod nested;
 pub(super) use nested::RestoredMetadata;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct RuleInputs {
+    pub minor: std::num::NonZeroU32,
+    /// One-based position in the constructor fields of the recursive argument.
+    pub self_field: Option<std::num::NonZeroU32>,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct NullaryRule {
     pub constructor: NameId,
     pub rhs: ExprId,
     pub num_fields: u32,
+    /// Built by the checked RHS generator and published after exact export matching.
+    pub inputs: Option<RuleInputs>,
 }
 pub(crate) struct NullaryMetadata<'a> {
     pub family: NameId,
@@ -82,7 +90,7 @@ const _: () = assert!(size_of::<ConstructorRecord>() == 12);
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(size_of::<RecursorRecord>() == 36);
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(size_of::<NullaryRule>() == 12);
+const _: () = assert!(size_of::<NullaryRule>() == 20);
 
 /// Collected while validating the family result and recursor motive.
 /// Prop-only elimination still admits checked equations in format 3.1.0.
@@ -581,6 +589,6 @@ crate::resource::charged::charged! {
     ConstructorRecord => 12,
     FamilyRecord => 8,
     RecursorRecord => 36,
-    NullaryRule => 12,
+    NullaryRule => 20,
     NullaryMetadata<'_> => 40,
 }
