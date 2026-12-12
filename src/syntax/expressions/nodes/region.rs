@@ -1,9 +1,8 @@
-//! Address-space reservation for renumbered node storage (Linux).
+//! Address-space reservation for node storage (Linux).
 //!
-//! One mapping, created by one `mmap` call, holds every row: permanent
-//! export rows, proof rows and generated rows. It is never replaced or split,
-//! so every row pointer is an offset from the pointer that call returned,
-//! inside the one allocation that call created, until Drop unmaps it.
+//! Streaming extends one anonymous mapping with mremap. The mapping
+//! can move, so every row access starts from the current base. Renumbered
+//! stores reserve their entire range up front and never move.
 //!
 //! Without release the mapping is anonymous. With release it is a private
 //! (copy-on-write) mapping of a sparse file that only this process can reach:
@@ -37,6 +36,7 @@
 //! The constants and signatures below are Linux's generic ABI on x86_64 and
 //! aarch64, except `O_TMPFILE`, which differs between them.
 use super::super::StoredExpression;
+use crate::resource::ResourceError;
 use std::ffi::c_void;
 use std::fs::File;
 use std::os::fd::AsRawFd;
@@ -47,6 +47,7 @@ const PROT_READ_WRITE: i32 = 1 | 2;
 const MAP_PRIVATE: i32 = 0x02;
 const MAP_ANONYMOUS: i32 = 0x20;
 const MAP_NORESERVE: i32 = 0x4000;
+const MREMAP_MAYMOVE: i32 = 1;
 const MADV_DONTNEED: i32 = 4;
 const SC_PAGESIZE: i32 = 30;
 #[cfg(target_arch = "x86_64")]
@@ -63,6 +64,7 @@ const ROW: usize = std::mem::size_of::<StoredExpression>();
 unsafe extern "C" {
     fn mmap(addr: *mut c_void, len: usize, prot: i32, flags: i32, fd: i32, off: i64)
     -> *mut c_void;
+    fn mremap(addr: *mut c_void, old: usize, new: usize, flags: i32, ...) -> *mut c_void;
     fn munmap(addr: *mut c_void, len: usize) -> i32;
     fn madvise(addr: *mut c_void, len: usize, advice: i32) -> i32;
     fn posix_fallocate(fd: i32, offset: i64, len: i64) -> i32;
@@ -98,6 +100,9 @@ pub(in crate::syntax::expressions) fn page_bytes() -> Option<usize> {
 /// A lazily committed, readable and writable mapping of `bytes` bytes at a
 /// kernel-chosen address, anonymous when `fd` is -1.
 fn map(bytes: usize, flags: i32, fd: i32) -> Option<NonNull<u8>> {
+    if bytes > isize::MAX as usize {
+        return None;
+    }
     // SAFETY: a new mapping at a kernel-chosen address touches no existing
     // memory.
     let base = unsafe {
@@ -117,10 +122,9 @@ fn map(bytes: usize, flags: i32, fd: i32) -> Option<NonNull<u8>> {
 }
 
 pub(in crate::syntax::expressions) struct Region {
-    // Invariant: `base` is the pointer returned by the one `mmap` call that
-    // created this readable and writable mapping of `bytes` bytes, which only
-    // Drop unmaps. With `file`, the mapping is a private mapping of it and the
-    // file is at least `bytes` long.
+    // The current base and length are the result of mmap or a successful
+    // mremap. Drop owns the whole range. A file mapping is private and
+    // never grows beyond the file.
     base: NonNull<u8>,
     bytes: usize,
     page: usize,
@@ -195,6 +199,30 @@ impl Region {
             stopped: false,
             file: Some(file),
         })
+    }
+
+    /// Extend the anonymous streaming array without reserving the whole
+    /// profile up front. No row borrows survive an exclusive store borrow.
+    pub(super) fn extend(&mut self, old: usize, rows: usize) -> Result<(), ResourceError> {
+        if self.file.is_some() || old != self.rows() || rows <= old {
+            return Err(ResourceError::Invariant);
+        }
+        let bytes = std::alloc::Layout::array::<StoredExpression>(rows)
+            .map_err(|_| ResourceError::Allocation)?
+            .size();
+        debug_assert!(bytes.is_multiple_of(self.page));
+        // SAFETY: the old range is our entire anonymous mapping. Growth
+        // is by whole chunks, hence whole pages. MAYMOVE lets the kernel
+        // choose a new address. On failure the old range remains valid.
+        let ptr = unsafe { mremap(self.base.as_ptr().cast(), self.bytes, bytes, MREMAP_MAYMOVE) };
+        if ptr as isize == -1 {
+            return Err(ResourceError::Allocation);
+        }
+        // A successful move consumed the old pointer. Even on a system
+        // allowing mappings at zero we must never reuse or unmap it.
+        self.base = NonNull::new(ptr.cast()).unwrap_or_else(|| std::process::abort());
+        self.bytes = bytes;
+        Ok(())
     }
 
     pub(super) fn base(&self) -> NonNull<StoredExpression> {

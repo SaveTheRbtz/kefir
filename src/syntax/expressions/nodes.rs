@@ -1,39 +1,75 @@
-//! Node storage for the expression store.
+//! Grow small stores geometrically. Once a store reaches one 16 MiB
+//! chunk, add whole chunks without copying any of the existing rows.
 //!
-//! Native builds keep one contiguous array ([`native`]): heap-allocated in
-//! streaming mode, or one address-space reservation ([`region`], Linux) in
-//! The renumbered mode. On wasm32 (4 GiB address space, at most 2 GiB per
-//! allocation, memory never returned) one contiguous node vector cannot hold
-//! Mathlib, and regrowing it needs the old and new buffers at once. Wasm builds
-//! therefore keep fixed chunks of `CHUNK` nodes, allocated only when the last one
-//! is full, so growth never copies. Budget charges follow the native vector's
-//! logical capacity (same doubling, copy charge, reserve and release), so both
-//! builds charge identically for this store.
-#[cfg(target_family = "wasm")]
+//! On Linux and 64-bit Windows the OS maps the chunks consecutively,
+//! preserving a single base pointer and direct indexing. Other targets
+//! (including wasm32) index a directory of chunks. All use the same
+//! logical capacity, including when Linux preassigns export slots.
 use super::StoredExpression;
-#[cfg(target_family = "wasm")]
 use crate::resource::{Budget, ResourceError};
 
-#[cfg(not(target_family = "wasm"))]
+const CHUNK: usize = 1 << 20;
+
+#[cfg(any(target_os = "linux", all(windows, target_pointer_width = "64")))]
 mod native;
 #[cfg(target_os = "linux")]
 pub(super) mod region;
-#[cfg(not(target_family = "wasm"))]
+#[cfg(all(windows, target_pointer_width = "64"))]
+mod windows;
+#[cfg(any(target_os = "linux", all(windows, target_pointer_width = "64")))]
 pub(super) use native::{Nodes, grow, has_room};
 
-#[cfg(target_family = "wasm")]
+#[cfg(not(any(target_os = "linux", all(windows, target_pointer_width = "64"))))]
 pub(super) use chunked::{Nodes, grow, has_room};
 
-#[cfg(target_family = "wasm")]
-mod chunked {
-    use super::{Budget, ResourceError, StoredExpression};
+/// Charge the possible copy up to and including the move into the first
+/// chunk. Thereafter only the additional chunks need space and work.
+/// A failed allocation leaves the previous capacity and its charge intact.
+fn grow_capacity(
+    budget: &mut Budget,
+    old: usize,
+    required: usize,
+    allocate: impl FnOnce(usize) -> Result<(), ResourceError>,
+) -> Result<usize, ResourceError> {
+    if required <= old {
+        return Ok(old);
+    }
+    let next = if required < CHUNK {
+        (old * 2).clamp(8, CHUNK).max(required)
+    } else {
+        required
+            .checked_next_multiple_of(CHUNK)
+            .ok_or(ResourceError::Counter)?
+    };
+    let row = crate::resource::charged::bytes::<StoredExpression>() as u64;
+    let copy = if old < CHUNK { old as u64 * row } else { 0 };
+    let added = next - old;
+    let bytes = (added as u64)
+        .checked_mul(row)
+        .and_then(|n| n.checked_add(copy))
+        .ok_or(ResourceError::Counter)?;
+    budget.charge_work(copy + added.div_ceil(CHUNK) as u64)?;
+    budget.reserve(bytes)?;
+    if let Err(error) = allocate(next) {
+        budget.release(bytes)?;
+        return Err(error);
+    }
+    budget.observe(crate::resource::Event::Allocations, 1);
+    budget.release(copy)?;
+    Ok(next)
+}
 
-    const SHIFT: u32 = 20;
-    const CHUNK: usize = 1 << SHIFT;
+#[cfg(any(
+    test,
+    not(any(target_os = "linux", all(windows, target_pointer_width = "64")))
+))]
+#[cfg_attr(test, allow(dead_code))]
+mod chunked {
+    use super::{Budget, CHUNK, ResourceError, StoredExpression};
+
+    const SHIFT: u32 = CHUNK.trailing_zeros();
     const MASK: usize = CHUNK - 1;
 
-    /// Nodes in fixed chunks. `logical` is the capacity a native `Vec` would have
-    /// after the same growth requests; only it is charged.
     #[derive(Default)]
     pub(in crate::syntax::expressions) struct Nodes {
         chunks: Vec<Vec<StoredExpression>>,
@@ -46,22 +82,13 @@ mod chunked {
         pub(in crate::syntax::expressions) fn len(&self) -> usize {
             self.len
         }
-        /// Wasm builds always stream: logical and physical lengths
-        /// are equal.
+        /// Chunked stores always stream, so there are no gaps.
         #[inline(always)]
         pub(in crate::syntax::expressions) fn gap(&self) -> usize {
             0
         }
         /// Unreachable in streaming mode; kept so the export path compiles.
         pub(in crate::syntax::expressions) fn exported(&mut self) {}
-        /// The native-equivalent logical capacity (accounting only).
-        #[allow(dead_code)]
-        pub(in crate::syntax::expressions) fn capacity(&self) -> usize {
-            self.logical
-        }
-        fn physical(&self) -> usize {
-            self.chunks.len() * CHUNK
-        }
         #[inline(always)]
         pub(in crate::syntax::expressions) fn get(
             &self,
@@ -77,26 +104,13 @@ mod chunked {
             // has_room/grow allocated the chunk holding index `len` before any
             // push; a batch reservation may have allocated later chunks too.
             let chunk = &mut self.chunks[self.len >> SHIFT];
-            debug_assert_eq!(chunk.len(), self.len & MASK);
+            // A previous truncation may have left a suffix here.
+            chunk.truncate(self.len & MASK);
             chunk.push(node);
             self.len += 1;
         }
         pub(in crate::syntax::expressions) fn truncate(&mut self, len: usize) {
-            if len >= self.len {
-                return;
-            }
-            let keep = len.div_ceil(CHUNK).max(1).min(self.chunks.len());
-            self.chunks.truncate(keep);
-            if let Some(last) = self.chunks.last_mut() {
-                last.truncate(len - (keep - 1) * CHUNK);
-            }
-            self.len = len;
-        }
-        #[allow(dead_code)]
-        pub(in crate::syntax::expressions) fn iter(
-            &self,
-        ) -> impl Iterator<Item = &StoredExpression> {
-            self.chunks.iter().flatten()
+            self.len = self.len.min(len);
         }
     }
 
@@ -116,55 +130,30 @@ mod chunked {
         }
     }
 
-    /// Whether `required` nodes fit without growing: within the native vector's
-    /// logical capacity, so `grow` charges exactly when native growth would, and
-    /// within the chunks already allocated.
     #[inline(always)]
     pub(in crate::syntax::expressions) fn has_room(nodes: &Nodes, required: usize) -> bool {
-        required <= nodes.logical && required <= nodes.physical()
+        required <= nodes.logical
     }
 
-    /// Charge exactly as `Budget::grow_vec` would for a native vector of logical
-    /// capacity `nodes.logical`, then allocate whole chunks to cover `required`.
     pub(in crate::syntax::expressions) fn grow(
         budget: &mut Budget,
         nodes: &mut Nodes,
         required: usize,
     ) -> Result<(), ResourceError> {
-        if required <= nodes.logical {
-            return allocate(nodes, required);
-        }
-        // Same order and arithmetic as `Budget::grow_vec`: charge the copy, reserve
-        // the new logical bytes, allocate, and on failure release the new bytes and
-        // keep the old logical capacity. Byte counts are u64 so a 32-bit usize
-        // never turns a native charge into a counter overflow.
-        let old = nodes.logical;
-        let capacity = old
-            .checked_mul(2)
-            .ok_or(ResourceError::Counter)?
-            .max(required)
-            .max(8);
-        let item = crate::resource::charged::bytes::<StoredExpression>() as u64;
-        let new_bytes = (capacity as u64)
-            .checked_mul(item)
-            .ok_or(ResourceError::Counter)?;
-        let old_bytes = (old as u64)
-            .checked_mul(item)
-            .ok_or(ResourceError::Counter)?;
-        budget.charge_work(old_bytes.checked_add(1).ok_or(ResourceError::Counter)?)?;
-        budget.reserve(new_bytes)?;
-        if let Err(error) = allocate(nodes, required) {
-            budget.release(new_bytes)?;
-            return Err(error);
-        }
-        budget.observe(crate::resource::Event::Allocations, 1);
-        nodes.logical = capacity;
-        budget.release(old_bytes)
+        let old_chunks = nodes.chunks.len();
+        nodes.logical = super::grow_capacity(budget, nodes.logical, required, |next| {
+            if let Err(error) = allocate(nodes, next) {
+                nodes.chunks.truncate(old_chunks);
+                return Err(error);
+            }
+            Ok(())
+        })?;
+        Ok(())
     }
 
     /// Allocate whole chunks until `required` nodes fit; nothing is charged here.
     fn allocate(nodes: &mut Nodes, required: usize) -> Result<(), ResourceError> {
-        while nodes.physical() < required {
+        while nodes.chunks.len() < required.div_ceil(CHUNK) {
             let mut chunk = Vec::new();
             chunk
                 .try_reserve_exact(CHUNK)
@@ -176,5 +165,92 @@ mod chunked {
             nodes.chunks.push(chunk);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn charge_only_the_next_chunk() {
+        let bytes = CHUNK as u64 * 16;
+        // Model the 32 GiB frontier without allocating the prefix. Give
+        // this append precisely one chunk of remaining storage.
+        let old = 1usize << 31;
+        let mut budget = Budget::new();
+        let limit = crate::resource::profile::MANAGED_LIVE_BYTES;
+        budget.reserve(limit - bytes).unwrap();
+        let next = grow_capacity(&mut budget, old, old + 1, |_| Ok(())).unwrap();
+        assert_eq!(next, old + CHUNK);
+        assert_eq!(budget.snapshot().peak_live_capacity_bytes, limit);
+        assert_eq!(budget.snapshot().work_charged, 1);
+        budget.release(bytes - 1).unwrap();
+        assert_eq!(
+            grow_capacity(&mut budget, next, next + 1, |_| unreachable!()),
+            Err(ResourceError::Storage)
+        );
+    }
+
+    #[test]
+    fn allocation_failure_preserves_old_charge() {
+        for old in [CHUNK / 2, CHUNK] {
+            let mut budget = Budget::new();
+            let bytes = old as u64 * 16;
+            budget.reserve(bytes).unwrap();
+            assert_eq!(
+                grow_capacity(&mut budget, old, old + 1, |_| Err(
+                    ResourceError::Allocation
+                )),
+                Err(ResourceError::Allocation)
+            );
+            assert_eq!(budget.snapshot().live_capacity_bytes, bytes);
+            assert_eq!(
+                budget.snapshot().peak_live_capacity_bytes,
+                bytes + CHUNK as u64 * 16
+            );
+        }
+    }
+
+    // Exercise both physical backends on the same host. Include a bulk
+    // reservation, an actual boundary crossing, rollback and reuse.
+    macro_rules! exercise {
+        ($storage:ident) => {{
+            let mut budget = Budget::new();
+            let mut nodes = $storage::Nodes::default();
+            let row = |header| StoredExpression {
+                header,
+                fields: [1, 2],
+                loose: 0,
+            };
+            $storage::grow(&mut budget, &mut nodes, 1).unwrap();
+            nodes.push(row(23));
+            $storage::grow(&mut budget, &mut nodes, CHUNK).unwrap();
+            #[cfg(windows)]
+            let first = std::ptr::from_ref(&nodes[0]);
+            $storage::grow(&mut budget, &mut nodes, 2 * CHUNK + 1).unwrap();
+            #[cfg(windows)]
+            assert_eq!(first, std::ptr::from_ref(&nodes[0]));
+            assert_eq!(nodes[0].header, 23);
+            assert_eq!(budget.snapshot().live_capacity_bytes, 3 * CHUNK as u64 * 16);
+            for i in 1..=CHUNK {
+                nodes.push(row(i as u32));
+            }
+            assert_eq!(nodes[CHUNK].header, CHUNK as u32);
+            nodes.truncate(CHUNK - 1);
+            assert!(nodes.get(CHUNK - 1).is_none());
+            assert!($storage::has_room(&nodes, 3 * CHUNK));
+            nodes.push(row(99));
+            nodes.push(row(100));
+            assert_eq!(nodes[CHUNK - 1].header, 99);
+            assert_eq!(nodes[CHUNK].header, 100);
+        }};
+    }
+
+    #[test]
+    fn reuse_chunks_across_rollback() {
+        exercise!(chunked);
+        #[cfg(any(target_os = "linux", all(windows, target_pointer_width = "64")))]
+        exercise!(native);
     }
 }
