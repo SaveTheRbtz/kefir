@@ -62,6 +62,27 @@ Could the extra CPU time at width eight come entirely from a slower clock? Fixed
 
 In **each** of four blocks per input, `F` fell and CPI rose. On Mathlib the paired CPI change was **+44.24% [39.26, 49.41]** and on grind **+49.74% [33.79, 67.59]**. The clock model misses even the direction. This is a retrospective check on the same counts. CPI and `F` share the cycles counter. To distinguish changes in memory demand from competition for execution resources, keep the number of competitors fixed and vary what they do. [Per-run counts](evidence/fixed-work-width.csv) · [Bubble-Up on pressure and sensitivity](https://www.cs.virginia.edu/~skadron/Papers/mars_micro2011.pdf)
 
+### Verify the load a controlled experiment delivers
+
+We checked `perf/grind-ring-5` with one proof worker on the i5-10210U. Six blocks covered every order of three conditions, once each. The checker ran alone or alongside seven identical readers, each using 16 KiB (half the L1 data cache) or 16 MiB (the next power of two above twice the 6 MiB shared cache). Each reader warmed a private array, then repeatedly loaded one volatile 64-bit word per 64-byte line in ascending order, wrapping with a mask. All seven signalled readiness before timing. The OS placed the processes on the eight available logical CPUs.
+
+The primary comparison changed only the array size supplied to the readers. The fixed-CPI prediction failed in all six blocks, as did the broader fixed-wait model above. Results below compare large with small arrays using paired log ratios and two-sided 95% Student intervals. The means in physical units are arithmetic.
+
+| Measure | Small | Large | Paired change |
+| --- | ---: | ---: | ---: |
+| Controller reads, all clients (MiB/s) | 3,583 | 17,760 | +428% [264, 666] |
+| Logical CPUs used by the seven readers | 6.43 | 5.58 | −12.9% [−24.7, +0.8] |
+| Checker user instructions (million) | 1,601.95 | 1,602.02 | +0.004% [−0.017, +0.026] |
+| Checker core cycles per reference cycle | 1.370 | 0.592 | −58.6% [−70.3, −42.2] |
+| Checker user cycles per instruction | 1.296 | 2.112 | **+62.6% [47.8, 78.8]** |
+| Checker demand reads served by local DRAM (million) | 2.68 | 5.30 | +99.0% [79.7, 120.2] |
+| Checker cycles stalled with an L3 miss per instruction | 0.259 | 0.699 | +164% [116, 223] |
+| Profiled elapsed time (s) | 0.812 | 3.954 | +377% [265, 522] |
+
+Equal process counts still delivered different CPU service. The result establishes sensitivity to this competing workload. Changing the footprint also changed frequency, cache residency, scheduling and competition between hardware threads. To claim bandwidth saturation in an ordinary run, vary intensity at fixed footprint and read/write mix. Locate the application's traffic and latency on the resulting curve. Then reduce bytes inside an actual check and test the predicted effect on the finish. [Mess measurements and implementation](https://github.com/bsc-mem/Mess) · [Latency and throughput limits](https://travisdowns.github.io/blog/2019/06/11/speed-limits.html)
+
+The first six-event collection missed the 95% coverage floor before completing a block. We split it into two fresh executions per condition, reversing their order in alternate blocks. Both counted user instructions. The primary pass counted cycles, reference cycles and local DRAM demand reads. The other counted L2 fills and `cycle_activity.stalls_l3_miss`. Each ratio uses its own pass. Reader CPU comes from process tick deltas around the primary pass. All 36 executions had 100% reported counter coverage and identical accepted reports, work and capacity. The checker and input hashes match the grind rows in the width study. [Paired observations](evidence/competing-reads.csv) · [Input and binary identities](evidence/fixed-work-width.csv) · [Intel event definitions](https://cdrdv2-public.intel.com/671378/335279-performance-monitoring-events-guide.pdf)
+
 ## Specify the experiment
 
 1. **Define the work.** Use the original input bytes, a fresh checker process per export, the ordinary CLI, the same resource contract and the public expected results. Check the status, diagnostics and first failing declaration. Record any change in charged work or peak managed capacity. Check input hashes. The runner times report comparison and records the subsequent hash-verification time separately. A fresh process can read from the OS page cache. Record the cache state and run order.
