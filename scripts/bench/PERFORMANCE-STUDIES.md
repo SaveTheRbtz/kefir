@@ -220,6 +220,46 @@ The location survey samples retired instructions at four periods. Each observati
 
 </details>
 
+### Can a larger executable explain extra cache traffic?
+
+A miss in the instruction cache can be served by L2. To blame direct code fetches for **additional L2 fills**, look for instruction fetches that also miss L2. A larger working set could instead evict useful data. Or changed code generation might make the stack busier. Each explanation leads to a different edit. [Microflow’s example of a displaced line, simulation preprint](https://arxiv.org/html/2607.13184v2) · [Intel family and model table](https://github.com/intel/perfmon/blob/main/mapfile.csv) · [Event definitions for 06-8E](https://github.com/intel/perfmon/blob/main/SKL/events/skylake_core.json)
+
+We compared `ead5f3a` with an evaluator that retains an empty hash slot across recursive calls. The new executable’s `.text` grew by 112,336 bytes. On Init the evaluator retired 0.737% fewer instructions [0.733, 0.740] and filled 19.50 million more L2 lines [4.20, 34.81]. A separate comparison found 5.32% more L1 instruction-cache tag misses [4.33, 6.31]. Undelivered micro-ops when the backend could accept them changed by −0.61% [−1.73, +0.53].
+
+Before collecting L2 requests, we asked whether extra code misses could explain **half** the extra fills. Measure both events together in fresh pairs. For each pair subtract half the change in fills from the change in code misses. This keeps the covariance between the two counts and avoids dividing by a noisy change. Positive values meet the proposed scale under a model of one extra fill per extra miss. Requests and fills are different events. Prefetching and merged requests can break that model.
+
+| Millions of events per verified check, paired change [95% CI] | Init | Std |
+| --- | ---: | ---: |
+| L2 fills | +10.48 [−1.86, +22.82] | +24.49 [−10.29, +59.26] |
+| Code reads missing L2 | +0.16 [−8.98, +9.31] | +0.71 [−12.24, +13.66] |
+| Change in code misses less half the change in fills | −5.08 [−11.80, +1.65] | **−11.53 [−17.36, −5.71]** |
+| Data reads missing L2 | +0.67 [−1.24, +2.58] | +3.02 [−2.80, +8.84] |
+| Reads for ownership missing L2 | +3.01 [+1.37, +4.65] | +5.66 [+3.57, +7.74] |
+
+On Std both individual intervals include zero, yet the paired contrast rules out the proposed scale in this model. Init remains inconclusive. Both inputs point to a different question. Did the change cause stores to touch more cold lines? Count stores and locate the addresses. A request for ownership alone cannot identify the writer.
+
+**Check the proposed remedy.** Marking fallback insertion `#[cold]` reduced `.text` by 68,608 bytes. On Init it **increased** code reads missing L2 by 19.99 million [14.98, 24.99] and fills by 31.48 million [20.36, 42.61]. In another comparison this smaller layout raised L1 instruction-cache tag misses by 4.80% [4.29, 5.32]. Relaxing forced inlining on the lookup alone reduced `.text` by 63,392 bytes and lowered tag misses by 7.82% [6.83, 8.79]. Neither variant demonstrated fewer cycles. Total code size cannot tell us which instructions execute together.
+
+**Follow the data traffic.** The initial stack reservation in `thunk_general` rose from 248 to 792 bytes. Keeping just the refined-key calculation in its own function reduced it to 216 bytes. Against the original prototype (`reuse`) this reduced reads for ownership missing L2 by 11.86% [10.27, 13.43] on Init and 12.52% [10.64, 14.35] on Std. User cycles fell 1.29% [0.18, 2.39] and 0.84% [0.32, 1.36] respectively.
+
+**Did the stack explain the reversal?** In all six orders of the three builds on Init, direct counts showed 3.6319% more retired stores in the prototype than the parent [3.6317, 3.6321] and a drop of 4.7164% [4.7163, 4.7164] from prototype to revision. Independent sampling put the change in stores close to the stack pointer at +3.60% [−2.17, +9.71] and −6.26% [−10.81, −1.49] respectively. The corresponding changes in nearby *loads missing L2* were +27.1% [−8.7, +77.1] and −10.6% [−38.1, +29.3]. The measured store count reversed. The evidence for cold stack loads is much weaker. The compiler also changed code placement and register allocation.
+
+<details>
+<summary>Check the address evidence and repeat the comparisons</summary>
+
+For [the address experiment](evidence/stack-distance.csv), run `perf record -d --intr-regs=sp` on each Init check with precise user events for retired stores and loads missing L2 (Intel 06-8E event/mask pairs D0/82 and D1/10 in hex). We discarded a throttled trial and increased both periods about fourfold. Verify actual periods and addresses in `perf script -F event,period,addr,iregs`. Check `perf script -D` for lost or throttled records before analysis. The direct event counts use separate `perf stat` runs. [Linux perf record](https://man7.org/linux/man-pages/man1/perf-record.1.html)
+
+Use addresses from SP − 128 through SP + 4095 inclusive. The two wider checks extend the upper limit to 64 KiB and 1 MiB above SP, exclusive. Zero addresses count toward the total samples only. Multiply each sample count by its recorded period within the run. Vary the periods across blocks, keeping them equal within each pair. Estimate uncertainty across the four pairs. Proximity to SP is a proxy for the stack. A precise address does not identify the cause of a cache eviction.
+
+[Raw observations](evidence/cache-fetches.csv) include collection order, executable hashes and PMU event names. Use four blocks per comparison, differences for counts and log ratios for relative changes. Intervals are two-sided 95% Student intervals per contrast. On the Intel i5-10210U we used automatic workers, tuned mimalloc and synthetic native fat-LTO PGO. The shipped revision `c9b4f8d` is `refinement`. To reproduce the `reuse` prototype, change only the annotation on `evaluation_read_key` back to `#[inline]`. Refresh the source inventory for each build. All checks preserved the public outcome and both resource charges. In the CSV, blank event fields indicate a different counter group.
+
+- The screen shows the parent and `reuse` arms of a four-way comparison. The other two arms tested an earlier evaluator and a different way of retaining the key.
+- In the layout panel rotate the starting variant through `reuse`, `cold`, `inline` and `both`, ordering each block by offsets 0, 1, 3, 2. The latter three mark `Exact::insert` cold, switch `probe_source` from `#[inline(always)]` to `#[inline]`, or do both.
+- Use the same design for the outline panel. Start from `reuse`, set `#[inline(never)]` on `evaluation_read_key`, on `source_memo_key` or on both. Inspect the initial stack adjustment with `objdump -Cd`.
+- The delivery and request comparisons run AB, BA, BA, AB.
+
+</details>
+
 ### Test what triggered a limit
 
 On original GRH, speculative universe substitution asked for the next 16-byte expression row at declaration 831,973. The later public result was a storage decline at **829,257**, where ordinary projection inference asked for a row while binding a constructor parameter. A stack from either path correctly identifies one requester. Which explanation predicts both refusals?

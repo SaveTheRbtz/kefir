@@ -74,6 +74,8 @@ Use process-local or thread-local observations where possible. Compare the same 
 
 Give “explains most of the difference” a testable meaning before looking at results. If the claim concerns half an instruction gap, calculate how many instructions disabling the mechanism would have to restore. Compare that threshold with the measured change and allow for uncertainty in *both* quantities. A strategy can win a decisive example while explaining little of the difference on a complete library. Its contribution to wall time needs its own comparison. [Worked strategy intervention](PERFORMANCE-STUDIES.md#test-how-much-of-the-gap-a-strategy-explains)
 
+**Test the difference you care about directly.** When two counts rise and fall together, separate error bars can hide the answer. Suppose extra instruction fetches should explain at least half the extra L2 fills. Collect both counts in each run. Within each pair subtract half the change in fills from the change in fetch misses. Put an interval around that difference. State the assumed conversion between events, then try an edit predicted to reverse the effect. [A case where both counts were uncertain but their difference was informative](PERFORMANCE-STUDIES.md#can-a-larger-executable-explain-extra-cache-traffic)
+
 ## Confirm the endpoint and audit the decision
 
 1. **Preserve correctness and identity.** Record input, source and executable hashes, compiler and flags, effective allocator, worker grant and resource contract. Verify true proofs, nearby false proofs, ordered errors, timeouts and limits. Report work and peak-capacity changes even when verdicts agree. Test the ordinary entry point.
