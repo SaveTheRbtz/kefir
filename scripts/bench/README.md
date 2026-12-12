@@ -18,7 +18,8 @@ improves a fresh full check, see the [performance engineering guide](PERFORMANCE
 ```sh
 python3 scripts/bench/arena.py --checker target/pgo/kefir \
   --exports target/arena-corpus/exports --results target/arena-corpus/results.json \
-  --jobs 4 --events instructions:u,l2_lines_in.all:u,l2_lines_out.non_silent:u \
+  --allow-accounting-changes --jobs 4 \
+  --events instructions:u,l2_lines_in.all:u,l2_lines_out.non_silent:u \
   --output target/arena.json
 ```
 
