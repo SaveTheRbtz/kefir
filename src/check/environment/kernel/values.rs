@@ -589,7 +589,11 @@ impl<'e, 'w> Kernel<'e, 'w> {
         let mut len = self.cells[prev as usize].len;
         len.checked_add(args.len() as u32)
             .ok_or(ResourceError::Counter)?;
-        room(self.b, &mut self.reserved, &mut self.cells, args.len())?;
+        // A run stays within the already charged logical capacity unless
+        // it crosses the next power of two. The root is always present.
+        if end > logical(offset) || end > self.cells.capacity() {
+            room(self.b, &mut self.reserved, &mut self.cells, args.len())?;
+        }
         let mut spine = prev;
         #[allow(
             clippy::explicit_counter_loop,

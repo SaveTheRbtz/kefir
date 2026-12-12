@@ -110,7 +110,7 @@
     "src/check/environment/kernel/source_judgments.rs": "a4fdfc5a23fb0455e3100aa49d12f472b5193dadc1678da11aae84a1cfc3642f",
     "src/check/environment/kernel/source_judgments/open.rs": "5a283e7749441c6abcfaba2bcb882c69dac89c2f0a079dbfae1568544acda2aa",
     "src/check/environment/kernel/table.rs": "a1f5101c49ca80fbbc06ce6a1f3cf8f463b58d5ae5a8415287970c4b50b3f706",
-    "src/check/environment/kernel/values.rs": "fb143030f0c3a37e30311e840761323053ac8082d758571464bdc8dee1d51760",
+    "src/check/environment/kernel/values.rs": "305e651e32279b5a1e602bcb166c9a4ee81dacd5ab6b1282ce852ed3e0027c9b",
     "src/check/environment/native_natural.rs": "1dcddd4effa6d45057d1dafdb9dc2009eba7ca07a62b52a5dfd2f910429d993a",
     "src/check/environment/native_natural/group.rs": "60b14a7cfc8c37afac25b3483af26e97aa8949c4da1b876a8dba3df537c37a7a",
     "src/check/environment/native_natural/manifest.rs": "0ca655c0d2d4ac8352ad3a0f0ca58ed075bcfb0c4a650916fd3af9a00052cf8c",
