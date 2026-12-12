@@ -372,6 +372,29 @@ For PGO, use the matching LLVM profile tools, retain the training recipe, merge 
 
 Recent research offers experiments to reproduce. FerroScope follows Rust abstractions through compiler transformations and measurements across a set of Rust/C programs. Apply that technique to a hot monomorphization and verify the resulting instruction stream on Kefir. Meanwhile, warehouse-scale profiles show how broadly shared code and individual workload behavior can both influence the cost. Sample by library and proof family before extrapolating. [FerroScope preprint](https://arxiv.org/abs/2611.33490) · [Google's warehouse-scale profiles](https://research.google/pubs/profiling-a-warehouse-scale-computer/)
 
+### Would a shorter trace change the proposed rewrite?
+
+**Count sample records before reading the tree.** A cycle profile of the release executable on Init yielded 1,757 records but only 231 with any frames in `perf script`. Separate trials with 8 KiB and 48 KiB DWARF stack captures yielded 199 of 1,724 and 390 of 1,763. Treating those small subsets as representative would require an explanation for the omissions. We switched to Intel last branch records. They retain a limited history, so ask which conclusions depend on its depth. [Linux perf call graph modes](https://github.com/torvalds/linux/blob/master/tools/perf/Documentation/perf-record.txt)
+
+**Change what the analyst sees while holding execution fixed.** On each trace, count the samples with an evaluator frame anywhere. Repeat with the union of evaluation and inference frames, counting each sample once. Recompute both after hiding all but the four frames nearest the sampled instruction.
+
+| Added share of all user-cycle samples when restoring deeper frames, percentage points [95% CI] | Evaluation | Evaluation or inference |
+| --- | ---: | ---: |
+| Init | +0.49 [0.20, 0.78] | +15.83 [14.62, 17.03] |
+| Std | +0.46 [0.33, 0.59] | +16.27 [14.96, 17.58] |
+| All 278 exports | +1.03 [0.83, 1.24] | +17.23 [17.19, 17.27] |
+
+On the full suite, the longer trace showed an evaluation frame in 42.93% of sampled user cycles [42.86, 43.00] and either kind of frame in 86.70% [85.55, 87.86]. None of the 116,240 records was empty. We would still miss much of the second group with a short trace. This changes where we look for a larger improvement. Follow how inference requests evaluation and how comparison demands values. When estimating what a rewrite could save, subtract the work it would still delegate. An ancestor receives credit for every visible descendant in this survey, including work a new implementation might have to keep.
+
+<details>
+<summary>Reproduce the visibility test</summary>
+
+[Raw counts](evidence/profile-depth.csv) come from four Init, four Std and two full-suite runs of the same synthetic-PGO release build on the i5-10210U. Set the recorded period for `perf record -e cycles:u --call-graph lbr`. Read `perf script --no-inline -F period,ip,sym` from the leaf outward. The full runs include the benchmark launcher and all child processes. The input-hash audit follows collection. Use every sample record in the denominator. Local truncation counts raw frame positions, suite truncation skips unknown symbols before counting positions. For each run divide the additional matching records by total records, then form a two-sided Student interval across runs.
+
+Match the final component of symbols containing `kefir::check::environment::kernel`. The evaluation group uses `apply_many`, `delayed_source`, `eval`, `eval_decoded`, `eval_inner`, `eval_memoized`, `force`, `force_recipe`, `probe_source`, `small_application`, `spilled_application` and `thunk_general`. The inference group uses `check_expr`, `check_here`, `check_inner`, `infer`, `infer_arguments`, `infer_inner`, `infer_miss` and `infer_miss_body`. To classify the nearest caller outside the evaluation group, skip unknown and non-Kefir frames. Count `defeq`, `defeq_inner`, `defeq_types`, `defeq_with`, `lazy_delta`, `spines`, `syn_eq`, `unfold_value`, `whnf`, `whnf_after` and `whnf_core` as conversion or reduction. Other callers remain separate. Keep the sets fixed when comparing depths. Inlining, tail calls and finite branch history can hide a source-level caller.
+
+</details>
+
 ### Did the work disappear or change callers?
 
 Suppose a profile suggests that forcing delayed arguments is expensive. One explanation predicts that earlier evaluation avoids repeating the work. Another predicts that the work moves to the ordinary evaluator. Both predict a drop in calls from the forcing path. They disagree about **all** entries to the evaluator. Choose the shared operation before choosing the counter.
