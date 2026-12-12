@@ -27,6 +27,14 @@ except ImportError:
     resource = None
 
 
+# The standard profiles differ only in charging_revision. Keep all limits
+# pinned, including the 16 GiB cap, even in an accounting comparison.
+STANDARD_PROFILES = {
+    17: "sha256:071e4734f38fcfc62fa4b35684892a3b7f0289453ea88a149c481f8409a05ecc",
+    18: "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+}
+
+
 def digest(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
@@ -177,6 +185,10 @@ def check(case, reference, args, events, pool_start, background=False):
         for field in ("build", "specification"):
             actual.pop(field)
             expected.pop(field)
+        profile = actual["resource_profile"]
+        if (args.allow_accounting_changes and profile == STANDARD_PROFILES[18]
+                and expected["resource_profile"] == STANDARD_PROFILES[17]):
+            expected["resource_profile"] = profile
         accounting_changes = {}
         for field in ("work_charged", "peak_live_capacity_bytes"):
             previous = expected["accounting"][field]
@@ -188,7 +200,8 @@ def check(case, reference, args, events, pool_start, background=False):
         if actual != expected:
             raise ValueError(f"{name}: report differs from Arena\nexpected {expected}\nactual {actual}")
         counts, coverage = counters(stat, events) if events else ({}, {})
-    row = dict(name=name, outcome=actual["outcome"], start_seconds=start - pool_start, seconds=seconds, counts=counts,
+    row = dict(name=name, outcome=actual["outcome"], resource_profile=profile,
+                start_seconds=start - pool_start, seconds=seconds, counts=counts,
                 coverage_percent=coverage, accounting_changes=accounting_changes)
     if getattr(args, "cache_stats", False):
         row["cache_stats"] = cache_report(run.stderr)
@@ -275,7 +288,11 @@ def measure(args, cases, refs, events, binary_hash, arena):
     counts = Counter()
     for row in results:
         counts.update(row["counts"])
+    profiles = {row["resource_profile"] for row in results}
+    if len(profiles) != 1:
+        raise ValueError("resource profile changed across exports")
     summary = dict(run_id=uuid4().hex, arena=arena["meta"]["git_revision"], checker_sha256=binary_hash,
+                   resource_profile=profiles.pop(),
                    cases=len(results), jobs=normal + idle, single_pass=args.single_pass, proof_threads=args.proof_threads,
                    elapsed_seconds=elapsed, outcomes=Counter(r["outcome"] for r in results),
                    counts=counts, accounting_changed=sum(bool(r["accounting_changes"]) for r in results),
@@ -413,7 +430,7 @@ def main():
     parser.add_argument("--cache-stats", action="store_true",
                         help="include per-export cache counts and suite totals from a cache-stats build")
     parser.add_argument("--allow-accounting-changes", action="store_true",
-                        help="record differences in charged work and peak capacity")
+                        help="record work and peak changes, including standard charging revision 17 to 18")
     parser.add_argument("--output", type=Path, help="write the summary and per-case counts as JSON")
     args = parser.parse_args()
     if args.proof_threads is not None and args.proof_threads < 1:

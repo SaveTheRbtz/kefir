@@ -20,6 +20,30 @@ def run(seconds, count=100, sha="build"):
 
 
 class VariationTests(unittest.TestCase):
+    def test_accounting_comparison_still_checks_limits_and_verdicts(self):
+        args = SimpleNamespace(exports=Path("."), checker="kefir", single_pass=True,
+                               proof_threads=None, allow_accounting_changes=False)
+        report = dict(build="b", specification="s", outcome="accept",
+                      resource_profile=arena.STANDARD_PROFILES[17],
+                      accounting=dict(work_charged="10", peak_live_capacity_bytes="20"))
+        ref = dict(exit_code=0, stdout=json.dumps(report))
+
+        def check(profile, outcome="accept"):
+            actual = dict(report, resource_profile=profile, outcome=outcome)
+            child = SimpleNamespace(returncode=0, stdout=json.dumps(actual), stderr=b"")
+            with patch.object(arena.subprocess, "run", return_value=child):
+                return arena.check(dict(name="one"), ref, args, [], 0)
+
+        current = arena.STANDARD_PROFILES[18]
+        with self.assertRaisesRegex(ValueError, "report differs"):
+            check(current)
+        args.allow_accounting_changes = True
+        self.assertEqual(check(current)["resource_profile"], current)
+        with self.assertRaisesRegex(ValueError, "report differs"):
+            check("sha256:" + "0" * 64)
+        with self.assertRaisesRegex(ValueError, "report differs"):
+            check(current, "decline")
+
     def test_cpu_service_uses_concurrent_elapsed_time_and_allows_old_reports(self):
         a, b = run(10), run(8)
         a["child_cpu_seconds"] = 40

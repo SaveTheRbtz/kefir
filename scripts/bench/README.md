@@ -6,6 +6,11 @@ including subdirectories such as `perf/`. It checks each exit status and JSON
 report against the published Kefir result. Build and specification digests
 identify the source snapshot and are excluded from comparison. An optional
 accounting mode records each change in charged work or peak managed capacity.
+Use `--allow-accounting-changes` for the current checker against Arena's
+charging revision 17. Revision 18 charges growth of large expression stores
+by the additional chunks. The runner permits this specific profile transition
+by digest, records the observed profile and still checks all other report
+fields. A different memory limit requires its own matching reference.
 
 For choosing experiments, interpreting profiles and deciding whether a change
 improves a fresh full check, see the [performance engineering guide](PERFORMANCE.md).
