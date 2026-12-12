@@ -186,6 +186,24 @@ These four sites are good places to look for avoidable memory requests. The rows
 
 **Price the supporting change.** The original table starts at one hashed slot and walks forward. To keep three full slots in a line, we first changed the home and search order to groups of three. The control stores each group in 60 consecutive bytes. The candidate aligns the same group to 64 bytes. A third variant tests all three lanes together. Each group holds three 16-byte keys and three four-byte answers. Five aligned groups cost exactly as much as sixteen old slots. All variants keep the original growth thresholds and compare full keys. The comparison between groups isolates the combined effects of padding, alignment and address calculation, including the cost of the larger footprint. Comparing the aligned table with the original also includes the cost of grouping. [Vectorized hash tables and experiments](https://github.com/hpides/vectorized-hash-tables)
 
+**Which comparison should guide the next design?** In four order-balanced blocks per library the aligned layout reduced the number of retired loads missing L3 on both inputs relative to the packed groups. A comparison with the original table tells a different story about the size of that benefit.
+
+| Change | Retired loads missing L3 | Demand data reads from local DRAM | L2 fills | User instructions |
+| --- | ---: | ---: | ---: | ---: |
+| Init, packed groups → aligned | −9.45% [−9.68, −9.22] | −11.53% [−12.05, −11.00] | +3.14% [+2.50, +3.79] | +0.11% [+0.106, +0.112] |
+| Init, original → aligned | −0.92% [−3.24, +1.45] | −3.23% [−3.49, −2.97] | +3.22% [+2.83, +3.61] | +0.69% [+0.69, +0.70] |
+| Std, packed groups → aligned | −9.51% [−10.28, −8.72] | −11.09% [−12.77, −9.38] | +2.87% [+1.38, +4.39] | +0.08% [+0.07, +0.08] |
+| Std, original → aligned | −1.77% [−2.31, −1.23] | −3.07% [−4.09, −2.04] | +3.89% [+2.72, +5.06] | +0.78% [+0.78, +0.79] |
+| All 278, original → aligned | −1.97% [−6.27, +2.52] | −3.32% [−3.89, −2.75] | +3.96% [+3.44, +4.49] | +0.94% [+0.94, +0.95] |
+
+Most of the local saving recovered the cost of introducing groups. On Std, the packed groups alone **added** 8.55% [7.97, 9.13] to the original retired load miss count. On the full suite, the two pairs counting retired loads missing L3 allow both the four-percent forecast and zero. Demand reads came down more clearly. Counting a different event cannot resolve the forecast.
+
+**Did the complete design pay off?** Across all four full pairs under counters, elapsed time went from 149.78 to 153.35 s, +2.38% [+0.19, +4.62]. Child CPU service rose 1.64% [1.29, 1.99]. Every verdict, work count and peak charge matched. The socket read rate fell 2.31% [0.60, 3.99], while total socket reads changed by +0.02% [−1.82, +1.89]. Almost the entire fall in the measured rate follows from taking longer. We kept the original layout. The results leave open how much of the added service came from instructions, L2 traffic or another cost.
+
+**Can we get the saving without paying for groups?** A [second experiment](evidence/lookup-tails.csv) preserved the original probe order. Three key words and the result fit in a 16-byte row. Moving the fourth word to a separate array (`tail`) raised demand reads by 4.43% [3.54, 5.33] on Init and 4.05% [3.28, 4.82] on Std. A flag can encode a zero fourth word (`zero`). Another flag lets the fourth word take the place of a known second word, `2 << 30` (`fold`). With both flags, Std demand reads changed by −0.65% [−1.47, +0.17] against the original and L2 fills rose 5.22% [3.54, 6.93]. An aligned first read alone tells us little about the cost of obtaining a complete answer.
+
+The [group comparisons](evidence/lookup-layout.csv) identify the original as `base`, 60-byte groups as `cross`, aligned groups as `line` and simultaneous comparisons as `lanes`. Each group's home was `floor(5 × original_home / 16)` with cyclic linear search. Each local experiment ran in the orders ABDC, BCAD, CDBA and DACB, with A through D in the order listed for that experiment and A always the original. Full blocks ran CA, AC, AC and CA. The last two replaced dirty L2 evictions with `mem_load_retired.l3_miss:u` to test the forecast directly. Only full runs included socket counters. Use the ratio within each block, form a two-sided 95% Student interval over log ratios and transform back. The intervals describe individual comparisons.
+
 <details>
 <summary>Reproduce the profile shares</summary>
 
