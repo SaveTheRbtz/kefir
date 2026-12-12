@@ -197,12 +197,20 @@ impl<'e, 'w> Kernel<'e, 'w> {
     #[inline]
     pub(super) fn env_at(&mut self, mut env: u32, mut i: u32) -> R<EnvNode> {
         self.steps_by(u64::from(i) + 1)?;
-        while i > 0 {
+        // The root is its own parent. Crossing it within a group therefore
+        // leaves the same zero cursor for the next check. Keep the group
+        // bounded so an invalid index never walks the whole claimed distance.
+        while i >= 4 {
             if env == 0 {
                 return no();
             }
+            for _ in 0..4 {
+                env = self.envs[env as usize].parent;
+            }
+            i -= 4;
+        }
+        for _ in 0..i {
             env = self.envs[env as usize].parent;
-            i -= 1;
         }
         if env == 0 {
             return no();

@@ -100,3 +100,57 @@ fn weakening_preserves_distinct_dependent_arguments_at_the_rank_cutoff() {
         }
     }
 }
+
+#[test]
+fn bound_reads_distinguish_the_oldest_binder_from_its_neighbors() {
+    use std::fmt::Write;
+
+    // Give only the outermost argument type D. The inner arguments all
+    // have type P. Going one step further overshoots the root.
+    // Distances 4 and 8 start new groups and 1..=9 covers all tails.
+    let prefix = INPUT.split_once(r#"{"ie":17,"lam""#).unwrap().0;
+    for distance in 1..=9 {
+        for offset in [distance - 1, distance, distance + 1] {
+            let mut input = prefix
+                .replace("INDEX", "5")
+                .replace(r#""bvar":1"#, &format!(r#""bvar":{offset}"#));
+            let (mut value, mut ty) = (16, 3);
+            for i in 0..=distance {
+                let domain = if i == distance { 2 } else { 3 };
+                let id = 17 + i * 2;
+                for (tag, ie, body) in [("lam", id, value), ("forallE", id + 1, ty)] {
+                    writeln!(
+                        input,
+                        "{}",
+                        serde_json::json!({"ie": ie, (tag): {
+                            "binderInfo":"default", "name":0, "type":domain, "body":body
+                        }})
+                    )
+                    .unwrap();
+                }
+                (value, ty) = (id, id + 1);
+            }
+            writeln!(
+                input,
+                "{}",
+                serde_json::json!({"thm": {
+                    "all":[6], "levelParams":[], "name":6, "type":ty, "value":value
+                }})
+            )
+            .unwrap();
+            let expected = if offset == distance {
+                Outcome::Accept
+            } else {
+                Outcome::Reject
+            };
+            let mut report = Vec::new();
+            let actual = Run::new(false).check(&mut Cursor::new(input), &mut report);
+            assert_eq!(
+                actual,
+                expected,
+                "distance={distance}, offset={offset}: {}",
+                String::from_utf8_lossy(&report)
+            );
+        }
+    }
+}
