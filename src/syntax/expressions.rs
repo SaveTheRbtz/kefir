@@ -209,8 +209,9 @@ impl StoredExpression {
         }
     }
     // Only applications lack a third operand. Their ordinal records the cost
-    // of traversing the tree, counting a shared child once per incoming edge.
-    // The escape bit records any bound variable in function position.
+    // of building the neutral prefix, counting shared children per incoming
+    // edge. A suspended child or captured binder costs one unit. The escape
+    // bit records bound variables in function position within that prefix.
     const MAX_NEUTRAL_COST: u32 = STORED_ORDINAL_MASK >> STORED_ORDINAL_SHIFT;
     const BOUND_HEAD: u32 = Self::MAX_NEUTRAL_COST + 1;
     const UNKNOWN_HEAD: u32 = Self::BOUND_HEAD << 1;
@@ -229,6 +230,10 @@ impl StoredExpression {
                         0
                     }
             }
+            // A zero-ordinal application stays lazy in thunk_general.
+            // Lambdas and Pis capture the substitution without evaluating
+            // their bodies. Only arguments can stop the walk this way.
+            3..=5 if argument => 1,
             _ => Self::UNKNOWN_HEAD,
         }
     }
@@ -1671,6 +1676,28 @@ mod neutral_shape_tests {
     }
 
     #[test]
+    fn neutral_prefix_stops_at_a_lazy_argument() {
+        let constant = node(6);
+        // Once a child overflows the cost field it must stay suspended,
+        // even when an enclosing application has room for the child itself.
+        let full = node(3 | STORED_ORDINAL_MASK);
+        let lazy = node(3 | full.neutral_application_bits(constant));
+        assert_eq!(lazy.header, 3);
+        for arg in [lazy, node(4), node(5)] {
+            assert_eq!(
+                constant.neutral_application_bits(arg),
+                2 << STORED_ORDINAL_SHIFT
+            );
+            assert_eq!(arg.neutral_application_bits(constant), 0);
+            assert_eq!(
+                node(0).neutral_application_bits(arg),
+                STORED_ESCAPE | (2 << STORED_ORDINAL_SHIFT)
+            );
+            assert_eq!(full.neutral_application_bits(arg), 0);
+        }
+    }
+
+    #[test]
     fn neutral_applications_count_shared_children_and_bound_heads() {
         let constant = node(6);
         let bound = node(0);
@@ -1684,7 +1711,6 @@ mod neutral_shape_tests {
             STORED_ESCAPE | (1 << STORED_ORDINAL_SHIFT)
         );
         assert_eq!(lambda.neutral_application_bits(constant), 0);
-        assert_eq!(constant.neutral_application_bits(lambda), 0);
         let mut shared = constant;
         for cost in [1, 3, 7, 15] {
             let bits = shared.neutral_application_bits(shared);

@@ -250,7 +250,7 @@
     "src/resource/wasm_layout.rs": "4188311e5f050b302f49d7a5ff1233a28ffa212eb3396171b153dc45e7481398",
     "src/run.rs": "ca87eeb50291713b8c74ac9a14746de04c0c975fdf5a6269f24cc260f08a1cfa",
     "src/run/parallelism.rs": "fa28fcaa175e47aef2191dc2dda56f4156912df31144b265ff42a10b8d7a9016",
-    "src/syntax/expressions.rs": "ae34b0ab5a8d19f459706d66c9f676fb7fdea5fabc101dc43718c13e5b6f5d4b",
+    "src/syntax/expressions.rs": "ea86ad8d95976753b0c9ee1e27a9a2b1fa8fcda9f3301da589865414474a90f1",
     "src/syntax/expressions/binding.rs": "509740b718c46eed5a1af07edc67012036b48a7037a408bf9b614f3d11456b90",
     "src/syntax/expressions/binding/plan.rs": "ab95e7c3591fc817dc5ad70069d32caed94c6865202a4b1d2636aa8c7a1c3903",
     "src/syntax/expressions/nodes.rs": "93e7cca74d2d03be3473d4625dc2d263a908cc014b8e14c513eefa6dfd6e8c5e",
