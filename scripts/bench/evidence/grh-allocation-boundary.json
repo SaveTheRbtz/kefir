@@ -38,7 +38,12 @@
       "src/syntax/expressions/nodes/native.rs:236 (Windows zero-gap grow)",
       "src/resource/mod.rs:641-652 (copy-work charge, reserve new, allocate, release old)",
       "src/resource/mod.rs:486 (pre-allocation ceiling)"
-    ]
+    ],
+    "requesting_frames": {
+      "with_expression_substitution": "src/syntax/levels/helpers/substitution/expressions.rs:109",
+      "with_universe_substitution_mode": "src/syntax/levels/helpers/substitution/expressions.rs:80",
+      "delta_step_with_cache": "src/check/environment/constant_use.rs:508"
+    }
   },
   "linux_component_replay": {
     "checker_source": "1595604a1a16c4a2d7d932b5422d6b867a0ca184",
@@ -101,5 +106,127 @@
     ],
     "procedure": "Initialize Budget with the recorded live, peak and work counters and request old_rows + 1 charged 16-byte rows through Budget::grow_logical. Count entries to the allocation callback. The original ledger arm uses the Windows numbers and reads no proof data. In the three small controls the old store has 128 rows and another 128 bytes of live capacity. At the limit the callback grows an actual Vec. In the allocator_declines control the callback returns an injected Allocation failure."
   },
-  "interpretation": "The Windows ledger refused the reservation before allocation. The hypothetical post-release capacity assumes successful growth with every other charge fixed. The snapshots do not identify how many rows have equivalent contents or whether the checker would finish with another storage representation."
+  "interpretation": "The Windows ledger refused the reservation before allocation. The hypothetical post-release capacity assumes successful growth with every other charge fixed. The snapshots do not identify how many rows have equivalent contents or whether the checker would finish with another storage representation.",
+  "windows_public_result": {
+    "run_receipt_sha256": "f0938091d99207bd48a3f7bfb8105999a3679d3546b4619a481131fd43d4e6f4",
+    "terminal_trace_sha256": "3acb91074650a9dfbfa7cf1d80e6aea19da6e4381efca4b7547e1fcc2cd55f28",
+    "checker_sha256": "8a7d84f0c2b62191c19202da950f57e5a428a5f40323bac02f20691a2c4ffb39",
+    "symbols_sha256": "73bd24c5c6deddfd0167cac74657affead98e57657c01761439050fbdf1a26f6",
+    "source_inventory_sha256": "6362549b140bd54d1e38ed5db28c7bc1fbeb3ab0ce20865a42272d2d1a540dd4",
+    "original_input_sha256": "5ea74b912147c5c93cc2b6d70cc727cf908df2f62ac6a20480a3fa02f6be244e",
+    "original_input_bytes": 61570595788,
+    "observations": 1,
+    "wall_seconds": 19341.7085494,
+    "process_cpu_seconds": 25517.828125,
+    "observed_peak_working_set_bytes": 48883884032,
+    "exit": 2,
+    "report": {
+      "protocol": "kefir-result-1",
+      "outcome": "decline",
+      "code": "resource.storage",
+      "specification": "sha256:cec2f04f920a3a3a725120038cd54f5aad3e7401a797cb88f810355bc5632612",
+      "build": "sha256:053217f62d6455f8266f4f89cf6099068acbda7eeecf9cfa615fc7448d96bdf3",
+      "resource_profile": "sha256:ef450a3b901fb182140915b39cdf85707e2abd9753c699e48a8990120640b6ea",
+      "checked_declarations": "829256",
+      "accounting": {
+        "input_bytes": "30353642635",
+        "records": "536817385",
+        "work_charged": "2508397110945",
+        "peak_live_capacity_bytes": "54047694187"
+      },
+      "declaration_kind": "thm",
+      "location": {
+        "record": "536817385",
+        "declaration": "829257"
+      },
+      "detail": "not_requested"
+    },
+    "frames": {
+      "projection_telescope": "src/decode/primitive_decode/ordinary_session/inference/projection.rs:30",
+      "bind_inner": "src/syntax/expressions/binding.rs:609",
+      "append_app": "src/syntax/expressions.rs:1361",
+      "grow": "src/syntax/expressions/nodes/native.rs:236",
+      "grow_logical": "src/resource/mod.rs:645"
+    },
+    "retained_rows": 2147483648,
+    "old_capacity_bytes": 34359738368,
+    "replacement_request_bytes": 68719476736,
+    "other_live_bytes": 3252603307,
+    "limit_bytes": 103079215104,
+    "public_ledger_revision": 17,
+    "live_row_sample": {
+      "method": "32 fixed, regularly spaced disjoint windows of 8,192 live rows in the latest quarter of the store, in one snapshot before the public denial. The application key is the pair of exact live child IDs.",
+      "rows_examined": 262144,
+      "app_rows": 229030,
+      "unique_app_child_pairs": 215877,
+      "duplicate_app_child_pairs": 13153,
+      "fraction_of_sampled_apps_repeating_a_sampled_pair": 0.05742915775225953,
+      "limits": "The sampling design establishes exact repetitions within these windows. Total repeat density, the net cost of lookup and the eventual verdict require separate measurements."
+    }
+  },
+  "windows_projection_intervention": {
+    "original_declaration": 829257,
+    "closure_declaration": 66732,
+    "closure_bytes": 529037919,
+    "positive_sha256": "5fa8197a5df4bd82c22538816a621797dc6c3dd33f589469248b2ea7ec513751",
+    "negative_sha256": "8dc3a083c0b9106c42ec48524daa1d2bd5cafdeea9a90775f929ce169d8dc785",
+    "negative_mutation": "Original theorem type substituted for its proof. All earlier bytes and all other fields of its final declaration are identical.",
+    "source_shape_nodes": {
+      "post_parameter_telescope": 1859,
+      "selected_field_type": 5
+    },
+    "trace_and_input_receipts_sha256": {
+      "grh-matched-829257.json": "4f81a077e0f4df4ea6879a15808b2f226c5a31229dd8f92ca59d75f93cd428b2",
+      "native-sites-summary.json": "d122a02b0da7edebf863fd67a12ee99d807f3f13b2508ce46f29ab936fcf766e",
+      "grh-projection-829257-field-footprint.json": "9208ad291b25fc9d714695a78d88911f361894d1e931013f9a457de29b083d49",
+      "bounded.json": "860aeaad422336bd93769e67f81d4f9aefaba3a764dd2bd8abf63b64876777bf"
+    },
+    "runs": [
+      {
+        "arm": "control96",
+        "input": "valid",
+        "checker_sha256": "7765fb36b360da14ae081edfa656e7cce12bb73dd0939a212cd6858298116d4d",
+        "run_receipt_sha256": "a61a5f5c9ad6a7c4a4f6b24568db7ec5a7149468302c0b2ec56932da9d5b5961",
+        "public_code": "internal.allocation",
+        "exit": 3,
+        "allocation_callers": [
+          "projection_telescope"
+        ]
+      },
+      {
+        "arm": "control96",
+        "input": "wrong",
+        "checker_sha256": "7765fb36b360da14ae081edfa656e7cce12bb73dd0939a212cd6858298116d4d",
+        "run_receipt_sha256": "34ad7172f9ff2ec796a25231d938d310989b5832ad3040759516628c631200da",
+        "public_code": "checking.failed",
+        "exit": 1
+      },
+      {
+        "arm": "projection96",
+        "input": "valid",
+        "checker_sha256": "8c1ab963fdff2beff53cd12336113363d65a44d4aa03d12bf65afd61c51802c2",
+        "run_receipt_sha256": "d563037e9f1d4b018a373149cc819b78b75a830cbb976d8a7775cf80a9933038",
+        "public_code": "internal.allocation",
+        "exit": 3,
+        "allocation_callers": [
+          "bind_head",
+          "bind_terminal",
+          "readback"
+        ]
+      },
+      {
+        "arm": "projection96",
+        "input": "wrong",
+        "checker_sha256": "8c1ab963fdff2beff53cd12336113363d65a44d4aa03d12bf65afd61c51802c2",
+        "run_receipt_sha256": "0a3f33f7483a37b528ac3eb327138864a7a19fe23fe530204c44be7f60ab2fae",
+        "public_code": "checking.failed",
+        "exit": 1
+      }
+    ],
+    "checker_limit_bytes": 103079215104,
+    "windows_job_limit_bytes": 2147483648,
+    "existing_row_storage_bytes": 1073741824,
+    "requested_replacement_bytes": 2147483648,
+    "observation": "Each checker returned an operating-system allocation failure on the authentic theorem closure. Each rejected the wrong proof at the final declaration."
+  }
 }

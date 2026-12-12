@@ -116,9 +116,24 @@ On Intel, apply Top-Down Microarchitecture Analysis to the hot phase. Split pipe
 
 Distinguish event counts, bytes and rates. L2 fills and writebacks measure line traffic at that level. Use the documented line size and event semantics to convert to bytes. The runner's Intel memory-controller read/write events report MiB directly. Divide those totals by elapsed time and 1,024 for GiB/s. They include other socket users. Record per-process instructions, simultaneous high-water RSS and checker-charged capacity independently. For a bandwidth hypothesis, estimate operations per transferred byte and compare the implied rate with the machine's sustainable bandwidth for a similar access pattern. [Roofline model](https://www2.eecs.berkeley.edu/Pubs/TechRpts/2008/EECS-2008-134.html) · [Linux perf stat](https://man7.org/linux/man-pages/man1/perf-stat.1.html)
 
-Check where the counter advances relative to the work. On original GRH, appending one 16-byte expression row charged **34,359,738,369 work units** for a possible copy. Replacing a 32 GiB array with a 64 GiB array would briefly have required 99.28 GiB of charged capacity and settled at 67.28 GiB. The 96 GiB budget refused the reservation before calling the allocator. In a small replay, budgets one byte apart produced identical work charges but different allocator call counts. This explains that refusal. Determining why the array accumulated so many rows requires following their identities and lifetimes. [Original event, arithmetic and four replay controls](evidence/grh-allocation-boundary.json)
-
 For a shared hardware counter, measure an adjacent window without the checker and identify other clients where the PMU permits. With the ordinary Intel Init check, the paired controller read rate rose by 8,068 MiB/s [6,128, 10,009] and the write rate by 2,947 MiB/s [2,220, 3,674]. CPU-client requests rose in the same windows. The graphics and I/O client differences included zero. These four pairs describe traffic on this host. A claim about saturation also needs its sustainable rate and the throughput response to changing the demand. [Raw controller totals, durations and host CPU ticks](evidence/controller-clients.csv)
+
+### Test what triggered a limit
+
+On original GRH, speculative universe substitution asked for the next 16-byte expression row at declaration 831,973. The later public result was a storage decline at **829,257**, where ordinary projection inference asked for a row while binding a constructor parameter. A stack from either path correctly identifies one requester. Which explanation predicts both refusals?
+
+| Charged capacity at the append | Speculative check | Public decline |
+| --- | ---: | ---: |
+| Old array retained during growth | 32 GiB | 32 GiB |
+| Replacement requested | 64 GiB | 64 GiB |
+| Other live capacity | 3,522,876,431 B | 3,252,603,307 B |
+| Limit | 96 GiB | 96 GiB |
+
+The old and new arrays alone exactly filled the budget. Any positive charge for other live objects made the append impossible under this rule. The ledger charged **34,359,738,369 work units** for a potential copy before testing the limit. In a small replay, budgets one byte apart produced the same work charge and different allocator call counts. Changing the physical allocator while preserving this ledger would reproduce the refusal. Avoiding the append and changing the published charging rule are different interventions with different correctness obligations. [Both symbolized events, the public report and replay controls](evidence/grh-allocation-boundary.json)
+
+What happens if we remove one caller's work? We extracted declaration 829,257 with its dependencies. Its selected field type spans five source nodes. The constructor telescope after the parameter spans 1,859. A candidate instantiated just the selected field type. In a separate Windows experiment with a 2 GiB job limit, the original checker's failing allocation came from projection inference. The candidate's came from reading back a normalized term. Both requested the same 2 GiB replacement, and both rejected a false proof at the same declaration. Removing work on the first path exposed another path to the same limit. The operating-system allocation failure in this smaller experiment and the full proof's 96 GiB ledger refusal occurred at different boundaries. [Matched input, allocation stacks and all four outcomes](evidence/grh-allocation-boundary.json)
+
+Why did the checker reach this size? Before the public refusal, 32 regularly spaced windows of the live store contained 229,030 application rows and 215,877 distinct pairs of child IDs. That establishes repeated constructors in those windows. Their deterministic placement leaves the total number of reusable rows unknown. To test a sharing policy, follow admissions, exact matches and lifetimes across the growing store. Then measure whether it avoids the boundary on the original proof and what each lookup costs on proofs that already finish. The original decline took 19,341.7 seconds in one run. Its elapsed variability and the result after a representation change remain open. [Live-row sample and run identity](evidence/grh-allocation-boundary.json)
 
 ## Choose changes from their cost model
 
