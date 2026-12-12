@@ -219,6 +219,20 @@ Plan the decision before running. For a cheap screen, four pairs and a semantic 
 
 For the minute target, publish the individual fresh absolute times, a 95% interval for the mean and the complete verdict counts on a confirmation series. Report the first observed sub-minute run separately from the evidence for typical completion under 60 s. Check the ordinary endpoint without sampling overhead. On Windows, record the original input hashes, verdicts, exact build/resource profile, time, CPU service and memory. For a proof still in progress, report its last observed declaration and elapsed time. An accepted entire export is a distinct milestone.
 
+### Audit the screen against a simple forecast
+
+Suppose the first pair retires 1% fewer instructions. Predicting a 1% faster finish assumes that instructions per second across the whole suite stay constant. How well would that rule have forecast the second pair? Use the ratio of candidate to parent in each pair. Score a forecast `p` against the observed elapsed ratio `r` by `100 × |log(p / r)|`. This loss gives reciprocal errors equal weight. Each of the 38 archived comparisons contributes one score. [Observations for both pairs](evidence/arena-repeatability.csv) · [Hyndman on testing genuine forecasts](https://robjhyndman.com/papers/forecast-accuracy.pdf)
+
+| Forecast for the second elapsed ratio | Mean absolute log error × 100 | Paired excess error over predicting equal times |
+| --- | ---: | ---: |
+| Equal times | 2.84 [1.93, 4.31] | 0 |
+| First pair's instruction ratio | 2.72 [2.06, 3.52] | −0.12 [−1.39, +0.51] |
+| First pair's elapsed ratio | 5.95 [4.22, 7.46] | +3.11 [+0.33, +5.24] |
+
+Twenty-one of the 38 elapsed comparisons reversed direction between pairs. All first pairs had the parent first. Several candidates shared the same parent observations. The brackets are 95% percentile intervals over 10,000 resamples of the 11 parent executables as groups (seed 4868027). They describe sensitivity to which parent groups are represented. The archive contains selected experiments and cannot establish accuracy for future candidates or isolate the cause of the reversals. A timing forecast that succeeds would still leave open *which change in the program* produced that finish. [Forecast evaluation pitfalls](https://pmc.ncbi.nlm.nih.gov/articles/PMC9718476/)
+
+We reserved the second ordinary four-build Arena block to check this prospectively. For two frozen executables, we predicted elapsed ratios of 0.996214 and 0.996404 from two earlier PMU pairs. The competing forecast is 1 for both. Score both rules on the same unprofiled parent and candidate runs, including a loss if an edit finishes later. The first ordinary block had already started when we wrote these forecasts. [Frozen predictions, executable hashes and source runs](evidence/arena-screen-forecasts.csv)
+
 ## Test whether the explanation travels
 
 Before collecting confirmation, freeze the source, binary, input set and predicted mechanism. Write what should persist across inputs and what should vary with proof depth, sharing, lifetime or memory pressure. Repeating Arena estimates repeatability on those same 278 exports. The original GRH and Navier–Stokes runs test another workload on another platform. If results on either family guided the design, disclose that history. Fresh observations on it can still refute a prediction. Reserve a previously unused family for a claim about unseen proofs. [Dwork et al. on adaptive reuse of validation data](https://arxiv.org/abs/1506.02629) · [Mühlbauer et al. on workload and configuration interactions](https://www.se.cs.uni-saarland.de/publications/docs/MSK%2B23.pdf)
