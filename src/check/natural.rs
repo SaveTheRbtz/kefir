@@ -5,7 +5,9 @@ use num_bigint::BigUint;
 
 mod arithmetic;
 mod plans;
-pub(crate) use arithmetic::{BinaryNat, Operation, arithmetic, binary_arithmetic, parse_binary};
+pub(crate) use arithmetic::{
+    BinaryNat, Operation, arithmetic, binary_arithmetic, modular_powers, parse_binary,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Error {

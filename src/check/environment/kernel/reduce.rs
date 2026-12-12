@@ -2,6 +2,7 @@
 
 use super::*;
 
+mod modular;
 mod powers;
 
 impl<'e, 'w> Kernel<'e, 'w> {
@@ -267,6 +268,11 @@ impl<'e, 'w> Kernel<'e, 'w> {
         let Some((a, c)) = self.natural_arguments(spine) else {
             return Ok(None);
         };
+        if op == Some(Operation::Mod)
+            && let Some(result) = self.reduce_modular_powers(a, c, lazy)?
+        {
+            return Ok(Some(result));
+        }
         if let Some(equality) = pred {
             let answer = self.compare_power_terms(a, c, equality, lazy)?;
             cache_event!(PowerComparisons, lookup(answer.is_some()));

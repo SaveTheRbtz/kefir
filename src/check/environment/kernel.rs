@@ -663,6 +663,7 @@ pub(crate) struct Kernel<'e, 'w> {
     env_lossy: Lossy<EnvKey, u32>,
     // Original lambda root and its exact application, valid only in this
     // eligible attempt with the supplier's ordered universe parameters.
+    probing_modular_shape: bool,
     equation_body: Option<(ExprId, ExprId)>,
     // Committed definition's original Pi root and terminal application. Valid
     // only in this attempt after checking the issuer's kind, scope and formals.
@@ -846,6 +847,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
             env_index: a.env_index,
             env_lossy: a.env_lossy,
             body_probe: OriginalBodyProbe::Inactive,
+            probing_modular_shape: false,
             equation_body: None,
             equation_carrier: None,
             source_judgments: None,

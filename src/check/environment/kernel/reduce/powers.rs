@@ -26,12 +26,12 @@ impl<'e, 'w> Kernel<'e, 'w> {
     // Expose ordinary forwarding definitions and projections through the same
     // checked reductions as whnf. Stop at arithmetic before it builds a literal.
     // The only source of arithmetic authority is the committed kernel descriptor.
-    fn power_application(
+    pub(super) fn arithmetic_application(
         &mut self,
         mut value: u32,
         allow_successor: bool,
         lazy: bool,
-    ) -> R<Option<(u32, u32, bool)>> {
+    ) -> R<Option<(Operation, u32, u32, bool)>> {
         let mut successor = false;
         loop {
             self.step()?;
@@ -46,12 +46,9 @@ impl<'e, 'w> Kernel<'e, 'w> {
                     if len == 2
                         && let Some(op) = self.natop(ci)?
                     {
-                        return Ok(if op == Operation::Pow {
-                            self.natural_arguments(spine)
-                                .map(|(a, b)| (a, b, successor))
-                        } else {
-                            None
-                        });
+                        return Ok(self
+                            .natural_arguments(spine)
+                            .map(|(a, b)| (op, a, b, successor)));
                     }
                     if allow_successor
                         && !successor
@@ -72,6 +69,17 @@ impl<'e, 'w> Kernel<'e, 'w> {
                 _ => return Ok(None),
             }
         }
+    }
+
+    fn power_application(
+        &mut self,
+        value: u32,
+        allow_successor: bool,
+        lazy: bool,
+    ) -> R<Option<(u32, u32, bool)>> {
+        Ok(self
+            .arithmetic_application(value, allow_successor, lazy)?
+            .and_then(|(op, a, b, successor)| (op == Operation::Pow).then_some((a, b, successor))))
     }
 
     fn word_operand(&mut self, v: u32, lazy: bool) -> R<Option<u64>> {

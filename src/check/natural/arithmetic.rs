@@ -1,6 +1,9 @@
 //! Exact BigUint arithmetic with coarse size-dependent admission.
 use super::*;
 
+mod modular;
+pub(crate) use modular::modular_powers;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Operation {
     Add,
