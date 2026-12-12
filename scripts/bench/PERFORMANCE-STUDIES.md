@@ -418,6 +418,34 @@ Before counting on full Std we predicted that the net saving in evaluations woul
 
 [Counts for all four configurations on four inputs](evidence/evaluation-routes.csv) come from two matching observations per cell. Starting from the grouped binding walk, independently enable the zero-ordinal application and binder cases in [`neutral_operand`](../../src/syntax/expressions.rs). Use `-C instrument-coverage`, one proof worker, `--single-pass` and the Arena axiom policy. Read function counts and the exact call and return regions from `llvm-cov export` with matching LLVM tools. Reconcile both identities on every run and verify the verdicts against the ordinary executable. Retries count each time. The repeats check deterministic counts. The separate ordinary release comparison across 278 exports gave −0.56% elapsed [−5.31, +4.44] in two reversed pairs. The time saving remains uncertain. [Rust coverage](https://doc.rust-lang.org/rustc/instrument-coverage.html) · [How rustc maps counters to source regions](https://rustc-dev-guide.rust-lang.org/llvm-coverage-instrumentation.html)
 
+### What happens if we put the work back?
+
+Looking up a result before decoding its operands saved instructions. Should we look for more validation to skip, or simplify the callers around other lookups? Skipping repeated validation and avoiding the general lookup path both predict a cheaper hit. They disagree about how much of the saving should return when we put validation back. Changes to inlining, register allocation and code layout can also affect the cost of a new path. [Mytkowicz et al. on measurement bias](https://www2.ccs.neu.edu/racket/Performance/mytkowicz.pdf)
+
+**Where can the consumer reuse a result?** Does the producer finish in time, is the key exact, does its result survive, and what work remains on a hit? In Kefir a type judgment and an evaluated value answer different questions, even for identical input slots. A constant or sort reads no term bindings. Its source row is immutable and its cache key fixes the universe instance. A successful lookup therefore identifies the result of a previous evaluation with the same inputs. For a shared cache, also measure when each result becomes available. A request can still wait for an unfinished computation even if every later lookup hits. [MemoizeIt](https://software-lab.org/publications/oopsla2015.pdf) · [Yuan et al. on locality](https://arxiv.org/abs/1802.01254) · [Keren et al. on delayed hits](https://www.usenix.org/system/files/nsdi26-keren.pdf)
+
+**Put back one operation while holding the lookup fixed.** On a hit for a constant or sort, the diagnostic either resolves and checks the original operands again or takes the cached value immediately. Both paths count the hit in thread-local storage and return the same value. A miss always goes through normal validation. Compare the two modes in one executable. Separately compare two independently trained releases. Let `G` be the extra user instructions with validation restored and `P` the saving between releases. If restoring validation reproduces most of the saving, we should see `G − P/2 > 0`.
+
+| Complete export | Hits per diagnostic run | Extra instructions per hit | Release saving `P` | Restored cost `G` | `G − P/2`, millions |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Init | 15,441,124 | 21.08 [20.91, 21.25] | 661.0 M | 325.5 M | −5.00 [−11.02, +1.02] |
+| Std | 24,758,196 | 21.02 [20.95, 21.09] | 1,131.5 M | 520.3 M | −45.45 [−49.79, −41.12] |
+
+Restoring validation reproduces 49.2% of the Init saving [48.3%, 50.2%] and 46.0% on Std [45.6%, 46.4%]. Init straddles the threshold. Std falls short even though the per-hit costs agree closely. **How sensitive is the conclusion to the way we restored validation?** On Std, another 1.84 instructions per hit would close the gap to half. The diagnostic checks the decoded kind and discards its payload. The original caller could also spend instructions assembling that payload or dispatching on it. Treat the observed gap as a reason to investigate those callers. Dividing it among inlining, materialization and cache traffic requires further controls.
+
+<details>
+<summary>Reproduce the two comparisons</summary>
+
+[Run records](evidence/leaf-validation.csv) cover four balanced blocks per comparison on the Intel host. Use synthetic native PGO, automatic workers and a fresh check of one complete export per run. The release rows compare `base` (the executable from `c9b4f8d`) and `raw` (the change in `5d03e60`). Their positions refer to a four-way screen that also included two other variants.
+
+In a separate build of the variant, use a thread-local flag fixed for the process. In [`eval_leaf`](../../src/check/environment/kernel/eval.rs), count each hit by cache and kind. Count misses of both caches together in the `cold` columns. On a hit in mode A call `node.kind(...)?` and require a constant or sort. In B issue only the equivalent table lookup observations. Leave both lookups, cache publication and the ordinary miss path unchanged. Use BA, AB, AB, BA. All runs matched the verdict, work and peak capacity within each export. The eight diagnostic runs on each export agreed on every count, including misses.
+
+Compute within-block differences in each experiment. Keep the two experiments separate. For each of the four means use the sample standard deviation of its four differences and a two-sided 98.75% Student interval (`mean ± 5.392 × sd / 2`). Combine endpoints as `[G_low − P_high/2, G_high − P_low/2]`. For the fraction restored, use `[G_low / P_high, G_high / P_low]` since the intervals are positive. The [Bonferroni bound](https://www.itl.nist.gov/div898/handbook/prc/section4/prc473.htm) gives at least 95% simultaneous coverage for the four means and hence the derived differences and fractions, assuming independent, normally distributed block differences within each comparison. For the per-hit column, divide a separate paired 95% interval on restored instructions by the fixed hit count.
+
+These intervals describe repeatability for the selected binaries. They exclude selection effects, systematic differences in generated code and transfer to another input.
+
+</details>
+
 ### Check what a fixed setting delivers to each build
 
 A cache with the same byte budget can hold a different number of entries after a representation change. The same thread count can deliver different useful parallelism. The same PGO file can supply weights to different functions after an edit. Specify the comparison that answers the deployment question. If releases train each revision, fix the training inputs, toolchain, settings and procedure, then train each revision on its own instrumented build. If releases reuse an older profile file, freeze that file and test its transfer explicitly.
