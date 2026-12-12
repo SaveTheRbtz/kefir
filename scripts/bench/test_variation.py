@@ -24,13 +24,29 @@ class VariationTests(unittest.TestCase):
         a, b = run(10), run(8)
         a["child_cpu_seconds"] = 40
         b["child_cpu_seconds"] = 36
+        a["cpus"] = b["cpus"] = "0,2,4,6,8,10,12,14"
         pool = summarize([(a, b)])["suite"]["process_pool"]
         self.assertEqual(pool["child_cpu_seconds"]["difference"], -4)
         self.assertEqual(pool["mean_busy_cpus"]["difference"], 0.5)
+        self.assertEqual(pool["cpu_service_floor_seconds"]["candidate_mean"], 4.5)
+        self.assertEqual(pool["elapsed_minus_cpu_floor_seconds"]["difference"], -1.5)
+        del b["cpus"]
+        self.assertNotIn("cpu_service_floor_seconds", summarize([(a, b)])["suite"]["process_pool"])
         del b["child_cpu_seconds"]
         older = summarize([(a, b)])["suite"]["process_pool"]
         self.assertNotIn("mean_busy_cpus", older)
         self.assertNotIn("child_cpu_seconds", older)
+
+    def test_cpu_slack_uses_matching_clocks_in_each_run(self):
+        a, b = run(10), run(12)
+        a.update(cpus="3,5", child_cpu_seconds=8)
+        b.update(cpus="3,5", child_cpu_seconds=12)
+        pool = summarize([[a], [b]], repeated=True)["suite"]["process_pool"]
+        self.assertEqual(pool["elapsed_minus_cpu_floor_seconds"]["mean_ci95"], [6, 6])
+        b["child_cpu_seconds"] = 25
+        self.assertEqual(variation.process_pool(b)["elapsed_minus_cpu_floor_seconds"], -0.5)
+        b["cpus"] = "unrecorded"
+        self.assertNotIn("cpu_service_floor_seconds", variation.process_pool(b))
 
     def test_cache_counters_sum_events_and_take_capacity_peaks(self):
         from arena import aggregate_caches, cache_report
@@ -207,11 +223,14 @@ class VariationTests(unittest.TestCase):
         self.assertEqual(pool["mean_active_checkers"]["baseline_mean"], 1.6)
         self.assertEqual(pool["unoccupied_slot_seconds"]["candidate_mean"], 16)
         self.assertEqual(pool["last_checker_alone_seconds"]["difference"], 0)
+        self.assertEqual(pool["seconds_from_last_finisher_start"]["baseline_mean"], 8)
+        self.assertEqual(pool["seconds_from_last_finisher_start"]["candidate_mean"], 3)
         candidate["results"][1]["start_seconds"] = 1
         self.assertEqual(variation.process_pool(candidate)["last_checker_alone_seconds"], 0)
         del candidate["results"][1]["start_seconds"]
         mixed = summarize([(base, candidate)])["suite"]["process_pool"]
         self.assertNotIn("last_checker_alone_seconds", mixed)
+        self.assertNotIn("seconds_from_last_finisher_start", mixed)
 
     def test_different_corpus_or_changing_executable_rejected(self):
         different = run(9)

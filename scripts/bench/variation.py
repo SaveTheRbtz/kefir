@@ -135,6 +135,15 @@ def process_pool(run):
     if "child_cpu_seconds" in run:
         pool["child_cpu_seconds"] = run["child_cpu_seconds"]
         pool["mean_busy_cpus"] = run["child_cpu_seconds"] / elapsed
+        # arena.py records the inherited logical CPU IDs as comma-separated
+        # integers. File-worker count and the analysis host's mask can differ.
+        mask = run.get("cpus")
+        if isinstance(mask, str):
+            ids = mask.split(",")
+            if all(cpu.isdecimal() for cpu in ids):
+                floor = run["child_cpu_seconds"] / len(set(map(int, ids)))
+                pool["cpu_service_floor_seconds"] = floor
+                pool["elapsed_minus_cpu_floor_seconds"] = elapsed - floor
     if run.get("jobs") is not None:
         pool["unoccupied_slot_seconds"] = max(0.0, run["jobs"] * elapsed - occupied)
     if rows and all("start_seconds" in row for row in rows):
@@ -144,6 +153,7 @@ def process_pool(run):
         end, start = ends[-1]
         previous_end = ends[-2][0] if len(ends) > 1 else start
         pool["last_checker_alone_seconds"] = end - max(start, previous_end)
+        pool["seconds_from_last_finisher_start"] = elapsed - start
     return pool
 
 

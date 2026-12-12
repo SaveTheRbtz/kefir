@@ -152,6 +152,18 @@ each command's start relative to the pool and give the time the last checker
 ran alone after its peers finished. These intervals cover process launches
 and waits, including the per-checker perf wrapper when enabled. They measure
 process overlap. A single checker may itself use several proof workers.
+`seconds_from_last_finisher_start` measures from the launch of the last
+checker to return until all reports are verified. This bounds the saving
+from changing only that invocation once it starts. Equal return times use
+the later start. Work that delayed the launch belongs to an earlier interval.
+
+When child CPU time and the runner’s list of logical CPU IDs are available,
+`cpu_service_floor_seconds` divides that service by the number of distinct
+IDs. `elapsed_minus_cpu_floor_seconds` gives the most that perfect occupancy
+could recover at fixed service under that CPU grant. A negative difference
+points to a clock, service-population or CPU-grant mismatch to investigate.
+Each block uses its own clocks before the runner estimates uncertainty.
+These calculations also work on saved runs.
 
 To pool independently collected batches or reanalyze saved single runs,
 use `python3 scripts/bench/variation.py --batch target/paired-init.json`
