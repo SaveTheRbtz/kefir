@@ -8,12 +8,12 @@
   "trace_snapshot_sha256": "c9725639652b4501fd29cae5871db82a6a100439aeeb5fbadc2a29c412a8a45e",
   "declaration_ordinal": 831973,
   "declaration": "GlobalTheory.TwistChoice.goodTw_transfer",
-  "observation": "First eleven completed private value attempts on this declaration, all ending at their step limit. Ordinary fallback checks ran between retries. The next attempt and the final verdict are outside this observation.",
-  "limit_units": "A null override selects the initial limit of 268435456. An override applies to the entire kernel attempt. The value-steps column covers just the value phase.",
+  "observation": "First eleven private declaration attempts recorded with the value trace label, all returning a step-limit result. Ordinary fallback checks ran between retries. The next attempt and the final verdict are outside this observation.",
+  "limit_units": "The trace label value covers the whole private declaration attempt. attempt_steps is the cumulative local k.steps at its kernel-result marker. A null override gives the initial local ceiling of 268435456. An explicit W sets both the local ceiling and a global work deadline of entry work charged plus W. Either check can end the attempt. The reported local steps can therefore be below W.",
   "columns": [
     "attempt",
     "whole_attempt_limit_override",
-    "value_steps",
+    "attempt_steps",
     "value_count",
     "application_cells",
     "environments"
@@ -48,7 +48,7 @@
       11
     ],
     "fields": [
-      "value_steps",
+      "attempt_steps",
       "value_count",
       "application_cells",
       "environments"
@@ -67,11 +67,13 @@
     "src/check/environment/kernel.rs:1261": "retry sets the requested work and calls check with None as its retention argument at line 1281.",
     "src/check/environment/kernel.rs:797": "Creation takes the lane arena and clears values, type cache, application cells, environments, failure memo, inference cache and lookup tables before checking.",
     "src/check/environment/kernel.rs:1143": "retire_into drops attempt-local judgments and releases large stores. Small empty backing allocations can be reused, up to 256 KiB per store.",
+    "src/check/environment/kernel.rs:967": "The local-step and global-work-deadline conditions are evaluated separately.",
+    "src/check/environment/kernel.rs:1553": "The value trace context spans the private attempt. The kernel-result at line 1705 reports cumulative k.steps before retiring the graph.",
     "src/check/environment/kernel.rs:1755": "Cleanup retires and drops the attempt and charges its work even when the private step limit was reached.",
     "src/check/environment/validation.rs:630": "If the private retry fails at its cap and there is headroom, lines 645-652 give the ordinary checker a matching allowance before the next retry."
   },
   "timing": {
-    "method": "The full trace and three-second system sampler have one PID. For each newline ending a kernel-result, locate the samples immediately before and after the trace byte length first crossed it. Wall time from the preceding completed declaration includes intervening ordinary checks, attempt setup and cleanup. One run; ranges show timestamp resolution.",
+    "method": "The full trace and three-second system sampler have one PID. For each newline ending a kernel-result, locate the samples immediately before and after the trace byte length first crossed it. The start is the preceding declaration’s successful private kernel-result marker. The end is the eleventh StepLimit kernel-result marker. Both are emitted before retirement and settlement. The interval includes intervening ordinary checking and cleanup, and ends before attempt eleven’s teardown. The ranges bound timestamp resolution in one run.",
     "start_utc_and_process_cpu_s": [
       [
         "2026-12-12T02:17:53.5289342Z",
