@@ -361,6 +361,20 @@ A later pipeline experiment distinguished faster input from earlier computation.
 
 To test transfer, we fixed one Arena input of 1,559,685,706 bytes (SHA-256 prefix `632943fca6795d48`) and the same two source inventories on both machines. Compare one proof worker, which disables early publication, with eight, which allows it. Give each width four adjacent, order-balanced pairs and score elapsed time separately by width and host. A difference at one worker calls for investigating build layout, training or run conditions. A larger saving at eight would support a benefit when the pipeline can activate. A difference between operating systems at the same width still leaves hardware and toolchain effects entangled. The full Linux suite is a separate endpoint with several active files. The 24-worker Windows discovery runs used automatic workers and single-pass mode. The common input uses explicit worker counts through the ordinary CLI. [Input revision](https://github.com/leanprover/lean-kernel-arena/blob/0dd088221d2a36ce0479ee4652ca35a09a16cb97/tests/navier-stokes-euler.yaml) · [Pearl and Bareinboim on which causal relationships transfer](https://arxiv.org/abs/1503.01603)
 
+### Separate a pipeline effect from run order
+
+The first Intel comparison used the two experimental source inventories from the Windows study. Every process checked its input afresh. We compared elapsed ratios within blocks and divided the eight-worker ratio by the one-worker ratio in each block. A benefit from activating the pipeline predicts a ratio below one.
+
+| Intel Linux workload | Pairs | Parent mean | Refill mean | Paired change, 95% interval |
+| --- | ---: | ---: | ---: | ---: |
+| Arena Navier–Stokes–Euler, one worker | 4 | 64.87 s | 64.94 s | +0.10% [−0.50, +0.71] |
+| Same export, eight workers | 4 | 19.94 s | 18.36 s | −7.98% [−22.77, +9.64] |
+| Ordinary suite, all 278 exports | 2 | 170.67 s | 171.65 s | +0.57% [−2.15, +3.37] |
+
+The ratio of ratios gave **−8.08% [−23.04, +9.79]**. At eight workers, running the prototype first gave changes of −12.79% and −19.08%. Running it second gave +2.13% and −0.53%. Several pairs lost adjacency when another experiment got the CPU between arms. The longest gap was about 518 s, estimated from receipt times less the second run’s duration. An interruption left one unmatched one-worker control at 77.08 s. We restarted that pair and retained all completed pairs. These observations warrant checking run history before attributing the difference to overlap. [All 24 measurements, order and counters](evidence/refill-intel.csv)
+
+The whole-suite comparisons include two separate pairs under hardware counters. Retired instructions changed by +0.0036% [−0.0072, +0.0143]. All eight full runs matched 162 accepts and 116 rejects, and charged the same work per input. The parent’s peak charges were stable. **Nine inputs had different peak charges across repeats of the prototype**, with the largest range of 444,512 bytes on Std. Check near-limit inputs before adopting this scheduling policy. [Peak charges in bytes](evidence/refill-peak-ranges.csv)
+
 ## Evaluate the investigation
 
 Save a short record **before** learning the result. Include the decision, the two most plausible explanations, the observation on which they disagree, a plausible range for its effect and the endpoint, and what each outcome would change. Add the result and the first link in the prediction that failed. A predicted range for a future run and a confidence interval for a mean describe different uncertainties. When enough comparable forecasts accumulate, assess both prediction error and interval width. Broad ranges that encompass every outcome give little direction. [Gneiting and Raftery on evaluating forecasts](https://sites.stat.washington.edu/raftery/Research/PDF/Gneiting2007jasa.pdf)
