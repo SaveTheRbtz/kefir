@@ -667,6 +667,25 @@ A later pipeline experiment distinguished faster input from earlier computation.
 
 To test transfer, we fixed one Arena input of 1,559,685,706 bytes (SHA-256 prefix `632943fca6795d48`) and the same two source inventories on both machines. Compare one proof worker, which disables early publication, with eight, which allows it. Give each width four adjacent, order-balanced pairs and score elapsed time separately by width and host. A difference at one worker calls for investigating build layout, training or run conditions. A larger saving at eight would support a benefit when the pipeline can activate. A difference between operating systems at the same width still leaves hardware and toolchain effects entangled. The full Linux suite is a separate endpoint with several active files. The 24-worker Windows discovery runs used automatic workers and single-pass mode. The common input uses explicit worker counts through the ordinary CLI. [Input revision](https://github.com/leanprover/lean-kernel-arena/blob/0dd088221d2a36ce0479ee4652ca35a09a16cb97/tests/navier-stokes-euler.yaml) · [Pearl and Bareinboim on which causal relationships transfer](https://arxiv.org/abs/1503.01603)
 
+### Which program actually ran first?
+
+Reconstruct a reversed block from the executable back to its build and forward to its report. Check the input hash, process identity and a result that should follow the executable through a reversal. This catches an error that more pairs can make harder to see.
+
+In a Windows comparison of projection substitution (`d377420`), the raw recorder called the first file `control-0` even when the candidate ran first. The block summary used the actual executable. Joining the raw files by name would compare the second position with the first, giving a wall change of −0.18% [−1.29, +0.95] and **identical mean work**. Joining the very same eight records by raw trace digest and executable gives the following result.
+
+| Original Navier–Stokes, Zen 3, 24 logical CPUs | Parent | Projection substitution | Paired change |
+| --- | ---: | ---: | ---: |
+| Wall seconds | 40.375 | 40.146 | −0.57% [−1.08, −0.05] |
+| Process CPU seconds | 533.754 | 528.215 | −1.04% [−2.57, +0.51] |
+| Charged work | 29,042,004,614 | 28,980,887,261 | −0.21%, identical in each block |
+| Peak managed bytes | 16,985,668,090 | 17,053,052,643 | +0.40%, identical in each block |
+
+Each binary accepted all 747,561 declarations. Work and peak each followed the executable through both reversals. The candidate finished earlier in each of these four pairs. The CPU interval allows an increase, and work covers many operations, so the table alone cannot attribute the saving to fewer selector evaluations.
+
+**Where did the unused capacity occur?** The candidate averaged 13.16 busy CPUs [13.02, 13.29]. From the first poll through the last poll before the thread count reached 24, it averaged 0.997 [0.995, 0.999] for 14.48 seconds [14.46, 14.51]. This observed interval alone accounted for 76.53% [75.46, 77.59] of the unused processor time. Between the first and last polls with at least 24 threads the process used 21.46 CPUs [21.32, 21.59]. Improving balance only during that interval misses most of the opportunity. Identify when work can safely become available during input. Thread counts alone cannot tell us when a proof became ready.
+
+The [four order-balanced pairs](evidence/ns-projection.csv) use the original 7,856,803,652-byte input and single-pass checks. For each run divide CPU seconds by elapsed seconds within an interval. To get its fraction of unused capacity, divide `24 × interval seconds − interval CPU` by `24 × wall seconds − process CPU`. The first rise to at least 24 threads fell between polls at most 270 ms apart. The early calculation ends at the earlier poll and omits time before the first sample. Intervals use whole blocks, with log ratios for paired changes. The recorded source inventories match the compiled Rust sources, build script and Cargo files of `d377420` and its parent.
+
 ### Separate a pipeline effect from run order
 
 The first Intel comparison used the two experimental source inventories from the Windows study. Every process checked its input afresh. We compared elapsed ratios within blocks and divided the eight-worker ratio by the one-worker ratio in each block. A benefit from activating the pipeline predicts a ratio below one.
