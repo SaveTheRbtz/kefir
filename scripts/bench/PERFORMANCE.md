@@ -58,6 +58,8 @@ If the change can move a milestone, compare progress at a common elapsed time as
 
 **Did the experiment change the cause?** Write down the setting, the amount actually delivered, the operation it should change and the verified finish. Test each link separately. In a code layout experiment, quadrupling the training rounds produced fewer retained branch samples. If the first link fails, repair the experiment before interpreting a flat result. If only a downstream link fails, look for competing costs or a different path to completion. [Training and instruction delivery on Intel](PERFORMANCE-STUDIES.md#would-a-faster-instruction-cache-fix-a-frontend-bottleneck)
 
+**What must finish before another operation can start?** A loop can spend most of its instructions on bookkeeping while its speed depends on a few loads. First vary the work per result while keeping its dependencies. Then hold the work fixed and vary how much can run independently. If those tests disagree about the value of reducing instructions, find out which dependencies the application can actually remove. [Two controls for a chain of binding lookups](PERFORMANCE-STUDIES.md#which-work-must-run-in-sequence)
+
 Choose the tool that can distinguish the remaining explanations.
 
 | Unresolved question | First observation | Discriminating check |

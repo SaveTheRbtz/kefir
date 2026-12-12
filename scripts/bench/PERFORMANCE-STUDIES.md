@@ -166,6 +166,26 @@ Distinguish event counts, bytes and rates. L2 fills and writebacks measure line 
 
 For a shared hardware counter, measure an adjacent window without the checker and identify other clients where the PMU permits. With the ordinary Intel Init check, the paired controller read rate rose by 8,068 MiB/s [6,128, 10,009] and the write rate by 2,947 MiB/s [2,220, 3,674]. CPU-client requests rose in the same windows. The graphics and I/O client differences included zero. These four pairs describe traffic on this host. A claim about saturation also needs its sustainable rate and the throughput response to changing the demand. [Raw controller totals, durations and host CPU ticks](evidence/controller-clients.csv)
 
+### Which work must run in sequence?
+
+Following a binding to its parent takes a loop test and a load. Grouping four steps saves tests. If loop control limits progress, cycles per extra step should fall. If each load has to supply the address of the next, a cheaper loop can still take just as long. We need two different experiments to distinguish work from dependence. [Abel and Reineke on operand dependencies and throughput](https://arxiv.org/abs/1810.04610)
+
+**Change the distance.** Under one binder of type `E` and 256 of type `D`, start with a bound variable `x` and repeat `body = pair x body` 1,536 times, sharing the prefix `pair x` where `pair : D → D → D`. Change only the index of `x`. Both builds and Gruszka accepted all 14 tested indices from 0 to 255 and rejected shorter controls with the wrong type (256) or no binder (257).
+
+On the Intel i5-10210U, run one proof worker in a fresh process at each distance, shuffling distances within four blocks. Compare the parent `e8385bc` (A) and grouped walk `7ea584a` (B) in order AB, BA, BA, AB. For each build and block, take the difference in user counters between depths 252 and 64 and divide by `(252 − 64) × 1,537`. These two depths have equal remainders modulo four. This exploratory slope includes any work induced elsewhere in the check. [Raw distance pairs](evidence/binding-distances.csv) · [Differencing in nanoBench](https://github.com/andreas-abel/nanoBench)
+
+| Per additional source link | A | B | Paired difference B − A, 95% Student interval |
+| --- | ---: | ---: | ---: |
+| Instructions | 9.016 | 6.018 | −2.997 [−3.002, −2.993] |
+| Branches | 3.003 | 1.753 | −1.249 [−1.251, −1.248] |
+| Cycles | 6.071 | 6.226 | +0.155 [−0.418, +0.728] |
+
+**Change the independence.** Can we detect overlap at all? In native Rust 1.95.0 at O3, link 256 contiguous `[u32; 3]` rows in a ring with first word `(i + 255) % 256`. Start cursors at 0, 64, 128 and 192. In each of 2²⁴ groups, advance cursor `j % width` for `j = 0..4` using safe indexing. Specialize the width at compile time, pass inputs through `black_box` and verify the final cursors. Assembly confirmed four loads per group. Every address gets the same number of visits at each width.
+
+One, two and four cursors took 6.28, 3.27 and 1.52 user cycles per read. Across all six orders, four versus one changed cycles by −75.78% [−76.04, −75.52] and instructions by +13.0322% [+13.0321, +13.0324] (paired 95% Student intervals on log ratios). [Raw cursor runs](evidence/independent-chains.csv)
+
+The ring demonstrates overlap when independent addresses are available. A single lookup still has one cursor. Before batching, count how often another required lookup is already known and what would wait for the batch. Across two reversed pairs of all 278 exports, grouping alone changed instructions by −0.814% [−0.817, −0.810] and elapsed time by −0.351% [−1.046, +0.349]. The latter leaves the speedup unresolved.
+
 ### Would a faster instruction cache fix a frontend bottleneck?
 
 The first top-down run on the i5-10210U measured each event for only 49–50% of the interval. When the PMU switches between groups, one group might observe mostly reading while another observes checking. We split the events into two groups and repeated retired slots and active cycles in both. Coverage reached 100%. Across four pairs in both orders, the groups' retiring shares differed by +0.13 percentage points [−0.17, +0.42] on Init and −0.01 [−0.32, +0.29] on the concurrent panel. Other events could still have differed.
