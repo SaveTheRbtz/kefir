@@ -338,7 +338,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
     /// environment is a real earlier environment whose values agree at every
     /// position this exact source can read. Its source/universe memo identity
     /// is unchanged. An unavailable/full table supplies no semantic fact.
-    #[inline]
+    #[inline(never)]
     pub(super) fn evaluation_read_key(
         &mut self,
         e: ExprId,

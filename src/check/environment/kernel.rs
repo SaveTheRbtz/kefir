@@ -160,6 +160,13 @@ struct MemoSlot {
     key: [u32; 4],
     val: u32,
 }
+/// A source hit always names a published value. A miss owns its
+/// encoded key until the caller can publish the completed evaluation.
+/// Unrepresentable keys bypass sharing.
+enum MemoProbe {
+    Hit(u32),
+    Miss(Option<MemoVacancy>),
+}
 struct MemoVacancy {
     size: usize,
     index: usize,

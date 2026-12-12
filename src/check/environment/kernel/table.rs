@@ -375,40 +375,39 @@ impl Exact {
         k[0] as usize & (size - 1)
     }
     #[inline]
-    pub(super) fn get(&self, k: &MemoKey) -> Option<u32> {
-        self.probe(k).0
-    }
-    #[inline]
-    pub(super) fn probe(&self, k: &MemoKey) -> (Option<u32>, Option<MemoVacancy>) {
+    pub(super) fn probe(&self, k: &MemoKey) -> MemoProbe {
         let result = self.probe_key(k);
-        cache_event!(Evaluation, lookup(result.0.is_some()));
+        cache_event!(Evaluation, lookup(matches!(result, MemoProbe::Hit(_))));
         result
     }
     #[inline]
-    fn probe_key(&self, k: &MemoKey) -> (Option<u32>, Option<MemoVacancy>) {
-        if self.size == 0 {
-            return (None, None);
-        }
+    fn probe_key(&self, k: &MemoKey) -> MemoProbe {
         let Some(k) = Self::pack(k) else {
-            return (None, None);
+            return MemoProbe::Miss(None);
         };
         let k = Self::encode(k);
+        // A zero-sized table has no slot. Keep the encoded key for the
+        // ordinary insert. The zero growth threshold rules out direct use.
+        if self.size == 0 {
+            return MemoProbe::Miss(Some(MemoVacancy {
+                size: 0,
+                index: 0,
+                key: k,
+            }));
+        }
         let mask = self.size - 1;
         let mut i = Self::home(&k, self.size);
         loop {
             let s = self.slots[i];
             if s.val == NONE {
-                return (
-                    None,
-                    Some(MemoVacancy {
-                        size: self.size,
-                        index: i,
-                        key: k,
-                    }),
-                );
+                return MemoProbe::Miss(Some(MemoVacancy {
+                    size: self.size,
+                    index: i,
+                    key: k,
+                }));
             }
             if s.key == k {
-                return (Some(s.val), None);
+                return MemoProbe::Hit(s.val);
             }
             i = (i + 1) & mask;
         }
@@ -416,23 +415,24 @@ impl Exact {
     /// Reuse the vacant slot from this key's probe in the current attempt.
     /// Entries are never removed or moved without a resize during an attempt.
     /// A filled vacancy or a resize therefore needs the ordinary insertion.
+    #[inline]
     pub(super) fn insert_probed(
         &mut self,
-        k: MemoKey,
         v: u32,
         vacancy: Option<MemoVacancy>,
         b: &mut Budget,
         reserved: &mut u64,
     ) -> R<()> {
-        if let Some(vacancy) = vacancy
-            && vacancy.size == self.size
+        if v == NONE {
+            return Err(KErr::Resource(ResourceError::Invariant));
+        }
+        let Some(vacancy) = vacancy else {
+            return Ok(());
+        };
+        if vacancy.size == self.size
             && self.used < Self::grow_at(self.size)
             && self.slots[vacancy.index].val == NONE
         {
-            debug_assert_eq!(Some(vacancy.key), Self::pack(&k).map(Self::encode));
-            if v == NONE {
-                return Err(KErr::Resource(ResourceError::Invariant));
-            }
             self.slots[vacancy.index] = MemoSlot {
                 key: vacancy.key,
                 val: v,
@@ -448,22 +448,10 @@ impl Exact {
             );
             Ok(())
         } else {
-            self.insert(k, v, b, reserved)
+            self.insert(vacancy.key, v, b, reserved)
         }
     }
-    pub(super) fn insert(
-        &mut self,
-        k: MemoKey,
-        v: u32,
-        b: &mut Budget,
-        reserved: &mut u64,
-    ) -> R<()> {
-        if v == NONE {
-            return Err(KErr::Resource(ResourceError::Invariant));
-        }
-        let Some(k) = Self::pack(&k).map(Self::encode) else {
-            return Ok(());
-        };
+    fn insert(&mut self, k: [u32; 4], v: u32, b: &mut Budget, reserved: &mut u64) -> R<()> {
         if self.size == 0 {
             charge_bytes(b, reserved, LOSSY_START * Self::SLOT)?;
             vacant_slots(&mut self.slots, LOSSY_START)?;
@@ -712,4 +700,52 @@ where
         *reserved = remaining;
     }
     Ok(())
+}
+#[cfg(test)]
+mod evaluation_tests {
+    use super::*;
+
+    fn miss(memo: &Exact, k: MemoKey) -> Option<MemoVacancy> {
+        let MemoProbe::Miss(slot) = memo.probe(&k) else {
+            panic!("unexpected hit")
+        };
+        slot
+    }
+
+    #[test]
+    fn recursive_evaluation_may_claim_the_slot_or_grow_the_table() {
+        let mut memo = Exact::default();
+        let mut budget = Budget::new();
+        let mut reserved = 0;
+        let key = |e| (e, 0, 0, 0, 0);
+
+        // An outer miss can precede creation of the table or a later resize.
+        // Each inner evaluation may even publish the same key first.
+        for i in 0..(LOSSY_START as u32 * 2) {
+            let outer = miss(&memo, key(i));
+            let inner = miss(&memo, key(i));
+            memo.insert_probed(i, inner, &mut budget, &mut reserved)
+                .unwrap();
+            memo.insert_probed(100 + i, outer, &mut budget, &mut reserved)
+                .unwrap();
+            assert_eq!(memo.used, i as usize + 1);
+        }
+        assert!(memo.size > LOSSY_START);
+        for i in 0..memo.used as u32 {
+            assert!(matches!(memo.probe(&key(i)),MemoProbe::Hit(v) if v==100+i));
+        }
+        assert_eq!(reserved, (memo.size * Exact::SLOT) as u64);
+    }
+
+    #[test]
+    fn unrepresentable_keys_stay_out_of_the_table() {
+        let mut memo = Exact::default();
+        let mut reserved = 0;
+        let key = (1 << 31, 0, 0, 0, 0);
+        let place = miss(&memo, key);
+        assert!(place.is_none());
+        memo.insert_probed(0, place, &mut Budget::new(), &mut reserved)
+            .unwrap();
+        assert_eq!((memo.used, memo.size, reserved), (0, 0, 0));
+    }
 }

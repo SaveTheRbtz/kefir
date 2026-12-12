@@ -139,6 +139,35 @@ impl<'e, 'w> Kernel<'e, 'w> {
         }
         Ok(true)
     }
+    // Direct evaluation and suspension must select the same key. The
+    // refined read set, when different, owns the result without a second
+    // entry for the full environment.
+    #[inline(always)]
+    fn probe_source(
+        &mut self,
+        e: ExprId,
+        env: u32,
+        li: u32,
+        node: Expression<'w>,
+        loose: u32,
+    ) -> R<MemoProbe> {
+        let exact = self.source_memo_key(e, node, env, loose, li);
+        let first = self.memo.probe(&exact);
+        let (_, _, kt, k1, k2) = exact;
+        if matches!(first, MemoProbe::Miss(_))
+            && kt == 3
+            && k2 == 0
+            && (3..=MAX_EVAL_READ_RANGE).contains(&loose)
+        {
+            let refined = self.evaluation_read_key(e, env, loose, node.has_free(), (kt, k1, k2))?;
+            if refined != (kt, k1, k2) {
+                return Ok(self
+                    .memo
+                    .probe(&(e.slot(), li, refined.0, refined.1, refined.2)));
+            }
+        }
+        Ok(first)
+    }
     fn delayed_source(
         &mut self,
         e: ExprId,
@@ -147,31 +176,15 @@ impl<'e, 'w> Kernel<'e, 'w> {
         node: Expression<'w>,
         loose: u32,
     ) -> R<u32> {
-        let exact = self.source_memo_key(e, node, env, loose, li);
-        let (_, _, kt, k1, k2) = exact;
-        let (cached, mut vacancy) = self.memo.probe(&exact);
-        if let Some(v) = cached {
-            return Ok(v);
-        }
-        // Only eligible ranges can produce a second key. The selected key
-        // owns the recipe without a raw-environment alias.
-        let mut mkey = exact;
-        if kt == 3 && k2 == 0 && (3..=MAX_EVAL_READ_RANGE).contains(&loose) {
-            let refined = self.evaluation_read_key(e, env, loose, node.has_free(), (kt, k1, k2))?;
-            if refined != (kt, k1, k2) {
-                mkey = (e.slot(), li, refined.0, refined.1, refined.2);
-                let (cached, slot) = self.memo.probe(&mkey);
-                if let Some(v) = cached {
-                    return Ok(v);
-                }
-                vacancy = slot;
-            }
-        }
+        let vacancy = match self.probe_source(e, env, li, node, loose)? {
+            MemoProbe::Hit(v) => return Ok(v),
+            MemoProbe::Miss(place) => place,
+        };
         let env = if loose == 0 { 0 } else { env };
         // Delayed values have no structural interner key.
         let v = self.push_fresh(Val::Delayed { e, env, li }, None)?;
         self.memo
-            .insert_probed(mkey, v, vacancy, self.b, &mut self.reserved)?;
+            .insert_probed(v, vacancy, self.b, &mut self.reserved)?;
         Ok(v)
     }
     pub(super) fn eval(&mut self, e: ExprId, env: u32, li: u32) -> R<u32> {
@@ -248,38 +261,24 @@ impl<'e, 'w> Kernel<'e, 'w> {
             }
             _ => {}
         }
-        let exact = self.source_memo_key(e, node, env, loose, li);
-        let (_, _, kt, k1, k2) = exact;
-        let mut mkey = exact;
-        let mut cached = self.memo.get(&exact);
-        if cached.is_none() && kt == 3 && k2 == 0 && (3..=MAX_EVAL_READ_RANGE).contains(&loose) {
-            let (kt, k1, k2) =
-                self.evaluation_read_key(e, env, loose, node.has_free(), (kt, k1, k2))?;
-            mkey = (e.slot(), li, kt, k1, k2);
-            if mkey != exact {
-                cached = self.memo.get(&mkey);
-            }
+        let probe = self.probe_source(e, env, li, node, loose)?;
+        if let MemoProbe::Hit(v) = probe
+            && !matches!(self.vals[v as usize], Val::Delayed { .. })
+        {
+            return self.force(v);
         }
         let env = if loose == 0 { 0 } else { env };
-        let mut pending = NONE;
-        if let Some(v) = cached {
-            match self.vals[v as usize] {
-                // The cached thunk is this very evaluation: run it once and
-                // redirect the thunk to the result.
-                Val::Delayed { .. } => pending = v,
-                _ => return self.force(v),
-            }
-        }
         self.enter()?;
         let r = self.eval_inner(e, env, li, kind);
         self.leave();
         let r = r?;
-        if pending != NONE {
-            // The memo already maps this key to the thunk, now redirected to
-            // its value: no second write is needed.
-            self.vals[pending as usize] = Val::Ind(r);
-        } else {
-            self.memo.insert(mkey, r, self.b, &mut self.reserved)?;
+        match probe {
+            // A cached suspension already owns this key.
+            MemoProbe::Hit(v) => self.vals[v as usize] = Val::Ind(r),
+            MemoProbe::Miss(slot) => {
+                self.memo
+                    .insert_probed(r, slot, self.b, &mut self.reserved)?
+            }
         }
         Ok(r)
     }
