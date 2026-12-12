@@ -332,6 +332,29 @@ For PGO, use the matching LLVM profile tools, retain the training recipe, merge 
 
 Recent research offers experiments to reproduce. FerroScope follows Rust abstractions through compiler transformations and measurements across a set of Rust/C programs. Apply that technique to a hot monomorphization and verify the resulting instruction stream on Kefir. Meanwhile, warehouse-scale profiles show how broadly shared code and individual workload behavior can both influence the cost. Sample by library and proof family before extrapolating. [FerroScope preprint](https://arxiv.org/abs/2611.33490) · [Google's warehouse-scale profiles](https://research.google/pubs/profiling-a-warehouse-scale-computer/)
 
+### Did the work disappear or change callers?
+
+Suppose a profile suggests that forcing delayed arguments is expensive. One explanation predicts that earlier evaluation avoids repeating the work. Another predicts that the work moves to the ordinary evaluator. Both predict a drop in calls from the forcing path. They disagree about **all** entries to the evaluator. Choose the shared operation before choosing the counter.
+
+In `c8e2dcc` two new rules let the checker stop inspecting an argument when it reaches a suspended application or a binder. On full Init these are the counts with neither rule and with both. Each evaluation enters [`eval_inner`](../../src/check/environment/kernel/eval.rs) through exactly one of the first two paths.
+
+| Init, one proof worker | Neither | Both | Change |
+| --- | ---: | ---: | ---: |
+| Entered from `force_recipe` | 1,797,999 | 1,005,122 | −792,877 |
+| Entered from `eval_memoized` | 6,226,602 | 6,962,574 | +735,972 |
+| All entries | 8,024,601 | 7,967,696 | −56,905 |
+| New value records | 11,416,998 | 10,126,411 | −1,290,587 |
+
+The first row falls 44.1%. The total falls 0.71%. On a 64 MiB Mathlib prefix total entries even rise by 9,038 while the checker builds 81,766 fewer values. These counts show how much work moved in aggregate. They cannot identify which individual requests moved or how costly each one was.
+
+**Check the explanation one boundary further.** In [`defeq_with`](../../src/check/environment/kernel/defeq.rs), every request either returns immediately for identical value IDs, fails to enter a checking frame, or reaches `defeq_inner`. Measure all three. Init received 393,684 fewer requests and took 99,817 more identity shortcuts. Failed entries went from 46 to 35. That accounts for the entire reduction of 493,490 inner calls (`393,684 + 99,817 − 11`). Giving the identity shortcut credit for all of them would direct attention away from the callers. Follow the change in demand upstream. Recursive calls mean that an earlier shortcut can itself reduce later demand.
+
+**Could a screen that tests one edit at a time miss the result?** Measure neither rule, each alone and both. For an event count, subtract the sum of the two individual savings from the joint saving. On the Mathlib prefix the two changes saved 1,230 and 2,164 inner calls separately, and 31,753 together. On Init the joint saving fell 112,743 calls short of the sum. Even the direction of the interaction depends on the input. [NIST on interactions](https://www.itl.nist.gov/div898/handbook/pri/section2/pri212.htm) · [Lesoil et al. on varying inputs and configurations](https://arxiv.org/abs/2112.07279)
+
+Before counting on full Std we predicted that the net saving in evaluations would be under a tenth of the drop through the forcing path. We also recorded the competing predictions from Mathlib and Init about the interaction. Forced entries fell by 1,425,190 and total evaluations by **66,408** (4.66% of the first drop). The joint saving in inner comparisons fell 176,508 short of the sum, as the Init result suggested. The event counts support looking for fewer value constructions and comparison requests. To decide how much time they save, vary the construction or comparison cost while keeping the route fixed.
+
+[Counts for all four configurations on four inputs](evidence/evaluation-routes.csv) come from two matching observations per cell. Starting from the grouped binding walk, independently enable the zero-ordinal application and binder cases in [`neutral_operand`](../../src/syntax/expressions.rs). Use `-C instrument-coverage`, one proof worker, `--single-pass` and the Arena axiom policy. Read function counts and the exact call and return regions from `llvm-cov export` with matching LLVM tools. Reconcile both identities on every run and verify the verdicts against the ordinary executable. Retries count each time. The repeats check deterministic counts. The separate ordinary release comparison across 278 exports gave −0.56% elapsed [−5.31, +4.44] in two reversed pairs. The time saving remains uncertain. [Rust coverage](https://doc.rust-lang.org/rustc/instrument-coverage.html) · [How rustc maps counters to source regions](https://rustc-dev-guide.rust-lang.org/llvm-coverage-instrumentation.html)
+
 ### Check what a fixed setting delivers to each build
 
 A cache with the same byte budget can hold a different number of entries after a representation change. The same thread count can deliver different useful parallelism. The same PGO file can supply weights to different functions after an edit. Specify the comparison that answers the deployment question. If releases train each revision, fix the training inputs, toolchain, settings and procedure, then train each revision on its own instrumented build. If releases reuse an older profile file, freeze that file and test its transfer explicitly.
