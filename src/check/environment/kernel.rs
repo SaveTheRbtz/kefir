@@ -485,6 +485,15 @@ struct ConstantSlot {
     view: u32,
 }
 
+/// Shape of an abbreviation's immutable body. No evaluated value, type,
+/// or equality evidence survives here, only the source of a projection.
+#[derive(Clone, Copy)]
+enum Selector {
+    Unknown,
+    Other,
+    Projection { arity: u32, body: ExprId },
+}
+
 #[derive(Clone, Copy)]
 struct CInfo<'e> {
     name: NameId,
@@ -501,6 +510,7 @@ struct CInfo<'e> {
     natop: u8,
     /// 0 unknown, 1 none, 2 equality (`Nat.beq`), 3 less-or-equal (`Nat.ble`).
     natpred: u8,
+    selector: Selector,
     /// Validated quotient primitive role.
     quot: Option<QuotientRole>,
 }
@@ -1729,6 +1739,6 @@ crate::resource::charged::charged! {
     Option<(NonZeroU32, (u32, u32, u32, u32, u32), u32)> => 28,
     Option<(NonZeroU32, (u32, u32), ())> => 12,
     Option<(NonZeroU32, EnvKey, u32)> => 16,
-    CInfo<'_> => 144,
+    CInfo<'_> => 152,
     MemoSlot => 20,
 }

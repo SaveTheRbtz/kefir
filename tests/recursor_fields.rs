@@ -82,3 +82,50 @@ fn a_recursive_field_keeps_its_original_universes_and_parameter() {
     });
     assert_eq!(outcome(&wrong_universes), Outcome::Reject);
 }
+
+#[test]
+fn field_selector_substitutes_the_right_binder_and_field() {
+    // pick p q := p.1 (or p.2, q.1, q.2). Parcel.make low high is 158.
+    // The two parcels and the two fields give opposite answers in each row.
+    const PICK: &str = r#"{"in":52,"str":{"pre":0,"str":"pick"}}
+{"in":53,"str":{"pre":0,"str":"picked"}}
+{"ie":182,"forallE":{"binderInfo":"default","name":0,"type":83,"body":3}}
+{"ie":183,"forallE":{"binderInfo":"default","name":0,"type":83,"body":182}}
+{"ie":184,"proj":{"idx":FIELD,"struct":SUBJECT,"typeName":29}}
+{"ie":185,"lam":{"binderInfo":"default","name":0,"type":83,"body":184}}
+{"ie":186,"lam":{"binderInfo":"default","name":0,"type":83,"body":185}}
+{"def":{"all":[52],"hints":"abbrev","levelParams":[],"name":52,"safety":"safe","type":183,"value":186}}
+{"ie":187,"const":{"name":52,"us":[]}}
+{"ie":188,"app":{"fn":90,"arg":5}}
+{"ie":189,"app":{"fn":188,"arg":9}}
+{"ie":190,"app":{"fn":187,"arg":158}}
+{"ie":191,"app":{"fn":190,"arg":189}}
+{"ie":192,"app":{"fn":26,"arg":191}}
+{"thm":{"all":[53],"levelParams":[],"name":53,"type":192,"value":PROOF}}
+"#;
+    // 4 and 8 refer to the outer and inner binder. Proofs 133 and 134
+    // establish switchProperty at low and high respectively.
+    for (subject, field, answer) in [
+        ("4", "0", "133"),
+        ("4", "1", "134"),
+        ("8", "0", "134"),
+        ("8", "1", "133"),
+    ] {
+        for proof in ["133", "134"] {
+            let suffix = PICK
+                .replace("SUBJECT", subject)
+                .replace("FIELD", field)
+                .replace("PROOF", proof);
+            let expected = if proof == answer {
+                Outcome::Accept
+            } else {
+                Outcome::Reject
+            };
+            assert_eq!(
+                outcome(&format!("{INPUT}{suffix}")),
+                expected,
+                "subject {subject}, field {field}, proof {proof}"
+            );
+        }
+    }
+}

@@ -169,7 +169,11 @@ impl<'e, 'w> Kernel<'e, 'w> {
                 // the helper's fixed linear passes; charging flushes coarsely.
                 self.precharge_congruence_spine(n)?;
             }
-            if self.abbrev_selects_field(ca, n)? {
+            // Only an exactly saturated selector gets to expose its field first.
+            // Extra applications may have a cheap congruence proof, even if the
+            // selected function would force a costly argument.
+            if matches!(self.selector(ca, self.cells[sa as usize].len)?, Selector::Projection { arity, .. } if u64::from(arity) == n)
+            {
                 return Ok(false);
             }
             Ok(self.spines(a, c, 0)? == Some(true))
@@ -207,29 +211,6 @@ impl<'e, 'w> Kernel<'e, 'w> {
             }
             Err(error) => Err(error),
         }
-    }
-
-    /// Scheduling-only recognition of an exactly applied raw field selector.
-    /// Extra applications demand the selected function's arguments and do not
-    /// match. This scan is bounded by cached arity and its caller's allowance;
-    /// ordinary unfolding still validates and performs all projection work.
-    pub(in super::super) fn abbrev_selects_field(&mut self, ci: u32, arguments: u64) -> R<bool> {
-        let Some(mut body) = self.const_view(ci)?.value else {
-            return Ok(false);
-        };
-        for arity in 0..=arguments {
-            self.step()?;
-            match self
-                .exprs
-                .get(body, self.b)?
-                .kind(self.exprs, self.levels, self.b)?
-            {
-                ExprKind::Lambda(_, _, next, _) if arity < arguments => body = next,
-                ExprKind::Projection(..) if arity == arguments => return Ok(true),
-                _ => return Ok(false),
-            }
-        }
-        Ok(false)
     }
 
     /// The bounded late retry. The early helper already saw `offered`;

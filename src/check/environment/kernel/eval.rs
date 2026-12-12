@@ -795,7 +795,65 @@ impl<'e, 'w> Kernel<'e, 'w> {
         self.meta[v as usize].whnf = r;
         Ok(r)
     }
+    /// Applying a projection of a bound variable substitutes exactly one
+    /// argument. Leave the subject suspended and replay the suffix in order.
+    fn select_field(&mut self, ci: u32, spine: u32) -> R<Option<u32>> {
+        let len = self.cells[spine as usize].len;
+        let Selector::Projection { arity, body } = self.selector(ci, len)? else {
+            return Ok(None);
+        };
+        if len < arity {
+            return Ok(None);
+        }
+        let ExprKind::Projection(name, idx, subject) =
+            self.exprs
+                .get(body, self.b)?
+                .kind(self.exprs, self.levels, self.b)?
+        else {
+            return Err(ResourceError::Invariant.into());
+        };
+        let Some(index) = self
+            .exprs
+            .get(subject, self.b)?
+            .bound_index()
+            .filter(|&i| i < arity)
+        else {
+            return Ok(None);
+        };
+
+        // Cells run backwards. Split off the prefix consumed by the lambdas,
+        // checking that none of its eliminators is itself a projection.
+        self.steps_by(u64::from(len))?;
+        let mut split = spine;
+        for _ in arity..len {
+            split = self.cells[split as usize].prev;
+        }
+        let mut cursor = split;
+        let mut x = NONE;
+        for i in 0..arity {
+            let cell = self.cells[cursor as usize];
+            if cell.tag != 0 {
+                return Ok(None);
+            }
+            if i == index {
+                x = cell.item;
+            }
+            cursor = cell.prev;
+        }
+        debug_assert_ne!(x, NONE);
+        self.application_span(u64::from(arity) + u64::from(len == arity))?;
+        let sci = self.const_info(name)?;
+        let field = self.push(Val::Proj { x, idx, sci })?;
+        if len == arity {
+            return Ok(Some(field));
+        }
+        self.replay_from(field, spine, split).map(Some)
+    }
+
     pub(super) fn unfold(&mut self, ci: u32, li: u32, spine: u32) -> R<u32> {
+        if let Some(value) = self.select_field(ci, spine)? {
+            return Ok(value);
+        }
         let body = self.const_body(ci, li)?;
         self.replay(body, spine)
     }

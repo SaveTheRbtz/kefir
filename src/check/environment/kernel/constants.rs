@@ -345,6 +345,10 @@ impl<'e, 'w> Kernel<'e, 'w> {
             ind: None,
             natop: 0,
             natpred: 0,
+            selector: match delta {
+                Some((2, _)) => Selector::Unknown,
+                _ => Selector::Other,
+            },
             quot: match sig.kind {
                 StoredKind::Quotient(role) => Some(role),
                 _ => None,
@@ -413,6 +417,39 @@ impl<'e, 'w> Kernel<'e, 'w> {
         )?;
         Ok(v)
     }
+    /// Only inspect binders that this application can consume. A shorter
+    /// prefix leaves the answer unknown for later applications.
+    pub(super) fn selector(&mut self, ci: u32, supplied: u32) -> R<Selector> {
+        let info = self.const_view(ci)?;
+        if !matches!(info.selector, Selector::Unknown) {
+            return Ok(info.selector);
+        }
+        let Some(mut body) = info.value else {
+            return Ok(Selector::Other);
+        };
+        let mut arity = 0;
+        let shape = loop {
+            self.step()?;
+            match self
+                .exprs
+                .get(body, self.b)?
+                .kind(self.exprs, self.levels, self.b)?
+            {
+                ExprKind::Lambda(_, _, next, _) => {
+                    if arity == supplied {
+                        return Ok(Selector::Unknown);
+                    }
+                    arity += 1;
+                    body = next;
+                }
+                ExprKind::Projection(..) => break Selector::Projection { arity, body },
+                _ => break Selector::Other,
+            }
+        };
+        self.const_view_mut(ci)?.selector = shape;
+        Ok(shape)
+    }
+
     pub(super) fn const_body(&mut self, ci: u32, li: u32) -> R<u32> {
         if let Some(&v) = cache_get!(ConstBody, self.const_body, &(ci, li)) {
             return Ok(v);
