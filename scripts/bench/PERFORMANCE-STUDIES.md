@@ -593,6 +593,29 @@ These intervals describe repeatability for the selected binaries. They exclude s
 
 </details>
 
+### When does one change alter the payoff of another?
+
+The evaluator can recognize an application before decoding other expression kinds. Independently, a cached value can say whether the evaluator might still have to force a suspension. Both changes affect the same function. Would comparing each with the original tell us what to ship?
+
+**Check the denominator first.** One [diagnostic run over all 278 exports](evidence/application-states.csv) inspected the actual value at every relevant lookup. Of 588,698,370 application probes in the evaluator, 281,395,536 hit. Of those, 279,502,103 already named a finished value. The remaining hits found 114,764 suspensions and 1,778,669 indirections. The shortcut reached 99.33% of hits and 47.48% of probes. It avoids reading the value to check its state. Finding the cache entry still costs work. A [small proof](../../tests/dependent_arguments.rs) exercised each state once. Substituting a distinct type made it reject.
+
+**Measure the conditional effects.** In [four balanced blocks](evidence/application-comparison.csv) per input, let A be the original, B the tag alone, C the decoder alone and D both (`base`, `ready`, `operand`, `readyop`). Run ABDC, BCAD, CDBA and DACB. For each block compare the effect of decoding without the tag, C/A, to the effect with the tag, D/B. Pass those two ratios as a pair to [`variation.estimate`](variation.py). Its percentage change measures the interaction. Averaging four separate columns first loses the pairing.
+
+| Effect of the decoder | Without the tag | With the tag | Interaction, paired 95% interval |
+| --- | ---: | ---: | ---: |
+| Init instructions | +0.008% | −0.131% | −0.139% [−0.142, −0.136] |
+| Std instructions | −0.045% | −0.153% | −0.108% [−0.113, −0.102] |
+| Std L2 fills | +1.59% | −1.03% | −2.58% [−4.02, −1.12] |
+| Std elapsed | −2.34% | +0.30% | +2.70% [−0.52, +6.03] |
+
+A rule that discarded a decoder whenever it increased L2 traffic by itself would miss the reversal on Std. We can attribute this interaction to the combination of the two edits **as built**. These four executables also differ in generated code and synthetic training. To explain the interaction itself, check the emitted instructions in the affected function and repeat with those compiler choices controlled. The wall-time result on Std still admits either direction. [Full factorial designs](https://www.itl.nist.gov/div898/handbook/pri/section3/pri3331.htm) · [Weber et al. on locating configuration effects](https://arxiv.org/abs/2102.06395)
+
+**What happened under ordinary load?** The full 278-export comparison measured A and D. It estimates the combined effect only. Four ordinary pairs averaged 153.29 and 148.77 seconds, a change of −2.90% [−9.05, +3.67]. Estimated activity outside the checker fell by 0.13 logical CPUs [−0.39, +0.13]. Both of the largest elapsed improvements occurred with more outside activity in A. We kept every ordinary pair. To estimate that activity, subtract child CPU from host active CPU seconds and divide by wall seconds. Host seconds use two-second samples of Linux user, nice, system, IRQ and soft IRQ ticks interpolated to each report's approximate recording window. They include measurement and launch costs.
+
+The two full counter pairs gave −0.5403% [−0.5404, −0.5401] user instructions and −2.24% [−4.77, +0.36] demand reads. A previous input hash check overlapped the first launch by about 7.9 seconds. Before either result was available we scheduled a replacement for that entire pair in the same order. Substituting the original `arena-overlap` pair for its replacement gives −0.5405% [−0.5440, −0.5371] instructions and −1.26% [−15.29, +15.09] demand reads.
+
+**Does the final build support the same claim?** Two further reversed pairs used the exact release executable from `09517af` after adding the regression test and revising comments. The checker statements were unchanged but the executables had different digests. In these pairs elapsed time went from 155.12 to 156.56 seconds, +0.95% [−4.09, +6.24], and CPU time changed by +0.08% [−1.05, +1.23]. All full runs agreed on 162 accepts, 116 rejects, charged work and peak capacity. Keep the claim about instruction savings specific to the measured builds. Neither set of ordinary runs establishes an elapsed improvement.
+
 ### Check what a fixed setting delivers to each build
 
 A cache with the same byte budget can hold a different number of entries after a representation change. The same thread count can deliver different useful parallelism. The same PGO file can supply weights to different functions after an edit. Specify the comparison that answers the deployment question. If releases train each revision, fix the training inputs, toolchain, settings and procedure, then train each revision on its own instrumented build. If releases reuse an older profile file, freeze that file and test its transfer explicitly.
