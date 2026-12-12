@@ -1,0 +1,105 @@
+{
+  "windows_observation": {
+    "checker_sha256": "8a7d84f0c2b62191c19202da950f57e5a428a5f40323bac02f20691a2c4ffb39",
+    "source_archive_sha256": "c48b46332ed8fa4c890cb6a8b8f0aa853d0274c22aab3f587f75b494ece41dd6",
+    "resource_module_sha256": "1336c503d5d8e9ae32e476b21b780bd6ac5068cdb03f0f309c86ac766d6ea034",
+    "trace_sha256": "d13f32ca66f0a0ca330f82943e9a3036f89c46227e2da8709c8939071f9016f4",
+    "first_observed_utc": [
+      "2026-12-12T03:21:37.8646618Z",
+      "2026-12-12T03:21:40.8926580Z"
+    ],
+    "event": "storage src\\resource\\mod.rs:486 global=true count=1 (68719476736, Snapshot { work_charged: 3956314174155, live_capacity_bytes: 37882614799, peak_live_capacity_bytes: 61705900503 }, 103079215104, Progress { input_bytes: 61570595788, records: 1080769508, checked_declarations: 832214 }) pcs=[29a4f, 294ca, 1bc45a, 1badb8, 1b8431, 1f0983, 1dbd85, 4c0d5, 4846c, 1d7098, 6ce19, 13ee41, 24939c, 7278f, c529, 1279, 16f8, 97c92, 8fcf3dda7, 8fd4c9c6c]",
+    "original": "5ea74b912147c5c93cc2b6d70cc727cf908df2f62ac6a20480a3fa02f6be244e",
+    "manifest": "6362549b140bd54d1e38ed5db28c7bc1fbeb3ab0ce20865a42272d2d1a540dd4",
+    "source_record": "4cd484f1d24abfa16fc9ee3660c2f76447a003febc6b015ceea1882fbc18286b",
+    "ordinal": 831973,
+    "stored_expression_charge_per_row": 16,
+    "old_capacity_rows": 2147483648,
+    "required_rows": 2147483649,
+    "immediate_payload_bytes": 16,
+    "new_capacity_rows": 4294967296,
+    "extra_capacity_rows_after_the_requested_append": 2147483647,
+    "old_capacity_bytes": 34359738368,
+    "new_capacity_bytes": 68719476736,
+    "live_immediately_before_reserve": 37882614799,
+    "other_charged_capacities": 3522876431,
+    "budget": 103079215104,
+    "available_before": 65196600305,
+    "simultaneous_charges_if_admitted": 106602091535,
+    "transient_amount_over_limit": 3522876431,
+    "steady_after_old_release": 72242353167,
+    "remaining_after_old_release": 30836861937,
+    "peak_before_attempt": 61705900503,
+    "work_at_denial": 3956314174155,
+    "work_charged_for_planned_copy_before_storage_gate": 34359738369,
+    "work_before_copy_charge": 3921954435786,
+    "source_frames": [
+      "src/syntax/expressions.rs:1045 (append len+1, charge 16 bytes per row)",
+      "src/syntax/expressions/nodes/native.rs:236 (Windows zero-gap grow)",
+      "src/resource/mod.rs:641-652 (copy-work charge, reserve new, allocate, release old)",
+      "src/resource/mod.rs:486 (pre-allocation ceiling)"
+    ]
+  },
+  "linux_component_replay": {
+    "checker_source": "1595604a1a16c4a2d7d932b5422d6b867a0ca184",
+    "resource_module_sha256": "36b4877633acd8d20fdc2468ae862ede0f12d87b676f0a0e57e59671b0c424d3",
+    "probe_sha256": "980ca0efe8013cbb8f38ca5f09e09d30d13f25dc1253d2c4bf2dae01f59a2c91",
+    "test": "resource::reservation_witness::replay_reservation_boundaries",
+    "arms": [
+      {
+        "allocator_calls": 0,
+        "arm": "original_ledger",
+        "capacity_after_rows": 2147483648,
+        "limit": 103079215104,
+        "live_after": 37882614799,
+        "live_before": 37882614799,
+        "needed_rows": 2147483649,
+        "old_rows": 2147483648,
+        "peak_after": 61705900503,
+        "result": "Err(Storage)",
+        "work_delta": 34359738369
+      },
+      {
+        "allocator_calls": 0,
+        "arm": "one_byte_short",
+        "capacity_after_rows": 128,
+        "limit": 6271,
+        "live_after": 2176,
+        "live_before": 2176,
+        "needed_rows": 129,
+        "old_rows": 128,
+        "peak_after": 2176,
+        "result": "Err(Storage)",
+        "work_delta": 2049
+      },
+      {
+        "allocator_calls": 1,
+        "arm": "at_limit",
+        "capacity_after_rows": 256,
+        "limit": 6272,
+        "live_after": 4224,
+        "live_before": 2176,
+        "needed_rows": 129,
+        "old_rows": 128,
+        "peak_after": 6272,
+        "result": "Ok(())",
+        "work_delta": 2049
+      },
+      {
+        "allocator_calls": 1,
+        "arm": "allocator_declines",
+        "capacity_after_rows": 128,
+        "limit": 6272,
+        "live_after": 2176,
+        "live_before": 2176,
+        "needed_rows": 129,
+        "old_rows": 128,
+        "peak_after": 6272,
+        "result": "Err(Allocation)",
+        "work_delta": 2049
+      }
+    ],
+    "procedure": "Initialize Budget with the recorded live, peak and work counters and request old_rows + 1 charged 16-byte rows through Budget::grow_logical. Count entries to the allocation callback. The original ledger arm uses the Windows numbers and reads no proof data. In the three small controls the old store has 128 rows and another 128 bytes of live capacity. At the limit the callback grows an actual Vec. In the allocator_declines control the callback returns an injected Allocation failure."
+  },
+  "interpretation": "The Windows ledger refused the reservation before allocation. The hypothetical post-release capacity assumes successful growth with every other charge fixed. The snapshots do not identify how many rows have equivalent contents or whether the checker would finish with another storage representation."
+}
