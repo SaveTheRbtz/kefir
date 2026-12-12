@@ -166,6 +166,35 @@ Distinguish event counts, bytes and rates. L2 fills and writebacks measure line 
 
 For a shared hardware counter, measure an adjacent window without the checker and identify other clients where the PMU permits. With the ordinary Intel Init check, the paired controller read rate rose by 8,068 MiB/s [6,128, 10,009] and the write rate by 2,947 MiB/s [2,220, 3,674]. CPU-client requests rose in the same windows. The graphics and I/O client differences included zero. These four pairs describe traffic on this host. A claim about saturation also needs its sustainable rate and the throughput response to changing the demand. [Raw controller totals, durations and host CPU ticks](evidence/controller-clients.csv)
 
+### Which cost does a cache line explain?
+
+Suppose a lookup dominates the last-level cache miss profile. Is the table making too many requests, are the requests dependent, or is the program doing too many lookups? Shorter keys, independent probes and eliminating lookups are different projects. First check **what fraction of which event** led us to that table. Then predict how much of it the proposed edit could remove. [Microarchitectural sensitivity analysis](https://arxiv.org/abs/2412.13207) · [Memory traffic](https://abseil.io/fast/62) · [Dependencies and throughput](https://abseil.io/fast/83)
+
+Two profiles of all 278 exports on Intel gave these shares of samples in the checker executable. Each address contributes to at most one row, using its innermost Kefir source location. The intervals describe variation between the two whole runs. They cannot measure systematic error in the event or source attribution.
+
+| Lookup site | Retired instructions | Cycle samples | Retired loads missing L2 | Retired loads missing L3 |
+| --- | ---: | ---: | ---: | ---: |
+| Evaluation slot | 1.14% [1.12, 1.16] | 7.56% [7.20, 7.91] | 11.59% [9.73, 13.46] | 20.31% [19.96, 20.67] |
+| Direct-mapped cache slot | 0.97% [0.86, 1.08] | 7.32% [6.14, 8.49] | 11.61% [7.82, 15.39] | 19.67% [19.26, 20.08] |
+| Graph index slot | 0.40% [0.16, 0.65] | 3.63% [3.48, 3.79] | 5.95% [5.66, 6.24] | 9.40% [8.99, 9.80] |
+| Inference cache | 0.61% [0.38, 0.83] | 3.45% [3.38, 3.53] | 4.64% [2.22, 7.06] | 6.25% [5.98, 6.53] |
+| Union | 3.13% [2.79, 3.47] | 21.96% [21.06, 22.85] | 33.79% [30.27, 37.31] | 55.63% [55.45, 55.82] |
+
+These four sites are good places to look for avoidable memory requests. The rows do **not** assign elapsed seconds to individual misses. A load can cross two lines, a second load can use a request already in flight, and a long wait can coincide with useful work. A cycle sample near the load cannot distinguish these cases. The table also pools several caches that share one generic implementation. Follow the inline chain to the caller before proposing a change to any one cache.
+
+**Predict the scale before comparing builds.** A 20-byte slot starting at a uniformly distributed four-byte offset in a 64-byte line crosses the boundary at four of sixteen positions. Reading every word of an isolated cold slot would need 1.25 lines on average. A one-line layout could eliminate one fifth of those references. If the loads missing L3 at the evaluation slot scaled with those references, the whole checker's count would fall by roughly four percent. Short-circuiting on a vacancy, neighboring probes and reuse all weaken that translation. Test the count, the traffic at another level, CPU service and the finish separately.
+
+**Price the supporting change.** The original table starts at one hashed slot and walks forward. To keep three full slots in a line, we first changed the home and search order to groups of three. The control stores each group in 60 consecutive bytes. The candidate aligns the same group to 64 bytes. A third variant tests all three lanes together. Each group holds three 16-byte keys and three four-byte answers. Five aligned groups cost exactly as much as sixteen old slots. All variants keep the original growth thresholds and compare full keys. The comparison between groups isolates the combined effects of padding, alignment and address calculation, including the cost of the larger footprint. Comparing the aligned table with the original also includes the cost of grouping. [Vectorized hash tables and experiments](https://github.com/hpides/vectorized-hash-tables)
+
+<details>
+<summary>Reproduce the profile shares</summary>
+
+At `f6f9f3c`, use the synthetic PGO release recipe with native code generation and `CARGO_PROFILE_RELEASE_DEBUG=line-tables-only`. The profiled binary (`674b33aac8cc`) and release (`f0627f4872d8`) differed by 32 bytes of text size. Only use each binary's own symbols. Run the fresh suite under `perf record` with the four user events below, changing periods between runs. Both runs reproduced every verdict, work count and peak charge. For this i5-10210U the event and mask pairs in hexadecimal were `3c/00`, `c0/00`, `d1/10` and `d1/20`. For example, the first event used `-e cpu/event=0x3c,umask=0,period=26000041,name=ret_cycles/upp`. Check event definitions for the actual CPU. Precise IP requests still leave sampling bias. [Intel event definitions](https://github.com/intel/perfmon) · [Linux event modifiers](https://github.com/torvalds/linux/blob/master/tools/perf/Documentation/perf-list.txt) · [Rust release symbols](https://nnethercote.github.io/perf-book/profiling.html)
+
+Resolve each executable address with `llvm-symbolizer --inlines`. In the kernel the sites are `table.rs:401`, `table.rs:155`, `node_index.rs:84` and `infer.rs:174` in table order. [Counts and periods](evidence/lookup-samples.csv) include unmapped checker samples in each denominator and exclude other executables and shared libraries. The recordings reported 240 and 113 out-of-order records and no lost samples. This analysis uses unordered counts. Divide each count or within-run sum by `checker_samples`, then take a mean and a two-sided 95% Student interval over the two shares.
+
+</details>
+
 ### Which work must run in sequence?
 
 Following a binding to its parent takes a loop test and a load. Grouping four steps saves tests. If loop control limits progress, cycles per extra step should fall. If each load has to supply the address of the next, a cheaper loop can still take just as long. We need two different experiments to distinguish work from dependence. [Abel and Reineke on operand dependencies and throughput](https://arxiv.org/abs/1810.04610)
