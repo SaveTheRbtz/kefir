@@ -494,6 +494,23 @@ The whole-suite comparisons include two separate pairs under hardware counters. 
 
 Those four paired log ratios give **−3.46% [−7.25, +0.49]** elapsed and **+2.65% [+1.95, +3.36]** child CPU (95% intervals). The prototype used more CPU in every pair. The elapsed interval still includes zero. There is a trap in the design. The selected pairs balance order overall, but after A they always compare A first and after B they always compare B first. We caught this by writing out the transitions. The pairs cannot distinguish a predecessor-specific response from a position effect. To separate them, put the same predecessor immediately before *each* arm in both orders, for example AAAB and ABAA for predecessor A. Balance the corresponding B sequences too. Longer-lived effects need a longer history or a measured return to baseline.
 
+### Did the effect change between hosts?
+
+We completed the same one-worker and eight-worker comparison on Windows Zen 3. The two executables match those in the original Navier–Stokes study. The input here is the smaller Arena Navier–Stokes–Euler export shared with Intel. All 16 runs accepted all 126,468 declarations. Each width had four adjacent pairs in alternating order. Intervals below use the four paired log ratios and a two-sided 95% Student interval. [All Windows observations](evidence/refill-windows.csv) · [Matching Intel observations](evidence/refill-intel.csv)
+
+| Windows, same export and ordinary CLI | Parent mean | Refill mean | Paired change |
+| --- | ---: | ---: | ---: |
+| Elapsed, one proof worker | 44.645 s | 45.100 s | +1.02% [+0.71, +1.32] |
+| Elapsed, eight proof workers | 9.452 s | 8.823 s | −6.66% [−7.21, −6.11] |
+| Process CPU, eight proof workers | 59.965 s | 61.184 s | +2.03% [+1.68, +2.38] |
+| Managed peak, eight proof workers | 6.073 GB | 6.214 GB | +2.33% [+2.32, +2.33] |
+
+With early publication disabled at one worker, the prototype still cost an extra 1.02% in elapsed time. At eight workers the checker finished earlier while consuming more CPU. The prototype's peak varied by 655,296 bytes across repeats. The elapsed result warrants investigating overlap. The CPU and memory results matter when several files compete on one host.
+
+**Compare the effects directly.** In each block divide the refill-to-parent elapsed ratio at eight workers by the same ratio at one. This tests whether the relative cost changes with width. Windows gave −7.60% [−8.25, −6.94] and Intel gave −8.08% [−23.04, +9.79]. Only one interval excludes zero. Dividing the Windows estimate by the Intel estimate on the ratio scale gives **+0.52% [−21.12, +28.10]**. These data allow substantial differences in either direction. More precise measurements on Intel would narrow the comparison most.
+
+To reproduce the last interval, take a 97.5% interval on the four log ratios of ratios from each host (three degrees of freedom, critical value 4.177 rounded up). Subtract opposite endpoints, exponentiate and subtract one. The Bonferroni bound gives at least 95% joint coverage under the two interval models. Run order, unequal interruptions, sampling overhead and different builds remain possible sources of bias. Changing width also changes contention. Vary publication in a single executable before attributing the effect to a particular queue operation. [Gelman and Stern on comparing estimates](https://sites.stat.columbia.edu/gelman/surveys.course/GelmanStern2006.pdf) · [NIST on simultaneous intervals](https://www.itl.nist.gov/div898/handbook/prc/section4/prc473.htm)
+
 ## Evaluate the investigation
 
 Save a short record **before** learning the result. Include the decision, the two most plausible explanations, the observation on which they disagree, a plausible range for its effect and the endpoint, and what each outcome would change. Add the result and the first link in the prediction that failed. A predicted range for a future run and a confidence interval for a mean describe different uncertainties. When enough comparable forecasts accumulate, assess both prediction error and interval width. Broad ranges that encompass every outcome give little direction. [Gneiting and Raftery on evaluating forecasts](https://sites.stat.washington.edu/raftery/Research/PDF/Gneiting2007jasa.pdf)
