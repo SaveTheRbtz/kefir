@@ -1,0 +1,285 @@
+{
+  "measured_checker": "jasisz/gruszka at 55cc010c13e8810e0e07f7337bbc23778282279c",
+  "question": "Does removing the competing conversion strategies on the independent checker increase retired instructions by at least half the observed fresh-program instruction gap to Kefir?",
+  "primary_outcome": "Fresh native checker-process retired user instructions with both settings on one selector-only ELF. Packing the identical input is constant within this intervention. The separate released Kefir versus Gruszka gap includes fresh packing in every Gruszka arm.",
+  "design": "Four ordered pairs per input. The full Mathlib extension was specified after the focused panel and before its own first timing. The settings 4096 and 0 enable normal racing and reference order, respectively. Zero removes initial budgeting, the outer alternative scheduler and its reachable nested argument/unfold race. The reference still has its own congruence heuristics. A separate upstream diagnostic executable counts races and winners.",
+  "design_sha256": {
+    "initial": "6d23e73d4b2fe6c3317e6e67d12fde1e80bff905a501cae46848de9c14f80159",
+    "full_mathlib": "32a7416685537c0431eb38672898b4b15bbf0bd7f0440e6f4637ff31c64478ad"
+  },
+  "primary_binary": "f79c25f9b4e245cf368317f54c8e83bd4ae693490bc84a95f3f9946bcd25c9b6",
+  "counter_binary": "bd6701373695165242869f052fc51b51222a9ddb896222d8b946a6ccaed5f3f9",
+  "compiler": "rustc 1.95.0 (59807616e 2026-04-14)\nbinary: rustc\ncommit-hash: 59807616e1fa2540724bfbac14d7976d7e4a3860\ncommit-date: 2026-04-14\nhost: x86_64-unknown-linux-gnu\nrelease: 1.95.0\nLLVM version: 22.1.2",
+  "cpu": [
+    "model name\t: Intel(R) Core(TM) i5-10210U CPU @ 1.60GHz",
+    "microcode\t: 0x100"
+  ],
+  "allocator_environment": {
+    "MIMALLOC_PURGE_DELAY": "-1",
+    "MIMALLOC_ARENA_EAGER_COMMIT": "1",
+    "MIMALLOC_ALLOW_THP": "2"
+  },
+  "source_change": {
+    "changed_file": "src/tc.rs",
+    "old": "if KNOBS { std::env::var(\"SK_B0\").ok().and_then(|s| s.parse().ok()).unwrap_or(RACE_B0) } else { RACE_B0 }",
+    "new": "std::env::var(\"SK_B0\").ok().and_then(|s| s.parse().ok()).unwrap_or(RACE_B0)",
+    "patched_file": "fe50571646e388d1e8ee6a6b51d4cd71a2c9b91e835d9e0360c6871231e1c3be",
+    "selector_elf_features": "default; counter/knobs feature disabled"
+  },
+  "arena": "0dd088221d2a36ce0479ee4652ca35a09a16cb97",
+  "input_and_packed_sha256": {
+    "discarded-argument": [
+      "c8f47e11816007ea5ef7159da23c29edfe3dfd186a20ad812937386ecad0c76c",
+      "67895a288deb175329432915d26a0d0411d6dac64383dbf090479d6924e5ee92",
+      1
+    ],
+    "demanded-argument-bad": [
+      "defe0a11cd211157b33a3a2cad5218f49af6d9c4309be1378296a123546784ce",
+      "66fbfae820481b0778043ce249c61316f13be4d1813337a7b574f1369a4efa07",
+      1
+    ],
+    "args-before-unfold": [
+      "9dfe2db4210d434497499fdfa7f0c000809296540b22b8a02fc70ca250702905",
+      "154c1a92810107e3ffe1555dd26e0d03c91b4de255b79f6f7bf5bfd92982fd03",
+      1
+    ],
+    "short-circuit-and": [
+      "ab5cb78a88611603f2f2982c5d9a02f8306bcd114cd0329493259e0816793252",
+      "941b81c07cf7b3d88b39dd1671d36d9e0ae21d2edbfb6b7a9dd9406ee3fb6945",
+      1
+    ],
+    "short-circuit-and-bad": [
+      "fdcdfc59dbe17c73d69dab1f332e10ac9f4fa4eaa6bdc3a803ed2f7fadbaea54",
+      "788c0fec0d3ec46f7419f128ddacb7837d85a88ab4188a01e2a21b97f4640bf8",
+      1
+    ],
+    "cslib32": [
+      "87c7c0f7ae8587f0842e2b289c3467cd163c01888ff633da909620bad4bd7e30",
+      "d68f381d89a295aec6cb2dd99e00bdc3354d6e401406a54a16642df4c357345d",
+      1
+    ],
+    "mathlib64": [
+      "116b399925c8b934098d67eea4d68028b420184972191bc42430e05a5cc9de10",
+      "5058bb17199bc4bf17c470d332cd7d7862f395c524a20e6e05f5490d87ba3bb1",
+      1
+    ],
+    "init": [
+      "93b61a432ed4241b1d2184de65354e0b98333bf4403a8d63922da18e10b430ba",
+      "b29ddb79325a042cf73334b80fbc118c9d6f1f756fc0d330337fa472014a4d05",
+      8
+    ],
+    "mathlib": [
+      "f749dfd084fc0727d107c7aaded7d492cebfc0b517cfaa7337d8a7578a6c0dec",
+      "83ed430dd67badc56d1ebec0ce14928f8c442865cec15e986af82c92f7a2cb36",
+      8
+    ]
+  },
+  "control": "In the original discarded-argument proof, edit the single lambda body expression reference from 46 (zero constructor) to 1 (the bound variable). With the same theorem, consecutive numerals must now be equal for the proof to pass. Both independent checkers reject the edit.",
+  "mutation_verdict": {
+    "source": "target/arena-minute/investigate-kernel-dec12/conversion-race/demanded-argument-bad.ndjson",
+    "input": "defe0a11cd211157b33a3a2cad5218f49af6d9c4309be1378296a123546784ce",
+    "packed": "66fbfae820481b0778043ce249c61316f13be4d1813337a7b574f1369a4efa07",
+    "workers": 1,
+    "gruszka": "9f31ed72697e3da0cbef4bf8f4958deb7750d6859409c710cba0ae0972782e90",
+    "kefir": "69071691e8bcf1c046e4a35a9326c1463f0ed5c5dad53eba1b95469c969bc27b",
+    "kefir_report": {
+      "protocol": "kefir-result-1",
+      "outcome": "reject",
+      "code": "checking.failed",
+      "specification": "sha256:7a12a26eb90b8593d97e0c8817da929092b6af2d8e9034e25fd6696a10142933",
+      "build": "sha256:427787d13533c02c060fcb0c87e3aae56add47eb1238862a7319313eba46ef9a",
+      "resource_profile": "sha256:071e4734f38fcfc62fa4b35684892a3b7f0289453ea88a149c481f8409a05ecc",
+      "checked_declarations": "5",
+      "declaration_kind": "thm",
+      "location": {
+        "record": "367",
+        "declaration": "6"
+      },
+      "accounting": {
+        "input_bytes": "16244",
+        "records": "367",
+        "work_charged": "12572824",
+        "peak_live_capacity_bytes": "3597967"
+      },
+      "detail": "not_requested"
+    },
+    "gruszka_stdout": "rejected: kernel_discarded_argument: value's type does not match the declared type"
+  },
+  "independent_strategy_counts": {
+    "discarded-argument": {
+      "verdict": "accepted",
+      "opened": 0,
+      "rounds": 0,
+      "win_K": 0,
+      "win_M": 0,
+      "win_N": 0,
+      "win_R": 0,
+      "R_past": 0
+    },
+    "demanded-argument-bad": {
+      "verdict": "rejected: kernel_discarded_argument: value's type does not match the declared type",
+      "opened": 39,
+      "rounds": 39,
+      "win_K": 0,
+      "win_M": 0,
+      "win_N": 0,
+      "win_R": 37,
+      "R_past": 2
+    },
+    "args-before-unfold": {
+      "verdict": "accepted",
+      "opened": 1,
+      "rounds": 1,
+      "win_K": 1,
+      "win_M": 0,
+      "win_N": 0,
+      "win_R": 0,
+      "R_past": 0
+    },
+    "short-circuit-and": {
+      "verdict": "accepted",
+      "opened": 7,
+      "rounds": 7,
+      "win_K": 0,
+      "win_M": 3,
+      "win_N": 0,
+      "win_R": 0,
+      "R_past": 0
+    },
+    "short-circuit-and-bad": {
+      "verdict": "rejected: short_circuit_and_bad: value's type does not match the declared type",
+      "opened": 19,
+      "rounds": 26,
+      "win_K": 0,
+      "win_M": 0,
+      "win_N": 0,
+      "win_R": 1,
+      "R_past": 17
+    },
+    "cslib32": {
+      "verdict": "accepted",
+      "opened": 0,
+      "rounds": 0,
+      "win_K": 0,
+      "win_M": 0,
+      "win_N": 0,
+      "win_R": 0,
+      "R_past": 0
+    },
+    "mathlib64": {
+      "verdict": "accepted",
+      "opened": 0,
+      "rounds": 0,
+      "win_K": 0,
+      "win_M": 0,
+      "win_N": 0,
+      "win_R": 0,
+      "R_past": 0
+    },
+    "init": {
+      "verdict": "accepted",
+      "opened": 1847,
+      "rounds": 4,
+      "win_K": 1,
+      "win_M": 1,
+      "win_N": 0,
+      "win_R": 2,
+      "R_past": 1843
+    },
+    "mathlib": {
+      "verdict": "accepted",
+      "opened": 3144,
+      "rounds": 1092,
+      "win_K": 413,
+      "win_M": 139,
+      "win_N": 0,
+      "win_R": 424,
+      "R_past": 2099
+    }
+  },
+  "meaning_of_counts": "K = congruence on a common head's arguments, M = meet after head reduction, N = ground-term evaluation, R = reference order. These are the upstream counters, which collect outcomes of races that reach their respective instrumentation points. A win count does not price work spent opening or pursuing alternatives.",
+  "inference": "G is the mean paired released Kefir minus Gruszka-plus-pack instruction gap. D is the mean paired selector reference-order minus normal instruction difference. For the claim D >= G/2, report the one-sided upper bound upper(D) - lower(G)/2. Use the relevant ends of two-sided 95% paired Student intervals. Each has 97.5% marginal one-sided coverage. Their joint coverage is at least 95% under the marginal t assumptions. The bound concerns these executions and cannot correct systematic differences between a selector binary and a release build.",
+  "libraries": {
+    "init": {
+      "release_gap_by_block": [
+        7837446083,
+        7856945832,
+        7827789656,
+        7849713496
+      ],
+      "delta_by_selector_block": [
+        -20943198,
+        -26830950,
+        49856793,
+        -56529682
+      ],
+      "release_gap_mean": 7842973766.75,
+      "release_gap_ci95": [
+        7822391561.818898,
+        7863555971.681102
+      ],
+      "delta_mean": -13611759.25,
+      "delta_ci95": [
+        -85368834.63682927,
+        58145316.13682927
+      ],
+      "upper95_delta_minus_half_gap": -3853050464.7726197,
+      "relative_delta_pct": -0.04962413876324959,
+      "relative_delta_pct_ci95": [
+        -0.3111963570282954,
+        0.21263441560843813
+      ],
+      "shipping_gruszka_check_only": [
+        27429737431,
+        27411379897,
+        27439962573,
+        27419053316
+      ],
+      "selector_normal_mode_check_only": [
+        27402168906,
+        27395499110,
+        27342171807,
+        27432850277
+      ]
+    },
+    "mathlib": {
+      "release_gap_by_block": [
+        389522163714,
+        388498121312
+      ],
+      "delta_by_selector_block": [
+        -1559827282,
+        -2445645634,
+        -2260988832,
+        -2694984653
+      ],
+      "release_gap_mean": 389010142513.0,
+      "release_gap_ci95": [
+        382503889111.893,
+        395516395914.107
+      ],
+      "delta_mean": -2240361600.25,
+      "delta_ci95": [
+        -3015895318.4368305,
+        -1464827882.0631697
+      ],
+      "upper95_delta_minus_half_gap": -192716772438.00967,
+      "relative_delta_pct": -0.4474809781351085,
+      "relative_delta_pct_ci95": [
+        -0.601666942176645,
+        -0.2930558419588283
+      ],
+      "shipping_gruszka_check_only": [
+        500719821525,
+        501745541361
+      ],
+      "selector_normal_mode_check_only": [
+        499897884743,
+        500820601810,
+        500812608690,
+        500962513506
+      ]
+    }
+  },
+  "data_sha256": "270dca50215062e0c552168bebcc536984496f8cd94b918478064e4a4b7c72bf"
+}
