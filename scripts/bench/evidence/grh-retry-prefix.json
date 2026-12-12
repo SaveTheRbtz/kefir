@@ -1,0 +1,140 @@
+{
+  "export": "original GRH on Windows Ryzen 9 5900X",
+  "input_bytes": 61570595788,
+  "input_sha256": "5ea74b912147c5c93cc2b6d70cc727cf908df2f62ac6a20480a3fa02f6be244e",
+  "source_inventory_sha256": "6362549b140bd54d1e38ed5db28c7bc1fbeb3ab0ce20865a42272d2d1a540dd4",
+  "checker_sha256": "8a7d84f0c2b62191c19202da950f57e5a428a5f40323bac02f20691a2c4ffb39",
+  "pdb_sha256": "73bd24c5c6deddfd0167cac74657affead98e57657c01761439050fbdf1a26f6",
+  "trace_snapshot_sha256": "c9725639652b4501fd29cae5871db82a6a100439aeeb5fbadc2a29c412a8a45e",
+  "declaration_ordinal": 831973,
+  "declaration": "GlobalTheory.TwistChoice.goodTw_transfer",
+  "observation": "First eleven completed private value attempts on this declaration, all ending at their step limit. Ordinary fallback checks ran between retries. The next attempt and the final verdict are outside this observation.",
+  "limit_units": "A null override selects the initial limit of 268435456. An override applies to the entire kernel attempt. The value-steps column covers just the value phase.",
+  "columns": [
+    "attempt",
+    "whole_attempt_limit_override",
+    "value_steps",
+    "value_count",
+    "application_cells",
+    "environments"
+  ],
+  "attempts": [
+    [1, null, 268437678, 278303, 387193, 76480],
+    [2, 537683220, 537438445, 502601, 710710, 136884],
+    [3, 1075366440, 1075083888, 847868, 1223418, 227118],
+    [4, 2150732880, 2150399536, 1489626, 2231598, 411442],
+    [5, 4301465760, 4301097967, 2858789, 4526753, 855907],
+    [6, 8602931520, 8602507308, 5914723, 9743278, 1852971],
+    [7, 17205863040, 17205329426, 12197875, 20570543, 3861310],
+    [8, 34411726080, 34410984994, 24006791, 41159660, 7493483],
+    [9, 68823452160, 68822321706, 46849519, 82010877, 13746020],
+    [10, 137646904320, 137645035880, 91779727, 162367358, 25759467],
+    [11, 275293808640, 275290528984, 178805763, 317901939, 48925088]
+  ],
+  "threshold_stack_sample": {
+    "selection": "At geometric step checkpoints and private step limits. Each stack may contain several named functions.",
+    "stacks": 75,
+    "stacks_including": {
+      "try_abbrev_congruence": 64,
+      "proj_structs": 40,
+      "force_recipe": 72,
+      "lazy_delta": 65,
+      "same_args": 34
+    }
+  },
+  "repeated_checkpoint": {
+    "attempts": [
+      10,
+      11
+    ],
+    "fields": [
+      "value_steps",
+      "value_count",
+      "application_cells",
+      "environments"
+    ],
+    "values": [
+      137438958221,
+      91638352,
+      162112509,
+      25723126
+    ],
+    "full_return_address_sequences_equal": true
+  },
+  "source_archive_sha256": "c48b46332ed8fa4c890cb6a8b8f0aa853d0274c22aab3f587f75b494ece41dd6",
+  "timeline_sha256": "84324d366c9d30704b887a8bfdd636113fb364c9f18efc108ba6c6fed77e8cbe",
+  "source_evidence": {
+    "src/check/environment/kernel.rs:1261": "retry sets the requested work and calls check with None as its retention argument at line 1281.",
+    "src/check/environment/kernel.rs:797": "Creation takes the lane arena and clears values, type cache, application cells, environments, failure memo, inference cache and lookup tables before checking.",
+    "src/check/environment/kernel.rs:1143": "retire_into drops attempt-local judgments and releases large stores. Small empty backing allocations can be reused, up to 256 KiB per store.",
+    "src/check/environment/kernel.rs:1755": "Cleanup retires and drops the attempt and charges its work even when the private step limit was reached.",
+    "src/check/environment/validation.rs:630": "If the private retry fails at its cap and there is headroom, lines 645-652 give the ordinary checker a matching allowance before the next retry."
+  },
+  "timing": {
+    "method": "The full trace and three-second system sampler have one PID. For each newline ending a kernel-result, locate the samples immediately before and after the trace byte length first crossed it. Wall time from the preceding completed declaration includes intervening ordinary checks, attempt setup and cleanup. One run; ranges show timestamp resolution.",
+    "start_utc_and_process_cpu_s": [
+      [
+        "2026-12-12T02:17:53.5289342Z",
+        13820.28125
+      ],
+      [
+        "2026-12-12T02:17:56.5449335Z",
+        13823.296875
+      ]
+    ],
+    "end_utc_and_process_cpu_s": [
+      [
+        "2026-12-12T03:09:11.2310298Z",
+        16869.6875
+      ],
+      [
+        "2026-12-12T03:09:14.2480269Z",
+        16872.671875
+      ]
+    ],
+    "elapsed_seconds_bounds": [
+      3074.686096,
+      3080.719092
+    ],
+    "cpu_seconds_bounds": [
+      3046.390625,
+      3052.390625
+    ]
+  },
+  "scaled_linux_factorial": {
+    "method": {
+      "letters": "private, then ordinary; G = geometric, P = paired",
+      "seed": "Both engines receive the original common first trial. After the private step cap of 128, the ordinary seed is the charged work of that miss. The first nominal retry allowance equals twice that charged work.",
+      "geometric": "On each reached retry, spend nominal and set the next nominal to twice its previous value.",
+      "paired": "On each reached retry, spend three times nominal and set the next nominal to four times its previous value.",
+      "headroom": "Cap the paired transfer by actual remaining public work, requiring the sum of proposed private + ordinary credits before the round; all observed rounds used the specified credits. Natural engine inconclusiveness or an exhausted bounded schedule retains ordinary fallback.",
+      "public": "The public work/storage profile, initial 128-step private trial, 32-step charge block, checker binary, source, single checking thread and input are constant across the four arms."
+    },
+    "scope": "Five signed scaled fixtures, single pass, one Linux checking thread. Four Williams-order blocks for the valid case. All signed false cases run once in each cell. No original Windows GRH job was run or timed by this probe.",
+    "clock": "CLOCK_THREAD_CPUTIME_ID in nanoseconds. Each private call includes its setup/teardown inside kernel::check or ::retry. Ordinary covers its callback; common root spans entry after scope construction through deferred witness resolution before public installation at the same ordinal/type/value. Residual includes between-engine setup, probing, cleanup and tracing. Measurements include original diagnostic logging, codegen dev opt-level 1. Individual paired Student t intervals over four independent process rounds are not simultaneous confidence sets.",
+    "source": {
+      "parent": "995e7c65072babe0aee00b334968cb57709fcb5d3f327d5bdb7169d13e120d98",
+      "source": "f948bcd4f21f1eab19d7fc143427d36421bdea33c4b0ff41da816cd1cfb3deb9",
+      "files": {
+        "src/check/environment/validation.rs": "db1dffb670e20dfe6003dc5482213c23b5990c75e3bf1e894b818f11d43f9b84",
+        "src/resource/work_trace.rs": "7324d5f2e94ed902751f68a2f0f01254179df21d739052b75ade6b033cd6b12b"
+      },
+      "binary": "4562a69390065173ba722dbf56e03dde721ea78824c12170e193d9898a4f1e15"
+    },
+    "rustc": "1.95.0 (59807616e), LLVM 22.1.2",
+    "profile": "sha256:ef450a3b901fb182140915b39cdf85707e2abd9753c699e48a8990120640b6ea",
+    "input_sha256": {
+      "valid": "22d1ca176249a3a69dd0162fbb84bc0248c2ea539b54f38bb27c775cc923fde3",
+      "shallower-right": "79ef96b042f4a7f5dfae42bd7dd74eab5a67d6de39a40ffa8e42578cae85fb3b",
+      "succ-right": "eb8af294bcf4b6a3cab8e5700588e0abde34e4246207703068c1ac1c850658f4",
+      "zero-right": "6090f71a17f417430cfaba8b8a7cbf9b642976700aba39f7c38e05e4e98390f1",
+      "wrong-refl": "02b9c6356982cc915a3e8cbdb30ce00aaaaee627d7fb9c8abac38a443c09f573"
+    },
+    "independent_reference_sha256": "a4d86367de749ee626a305fa35f63ec99060370571e65acfd76e010ecb65d92e",
+    "result_sha256": "55ff1aa01ce31e837e1f082a782da5cbcdc9cdcffde6d603107610b4e7765b56",
+    "attempt_ledger_sha256": "13952e3c07a90c1b0604780f1c72cceac7a8b80a261841515e1280496b430559",
+    "row_file": "retry-schedules.csv",
+    "row_file_sha256": "3a92c3ee9db7a09580e8b20ba6920e298c7553f962fae091c833bec033ba70f0",
+    "rows": 32
+  }
+}
