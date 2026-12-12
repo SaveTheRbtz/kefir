@@ -228,5 +228,54 @@
     "existing_row_storage_bytes": 1073741824,
     "requested_replacement_bytes": 2147483648,
     "observation": "Each checker returned an operating-system allocation failure on the authentic theorem closure. Each rejected the wrong proof at the final declaration."
+  },
+  "projection_demand_control": {
+    "source_receipt_sha256": "8e61f9837c3db9e3f12c5dbc4dd33f652dd01769abcd52a45deb1a770ddb7a6f",
+    "generator_sha256": "e5e9f2aa1c942273af2a62a4e57acbaeb2c5fc79cab2dc539500efdbbfbce008",
+    "template_sha256": "c4840013569ebec559aab462601d78d364ceb705ffcf703580555444fb812316",
+    "binaries_sha256": {
+      "parent": "5296e002b4058e5a1e22c23cc3726e94707c3fba700a00626125730b2fe138f0",
+      "candidate": "5e5cbfa826e901eea3f49828d0e2acd35b014ae09a078c67eedbdb50a96fb5c8",
+      "gruszka": "9f31ed72697e3da0cbef4bf8f4958deb7750d6859409c710cba0ae0972782e90"
+    },
+    "measure": "Keep the selected first field type fixed. Add identity wrappers to the unused field type and matching recursor annotations. Both files at a width decode the projection; only one final declaration uses it. All eight files are accepted by both Kefir builds and Gruszka. Each difference is exact work charged by the portable ledger.",
+    "cases": [
+      {
+        "width": 0,
+        "unused_sha256": "98b41461ce6a94ba5d2d8c38ccd506da0218c48c7a7c7219825519ebbd91f508",
+        "used_sha256": "2239beec0a17ec2c7f1ba3f08c4afef832f43fb02b84eede4680e6b22095a84e",
+        "parent_unused_work": 1142308,
+        "parent_used_work": 1142966,
+        "candidate_unused_work": 1142308,
+        "candidate_used_work": 1142847
+      },
+      {
+        "width": 16,
+        "unused_sha256": "36fa4bc5aa218c53c797d14e91235cd43026a0bcd88b06f14ad6d7bdb4063f67",
+        "used_sha256": "99c8b928a1cff8bfcf352e687ad1c4501ec6e38f0b7ab887a99976310ab20c39",
+        "parent_unused_work": 1157633,
+        "parent_used_work": 1158832,
+        "candidate_unused_work": 1157633,
+        "candidate_used_work": 1158172
+      },
+      {
+        "width": 64,
+        "unused_sha256": "b73dbcfaf1c288eb9285ef7572b5b29822142ba34cc7d70aa96cc0b7c5d8d192",
+        "used_sha256": "0fba1fcdf475bcf2fdc74b47176495eb4d20a0a572f5c9d4f8c4752c4b87e9d3",
+        "parent_unused_work": 1209780,
+        "parent_used_work": 1213168,
+        "candidate_unused_work": 1209780,
+        "candidate_used_work": 1210319
+      },
+      {
+        "width": 128,
+        "unused_sha256": "7ace0ea6d70119da98ff116c0e4de131638d043aa8ee49bdfa0bcc155178721c",
+        "used_sha256": "b7ef7a5de0d0e4287cfc232ecb07ecc088a2efff09035a0d3c90f3b18aebb351",
+        "parent_unused_work": 1286406,
+        "parent_used_work": 1292763,
+        "candidate_unused_work": 1286406,
+        "candidate_used_work": 1286945
+      }
+    ]
   }
 }
