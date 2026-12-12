@@ -3,6 +3,17 @@
 use super::values::NeutralHead;
 use super::*;
 
+// Only delayed_source publishes a suspension. It may later redirect to
+// its result, so keep the tag through both states. All other entries are
+// finished values and stay that way. The strict bound keeps even a tagged
+// ID below the vacant sentinel NONE. With larger IDs, zero disables the
+// shortcut and preserves every bit of the ID.
+const RECIPE: u32 = if EnvNode::UNTYPED < 1 << 31 {
+    1 << 31
+} else {
+    0
+};
+
 impl<'e, 'w> Kernel<'e, 'w> {
     #[inline(never)]
     fn force_recipe(&mut self, v: u32, e: ExprId, env: u32, li: u32) -> R<u32> {
@@ -181,14 +192,14 @@ impl<'e, 'w> Kernel<'e, 'w> {
         loose: u32,
     ) -> R<u32> {
         let vacancy = match self.probe_source(e, env, li, node, loose)? {
-            MemoProbe::Hit(v) => return Ok(v),
+            MemoProbe::Hit(v) => return Ok(v & !RECIPE),
             MemoProbe::Miss(place) => place,
         };
         let env = if loose == 0 { 0 } else { env };
         // Delayed values have no structural interner key.
         let v = self.push_fresh(Val::Delayed { e, env, li }, None)?;
         self.memo
-            .insert_probed(v, vacancy, self.b, &mut self.reserved)?;
+            .insert_probed(v | RECIPE, vacancy, self.b, &mut self.reserved)?;
         Ok(v)
     }
     pub(super) fn eval(&mut self, e: ExprId, env: u32, li: u32) -> R<u32> {
@@ -208,6 +219,9 @@ impl<'e, 'w> Kernel<'e, 'w> {
         let li = self.evaluation_instance(node, li);
         if let Some(lookups) = node.leaf_lookups() {
             return self.eval_leaf(e, li, node, lookups);
+        }
+        if let Some((f, a)) = node.application_operands(self.b) {
+            return self.eval_memoized(e, env, li, node, ExprKind::App(f, a));
         }
         let kind = node.kind(self.exprs, self.levels, self.b)?;
         self.eval_memoized(e, env, li, node, kind)
@@ -294,19 +308,34 @@ impl<'e, 'w> Kernel<'e, 'w> {
             _ => {}
         }
         let probe = self.probe_source(e, env, li, node, loose)?;
-        if let MemoProbe::Hit(v) = probe
-            && !matches!(self.vals[v as usize], Val::Delayed { .. })
-        {
-            return self.force(v);
+        if let MemoProbe::Hit(entry) = probe {
+            if entry < RECIPE {
+                debug_assert!(!matches!(
+                    self.vals[entry as usize],
+                    Val::Delayed { .. } | Val::Ind(_)
+                ));
+                return Ok(entry);
+            }
+            let v = entry & !RECIPE;
+            if !matches!(self.vals[v as usize], Val::Delayed { .. }) {
+                return self.force(v);
+            }
         }
         let env = if loose == 0 { 0 } else { env };
         self.enter()?;
-        let r = self.eval_inner(e, env, li, kind);
+        let r = match kind {
+            ExprKind::App(f, a) => self.small_application(f, a, env, li),
+            _ => self.eval_inner(e, env, li, kind),
+        };
         self.leave();
         let r = r?;
+        debug_assert!(!matches!(
+            self.vals[r as usize],
+            Val::Delayed { .. } | Val::Ind(_)
+        ));
         match probe {
             // A cached suspension already owns this key.
-            MemoProbe::Hit(v) => self.vals[v as usize] = Val::Ind(r),
+            MemoProbe::Hit(v) => self.vals[(v & !RECIPE) as usize] = Val::Ind(r),
             MemoProbe::Miss(slot) => {
                 self.memo
                     .insert_probed(r, slot, self.b, &mut self.reserved)?

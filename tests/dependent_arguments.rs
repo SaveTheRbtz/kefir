@@ -51,6 +51,36 @@ fn dependent_argument_uses_the_checked_bound_variable() {
 }
 
 #[test]
+fn a_suspended_type_can_be_forced_and_then_used_again() {
+    // For x : D, let T := (fun A : Type => A) D. Both y and z use
+    // that same application as their type. Checking y := x forces
+    // the suspension, then z := y must follow its indirection.
+    // Replacing D in the application with a distinct type E fails at y.
+    let prefix = INPUT.split_once(r#"{"ie":14,"app""#).unwrap().0;
+    let suffix = r#"{"in":7,"str":{"pre":0,"str":"E"}}
+{"axiom":{"isUnsafe":false,"levelParams":[],"name":7,"type":0}}
+{"ie":14,"const":{"name":7,"us":[]}}
+{"ie":15,"lam":{"binderInfo":"default","name":0,"type":0,"body":4}}
+{"ie":16,"app":{"fn":15,"arg":CHOICE}}
+{"ie":17,"app":{"fn":13,"arg":4}}
+{"ie":18,"app":{"fn":10,"arg":4}}
+{"ie":19,"app":{"fn":17,"arg":18}}
+{"ie":20,"letE":{"body":19,"name":0,"nondep":false,"type":16,"value":4}}
+{"ie":21,"letE":{"body":20,"name":0,"nondep":false,"type":16,"value":5}}
+{"ie":22,"letE":{"body":21,"name":0,"nondep":false,"type":0,"value":16}}
+{"ie":23,"lam":{"binderInfo":"default","name":0,"type":2,"body":22}}
+{"ie":24,"forallE":{"binderInfo":"default","name":0,"type":2,"body":3}}
+{"thm":{"all":[6],"levelParams":[],"name":6,"type":24,"value":23}}
+"#;
+    for (choice, expected) in [("2", Outcome::Accept), ("14", Outcome::Reject)] {
+        let input = format!("{prefix}{}", suffix.replace("CHOICE", choice));
+        let mut report = Vec::new();
+        let result = Run::new(false).check(&mut Cursor::new(input), &mut report);
+        assert_eq!(result, expected, "{}", String::from_utf8_lossy(&report));
+    }
+}
+
+#[test]
 fn weakening_preserves_distinct_dependent_arguments_at_the_rank_cutoff() {
     use std::fmt::Write;
     for outer in [3, 7, 8, 31, 32, 127, 128, 129] {
