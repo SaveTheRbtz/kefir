@@ -1,0 +1,87 @@
+{
+  "arena_revision": "0dd088221d2a36ce0479ee4652ca35a09a16cb97",
+  "base_revision": "3aa5be2",
+  "compiler": "rustc 1.95.0 (59807616e1fa2540724bfbac14d7976d7e4a3860), LLVM 22.1.2, x86_64-unknown-linux-gnu",
+  "host_cpu": "Intel Core i5-10210U",
+  "prefix_construction": "Read the pinned full export in wire order through the first complete axiom, def, thm, opaque, quot or inductive record at or beyond 32 or 64 MiB, inclusive.",
+  "selection": "One retained ordinary theorem attempt with successful result per selected original declaration. Select when (name_id * 0x9e3779b9 mod 2^32) >> 29 equals zero. Each window uses a single fresh execution at one proof worker. Every denominator is the sum of kernel.steps for the included complete successful attempts.",
+  "eligible_calls": "The actual applied head has an original declaration with exactly arity-many consecutive literal Pi binders and a syntactic Sort residual. Require a successful immediate Sort result. Semantic eligibility also requires an all-argument nonempty spine, and observes literal Prop when the raw result is literal Prop. The broad applied_semantic control only requires an argument-only nonempty constant spine.",
+  "development_build": {
+    "inventory_sha256": "719549905d92b1b97b57feb8dec561aa50a874a8d18979cf9091696c0427c03a",
+    "command": "env CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo build --locked --offline -j1 --features short-graph-hash,large-graph-cache,cache-stats",
+    "binary_sha256": "8fd281e80042d58dfb4fe82ac6c83a52f5bd3417228a8a77014f4d726858d2fc",
+    "interval": "Per group within each theorem union [begin,end) to disallow any nested charge twice. Different groups may overlap. Sort the selected theorems by original declaration ordinal. For zero-based theorem position i, the zero-based block is (16*i)//selected_theorems. With Python random.Random(87193), sample 16 blocks with replacement 1,600 times, each time computing 100*sum(group steps)/sum(total steps). The reported percentile endpoints are the sorted zero-based draws [39] and [1559]. Original observed ratio is calculated from original totals."
+  },
+  "native_build": {
+    "inventory_sha256": "10a2dc252062c55611d695e8254a2056eda6c180f94837acfe0b5a9e1df914bc",
+    "command": "env RUSTFLAGS=\"-C target-cpu=native\" CARGO_PROFILE_RELEASE_LTO=fat CARGO_INCREMENTAL=0 cargo build --release --locked --offline -j1 --features short-graph-hash,large-graph-cache,cache-stats",
+    "binary_sha256": "3c8c376ee9ec7daf7dd19cbcaaa6ac812597a531fec4795fcb635cd724800bf8",
+    "settings": "rustc 1.95.0 (59807616e1fa2540724bfbac14d7976d7e4a3860); LLVM 22.1.2; Intel Core i5-10210U; optimized native O3, fat LTO, no PGO.",
+    "execution": "IN=<prefix> KEFIR_SORT_SITES=<fixed source filter> KEFIR_SORT_CLOCK=<thread|control|tsc> LD_PRELOAD=<libmimalloc.so> MIMALLOC_PURGE_DELAY=-1 MIMALLOC_ARENA_EAGER_COMMIT=1 MIMALLOC_ALLOW_THP=2 <native observer> --single-pass --proof-threads=1",
+    "design": "Two orders within each prefix: thread/control/tsc and tsc/control/thread. A shared gate is acquired for each check separately. Only successful original selected theorems contribute to shares. The clock starts after force and negative known-type lookup for semantic sites, and after the source infer-only memo miss for source sites. All semantic and infer-only calls on that sample are bracketed; source-shape/name/cell membership and the produced Sort are read after the end clock. Only hits are recorded. No clocks are read locally in the same-ELF control. Whole selected-theorem thread CPU is measured in every arm.",
+    "timers": "CLOCK_THREAD_CPUTIME_ID for CPU nanoseconds. Fenced RDTSCP with auxiliary CPU identity for TSC reference ticks. TSC and thread CPU run in separate processes. A second immediate timestamp after each real end measures timer-pair cost. Raw uses unions of eligible spans per theorem and group. Corrected subtracts the corresponding immediate timer-pair cost, clipped to the observed span. CPU site share uses summed whole-theorem thread CPU. TSC site share uses summed whole-theorem ticks from same-CPU theorems with stable site IDs.",
+    "interval": "Within each clock arm sum both repetitions inside each of 16 contiguous ordinal blocks formed as (16*i)//n. Bootstrap 2,400 resamples of sixteen paired blocks using Python random.Random(78947). Take sorted zero-based draws 59 and 2339. This describes selected prefix and repeat variability at the block scale; two repeats do not characterize arbitrary machine days. Thread CPU and TSC have distinct denominators.",
+    "limitations": "These report observed site work in an instrumented optimized binary with cache stats. A kernel change would also have classification, fallback and downstream costs. Physical percentages are not end-to-end Arena speedups. Neither clock proves the time of an unobservable operation. Control overhead includes the observation scaffold common to all modes. Whole-mode CPU changes estimate adding the clocks to it. The native and portable debug traces have individually verified but different event populations. Never divide charged work from one by CPU service from the other.",
+    "cross_build": "Both Cargo fingerprints have cache-stats, short-graph-hash and large-graph-cache. The earlier detailed census used dev, no Rust target flags. The timed source uses release and -C target-cpu=native. short-graph-hash selects CRC32 under compile-time SSE4.2, otherwise a software hash. Bounded replacement can consequently change hit/miss history. Source and fingerprints establish this difference; it was not isolated experimentally from the other build differences.",
+    "signed_controls": {
+      "public_matches": 18,
+      "accepted": 8,
+      "rejected": 10,
+      "receipt_sha256": "adb54db87326771f50e44b1874d762bab4497f8a196469537e25c5525883a3d9"
+    }
+  },
+  "evidence_sha256": {
+    "terminal-sort-blocks.csv": "e03432c66c915dab4157d28340ecccff48f40e95282c55803ad858fdb846801b",
+    "terminal-sort-clock-blocks.csv": "fe803a95a7a4b24f4cd8078b4cfc7b341128d8d39df01933fc1384dc6ee07bd1"
+  },
+  "prefixes": {
+    "mathlib64": {
+      "full_arena_export_sha256": "f749dfd084fc0727d107c7aaded7d492cebfc0b517cfaa7337d8a7578a6c0dec",
+      "prefix_bytes": 67110028,
+      "prefix_sha256": "116b399925c8b934098d67eea4d68028b420184972191bc42430e05a5cc9de10",
+      "normalized_public_result_sha256": "0fed19b8c3d0a8b08b2cbc0a292d72066c78eeddf1cba90f083d7f4ac18f618b",
+      "theorems": 1271,
+      "total_steps": 2749359,
+      "site_filter_sha256": "9220ffa7b528f2decc4192696c12f3d6a435a0329102a0507fe4e8bcc9d4fa10",
+      "eligible_key_step_sha256": "1f9b3f89eff24dd944251a6ff3fa48f5e00d3e587989bf6f6a2bf5f7635a5b8d",
+      "native_whole_kernel_steps": 2736694,
+      "semantic_calls": 862,
+      "semantic_steps": 76,
+      "source_infer_calls": 121,
+      "source_infer_steps": 535,
+      "all_native_modes_match_each_complete_theorem_and_site": true,
+      "matched_theorem_totals_against_eval": [
+        1271,
+        1271
+      ],
+      "matched_theorem_totals_against_residual-events": [
+        173,
+        1271
+      ]
+    },
+    "cslib32": {
+      "full_arena_export_sha256": "09d1225013197983fe16b7078f6475707ce13da8f7e92d7c41ab1bc354522567",
+      "prefix_bytes": 34711238,
+      "prefix_sha256": "87c7c0f7ae8587f0842e2b289c3467cd163c01888ff633da909620bad4bd7e30",
+      "normalized_public_result_sha256": "e8181cb16e961b8072d8317768ada620e6d6fbf5b0ff33d0f6196395961c4322",
+      "theorems": 484,
+      "total_steps": 1604267,
+      "site_filter_sha256": "c78e038918b3ced7db38baaf858804b8c2c5e7e09b859c78f32e45d64c54cf66",
+      "eligible_key_step_sha256": "79db99d69590c25e493627062ba20130a489775d75d03108f5dff9af0e168f35",
+      "native_whole_kernel_steps": 1600925,
+      "semantic_calls": 274,
+      "semantic_steps": 18,
+      "source_infer_calls": 104,
+      "source_infer_steps": 878,
+      "all_native_modes_match_each_complete_theorem_and_site": true,
+      "matched_theorem_totals_against_eval": [
+        484,
+        484
+      ],
+      "matched_theorem_totals_against_residual-events": [
+        116,
+        484
+      ]
+    }
+  }
+}
