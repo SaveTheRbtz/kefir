@@ -323,7 +323,7 @@ impl Exact {
     #[inline]
     pub(super) fn pack(k: &MemoKey) -> Option<[u32; 4]> {
         let (e, li, tag, k1, k2) = *k;
-        // The top source bit separates ordinary and triple-binding keys. A
+        // The top source bit separates ordinary and packed binding keys. A
         // source that cannot be represented simply bypasses this optional memo.
         if e >= 1 << 31 {
             return None;

@@ -66,6 +66,59 @@ fn sequence_matches(
     suffix[0].prev == prev && suffix.iter().zip(args).all(|(c, &arg)| c.item == arg)
 }
 
+/// Read the N set positions from nearest to farthest. Each gap skips
+/// only parent links, so the inner loop need not test the mask. The root
+/// is its own parent. A walk that reaches it in a gap will still
+/// fail at the next selected position.
+#[inline(always)]
+fn capture<const N: usize>(envs: &[EnvNode], mut env: u32, mut bits: u64) -> Option<[u32; N]> {
+    debug_assert_eq!(bits.count_ones() as usize, N);
+    let mut values = [0; N];
+    for value in &mut values {
+        let skip = bits.trailing_zeros();
+        // A bit in position 63 is legal. Never shift by 64.
+        bits = (bits >> skip) >> 1;
+        for _ in 0..skip {
+            env = envs[env as usize].parent;
+        }
+        if env == 0 {
+            return None;
+        }
+        let node = envs[env as usize];
+        *value = node.val;
+        env = node.parent;
+    }
+    Some(values)
+}
+
+/// After the source word there are 96 bits, with eight for the universe
+/// instance. Keep the existing 32/32/24 split for three values. Four
+/// values fit in 22 bits each. An oversized field falls back to the
+/// ordinary key, never a truncated ID.
+#[inline(always)]
+fn packed_bindings(envs: &[EnvNode], env: u32, li: u32, bits: u32) -> Option<[u32; 3]> {
+    if li >= 256 {
+        return None;
+    }
+    match bits.count_ones() {
+        3 => {
+            let [a, b, c] = capture(envs, env, u64::from(bits))?;
+            (c < (1 << 24)).then_some([(li << 24) | c, a, b])
+        }
+        4 => {
+            let [a, b, c, d] = capture(envs, env, u64::from(bits))?;
+            if (a | b | c | d) >= (1 << 22) {
+                return None;
+            }
+            let lo = a | (b << 22);
+            let mid = (b >> 10) | (c << 12);
+            let hi = (c >> 20) | (d << 2) | (li << 24);
+            Some([hi, lo, mid])
+        }
+        _ => None,
+    }
+}
+
 #[inline]
 fn binder_rank(active: &[u32], ty: u32) -> u32 {
     #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
@@ -276,9 +329,9 @@ impl<'e, 'w> Kernel<'e, 'w> {
         (3, suffix, skip)
     }
 
-    /// The source fixes the read positions. A triple uses the reserved
-    /// packed-source namespace; the universe instance occupies eight bits
-    /// and the third graph-local value occupies the other twenty-four.
+    /// A source slot fixes both the selected positions and their count.
+    /// Three and four reads therefore share a packed key namespace without
+    /// a separate length field. The ordinary keys remain disjoint.
     #[inline]
     pub(super) fn source_memo_key(
         &self,
@@ -289,50 +342,24 @@ impl<'e, 'w> Kernel<'e, 'w> {
         li: u32,
     ) -> MemoKey {
         if range >= 3
-            && li < 256
             && !node.has_free()
-            && let Some(mut bits) = node.binding_mask()
-            && bits.count_ones() == 3
+            && let Some(bits) = node.binding_mask()
+            && let Some([hi, lo, mid]) = packed_bindings(&self.envs, env, li, bits)
         {
-            let mut walk = env;
-            let mut values = [0; 3];
-            let mut count = 0;
-            while bits != 0 && walk != 0 {
-                let entry = self.envs[walk as usize];
-                if bits & 1 != 0 {
-                    values[count] = entry.val;
-                    count += 1;
-                }
-                bits >>= 1;
-                walk = entry.parent;
-            }
-            if count == 3 && values[2] < (1 << 24) {
-                return (e.slot(), (li << 24) | values[2], 4, values[0], values[1]);
-            }
+            return (e.slot(), hi, 4, lo, mid);
         }
         let (tag, first, second) = self.source_eval_key(node, env, range);
         (e.slot(), li, tag, first, second)
     }
     // Exact values at source-fixed positions; at most two fit the current key.
-    pub(super) fn sparse_read_key(&self, mut env: u32, mut mask: u64) -> Option<(u32, u32, u32)> {
-        if mask == u64::MAX || mask.count_ones() > 2 {
-            return None;
+    #[inline]
+    pub(super) fn sparse_read_key(&self, env: u32, mask: u64) -> Option<(u32, u32, u32)> {
+        match mask.count_ones() {
+            0 => Some((0, 0, 0)),
+            1 => capture(&self.envs, env, mask).map(|[a]| (1, a, 0)),
+            2 => capture(&self.envs, env, mask).map(|[a, b]| (2, a, b)),
+            _ => None,
         }
-        let mut vals = [0; 2];
-        let mut n = 0;
-        while mask != 0 {
-            if env == 0 {
-                return None;
-            }
-            let e = self.envs[env as usize];
-            if mask & 1 != 0 {
-                vals[n] = e.val;
-                n += 1;
-            }
-            mask >>= 1;
-            env = e.parent;
-        }
-        Some((n as u32, vals[0], vals[1]))
     }
     /// Dependency-sensitive extension of the existing source read key. The returned
     /// environment is a real earlier environment whose values agree at every
@@ -908,5 +935,73 @@ mod sequence_tests {
         for n in 2..=8 {
             assert_eq!(SequenceKey::new(3, &[3; 8][..n]).0 >> 29, n as u32 - 2);
         }
+    }
+}
+
+#[cfg(test)]
+mod capture_tests {
+    use super::*;
+
+    fn node(parent: u32, val: u32) -> EnvNode {
+        EnvNode {
+            parent,
+            val,
+            ty: NONE,
+        }
+    }
+
+    #[test]
+    fn sparse_bindings_follow_parent_links_in_mask_order() {
+        let mut envs = vec![node(0, NONE)];
+        for n in 1..=64 {
+            // Only the even IDs belong to the environment.
+            envs.push(node(0, NONE));
+            envs.push(node(2 * n - 2, n));
+        }
+        assert_eq!(capture::<1>(&envs, 128, 1 << 63), Some([1]));
+        assert_eq!(capture::<2>(&envs, 128, 1 << 63 | 1), Some([64, 1]));
+        assert_eq!(capture::<3>(&envs, 128, 0b10101), Some([64, 62, 60]));
+        assert_eq!(capture::<4>(&envs, 128, 0b1011010), Some([63, 61, 60, 58]));
+        assert_eq!(capture::<1>(&envs, 126, 1 << 63), None);
+        assert_eq!(capture::<2>(&envs, 2, 3), None);
+        assert_eq!(capture::<3>(&envs, 4, 7), None);
+        assert_eq!(capture::<4>(&envs, 10, 0b101011), None);
+    }
+
+    #[test]
+    fn four_binding_key_recovers_every_bit_and_refuses_overflow() {
+        // A fixed source fixes the positions. Skip intervening nodes.
+        let mut envs = vec![node(0, NONE)];
+        for i in 1..=7 {
+            envs.push(node(i - 1, 0));
+        }
+        let k = |rows: &[EnvNode], li| packed_bindings(rows, 7, li, 0b1010101);
+        let mask = (1 << 22) - 1;
+        for values in [[0; 4], [mask; 4], [1, 0x23_4567, 0x34_5678, 99]] {
+            for (idx, v) in [7, 5, 3, 1].into_iter().zip(values) {
+                envs[idx].val = v;
+            }
+            let [hi, lo, mid] = k(&envs, 255).unwrap();
+            let packed = u128::from(lo) | (u128::from(mid) << 32) | (u128::from(hi) << 64);
+            assert_eq!(packed >> 88, 255);
+            for (i, v) in values.into_iter().enumerate() {
+                assert_eq!((packed >> (22 * i)) as u32 & mask, v);
+            }
+        }
+        assert_eq!(k(&envs, 256), None);
+        assert_eq!(packed_bindings(&envs, 6, 0, 0b1010101), None);
+        for i in [7, 5, 3, 1] {
+            envs[i].val = mask + 1;
+            assert_eq!(k(&envs, 0), None);
+            envs[i].val = 0;
+        }
+        assert_eq!(packed_bindings(&envs, 7, 0, 0b11111), None);
+        envs[5].val = 1 << 24;
+        assert_eq!(packed_bindings(&envs, 7, 0, 0b111), None);
+        envs[5].val -= 1;
+        assert_eq!(
+            packed_bindings(&envs, 7, 255, 0b111),
+            Some([u32::MAX, 0, 0])
+        );
     }
 }
