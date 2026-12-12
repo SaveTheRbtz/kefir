@@ -419,6 +419,16 @@ impl Expression<'_> {
     pub(crate) fn is_application(self) -> bool {
         self.tag() == 3
     }
+    /// Only sorts and constants use the kernel's leaf cache. A sort
+    /// also resolves one level slot when its operands are decoded.
+    #[inline]
+    pub(crate) fn leaf_lookups(self) -> Option<u64> {
+        match self.tag() {
+            2 => Some(2),
+            6 => Some(1),
+            _ => None,
+        }
+    }
     pub(crate) fn neutral_application_reads(self) -> Option<u32> {
         if self.tag() != 3 || self.stored.header & STORED_ORDINAL_MASK == 0 {
             return None;

@@ -68,16 +68,20 @@ impl<'e, 'w> Kernel<'e, 'w> {
         if node.is_application() {
             // Probe the recent-thunk table before loading application operands.
             self.b.observe(crate::resource::Event::TableLookups, 1);
+        } else if let Some(lookups) = node.leaf_lookups() {
+            let li = self.evaluation_instance(node, li);
+            return self.eval_leaf(e, li, node, lookups);
         } else {
             let kind = node.kind(self.exprs, self.levels, self.b)?;
             match kind {
                 ExprKind::Bound(i) => return Ok(self.env_at(env, i)?.val),
-                ExprKind::Sort(_)
-                | ExprKind::Constant(..)
-                | ExprKind::Lambda(..)
+                ExprKind::Lambda(..)
                 | ExprKind::Pi(..)
                 | ExprKind::Natural(_)
-                | ExprKind::String(_) => return self.eval_decoded(e, env, li, node, kind),
+                | ExprKind::String(_) => {
+                    let li = self.evaluation_instance(node, li);
+                    return self.eval_memoized(e, env, li, node, kind);
+                }
                 _ => {}
             }
         }
@@ -103,7 +107,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
             let (f, a) = node
                 .application_operands(self.b)
                 .ok_or(ResourceError::Invariant)?;
-            self.eval_decoded(e, env, li, node, ExprKind::App(f, a))?
+            self.eval_memoized(e, env, li, node, ExprKind::App(f, a))?
         } else {
             self.delayed_source(e, env, li, node, loose)?
         };
@@ -189,41 +193,69 @@ impl<'e, 'w> Kernel<'e, 'w> {
     }
     pub(super) fn eval(&mut self, e: ExprId, env: u32, li: u32) -> R<u32> {
         let node = self.exprs.get(e, self.b)?;
-        let kind = node.kind(self.exprs, self.levels, self.b)?;
-        self.eval_decoded(e, env, li, node, kind)
+        self.eval_node(e, env, li, node)
     }
-    /// The decoded view borrows only the immutable expression store. It is
-    /// consumed in this call, never retained in a value or across retirement.
-    /// Construction contract: e, node and kind describe the same source slot
-    /// in self.exprs; lifetimes alone do not prove their identity correspondence.
+
+    /// The borrowed row must describe e in this immutable expression store.
     #[inline(always)]
-    pub(super) fn eval_decoded(
+    pub(super) fn eval_node(
         &mut self,
         e: ExprId,
         env: u32,
         li: u32,
         node: Expression<'w>,
-        kind: ExprKind<'w>,
     ) -> R<u32> {
         let li = self.evaluation_instance(node, li);
-        if matches!(kind, ExprKind::Constant(..) | ExprKind::Sort(_)) {
-            let at = (e.slot().wrapping_add(li.wrapping_mul(0x9e37_79b9)) as usize) & 127;
-            let (source, instance, value) = self.leaf_results[at];
-            let hit = source == e.slot() && instance == li && value != NONE;
-            cache_event!(Leaves, lookup(hit));
-            if hit {
-                return Ok(value);
-            }
-            let value = self.eval_memoized(e, env, li, node, kind)?;
-            #[cfg(feature = "cache-stats")]
-            if self.leaf_results[at].2 != NONE {
-                crate::cache_stats::Cache::Leaves.evict();
-            }
-            cache_event!(Leaves, admit(0, 128, 1536));
-            self.leaf_results[at] = (e.slot(), li, value);
+        if let Some(lookups) = node.leaf_lookups() {
+            return self.eval_leaf(e, li, node, lookups);
+        }
+        let kind = node.kind(self.exprs, self.levels, self.b)?;
+        self.eval_memoized(e, env, li, node, kind)
+    }
+
+    // Sorts and constants are closed and always evaluated directly.
+    // Neither cache can contain a suspension for them. A hit identifies
+    // the same successfully decoded row and normalized universe instance.
+    #[inline(always)]
+    fn eval_leaf(&mut self, e: ExprId, li: u32, node: Expression<'w>, lookups: u64) -> R<u32> {
+        debug_assert_eq!(node.loose_range(), 0);
+        let at = (e.slot().wrapping_add(li.wrapping_mul(0x9e37_79b9)) as usize) & 127;
+        let (source, instance, value) = self.leaf_results[at];
+        let hit = source == e.slot() && instance == li && value != NONE;
+        cache_event!(Leaves, lookup(hit));
+        if hit {
+            self.b
+                .observe(crate::resource::Event::TableLookups, lookups);
             return Ok(value);
         }
-        self.eval_memoized(e, env, li, node, kind)
+        let value = match self.memo.probe(&(e.slot(), li, 0, 0, 0)) {
+            MemoProbe::Hit(v) => {
+                self.b
+                    .observe(crate::resource::Event::TableLookups, lookups);
+                debug_assert!(matches!(
+                    self.vals[v as usize],
+                    Val::Sort(_) | Val::Const { spine: 0, .. }
+                ));
+                v
+            }
+            MemoProbe::Miss(slot) => {
+                let kind = node.kind(self.exprs, self.levels, self.b)?;
+                self.enter()?;
+                let result = self.eval_inner(e, 0, li, kind);
+                self.leave();
+                let v = result?;
+                self.memo
+                    .insert_probed(v, slot, self.b, &mut self.reserved)?;
+                v
+            }
+        };
+        #[cfg(feature = "cache-stats")]
+        if self.leaf_results[at].2 != NONE {
+            crate::cache_stats::Cache::Leaves.evict();
+        }
+        cache_event!(Leaves, admit(0, 128, 1536));
+        self.leaf_results[at] = (e.slot(), li, value);
+        Ok(value)
     }
     #[inline(always)]
     fn eval_memoized(
@@ -370,8 +402,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
                 slots[start] = argument.slot();
                 head = function;
             } else {
-                let kind = node.kind(self.exprs, self.levels, self.b)?;
-                let f = self.eval_decoded(head, env, li, node, kind)?;
+                let f = self.eval_node(head, env, li, node)?;
                 let args = &mut slots[start..];
                 for slot in args.iter_mut() {
                     *slot = self.thunk(ExprId::from_stored_original(*slot), env, li)?;
@@ -395,17 +426,17 @@ impl<'e, 'w> Kernel<'e, 'w> {
             args.values.extend_from_slice(prefix);
             args.push(first_a.slot());
             let mut head = first_f;
-            let (node, kind) = loop {
+            let node = loop {
                 let node = self.exprs.get(head, self.b)?;
                 if let Some((function, argument)) = node.application_operands(self.b) {
                     self.scratch_room(&mut args, 1)?;
                     args.push(argument.slot());
                     head = function;
                 } else {
-                    break (node, node.kind(self.exprs, self.levels, self.b)?);
+                    break node;
                 }
             };
-            let f = self.eval_decoded(head, env, li, node, kind)?;
+            let f = self.eval_node(head, env, li, node)?;
             args.reverse();
             for slot in args.iter_mut() {
                 *slot = self.thunk(ExprId::from_stored_original(*slot), env, li)?;

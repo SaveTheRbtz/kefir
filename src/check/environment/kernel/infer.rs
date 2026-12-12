@@ -609,8 +609,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
                     li: pi.li,
                 });
             } else {
-                let kind = body_node.kind(self.exprs, self.levels, self.b)?;
-                fty = self.eval_decoded(pi.body, bound, pi.li, body_node, kind)?;
+                fty = self.eval_node(pi.body, bound, pi.li, body_node)?;
             }
         }
         // The last argument always evaluates its codomain.
@@ -777,8 +776,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
         let expected = if let Some(index) = row.bound_index() {
             self.env_at(pi.env, index)?.val
         } else {
-            let kind = row.kind(self.exprs, self.levels, self.b)?;
-            self.eval_decoded(pi.dom, pi.env, pi.li, row, kind)?
+            self.eval_node(pi.dom, pi.env, pi.li, row)?
         };
         let subject = self.exprs.get(arg, self.b)?;
         if let Some(index) = subject.bound_index() {
