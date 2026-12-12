@@ -1464,7 +1464,7 @@ impl Kernel<'_, '_> {
         let node = self.envs[env as usize];
         // A typed environment asserts its value's type; rebuilding it with a
         // caller's argument is left to ordinary evaluation.
-        if node.ty != NONE {
+        if node.ty() != NONE {
             return Ok(None);
         }
         let Some(parent) = self.read_env(rb, node.parent, depth + 1, splits)? else {
@@ -1473,10 +1473,10 @@ impl Kernel<'_, '_> {
         let Some(val) = self.read_value(rb, node.val, depth + 1, splits)? else {
             return Ok(None);
         };
-        let ty = if node.ty == NONE {
+        let ty = if node.ty() == NONE {
             None
         } else {
-            let Some(t) = self.read_value(rb, node.ty, depth + 1, splits)? else {
+            let Some(t) = self.read_value(rb, node.ty(), depth + 1, splits)? else {
                 return Ok(None);
             };
             Some(t)
@@ -1828,13 +1828,13 @@ impl Kernel<'_, '_> {
             let (p, q) = (self.envs[x as usize], self.envs[y as usize]);
             let wanted = read.is_none_or(|m| m[i / 64] >> (i % 64) & 1 == 1);
             if wanted {
-                if (p.ty == NONE) != (q.ty == NONE) {
+                if (p.ty() == NONE) != (q.ty() == NONE) {
                     return Ok(false);
                 }
                 spare(todo, 2)?;
                 todo.push(Pair::Value(p.val, q.val));
-                if p.ty != NONE {
-                    todo.push(Pair::Value(p.ty, q.ty));
+                if p.ty() != NONE {
+                    todo.push(Pair::Value(p.ty(), q.ty()));
                 }
             }
             x = p.parent;

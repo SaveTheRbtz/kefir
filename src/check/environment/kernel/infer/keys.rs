@@ -124,9 +124,9 @@ impl<'e, 'w> Kernel<'e, 'w> {
         }
         let highest = self.envs[top as usize];
         if !matches!(self.vals[highest.val as usize], Val::Local { id, spine: 0 } if id < MARKER_BASE)
-            || highest.ty == NONE
+            || highest.ty() == NONE
             || !matches!(
-                self.vals[highest.ty as usize],
+                self.vals[highest.ty() as usize],
                 Val::Sort(_) | Val::Const { spine: 0, .. }
             )
         {
@@ -154,16 +154,16 @@ impl<'e, 'w> Kernel<'e, 'w> {
             let Val::Local { id, spine: 0 } = self.vals[n.val as usize] else {
                 return Ok(None);
             };
-            if id >= MARKER_BASE || n.ty == NONE || self.locals[id as usize] != n.ty {
+            if id >= MARKER_BASE || n.ty() == NONE || self.locals[id as usize] != n.ty() {
                 return Ok(None);
             }
             if !matches!(
-                self.vals[n.ty as usize],
+                self.vals[n.ty() as usize],
                 Val::Sort(_) | Val::Const { spine: 0, .. }
             ) {
                 return Ok(None);
             }
-            ts[i] = n.ty;
+            ts[i] = n.ty();
             ids[i] = id;
             aliases[i] = (0..i).find(|&j| ids[j] == id).unwrap_or(i) as u32;
             i += 1;
@@ -193,13 +193,13 @@ impl<'e, 'w> Kernel<'e, 'w> {
             let n = self.envs[env as usize];
             let parent = self.rename_env(n.parent, mask >> 1, rn, old, new, len)?;
             let (v, t) = if mask & 1 == 0 {
-                (n.val, n.ty)
+                (n.val, n.ty())
             } else {
                 let v = self.rename_value(n.val, rn, old, new, len)?;
-                let t = if n.ty == NONE {
+                let t = if n.ty() == NONE {
                     NONE
                 } else {
-                    self.rename_value(n.ty, rn, old, new, len)?
+                    self.rename_value(n.ty(), rn, old, new, len)?
                 };
                 (v, t)
             };

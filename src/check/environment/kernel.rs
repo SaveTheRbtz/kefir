@@ -455,8 +455,31 @@ struct Cell {
 struct EnvNode {
     parent: u32,
     val: u32,
-    ty: u32,
+    annotation: u32,
 }
+impl EnvNode {
+    // A typed binding holds a value ID. Each live graph value owns
+    // both a Val and a Meta, so even the entire storage budget could
+    // only allocate IDs strictly below UNTYPED. For untyped bindings
+    // NONE means no direct child, and !id names a nonzero child.
+    const UNTYPED: u32 = (crate::resource::profile::MANAGED_LIVE_BYTES
+        / (crate::resource::charged::bytes::<Val>() + crate::resource::charged::bytes::<Meta>())
+            as u64) as u32;
+    #[inline]
+    fn ty(self) -> u32 {
+        if self.annotation >= Self::UNTYPED {
+            NONE
+        } else {
+            self.annotation
+        }
+    }
+}
+const _: () = assert!(
+    crate::resource::profile::MANAGED_LIVE_BYTES
+        <= EnvNode::UNTYPED as u64
+            * (crate::resource::charged::bytes::<Val>() + crate::resource::charged::bytes::<Meta>())
+                as u64
+);
 
 #[derive(Clone, Copy)]
 struct Rec<'e> {
@@ -957,7 +980,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
         self.envs.push(EnvNode {
             parent: 0,
             val: NONE,
-            ty: NONE,
+            annotation: NONE,
         });
         room(self.b, &mut self.reserved, &mut self.linsts, 1)?;
         self.linsts.push(LInst {

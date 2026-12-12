@@ -177,8 +177,8 @@ impl<'e, 'w> Kernel<'e, 'w> {
                     return Ok(true);
                 }
                 if matches!(value, Val::LamTy(_))
-                    && node.ty != NONE
-                    && !offer(&mut stack, &mut len, node.ty)
+                    && node.ty() != NONE
+                    && !offer(&mut stack, &mut len, node.ty())
                 {
                     return Ok(true);
                 }

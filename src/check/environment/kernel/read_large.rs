@@ -119,10 +119,10 @@ impl Kernel<'_, '_> {
                     return Ok(None);
                 }
                 let node = self.envs[env as usize];
-                if node.ty == NONE {
+                if node.ty() == NONE {
                     return Ok(None);
                 }
-                let key = (token, node.val, node.ty);
+                let key = (token, node.val, node.ty());
                 token = match cache_get!(LargeReadNodes, self.large_read_nodes, &key) {
                     Some(&id) => id,
                     None => {

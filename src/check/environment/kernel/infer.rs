@@ -638,8 +638,8 @@ impl<'e, 'w> Kernel<'e, 'w> {
             }
             ExprKind::Bound(i) => {
                 let n = self.env_at(env, i)?;
-                if n.ty != NONE {
-                    Ok(n.ty)
+                if n.ty() != NONE {
+                    Ok(n.ty())
                 } else {
                     self.infer_value(n.val)?.map_or_else(no, Ok)
                 }
@@ -781,8 +781,8 @@ impl<'e, 'w> Kernel<'e, 'w> {
         let subject = self.exprs.get(arg, self.b)?;
         if let Some(index) = subject.bound_index() {
             let entry = self.env_at(env, index)?;
-            if entry.ty != NONE {
-                if entry.ty == expected || self.defeq_types(entry.ty, expected)? {
+            if entry.ty() != NONE {
+                if entry.ty() == expected || self.defeq_types(entry.ty(), expected)? {
                     // This is the very binding thunk would read for the codomain.
                     return Ok(Some(entry.val));
                 }
@@ -984,7 +984,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
     fn check_inner(&mut self, e: ExprId, ty: u32, env: u32) -> R<()> {
         let node = self.exprs.get(e, self.b)?;
         if let Some(index) = node.bound_index() {
-            let actual = self.env_at(env, index)?.ty;
+            let actual = self.env_at(env, index)?.ty();
             if actual != NONE {
                 if actual == ty || self.defeq_types(actual, ty)? {
                     return Ok(());
@@ -1326,8 +1326,8 @@ impl<'e, 'w> Kernel<'e, 'w> {
                     // A lambda type reads an entry's declared type as well.
                     self.scratch_room(&mut stack, 2)?;
                     stack.push(n.val);
-                    if n.ty != NONE {
-                        stack.push(n.ty);
+                    if n.ty() != NONE {
+                        stack.push(n.ty());
                     }
                     env = n.parent;
                 }

@@ -158,6 +158,116 @@ fn binder_rank_counts_each_lane_and_tail() {
     }
 }
 
+impl NodeIndex {
+    /// The first untyped extension of an untyped parent lives only on
+    /// that parent. Other edges use the shared index. Both locations
+    /// belong to the same append-only graph and move or reset together.
+    #[inline(always)]
+    fn intern_env(
+        &mut self,
+        envs: &mut Vec<EnvNode>,
+        parent: u32,
+        val: u32,
+        ty: u32,
+        b: &mut Budget,
+        reserved: &mut u64,
+    ) -> R<u32> {
+        if ty == NONE {
+            let edge = envs[parent as usize].annotation;
+            if edge >= EnvNode::UNTYPED {
+                if edge == NONE {
+                    cache_event!(DirectBinding, lookup(false));
+                    // Children have increasing IDs. Once a child would not
+                    // fit, this parent will always use the ordinary index.
+                    if envs.len() <= (!EnvNode::UNTYPED) as usize {
+                        let id = envs.len() as u32;
+                        room(b, reserved, envs, 1)?;
+                        envs.push(EnvNode {
+                            parent,
+                            val,
+                            annotation: NONE,
+                        });
+                        envs[parent as usize].annotation = !id;
+                        return Ok(id);
+                    }
+                } else {
+                    let id = !edge;
+                    let child = envs[id as usize];
+                    debug_assert_eq!((child.parent, child.ty()), (parent, NONE));
+                    let hit = child.val == val;
+                    cache_event!(DirectBinding, lookup(hit));
+                    if hit {
+                        return Ok(id);
+                    }
+                }
+            }
+        } else if ty >= EnvNode::UNTYPED {
+            return Err(ResourceError::Invariant.into());
+        }
+        let hash = NodeIndex::hash_three(parent, val, ty) & 0x3fff_ffff;
+        let at = match self.probe(hash, |id| {
+            let e = envs[id as usize];
+            (e.parent, e.val, e.ty()) == (parent, val, ty)
+        }) {
+            Probe::Found(id) => return Ok(id),
+            Probe::Vacant(at) => at,
+        };
+        let id = u32::try_from(envs.len()).map_err(|_| ResourceError::Storage)?;
+        room(b, reserved, envs, 1)?;
+        self.insert(at, hash, id, b, reserved)?;
+        envs.push(EnvNode {
+            parent,
+            val,
+            annotation: ty,
+        });
+        Ok(id)
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn untyped_children_and_indexed_siblings_keep_distinct_identities() {
+    let mut envs = Vec::new();
+    let mut index = NodeIndex::default();
+    let mut b = Budget::new();
+    let mut reserved = 0;
+    room(&mut b, &mut reserved, &mut envs, 1).unwrap();
+    envs.push(EnvNode {
+        parent: 0,
+        val: NONE,
+        annotation: NONE,
+    });
+    let mut add = |p, v, t| {
+        index
+            .intern_env(&mut envs, p, v, t, &mut b, &mut reserved)
+            .unwrap()
+    };
+    let typed = add(0, 7, 11);
+    let first = add(0, 7, NONE);
+    let second = add(0, 8, NONE);
+    assert_ne!(typed, first);
+    assert_ne!(first, second);
+    let under_typed = add(typed, 0, NONE);
+    let under_first = add(first, 0, NONE);
+    let under_second = add(second, 0, NONE);
+    assert_ne!(under_typed, under_first);
+    assert_ne!(under_first, under_second);
+    // Force multiple index resizes after both untyped siblings get a child.
+    for i in 10..1000 {
+        add(0, i, NONE);
+    }
+    assert_eq!(typed, add(0, 7, 11));
+    assert_eq!(first, add(0, 7, NONE));
+    assert_eq!(second, add(0, 8, NONE));
+    assert_eq!(under_first, add(first, 0, NONE));
+    assert_eq!(under_typed, add(typed, 0, NONE));
+    assert_eq!(under_second, add(second, 0, NONE));
+    assert_eq!(envs[typed as usize].ty(), 11);
+    assert_eq!(envs[first as usize].ty(), NONE);
+    assert_eq!(envs[second as usize].ty(), NONE);
+    assert_eq!(envs.len(), 997);
+}
+
 impl<'e, 'w> Kernel<'e, 'w> {
     /// Structural key of a value form; thunks and redirections are not interned.
     fn intern_key(&self, v: &Val) -> Option<ValueKey> {
@@ -232,20 +342,8 @@ impl<'e, 'w> Kernel<'e, 'w> {
     /// memoised evaluation shares results across repeated applications.
     #[inline(always)]
     pub(super) fn env_push(&mut self, parent: u32, val: u32, ty: u32) -> R<u32> {
-        let hash = NodeIndex::hash_three(parent, val, ty) & 0x3fff_ffff;
-        let at = match self.env_index.probe(hash, |id| {
-            let e = self.envs[id as usize];
-            (e.parent, e.val, e.ty) == (parent, val, ty)
-        }) {
-            Probe::Found(id) => return Ok(id),
-            Probe::Vacant(at) => at,
-        };
-        let id = u32::try_from(self.envs.len()).map_err(|_| ResourceError::Storage)?;
-        room(self.b, &mut self.reserved, &mut self.envs, 1)?;
         self.env_index
-            .insert(at, hash, id, self.b, &mut self.reserved)?;
-        self.envs.push(EnvNode { parent, val, ty });
-        Ok(id)
+            .intern_env(&mut self.envs, parent, val, ty, self.b, &mut self.reserved)
     }
     #[inline]
     pub(super) fn env_at(&mut self, mut env: u32, mut i: u32) -> R<EnvNode> {
@@ -946,7 +1044,7 @@ mod capture_tests {
         EnvNode {
             parent,
             val,
-            ty: NONE,
+            annotation: NONE,
         }
     }
 
