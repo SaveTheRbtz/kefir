@@ -219,6 +219,29 @@ The sparse clock timed only the 66 and 64 matching calls. Its effect on whole-th
 
 **Charge observation to the experiment.** Prefer per-thread write-mostly counters merged at a natural join. Sample rare expensive paths or enable detailed counters in a diagnostic build. Measure the same revision with observations off and on before trusting service times. Capture scheduling data when idle gaps matter and sampled stacks when the CPU is busy. Use a diagnostically instrumented run to find a mechanism and an ordinary run to measure its end-to-end effect. [Latency attribution with LDB](https://www.usenix.org/conference/nsdi24/presentation/cho)
 
+### How expensive could the measuring instrument be?
+
+A proposed checker rewrite could leave some operations in the existing kernel. Before choosing the boundary, estimate how much CPU time those calls would still require. Time the **union** of their intervals on each running thread. A helper that calls another helper contributes only once. Attribute the whole interval, including any callback to the caller. If the rewrite could avoid some of those calls or shorten a callback, repeat the estimate with that work moved across the boundary.
+
+We tested a design that changes type checking, the comparison of function arguments and the loop that decides which definition to unfold next. It still calls the old kernel to unfold one definition, reduce projections and recursors, compute primitives, check eta equality, identify proofs and compare universes. A per-thread CPU timer recorded which groups of these functions were active. We kept samples inside successfully completed private kernel attempts. Both recordings at different sampling periods cover the same 1,466,315 attempts and 14,742,104,758 steps in the full 278-export suite, with matching verdicts, work and peak charges. A sample observes the mask when the signal arrives, which can lag its scheduled time.
+
+For each of two earlier [CPU budgets](evidence/arena-completed-service-by-workload.csv), hold service outside completed attempts fixed and grant the rewrite all remaining time on eight CPUs. Even an arbitrarily fast replacement has to fit the unchanged helpers into 385.67 or 378.59 CPU-seconds. We chose the second sampling period after seeing that the first estimate was close to that limit.
+
+| Sampling period | CPU budget left for proofs | CPU in retained calls, 95% range | Lower endpoint over budget |
+| --- | ---: | ---: | ---: |
+| 3.109 ms | 385.67 s | 405.65 s [391.10, 416.48] | 5.43 s |
+| 3.109 ms | 378.59 s | 410.10 s [394.47, 420.98] | 15.88 s |
+| 5.033 ms | 385.67 s | 404.56 s [389.14, 415.03] | 3.47 s |
+| 5.033 ms | 378.59 s | 408.99 s [392.10, 419.55] | 13.51 s |
+
+Each recording appears twice, once per budget. The central numbers give the proposed design the benefit of every ambiguous observation. The ranges resample 16 contiguous groups within each of seven large libraries and 16 groups of the remaining files, then use the original library weights. They describe variation across this corpus. The lower endpoint assigns all ambiguous ticks and wholly unsampled files to work the new checker could eliminate. The upper endpoint assigns them to work it retains. [Source counts](evidence/helper-intervals.csv) · [Helper membership, weights, calibration runs and sensitivity calculations](evidence/helper-costs.json)
+
+**What size of error would reverse the decision?** Suppose the observed fraction of private CPU in unchanged helpers is `p`, their budget fraction is `b`, and the observer adds `h` times the original total private CPU. If all that extra service lands in the helpers, their original fraction is `p − h(1 − p)`. It reaches the budget at `h = (p − b)/(1 − p)`. This is a stress test. It assumes additive overhead and unchanged call order. A profiler can also change code generation and the relative timing of workers. [Malony et al. on instrumentation overhead in parallel programs](https://apps.fz-juelich.de/jsc-pubsystem/aigaion/attachments/malony_ea2007measurementoverheadcompensation.pdf-badd32fbe895659688351beb541a4245.pdf)
+
+At the first cadence, the central estimates cross their limits at **2.74% and 4.29%** overhead. Four paired one-worker calibrations found a total process CPU increase of **2.42% [1.77, 3.08]** on CSLib 32 MiB and **5.49% [0.21, 11.05]** on Mathlib 64 MiB for the instrumented build versus production. These measure a different denominator and input mix. They neither locate the extra time nor establish the full-suite bias. A stable result at another cadence can coexist with a common cost of entering and leaving every scope. Test a boundary with more margin, or measure the disputed calls using an independent method, before ruling out this design.
+
+**Which boundary is worth implementing first?** In the first recording, also taking over type inference for values left 31% of private service in the retained calls. On the central estimates, the rest would have to run 24× or 37× as fast. We then explored wider changes. Replacing single-step unfolding as well brought the required factors to 7.72× and 8.57×. Including ordinary projections and recursor reductions brought them to 3.55× and 3.68×. These are requirements under the fixed-service model. A prototype still has to demonstrate that the operations get cheaper together. Measure changes in the number of calls and the CPU time of the remaining helpers alongside the verified finish.
+
 ## Follow Rust code down to the machine
 
 | Question | Investigation |
