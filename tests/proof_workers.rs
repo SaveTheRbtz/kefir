@@ -260,3 +260,62 @@ fn cache_statistics_follow_joined_workers_and_preserve_the_verdict() {
         }
     }
 }
+
+#[cfg(feature = "cache-stats")]
+#[test]
+fn repeated_original_proofs_keep_their_earliest_obligation() {
+    use std::process::Command;
+
+    let mut file = fixture_file("proof-frontiers");
+    for invalid_first_proof in [false, true] {
+        let mut data = theorem_chain(invalid_first_proof, 4096);
+        for index in 0..32 {
+            let name = 2055 + index;
+            // Each earlier proof became visible immediately before its theorem.
+            // The statement bucket now points at a later, different proof.
+            let proof = 1029 + index;
+            writeln!(
+                data,
+                "{}",
+                json!({"in": name, "str": {"pre": 0, "str": format!("copy{index}")}})
+            )
+            .unwrap();
+            writeln!(data, "{}", json!({"thm": {"all":[name], "levelParams":[], "name":name, "type":1, "value":proof}})).unwrap();
+        }
+        file.rewind().unwrap();
+        file.set_len(0).unwrap();
+        file.write_all(&data).unwrap();
+        let mut run = |threads| {
+            file.rewind().unwrap();
+            Command::new(env!("CARGO_BIN_EXE_kefir"))
+                .stdin(file.try_clone().unwrap())
+                .env("IN", "/dev/stdin")
+                .args([
+                    "--single-pass",
+                    "--cache-stats",
+                    &format!("--proof-threads={threads}"),
+                ])
+                .output()
+                .unwrap()
+        };
+        let serial = run(1);
+        let workers = run(4);
+        assert_eq!(serial.status.success(), !invalid_first_proof);
+        assert_eq!(workers.status, serial.status);
+        let actual: Value = serde_json::from_slice(&workers.stdout).unwrap();
+        let expected: Value = serde_json::from_slice(&serial.stdout).unwrap();
+        for key in [
+            "outcome",
+            "code",
+            "location",
+            "checked_declarations",
+            "assumed_axioms",
+        ] {
+            assert_eq!(actual[key], expected[key]);
+        }
+        if !invalid_first_proof {
+            let stats: Value = serde_json::from_slice(&workers.stderr).unwrap();
+            assert_eq!(stats["caches"]["original_proof_frontiers"]["hits"], 32);
+        }
+    }
+}

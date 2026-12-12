@@ -19,6 +19,7 @@ macro_rules! caches {
     };
 }
 caches! {
+    SourceProofs => "original_proof_frontiers", Probes;
     Normalized => "full_normalization", Limited;
     Templates => "ordinary_instantiations", Bytes;
     RulePrefixes => "closed_rule_prefixes", Probes;

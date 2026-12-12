@@ -129,6 +129,38 @@ fn u32len(n: usize) -> Result<u32, ResourceError> {
     u32::try_from(n).map_err(|_| ResourceError::Storage)
 }
 impl Pending {
+    /// Original expression IDs enter the stream once. When both requested
+    /// roots were already present, the first job that could see them often
+    /// owns the original proof. Its job remains available after a bucket is
+    /// replaced. Reuse still requires the complete ordinary typing premise.
+    fn original_proof(
+        &self,
+        env: &Environment,
+        request: &Request<'_>,
+        budget: &mut Budget,
+    ) -> Result<bool, ResourceError> {
+        let body = request.value.ok_or(ResourceError::Invariant)?;
+        let newest = request.ty.slot().max(body.slot());
+        if self.jobs.last().is_none_or(|job| job.expr_end <= newest) {
+            return Ok(false);
+        }
+        let work = u64::from(self.jobs.len().ilog2()) + 3 + request.parameters.len() as u64;
+        if !budget.has_work_headroom(work) {
+            return Ok(false);
+        }
+        budget.charge_work(work)?;
+        let first = self.jobs.partition_point(|job| job.expr_end <= newest);
+        let older = self.jobs.get(first).ok_or(ResourceError::Invariant)?;
+        let same = if older.ty == request.ty && older.body == body {
+            let original = older.request(env).ok_or(ResourceError::Invariant)?;
+            original.kind == request.kind && original.parameters == request.parameters
+        } else {
+            false
+        };
+        cache_event!(SourceProofs, lookup(same));
+        Ok(same)
+    }
+
     pub(super) fn submit(
         &mut self,
         env: &Environment,
@@ -174,6 +206,10 @@ impl Pending {
                     formed_by = Some(donor);
                 }
             }
+        }
+        if self.original_proof(env, request, b)? {
+            cache_event!(Donors, lookup(true));
+            return Ok(());
         }
         cache_event!(Donors, lookup(formed_by.is_some()));
         b.charge_work((bytes::<Authorities>() + bytes::<OriginalUniverseScope>()) as u64)?;
