@@ -56,6 +56,8 @@ Change the proposed cause while preserving the required work. For idle workers, 
 
 If the change can move a milestone, compare progress at a common elapsed time as well as at the milestone. A later last read gives the consumer more time to work. At `P` logical CPUs, at most `P × Δt` extra CPU-seconds fit in that additional interval. An increase beyond that bound establishes greater CPU service by the earlier time. To identify the work, count the same required completions there. Likewise, selecting only runs with equal queue depths or cache hit rates can hide an effect of the policy that changed them. Match the input and worker grant before execution and measure the resulting queues and hits. [Eight original Windows runs and the calculation](PERFORMANCE-STUDIES.md#use-independent-evidence-and-comparable-intervals) · [Cinelli et al. on choosing control variables](https://ftp.cs.ucla.edu/pub/stat_ser/r493-reprint.pdf)
 
+**Did the experiment change the cause?** Write down the setting, the amount actually delivered, the operation it should change and the verified finish. Test each link separately. In a code layout experiment, quadrupling the training rounds produced fewer retained branch samples. If the first link fails, repair the experiment before interpreting a flat result. If only a downstream link fails, look for competing costs or a different path to completion. [Training and instruction delivery on Intel](PERFORMANCE-STUDIES.md#would-a-faster-instruction-cache-fix-a-frontend-bottleneck)
+
 Choose the tool that can distinguish the remaining explanations.
 
 | Unresolved question | First observation | Discriminating check |

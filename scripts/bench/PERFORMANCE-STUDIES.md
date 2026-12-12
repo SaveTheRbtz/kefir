@@ -166,6 +166,40 @@ Distinguish event counts, bytes and rates. L2 fills and writebacks measure line 
 
 For a shared hardware counter, measure an adjacent window without the checker and identify other clients where the PMU permits. With the ordinary Intel Init check, the paired controller read rate rose by 8,068 MiB/s [6,128, 10,009] and the write rate by 2,947 MiB/s [2,220, 3,674]. CPU-client requests rose in the same windows. The graphics and I/O client differences included zero. These four pairs describe traffic on this host. A claim about saturation also needs its sustainable rate and the throughput response to changing the demand. [Raw controller totals, durations and host CPU ticks](evidence/controller-clients.csv)
 
+### Would a faster instruction cache fix a frontend bottleneck?
+
+The first top-down run on the i5-10210U measured each event for only 49–50% of the interval. When the PMU switches between groups, one group might observe mostly reading while another observes checking. We split the events into two groups and repeated retired slots and active cycles in both. Coverage reached 100%. Across four pairs in both orders, the groups' retiring shares differed by +0.13 percentage points [−0.17, +0.42] on Init and −0.01 [−0.32, +0.29] on the concurrent panel. Other events could still have differed.
+
+| System-wide share of slots, mean and 95% interval | Init, automatic workers | Eight simultaneous Mathlib 64 MiB checks, one worker each |
+| --- | ---: | ---: |
+| Retiring | 29.38% [29.17, 29.60] | 32.08% [32.00, 32.16] |
+| Frontend bound | 32.56% [31.86, 33.27] | 35.51% [34.39, 36.62] |
+| Bad speculation | 16.72% [16.58, 16.86] | 17.40% [17.05, 17.75] |
+| Backend bound, by subtraction | 21.33% [20.52, 22.14] | 15.01% [14.02, 16.01] |
+
+Both panels used the same synthetic PGO binary and verified every output. The input and schedule differ, so comparing columns cannot isolate a concurrency effect. With two SMT siblings, summing `CPU_CLK_UNHALTED.THREAD_ANY` across logical CPUs counted each active core cycle twice. This CPU has four slots per core cycle. Each group's denominator was twice its summed count. Following the local `perf list --details` formulas, average retired shares within each pair. Divide undelivered micro-ops by slots in the supply group. In the other group divide issued minus retired micro-ops plus twice the summed any-thread recovery cycles by slots. [Paired group counts](evidence/topdown.csv)
+
+**Predict the next two effects.** If code placement wastes much of that time through instruction-cache misses, better placement should reduce the absolute shortfall in delivered micro-ops and shorten the verified check. We used [LLVM BOLT](https://github.com/llvm/llvm-project/blob/main/bolt/README.md) to reorder and split code after linking. Each block included stock, its byte-identical rebuild, the rebuild with relocation records and the reordered executable. Across four blocks each build followed every other build once. Changes below use paired log ratios and Student 95% intervals. On Init the rewrite reduced user-mode cycles stalled on L1 instruction fetches by **3.51% [1.79, 5.20]** relative to the relocation build. Undelivered micro-ops changed by **+0.03% [−0.57, +0.64]** and elapsed time by **−0.13% [−3.77, +3.65]**. Relative to stock even the fetch-stall change was uncertain at −1.07% [−2.61, +0.50].
+
+**Check what the intervention reached.** The reordered hot section accounted for 99.975% [99.968, 99.981] of sampled checker instructions on the generated positive workload, 73.73% [73.60, 73.86] on Init and 73.36% [73.30, 73.42] on the concurrent panel. These are means and Student intervals over four sampling periods, conditional on samples inside the executable. We mapped [sample offsets](https://man7.org/linux/man-pages/man1/perf-script.1.html) to ELF sections. This measures execution in each section. It cannot tell us how much delay that code caused.
+
+**Measure the change in training.** Raising the number of generated rounds from 8 to 32 actually reduced the number of samples retained by `perf2bolt` from 30,005 to 23,439. More training time and denser profiles are different experiments. We collected five equal batches at a longer sampling period. The first contained 25,039 usable samples. Merging all five gave 124,493. Relative to the first batch, the merged profile reduced undelivered micro-ops on Init by 2.54% [1.78, 3.30]. Elapsed time changed by −1.23% [−8.43, +6.53] on Init and +1.08% [−8.92, +12.17] on the concurrent panel. Those intervals describe repeated executions with fixed profiles. Estimating variation across training sessions would require independent profiles.
+
+We also tested a different explanation. Separating infrequently executed code might hurt other inputs that exercise it often. We crossed the two original profiles with splitting on and off. With functions kept intact, undelivered micro-ops fell 3.50% [1.70, 5.27] on the concurrent panel and changed by −0.42% [−0.95, +0.11] on Init. These comparisons use the geometric mean across profiles in each block. This finding motivated a separate full-suite test.
+
+**Follow through to the finish.** We compared each layout with stock in two reversed pairs of all 278 fresh checks. All eight runs matched 162 accepts, 116 rejects and every per-file resource charge. The split layout changed elapsed time by +0.23% [−0.95, +1.43]. The intact layout changed it by −0.38% [−6.68, +6.34]. In the intact comparison, undelivered micro-ops changed by +1.50% [−0.29, +3.32] against stock. The local comparison had used split code as its baseline. Keeping functions together can improve delivery relative to splitting them without improving on the original executable. We kept the stock layout.
+
+<details>
+<summary>Reproduce the layout comparisons</summary>
+
+The Intel control predates the projection change at `d377420`. Its checker sources and training scripts match `60d24a8`. With rustc 1.95.0, run the [synthetic PGO build](../pgo/build.sh) with automatic workers, `short-graph-hash,large-graph-cache`, native CPU and fat LTO. Use the same mimalloc settings for all checks. Confirm that the ordinary rebuild matches the control. Link again with `--emit-relocs` using the same compiler profile. We used [BOLT](https://arxiv.org/abs/1807.06735) from LLVM 23.1.7 with [ExtTSP](https://arxiv.org/abs/1809.04676) for blocks and `cdsort` for functions. The split arm enables `--split-functions --split-all-cold --split-eh`. The intact arm disables all three.
+
+One training round runs the generated valid and invalid files with one proof worker and again in automatic single-pass mode. Only generated inputs train either optimizer. The first two profiles sampled user cycles with branch stacks every 10,007 cycles. For the density test we used a period of 4,000,037 cycles and five 40-round batches. Within each batch we ran eight independent serial checks or four automatic checks concurrently. Compare the first batch against the merged profile only within that protocol.
+
+The location survey samples retired instructions at four periods. Each observation combines 18 single-worker executions of the generated positive case, one ordinary Init check, or eight simultaneous single-worker Mathlib prefix checks. Divide hot samples by the sum of hot, cold and original-text samples. Per-process counters in the layout comparisons cover user mode. Memory-controller rates include all clients. Each interval applies to one contrast. The local panels explored multiple alternatives. [Training counts and profile hashes](evidence/layout-training.csv) · [Observations in run order](evidence/layout.csv)
+
+</details>
+
 ### Test what triggered a limit
 
 On original GRH, speculative universe substitution asked for the next 16-byte expression row at declaration 831,973. The later public result was a storage decline at **829,257**, where ordinary projection inference asked for a row while binding a constructor parameter. A stack from either path correctly identifies one requester. Which explanation predicts both refusals?
