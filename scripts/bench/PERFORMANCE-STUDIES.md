@@ -536,6 +536,29 @@ Both repeats of each cell agreed. The previous size reproduced the work counts o
 
 Both changes together reduced the ordinary mean from 153.65 to **148.61 seconds [147.66, 149.56]**, a 3.28% saving [2.78, 3.78]. At unchanged demand even perfect use of eight CPUs would take at least 138.34 seconds [137.52, 139.17]. To reach one minute, look for changes that remove over half the CPU service across several proof families.
 
+### How can a smaller record raise the peak?
+
+A persistent list of arguments normally stores an item, length, previous ID and projection tag in 16 bytes. Most links go to the immediately preceding entry or to the root. We tried eight bytes for the item and length with an extra eight-byte row before a projection or a nonadjacent link. Two single-worker counts on Std each found 29,538,836 appends and 1,163,309 required extensions. Replaying just these appends would save 48.03% of their payload. That calculation ignores capacity rounding and decisions that can change the next append. [Counts on Init and Std](evidence/spine-demand.csv)
+
+With automatic workers the compact representation reduced Std’s reported peak by 252,996,312 bytes. On CSLib it **increased** the peak by 943,986,776 bytes. Every compact worker reached its own peak when [growing the evaluation table](../../src/check/environment/kernel/table.rs) by reserving a replacement with 8,388,608 slots of 20 bytes each. Was the table growing because the compact representation changed the IDs used in other caches? Or did enough graphs survive between declarations to make that growth necessary?
+
+We predicted that restoring the previous size calculation for retention would recover at least half the increase. At each decision we computed both sizes for the graph actually present. For the original, count the extensions the compact encoding would need. For compact rows, count just the entries that own IDs. In both cases include the root, round each row count up to a power of two with a minimum of four and multiply by its row size. Substitute only this component of the size compared with the 512 MiB graph quota. All storage reservations still use real sizes and the original public limit.
+
+| CSLib representation | Size used for retention | Charged peak in bytes | Workers peaking at the 160 MiB reservation | Work charged |
+| --- | --- | ---: | ---: | ---: |
+| Original | Original | 6,430,533,750 | 0/8 | 8,940,401,482 |
+| Compact | Original | 5,878,058,954 | 0/8 | 8,939,619,357 |
+| Original | Compact | 7,907,788,350 | 8/8 | 8,902,693,794 |
+| Compact | Compact | 7,374,520,526 | 8/8 | 8,904,314,415 |
+
+Holding the old size rule fixed, compact storage **saved 552,474,796 bytes**. Changing just the rule on those compact rows **added 1,496,461,572 bytes**. Together these reproduce the observed increase. Taking the other path through the table gives a similar estimate for the rule, +1,477,254,600 bytes. The exact split depends on which change comes first. The sharp rise follows the decision in both directions. Work still differs at a fixed rule, so the decision alone does not reproduce the whole computation.
+
+[Worker records](evidence/spine-retention.csv) let us check the sum. Both runs of every configuration agreed exactly. Each time, the [reader](../../src/check/environment/frozen.rs) held 1,395,598,496 bytes when it charged the sum of eight worker peaks. No proof needed serial repair. The peaks occurred at different declarations. This account measures the checker's portable capacity limit. Simultaneous physical memory use needs a separate timeline. The faster diagnostic counts only rows added since restoring the graph. On the two unmodified policies we compared it with a scan of every relevant list and matched all 371 and 70,259 disagreements between the size rules respectively.
+
+**How far does this explanation travel?** Across [all 278 exports](evidence/spine-rows.csv), 48 peaks fell and three rose. The largest single export peak fell by 140,983,888 bytes on Mathlib. In the four ordinary pairs, CPU service fell by 0.47% [0.13, 0.81], while elapsed time changed by −0.62% [−2.96, +1.78]. The new representation reached 147.81 s [144.74, 150.88]. The timing uncertainty and the increase on CSLib led us to keep the current representation and test the expense of growing the table separately.
+
+For the local comparisons A through D were `base`, `links`, `runs` and `chain`. The two intermediate layouts store an explicit predecessor on every entry or on every standalone entry respectively. Rotate the starting arm through four blocks in the order ABDC. Full runs compared `base` with `chain`, two pairs with counters followed by four without. Use a two-sided 95% Student interval over whole runs for the mean and over paired log ratios for changes. The separate decision diagnostics used eight workers, native Rust at O2 and the same graph quota. Their counts test the mechanism. All time estimates use the release builds.
+
 ### What happens if we put the work back?
 
 Looking up a result before decoding its operands saved instructions. Should we look for more validation to skip, or simplify the callers around other lookups? Skipping repeated validation and avoiding the general lookup path both predict a cheaper hit. They disagree about how much of the saving should return when we put validation back. Changes to inlining, register allocation and code layout can also affect the cost of a new path. [Mytkowicz et al. on measurement bias](https://www2.ccs.neu.edu/racket/Performance/mytkowicz.pdf)
