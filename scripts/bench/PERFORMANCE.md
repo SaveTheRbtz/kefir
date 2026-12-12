@@ -50,6 +50,8 @@ Keep unobserved work in the estimate. If 8 of 100 CPU-seconds definitely qualify
 
 **Could the trace depth determine your answer?** Count records with no frames. Then shorten the same call chains in analysis and repeat the estimate. On Init, restoring deeper frames changed the visible evaluator share by half a percentage point and the combined evaluation or inference share by almost sixteen percentage points. [Call depth experiment](PERFORMANCE-STUDIES.md#would-a-shorter-trace-change-the-proposed-rewrite)
 
+**Did the compiler move the operation into a caller?** Group the same instruction addresses by outermost and innermost source frame. In Kefir, changing that choice moved the cycle share assigned to two table files from 2% to 31%. Before rewriting the hash, count the extra slots visited and change the bucket mapping while keeping the keys fixed. [Attribution and a direct test of the hash explanation](PERFORMANCE-STUDIES.md#does-a-hot-lookup-mean-the-hash-is-bad)
+
 ## Intervene on the explanation
 
 **Where else could the same work go?** Count a shared operation at entry and once on each path into it. Make the totals agree in each build, then compare their changes. A proposed saving of 100 calls predicts 100 fewer entries only if the other paths stay fixed. On Init, 792,877 fewer evaluations through one path came with 735,972 more through another. If two changes can redirect the same work, try each alone and both together. Check whether the conclusion survives a change of input. [Worked example with four builds](PERFORMANCE-STUDIES.md#did-the-work-disappear-or-change-callers)

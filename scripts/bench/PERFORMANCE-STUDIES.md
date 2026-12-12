@@ -395,6 +395,42 @@ Match the final component of symbols containing `kefir::check::environment::kern
 
 </details>
 
+### Does a hot lookup mean the hash is bad?
+
+A profile can hide work in a caller. It can also make a good lookup look expensive because the caller asks for it too often. First change **how we group the same samples**. Then change **the cause that would justify a rewrite**.
+
+For each sampled instruction, ask which Kefir source file owns the outermost frame and which owns the innermost frame after expanding inlined functions. Count the two files [table.rs](../../src/check/environment/kernel/table.rs) and [node_index.rs](../../src/check/environment/kernel/node_index.rs) together. Both views use every sample mapped to the checker executable as their denominator, including those without a Kefir frame.
+
+| Share of user cycle samples, mean [95% CI] | Outermost | Innermost | Change in percentage points |
+| --- | ---: | ---: | ---: |
+| Init | 2.31 [1.80, 2.81] | 34.28 [32.15, 36.42] | +31.98 [29.62, 34.34] |
+| Std | 2.30 [2.05, 2.56] | 33.14 [31.33, 34.95] | +30.84 [29.10, 32.57] |
+| All 278 exports | 2.04 [1.92, 2.16] | 31.39 [30.07, 32.71] | +29.35 [27.91, 30.79] |
+
+The files also contain allocation and growth helpers. Narrow the attribution to three lookup functions. On Arena the innermost Kefir frame was `Exact::probe_key` for 9.09% [8.83, 9.35] of cycle samples, `Lossy::candidate_hashed` for 7.74% [7.62, 7.86] and `NodeIndex::probe` for 6.45% [5.58, 7.33]. Together they received **23.28% [22.04, 24.53] of cycles and 5.99% [4.88, 7.10] of instructions** sampled in the executable. The sampled instruction may depend on an earlier load. These shares locate code to investigate. They tell us little about the saving from a new hash.
+
+**Which cost could a different bucket choice remove?** One explanation is that structured keys cluster in the low bits. Another is that the collision policy produces long searches even with well distributed starting buckets. Mix the existing 32-bit signatures with four seeds before selecting the initial bucket. Keep growth rules, input order, signatures and full-key comparisons fixed. The two probing tables support this control. The direct-mapped cache can change which entries survive a collision, so leave it alone.
+
+| Export and table | Slots per lookup, original | Share of visits after slot eight | Change in total slots visited after mixing [95% CI] |
+| --- | ---: | ---: | ---: |
+| Init, evaluation memo | 1.618 | 1.84% | +0.15% [+0.02, +0.28] |
+| Std, evaluation memo | 2.070 | 10.90% | +0.05% [−0.20, +0.30] |
+| Init, node index | 2.586 | 15.68% | +0.76% [+0.63, +0.90] |
+| Std, node index | 2.583 | 15.82% | +1.22% [+1.02, +1.42] |
+
+We chose a 5% reduction in visits as the threshold for pursuing a hash change. None of these controls came close. On Std, more than 15 million node-index visits occurred beyond the eighth slot of a search. Test whether a vector comparison can skip several occupied slots at once. Measure the extra metadata access on short searches too. Compare that design with avoiding whole queries, and time both on the full workload. A different signature could still resolve collisions between identical tags, and the same number of visits can have different memory costs. [Abseil's group lookup design](https://abseil.io/about/design/swisstables) · [Nicaud and Rotondo on SIMD probing](https://arxiv.org/abs/2610.02385)
+
+<details>
+<summary>Reproduce the attribution and the bucket control</summary>
+
+[Sample counts](evidence/table-attribution.csv) cover four runs per library and two full runs at `5d03e60` on the i5-10210U. Add `CARGO_PROFILE_RELEASE_DEBUG=line-tables-only` to the native synthetic PGO build. Use `perf record -c PERIOD -e cycles:upp -e instructions:upp -- COMMAND` around the runner, with each period in the file. Use `perf script --no-inline --no-demangle -F period,event,ip,sym,symoff,dso`. For each address in the executable add the symbol offset to the symbol's link address and query `llvm-symbolizer --obj=BINARY --inlines --output-style=JSON`. Restrict the frame chain to the checkout's `src/` tree. Count each sample once per view. Form each difference within a run and use two-sided Student intervals over runs. The two suite traces reported 30 and 57 out-of-order events. This analysis uses only histograms and makes no claims about event order. [Linux precise sampling](https://man7.org/linux/man-pages/man1/perf-list.1.html) · [LLVM symbolization](https://llvm.org/docs/CommandGuide/llvm-symbolizer.html)
+
+Check whether the observer changed the code. The diagnostic executable's `.text` was 16 bytes shorter than the release. For 1,562 of 1,565 demangled names, the sorted list of symbol sizes agreed. Among unique Kefir symbols with matching sizes, the 35 with the most cycle samples accounted for 154,510 of 179,720 mapped cycle records. Their disassembly matched at all 128,610 decoded positions after comparing function-relative offsets, dropping RIP-relative displacements and keeping named branch targets in place of their addresses. This checks instruction shape. Addresses, data targets and layout effects can still differ. Use the original release for timing.
+
+[Bucket counts](evidence/bucket-remap.csv) come from a separate native build with thread-local counters. Run the ordinary mapping before and after four treatments. For a nonzero seed, add it to the zero-extended signature modulo 2⁶⁴, apply the [SplitMix64 finalizer](https://prng.di.unimi.it/splitmix64.c) and mask by capacity minus one. Use that rule on lookup, insertion and growth. In the diagnostic build use native O2 with the same graph features and automatic workers. The signature is `key[0]` for the evaluation memo and the stored hash for the node index. On every lookup in a nonempty table count slots through the match or first vacancy. The `displaced` and `long` columns count queries taking more than one and eight slots, respectively. The `past8` columns sum only the visits beyond eight. Count mismatching keys with an equal signature in `same_tag`. Record growth separately. Hit and miss counts, charged work, peak capacity and verdicts matched for all six runs per export. Both original runs gave identical counts. Divide each treatment's hit plus miss visits by the original total and take a two-sided Student interval on the four percentage changes. These intervals describe sensitivity to the choice of mapping on each input. The controls supply no elapsed-time estimate.
+
+</details>
+
 ### Did the work disappear or change callers?
 
 Suppose a profile suggests that forcing delayed arguments is expensive. One explanation predicts that earlier evaluation avoids repeating the work. Another predicts that the work moves to the ordinary evaluator. Both predict a drop in calls from the forcing path. They disagree about **all** entries to the evaluator. Choose the shared operation before choosing the counter.
