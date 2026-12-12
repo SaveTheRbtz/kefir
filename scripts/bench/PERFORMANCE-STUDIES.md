@@ -185,6 +185,21 @@ We tested that local explanation by making an *unused* field type more expensive
 
 Why did the checker reach this size? Before the public refusal, 32 regularly spaced windows of the live store contained 229,030 application rows and 215,877 distinct pairs of child IDs. That establishes repeated constructors in those windows. Their deterministic placement leaves the total number of reusable rows unknown. To test a sharing policy, follow admissions, exact matches and lifetimes across the growing store. Then measure whether it avoids the boundary on the original proof and what each lookup costs on proofs that already finish. The original decline took 19,341.7 seconds in one run. Its elapsed variability and the result after a representation change remain open. [Live-row sample and run identity](evidence/grh-allocation-boundary.json)
 
+### Move the expense to another proof
+
+An instruction profile placed `Nat.cast_add` among the most expensive declarations on a 32 MiB CSLib prefix. Its own checking took 5,538 kernel steps. Was the proof unusually expensive, or had previous proofs filled a table? The distinction matters. Optimizing the proof could make a different declaration pay for exactly the same resize.
+
+We counted user instructions on the checking thread around each private attempt, then inside the growth of the evaluation memo. We moved just the doubling from 524,288 to 1,048,576 slots. The same diagnostic executable triggered it at 253,952 occupied slots instead of 262,144. Moving it 8,192 inserts earlier put the boundary before the original proof. The prediction was that **both the resize and the spike would move**. A drop at the old site alone would leave open the possibility that we had eliminated work.
+
+| Single-worker input | Original trigger, million instructions before → after | Earlier trigger, million instructions before → after | Whole process change, paired 95% interval |
+| --- | --- | --- | ---: |
+| CSLib 32 MiB | `Nat.cast_add` 12.25 → 0.72 | `Function.Surjective.addGroup._proof_1` 1.01 → 12.36 | −0.0154% [−0.0299, −0.0010] |
+| Mathlib 64 MiB | `LinearMap.instFunLike._proof_1` 15.36 → 3.79 | `AddHom.funLike._proof_1` 0.86 → 12.21 | −0.0086% [−0.0542, +0.0371] |
+
+The resize moved back 127 and 50 private attempts respectively in both orders. Each input saw exactly one such resize. We matched all 6,204 and 13,958 attempts by order, internal identifier, status and steps within Kefir. Both public reports, including work and peak, stayed fixed. To compare with another checker, first resolve each identifier to an unambiguous name in the original export. In the CSLib comparison, 4,029 of 4,030 matched theorems had different internal and source identifiers.
+
+Two reversed pairs on each prefix quantify run variation in this diagnostic build. Median adjacent counter reads cost 59 instructions. The intervals exclude uncertainty from instrumenting both builds and selecting these examples. The small change in total work can include different probing costs while the table sizes differ. **A local profile can improve sharply with almost no gain for the user.** Evaluate a different table design across its lifetime, including probes at the new load, migration, concurrent storage and the verified finish. [All eight measurements](evidence/growth-trigger.csv) · [Per-thread performance counters](https://man7.org/linux/man-pages/man2/perf_event_open.2.html) · [Incremental growth in Go maps](https://go.dev/blog/swisstable) · [Dynamic space-efficient hashing](https://arxiv.org/abs/1705.00997)
+
 ## Choose changes from their cost model
 
 **Which calls could the proposed change actually shorten?** Write down the information the caller already has, which checks it still owes and where the proposed operation begins and ends. Instrument that boundary. Count an interval nested inside another eligible interval only once. A reliable profile can put a large number on the wrong side of this boundary. [Abseil on estimating the cost an optimization can remove](https://abseil.io/fast/90)
