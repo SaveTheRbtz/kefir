@@ -20,6 +20,18 @@ def run(seconds, count=100, sha="build"):
 
 
 class VariationTests(unittest.TestCase):
+    def test_cpu_service_uses_concurrent_elapsed_time_and_allows_old_reports(self):
+        a, b = run(10), run(8)
+        a["child_cpu_seconds"] = 40
+        b["child_cpu_seconds"] = 36
+        pool = summarize([(a, b)])["suite"]["process_pool"]
+        self.assertEqual(pool["child_cpu_seconds"]["difference"], -4)
+        self.assertEqual(pool["mean_busy_cpus"]["difference"], 0.5)
+        del b["child_cpu_seconds"]
+        older = summarize([(a, b)])["suite"]["process_pool"]
+        self.assertNotIn("mean_busy_cpus", older)
+        self.assertNotIn("child_cpu_seconds", older)
+
     def test_cache_counters_sum_events_and_take_capacity_peaks(self):
         from arena import aggregate_caches, cache_report
         def parse(hits, misses, slots):

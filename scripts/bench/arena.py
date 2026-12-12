@@ -21,6 +21,11 @@ import tempfile
 from time import monotonic
 from uuid import uuid4
 
+try:
+    import resource
+except ImportError:
+    resource = None
+
 
 def digest(path):
     with path.open("rb") as stream:
@@ -198,6 +203,14 @@ def available_cpus():
     return os.cpu_count() or 1
 
 
+def child_cpu_seconds():
+    """Cumulative CPU service of reaped children, including per-file profiler wrappers."""
+    if resource is None:
+        return None
+    usage = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return usage.ru_utime + usage.ru_stime
+
+
 def idle_file_worker():
     # Linux scheduler policy is per thread and inherited by its child checker.
     if hasattr(os, "SCHED_IDLE") and hasattr(os, "sched_setscheduler"):
@@ -250,6 +263,7 @@ def run_files(cases, jobs, check_one):
 
 def measure(args, cases, refs, events, binary_hash, arena):
     with system_counters(args.system_events.split(",") if args.system_events else []) as system:
+        cpu_start = child_cpu_seconds()
         start = monotonic()
 
         def check_one(case, background=False):
@@ -257,6 +271,7 @@ def measure(args, cases, refs, events, binary_hash, arena):
 
         results, normal, idle = run_files(cases, args.jobs, check_one)
         elapsed = monotonic() - start
+        cpu_end = child_cpu_seconds()
     counts = Counter()
     for row in results:
         counts.update(row["counts"])
@@ -265,6 +280,8 @@ def measure(args, cases, refs, events, binary_hash, arena):
                    elapsed_seconds=elapsed, outcomes=Counter(r["outcome"] for r in results),
                    counts=counts, accounting_changed=sum(bool(r["accounting_changes"]) for r in results),
                    minimum_coverage_percent={e: min(r["coverage_percent"][e] for r in results) for e in events})
+    if cpu_start is not None:
+        summary["child_cpu_seconds"] = cpu_end - cpu_start
     if args.jobs is None:
         summary["file_scheduling"] = dict(foreground_jobs=normal, background_jobs=idle)
     if hasattr(os, "sched_getaffinity"):

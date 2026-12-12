@@ -132,6 +132,9 @@ def process_pool(run):
     rows = run["results"]
     occupied = sum(r["seconds"] for r in rows)
     pool = dict(mean_active_checkers=occupied / elapsed)
+    if "child_cpu_seconds" in run:
+        pool["child_cpu_seconds"] = run["child_cpu_seconds"]
+        pool["mean_busy_cpus"] = run["child_cpu_seconds"] / elapsed
     if run.get("jobs") is not None:
         pool["unoccupied_slot_seconds"] = max(0.0, run["jobs"] * elapsed - occupied)
     if rows and all("start_seconds" in row for row in rows):

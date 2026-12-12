@@ -32,6 +32,15 @@ timing and reports that duration separately. It starts with an empty result set
 on every invocation. Pass `--single-pass` to measure the resident, one-pass file
 reader and record the selected mode in the JSON.
 
+On systems with POSIX child resource accounting, `child_cpu_seconds` sums user
+and kernel CPU service for children reaped during the timed file pool. An
+ordinary run measures the checkers. Per-file `perf stat` wrappers also contribute
+when events are enabled. The runner reads the OS counter twice for the suite.
+The variation report divides each run's child CPU-seconds by its own elapsed
+time to give `process_pool.mean_busy_cpus`. This counts busy logical processors
+across overlapping checks. `mean_active_checkers` counts live checker processes.
+Use the same wrapper settings in both arms. [Child CPU accounting](https://man7.org/linux/man-pages/man2/getrusage.2.html)
+
 Use `--system-events uncore_imc/data_reads/,uncore_imc/data_writes/` on
 hosts exposing these Intel memory-controller events. The runner enables
 them before starting the checker pool and disables them before verifying
