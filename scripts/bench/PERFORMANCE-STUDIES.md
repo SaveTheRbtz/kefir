@@ -31,6 +31,8 @@ With the ordinary allowance paired, switching the private schedule to geometric 
 
 ### Worked diagnosis of idle proof workers
 
+**What happened when the producer released ready work?** The [proof sharing study](PERFORMANCE-SHARING.md) compares private copies, frozen slices and incremental publication. It measures how much memory disappears when workers borrow the original tables. Holding and releasing the same batches separates the cost of starting earlier from the cost of the publication mechanism.
+
 Mathlib's proof workers first appeared about 49 s into an Intel Arena run of `60d24a8`. A Gantt chart alone admits several explanations. The reader might sleep on file I/O. It might spend the interval checking prerequisites. Some proofs might already be independent while the publication policy keeps them unavailable. A fourth possibility is that starting those proofs early slows the reader enough to delay the final result.
 
 | Rival explanation | Observation or intervention that distinguishes it | Decision if the prediction holds |
