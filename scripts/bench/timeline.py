@@ -120,6 +120,12 @@ def compare(left, right):
                   if "last_two_finishes_apart_s" in r} for d in (a, b)]
         for name in sorted(tails[0].keys() & tails[1].keys()):
             line("last finish gap · " + name, tails[0][name], tails[1][name])
+    if "worker_tails" in a and "worker_tails" in b:
+        shares = [{r["name"]: r["shortfall_share_s"] for r in d["worker_tails"]}
+                  for d in (a, b)]
+        common = shares[0].keys() & shares[1].keys()
+        for name in sorted(common, key=lambda k: (-max(s[k] for s in shares), k)):
+            line("tail share (CPU-s) · " + name, shares[0][name], shares[1][name])
 
 
 def main():

@@ -155,6 +155,48 @@ complete
                          [[], ["proof"], ["other", "proof"], ["other"], []])
         self.assertAlmostEqual(sum(r["gap_s"] for r in rows), stats["capacity_gap_s"])
         self.assertEqual(stats["largest_exports"][0]["last_two_finishes_apart_s"], .2)
+        tail, = stats["worker_tails"]
+        self.assertEqual(tail, dict(name="proof", tid=10, start_s=.5, end_s=.7,
+                                    run_s=.2, shortfall_share_s=.1))
+
+    def test_last_worker_only_gets_uncovered_dispatches(self):
+        trace = Trace(self.report, self.cores, "Linux perf")
+        trace.cases.append(dict(pid=11, start_seconds=0, seconds=1, name="other"))
+        trace.threads = [[0, 9, "Worker"], [0, 10, "Worker"], [1, 11, "Main"], [1, 12, "Reader"]]
+        trace.span(0, 0, 100000, 1)
+        trace.span(1, 0, 250000, 0)
+        trace.span(1, 250000, 800000, -1, "sync")
+        trace.span(1, 800000, 900000, 4)
+        trace.span(2, 100000, 250000, 1)
+        trace.span(3, 100000, 250000, -1, "ready")
+        stats = summarize(trace.data())
+        tail, = stats["worker_tails"]
+        self.assertEqual(tail["run_s"], .25)
+        self.assertEqual(tail["shortfall_share_s"], .2)
+        self.assertFalse(stats["attempt_shares_us"])
+
+    def test_tied_workers_have_no_tail(self):
+        trace = Trace(self.report, self.cores, "Linux perf")
+        trace.threads = [[0, 9, "Worker"], [0, 10, "Worker"]]
+        trace.span(0, 0, 800000, 1)
+        trace.span(1, 0, 800000, 0)
+        tail, = summarize(trace.data())["worker_tails"]
+        self.assertEqual(tail["shortfall_share_s"], 0)
+        self.assertEqual(tail["run_s"], 0)
+
+    def test_spare_lane_merges_migrations_and_keeps_gaps_before_surplus(self):
+        trace = Trace(self.report, self.cores, "Linux perf")
+        trace.threads = [[0, i, "Thread"] for i in range(4)]
+        trace.span(0, 0, 200000, 0)
+        trace.span(0, 200000, 1000000, 4)
+        trace.span(1, 500000, 1000000, 0)
+        trace.span(2, 500000, 1000000, 1)
+        trace.span(3, 400000, 1000000, -1, "ready")
+        gaps = []
+        stats = summarize(trace.data(), gap_slices=gaps)
+        self.assertEqual(gaps, [[0, 400000, 2, 0], [400000, 500000, 1, 1]])
+        self.assertEqual(sum((b - a) * q for a, b, q, _ in gaps), stats["shortfall_s"] * 1e6)
+        self.assertEqual(sum((b - a) * r for a, b, _, r in gaps), stats["gap_with_ready_s"] * 1e6)
 
     def test_wait_evidence(self):
         for symbol, kind in (("io_schedule", "io"), ("futex_wait", "sync"),

@@ -47,3 +47,18 @@ Run con-leche, Std and Reachability one file at a time with automatic proof work
 Use the [four pairs per mode and export](evidence/timeline-partitions.csv) for changes. A is the current scheduler and B the smaller ranges. Counter order AB, BA, BA, AB reverses for the four separate timing pairs. The builds used synthetic PGO, native O3, fat LTO and mimalloc. The intervals use Student's t on paired log ratios. The traces were collected separately. Rounded interval endpoints can coincide.
 
 **Keep the two ranges.** On Reachability the smaller ranges even reduced sampled peak RSS by 13.93% [10.66%, 17.07%]. The important loss was in the finish. The gap ranking picked out 20.28 CPU-seconds of shortfall near the end of Reachability with the smaller ranges, up from 14.44. On Std the same edit increased service and peak RSS (+9.24% [4.88%, 13.79%]) with no clear timing improvement. These local tests are enough to stop this proposal as a general replacement. They give no estimate of its impact on an entire concurrent Arena run.
+
+## Which worker tails are covered?
+
+Select **Last worker** to see the CPUs between an export's final two worker finishes. Compare the elapsed interval with the [actual dispatches](evidence/timeline-tails.csv) of its final worker. When two workers run with six logical CPUs free and no ready threads, each gets three CPU-seconds of shortfall per second. A preempted worker gets none. This partitions the visible shortfall between running threads. It cannot assign responsibility for a missing dependency.
+
+| Export and capture | Finish gap (s) | Final worker running in gap (s) | Share of shortfall (CPU-s) |
+| --- | ---: | ---: | ---: |
+| con-leche alone | 1.503 | 1.503 | 10.519 |
+| con-leche in Arena | 3.754 | 3.064 | 0.000 |
+| Reachability alone | 1.263 | 1.262 | 8.836 |
+| Reachability in Arena | 1.475 | 1.475 | 3.773 |
+
+These are observations from `lanes-coop` and `timeline-arena`, one trace per setting. An isolated check would prioritize con-leche. The suite reverses that ranking. Across the four export-queue captures the con-leche tail never overlapped a shortfall. In the first capture **all** last-worker shares together accounted for just 6.295 of 62.020 CPU-s. The earlier gap before proof teams formed was much larger.
+
+There is also a limit on what scheduling alone can achieve. The four direct control runs retained in the queue experiment averaged 1,084.5 checker CPU-s. With eight logical CPUs and the same service cost, full occupancy would take 135.56 s [95% Student interval 134.73, 136.39]. To finish within one minute on this machine, total service must fall below 480 CPU-s. Concurrent work can change service cost through cache contention and processor frequency.

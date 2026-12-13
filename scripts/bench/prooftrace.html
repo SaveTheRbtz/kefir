@@ -32,7 +32,7 @@ canvas{display:block;width:100%;cursor:crosshair;touch-action:none}
 p{color:var(--dim);font-size:12px;margin:9px 0}
 #gaps{margin:16px 0;font-size:13px}
 #gaps button{font:12px monospace}
-#windows button,#shortfalls button,#attempts button{margin:0 6px 4px 0;font:12px monospace}
+#windows button,#shortfalls button,#attempts button,#tails button{margin:0 6px 4px 0;font:12px monospace}
 #attempts button{border-bottom:3px solid #8ddcea}
 #attempts button.miss{border-color:#ff9076}
 #sites{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:7px}
@@ -51,10 +51,11 @@ p{color:var(--dim);font-size:12px;margin:9px 0}
 <div id="legend"></div>
 <div id="plot"><canvas id="view" aria-label="Scheduler timeline by physical core, logical CPU and thread"></canvas></div>
 <div id="tip" hidden></div>
-<p>Drag to zoom · Wheel to zoom at pointer · Double-click to reset · Hover a slice for its thread or a dot for a CPU sample. Select an export to expand its threads.</p>
+<p>Global gap across all exports · <i style="background:#ed8489"></i>Shortfall · <i style="background:#f1b353"></i>Gap with ready work · Drag to zoom · Wheel at pointer · Double-click to reset · Hover a slice or sample for details.</p>
 <div id="gaps"></div>
 <div id="attempts"></div>
 <div id="shortfalls"></div>
+<div id="tails"></div>
 <div id="windows"></div>
 <p id="sampletitle"></p><div id="sites"></div>
 <p id="note"></p><p id="error">Loading scheduler events…</p>
@@ -108,6 +109,16 @@ async function start(){
         ...w.busiest.map(t=>t.name+" / "+t.role+" "+t.tid+" · "+fmt(Math.round(t.run_s*1e6))+" running"),
         ...Object.entries(w.sites).map(([s,n])=>n+" of "+w.samples+" CPU time samples · "+s)].join("\n");
       el.onclick=()=>{select.value=focus=-1;range(w.start_s*1e6,w.end_s*1e6)};
+    }
+  }
+  if(d.tails?.length){
+    const pane=$("tails");
+    label(pane,"p","Last worker in each export · Ranked by share of shortfall while running after the previous worker finished. Click to see all CPUs over that interval.");
+    for(const t of d.tails.slice(0,5)){
+      const a=Math.round(t.start_s*1e6), b=Math.round(t.end_s*1e6);
+      const el=label(pane,"button",t.name+" · "+fmt(b-a)+" · "+t.shortfall_share_s.toFixed(3)+" CPU-s");
+      el.title="Worker "+t.tid+" · "+fmt(a)+" – "+fmt(b)+" · "+fmt(Math.round(t.run_s*1e6))+" running";
+      el.onclick=()=>{select.value=focus=-1;range(a,b)};
     }
   }
   const windows=d.windows.slice().sort((a,b)=>b.gap_s-a.gap_s);
@@ -166,7 +177,23 @@ async function start(){
     const columns=Math.max(1,Math.min(dt,Math.floor((width-left)/3)));
     const step=dt/columns;
     const load={run:row("On CPU","load","run"),ready:row("Ready","load","ready")};
+    if(d.gap_slices){
+      load.gap=row("Global gap","load","gap");
+      load.gap.ready=new Float64Array(columns);
+    }
     for(const r of Object.values(load))r.counts=new Float64Array(columns);
+    function add(a,b,bins,count){
+      const first=Math.max(0,(a-lo)/step),end=Math.min(columns,(b-lo)/step);
+      for(let k=Math.floor(first);k<end;k++)bins[k]+=count*(Math.min(k+1,end)-Math.max(k,first));
+    }
+    totals.gap=0;
+    for(const [a,b,spare,ready] of d.gap_slices||[]){
+      if(a>=hi)break;
+      if(b<=lo)continue;
+      add(a,b,load.gap.counts,spare+ready);
+      add(a,b,load.gap.ready,ready);
+      totals.gap+=(spare+ready)*(Math.min(b,hi)-Math.max(a,lo));
+    }
     row("PHYSICAL CORE  /  CPU","header");
     for(const [name,sibs] of d.cores){
       busy.set(name,[]);
@@ -200,11 +227,7 @@ async function start(){
       if(b<=lo||focus>=0&&work(i)!==focus)continue;
       const delta=Math.min(b,hi)-Math.max(a,lo);
       totals[s]=(totals[s]||0)+delta;
-      if(s==="run"||s==="ready"){
-        const first=Math.max(0,(a-lo)/step),end=Math.min(columns,(b-lo)/step);
-        const bins=load[s].counts;
-        for(let k=Math.floor(first);k<end;k++)bins[k]+=Math.min(k+1,end)-Math.max(k,first);
-      }
+      if(s==="run"||s==="ready")add(a,b,load[s].counts,1);
       const tr=threads[i];
       if(tr)tr.items.push(v);
       if(s!=="run")continue;
@@ -308,14 +331,16 @@ async function start(){
         rect(0,y,width,22,"#1c3042");text(r.title,10,y+11,"#ccdeed");return;
       }
       if(r.mode==="load"){
-        const scale=r.key==="run"?n:Math.max(n,Math.ceil(Math.max(...r.counts)-1e-7));
-        text(r.title+" / "+scale,10,y+11,states[r.key][1]);
+        const scale=r.key==="ready"?Math.max(n,Math.ceil(Math.max(...r.counts)-1e-7)):n;
+        const hue=r.key==="gap"?"#ed8489":states[r.key][1];
+        text(r.title+" / "+scale,10,y+11,hue);
         text((totals[r.key]/dt).toFixed(1),left-46,y+11);
         rect(left,y+1,width-left,20,"#1c3042");
         const w=(width-left)/columns;
         r.counts.forEach((v,k)=>{
           const h=v*20/scale;
-          rect(left+k*w,y+21-h,w+.2,h,states[r.key][1]);
+          rect(left+k*w,y+21-h,w+.2,h,hue);
+          if(r.ready)rect(left+k*w,y+21-h,w+.2,r.ready[k]*20/scale,states.ready[1]);
         });
         return;
       }
@@ -390,7 +415,9 @@ async function start(){
     if(px>=left&&r.mode==="load"){
       const n=r.counts.length,bin=Math.min(n-1,Math.floor(n*(px-left)/(width-left)));
       const step=(hi-lo)/n;
-      msg+=" · mean "+r.counts[bin].toFixed(2)+" threads\n"+
+      const unit=r.key==="gap"?" CPUs across all exports\n"+
+        (r.counts[bin]-r.ready[bin]).toFixed(2)+" shortfall · "+r.ready[bin].toFixed(2)+" with ready work":" threads";
+      msg+=" · mean "+r.counts[bin].toFixed(2)+unit+"\n"+
         fmt(Math.round(lo+bin*step))+" – "+fmt(Math.round(lo+(bin+1)*step));
     }else if(px>=left){
       const dot=r.dots.find(v=>Math.abs(x(v[0])-px)<3&&(r.mode==="sample"||y-top-j*rowHeight<6));

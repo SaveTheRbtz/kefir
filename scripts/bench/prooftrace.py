@@ -277,21 +277,24 @@ def export_stats(data):
             thread = by_case[case].setdefault(i, [a, b, 0])
             thread[1] = b
             thread[2] += b - a
-    result = []
+    result, tails = [], []
     for case, threads in by_case.items():
         name, _, start, end, _ = data["cases"][case]
-        workers = [v for i, v in threads.items() if data["threads"][i][2] == "Worker"]
+        workers = {i: v for i, v in threads.items() if data["threads"][i][2] == "Worker"}
         row = dict(name=name, start_s=start / 1e6, finish_s=end / 1e6,
                    scheduled_s=sum(v[2] for v in threads.values()) / 1e6)
         if workers:
-            finishes = sorted(v[1] for v in workers)
-            row.update(first_worker_s=min(v[0] for v in workers) / 1e6,
-                       last_worker_s=finishes[-1] / 1e6,
-                       worker_service_s=sorted(v[2] / 1e6 for v in workers))
+            finishes = sorted((v[1], i) for i, v in workers.items())
+            last, thread = finishes[-1]
+            row.update(first_worker_s=min(v[0] for v in workers.values()) / 1e6,
+                       last_worker_s=last / 1e6,
+                       worker_service_s=sorted(v[2] / 1e6 for v in workers.values()))
             if len(workers) > 1:
-                row["last_two_finishes_apart_s"] = (finishes[-1] - finishes[-2]) / 1e6
+                start = finishes[-2][0]
+                row["last_two_finishes_apart_s"] = (last - start) / 1e6
+                tails.append((start, last, thread))
         result.append(row)
-    return sorted(result, key=lambda r: -r["scheduled_s"])
+    return sorted(result, key=lambda r: -r["scheduled_s"]), tails
 
 
 def shortfalls(data, windows):
@@ -319,14 +322,15 @@ def shortfalls(data, windows):
     return result
 
 
-def attempt_shares(data, curve):
+def shortfall_shares(data, curve, tails):
     """Attribute spare capacity equally to the threads running at that instant.
 
-    Clip the integral to dispatch slices, so sleeping or preempted attempts
-    never get credit. Leave intervals without a running thread unattributed.
+    Clip both named attempts and unnamed worker tails to actual dispatches.
+    A tail may include sleeping, preemption or a later worker's startup.
+    Leave intervals without a running thread unattributed.
     """
     if not curve:
-        return []
+        return [], []
 
     def at(t):
         i = bisect_left(curve, (t,)) - 1
@@ -339,14 +343,25 @@ def attempt_shares(data, curve):
     for a, b, i, _, state, _ in data["spans"]:
         if state == "run":
             runs[i].append((a, b))
-    shares = []
-    for a, b, i, *_ in data["attempts"]:
-        amount = sum(at(y) - at(x) for x, y in dispatches(runs[i], a, b))
-        shares.append(round(amount))
-    return shares
+
+    def measure(a, b, i):
+        service = amount = 0
+        for x, y in dispatches(runs[i], a, b):
+            service += y - x
+            amount += at(y) - at(x)
+        return service, round(amount)
+
+    shares = [measure(a, b, i)[1] for a, b, i, *_ in data["attempts"]]
+    ranked = []
+    for a, b, i in tails:
+        case, tid, _ = data["threads"][i]
+        run, share = measure(a, b, i)
+        ranked.append(dict(name=data["cases"][case][0], tid=tid, start_s=a / 1e6,
+                           end_s=b / 1e6, run_s=run / 1e6, shortfall_share_s=share / 1e6))
+    return shares, sorted(ranked, key=lambda r: -r["shortfall_share_s"])
 
 
-def summarize(data, child_cpu=None):
+def summarize(data, child_cpu=None, *, gap_slices=None):
     """Integrate switch edges, including time before/after all checkers.
 
     Missing checker time is a capacity bound. Even when ready threads exist,
@@ -364,7 +379,7 @@ def summarize(data, child_cpu=None):
 
     # Relate gaps to visible teams. File lifetimes alone obscure the
     # difference between a reader with pending proofs and a worker tail.
-    exports = export_stats(data)
+    exports, tails = export_stats(data)
     locations = Counter(data["details"][site] for _, _, _, _, site in data["samples"])
     teams = defaultdict(list)
     for row in exports:
@@ -386,9 +401,17 @@ def summarize(data, child_cpu=None):
         dt = t - prev
         distribution[len(running)] += dt
         gaps = len(physical) - len(running)
+        covered = min(ready, gaps)
         lost += dt * gaps
-        ready_lost += dt * min(ready, gaps)
-        if dt and data["attempts"]:
+        ready_lost += dt * covered
+        # Integrate before binning for display. A queue surplus in the
+        # second half of a pixel cannot fill a gap in the first half.
+        if dt and gaps and gap_slices is not None:
+            if gap_slices and gap_slices[-1][1:] == [prev, gaps - covered, covered]:
+                gap_slices[-1][1] = t
+            else:
+                gap_slices.append([prev, t, gaps - covered, covered])
+        if dt and (data["attempts"] or tails):
             rate = max(0, gaps - ready) / len(running) if running else 0
             if not curve or rate != curve[-1][2]:
                 curve.append((prev, total, rate))
@@ -443,7 +466,7 @@ def summarize(data, child_cpu=None):
                     start_s=seconds(a), end_s=seconds(b), run_s=seconds(service),
                     shortfall_share_s=seconds(shares[index]))
 
-    shares = attempt_shares(data, curve)
+    shares, ranked_tails = shortfall_shares(data, curve, tails)
     indices = range(len(data["attempts"]))
     busiest = sorted(indices, key=lambda i: -data["attempts"][i][8])
     exposed = sorted(busiest, key=lambda i: -shares[i])
@@ -469,6 +492,7 @@ def summarize(data, child_cpu=None):
         top_load_locations=dict(Counter(data["details"][s[-1]]
                                         for s in data["load_samples"]).most_common(12)),
         largest_exports=exports[:12],
+        worker_tails=ranked_tails,
         long_attempts=len(data["attempts"]),
         attempt_shares_us=shares,
         busiest_attempts=[describe(i) for i in busiest[:12]],
@@ -578,11 +602,13 @@ def render(directory, *, image=None):
     else:
         trace = read_linux(directory)
     data = trace.data()
-    summary = summarize(data, trace.cpu_seconds)
+    data["gap_slices"] = []
+    summary = summarize(data, trace.cpu_seconds, gap_slices=data["gap_slices"])
     for row, share in zip(data["attempts"], summary.pop("attempt_shares_us"), strict=True):
         row.append(share)
     data["windows"] = summary["team_windows"]
     data["shortfalls"] = summary["largest_shortfalls"]
+    data["tails"] = summary["worker_tails"]
     (directory / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     print(json.dumps(summary, indent=2))
     template = Path(__file__).with_name("prooftrace.html").read_text()
