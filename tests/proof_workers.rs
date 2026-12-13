@@ -332,3 +332,41 @@ fn repeated_original_proofs_keep_their_earliest_obligation() {
         }
     }
 }
+
+#[test]
+fn a_decision_lemma_name_only_schedules_the_proof() {
+    // A user can declare an unrelated axiom with this spelling. Its third
+    // argument must still be checked at the admitting declaration's frontier.
+    let mut data = theorem_chain(false, 4096);
+    let mut emit = |row: Value| writeln!(data, "{row}").unwrap();
+    emit(json!({"in":2055,"str":{"pre":0,"str":"of_decide_eq_true"}}));
+    emit(json!({"in":2056,"str":{"pre":0,"str":"test"}}));
+    for id in 2054..=2056 {
+        let body = if id == 2054 { 1 } else { id - 1 };
+        emit(json!({"ie":id,"forallE":{"binderInfo":"default","body":body,"name":0,"type":1}}));
+    }
+    emit(json!({"axiom":{"isUnsafe":false,"levelParams":[],"name":2055,"type":2056}}));
+    emit(json!({"ie":2057,"const":{"name":2055,"us":[]}}));
+    for id in 2058..=2059 {
+        emit(json!({"ie":id,"app":{"fn":id-1,"arg":2}}));
+    }
+    let mut file = fixture_file("decision-lemma");
+    for (arg, verdict) in [(2, Outcome::Accept), (1, Outcome::Reject)] {
+        file.rewind().unwrap();
+        file.set_len(0).unwrap();
+        file.write_all(&data).unwrap();
+        writeln!(file, "{}", json!({"ie":2060,"app":{"fn":2059,"arg":arg}})).unwrap();
+        writeln!(
+            file,
+            "{}",
+            json!({"thm":{"all":[2056],"levelParams":[],"name":2056,"type":1,"value":2060}})
+        )
+        .unwrap();
+        for n in [1, 3, 8] {
+            file.rewind().unwrap();
+            let mut output = Vec::new();
+            let result = Run::new(false).check_file_parallel(&mut file, &mut output, n);
+            assert_eq!(result, verdict, "{}", String::from_utf8_lossy(&output));
+        }
+    }
+}

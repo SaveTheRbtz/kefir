@@ -62,3 +62,54 @@ Select **Last worker** to see the CPUs between an export's final two worker fini
 These are observations from `lanes-coop` and `timeline-arena`, one trace per setting. An isolated check would prioritize con-leche. The suite reverses that ranking. Across the four export-queue captures the con-leche tail never overlapped a shortfall. In the first capture **all** last-worker shares together accounted for just 6.295 of 62.020 CPU-s. The earlier gap before proof teams formed was much larger.
 
 There is also a limit on what scheduling alone can achieve. The four direct control runs retained in the queue experiment averaged 1,084.5 checker CPU-s. With eight logical CPUs and the same service cost, full occupancy would take 135.56 s [95% Student interval 134.73, 136.39]. To finish within one minute on this machine, total service must fall below 480 CPU-s. Concurrent work can change service cost through cache contention and processor frequency.
+
+## Find the computation hidden in a short proof
+
+The named trace gives a testable explanation for Reachability. The [four largest contributors](evidence/lanes-named-longest.csv) to the shortfall use computation to prove a proposition. Looking only at the expression frontier makes the tiny applications of the decision lemma look cheap. The data feeding those computations can be defined much earlier.
+
+At submission, look only at monomorphic theorems whose proof applies `of_decide_eq_true` or `of_decide_eq_false` to three arguments. Keep the ordinary ranges, distribute those jobs cyclically and merge them back in source order in each lane. Preserve the original frontier on every job and use the same lane for any retry. This uses one spare word in each 104-byte job and one extra 32-bit index per selected job, with capacity charged. A user can declare a completely unrelated constant under either name. Classification can only affect scheduling. A test deliberately does that and corrupts the third argument.
+
+With the [same three files](evidence/timeline-workers.csv), one at a time, the last two Reachability workers finished 1.263 s apart before and 0.063 s apart after the change. The combined shortfall fell from 66.23 to 56.30 CPU-s. These are two traces. Use the [separate local pairs](evidence/timeline-reflect-local.csv) to estimate the effect. All runs used automatic workers on the Intel host.
+
+| Reachability | Before | After | Paired change [95% CI] |
+| --- | ---: | ---: | ---: |
+| Wall (s) | 2.381 | 1.123 | −52.85% [−53.50%, −52.19%] |
+| CPU (s) | 3.888 | 3.926 | +0.98% [−1.07%, +3.08%] |
+| User instructions (billions) | 11.696 | 11.298 | −3.41% [−3.42%, −3.40%] |
+| L2 fills (millions) | 214.9 | 203.3 | −5.39% [−7.86%, −2.85%] |
+| Peak RSS (GiB) | 0.919 | 0.951 | +3.58% [−7.69%, +16.24%] |
+| Median RSS (GiB) | 0.726 | 0.658 | −9.33% [−12.95%, −5.56%] |
+
+Use separate groups of four counter and four untraced timing pairs, with the same reversed orders and interval method as above. Sample aggregate RSS at 100 ms. The local speedup is consistent with executing similar CPU work on more cores. The peak RSS interval leaves substantial uncertainty. The maximum charged capacity fell from 954,357,084 to 948,542,108 bytes on this file.
+
+### Does that earlier finish change the full suite?
+
+Use the additional [full recordings](evidence/timeline-runs.csv) named `timeline-coop` (A) and `timeline-reflect` (B). The Reachability finish gap fell from 2.514 s to 0.457 s. Neither [last worker](evidence/timeline-tails.csv) received any share of shortfall in these two runs. In both cases Init was still checking when Reachability finished. This differs from the first `timeline-arena` recording, where Reachability finished last. A file's position in the critical path can change from run to run.
+
+The candidate recording took 9.298 s longer. On the eight logical CPUs that difference amounts to 74.38 CPU-s. The Global gap lane separates three contributions.
+
+| Single recording per build | A (CPU-s) | B (CPU-s) | B − A (CPU-s) |
+| --- | ---: | ---: | ---: |
+| Scheduled checker work | 1091.974 | 1095.513 | +3.539 |
+| Gaps with visible ready work | 4.683 | 73.794 | +69.110 |
+| Shortfall | 58.014 | 59.751 | +1.737 |
+
+In B, 24.17 CPU-s of the amber gaps occurred between 11.28 and 39.18 s while CSLib was the only visible proof team. Another 20.67 occurred between 83.14 and 93.14 s with just the Mathlib team. The checker trace cannot identify competing work on the host. It does show why interpreting the entire difference as a cost of these proof partitions would be misleading.
+
+Use the [separate 278-export trials](evidence/timeline-reflect-arena.csv) for performance. Each of the twelve runs matched all 162 accepts and 116 rejects. Use AB, BA for counters, then BA, AB, AB, BA for untraced timing. The intervals use the same paired method as above. IMC counts are socket-wide. One counter window overlapped offline symbolization, so use the dedicated timing runs for the finish. Short external analysis jobs can still add noise to socket counters and wall times.
+
+| Arena | A | B | Paired change [95% CI] |
+| --- | ---: | ---: | ---: |
+| Wall (s) | 146.41 | 145.73 | −0.46% [−3.35%, +2.51%] |
+| CPU (s) | 1082.24 | 1082.32 | +0.01% [−0.50%, +0.52%] |
+| User instructions (billions) | 1642.787 | 1643.201 | +0.0252% [+0.0146%, +0.0358%] |
+| L2 fills (billions) | 60.55 | 60.15 | −0.65% [−3.05%, +1.81%] |
+| Retired loads missing L3 (millions) | 3408.11 | 3409.81 | +0.05% [−0.02%, +0.12%] |
+| IMC reads (GiB) | 1376.6 | 1385.2 | +0.63% [−4.16%, +5.65%] |
+| IMC writes (GiB) | 419.0 | 422.5 | +0.84% [−1.21%, +2.93%] |
+| Peak RSS (GiB) | 10.160 | 10.050 | −1.08% [−6.39%, +4.53%] |
+| Median RSS (GiB) | 7.011 | 7.076 | +0.94% [−1.33%, +3.26%] |
+
+The [per-export ledger](evidence/timeline-reflect-ledger.csv) changed for 11 inputs. Peak managed capacity rose on seven and fell on four. The maximum across files rose from 5,826,528,749 to 5,860,586,130 bytes on Mathlib. Every repeated run in each arm reproduced the same per-file charge and peak. These numbers are independent of the RSS sampling interval.
+
+Keep the cyclic assignment for this class of computations. Reachability by itself finished in less than half the time and used fewer instructions. Full-suite instructions rose by 0.0252% [0.0146%, 0.0358%]. The time and RSS intervals on the suite include both gains and losses. This policy addresses an observed imbalance in one class of proofs. It does not predict a gain for a different long declaration or for GRH.

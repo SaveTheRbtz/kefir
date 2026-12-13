@@ -38,6 +38,7 @@ impl Authorities {
 }
 #[derive(Clone, Copy)]
 struct Job {
+    reflection: Option<std::num::NonZeroU32>,
     formed_by: Option<std::num::NonZeroU32>,
     ordinal: u64,
     mark: crate::syntax::expressions::Watermark,
@@ -105,6 +106,7 @@ pub(super) struct Pending {
     #[cfg(feature = "cache-stats")]
     occupied_statements: usize,
     jobs: Vec<Job>,
+    reflections: Vec<u32>,
     authorities: Vec<Authorities>,
     universes: Vec<OriginalUniverseScope>,
 }
@@ -131,6 +133,70 @@ fn snapshot<T: crate::resource::charged::Charged + PartialEq>(
 fn u32len(n: usize) -> Result<u32, ResourceError> {
     u32::try_from(n).map_err(|_| ResourceError::Storage)
 }
+// A very small body can ask the kernel to compute the answer to a
+// decision procedure. Its input may live in much earlier definitions.
+// A head name is only a scheduling hint. Every job still checks in full.
+fn reflection(
+    request: &Request<'_>,
+    names: &Names,
+    levels: &Levels,
+    expressions: &Expressions,
+    b: &mut Budget,
+) -> Result<bool, ResourceError> {
+    if request.kind != Kind::Theorem || !request.parameters.is_empty() {
+        return Ok(false);
+    }
+    b.charge_work(4)?;
+    let mut id = request.value.ok_or(ResourceError::Invariant)?;
+    for _ in 0..3 {
+        let Some((head, _)) = expressions.get(id, b)?.application_operands(b) else {
+            return Ok(false);
+        };
+        id = head;
+    }
+    let crate::syntax::expressions::ExprKind::Constant(name, _) =
+        expressions.get(id, b)?.kind(expressions, levels, b)?
+    else {
+        return Ok(false);
+    };
+    Ok(
+        names.prefix_with_string(name, "of_decide_eq_true", b)? == Some(NameId::ANONYMOUS)
+            || names.prefix_with_string(name, "of_decide_eq_false", b)? == Some(NameId::ANONYMOUS),
+    )
+}
+
+// Merge the lane's contiguous ranges with a sparse, strided list in
+// source order. This keeps every worker's declaration frontier monotone.
+fn assigned(
+    ranges: [std::ops::Range<usize>; 2],
+    reflections: &[u32],
+    lane: usize,
+    workers: usize,
+    is_reflection: impl Fn(usize) -> bool,
+) -> impl Iterator<Item = usize> {
+    let mut regular = ranges
+        .into_iter()
+        .flatten()
+        .filter(move |&i| !is_reflection(i))
+        .peekable();
+    let mut extra = reflections
+        .iter()
+        .skip(lane)
+        .step_by(workers)
+        .map(|&i| i as usize)
+        .peekable();
+    std::iter::from_fn(move || {
+        if extra
+            .peek()
+            .is_some_and(|&i| regular.peek().is_none_or(|&j| i < j))
+        {
+            extra.next()
+        } else {
+            regular.next()
+        }
+    })
+}
+
 impl Pending {
     /// Original expression IDs enter the stream once. When both requested
     /// roots were already present, the first job that could see them often
@@ -216,6 +282,12 @@ impl Pending {
         }
         cache_event!(Donors, lookup(formed_by.is_some()));
         b.charge_work((bytes::<Authorities>() + bytes::<OriginalUniverseScope>()) as u64)?;
+        let reflection = if reflection(request, names, levels, work.expressions, b)? {
+            append(&mut self.reflections, u32len(self.jobs.len())?, b)?;
+            std::num::NonZeroU32::new(u32len(self.reflections.len())?)
+        } else {
+            None
+        };
         let authority = snapshot(&mut self.authorities, Authorities::from(env), b)?;
         let universes = if let Some(last) = self.jobs.last()
             && last.level_end as usize == levels.len()
@@ -227,6 +299,7 @@ impl Pending {
         append(
             &mut self.jobs,
             Job {
+                reflection,
                 formed_by,
                 mark,
                 ordinal,
@@ -272,6 +345,7 @@ impl Pending {
         b: &mut Budget,
     ) -> bool {
         let allocation = self.statements.capacity() as u64 * bytes::<u32>() as u64
+            + self.reflections.capacity() as u64 * bytes::<u32>() as u64
             + self.jobs.capacity() as u64 * bytes::<Job>() as u64
             + self.authorities.capacity() as u64 * bytes::<Authorities>() as u64
             + self.universes.capacity() as u64 * bytes::<OriginalUniverseScope>() as u64;
@@ -354,10 +428,16 @@ impl Pending {
                         let _flush = crate::cache_stats::Worker;
                         let late = parts - 1 - id;
                         self.worker(
-                            [
-                                boundaries[id]..boundaries[id + 1],
-                                boundaries[late]..boundaries[late + 1],
-                            ],
+                            assigned(
+                                [
+                                    boundaries[id]..boundaries[id + 1],
+                                    boundaries[late]..boundaries[late + 1],
+                                ],
+                                &self.reflections,
+                                id,
+                                n,
+                                |i| self.jobs[i].reflection.is_some(),
+                            ),
                             env,
                             syntax,
                             budget,
@@ -420,7 +500,10 @@ impl Pending {
             while part > 0 && index < boundaries[part] {
                 part -= 1;
             }
-            let owner = part.min(last_part - part);
+            let owner = job.reflection.map_or_else(
+                || part.min(last_part - part),
+                |slot| (slot.get() as usize - 1) % workers.len(),
+            );
             let last = &mut workers[owner].1;
             if last.last().map(|m| m.index) != Some(u32::try_from(index).ok()?) {
                 continue;
@@ -481,7 +564,7 @@ impl Pending {
     }
     fn worker(
         &self,
-        ranges: [std::ops::Range<usize>; 2],
+        indices: impl Iterator<Item = usize>,
         source: &Environment,
         syntax: (&Names, &Levels, &Expressions),
         mut b: Budget,
@@ -495,7 +578,7 @@ impl Pending {
         let mut lane = kernel::Lane::default();
         lane.set_stack_base(&anchor);
         let mut missed = Vec::new();
-        for index in ranges.into_iter().flatten() {
+        for index in indices {
             let job = &self.jobs[index];
             let authority = self.authorities.get(job.authority as usize)?;
             let universes = self.universes.get(job.universes as usize)?;
@@ -628,6 +711,38 @@ impl<'source> Environment<'source> {
 mod tests {
     use super::*;
     use crate::syntax::names::Component;
+
+    #[test]
+    fn sparse_merge_preserves_frontiers_and_retry_ownership() {
+        const JOBS: usize = 9;
+        for n in [1, 2, 3, 4, 8, JOBS] {
+            let boundary = |i| i * JOBS / (2 * n);
+            for mask in 0..(1usize << JOBS) {
+                let marked = |i: usize| mask & (1 << i) != 0;
+                let indices: Vec<u32> =
+                    (0..JOBS).filter(|&i| marked(i)).map(|i| i as u32).collect();
+                let mut owners = [None; JOBS];
+                for lane in 0..n {
+                    let late = 2 * n - 1 - lane;
+                    let piece = |i| boundary(i)..boundary(i + 1);
+                    let mut last = None;
+                    for index in assigned([piece(lane), piece(late)], &indices, lane, n, marked) {
+                        assert!(last < Some(index));
+                        last = Some(index);
+                        assert!(owners[index].replace(lane).is_none());
+                    }
+                }
+                for (i, owner) in owners.into_iter().enumerate() {
+                    let part = (0..2 * n).rfind(|&k| boundary(k) <= i).unwrap();
+                    let expected = indices
+                        .iter()
+                        .position(|&x| x as usize == i)
+                        .map_or_else(|| part.min(2 * n - 1 - part), |rank| rank % n);
+                    assert_eq!(owner, Some(expected));
+                }
+            }
+        }
+    }
 
     #[test]
     fn later_binding_in_an_existing_name_slot_is_invisible() {
