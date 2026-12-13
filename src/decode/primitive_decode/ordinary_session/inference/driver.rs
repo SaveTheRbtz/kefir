@@ -120,7 +120,7 @@ impl Job {
         Ok(Self { owner, depth })
     }
     #[allow(clippy::too_many_arguments)]
-    fn advance(
+    fn advance_non_head(
         &mut self,
         work: &mut Working<'_>,
         scope: &Scope<'_>,
@@ -163,38 +163,6 @@ impl Job {
                     }
                 }
             }
-            Owner::Head(owner, _) => {
-                if let Some(head) = owner.advance_with_plans(
-                    scope,
-                    environment,
-                    work.expressions,
-                    work.levels,
-                    work.names,
-                    work.context,
-                    Some((templates, &mut work.session.caches)),
-                    if scope.formation.is_none() {
-                        Some(plans)
-                    } else {
-                        None
-                    },
-                    work.budget,
-                )? {
-                    Step::Complete(Completed::Head(head))
-                } else if let Some((left, right, incoming)) = owner.comparison_request() {
-                    // The head owner obtained computation metadata strictly from
-                    // the committed frontier. run() fixes and validates the live
-                    // phase and original frontiers; staged signatures never grant
-                    // equations. Formation inference memoization stays disabled.
-                    Step::Need(Seed::Comparison(left, right, incoming))
-                } else if let Some(request) = owner.major_request() {
-                    // The major belongs to the checked operand in this unchanged
-                    // scope. Observation may read staged types, but only committed
-                    // metadata can have created this computation demand.
-                    Step::Need(Seed::Observation(request))
-                } else {
-                    Step::More
-                }
-            }
             Owner::Finite(owned) => owned.first_mut().ok_or(ResourceError::Invariant)?.advance(
                 work,
                 scope,
@@ -204,7 +172,8 @@ impl Job {
                 plans,
                 universes,
             )?,
-            Owner::Vacant => return Err(ResourceError::Invariant.into()),
+            // Head steps run in the private loop in run().
+            Owner::Head(..) | Owner::Vacant => return Err(ResourceError::Invariant.into()),
             Owner::Comparison(owner) => match owner.advance_with_prefix(
                 scope,
                 environment,
@@ -520,7 +489,7 @@ fn observation_failure(error: Stop) -> Stop {
 }
 
 /// One outer Working poison owns this call. Scope, origins, environment and
-/// permissions stay fixed; handles live until ordinary-session rollback. Every
+/// permissions stay fixed. Published handles live until session rollback. Every
 /// child must restore its incoming context before retirement and parent resume.
 /// The root job stays stack-owned; descendants occupy 240-byte vector slots.
 /// Each nested request retains the same slot/frame charges and growth overlap.
@@ -567,46 +536,90 @@ pub(super) fn run(
         if work.budget.snapshot().work_charged >= work.probe_deadline {
             return Err(Stop::ProbeYield);
         }
-        let request = match &descendants
-            .last()
-            .or(root.as_ref())
-            .ok_or(ResourceError::Invariant)?
-            .owner
-        {
-            Owner::Head(head, _) => head.candidate(work, scope, environment)?,
-            _ => None,
-        };
-        if let Some(request) = request {
-            work.budget.charge_work(descendants.len() as u64 + 1)?;
-            let bank = finite::ancestor_bank(root.iter().chain(descendants.iter()), request.operands[1]);
-            finite::begin(
-                descendants
-                    .last_mut()
-                    .or(root.as_mut())
-                    .ok_or(ResourceError::Invariant)?,
-                request,
-                bank,
+        // Stay in the head loop until it returns or asks another owner for
+        // help. Preserve the finite attempt and probe checks at every step.
+        let step = 'advance: {
+            let job = descendants
+                .last_mut()
+                .or(root.as_mut())
+                .ok_or(ResourceError::Invariant)?;
+            if let Owner::Head(owner, _) = &mut job.owner {
+                let request = loop {
+                    if let Some(request) = owner.candidate(work, scope, environment)? {
+                        break request;
+                    }
+                    let result = owner.advance_with_plans(
+                        scope,
+                        environment,
+                        work.expressions,
+                        work.levels,
+                        work.names,
+                        work.context,
+                        Some((&mut templates, &mut work.session.caches)),
+                        if scope.formation.is_none() {
+                            Some(&mut plans)
+                        } else {
+                            None
+                        },
+                        work.budget,
+                    );
+                    let head = match result {
+                        Ok(head) => head,
+                        Err(error) => break 'advance Err(error.into()),
+                    };
+                    if let Some(head) = head {
+                        break 'advance Ok(Step::Complete(Completed::Head(head)));
+                    } else if let Some((left, right, incoming)) = owner.comparison_request() {
+                        // The head owner obtained computation metadata strictly from
+                        // the committed frontier. run() fixes and validates the live
+                        // phase and original frontiers; staged signatures never grant
+                        // equations. Formation inference memoization stays disabled.
+                        break 'advance Ok(Step::Need(Seed::Comparison(left, right, incoming)));
+                    } else if let Some(request) = owner.major_request() {
+                        // The major belongs to the checked operand in this unchanged
+                        // scope. Observation may read staged types, but only committed
+                        // metadata can have created this computation demand.
+                        break 'advance Ok(Step::Need(Seed::Observation(request)));
+                    }
+                    if work.budget.snapshot().work_charged >= work.probe_deadline {
+                        return Err(Stop::ProbeYield);
+                    }
+                };
+                work.budget.charge_work(descendants.len() as u64 + 1)?;
+                let bank = finite::ancestor_bank(
+                    root.iter().chain(descendants.iter()),
+                    request.operands[1],
+                );
+                finite::begin(
+                    descendants
+                        .last_mut()
+                        .or(root.as_mut())
+                        .ok_or(ResourceError::Invariant)?,
+                    request,
+                    bank,
+                    work,
+                    &mut templates,
+                    &mut heads,
+                    &mut plans,
+                    &mut universes,
+                )?;
+            }
+            let job = descendants
+                .last_mut()
+                .or(root.as_mut())
+                .ok_or(ResourceError::Invariant)?;
+            job.advance_non_head(
                 work,
+                scope,
+                environment,
                 &mut templates,
                 &mut heads,
                 &mut plans,
                 &mut universes,
-            )?;
-        }
-        let job = descendants
-            .last_mut()
-            .or(root.as_mut())
-            .ok_or(ResourceError::Invariant)?;
-        let step = job.advance(
-            work,
-            scope,
-            environment,
-            &mut templates,
-            &mut heads,
-            &mut plans,
-            &mut universes,
-            &mut prefix_trial,
-        );
+                &mut prefix_trial,
+            )
+        };
+
         let step = step.map_err(|error| {
             if error.completed_negative().is_some() && root
                 .iter()
