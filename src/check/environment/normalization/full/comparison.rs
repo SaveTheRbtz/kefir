@@ -3,6 +3,7 @@
 //! scope, store origins, permissions and the incoming active local context for
 //! this owner's lifetime. Child judgments must restore that context on success;
 //! no handle or completed cache entry escapes declaration retirement.
+pub(crate) use super::positive::PairScratch;
 mod constructor;
 mod delta;
 mod literal;
@@ -315,6 +316,7 @@ pub(crate) fn checked_identity(
         expressions,
         names,
         budget,
+        None,
     )?;
     Ok(Decision::Equal(incoming))
 }
@@ -366,6 +368,7 @@ impl Machine {
         budget: &mut Budget,
         universes: &mut SharedMemo,
         prefix_trial: &mut PrefixTrial,
+        pairs: &mut PairScratch,
         lane: &mut crate::check::environment::kernel::Lane,
     ) -> Result<Demand, HeadError> {
         if let Some(error) = self.failure {
@@ -433,6 +436,7 @@ impl Machine {
                     expressions,
                     names,
                     budget,
+                    Some(pairs),
                 ) {
                     Ok(()) => {
                         return self.finish(Decision::Equal(self.incoming), locals, ledger, budget);
@@ -1761,6 +1765,7 @@ impl Machine {
                         expressions,
                         names,
                         budget,
+                        Some(pairs),
                     ) {
                         Ok(()) => {
                             return self.finish(
@@ -1860,6 +1865,7 @@ impl Machine {
                         expressions,
                         names,
                         budget,
+                        Some(pairs),
                     ) {
                         Ok(()) => {
                             return self.finish(
@@ -2013,6 +2019,7 @@ impl Machine {
                                     expressions,
                                     names,
                                     budget,
+                                    None,
                                 )?;
                             }
                             let path =

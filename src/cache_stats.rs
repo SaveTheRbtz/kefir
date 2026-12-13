@@ -23,6 +23,7 @@ caches! {
     Normalized => "full_normalization", Limited;
     Templates => "ordinary_instantiations", Bytes;
     RulePrefixes => "closed_rule_prefixes", Probes;
+    StructuralPairs => "structural_pairs", Limited;
     Exposed => "ordinary_heads", Bytes;
     SessionInference => "session_inference", Probes;
     Dependencies => "inference_dependencies", Probes;

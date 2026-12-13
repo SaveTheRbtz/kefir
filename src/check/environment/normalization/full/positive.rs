@@ -17,11 +17,10 @@ enum Pair {
 }
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(size_of::<Pair>() == 12);
-#[cfg(target_pointer_width = "64")]
-const _: () = assert!(size_of::<Option<Pair>>() == 12);
 
 mod reuse;
 use reuse::{C1_SLOTS, NORMAL_FORM_SLOTS, Reuse};
+pub(crate) type PairScratch = Reuse<C1_SLOTS>;
 
 fn push(stack: &mut Vec<Pair>, pair: Pair, budget: &mut Budget) -> Result<(), ResourceError> {
     // One fixed-alpha, immutable structural conjunction. An exact queued pair
@@ -194,7 +193,15 @@ impl Session<'_> {
         } else {
             LevelRule::Universe(self.levels, None)
         };
-        compare_structure(left, right, rule, self.expressions, self.names, self.budget)
+        compare_structure(
+            left,
+            right,
+            rule,
+            self.expressions,
+            self.names,
+            self.budget,
+            None,
+        )
     }
 }
 
@@ -214,11 +221,18 @@ pub(super) fn compare_structure(
     expressions: &crate::syntax::expressions::Expressions,
     names: &crate::syntax::names::Names,
     budget: &mut Budget,
+    scratch: Option<&mut PairScratch>,
 ) -> Result<(), HeadError> {
     match rule {
-        LevelRule::Identity(levels) => {
-            walk::<_, C1_SLOTS>(left, right, Identity(levels), expressions, names, budget)
-        }
+        LevelRule::Identity(levels) => walk::<_, C1_SLOTS>(
+            left,
+            right,
+            Identity(levels),
+            expressions,
+            names,
+            budget,
+            scratch,
+        ),
         LevelRule::StagedPi(levels, shared) => walk::<_, C1_SLOTS>(
             left,
             right,
@@ -226,6 +240,7 @@ pub(super) fn compare_structure(
             expressions,
             names,
             budget,
+            scratch,
         ),
         LevelRule::Universe(levels, shared) => walk::<_, NORMAL_FORM_SLOTS>(
             left,
@@ -234,6 +249,7 @@ pub(super) fn compare_structure(
             expressions,
             names,
             budget,
+            None,
         ),
     }
 }
@@ -245,6 +261,7 @@ fn walk<R: Rule, const SLOTS: usize>(
     expressions: &crate::syntax::expressions::Expressions,
     names: &crate::syntax::names::Names,
     budget: &mut Budget,
+    scratch: Option<&mut Reuse<SLOTS>>,
 ) -> Result<(), HeadError> {
     // Identity is C1 alpha structural identity of original checked operands;
     // Universe compares full normal forms up to Pi/lambda binder metadata
@@ -280,7 +297,9 @@ fn walk<R: Rule, const SLOTS: usize>(
     }
     budget.charge_work(1)?; // prepay flat scratch release
     let mut stack = Vec::new();
-    let mut reuse = Reuse::<SLOTS>::default();
+    let mut local = Reuse::<SLOTS>::default();
+    let reuse = scratch.unwrap_or(&mut local);
+    reuse.begin();
     // Universe rule only: the level obligation whose raw structural walk is in
     // progress, and the stack length below its children. The walk pushes only
     // level pairs, so every entry above `base` belongs to it (LIFO). `push` may
@@ -305,14 +324,34 @@ fn walk<R: Rule, const SLOTS: usize>(
             match pair {
                 Pair::Expression(left, right) => {
                     let left_node = expressions.get(left, budget)?;
-                    let a = left_node.kind(expressions, rule.levels(), budget)?;
-                    let right_node = expressions.get(right, budget)?;
-                    let b = right_node.kind(expressions, rule.levels(), budget)?;
-                    // Original checked terms need no normalization for C1.
-                    // The old normal-form path retains its shape guard below.
-                    if alpha && left == right {
+                    if left == right {
+                        // One handle in this immutable store. Still resolve its
+                        // kind, including any level or side payload, once.
+                        left_node.kind(expressions, rule.levels(), budget)?;
                         continue;
                     }
+                    let right_node = expressions.get(right, budget)?;
+                    // Application rows contain both children inline. Preserve the
+                    // same filter, pair admission and LIFO obligation order.
+                    if left_node.is_application() && right_node.is_application() {
+                        let (af, aa) = left_node
+                            .application_operands(budget)
+                            .ok_or(ResourceError::Invariant)?;
+                        let (bf, ba) = right_node
+                            .application_operands(budget)
+                            .ok_or(ResourceError::Invariant)?;
+                        if filter && left_node.alpha_fingerprint() != right_node.alpha_fingerprint()
+                        {
+                            return Err(HeadError::Unsupported);
+                        }
+                        if !reuse.seen(pair, budget, || true)? {
+                            push(&mut stack, Pair::Expression(aa, ba), budget)?;
+                            push(&mut stack, Pair::Expression(af, bf), budget)?;
+                        }
+                        continue;
+                    }
+                    let a = left_node.kind(expressions, rule.levels(), budget)?;
+                    let b = right_node.kind(expressions, rule.levels(), budget)?;
                     // Let pairs use C1 identity or positive Universe congruence below;
                     // neither establishes normalization. A Let against any other form
                     // has no certificate. Projection pairs
@@ -320,9 +359,6 @@ fn walk<R: Rule, const SLOTS: usize>(
                     // other form falls to the final no-match arm.
                     if matches!(a, ExprKind::Let(..)) != matches!(b, ExprKind::Let(..)) {
                         return Err(HeadError::Unsupported);
-                    }
-                    if left == right {
-                        continue;
                     }
                     // In this immutable, already-checked store, alpha-identical
                     // syntax has the same construction-time fingerprint. A miss
@@ -382,10 +418,6 @@ fn walk<R: Rule, const SLOTS: usize>(
                             push(&mut stack, Pair::Expression(ab, bb), budget)?;
                             push(&mut stack, Pair::Expression(av, bv), budget)?;
                             push(&mut stack, Pair::Expression(at, bt), budget)?;
-                        }
-                        (ExprKind::App(af, aa), ExprKind::App(bf, ba)) => {
-                            push(&mut stack, Pair::Expression(aa, ba), budget)?;
-                            push(&mut stack, Pair::Expression(af, bf), budget)?;
                         }
                         // In one validated context, de Bruijn bodies bind by position.
                         // Pi/lambda names and BinderInfo carry no conversion premise;
@@ -486,7 +518,7 @@ fn walk<R: Rule, const SLOTS: usize>(
     let count = stack.len();
     let storage = release(stack, budget);
     let frames = budget.release_frames(count);
-    let table = reuse.retire(budget);
+    let table = local.retire(budget);
     let error = select_failure([
         result.as_ref().err().copied(),
         storage.err().map(HeadError::from),
@@ -535,5 +567,4 @@ fn universe_obligation(
 // Charged sizes (64-bit layout) of this module's stored types.
 crate::resource::charged::charged! {
     Pair => 12,
-    Option<Pair> => 12,
 }

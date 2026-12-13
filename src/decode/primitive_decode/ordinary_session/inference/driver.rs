@@ -130,6 +130,7 @@ impl Job {
         plans: &mut crate::syntax::expressions::binding::plan::Cache,
         universes: &mut SharedMemo,
         prefix_trial: &mut comparison::PrefixTrial,
+        pairs: &mut comparison::PairScratch,
     ) -> Result<Step, Stop> {
         let step = match &mut self.owner {
             Owner::Inference(owner) => match owner.advance(work, scope, environment)? {
@@ -185,6 +186,7 @@ impl Job {
                 work.budget,
                 universes,
                 prefix_trial,
+                pairs,
                 work.session.lane,
             )? {
                 comparison::Demand::Head { root, incoming } => {
@@ -523,6 +525,9 @@ pub(super) fn run(
     let mut templates = crate::check::environment::instantiation::Cache::default();
     let mut heads = head_cache::Cache::default();
     let mut plans = crate::syntax::expressions::binding::plan::Cache::default();
+    // Completed and failed structural walks can reuse the allocation.
+    // Each activation gets a fresh generation before reading any key.
+    let mut pairs = comparison::PairScratch::default();
     let mut comparison_epoch = 0u64;
     let mut prefix_trial = comparison::PrefixTrial::Enabled;
     // As amended: completed universe-normalization results shared by
@@ -638,6 +643,7 @@ pub(super) fn run(
                 &mut plans,
                 &mut universes,
                 &mut prefix_trial,
+                &mut pairs,
             )
         };
 
@@ -1040,7 +1046,7 @@ pub(super) fn run(
             .and_then(|bytes| work.budget.release(bytes as u64))
             .err()
             .map(Stop::Resource),
-        None,
+        pairs.retire(work.budget).err().map(Stop::Resource),
         None,
     ]);
     #[cfg(feature = "introspection")]
