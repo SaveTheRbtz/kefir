@@ -57,8 +57,9 @@ impl Region {
         }
         // Only active entries can be roots. Include the caller's stack
         // in this bound so the cost is independent of retired history.
+        // Per active ID allow a slide and two visits to both fields.
         let locals = work.context.depth();
-        work.budget.charge_work(4 * locals as u64 + 8)?;
+        work.budget.charge_work(5 * locals as u64 + 8)?;
         // Hash keys and values can both contain suffix IDs. Dispose of
         // optional tables before reuse. The structural scratch is unreadable
         // between walks. Universe keys contain only level IDs.

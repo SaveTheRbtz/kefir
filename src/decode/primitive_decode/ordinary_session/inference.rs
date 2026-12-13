@@ -415,14 +415,10 @@ impl Working<'_> {
             self.owned_cleanup.get_or_insert(ResourceError::Invariant);
             let cleanup = (|| {
                 // Equal depth alone is insufficient: the primitive also
-                // checks the active suffix. Scrub its payloads before slots
-                // can be reused, while keeping FreeIds/bitmap monotone.
-                self.context.retire_inactive_since(
-                    local_entries,
-                    local_depth,
-                    root,
-                    self.budget,
-                )?;
+                // checks the active suffix. Retire its payloads before slots
+                // can be reused, while keeping FreeIds monotone.
+                self.context
+                    .retire_inactive_since(local_entries, local_depth, self.budget)?;
                 self.expressions
                     .discard_since(expression_mark, self.budget)?;
                 self.levels.discard_since(level_end, self.budget)?;

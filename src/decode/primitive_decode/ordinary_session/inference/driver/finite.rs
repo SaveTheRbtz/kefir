@@ -140,14 +140,10 @@ impl Marks {
             local_depth: work.context.depth(),
         }
     }
-    fn rollback(&self, inert: ExprId, work: &mut Working<'_>) -> Result<(), Stop> {
+    fn rollback(&self, work: &mut Working<'_>) -> Result<(), Stop> {
         work.context.unwind_to(self.local_depth, work.budget)?;
-        work.context.retire_inactive_since(
-            self.local_entries,
-            self.local_depth,
-            inert,
-            work.budget,
-        )?;
+        work.context
+            .retire_inactive_since(self.local_entries, self.local_depth, work.budget)?;
         work.expressions
             .discard_since(self.expressions, work.budget)?;
         work.levels.discard_since(self.levels, work.budget)?;
@@ -868,7 +864,7 @@ impl State {
             // Every cache may retain handles from the whole immutable block.
             // Retire all of them before rolling any backing store back.
             Caches::take(templates, heads, plans, universes).retire(work)?;
-            self.case.rollback(self.operands[0], work)?;
+            self.case.rollback(work)?;
             self.case = Marks::capture(work);
         } else {
             // Existing cache admission is context-independent. Historical Free
@@ -878,7 +874,6 @@ impl State {
             work.context.retire_inactive_since(
                 self.case.local_entries,
                 self.case.local_depth,
-                self.operands[0],
                 work.budget,
             )?;
             self.case.local_entries = work.context.entry_count();
@@ -916,7 +911,7 @@ pub(super) fn restore(
     state.operands[2] = state.operands[0];
     state.operands[3] = state.operands[0];
     // Charge the complete attempt suffix, including already-cleared case locals.
-    state.attempt.rollback(state.operands[0], work)?;
+    state.attempt.rollback(work)?;
     let old = std::mem::replace(&mut job.owner, Owner::Vacant);
     let Owner::Finite(mut owned) = old else {
         return Err(ResourceError::Invariant.into());

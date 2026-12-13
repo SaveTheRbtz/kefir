@@ -84,8 +84,10 @@ pub(crate) struct Local {
     name: NameId,
     annotation: BinderInfo,
     has_value: bool,
-    reserved: [u8; 2],
+    // Zero-based stack position while active.
+    depth: u16,
 }
+const _: () = assert!(CONTEXT_DEPTH <= u16::MAX as usize + 1);
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(size_of::<Local>() == 16);
 impl Local {
@@ -111,59 +113,63 @@ impl Local {
     }
 }
 
-/// Active entries retain the same terms, even if their private slots move.
-/// Inactive records may have payloads retired before syntax slots are reused.
-/// Identities are never reactivated.
-/// Invariant: active ids are in increasing order;
-/// each active id has exactly one set bit and stack entry, all others have no bit.
-/// The bitmap and stack confer membership, never a typing or conversion judgment.
-/// Keep this store with its original budget and syntax origins. Retire it before
-/// syntax watermark compaction; all free-variable syntax retires with the context.
-/// A panic requires whole-run/ledger discard, not resumption of this context.
+/// IDs increase with every entry and never reactivate. Before retirement,
+/// ID i names row i. From the first retired ID onwards, keep only active
+/// rows, in stack order at the end of entries. Both portions can coexist
+/// when a child retires its own suffix before the caller returns.
+/// Membership grants no typing or conversion judgment.
 pub(crate) struct LocalContext {
     entries: Vec<Local>,
     active: Vec<FreeId>,
-    bitmap: Vec<u64>,
-    // Diagnostic availability only; no production field or per-record flag.
-    #[cfg(feature = "introspection")]
-    diagnostic_retired_from: usize,
+    issued: usize,
+    packed_from: usize,
 }
 impl LocalContext {
-    /// Historical payloads remain available until rollback or collection.
-    /// IDs beyond that diagnostic watermark are omitted when inactive; later
-    /// active rows remain valid. This conservative availability filter carries
-    /// no checkedness, verdict or budget authority.
-    #[cfg(feature = "introspection")]
-    pub(crate) fn diagnostic_get(&self, id: u32) -> Option<(Local, bool)> {
-        let active =
-            self.bitmap.get(id as usize / 64).copied().unwrap_or(0) & (1u64 << (id % 64)) != 0;
-        if !active && id as usize >= self.diagnostic_retired_from {
-            return None;
+    // A live binding never changes depth. Popping and reusing the same
+    // depth does not reactivate the old ID.
+    fn active_slot(&self, id: u32) -> Option<usize> {
+        if (id as usize) < self.packed_from {
+            let depth = self.entries.get(id as usize)?.depth;
+            return (self.active.get(depth as usize) == Some(&FreeId(id))).then_some(id as usize);
         }
-        Some((*self.entries.get(id as usize)?, active))
+        // At most CONTEXT_DEPTH IDs, independent of how many have retired.
+        let depth = self.active.binary_search_by_key(&id, |id| id.slot()).ok()?;
+        Some(self.entries.len() - (self.active.len() - depth))
+    }
+
+    // At a known active depth no search or membership check is needed.
+    fn slot_at(&self, depth: usize) -> usize {
+        let id = self.active[depth].slot() as usize;
+        if id < self.packed_from {
+            id
+        } else {
+            self.entries.len() - (self.active.len() - depth)
+        }
     }
 
     #[cfg(feature = "introspection")]
-    fn hide_inactive_since(&mut self, mark: usize) {
-        if mark < self.entries.len() {
-            self.diagnostic_retired_from = self.diagnostic_retired_from.min(mark);
+    pub(crate) fn diagnostic_get(&self, id: u32) -> Option<(Local, bool)> {
+        let slot = self.active_slot(id);
+        if (id as usize) < self.packed_from {
+            Some((*self.entries.get(id as usize)?, slot.is_some()))
+        } else {
+            Some((self.entries[slot?], true))
         }
     }
 
     #[cfg(feature = "introspection")]
     pub(crate) fn diagnostic_len(&self) -> usize {
-        self.entries.len()
+        self.issued
     }
 
     pub(crate) fn new(b: &mut Budget) -> Result<Self, ResourceError> {
-        // Fixed cleanup actions are prepaid so exhausted work cannot prevent drop.
-        b.charge_work(3)?;
+        // Prepay both vector releases.
+        b.charge_work(2)?;
         Ok(Self {
             entries: Vec::new(),
             active: Vec::new(),
-            bitmap: Vec::new(),
-            #[cfg(feature = "introspection")]
-            diagnostic_retired_from: usize::MAX,
+            issued: 0,
+            packed_from: usize::MAX,
         })
     }
     /// Exact active-stack identity within this context owner. IDs are never
@@ -180,28 +186,42 @@ impl LocalContext {
     }
 
     pub(crate) fn entry_count(&self) -> usize {
-        self.entries.len()
+        self.issued
     }
 
-    // After this driver's caches retire, only active bindings can be
-    // consulted. IDs increase along the stack, so stop at the first
-    // pre-driver binding. Free IDs, membership and order never change.
+    // When an outer owner retires from an earlier mark, slide its live
+    // suffix down in increasing order. The write cursor never passes
+    // an unread row. Later pops and pushes maintain this layout.
+    fn pack_since(&mut self, mark: usize) {
+        if mark >= self.issued || mark >= self.packed_from {
+            return;
+        }
+        let first = self
+            .active
+            .partition_point(|id| (id.slot() as usize) < mark);
+        for i in first..self.active.len() {
+            let old = self.slot_at(i);
+            let next = mark + (i - first);
+            debug_assert!(next <= old);
+            self.entries[next] = self.entries[old];
+        }
+        self.entries.truncate(mark + (self.active.len() - first));
+        self.packed_from = mark;
+    }
+
     pub(crate) fn visit_active_since(
         &mut self,
         mark: usize,
         start: usize,
         visit: &mut dyn FnMut(&mut ExprId),
     ) {
-        // Historical entries can point at recycled term slots. Hide them
-        // from diagnostics before moving rows, just as for finite rollback.
-        // Active entries remain available until the caller leaves them.
-        #[cfg(feature = "introspection")]
-        self.hide_inactive_since(mark);
-        for &FreeId(id) in self.active.iter().rev() {
-            if (id as usize) < mark {
+        self.pack_since(mark);
+        // The active suffix after this mark is now contiguous, even
+        // if a previous collection started at a lower ID.
+        for (&id, local) in self.active.iter().rev().zip(self.entries.iter_mut().rev()) {
+            if (id.slot() as usize) < mark {
                 break;
             }
-            let local = &mut self.entries[id as usize];
             // Local types often come from the immutable prefix.
             if local.ty.slot() as usize >= start {
                 visit(&mut local.ty);
@@ -213,17 +233,16 @@ impl LocalContext {
     }
 
     /// All child owners/caches have retired and the original active stack has
-    /// been restored. The mark and inert payload predate candidate generation.
+    /// been restored. No reference to a departed payload may escape.
     /// Increasing active IDs prove this whole appended suffix inactive without
-    /// a second per-entry validation pass. No ID or bitmap slot is recycled.
+    /// a second per-entry validation pass. No ID is recycled.
     pub(crate) fn retire_inactive_since(
         &mut self,
         mark: usize,
         depth: usize,
-        inert: ExprId,
         b: &mut Budget,
     ) -> Result<(), ResourceError> {
-        if mark > self.entries.len()
+        if mark > self.issued
             || self.depth() != depth
             || self
                 .active
@@ -232,15 +251,12 @@ impl LocalContext {
         {
             return Err(ResourceError::Invariant);
         }
-        b.charge_work((self.entries.len() - mark) as u64 + 1)?;
-        for local in &mut self.entries[mark..] {
-            local.ty = inert;
-            local.value = inert;
-            local.name = NameId::ANONYMOUS;
-            local.has_value = false;
+        b.charge_work(1)?;
+        if mark < self.issued && mark < self.packed_from {
+            // There are no active IDs in the suffix, so no slide is needed.
+            self.entries.truncate(mark);
+            self.packed_from = mark;
         }
-        #[cfg(feature = "introspection")]
-        self.hide_inactive_since(mark);
         Ok(())
     }
 
@@ -297,60 +313,50 @@ impl LocalContext {
         {
             return Err(ResourceError::Invariant);
         }
-        let slot = crate::resource::traced!("local_context.slot_limit", self.entries.len(), {
-            u32::try_from(self.entries.len()).map_err(|_| ResourceError::Storage)
-        })?;
-        let count = self
-            .entries
-            .len()
-            .checked_add(1)
-            .ok_or(ResourceError::Counter)?;
-        let words = count.checked_add(63).ok_or(ResourceError::Counter)? / 64;
-        let active_count = self
-            .active
-            .len()
-            .checked_add(1)
-            .ok_or(ResourceError::Counter)?;
-        b.grow_vec(&mut self.entries, count)?;
-        b.grow_vec(&mut self.active, active_count)?;
-        b.grow_vec(&mut self.bitmap, words)?;
-        // All fallible steps precede logical publication. At most one zero word
-        // is appended; no scan proportional to the number of previous locals.
-        if words > self.bitmap.len() {
-            self.bitmap.push(0);
-        }
-        let id = FreeId(slot);
-        self.entries.push(Local {
+        let local = Local {
             ty,
             value: value.unwrap_or(ty),
             name,
             annotation,
             has_value: value.is_some(),
-            reserved: [0; 2],
-        });
+            depth: self.active.len() as u16,
+        };
+        self.append(local, b)
+    }
+
+    fn append(&mut self, local: Local, b: &mut Budget) -> Result<FreeId, ResourceError> {
+        let slot = crate::resource::traced!("local_context.slot_limit", self.issued, {
+            u32::try_from(self.issued).map_err(|_| ResourceError::Storage)
+        })?;
+        let count = self.issued.checked_add(1).ok_or(ResourceError::Counter)?;
+        let rows = self
+            .entries
+            .len()
+            .checked_add(1)
+            .ok_or(ResourceError::Counter)?;
+        let depth = self.active.len() + 1;
+        b.grow_vec(&mut self.entries, rows)?;
+        b.grow_vec(&mut self.active, depth)?;
+        // All fallible steps precede publication.
+        let id = FreeId(slot);
+        self.entries.push(local);
         self.active.push(id);
-        self.bitmap[slot as usize / 64] |= 1u64 << (slot % 64);
+        self.issued = count;
         Ok(id)
     }
-    /// The expected top id prevents an abandoned/nested route from popping a
-    /// caller's binder. A failed leave makes no membership change.
+
     pub(crate) fn leave(&mut self, expected: FreeId, b: &mut Budget) -> Result<(), ResourceError> {
         b.charge_work(1)?;
         if self.active.last().copied() != Some(expected) {
             return Err(ResourceError::Invariant);
         }
-        let word = self
-            .bitmap
-            .get_mut(expected.0 as usize / 64)
-            .ok_or(ResourceError::Invariant)?;
-        let mask = 1u64 << (expected.0 % 64);
-        if *word & mask == 0 {
-            return Err(ResourceError::Invariant);
+        if expected.slot() as usize >= self.packed_from {
+            self.entries.pop();
         }
-        *word &= !mask;
         self.active.pop();
         Ok(())
     }
+
     /// Driver-owned checkpoint from an immediate child's entry. Every owner
     /// and cache above that child must retire before this call; no abandoned
     /// handle may subsequently escape. Identities are never recycled. Failure
@@ -368,28 +374,21 @@ impl LocalContext {
 
     #[cfg(debug_assertions)]
     pub(crate) fn debug_is_active(&self, id: u32) -> bool {
-        self.bitmap.get(id as usize / 64).copied().unwrap_or(0) & (1u64 << (id % 64)) != 0
+        self.active_slot(id).is_some()
     }
     /// Unavailable local identity is an internal scope failure, never evidence
     /// that two terms differ or that a proof is invalid.
     pub(crate) fn get(&self, id: u32, b: &mut Budget) -> Result<Local, ResourceError> {
         b.charge_work(1)?;
-        let word = self.bitmap.get(id as usize / 64).copied().unwrap_or(0);
-        if word & (1u64 << (id % 64)) == 0 {
-            return Err(ResourceError::Invariant);
-        }
-        self.entries
-            .get(id as usize)
-            .copied()
-            .ok_or(ResourceError::Invariant)
+        let slot = self.active_slot(id).ok_or(ResourceError::Invariant)?;
+        Ok(self.entries[slot])
     }
     /// Release even with active binders after an interrupted declaration. The
     /// caller must discard every free-containing expression and context cache.
     pub(crate) fn retire(self, b: &mut Budget) -> Result<(), ResourceError> {
         let a = release(self.entries, b);
         let c = release(self.active, b);
-        let d = release(self.bitmap, b);
-        a.and(c).and(d)
+        a.and(c)
     }
 }
 fn release<T: Copy + crate::resource::charged::Charged>(
@@ -425,13 +424,12 @@ mod tests {
                     has_value: true,
                     name: NameId::ANONYMOUS,
                     annotation: BinderInfo::Default,
-                    reserved: [0; 2],
+                    depth: (i / 2) as u16,
                 })
                 .collect(),
             active: vec![FreeId(0), FreeId(2), FreeId(4)],
-            bitmap: vec![0b010101],
-            #[cfg(feature = "introspection")]
-            diagnostic_retired_from: usize::MAX,
+            issued: 6,
+            packed_from: usize::MAX,
         };
         let mut seen = Vec::new();
         ctx.visit_active_since(2, 53, &mut |id| {
@@ -440,17 +438,100 @@ mod tests {
         });
         assert_eq!(seen, [54, 64, 62]);
         assert_eq!(ctx.cache_identity(), Some(5));
-        assert_eq!(ctx.entries[4].ty, term(53));
+        assert_eq!(ctx.entries[3].ty, term(53));
         assert_eq!(ctx.entries[2].ty, term(52));
         assert_eq!(ctx.entries[2].value(), Some(term(61)));
         assert_eq!(ctx.entry_count(), 6);
-        assert_eq!(ctx.bitmap, [0b010101]);
+        assert_eq!(ctx.entries.len(), 4);
+        assert_eq!(ctx.active_slot(0), Some(0));
+        assert_eq!(ctx.active_slot(2), Some(2));
+        assert_eq!(ctx.active_slot(4), Some(3));
+        for id in [1, 3, 5, 6, u32::MAX] {
+            assert_eq!(ctx.active_slot(id), None);
+        }
         #[cfg(feature = "introspection")]
         {
             assert!(ctx.diagnostic_get(1).is_some());
             assert!(ctx.diagnostic_get(3).is_none());
             assert!(ctx.diagnostic_get(5).is_none());
-            assert_eq!(ctx.diagnostic_get(4), Some((ctx.entries[4], true)));
+            assert_eq!(ctx.diagnostic_get(4), Some((ctx.entries[3], true)));
         }
+    }
+    fn bind(ctx: &mut LocalContext, b: &mut Budget) -> FreeId {
+        let term = ExprId::from_stored_original(ctx.entry_count() as u32);
+        ctx.append(
+            Local {
+                ty: term,
+                value: term,
+                name: NameId::ANONYMOUS,
+                annotation: BinderInfo::Default,
+                has_value: false,
+                depth: ctx.depth() as u16,
+            },
+            b,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn older_collection_can_absorb_an_already_packed_suffix() {
+        let b = &mut Budget::new();
+        let mut ctx = LocalContext::new(b).unwrap();
+        let first = bind(&mut ctx, b);
+        let old = bind(&mut ctx, b);
+        ctx.leave(old, b).unwrap();
+        let second = bind(&mut ctx, b);
+        let gap = bind(&mut ctx, b);
+        ctx.leave(gap, b).unwrap();
+        let third = bind(&mut ctx, b);
+        ctx.visit_active_since(3, 0, &mut |_| {});
+        assert_eq!(ctx.entries.len(), 4);
+        let fourth = bind(&mut ctx, b);
+        ctx.visit_active_since(1, 0, &mut |_| {});
+        assert_eq!(ctx.entries.len(), 4);
+        for id in [first, second, third, fourth] {
+            assert_eq!(ctx.get(id.slot(), b).unwrap().ty().slot(), id.slot());
+        }
+        assert_eq!(ctx.leave(old, b), Err(ResourceError::Invariant));
+        assert_eq!(
+            ctx.retire_inactive_since(3, 4, b),
+            Err(ResourceError::Invariant)
+        );
+        assert_eq!(ctx.cache_identity(), Some(6));
+        ctx.unwind_to(1, b).unwrap();
+        ctx.retire_inactive_since(1, 1, b).unwrap();
+        let next = bind(&mut ctx, b);
+        for id in [old, second, gap, third, fourth] {
+            assert_eq!(ctx.get(id.slot(), b), Err(ResourceError::Invariant));
+        }
+        assert_eq!(next.slot(), 6);
+        assert_eq!(ctx.get(next.slot(), b).unwrap().ty().slot(), 6);
+        ctx.retire(b).unwrap();
+    }
+
+    #[test]
+    fn retired_payload_space_depends_on_depth_only() {
+        let b = &mut Budget::new();
+        let mut ctx = LocalContext::new(b).unwrap();
+        let expired = bind(&mut ctx, b);
+        ctx.leave(expired, b).unwrap();
+        ctx.retire_inactive_since(0, 0, b).unwrap();
+        let cap = ctx.entries.capacity();
+        for _ in 0..=u16::MAX {
+            let id = bind(&mut ctx, b);
+            ctx.leave(id, b).unwrap();
+        }
+        assert_eq!(ctx.entries.capacity(), cap);
+        for _ in 0..CONTEXT_DEPTH {
+            bind(&mut ctx, b);
+        }
+        assert_eq!(ctx.entry_count(), 2 + u16::MAX as usize + CONTEXT_DEPTH);
+        assert_eq!(ctx.entries.len(), CONTEXT_DEPTH);
+        assert_eq!(ctx.get(0, b), Err(ResourceError::Invariant));
+        assert_eq!(
+            ctx.get((ctx.entry_count() - 1) as u32, b).unwrap().depth,
+            (CONTEXT_DEPTH - 1) as u16
+        );
+        ctx.retire(b).unwrap();
     }
 }
