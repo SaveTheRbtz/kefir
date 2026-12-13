@@ -10,7 +10,7 @@ enum BlockerRoot {
     Fresh(u32),
 }
 
-impl Kernel<'_, '_> {
+impl Kernel<'_, '_, '_> {
     fn data_family(&mut self, value: u32, family: u32, bare: bool) -> R<bool> {
         let Some(ty) = self.infer_value(value)? else {
             return Ok(false);

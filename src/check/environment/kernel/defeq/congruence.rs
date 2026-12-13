@@ -2,7 +2,7 @@
 
 use super::*;
 
-impl<'e, 'w> Kernel<'e, 'w> {
+impl<'e, 'w> Kernel<'e, 'w, '_> {
     /// Only a full probe with room in its enclosing bounds can start backoff.
     /// Return its private deadline so nested or short overruns cannot renew it.
     pub(super) fn begin_argument_congruence(&mut self) -> Option<u64> {

@@ -663,12 +663,12 @@ enum OriginalBodyProbe {
     Confirmed,
 }
 
-pub(crate) struct Kernel<'e, 'w> {
+pub(crate) struct Kernel<'e, 'w, 'rows> {
     body_probe: OriginalBodyProbe,
     env: &'e Environment<'e>,
     names: &'w Names<'w>,
     exprs: &'w Expressions,
-    levels: &'w mut Levels,
+    levels: &'w mut Levels<'rows>,
     b: &'w mut Budget,
     params: &'e [NameId],
     before: usize,
@@ -832,13 +832,13 @@ pub(crate) struct Kernel<'e, 'w> {
     renamed_envs: Map<(u32, u64, u32), u32>,
 }
 
-impl<'e, 'w> Kernel<'e, 'w> {
+impl<'e, 'w, 'rows> Kernel<'e, 'w, 'rows> {
     #[allow(clippy::too_many_arguments)]
     fn new_in(
         env: &'e Environment<'e>,
         names: &'w Names<'w>,
         exprs: &'w Expressions,
-        levels: &'w mut Levels,
+        levels: &'w mut Levels<'rows>,
         b: &'w mut Budget,
         scope: &Scope<'e>,
         lane: &mut Lane,

@@ -14,7 +14,7 @@ fn under_binder(m: Option<Mask>) -> Option<Mask> {
         (m[i] >> 1) | if i < 3 { m[i + 1] << 63 } else { 0 }
     }))
 }
-impl Kernel<'_, '_> {
+impl Kernel<'_, '_, '_> {
     pub(super) fn read_plan(&mut self, e: ExprId) -> R<Option<Mask>> {
         let n = self.exprs.get(e, self.b)?;
         // Published plain masks and the recursive calculation have the same
@@ -70,7 +70,7 @@ impl Kernel<'_, '_> {
 /// of all referenced (value,type) pairs. A token describes only a list, not a
 /// type judgment; the separate result table stores only completed inference.
 pub(super) type LargeReadKey = (u32, u32, u32, u32);
-impl Kernel<'_, '_> {
+impl Kernel<'_, '_, '_> {
     pub(super) fn large_type_key(
         &mut self,
         e: ExprId,

@@ -27,7 +27,7 @@ fn original_body_matches(
     Ok(root == target)
 }
 
-impl<'e, 'w> Kernel<'e, 'w> {
+impl<'e, 'w> Kernel<'e, 'w, '_> {
     /// Form the advertised Pi and check the lambda under the same fresh local.
     /// Both binders must name the very same original domain in this context.
     pub(super) fn joint_telescope(

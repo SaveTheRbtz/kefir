@@ -64,7 +64,7 @@ const _: () = assert!(size_of::<Rendered>() <= MAX_OUTPUT + 16);
 #[derive(Clone, Copy)]
 pub(crate) struct Sources<'a> {
     pub expressions: &'a Expressions,
-    pub levels: &'a Levels,
+    pub levels: &'a Levels<'a>,
     pub names: &'a Names<'a>,
     pub locals: Option<&'a LocalContext>,
 }
@@ -212,7 +212,7 @@ enum Node {
 
 struct Printer<'a> {
     expressions: &'a Expressions,
-    levels: &'a Levels,
+    levels: &'a Levels<'a>,
     names: &'a Names<'a>,
     locals: Option<&'a LocalContext>,
     environments: Option<&'a Environment>,
@@ -231,7 +231,7 @@ const _: () = assert!(size_of::<Printer<'static>>() <= 32 * 1024);
 impl<'a> Printer<'a> {
     fn new(
         expressions: &'a Expressions,
-        levels: &'a Levels,
+        levels: &'a Levels<'a>,
         names: &'a Names<'a>,
         locals: Option<&'a LocalContext>,
         environments: Option<&'a Environment>,

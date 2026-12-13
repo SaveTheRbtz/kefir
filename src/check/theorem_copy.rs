@@ -195,7 +195,7 @@ struct Frame {
 const _: () = assert!(size_of::<Frame>() == 12);
 struct Stores<'a> {
     names: &'a mut Names<'static>,
-    levels: &'a mut Levels,
+    levels: &'a mut Levels<'static>,
     expressions: &'a mut Expressions,
 }
 struct Copier<'a> {
@@ -211,7 +211,7 @@ struct Copier<'a> {
 /// entire run; partial copies never escape as a pair or as unchanged originals.
 pub(crate) fn copy(
     names: &mut Names<'static>,
-    levels: &mut Levels,
+    levels: &mut Levels<'static>,
     expressions: &mut Expressions,
     value: ExprId,
     ty: ExprId,
@@ -221,7 +221,7 @@ pub(crate) fn copy(
 }
 fn copy_inner(
     names: &mut Names<'static>,
-    levels: &mut Levels,
+    levels: &mut Levels<'static>,
     expressions: &mut Expressions,
     value: ExprId,
     ty: ExprId,

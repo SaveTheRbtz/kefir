@@ -16,7 +16,7 @@ pub(super) enum Compared {
     Types,
 }
 
-impl<'e, 'w> Kernel<'e, 'w> {
+impl<'e, 'w> Kernel<'e, 'w, '_> {
     /// Attempt-local scheduling only. Full ordered value IDs name the same
     /// operands in this graph. A hit skips an optional argument probe and
     /// continues ordinary comparison. No entry establishes inequality.

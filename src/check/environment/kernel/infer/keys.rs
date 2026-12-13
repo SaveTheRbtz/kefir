@@ -2,7 +2,7 @@
 
 use super::*;
 
-impl<'e, 'w> Kernel<'e, 'w> {
+impl<'e, 'w> Kernel<'e, 'w, '_> {
     // Review trial: completed checked source judgments may be
     // transported under an injective renaming of exactly referenced locals.
     // Domains are exact closed types; aliases and universe instances match.

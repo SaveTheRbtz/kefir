@@ -183,8 +183,8 @@ enum Frame {
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(size_of::<Frame>() <= 16);
 
-pub(crate) struct Helpers<'a, N> {
-    levels: &'a mut Levels,
+pub(crate) struct Helpers<'a, 'rows, N> {
+    levels: &'a mut Levels<'rows>,
     names: &'a N,
     budget: &'a mut Budget,
     equal: Memo<true>,
@@ -193,7 +193,7 @@ pub(crate) struct Helpers<'a, N> {
     failure: Option<ResourceError>,
 }
 
-impl Levels {
+impl Levels<'_> {
     /// One immutable-name/table operation, with no judgment or memo escaping.
     /// Generated raw nodes remain owned by the level store, under its declaration
     /// watermark obligation. A failed callback cannot yield a successful result.
@@ -204,7 +204,7 @@ impl Levels {
         &mut self,
         names: &N,
         budget: &mut Budget,
-        body: impl FnOnce(&mut Helpers<'_, N>) -> Result<T, ResourceError>,
+        body: impl FnOnce(&mut Helpers<'_, '_, N>) -> Result<T, ResourceError>,
     ) -> Result<T, ResourceError> {
         // Three flat scratch allocations can be released even if later fuel is
         // exhausted. This constant charge covers normal and error cleanup.
@@ -246,7 +246,7 @@ impl Levels {
     }
 }
 
-impl<N: LevelNames> Helpers<'_, N> {
+impl<N: LevelNames> Helpers<'_, '_, N> {
     /// Failure is sticky for this operation, including when a caller mistakenly
     /// ignores a helper error. Partial routes/memos cannot be used as a fallback.
     fn attempt<T>(

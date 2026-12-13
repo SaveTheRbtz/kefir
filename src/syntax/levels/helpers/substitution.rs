@@ -146,15 +146,15 @@ struct Frame {
 }
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(size_of::<Frame>() == 12);
-pub(crate) struct Substitution<'h, 'a, N, const CACHED: bool = true> {
-    h: &'h mut Helpers<'a, N>,
+pub(crate) struct Substitution<'h, 'a, 'rows, N, const CACHED: bool = true> {
+    h: &'h mut Helpers<'a, 'rows, N>,
     source_end: usize,
     existing_end: usize,
     parameters: Map,
     completed: Map,
     frames: Vec<Frame>,
 }
-impl Levels {
+impl Levels<'_> {
     /// Caller obligations: parameters are unique by exact name and their ordered
     /// replacements are scope-valid; every source belongs to the original
     /// template frontier covered identity argument. source_end is
@@ -168,7 +168,7 @@ impl Levels {
         parameters: &[NameId],
         replacements: &[LevelId],
         b: &mut Budget,
-        body: impl FnOnce(&mut Substitution<'_, '_, N>) -> Result<T, ResourceError>,
+        body: impl FnOnce(&mut Substitution<'_, '_, '_, N>) -> Result<T, ResourceError>,
     ) -> Result<T, ResourceError> {
         self.with_substitution_mode::<N, T, true>(
             names,
@@ -186,7 +186,7 @@ impl Levels {
         parameters: &[NameId],
         replacements: &[LevelId],
         b: &mut Budget,
-        body: impl FnOnce(&mut Substitution<'_, '_, N, CACHED>) -> Result<T, ResourceError>,
+        body: impl FnOnce(&mut Substitution<'_, '_, '_, N, CACHED>) -> Result<T, ResourceError>,
     ) -> Result<T, ResourceError> {
         self.with_helpers(names, b, |h| {
             h.budget.charge_work(3)?;
@@ -222,7 +222,7 @@ impl Levels {
         })
     }
 }
-impl<N: LevelNames, const CACHED: bool> Substitution<'_, '_, N, CACHED> {
+impl<N: LevelNames, const CACHED: bool> Substitution<'_, '_, '_, N, CACHED> {
     fn cached(&self) -> bool {
         CACHED
     }

@@ -267,7 +267,7 @@ pub(crate) struct WorkSession<'a> {
 /// This type supplies no checkedness and no environment installer.
 pub(crate) struct Working<'a> {
     pub names: &'a mut Names<'static>,
-    pub levels: &'a mut Levels,
+    pub levels: &'a mut Levels<'static>,
     pub expressions: &'a mut Expressions,
     pub context: &'a mut LocalContext,
     pub budget: &'a mut Budget,

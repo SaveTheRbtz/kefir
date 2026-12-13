@@ -32,7 +32,7 @@ const SLOTS: usize = 256;
 const PREFERRED_POWER_BYTES: u64 = BYTES / 4;
 const PREFERRED_POWER_SLOTS: usize = SLOTS / 16;
 
-impl Kernel<'_, '_> {
+impl Kernel<'_, '_, '_> {
     /// Input IDs name earlier completed naturals in this graph (NONE denotes zero).
     /// Only the payload reservation is evictable. Table growth stays with the graph.
     pub(super) fn store_product(&mut self, recipe: Recipe) -> R<u32> {

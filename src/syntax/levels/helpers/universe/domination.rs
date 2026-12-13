@@ -41,7 +41,7 @@ fn selected(errors: impl IntoIterator<Item = Option<ResourceError>>) -> Option<R
     }
     first
 }
-impl<N: OrderedLevelNames> Helpers<'_, N> {
+impl<N: OrderedLevelNames> Helpers<'_, '_, N> {
     /// Requires valid levels and declaration universe scope. Each subcall runs
     /// one-pass N on left then right, including generated operands from its
     /// parent. N's completed memo exists only for that frozen pair invocation;

@@ -160,7 +160,7 @@ impl Scratch {
 pub(crate) struct Decoder {
     lane: crate::check::environment::kernel::Lane,
     names: Names<'static>,
-    levels: Levels,
+    levels: Levels<'static>,
     expressions: Expressions,
     name_ids: IdIndex,
     // Serialized name ordinals exclude the one persistent quotient-name gap.
@@ -220,7 +220,7 @@ impl Decoder {
     }
     /// Read-only original syntax access for the owning semantic validator.
     /// Handles retain this decoder's origin; availability is not checkedness.
-    pub(crate) fn syntax(&self) -> (&Names<'static>, &Levels, &Expressions) {
+    pub(crate) fn syntax(&self) -> (&Names<'static>, &Levels<'static>, &Expressions) {
         (&self.names, &self.levels, &self.expressions)
     }
 

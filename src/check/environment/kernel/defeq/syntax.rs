@@ -2,7 +2,7 @@
 
 use super::*;
 
-impl<'e, 'w> Kernel<'e, 'w> {
+impl<'e, 'w> Kernel<'e, 'w, '_> {
     pub(super) fn quick(&mut self, a: u32, c: u32) -> R<Option<bool>> {
         Ok(Some(match (self.vals[a as usize], self.vals[c as usize]) {
             (Val::Sort(x), Val::Sort(y)) => self.level_eq(x, y)?,

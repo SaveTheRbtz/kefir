@@ -151,8 +151,8 @@ fn frame<T: Copy + crate::resource::charged::Charged>(
     }
     Ok(())
 }
-struct Normalizer<'r, 'h, 'a, N> {
-    h: &'h mut Helpers<'a, N>,
+struct Normalizer<'r, 'h, 'a, 'rows, N> {
+    h: &'h mut Helpers<'a, 'rows, N>,
     source_end: usize,
     // Only completed N(source) values for this frozen prefix and this U request.
     // Neither this map nor any normalized handle escapes U. Names remain immutable.
@@ -171,7 +171,7 @@ enum Roots {
     Raw(LevelId),
     Results { start: usize, end: usize },
 }
-impl<N: OrderedLevelNames> Helpers<'_, N> {
+impl<N: OrderedLevelNames> Helpers<'_, '_, N> {
     /// Caller validates scope before U. The only decisive outcomes are completed
     /// algorithmic Equal/NotEqual, not a declarative equality/inequality closure.
     /// A failed comparison poisons the enclosing helper operation, even if ignored.
@@ -246,7 +246,7 @@ impl<N: OrderedLevelNames> Helpers<'_, N> {
         })
     }
 }
-impl<N: OrderedLevelNames> Normalizer<'_, '_, '_, N> {
+impl<N: OrderedLevelNames> Normalizer<'_, '_, '_, '_, N> {
     fn completed(&mut self, source: LevelId, result: LevelId) -> Result<(), ResourceError> {
         // Cross-request reuse lives only in the operation-scoped table
         // The per-request memo stays authoritative

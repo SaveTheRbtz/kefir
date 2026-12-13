@@ -16,9 +16,9 @@ enum Frame {
 }
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(size_of::<Frame>() == 8);
-pub(crate) struct ExpressionSubstitution<'e, 's, 'h, 'a, N, const CACHED: bool = true> {
+pub(crate) struct ExpressionSubstitution<'e, 's, 'h, 'a, 'rows, N, const CACHED: bool = true> {
     expressions: &'e mut Expressions,
-    levels: &'s mut Substitution<'h, 'a, N, CACHED>,
+    levels: &'s mut Substitution<'h, 'a, 'rows, N, CACHED>,
     end: usize,
     // Original expression handle -> completed expression result, separate from
     // level/name maps. Valid only for this fixed instance and original frontier.
@@ -40,7 +40,9 @@ impl Expressions {
         names: &N,
         instance: Instance<'_>,
         b: &mut Budget,
-        body: impl FnOnce(&mut ExpressionSubstitution<'_, '_, '_, '_, N>) -> Result<T, ExpressionError>,
+        body: impl FnOnce(
+            &mut ExpressionSubstitution<'_, '_, '_, '_, '_, N>,
+        ) -> Result<T, ExpressionError>,
     ) -> Result<T, ExpressionError> {
         self.with_universe_substitution_mode::<N, T, true>(levels, names, instance, b, body)
     }
@@ -58,7 +60,7 @@ impl Expressions {
         instance: Instance<'_>,
         b: &mut Budget,
         body: impl FnOnce(
-            &mut ExpressionSubstitution<'_, '_, '_, '_, N, false>,
+            &mut ExpressionSubstitution<'_, '_, '_, '_, '_, N, false>,
         ) -> Result<T, ExpressionError>,
     ) -> Result<T, ExpressionError> {
         self.with_universe_substitution_mode::<N, T, false>(levels, names, instance, b, body)
@@ -71,7 +73,7 @@ impl Expressions {
         instance: Instance<'_>,
         b: &mut Budget,
         body: impl FnOnce(
-            &mut ExpressionSubstitution<'_, '_, '_, '_, N, CACHED>,
+            &mut ExpressionSubstitution<'_, '_, '_, '_, '_, N, CACHED>,
         ) -> Result<T, ExpressionError>,
     ) -> Result<T, ExpressionError> {
         if instance.expression_end > self.len() {
@@ -89,10 +91,10 @@ impl Expressions {
 
     fn with_expression_substitution<N: LevelNames, T, const CACHED: bool>(
         &mut self,
-        levels: &mut Substitution<'_, '_, N, CACHED>,
+        levels: &mut Substitution<'_, '_, '_, N, CACHED>,
         end: usize,
         body: impl FnOnce(
-            &mut ExpressionSubstitution<'_, '_, '_, '_, N, CACHED>,
+            &mut ExpressionSubstitution<'_, '_, '_, '_, '_, N, CACHED>,
         ) -> Result<T, ExpressionError>,
     ) -> Result<Result<T, ExpressionError>, ResourceError> {
         levels.h.budget.charge_work(5)?;
@@ -121,7 +123,7 @@ impl Expressions {
         Ok(result)
     }
 }
-impl<N: LevelNames, const CACHED: bool> ExpressionSubstitution<'_, '_, '_, '_, N, CACHED> {
+impl<N: LevelNames, const CACHED: bool> ExpressionSubstitution<'_, '_, '_, '_, '_, N, CACHED> {
     fn cached(&self) -> bool {
         CACHED
     }

@@ -3,7 +3,7 @@ use super::*;
 type Factor = (u32, u32);
 type Factors = (Factor, Option<Factor>);
 
-impl<'e, 'w> Kernel<'e, 'w> {
+impl<'e, 'w> Kernel<'e, 'w, '_> {
     fn modular_shape(&mut self, numerator: u32, lazy: bool) -> R<Option<Factors>> {
         let Some((op, a, b, _)) = self.arithmetic_application(numerator, false, lazy)? else {
             return Ok(None);

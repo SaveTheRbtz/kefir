@@ -1,7 +1,7 @@
 use super::*;
 use std::cmp::Ordering;
 
-impl<'e, 'w> Kernel<'e, 'w> {
+impl<'e, 'w> Kernel<'e, 'w, '_> {
     pub(super) fn natural_arguments(&self, spine: u32) -> Option<(u32, u32)> {
         let end = self.cells[spine as usize];
         if end.len != 2 {

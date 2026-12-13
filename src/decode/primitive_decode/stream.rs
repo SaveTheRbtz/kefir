@@ -48,7 +48,7 @@ impl<'r, 'd, R: Read, E: Copy> Stream<'r, 'd, R, E> {
         &self,
     ) -> (
         &crate::syntax::names::Names<'static>,
-        &crate::syntax::levels::Levels,
+        &crate::syntax::levels::Levels<'static>,
         &crate::syntax::expressions::Expressions,
     ) {
         self.decoder.syntax()

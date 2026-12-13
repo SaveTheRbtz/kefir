@@ -2,7 +2,7 @@
 
 use super::*;
 
-impl<'e, 'w> Kernel<'e, 'w> {
+impl<'e, 'w> Kernel<'e, 'w, '_> {
     /// Lazy delta: unfold the side with the higher definitional priority one
     /// step at a time, trying cheap decisions after each step.
     pub(in super::super) fn lazy_delta(

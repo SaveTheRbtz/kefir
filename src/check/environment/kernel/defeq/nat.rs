@@ -2,7 +2,7 @@
 
 use super::*;
 
-impl<'e, 'w> Kernel<'e, 'w> {
+impl<'e, 'w> Kernel<'e, 'w, '_> {
     pub(in super::super) fn expose_natural_successors(
         &mut self,
         mut n: u32,

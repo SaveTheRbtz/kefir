@@ -459,7 +459,7 @@ impl Pending {
     ) -> Option<(crate::resource::Snapshot, Vec<u32>)> {
         let anchor = 0u8;
         let mut env = Environment::default();
-        let mut levels = Levels::new(&mut b).ok()?;
+        let mut levels = Levels::worker();
         let mut last_universes = None;
         let mut last_authority = None;
         let mut retention = kernel::Retention::default();
@@ -472,12 +472,12 @@ impl Pending {
             let universes = self.universes.get(job.universes as usize)?;
             let names = Names::try_from((syntax.0, job.name_end as usize)).ok()?;
             let change = (last_universes != Some(job.universes)).then_some(universes);
-            // Prefix growth can need the space held by a previously checked
-            // graph. Retry with the same source frontier and the remaining work.
+            // The private no-rule memo can still grow with the name index.
+            // Retire the optional graph before retrying the same frontier.
             let mut previous_graph = retention.has_published_graph();
             loop {
                 let advance = levels
-                    .advance_original(job.level_end as usize, syntax.1, change, &mut b)
+                    .advance_original(job.level_end as usize, syntax.1, change)
                     .and_then(|()| {
                         env.borrow_prefix(
                             source,

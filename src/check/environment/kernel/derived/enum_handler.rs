@@ -19,7 +19,7 @@ impl Template {
     }
 }
 
-impl Kernel<'_, '_> {
+impl Kernel<'_, '_, '_> {
     pub(super) fn enum_handler(
         &mut self,
         template: Template,

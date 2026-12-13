@@ -38,7 +38,7 @@ struct Application {
     args: [u32; 8],
 }
 
-impl Kernel<'_, '_> {
+impl Kernel<'_, '_, '_> {
     fn witness_application(&mut self, v: u32) -> R<Application> {
         let Val::Const {
             ci, li, mut spine, ..

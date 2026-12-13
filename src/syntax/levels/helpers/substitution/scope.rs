@@ -15,7 +15,7 @@ impl From<ResourceError> for ScopeError {
     }
 }
 
-impl Levels {
+impl Levels<'_> {
     /// Check exact-name uniqueness and coverage of all supplied level roots.
     /// Names/levels belong to the same immutable run; no binder/local context is
     /// involved. Unused declared parameters are permitted. This does not check
@@ -46,7 +46,7 @@ impl Levels {
 // Internal callbacks must propagate every failed root immediately. Scope is
 // never exposed to semantic callers and is destroyed before returning a result.
 struct Scope<'a, N> {
-    levels: &'a Levels,
+    levels: &'a Levels<'a>,
     names: &'a N,
     b: &'a mut Budget,
     declared: Map,

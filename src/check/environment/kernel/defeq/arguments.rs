@@ -2,7 +2,7 @@
 
 use super::*;
 
-impl<'e, 'w> Kernel<'e, 'w> {
+impl<'e, 'w> Kernel<'e, 'w, '_> {
     /// Arguments of two applications of the same head, root first. The head's
     /// Pi type is instantiated with the left arguments; once the earlier
     /// arguments are equal, both later arguments have the same expected type,

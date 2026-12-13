@@ -5,7 +5,7 @@ use super::*;
 mod modular;
 mod powers;
 
-impl<'e, 'w> Kernel<'e, 'w> {
+impl<'e, 'w> Kernel<'e, 'w, '_> {
     pub(super) fn let_bit(&self, bit: u64) -> bool {
         self.let_marks
             .get((bit / 64) as usize)

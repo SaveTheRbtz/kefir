@@ -270,7 +270,7 @@ fn untyped_children_and_indexed_siblings_keep_distinct_identities() {
     assert_eq!(envs.len(), 997);
 }
 
-impl<'e, 'w> Kernel<'e, 'w> {
+impl<'e, 'w> Kernel<'e, 'w, '_> {
     /// Structural key of a value form; thunks and redirections are not interned.
     fn intern_key(&self, v: &Val) -> Option<ValueKey> {
         Some(match *v {

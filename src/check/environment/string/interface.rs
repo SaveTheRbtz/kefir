@@ -15,7 +15,7 @@ fn role(name: NameId, names: &Names, b: &mut Budget) -> Result<Option<usize>, Re
 
 struct Shape<'a, 'b> {
     e: &'a Expressions,
-    l: &'a Levels,
+    l: &'a Levels<'a>,
     n: &'a Names<'a>,
     b: &'b mut Budget,
 }

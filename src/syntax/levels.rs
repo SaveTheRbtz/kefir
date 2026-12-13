@@ -173,12 +173,13 @@ const _: () = assert!(DECODED_PARAM_CAPACITY.is_power_of_two());
 /// them, so traversal and drop never follow Rust ownership recursively. Keep
 /// this store with its ledger; dropping it retires that ledger too. Declaration
 /// watermark compaction remains a separate integration obligation.
-pub(crate) struct Levels {
+pub(crate) struct Levels<'rows> {
     decoded_params: [(u32, LevelId); DECODED_PARAM_CAPACITY],
     decoded_param_count: usize,
+    frozen_scope: Option<&'rows OriginalUniverseScope>,
     raw_imax_rebuild: bool,
     profile: crate::check::rules::RuleProfile,
-    nodes: Vec<Level>,
+    nodes: crate::syntax::column::Column<'rows, Level>,
     graph: Option<Vec<Level>>,
 }
 
@@ -190,8 +191,11 @@ pub(crate) struct OriginalUniverseScope {
     profile: crate::check::rules::RuleProfile,
 }
 
-impl Levels {
+impl<'rows> Levels<'rows> {
     pub(crate) fn original_scope(&self) -> OriginalUniverseScope {
+        if let Some(scope) = self.frozen_scope {
+            return *scope;
+        }
         OriginalUniverseScope {
             decoded_params: self.decoded_params,
             count: self.decoded_param_count,
@@ -199,29 +203,39 @@ impl Levels {
             profile: self.profile,
         }
     }
+    /// Decoder nodes are immutable until all scoped workers join. A
+    /// worker only changes the visible upper bound. Its tagged graph
+    /// holds every generated level, including retained ones.
+    pub(crate) fn worker() -> Self {
+        Self {
+            decoded_params: [(0, LevelId::ZERO); DECODED_PARAM_CAPACITY],
+            decoded_param_count: 0,
+            frozen_scope: None,
+            raw_imax_rebuild: false,
+            profile: crate::check::rules::RuleProfile::LeanExport310,
+            nodes: crate::syntax::column::Column::Prefix(&[]),
+            graph: None,
+        }
+    }
     pub(crate) fn advance_original(
         &mut self,
         end: usize,
-        source: &Self,
-        scope: Option<&OriginalUniverseScope>,
-        b: &mut Budget,
+        source: &'rows Self,
+        scope: Option<&'rows OriginalUniverseScope>,
     ) -> Result<(), ResourceError> {
-        if self.graph.is_some() || source.graph.is_some() {
+        if self.graph.is_some() || source.graph.is_some() || end == 0 || end < self.nodes.len() {
             return Err(ResourceError::Invariant);
         }
-        let next = source
-            .nodes
-            .get(self.nodes.len()..end)
-            .ok_or(ResourceError::Invariant)?;
-        b.grow_vec(&mut self.nodes, end)?;
-        b.charge_work(next.len() as u64)?;
-        self.nodes.extend_from_slice(next);
+        self.nodes = source.nodes.prefix(end)?;
         if let Some(s) = scope {
-            self.restore_original_scope(s);
+            self.frozen_scope = Some(s);
+            self.raw_imax_rebuild = s.raw;
+            self.profile = s.profile;
         }
         Ok(())
     }
     pub(crate) fn restore_original_scope(&mut self, scope: &OriginalUniverseScope) {
+        self.frozen_scope = None;
         self.decoded_params = scope.decoded_params;
         self.decoded_param_count = scope.count;
         self.raw_imax_rebuild = scope.raw;
@@ -252,9 +266,10 @@ impl Levels {
         Ok(Self {
             decoded_params: [(0, LevelId::ZERO); DECODED_PARAM_CAPACITY],
             decoded_param_count: 0,
+            frozen_scope: None,
             raw_imax_rebuild: false,
             profile: crate::check::rules::RuleProfile::LeanExport310,
-            nodes,
+            nodes: crate::syntax::column::Column::Owned(nodes),
             graph: None,
         })
     }
@@ -296,6 +311,9 @@ impl Levels {
     ) -> Result<(), ResourceError> {
         let canonical = names.summary(name, b)?.canonical;
         b.charge_work(Self::DECODED_PARAM_SEARCH_WORK)?;
+        if self.frozen_scope.is_some() {
+            return Err(ResourceError::Invariant);
+        }
         match self.decoded_param_position(canonical) {
             Ok(i) => self.decoded_params[i].1 = LevelId::ZERO,
             Err(i) if self.decoded_param_count < DECODED_PARAM_CAPACITY => {
@@ -315,15 +333,21 @@ impl Levels {
     // At most log2(capacity) decisions and one final key comparison.
     pub(crate) const DECODED_PARAM_SEARCH_WORK: u64 = DECODED_PARAM_CAPACITY.ilog2() as u64 + 1;
 
+    fn parameters(&self) -> &[(u32, LevelId)] {
+        match self.frozen_scope {
+            Some(s) => &s.decoded_params[..s.count],
+            None => &self.decoded_params[..self.decoded_param_count],
+        }
+    }
     fn decoded_param_position(&self, canonical: u32) -> Result<usize, usize> {
-        self.decoded_params[..self.decoded_param_count].binary_search_by_key(&canonical, |r| r.0)
+        self.parameters().binary_search_by_key(&canonical, |r| r.0)
     }
 
     pub(crate) fn unique_decoded_param(&self, canonical: u32, effective: LevelId) -> bool {
         effective != LevelId::ZERO
             && self
                 .decoded_param_position(canonical)
-                .is_ok_and(|i| self.decoded_params[i].1 == effective)
+                .is_ok_and(|i| self.parameters()[i].1 == effective)
     }
 
     pub(crate) fn has_raw_imax_rebuild(&self) -> bool {
@@ -353,7 +377,10 @@ impl Levels {
         if start < base {
             return Err(ResourceError::Invariant);
         }
-        let rows = self.graph.as_mut().unwrap_or(&mut self.nodes);
+        let rows = match self.graph.as_mut() {
+            Some(v) => v,
+            None => self.nodes.owned()?,
+        };
         Marks::with_suffix(start, end, b, |marks, b| {
             roots(&mut |slot| {
                 marks.mark(slot);
@@ -438,7 +465,7 @@ impl Levels {
         if end == 0 || end > self.nodes.len() {
             return Err(ResourceError::Invariant);
         }
-        self.nodes.truncate(end);
+        self.nodes.owned()?.truncate(end);
         Ok(())
     }
 
@@ -547,7 +574,10 @@ impl Levels {
         let slot = crate::resource::traced!("levels.slot_limit", next, {
             u32::try_from(next).map_err(|_| ResourceError::Storage)
         })?;
-        let rows = self.graph.as_mut().unwrap_or(&mut self.nodes);
+        let rows = match self.graph.as_mut() {
+            Some(v) => v,
+            None => self.nodes.owned()?,
+        };
         let required = rows.len().checked_add(1).ok_or(ResourceError::Counter)?;
         budget.grow_vec(rows, required)?;
         rows.push(Level {
@@ -578,6 +608,84 @@ crate::resource::charged::charged! {
 mod graph_tests {
     use super::*;
     use crate::syntax::names::Names;
+
+    #[test]
+    fn later_duplicates_do_not_change_a_published_parameter_scope() {
+        use crate::syntax::names::Component;
+
+        let mut budget = Budget::new();
+        let mut names = Names::new(&mut budget).unwrap();
+        let name = names
+            .append(NameId::ANONYMOUS, Component::String("u"), &mut budget)
+            .unwrap();
+        let key = names.summary(name, &mut budget).unwrap().canonical;
+        let mut source = Levels::new(&mut budget).unwrap();
+        let mut append = |source: &mut Levels| {
+            let level = source
+                .append(LevelKind::Param(name), &names, &mut budget)
+                .unwrap();
+            source
+                .observe_decoded_param(name, level, &names, &mut budget)
+                .unwrap();
+            level
+        };
+        let first = append(&mut source);
+        let end = source.len();
+        let early = source.original_scope();
+        let second = append(&mut source);
+        let late = source.original_scope();
+        assert!(!source.unique_decoded_param(key, first));
+
+        let mut reader = Levels::worker();
+        reader.advance_original(end, &source, Some(&early)).unwrap();
+        assert!(reader.unique_decoded_param(key, first));
+        assert!(
+            reader
+                .observe_decoded_param(name, second, &names, &mut budget)
+                .is_err()
+        );
+        assert!(reader.unique_decoded_param(key, first));
+        reader
+            .advance_original(source.len(), &source, Some(&late))
+            .unwrap();
+        assert!(!reader.unique_decoded_param(key, first));
+        assert!(!reader.unique_decoded_param(key, second));
+    }
+
+    #[test]
+    fn a_worker_borrows_only_its_original_prefix_and_owns_graph_rows() {
+        let mut b = Budget::new();
+        let names = Names::new(&mut b).unwrap();
+        let mut source = Levels::new(&mut b).unwrap();
+        let old = source.original_scope();
+        let next = source
+            .append(LevelKind::Succ(LevelId::ZERO), &names, &mut b)
+            .unwrap();
+        let before = b.snapshot().live_capacity_bytes;
+        let mut reader = Levels::worker();
+        reader.advance_original(1, &source, Some(&old)).unwrap();
+        assert_eq!(reader.nodes.as_ptr(), source.nodes.as_ptr());
+        assert!(reader.get(next, &mut b).is_err());
+        assert!(
+            reader
+                .append(LevelKind::Succ(LevelId::ZERO), &names, &mut b)
+                .is_err()
+        );
+        reader.start_graph().unwrap();
+        let own = reader
+            .append(LevelKind::Succ(LevelId::ZERO), &names, &mut b)
+            .unwrap();
+        assert!(reader.get(own, &mut b).is_ok());
+        assert!(source.get(own, &mut b).is_err());
+        assert!(reader.advance_original(2, &source, None).is_err());
+        reader.end_graph(&mut b).unwrap();
+        reader.advance_original(2, &source, None).unwrap();
+        assert!(reader.get(next, &mut b).is_ok());
+        assert!(reader.get(own, &mut b).is_err());
+        assert!(reader.advance_original(1, &source, None).is_err());
+        assert!(reader.advance_original(3, &source, None).is_err());
+        assert_eq!(b.snapshot().live_capacity_bytes, before);
+    }
 
     #[test]
     fn retained_handles_survive_original_growth_and_retire_with_their_allocation() {

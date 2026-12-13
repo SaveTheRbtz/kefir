@@ -2,7 +2,7 @@
 
 use super::*;
 
-impl<'e, 'w> Kernel<'e, 'w> {
+impl<'e, 'w> Kernel<'e, 'w, '_> {
     pub(in super::super) fn eta(&mut self, lam: u32, other: u32) -> R<bool> {
         if !matches!(
             self.vals[other as usize],

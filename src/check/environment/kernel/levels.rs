@@ -2,7 +2,7 @@
 
 use super::*;
 
-impl<'e, 'w> Kernel<'e, 'w> {
+impl<'e, 'w> Kernel<'e, 'w, '_> {
     pub(super) fn subst_level(&mut self, l: LevelId, li: u32) -> R<LevelId> {
         if li == 0 {
             return Ok(l);

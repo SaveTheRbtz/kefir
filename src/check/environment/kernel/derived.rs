@@ -294,7 +294,7 @@ struct Split {
     recursive: Option<u8>,
 }
 
-impl Kernel<'_, '_> {
+impl Kernel<'_, '_, '_> {
     /// Rule use for `ci` at level instance `li` applied to `spine`, counting the
     /// fresh unfolding first. `Some(v)`: `v` is on the reduction path of the
     /// call. `None`: unfold ordinarily.
@@ -1083,7 +1083,7 @@ impl Kernel<'_, '_> {
         splits: &[Split],
         apps_only: bool,
     ) -> R<Option<Template>> {
-        let local = |k: &Kernel<'_, '_>, x: u32| match k.vals[x as usize] {
+        let local = |k: &Kernel<'_, '_, '_>, x: u32| match k.vals[x as usize] {
             Val::Local { id, spine: 0 } => Some(id),
             _ => None,
         };
@@ -1855,7 +1855,7 @@ impl Kernel<'_, '_> {
 }
 
 /// Charge room for `n` more rules in the attempt's rule store.
-fn room_for(k: &mut Kernel<'_, '_>, n: usize) -> R<()> {
+fn room_for(k: &mut Kernel<'_, '_, '_>, n: usize) -> R<()> {
     room(k.b, &mut k.reserved, &mut k.derived.rules, n)
 }
 

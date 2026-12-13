@@ -7,7 +7,7 @@ const _: () = assert!(size_of::<Map<RepresentativeKey, u32>>() <= 64);
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(size_of::<(RepresentativeKey, u32)>() <= 104);
 
-impl Kernel<'_, '_> {
+impl Kernel<'_, '_, '_> {
     /// Called after an exact miss, for ordinary sources with loose range 64–256,
     /// no Free variables/checked context, and the existing activation work.
     /// Equal exact source and universes fix the referenced positions. Raw value

@@ -33,7 +33,7 @@ fn rank(k: LevelKind) -> Result<u8, ResourceError> {
     })
 }
 
-impl<N: OrderedLevelNames> Helpers<'_, N> {
+impl<N: OrderedLevelNames> Helpers<'_, '_, N> {
     pub(crate) fn order(&mut self, a: LevelId, c: LevelId) -> Result<Ordering, ResourceError> {
         self.attempt(|h| h.order_inner(a, c))
     }

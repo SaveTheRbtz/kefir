@@ -42,13 +42,13 @@ fn push(stack: &mut Vec<Pair>, pair: Pair, budget: &mut Budget) -> Result<(), Re
 }
 
 /// How one structural walk discharges its level obligations.
-pub(crate) enum LevelRule<'a> {
+pub(crate) enum LevelRule<'a, 'rows> {
     /// C1 identity of original checked operands: raw level syntax, compared
     /// positionally. Max/IMax child order is significant.
-    Identity(&'a Levels),
+    Identity(&'a Levels<'a>),
     /// C1 on checked closed Pi roots in a live unsafe-candidate stage.
     /// Only Sort pairs may discharge a raw level difference using U.
-    StagedPi(&'a mut Levels, SharedTable<'a>),
+    StagedPi(&'a mut Levels<'rows>, SharedTable<'a>),
     /// Full-normal-form comparison: each whole level
     /// obligation -- one Sort level, or one universe-argument position of a
     /// constant -- is discharged by handle identity, by raw structural equality
@@ -57,7 +57,7 @@ pub(crate) enum LevelRule<'a> {
     /// The optional operation-scoped memo retains
     /// completed U results across the owner's U requests; `None` reproduces
     /// the per-request memo discipline exactly.
-    Universe(&'a mut Levels, Option<SharedTable<'a>>),
+    Universe(&'a mut Levels<'rows>, Option<SharedTable<'a>>),
 }
 
 // Monomorphic walk per rule: the C1 identity instantiation carries no level
@@ -65,7 +65,7 @@ pub(crate) enum LevelRule<'a> {
 trait Rule {
     const IDENTITY: bool;
     const SEMANTIC_SORTS: bool = false;
-    fn levels(&self) -> &Levels;
+    fn levels(&self) -> &Levels<'_>;
     fn decide(
         &mut self,
         left: LevelId,
@@ -74,12 +74,12 @@ trait Rule {
         budget: &mut Budget,
     ) -> Result<(), HeadError>;
 }
-struct Identity<'a>(&'a Levels);
-struct Universe<'a>(&'a mut Levels, Option<SharedTable<'a>>);
-struct StagedPi<'a>(Universe<'a>);
+struct Identity<'a>(&'a Levels<'a>);
+struct Universe<'a, 'rows>(&'a mut Levels<'rows>, Option<SharedTable<'a>>);
+struct StagedPi<'a, 'rows>(Universe<'a, 'rows>);
 impl Rule for Identity<'_> {
     const IDENTITY: bool = true;
-    fn levels(&self) -> &Levels {
+    fn levels(&self) -> &Levels<'_> {
         self.0
     }
     fn decide(
@@ -93,9 +93,9 @@ impl Rule for Identity<'_> {
         Err(ResourceError::Invariant.into())
     }
 }
-impl Rule for Universe<'_> {
+impl Rule for Universe<'_, '_> {
     const IDENTITY: bool = false;
-    fn levels(&self) -> &Levels {
+    fn levels(&self) -> &Levels<'_> {
         self.0
     }
     fn decide(
@@ -109,11 +109,11 @@ impl Rule for Universe<'_> {
     }
 }
 
-impl Rule for StagedPi<'_> {
+impl Rule for StagedPi<'_, '_> {
     const IDENTITY: bool = true;
     const SEMANTIC_SORTS: bool = true;
 
-    fn levels(&self) -> &Levels {
+    fn levels(&self) -> &Levels<'_> {
         self.0.levels()
     }
 
@@ -217,7 +217,7 @@ fn same_name(
 pub(super) fn compare_structure(
     left: ExprId,
     right: ExprId,
-    rule: LevelRule<'_>,
+    rule: LevelRule<'_, '_>,
     expressions: &crate::syntax::expressions::Expressions,
     names: &crate::syntax::names::Names,
     budget: &mut Budget,

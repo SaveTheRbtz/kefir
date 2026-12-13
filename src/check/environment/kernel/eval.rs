@@ -14,7 +14,7 @@ const RECIPE: u32 = if EnvNode::UNTYPED < 1 << 31 {
     0
 };
 
-impl<'e, 'w> Kernel<'e, 'w> {
+impl<'e, 'w> Kernel<'e, 'w, '_> {
     #[inline(never)]
     fn force_recipe(&mut self, v: u32, e: ExprId, env: u32, li: u32) -> R<u32> {
         // Creating this suspension has already fixed the source, the normalized

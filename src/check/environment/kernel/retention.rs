@@ -57,7 +57,7 @@ struct Owned {
     derived: derived::Kept,
 }
 impl Owned {
-    fn take(k: &mut Kernel<'_, '_>) -> Self {
+    fn take(k: &mut Kernel<'_, '_, '_>) -> Self {
         Self {
             constant_slots: std::mem::take(&mut k.constant_slots),
             constant_epoch: k.constant_epoch,
@@ -110,7 +110,7 @@ impl Owned {
             derived: k.derived.take_kept(),
         }
     }
-    fn install(self, k: &mut Kernel<'_, '_>) {
+    fn install(self, k: &mut Kernel<'_, '_, '_>) {
         k.constant_slots = self.constant_slots;
         // start checks overflow before ownership transfer; old view stamps are stale.
         k.constant_epoch = self.constant_epoch + 1;
@@ -230,7 +230,7 @@ fn retire_snapshot(snapshot: Snapshot, budget: &mut Budget) -> Result<(), Resour
     select_cleanup([work, release])
 }
 
-fn release(k: &mut Kernel<'_, '_>, bytes: u64) -> R<()> {
+fn release(k: &mut Kernel<'_, '_, '_>, bytes: u64) -> R<()> {
     let remaining = k
         .reserved
         .checked_sub(bytes)
@@ -239,7 +239,10 @@ fn release(k: &mut Kernel<'_, '_>, bytes: u64) -> R<()> {
     k.reserved = remaining;
     Ok(())
 }
-fn drop_vec<T: crate::resource::charged::Charged>(k: &mut Kernel<'_, '_>, values: Vec<T>) -> R<()> {
+fn drop_vec<T: crate::resource::charged::Charged>(
+    k: &mut Kernel<'_, '_, '_>,
+    values: Vec<T>,
+) -> R<()> {
     let bytes = if values.is_empty() {
         0
     } else {
@@ -248,7 +251,7 @@ fn drop_vec<T: crate::resource::charged::Charged>(k: &mut Kernel<'_, '_>, values
     drop(values);
     release(k, bytes as u64)
 }
-pub(super) fn drop_map<K, V>(k: &mut Kernel<'_, '_>, values: Map<K, V>) -> R<()>
+pub(super) fn drop_map<K, V>(k: &mut Kernel<'_, '_, '_>, values: Map<K, V>) -> R<()>
 where
     (K, V): crate::resource::charged::Charged,
 {
@@ -267,7 +270,7 @@ where
     index.size * Lossy::<K, V>::SLOT
 }
 
-fn drop_lossy<K: LossyKey, V: Copy>(k: &mut Kernel<'_, '_>, values: Lossy<K, V>) -> R<()>
+fn drop_lossy<K: LossyKey, V: Copy>(k: &mut Kernel<'_, '_, '_>, values: Lossy<K, V>) -> R<()>
 where
     Option<(K::Stamp, V)>: crate::resource::charged::Charged,
 {
@@ -299,7 +302,7 @@ impl Retention {
     }
 
     pub(super) fn eligible(
-        k: &Kernel<'_, '_>,
+        k: &Kernel<'_, '_, '_>,
         request: &Request<'_>,
         quotient_retry: bool,
     ) -> bool {
@@ -358,7 +361,7 @@ impl GraphRetention {
         Ok(())
     }
 
-    pub(super) fn restore(&mut self, k: &mut Kernel<'_, '_>) -> R<bool> {
+    pub(super) fn restore(&mut self, k: &mut Kernel<'_, '_, '_>) -> R<bool> {
         if k.reserved != 0
             || self.slot.len() > 1
             || self.slot.capacity() > 1
@@ -404,7 +407,7 @@ impl GraphRetention {
         Ok(true)
     }
 
-    pub(super) fn capture(&mut self, k: &mut Kernel<'_, '_>) -> R<()> {
+    pub(super) fn capture(&mut self, k: &mut Kernel<'_, '_, '_>) -> R<()> {
         if !k.natural_store.is_empty()
             || k.markers != 0
             || !k.binders.is_empty()
