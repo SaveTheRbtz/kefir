@@ -111,8 +111,9 @@ impl Local {
     }
 }
 
-/// Active and premark entries never mutate. Appended inactive records may have
-/// payloads retired before syntax rollback; identities are never reactivated.
+/// Active entries retain the same terms, even if their private slots move.
+/// Inactive records may have payloads retired before syntax slots are reused.
+/// Identities are never reactivated.
 /// Invariant: active ids are in increasing order;
 /// each active id has exactly one set bit and stack entry, all others have no bit.
 /// The bitmap and stack confer membership, never a typing or conversion judgment.
@@ -128,16 +129,25 @@ pub(crate) struct LocalContext {
     diagnostic_retired_from: usize,
 }
 impl LocalContext {
-    /// Historical payloads remain available until a finite suffix may retire.
+    /// Historical payloads remain available until rollback or collection.
     /// IDs beyond that diagnostic watermark are omitted when inactive; later
     /// active rows remain valid. This conservative availability filter carries
     /// no checkedness, verdict or budget authority.
     #[cfg(feature = "introspection")]
     pub(crate) fn diagnostic_get(&self, id: u32) -> Option<(Local, bool)> {
-        let local = self.entries.get(id as usize).copied()?;
         let active =
             self.bitmap.get(id as usize / 64).copied().unwrap_or(0) & (1u64 << (id % 64)) != 0;
-        (active || (id as usize) < self.diagnostic_retired_from).then_some((local, active))
+        if !active && id as usize >= self.diagnostic_retired_from {
+            return None;
+        }
+        Some((*self.entries.get(id as usize)?, active))
+    }
+
+    #[cfg(feature = "introspection")]
+    fn hide_inactive_since(&mut self, mark: usize) {
+        if mark < self.entries.len() {
+            self.diagnostic_retired_from = self.diagnostic_retired_from.min(mark);
+        }
     }
 
     #[cfg(feature = "introspection")]
@@ -173,14 +183,25 @@ impl LocalContext {
         self.entries.len()
     }
 
-    // Preserve even inactive diagnostic payloads. Free IDs never move.
-    pub(crate) fn visit_since(
+    // After this driver's caches retire, only active bindings can be
+    // consulted. IDs increase along the stack, so stop at the first
+    // pre-driver binding. Free IDs, membership and order never change.
+    pub(crate) fn visit_active_since(
         &mut self,
         mark: usize,
         start: usize,
         visit: &mut dyn FnMut(&mut ExprId),
     ) {
-        for local in &mut self.entries[mark..] {
+        // Historical entries can point at recycled term slots. Hide them
+        // from diagnostics before moving rows, just as for finite rollback.
+        // Active entries remain available until the caller leaves them.
+        #[cfg(feature = "introspection")]
+        self.hide_inactive_since(mark);
+        for &FreeId(id) in self.active.iter().rev() {
+            if (id as usize) < mark {
+                break;
+            }
+            let local = &mut self.entries[id as usize];
             // Local types often come from the immutable prefix.
             if local.ty.slot() as usize >= start {
                 visit(&mut local.ty);
@@ -219,9 +240,7 @@ impl LocalContext {
             local.has_value = false;
         }
         #[cfg(feature = "introspection")]
-        if mark < self.entries.len() {
-            self.diagnostic_retired_from = self.diagnostic_retired_from.min(mark);
-        }
+        self.hide_inactive_since(mark);
         Ok(())
     }
 
@@ -389,4 +408,49 @@ fn release<T: Copy + crate::resource::charged::Charged>(
 crate::resource::charged::charged! {
     FreeId => 4,
     Local => 16,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn collection_skips_inactive_history_without_reusing_local_ids() {
+        let term = ExprId::from_stored_original;
+        let mut ctx = LocalContext {
+            entries: (0..6)
+                .map(|i| Local {
+                    ty: term(50 + i),
+                    value: term(60 + i),
+                    has_value: true,
+                    name: NameId::ANONYMOUS,
+                    annotation: BinderInfo::Default,
+                    reserved: [0; 2],
+                })
+                .collect(),
+            active: vec![FreeId(0), FreeId(2), FreeId(4)],
+            bitmap: vec![0b010101],
+            #[cfg(feature = "introspection")]
+            diagnostic_retired_from: usize::MAX,
+        };
+        let mut seen = Vec::new();
+        ctx.visit_active_since(2, 53, &mut |id| {
+            seen.push(id.slot());
+            *id = term(id.slot() - 1);
+        });
+        assert_eq!(seen, [54, 64, 62]);
+        assert_eq!(ctx.cache_identity(), Some(5));
+        assert_eq!(ctx.entries[4].ty, term(53));
+        assert_eq!(ctx.entries[2].ty, term(52));
+        assert_eq!(ctx.entries[2].value(), Some(term(61)));
+        assert_eq!(ctx.entry_count(), 6);
+        assert_eq!(ctx.bitmap, [0b010101]);
+        #[cfg(feature = "introspection")]
+        {
+            assert!(ctx.diagnostic_get(1).is_some());
+            assert!(ctx.diagnostic_get(3).is_none());
+            assert!(ctx.diagnostic_get(5).is_none());
+            assert_eq!(ctx.diagnostic_get(4), Some((ctx.entries[4], true)));
+        }
+    }
 }

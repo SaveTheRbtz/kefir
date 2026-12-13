@@ -40,11 +40,9 @@ impl Region {
     ) -> Result<(), ResourceError> {
         let before = work.expressions.len();
         self.next = before.saturating_add(Expressions::CHUNK);
-        let locals = work
-            .context
-            .entry_count()
-            .checked_sub(self.locals)
-            .ok_or(ResourceError::Invariant)?;
+        if work.context.entry_count() < self.locals {
+            return Err(ResourceError::Invariant);
+        }
         work.budget.charge_work(4 * (children.len() as u64 + 1))?;
         // Never move across a suspended normalizer, arithmetic machine, or
         // finite rollback point. Try again after another chunk of progress.
@@ -57,6 +55,9 @@ impl Region {
                 return Ok(());
             }
         }
+        // Only active entries can be roots. Include the caller's stack
+        // in this bound so the cost is independent of retired history.
+        let locals = work.context.depth();
         work.budget.charge_work(4 * locals as u64 + 8)?;
         // Hash keys and values can both contain suffix IDs. Dispose of
         // optional tables before reuse. The structural scratch is unreadable
@@ -84,7 +85,8 @@ impl Region {
                         machine.visit_roots(visit);
                     }
                 }
-                work.context.visit_since(self.locals, self.start, visit);
+                work.context
+                    .visit_active_since(self.locals, self.start, visit);
             },
             work.budget,
         )?;
