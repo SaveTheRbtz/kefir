@@ -254,7 +254,7 @@
     "src/check/environment/kernel/reduce.rs": "6b036096f082f714a196901d862e2a9ac73d86e681c158cf79f2eaa025502297",
     "src/check/environment/kernel/reduce/modular.rs": "750c8f912a36f55486f1a4399c0b83a215caa6b4d530fed9477f74db7693a47f",
     "src/check/environment/kernel/reduce/powers.rs": "f53ca805f967beb3c8a1ada15157904af9cf964ff282eb589f7eca2fda1d36e5",
-    "src/check/environment/kernel/retention.rs": "53ebf536cacddd4f4907a81e1053dc5c3fdead84ed2e5a16ad5565f7f1c3e500",
+    "src/check/environment/kernel/retention.rs": "a00575e7567bbc106b640b577f97e23230cae66f8e493d85eff50076e725b383",
     "src/check/environment/kernel/scratch.rs": "50f264943d90157ff2e5bdaf1e34f898905362b60a9e90dddb463bfc057719c7",
     "src/check/environment/kernel/source_judgments.rs": "a4fdfc5a23fb0455e3100aa49d12f472b5193dadc1678da11aae84a1cfc3642f",
     "src/check/environment/kernel/source_judgments/open.rs": "5a283e7749441c6abcfaba2bcb882c69dac89c2f0a079dbfae1568544acda2aa",

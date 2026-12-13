@@ -434,9 +434,15 @@ impl GraphRetention {
         drop_map(k, markers)?;
         // Only positive rule trees travel with the graph.
         k.keep_trees()?;
-        // Count the persistent header exactly once, even before its allocation.
+        // Leave room for the next evaluation table when deciding whether
+        // to carry this graph into another declaration. Doubling admits
+        // the replacement while the current table is still charged.
+        // This estimate affects retention only. The real reservation
+        // still happens at growth, including within a single declaration.
+        let replacement = k.memo.slots.len() as u64 * 2 * Exact::SLOT as u64;
         let footprint = k
             .reserved
+            .saturating_add(replacement)
             .saturating_add(level_bytes)
             .saturating_add(crate::resource::charged::bytes::<Snapshot>() as u64);
         if footprint > QUOTA {
