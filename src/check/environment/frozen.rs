@@ -461,6 +461,7 @@ impl Pending {
         let mut env = Environment::default();
         let mut levels = Levels::new(&mut b).ok()?;
         let mut last_universes = None;
+        let mut last_authority = None;
         let mut retention = kernel::Retention::default();
         let mut lane = kernel::Lane::default();
         lane.set_stack_base(&anchor);
@@ -477,7 +478,14 @@ impl Pending {
             loop {
                 let advance = levels
                     .advance_original(job.level_end as usize, syntax.1, change, &mut b)
-                    .and_then(|()| env.advance_prefix(source, job, authority, &names, &mut b));
+                    .and_then(|()| {
+                        env.borrow_prefix(
+                            source,
+                            job,
+                            (last_authority != Some(job.authority)).then_some(authority),
+                            &mut b,
+                        )
+                    });
                 match advance {
                     Ok(()) => break,
                     Err(ResourceError::Storage) if previous_graph => {
@@ -488,6 +496,7 @@ impl Pending {
                 }
             }
             last_universes = Some(job.universes);
+            last_authority = Some(job.authority);
             let request = job.request(source)?;
             let scope = Scope {
                 formation: None,
@@ -550,7 +559,7 @@ fn extend<T: Copy + crate::resource::charged::Charged>(
     to.extend_from_slice(rows);
     Ok(())
 }
-impl Environment {
+impl<'source> Environment<'source> {
     fn rewind_prefix(
         &mut self,
         job: &Job,
@@ -565,55 +574,57 @@ impl Environment {
             let canonical = names.summary(entry.name, b)?.canonical as usize;
             *self
                 .by_name
+                .owned()?
                 .get_mut(canonical)
                 .ok_or(ResourceError::Invariant)? = 0;
         }
-        self.entries.truncate(end);
-        self.names.truncate(job.labels as usize);
-        self.hints.truncate(job.hints as usize);
-        self.by_name.truncate(job.index_end as usize);
+        self.entries.owned()?.truncate(end);
+        self.names.owned()?.truncate(job.labels as usize);
+        self.hints.owned()?.truncate(job.hints as usize);
+        self.by_name.owned()?.truncate(job.index_end as usize);
         self.no_rule.truncate((job.index_end as usize).div_ceil(64));
         Ok(())
     }
     fn advance_prefix(
         &mut self,
-        source: &Self,
+        source: &Environment<'_>,
         job: &Job,
         a: &Authorities,
         names: &Names,
         b: &mut Budget,
     ) -> Result<(), ResourceError> {
-        extend(&mut self.names, &source.names, job.labels as usize, b)?;
-        extend(&mut self.hints, &source.hints, job.hints as usize, b)?;
-        b.grow_vec(&mut self.by_name, job.index_end as usize)?;
-        self.by_name.resize(job.index_end as usize, 0);
+        extend(self.names.owned()?, &source.names, job.labels as usize, b)?;
+        extend(self.hints.owned()?, &source.hints, job.hints as usize, b)?;
+        b.grow_vec(self.by_name.owned()?, job.index_end as usize)?;
+        self.by_name.owned()?.resize(job.index_end as usize, 0);
         let words = (job.index_end as usize).div_ceil(64);
         b.grow_vec(&mut self.no_rule, words)?;
         self.no_rule.resize_with(words, Default::default);
         let [constructors, recursors, families, rules] = a.metadata;
-        self.constructors.truncate(constructors);
-        self.recursors.truncate(recursors);
-        self.families.truncate(families);
-        self.rules.truncate(rules);
+        self.constructors.owned()?.truncate(constructors);
+        self.recursors.owned()?.truncate(recursors);
+        self.families.owned()?.truncate(families);
+        self.rules.owned()?.truncate(rules);
         extend(
-            &mut self.constructors,
+            self.constructors.owned()?,
             &source.constructors,
             constructors,
             b,
         )?;
-        extend(&mut self.recursors, &source.recursors, recursors, b)?;
-        extend(&mut self.families, &source.families, families, b)?;
-        extend(&mut self.rules, &source.rules, rules, b)?;
+        extend(self.recursors.owned()?, &source.recursors, recursors, b)?;
+        extend(self.families.owned()?, &source.families, families, b)?;
+        extend(self.rules.owned()?, &source.rules, rules, b)?;
         // The entry count is also the publication cursor for by_name. Grow
         // every other table first so a refused allocation can resume at each
         // vector's length, and install all new names only after entries grow.
         let before = job.before as usize;
         let old = self.entries.len();
-        extend(&mut self.entries, &source.entries, before, b)?;
+        extend(self.entries.owned()?, &source.entries, before, b)?;
         for (offset, e) in self.entries[old..].iter().enumerate() {
             let canonical = names.summary(e.name, b)?.canonical as usize;
             let slot = self
                 .by_name
+                .owned()?
                 .get_mut(canonical)
                 .ok_or(ResourceError::Invariant)?;
             if *slot != 0 {
@@ -621,6 +632,42 @@ impl Environment {
             }
             *slot = u32len(old + offset + 1)?;
         }
+        self.install_authorities(job, a);
+        Ok(())
+    }
+
+    // The scope joins all workers before the decoder can rewind any
+    // table. A canonical slot may have been filled by a later job, so
+    // readers must also check the encoded declaration against before.
+    fn borrow_prefix(
+        &mut self,
+        source: &'source Self,
+        job: &Job,
+        changed: Option<&Authorities>,
+        b: &mut Budget,
+    ) -> Result<(), ResourceError> {
+        let words = (job.index_end as usize).div_ceil(64);
+        b.grow_vec(&mut self.no_rule, words)?;
+        self.no_rule.resize_with(words, Default::default);
+        self.entries = source.entries.prefix(job.before as usize)?;
+        self.by_name = source.by_name.prefix(job.index_end as usize)?;
+        self.names = source.names.prefix(job.labels as usize)?;
+        self.hints = source.hints.prefix(job.hints as usize)?;
+        // Reuse the worker's scalar certificates while the captured
+        // authority version (including all four metadata ends) is unchanged.
+        if let Some(a) = changed {
+            let [constructors, recursors, families, rules] = a.metadata;
+            self.constructors = source.constructors.prefix(constructors)?;
+            self.recursors = source.recursors.prefix(recursors)?;
+            self.families = source.families.prefix(families)?;
+            self.rules = source.rules.prefix(rules)?;
+            self.install_authorities(job, a);
+        } else {
+            self.committed = job.before;
+        }
+        Ok(())
+    }
+    fn install_authorities(&mut self, job: &Job, a: &Authorities) {
         self.natural = a.natural;
         self.native_natural = a.native;
         self.string = a.string;
@@ -630,6 +677,40 @@ impl Environment {
         self.annotation_identity = a.annotation;
         self.epoch = a.epoch;
         self.committed = job.before;
-        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::syntax::names::Component;
+
+    #[test]
+    fn later_binding_in_an_existing_name_slot_is_invisible() {
+        let mut budget = Budget::new();
+        let mut names = Names::new(&mut budget).unwrap();
+        let future = names
+            .append(NameId::ANONYMOUS, Component::String("future"), &mut budget)
+            .unwrap();
+        let key = names.summary(future, &mut budget).unwrap().canonical as usize;
+        let mut source = Environment::default();
+        let index = source.by_name.owned().unwrap();
+        index.resize(key + 2, 0);
+        index[key] = 1;
+        // The decoder has since published the first declaration. Even an
+        // in-bounds name now resolving to it must still look absent here.
+        let reader = Environment {
+            by_name: source.by_name.prefix(key + 2).unwrap(),
+            ..Environment::default()
+        };
+        assert_eq!(reader.by_name.as_ptr(), source.by_name.as_ptr());
+        assert_eq!(reader.by_name.capacity(), 0);
+        assert!(
+            reader
+                .lookup(future, 0, &names, &mut budget)
+                .unwrap()
+                .is_none()
+        );
+        assert!(reader.lookup(future, 1, &names, &mut budget).is_err());
     }
 }

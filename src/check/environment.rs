@@ -117,11 +117,11 @@ struct Stage {
     level_end: u32,
     auxiliary: Option<AuxiliaryTemplates>,
 }
-struct PreparedCommit<'a> {
-    environment: &'a mut Environment,
+struct PreparedCommit<'a, 'source> {
+    environment: &'a mut Environment<'source>,
     natural: natural::Certificate,
 }
-impl PreparedCommit<'_> {
+impl PreparedCommit<'_, '_> {
     /// The caller has completed exact matching, rule checks and scratch cleanup.
     /// A dropped token leaves the stage private; commit performs no fallible work.
     fn with_natural(mut self, natural: natural::Certificate) -> Self {
@@ -185,15 +185,15 @@ const _: () = assert!(size_of::<Template>() == 48);
 /// staging suffixes. No staged candidate grants an ordinary installed fact or
 /// a safe-mode premise; signature staging grants no computation.
 #[derive(Default)]
-pub(crate) struct Environment {
-    entries: Vec<Template>,
-    by_name: Vec<u32>, // 0 absent; declaration slot + 1 otherwise
-    names: Vec<NameId>,
-    hints: Vec<u8>,
-    constructors: Vec<ConstructorRecord>,
-    recursors: Vec<RecursorRecord>,
-    families: Vec<FamilyRecord>,
-    rules: Vec<NullaryRule>,
+pub(crate) struct Environment<'source> {
+    entries: crate::syntax::column::Column<'source, Template>,
+    by_name: crate::syntax::column::Column<'source, u32>, // 0 absent; declaration slot + 1 otherwise
+    names: crate::syntax::column::Column<'source, NameId>,
+    hints: crate::syntax::column::Column<'source, u8>,
+    constructors: crate::syntax::column::Column<'source, ConstructorRecord>,
+    recursors: crate::syntax::column::Column<'source, RecursorRecord>,
+    families: crate::syntax::column::Column<'source, FamilyRecord>,
+    rules: crate::syntax::column::Column<'source, NullaryRule>,
     natural: natural::Certificate,
     native_natural: native_natural::Certificate,
     predicates: predicates::Certificate,
@@ -212,10 +212,9 @@ pub(crate) struct Environment {
     /// cleared, so a stale bit (a retired staged name) costs speed only.
     no_rule: Vec<std::sync::atomic::AtomicU64>,
 }
-// Nine Vec headers (the last the no-rule memo) and the phase/frontier
-// state retain only original roots.
-// Fixed certificates include the160-byte remaining-Nat certificate, for 744 bytes
-// total. Entry layout remains48bytes; no per-declaration stage/certificate field.
+// Eight columns can own the decoder's storage or borrow a worker's
+// prefix. The no-rule memo stays private to each environment. The
+// certificate and phase state fits alongside the nine headers.
 #[cfg(target_pointer_width = "64")]
 const _: [(); 880] = [(); size_of::<Environment>()];
 // Preparation-only, same-owner checkpoint minted before begin_stage. It cannot
@@ -227,7 +226,7 @@ struct SignatureStageCheckpoint {
 }
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(size_of::<SignatureStageCheckpoint>() == 40);
-impl Environment {
+impl Environment<'_> {
     /// Whether the memo records no rule for canonical name `canon`.
     pub(crate) fn no_rule(&self, canon: u32) -> bool {
         use std::sync::atomic::Ordering::Relaxed;
@@ -398,10 +397,10 @@ impl Environment {
             .and_then(|n| n.checked_add(index_end - self.by_name.len()))
             .ok_or(ResourceError::Counter)?;
         b.charge_work(copied as u64 + 1)?;
-        b.grow_vec(&mut self.entries, needed)?;
-        b.grow_vec(&mut self.by_name, index_end)?;
-        b.grow_vec(&mut self.names, name_end)?;
-        b.grow_vec(&mut self.hints, hint_end)?;
+        b.grow_vec(self.entries.owned()?, needed)?;
+        b.grow_vec(self.by_name.owned()?, index_end)?;
+        b.grow_vec(self.names.owned()?, name_end)?;
+        b.grow_vec(self.hints.owned()?, hint_end)?;
         b.grow_vec(&mut self.no_rule, index_end.div_ceil(64))?;
         let type_slot = match (request.kind, request.ty) {
             (StoredKind::Quotient(a), TypeSource::Quotient(b)) if a == b => 0,
@@ -434,14 +433,14 @@ impl Environment {
                 Some(Hint::Regular(_)) => StoredHint::Regular(hint_span),
             },
         };
-        self.by_name.resize(index_end, 0);
+        self.by_name.owned()?.resize(index_end, 0);
         self.no_rule
             .resize_with(index_end.div_ceil(64), Default::default);
-        self.names.extend_from_slice(request.parameters);
-        self.names.extend_from_slice(request.all);
-        self.hints.extend_from_slice(bytes);
-        self.entries.push(entry);
-        self.by_name[key] = encoded;
+        self.names.owned()?.extend_from_slice(request.parameters);
+        self.names.owned()?.extend_from_slice(request.all);
+        self.hints.owned()?.extend_from_slice(bytes);
+        self.entries.owned()?.push(entry);
+        self.by_name.owned()?[key] = encoded;
         Ok(())
     }
     fn check_visibility(
@@ -658,14 +657,18 @@ impl Environment {
             .map_or(self.names.len(), |entry| entry.parameters.offset as usize);
         for (offset, entry) in self.entries[committed..].iter().enumerate() {
             let key = names.summary(entry.name, b)?.canonical as usize;
-            let slot = self.by_name.get_mut(key).ok_or(ResourceError::Invariant)?;
+            let slot = self
+                .by_name
+                .owned()?
+                .get_mut(key)
+                .ok_or(ResourceError::Invariant)?;
             if *slot as usize != committed + offset + 1 {
                 return Err(ResourceError::Invariant);
             }
             *slot = 0;
         }
-        self.entries.truncate(committed);
-        self.names.truncate(name_end);
+        self.entries.owned()?.truncate(committed);
+        self.names.owned()?.truncate(name_end);
         self.stage = None;
         Ok(())
     }

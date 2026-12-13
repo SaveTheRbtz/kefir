@@ -197,7 +197,7 @@ fn inherited_shape(
     Ok(false)
 }
 
-impl Environment {
+impl Environment<'_> {
     /// Called after complete ordinary validation and cleanup, before installing
     /// the same original. A pending returned copy grants no execution authority.
     /// Construction invariant: string is self.string or the successful pending

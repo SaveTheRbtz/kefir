@@ -665,7 +665,7 @@ enum OriginalBodyProbe {
 
 pub(crate) struct Kernel<'e, 'w> {
     body_probe: OriginalBodyProbe,
-    env: &'e Environment,
+    env: &'e Environment<'e>,
     names: &'w Names<'w>,
     exprs: &'w Expressions,
     levels: &'w mut Levels,
@@ -835,7 +835,7 @@ pub(crate) struct Kernel<'e, 'w> {
 impl<'e, 'w> Kernel<'e, 'w> {
     #[allow(clippy::too_many_arguments)]
     fn new_in(
-        env: &'e Environment,
+        env: &'e Environment<'e>,
         names: &'w Names<'w>,
         exprs: &'w Expressions,
         levels: &'w mut Levels,

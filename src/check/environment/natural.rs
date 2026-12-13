@@ -39,7 +39,7 @@ fn family_type(
         _ => Ok(false),
     }
 }
-impl Environment {
+impl Environment<'_> {
     /// Caller has finished all group derivation, exact export matching
     /// and generated rule checks. This fixed manifest inspection adds no semantic
     /// authority to a shape that has merely decoded or reached a private phase.
@@ -184,7 +184,7 @@ impl Environment {
     }
 }
 
-impl Environment {
+impl Environment<'_> {
     /// Same committed manifest and original-store premises as literal typing.
     /// This is only identity recognition; exact application arity and universes
     /// remain the consuming head rule's responsibility.

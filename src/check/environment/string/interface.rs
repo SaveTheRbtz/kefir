@@ -194,7 +194,7 @@ fn parameters(names: &[NameId], span: Span) -> Result<&[NameId], ResourceError> 
         .ok_or(ResourceError::Invariant)
 }
 
-impl Environment {
+impl Environment<'_> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn prepare_string_interface_definition(
         &self,

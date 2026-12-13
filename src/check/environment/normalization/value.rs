@@ -209,7 +209,7 @@ fn release<T: crate::resource::charged::Charged>(
 
 struct Evaluator<'a, 's> {
     scope: Scope<'s>,
-    declarations: &'a Environment,
+    declarations: &'a Environment<'a>,
     expressions: &'a mut Expressions,
     levels: &'a mut Levels,
     names: &'a Names<'a>,

@@ -45,7 +45,7 @@ impl QuotientRole {
     }
 }
 
-impl Environment {
+impl<'source> Environment<'source> {
     /// Caller has completely checked this derived schema in the supplied private
     /// phase. Its root is session scratch and intentionally is not an argument.
     /// Only the role and persistent names survive; no reduction authority does.
@@ -86,7 +86,7 @@ impl Environment {
         &mut self,
         phase: Formation,
         budget: &mut Budget,
-    ) -> Result<PreparedCommit<'_>, ResourceError> {
+    ) -> Result<PreparedCommit<'_, 'source>, ResourceError> {
         self.check_visibility(phase.before(), Some(phase))?;
         self.require_public_stage()?;
         budget.charge_work(5)?;

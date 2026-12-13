@@ -152,7 +152,7 @@ fn names(
     Ok(true)
 }
 
-impl Environment {
+impl Environment<'_> {
     /// Called only for an original declaration after successful ordinary
     /// validation and session cleanup. The returned copy remains private until
     /// the same declaration is installed; theorem-copy never calls this path.

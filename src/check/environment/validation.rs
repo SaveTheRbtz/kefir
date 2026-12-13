@@ -30,7 +30,7 @@ const SERIAL_SCOPE_MIN_EXPRESSIONS: usize = 1 << 16;
 
 pub(crate) struct State {
     scope_summary: Option<OriginalScopeSummary>,
-    environment: Environment,
+    environment: Environment<'static>,
     retention: super::kernel::Retention,
     theorem_judgments: theorem_judgments::RootCaches,
     axioms: Axioms,
@@ -212,7 +212,7 @@ impl State {
         })
     }
     pub(super) fn verify_original_declaration(
-        env: &mut Environment,
+        env: &mut Environment<'static>,
         req: &Request<'_>,
         ordinal: u64,
         decoder: &mut Decoder,
@@ -252,6 +252,8 @@ impl State {
                 let entry = self
                     .environment
                     .entries
+                    .owned()
+                    .expect("decoder owns entries")
                     .last_mut()
                     .expect("installed declaration");
                 debug_assert_eq!(entry.name, request.name);

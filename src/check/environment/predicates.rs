@@ -89,7 +89,7 @@ fn slice<T>(values: &[T], span: GroupSpan) -> Result<&[T], ResourceError> {
         )
         .ok_or(ResourceError::Invariant)
 }
-impl Environment {
+impl Environment<'_> {
     pub(super) fn checked_le_name(&self) -> Option<NameId> {
         let slot = self.predicates.0[2].checked_sub(1)?;
         self.entries.get(slot as usize).map(|entry| entry.name)
@@ -335,7 +335,7 @@ impl Environment {
     }
 }
 
-impl Environment {
+impl Environment<'_> {
     /// Identify a certified operation before deciding how to expose operands.
     /// The result belongs to this exact committed environment and use scope;
     /// it is not a transferable certificate or permission to skip operand typing.
