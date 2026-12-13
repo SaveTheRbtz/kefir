@@ -34,6 +34,29 @@ The [partition plan](../../src/check/environment/kernel/parallel.rs) counts a ne
 * Walk applications in argument order. An actual argument can instantiate the next dependent domain while its typing obligation runs on another worker. Every assigned argument and every result comparison must succeed before the team can certify the declaration. No speculative result escapes a worker.
 * Account for worker work and simultaneous capacity. Failed positive checks still need the ordinary verification path. Tests corrupt the binder, let, left and right subproofs and final result independently with 2, 3, 5 and 11 workers.
 
+## Where did the Zen 3 threads stop?
+
+Use the same optimized `950ee69` Windows image with synthetic PGO, fat LTO and a 96 GiB managed limit. Switch between one proof thread and the automatic limit of 24 on the strict 89,847-declaration subset above. The [four pairs](evidence/zen-parts-closure.csv) used auto first, one first, one first, auto first. All eight checked the full subset. Means and paired log changes have 95% Student intervals. The working set uses the OS peak and the median of 50 ms samples. Instructions include system work in checker slices.
+
+| Metric | One thread | Automatic | Paired change |
+| --- | ---: | ---: | ---: |
+| Wall (s) | 39.59 ± 0.31 | 10.61 ± 0.23 | −73.20% [−73.82%, −72.56%] |
+| Instructions (billions) | 198.58 ± 0.06 | 273.61 ± 0.14 | +37.78% [+37.68%, +37.88%] |
+| Peak (GiB) | 1.2524 ± 0.0003 | 4.71 ± 0.12 | +276.1% [+266.5%, +285.9%] |
+| Median (GiB) | 0.449 ± 0.002 | 1.061 ± 0.010 | +136.2% [+134.4%, +138.1%] |
+
+One automatic check of the wrong final judgment rejected after 89,846 declarations in 47.29 s. Failed attempts can still require a serial check. Keep that control out of the positive timing series.
+
+A separate [ETW recording](evidence/zen-parts-threads.csv) saw 89.98 scheduled seconds in 10.730 s, averaging 8.39 of 24 logical CPUs. All events matched with zero reported losses. Of 167.54 unused logical CPU-seconds, only 5.39 coincided with visible ready demand. Three intervals account for nearly all remaining shortfall.
+
+| Time (s) | Spare CPU-s after ready work | Evidence from thread lifetimes |
+| --- | ---: | --- |
+| 0–2.081 | 47.83 | One sustained thread before the first team starts |
+| 4.113–6.969 | 54.11 | Threads 5–28 started together. The last finished 1.90 s after its nearest peer. |
+| 7.455–10.730 | 59.50 | Threads 29–52 started around 6.967 s. Half had finished by 7.529 s. The last ran for 3.70 scheduled seconds. |
+
+These are observations of one recording. The clusters match the sequence of the declaration pass and the cooperative retry. ETW records scheduling, so establishing which obligations ran on the last worker still takes a named trace. Focus first on the serial prefix, repeated computation in the failed first attempt, and uneven work after the split. Waking workers faster can address only a small fraction of this trace. The subset cannot establish that the full GRH check finishes.
+
 ## What changed on ordinary inputs?
 
 Compare the short-spine parent with the cooperative checker on the Intel i5-10210U. Both builds used native O3, fat LTO, synthetic PGO, mimalloc and automatic parallelism on eight logical CPUs. [Std](evidence/parts-std.csv) covers four paired blocks each for timing and counters. [Arena](evidence/parts-arena.csv) covers four paired timing blocks and two reversed counter blocks. Each Arena run checks all 278 exports afresh. All twelve returned 162 accepts and 116 rejects, with identical work charges and managed peaks on every export. A denotes the parent and B the cooperative checker in the raw data. The maximum charged capacity was 5,826,528,749 bytes.
