@@ -51,6 +51,8 @@ mod natural;
 mod node_index;
 use node_index::{NodeIndex, Probe};
 mod reduce;
+mod spines;
+use spines::Spines;
 mod table;
 mod values;
 pub(super) use declaration_witness::{Witness, different as different_theorem, witness_probe_fits};
@@ -608,7 +610,7 @@ struct Arena {
     vals: Vec<Val>,
     meta: Vec<Meta>,
     type_cache: TypePages,
-    cells: Vec<Cell>,
+    cells: Spines,
     envs: Vec<EnvNode>,
     locals: Vec<u32>,
     memo: Exact,
@@ -679,7 +681,7 @@ pub(crate) struct Kernel<'e, 'w, 'rows> {
     vals: Vec<Val>,
     meta: Vec<Meta>,
     type_cache: TypePages,
-    cells: Vec<Cell>,
+    cells: Spines,
     envs: Vec<EnvNode>,
     locals: Vec<u32>,
     consts: Vec<CInfo<'e>>,
@@ -977,13 +979,7 @@ impl<'e, 'w, 'rows> Kernel<'e, 'w, 'rows> {
             &mut self.reserved,
             64 * crate::resource::charged::bytes::<Scratch>(),
         )?;
-        room(self.b, &mut self.reserved, &mut self.cells, 1)?;
-        self.cells.push(Cell {
-            prev: 0,
-            item: 0,
-            tag: 0,
-            len: 0,
-        });
+        self.cells.init(self.b, &mut self.reserved)?;
         room(self.b, &mut self.reserved, &mut self.envs, 1)?;
         self.envs.push(EnvNode {
             parent: 0,
@@ -1189,7 +1185,7 @@ impl<'e, 'w, 'rows> Kernel<'e, 'w, 'rows> {
                 directory: vec(&mut self.type_cache.directory),
                 values: vec(&mut self.type_cache.values),
             },
-            cells: vec(&mut self.cells),
+            cells: self.cells.retire(),
             envs: vec(&mut self.envs),
             locals: vec(&mut self.locals),
             memo: {

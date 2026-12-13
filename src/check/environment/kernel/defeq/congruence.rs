@@ -67,7 +67,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         };
         if ca != cc
             || self.const_view(ca)?.rec.is_none()
-            || self.cells[sa as usize].len != self.cells[sc as usize].len
+            || self.cells.get(sa).len != self.cells.get(sc).len
             // Identity already runs before this optional route. A shared
             // nonempty spine could contain projection tags; skip rather than
             // scan/charge a spine the original trial treats as constant work.
@@ -87,7 +87,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                 return Ok(false);
             }
             if sa != sc {
-                let n = u64::from(self.cells[sa as usize].len);
+                let n = u64::from(self.cells.get(sa).len);
                 if n > self.limit.saturating_sub(self.steps) {
                     return Ok(false);
                 }
@@ -97,7 +97,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                 self.precharge_congruence_spine(n)?;
                 let (mut p, mut q) = (sa, sc);
                 for _ in 0..n {
-                    let (x, y) = (self.cells[p as usize], self.cells[q as usize]);
+                    let (x, y) = (self.cells.get(p), self.cells.get(q));
                     if x.tag != 0 || y.tag != 0 {
                         return Ok(false);
                     }
@@ -157,8 +157,8 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             if !self.same_levels(la, lc)? {
                 return Ok(false);
             }
-            let n = u64::from(self.cells[sa as usize].len);
-            if n != u64::from(self.cells[sc as usize].len) {
+            let n = u64::from(self.cells.get(sa).len);
+            if n != u64::from(self.cells.get(sc).len) {
                 return Ok(false);
             }
             if sa != sc {
@@ -176,7 +176,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             // Only an exactly saturated selector gets to expose its field first.
             // Extra applications may have a cheap congruence proof, even if the
             // selected function would force a costly argument.
-            if matches!(self.selector(ca, self.cells[sa as usize].len)?, Selector::Projection { arity, .. } if u64::from(arity) == n)
+            if matches!(self.selector(ca, self.cells.get(sa).len)?, Selector::Projection { arity, .. } if u64::from(arity) == n)
             {
                 return Ok(false);
             }

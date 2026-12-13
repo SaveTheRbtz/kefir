@@ -94,8 +94,8 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                         // duplicates the remaining comparison. Enclosing limits hold.
                         let deadline = if self.bounds.arguments == u64::MAX
                             && self.argument_steps() >= self.full_argument_probe_after
-                            && self.cells[sa as usize].prev != 0
-                            && self.cells[sa as usize].prev == self.cells[sc as usize].prev
+                            && self.cells.get(sa).prev != 0
+                            && self.cells.get(sa).prev == self.cells.get(sc).prev
                         {
                             let end = self
                                 .argument_steps()
@@ -181,8 +181,8 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             (s, 0) if s != 0 => (true, a, s, cc),
             _ => return Ok(None),
         };
-        let last = self.cells[spine as usize];
-        if ca == cc || ![last, self.cells[last.prev as usize]].iter().any(|cell|
+        let last = self.cells.get(spine);
+        if ca == cc || ![last, self.cells.get(last.prev)].iter().any(|cell|
             cell.len != 0 && cell.tag == 0 &&
             matches!(self.vals[cell.item as usize], Val::Const { ci, spine: 0, .. } if ci == target)
         ) {
@@ -199,7 +199,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                 if spine == 0 || self.const_view(ci)?.delta.is_none() {
                     break;
                 }
-                self.steps_by(1 + u64::from(self.cells[spine as usize].len))?;
+                self.steps_by(1 + u64::from(self.cells.get(spine).len))?;
                 exposed = self.unfold_value(exposed)?;
                 if matches!(self.vals[exposed as usize], Val::Const { ci, spine: 0, .. } if ci == target)
                 {
@@ -269,7 +269,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                 let Val::Const { spine, .. } = self.vals[selected as usize] else {
                     return Ok(false);
                 };
-                let n = u64::from(self.cells[spine as usize].len);
+                let n = u64::from(self.cells.get(spine).len);
                 if n > self.limit.saturating_sub(self.steps) {
                     return Ok(false);
                 }
@@ -302,7 +302,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                     if ci != selected_ci {
                         break;
                     }
-                    let n = u64::from(self.cells[spine as usize].len);
+                    let n = u64::from(self.cells.get(spine).len);
                     if n > self.limit.saturating_sub(self.steps) {
                         return Ok(false);
                     }

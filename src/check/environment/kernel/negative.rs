@@ -139,7 +139,7 @@ impl Kernel<'_, '_, '_> {
             }
             for _ in 0..trim {
                 self.step()?;
-                spine = self.cells[spine as usize].prev;
+                spine = self.cells.get(spine).prev;
             }
             trim = 0;
             let k = rec
@@ -147,12 +147,12 @@ impl Kernel<'_, '_, '_> {
                 .checked_add(rec.nidx)
                 .and_then(|n| n.checked_add(1))
                 .ok_or(ResourceError::Invariant)?;
-            if self.cells[spine as usize].len < k {
+            if self.cells.get(spine).len < k {
                 return Ok(false);
             }
-            while self.cells[spine as usize].len > k {
+            while self.cells.get(spine).len > k {
                 self.step()?;
-                let p = self.cells[spine as usize];
+                let p = self.cells.get(spine);
                 if p.tag != 0 {
                     if matches!(root, BlockerRoot::Context) {
                         return Ok(false);
@@ -187,10 +187,10 @@ impl Kernel<'_, '_, '_> {
             // cannot be a projection target. Validate the cell representation
             // before using the major: a projection's item is a constant-info
             // ID, while an application's item is a value ID.
-            let major = self.cells[spine as usize];
+            let major = self.cells.get(spine);
             while spine != 0 {
                 self.step()?;
-                let p = self.cells[spine as usize];
+                let p = self.cells.get(spine);
                 if p.tag != 0 {
                     return Ok(false);
                 }
@@ -210,11 +210,11 @@ impl Kernel<'_, '_, '_> {
         let Val::Const { ci, li, spine, .. } = self.vals[w as usize] else {
             return Ok(None);
         };
-        let a = self.cells[spine as usize];
+        let a = self.cells.get(spine);
         if a.tag != 0 || a.prev == 0 {
             return Ok(None);
         }
-        let p = self.cells[a.prev as usize];
+        let p = self.cells.get(a.prev);
         if p.tag == 0 {
             return Ok(None);
         }
@@ -277,7 +277,7 @@ impl Kernel<'_, '_, '_> {
             if ci != succ || spine == 0 {
                 continue;
             }
-            let arg = self.cells[spine as usize];
+            let arg = self.cells.get(spine);
             if arg.tag != 0 || arg.prev != 0 {
                 continue;
             }

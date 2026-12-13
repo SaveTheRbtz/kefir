@@ -46,14 +46,14 @@ impl Kernel<'_, '_, '_> {
         else {
             return no();
         };
-        let len = self.cells[spine as usize].len as usize;
+        let len = self.cells.get(spine).len as usize;
         let mut args = [0; 8];
         if len > args.len() {
             return no();
         }
         self.steps_by(1 + len as u64)?;
         for slot in args[..len].iter_mut().rev() {
-            let c = self.cells[spine as usize];
+            let c = self.cells.get(spine);
             if c.tag != 0 {
                 return no();
             }

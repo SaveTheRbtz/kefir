@@ -700,15 +700,15 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             && let Some(ind) = self.const_view(sci)?.ind
         {
             let at = ind.nparams + idx;
-            let len = self.cells[spine as usize].len;
+            let len = self.cells.get(spine).len;
             if at >= len {
                 return Ok(None);
             }
             let mut s = spine;
             for _ in 0..(len - 1 - at) {
-                s = self.cells[s as usize].prev;
+                s = self.cells.get(s).prev;
             }
-            let c = self.cells[s as usize];
+            let c = self.cells.get(s);
             return Ok((c.tag == 0).then_some(c.item));
         }
         Ok(None)
@@ -728,7 +728,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             };
             // Preserve the full projection-free-spine check. Admit its known
             // passes even when source normalization and scratch capacity are warm.
-            self.steps_by(u64::from(self.cells[spine as usize].len) + 1)?;
+            self.steps_by(u64::from(self.cells.get(spine).len) + 1)?;
             let args = self.spine_args(spine)?;
             let field = args.get((ind.nparams + idx) as usize).copied();
             self.recycle(args)?;
@@ -837,7 +837,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     /// Applying a projection of a bound variable substitutes exactly one
     /// argument. Leave the subject suspended and replay the suffix in order.
     fn select_field(&mut self, ci: u32, spine: u32) -> R<Option<u32>> {
-        let len = self.cells[spine as usize].len;
+        let len = self.cells.get(spine).len;
         let Selector::Projection { arity, body } = self.selector(ci, len)? else {
             return Ok(None);
         };
@@ -865,12 +865,12 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         self.steps_by(u64::from(len))?;
         let mut split = spine;
         for _ in arity..len {
-            split = self.cells[split as usize].prev;
+            split = self.cells.get(split).prev;
         }
         let mut cursor = split;
         let mut x = NONE;
         for i in 0..arity {
-            let cell = self.cells[cursor as usize];
+            let cell = self.cells.get(cursor);
             if cell.tag != 0 {
                 return Ok(None);
             }
@@ -908,7 +908,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                 // Invariant: unvisited entries are cell IDs; the completed
                 // range start..at holds the original raw argument value IDs.
                 // Nested application owns no borrow of the scratch pool.
-                let c = self.cells[items[at] as usize];
+                let c = self.cells.get(items[at]);
                 if c.tag == 0 {
                     items[at] = c.item;
                     continue;

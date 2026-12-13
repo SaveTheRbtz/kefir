@@ -22,7 +22,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             if spine == 0 {
                 break;
             }
-            if self.cells[spine as usize].len == 1
+            if self.cells.get(spine).len == 1
                 && let Some(argument) = self.arg_item(spine)
                 && self.nat_ctors()?.is_some_and(|(_, _, succ)| succ == ci)
             {
@@ -49,8 +49,8 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             return Ok(false);
         };
         let ordinary_pair = |spine: u32| {
-            let last = self.cells[spine as usize];
-            last.len == 2 && last.tag == 0 && self.cells[last.prev as usize].tag == 0
+            let last = self.cells.get(spine);
+            last.len == 2 && last.tag == 0 && self.cells.get(last.prev).tag == 0
         };
         let left_pair = ordinary_pair(sa);
         let right_pair = ordinary_pair(sc);
@@ -65,9 +65,9 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         // The ordinary let-fold policy already bounds evaluation through a let.
         // Leave either marked argument to that route.
         let spine = if left_op { sa } else { sc };
-        let last = self.cells[spine as usize];
+        let last = self.cells.get(spine);
         if !self.let_marks.is_empty()
-            && [last.item, self.cells[last.prev as usize].item]
+            && [last.item, self.cells.get(last.prev).item]
                 .into_iter()
                 .any(|mut value| {
                     for _ in 0..4 {
@@ -122,27 +122,26 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                     break;
                 };
                 if x == y {
-                    if self.cells[sx as usize].len != self.cells[sy as usize].len
+                    if self.cells.get(sx).len != self.cells.get(sy).len
                         || !self.same_levels(lx, ly)?
                     {
                         break;
                     }
                     if [sx, sy].iter().any(|&spine| {
-                        let last = self.cells[spine as usize];
-                        last.tag != 0 || self.cells[last.prev as usize].tag != 0
+                        let last = self.cells.get(spine);
+                        last.tag != 0 || self.cells.get(last.prev).tag != 0
                     }) {
                         break;
                     }
-                    self.steps_by(u64::from(self.cells[sx as usize].len))?;
+                    self.steps_by(u64::from(self.cells.get(sx).len))?;
                     let (left, right, ls, rs) = if left_op {
                         (target, other, sy, sx)
                     } else {
                         (other, target, sx, sy)
                     };
-                    let left_base =
-                        self.whnf_core(self.cells[self.cells[ls as usize].prev as usize].item)?;
+                    let left_base = self.whnf_core(self.cells.get(self.cells.get(ls).prev).item)?;
                     let right_base =
-                        self.whnf_core(self.cells[self.cells[rs as usize].prev as usize].item)?;
+                        self.whnf_core(self.cells.get(self.cells.get(rs).prev).item)?;
                     if left_base != right_base
                         && self.quick(left_base, right_base)? != Some(true)
                         && self.natop(x)? == Some(Operation::Add)
@@ -158,7 +157,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                 if self.const_view(x)?.delta.is_none() {
                     break;
                 }
-                self.steps_by(u64::from(self.cells[sx as usize].len) + 1)?;
+                self.steps_by(u64::from(self.cells.get(sx).len) + 1)?;
                 other = self.unfold_value(other)?;
             }
             Ok(false)
@@ -189,7 +188,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         if ci == zero && spine == 0 {
             return Ok(matches!(lit, NatLit::Small(0)));
         }
-        if ci == succ && self.cells[spine as usize].len == 1 && !matches!(lit, NatLit::Small(0)) {
+        if ci == succ && self.cells.get(spine).len == 1 && !matches!(lit, NatLit::Small(0)) {
             let Some(arg) = self.arg_item(spine) else {
                 return Ok(false);
             };

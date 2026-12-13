@@ -164,10 +164,10 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                 Val::Const { spine, .. } => (0, 0, spine),
                 Val::Sort(_) | Val::Nat(_) | Val::Str(_) => continue,
             };
-            if loose > 128 || self.cells[spine as usize].len > 128 {
+            if loose > 128 || self.cells.get(spine).len > 128 {
                 return Ok(true);
             }
-            self.steps_by(u64::from(loose) + u64::from(self.cells[spine as usize].len))?;
+            self.steps_by(u64::from(loose) + u64::from(self.cells.get(spine).len))?;
             for _ in 0..loose {
                 if env == 0 {
                     return Ok(false);
@@ -185,7 +185,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                 env = node.parent;
             }
             while spine != 0 {
-                let cell = self.cells[spine as usize];
+                let cell = self.cells.get(spine);
                 if cell.tag == 0 && !offer(&mut stack, &mut len, cell.item) {
                     return Ok(true);
                 }
@@ -207,7 +207,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         let Val::Const { ci, spine, .. } = self.vals[v as usize] else {
             return Ok(None);
         };
-        let count = self.cells[spine as usize].len;
+        let count = self.cells.get(spine).len;
         if count != 1 && count != 2 {
             return Ok(None);
         }
@@ -216,7 +216,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     #[inline(never)]
     fn nat_reduce_candidate(&mut self, v: u32, lazy: bool, ci: u32, spine: u32) -> R<Option<u32>> {
         // `Nat.succ` of a literal is the next literal (Lean's reduce_nat).
-        if self.cells[spine as usize].len == 1
+        if self.cells.get(spine).len == 1
             && let Some((_, _, succ)) = self.nat_ctors()?
             && ci == succ
         {
@@ -250,7 +250,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             }
             return Ok(None);
         }
-        if self.cells[spine as usize].len != 2 || !self.const_view(ci)?.params.is_empty() {
+        if self.cells.get(spine).len != 2 || !self.const_view(ci)?.params.is_empty() {
             return Ok(None);
         }
         let op = self.natop(ci)?;
@@ -342,7 +342,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             Some(QuotientRole::Induction) => (4, 3),
             _ => return Ok(None),
         };
-        if (self.cells[spine as usize].len as usize) <= major_at {
+        if (self.cells.get(spine).len as usize) <= major_at {
             return Ok(None);
         }
         let Some(args) = self.spine_args_opt(spine)? else {
@@ -357,7 +357,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                 return Ok(None);
             };
             if self.const_view(mk)?.quot != Some(QuotientRole::Constructor)
-                || self.cells[ms as usize].len != 3
+                || self.cells.get(ms).len != 3
             {
                 return Ok(None);
             }
@@ -381,7 +381,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             return Ok(None);
         };
         let major_at = (rec.common + rec.nidx) as usize;
-        if (self.cells[spine as usize].len as usize) <= major_at {
+        if (self.cells.get(spine).len as usize) <= major_at {
             return Ok(None);
         }
         // A projected recursor application: reduce the application below the
@@ -523,7 +523,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                     self.steps_by(extra.len() as u64 + 1)?;
                     let mut prefix = spine;
                     for _ in 0..=extra.len() {
-                        prefix = self.cells[prefix as usize].prev;
+                        prefix = self.cells.get(prefix).prev;
                     }
                     let ih = self.extend_neutral(
                         values::NeutralHead::Constant(ci, li),

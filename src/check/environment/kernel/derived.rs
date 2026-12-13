@@ -304,7 +304,7 @@ impl Kernel<'_, '_, '_> {
         // literals the full call later meets.
         if self.derived.deriving
             && !self.derived.native
-            && self.cells[spine as usize].len <= 2
+            && self.cells.get(spine).len <= 2
             && (self.natop(ci)?.is_some() || self.natpred(ci)?.is_some())
         {
             self.derived.native = true;
@@ -340,7 +340,7 @@ impl Kernel<'_, '_, '_> {
         }
         let t = self.derived.list[tree as usize - 1];
         let n = t.arity as usize;
-        let total = self.cells[spine as usize].len as usize;
+        let total = self.cells.get(spine).len as usize;
         if total < n || total - n > MAX_ARITY {
             return Ok(None);
         }
@@ -350,7 +350,7 @@ impl Kernel<'_, '_, '_> {
         let mut args: [Arg; MAX_ARITY] = [0; MAX_ARITY];
         let mut s = spine;
         for e in extra[..ne].iter_mut().rev() {
-            let c = self.cells[s as usize];
+            let c = self.cells.get(s);
             if c.tag != 0 {
                 return Ok(None);
             }
@@ -358,7 +358,7 @@ impl Kernel<'_, '_, '_> {
             s = c.prev;
         }
         for a in args[..n].iter_mut().rev() {
-            let c = self.cells[s as usize];
+            let c = self.cells.get(s);
             if c.tag != 0 {
                 return Ok(None);
             }
@@ -589,13 +589,13 @@ impl Kernel<'_, '_, '_> {
             Head::BigNat(n) => Ok(u64::from(self.predecessor_value(n)?)),
             Head::Ctor { spine, .. } => {
                 // Constructor arguments are params then fields, root first.
-                let len = self.cells[spine as usize].len;
+                let len = self.cells.get(spine).len;
                 let at = u32::from(g.nparams) + u32::from(k);
                 let mut s = spine;
                 for _ in 0..len.checked_sub(at + 1).ok_or(ResourceError::Invariant)? {
-                    s = self.cells[s as usize].prev;
+                    s = self.cells.get(s).prev;
                 }
-                let c = self.cells[s as usize];
+                let c = self.cells.get(s);
                 if c.tag != 0 {
                     return Err(ResourceError::Invariant.into());
                 }
@@ -694,7 +694,7 @@ impl Kernel<'_, '_, '_> {
             }
             Head::Ctor { canon, spine } => {
                 canon == g.ctor
-                    && self.cells[spine as usize].len == u32::from(g.nparams) + u32::from(g.nfields)
+                    && self.cells.get(spine).len == u32::from(g.nparams) + u32::from(g.nfields)
             }
             Head::Stuck => false,
         })
@@ -1010,7 +1010,7 @@ impl Kernel<'_, '_, '_> {
         if spine == 0 || self.proj_prefix(spine).is_some() {
             return None;
         }
-        Some((ci, li, self.cells[spine as usize]))
+        Some((ci, li, self.cells.get(spine)))
     }
 
     /// The result preserves the matched constructor's prefix and its final
@@ -1055,8 +1055,8 @@ impl Kernel<'_, '_, '_> {
         {
             return Ok(false);
         }
-        let input = self.cells[spine as usize];
-        let output = self.cells[out_spine as usize];
+        let input = self.cells.get(spine);
+        let output = self.cells.get(out_spine);
         if input.tag != 0 || output.tag != 0 {
             return Ok(false);
         }
@@ -1267,7 +1267,7 @@ impl Kernel<'_, '_, '_> {
                     if spine == 0 {
                         break 'out Some(head);
                     }
-                    let cell = self.cells[spine as usize];
+                    let cell = self.cells.get(spine);
                     // A single projection of the pattern local denotes the
                     // projection of its runtime replacement.
                     if cell.prev == 0 && cell.tag != 0 {
@@ -1280,7 +1280,7 @@ impl Kernel<'_, '_, '_> {
                             },
                         )?;
                     }
-                    if self.cells[spine as usize].len as usize > MAX_ARITY {
+                    if self.cells.get(spine).len as usize > MAX_ARITY {
                         break 'out None;
                     }
                     let Some((items, len, _)) = self.read_spine(rb, spine, depth, splits, false)?
@@ -1383,7 +1383,7 @@ impl Kernel<'_, '_, '_> {
         splits: &[Split],
         proj: bool,
     ) -> R<Option<(u32, u32, bool)>> {
-        let len = self.cells[s as usize].len as usize;
+        let len = self.cells.get(s).len as usize;
         if len > TEMPLATE_VISITS {
             return Ok(None);
         }
@@ -1397,7 +1397,7 @@ impl Kernel<'_, '_, '_> {
                 return Ok(None);
             }
             for (k, &c) in cells.iter().enumerate() {
-                let cell = self.cells[c as usize];
+                let cell = self.cells.get(c);
                 if cell.tag != 0 {
                     if !proj {
                         return Ok(None);
@@ -1416,7 +1416,7 @@ impl Kernel<'_, '_, '_> {
             }
             spare(&mut rb.items, cells.len())?;
             for (k, &c) in cells.iter().enumerate() {
-                let cell = self.cells[c as usize];
+                let cell = self.cells.get(c);
                 rb.items.push(if cell.tag != 0 {
                     TItem::Proj {
                         tag: cell.tag,
@@ -1518,7 +1518,7 @@ impl Kernel<'_, '_, '_> {
         if ind.nidx != 0
             || ind.ctors.len() > MAX_CTORS
             || ind.nparams as usize > MAX_ARITY
-            || self.cells[params as usize].len != ind.nparams
+            || self.cells.get(params).len != ind.nparams
         {
             return Ok(());
         }
@@ -1600,7 +1600,7 @@ impl Kernel<'_, '_, '_> {
                     };
                     let major_at = (rec.common + rec.nidx) as usize;
                     let prefix = self.proj_prefix(spine).unwrap_or(spine);
-                    if self.cells[prefix as usize].len as usize <= major_at {
+                    if self.cells.get(prefix).len as usize <= major_at {
                         return Ok(None);
                     }
                     let Some(items) = self.spine_args_opt(prefix)? else {
@@ -1632,7 +1632,7 @@ impl Kernel<'_, '_, '_> {
     fn blocking_argument(&self, major: u32, args: &[u32], open: u64) -> Option<usize> {
         let projected = match self.vals[major as usize] {
             Val::Local { id, spine } if spine != 0 => {
-                let cell = self.cells[spine as usize];
+                let cell = self.cells.get(spine);
                 (cell.prev == 0 && cell.tag != 0).then_some(id)
             }
             _ => None,
@@ -1832,12 +1832,12 @@ impl Kernel<'_, '_, '_> {
 
     /// Pair the cells of two spines; projection cells must agree exactly.
     fn same_spine(&mut self, mut s: u32, mut t: u32, todo: &mut Vec<Pair>) -> R<bool> {
-        if self.cells[s as usize].len != self.cells[t as usize].len {
+        if self.cells.get(s).len != self.cells.get(t).len {
             return Ok(false);
         }
         while s != t && s != 0 {
             self.step()?;
-            let (p, q) = (self.cells[s as usize], self.cells[t as usize]);
+            let (p, q) = (self.cells.get(s), self.cells.get(t));
             if p.tag != q.tag {
                 return Ok(false);
             }

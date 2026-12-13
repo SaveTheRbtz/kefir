@@ -233,7 +233,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         }
         self.enter()?;
         let r = (|| {
-            let c = self.cells[sp as usize];
+            let c = self.cells.get(sp);
             let p = self.rename_spine(c.prev, rn, old, new, len)?;
             let v = if c.tag == 0 {
                 self.rename_value(c.item, rn, old, new, len)?

@@ -13,7 +13,7 @@ struct Owned {
     vals: Vec<Val>,
     meta: Vec<Meta>,
     type_cache: TypePages,
-    cells: Vec<Cell>,
+    cells: Spines,
     envs: Vec<EnvNode>,
     locals: Vec<u32>,
     linsts: Vec<LInst>,
@@ -531,5 +531,5 @@ impl GraphRetention {
 
 // Charged sizes (64-bit layout) of this module's stored types.
 crate::resource::charged::charged! {
-    Snapshot => 1856,
+    Snapshot => 1880,
 }

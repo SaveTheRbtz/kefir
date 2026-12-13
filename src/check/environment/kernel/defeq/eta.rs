@@ -74,7 +74,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             return Ok(false);
         }
         let nf = ind.ctors[0].num_fields;
-        if self.cells[spine as usize].len != ind.nparams + nf {
+        if self.cells.get(spine).len != ind.nparams + nf {
             return Ok(false);
         }
         let (Some(tx), Some(tc)) = (self.infer_value(x)?, self.infer_value(ctor)?) else {

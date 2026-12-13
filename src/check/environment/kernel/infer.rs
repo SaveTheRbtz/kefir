@@ -1221,7 +1221,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         let mut t = head_ty;
         let mut res = Ok(Some(()));
         for &s in &items {
-            let c = self.cells[s as usize];
+            let c = self.cells.get(s);
             let step = if c.tag == 0 {
                 self.pi_like(t).and_then(|w| self.instantiate(w, c.item))
             } else {
@@ -1333,7 +1333,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                 }
                 let mut s = spine;
                 while s != 0 {
-                    let c = self.cells[s as usize];
+                    let c = self.cells.get(s);
                     if c.tag == 0 {
                         self.scratch_room(&mut stack, 1)?;
                         stack.push(c.item);

@@ -144,8 +144,8 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                 },
             ) = (self.vals[a as usize], self.vals[c as usize])
             && let Some(ind) = self.const_view(x)?.ind
-            && Some(self.cells[sx as usize].len) == ind.nparams.checked_add(ind.nidx)
-            && self.cells[sy as usize].len == self.cells[sx as usize].len
+            && Some(self.cells.get(sx).len) == ind.nparams.checked_add(ind.nidx)
+            && self.cells.get(sy).len == self.cells.get(sx).len
             && x == y
             && self.same_levels(lx, ly)?
         {

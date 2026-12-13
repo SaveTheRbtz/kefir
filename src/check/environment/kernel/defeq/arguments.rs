@@ -114,7 +114,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             ) => (x, y, Err((ci, li))),
             _ => return Ok(Some(false)),
         };
-        if self.cells[sa as usize].len != self.cells[sc as usize].len {
+        if self.cells.get(sa).len != self.cells.get(sc).len {
             return Ok(Some(false));
         }
         if sa == sc {
@@ -122,12 +122,12 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         }
         // Short spines are read into stack arrays: comparisons nest as deeply
         // as the terms do, beyond what the buffer pool holds.
-        let n = self.cells[sa as usize].len as usize;
+        let n = self.cells.get(sa).len as usize;
         if n <= SMALL_SPINE {
             let (mut xs, mut ys) = ([0u32; SMALL_SPINE], [0u32; SMALL_SPINE]);
             let (mut p, mut q) = (sa, sc);
             for i in (0..n).rev() {
-                let (cp, cq) = (self.cells[p as usize], self.cells[q as usize]);
+                let (cp, cq) = (self.cells.get(p), self.cells.get(q));
                 if cp.tag != 0 || cq.tag != 0 {
                     return self.same_cells(sa, sc).map(Some);
                 }
@@ -385,11 +385,11 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     }
     fn same_cells(&mut self, sa: u32, sc: u32) -> R<bool> {
         let (mut x, mut y) = (sa, sc);
-        if self.cells[x as usize].len != self.cells[y as usize].len {
+        if self.cells.get(x).len != self.cells.get(y).len {
             return Ok(false);
         }
         while x != y {
-            let (cx, cy) = (self.cells[x as usize], self.cells[y as usize]);
+            let (cx, cy) = (self.cells.get(x), self.cells.get(y));
             if cx.tag != cy.tag {
                 return Ok(false);
             }

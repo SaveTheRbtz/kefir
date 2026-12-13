@@ -3,7 +3,7 @@ use std::cmp::Ordering;
 
 impl<'e, 'w> Kernel<'e, 'w, '_> {
     pub(super) fn natural_arguments(&self, spine: u32) -> Option<(u32, u32)> {
-        let end = self.cells[spine as usize];
+        let end = self.cells.get(spine);
         if end.len != 2 {
             return None;
         }
@@ -37,7 +37,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             match self.vals[value as usize] {
                 Val::Proj { x, idx, sci } => value = self.proj(x, idx, sci)?,
                 Val::Const { ci, spine, .. } => {
-                    let len = self.cells[spine as usize].len;
+                    let len = self.cells.get(spine).len;
                     if len == 2
                         && let Some(op) = self.natop(ci)?
                     {

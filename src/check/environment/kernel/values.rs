@@ -48,7 +48,7 @@ impl SequenceKey {
 #[inline]
 fn sequence_matches(
     value: Val,
-    cells: &[Cell],
+    cells: &Spines,
     head: NeutralHead,
     prev: u32,
     args: &[u32],
@@ -60,12 +60,7 @@ fn sequence_matches(
         }
         _ => return false,
     };
-    // Only extend_sequence publishes here. It appends all argument cells
-    // contiguously, with tag zero and successive predecessor IDs. The tag
-    // fixes the count. Compare the original prefix and every argument ID.
-    let end = tail as usize + 1;
-    let suffix = &cells[end - args.len()..end];
-    suffix[0].prev == prev && suffix.iter().zip(args).all(|(c, &arg)| c.item == arg)
+    cells.matches(tail, prev, args)
 }
 
 /// Read the N set positions from nearest to farthest. Each gap skips
@@ -616,23 +611,17 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     pub(super) fn cell(&mut self, prev: u32, item: u32, tag: u32) -> R<u32> {
         let hash = NodeIndex::hash_three(prev, item, tag) & 0x3fff_ffff | 0x4000_0000;
         let at = match self.env_index.probe(hash, |id| {
-            let c = self.cells[id as usize];
+            let c = self.cells.get(id);
             (c.prev, c.item, c.tag) == (prev, item, tag)
         }) {
             Probe::Found(id) => return Ok(id),
             Probe::Vacant(at) => at,
         };
-        let id = u32::try_from(self.cells.len()).map_err(|_| ResourceError::Storage)?;
-        let len = self.cells[prev as usize].len + 1;
-        room(self.b, &mut self.reserved, &mut self.cells, 1)?;
+        let id = self
+            .cells
+            .append(self.b, &mut self.reserved, prev, item, tag)?;
         self.env_index
             .insert(at, hash, id, self.b, &mut self.reserved)?;
-        self.cells.push(Cell {
-            prev,
-            item,
-            tag,
-            len,
-        });
         Ok(id)
     }
     /// The entry owns a complete neutral value, scoped to this graph. Hash
@@ -661,21 +650,15 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                 }
                 _ => return false,
             };
-            let cell = self.cells[spine as usize];
+            let cell = self.cells.get(spine);
             (cell.prev, cell.item, cell.tag) == (prev, item, tag)
         }) {
             Probe::Found(id) => return Ok(id),
             Probe::Vacant(at) => at,
         };
-        let spine = u32::try_from(self.cells.len()).map_err(|_| ResourceError::Storage)?;
-        let len = self.cells[prev as usize].len + 1;
-        room(self.b, &mut self.reserved, &mut self.cells, 1)?;
-        self.cells.push(Cell {
-            prev,
-            item,
-            tag,
-            len,
-        });
+        let spine = self
+            .cells
+            .append(self.b, &mut self.reserved, prev, item, tag)?;
         let value = match head {
             NeutralHead::Local(id) => Val::Local { id, spine },
             NeutralHead::Constant(ci, li) => Val::constant(ci, li, spine),
@@ -707,35 +690,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         if let Some(id) = found {
             return Ok(id);
         }
-        let offset = self.cells.len();
-        let end = offset
-            .checked_add(args.len())
-            .ok_or(ResourceError::Counter)?;
-        u32::try_from(end - 1).map_err(|_| ResourceError::Storage)?;
-        let mut len = self.cells[prev as usize].len;
-        len.checked_add(args.len() as u32)
-            .ok_or(ResourceError::Counter)?;
-        // A run stays within the already charged logical capacity unless
-        // it crosses the next power of two. The root is always present.
-        if end > logical(offset) || end > self.cells.capacity() {
-            room(self.b, &mut self.reserved, &mut self.cells, args.len())?;
-        }
-        let mut spine = prev;
-        #[allow(
-            clippy::explicit_counter_loop,
-            reason = "the final u32 spine length was checked before publishing any cells"
-        )]
-        for &item in args {
-            len += 1;
-            let next = self.cells.len() as u32;
-            self.cells.push(Cell {
-                prev: spine,
-                item,
-                tag: 0,
-                len,
-            });
-            spine = next;
-        }
+        let spine = self.cells.extend(self.b, &mut self.reserved, prev, args)?;
         let v = match head {
             NeutralHead::Local(id) => Val::Local { id, spine },
             NeutralHead::Constant(ci, li) => Val::constant(ci, li, spine),
@@ -754,12 +709,12 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         let mut out = self.scratch.pop().unwrap_or_default();
         out.clear();
         // At most the spine's length; the loop then never allocates.
-        if let Err(error) = self.scratch_room(&mut out, self.cells[s as usize].len as usize) {
+        if let Err(error) = self.scratch_room(&mut out, self.cells.get(s).len as usize) {
             return self.scratch_finish(Err(error), [out]);
         }
         while s != base && s != 0 {
             out.push(s);
-            s = self.cells[s as usize].prev;
+            s = self.cells.get(s).prev;
         }
         out.reverse();
         Ok(out)
@@ -776,7 +731,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     pub(super) fn proj_prefix(&self, mut s: u32) -> Option<u32> {
         let mut found = None;
         while s != 0 {
-            let c = self.cells[s as usize];
+            let c = self.cells.get(s);
             if c.tag != 0 {
                 found = Some(c.prev);
             }
@@ -787,7 +742,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     pub(super) fn spine_args(&mut self, s: u32) -> R<Scratch> {
         let mut out = self.spine_items(s)?;
         for slot in out.iter_mut() {
-            let c = self.cells[*slot as usize];
+            let c = self.cells.get(*slot);
             if c.tag != 0 {
                 self.recycle(std::mem::take(&mut out))?;
                 return no();
@@ -798,7 +753,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     }
     /// The item of an argument cell; `None` for a projection cell.
     pub(super) fn arg_item(&self, s: u32) -> Option<u32> {
-        let c = self.cells[s as usize];
+        let c = self.cells.get(s);
         (c.tag == 0).then_some(c.item)
     }
     /// Admit a buffer's new logical layout while its old layout remains owned.
@@ -1044,36 +999,32 @@ mod sequence_tests {
 
     #[test]
     fn candidate_requires_the_same_head_prefix_and_all_arguments() {
-        let cell = |prev, item, len| Cell {
-            prev,
-            item,
-            tag: 0,
-            len,
-        };
-        let cells = [
-            cell(0, 0, 0),
-            cell(0, 12, 1),
-            cell(1, 15, 2),
-            cell(2, 21, 3),
-        ];
-        let value = Val::constant(19, 2, 3);
+        let mut cells = Spines::default();
+        let mut b = Budget::new();
+        let mut reserved = 0;
+        cells.init(&mut b, &mut reserved).unwrap();
+        let prefix = cells.append(&mut b, &mut reserved, 0, 12, 0).unwrap();
+        let tail = cells
+            .extend(&mut b, &mut reserved, prefix, &[15, 21])
+            .unwrap();
+        let value = Val::constant(19, 2, tail);
         let head = NeutralHead::Constant(19, 2);
-        assert!(sequence_matches(value, &cells, head, 1, &[15, 21]));
+        assert!(sequence_matches(value, &cells, head, prefix, &[15, 21]));
         assert!(!sequence_matches(value, &cells, head, 0, &[15, 21]));
-        assert!(!sequence_matches(value, &cells, head, 1, &[15, 22]));
-        assert!(!sequence_matches(value, &cells, head, 1, &[14, 21]));
+        assert!(!sequence_matches(value, &cells, head, prefix, &[15, 22]));
+        assert!(!sequence_matches(value, &cells, head, prefix, &[14, 21]));
         assert!(!sequence_matches(
             value,
             &cells,
             NeutralHead::Constant(19, 1),
-            1,
+            prefix,
             &[15, 21]
         ));
         assert!(!sequence_matches(
             value,
             &cells,
             NeutralHead::Local(19),
-            1,
+            prefix,
             &[15, 21]
         ));
         for n in 2..=8 {
