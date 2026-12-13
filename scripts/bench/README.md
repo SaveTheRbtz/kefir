@@ -18,6 +18,8 @@ The [temporary expression study](PERFORMANCE-REGIONS.md) shows how to test
 reclamation on inputs that reach the collector and on the full suite.
 The [evaluation cache study](PERFORMANCE-MEMO.md) tests which lookups and
 initialization writes can be avoided and how changes affect later requests.
+The [application spine study](PERFORMANCE-SPINES.md) measures how smaller
+argument cells affect cache traffic, memory peaks and graph retention.
 
 ```sh
 python3 scripts/bench/arena.py --checker target/pgo/kefir \
