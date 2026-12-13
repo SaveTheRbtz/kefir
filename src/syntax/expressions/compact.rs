@@ -264,6 +264,54 @@ mod tests {
         }
     }
     #[test]
+    fn no_space_skips_marking_and_exhausted_work_releases_the_bitmap() {
+        use crate::resource::profile::{MANAGED_LIVE_BYTES, WORK_CHARGED};
+
+        let mut b = Budget::new();
+        let levels = Levels::new(&mut b).unwrap();
+        let names = Names::new(&mut b).unwrap();
+        let mut store = Expressions::default();
+        let mut root = store
+            .append(ExprKind::Bound(0), &levels, &names, &mut b)
+            .unwrap();
+        for _ in 0..64 {
+            store
+                .append(ExprKind::Bound(1), &levels, &names, &mut b)
+                .unwrap();
+            root = store
+                .append(ExprKind::App(root, root), &levels, &names, &mut b)
+                .unwrap();
+        }
+        let original = root;
+        let before = b.snapshot();
+        let spare = MANAGED_LIVE_BYTES - before.live_capacity_bytes;
+        b.reserve(spare).unwrap();
+        store
+            .compact_suffix(0, |_| panic!("no scratch space"), &mut b)
+            .unwrap();
+        b.release(spare).unwrap();
+
+        // Enough to allocate the mark table and begin tracing, too little
+        // to trace the whole chain. Relocation must not have started.
+        b.charge_work(WORK_CHARGED - b.snapshot().work_charged - 64)
+            .unwrap();
+        let mut visits = 0;
+        let result = store.compact_suffix(
+            0,
+            |visit| {
+                visits += 1;
+                visit(&mut root);
+            },
+            &mut b,
+        );
+        assert_eq!(result, Err(ResourceError::Work));
+        assert_eq!(visits, 1);
+        assert_eq!(root, original);
+        assert_eq!(store.len(), 129);
+        assert_eq!(b.snapshot().live_capacity_bytes, before.live_capacity_bytes);
+    }
+
+    #[test]
     fn sliding_matches_building_only_survivors() {
         // Start and finish at every offset in an operand block. Include
         // sharing, duplicate roots and edges across the pinned boundary.

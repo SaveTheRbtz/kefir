@@ -272,7 +272,7 @@ fn walk<R: Rule, const SLOTS: usize>(
     let filter = alpha && !R::SEMANTIC_SORTS;
     // C1 is evidence about original checked operands, not a normal-form
     // certificate. Resolve both kinds before the existing identity authority;
-    // fingerprint misses abandon only this route. No scratch survives a call.
+    // fingerprint misses abandon only this route. No membership survives a walk.
     if alpha {
         let prefix = (|| -> Result<bool, HeadError> {
             budget.charge_work(1)?;

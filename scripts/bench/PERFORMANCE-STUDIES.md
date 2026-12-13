@@ -377,6 +377,8 @@ All eight runs accepted 747,561 declarations. Work fell from 28,646,985,160 to 2
 
 Both versions used about one logical CPU during the first ten seconds, with a paired difference of 0.000 [−0.002, +0.002]. During seconds 20–30 they used 21.26 → 21.47, a difference of +0.20 [−0.39, +0.79]. We linearly interpolated cumulative process CPU time from the first sample, with gaps up to 434 ms. Growing the array more cheaply left the long initial period of serial work in place.
 
+**How many generated rows were live?** Chunked storage passed the old growth boundary and later reached capacity for 2³² rows. The [expression lifetime study](PERFORMANCE-LIFETIMES.md) traces a full GRH failure to one declaration, tests reachability at different points in the checker, and compares the cost of collecting expressions, binding histories and universe levels. It includes the complete 278-export regression series and the separate Windows controls.
+
 ### Move the expense to another proof
 
 An instruction profile placed `Nat.cast_add` among the most expensive declarations on a 32 MiB CSLib prefix. Its own checking took 5,538 kernel steps. Was the proof unusually expensive, or had previous proofs filled a table? The distinction matters. Optimizing the proof could make a different declaration pay for exactly the same resize.

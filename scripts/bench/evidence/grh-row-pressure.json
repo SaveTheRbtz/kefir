@@ -1,0 +1,325 @@
+{
+  "growth": {
+    "observation_utc": "2026-12-12T23:52:31.1076158Z",
+    "state": "running-full-grh",
+    "checker_sha256": "e1fc25fdab8aa3db13b18fecc5eb06517b5224e7475f726b75b42c606eb8bf0d",
+    "source_archive_sha256": "408B032B5AC7AF1D4FB33AF6E2E36949BF381247E7402833045913A5C7F8F099",
+    "manifest_id": "355287f8427c",
+    "trace_sha256_at_observation": "fd0d8caf3b59c6cf0d5d93b1fbf217f1f465fabb5c83394d20c10f07baf3ff39",
+    "growth_events": 65,
+    "crossing": [
+      "rows before=2146435072 after=2147483648 length=2146435072 declaration=1468418 budget=Snapshot { work_charged: 1858068858998, live_capacity_bytes: 38843660823, peak_live_capacity_bytes: 43436873246 }",
+      "rows before=2147483648 after=2148532224 length=2147483648 declaration=1468418 budget=Snapshot { work_charged: 1858161574131, live_capacity_bytes: 38860435127, peak_live_capacity_bytes: 43436873246 }"
+    ],
+    "last": "rows before=4293918720 after=4294967296 length=4293918720 declaration=1468418 budget=Snapshot { work_charged: 2473328755614, live_capacity_bytes: 76027256151, peak_live_capacity_bytes: 76027256151 }",
+    "input_sha256": "5ea74b912147c5c93cc2b6d70cc727cf908df2f62ac6a20480a3fa02f6be244e",
+    "logical_processors": 24,
+    "profile_bytes": 103079215104,
+    "mode": "automatic workers, single pass, all declared axioms"
+  },
+  "snaps": [
+    {
+      "utc": "2026-12-12T23:25:19.9451733Z",
+      "elapsed": 3251.4095109,
+      "cpu": 8698.1875,
+      "thread_ticks": [
+        0,
+        29024843750
+      ],
+      "private": 55200911360,
+      "working_set": 52475912192,
+      "last": "rows before=2951741440 after=2952790016 length=2951741440 declaration=1468418 budget=Snapshot { work_charged: 2106330808960, live_capacity_bytes: 52803710519, peak_live_capacity_bytes: 52803710519 }"
+    },
+    {
+      "utc": "2026-12-12T23:26:48.0181762Z",
+      "elapsed": 3339.4835132,
+      "cpu": 8786.1875,
+      "thread_ticks": [
+        0,
+        29904687500
+      ],
+      "private": 56782102528,
+      "working_set": 54045921280,
+      "last": "rows before=3018850304 after=3019898880 length=3018850304 declaration=1468418 budget=Snapshot { work_charged: 2146913194060, live_capacity_bytes: 55488065335, peak_live_capacity_bytes: 56528299015 }"
+    },
+    {
+      "utc": "2026-12-12T23:33:44.6205638Z",
+      "elapsed": 3756.0849014,
+      "cpu": 9202.046875,
+      "thread_ticks": [
+        0,
+        34063437500
+      ],
+      "private": 63622217728,
+      "working_set": 61444571136,
+      "last": "rows before=3488612352 after=3489660928 length=3488612352 declaration=1468418 budget=Snapshot { work_charged: 2230687705572, live_capacity_bytes: 63139524695, peak_live_capacity_bytes: 63139524695 }"
+    },
+    {
+      "utc": "2026-12-12T23:38:51.5105643Z",
+      "elapsed": 4062.9759015,
+      "cpu": 9508.5,
+      "thread_ticks": [
+        0,
+        37127968750
+      ],
+      "private": 66950606848,
+      "working_set": 65019691008,
+      "last": "rows before=3689938944 after=3690987520 length=3689938944 declaration=1468418 budget=Snapshot { work_charged: 2298623285640, live_capacity_bytes: 66361023639, peak_live_capacity_bytes: 66361023639 }"
+    },
+    {
+      "utc": "2026-12-12T23:40:08.9765660Z",
+      "elapsed": 4140.4419037,
+      "cpu": 9585.890625,
+      "thread_ticks": [
+        0,
+        37901875000
+      ],
+      "private": 67590967296,
+      "working_set": 65696514048,
+      "last": "rows before=3689938944 after=3690987520 length=3689938944 declaration=1468418 budget=Snapshot { work_charged: 2298623285640, live_capacity_bytes: 66361023639, peak_live_capacity_bytes: 66361023639 }"
+    },
+    {
+      "utc": "2026-12-12T23:42:42.0445803Z",
+      "elapsed": 4293.5099178,
+      "cpu": 9738.515625,
+      "thread_ticks": [
+        0,
+        39428125000
+      ],
+      "private": 68900573184,
+      "working_set": 67106684928,
+      "last": "rows before=3824156672 after=3825205248 length=3824156672 declaration=1468418 budget=Snapshot { work_charged: 2367212063722, live_capacity_bytes: 68510616151, peak_live_capacity_bytes: 68510616151 }"
+    },
+    {
+      "utc": "2026-12-12T23:48:09.7925804Z",
+      "elapsed": 4621.2579190999995,
+      "cpu": 10065.84375,
+      "thread_ticks": [
+        0,
+        42701406250
+      ],
+      "private": 72382353408,
+      "working_set": 70858096640,
+      "last": "rows before=4025483264 after=4026531840 length=4025483264 declaration=1468418 budget=Snapshot { work_charged: 2425067387540, live_capacity_bytes: 71731966199, peak_live_capacity_bytes: 71731966199 }"
+    },
+    {
+      "utc": "2026-12-12T23:51:15.4146153Z",
+      "elapsed": 4806.8799527,
+      "cpu": 10250.3125,
+      "thread_ticks": [
+        0,
+        44546093750
+      ],
+      "private": 75777982464,
+      "working_set": 74543972352,
+      "last": "rows before=4226809856 after=4227858432 length=4226809856 declaration=1468418 budget=Snapshot { work_charged: 2466799598967, live_capacity_bytes: 74953187127, peak_live_capacity_bytes: 74953187127 }"
+    },
+    {
+      "utc": "2026-12-12T23:52:21.9206152Z",
+      "elapsed": 4873.3859526999995,
+      "cpu": 10316.296875,
+      "thread_ticks": [
+        0,
+        45205937500
+      ],
+      "private": 668844032,
+      "working_set": 630591488,
+      "last": "rows before=4293918720 after=4294967296 length=4293918720 declaration=1468418 budget=Snapshot { work_charged: 2473328755614, live_capacity_bytes: 76027256151, peak_live_capacity_bytes: 76027256151 }"
+    }
+  ],
+  "replay": {
+    "utc": "2026-12-12T23:54:08.5046152Z",
+    "read_bytes": 66395945932,
+    "input_bytes": 61570595788,
+    "private": 1972957184,
+    "threads": 2,
+    "cpu": 10422.296875,
+    "last": "rows before=66060288 after=67108864 length=66060288 declaration=212801 budget=Snapshot { work_charged: 12325809222, live_capacity_bytes: 1559922171, peak_live_capacity_bytes: 1937318643 }"
+  },
+  "profile": [
+    {
+      "begin_utc": "2026-12-12T23:32:00.1165643Z",
+      "end_utc": "2026-12-12T23:32:06.7055673Z",
+      "interval_s": 6.589003,
+      "process_user_s": 5.765625,
+      "process_kernel_s": 0.71875,
+      "process_faults": 1218182,
+      "samples": 5382,
+      "repair": 5233,
+      "activate": 746,
+      "resize": 725,
+      "lost": 0,
+      "pid_filtered_csv_sha256": "217131b0a45977b8c65025fe735c671a6e6a10ee7aa046ef8e677e89901f3280"
+    },
+    {
+      "begin_utc": "2026-12-12T23:33:48.4775639Z",
+      "end_utc": "2026-12-12T23:33:55.0435642Z",
+      "interval_s": 6.566001,
+      "process_user_s": 5.75,
+      "process_kernel_s": 0.8125,
+      "process_faults": 1220594,
+      "samples": 5383,
+      "repair": 5232,
+      "activate": 768,
+      "resize": 757,
+      "lost": 0,
+      "pid_filtered_csv_sha256": "097ac1ec1f39a1ee6e319f4f4e35aa2e08b74364a683a17a581133632aadbf70"
+    },
+    {
+      "begin_utc": "2026-12-12T23:40:23.5385830Z",
+      "end_utc": "2026-12-12T23:40:29.0895804Z",
+      "interval_s": 5.550997,
+      "process_user_s": 3.109375,
+      "process_kernel_s": 2.453125,
+      "process_faults": 4162899,
+      "samples": 4379,
+      "repair": 4235,
+      "activate": 2392,
+      "resize": 2354,
+      "lost": 0,
+      "pid_filtered_csv_sha256": "f631ddc6c9912872c75db6013e7cf825446eae04fbacb601c82ef818c835baae"
+    },
+    {
+      "begin_utc": "2026-12-12T23:40:45.9835803Z",
+      "end_utc": "2026-12-12T23:40:51.5435803Z",
+      "interval_s": 5.56,
+      "process_user_s": 3.125,
+      "process_kernel_s": 2.390625,
+      "process_faults": 4031805,
+      "samples": 4378,
+      "repair": 4230,
+      "activate": 2382,
+      "resize": 2336,
+      "lost": 0,
+      "pid_filtered_csv_sha256": "25062668852967468b1acc1a174007dddbdba48543c9b64f5d664d6f8f71ac36"
+    }
+  ],
+  "terminal": {
+    "checker": {
+      "manifest": "355287f8427c6f2af602f8c00cfdd8a33f7dc0bb72f4ebafc8a9c7710f3e2ae1",
+      "sha256": "E1FC25FDAB8AA3DB13B18FECC5EB06517B5224E7475F726B75B42C606EB8BF0D",
+      "input_sha256": "5ea74b912147c5c93cc2b6d70cc727cf908df2f62ac6a20480a3fa02f6be244e",
+      "input_bytes": 61570595788,
+      "start": "2026-12-12T22:31:08.5376625Z",
+      "flags": "--single-pass --axiom-policy=allow-all-declared-axioms",
+      "cpu_seconds": 11849.703125,
+      "elapsed_seconds": 6410.7624316,
+      "max_private_sampled": 76183003136,
+      "report": {
+        "protocol": "kefir-result-1",
+        "outcome": "decline",
+        "code": "resource.storage",
+        "specification": "sha256:3cc1ab94688133ccca1e3115314337dcb4f9c151670868e695e9c4e7b2b171c5",
+        "build": "sha256:3dfbc11c5d291acce9cf2150c2265fc11644679204c65460a786c156a8ff3000",
+        "resource_profile": "sha256:2938878e90300054cc046bf50b857dfa6e6d6cb48dd6905c2f901b4f5e4a7a83",
+        "checked_declarations": "533000",
+        "accounting": {
+          "input_bytes": "17007858948",
+          "records": "302853695",
+          "work_charged": "508146981447",
+          "peak_live_capacity_bytes": "73752943203"
+        },
+        "declaration_kind": "thm",
+        "location": {
+          "record": "302853695",
+          "declaration": "533001"
+        },
+        "detail": "not_requested"
+      },
+      "exit": 2,
+      "baseline_receipt_sha256": "F0938091D99207BD48A3F7BFB8105999A3679D3546B4619A481131FD43D4E6F4",
+      "baseline_public_code": "resource.storage",
+      "baseline_public_declaration": "829257",
+      "same_public_outcome": false
+    },
+    "receipt_sha256": "432FF907F7910FA9D7484B44B7FD29EECEBB9CF5A283926B4938A3628F6C2F2A",
+    "trace_sha256": "ADB65801D8966EB8641A153CF475845DE993561E016F5AA81554CA93F5B4A852",
+    "events": 130,
+    "ends": [
+      "rows before=4293918720 after=4294967296 length=4293918720 declaration=1468418 budget=Snapshot { work_charged: 2473328755614, live_capacity_bytes: 76027256151, peak_live_capacity_bytes: 76027256151 }",
+      "rows before=4293918720 after=4294967296 length=4293918720 declaration=533000 budget=Snapshot { work_charged: 508121224598, live_capacity_bytes: 73752423771, peak_live_capacity_bytes: 73752423771 }"
+    ],
+    "last": "rows before=4293918720 after=4294967296 length=4293918720 declaration=533000 budget=Snapshot { work_charged: 508121224598, live_capacity_bytes: 73752423771, peak_live_capacity_bytes: 73752423771 }",
+    "closure": {
+      "name": "GlobalTheory.ArcQ.isArcFr_eq_of_overBase",
+      "name_id": 4169925,
+      "ty": 298055602,
+      "value": 298136351,
+      "read_upto": 17007858948,
+      "first_id": 298136320,
+      "last_id": 298136351,
+      "terms": 32,
+      "next_expression_offset": 17007859032,
+      "total_rows_before_growth": 4293918720,
+      "minimum_generated": 3995782368,
+      "index_sha256": "1F15988861D75B35789C0463BB3B27B84E0B3F95AE2D4E83353D62F49534AB86",
+      "derived_index": {
+        "root": 533000,
+        "offset": 17007858855,
+        "index": "7C8106B654B7931B75B55A391B30DC642FB67F1EA5B153C6AB96384D3BC5BC41"
+      },
+      "extractor_sha256": "89075D6AF8B47B8D143E56220A27624227755FC7BF44443B9402328A8BBF2595",
+      "dense": {
+        "metrics": {
+          "bvar_syntax_unique_nodes_by_index": {},
+          "declaration_rows": 89847,
+          "direct_referenced_names": 0,
+          "expression_rows": 19143381,
+          "level_rows": 7553,
+          "name_rows": 607073,
+          "raw_bytes_upper_for_dense_export": 1094697525
+        },
+        "export_info": {
+          "bytes": 1069088596,
+          "records": 19847855,
+          "target_proof_dense": 19143380,
+          "target_type_dense": 19062631,
+          "target_wire_name_dense": 606983
+        },
+        "sha": "C7594750486651FEEAFEEAD6EA7706C6871B50465923BF39188FCC22DF608FC9"
+      },
+      "negative": {
+        "sha": "25F5DDB39BD2EC2D7F5836236A14356DEE5D6AD4CD85A421FAE0ECEEB7248633",
+        "size": 1069088596
+      }
+    }
+  },
+  "head_only_full": {
+    "manifest": "5a4c06c6db687679c9dd77fc8a5ee82759bd03656920fd1c18ad9733dd90dbc7",
+    "sha256": "D07724E5B4292191EEB011056547105CBC0C33D2C81F98535874B8AFDEA33E65",
+    "input_sha256": "5ea74b912147c5c93cc2b6d70cc727cf908df2f62ac6a20480a3fa02f6be244e",
+    "input_bytes": 61570595788,
+    "start": "2026-12-13T01:52:01.3556252Z",
+    "flags": "--single-pass --axiom-policy=allow-all-declared-axioms",
+    "cpu_seconds": 11972.65625,
+    "elapsed_seconds": 6584.5218791,
+    "max_private_sampled": 76198944768,
+    "report": {
+      "protocol": "kefir-result-1",
+      "outcome": "decline",
+      "code": "resource.storage",
+      "specification": "sha256:b3b03d2f9914c5c8f51263edbdd596f48573fd61d1084217e2d0c1b53817134f",
+      "build": "sha256:14287944bcc75330100d46c0d6a05db5f8e21c13973e8ecc1d93b0b14c102d09",
+      "resource_profile": "sha256:2938878e90300054cc046bf50b857dfa6e6d6cb48dd6905c2f901b4f5e4a7a83",
+      "checked_declarations": "533000",
+      "accounting": {
+        "input_bytes": "17007858948",
+        "records": "302853695",
+        "work_charged": "508146981447",
+        "peak_live_capacity_bytes": "73752943203"
+      },
+      "declaration_kind": "thm",
+      "location": {
+        "record": "302853695",
+        "declaration": "533001"
+      },
+      "detail": "not_requested"
+    },
+    "exit": 2,
+    "baseline_receipt_sha256": "F0938091D99207BD48A3F7BFB8105999A3679D3546B4619A481131FD43D4E6F4",
+    "baseline_public_code": "resource.storage",
+    "baseline_public_declaration": "829257",
+    "same_public_outcome": false,
+    "timing": "independent single candidate run, historical control"
+  }
+}

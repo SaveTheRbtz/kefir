@@ -1,0 +1,38 @@
+{
+  "sample_sha256": "1d5f51a60ff689d4bd1ca9c82ba0ed6fc3efbf1cc574e96a91ada646eaa8a1fb",
+  "csv_sha256": {
+    "stack-cycles.csv": "b765a2fdf57f49590e77424d9afa1c8bd888f0e18a27793a4cd4f73fd0b7f1d0"
+  },
+  "requested_hz": 173,
+  "event": "cycles:u",
+  "scope": "fresh Arena driver and children, user mode, leaf IP, all sampled periods",
+  "lost": 0,
+  "build": "f7f66deb74ff54f2d6d2b0ed83af749c8e22e26a9e79fa9ed57737383038ffae",
+  "run_id": "18f6bca095d64a23964a837633ab9265",
+  "accept": 162,
+  "reject": 116,
+  "elapsed_s": 163.27842825697735,
+  "child_cpu_s": 1138.918663,
+  "samples_by_symbol": {
+    "other": 10128,
+    "small_application": 26852,
+    "other_kefir": 15382,
+    "check_expr": 9714,
+    "eval": 10641,
+    "kernel_other": 73244,
+    "infer_inner": 23678,
+    "thunk_general": 19683,
+    "defeq_with": 5955
+  },
+  "total_period_by_symbol": {
+    "other": 113369519250,
+    "small_application": 300625072380,
+    "other_kefir": 174325568862,
+    "check_expr": 108628696886,
+    "eval": 119025283499,
+    "kernel_other": 819872354080,
+    "infer_inner": 264952910901,
+    "thunk_general": 220254320488,
+    "defeq_with": 66647633899
+  }
+}

@@ -162,3 +162,38 @@ impl Cache {
 crate::resource::charged::charged! {
     Entry => 44,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn forget_keys_and_results_before_reusing_slots() {
+        let older = Entry {
+            source: 10,
+            arguments: [12; LIMIT],
+            len: LIMIT as u8,
+            result: 13,
+            state: 2,
+        };
+        let mut seen = Entry { state: 1, ..older };
+        seen.arguments[LIMIT - 1] = 14;
+        let mut cache = Cache {
+            entries: vec![
+                older,
+                seen,
+                Entry {
+                    source: 14,
+                    ..older
+                },
+                Entry {
+                    result: 14,
+                    ..older
+                },
+            ],
+        };
+        cache.invalidate_since(14, &mut Budget::new()).unwrap();
+        assert_eq!(cache.entries[0].state, 2);
+        assert!(cache.entries[1..].iter().all(|e| e.state == 0));
+    }
+}
