@@ -1,5 +1,8 @@
 # Expression lifetime and performance in Kefir
 
+The [follow-up experiments](PERFORMANCE-REGIONS.md) test disabling mid-check
+collection, rewinding at comparison exits and retaining a single escaping row.
+
 The old GRH limit combined a temporary growth cost and a much larger lifetime problem. Chunking removed the temporary cost. The next full run reached capacity for 2³² expression rows and still declined for storage. To separate construction from liveness, count survivors at points where the checker can enumerate every root, then run the same checks with and without reclaiming the rest.
 
 On Linux, the [lifetime changes](#must-every-local-variable-keep-its-type-alive) cut peak RSS **85.38% [85.25, 85.50]** on dependent binders, **54.52% [54.22, 54.83]** on repeated substitutions and **91.08% [91.06, 91.10]** on a reduction-limit case. Those are generated controls. The [full Arena measurements](#how-much-did-arena-change) and the [Windows proof diagnostic](#did-the-declaration-fit) answer different questions.

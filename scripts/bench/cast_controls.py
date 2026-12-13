@@ -5,7 +5,7 @@ from pathlib import Path
 from runpy import run_path
 
 
-def generate(output, depth, count, *, reject=False):
+def generate(output, depth, count, *, reject=False, independent=False):
     if depth <= 0 or count <= 0:
         raise ValueError("expected positive depth and cast count")
     library = run_path(str(Path(__file__).resolve().parents[1] / "pgo" / "workload.py"))
@@ -16,7 +16,7 @@ def generate(output, depth, count, *, reject=False):
     export.declare("axiom", "Atom", ty)
     export.declare("axiom", "Other", ty)
     export.declare("axiom", "Witness", "Atom")
-    export.declare("axiom", "Cast", pi("x", ty, pi("y", "x", "Atom")))
+    export.declare("axiom", "Cast", pi("x", ty, pi("y", "Atom" if independent else "x", "Atom")))
     cast = export.lower("Cast")
     value = export.lower("Witness")
 
@@ -49,6 +49,8 @@ if __name__ == "__main__":
     parser.add_argument("count", type=int)
     parser.add_argument("output", type=Path)
     parser.add_argument("--reject", action="store_true")
+    parser.add_argument("--independent", action="store_true",
+                        help="keep the second domain fixed while checking the first argument")
     args = parser.parse_args()
     with args.output.open("x", encoding="utf-8", newline="\n") as stream:
-        generate(stream, args.depth, args.count, reject=args.reject)
+        generate(stream, args.depth, args.count, reject=args.reject, independent=args.independent)

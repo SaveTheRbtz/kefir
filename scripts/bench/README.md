@@ -14,6 +14,8 @@ fields. A different memory limit requires its own matching reference.
 
 For choosing experiments, interpreting profiles and deciding whether a change
 improves a fresh full check, see the [performance engineering guide](PERFORMANCE.md).
+The [temporary expression study](PERFORMANCE-REGIONS.md) shows how to test
+reclamation on inputs that reach the collector and on the full suite.
 
 ```sh
 python3 scripts/bench/arena.py --checker target/pgo/kefir \

@@ -1,0 +1,5 @@
+variant,case,base_attempts,base_terms,base_heads,base_inference_growth,empty,free,sort,bound,trace,new_checkpoint
+leaf,fixed-128-2048,0,0,0,792576,0,0,0,0,0,0
+leaf,fixed-512-8192,0,0,0,12607488,0,12,0,0,0,12
+reply,fixed-128-2048,0,0,0,792576,0,0,0,0,0,0
+reply,fixed-512-8192,0,0,0,12607488,0,12,0,0,0,12
