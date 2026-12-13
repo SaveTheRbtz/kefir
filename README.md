@@ -17,9 +17,9 @@ Ryzen 9 5900X on Windows, PGO and fat LTO. Each workload lists fork `1f97d53` th
 | Workload | Revision | Result | Runs | Wall (s) | Instructions (T) | Peak (GiB) | Median (GiB) |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | Arena | 1f97d53 | 278/278 | 4 | 282.3 ± 5.5 | 3.688 ± 0.005 | 2.60 ± 0.07 | 1.48 ± 0.01 |
-| Arena | 376c695 | 278/278 | 4 | 48.0 ± 0.7 | 1.935 ± 0.001 | 12.78 ± 0.10 | 7.05 ± 0.37 |
+| Arena | dd418d0 | 278/278 | 1 | 46.7 | 1.924 | 9.68 | 5.44 |
 | NS | 1f97d53 | accept | 4 | 318.8 ± 3.7 | 2.203 ± 0.002 | 2.42 ± <0.01 | 1.33 ± <0.01 |
-| NS | 376c695 | accept | 4 | 37.3 ± 0.2 | 1.133 ± <0.001 | 10.52 ± 0.17 | 6.88 ± 0.08 |
+| NS | dd418d0 | accept | 1 | 36.4 | 1.128 | 8.69 | 4.89 |
 | GRH | 1f97d53 | pending | 0 | — | — | — | — |
 | GRH | 376c695 | timeout | 0 | ≥44,462 | — | — | — |
 
