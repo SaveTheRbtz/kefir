@@ -8,7 +8,7 @@
 use super::StoredExpression;
 use crate::resource::{Budget, ResourceError};
 
-const CHUNK: usize = 1 << 20;
+pub(super) const CHUNK: usize = 1 << 20;
 
 #[cfg(any(target_os = "linux", all(windows, target_pointer_width = "64")))]
 mod native;

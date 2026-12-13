@@ -29,6 +29,26 @@ pub(super) struct Cache {
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(size_of::<Cache>() == 24);
 impl Cache {
+    pub(super) fn invalidate_since(
+        &mut self,
+        floor: usize,
+        b: &mut Budget,
+    ) -> Result<(), ResourceError> {
+        b.charge_work(self.entries.len() as u64 * (LIMIT as u64 + 2))?;
+        for e in &mut self.entries {
+            if e.state != 0
+                && (e.source as usize >= floor
+                    || (e.state == 2 && e.result as usize >= floor)
+                    || e.arguments[..usize::from(e.len)]
+                        .iter()
+                        .any(|&id| id as usize >= floor))
+            {
+                *e = Entry::default();
+            }
+        }
+        Ok(())
+    }
+
     /// Caller has revalidated the rule and supplies the full fixed prefix in
     /// nearest-binder-first order. Fields and outer arguments are NOT consumed.
     /// The driver owns one immutable arena/frontier until retirement. Only closed

@@ -46,6 +46,44 @@ pub(crate) struct Machine {
 const _: () = assert!(size_of::<Machine>() == 136);
 
 impl Machine {
+    /// Between two advances without a child request. The caller has pinned
+    /// the older syntax, including any sources retained by shared caches.
+    #[cold]
+    pub(crate) fn compact(
+        &mut self,
+        expressions: &mut Expressions,
+        start: usize,
+        b: &mut Budget,
+    ) -> Result<(), ResourceError> {
+        if !matches!(self.pending, Pending::None) || self.failure.is_some() || self.complete {
+            return Err(ResourceError::Invariant);
+        }
+        let scratch = &mut self.scratch;
+        let roots = 1
+            + scratch.applications.len() as u64 * 3
+            + scratch.iota.len() as u64
+            + scratch.constructor_arguments.len() as u64;
+        b.charge_work(2 * roots)?;
+        expressions.compact_head(
+            start,
+            |visit| {
+                visit(&mut self.expression);
+                for a in &mut scratch.applications {
+                    visit(&mut a.original);
+                    visit(&mut a.function);
+                    visit(&mut a.argument);
+                }
+                for frame in &mut scratch.iota {
+                    visit(&mut frame.recursor);
+                }
+                for argument in &mut scratch.constructor_arguments {
+                    visit(argument);
+                }
+            },
+            b,
+        )
+    }
+
     /// Recognize the exact whole Bool consumer in this unchanged typed owner.
     /// A saved consumer is authenticated with its transported saturated major;
     /// its original argument is not itself reinterpreted as the visible family.

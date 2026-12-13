@@ -38,6 +38,26 @@ pub(crate) struct Cache {
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(size_of::<Cache>() == 88);
 impl Cache {
+    /// Only the result of a transported template contains a term handle.
+    /// Prefix keys also contain arguments from the running head.
+    pub(crate) fn pin_templates(
+        &mut self,
+        floor: usize,
+        b: &mut Budget,
+    ) -> Result<usize, ResourceError> {
+        b.charge_work(self.entries.len() as u64 + 1)?;
+        let end = self
+            .entries
+            .iter()
+            .filter(|e| e.hash != 0)
+            .map(|e| e.result as usize + 1)
+            .max()
+            .unwrap_or(0)
+            .max(floor);
+        self.prefixes.invalidate_since(end, b)?;
+        Ok(end)
+    }
+
     /// Raw completed beta reuse; the caller supplies the validated fixed prefix.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn reduce_rule_prefix(

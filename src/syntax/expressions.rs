@@ -5,6 +5,7 @@ use crate::resource::{Budget, ResourceError, STRUCTURE_DEPTH};
 use crate::syntax::levels::{LevelId, LevelNames, Levels, NameId};
 
 pub(crate) mod binding;
+mod compact;
 mod nodes;
 mod renumber;
 pub(crate) use renumber::Hint;
@@ -613,6 +614,8 @@ pub(crate) struct Watermark {
 }
 
 impl Expressions {
+    pub(crate) const CHUNK: usize = nodes::CHUNK;
+
     /// Optional diagnostics inspect immutable validated storage without touching
     /// semantic lookup events or fuel. This grants no scope or checking fact.
     #[cfg(feature = "introspection")]

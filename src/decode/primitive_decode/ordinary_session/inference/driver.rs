@@ -544,6 +544,10 @@ pub(super) fn run(
                 .or(root.as_mut())
                 .ok_or(ResourceError::Invariant)?;
             if let Owner::Head(owner, _) = &mut job.owner {
+                // Only this head and the two caches passed to it can acquire
+                // newly generated IDs before the next handoff. Every exit,
+                // including an error or a finite attempt, ends this interval.
+                let mut private_start = work.expressions.len();
                 let request = loop {
                     if let Some(request) = owner.candidate(work, scope, environment)? {
                         break request;
@@ -580,6 +584,23 @@ pub(super) fn run(
                         // scope. Observation may read staged types, but only committed
                         // metadata can have created this computation demand.
                         break 'advance Ok(Step::Need(Seed::Observation(request)));
+                    }
+                    let end = work.expressions.len();
+                    if end - private_start >= Expressions::CHUNK {
+                        // Suspended jobs, the origin and finite boundaries predate
+                        // the run. Locals and names are read-only, levels cannot
+                        // reference terms and the head cache is populated only on
+                        // completion. Pin both caches writable during advance.
+                        let floor = private_start.max(plans.pinned_end(work.budget)?);
+                        let floor = templates.pin_templates(floor, work.budget)?;
+                        owner.compact(work.expressions, floor, work.budget)?;
+                        // Revisit at most half a chunk of survivors. Even dense
+                        // runs must append that much again to trigger a scan.
+                        private_start = floor.max(
+                            work.expressions
+                                .len()
+                                .saturating_sub(Expressions::CHUNK / 2),
+                        );
                     }
                     if work.budget.snapshot().work_charged >= work.probe_deadline {
                         return Err(Stop::ProbeYield);

@@ -108,6 +108,21 @@ fn resolve_replacements(
 }
 
 impl Cache {
+    /// Pin all live keys, including first sightings and refused plans. Each
+    /// readable record refers only to its key's root or an older descendant.
+    /// Replay results and replacement handles are cleared before returning.
+    pub(crate) fn pinned_end(&self, b: &mut Budget) -> Result<usize, ResourceError> {
+        b.charge_work(self.entries.len() as u64 + 1)?;
+        debug_assert!(self.workspace.is_empty() && self.scan.is_empty());
+        Ok(self
+            .entries
+            .iter()
+            .filter(|e| e.state != 0)
+            .map(|e| e.root as usize + 1)
+            .max()
+            .unwrap_or(0))
+    }
+
     /// Only the plan table and record store consume session cache admission.
     /// Per-call scan/workspace capacity is charged to the ordinary budget.
     fn bytes(&self) -> usize {
