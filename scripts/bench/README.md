@@ -550,6 +550,18 @@ python3 -B scripts/bench/timeline.py render target/proof-before
 
 Use a fresh directory for each capture. Append `--case std` to the recording command for a short check. The command accepts the single-run options from [arena.py](arena.py), including repeated `--allocator-env` options. It records just that command and its descendants. Linux perf needs permission to sample context switches and the user CPU clock. Keep symbols in the optimized executable and leave it in place until rendering finishes. Kernel symbol restrictions can hide wait sites. Keep raw traces local, as they can include paths and addresses.
 
+### Which loads coincide with a busy interval?
+
+On Intel hosts with the `mem_load_retired.l3_miss` event, append `--l3-miss-period 65537` to the Linux recording command. This example samples every 65,537th qualifying user load. Select **L3 misses** in the viewer to keep the export, thread and time selection fixed while switching the dots, histograms and location list. Each histogram scales to its own busiest bin in this mode. Hover a dot for its CPU, symbol and offset. Keep the same executable for disassembly. Other machines may require a different event.
+
+The [perf precision modifier](https://man7.org/linux/man-pages/man1/perf-list.1.html#EVENT_MODIFIERS) `pp` requests zero skid. Verify the instruction at the reported offset. Disable the call chain on just this event. In a calibration capture, the first stack frame pointed at the test at `small_application+0x8f4` while the event IP pointed at the load at `+0x8f1`. The viewer uses the event IP and keeps CPU-clock and wait stacks separate.
+
+Check `throttle_events` in the summary. This is a recording-wide count for all event types, including the runner. A missing count means the installed perf did not report usable statistics. Even the clock alone can trigger throttling. Choose a period using a separate event count and CPU time, increase it if necessary, and check the sample totals against those counters. Treat dots as locations to investigate. Never infer stall time, bandwidth or exact event counts by multiplying by the period.
+
+In [two traces](evidence/timeline-loads.csv) of Std, Init and Reachability on the i5-10210U, a sequence-table load in `small_application` accounted for 136 of 1,883 L3 miss samples in the control and 139 of 1,877 in the experiment. The second build treated an empty bucket as a zero tag and compared the tag once. Disassembly confirmed that the separate emptiness branch disappeared. The load remained. On Std the control produced 1,101 samples against about 1,716 expected from separate counters and the period. Both recordings reported throttling.
+
+Use [four separate counter pairs](evidence/timeline-bucket.csv) per file to check the hypothesis. In order AB, BA, BA, AB, with B the single tag comparison, branch misses fell 0.89% [0.75%, 1.03%] on Std and 1.07% [0.63%, 1.50%] on Init. User instructions rose 0.097% [0.095%, 0.098%] and 0.120% [0.115%, 0.125%]. L3 misses changed by −0.09% [−1.14%, +0.97%] and +0.04% [−1.34%, +1.43%]. Elapsed time with counters changed by −1.34% [−3.43%, +0.81%] and −0.10% [−3.96%, +3.91%]. Intervals use paired log ratios and Student's t at 95%. Keep the common lookup until there is stronger evidence that a specialization saves time.
+
 ### Which declaration kept a thread busy?
 
 If a gap points to a worker, repeat the recording on that export using the optional `introspection` build on 64-bit Linux. Use the same features, allocator and thread policy as the original recording. For example, the native synthetic PGO experiment uses

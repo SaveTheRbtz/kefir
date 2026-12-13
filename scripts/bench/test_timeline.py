@@ -68,6 +68,20 @@ class Timeline(unittest.TestCase):
         self.assertEqual(big["sites"], {"inside": 1})
         self.assertEqual((small["shortfall_s"], small["samples"]), (.15, 0))
 
+    def test_precise_load_keeps_leaf_offset_separate_from_cpu_samples(self):
+        load = """\
+      8/9       [000] 900.225000000: mem_load_retired.l3_miss/period=2053,call-graph=no/upp:   00000000000a0010 memcpy+0x10
+"""
+        raw = self.raw.replace("      8/9       [000] 900.250", load+"      8/9       [000] 900.250")
+        stats = summarize(self.decode(raw.replace("::compare\n", "::compare+0x56\n")))
+        self.assertEqual(stats["load_period"], 2053)
+        self.assertEqual(stats["top_load_locations"], {"memcpy+0x10": 1})
+        self.assertEqual(stats["top_sample_locations"], {"kefir::check::environment::kernel::defeq::compare": 1})
+        with self.assertRaisesRegex(ValueError, "sampling period"):
+            self.decode(raw.replace(load, load + load.replace("2053", "4093")))
+        with self.assertRaisesRegex(ValueError, "unrecognized load"):
+            self.decode(raw.replace(",call-graph=no", ""))
+
     def test_attempt_excludes_preemption_and_matches_thread(self):
         row = self.report["results"][0]
         line = "PROOF_SPAN 9 900150000000 900500000000 Frozen 14 73 403 false test.δ x"

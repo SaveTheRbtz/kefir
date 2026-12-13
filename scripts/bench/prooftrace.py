@@ -8,6 +8,7 @@ from collections import Counter, defaultdict
 import base64
 import gzip
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -57,6 +58,9 @@ class Trace:
         self.threads = []
         self.spans = []
         self.samples = []
+        self.load_samples = []
+        self.load_period = None
+        self.throttles = None
         self.attempts = []
         self.details = {"": 0}
         self.errors = Counter()
@@ -94,6 +98,8 @@ class Trace:
         return dict(cores=self.cores, duration=self.duration, source=self.source, binary=self.binary,
                     cases=cases, threads=self.threads, spans=sorted(self.spans),
                     samples=sorted(self.samples), details=list(self.details),
+                    load_samples=sorted(self.load_samples), load_period=self.load_period,
+                    throttle_events=self.throttles,
                     attempts=sorted(self.attempts))
 
 
@@ -135,6 +141,9 @@ def attempts(trace, origin):
 
 HEADER = re.compile(r"^\s*(\d+)/\s*(\d+)\s+\[(\d+)\]\s+(\d+)\.(\d{9}):\s+(.*)")
 FORK = re.compile(r"PERF_RECORD_FORK\((\d+):(\d+)\):\((\d+):(\d+)\)")
+LOAD = re.compile(r"mem_load_retired\.l3_miss/period=(\d+),call-graph=no/upp:"
+                  r"\s+[0-9a-fA-F]+(?:\s+(.+))?")
+OFFSET = re.compile(r"\+0x[0-9a-fA-F]+$")
 
 
 def records(lines):
@@ -180,10 +189,23 @@ def linux(trace, start, lines):
         if key not in trace.live:
             continue  # e.g. the Python child before exec
         i = trace.live[key]
-        if event.startswith("context-switches"):
+        if hit := LOAD.fullmatch(event):
+            period = int(hit[1])
+            if period <= 0 or trace.load_period not in (None, period):
+                raise ValueError("inconsistent load sampling period")
+            trace.load_period = period
+            # Use the sampled IP, including its offset. A stack frame
+            # could point at the next instruction or a caller in Kefir.
+            site = hit[2] or "[unknown]"
+            detail = trace.details.setdefault(site, len(trace.details))
+            trace.load_samples.append([t, i, cpu, phase(site), detail])
+        elif event.startswith("mem_load_retired.l3_miss"):
+            raise ValueError(f"unrecognized load sample {event}")
+        elif event.startswith("context-switches"):
+            frames = [OFFSET.sub("", f) for f in frames]
             stack[i] = (cpu, frames)
         elif event.startswith("cpu-clock"):
-            trace.sample(i, t, cpu, frames)
+            trace.sample(i, t, cpu, [OFFSET.sub("", f) for f in frames])
         elif event.startswith("PERF_RECORD_SWITCH IN"):
             if i not in stopped:
                 trace.errors["unmatched switch in"] += 1
@@ -221,13 +243,23 @@ def read_linux(directory):
     trace = Trace(report, cores, "Linux perf")
     command = [
         "perf", "script", "--ns", "--show-switch-events", "--show-task-events",
-        "--show-lost-events", "--no-inline", "-F", "pid,tid,cpu,time,event,ip,sym",
+        "--show-lost-events", "--no-inline", "-F", "pid,tid,cpu,time,event,ip,sym,symoff",
         "-i", str(directory / "perf.data"),
     ]
     with subprocess.Popen(command, stdout=subprocess.PIPE, text=True, errors="replace") as proc:
         linux(trace, report["monotonic_start"], proc.stdout)
     if proc.returncode:
         raise ValueError(f"perf script exited with {proc.returncode}")
+    # perf script does not print throttling in its normal text output.
+    # This aggregate includes all events and the runner, even when the
+    # timeline itself is filtered to just one export.
+    stats = subprocess.run(
+        ["perf", "report", "--stdio", "--stats", "-i", str(directory / "perf.data")],
+        env={**os.environ, "LC_ALL": "C"}, capture_output=True, text=True, errors="replace",
+    )
+    if not stats.returncode and "Aggregated stats:" in stats.stdout:
+        count = re.search(r"^\s*THROTTLE events:\s*(\d+)", stats.stdout, re.M)
+        trace.throttles = int(count[1]) if count else 0
     return trace
 
 
@@ -425,6 +457,11 @@ def summarize(data, child_cpu=None):
                         for k, v in sorted(by_role.items())},
         phase_samples=dict(Counter(point[3] for point in data["samples"])),
         top_sample_locations=dict(locations.most_common(12)),
+        load_period=data["load_period"],
+        throttle_events=data["throttle_events"],
+        load_samples=len(data["load_samples"]),
+        top_load_locations=dict(Counter(data["details"][s[-1]]
+                                        for s in data["load_samples"]).most_common(12)),
         largest_exports=exports[:12],
         long_attempts=len(data["attempts"]),
         attempt_shares_us=shares,

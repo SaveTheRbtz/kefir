@@ -20,6 +20,16 @@ def topology():
 
 
 def record(directory, args):
+    options = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    options.add_argument("--l3-miss-period", type=int)
+    opt, args = options.parse_known_args(args)
+    extra = []
+    if opt.l3_miss_period is not None:
+        if opt.l3_miss_period <= 0:
+            raise ValueError("L3 miss period must be positive")
+        # A stack's innermost frame can point past the load. Request the
+        # sample IP alone for this event, retaining stacks for switch-outs.
+        extra = ["-e", f"mem_load_retired.l3_miss/period={opt.l3_miss_period},call-graph=no/upp"]
     directory.mkdir(parents=True, exist_ok=False)
     (directory / "cores.json").write_text(json.dumps(topology()) + "\n")
     # Only the runner and descendants. A switch sample supplies a wait stack.
@@ -28,7 +38,7 @@ def record(directory, args):
         "perf", "record", "--clockid", "mono", "--switch-events", "--sample-cpu",
         "--no-buildid", "--no-buildid-cache", "-m", "512", "-g",
         "-e", "context-switches/period=1/", "-e", "cpu-clock/period=10000000/u",
-        "-o", str(directory / "perf.data"), "--",
+        *extra, "-o", str(directory / "perf.data"), "--",
         sys.executable, "-B", str(HERE / "arena.py"), *args, "--trace-pids",
         "--output", str(directory / "arena.json"),
     ]
