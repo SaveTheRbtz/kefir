@@ -136,26 +136,16 @@ struct SequenceKey(u32);
 const SEQUENCE_BITS: u32 = u32::BITS - 3 - u8::BITS;
 const SEQUENCE_HASH: u32 = (1 << SEQUENCE_BITS) - 1;
 const _: () = assert!(LOSSY_CAP <= 1 << SEQUENCE_BITS);
-/// An exact open-addressing table (linear probing) for the evaluation memo:
-/// call-by-need sharing must never be lost, or a DAG-shaped term re-evaluates
-/// shared subterms (measured: shared-subterm 13× with a lossy memo). It grows
-/// at half load, or three-quarter load from `MEMO_DENSE` slots, under the
-/// attempt storage budget; charges follow the logical size only. Resize
-/// reserves both logical buffers before allocation and retires the old logical
-/// charge only after in-place migration. No incomplete insertion supplies an
-/// evaluation result.
+/// Linear probing preserves call-by-need sharing. Losing an entry can
+/// re-evaluate an entire shared subterm. Each filled slot holds a complete
+/// packed key and a value. `NONE` in the value word marks a vacant slot.
 ///
-/// A slot packs the key and value into five words (dense-entry
-/// trial): expression slot, level instance with the read-key tag in its two
-/// high bits, the two read-key words, and the value. `NONE` in the value word
-/// marks a vacant slot. A key whose level instance needs more than 30 bits is
-/// never stored or found: the memo only shares, so skipping it loses no
-/// conclusion. Reset clears the finished attempt's logical table.
+/// The vector length counts all addressable buckets, including vacancies.
+/// Retained capacity outside that length is inaccessible and uncharged.
+/// Growth reserves both logical sizes until in-place migration completes.
 #[derive(Default)]
 struct Exact {
     slots: Vec<MemoSlot>,
-    spare: Vec<MemoSlot>,
-    size: usize,
     used: usize,
 }
 /// Evaluation memo key: expression slot, level instance, read-key tag and
@@ -178,8 +168,10 @@ struct MemoVacancy {
     index: usize,
     key: [u32; 4],
 }
+// Only the value marks a vacancy. A uniform byte pattern lets the
+// compiler initialize a whole range of buckets with a single fill.
 const MEMO_VACANT: MemoSlot = MemoSlot {
-    key: [0; 4],
+    key: [NONE; 4],
     val: NONE,
 };
 /// Level instances below this bound leave two bits for the read-key tag.

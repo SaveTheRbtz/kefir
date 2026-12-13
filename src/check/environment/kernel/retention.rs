@@ -531,5 +531,5 @@ impl GraphRetention {
 
 // Charged sizes (64-bit layout) of this module's stored types.
 crate::resource::charged::charged! {
-    Snapshot => 1888,
+    Snapshot => 1856,
 }
