@@ -41,7 +41,7 @@ impl SequenceKey {
             h.rotate_left(7).wrapping_mul(0x85eb_ca6b) ^ word
         });
         // A matching tag fixes the extent of the suffix in the producer's cell arena.
-        Self((hash & 0x1fff_ffff) | ((args.len() as u32 - 2) << 29))
+        Self((hash & SEQUENCE_HASH) | ((args.len() as u32 - 2) << 29))
     }
 }
 
@@ -991,6 +991,55 @@ impl<'e, 'w> Kernel<'e, 'w> {
 #[cfg(test)]
 mod sequence_tests {
     use super::*;
+
+    #[test]
+    fn sequence_stamps_preserve_every_epoch_and_arity() {
+        for n in 2..=8 {
+            let key = SequenceKey::new(u32::MAX, &[7; 8][..n]);
+            for g in 1..=u8::MAX {
+                let stamp = NonZeroU32::pack(NonZeroU32::new(g as u32).unwrap(), key);
+                assert_eq!(stamp.epoch(), g as u32);
+                assert_eq!(stamp.key().0, key.0);
+            }
+        }
+    }
+    #[test]
+    fn sequence_epoch_wrap_clears_retained_buckets() {
+        let mut index = Lossy::<SequenceKey, u32>::default();
+        let key = SequenceKey(LOSSY_START as u32);
+        let retained = LOSSY_START * 2;
+        index.size = retained;
+        index.slots.resize(retained, None);
+        let i = index.index(&key, retained);
+        assert_eq!(i, LOSSY_START);
+        index.slots[i] = Some((NonZeroU32::pack(index.generation, key), 7));
+        assert_eq!(index.get(&key), Some(&7));
+        for _ in 0..u8::MAX {
+            index.reset();
+            // Wrap after reusing only the low half of the buffer.
+            index.size = LOSSY_START;
+        }
+        index.size = retained;
+        assert_eq!(index.get(&key), None);
+        assert_eq!(index.generation, NonZeroU32::MIN);
+        assert!(index.slots[i].is_none());
+    }
+
+    #[test]
+    fn sequence_probe_cannot_confuse_length_and_epoch() {
+        let mut index = Lossy::<SequenceKey, u32> {
+            size: LOSSY_START,
+            ..Default::default()
+        };
+        index.slots.resize(LOSSY_START, None);
+        let two = SequenceKey(1);
+        let three = SequenceKey(1 | (1 << 29));
+        index.slots[1] = Some((NonZeroU32::pack(index.generation, two), 7));
+        assert_eq!(index.get(&two), Some(&7));
+        assert_eq!(index.get(&three), None);
+        index.next_generation();
+        assert_eq!(index.get(&two), None);
+    }
 
     #[test]
     fn candidate_requires_the_same_head_prefix_and_all_arguments() {

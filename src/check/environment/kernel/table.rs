@@ -37,7 +37,46 @@ fn hash_words<const N: usize>(words: [u32; N]) -> u64 {
         })
     }
 }
+/// Stored keys include a nonzero epoch. Before an epoch repeats the
+/// entire allocation is cleared, including any retained high buckets.
+pub(super) trait Stamp<K>: Copy + Eq {
+    const MAX_EPOCH: u32;
+    fn pack(epoch: NonZeroU32, key: K) -> Self;
+    fn epoch(self) -> u32;
+    fn key(self) -> K;
+}
+impl<K: Copy + Eq> Stamp<K> for (NonZeroU32, K) {
+    const MAX_EPOCH: u32 = u32::MAX;
+    fn pack(epoch: NonZeroU32, key: K) -> Self {
+        (epoch, key)
+    }
+    fn epoch(self) -> u32 {
+        self.0.get()
+    }
+    fn key(self) -> K {
+        self.1
+    }
+}
+// The argument sequence is rechecked in the cell arena. Its lookup
+// fingerprint leaves room for an eight-bit epoch in the same word.
+impl Stamp<SequenceKey> for NonZeroU32 {
+    const MAX_EPOCH: u32 = u8::MAX as u32;
+    fn pack(epoch: NonZeroU32, key: SequenceKey) -> Self {
+        debug_assert!(
+            epoch.get() <= Self::MAX_EPOCH && key.0 & (Self::MAX_EPOCH << SEQUENCE_BITS) == 0
+        );
+        NonZeroU32::new(epoch.get().rotate_left(SEQUENCE_BITS) | key.0)
+            .expect("rotating a nonzero epoch preserves a set bit")
+    }
+    fn epoch(self) -> u32 {
+        self.get() >> SEQUENCE_BITS & Self::MAX_EPOCH
+    }
+    fn key(self) -> SequenceKey {
+        SequenceKey(self.get() & !(Self::MAX_EPOCH << SEQUENCE_BITS))
+    }
+}
 impl LossyKey for EnvKey {
+    type Stamp = (NonZeroU32, Self);
     #[cfg(feature = "cache-stats")]
     fn cache<V>() -> crate::cache_stats::Cache {
         crate::cache_stats::Cache::Bindings
@@ -48,6 +87,7 @@ impl LossyKey for EnvKey {
     }
 }
 impl LossyKey for SequenceKey {
+    type Stamp = NonZeroU32;
     #[cfg(feature = "cache-stats")]
     fn cache<V>() -> crate::cache_stats::Cache {
         crate::cache_stats::Cache::Cells
@@ -58,6 +98,7 @@ impl LossyKey for SequenceKey {
     }
 }
 impl LossyKey for (u32, u32) {
+    type Stamp = (NonZeroU32, Self);
     #[cfg(feature = "cache-stats")]
     fn cache<V>() -> crate::cache_stats::Cache {
         crate::cache_stats::Cache::Equality
@@ -68,6 +109,7 @@ impl LossyKey for (u32, u32) {
     }
 }
 impl LossyKey for (u32, u32, u32) {
+    type Stamp = (NonZeroU32, Self);
     #[cfg(feature = "cache-stats")]
     fn cache<V>() -> crate::cache_stats::Cache {
         crate::cache_stats::Cache::Cells
@@ -78,6 +120,7 @@ impl LossyKey for (u32, u32, u32) {
     }
 }
 impl LossyKey for (u32, u32, u32, u32, u32, u32) {
+    type Stamp = (NonZeroU32, Self);
     #[cfg(feature = "cache-stats")]
     fn cache<V>() -> crate::cache_stats::Cache {
         if std::mem::size_of::<V>() == 0 {
@@ -92,6 +135,7 @@ impl LossyKey for (u32, u32, u32, u32, u32, u32) {
     }
 }
 impl LossyKey for (u32, u32, u32, u32, u32) {
+    type Stamp = (NonZeroU32, Self);
     #[cfg(feature = "cache-stats")]
     fn cache<V>() -> crate::cache_stats::Cache {
         crate::cache_stats::Cache::Values
@@ -117,11 +161,11 @@ impl<K: LossyKey, V: Copy> Default for Lossy<K, V> {
 }
 impl<K: LossyKey, V: Copy> Lossy<K, V>
 where
-    Option<(NonZeroU32, K, V)>: crate::resource::charged::Charged,
+    Option<(K::Stamp, V)>: crate::resource::charged::Charged,
 {
     // Charge the adopted packed bucket representation. Logical live slots,
     // rather than allocator slack kept across attempts, decide reservations.
-    pub(super) const SLOT: usize = crate::resource::charged::bytes::<Option<(NonZeroU32, K, V)>>();
+    pub(super) const SLOT: usize = crate::resource::charged::bytes::<Option<(K::Stamp, V)>>();
     #[inline]
     pub(super) fn index(&self, k: &K, size: usize) -> usize {
         Self::key_hash(k) & (size - 1)
@@ -153,7 +197,7 @@ where
             return None;
         }
         match &self.slots[hash & (self.size - 1)] {
-            Some((g, key, v)) if *g == self.generation && key == k => Some(v),
+            Some((stamp, v)) if *stamp == K::Stamp::pack(self.generation, *k) => Some(v),
             _ => None,
         }
     }
@@ -184,7 +228,11 @@ where
         self.off = false;
     }
     pub(super) fn next_generation(&mut self) {
-        if let Some(next) = NonZeroU32::new(self.generation.get().wrapping_add(1)) {
+        if let Some(next) = self
+            .generation
+            .checked_add(1)
+            .filter(|n| n.get() <= K::Stamp::MAX_EPOCH)
+        {
             self.generation = next;
         } else {
             // Before reusing epoch one, clear every physically held bucket.
@@ -211,7 +259,7 @@ where
     pub(super) fn bucket_vacant(&self, k: &K) -> bool {
         !self.off
             && (self.size == 0
-                || !matches!(self.slots[self.index(k, self.size)], Some((g, ..)) if g == self.generation))
+                || !matches!(self.slots[self.index(k, self.size)], Some((s, _)) if s.epoch() == self.generation.get()))
     }
     /// Insert, growing the logical table with its storage reserved first.
     #[inline(always)]
@@ -241,20 +289,22 @@ where
         let g = self.generation;
         debug_assert_eq!(hash, Self::key_hash(&k));
         let i = hash & (self.size - 1);
-        if !matches!(self.slots[i], Some((x, ..)) if x == g) {
+        if !matches!(self.slots[i], Some((x, _)) if x.epoch() == g.get()) {
             self.used += 1;
         }
         #[cfg(feature = "cache-stats")]
         {
-            let current = self.slots[i].as_ref().filter(|(old, ..)| *old == g);
-            if current.is_none_or(|(_, key, _)| key != &k) {
+            let current = self.slots[i]
+                .as_ref()
+                .filter(|(old, _)| old.epoch() == g.get());
+            if current.is_none_or(|(stamp, _)| stamp.key() != k) {
                 if current.is_some() {
                     K::cache::<V>().evict();
                 }
                 K::cache::<V>().admit(self.used, self.size, (self.size * Self::SLOT) as u64);
             }
         }
-        self.slots[i] = Some((g, k, v));
+        self.slots[i] = Some((K::Stamp::pack(g, k), v));
         Ok(())
     }
     #[cold]
@@ -277,11 +327,11 @@ where
             let g = self.generation;
             let (low, high) = self.slots[..grown].split_at_mut(self.size);
             for (row, up) in low.iter_mut().zip(high.iter_mut()) {
-                if let Some((entry, key, _)) = row
-                    && *entry == g
-                    && Self::key_hash(key) & self.size != 0
+                if let Some((entry, _)) = row
+                    && entry.epoch() == g.get()
+                    && Self::key_hash(&entry.key()) & self.size != 0
                 {
-                    debug_assert!(!matches!(up, Some((e, ..)) if *e == g));
+                    debug_assert!(!matches!(up, Some((e, _)) if e.epoch() == g.get()));
                     *up = row.take();
                 }
             }

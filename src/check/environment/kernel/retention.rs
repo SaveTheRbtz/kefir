@@ -262,14 +262,14 @@ where
 }
 fn index_charge<K: LossyKey, V: Copy>(index: &Lossy<K, V>) -> usize
 where
-    Option<(NonZeroU32, K, V)>: crate::resource::charged::Charged,
+    Option<(K::Stamp, V)>: crate::resource::charged::Charged,
 {
     index.size * Lossy::<K, V>::SLOT
 }
 
 fn drop_lossy<K: LossyKey, V: Copy>(k: &mut Kernel<'_, '_>, values: Lossy<K, V>) -> R<()>
 where
-    Option<(NonZeroU32, K, V)>: crate::resource::charged::Charged,
+    Option<(K::Stamp, V)>: crate::resource::charged::Charged,
 {
     let bytes = index_charge(&values);
     drop(values);

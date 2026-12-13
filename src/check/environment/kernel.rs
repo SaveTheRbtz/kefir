@@ -77,11 +77,11 @@ type ValueKey = (u32, u32, u32, u32, u32);
 /// charged logical size and scoped entries. It doubles under load; only that size decides placement, growth and
 /// charges, so behaviour never depends on capacity kept from an earlier
 /// attempt. Physical slots are reused when they exist.
-struct Lossy<K, V> {
-    slots: Vec<Option<(NonZeroU32, K, V)>>,
+struct Lossy<K: LossyKey, V> {
+    slots: Vec<Option<(K::Stamp, V)>>,
     /// Empty compatibility buffer: keep the existing owner layout and charge.
     /// In-place growth uses only `slots`; wrap and held-capacity checks cover both.
-    spare: Vec<Option<(NonZeroU32, K, V)>>,
+    spare: Vec<Option<(K::Stamp, V)>>,
     /// Logical size: zero (nothing inserted yet) or a power of two.
     size: usize,
     used: usize,
@@ -108,7 +108,7 @@ trait Resettable {
 }
 impl<K: LossyKey, V: Copy> Resettable for Lossy<K, V>
 where
-    Option<(NonZeroU32, K, V)>: crate::resource::charged::Charged,
+    Option<(K::Stamp, V)>: crate::resource::charged::Charged,
 {
     fn reset_table(&mut self) {
         self.reset();
@@ -116,6 +116,7 @@ where
 }
 /// Lossy table hashes select a bucket. A hit still compares the entire key.
 trait LossyKey: Copy + Eq {
+    type Stamp: Stamp<Self>;
     #[cfg(feature = "cache-stats")]
     fn cache<V>() -> crate::cache_stats::Cache;
     fn mix(&self) -> u64;
@@ -130,6 +131,11 @@ struct EnvKey {
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct SequenceKey(u32);
+// The top three bits fix the length, the lowest 21 are the fingerprint.
+// Every bit that can address a bucket survives, including during growth.
+const SEQUENCE_BITS: u32 = u32::BITS - 3 - u8::BITS;
+const SEQUENCE_HASH: u32 = (1 << SEQUENCE_BITS) - 1;
+const _: () = assert!(LOSSY_CAP <= 1 << SEQUENCE_BITS);
 /// An exact open-addressing table (linear probing) for the evaluation memo:
 /// call-by-need sharing must never be lost, or a DAG-shaped term re-evaluates
 /// shared subterms (measured: shared-subterm 13× with a lossy memo). It grows
@@ -1164,7 +1170,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
         }
         fn lossy<K: LossyKey, V: Copy>(t: &mut Lossy<K, V>) -> Lossy<K, V>
         where
-            Option<(NonZeroU32, K, V)>: crate::resource::charged::Charged,
+            Option<(K::Stamp, V)>: crate::resource::charged::Charged,
         {
             let t = std::mem::take(t);
             if t.held() <= 2 * RETAIN {
@@ -1762,13 +1768,13 @@ crate::resource::charged::charged! {
     Cell => 16,
     Meta => 12,
     Val => 20,
-    Option<(NonZeroU32, (u32, u32, u32, u32, u32, u32), u32)> => 32,
-    Option<(NonZeroU32, (u32, u32, u32, u32, u32, u32), ())> => 28,
-    Option<(NonZeroU32, (u32, u32, u32), u32)> => 20,
-    Option<(NonZeroU32, SequenceKey, u32)> => 12,
-    Option<(NonZeroU32, (u32, u32, u32, u32, u32), u32)> => 28,
-    Option<(NonZeroU32, (u32, u32), ())> => 12,
-    Option<(NonZeroU32, EnvKey, u32)> => 16,
+    Option<((NonZeroU32, (u32, u32, u32, u32, u32, u32)), u32)> => 32,
+    Option<((NonZeroU32, (u32, u32, u32, u32, u32, u32)), ())> => 28,
+    Option<((NonZeroU32, (u32, u32, u32)), u32)> => 20,
+    Option<(NonZeroU32, u32)> => 8,
+    Option<((NonZeroU32, (u32, u32, u32, u32, u32)), u32)> => 28,
+    Option<((NonZeroU32, (u32, u32)), ())> => 12,
+    Option<((NonZeroU32, EnvKey), u32)> => 16,
     CInfo<'_> => 152,
     MemoSlot => 20,
 }
