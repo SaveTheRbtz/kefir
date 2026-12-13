@@ -901,6 +901,16 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     }
     /// Replay the cells strictly after `base` (up to the tip) onto `acc`.
     pub(super) fn replay_from(&mut self, mut acc: u32, spine: u32, base: u32) -> R<u32> {
+        // Inspect the entire suffix before acting on it. A projection or
+        // overflow needs the original sequence of applications and selections.
+        let mut slots = [0; SMALL_SPINE];
+        if let Some(args) = self.cells.short_arguments(spine, base, &mut slots) {
+            return if args.is_empty() {
+                Ok(acc)
+            } else {
+                self.apply_many(acc, args)
+            };
+        }
         let mut items = self.spine_items_from(spine, base)?;
         let result = (|| {
             let mut start = 0;

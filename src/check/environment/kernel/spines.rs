@@ -122,6 +122,29 @@ impl Spines {
         }
     }
 
+    /// Collect the arguments after `base`, in application order. Follow
+    /// the links even for packed arguments. A suffix can span several
+    /// allocations and may start just after a projection.
+    #[inline]
+    pub(super) fn short_arguments<'a>(
+        &self,
+        mut tip: u32,
+        base: u32,
+        slots: &'a mut [u32; SMALL_SPINE],
+    ) -> Option<&'a [u32]> {
+        let mut start = slots.len();
+        while tip != base {
+            start = start.checked_sub(1)?;
+            let c = self.get(tip);
+            if c.tag != 0 || tip == 0 {
+                return None;
+            }
+            slots[start] = c.item;
+            tip = c.prev;
+        }
+        Some(&slots[start..])
+    }
+
     /// Only extend publishes these runs. The fingerprint fixes their
     /// extent. Verify the actual prefix and each argument on every hit.
     #[inline]
@@ -242,6 +265,32 @@ mod tests {
         assert_eq!((c.prev, c.len, c.item, c.tag), (0, 1, u32::MAX, u32::MAX));
         assert_eq!(cells.get(0).len, 0);
         assert_eq!(reserved, budget.snapshot().live_capacity_bytes);
+    }
+
+    #[test]
+    fn replay_reads_only_the_suffix_and_leaves_projections_to_the_full_walk() {
+        let (mut cells, mut b, mut reserved) = fixture();
+        let mut slots = [0; SMALL_SPINE];
+        let projection = cells.append(&mut b, &mut reserved, 0, 77, 1).unwrap();
+        for base in [0, projection] {
+            let mut tip = base;
+            let mut expected = Vec::new();
+            for i in 0..=SMALL_SPINE {
+                assert_eq!(
+                    cells.short_arguments(tip, base, &mut slots),
+                    Some(expected.as_slice())
+                );
+                if base == projection {
+                    assert_eq!(cells.short_arguments(tip, 0, &mut slots), None);
+                }
+                // The next prefix is not necessarily adjacent to its predecessor.
+                cells.append(&mut b, &mut reserved, base, 0, 0).unwrap();
+                let item = u32::MAX - i as u32;
+                expected.push(item);
+                tip = cells.append(&mut b, &mut reserved, tip, item, 0).unwrap();
+            }
+            assert_eq!(cells.short_arguments(tip, base, &mut slots), None);
+        }
     }
 
     #[test]
