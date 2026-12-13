@@ -2,7 +2,7 @@
   "original": "1f97d53babb48aca46f3d17bd309da23c978d17e",
   "current": {
     "arena": "dd418d0e7793e0e130651a4b8c819850dbc5af87",
-    "ns": "dd418d0e7793e0e130651a4b8c819850dbc5af87",
+    "ns": "950ee69275cc2ec028a9a412d0a075af7c1213d1",
     "grh": "376c6950abd618e907a38e69dc712447719be247"
   },
   "inputs": {
@@ -119,6 +119,28 @@
       "source": "837d240e1d03a8ae6ba515fdc3a0784f5a63948e0b2593bf8fa04ae02e517ad1",
       "budget": 16,
       "revision": "dd418d0e7793e0e130651a4b8c819850dbc5af87"
+    },
+    "5179F92612C15F89A023CA140A872F34648EB28DB5E18F9B005A791A875079B9": {
+      "rust": "rustc 1.95.0 (59807616e 2026-04-14)\nbinary: rustc\ncommit-hash: 59807616e1fa2540724bfbac14d7976d7e4a3860\ncommit-date: 2026-04-14\nhost: x86_64-pc-windows-msvc\nrelease: 1.95.0\nLLVM version: 22.1.2",
+      "mode": "pgo",
+      "profile_sha256": "792A50D695287F49433BC22DCE00D8B82A2F9D8323D7552380E9C03BC53A21EF",
+      "target": "x86_64-pc-windows-msvc",
+      "cpu": "znver3",
+      "opt_level": 3,
+      "lto": "fat",
+      "codegen_units": 1,
+      "overflow_checks": true,
+      "features": [
+        "short-graph-hash",
+        "large-graph-cache"
+      ],
+      "allocator": "Windows system",
+      "training_sha256": "E4CE3B361E22007ECB14E9AC184EFB8D8E17E717BFA2EA10CCE303001BE3C353",
+      "invalid_sha256": "115301A341FE8D0423BF529C16B4C6BFDA107EE127027974B9E3224A67B1C7B5",
+      "source_archive_sha256": "645DCD692A3F31C7A83ABD0B74377588E2C619BE165A789044E950AFA772BCF7",
+      "source": "3982070ff52841c6de5e613d65179277a7522a795ded771053e03144374e097e",
+      "budget": 16,
+      "revision": "950ee69275cc2ec028a9a412d0a075af7c1213d1"
     }
   },
   "trials": [
@@ -309,198 +331,6 @@
       "task": "ns",
       "block": 3,
       "revision": "1f97d53babb48aca46f3d17bd309da23c978d17e"
-    },
-    {
-      "utc": "2026-12-13T20:49:01.868221+00:00",
-      "seconds": 36.35869810008444,
-      "peak": 9334747136,
-      "sampled_peak": 9211002880,
-      "median": 5252042752,
-      "samples": 727,
-      "period": 0.05,
-      "max_gap": 0.08399650012142956,
-      "jobs": [
-        1,
-        0
-      ],
-      "options": [
-        "--axiom-policy=allow-all-declared-axioms",
-        "--single-pass"
-      ],
-      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
-      "outcomes": {
-        "accept": 1
-      },
-      "report": {
-        "outcome": "accept",
-        "code": "checked",
-        "checked_declarations": "747561",
-        "accounting": {
-          "input_bytes": "7856803652",
-          "records": "139123952",
-          "work_charged": "25129007953",
-          "peak_live_capacity_bytes": "13219947299"
-        }
-      },
-      "mismatches": [],
-      "instructions": 1127528462088,
-      "switches": 99485,
-      "threads": 29,
-      "trace_lost": 0,
-      "buffers_lost": 0,
-      "matched": 1,
-      "gaps": 0,
-      "source": "837d240e1d03a8ae6ba515fdc3a0784f5a63948e0b2593bf8fa04ae02e517ad1",
-      "binary": "A6562AE882522D36102475E8E49D0000C9E265066104BAFB3F7C238BF3FDEBAE",
-      "input": "26f0c44e978c3069112027a76ac5bf2a9a157829a504e5b0dc62804152481877",
-      "budget": 16,
-      "task": "ns",
-      "block": 0,
-      "revision": "dd418d0e7793e0e130651a4b8c819850dbc5af87"
-    },
-    {
-      "utc": "2026-12-13T21:12:09.749479+00:00",
-      "seconds": 36.47300240001641,
-      "peak": 9075777536,
-      "sampled_peak": 9030311936,
-      "median": 5291638784.0,
-      "samples": 730,
-      "period": 0.05,
-      "max_gap": 0.09019170003011823,
-      "jobs": [
-        1,
-        0
-      ],
-      "options": [
-        "--axiom-policy=allow-all-declared-axioms",
-        "--single-pass"
-      ],
-      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
-      "outcomes": {
-        "accept": 1
-      },
-      "report": {
-        "outcome": "accept",
-        "code": "checked",
-        "checked_declarations": "747561",
-        "accounting": {
-          "input_bytes": "7856803652",
-          "records": "139123952",
-          "work_charged": "25129007953",
-          "peak_live_capacity_bytes": "13219947299"
-        }
-      },
-      "mismatches": [],
-      "instructions": 1128239206775,
-      "switches": 94080,
-      "threads": 29,
-      "trace_lost": 0,
-      "buffers_lost": 0,
-      "matched": 1,
-      "gaps": 0,
-      "source": "837d240e1d03a8ae6ba515fdc3a0784f5a63948e0b2593bf8fa04ae02e517ad1",
-      "binary": "A6562AE882522D36102475E8E49D0000C9E265066104BAFB3F7C238BF3FDEBAE",
-      "input": "26f0c44e978c3069112027a76ac5bf2a9a157829a504e5b0dc62804152481877",
-      "budget": 16,
-      "task": "ns",
-      "block": 1,
-      "revision": "dd418d0e7793e0e130651a4b8c819850dbc5af87"
-    },
-    {
-      "utc": "2026-12-13T21:24:10.819693+00:00",
-      "seconds": 36.342994699953124,
-      "peak": 9012432896,
-      "sampled_peak": 9009549312,
-      "median": 5292318720,
-      "samples": 727,
-      "period": 0.05,
-      "max_gap": 0.07958709984086454,
-      "jobs": [
-        1,
-        0
-      ],
-      "options": [
-        "--axiom-policy=allow-all-declared-axioms",
-        "--single-pass"
-      ],
-      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
-      "outcomes": {
-        "accept": 1
-      },
-      "report": {
-        "outcome": "accept",
-        "code": "checked",
-        "checked_declarations": "747561",
-        "accounting": {
-          "input_bytes": "7856803652",
-          "records": "139123952",
-          "work_charged": "25129007953",
-          "peak_live_capacity_bytes": "13219947299"
-        }
-      },
-      "mismatches": [],
-      "instructions": 1128374802954,
-      "switches": 102159,
-      "threads": 29,
-      "trace_lost": 0,
-      "buffers_lost": 0,
-      "matched": 1,
-      "gaps": 0,
-      "source": "837d240e1d03a8ae6ba515fdc3a0784f5a63948e0b2593bf8fa04ae02e517ad1",
-      "binary": "A6562AE882522D36102475E8E49D0000C9E265066104BAFB3F7C238BF3FDEBAE",
-      "input": "26f0c44e978c3069112027a76ac5bf2a9a157829a504e5b0dc62804152481877",
-      "budget": 16,
-      "task": "ns",
-      "block": 2,
-      "revision": "dd418d0e7793e0e130651a4b8c819850dbc5af87"
-    },
-    {
-      "utc": "2026-12-13T21:25:33.676597+00:00",
-      "seconds": 36.53339620004408,
-      "peak": 9073831936,
-      "sampled_peak": 9033916416,
-      "median": 5212663808,
-      "samples": 731,
-      "period": 0.05,
-      "max_gap": 0.08944919984787703,
-      "jobs": [
-        1,
-        0
-      ],
-      "options": [
-        "--axiom-policy=allow-all-declared-axioms",
-        "--single-pass"
-      ],
-      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
-      "outcomes": {
-        "accept": 1
-      },
-      "report": {
-        "outcome": "accept",
-        "code": "checked",
-        "checked_declarations": "747561",
-        "accounting": {
-          "input_bytes": "7856803652",
-          "records": "139123952",
-          "work_charged": "25129007953",
-          "peak_live_capacity_bytes": "13219947299"
-        }
-      },
-      "mismatches": [],
-      "instructions": 1128128985629,
-      "switches": 103069,
-      "threads": 29,
-      "trace_lost": 0,
-      "buffers_lost": 0,
-      "matched": 1,
-      "gaps": 0,
-      "source": "837d240e1d03a8ae6ba515fdc3a0784f5a63948e0b2593bf8fa04ae02e517ad1",
-      "binary": "A6562AE882522D36102475E8E49D0000C9E265066104BAFB3F7C238BF3FDEBAE",
-      "input": "26f0c44e978c3069112027a76ac5bf2a9a157829a504e5b0dc62804152481877",
-      "budget": 16,
-      "task": "ns",
-      "block": 3,
-      "revision": "dd418d0e7793e0e130651a4b8c819850dbc5af87"
     },
     {
       "utc": "2026-12-13T20:56:17.659767+00:00",
@@ -805,6 +635,198 @@
       "task": "arena",
       "block": 3,
       "revision": "dd418d0e7793e0e130651a4b8c819850dbc5af87"
+    },
+    {
+      "utc": "2026-12-13T22:16:35.556937+00:00",
+      "seconds": 36.54327529994771,
+      "peak": 8937127936,
+      "sampled_peak": 8836177920,
+      "median": 5283176448,
+      "samples": 731,
+      "period": 0.05,
+      "max_gap": 0.07900389982387424,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--single-pass"
+      ],
+      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "747561",
+        "accounting": {
+          "input_bytes": "7856803652",
+          "records": "139123952",
+          "work_charged": "25129007953",
+          "peak_live_capacity_bytes": "13219946819"
+        }
+      },
+      "mismatches": [],
+      "instructions": 1126513589708,
+      "switches": 103104,
+      "threads": 29,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "source": "3982070ff52841c6de5e613d65179277a7522a795ded771053e03144374e097e",
+      "binary": "5179F92612C15F89A023CA140A872F34648EB28DB5E18F9B005A791A875079B9",
+      "input": "26f0c44e978c3069112027a76ac5bf2a9a157829a504e5b0dc62804152481877",
+      "budget": 16,
+      "task": "ns",
+      "block": 0,
+      "revision": "950ee69275cc2ec028a9a412d0a075af7c1213d1"
+    },
+    {
+      "utc": "2026-12-13T22:18:05.338381+00:00",
+      "seconds": 36.66978650004603,
+      "peak": 9095073792,
+      "sampled_peak": 9079300096,
+      "median": 5243553792.0,
+      "samples": 734,
+      "period": 0.05,
+      "max_gap": 0.08662490011192858,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--single-pass"
+      ],
+      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "747561",
+        "accounting": {
+          "input_bytes": "7856803652",
+          "records": "139123952",
+          "work_charged": "25129007953",
+          "peak_live_capacity_bytes": "13219946819"
+        }
+      },
+      "mismatches": [],
+      "instructions": 1125957444456,
+      "switches": 100179,
+      "threads": 29,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "source": "3982070ff52841c6de5e613d65179277a7522a795ded771053e03144374e097e",
+      "binary": "5179F92612C15F89A023CA140A872F34648EB28DB5E18F9B005A791A875079B9",
+      "input": "26f0c44e978c3069112027a76ac5bf2a9a157829a504e5b0dc62804152481877",
+      "budget": 16,
+      "task": "ns",
+      "block": 1,
+      "revision": "950ee69275cc2ec028a9a412d0a075af7c1213d1"
+    },
+    {
+      "utc": "2026-12-13T22:19:28.331335+00:00",
+      "seconds": 36.66306690010242,
+      "peak": 9223749632,
+      "sampled_peak": 9183805440,
+      "median": 5335412736.0,
+      "samples": 734,
+      "period": 0.05,
+      "max_gap": 0.08755870000459254,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--single-pass"
+      ],
+      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "747561",
+        "accounting": {
+          "input_bytes": "7856803652",
+          "records": "139123952",
+          "work_charged": "25129007953",
+          "peak_live_capacity_bytes": "13219946819"
+        }
+      },
+      "mismatches": [],
+      "instructions": 1126201941563,
+      "switches": 96871,
+      "threads": 29,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "source": "3982070ff52841c6de5e613d65179277a7522a795ded771053e03144374e097e",
+      "binary": "5179F92612C15F89A023CA140A872F34648EB28DB5E18F9B005A791A875079B9",
+      "input": "26f0c44e978c3069112027a76ac5bf2a9a157829a504e5b0dc62804152481877",
+      "budget": 16,
+      "task": "ns",
+      "block": 2,
+      "revision": "950ee69275cc2ec028a9a412d0a075af7c1213d1"
+    },
+    {
+      "utc": "2026-12-13T22:20:51.652131+00:00",
+      "seconds": 37.00599189987406,
+      "peak": 8811442176,
+      "sampled_peak": 8727416832,
+      "median": 5138196480.0,
+      "samples": 740,
+      "period": 0.05,
+      "max_gap": 0.08893040008842945,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--single-pass"
+      ],
+      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "747561",
+        "accounting": {
+          "input_bytes": "7856803652",
+          "records": "139123952",
+          "work_charged": "25129007953",
+          "peak_live_capacity_bytes": "13219946819"
+        }
+      },
+      "mismatches": [],
+      "instructions": 1125505156904,
+      "switches": 102846,
+      "threads": 29,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "source": "3982070ff52841c6de5e613d65179277a7522a795ded771053e03144374e097e",
+      "binary": "5179F92612C15F89A023CA140A872F34648EB28DB5E18F9B005A791A875079B9",
+      "input": "26f0c44e978c3069112027a76ac5bf2a9a157829a504e5b0dc62804152481877",
+      "budget": 16,
+      "task": "ns",
+      "block": 3,
+      "revision": "950ee69275cc2ec028a9a412d0a075af7c1213d1"
     }
   ],
   "timeouts": [
