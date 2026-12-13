@@ -45,6 +45,28 @@ class Timeline(unittest.TestCase):
         self.assertEqual(stats["capacity_gap_s"], 2.11)
         self.assertEqual(stats["full_core_gap_s"], 1.2)
         self.assertEqual(stats["gap_with_ready_s"], .1)
+        self.assertEqual(stats["shortfall_s"], 2.01)
+        gap, = stats["largest_shortfalls"]
+        self.assertEqual(gap["busiest"][0], dict(name="proof", tid=9, role="Checker", run_s=.59))
+        self.assertEqual(gap["sites"], {"kefir::check::environment::kernel::defeq::compare": 1})
+
+    def test_shortfalls_split_on_ready_and_clip_threads_and_samples(self):
+        trace = Trace(self.report, [["core", [0, 1]]], "Linux perf")
+        trace.threads = [[0, 9, "Checker"], [0, 10, "Worker"]]
+        trace.span(0, 0, 950000, 0)
+        trace.span(1, 150000, 200000, 1)
+        trace.span(1, 200000, 400000, -1, "ready")
+        trace.span(1, 400000, 500000, 1)
+        trace.sample(0, 150000, 0, ["outside"])
+        trace.sample(0, 500000, 0, ["inside"])
+        stats = summarize(trace.data())
+        self.assertEqual(stats["shortfall_s"], .7)
+        self.assertEqual(stats["gap_with_ready_s"], .2)
+        big, small = stats["largest_shortfalls"]
+        self.assertEqual((big["shortfall_s"], big["start_s"], big["end_s"]), (.55, .5, 1))
+        self.assertEqual(big["busiest"][0]["run_s"], .45)
+        self.assertEqual(big["sites"], {"inside": 1})
+        self.assertEqual((small["shortfall_s"], small["samples"]), (.15, 0))
 
     def test_worker_windows_preserve_total_gap_and_overlap(self):
         trace = Trace(self.report, self.cores, "Linux perf")

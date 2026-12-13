@@ -78,6 +78,7 @@ def compare(left, right):
         def read(name):
             return json.loads((directory / name).read_text())
         stats = read("summary.json")
+        stats.setdefault("shortfall_s", stats["capacity_gap_s"] - stats["gap_with_ready_s"])
         if (directory / "windows.json").exists():
             report = read("windows.json")
             workload = report["input_sha256"], report["report"]["outcome"]
@@ -97,7 +98,8 @@ def compare(left, right):
     def line(label, x, y):
         print(f"{label:<32} {x:10.3f}  {y:10.3f}  {y-x:+10.3f}")
 
-    for key in ("wall_s", "scheduled_s", "capacity_gap_s", "gap_with_ready_s", "full_core_gap_s"):
+    for key in ("wall_s", "scheduled_s", "capacity_gap_s", "gap_with_ready_s", "shortfall_s",
+                "full_core_gap_s"):
         line(key, a[key], b[key])
     if a["source"] == "Linux perf":
         for active in (False, True):

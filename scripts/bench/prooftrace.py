@@ -3,6 +3,7 @@
 Spans are [start_us, end_us, thread_index, cpu_or_minus_one, state, detail].
 Dots are real CPU samples. Never extrapolate the sample to a whole timeslice.
 """
+from bisect import bisect_left
 from collections import Counter, defaultdict
 import base64
 import gzip
@@ -216,6 +217,31 @@ def export_stats(data):
     return sorted(result, key=lambda r: -r["scheduled_s"])
 
 
+def shortfalls(data, windows):
+    """Find the work still running in the biggest gaps across all checkers."""
+    spans = data["spans"]
+    samples = data["samples"]
+    result = []
+    for loss, start, end in sorted(windows, reverse=True)[:12]:
+        # A long run slice can start before the window, including on a
+        # different CPU from the switch that opened the gap.
+        service = Counter()
+        for a, b, i, _, state, _ in spans:
+            if a >= end:
+                break
+            if state == "run" and b > start:
+                service[i] += min(b, end) - max(a, start)
+        threads = []
+        for i, dt in service.most_common(3):
+            case, tid, role = data["threads"][i]
+            threads.append(dict(name=data["cases"][case][0], tid=tid, role=role, run_s=dt / 1e6))
+        dots = samples[bisect_left(samples, [start]):bisect_left(samples, [end])]
+        sites = Counter(data["details"][site] for _, _, _, _, site in dots)
+        result.append(dict(start_s=start / 1e6, end_s=end / 1e6, shortfall_s=loss / 1e6,
+                           busiest=threads, samples=len(dots), sites=dict(sites.most_common(5))))
+    return result
+
+
 def summarize(data, child_cpu=None):
     """Integrate switch edges, including time before/after all checkers.
 
@@ -246,6 +272,8 @@ def summarize(data, child_cpu=None):
     period_start = lost = ready_lost = 0
     busy, running, distribution = Counter(), set(), Counter()
     holes = []
+    deficits = []
+    start = loss = 0
     last = dict.fromkeys(physical.values(), 0)
     ready = prev = missing_ready = 0
     for t, change, c in sorted(slices + [(t, 0, -1) for t in {*teams, duration}]):
@@ -254,6 +282,15 @@ def summarize(data, child_cpu=None):
         gaps = len(physical) - len(running)
         lost += dt * gaps
         ready_lost += dt * min(ready, gaps)
+        # Join consecutive intervals until enough threads are visibly
+        # running or ready. Simultaneous migrations take no elapsed time.
+        if dt and gaps > ready:
+            if not loss:
+                start = prev
+            loss += dt * (gaps - ready)
+        elif dt and loss:
+            deficits.append((loss, start, prev))
+            loss = 0
         prev = t
         if not change:
             periods.append(dict(start_s=period_start / 1e6, end_s=t / 1e6,
@@ -278,6 +315,8 @@ def summarize(data, child_cpu=None):
             running.remove(c)
             last[core] = t
         busy[core] += change
+    if loss:
+        deficits.append((loss, start, duration))
     for core, t in last.items():
         if t < duration:
             holes.append((duration - t, t, core))
@@ -291,6 +330,8 @@ def summarize(data, child_cpu=None):
         scheduled_s=seconds(sum(service.values())),
         capacity_gap_s=seconds(duration * len(physical) - sum(service.values())),
         gap_with_ready_s=seconds(missing_ready),
+        shortfall_s=seconds(sum(v for v, _, _ in deficits)),
+        largest_shortfalls=shortfalls(data, deficits),
         full_core_gap_s=seconds(sum(d for d, _, _ in holes)),
         by_cpu_s={c: seconds(service[c]) for c in sorted(physical)},
         time_at_concurrency_s={n: seconds(dt) for n, dt in sorted(distribution.items())},
@@ -393,6 +434,7 @@ def render(directory):
     data = trace.data()
     summary = summarize(data, trace.cpu_seconds)
     data["windows"] = summary["team_windows"]
+    data["shortfalls"] = summary["largest_shortfalls"]
     (directory / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     print(json.dumps(summary, indent=2))
     template = Path(__file__).with_name("prooftrace.html").read_text()
