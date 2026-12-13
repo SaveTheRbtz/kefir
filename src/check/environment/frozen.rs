@@ -54,10 +54,15 @@ struct Job {
     ty: ExprId,
     body: ExprId,
 }
-type WorkerResult = (crate::resource::Snapshot, Vec<u32>);
+struct Miss {
+    index: u32,
+    expensive: bool,
+}
+type WorkerResult = (crate::resource::Snapshot, Vec<Miss>);
 type WorkerHandle<'scope> = std::thread::ScopedJoinHandle<'scope, Option<WorkerResult>>;
 charged! {
     Job => 104,
+    Miss => 8,
     Authorities => 648,
     OriginalUniverseScope => 2064,
     WorkerResult => 48,
@@ -298,7 +303,7 @@ impl Pending {
             .checked_add(n.checked_mul(bytes::<WorkerResult>() + bytes::<WorkerHandle<'_>>())?)?;
         let control = u64::try_from(control).ok()?;
         b.reserve(control).ok()?;
-        let result = self.verify_partition(env, decoder, policy, n, parts, b);
+        let result = self.verify_partition(env, decoder, policy, n, threads, b);
         b.release(control).ok()?;
         result
     }
@@ -309,7 +314,7 @@ impl Pending {
         decoder: &mut Decoder,
         policy: crate::AxiomPolicy,
         n: usize,
-        parts: usize,
+        threads: usize,
         b: &mut Budget,
     ) -> Option<bool> {
         // Adjacent declarations share source subterms and often access the
@@ -317,6 +322,7 @@ impl Pending {
         // original expression frontier and the declaration ordinal.
         // Give each lane an early range and a late range. Each lane still
         // advances its declaration frontier monotonically in source order.
+        let parts = n.checked_mul(2)?;
         let mut boundaries = Vec::new();
         boundaries.try_reserve_exact(parts + 1).ok()?;
         boundaries.resize(parts + 1, 0);
@@ -387,15 +393,16 @@ impl Pending {
             return Some(true);
         }
         let capacity = workers.iter().try_fold(0u64, |sum, (_, v)| {
-            sum.checked_add(v.capacity() as u64 * bytes::<u32>() as u64)
+            sum.checked_add(v.capacity() as u64 * bytes::<Miss>() as u64)
         })?;
         b.reserve(capacity).ok()?;
         let checked = b.progress().checked_declarations;
-        let completed = self.repair(&mut workers, boundaries, env, decoder, policy, b);
+        let completed = self.repair(&mut workers, boundaries, env, decoder, policy, threads, b);
         b.checked_declarations(checked);
         b.release(capacity).ok()?;
         completed
     }
+    #[allow(clippy::too_many_arguments)]
     fn repair(
         &self,
         workers: &mut [WorkerResult],
@@ -403,6 +410,7 @@ impl Pending {
         source: &Environment,
         decoder: &mut Decoder,
         policy: crate::AxiomPolicy,
+        threads: usize,
         b: &mut Budget,
     ) -> Option<bool> {
         let mut env = Environment::default();
@@ -414,10 +422,10 @@ impl Pending {
             }
             let owner = part.min(last_part - part);
             let last = &mut workers[owner].1;
-            if last.last().copied() != Some(u32::try_from(index).ok()?) {
+            if last.last().map(|m| m.index) != Some(u32::try_from(index).ok()?) {
                 continue;
             }
-            last.pop();
+            let miss = last.pop()?;
             let authority = self.authorities.get(job.authority as usize)?;
             let universes = self.universes.get(job.universes as usize)?;
             // All workers have joined. Visit frontiers in reverse order.
@@ -433,6 +441,30 @@ impl Pending {
                 )
                 .ok()?;
             let request = job.request(source)?;
+            // A small batch can still contain a single expensive proof. The
+            // whole thread allowance is available after the outer join.
+            if miss.expensive && threads > 1 {
+                let scope = Scope {
+                    formation: None,
+                    parameters: request.parameters,
+                    before: env.len(),
+                    mode: Mode::Safe,
+                    expression_end: job.expr_end as usize,
+                    level_end: job.level_end as usize,
+                };
+                let previous = index.checked_sub(1).map_or(0, |i| self.jobs[i].expr_end);
+                if kernel::check_parts(
+                    &env,
+                    &request,
+                    &scope,
+                    decoder.syntax(),
+                    previous,
+                    threads,
+                    b,
+                )? {
+                    continue;
+                }
+            }
             if !super::validation::State::verify_original_declaration(
                 &env,
                 &request,
@@ -453,7 +485,7 @@ impl Pending {
         source: &Environment,
         syntax: (&Names, &Levels, &Expressions),
         mut b: Budget,
-    ) -> Option<(crate::resource::Snapshot, Vec<u32>)> {
+    ) -> Option<WorkerResult> {
         let anchor = 0u8;
         let mut env = Environment::default();
         let mut levels = Levels::worker();
@@ -510,6 +542,7 @@ impl Pending {
             // private allowance. Retry this exact declaration once with the
             // graph retired. The source, scope and remaining work are identical.
             let mut retry_cold = retention.has_published_graph();
+            let start = b.snapshot().work_charged;
             let checked = loop {
                 match kernel::frozen_declaration(
                     &env,
@@ -537,7 +570,11 @@ impl Pending {
                 retention.publish();
             } else {
                 retention.retire(&mut b).ok()?;
-                append(&mut missed, u32::try_from(index).ok()?, &mut b).ok()?;
+                let miss = Miss {
+                    index: u32::try_from(index).ok()?,
+                    expensive: b.snapshot().work_charged - start >= kernel::MAX_STEPS,
+                };
+                append(&mut missed, miss, &mut b).ok()?;
             }
         }
         retention.retire(&mut b).ok()?;

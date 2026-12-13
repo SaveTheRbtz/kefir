@@ -125,7 +125,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                             // Our own allowance ran out: unfold instead, which is
                             // the complete route. An outer allowance propagates.
                             Err(KErr::Abort) if self.steps <= self.limit => {
-                                if self.steps > step_cap() {
+                                if self.exhausted()? {
                                     return step_limit();
                                 }
                                 self.argument_congruence_overran(deadline);
@@ -213,7 +213,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         match result {
             Err(e @ (KErr::Resource(_) | KErr::LiteralArithmetic | KErr::StepLimit)) => Err(e),
             Err(KErr::Abort) if self.steps > self.limit => Err(KErr::Abort),
-            _ if self.steps > step_cap() => step_limit(),
+            _ if self.exhausted()? => step_limit(),
             Err(KErr::Unsupported | KErr::Abort) => Ok(None),
             r => r,
         }
@@ -328,7 +328,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             match &result {
                 Err(KErr::Resource(_) | KErr::LiteralArithmetic | KErr::StepLimit) => {}
                 Err(KErr::Abort) if self.steps > self.limit => {}
-                _ if self.steps > step_cap() => return step_limit(),
+                _ if self.exhausted()? => return step_limit(),
                 _ => {}
             }
             match result {

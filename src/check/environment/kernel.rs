@@ -41,6 +41,8 @@ use std::mem::size_of;
 use std::num::NonZeroU32;
 
 mod constants;
+mod parallel;
+pub(super) use parallel::check_parts;
 mod declaration_witness;
 mod defeq;
 mod derived;
@@ -194,14 +196,10 @@ pub(crate) const CHECK_STACK: usize = crate::resource::wasm_layout::STACK_BYTES 
 /// Stack the kernel may use below its thread's base before an attempt ends:
 /// the reservation less a margin for the frames between checks.
 const STACK_BUDGET: usize = CHECK_STACK - (64 << 20);
-/// Steps one value attempt may take. An abandoned attempt is paid in full
-/// before the ordinary route starts, so this bounds the work it can waste; it
-/// sits well above the largest completed attempt measured.
-const MAX_STEPS: u64 = 1 << 28;
-#[inline(always)]
-fn step_cap() -> u64 {
-    MAX_STEPS
-}
+/// A frozen worker gives a long declaration back to the whole team after
+/// one window. A serial declaration or a part can earn another window by
+/// completing new checked inferences. The mandatory work limit always holds.
+pub(super) const MAX_STEPS: u64 = 1 << 28;
 /// Work is charged to the mandatory budget in blocks of this many steps.
 const CHARGE_BLOCK: u64 = 4096;
 /// Step allowance for trying a shared head's arguments before unfolding it.
@@ -769,6 +767,8 @@ pub(crate) struct Kernel<'e, 'w, 'rows> {
     /// The checking thread's stack base, read once per attempt (0: unknown).
     stack_base: usize,
     steps: u64,
+    deadline: u64,
+    checked_at_review: Option<usize>,
     charged: u64,
     reserved: u64,
     /// Cached min(bounds.total, bounds.arguments + span_work), saturated.
@@ -932,6 +932,8 @@ impl<'e, 'w, 'rows> Kernel<'e, 'w, 'rows> {
             depth: 0,
             stack_base: lane.stack_base,
             steps: 0,
+            deadline: MAX_STEPS,
+            checked_at_review: None,
             charged: 0,
             reserved: 0,
             limit: u64::MAX,
@@ -993,6 +995,38 @@ impl<'e, 'w, 'rows> Kernel<'e, 'w, 'rows> {
             next: NONE,
         });
         Ok(())
+    }
+
+    #[inline]
+    fn exhausted(&mut self) -> R<bool> {
+        if self.steps <= MAX_STEPS {
+            return Ok(false);
+        }
+        self.review_progress()
+    }
+
+    // Nested probes check the same deadline when restoring their own limits.
+    // Inspect only at the window boundary, with no counters on inference hits.
+    #[cold]
+    fn review_progress(&mut self) -> R<bool> {
+        if self.steps <= self.deadline {
+            return Ok(false);
+        }
+        let Some(previous) = self.checked_at_review else {
+            return Ok(true);
+        };
+        let scan = self.infer_cache.capacity() as u64;
+        if !self.b.has_work_headroom(scan.saturating_add(MAX_STEPS)) {
+            return Ok(true);
+        }
+        self.b.charge_work(scan)?;
+        let checked = self.infer_cache.values().filter(|(_, ok)| *ok).count();
+        if checked <= previous {
+            return Ok(true);
+        }
+        self.checked_at_review = Some(checked);
+        self.deadline = self.steps.saturating_add(MAX_STEPS);
+        Ok(false)
     }
 
     fn argument_steps(&self) -> u64 {
@@ -1109,7 +1143,7 @@ impl<'e, 'w, 'rows> Kernel<'e, 'w, 'rows> {
         self.env_lossy.review();
         self.val_index.review();
         self.cell_index.review();
-        if self.steps > step_cap() {
+        if self.exhausted()? {
             return step_limit();
         }
         Ok(())
@@ -1271,7 +1305,7 @@ fn check_inner(
         None,
         retention,
         lane,
-        false,
+        Trial::Serial,
     )?;
     if ok || !wants_quot {
         return Ok(ok);
@@ -1326,7 +1360,7 @@ fn check_inner(
         Some(types),
         None, // private quotient-schema retry never sees the ordinary cache
         lane,
-        false,
+        Trial::Serial,
     );
     // Nothing built for the attempt survives it; the existing checker, if it
     // runs next, sees the session exactly as before.
@@ -1491,9 +1525,15 @@ pub(super) fn frozen_declaration(
         None,
         Some(retention),
         lane,
-        formation_proven,
+        Trial::Frozen { formation_proven },
     )?;
     Ok(ok)
+}
+
+#[derive(Clone, Copy)]
+enum Trial {
+    Serial,
+    Frozen { formation_proven: bool },
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1508,9 +1548,15 @@ fn attempt(
     quot_types: Option<[ExprId; 4]>,
     mut retention: Option<&mut Retention>,
     lane: &mut Lane,
-    formation_proven: bool,
+    trial: Trial,
 ) -> Result<(bool, bool), super::normalization::HeadError> {
     let mut k = Kernel::new_in(environment, names, exprs, levels, budget, scope, lane);
+    let formation_proven = matches!(
+        trial,
+        Trial::Frozen {
+            formation_proven: true
+        }
+    );
     k.quot_types = quot_types;
     let retain = retention.is_some() && Retention::eligible(&k, request, quot_types.is_some());
     // Borrow the disjoint State-owned stores. Even a panic leaves their
@@ -1544,6 +1590,10 @@ fn attempt(
         restored_graph = restored;
         if !restored {
             k.init()?;
+        }
+        if matches!(trial, Trial::Serial) && retain {
+            // Entries inherited from a previous declaration cannot earn time.
+            k.checked_at_review = Some(k.infer_cache.len());
         }
         if retain && request.kind == Kind::Theorem {
             k.equation_body = k.checked_equation_body(request.name)?;

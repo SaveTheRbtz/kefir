@@ -168,7 +168,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         match outcome {
             Err(e @ (KErr::Resource(_) | KErr::LiteralArithmetic | KErr::StepLimit)) => Err(e),
             Err(KErr::Abort) if self.steps > self.limit => Err(KErr::Abort),
-            _ if self.steps > step_cap() => step_limit(),
+            _ if self.exhausted()? => step_limit(),
             Err(KErr::Unsupported | KErr::Abort) => Ok(false),
             r => r,
         }

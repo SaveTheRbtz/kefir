@@ -112,7 +112,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         let result = match result {
             Err(e @ (KErr::Resource(_) | KErr::LiteralArithmetic | KErr::StepLimit)) => Err(e),
             Err(KErr::Abort) if self.steps > self.limit => Err(KErr::Abort),
-            _ if self.steps > step_cap() => step_limit(),
+            _ if self.exhausted()? => step_limit(),
             Err(KErr::Unsupported | KErr::Abort) | Ok(false) => Ok(false),
             result => result,
         };
@@ -189,7 +189,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         match &result {
             Err(KErr::Resource(_) | KErr::LiteralArithmetic | KErr::StepLimit) => {}
             Err(KErr::Abort) if self.steps > self.limit => {}
-            _ if self.steps > step_cap() => return step_limit(),
+            _ if self.exhausted()? => return step_limit(),
             _ => {}
         }
         match result {
@@ -203,7 +203,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             }
             // Respect the whole attempt's guard even if reached inside this
             // optional route. It abandons the value kernel, not the declaration.
-            Err(KErr::Unsupported) if self.steps <= step_cap() => {
+            Err(KErr::Unsupported) if !self.exhausted()? => {
                 // Skip only this optional route for these two values in this
                 // attempt. Ordinary delta still has to establish conversion.
                 self.remember_failed_argument_probe(a, c)?;
@@ -259,7 +259,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                 Err(error)
             }
             Err(KErr::Abort) if self.steps > self.limit => Err(KErr::Abort),
-            _ if self.steps > step_cap() => step_limit(),
+            _ if self.exhausted()? => step_limit(),
             Err(KErr::Abort) => Ok(false),
             result => result,
         }
