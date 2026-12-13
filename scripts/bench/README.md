@@ -20,6 +20,8 @@ The [evaluation cache study](PERFORMANCE-MEMO.md) tests which lookups and
 initialization writes can be avoided and how changes affect later requests.
 The [application spine study](PERFORMANCE-SPINES.md) measures how smaller
 argument cells affect cache traffic, memory peaks and graph retention.
+The [argument replay study](PERFORMANCE-REPLAY.md) tests when a short
+application can skip a temporary buffer and when its result will be reused.
 
 ```sh
 python3 scripts/bench/arena.py --checker target/pgo/kefir \
