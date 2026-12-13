@@ -535,6 +535,8 @@ impl State {
             return None;
         }
         let mut state = Self::new(budget).ok()?;
+        #[cfg(feature = "introspection")]
+        let _span = super::kernel::repair_span(ordinal, req.name, decoder.syntax().0);
         budget.begin_declaration(ordinal, req.name, decoder.syntax().0);
         let result = Ordinary {
             environment: env,

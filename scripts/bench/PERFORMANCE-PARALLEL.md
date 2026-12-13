@@ -59,15 +59,17 @@ These are observations of one recording. The clusters match the sequence of the 
 
 ## Where does the full GRH run spend its serial time?
 
-The first 96 GiB run of `950ee69` on the 5900X started at 22:22:49 UTC on December 13. One 60 s interval averaged 21.51 logical CPUs. By 22:31:49 the latest minute averaged 1.00. Windows reported 61,570,595,788 bytes read by the process, equal to the input length. An external [live recorder](README.md#inspect-a-running-windows-checker) took [three eight-second windows](evidence/zen-parts-live.csv) from that same optimized process.
+The first 96 GiB run of `950ee69` on the 5900X started at 22:22:49 UTC on December 13. One 60 s interval averaged 21.51 logical CPUs. By 22:31:49 the latest minute averaged 1.00. Windows reported 61,570,595,788 bytes read by the process, equal to the input length. An external [live recorder](README.md#inspect-a-running-windows-checker) took [five eight-second windows](evidence/zen-parts-live.csv) from that same optimized process.
 
 | UTC start | CPU samples | Enclosing structural comparison | Enclosing stack push | Both as % of samples |
 | --- | ---: | ---: | ---: | ---: |
 | 22:37:23 | 8,004 | 2,204 | 2,000 | 52.52% |
 | 22:38:47 | 8,001 | 2,389 | 2,137 | 56.57% |
 | 22:43:11 | 8,004 | 2,015 | 1,703 | 46.45% |
+| 23:32:25 | 8,000 | 2,492 | 2,240 | 59.15% |
+| 23:57:48 | 8,012 | 1,902 | 1,672 | 44.61% |
 
-Only one checker thread ran in each window. It migrated across five, five and three logical CPUs respectively. Counting those lanes as concurrent workers would overstate parallelism. In the viewer, select **Enclosing function** to group inlined callees under their containing function. Switch back to **CPU time** to see the corresponding inlined source locations. The duplicate scan and the insertion in [the comparison stack](../../src/check/environment/normalization/full/positive.rs) stand out.
+Only one checker thread ran in each window. The numbers of logical CPUs it used were 5, 5, 3, 15 and 4 respectively. Counting those lanes as concurrent workers would overstate parallelism. In the viewer, select **Enclosing function** to group inlined callees under their containing function. Switch back to **CPU time** to see the corresponding inlined source locations. The duplicate scan and the insertion in [the comparison stack](../../src/check/environment/normalization/full/positive.rs) stand out.
 
 The percentages include samples outside the checker image in the denominator. These ranges describe correlated observations of one process. They give neither a run-to-run interval nor the identity of the declaration. A CPU sample in the comparison path also cannot tell whether the comparison was necessary or whether another attempt already did the same work. A subsequent experiment must check those alternatives. Treat this run as profiled when comparing elapsed times.
 

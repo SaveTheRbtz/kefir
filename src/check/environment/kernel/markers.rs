@@ -72,6 +72,39 @@ pub(super) fn finish(
     }
 }
 
+// The frozen workers have joined. A retry may spend hours in ordinary
+// checking, so identify it before the attempt returns. This annotation
+// is for live diagnostics only. ETW supplies the high-resolution clock.
+pub(in crate::check::environment) fn repair_span(
+    ordinal: u64,
+    name: NameId,
+    names: &Names,
+) -> Option<impl Drop + use<>> {
+    use std::io::Write;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    struct Repair(u32);
+    impl Drop for Repair {
+        fn drop(&mut self) {
+            let _ = writeln!(std::io::stderr(), "PROOF_REPAIR {} end", self.0);
+        }
+    }
+
+    std::env::var_os("KEFIR_PROOF_SPANS")?;
+    let start = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()?
+        .as_millis();
+    let mut buf = [0; 192];
+    let label = suffix(names, name, &mut buf);
+    let pid = std::process::id();
+    let _ = writeln!(
+        std::io::stderr(),
+        "PROOF_REPAIR {pid} {start} {ordinal} {label}"
+    );
+    Some(Repair(pid))
+}
+
 // Keep a bounded suffix. Physical name IDs can diverge from the file's
 // ordinals, so read the actual frontier while this attempt still owns it.
 fn suffix<'a>(names: &Names, mut id: NameId, buf: &'a mut [u8; 192]) -> &'a str {

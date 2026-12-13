@@ -43,6 +43,8 @@ use std::num::NonZeroU32;
 mod constants;
 #[cfg(feature = "introspection")]
 mod markers;
+#[cfg(feature = "introspection")]
+pub(super) use markers::repair_span;
 mod parallel;
 pub(super) use parallel::check_parts;
 mod declaration_witness;
