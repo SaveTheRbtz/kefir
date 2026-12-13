@@ -526,3 +526,115 @@ fresh runs. Minimum event coverage was 57% on both workloads.
 Three 30-second Mathlib `perf c2c` samples across the allocators recorded
 365,290 memory samples with zero local or remote HITM loads. The run-owned
 atomic lookup already uses relaxed ordering.
+
+## Zen 3 comparison
+
+The [README table](../../README.md#zen-3-benchmarks) compares the branch point
+`1f97d53` with a named measured revision. Publishing measurements changes
+the release inventory, so the revision labels identify the actual checker
+sources. Keep the [per-run evidence](evidence/zen3.json) with the table.
+Run `python3 scripts/bench/zen3.py --write` after recording another block.
+Running the command without `--write` checks for stale generated text.
+
+### What to compare
+
+- Use the Ryzen 9 5900X on Windows, with all 24 logical CPUs available. Give
+  one benchmark exclusive use of the checker queue. Keep GRH and the full
+  Alpöge–Buckmaster Navier–Stokes export on that host.
+- Build each revision with Rust 1.95.0 for x86-64 MSVC, the system allocator,
+  `target-cpu=znver3`, O3, fat LTO, one codegen unit and checked overflow.
+  The fork has a serial checker. The branch enables `short-graph-hash`
+  and `large-graph-cache`. Neither uses diagnostic features.
+- Generate an independent profile per build on the same generated valid
+  and invalid inputs. Train each at one and all available workers, both
+  serial on the fork. A training-only executable flushes LLVM counters
+  before process exit. Merge those profiles and rebuild the normal CLI
+  with only `-Cprofile-use`. Confirm the executable, input and source hashes.
+- Leave the standard 16 GiB managed limit in force except on GRH, where
+  both builds use 96 GiB. In the branch GRH build, replace the static
+  16 GiB proof that level IDs fit below the tag bit with a checked
+  append to each level store. Decline storage before either length
+  reaches 2³¹. The fork has no tagged level stores. Require 104 GiB of
+  available physical and commit headroom to start GRH. Stop a trial if
+  either falls below 8 GiB and exclude that interrupted attempt.
+- Check all 278 exports in Arena revision
+  `0dd088221d2a36ce0479ee4652ca35a09a16cb97` with [the ordinary file
+  scheduler](arena.py). Each export gets a new process. Start large files
+  first on two foreground workers. Keep the other 22 eligible for small
+  files at idle priority. Check the published Kefir reports, including the
+  30 cases where Arena allows either verdict. Permit only build, specification,
+  resource profile and work or capacity differences as described above.
+- Use `--axiom-policy=allow-all-declared-axioms` throughout. Run each
+  standalone proof in its own process. Select `--single-pass` on the
+  branch. The fork has only the serial path. NS is the 7,856,803,652-byte
+  export, distinct from Arena's Euler input. GRH is the 61,570,595,788-byte
+  export. Check terminal status, exit code and all input bytes on acceptance.
+  Keep declines separate from successful checks.
+
+### What the numbers measure
+
+Alternate current/fork, fork/current, fork/current, current/fork. Verify
+inputs before the block. Time from dispatch through the last report and
+process exit, excluding builds, file verification, starting the counter
+session and draining its buffers. Count Arena as one batch. Each column
+reports the arithmetic mean of per-run statistics and a two-sided 95%
+[Student interval](variation.py). A single observation has no error bar.
+Intervals cover repeat variation on this host. They exclude systematic
+counter or sampling error and variation across rebuilds.
+
+Sample the sum of the active checkers' Windows working sets every 50 ms.
+Use the median sum over time. For Arena take the largest sampled sum
+as the peak. A short peak can fall between samples. For each standalone
+proof, read the OS [PeakWorkingSetSize](https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-process_memory_counters)
+from the process handle at exit. Shared resident pages can count
+once per process. Peak managed charges and disk sizes are separate quantities.
+
+Use Windows [hardware counter events](https://learn.microsoft.com/en-us/windows-hardware/test/wpt/counters)
+for retired instructions. The [external collector](windows/instructions.cpp)
+subtracts readings on consecutive [context switches](https://learn.microsoft.com/en-us/windows/win32/etw/cswitch)
+on the same logical CPU. Match the outgoing thread to its process and
+check process creation times to handle PID reuse. Exclude the launcher,
+sampler and unrelated processes. Include system and interrupt work during
+the scheduled intervals. Report no instruction total for lost buffers,
+missing processes or incomplete switch pairs. This count has a different
+scope from Linux `instructions:u`.
+
+As a calibration, extend a native decrement-and-branch loop from 100 million
+to 600 million iterations. Four paired increases were 1,011,494,957,
+1,006,315,905, 1,006,225,167 and 1,004,661,945 instructions. The mean
+increase was 1.0072 ± 0.0047 billion versus one billion loop instructions
+added. Keep the raw counts. This check does not provide a correction factor
+for a different workload.
+
+### Recording or refreshing a comparison
+
+Stage [the runner](windows/collect.py), [receipt exporter](windows/snapshot.py),
+[hardware counter collector](windows/instructions.cpp) and a copy of
+[arena.py](arena.py) together in a dedicated directory on drive D. Compile
+the collector from a Windows x64 developer prompt with the command at the
+top of the file. The counter ID in this implementation is specific to this
+machine. Confirm that source 25 is InstructionRetired on the test host.
+The collector needs permission to run a real-time ETW kernel session.
+It writes aggregate counts for checker processes only.
+
+Keep the following files with that runner.
+
+- `exports/` contains the Arena NDJSON tree. `cases.json` lists cases
+  in decreasing size order with their name, size, SHA-256, expected outcome
+  and reference report after removing the fields allowed to differ above.
+- `revs.json` maps `original16`, `original96`, `current16` and `current96` to
+  revision, budget in GiB, full source manifest digest and its 12-digit
+  prefix in `key`. Use the exact source and binary digests in
+  [the published receipts](evidence/zen3.json).
+- The parent directory holds `inputs/` with the two full proofs,
+  `training.ndjson`, `invalid.ndjson`, source trees and archives named
+  `kefir-workers-<key>` and `kefir-workers-<key>.tar.gz`. Its `bin/` holds
+  the four executables and matching build receipts checked by
+  [image](windows/collect.py).
+
+After acquiring the host benchmark lease, run `python -B collect.py` once.
+It resumes from receipts whose source, image and input still match.
+Use `python -B snapshot.py` to collect completed runs. Review the individual
+outcomes, lost events and maximum sampling gaps before importing the resulting
+`zen3.json` into [evidence](evidence/zen3.json) and refreshing the README.
+Keep the measured revision visible until its replacement has its own data.

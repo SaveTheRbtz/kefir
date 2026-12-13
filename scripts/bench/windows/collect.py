@@ -1,0 +1,279 @@
+"""Run a full Windows comparison under the benchmark host's exclusive lease."""
+import ctypes as ct
+from collections import Counter
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import statistics
+import subprocess
+import threading
+import time
+
+import arena
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+GIB = 1 << 30
+PERIOD = 0.05
+K32 = ct.WinDLL("kernel32", use_last_error=True)
+NATIVE = {
+    "ns": ("navier-stokes-alpoge-buckmaster", 7856803652,
+           "26f0c44e978c3069112027a76ac5bf2a9a157829a504e5b0dc62804152481877"),
+    "grh": ("grh", 61570595788,
+            "5ea74b912147c5c93cc2b6d70cc727cf908df2f62ac6a20480a3fa02f6be244e"),
+}
+CODES = {"accept": 0, "reject": 1, "decline": 2}
+
+
+def require(ok, reason):
+    if not ok:
+        raise RuntimeError(reason)
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def read(path):
+    return json.loads(path.read_bytes())
+
+
+def save(path, data):
+    tmp = path.with_suffix(".part")
+    tmp.write_text(json.dumps(data, separators=(",", ":")) + "\n")
+    tmp.replace(path)
+
+
+def qpc():
+    tick = ct.c_longlong()
+    require(K32.QueryPerformanceCounter(ct.byref(tick)), "QPC unavailable")
+    return tick.value
+
+
+def room():
+    # MEMORYSTATUSEX, including physical and commit headroom.
+    m = (ct.c_ulonglong * 8)()
+    m[0] = ct.sizeof(m)
+    require(K32.GlobalMemoryStatusEx(ct.byref(m)), "GlobalMemoryStatusEx failed")
+    return min(m[2], m[4])
+
+
+def resident(proc, *, peak=False):
+    # PROCESS_MEMORY_COUNTERS on x64. Keep the Popen object alive for the
+    # full read, so a recycled PID can never refer to another process.
+    m = (ct.c_size_t * 10)()
+    m[0] = ct.sizeof(m)
+    if not K32.K32GetProcessMemoryInfo(ct.c_void_p(int(proc._handle)), ct.byref(m), ct.sizeof(m)):
+        if peak or proc.poll() is None:
+            raise ct.WinError(ct.get_last_error())
+        return 0
+    return m[1 if peak else 2]
+
+
+class Monitor:
+    def __init__(self):
+        self.live = {}
+        self.stopped = threading.Event()
+        self.samples = []
+        self.error = None
+        self.thread = threading.Thread(target=self.sample)
+
+    def sample(self):
+        deadline = time.monotonic()
+        try:
+            while not self.stopped.is_set():
+                if room() < 8 * GIB:
+                    raise MemoryError("Host headroom below 8 GiB")
+                live = self.live.copy()
+                value = sum(resident(p) for p in live.values())
+                t = time.monotonic()
+                self.samples.append((t, value))
+                if len(self.samples) % 1200 == 0:
+                    print(now(), "live", len(live), "resident", value, flush=True)
+                deadline += PERIOD
+                if deadline < t:
+                    deadline = t + PERIOD
+                self.stopped.wait(deadline - t)
+        except BaseException as err:
+            self.error = err
+            for child in self.live.copy().values():
+                child.kill()
+
+    def check(self, case, idle, exe, options):
+        if self.error:
+            raise self.error
+        args = [str(exe), *options]
+        env = dict(os.environ, IN=str(case["path"]), LC_ALL="C")
+        flags = subprocess.IDLE_PRIORITY_CLASS if idle else 0
+        start = qpc()
+        with subprocess.Popen(args, env=env, stdout=-1, stderr=-1, creationflags=flags) as child:
+            self.live[child.pid] = child
+            try:
+                if self.error:
+                    child.kill()
+                    raise self.error
+                out, err = child.communicate()
+                end = qpc()
+                high = resident(child, peak=True)
+            finally:
+                self.live.pop(child.pid, None)
+        if self.error:
+            raise self.error
+        require(child.returncode in CODES.values(), (case["name"], child.returncode, err[:256]))
+        report = json.loads(out)
+        require(child.returncode == CODES[report["outcome"]], "Inconsistent checker exit")
+        if report["outcome"] == "accept":
+            require(int(report["accounting"]["input_bytes"]) == case["size"], "Truncated acceptance")
+        return (child.pid, start, end), report, high
+
+
+def count(meter, targets):
+    lines = "".join("%d %d %d\n" % item for item in targets)
+    text, _ = meter.communicate(lines, timeout=60)
+    header, *rows = text.splitlines()
+    marker, total, measured, lost, buffers = header.split()
+    counts = [list(map(int, line.split())) for line in rows]
+    valid = (meter.returncode == 0 and marker == "trace" and int(lost) == int(buffers) == 0
+             and [r[0] for r in counts] == [t[0] for t in targets]
+             and all(n and switches and not gaps and threads
+                     for _, n, switches, gaps, threads in counts))
+    if not valid:
+        print("Counter unavailable", header, len(rows), [r for r in counts if r[3]][:10])
+    return dict(instructions=sum(r[1] for r in counts) if valid else None,
+                switches=sum(r[2] for r in counts), threads=sum(r[4] for r in counts),
+                trace_lost=int(lost), buffers_lost=int(buffers), matched=len(counts),
+                gaps=sum(r[3] for r in counts))
+
+
+def image(spec, original):
+    key = spec["key"]
+    directory = ROOT / ("kefir-workers-" + key)
+    manifest = directory / "release-manifest.json"
+    require(arena.digest(manifest) == spec["manifest"], "Manifest changed")
+    for path, digest in read(manifest)["files"].items():
+        require(arena.digest(directory / path) == digest, path)
+    name = f"hostworkers-{key}-rust1.95.0-msvc-znver3-o3-fat-pgo"
+    exe = ROOT / "bin" / (name + ".exe")
+    info = read(exe.with_suffix(".json"))
+    expected = dict(source_manifest_id=key, mode="pgo", lto="fat", cpu="znver3",
+                    target="x86_64-pc-windows-msvc", codegen_units=1, opt_level=3,
+                    features=[] if original else ["short-graph-hash", "large-graph-cache"],
+                    overflow_checks=True, allocator="Windows system")
+    require(all(info[k] == v for k, v in expected.items()), info)
+    for file, field in ((exe, "sha256"), (ROOT / "training.ndjson", "training_sha256"),
+                        (ROOT / "invalid.ndjson", "invalid_sha256"),
+                        (directory.with_name(directory.name + ".tar.gz"), "source_archive_sha256")):
+        require(arena.digest(file) == info[field].lower(), str(file))
+    require(len(info["profile_sha256"]) == 64, "Missing training profile")
+    profile = (directory / "src/resource/profile.rs").read_text()
+    require(f'MANAGED_LIVE_BYTES: u64 = {spec["budget"] * GIB};' in profile, "Budget")
+    info.pop("symbol_dir")
+    return exe, info
+
+
+def inputs(task):
+    if task == "arena":
+        files = HERE / "cases.json"
+        cases = read(files)
+        require(len(cases) == len({c["name"] for c in cases}) == 278, "Wrong Arena suite")
+        require(Counter(c["outcome"] for c in cases) == {"accept": 162, "reject": 116}, "Verdicts")
+        for c in cases:
+            c["path"] = HERE / "exports" / (c["name"] + ".ndjson")
+        digest = arena.digest(files)
+    else:
+        name, size, digest = NATIVE[task]
+        cases = [dict(name=name, size=size, sha256=digest, path=ROOT / "inputs" / (name + ".ndjson"))]
+    for case in cases:
+        path = case["path"]
+        require(path.stat().st_size == case["size"] and arena.digest(path) == case["sha256"], str(path))
+    return cases, digest
+
+
+def measure(task, cases, exe, original):
+    options = ["--axiom-policy=allow-all-declared-axioms"]
+    if task != "arena" and not original:
+        options.append("--single-pass")
+    watcher = Monitor()
+    with subprocess.Popen([str(HERE / "instructions.exe")], stdin=-1, stdout=-1, text=True) as meter:
+        require(meter.stdout.readline().strip() == "ready", "Cannot start instruction counters")
+        def check(case, idle=False):
+            return watcher.check(case, idle, exe, options)
+
+        when = now()
+        start = time.monotonic()
+        watcher.thread.start()
+        try:
+            jobs, normal, idle = arena.run_files(cases, None, check)
+            end = time.monotonic()
+        finally:
+            watcher.stopped.set()
+            watcher.thread.join()
+        if watcher.error:
+            raise watcher.error
+        targets, reports, peaks = zip(*jobs)
+        counters = count(meter, targets)
+    profiles = {r["resource_profile"] for r in reports}
+    require(len(profiles) == 1, "Multiple resource profiles")
+    profile = profiles.pop()
+    if task == "grh":
+        require(profile == ("sha256:ef450a3b901fb182140915b39cdf85707e2abd9753c699e48a8990120640b6ea"
+                            if original else "sha256:2938878e90300054cc046bf50b857dfa6e6d6cb48dd6905c2f901b4f5e4a7a83"), profile)
+    else:
+        require(profile == arena.STANDARD_PROFILES[17 if original else 18], profile)
+    different = []
+    for case, report in zip(cases, reports):
+        if task == "arena":
+            for key in ("specification", "build", "resource_profile"):
+                report.pop(key)
+            for key in ("work_charged", "peak_live_capacity_bytes"):
+                report["accounting"].pop(key)
+            if report != case["report"]:
+                different.append(case["name"])
+    stamps, rss = zip(*watcher.samples)
+    gaps = [b-a for a,b in zip([start, *stamps], [*stamps, end])]
+    # A maximum across distinct per-process peaks is not the batch peak.
+    peak = max(rss) if task == "arena" else peaks[0]
+    require(peak >= max(rss), "Inconsistent Windows high-water mark")
+    return dict(utc=when, seconds=end-start, peak=peak, sampled_peak=max(rss),
+                median=statistics.median(rss),
+                samples=len(rss), period=PERIOD, max_gap=max(gaps), jobs=[normal, idle],
+                options=options, resource_profile=profile, outcomes=Counter(r["outcome"] for r in reports),
+                report=reports[0] if task != "arena" else None, mismatches=different, **counters)
+
+
+def main():
+    require(ct.sizeof(ct.c_void_p) == 8, "Use 64-bit Python")
+    for k in os.environ:
+        require(not k.startswith(("KEFIR_", "LLVM_PROFILE_")), "Unexpected checker environment " + k)
+    specs = read(HERE / "revs.json")
+    for task in ("ns", "arena", "grh"):
+        budget = 96 if task == "grh" else 16
+        names = [arm + str(budget) for arm in ("current", "original")]
+        images = {name: image(specs[name], name.startswith("original")) for name in names}
+        print(now(), "checking inputs", task, flush=True)
+        cases, digest = inputs(task)
+        for i, reverse in enumerate([False, True, True, False]):
+            for name in names[::-1] if reverse else names:
+                spec = specs[name]
+                path = HERE / f"{task}-{spec['key']}-{i}.json"
+                if path.exists():
+                    prev = read(path)
+                    require(prev["input"] == digest and prev["source"] == spec["manifest"]
+                            and prev["binary"] == images[name][1]["sha256"], "Conflicting result")
+                    continue
+                exe, info = images[name]
+                while room() < (104 if task == "grh" else 40) * GIB:
+                    print(now(), "waiting for memory", task, room(), flush=True)
+                    time.sleep(15)
+                print(now(), "start", task, name, i, flush=True)
+                result = measure(task, cases, exe, name.startswith("original"))
+                result.update(source=spec["manifest"], binary=info["sha256"], input=digest,
+                              budget=budget, task=task, block=i, revision=spec["revision"])
+                save(path, result)
+                print(now(), path.name, result["seconds"], result["instructions"], result["outcomes"],
+                      result["mismatches"][:3], flush=True)
+
+
+if __name__ == "__main__":
+    main()
