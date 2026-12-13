@@ -539,8 +539,19 @@ The [README table](../../README.md#zen-3-benchmarks) compares the branch point
 `1f97d53` with a named measured revision. Publishing measurements changes
 the release inventory, so the revision labels identify the actual checker
 sources. Keep the [per-run evidence](evidence/zen3.json) with the table.
-Run `python3 scripts/bench/zen3.py --write` after recording another block.
+Run `python3 scripts/bench/zen3.py --write --import-task ns /path/to/zen3.json`
+to publish the completed NS series independently. Repeat with `arena` or
+`grh` as those results arrive. Each update keeps the other workloads and
+any arm without new data at their last measured revision. Import the whole
+snapshot from a given queue so blocks from separate builds stay separate.
+Use `--write` alone after recording a timeout.
 Running the command without `--write` checks for stale generated text.
+
+The operator stopped the first GRH check of `376c695` after 12 h 21 min
+and canceled its three repeats. Its timeout receipt bounds elapsed time
+between the last live sample and runner exit (44,462.87–44,464.23 s).
+Only the lower whole seconds appear in the table. No completed check,
+peak, median, or retired instruction count was available for this run.
 
 ### What to compare
 

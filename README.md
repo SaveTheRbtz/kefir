@@ -12,18 +12,18 @@ and their recursors, which it re-derives rather than taking from the export.
 <!-- zen3:start -->
 ## Zen 3 benchmarks
 
-Ryzen 9 5900X on Windows, PGO and fat LTO. Fork `1f97d53` and measured branch `376c695`. Means ± 95% CI across fresh runs.
+Ryzen 9 5900X on Windows, PGO and fat LTO. Each workload lists fork `1f97d53` then the measured branch revision. Means ± 95% CI across completed runs.
 
 | Workload | Revision | Result | Runs | Wall (s) | Instructions (T) | Peak (GiB) | Median (GiB) |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | Arena | 1f97d53 | 278/278 | 4 | 282.3 ± 5.5 | 3.688 ± 0.005 | 2.60 ± 0.07 | 1.48 ± 0.01 |
 | Arena | 376c695 | 278/278 | 4 | 48.0 ± 0.7 | 1.935 ± 0.001 | 12.78 ± 0.10 | 7.05 ± 0.37 |
-| GRH | 1f97d53 | pending | 0 | — | — | — | — |
-| GRH | 376c695 | pending | 0 | — | — | — | — |
 | NS | 1f97d53 | accept | 4 | 318.8 ± 3.7 | 2.203 ± 0.002 | 2.42 ± <0.01 | 1.33 ± <0.01 |
 | NS | 376c695 | accept | 4 | 37.3 ± 0.2 | 1.133 ± <0.001 | 10.52 ± 0.17 | 6.88 ± 0.08 |
+| GRH | 1f97d53 | pending | 0 | — | — | — | — |
+| GRH | 376c695 | timeout | 0 | ≥44,462 | — | — | — |
 
-Managed limits are 96 GiB for GRH and 16 GiB elsewhere. Working sets are sampled every 50 ms for medians and the Arena peak. NS and GRH use OS peaks. Instructions include system work during checker time slices. A decline measures time to stop. One run has no interval. [Method](scripts/bench/README.md#zen-3-comparison) · [Runs](scripts/bench/evidence/zen3.json)
+Managed limits are 96 GiB for GRH and 16 GiB elsewhere. Working sets are sampled every 50 ms for medians and the Arena peak. NS and GRH use OS peaks. Instructions include system work during checker time slices. A timeout gives a lower bound. One run has no interval. [Method](scripts/bench/README.md#zen-3-comparison) · [Runs](scripts/bench/evidence/zen3.json)
 <!-- zen3:end -->
 
 ![Mathlib: peak memory against instructions for every checker on the Lean Kernel Arena](images/kefir-pareto-mathlib-public-20261208-0014.png)

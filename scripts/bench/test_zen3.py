@@ -20,6 +20,37 @@ def fixture(task="arena"):
 
 
 class ZenComparison(unittest.TestCase):
+    def test_timeout_is_not_a_completed_trial(self):
+        data = fixture("grh")
+        data["images"]["A"]["budget"] = 96
+        stop = dict(data["trials"].pop(), status="timeout", exit_code=1, budget=96,
+                    started="2026-12-13T07:52:59.75+00:00", last_sample="2026-12-13T20:14:02+00:00",
+                    runner_exit="2026-12-13T20:14:04+00:00")
+        data["timeouts"] = [stop]
+        self.assertIn("GRH | 1f97d53 | timeout | 0 | ≥44,462 | — | — | — |", zen3.render(data))
+        for field, value in (("exit_code", 0), ("budget", 16), ("last_sample", stop["started"])):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                zen3.render(dict(data, timeouts=[dict(stop, **{field: value})]))
+
+    def test_partial_refresh_preserves_other_workloads_and_fork(self):
+        data = fixture()
+        data["bytes"] = {"arena": 123}
+        data["trials"][0]["utc"] = "2026-12-13T00:00:00+00:00"
+        incoming = deepcopy(data)
+        new = "b" * 40
+        incoming["current"] = new
+        incoming["trials"][0].update(revision=new, binary="B")
+        incoming["images"]["B"] = dict(incoming["images"]["A"], revision=new,
+                                      features=["short-graph-hash", "large-graph-cache"])
+        refreshed = zen3.merge(data, incoming, "arena")
+        self.assertEqual(refreshed["current"], dict(arena=new, ns="a"*40, grh="a"*40))
+        self.assertEqual(refreshed["trials"], data["trials"] + incoming["trials"])
+        self.assertEqual(zen3.merge(refreshed, incoming, "arena"), refreshed)
+        incoming = deepcopy(incoming)
+        incoming["trials"][0]["utc"] = "2026-12-12T00:00:00+00:00"
+        with self.assertRaises(ValueError):
+            zen3.merge(refreshed, incoming, "arena")
+
     def test_run_is_observation(self):
         data = fixture()
         self.assertIn("278/278 | 1 | 120.0 | 1.000 | 4.00 | 1.00 |", zen3.render(data))

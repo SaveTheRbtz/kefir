@@ -3,6 +3,7 @@
 
 import argparse
 from collections import defaultdict
+from datetime import datetime
 import json
 from math import isfinite
 from pathlib import Path
@@ -15,7 +16,7 @@ EVIDENCE = Path("scripts/bench/evidence/zen3.json")
 START = "<!-- zen3:start -->"
 END = "<!-- zen3:end -->"
 FORK = "1f97d53babb48aca46f3d17bd309da23c978d17e"
-TASKS = {"arena": "Arena", "grh": "GRH", "ns": "NS"}
+TASKS = {"arena": "Arena", "ns": "NS", "grh": "GRH"}
 GIB = 1 << 30
 
 
@@ -38,21 +39,30 @@ def interval(values, unit, digits):
     return f"{mean:.{digits}f} ± {radius:.{digits}f}"
 
 
+def revisions(data):
+    current = data["current"]
+    if isinstance(current, str):  # Single-build Windows snapshot
+        current = dict.fromkeys(TASKS, current)
+    check(data["original"] == FORK and set(current) == set(TASKS), "wrong branch point or tasks")
+    for rev in current.values():
+        check(rev != FORK and re.fullmatch("[0-9a-f]{40}", rev), "invalid revision")
+    return current
+
+
 def groups(data):
+    current = revisions(data)
     trials = defaultdict(list)
+    stops = {}
     seen = set()
-    check(data["original"] == FORK and data["current"] != FORK, "wrong branch point")
-    for rev in (data["original"], data["current"]):
-        check(re.fullmatch("[0-9a-f]{40}", rev), "invalid revision")
-    for row in data["trials"]:
+    for i, row in enumerate(data["trials"] + data.get("timeouts", [])):
         task, rev = row["task"], row["revision"]
-        check(rev in (data["original"], data["current"]) and task in TASKS, "unexpected trial")
+        check(task in TASKS and rev in (FORK, current[task]), "unexpected trial")
         budget = 96 if task == "grh" else 16
         key = task, rev, row["block"]
         check(key not in seen, "duplicate trial")
         seen.add(key)
         check(row["input"] == data["inputs"][task], "mixed inputs")
-        check(row["budget"] == budget and row["period"] == 0.05, "mixed protocols")
+        check(row["budget"] == budget, "mixed budgets")
         binary = data["images"][row["binary"]]
         check(binary["source"] == row["source"] and binary["revision"] == rev
               and binary["budget"] == budget, "wrong binary")
@@ -65,6 +75,15 @@ def groups(data):
               and binary["allocator"] == "Windows system"
               and re.fullmatch(r"[A-Fa-f0-9]{64}", binary["profile_sha256"]),
               "wrong codegen, target or profile")
+        if i >= len(data["trials"]):
+            check(row["status"] == "timeout" and row["exit_code"] != 0
+                  and not trials[task, rev] and (task, rev) not in stops, "ambiguous timeout")
+            start, last, end = (datetime.fromisoformat(row[k])
+                                for k in ("started", "last_sample", "runner_exit"))
+            check(start.tzinfo and start < last <= end, "invalid timeout interval")
+            stops[task, rev] = int((last - start).total_seconds())
+            continue
+        check(row["period"] == 0.05, "mixed protocols")
         options = ["--axiom-policy=allow-all-declared-axioms"]
         if task != "arena" and rev != FORK:
             options.append("--single-pass")
@@ -85,22 +104,26 @@ def groups(data):
             if report["outcome"] == "accept":
                 check(int(report["accounting"]["input_bytes"]) == data["bytes"][task], "short input")
         trials[task, rev].append(row)
-    return trials
+    return trials, stops
 
 
 def render(data):
-    trials = groups(data)
+    trials, stops = groups(data)
     lines = [
         START, "## Zen 3 benchmarks", "",
         "Ryzen 9 5900X on Windows, PGO and fat LTO. "
-        f"Fork `{FORK[:7]}` and measured branch `{data['current'][:7]}`. "
-        "Means ± 95% CI across fresh runs.", "",
+        f"Each workload lists fork `{FORK[:7]}` then the measured branch revision. "
+        "Means ± 95% CI across completed runs.", "",
         "| Workload | Revision | Result | Runs | Wall (s) | Instructions (T) | Peak (GiB) | Median (GiB) |",
         "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |",
     ]
     for task, label in TASKS.items():
-        for role in ("original", "current"):
-            rows = trials[task, data[role]]
+        for rev in (FORK, revisions(data)[task]):
+            rows = trials[task, rev]
+            if (task, rev) in stops:
+                elapsed = stops[task, rev]
+                lines.append(f"| {label} | {rev[:7]} | timeout | 0 | ≥{elapsed:,} | — | — | — |")
+                continue
             if rows:
                 check(len({r["binary"] for r in rows}) == 1, "mixed images")
                 check(len({r["resource_profile"] for r in rows}) == 1, "mixed resource profiles")
@@ -115,16 +138,48 @@ def render(data):
             values = [interval([r[k] for r in rows], unit, digits)
                       for k, unit, digits in (("seconds", 1, 1), ("instructions", 1e12, 3),
                                               ("peak", GIB, 2), ("median", GIB, 2))]
-            lines.append("| " + " | ".join([label, data[role][:7], result, str(len(rows)), *values]) + " |")
+            lines.append("| " + " | ".join([label, rev[:7], result, str(len(rows)), *values]) + " |")
     lines.extend([
         "", "Managed limits are 96 GiB for GRH and 16 GiB elsewhere. "
         "Working sets are sampled every 50 ms for medians and the Arena peak. NS and GRH use OS peaks. "
         "Instructions include system work during checker time slices. "
-        "A decline measures time to stop. One run has no interval. "
+        "A timeout gives a lower bound. One run has no interval. "
         "[Method](scripts/bench/README.md#zen-3-comparison) · "
         f"[Runs]({EVIDENCE.as_posix()})", END,
     ])
     return "\n".join(lines)
+
+
+def merge(data, snapshot, task):
+    """Replace only the completed series in this workload's latest snapshot."""
+    check(all(data[k][task] == snapshot[k][task] for k in ("inputs", "bytes")), "input changed")
+    current = revisions(data).copy()
+    incoming = revisions(snapshot)
+    fresh = [r for r in snapshot["trials"] if r["task"] == task]
+    check(fresh and all(r["revision"] in (FORK, incoming[task]) for r in fresh), "unexpected series")
+    changed = {FORK if r["revision"] == FORK else current[task] for r in fresh}
+
+    def replaced(row):
+        return row["task"] == task and row["revision"] in changed
+
+    for rev in changed:
+        before = {datetime.fromisoformat(r["utc"]) for r in data["trials"]
+                  if replaced(r) and r["revision"] == rev}
+        after = {datetime.fromisoformat(r["utc"]) for r in fresh
+                 if (r["revision"] == FORK) == (rev == FORK)}
+        check(not before or before <= after or min(after) > max(before), "stale snapshot")
+    if current[task] in changed:
+        current[task] = incoming[task]
+    images = data["images"].copy()
+    for row in fresh:
+        key = row["binary"]
+        image = snapshot["images"][key]
+        check(images.setdefault(key, image) == image, "conflicting build receipts")
+    result = dict(data, current=current, images=images,
+                  trials=[r for r in data["trials"] if not replaced(r)] + fresh,
+                  timeouts=[r for r in data.get("timeouts", []) if not replaced(r)])
+    render(result)
+    return result
 
 
 def update(text, section):
@@ -138,11 +193,21 @@ def update(text, section):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--write", action="store_true", help="refresh the README section")
+    parser.add_argument("--import-task", nargs=2, metavar=("TASK", "SNAPSHOT"))
     args = parser.parse_args()
     path = ROOT / "README.md"
     current = path.read_text()
-    updated = update(current, render(json.loads((ROOT / EVIDENCE).read_bytes())))
+    evidence = ROOT / EVIDENCE
+    data = json.loads(evidence.read_bytes())
+    if args.import_task:
+        task, source = args.import_task
+        if not args.write or task not in TASKS:
+            parser.error("--import-task needs --write and a valid workload")
+        data = merge(data, json.loads(Path(source).read_bytes()), task)
+    updated = update(current, render(data))
     if args.write:
+        if args.import_task:
+            evidence.write_text(json.dumps(data, indent=2) + "\n")
         path.write_text(updated)
     elif updated != current:
         raise SystemExit("refresh README.md with scripts/bench/zen3.py --write")
