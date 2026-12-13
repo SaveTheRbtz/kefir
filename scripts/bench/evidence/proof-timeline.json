@@ -1,0 +1,771 @@
+{
+  "binary": "869ed12ab8f2290c0d698033117847dc2eec4ee7b4beeede7bf33cafebad6bb2",
+  "std": [
+    [
+      {
+        "run_id": "bff40ff3c65b4dfe9df33a17ab64501d",
+        "elapsed_seconds": 7.01025558297988,
+        "child_cpu_seconds": 34.205704000000004
+      },
+      {
+        "run_id": "9c59e98535184716a012e5d1fa264154",
+        "elapsed_seconds": 6.461139120045118,
+        "child_cpu_seconds": 34.040323,
+        "stats": {
+          "scheduled_s": 34.368684,
+          "capacity_gap_s": 17.320428,
+          "thread_seconds": {
+            "Checker": {
+              "new": 5.1e-05,
+              "ready": 0.000332,
+              "run": 1.55889,
+              "sync": 4.889948,
+              "wait": 2.7e-05
+            },
+            "Process": {
+              "run": 0.00115,
+              "sync": 6.44927
+            },
+            "Worker": {
+              "new": 0.000253,
+              "ready": 0.079978,
+              "run": 32.808644,
+              "sync": 0.000148
+            }
+          },
+          "largest_exports": [
+            {
+              "name": "std",
+              "start_s": 0.000469,
+              "finish_s": 6.460837,
+              "scheduled_s": 34.368684,
+              "first_worker_s": 1.559975,
+              "last_worker_s": 6.450302,
+              "worker_service_s": [
+                3.670466,
+                3.816633,
+                3.872773,
+                3.955932,
+                3.986629,
+                4.0707,
+                4.551686,
+                4.883825
+              ],
+              "last_two_finishes_apart_s": 0.327016
+            }
+          ]
+        }
+      }
+    ],
+    [
+      {
+        "run_id": "eb4ad6d265f14dd2a4466ac12e3f43f4",
+        "elapsed_seconds": 6.492619350086898,
+        "child_cpu_seconds": 34.216326
+      },
+      {
+        "run_id": "3fefe4cb7b0b4c05b09fc99381a01640",
+        "elapsed_seconds": 6.230766867054626,
+        "child_cpu_seconds": 31.964682999999997,
+        "stats": {
+          "scheduled_s": 32.274659,
+          "capacity_gap_s": 17.571477,
+          "thread_seconds": {
+            "Checker": {
+              "new": 5.8e-05,
+              "ready": 0.000462,
+              "run": 1.567146,
+              "sync": 4.651498,
+              "wait": 1e-05
+            },
+            "Process": {
+              "ready": 4.7e-05,
+              "run": 0.00116,
+              "sync": 6.219208
+            },
+            "Worker": {
+              "new": 0.000454,
+              "ready": 0.460322,
+              "run": 30.706353,
+              "sync": 0.000306
+            }
+          },
+          "largest_exports": [
+            {
+              "name": "std",
+              "start_s": 0.000504,
+              "finish_s": 6.230437,
+              "scheduled_s": 32.274659,
+              "first_worker_s": 1.568335,
+              "last_worker_s": 6.22023,
+              "worker_service_s": [
+                3.390559,
+                3.548419,
+                3.587141,
+                3.699573,
+                3.721268,
+                3.816594,
+                4.336409,
+                4.60639
+              ],
+              "last_two_finishes_apart_s": 0.275472
+            }
+          ]
+        }
+      }
+    ],
+    [
+      {
+        "run_id": "771442d6bbe148a3a97b8b0d754ba167",
+        "elapsed_seconds": 6.308412299957126,
+        "child_cpu_seconds": 31.797931000000002
+      },
+      {
+        "run_id": "486a2096ef324630ad6ae5946c490ea6",
+        "elapsed_seconds": 6.4945631340378895,
+        "child_cpu_seconds": 34.298647,
+        "stats": {
+          "scheduled_s": 34.63188,
+          "capacity_gap_s": 17.324624,
+          "thread_seconds": {
+            "Checker": {
+              "new": 5.1e-05,
+              "ready": 0.000333,
+              "run": 1.561348,
+              "sync": 4.921356,
+              "wait": 1.1e-05
+            },
+            "Process": {
+              "run": 0.001169,
+              "sync": 6.483134
+            },
+            "Worker": {
+              "new": 0.000255,
+              "ready": 0.25474,
+              "run": 33.069363,
+              "sync": 3.4e-05
+            }
+          },
+          "largest_exports": [
+            {
+              "name": "std",
+              "start_s": 0.000509,
+              "finish_s": 6.4942,
+              "scheduled_s": 34.63188,
+              "first_worker_s": 1.562479,
+              "last_worker_s": 6.484178,
+              "worker_service_s": [
+                3.699346,
+                3.836306,
+                3.87088,
+                4.009177,
+                4.013355,
+                4.095509,
+                4.627073,
+                4.917717
+              ],
+              "last_two_finishes_apart_s": 0.276802
+            }
+          ]
+        }
+      }
+    ],
+    [
+      {
+        "run_id": "40455ea9ad9f4db78dc2f78aa7849cde",
+        "elapsed_seconds": 6.643411100027151,
+        "child_cpu_seconds": 34.566219
+      },
+      {
+        "run_id": "bc3665feee6448edbfca73139d5e28b6",
+        "elapsed_seconds": 6.57028533203993,
+        "child_cpu_seconds": 34.354166,
+        "stats": {
+          "scheduled_s": 34.703542,
+          "capacity_gap_s": 17.858738,
+          "thread_seconds": {
+            "Checker": {
+              "new": 5.9e-05,
+              "ready": 0.000307,
+              "run": 1.556273,
+              "sync": 5.001965,
+              "wait": 1.2e-05
+            },
+            "Process": {
+              "run": 0.001231,
+              "sync": 6.558648
+            },
+            "Worker": {
+              "new": 0.000265,
+              "ready": 0.946906,
+              "run": 33.146038,
+              "sync": 0.000187
+            }
+          },
+          "largest_exports": [
+            {
+              "name": "std",
+              "start_s": 0.000425,
+              "finish_s": 6.569915,
+              "scheduled_s": 34.703542,
+              "first_worker_s": 1.557325,
+              "last_worker_s": 6.559637,
+              "worker_service_s": [
+                3.68328,
+                3.843736,
+                3.915567,
+                3.951236,
+                4.043583,
+                4.124084,
+                4.639658,
+                4.944894
+              ],
+              "last_two_finishes_apart_s": 0.326016
+            }
+          ]
+        }
+      }
+    ]
+  ],
+  "arena": {
+    "run_id": "87d84b07f695406ca4b781417ef5ea8f",
+    "corpus": "0dd088221d2a36ce0479ee4652ca35a09a16cb97",
+    "outcomes": {
+      "accept": 162,
+      "reject": 116
+    },
+    "measured": {
+      "source": "Linux perf",
+      "binary": "869ed12ab8f2290c0d698033117847dc2eec4ee7b4beeede7bf33cafebad6bb2",
+      "cases": 278,
+      "threads": 644,
+      "wall_s": 147.806679,
+      "child_cpu_s": 1084.9349439999999,
+      "scheduled_s": 1095.950316,
+      "capacity_gap_s": 86.503116,
+      "gap_with_ready_s": 24.48265,
+      "full_core_gap_s": 17.373388,
+      "by_cpu_s": {
+        "0": 135.402919,
+        "1": 136.372326,
+        "2": 137.045695,
+        "3": 137.558522,
+        "4": 138.134946,
+        "5": 138.399025,
+        "6": 136.868655,
+        "7": 136.168228
+      },
+      "time_at_concurrency_s": {
+        "0": 0.005883,
+        "1": 0.151767,
+        "2": 6.111964,
+        "3": 3.300976,
+        "4": 1.003651,
+        "5": 1.659457,
+        "6": 3.536169,
+        "7": 16.151706,
+        "8": 115.885106
+      },
+      "thread_seconds": {
+        "Checker": {
+          "new": 0.018932,
+          "ready": 8.638119,
+          "run": 101.105389,
+          "sync": 213.364524,
+          "wait": 0.002959
+        },
+        "Process": {
+          "ready": 0.091905,
+          "run": 0.610666,
+          "sync": 323.191363
+        },
+        "Worker": {
+          "new": 0.045087,
+          "ready": 572.852474,
+          "run": 994.234261,
+          "sync": 0.038251,
+          "wait": 7.2e-05
+        }
+      },
+      "phase_samples": {
+        "Evaluate": 34961,
+        "Other": 7672,
+        "Validate": 486,
+        "Infer": 21295,
+        "Syntax": 2686,
+        "Kernel": 12534,
+        "Compare": 13522,
+        "Reduce": 753,
+        "Decode": 791,
+        "Normalize": 18,
+        "Batch": 2
+      },
+      "top_sample_locations": {
+        "kefir::check::environment::kernel::eval::<impl kefir::check::environment::kernel::Kernel>::small_application": 13156,
+        "kefir::check::environment::kernel::infer::<impl kefir::check::environment::kernel::Kernel>::infer_inner": 11621,
+        "kefir::check::environment::kernel::eval::<impl kefir::check::environment::kernel::Kernel>::thunk_general": 9542,
+        "kefir::check::environment::kernel::eval::<impl kefir::check::environment::kernel::Kernel>::eval": 5121,
+        "kefir::check::environment::kernel::infer::<impl kefir::check::environment::kernel::Kernel>::check_expr": 4494,
+        "kefir::check::environment::kernel::defeq::arguments::<impl kefir::check::environment::kernel::Kernel>::spines": 3121,
+        "kefir::run::Run::check_here": 2549,
+        "kefir::check::environment::kernel::eval::<impl kefir::check::environment::kernel::Kernel>::eval_inner": 2521,
+        "kefir::check::environment::kernel::defeq::<impl kefir::check::environment::kernel::Kernel>::defeq_with": 2351,
+        "kefir::check::environment::kernel::defeq::delta::<impl kefir::check::environment::kernel::Kernel>::lazy_delta": 2132,
+        "kefir::check::environment::kernel::defeq::delta::<impl kefir::check::environment::kernel::Kernel>::unfold_value": 2121,
+        "kefir::check::environment::kernel::defeq::syntax::<impl kefir::check::environment::kernel::Kernel>::syn_eq": 2102
+      },
+      "largest_exports": [
+        {
+          "name": "mathlib",
+          "start_s": 0.000537,
+          "finish_s": 143.692421,
+          "scheduled_s": 566.816331,
+          "first_worker_s": 37.047268,
+          "last_worker_s": 143.595517,
+          "worker_service_s": [
+            63.280172,
+            64.677868,
+            65.860476,
+            67.060177,
+            67.146685,
+            67.998972,
+            68.043731,
+            68.570122
+          ],
+          "last_two_finishes_apart_s": 0.498982
+        },
+        {
+          "name": "cslib",
+          "start_s": 0.001366,
+          "finish_s": 36.137218,
+          "scheduled_s": 183.522258,
+          "first_worker_s": 11.175769,
+          "last_worker_s": 36.117449,
+          "worker_service_s": [
+            20.554336,
+            20.907326,
+            21.506459,
+            21.537931,
+            21.848736,
+            21.901395,
+            21.910857,
+            22.190075
+          ],
+          "last_two_finishes_apart_s": 0.046596
+        },
+        {
+          "name": "navier-stokes-euler",
+          "start_s": 36.137628,
+          "finish_s": 78.395888,
+          "scheduled_s": 123.793113,
+          "first_worker_s": 46.880345,
+          "last_worker_s": 78.339621,
+          "worker_service_s": [
+            10.883582,
+            12.436492,
+            13.414827,
+            14.72264,
+            15.265677,
+            15.702935,
+            15.907642,
+            16.113232
+          ],
+          "last_two_finishes_apart_s": 0.018568
+        },
+        {
+          "name": "cedar",
+          "start_s": 78.396366,
+          "finish_s": 101.234472,
+          "scheduled_s": 63.004457,
+          "first_worker_s": 85.997034,
+          "last_worker_s": 101.174572,
+          "worker_service_s": [
+            6.138453,
+            6.299546,
+            6.726396,
+            6.922406,
+            6.978981,
+            7.504293,
+            7.662911,
+            8.191566
+          ],
+          "last_two_finishes_apart_s": 0.10476
+        },
+        {
+          "name": "con-leche",
+          "start_s": 101.235207,
+          "finish_s": 128.094457,
+          "scheduled_s": 60.340371,
+          "first_worker_s": 110.472113,
+          "last_worker_s": 128.038284,
+          "worker_service_s": [
+            5.717355,
+            5.903479,
+            5.953958,
+            5.996695,
+            6.029353,
+            6.242819,
+            6.95515,
+            9.860165
+          ],
+          "last_two_finishes_apart_s": 3.754264
+        },
+        {
+          "name": "std",
+          "start_s": 128.09492,
+          "finish_s": 142.087692,
+          "scheduled_s": 40.970653,
+          "first_worker_s": 132.311178,
+          "last_worker_s": 142.067365,
+          "worker_service_s": [
+            4.034455,
+            4.214046,
+            4.274976,
+            4.389958,
+            4.40968,
+            4.55087,
+            5.247612,
+            6.134909
+          ],
+          "last_two_finishes_apart_s": 0.293546
+        },
+        {
+          "name": "init",
+          "start_s": 142.087975,
+          "finish_s": 146.381491,
+          "scheduled_s": 21.139531,
+          "first_worker_s": 143.189307,
+          "last_worker_s": 146.372371,
+          "worker_service_s": [
+            2.196075,
+            2.358727,
+            2.379858,
+            2.512494,
+            2.513441,
+            2.585397,
+            2.723572,
+            2.767886
+          ],
+          "last_two_finishes_apart_s": 0.001542
+        },
+        {
+          "name": "perf/magma-list-pair-n21",
+          "start_s": 0.927555,
+          "finish_s": 6.997713,
+          "scheduled_s": 5.904907
+        },
+        {
+          "name": "reachability",
+          "start_s": 143.692897,
+          "finish_s": 147.805863,
+          "scheduled_s": 5.68205,
+          "first_worker_s": 144.118175,
+          "last_worker_s": 147.802018,
+          "worker_service_s": [
+            0.086966,
+            0.090821,
+            0.106026,
+            0.108127,
+            0.109377,
+            0.122862,
+            1.744732,
+            3.070265
+          ],
+          "last_two_finishes_apart_s": 1.475259
+        },
+        {
+          "name": "perf/ite-taken-branch-bad",
+          "start_s": 0.003425,
+          "finish_s": 4.491879,
+          "scheduled_s": 4.322608
+        },
+        {
+          "name": "perf/gf3-matrix-product",
+          "start_s": 0.441699,
+          "finish_s": 3.197098,
+          "scheduled_s": 2.604989
+        },
+        {
+          "name": "perf/proj-applied-struct-arg-bad",
+          "start_s": 1.420895,
+          "finish_s": 4.245598,
+          "scheduled_s": 2.584163
+        }
+      ],
+      "team_windows": [
+        {
+          "start_s": 0.0,
+          "end_s": 11.175769,
+          "teams": [],
+          "gap_s": 39.621656,
+          "gap_with_ready_s": 1.177894
+        },
+        {
+          "start_s": 11.175769,
+          "end_s": 36.117449,
+          "teams": [
+            "cslib"
+          ],
+          "gap_s": 5.097712,
+          "gap_with_ready_s": 2.298228
+        },
+        {
+          "start_s": 36.117449,
+          "end_s": 37.047268,
+          "teams": [],
+          "gap_s": 5.597393,
+          "gap_with_ready_s": 0.000726
+        },
+        {
+          "start_s": 37.047268,
+          "end_s": 46.880345,
+          "teams": [
+            "mathlib"
+          ],
+          "gap_s": 4.414306,
+          "gap_with_ready_s": 4.413426
+        },
+        {
+          "start_s": 46.880345,
+          "end_s": 78.339621,
+          "teams": [
+            "mathlib",
+            "navier-stokes-euler"
+          ],
+          "gap_s": 8.68925,
+          "gap_with_ready_s": 8.68925
+        },
+        {
+          "start_s": 78.339621,
+          "end_s": 85.997034,
+          "teams": [
+            "mathlib"
+          ],
+          "gap_s": 1.517517,
+          "gap_with_ready_s": 1.517517
+        },
+        {
+          "start_s": 85.997034,
+          "end_s": 101.174572,
+          "teams": [
+            "cedar",
+            "mathlib"
+          ],
+          "gap_s": 0.81783,
+          "gap_with_ready_s": 0.81783
+        },
+        {
+          "start_s": 101.174572,
+          "end_s": 110.472113,
+          "teams": [
+            "mathlib"
+          ],
+          "gap_s": 1.514836,
+          "gap_with_ready_s": 1.514836
+        },
+        {
+          "start_s": 110.472113,
+          "end_s": 128.038284,
+          "teams": [
+            "con-leche",
+            "mathlib"
+          ],
+          "gap_s": 3.316214,
+          "gap_with_ready_s": 3.316214
+        },
+        {
+          "start_s": 128.038284,
+          "end_s": 132.311178,
+          "teams": [
+            "mathlib"
+          ],
+          "gap_s": 0.196426,
+          "gap_with_ready_s": 0.196426
+        },
+        {
+          "start_s": 132.311178,
+          "end_s": 142.067365,
+          "teams": [
+            "mathlib",
+            "std"
+          ],
+          "gap_s": 2.644717,
+          "gap_with_ready_s": 0.376963
+        },
+        {
+          "start_s": 142.067365,
+          "end_s": 143.189307,
+          "teams": [
+            "mathlib"
+          ],
+          "gap_s": 5.487495,
+          "gap_with_ready_s": 0.001859
+        },
+        {
+          "start_s": 143.189307,
+          "end_s": 143.595517,
+          "teams": [
+            "init",
+            "mathlib"
+          ],
+          "gap_s": 0.007815,
+          "gap_with_ready_s": 0.006842
+        },
+        {
+          "start_s": 143.595517,
+          "end_s": 144.118175,
+          "teams": [
+            "init"
+          ],
+          "gap_s": 0.055506,
+          "gap_with_ready_s": 0.055506
+        },
+        {
+          "start_s": 144.118175,
+          "end_s": 146.372371,
+          "teams": [
+            "init",
+            "reachability"
+          ],
+          "gap_s": 0.696892,
+          "gap_with_ready_s": 0.090908
+        },
+        {
+          "start_s": 146.372371,
+          "end_s": 146.476455,
+          "teams": [
+            "reachability"
+          ],
+          "gap_s": 0.633477,
+          "gap_with_ready_s": 0.0
+        },
+        {
+          "start_s": 146.476455,
+          "end_s": 147.106866,
+          "teams": [
+            "perf/magma-string-pair-n9",
+            "reachability"
+          ],
+          "gap_s": 2.916579,
+          "gap_with_ready_s": 0.00193
+        },
+        {
+          "start_s": 147.106866,
+          "end_s": 147.184009,
+          "teams": [
+            "reachability"
+          ],
+          "gap_s": 0.464939,
+          "gap_with_ready_s": 2.7e-05
+        },
+        {
+          "start_s": 147.184009,
+          "end_s": 147.376831,
+          "teams": [
+            "perf/magma-string-n4",
+            "reachability"
+          ],
+          "gap_s": 0.450973,
+          "gap_with_ready_s": 0.003011
+        },
+        {
+          "start_s": 147.376831,
+          "end_s": 147.448964,
+          "teams": [
+            "reachability"
+          ],
+          "gap_s": 0.434795,
+          "gap_with_ready_s": 4.1e-05
+        },
+        {
+          "start_s": 147.448964,
+          "end_s": 147.6861,
+          "teams": [
+            "perf/grind-ring-5",
+            "reachability"
+          ],
+          "gap_s": 1.078568,
+          "gap_with_ready_s": 0.00317
+        },
+        {
+          "start_s": 147.6861,
+          "end_s": 147.802018,
+          "teams": [
+            "reachability"
+          ],
+          "gap_s": 0.811154,
+          "gap_with_ready_s": 4.6e-05
+        },
+        {
+          "start_s": 147.802018,
+          "end_s": 147.806679,
+          "teams": [],
+          "gap_s": 0.037066,
+          "gap_with_ready_s": 0.0
+        }
+      ],
+      "largest_core_gaps": [
+        {
+          "core": "P0 \u00b7 C0",
+          "start_s": 6.927409,
+          "duration_s": 4.248392
+        },
+        {
+          "core": "P0 \u00b7 C3",
+          "start_s": 6.991063,
+          "duration_s": 4.184706
+        },
+        {
+          "core": "P0 \u00b7 C1",
+          "start_s": 36.120314,
+          "duration_s": 0.926969
+        },
+        {
+          "core": "P0 \u00b7 C3",
+          "start_s": 36.139435,
+          "duration_s": 0.907833
+        },
+        {
+          "core": "P0 \u00b7 C0",
+          "start_s": 142.30409,
+          "duration_s": 0.885217
+        },
+        {
+          "core": "P0 \u00b7 C1",
+          "start_s": 5.913262,
+          "duration_s": 0.782324
+        },
+        {
+          "core": "P0 \u00b7 C0",
+          "start_s": 4.691819,
+          "duration_s": 0.583665
+        },
+        {
+          "core": "P0 \u00b7 C0",
+          "start_s": 5.327577,
+          "duration_s": 0.562906
+        },
+        {
+          "core": "P0 \u00b7 C2",
+          "start_s": 146.62603,
+          "duration_s": 0.480903
+        },
+        {
+          "core": "P0 \u00b7 C1",
+          "start_s": 146.698413,
+          "duration_s": 0.408766
+        },
+        {
+          "core": "P0 \u00b7 C0",
+          "start_s": 147.527991,
+          "duration_s": 0.274308
+        },
+        {
+          "core": "P0 \u00b7 C1",
+          "start_s": 6.69579,
+          "duration_s": 0.231422
+        }
+      ]
+    }
+  }
+}

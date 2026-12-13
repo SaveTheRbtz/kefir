@@ -202,7 +202,8 @@ def summarize(blocks, *, repeated=False, selected_cases=()):
     configurations = []
     for index in range(width):
         config = {k: blocks[0][index].get(k) for k in
-                  ("checker_sha256", "jobs", "file_scheduling", "cache_stats_enabled", "proof_threads", "single_pass", "cpus", "environment")}
+                  ("checker_sha256", "jobs", "file_scheduling", "cache_stats_enabled", "trace_pids",
+                   "proof_threads", "single_pass", "cpus", "environment")}
         if repeated and not config["checker_sha256"]:
             raise ValueError("repeated runs must identify the checker executable")
         if repeated and any((key in block[index]) != (key in first) for block in blocks for key in config):

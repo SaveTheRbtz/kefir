@@ -535,6 +535,42 @@ Three 30-second Mathlib `perf c2c` samples across the allocators recorded
 365,290 memory samples with zero local or remote HITM loads. The run-owned
 atomic lookup already uses relaxed ordering.
 
+## Proof timelines
+
+Start each performance investigation with a fresh scheduler trace. Repeat it for the proposed change. Use the same checker, input set, worker policy and allocator as the ordinary measurement. Measure the primary endpoint again without recording. The tracer consumes CPU and the act of recording can change scheduling.
+
+### Linux
+
+```sh
+python3 -B scripts/bench/timeline.py record target/proof-before \
+  --checker target/pgo/kefir --exports target/arena-corpus/exports \
+  --results target/arena-corpus/results.json --allow-accounting-changes
+```
+
+Use a fresh directory for each capture. Append `--case std` to the recording command for a short check. The command accepts the single-run options from [arena.py](arena.py), including repeated `--allocator-env` options. It records just that command and its descendants. Linux perf needs permission to sample context switches and the user CPU clock. Keep symbols in the optimized executable and leave it in place until symbolization finishes. Kernel symbol restrictions can hide wait sites. Keep raw traces local, as they can include paths and addresses.
+
+### Windows
+
+Compile a separate diagnostic collector in an x64 developer prompt with ETW and instruction counters available. The collector shares the [Windows measurement code](windows/instructions.cpp) and adds dispatch events, thread wakeups and processor topology only to this build. Run the short diagnostic with the same optimized checker. Supply the paths of a checker and a selected input in `CHECKER` and `PROOF`.
+
+```bat
+cl /nologo /O2 /std:c++17 /EHsc /DKEFIR_TIMELINE /Fe:timeline.exe scripts\bench\windows\instructions.cpp advapi32.lib ole32.lib
+py -3 -B scripts\bench\timeline.py record-windows target\proof-win --collector timeline.exe --checker "%CHECKER%" --input "%PROOF%" --expected accept
+```
+
+This is a single-pass check with all declared axioms allowed. The collector checks for lost events and caps event payload at 128 MiB before writing only the target's records. Its additional storage makes it suitable for a focused reproduction. Keep the ordinary collector for multi-hour runs. The platform checks and instruction counter selection are those of the [Zen 3 comparison](#zen-3-comparison).
+
+### Check collection cost
+
+In [four Std pairs and one full Arena trace](evidence/proof-timeline.json) on the Intel i5-10210U, run the same uninstrumented native O3, fat LTO, synthetic PGO checker with mimalloc and all eight logical CPUs. Compare a direct check with a recording in the orders AB, BA, BA and AB. The clock covers the file pool. Rendering and input digest verification run afterwards.
+
+* Std wall time went from 6.614 to 6.439 s, a paired change of −2.58% [−9.58%, +4.95%]. Child CPU changed by −0.08% [−9.03%, +9.74%]. These are 95% Student intervals on log ratios. The data allow measurable overhead. The first worker ran at 1.562 s [1.555, 1.570] across the four recordings.
+* On Arena the trace covered 278 processes, 644 threads and 94,720 user CPU samples. All 162 expected accepts and 116 expected rejects matched. The 147.807 s recording included 1,095.950 scheduled seconds versus 1,084.935 seconds of child CPU service. A scheduled thread can be interrupted. The CPU service figure counts time charged by the OS. Use that figure for the service budget.
+* Of 86.503 logical CPU-seconds with no scheduled checker, 39.622 occurred before the first proof workers ran at 11.176 s. Only 1.178 of those missing seconds coincided with an observed ready thread. Those numbers suggest testing which work could start sooner.
+* Proof workers accumulated 0.038 s of synchronization-related waits. Process and checker threads accumulated 536.556 s, including overlapping joins. The total alone would send the investigation towards locks. Looking at the roles shows why the wakeup or completion that releases the join matters.
+
+These Arena totals come from one trace. Recheck the gap on a second execution before treating it as persistent. The machine, compiler flags and allocation settings are part of the comparison. Report gaps alongside wall time, memory and work, since keeping more jobs resident may hide a gap while delaying the finish.
+
 ## Zen 3 comparison
 
 The [README table](../../README.md#zen-3-benchmarks) compares the branch point

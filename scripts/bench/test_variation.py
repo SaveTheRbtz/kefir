@@ -146,6 +146,12 @@ class VariationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             summarize([[fixed], [auto]], repeated=True)
 
+    def test_timeline_and_direct_measurements_cannot_be_pooled(self):
+        direct, traced = run(10), run(11)
+        traced["trace_pids"] = True
+        with self.assertRaises(ValueError):
+            summarize([[direct], [traced]], repeated=True)
+
     def test_one_pair_has_no_measured_interval(self):
         summary = summarize([(run(10), run(9))])
         wall = summary["suite"]["elapsed_seconds"]

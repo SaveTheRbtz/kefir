@@ -173,7 +173,14 @@ def check(case, reference, args, events, pool_start, background=False):
                        "-e", ",".join(events), "--", *command]
         start = monotonic()
         flags = getattr(subprocess, "IDLE_PRIORITY_CLASS", 0) if background else 0
-        run = subprocess.run(command, env=env, capture_output=True, creationflags=flags, pass_fds=perf_fds)
+        if getattr(args, "trace_pids", False):
+            # A timeline needs the actual checker PID, even when several
+            # exports start concurrently. Keep the ordinary timer unchanged.
+            with subprocess.Popen(command, env=env, stdout=-1, stderr=-1, creationflags=flags) as child:
+                out, err = child.communicate()
+                run = subprocess.CompletedProcess(command, child.returncode, out, err)
+        else:
+            run = subprocess.run(command, env=env, capture_output=True, creationflags=flags, pass_fds=perf_fds)
         seconds = monotonic() - start
         if env.get("LD_PRELOAD") and b"cannot be preloaded" in run.stderr:
             raise ValueError(f"{name}: {run.stderr.decode(errors='replace').strip()}")
@@ -203,6 +210,8 @@ def check(case, reference, args, events, pool_start, background=False):
     row = dict(name=name, outcome=actual["outcome"], resource_profile=profile,
                 start_seconds=start - pool_start, seconds=seconds, counts=counts,
                 coverage_percent=coverage, accounting_changes=accounting_changes)
+    if getattr(args, "trace_pids", False):
+        row.update(pid=child.pid, background=background)
     if getattr(args, "cache_stats", False):
         row["cache_stats"] = cache_report(run.stderr)
     return row
@@ -299,6 +308,10 @@ def measure(args, cases, refs, events, binary_hash, arena):
                    minimum_coverage_percent={e: min(r["coverage_percent"][e] for r in results) for e in events})
     if cpu_start is not None:
         summary["child_cpu_seconds"] = cpu_end - cpu_start
+    if getattr(args, "trace_pids", False):
+        summary["trace_pids"] = True
+        summary["monotonic_start"] = start
+        summary["checker_path"] = str(args.checker)
     if args.jobs is None:
         summary["file_scheduling"] = dict(foreground_jobs=normal, background_jobs=idle)
     if hasattr(os, "sched_getaffinity"):
@@ -427,12 +440,16 @@ def main():
     parser.add_argument("--proof-threads", type=int, metavar="N",
                         help="number of proof workers per checker process")
     parser.add_argument("--single-pass", action="store_true", help="pass --single-pass to the checker")
+    parser.add_argument("--trace-pids", action="store_true",
+                        help="include checker PIDs and monotonic timestamps for timeline.py")
     parser.add_argument("--cache-stats", action="store_true",
                         help="include per-export cache counts and suite totals from a cache-stats build")
     parser.add_argument("--allow-accounting-changes", action="store_true",
                         help="record work and peak changes, including standard charging revision 17 to 18")
     parser.add_argument("--output", type=Path, help="write the summary and per-case counts as JSON")
     args = parser.parse_args()
+    if args.trace_pids and (args.baseline or args.events or args.system_events):
+        parser.error("--trace-pids requires a single run without counter wrappers")
     if args.proof_threads is not None and args.proof_threads < 1:
         parser.error("--proof-threads must be positive")
     if args.jobs is not None and args.jobs < 1:
