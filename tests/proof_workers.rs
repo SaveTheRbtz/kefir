@@ -19,6 +19,10 @@ fn fixture_file(name: &str) -> File {
 // Every theorem has a different original proof. The long names exercise the
 // file-size threshold independently of the number of pending proof jobs.
 fn theorem_chain(forward_reference: bool, padding: usize) -> Vec<u8> {
+    chain_from(3, forward_reference, padding)
+}
+
+fn chain_from(first_name: u32, forward_reference: bool, padding: usize) -> Vec<u8> {
     let mut data = Vec::new();
     let mut emit = |row: Value| writeln!(data, "{row}").unwrap();
     emit(
@@ -34,16 +38,19 @@ fn theorem_chain(forward_reference: bool, padding: usize) -> Vec<u8> {
     for name in 3..=2054 {
         emit(json!({"in":name,"str":{"pre":0,"str":format!("t{name}{padding}")}}));
     }
-    for name in 3..=2054 {
-        // The future name exists, and the future theorem eventually has the
-        // right type. At this declaration it is still unavailable.
+    // With the largest name installed first, a forward reference is
+    // inside the reader's name index. Only its binding came later.
+    let mut previous = 2;
+    let order = (first_name..=2054).chain(3..first_name);
+    for (slot, name) in (2..).zip(order) {
         let proof = if forward_reference && name == 1030 {
             name + 1
         } else {
-            name - 1
+            previous
         };
-        emit(json!({"ie":name-1,"const":{"name":proof,"us":[]}}));
-        emit(json!({"thm":{"all":[name],"levelParams":[],"name":name,"type":1,"value":name-1}}));
+        emit(json!({"ie":slot,"const":{"name":proof,"us":[]}}));
+        emit(json!({"thm":{"all":[name],"levelParams":[],"name":name,"type":1,"value":slot}}));
+        previous = name;
     }
     assert!(data.len() >= 1 << 20);
     data
@@ -53,8 +60,14 @@ fn theorem_chain(forward_reference: bool, padding: usize) -> Vec<u8> {
 fn parallel_proofs_respect_source_order_and_input_offset() {
     let mut file = fixture_file("proof-workers");
     let prefix = b"skip these bytes before checking\n";
-    for (forward_reference, padding) in [(false, 448), (false, 4096), (true, 4096)] {
-        let data = theorem_chain(forward_reference, padding);
+    for (first_name, forward_reference, padding) in [
+        (3, false, 448),
+        (3, false, 4096),
+        (3, true, 4096),
+        (2054, false, 4096),
+        (2054, true, 4096),
+    ] {
+        let data = chain_from(first_name, forward_reference, padding);
         let parallel_size = data.len() >= 8 << 20;
         assert_eq!(parallel_size, padding == 4096);
         let mut output = Vec::new();

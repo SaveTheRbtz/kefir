@@ -422,10 +422,9 @@ impl Pending {
             last.pop();
             let authority = self.authorities.get(job.authority as usize)?;
             let universes = self.universes.get(job.universes as usize)?;
-            // Later original names are still present while their bindings are removed.
-            env.rewind_prefix(job, decoder.syntax().0, b).ok()?;
-            env.advance_prefix(source, job, authority, decoder.syntax().0, b)
-                .ok()?;
+            // All workers have joined. Visit frontiers in reverse order.
+            // The decoder rewinds, but no declaration table is modified.
+            env.borrow_prefix(source, job, Some(authority), b).ok()?;
             decoder
                 .restore_original_prefix(
                     job.mark,
@@ -437,7 +436,7 @@ impl Pending {
                 .ok()?;
             let request = job.request(source)?;
             if !super::validation::State::verify_original_declaration(
-                &mut env,
+                &env,
                 &request,
                 job.ordinal,
                 decoder,
@@ -547,95 +546,7 @@ impl Pending {
         Some((b.snapshot(), missed))
     }
 }
-fn extend<T: Copy + crate::resource::charged::Charged>(
-    to: &mut Vec<T>,
-    src: &[T],
-    end: usize,
-    b: &mut Budget,
-) -> Result<(), ResourceError> {
-    let rows = src.get(to.len()..end).ok_or(ResourceError::Invariant)?;
-    b.charge_work(rows.len() as u64)?;
-    b.grow_vec(to, end)?;
-    to.extend_from_slice(rows);
-    Ok(())
-}
 impl<'source> Environment<'source> {
-    fn rewind_prefix(
-        &mut self,
-        job: &Job,
-        names: &Names,
-        b: &mut Budget,
-    ) -> Result<(), ResourceError> {
-        if self.entries.len() <= job.before as usize {
-            return Ok(());
-        }
-        let end = job.before as usize;
-        for entry in &self.entries[end..] {
-            let canonical = names.summary(entry.name, b)?.canonical as usize;
-            *self
-                .by_name
-                .owned()?
-                .get_mut(canonical)
-                .ok_or(ResourceError::Invariant)? = 0;
-        }
-        self.entries.owned()?.truncate(end);
-        self.names.owned()?.truncate(job.labels as usize);
-        self.hints.owned()?.truncate(job.hints as usize);
-        self.by_name.owned()?.truncate(job.index_end as usize);
-        self.no_rule.truncate((job.index_end as usize).div_ceil(64));
-        Ok(())
-    }
-    fn advance_prefix(
-        &mut self,
-        source: &Environment<'_>,
-        job: &Job,
-        a: &Authorities,
-        names: &Names,
-        b: &mut Budget,
-    ) -> Result<(), ResourceError> {
-        extend(self.names.owned()?, &source.names, job.labels as usize, b)?;
-        extend(self.hints.owned()?, &source.hints, job.hints as usize, b)?;
-        b.grow_vec(self.by_name.owned()?, job.index_end as usize)?;
-        self.by_name.owned()?.resize(job.index_end as usize, 0);
-        let words = (job.index_end as usize).div_ceil(64);
-        b.grow_vec(&mut self.no_rule, words)?;
-        self.no_rule.resize_with(words, Default::default);
-        let [constructors, recursors, families, rules] = a.metadata;
-        self.constructors.owned()?.truncate(constructors);
-        self.recursors.owned()?.truncate(recursors);
-        self.families.owned()?.truncate(families);
-        self.rules.owned()?.truncate(rules);
-        extend(
-            self.constructors.owned()?,
-            &source.constructors,
-            constructors,
-            b,
-        )?;
-        extend(self.recursors.owned()?, &source.recursors, recursors, b)?;
-        extend(self.families.owned()?, &source.families, families, b)?;
-        extend(self.rules.owned()?, &source.rules, rules, b)?;
-        // The entry count is also the publication cursor for by_name. Grow
-        // every other table first so a refused allocation can resume at each
-        // vector's length, and install all new names only after entries grow.
-        let before = job.before as usize;
-        let old = self.entries.len();
-        extend(self.entries.owned()?, &source.entries, before, b)?;
-        for (offset, e) in self.entries[old..].iter().enumerate() {
-            let canonical = names.summary(e.name, b)?.canonical as usize;
-            let slot = self
-                .by_name
-                .owned()?
-                .get_mut(canonical)
-                .ok_or(ResourceError::Invariant)?;
-            if *slot != 0 {
-                return Err(ResourceError::Invariant);
-            }
-            *slot = u32len(old + offset + 1)?;
-        }
-        self.install_authorities(job, a);
-        Ok(())
-    }
-
     // The scope joins all workers before the decoder can rewind any
     // table. A canonical slot may have been filled by a later job, so
     // readers must also check the encoded declaration against before.
