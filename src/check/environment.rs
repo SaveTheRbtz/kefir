@@ -37,7 +37,7 @@ mod string;
 mod unsafe_candidate;
 use crate::decode::primitive_decode::quotients::Role as QuotientRole;
 mod nullary;
-use nullary::{ConstructorRecord, FamilyRecord, RecursorRecord};
+use nullary::RecursorRecord;
 pub(crate) use nullary::{
     EliminationPermissions, InductivePermissions, NullaryMetadata, NullaryRule,
 };
@@ -146,12 +146,17 @@ struct Span {
     offset: u32,
     len: u32,
 }
+// Only ordinary declarations carry unfolding hints. A checked inductive
+// signature can use the same space to identify its computation data.
 #[derive(Clone, Copy)]
-enum StoredHint {
+enum Payload {
     None,
     Opaque,
     Abbrev,
     Regular(Span),
+    Constructor { family: NameId, index: u32 },
+    Inductive { primary: u32 },
+    Recursor { index: u32 },
 }
 #[derive(Clone, Copy)]
 struct Template {
@@ -164,7 +169,7 @@ struct Template {
     value: Option<ExprId>,
     parameters: Span,
     all: Span,
-    hint: StoredHint,
+    payload: Payload,
     kind: StoredKind,
     safety: Safety,
 }
@@ -190,9 +195,7 @@ pub(crate) struct Environment<'source> {
     by_name: crate::syntax::column::Column<'source, u32>, // 0 absent; declaration slot + 1 otherwise
     names: crate::syntax::column::Column<'source, NameId>,
     hints: crate::syntax::column::Column<'source, u8>,
-    constructors: crate::syntax::column::Column<'source, ConstructorRecord>,
     recursors: crate::syntax::column::Column<'source, RecursorRecord>,
-    families: crate::syntax::column::Column<'source, FamilyRecord>,
     rules: crate::syntax::column::Column<'source, NullaryRule>,
     natural: natural::Certificate,
     native_natural: native_natural::Certificate,
@@ -212,20 +215,19 @@ pub(crate) struct Environment<'source> {
     /// cleared, so a stale bit (a retired staged name) costs speed only.
     no_rule: Vec<std::sync::atomic::AtomicU64>,
 }
-// Eight columns can own the decoder's storage or borrow a worker's
-// prefix. The no-rule memo stays private to each environment. The
-// certificate and phase state fits alongside the nine headers.
+// Six columns can own the decoder's storage or borrow a worker's
+// prefix. The no-rule memo stays private to each environment.
 #[cfg(target_pointer_width = "64")]
-const _: [(); 880] = [(); size_of::<Environment>()];
+const _: [(); 832] = [(); size_of::<Environment>()];
 // Preparation-only, same-owner checkpoint minted before begin_stage. It cannot
 // authorize publication or generated-root lookup; it only bounds retirement.
 struct SignatureStageCheckpoint {
-    metadata: [usize; 4],
+    metadata: [usize; 2],
     committed: u32,
     epoch: u32,
 }
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(size_of::<SignatureStageCheckpoint>() == 40);
+const _: () = assert!(size_of::<SignatureStageCheckpoint>() == 24);
 impl Environment<'_> {
     /// Whether the memo records no rule for canonical name `canon`.
     pub(crate) fn no_rule(&self, canon: u32) -> bool {
@@ -303,11 +305,14 @@ impl Environment<'_> {
             value: entry.value,
             all: view(&self.names, entry.all)?,
             safety: entry.safety,
-            hint: match entry.hint {
-                StoredHint::None => None,
-                StoredHint::Opaque => Some(Hint::Opaque),
-                StoredHint::Abbrev => Some(Hint::Abbrev),
-                StoredHint::Regular(span) => Some(Hint::Regular(view(&self.hints, span)?)),
+            hint: match entry.payload {
+                Payload::None
+                | Payload::Constructor { .. }
+                | Payload::Inductive { .. }
+                | Payload::Recursor { .. } => None,
+                Payload::Opaque => Some(Hint::Opaque),
+                Payload::Abbrev => Some(Hint::Abbrev),
+                Payload::Regular(span) => Some(Hint::Regular(view(&self.hints, span)?)),
             },
         }))
     }
@@ -426,11 +431,11 @@ impl Environment<'_> {
             all,
             kind: request.kind,
             safety: request.safety,
-            hint: match request.hint {
-                None => StoredHint::None,
-                Some(Hint::Opaque) => StoredHint::Opaque,
-                Some(Hint::Abbrev) => StoredHint::Abbrev,
-                Some(Hint::Regular(_)) => StoredHint::Regular(hint_span),
+            payload: match request.hint {
+                None => Payload::None,
+                Some(Hint::Opaque) => Payload::Opaque,
+                Some(Hint::Abbrev) => Payload::Abbrev,
+                Some(Hint::Regular(_)) => Payload::Regular(hint_span),
             },
         };
         self.by_name.owned()?.resize(index_end, 0);
@@ -603,12 +608,7 @@ impl Environment<'_> {
             return Err(ResourceError::Invariant);
         }
         Ok(SignatureStageCheckpoint {
-            metadata: [
-                self.constructors.len(),
-                self.recursors.len(),
-                self.families.len(),
-                self.rules.len(),
-            ],
+            metadata: [self.recursors.len(), self.rules.len()],
             committed: self.committed,
             epoch: self.epoch,
         })
@@ -638,16 +638,10 @@ impl Environment<'_> {
         if self.entries[committed..].iter().any(|entry| {
             !matches!(entry.kind, StoredKind::Signature(_))
                 || entry.value.is_some()
-                || !matches!(entry.hint, StoredHint::None)
+                || !matches!(entry.payload, Payload::None)
         }) || checkpoint.committed != self.committed
             || checkpoint.epoch >= phase.epoch.get()
-            || checkpoint.metadata
-                != [
-                    self.constructors.len(),
-                    self.recursors.len(),
-                    self.families.len(),
-                    self.rules.len(),
-                ]
+            || checkpoint.metadata != [self.recursors.len(), self.rules.len()]
         {
             return Err(ResourceError::Invariant);
         }

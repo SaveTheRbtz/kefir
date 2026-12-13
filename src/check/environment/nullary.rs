@@ -60,20 +60,6 @@ const _: () = assert!(size_of::<RecursorView<'_>>() == 40);
 const _: () = assert!(size_of::<InductiveView<'_>>() == 32);
 
 #[derive(Clone, Copy)]
-pub(super) struct ConstructorRecord {
-    slot: u32,
-    family: NameId,
-    index: u32,
-}
-#[derive(Clone, Copy)]
-pub(super) struct FamilyRecord {
-    slot: u32,
-    primary: u32,
-}
-#[cfg(target_pointer_width = "64")]
-const _: () = assert!(size_of::<FamilyRecord>() == 8);
-
-#[derive(Clone, Copy)]
 pub(super) struct RecursorRecord {
     slot: u32,
     family: NameId,
@@ -85,8 +71,6 @@ pub(super) struct RecursorRecord {
     common_prefix: u32,
     constructor_params: u32,
 }
-#[cfg(target_pointer_width = "64")]
-const _: () = assert!(size_of::<ConstructorRecord>() == 12);
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(size_of::<RecursorRecord>() == 36);
 #[cfg(target_pointer_width = "64")]
@@ -201,6 +185,7 @@ impl<'source> Environment<'source> {
         if slot < self.committed
             || entry.kind != StoredKind::Signature(kind)
             || entry.value.is_some()
+            || !matches!(entry.payload, Payload::None)
             || entry.safety != Safety::Safe
         {
             return Err(ResourceError::Invariant);
@@ -277,15 +262,7 @@ impl<'source> Environment<'source> {
         if self
             .recursors
             .last()
-            .is_some_and(|row| row.slot as usize >= recursor_start)
-            || self
-                .constructors
-                .last()
-                .is_some_and(|row| row.slot as usize >= constructor_start)
-            || self
-                .families
-                .last()
-                .is_some_and(|row| row.slot as usize >= family_start)
+            .is_some_and(|row| row.slot as usize >= family_start)
         {
             return Err(ResourceError::Invariant);
         }
@@ -344,18 +321,8 @@ impl<'source> Environment<'source> {
             }
             constructor_offset += m.rules.len(); // bounded by checked total count
         }
-        let constructor_end = self
-            .constructors
-            .len()
-            .checked_add(count)
-            .ok_or(ResourceError::Counter)?;
         let recursor_end = self
             .recursors
-            .len()
-            .checked_add(families)
-            .ok_or(ResourceError::Counter)?;
-        let family_end = self
-            .families
             .len()
             .checked_add(families)
             .ok_or(ResourceError::Counter)?;
@@ -367,28 +334,30 @@ impl<'source> Environment<'source> {
         // Every span and primary index below fits before any logical append.
         span(self.rules.len(), count)?;
         u32::try_from(recursor_end).map_err(|_| ResourceError::Counter)?;
-        b.grow_vec(self.constructors.owned()?, constructor_end)?;
         b.grow_vec(self.recursors.owned()?, recursor_end)?;
         b.grow_vec(self.rules.owned()?, rule_end)?;
-        b.grow_vec(self.families.owned()?, family_end)?;
+        let entries = self.entries.owned()?;
+        let recursors = self.recursors.owned()?;
+        let stored_rules = self.rules.owned()?;
         // No fallible operation follows the first append. These rows remain
         // invisible if PreparedCommit is abandoned instead of publishing once.
         constructor_offset = 0;
         for (member, m) in metadata.iter().enumerate() {
             for index in 0..m.rules.len() {
-                self.constructors.owned()?.push(ConstructorRecord {
-                    slot: (constructor_start + constructor_offset + index) as u32,
-                    family: m.family,
-                    index: index as u32,
-                });
+                entries[constructor_start + constructor_offset + index].payload =
+                    Payload::Constructor {
+                        family: m.family,
+                        index: index as u32,
+                    };
             }
             let rules = Span {
-                offset: self.rules.len() as u32,
+                offset: stored_rules.len() as u32,
                 len: m.rules.len() as u32,
             };
-            self.rules.owned()?.extend_from_slice(m.rules);
-            let primary = self.recursors.len() as u32;
-            self.recursors.owned()?.push(RecursorRecord {
+            stored_rules.extend_from_slice(m.rules);
+            let primary = recursors.len() as u32;
+            entries[recursor_start + member].payload = Payload::Recursor { index: primary };
+            recursors.push(RecursorRecord {
                 slot: (recursor_start + member) as u32,
                 family: m.family,
                 rules,
@@ -405,10 +374,7 @@ impl<'source> Environment<'source> {
                 common_prefix,
                 constructor_params: m.num_params,
             });
-            self.families.owned()?.push(FamilyRecord {
-                slot: (family_start + member) as u32,
-                primary,
-            });
+            entries[family_start + member].payload = Payload::Inductive { primary };
             constructor_offset += m.rules.len();
         }
         Ok(PreparedCommit {
@@ -451,14 +417,13 @@ impl<'source> Environment<'source> {
         if self.entries[slot as usize].kind != StoredKind::Signature(SignatureKind::Inductive) {
             return Ok(None);
         }
-        b.charge_work(u64::from(self.families.len().checked_ilog2().unwrap_or(0)) + 2)?;
-        let index = self
-            .families
-            .binary_search_by_key(&slot, |row| row.slot)
-            .map_err(|_| ResourceError::Invariant)?;
+        b.charge_work(2)?;
+        let Payload::Inductive { primary } = self.entries[slot as usize].payload else {
+            return Err(ResourceError::Invariant);
+        };
         let record = self
             .recursors
-            .get(self.families[index].primary as usize)
+            .get(primary as usize)
             .ok_or(ResourceError::Invariant)?;
         if record.slot as usize >= before
             || names.summary(record.family, b)?.canonical != names.summary(name, b)?.canonical
@@ -487,14 +452,17 @@ impl<'source> Environment<'source> {
         let Some(slot) = self.computation_slot(name, before, names, b)? else {
             return Ok(None);
         };
-        b.charge_work(u64::from(self.recursors.len().checked_ilog2().unwrap_or(0)) + 2)?;
-        let Ok(index) = self
-            .recursors
-            .binary_search_by_key(&slot, |record| record.slot)
-        else {
+        b.charge_work(2)?;
+        let Payload::Recursor { index } = self.entries[slot as usize].payload else {
             return Ok(None);
         };
-        let record = &self.recursors[index];
+        let record = self
+            .recursors
+            .get(index as usize)
+            .ok_or(ResourceError::Invariant)?;
+        if record.slot != slot {
+            return Err(ResourceError::Invariant);
+        }
         Ok(Some(RecursorView {
             family: record.family,
             k: record.permissions.k(),
@@ -515,22 +483,18 @@ impl<'source> Environment<'source> {
         let Some(slot) = self.computation_slot(name, before, names, b)? else {
             return Ok(None);
         };
-        b.charge_work(u64::from(self.constructors.len().checked_ilog2().unwrap_or(0)) + 2)?;
-        let Ok(index) = self
-            .constructors
-            .binary_search_by_key(&slot, |record| record.slot)
-        else {
-            return Ok(None);
-        };
-        let record = &self.constructors[index];
+        b.charge_work(1)?;
         let entry = self
             .entries
             .get(slot as usize)
             .ok_or(ResourceError::Invariant)?;
+        let Payload::Constructor { family, index } = entry.payload else {
+            return Ok(None);
+        };
         Ok(Some(ConstructorView {
             name: entry.name,
-            family: record.family,
-            index: record.index,
+            family,
+            index,
         }))
     }
     /// Called by the State owner also after failed/abandoned staging. No metadata
@@ -551,16 +515,8 @@ impl<'source> Environment<'source> {
             ),
             (self.hints.capacity(), 1),
             (
-                self.constructors.capacity(),
-                crate::resource::charged::bytes::<ConstructorRecord>(),
-            ),
-            (
                 self.recursors.capacity(),
                 crate::resource::charged::bytes::<RecursorRecord>(),
-            ),
-            (
-                self.families.capacity(),
-                crate::resource::charged::bytes::<FamilyRecord>(),
             ),
             (
                 self.rules.capacity(),
@@ -586,9 +542,110 @@ impl<'source> Environment<'source> {
 
 // Charged sizes (64-bit layout) of this module's stored types.
 crate::resource::charged::charged! {
-    ConstructorRecord => 12,
-    FamilyRecord => 8,
     RecursorRecord => 36,
     NullaryRule => 20,
     NullaryMetadata<'_> => 40,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::syntax::names::Component;
+
+    #[test]
+    fn direct_metadata_respects_the_frontier_and_the_original_primary() {
+        // Storage only. Stand in for an atomically published block and a
+        // helper recursor with a different parameter count for the same family.
+        let mut b = Budget::new();
+        let mut names = Names::new(&mut b).unwrap();
+        let mut env = Environment::default();
+        let [family, constructor, primary, helper] = ["T", "mk", "rec", "helper"].map(|s| {
+            names
+                .append(NameId::ANONYMOUS, Component::String(s), &mut b)
+                .unwrap()
+        });
+        for (name, kind, payload) in [
+            (
+                family,
+                SignatureKind::Inductive,
+                Payload::Inductive { primary: 0 },
+            ),
+            (
+                constructor,
+                SignatureKind::Constructor,
+                Payload::Constructor { family, index: 0 },
+            ),
+            (
+                primary,
+                SignatureKind::Recursor,
+                Payload::Recursor { index: 0 },
+            ),
+            (
+                helper,
+                SignatureKind::Recursor,
+                Payload::Recursor { index: 1 },
+            ),
+        ] {
+            let key = names.summary(name, &mut b).unwrap().canonical as usize;
+            let index = env.by_name.owned().unwrap();
+            index.resize(index.len().max(key + 1), 0);
+            index[key] = env.entries.len() as u32 + 1;
+            env.entries.owned().unwrap().push(Template {
+                checked_original_judgment: false,
+                name,
+                type_slot: 0,
+                value: None,
+                parameters: Span::default(),
+                all: Span::default(),
+                payload,
+                kind: StoredKind::Signature(kind),
+                safety: Safety::Safe,
+            });
+        }
+        for (slot, num_params) in [(2, 3), (3, 7)] {
+            env.recursors.owned().unwrap().push(RecursorRecord {
+                slot,
+                family,
+                rules: Span::default(),
+                nonrecursive: false,
+                permissions: InductivePermissions(0),
+                num_params,
+                num_indices: 0,
+                common_prefix: 0,
+                constructor_params: 0,
+            });
+        }
+        assert!(
+            env.constructor(constructor, 0, &names, &mut b)
+                .unwrap()
+                .is_none()
+        );
+        env.committed = 4;
+        assert!(
+            env.constructor(constructor, 1, &names, &mut b)
+                .unwrap()
+                .is_none()
+        );
+        assert!(env.inductive(family, 2, &names, &mut b).is_err());
+        assert_eq!(
+            env.constructor(constructor, 3, &names, &mut b)
+                .unwrap()
+                .unwrap()
+                .family,
+            family
+        );
+        assert!(env.recursor(helper, 3, &names, &mut b).unwrap().is_none());
+        assert!(env.recursor(helper, 4, &names, &mut b).unwrap().is_some());
+        for end in [3, 4] {
+            assert_eq!(
+                env.inductive(family, end, &names, &mut b)
+                    .unwrap()
+                    .unwrap()
+                    .num_params,
+                3
+            );
+        }
+        env.entries.owned().unwrap()[3].payload = Payload::Recursor { index: 0 };
+        assert!(env.recursor(helper, 4, &names, &mut b).is_err());
+    }
 }
