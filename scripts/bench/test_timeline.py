@@ -3,6 +3,7 @@ from io import StringIO
 import unittest
 
 from prooftrace import Trace, linux, summarize, wait_reason, windows
+from windows.live import decode
 
 
 class Timeline(unittest.TestCase):
@@ -49,6 +50,31 @@ class Timeline(unittest.TestCase):
         gap, = stats["largest_shortfalls"]
         self.assertEqual(gap["busiest"][0], dict(name="proof", tid=9, role="Checker", run_s=.59))
         self.assertEqual(gap["sites"], {"kefir::check::environment::kernel::defeq::compare": 1})
+
+    def test_live_capture_clips_only_observed_dispatches(self):
+        events = """QPC 1000
+C 0 1
+P 8 1000 2000
+O 1250 9 0 1 0
+I 1400 9 1 0 0
+S 1100 9 0 123
+S 1450 9 1 123
+complete
+"""
+
+        def read(text):
+            return decode(dict(name="live", checker_sha256="digest", pid=8), StringIO(text),
+                          lambda offsets: {123: ("kefir::positive::push", "kefir::compare")})
+        result = summarize(read(events).data())
+        self.assertEqual(result["by_cpu_s"], {0: .25, 1: .6})
+        self.assertEqual(result["thread_seconds"]["Thread"]["ready"], .15)
+        self.assertEqual(result["phase_samples"], {"Compare": 2})
+        self.assertEqual(result["top_functions"], {"kefir::compare": 2})
+        for bad in ["S 1100 9 1", "S 1300 9 0", "S 1100 33 0"]:
+            with self.assertRaisesRegex(ValueError, "matching dispatch"):
+                read(events.replace("S 1100 9 0", bad))
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            read(events.replace("complete", ""))
 
     def test_shortfalls_split_on_ready_and_clip_threads_and_samples(self):
         trace = Trace(self.report, [["core", [0, 1]]], "Linux perf")

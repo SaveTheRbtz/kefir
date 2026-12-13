@@ -136,11 +136,11 @@ def main():
         if len(args.options) != 1:
             parser.error("compare needs two rendered directories")
         compare(args.directory, Path(args.options[0]))
-    elif args.options:
-        parser.error("render takes only the recording directory")
     else:
         from prooftrace import render
-        render(args.directory)
+        options = argparse.ArgumentParser(description="Symbolize a live Windows recording")
+        options.add_argument("--image", type=Path)
+        render(args.directory, image=options.parse_args(args.options).image)
 
 
 if __name__ == "__main__":

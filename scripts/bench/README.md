@@ -599,6 +599,19 @@ py -3 -B scripts\bench\timeline.py render target\proof-win
 
 This is a single-pass check with all declared axioms allowed. The collector checks for lost events and caps event payload at 128 MiB before writing only the target's records. Its additional storage makes it suitable for a focused reproduction. Keep the ordinary collector for multi-hour runs. The platform checks and instruction counter selection are those of the [Zen 3 comparison](#zen-3-comparison).
 
+### Inspect a running Windows checker
+
+When a long check settles into a stable set of threads, sample it in place. In a developer PowerShell session with ETW privileges, supply the process ID, full path to its checker executable and matching `kefir.pdb`. Use a new output directory. This [live collector](windows/live.cpp) starts and stops its own short ETW session. It does not change the checker or request instruction counters.
+
+```powershell
+cl.exe /nologo /O2 /std:c++17 /EHsc /Fe:live.exe scripts\bench\windows\live.cpp advapi32.lib ole32.lib
+scripts\bench\windows\live.ps1 -ProcessId $checkerPid -Checker $exe -Symbols $pdb -Directory target\live -Collector .\live.exe
+```
+
+Render on a machine with `llvm-symbolizer` on the path. Put the captured image and its `kefir.pdb` together, then run `python3 -B scripts/bench/timeline.py render target/live --image path/to/kefir.exe`. Only the small recording directory and those two build artifacts need to move. [Symbolization](windows/live.py) checks both file digests. Switch between **CPU time** for the first Kefir inline frame and **Enclosing function** for the outermost frame at the same sample IP. This groups inlined helpers without unwinding a call stack. Offsets outside the checker image are recorded as zero. See the [three live GRH captures](PERFORMANCE-PARALLEL.md#where-does-the-full-grh-run-spend-its-serial-time).
+
+The default window is eight seconds. Use `-Milliseconds` for 100–30,000 ms. The collector filters [sampled profile events](https://learn.microsoft.com/en-us/windows/win32/etw/sampledprofile) and switches to selected threads. It fails on buffer loss or a change in the observed thread set. A first switch out establishes where the thread was running at the start. A last switch in can extend to the end. An unobserved sleeper has no lane. A sample without a corresponding dispatch, including a thread running throughout with no switch, prevents rendering. Try a longer capture in that case. A live window carries neither a verdict nor whole-run counter data. Record the extra profiling when reporting the run.
+
 ### Read the result
 
 Open `timeline.html` locally. No server or external assets are needed. Keep `summary.json` with the experiment. The ranked worker windows group the gaps between team changes. Use `python3 -B scripts/bench/timeline.py compare target/proof-before target/proof-after` for side-by-side totals and the interval between the last two worker finishes in each large export. The comparison checks that both traces cover the same workload and CPU set. Compare the scheduled seconds to OS CPU service when available. Clock boundaries, interrupts and sampling affect this cross-check.

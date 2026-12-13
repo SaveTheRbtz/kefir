@@ -33,7 +33,8 @@ def wait_reason(stack):
 
 def phase(symbol):
     for key, name in (
-        ("::defeq::", "Compare"), ("::infer::", "Infer"), ("::reduce::", "Reduce"),
+        ("::defeq::", "Compare"), ("::positive::", "Compare"), ("::infer::", "Infer"),
+        ("::reduce::", "Reduce"),
         ("::eval::", "Evaluate"), ("::parallel::", "Parts"), ("::frozen::", "Batch"),
         ("::decode::", "Decode"), ("::syntax::", "Syntax"), ("::kernel::", "Kernel"),
         ("::normalization::", "Normalize"), ("::validation::", "Validate"),
@@ -58,6 +59,7 @@ class Trace:
         self.threads = []
         self.spans = []
         self.samples = []
+        self.functions = []
         self.load_samples = []
         self.load_period = None
         self.throttles = None
@@ -83,9 +85,11 @@ class Trace:
             self.spans.append([start, end, i, cpu, state,
                                self.details.setdefault(detail, len(self.details))])
 
-    def sample(self, i, when, cpu, stack):
+    def sample(self, i, when, cpu, stack, *, outer=None):
         site = next((f for f in stack if "kefir::" in f), stack[0] if stack else "[unknown]")
         self.samples.append([when, i, cpu, phase(site), self.details.setdefault(site, len(self.details))])
+        if outer is not None:
+            self.functions.append([when, i, cpu, phase(outer), self.details.setdefault(outer, len(self.details))])
 
     def data(self):
         cases = [[r["name"], r["pid"], round(1e6 * r["start_seconds"]),
@@ -98,6 +102,7 @@ class Trace:
         return dict(cores=self.cores, duration=self.duration, source=self.source, binary=self.binary,
                     cases=cases, threads=self.threads, spans=sorted(self.spans),
                     samples=sorted(self.samples), details=list(self.details),
+                    functions=sorted(self.functions),
                     load_samples=sorted(self.load_samples), load_period=self.load_period,
                     throttle_events=self.throttles,
                     attempts=sorted(self.attempts))
@@ -457,6 +462,7 @@ def summarize(data, child_cpu=None):
                         for k, v in sorted(by_role.items())},
         phase_samples=dict(Counter(point[3] for point in data["samples"])),
         top_sample_locations=dict(locations.most_common(12)),
+        top_functions=dict(Counter(data["details"][s[-1]] for s in data["functions"]).most_common(12)),
         load_period=data["load_period"],
         throttle_events=data["throttle_events"],
         load_samples=len(data["load_samples"]),
@@ -486,7 +492,7 @@ def windows_wait(state, reason):
     return "wait", f"Windows state {state}, reason {reason}"
 
 
-def windows(info, lines):
+def windows(info, lines, *, window=False):
     marker, qpc = next(lines).split()
     if marker != "QPC" or int(qpc) <= 0:
         raise ValueError("missing QPC frequency")
@@ -504,7 +510,7 @@ def windows(info, lines):
     duration = (end - start) / int(qpc)
     row = dict(name=info["name"], pid=pid, start_seconds=0, seconds=duration)
     trace = Trace(dict(results=[row], elapsed_seconds=duration, checker_sha256=info["checker_sha256"]),
-                  cores, "Windows ETW")
+                  cores, "Windows ETW (live)" if window else "Windows ETW")
     active, stopped = {}, {}
     switched = 0
     for line in lines:
@@ -525,6 +531,11 @@ def windows(info, lines):
                 i = trace.thread(pid, tid, "Thread")
             active[tid] = t, cpu
         elif kind == "O":
+            # A fixed window can begin during a dispatch. The first
+            # switch-out establishes the CPU back to the window boundary.
+            if window and key not in trace.live:
+                trace.thread(pid, tid, "Thread")
+                active[tid] = 0, cpu
             if tid not in active or active[tid][1] != cpu:
                 raise ValueError("missing dispatch or CPU mismatch")
             switched += 1
@@ -543,7 +554,10 @@ def windows(info, lines):
             raise ValueError("unknown ETW event")
     else:
         raise ValueError("incomplete ETW stream")
-    if active or switched != info["switches"]:
+    if window:
+        for tid, (on, cpu) in active.items():
+            trace.span(trace.live.pop((pid, tid)), on, trace.duration, cpu)
+    elif active or switched != info["switches"]:
         raise ValueError("incomplete CPU slices")
     # No inferred wait beyond the last switch out. The matching checker
     # process has already exited when the collector closes the trace.
@@ -552,8 +566,13 @@ def windows(info, lines):
     return trace
 
 
-def render(directory):
-    if (directory / "windows.json").exists():
+def render(directory, *, image=None):
+    if (directory / "slice.json").exists():
+        from windows.live import read_slice
+        trace = read_slice(directory, image)
+    elif image is not None:
+        raise ValueError("--image is for live ETW slices only")
+    elif (directory / "windows.json").exists():
         with (directory / "switches.txt").open() as raw:
             trace = windows(json.loads((directory / "windows.json").read_text()), raw)
     else:

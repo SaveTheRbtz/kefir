@@ -45,7 +45,7 @@ p{color:var(--dim);font-size:12px;margin:9px 0}
 <nav><select aria-label="Export" id="cases"></select>
 <button id="reset">Full run</button><button id="less" title="Zoom out">−</button>
 <button id="more" title="Zoom in">+</button><button id="back">←</button><button id="next">→</button>
-<select id="event" aria-label="Sample type" hidden><option value="cpu">CPU time</option><option value="loads">L3 misses</option></select>
+<select id="event" aria-label="Sample type" hidden><option value="cpu">CPU time</option></select>
 <span id="range"></span></nav>
 <div id="status"></div>
 <div id="legend"></div>
@@ -83,7 +83,9 @@ async function start(){
   const byCore=new Map(d.cores.flatMap(([name,sibs])=>sibs.map(c=>[c,name])));
   const [canvas,select,tip]=[$("view"),$("cases"),$("tip")], ctx=canvas.getContext("2d");
   const eventPicker=$("event");
-  eventPicker.hidden=!d.load_samples?.length;
+  if(d.load_samples?.length)eventPicker.add(new Option("L3 misses","loads"));
+  if(d.functions?.length)eventPicker.add(new Option("Enclosing function","outer"));
+  eventPicker.hidden=eventPicker.length===1;
   eventPicker.onchange=()=>draw();
   let lo=0,hi=d.duration,focus=-1,width,height,left,rows=[],anchor=null;
   let byGap=true;
@@ -172,7 +174,8 @@ async function start(){
     }
     const current=order.filter(id=>(focus<0||focus===id)&&d.cases[id][2]<hi&&d.cases[id][3]>lo);
     const loads=eventPicker.value==="loads";
-    const points=loads?d.load_samples:d.samples;
+    const outer=eventPicker.value==="outer";
+    const points=loads?d.load_samples:outer?d.functions:d.samples;
     const unit=loads?"L3 miss":"CPU";
     states.sample[0]=unit+" sample";
     $("legend").replaceChildren();
@@ -213,7 +216,8 @@ async function start(){
     }
     const phases={}, samples={}, sites=new Map();
     if(points.length){
-      row(loads?"L3 MISSES  /  SAMPLED LOADS · PERIOD "+d.load_period:"CPU SAMPLES  /  LOCATION","header");
+      row(loads?"L3 MISSES  /  SAMPLED LOADS · PERIOD "+d.load_period:
+        outer?"CPU SAMPLES  /  ENCLOSING FUNCTION":"CPU SAMPLES  /  LOCATION","header");
       for(const name of ["Decode","Syntax","Infer","Evaluate","Reduce","Compare","Other"])
         samples[name]=row(name,"sample",name);
     }
@@ -277,7 +281,7 @@ async function start(){
     const topPhase=Object.entries(phases).sort((a,b)=>b[1]-a[1])[0];
     if(topPhase)stat("Top sample · "+topPhase[1].toLocaleString(),topPhase[0]);
     const count=Object.values(phases).reduce((a,b)=>a+b,0);
-    $("sampletitle").textContent=count?(loads?"Sampled instructions in ":"First visible locations in ")+count.toLocaleString()+
+    $("sampletitle").textContent=count?(loads?"Sampled instructions in ":outer?"Enclosing functions in ":"First visible locations in ")+count.toLocaleString()+
       " "+unit+" samples · Hover for the full symbol"+(loads?" · Bar heights relative to the busiest bin in each row":""):"";
     $("sites").replaceChildren();
     for(const [index,n] of [...sites].sort((a,b)=>b[1]-a[1]).slice(0,8)){

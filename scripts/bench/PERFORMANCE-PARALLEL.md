@@ -57,6 +57,20 @@ A separate [ETW recording](evidence/zen-parts-threads.csv) saw 89.98 scheduled s
 
 These are observations of one recording. The clusters match the sequence of the declaration pass and the cooperative retry. ETW records scheduling, so establishing which obligations ran on the last worker still takes a named trace. Focus first on the serial prefix, repeated computation in the failed first attempt, and uneven work after the split. Waking workers faster can address only a small fraction of this trace. The subset cannot establish that the full GRH check finishes.
 
+## Where does the full GRH run spend its serial time?
+
+The first 96 GiB run of `950ee69` on the 5900X started at 22:22:49 UTC on December 13. One 60 s interval averaged 21.51 logical CPUs. By 22:31:49 the latest minute averaged 1.00. Windows reported 61,570,595,788 bytes read by the process, equal to the input length. An external [live recorder](README.md#inspect-a-running-windows-checker) took [three eight-second windows](evidence/zen-parts-live.csv) from that same optimized process.
+
+| UTC start | CPU samples | Enclosing structural comparison | Enclosing stack push | Both as % of samples |
+| --- | ---: | ---: | ---: | ---: |
+| 22:37:23 | 8,004 | 2,204 | 2,000 | 52.52% |
+| 22:38:47 | 8,001 | 2,389 | 2,137 | 56.57% |
+| 22:43:11 | 8,004 | 2,015 | 1,703 | 46.45% |
+
+Only one checker thread ran in each window. It migrated across five, five and three logical CPUs respectively. Counting those lanes as concurrent workers would overstate parallelism. In the viewer, select **Enclosing function** to group inlined callees under their containing function. Switch back to **CPU time** to see the corresponding inlined source locations. The duplicate scan and the insertion in [the comparison stack](../../src/check/environment/normalization/full/positive.rs) stand out.
+
+The percentages include samples outside the checker image in the denominator. These ranges describe correlated observations of one process. They give neither a run-to-run interval nor the identity of the declaration. A CPU sample in the comparison path also cannot tell whether the comparison was necessary or whether another attempt already did the same work. A subsequent experiment must check those alternatives. Treat this run as profiled when comparing elapsed times.
+
 ## What changed on ordinary inputs?
 
 Compare the short-spine parent with the cooperative checker on the Intel i5-10210U. Both builds used native O3, fat LTO, synthetic PGO, mimalloc and automatic parallelism on eight logical CPUs. [Std](evidence/parts-std.csv) covers four paired blocks each for timing and counters. [Arena](evidence/parts-arena.csv) covers four paired timing blocks and two reversed counter blocks. Each Arena run checks all 278 exports afresh. All twelve returned 162 accepts and 116 rejects, with identical work charges and managed peaks on every export. A denotes the parent and B the cooperative checker in the raw data. The maximum charged capacity was 5,826,528,749 bytes.
