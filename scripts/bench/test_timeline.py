@@ -68,6 +68,40 @@ class Timeline(unittest.TestCase):
         self.assertEqual(big["sites"], {"inside": 1})
         self.assertEqual((small["shortfall_s"], small["samples"]), (.15, 0))
 
+    def test_attempt_excludes_preemption_and_matches_thread(self):
+        row = self.report["results"][0]
+        line = "PROOF_SPAN 9 900150000000 900500000000 Frozen 14 73 403 false test.δ x"
+        row["attempts"] = [line]
+        data = self.decode(self.raw)
+        self.assertEqual(data["attempts"], [
+            [150000, 500000, 1, "Frozen", 14, 73, 403, False, 250000, "test.δ x"]])
+        item, = summarize(data)["busiest_attempts"]
+        self.assertEqual((item["tid"], item["name_id"], item["run_s"]), (9, 14, .25))
+        # First 50 ms share one free lane with another running thread.
+        # Two 100 ms slices get two spare lanes each. Exclude preemption.
+        self.assertEqual(item["shortfall_share_s"], .425)
+        for broken in (line.replace(" 9 ", " 10 "), line.replace("900150", "900000"),
+                       line.replace("false", "unknown"), line.replace("Frozen", "other")):
+            row["attempts"] = [broken]
+            with self.assertRaises(ValueError):
+                self.decode(self.raw)
+
+    def test_shortfall_ranking_skips_covered_work_and_counts_ready_threads(self):
+        trace = Trace(self.report, self.cores, "test")
+        trace.threads = [[0, i, "Worker"] for i in range(3)]
+        trace.span(0, 0, 1000000, 0)
+        trace.span(1, 0, 900000, 4)
+        trace.span(2, 0, 900000, -1, "ready")
+        trace.attempts = [
+            [0, 900000, 1, "Frozen", 11, 0, 10, True, 900000, "covered"],
+            [900000, 1000000, 0, "Frozen", 12, 1, 10, True, 100000, "tail"],
+        ]
+        stats = summarize(trace.data())
+        self.assertEqual(stats["busiest_attempts"][0]["declaration"], "covered")
+        item, = stats["most_exposed_attempts"]
+        self.assertEqual(item["declaration"], "tail")
+        self.assertEqual(item["shortfall_share_s"], stats["shortfall_s"])
+
     def test_worker_windows_preserve_total_gap_and_overlap(self):
         trace = Trace(self.report, self.cores, "Linux perf")
         trace.cases.append(dict(pid=11, start_seconds=.3, seconds=.7, name="other"))

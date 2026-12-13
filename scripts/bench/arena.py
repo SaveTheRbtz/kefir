@@ -212,6 +212,9 @@ def check(case, reference, args, events, pool_start, background=False):
                 coverage_percent=coverage, accounting_changes=accounting_changes)
     if getattr(args, "trace_pids", False):
         row.update(pid=child.pid, background=background)
+        if "KEFIR_PROOF_SPANS" in env:
+            row["attempts"] = [line.decode("utf-8") for line in run.stderr.splitlines()
+                               if line.startswith(b"PROOF_SPAN ")]
     if getattr(args, "cache_stats", False):
         row["cache_stats"] = cache_report(run.stderr)
     return row

@@ -550,6 +550,31 @@ python3 -B scripts/bench/timeline.py render target/proof-before
 
 Use a fresh directory for each capture. Append `--case std` to the recording command for a short check. The command accepts the single-run options from [arena.py](arena.py), including repeated `--allocator-env` options. It records just that command and its descendants. Linux perf needs permission to sample context switches and the user CPU clock. Keep symbols in the optimized executable and leave it in place until rendering finishes. Kernel symbol restrictions can hide wait sites. Keep raw traces local, as they can include paths and addresses.
 
+### Which declaration kept a thread busy?
+
+If a gap points to a worker, repeat the recording on that export using the optional `introspection` build on 64-bit Linux. Use the same features, allocator and thread policy as the original recording. For example, the native synthetic PGO experiment uses
+
+```sh
+KEFIR_PGO_FEATURES=short-graph-hash,large-graph-cache,introspection \
+  KEFIR_PGO_PROOF_THREADS=auto CARGO_TARGET_DIR="$PWD/target/probe" \
+  sh scripts/pgo/build.sh --synthetic
+KEFIR_PROOF_SPANS=1 python3 -B scripts/bench/timeline.py record target/attempts \
+  --checker target/probe/pgo/kefir --case reachability \
+  --exports target/arena-corpus/exports --results target/arena-corpus/results.json \
+  --allow-accounting-changes
+python3 -B scripts/bench/timeline.py render target/attempts
+```
+
+The [marker](../../src/check/environment/kernel/markers.rs) reads the same monotonic clock as perf. It reports value-kernel attempts lasting at least one CPU sampling period (10 ms of elapsed time), including unsuccessful attempts. Click a declaration to select its export and zoom to that attempt. The strip below a thread tracks the full attempt. Hover for its mode, name ID, number of prior entries, steps, elapsed time and **scheduled time** on that thread. The renderer intersects the attempt with dispatch slices across migrations. A slow attempt can have little scheduled time. Check both values before changing the algorithm.
+
+The label is a single-line suffix of at most 192 bytes read from the active name table. Name IDs are internal to one run. Multiple workers can try parts of the same declaration, and a miss can be followed by a successful retry. These are partial observations of checking, so never use them to count completed declarations. The environment variable has no effect on ordinary checker builds. Keep introspection builds out of release comparisons.
+
+Use **share of shortfall** to find attempts that run when little other work is visible. With `C` logical CPUs, `R` checker threads running and `Q` visibly ready, divide `max(0, C − R − Q)` equally among the running threads. Integrate each attempt's share while it runs. Leave time with no running threads unassigned. The units are spare CPU-seconds. This is a ranking heuristic. A high share can point to a serial predecessor, uneven partitions or an empty queue. It cannot predict time saved. Switch to **scheduled time** to look for large amounts of work even when other threads cover the interval.
+
+For example, among the [six busiest attempts per export](evidence/lanes-named-longest.csv) in one three-file trace, a 3.804 s con-leche attempt overlapped just 0.0009 CPU-s of shortfall by this measure. Four Reachability attempts lasting 0.47–0.92 s each accounted for 14.50 CPU-s together. Three ran on the same worker. Look at the surrounding core and queue lanes before changing the partitioner.
+
+Measure the observer too. On the Intel host, [four pairs per export](evidence/timeline-observer.csv) switched markers off (A) and on (B) within the same optimized introspection image, without perf. Paired log ratios gave −0.48% [−1.88%, +0.95%] on Reachability and +0.22% [−5.07%, +5.80%] on Std (95% Student intervals). Both modes returned identical reports. These intervals cover only the incremental cost of the markers in that build.
+
 ### Windows
 
 Compile a separate diagnostic collector in an x64 developer prompt with ETW and instruction counters available. The collector shares the [Windows measurement code](windows/instructions.cpp) and adds dispatch events, thread wakeups and processor topology only to this build. Run the short diagnostic with the same optimized checker. Supply the paths of a checker and a selected input in `CHECKER` and `PROOF`.

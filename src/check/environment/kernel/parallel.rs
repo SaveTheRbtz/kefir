@@ -219,6 +219,8 @@ impl Part<'_> {
         let mut k = Kernel::new_in(&reader, names, exprs, &mut levels, &mut b, scope, &mut lane);
         k.checked_at_review = Some(0);
         let body = request.value?;
+        #[cfg(feature = "introspection")]
+        let begin = markers::start();
         let result = (|| {
             k.init()?;
             let tt = k.infer(request.ty, 0, 0, true)?;
@@ -229,6 +231,16 @@ impl Part<'_> {
             let expected = k.eval(request.ty, 0, 0)?;
             self.check(&mut k, body, expected, 0)
         })();
+        #[cfg(feature = "introspection")]
+        markers::finish(
+            begin,
+            "Part",
+            request.name,
+            names,
+            scope.before,
+            k.steps,
+            result.is_ok(),
+        );
         let pending = k.steps - k.charged;
         let reserved = k.reserved;
         drop(k);

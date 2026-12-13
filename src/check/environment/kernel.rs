@@ -41,6 +41,8 @@ use std::mem::size_of;
 use std::num::NonZeroU32;
 
 mod constants;
+#[cfg(feature = "introspection")]
+mod markers;
 mod parallel;
 pub(super) use parallel::check_parts;
 mod declaration_witness;
@@ -1551,6 +1553,8 @@ fn attempt(
     trial: Trial,
 ) -> Result<(bool, bool), super::normalization::HeadError> {
     let mut k = Kernel::new_in(environment, names, exprs, levels, budget, scope, lane);
+    #[cfg(feature = "introspection")]
+    let begin = markers::start();
     let formation_proven = matches!(
         trial,
         Trial::Frozen {
@@ -1706,6 +1710,20 @@ fn attempt(
     let wants_quot = k.wants_quot && quot_types.is_none();
     let steps = k.steps - k.charged;
     let reserved = k.reserved;
+    #[cfg(feature = "introspection")]
+    markers::finish(
+        begin,
+        if matches!(trial, Trial::Serial) {
+            "Serial"
+        } else {
+            "Frozen"
+        },
+        request.name,
+        names,
+        scope.before,
+        k.steps,
+        result.is_ok(),
+    );
     #[cfg(feature = "introspection")]
     probe::report(
         request.name.0,

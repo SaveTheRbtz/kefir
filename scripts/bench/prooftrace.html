@@ -32,7 +32,9 @@ canvas{display:block;width:100%;cursor:crosshair;touch-action:none}
 p{color:var(--dim);font-size:12px;margin:9px 0}
 #gaps{margin:16px 0;font-size:13px}
 #gaps button{font:12px monospace}
-#windows button,#shortfalls button{margin:0 6px 4px 0;font:12px monospace}
+#windows button,#shortfalls button,#attempts button{margin:0 6px 4px 0;font:12px monospace}
+#attempts button{border-bottom:3px solid #8ddcea}
+#attempts button.miss{border-color:#ff9076}
 #sites{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:7px}
 #sites div{background:#162635;padding:8px 10px;border-radius:3px;font:12px monospace;
  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -50,6 +52,7 @@ p{color:var(--dim);font-size:12px;margin:9px 0}
 <div id="tip" hidden></div>
 <p>Drag to zoom · Wheel to zoom at pointer · Double-click to reset · Hover a slice for its thread or a dot for a CPU sample. Select an export to expand its threads.</p>
 <div id="gaps"></div>
+<div id="attempts"></div>
 <div id="shortfalls"></div>
 <div id="windows"></div>
 <p id="sampletitle"></p><div id="sites"></div>
@@ -79,6 +82,7 @@ async function start(){
   const byCore=new Map(d.cores.flatMap(([name,sibs])=>sibs.map(c=>[c,name])));
   const [canvas,select,tip]=[$("view"),$("cases"),$("tip")], ctx=canvas.getContext("2d");
   let lo=0,hi=d.duration,focus=-1,width,height,left,rows=[],anchor=null;
+  let byGap=true;
   const meta=d.source+"  /  "+d.binary.slice(0,12)+"  /  "+d.cases.length+" exports";
   $("meta").textContent=meta;
   $("note").textContent="Empty core lanes mean no selected checker was scheduled there. Other work can run in the gaps. Sibling lanes share a physical core. "+(
@@ -116,6 +120,12 @@ async function start(){
   const rank=[];
   order.forEach((id,r)=>{rank[id]=r;option(id,d.cases[id][0]+" · "+fmt(length(id)))});
   const work=id=>d.threads[id][0];
+  function explain([a,b,i,mode,name,before,steps,ok,run,title,share]){
+    return d.cases[work(i)][0]+" · TID "+d.threads[i][1]+" · "+mode+" attempt"+
+      "\n"+title+"\nName ID "+name+" · "+before+" prior entries · "+(ok?"success":"miss")+
+      "\n"+steps.toLocaleString()+" steps · "+fmt(run)+" scheduled / "+fmt(b-a)+" elapsed"+
+      "\n"+(share/1e6).toFixed(3)+" CPU-s of shortfall shared among running threads";
+  }
   const color=i=>colors[rank[work(i)]%colors.length];
   function range(a,b){
     const dt=Math.min(d.duration,Math.max(Math.min(100,d.duration),Math.round(b-a)));
@@ -143,6 +153,12 @@ async function start(){
     }
     const totals={run:0,ready:0,sync:0,io:0};
     const lanes=[],threads=[],exports=[],busy=new Map();
+    // Integrate partial buckets too, so a migration or preemption can't
+    // turn two half-bucket slices into two occupied CPUs at this zoom.
+    const columns=Math.max(1,Math.min(dt,Math.floor((width-left)/3)));
+    const step=dt/columns;
+    const load={run:row("On CPU","load","run"),ready:row("Ready","load","ready")};
+    for(const r of Object.values(load))r.counts=new Float64Array(columns);
     row("PHYSICAL CORE  /  CPU","header");
     for(const [name,sibs] of d.cores){
       busy.set(name,[]);
@@ -171,6 +187,11 @@ async function start(){
       if(b<=lo||focus>=0&&work(i)!==focus)continue;
       const delta=Math.min(b,hi)-Math.max(a,lo);
       totals[s]=(totals[s]||0)+delta;
+      if(s==="run"||s==="ready"){
+        const first=Math.max(0,(a-lo)/step),end=Math.min(columns,(b-lo)/step);
+        const bins=load[s].counts;
+        for(let k=Math.floor(first);k<end;k++)bins[k]+=Math.min(k+1,end)-Math.max(k,first);
+      }
       const tr=threads[i];
       if(tr)tr.items.push(v);
       if(s!=="run")continue;
@@ -195,6 +216,29 @@ async function start(){
       (samples[s]||samples.Other).dots.push(dot);
       lanes[c].dots.push(dot);
       if(threads[i])threads[i].dots.push(dot);
+    }
+    const attempts=$("attempts");
+    attempts.replaceChildren();
+    if(d.attempts?.length){
+      const visible=d.attempts.filter(([a,b,i])=>a<hi&&b>lo&&(focus<0||work(i)===focus));
+      label(attempts,"p",visible.length+" attempts ≥10 ms overlapping the view · Ranked by "+
+        (byGap?"share of shortfall":"scheduled time")+" over each entire attempt. Coral marks an inconclusive attempt.");
+      for(const v of visible){
+        const tr=threads[v[2]];
+        if(tr)(tr.attempts??=[]).push(v);
+      }
+      const rankBy=(a,b)=>(byGap && b[10]-a[10]) || b[8]-a[8];
+      for(const v of visible.sort(rankBy).slice(0,6)){
+        const [a,b,i,mode,name,,,ok,run,title,share]=v;
+        const suffix=title.length>36?"…"+title.slice(-35):title;
+        const metric=byGap?(share/1e6).toFixed(3)+" CPU-s":fmt(run);
+        const el=label(attempts,"button",d.cases[work(i)][0]+" · "+(suffix||"#"+name)+" · "+metric);
+        el.title=explain(v);
+        if(!ok)el.className="miss";
+        el.onclick=()=>{select.value=focus=work(i);range(a,b)};
+      }
+      const sort=label(attempts,"button",byGap?"Rank by scheduled time":"Rank by share of shortfall");
+      sort.onclick=()=>{byGap=!byGap;draw()};
     }
     const gaps=[];let empty=0;
     for(const [core,slices] of busy.entries()){
@@ -248,6 +292,18 @@ async function start(){
       if(r.mode==="header"){
         rect(0,y,width,22,"#1c3042");text(r.title,10,y+11,"#ccdeed");return;
       }
+      if(r.mode==="load"){
+        const scale=r.key==="run"?n:Math.max(n,Math.ceil(Math.max(...r.counts)-1e-7));
+        text(r.title+" / "+scale,10,y+11,states[r.key][1]);
+        text((totals[r.key]/dt).toFixed(1),left-46,y+11);
+        rect(left,y+1,width-left,20,"#1c3042");
+        const w=(width-left)/columns;
+        r.counts.forEach((v,k)=>{
+          const h=v*20/scale;
+          rect(left+k*w,y+21-h,w+.2,h,states[r.key][1]);
+        });
+        return;
+      }
       const band=r.mode==="case", metric=r.mode==="sample"?String(r.dots.length):
         band?(r.busy/dt).toFixed(1)+"×":Math.round(100*r.busy/dt)+"%";
       const max=Math.floor((left-60)/7.3);
@@ -267,6 +323,9 @@ async function start(){
           const str=running?(focus<0?d.cases[work(i)][0]:"CPU "+c+" · "+d.threads[i][1]):states[s][0];
           if(ctx.measureText(str).width+8<w&&h>10)text(str,x(a)+4,y+11,"#0a181d");
         }
+      }
+      for(const [a,b,,,,,,ok] of r.attempts||[]){
+        rect(x(a),y+19,Math.max(.65,x(b)-x(a)-.5),3,ok?"#8ddcea":"#ff9076");
       }
       if(r.mode==="sample"){
         const bins=new Uint32Array(Math.ceil((width-left)/3)+1);
@@ -313,9 +372,15 @@ async function start(){
     tip.hidden=true;
     if(!r||r.mode==="header")return;
     let msg=r.title;
-    if(px>=left){
+    if(px>=left&&r.mode==="load"){
+      const n=r.counts.length,bin=Math.min(n-1,Math.floor(n*(px-left)/(width-left)));
+      const step=(hi-lo)/n;
+      msg+=" · mean "+r.counts[bin].toFixed(2)+" threads\n"+
+        fmt(Math.round(lo+bin*step))+" – "+fmt(Math.round(lo+(bin+1)*step));
+    }else if(px>=left){
       const dot=r.dots.find(v=>Math.abs(x(v[0])-px)<3&&(r.mode==="sample"||y-top-j*rowHeight<6));
       const v=r.items.find(v=>v[0]<=t&&t<v[1]);
+      const attempt=r.attempts?.find(([a,b])=>a<=t&&t<b);
       if(!v&&!dot)msg+="\n"+fmt(t)+(r.mode==="sample"?" · No sample":" · No selected work");
       else{
         const i=dot?dot[1]:v[2], [id,tid,role]=d.threads[i], [name,pid,,,idle]=d.cases[id];
@@ -327,6 +392,7 @@ async function start(){
             "\n"+fmt(a)+" – "+fmt(b)+" · "+fmt(b-a)+(site?"\n"+d.details[site]:"");
         }
       }
+      if(attempt)msg+="\n"+explain(attempt);
     }
     tip.textContent=msg;tip.hidden=false;
     tip.style.left=Math.max(4,Math.min(e.clientX+14,innerWidth-tip.offsetWidth-6))+"px";

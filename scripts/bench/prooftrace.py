@@ -57,6 +57,7 @@ class Trace:
         self.threads = []
         self.spans = []
         self.samples = []
+        self.attempts = []
         self.details = {"": 0}
         self.errors = Counter()
         self.live = {}
@@ -92,7 +93,44 @@ class Trace:
             raise ValueError(f"incomplete trace, {len(self.live)} open threads, {dict(self.errors)}")
         return dict(cores=self.cores, duration=self.duration, source=self.source, binary=self.binary,
                     cases=cases, threads=self.threads, spans=sorted(self.spans),
-                    samples=sorted(self.samples), details=list(self.details))
+                    samples=sorted(self.samples), details=list(self.details),
+                    attempts=sorted(self.attempts))
+
+
+def dispatches(spans, a, b):
+    """Clip the thread's sorted on-CPU intervals to [a, b)."""
+    start = max(0, bisect_left(spans, (a,)) - 1)
+    for x, y in spans[start:bisect_left(spans, (b,))]:
+        if y > a:
+            yield max(a, x), min(b, y)
+
+
+def attempts(trace, origin):
+    """Join optional introspection events to scheduler lifetimes, including TID reuse."""
+    runs = defaultdict(list)
+    for a, b, i, _, state, _ in trace.spans:
+        if state == "run":
+            runs[i].append((a, b))
+    ids = defaultdict(list)
+    for i, (case, tid, _) in enumerate(trace.threads):
+        if runs[i]:
+            ids[case, tid].append(i)
+    for case, row in enumerate(trace.cases):
+        for line in row.get("attempts", ()):
+            tag, tid, begin, end, mode, name, before, steps, ok, label = line.split(" ", 9)
+            if (tag != "PROOF_SPAN" or mode not in ("Serial", "Frozen", "Part")
+                    or ok not in ("true", "false")):
+                raise ValueError("invalid proof marker")
+            a, b = (round((int(t) - origin) / 1000) for t in (begin, end))
+            matching = [i for i in ids[case, int(tid)]
+                        if runs[i][0][0] <= a < b <= runs[i][-1][1]]
+            if len(matching) != 1:
+                raise ValueError("proof marker outside thread lifetime")
+            i, = matching
+            # Exclude preemption and sleeps from scheduled proof service.
+            service = sum(y - x for x, y in dispatches(runs[i], a, b))
+            trace.attempts.append([a, b, i, mode, int(name), int(before),
+                                   int(steps), ok == "true", service, label])
 
 
 HEADER = re.compile(r"^\s*(\d+)/\s*(\d+)\s+\[(\d+)\]\s+(\d+)\.(\d{9}):\s+(.*)")
@@ -168,6 +206,8 @@ def linux(trace, start, lines):
                 stopped[i] = t, "ready", "Preempted"
             else:
                 stopped[i] = t, *wait_reason(frames if where == cpu else [])
+    if any(r.get("attempts") for r in trace.cases):
+        attempts(trace, origin)
     return trace
 
 
@@ -242,6 +282,33 @@ def shortfalls(data, windows):
     return result
 
 
+def attempt_shares(data, curve):
+    """Attribute spare capacity equally to the threads running at that instant.
+
+    Clip the integral to dispatch slices, so sleeping or preempted attempts
+    never get credit. Leave intervals without a running thread unattributed.
+    """
+    if not curve:
+        return []
+
+    def at(t):
+        i = bisect_left(curve, (t,)) - 1
+        if i < 0:
+            return 0
+        start, total, rate = curve[i]
+        return total + (t - start) * rate
+
+    runs = defaultdict(list)
+    for a, b, i, _, state, _ in data["spans"]:
+        if state == "run":
+            runs[i].append((a, b))
+    shares = []
+    for a, b, i, *_ in data["attempts"]:
+        amount = sum(at(y) - at(x) for x, y in dispatches(runs[i], a, b))
+        shares.append(round(amount))
+    return shares
+
+
 def summarize(data, child_cpu=None):
     """Integrate switch edges, including time before/after all checkers.
 
@@ -273,6 +340,8 @@ def summarize(data, child_cpu=None):
     busy, running, distribution = Counter(), set(), Counter()
     holes = []
     deficits = []
+    curve = []
+    total = 0
     start = loss = 0
     last = dict.fromkeys(physical.values(), 0)
     ready = prev = missing_ready = 0
@@ -282,6 +351,11 @@ def summarize(data, child_cpu=None):
         gaps = len(physical) - len(running)
         lost += dt * gaps
         ready_lost += dt * min(ready, gaps)
+        if dt and data["attempts"]:
+            rate = max(0, gaps - ready) / len(running) if running else 0
+            if not curve or rate != curve[-1][2]:
+                curve.append((prev, total, rate))
+            total += rate * dt
         # Join consecutive intervals until enough threads are visibly
         # running or ready. Simultaneous migrations take no elapsed time.
         if dt and gaps > ready:
@@ -324,6 +398,18 @@ def summarize(data, child_cpu=None):
     def seconds(n):
         return round(n / 1e6, 6)
 
+    def describe(index):
+        a, b, i, mode, name, before, steps, ok, service, label = data["attempts"][index]
+        case, tid, _ = data["threads"][i]
+        return dict(name=data["cases"][case][0], tid=tid, declaration=label,
+                    mode=mode, name_id=name, before=before, steps=steps, success=ok,
+                    start_s=seconds(a), end_s=seconds(b), run_s=seconds(service),
+                    shortfall_share_s=seconds(shares[index]))
+
+    shares = attempt_shares(data, curve)
+    indices = range(len(data["attempts"]))
+    busiest = sorted(indices, key=lambda i: -data["attempts"][i][8])
+    exposed = sorted(busiest, key=lambda i: -shares[i])
     return dict(
         source=data["source"], binary=data["binary"], cases=len(data["cases"]),
         threads=len(data["threads"]), wall_s=seconds(duration), child_cpu_s=child_cpu,
@@ -340,6 +426,10 @@ def summarize(data, child_cpu=None):
         phase_samples=dict(Counter(point[3] for point in data["samples"])),
         top_sample_locations=dict(locations.most_common(12)),
         largest_exports=exports[:12],
+        long_attempts=len(data["attempts"]),
+        attempt_shares_us=shares,
+        busiest_attempts=[describe(i) for i in busiest[:12]],
+        most_exposed_attempts=[describe(i) for i in exposed[:12] if shares[i]],
         team_windows=periods,
         largest_core_gaps=[dict(core=core, start_s=seconds(a), duration_s=seconds(d))
                            for d, a, core in sorted(holes, reverse=True)[:12]],
@@ -433,6 +523,8 @@ def render(directory):
         trace = read_linux(directory)
     data = trace.data()
     summary = summarize(data, trace.cpu_seconds)
+    for row, share in zip(data["attempts"], summary.pop("attempt_shares_us"), strict=True):
+        row.append(share)
     data["windows"] = summary["team_windows"]
     data["shortfalls"] = summary["largest_shortfalls"]
     (directory / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
