@@ -905,7 +905,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
         check: bool,
     ) -> R<u32> {
         let w = self.whnf(xt)?;
-        let Val::Const { ci, li, spine } = self.vals[w as usize] else {
+        let Val::Const { ci, li, spine, .. } = self.vals[w as usize] else {
             return no();
         };
         if ci != sci {
@@ -1189,9 +1189,9 @@ impl<'e, 'w> Kernel<'e, 'w> {
                     None => return Ok(None),
                 }
             }
-            Val::Const { ci, li, spine } => {
+            Val::Const { ci, li, spine, .. } => {
                 let t = self.const_type(ci, li)?;
-                match self.spine_type(t, spine, |s, sp| s.push(Val::Const { ci, li, spine: sp }))? {
+                match self.spine_type(t, spine, |s, sp| s.push(Val::constant(ci, li, sp)))? {
                     Some(t) => t,
                     None => return Ok(None),
                 }

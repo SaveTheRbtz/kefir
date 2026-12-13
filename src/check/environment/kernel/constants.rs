@@ -132,7 +132,10 @@ impl<'e, 'w> Kernel<'e, 'w> {
             return Ok(());
         }
         let value = self.eval(body, 0, 0)?;
-        let Val::Const { ci, li, spine: 0 } = self.vals[value as usize] else {
+        let Val::Const {
+            ci, li, spine: 0, ..
+        } = self.vals[value as usize]
+        else {
             return Ok(());
         };
         if li == 0 || cache_get!(ConstType, self.const_type, &(ci, li)).is_some() {
@@ -498,11 +501,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
         let Some((nat, _, _)) = self.nat_ctors()? else {
             return no();
         };
-        let v = self.push(Val::Const {
-            ci: nat,
-            li: 0,
-            spine: 0,
-        })?;
+        let v = self.push(Val::constant(nat, 0, 0))?;
         self.nat_type = v;
         Ok(v)
     }

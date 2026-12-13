@@ -369,7 +369,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
                 }
                 if ls.len() > LEVEL_ARGS {
                     let li = self.wide_instance(ci, ls, li)?;
-                    return self.push(Val::Const { ci, li, spine: 0 });
+                    return self.push(Val::constant(ci, li, 0));
                 }
                 let mut buf = [LevelId::ZERO; LEVEL_ARGS];
                 for (slot, &l) in buf.iter_mut().zip(ls) {
@@ -378,7 +378,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
                 }
                 let levels = &buf[..ls.len()];
                 let li = self.intern_li(ci, levels)?;
-                self.push(Val::Const { ci, li, spine: 0 })
+                self.push(Val::constant(ci, li, 0))
             }
             ExprKind::App(first_f, first_a) => self.small_application(first_f, first_a, env, li),
             ExprKind::Lambda(_, d, body, _) => self.push(Val::Lam(Clo {
@@ -514,41 +514,21 @@ impl<'e, 'w> Kernel<'e, 'w> {
         let zero = self.canon_level(LevelId::ZERO)?;
         let list_li_nil = self.intern_li(nil_ci, &[zero])?;
         let list_li_cons = self.intern_li(cons_ci, &[zero])?;
-        let char_ty = self.push(Val::Const {
-            ci: char_ci,
-            li: 0,
-            spine: 0,
-        })?;
+        let char_ty = self.push(Val::constant(char_ci, 0, 0))?;
         let nil_spine = self.cell(0, char_ty, 0)?;
-        let mut tail = self.push(Val::Const {
-            ci: nil_ci,
-            li: list_li_nil,
-            spine: nil_spine,
-        })?;
+        let mut tail = self.push(Val::constant(nil_ci, list_li_nil, nil_spine))?;
         for c in text.chars().rev().map(u32::from) {
             self.step()?;
             let lit = self.nat(NatLit::Small(u64::from(c)))?;
             let ch_spine = self.cell(0, lit, 0)?;
-            let ch = self.push(Val::Const {
-                ci: of_nat_ci,
-                li: 0,
-                spine: ch_spine,
-            })?;
+            let ch = self.push(Val::constant(of_nat_ci, 0, ch_spine))?;
             let s1 = self.cell(0, char_ty, 0)?;
             let s2 = self.cell(s1, ch, 0)?;
             let s3 = self.cell(s2, tail, 0)?;
-            tail = self.push(Val::Const {
-                ci: cons_ci,
-                li: list_li_cons,
-                spine: s3,
-            })?;
+            tail = self.push(Val::constant(cons_ci, list_li_cons, s3))?;
         }
         let sp = self.cell(0, tail, 0)?;
-        let v = self.push(Val::Const {
-            ci: of_list_ci,
-            li: 0,
-            spine: sp,
-        })?;
+        let v = self.push(Val::constant(of_list_ci, 0, sp))?;
         cache_map_put!(
             StrExpansion,
             self.b,
@@ -624,7 +604,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
                         0,
                     );
                 }
-                Val::Const { ci, li, spine } => {
+                Val::Const { ci, li, spine, .. } => {
                     if (2..=8).contains(&(args.len() - i)) && !self.cell_index.off {
                         return self.extend_sequence(
                             f,
@@ -672,7 +652,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
                 Val::Local { id, spine } => {
                     return self.extend_neutral(NeutralHead::Local(id), spine, a, 0);
                 }
-                Val::Const { ci, li, spine } => {
+                Val::Const { ci, li, spine, .. } => {
                     return self.extend_neutral(NeutralHead::Constant(ci, li), spine, a, 0);
                 }
                 Val::Proj { x, idx, sci } => {
@@ -758,7 +738,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
             Val::Local { id, spine } => {
                 self.extend_neutral(NeutralHead::Local(id), spine, sci, idx + 1)
             }
-            Val::Const { ci, li, spine } => {
+            Val::Const { ci, li, spine, .. } => {
                 self.extend_neutral(NeutralHead::Constant(ci, li), spine, sci, idx + 1)
             }
             _ => no(),
@@ -779,7 +759,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
         let r = (|| loop {
             let value = self.vals[cur as usize];
             match value {
-                Val::Const { ci, li, spine } if self.const_view(ci)?.rec.is_some() => {
+                Val::Const { ci, li, spine, .. } if self.const_view(ci)?.rec.is_some() => {
                     match self.iota(ci, li, spine) {
                         Ok(Some(next)) => match self.force(next) {
                             Ok(n) => cur = n,

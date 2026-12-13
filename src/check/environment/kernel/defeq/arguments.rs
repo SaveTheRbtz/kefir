@@ -106,7 +106,12 @@ impl<'e, 'w> Kernel<'e, 'w> {
     pub(in super::super) fn spines(&mut self, a: u32, c: u32, skip: u64) -> R<Option<bool>> {
         let (sa, sc, head) = match (self.vals[a as usize], self.vals[c as usize]) {
             (Val::Local { id, spine: x }, Val::Local { spine: y, .. }) => (x, y, Ok(id)),
-            (Val::Const { ci, li, spine: x }, Val::Const { spine: y, .. }) => (x, y, Err((ci, li))),
+            (
+                Val::Const {
+                    ci, li, spine: x, ..
+                },
+                Val::Const { spine: y, .. },
+            ) => (x, y, Err((ci, li))),
             _ => return Ok(Some(false)),
         };
         if self.cells[sa as usize].len != self.cells[sc as usize].len {

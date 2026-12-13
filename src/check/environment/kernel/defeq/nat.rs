@@ -107,6 +107,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
                     ci: x,
                     li: lx,
                     spine: sx,
+                    ..
                 } = self.vals[other as usize]
                 else {
                     break;
@@ -115,6 +116,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
                     ci: y,
                     li: ly,
                     spine: sy,
+                    ..
                 } = self.vals[target as usize]
                 else {
                     break;

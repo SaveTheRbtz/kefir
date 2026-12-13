@@ -53,11 +53,13 @@ impl<'e, 'w> Kernel<'e, 'w> {
                 ci: ca,
                 li: la,
                 spine: sa,
+                ..
             },
             Val::Const {
                 ci: cc,
                 li: lc,
                 spine: sc,
+                ..
             },
         ) = (self.vals[a as usize], self.vals[c as usize])
         else {
@@ -130,11 +132,13 @@ impl<'e, 'w> Kernel<'e, 'w> {
                 ci: ca,
                 li: la,
                 spine: sa,
+                ..
             },
             Val::Const {
                 ci: cc,
                 li: lc,
                 spine: sc,
+                ..
             },
         ) = (self.vals[a as usize], self.vals[c as usize])
         else {

@@ -436,11 +436,7 @@ impl Kernel<'_, '_> {
                     }
                     let tail = self.call(ci, li, &next[..n])?;
                     let spine = self.cell(last.prev, tail, 0)?;
-                    let out = self.push(Val::Const {
-                        ci: ctor,
-                        li: cli,
-                        spine,
-                    })?;
+                    let out = self.push(Val::constant(ctor, cli, spine))?;
                     return Ok(Some(self.apply_extra(out, &extra[..ne])?));
                 }
                 Leaf::Call(fields) => {
@@ -462,7 +458,7 @@ impl Kernel<'_, '_> {
             let v = self.materialize(a)?;
             s = self.cell(s, v, 0)?;
         }
-        let v = self.push(Val::Const { ci, li, spine: s })?;
+        let v = self.push(Val::constant(ci, li, s))?;
         Ok(Some(self.apply_extra(v, &extra[..ne])?))
     }
 
@@ -532,7 +528,7 @@ impl Kernel<'_, '_> {
                                 TItem::Proj { tag, sci } => self.cell(sp, sci, tag)?,
                             };
                         }
-                        self.push(Val::Const { ci, li, spine: sp })?
+                        self.push(Val::constant(ci, li, sp))?
                     }
                     // Reconstructed suspensions use the same creation path as
                     // source arguments, including scope normalization and sharing.
@@ -1008,7 +1004,7 @@ impl Kernel<'_, '_> {
     /// projection cell stores a structure identifier in place of a field.
     /// Neither representation supplies an ordinary recursive field here.
     fn rebuild_prefix(&self, root: u32) -> Option<(u32, u32, Cell)> {
-        let Val::Const { ci, li, spine } = self.vals[root as usize] else {
+        let Val::Const { ci, li, spine, .. } = self.vals[root as usize] else {
             return None;
         };
         if spine == 0 || self.proj_prefix(spine).is_some() {
@@ -1039,13 +1035,14 @@ impl Kernel<'_, '_> {
         let Val::Local { id: tail, spine: 0 } = self.vals[tail as usize] else {
             return Ok(false);
         };
-        let Val::Const { ci, li, spine } = self.vals[matched as usize] else {
+        let Val::Const { ci, li, spine, .. } = self.vals[matched as usize] else {
             return Ok(false);
         };
         let Val::Const {
             ci: out_ci,
             li: out_li,
             spine: out_spine,
+            ..
         } = self.vals[result as usize]
         else {
             return Ok(false);
@@ -1065,16 +1062,8 @@ impl Kernel<'_, '_> {
         }
         if input.prev != output.prev {
             // Constructor and levels already agree, compare just the prefixes.
-            let a = self.push(Val::Const {
-                ci,
-                li,
-                spine: input.prev,
-            })?;
-            let b = self.push(Val::Const {
-                ci,
-                li,
-                spine: output.prev,
-            })?;
+            let a = self.push(Val::constant(ci, li, input.prev))?;
+            let b = self.push(Val::constant(ci, li, output.prev))?;
             if !self.same(a, b)? {
                 return Ok(false);
             }
@@ -1300,7 +1289,7 @@ impl Kernel<'_, '_> {
                     };
                     Self::read_node(rb, TNode::App { head, items, len })?
                 }
-                Val::Const { ci, li, spine } => {
+                Val::Const { ci, li, spine, .. } => {
                     let Some((items, len, closed)) =
                         self.read_spine(rb, spine, depth, splits, true)?
                     else {
@@ -1517,6 +1506,7 @@ impl Kernel<'_, '_> {
             ci: family,
             li: family_li,
             spine: params,
+            ..
         } = self.vals[ty as usize]
         else {
             return Ok(());
@@ -1571,11 +1561,7 @@ impl Kernel<'_, '_> {
                 s = self.cell(s, y, 0)?;
                 t = self.instantiate(tw, y)?;
             }
-            let value = self.push(Val::Const {
-                ci: c,
-                li: family_li,
-                spine: s,
-            })?;
+            let value = self.push(Val::constant(c, family_li, s))?;
             splits[depth] = Split {
                 guard: Guard {
                     arg: i as u8,
@@ -1600,7 +1586,7 @@ impl Kernel<'_, '_> {
         for &a in args {
             s = self.cell(s, a, 0)?;
         }
-        self.push(Val::Const { ci, li, spine: s })
+        self.push(Val::constant(ci, li, s))
     }
 
     /// The original argument whose value a stuck recursor in `r` waits on.
@@ -1774,11 +1760,12 @@ impl Kernel<'_, '_> {
                     }
                 }
                 (
-                    Val::Const { ci, li, spine },
+                    Val::Const { ci, li, spine, .. },
                     Val::Const {
                         ci: c2,
                         li: l2,
                         spine: s2,
+                        ..
                     },
                 ) if ci == c2 && li == l2 => {
                     if !self.same_spine(spine, s2, &mut todo)? {

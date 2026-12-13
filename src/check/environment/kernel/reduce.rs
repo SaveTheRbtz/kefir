@@ -465,19 +465,11 @@ impl<'e, 'w> Kernel<'e, 'w> {
             {
                 self.observe_natural(n, NONE)?;
                 major = match &self.nats[n as usize] {
-                    NatLit::Small(0) => self.push(Val::Const {
-                        ci: zero,
-                        li: 0,
-                        spine: 0,
-                    })?,
+                    NatLit::Small(0) => self.push(Val::constant(zero, 0, 0))?,
                     _ => {
                         let pred = self.predecessor_value(n)?;
                         let spine = self.cell(0, pred, 0)?;
-                        self.push(Val::Const {
-                            ci: succ,
-                            li: 0,
-                            spine,
-                        })?
+                        self.push(Val::constant(succ, 0, spine))?
                     }
                 };
             }
@@ -605,6 +597,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
             ci: ind,
             li: ind_li,
             spine,
+            ..
         } = self.vals[ty as usize]
         else {
             return Ok(None);
@@ -625,11 +618,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
         let res = (|| {
             let cci = self.const_info(rule.constructor)?;
             let cli = self.rebind_instance(cci, ind_li)?;
-            let c = self.push(Val::Const {
-                ci: cci,
-                li: cli,
-                spine: 0,
-            })?;
+            let c = self.push(Val::constant(cci, cli, 0))?;
             let mut cspine = 0;
             for &p in &args[..info.nparams as usize] {
                 cspine = self.cell(cspine, p, 0)?;
@@ -638,11 +627,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
         })();
         let (mut c, cspine, cci, cli) = self.scratch_finish(res, [args])?;
         if cspine != 0 {
-            c = self.push(Val::Const {
-                ci: cci,
-                li: cli,
-                spine: cspine,
-            })?;
+            c = self.push(Val::constant(cci, cli, cspine))?;
         }
         let Some(cty) = self.infer_value(c)? else {
             return Ok(None);
@@ -679,6 +664,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
             ci: ind,
             li: ind_li,
             spine,
+            ..
         } = self.vals[ty as usize]
         else {
             return Ok(None);

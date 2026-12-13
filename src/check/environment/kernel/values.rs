@@ -55,7 +55,9 @@ fn sequence_matches(
 ) -> bool {
     let tail = match (head, value) {
         (NeutralHead::Local(a), Val::Local { id, spine }) if a == id => spine,
-        (NeutralHead::Constant(a, l), Val::Const { ci, li, spine }) if a == ci && l == li => spine,
+        (NeutralHead::Constant(a, l), Val::Const { ci, li, spine, .. }) if a == ci && l == li => {
+            spine
+        }
         _ => return false,
     };
     // Only extend_sequence publishes here. It appends all argument cells
@@ -273,7 +275,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
     fn intern_key(&self, v: &Val) -> Option<ValueKey> {
         Some(match *v {
             Val::Sort(l) => (1, l.slot(), 0, 0, 0),
-            Val::Const { ci, li, spine } => (2, ci, li, spine, 0),
+            Val::Const { ci, li, spine, .. } => (2, ci, li, spine, 0),
             Val::Local { id, spine } => (3, id, spine, 0, 0),
             Val::Proj { x, idx, sci } => (4, x, idx, sci, 0),
 
@@ -332,7 +334,6 @@ impl<'e, 'w> Kernel<'e, 'w> {
         }
         self.vals.push(v);
         self.meta.push(Meta {
-            delta: NONE,
             whnf: NONE,
             core: NONE,
         });
@@ -653,7 +654,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
         let at = match self.env_index.probe(hash, |id| {
             let spine = match (head, self.vals[id as usize]) {
                 (NeutralHead::Local(local), Val::Local { id, spine }) if id == local => spine,
-                (NeutralHead::Constant(c, l), Val::Const { ci, li, spine })
+                (NeutralHead::Constant(c, l), Val::Const { ci, li, spine, .. })
                     if (ci, li) == (c, l) =>
                 {
                     spine
@@ -677,7 +678,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
         });
         let value = match head {
             NeutralHead::Local(id) => Val::Local { id, spine },
-            NeutralHead::Constant(ci, li) => Val::Const { ci, li, spine },
+            NeutralHead::Constant(ci, li) => Val::constant(ci, li, spine),
         };
         let id = self.push_fresh(value, None)?;
         self.env_index
@@ -737,7 +738,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
         }
         let v = match head {
             NeutralHead::Local(id) => Val::Local { id, spine },
-            NeutralHead::Constant(ci, li) => Val::Const { ci, li, spine },
+            NeutralHead::Constant(ci, li) => Val::constant(ci, li, spine),
         };
         let id = self.push_fresh(v, None)?;
         self.cell_index
@@ -1055,11 +1056,7 @@ mod sequence_tests {
             cell(1, 15, 2),
             cell(2, 21, 3),
         ];
-        let value = Val::Const {
-            ci: 19,
-            li: 2,
-            spine: 3,
-        };
+        let value = Val::constant(19, 2, 3);
         let head = NeutralHead::Constant(19, 2);
         assert!(sequence_matches(value, &cells, head, 1, &[15, 21]));
         assert!(!sequence_matches(value, &cells, head, 0, &[15, 21]));

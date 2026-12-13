@@ -40,7 +40,10 @@ struct Application {
 
 impl Kernel<'_, '_> {
     fn witness_application(&mut self, v: u32) -> R<Application> {
-        let Val::Const { ci, li, mut spine } = self.vals[v as usize] else {
+        let Val::Const {
+            ci, li, mut spine, ..
+        } = self.vals[v as usize]
+        else {
             return no();
         };
         let len = self.cells[spine as usize].len as usize;
@@ -256,11 +259,7 @@ impl Kernel<'_, '_> {
                 // reusable binder position from the earlier inference pass.
                 let local = self.fresh_local(nat)?;
                 schedule.symbolic = Some(local);
-                let f = self.push(Val::Const {
-                    ci: succ,
-                    li: 0,
-                    spine: 0,
-                })?;
+                let f = self.push(Val::constant(succ, 0, 0))?;
                 return self.apply(f, local);
             }
             if index == 0 {
@@ -297,11 +296,7 @@ impl Kernel<'_, '_> {
         if !self.defeq(actual, ty)? {
             return no();
         }
-        self.push(Val::Const {
-            ci,
-            li: 0,
-            spine: 0,
-        })
+        self.push(Val::constant(ci, 0, 0))
     }
 
     fn theorem_witness(&mut self, request: &Request<'_>, schedule: &mut Schedule) -> R<bool> {

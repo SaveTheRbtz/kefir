@@ -76,6 +76,7 @@ impl Kernel<'_, '_> {
                 ci,
                 li: 0,
                 spine: 0,
+                ..
             } = self.vals[candidate as usize]
             else {
                 continue;
@@ -113,7 +114,10 @@ impl Kernel<'_, '_> {
                         BlockerRoot::Fresh(local) => wh == local,
                     });
             }
-            let Val::Const { ci, li, mut spine } = self.vals[wh as usize] else {
+            let Val::Const {
+                ci, li, mut spine, ..
+            } = self.vals[wh as usize]
+            else {
                 return Ok(false);
             };
             let Some(rec) = self.const_view(ci)?.rec else {
@@ -159,11 +163,7 @@ impl Kernel<'_, '_> {
                     if !st.ind.is_some_and(|i| i.structure_like()) {
                         return Ok(false);
                     }
-                    let prefix = self.push(Val::Const {
-                        ci,
-                        li,
-                        spine: p.prev,
-                    })?;
+                    let prefix = self.push(Val::constant(ci, li, p.prev))?;
                     if !self.data_family(prefix, st.canon, false)? {
                         return Ok(false);
                     }
@@ -207,7 +207,7 @@ impl Kernel<'_, '_> {
     fn rigid_applied_field(&mut self, e: ExprId) -> R<Option<(u32, u32, u32)>> {
         let v = self.eval(e, 0, 0)?;
         let w = self.whnf(v)?;
-        let Val::Const { ci, li, spine } = self.vals[w as usize] else {
+        let Val::Const { ci, li, spine, .. } = self.vals[w as usize] else {
             return Ok(None);
         };
         let a = self.cells[spine as usize];
@@ -228,11 +228,7 @@ impl Kernel<'_, '_> {
         {
             return Ok(None);
         }
-        let src = self.push(Val::Const {
-            ci,
-            li,
-            spine: p.prev,
-        })?;
+        let src = self.push(Val::constant(ci, li, p.prev))?;
         let fam = self.const_view(p.item)?.canon;
         if !self.data_family(src, fam, false)? {
             return Ok(None);
@@ -256,7 +252,7 @@ impl Kernel<'_, '_> {
         for e in [left, right] {
             let ty = self.infer(e, 0, 0, true)?;
             let wh = self.whnf(ty)?;
-            if !matches!(self.vals[wh as usize],Val::Const{ci,spine:0,li:0} if ci==nat) {
+            if !matches!(self.vals[wh as usize],Val::Const {ci,spine:0,li:0, ..} if ci==nat) {
                 return Ok(false);
             }
         }
@@ -272,7 +268,10 @@ impl Kernel<'_, '_> {
             let Val::Local { id, spine: 0 } = self.vals[u as usize] else {
                 continue;
             };
-            let Val::Const { ci, li: 0, spine } = self.vals[v as usize] else {
+            let Val::Const {
+                ci, li: 0, spine, ..
+            } = self.vals[v as usize]
+            else {
                 continue;
             };
             if ci != succ || spine == 0 {
@@ -306,11 +305,13 @@ impl Kernel<'_, '_> {
                 ci: x,
                 li: lx,
                 spine: 0,
+                ..
             },
             Val::Const {
                 ci: y,
                 li: ly,
                 spine: 0,
+                ..
             },
         ) = (self.vals[a as usize], self.vals[c as usize])
         else {

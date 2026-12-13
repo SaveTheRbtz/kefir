@@ -15,12 +15,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
             return no();
         };
         let ci = self.const_info(name)?;
-        self.push(Val::Const {
-            ci,
-            li: 0,
-            spine: 0,
-        })
-        .map(Some)
+        self.push(Val::constant(ci, 0, 0)).map(Some)
     }
 
     // Expose ordinary forwarding definitions and projections through the same

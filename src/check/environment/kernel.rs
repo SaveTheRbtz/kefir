@@ -380,20 +380,14 @@ struct Clo {
     li: u32,
 }
 
-/// Per-value caches: weak head normal form, its delta-free form, and type.
+/// Per-value caches for weak head normal form and its delta-free form.
 #[derive(Clone, Copy)]
 struct Meta {
-    // Successfully completed lazy-delta reduction, for this exact value ID.
-    // Scope: this exact graph/source eligible monotone
-    // frontier, or one attempt otherwise. Values fix constant/universe/spine;
-    // local IDs have permanent types. Forcing preserves meaning. Only completed
-    // observations survive capture. Capacity-only Arena reuse clears contents.
-    delta: u32,
     whnf: u32,
     core: u32,
 }
 
-// Same completed intrinsic-type facts and exact value IDs as Meta.ty.
+// Completed intrinsic types indexed by exact value ID.
 // Scope: this owned graph/source/typed-context instance. Both vectors move
 // with retention and clear before capacity-only Arena reuse. No eviction.
 #[derive(Default)]
@@ -437,10 +431,25 @@ enum Val {
         ci: u32,
         li: u32,
         spine: u32,
+        // Only a constant unfolds. Use the fourth payload word already
+        // needed by Clo. This cache travels with its owning graph and
+        // never participates in interning, equality or checkedness.
+        delta: u32,
     },
     Nat(u32),
     /// A string literal (its original expression); expanded on demand.
     Str(ExprId),
+}
+
+impl Val {
+    fn constant(ci: u32, li: u32, spine: u32) -> Self {
+        Self::Const {
+            ci,
+            li,
+            spine,
+            delta: NONE,
+        }
+    }
 }
 
 /// Persistent spine cell; `tag == 0` is an argument, otherwise projection of
@@ -468,9 +477,10 @@ impl EnvNode {
     // both a Val and a Meta, so even the entire storage budget could
     // only allocate IDs strictly below UNTYPED. For untyped bindings
     // NONE means no direct child, and !id names a nonzero child.
-    const UNTYPED: u32 = (crate::resource::profile::MANAGED_LIVE_BYTES
-        / (crate::resource::charged::bytes::<Val>() + crate::resource::charged::bytes::<Meta>())
-            as u64) as u32;
+    const UNTYPED: u32 = crate::resource::profile::MANAGED_LIVE_BYTES.div_ceil(
+        (crate::resource::charged::bytes::<Val>() + crate::resource::charged::bytes::<Meta>())
+            as u64,
+    ) as u32;
     #[inline]
     fn ty(self) -> u32 {
         if self.annotation >= Self::UNTYPED {
@@ -1766,7 +1776,7 @@ crate::resource::charged::charged! {
     ((u32, u32, u32), u32) => 16,
     EnvNode => 12,
     Cell => 16,
-    Meta => 12,
+    Meta => 8,
     Val => 20,
     Option<((NonZeroU32, (u32, u32, u32, u32, u32, u32)), u32)> => 32,
     Option<((NonZeroU32, (u32, u32, u32, u32, u32, u32)), ())> => 28,

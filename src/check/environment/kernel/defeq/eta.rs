@@ -41,7 +41,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
         reason = "test-only observer omitted from public source"
     )]
     pub(in super::super) fn struct_eta(&mut self, x: u32, ctor: u32) -> R<bool> {
-        let Val::Const { ci, li, spine } = self.vals[ctor as usize] else {
+        let Val::Const { ci, li, spine, .. } = self.vals[ctor as usize] else {
             return Ok(false);
         };
         let Some((family, _)) = self.const_view(ci)?.ctor else {

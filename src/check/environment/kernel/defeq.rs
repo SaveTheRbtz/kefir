@@ -134,11 +134,13 @@ impl<'e, 'w> Kernel<'e, 'w> {
                     ci: x,
                     li: lx,
                     spine: sx,
+                    ..
                 },
                 Val::Const {
                     ci: y,
                     li: ly,
                     spine: sy,
+                    ..
                 },
             ) = (self.vals[a as usize], self.vals[c as usize])
             && let Some(ind) = self.const_view(x)?.ind

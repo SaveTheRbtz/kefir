@@ -72,11 +72,13 @@ impl<'e, 'w> Kernel<'e, 'w> {
                             ci: ca,
                             li: la,
                             spine: sa,
+                            ..
                         },
                         Val::Const {
                             ci: cc,
                             li: lc,
                             spine: sc,
+                            ..
                         },
                     ) = (self.vals[a as usize], self.vals[c as usize])
                         && ca == cc
@@ -351,10 +353,15 @@ impl<'e, 'w> Kernel<'e, 'w> {
     // Invariant: synthetic markers belong only to syn_eq environments and
     // are never evaluated here. Cached reductions carry no checkedness.
     pub(in super::super) fn unfold_value(&mut self, v: u32) -> R<u32> {
-        let Val::Const { ci, li, spine } = self.vals[v as usize] else {
+        let Val::Const {
+            ci,
+            li,
+            spine,
+            delta: cached,
+        } = self.vals[v as usize]
+        else {
             return no();
         };
-        let cached = self.meta[v as usize].delta;
         if cached != NONE {
             // Meter a chain of cached reductions; flushes use existing blocks.
             self.step()?;
@@ -370,7 +377,11 @@ impl<'e, 'w> Kernel<'e, 'w> {
             let n = self.unfold(ci, li, spine)?;
             self.whnf_core(n)?
         };
-        self.meta[v as usize].delta = reduced;
+        // Reduction may grow the graph. Reacquire this exact row by ID.
+        let Val::Const { delta, .. } = &mut self.vals[v as usize] else {
+            return Err(ResourceError::Invariant.into());
+        };
+        *delta = reduced;
         Ok(reduced)
     }
 }
