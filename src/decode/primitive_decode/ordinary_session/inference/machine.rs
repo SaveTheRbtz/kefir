@@ -45,7 +45,121 @@ const _: () = assert!(size_of::<Machine>() == 168);
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(size_of::<Machine>() == 184);
 
+impl Frame {
+    fn visit_handles(
+        &mut self,
+        visit: &mut (impl FnMut(&mut ExprId) + ?Sized),
+        env: &mut (impl FnMut(&mut EnvId) + ?Sized),
+    ) {
+        match self {
+            Frame::Root(view, _)
+            | Frame::Visit(view, _)
+            | Frame::MemoResult(view, _, _)
+            | Frame::Domain(view, _)
+            | Frame::PiBody { root: view, .. }
+            | Frame::LambdaBody { root: view, .. }
+            | Frame::AppFunction(view, _)
+            | Frame::ProjectionSource(view, _)
+            | Frame::LetType(view, _)
+            | Frame::LetValue { root: view, .. } => {
+                env(&mut view.environment);
+                visit(&mut view.expression);
+            }
+            Frame::AppSubstitution(id) => env(id),
+            Frame::AppArgument {
+                root,
+                domain,
+                codomain,
+                ..
+            } => {
+                env(&mut root.environment);
+                visit(&mut root.expression);
+                visit(domain);
+                visit(codomain);
+            }
+            Frame::ProjectionSort(root, ty, _)
+            | Frame::ProjectionScan {
+                root,
+                telescope: ty,
+                ..
+            } => {
+                visit(root);
+                visit(ty);
+            }
+            Frame::ProjectionGuard {
+                root, body, domain, ..
+            } => {
+                visit(root);
+                visit(body);
+                visit(domain);
+            }
+            Frame::LetBody { value, .. } => visit(value),
+        }
+    }
+}
+
 impl Machine {
+    // Called only on the inference parent suspended for comparison.
+    pub(super) fn prepare_relocation(
+        &mut self,
+        ledger: &mut crate::resource::SessionCacheBudget,
+        budget: &mut Budget,
+    ) -> Result<usize, ResourceError> {
+        if !matches!(self.request, Some(Demand::Comparison { .. })) || self.response.is_some() {
+            return Err(ResourceError::Invariant);
+        }
+        // Memo keys include both environment IDs and hashes of bindings.
+        std::mem::take(&mut self.memo).retire(ledger, budget)?;
+        if self.environments.binding_count() != 0 {
+            budget.charge_work(2 * (self.frames.len() as u64 + 2))?;
+            self.environments.compact(
+                |visit| {
+                    for frame in self.frames.iter_mut().chain(self.current.iter_mut()) {
+                        frame.visit_handles(&mut |_| {}, visit);
+                    }
+                    #[cfg(feature = "introspection")]
+                    if let Some(view) = &mut self.failure_view {
+                        visit(&mut view.environment);
+                    }
+                },
+                budget,
+            )?;
+        }
+        // At most three term handles per frame, including the current
+        // frame, plus the request, pending type and diagnostics.
+        let roots = 7 + 3 * self.frames.len() + self.environments.binding_count();
+        budget.charge_work(2 + 2 * roots as u64)?;
+        Ok(roots)
+    }
+
+    pub(super) fn visit_levels(&mut self, map: &mut dyn FnMut(u32) -> u32) {
+        for f in self.frames.iter_mut().chain(self.current.iter_mut()) {
+            if let Frame::PiBody { domain_level, .. } | Frame::LambdaBody { domain_level, .. } = f {
+                domain_level.remap(map);
+            }
+        }
+    }
+
+    pub(super) fn visit_roots(&mut self, visit: &mut dyn FnMut(&mut ExprId)) {
+        if let Some(Demand::Comparison { left, right, .. }) = &mut self.request {
+            visit(left);
+            visit(right);
+        }
+        if let Some(result) = &mut self.pending {
+            visit(&mut result.ty);
+        }
+        #[cfg(feature = "introspection")]
+        if let Some(view) = &mut self.failure_view {
+            visit(&mut view.expression);
+        }
+        for frame in self.frames.iter_mut().chain(self.current.iter_mut()) {
+            frame.visit_handles(visit, &mut |_| {});
+        }
+        // Both open_view and application::finish store term IDs.
+        self.environments
+            .visit_bindings(|slot| ExprId::visit_stored(slot, visit));
+    }
+
     pub(super) fn new(
         root: ExprId,
         incoming: ReductionPath,

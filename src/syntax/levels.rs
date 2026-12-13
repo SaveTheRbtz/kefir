@@ -19,6 +19,10 @@ pub(crate) struct LevelId(u32);
 impl LevelId {
     pub(crate) const ZERO: Self = Self(0);
 
+    pub(crate) fn remap(&mut self, map: &mut dyn FnMut(u32) -> u32) {
+        self.0 = map(self.0);
+    }
+
     pub(crate) fn slot(self) -> u32 {
         self.0
     }
@@ -334,6 +338,50 @@ impl Levels {
             None => self.nodes.len(),
         }
     }
+
+    // Both level stores use the same child-before-parent order. The
+    // generated graph, when present, uses its own disjoint slot range.
+    pub(crate) fn compact_suffix(
+        &mut self,
+        start: usize,
+        mut roots: impl FnMut(&mut dyn FnMut(u32) -> u32) -> Result<(), ResourceError>,
+        b: &mut Budget,
+    ) -> Result<(), ResourceError> {
+        use crate::syntax::compact::Marks;
+        let base = if self.graph.is_some() { GENERATED } else { 0 };
+        let end = self.len();
+        if start < base {
+            return Err(ResourceError::Invariant);
+        }
+        let rows = self.graph.as_mut().unwrap_or(&mut self.nodes);
+        Marks::with_suffix(start, end, b, |marks, b| {
+            roots(&mut |slot| {
+                marks.mark(slot);
+                slot
+            })?;
+            marks.trace(b, |slot, m| {
+                match rows[slot as usize - base].kind {
+                    LevelKind::Zero | LevelKind::Param(_) => {}
+                    LevelKind::Succ(a) => m.mark(a.0),
+                    LevelKind::Max(a, c) | LevelKind::IMax(a, c) => {
+                        m.mark(a.0);
+                        m.mark(c.0);
+                    }
+                }
+                Ok(())
+            })?;
+            marks.slide(rows, base, |node| match &mut node.kind {
+                LevelKind::Zero | LevelKind::Param(_) => {}
+                LevelKind::Succ(a) => a.0 = marks.forward(a.0),
+                LevelKind::Max(a, c) | LevelKind::IMax(a, c) => {
+                    a.0 = marks.forward(a.0);
+                    c.0 = marks.forward(c.0);
+                }
+            });
+            roots(&mut |slot| marks.forward(slot))
+        })
+    }
+
     pub(crate) fn start_graph(&mut self) -> Result<(), ResourceError> {
         if self.graph.is_some() {
             return Err(ResourceError::Invariant);

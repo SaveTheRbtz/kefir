@@ -26,6 +26,14 @@ impl ExprId {
         self.0
     }
 
+    /// The owner stored a term slot from this store, including generated
+    /// terms. Only for a root visit at a relocation boundary.
+    pub(crate) fn visit_stored(slot: &mut u32, visit: &mut dyn FnMut(&mut Self)) {
+        let mut id = Self(*slot);
+        visit(&mut id);
+        *slot = id.0;
+    }
+
     #[cfg(feature = "introspection")]
     pub(crate) fn diagnostic_from_slot(slot: u32) -> Self {
         Self(slot)

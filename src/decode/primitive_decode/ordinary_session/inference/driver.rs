@@ -6,6 +6,7 @@ mod finite;
 mod head_cache;
 mod immediate_head;
 mod observation;
+mod region;
 use crate::check::environment::normalization::{Head, full::comparison, machine as head};
 use crate::syntax::levels::SharedMemo;
 
@@ -491,7 +492,9 @@ fn observation_failure(error: Stop) -> Stop {
 }
 
 /// One outer Working poison owns this call. Scope, origins, environment and
-/// permissions stay fixed. Published handles live until session rollback. Every
+/// permissions stay fixed. Published handles live until session rollback.
+/// Driver-private handles can move between advances. No live reply or seed
+/// can straddle a collection point. Every
 /// child must restore its incoming context before retirement and parent resume.
 /// The root job stays stack-owned; descendants occupy 240-byte vector slots.
 /// Each nested request retains the same slot/frame charges and growth overlap.
@@ -529,6 +532,7 @@ pub(super) fn run(
     // Each activation gets a fresh generation before reading any key.
     let mut pairs = comparison::PairScratch::default();
     let mut comparison_epoch = 0u64;
+    let mut region = region::Region::new(work);
     let mut prefix_trial = comparison::PrefixTrial::Enabled;
     // As amended: completed universe-normalization results shared by
     // every U request of this checking operation. Retired below with the other
@@ -540,6 +544,22 @@ pub(super) fn run(
     let result = (|| loop {
         if work.budget.snapshot().work_charged >= work.probe_deadline {
             return Err(Stop::ProbeYield);
+        }
+        if work.expressions.len() >= region.next
+            && matches!(
+                descendants.last().or(root.as_ref()),
+                Some(Job { owner: Owner::Comparison(_), .. })
+            )
+        {
+            region.collect(
+                root.as_mut().ok_or(ResourceError::Invariant)?,
+                &mut descendants,
+                work,
+                &mut templates,
+                &mut heads,
+                &mut plans,
+                &mut universes,
+            )?;
         }
         // Stay in the head loop until it returns or asks another owner for
         // help. Preserve the finite attempt and probe checks at every step.

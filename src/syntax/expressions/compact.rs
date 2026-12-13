@@ -1,60 +1,36 @@
-//! Reuse unpublished head-reduction rows. A mark word covers 32 consecutive
-//! rows. All incoming edges are known by the time a row is scanned in reverse
-//! slot order, including edges within a word. No worklist or recursion.
-//! In forward order the rank of a set bit gives the row's new slot.
+//! Unpublished term rows and their side data.
 use super::*;
+use crate::syntax::compact::Marks;
 
-#[derive(Default, Clone, Copy)]
-struct Block {
-    live: u32,
-    before: u32,
-}
-crate::resource::charged::charged! { Block => 8 }
-
-struct Marks {
-    start: usize,
-    blocks: Vec<Block>,
-}
-
-impl Marks {
-    fn mark(&mut self, id: ExprId) {
-        if let Some(i) = (id.0 as usize).checked_sub(self.start) {
-            self.blocks[i / 32].live |= 1 << (i % 32);
-        }
-    }
-
-    fn forward(&self, slot: u32) -> u32 {
-        let Some(i) = (slot as usize).checked_sub(self.start) else {
-            return slot;
-        };
-        let Block { live, before } = self.blocks[i / 32];
-        let bit = 1 << (i % 32);
-        debug_assert_ne!(live & bit, 0);
-        before + (live & (bit - 1)).count_ones()
-    }
-
-    fn trace(&mut self, store: &Expressions, b: &mut Budget) -> Result<(), ResourceError> {
-        for block in (0..self.blocks.len()).rev() {
-            let mut bits = self.blocks[block].live;
-            while bits != 0 {
-                b.charge_work(1)?;
-                let bit = 31 - bits.leading_zeros();
-                let slot = self.start + block * 32 + bit as usize;
-                let row = store.raw_get(ExprId(slot as u32))?;
+impl Expressions {
+    /// Only while the caller owns ALL handles into this generated suffix.
+    /// Visit exactly the same mutable root slots for marking and relocation.
+    /// All budget checks precede relocation. An invariant failure is terminal.
+    pub(crate) fn compact_suffix(
+        &mut self,
+        start: usize,
+        mut roots: impl FnMut(&mut dyn FnMut(&mut ExprId)),
+        b: &mut Budget,
+    ) -> Result<(), ResourceError> {
+        Marks::with_suffix(start, self.len(), b, |marks, b| {
+            b.charge_work(OPERAND_BLOCK as u64)?;
+            roots(&mut |id| marks.mark(id.0));
+            marks.trace(b, |slot, marks| {
+                let row = self.raw_get(ExprId(slot))?;
                 // Level IDs have no outgoing term edges.
-                match row.raw_kind(store, |_| Ok(LevelId::ZERO))? {
+                match row.raw_kind(self, |_| Ok(LevelId::ZERO))? {
                     ExprKind::App(x, y)
                     | ExprKind::Lambda(_, x, y, _)
                     | ExprKind::Pi(_, x, y, _) => {
-                        self.mark(x);
-                        self.mark(y);
+                        marks.mark(x.0);
+                        marks.mark(y.0);
                     }
                     ExprKind::Let(_, x, y, z, _) => {
-                        self.mark(x);
-                        self.mark(y);
-                        self.mark(z);
+                        marks.mark(x.0);
+                        marks.mark(y.0);
+                        marks.mark(z.0);
                     }
-                    ExprKind::Projection(_, _, x) | ExprKind::MData(_, x) => self.mark(x),
+                    ExprKind::Projection(_, _, x) | ExprKind::MData(_, x) => marks.mark(x.0),
                     ExprKind::Bound(_)
                     | ExprKind::Free(_)
                     | ExprKind::Sort(_)
@@ -62,55 +38,48 @@ impl Marks {
                     | ExprKind::Natural(_)
                     | ExprKind::String(_) => {}
                 }
-                // A child may have just been marked in this same block.
-                bits = self.blocks[block].live & ((1 << bit) - 1);
-            }
-        }
-        let mut count = 0usize;
-        for block in &mut self.blocks {
-            block.before = (self.start + count) as u32;
-            count += block.live.count_ones() as usize;
-        }
-        b.charge_work(count as u64)
-    }
-}
-
-impl Expressions {
-    /// Only while one machine owns ALL handles into this generated suffix.
-    /// Visit exactly the same mutable root slots for marking and relocation.
-    /// All budget checks precede relocation. An invariant failure is terminal.
-    pub(crate) fn compact_head(
-        &mut self,
-        start: usize,
-        mut roots: impl FnMut(&mut dyn FnMut(&mut ExprId)),
-        b: &mut Budget,
-    ) -> Result<(), ResourceError> {
-        let rows = self
-            .len()
-            .checked_sub(start)
-            .ok_or(ResourceError::Invariant)?;
-        let n = rows.div_ceil(32);
-        if n == 0 || !b.has_storage_headroom(n.max(8) as u64 * 8) {
-            return Ok(());
-        }
-        b.charge_work(n as u64 * 4 + OPERAND_BLOCK as u64)?;
-        let mut marks = Marks {
-            start,
-            blocks: Vec::new(),
-        };
-        b.grow_vec(&mut marks.blocks, n)?;
-        marks.blocks.resize(n, Block::default());
-        roots(&mut |id| marks.mark(*id));
-        let result = (|| {
-            marks.trace(self, b)?;
-            self.slide(&marks)?;
+                Ok(())
+            })?;
+            self.slide(marks)?;
             roots(&mut |id| id.0 = marks.forward(id.0));
             Ok(())
-        })();
-        let bytes = marks.blocks.capacity() as u64 * 8;
-        drop(marks);
-        b.release(bytes)?;
-        result
+        })
+    }
+
+    pub(crate) fn list_growth(&self, mark: Watermark) -> usize {
+        self.level_lists.len() - mark.level_lists
+    }
+
+    // Each constant owns one span, appended in term order. Keep surviving
+    // spans in the same order, so neither pass can overwrite unread IDs.
+    // Term compaction has already rewritten escaped operand ordinals.
+    pub(crate) fn visit_levels(
+        &mut self,
+        mark: Watermark,
+        map: &mut dyn FnMut(u32) -> u32,
+    ) -> Result<(), ResourceError> {
+        let mut dst = mark.level_lists;
+        for i in mark.nodes..self.len() {
+            let row = self.raw_get(ExprId(i as u32))?;
+            match row.tag() {
+                2 => self.nodes[i].fields[0] = map(row.stored.fields[0]),
+                6 => {
+                    let src = row.stored.fields[1] as usize;
+                    let n = row.third(self)? as usize;
+                    debug_assert!(dst <= src);
+                    for j in 0..n {
+                        let mut id = self.level_lists[src + j];
+                        id.remap(map);
+                        self.level_lists[dst + j] = id;
+                    }
+                    self.nodes[i].fields[1] = dst as u32;
+                    dst += n;
+                }
+                _ => {}
+            }
+        }
+        self.level_lists.truncate(dst);
+        Ok(())
     }
 
     fn slide(&mut self, marks: &Marks) -> Result<(), ResourceError> {
@@ -197,6 +166,104 @@ mod tests {
     use crate::syntax::names::Names;
 
     #[test]
+    fn level_relocation_preserves_identity_and_compacts_argument_lists() {
+        use crate::syntax::levels::LevelKind::{IMax, Max, Succ};
+        for graph in [false, true] {
+            let mut b = Budget::new();
+            let names = Names::new(&mut b).unwrap();
+            let name = NameId::ANONYMOUS;
+            let mut levels = Levels::new(&mut b).unwrap();
+            let old = levels.append(Succ(LevelId::ZERO), &names, &mut b).unwrap();
+            let mut e = Expressions::default();
+            let prefix = e
+                .append(ExprKind::Constant(name, &[old]), &levels, &names, &mut b)
+                .unwrap();
+            if graph {
+                levels.start_graph().unwrap();
+            }
+            let floor = levels.len();
+            let mark = e.watermark();
+            let mut external = old;
+            for round in 0..3 {
+                for _ in 0..40 {
+                    levels.append(Succ(old), &names, &mut b).unwrap();
+                }
+                let left = levels.append(Succ(external), &names, &mut b).unwrap();
+                let right = levels.append(Succ(external), &names, &mut b).unwrap();
+                let pair = levels.append(Max(left, right), &names, &mut b).unwrap();
+                let next = levels.append(IMax(pair, old), &names, &mut b).unwrap();
+                let hash = levels.get(next, &mut b).unwrap().structural_hash();
+                e.append(
+                    ExprKind::Constant(name, &[next; 47]),
+                    &levels,
+                    &names,
+                    &mut b,
+                )
+                .unwrap();
+                let mut c = e
+                    .append(
+                        ExprKind::Constant(name, &[right; 19]),
+                        &levels,
+                        &names,
+                        &mut b,
+                    )
+                    .unwrap();
+                let mut sort = e
+                    .append(ExprKind::Sort(left), &levels, &names, &mut b)
+                    .unwrap();
+                external = next;
+                e.compact_suffix(
+                    mark.nodes,
+                    |v| {
+                        v(&mut c);
+                        v(&mut sort)
+                    },
+                    &mut b,
+                )
+                .unwrap();
+                let before = b.snapshot().live_capacity_bytes;
+                levels
+                    .compact_suffix(
+                        floor,
+                        |map| {
+                            external.remap(map);
+                            e.visit_levels(mark, map)
+                        },
+                        &mut b,
+                    )
+                    .unwrap();
+                assert_eq!(b.snapshot().live_capacity_bytes, before);
+                assert_eq!(levels.len(), floor + 4 * (round + 1));
+                assert_eq!(
+                    levels.get(external, &mut b).unwrap().structural_hash(),
+                    hash
+                );
+                let IMax(pair, root) = levels.get(external, &mut b).unwrap().kind() else {
+                    panic!()
+                };
+                assert_eq!(root, old);
+                let Max(left, right) = levels.get(pair, &mut b).unwrap().kind() else {
+                    panic!()
+                };
+                assert_ne!(left, right);
+                assert_eq!(e.level_lists.len(), 20);
+                for (id, kind) in [
+                    (prefix, ExprKind::Constant(name, &[old])),
+                    (sort, ExprKind::Sort(left)),
+                    (c, ExprKind::Constant(name, &[right; 19])),
+                ] {
+                    assert_eq!(
+                        e.get(id, &mut b)
+                            .unwrap()
+                            .kind(&e, &levels, &mut b)
+                            .unwrap(),
+                        kind
+                    );
+                }
+            }
+        }
+    }
+    #[test]
     fn sliding_matches_building_only_survivors() {
         // Start and finish at every offset in an operand block. Include
         // sharing, duplicate roots and edges across the pinned boundary.
@@ -244,7 +311,7 @@ mod tests {
             let (expected, ids) = build(false);
             let (mut e, mut roots) = build(true);
             let before = b.snapshot().live_capacity_bytes;
-            e.compact_head(prefix, |f| roots.iter_mut().for_each(f), &mut b)
+            e.compact_suffix(prefix, |f| roots.iter_mut().for_each(f), &mut b)
                 .unwrap();
             assert_eq!(b.snapshot().live_capacity_bytes, before);
             assert_eq!(roots, ids);
@@ -266,7 +333,7 @@ mod tests {
                 e.raw_get(id).unwrap().kind(&e, &levels, &mut b).unwrap(),
                 next
             );
-            e.compact_head(prefix, |visit| visit(&mut roots[2]), &mut b)
+            e.compact_suffix(prefix, |visit| visit(&mut roots[2]), &mut b)
                 .unwrap();
             assert_eq!(e.len(), prefix);
             assert_eq!(e.extra_operands.len(), prefix - 1);

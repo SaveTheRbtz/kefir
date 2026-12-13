@@ -173,6 +173,24 @@ impl LocalContext {
         self.entries.len()
     }
 
+    // Preserve even inactive diagnostic payloads. Free IDs never move.
+    pub(crate) fn visit_since(
+        &mut self,
+        mark: usize,
+        start: usize,
+        visit: &mut dyn FnMut(&mut ExprId),
+    ) {
+        for local in &mut self.entries[mark..] {
+            // Local types often come from the immutable prefix.
+            if local.ty.slot() as usize >= start {
+                visit(&mut local.ty);
+            }
+            if local.value.slot() as usize >= start {
+                visit(&mut local.value);
+            }
+        }
+    }
+
     /// All child owners/caches have retired and the original active stack has
     /// been restored. The mark and inert payload predate candidate generation.
     /// Increasing active IDs prove this whole appended suffix inactive without

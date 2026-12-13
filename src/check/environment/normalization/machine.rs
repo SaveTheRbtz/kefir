@@ -64,7 +64,7 @@ impl Machine {
             + scratch.iota.len() as u64
             + scratch.constructor_arguments.len() as u64;
         b.charge_work(2 * roots)?;
-        expressions.compact_head(
+        expressions.compact_suffix(
             start,
             |visit| {
                 visit(&mut self.expression);

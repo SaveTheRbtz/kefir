@@ -288,6 +288,49 @@ pub(crate) struct Machine {
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<Machine>() == 232);
 
+impl Machine {
+    pub(crate) fn can_relocate(&self) -> bool {
+        match self.auxiliary {
+            Auxiliary::Normal(_) | Auxiliary::Arithmetic(_) => false,
+            Auxiliary::Empty
+            | Auxiliary::Constructor(_)
+            | Auxiliary::GeneralStructure(_)
+            | Auxiliary::Projection(_) => true,
+        }
+    }
+
+    pub(crate) fn prepare_relocation(
+        &mut self,
+        ledger: &mut SessionCacheBudget,
+        budget: &mut Budget,
+    ) -> Result<usize, ResourceError> {
+        let roots = 6 + 2 * self.arguments.len();
+        budget.charge_work(1 + 2 * roots as u64)?;
+        std::mem::take(&mut self.cache).retire(ledger, budget)?;
+        Ok(roots)
+    }
+
+    pub(crate) fn visit_roots(&mut self, visit: &mut dyn FnMut(&mut ExprId)) {
+        debug_assert!(self.can_relocate());
+        visit(&mut self.left);
+        visit(&mut self.right);
+        if let Some(normal) = &mut self.left_normal {
+            visit(&mut normal.expression);
+        }
+        if let Some(head) = &mut self.observed {
+            visit(&mut head.expression);
+        }
+        if let Auxiliary::Projection(attempt) = &mut self.auxiliary {
+            visit(&mut attempt.left.expression);
+            visit(&mut attempt.right.expression);
+        }
+        for (left, right) in &mut self.arguments {
+            visit(left);
+            visit(right);
+        }
+    }
+}
+
 /// Same setup for a stored comparison and an immediately completed C1 demand.
 pub(crate) fn prepare_checked(
     scope: &Scope<'_>,

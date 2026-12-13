@@ -166,6 +166,41 @@ impl Environment {
         self.end(result)
     }
 
+    pub(crate) fn binding_count(&self) -> usize {
+        self.nodes.len()
+    }
+
+    // Only after expiring all memo keys. The parent chain contains
+    // every skip target, even when two surviving paths share a tail.
+    pub(crate) fn compact(
+        &mut self,
+        mut roots: impl FnMut(&mut dyn FnMut(&mut EnvId)),
+        b: &mut Budget,
+    ) -> Result<(), ResourceError> {
+        use crate::syntax::compact::Marks;
+        Marks::with_suffix(1, self.nodes.len() + 1, b, |marks, b| {
+            roots(&mut |env| marks.mark(env.0));
+            marks.trace(b, |slot, m| {
+                m.mark(self.nodes[slot as usize - 1].parent.0);
+                Ok(())
+            })?;
+            marks.slide(&mut self.nodes, 1, |node| {
+                node.parent.0 = marks.forward(node.parent.0);
+                node.skip.0 = marks.forward(node.skip.0);
+            });
+            roots(&mut |env| env.0 = marks.forward(env.0));
+            Ok(())
+        })
+    }
+
+    // Visit the physical slot exactly once even if multiple branches
+    // share this binding.
+    pub(crate) fn visit_bindings(&mut self, mut visit: impl FnMut(&mut u32)) {
+        for node in &mut self.nodes {
+            visit(&mut node.binding.0);
+        }
+    }
+
     pub(crate) fn retire(self, b: &mut Budget) -> Result<(), ResourceError> {
         let failure = self.failure.get();
         let bytes = self.nodes.capacity() * crate::resource::charged::bytes::<Node>();
@@ -180,6 +215,42 @@ crate::resource::charged::charged! { Node => 16 }
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn relocation_keeps_only_shared_ancestors_and_repairs_skips() {
+        let mut bindings = Environment::new();
+        let mut b = Budget::new();
+        let mut path = EnvId::EMPTY;
+        for n in 0..127 {
+            bindings.extend(path, BindingId(900), &mut b).unwrap();
+            path = bindings.extend(path, BindingId(n), &mut b).unwrap();
+        }
+        let mut left = bindings.extend(path, BindingId(170), &mut b).unwrap();
+        bindings.extend(left, BindingId(500), &mut b).unwrap();
+        let mut right = bindings.extend(path, BindingId(310), &mut b).unwrap();
+        bindings
+            .compact(
+                |visit| {
+                    visit(&mut left);
+                    visit(&mut right);
+                },
+                &mut b,
+            )
+            .unwrap();
+        assert_eq!(bindings.binding_count(), 129);
+        for (branch, tag) in [(left, 170), (right, 310)] {
+            assert_eq!(bindings.lookup(branch, 0, &mut b).unwrap(), BindingId(tag));
+            for i in 1..128 {
+                assert_eq!(
+                    bindings.lookup(branch, i, &mut b).unwrap(),
+                    BindingId(127 - i)
+                );
+            }
+        }
+        bindings.compact(|_| {}, &mut b).unwrap();
+        assert_eq!(bindings.binding_count(), 0);
+        bindings.retire(&mut b).unwrap();
+    }
 
     #[test]
     fn random_access_preserves_branches_and_the_entire_payload() {
