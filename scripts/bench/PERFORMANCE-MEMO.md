@@ -1,0 +1,185 @@
+# Evaluation cache experiments
+
+**Use the vector length to reset the evaluation table and a uniform byte pattern for vacancies.** The selected change, `eda8967`, retired 0.740% fewer user instructions [0.738%, 0.743%] across 278 fresh Intel Arena checks. Its elapsed change was −0.18% [−1.78%, +1.45%]. The observed timing and resident memory differences remain inconclusive.
+
+This table belongs to the worker's evaluation graph. The [temporary expression study](PERFORMANCE-REGIONS.md) found no mid-check collections on Arena. Here the question is how much work can be removed when building and retiring a worker's private graph. The [shared declaration tables](PERFORMANCE-SHARING.md) stay immutable.
+
+## Which changes survived the full comparison?
+
+Each of the 18 runs checked all exports and returned 162 accepts and 116 rejects. The three builds ran in the same blocks. The [raw observations](evidence/memo-arena.csv) cover four blocks for time and RSS and two reversed blocks for counters. Brackets give paired 95% intervals on the change. A negative change means a reduction.
+
+| Full suite | Parent | Reset, change [95% CI] | Split and shared probe, change [95% CI] |
+| --- | ---: | ---: | ---: |
+| Elapsed (s) | 146.93 | 146.66 (−0.18% [−1.78, +1.45]) | 146.18 (−0.51% [−2.24, +1.25]) |
+| Checker CPU (s) | 1094.84 | 1090.98 (−0.35% [−1.16, +0.47]) | 1089.54 (−0.48% [−1.06, +0.10]) |
+| Peak RSS (GiB) | 13.409 | 13.470 (+0.46% [−6.22, +7.62]) | 13.376 (−0.23% [−7.02, +7.06]) |
+| Median RSS (GiB) | 9.004 | 8.957 (−0.52% [−2.66, +1.67]) | 9.022 (+0.19% [−2.53, +2.98]) |
+| User instructions (billion) | 1652.718 | 1640.484 (−0.740% [−0.743, −0.738]) | 1693.195 (+2.449% [+2.447, +2.451]) |
+| L2 fills (billion) | 62.556 | 60.408 (−3.43% [−5.88, −0.92]) | 58.561 (−6.39% [−11.11, −1.41]) |
+| Loads missing L3 (million) | 3450.36 | 3462.49 (+0.35% [−2.11, +2.87]) | 3374.53 (−2.20% [−4.04, −0.32]) |
+| Branch misses (million) | 14753.93 | 14760.60 (+0.05% [+0.02, +0.07]) | 14635.06 (−0.81% [−1.97, +0.37]) |
+| Socket reads (GiB) | 1400.1 | 1384.3 (−1.12% [−9.43, +7.95]) | 1347.0 (−3.79% [−19.45, +14.91]) |
+| Socket writes (GiB) | 423.2 | 423.2 (−0.01% [−6.21, +6.60]) | 417.8 (−1.27% [−12.35, +11.21]) |
+
+The [reset](evidence/memo-ledger-B.csv) preserved every work charge. Managed capacity fell by 32 bytes on 31 exports and 256 bytes on 11, with no other changes. The [split table](evidence/memo-ledger-C.csv) saved 938.3 MiB of managed capacity on Mathlib. It also raised 15 peaks, including 96 MiB on Init, and changed work on six exports. It retired more instructions on every large input. It has no established advantage in elapsed time or physical memory. Keep the single table.
+
+The [eight largest exports](evidence/memo-groups.csv) all retired fewer instructions with the reset. Mathlib accounted for 6.98 billion of the 12.23 billion saved, a reduction of 0.83% [0.82%, 0.85%] on that file. The remaining 270 exports together saved 0.80% [0.75%, 0.86%]. The runner started two foreground jobs and six background jobs. On the selected build the last checker report arrived an average of 4.10 s [3.28, 4.92] after Mathlib finished.
+
+**Can balancing alone reach 60 seconds?** Divide checker CPU time by elapsed time. The selected build used an average of 7.44 [7.38, 7.50] logical CPUs out of eight. Holding the same CPU demand and service rate, perfectly filling all eight gives 136.37 s [135.99, 136.75]. An algorithm that reduces CPU demand or hardware stalls has much more room to improve the result. These are intervals on means over the four direct runs. The model allows no interference change from moving work.
+
+The selected image also passed 56 default and 59 all-feature Rust tests, 354 differential cases, 310 policy checks, six CLI controls and nine comparisons with Wasm. The reset test fills old capacity with new keys and probes both sets. The [Zen 3 comparison](../../README.md#zen-3-benchmarks) reports measured revisions separately. This study makes no transfer claim for the Windows proofs.
+
+## Did Std predict the suite?
+
+| Std | Parent | Reset, change [95% CI] | Split and shared probe, change [95% CI] |
+| --- | ---: | ---: | ---: |
+| Elapsed (s) | 6.59 | 6.59 (−0.05% [−5.25, +5.44]) | 6.51 (−1.27% [−2.60, +0.07]) |
+| Checker CPU (s) | 34.48 | 34.30 (−0.54% [−2.57, +1.52]) | 34.23 (−0.75% [−1.09, −0.40]) |
+| User instructions (billion) | 59.028 | 58.634 (−0.667% [−0.672, −0.661]) | 60.342 (+2.226% [+2.221, +2.232]) |
+| L2 fills (billion) | 2.124 | 2.017 (−5.01% [−6.49, −3.51]) | 1.948 (−8.28% [−10.81, −5.68]) |
+| Loads missing L3 (million) | 113.54 | 113.57 (+0.03% [−0.40, +0.46]) | 111.19 (−2.07% [−2.69, −1.45]) |
+| Branch misses (million) | 553.76 | 553.94 (+0.03% [−0.15, +0.22]) | 544.21 (−1.72% [−2.00, −1.44]) |
+
+## What does a load miss tell us?
+
+On the full 278-export parent run, four instructions reading the value word in a 20-byte evaluation slot accounted for about 15.2% of sampled last-level load misses. Two sites were in `thunk_general` (6.34% and 2.39%), one in `small_application` (3.40%) and one in `eval` (3.05%). Each site used a five-word stride and compared the last word with the vacancy marker. These are shares in one profile. They include hits, collisions and empty buckets. They cannot tell us what fraction of runtime would disappear if the table fit in cache.
+
+There are at least three ways to change this load. We can put more entries on a cache line, arrange for fewer entries to be read, or give the compiler fewer copies of the probe loop. To distinguish these effects, measure slot visits, moves during growth, and hardware events on the same exports. [ClickHouse on choosing key representations](https://clickhouse.com/blog/hash-tables-in-clickhouse-and-zero-cost-abstractions) · [Locality in open addressing](https://arxiv.org/abs/2607.16390) · [Growing subtables independently](https://arxiv.org/abs/1705.00997)
+
+## Hold the requests fixed
+
+The [evaluation table](../../src/check/environment/kernel/table.rs) uses linear probing and never evicts an entry during an attempt. The first key word is a reversible transformation of a source ID given the remaining words. It determines the home bucket. Equality requires every word.
+
+In a separate diagnostic, replay the parent's operations into seven tables alongside the real one. Each follows the graph through retention and starts empty on reset. Compare every hit or miss with the checker. Also verify the original table size and vacant index in the single-table replay. Never return a replay value to the kernel. This fixes the request stream even when the tested layouts would change whether a proof graph fits the retention budget.
+
+| Parent requests | Lookups | Hits | Slots visited | Old slots scanned on growth | Entries moved |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Init | 18,179,065 | 9,385,339 | 29,191,475 | 17,025,792 | 5,319,574 |
+| Std | 31,800,053 | 17,150,500 | 65,991,433 | 29,999,712 | 11,928,833 |
+| Cedar | 46,241,095 | 24,983,423 | 92,990,289 | 44,451,376 | 16,862,951 |
+
+Split off ordinary keys that fit 24 bits for each binding word and 14 bits for the universe instance. The two tag bits complete the 64-bit suffix. Preserve the original 32-bit hash word. Wide entries still have all four key words. Test the same partition with 20-byte entries throughout. On these three traces **every ordinary key fit**. The simpler partition on the ordinary versus packed binding tag made identical decisions.
+
+| Change on that partition | Visits | Old slots scanned | Entries moved |
+| --- | ---: | ---: | ---: |
+| Init | −3.95% | +49.20% | +49.18% |
+| Std | −19.38% | −0.04% | −21.44% |
+| Cedar | −13.81% | −3.95% | −20.90% |
+
+These [replay counts](evidence/memo-replay.csv) are exact for one observed stream per input. The other partitions test zero binding words (`closed`), a zero last word (`zero`), the high bit of the bucket hash (`uniform`) and ordinary tags 0 and 1 (`low`). For example, the hash split saved **25.49%** of the visits on Std, more than the key split. It also scanned **13.69%** more old slots. A table doubles at half load below 2²¹ slots and three-quarter load from that size. Two independently growing tables can reach different points on this curve. The line-span column models contiguous 20-byte rows at a 64-byte-aligned base, including the last visited row. It is not a hardware counter.
+
+## Let retention and code generation change
+
+On Std in `screen4`, keeping both halves at 20 bytes (`pad`) reduced user instructions by 0.84% [0.838%, 0.842%] and L2 fills by 4.12% [3.50%, 4.74%] versus the parent. Using 16-byte entries where possible (`narrow`) saved 63,008,176 more managed bytes versus `pad` but **increased** instructions by 1.38% [1.38%, 1.39%]. Charged work differed by 1,467 units between those builds. The size change can alter later requests.
+
+A second design (`spill`) kept the original bucket order. Each 16-byte entry either contained the complete key and value or indexed an eight-byte extension holding the binding words. The managed peak fell by 81.6 MiB on Std and 32 MiB on Init. Instructions rose 1.72% [1.72%, 1.73%] and 1.90% [1.89%, 1.90%] respectively. Elapsed time changed −1.11% [−3.80%, +1.65%] and +1.18% [−0.52%, +2.91%].
+
+A third design (`sharedprobe`) compiled `probe_source` once. In [four paired Intel top-down blocks](evidence/memo-topdown.csv) on Init, the frontend-bound share fell from 33.21% to 32.04%, −1.17 percentage points [−1.89, −0.45]. Undelivered micro-ops fell 5.09% [0.71%, 9.27%]. Total slots changed +0.14% [−5.67%, +6.30%]. Use the [two event groups](PERFORMANCE-STUDIES.md#would-a-faster-instruction-cache-fix-a-frontend-bottleneck) with the same denominators. The last two counts in the supply group are undelivered micro-ops and cycles delivering none. In the branch group they are issued micro-ops and any-thread recovery cycles.
+
+Combining `sharedprobe` with `narrow` (`dual`) exposed a reversal. Across four paired blocks it finished Std 2.58% faster [1.19%, 3.94%] and saved 101.3 MiB of managed capacity. On Init it finished 1.17% slower [0.30%, 2.04%] and added 96 MiB. L2 fills fell in both cases.
+
+On Cedar, reserved for the comparison with shared code, six paired counter runs of `dual` took 1.66% less time [0.61%, 2.71%] with a 50.2 MiB smaller managed peak. They retired 1.68% more instructions [1.68%, 1.69%]. The separate four-block confirmation on Std found 8.28% fewer L2 fills [5.68%, 10.81%] and 2.23% more instructions [2.22%, 2.23%]. Direct elapsed time changed −1.27% [−2.60%, +0.07%]. The full workload tests which effects dominate.
+
+Testing the first key word separately gives a cheap way to rule out a collision. In the first probe loop inspected in `thunk_general`, copying a slot into a Rust local caused the compiler to load its key before that test. Borrowing the slot let the test precede the rest of the comparison. With the value word first (`borrowed`), Std instructions fell 0.40% [0.40%, 0.41%]. Elapsed time changed −0.85% [−2.18%, +0.49%] on Std and +1.33% [−4.89%, +7.96%] on Init.
+
+## Which buckets need clearing?
+
+The parent used a separate logical size, kept the backing vector at its high water length, and filled the previous logical prefix with vacancies at reset. A second vector had no users after migration moved in place. The alternative (`vecfill`) makes the [vector length](../../src/check/environment/kernel/table.rs) the only extent a probe may visit. At reset, clear the vector, retaining its allocation. Initialize buckets as they become addressable. Growth first reserves both logical sizes, exactly as before. Each snapshot header loses 32 charged bytes. No slot or key shrinks.
+
+A vacant bucket has no key. Set every word of it to `u32::MAX` and check just the value for vacancy. On the measured target `Exact::insert_probed` contains two calls to `memset` for the initial range and the extension. With only the extent change (`vecmemo`) there were none. Inspect with `nm -CS` and `objdump -d -Mintel`. In the four-way screen on Std, changing only the fill lowered instructions by 0.22% [0.22%, 0.23%], changing only the extent lowered them by 0.41% [0.40%, 0.41%] and combining them lowered them by 0.67% [0.67%, 0.67%]. The two separate L2 changes overlap. Adding them would overpredict the combined result.
+
+A constant-time reset can defer the same initialization to the next operation. Count initialized buckets over the life of each allocation. The parent pays for the largest extent plus every reset prefix. The new version pays for each extent reached after a reset, including the first use. The difference is the high water length minus the final logical extent at disposal. A vector that reaches its largest extent on the last attempt avoids no fills.
+
+On the [recorded requests](evidence/memo-initialization.csv) the number of buckets filled fell by just 2,016 of 17,163,248 on Init, 5,952 of 30,261,504 on Std, and 23,296 of 45,065,152 on Cedar. These are counts on the original trace. The small change in total bytes rules out a proportional reduction in fill volume as the explanation for a 5% L2 change. It leaves open the effects of timing, code placement and how the compiler executes the fills.
+
+## How much of a function application could be reused?
+
+For `((f a) b)`, the evaluator first finds `f`, prepares both arguments and applies them in order. If `f` is already a constant or local variable, this adds argument cells. The step preserves the head. Compare a later call `((f a) c)`. If the prefix really is identical in this graph, the evaluator could recover the prefix from the previous application and prepare only `c`.
+
+To estimate that opportunity, follow each [short application](../../src/check/environment/kernel/eval.rs) with at most eight arguments in a separate diagnostic. Look for the longest matching proper prefix with at least one argument. Publish prefixes only after successful evaluation with an initially neutral head. For every width, map the prefix's source slot to one bucket by multiplying by `0x9e3779b1` modulo 2³², XOR with the high half and mask. In addition to that source ID, compare the normalized universe instance and either the original environment (zero when closed) or the initial key from `source_memo_key`. Reset with the evaluation table and keep its retention decisions. The [shadow counts](evidence/memo-prefixes.csv) include four widths and a second policy that stores only the prefix before the last argument.
+
+| Input | Short applications | Match with 256 slots, environment | Match with 256 slots, binding key | Binding match leaving two arguments |
+| --- | ---: | ---: | ---: | ---: |
+| Init | 7,753,203 | 1,800,859 | 3,111,489 | 1,971,677 |
+| Std | 12,390,062 | 2,563,378 | 4,552,473 | 2,518,639 |
+| Cedar | 17,709,706 | 4,074,419 | 6,512,165 | 3,545,830 |
+
+This is one observation per input. Count the kinds of arguments in the matched prefix. On Std, of 9,287,008 arguments in the binding-key matches, 3,526,883 were straightforward variable reads and 3,579,409 were sorts or constants with a dedicated leaf cache. Avoiding one of these and avoiding a nested application can have very different costs. Nested observations overlap. The replay never returns a result or changes the original charge.
+
+### Run the proposed shortcuts
+
+The following screens compare to `vecfill`. Keep each test table in the current kernel attempt. On a hit require equality of the full selected key, retain the head and cells owned by that graph, and prepare the remaining arguments in source order. No result can pass between proof workers. The scope and slot selection here can give different request counts from the replay.
+
+* `siblings` uses 32 entries, an environment key and one remaining argument. `fork2` uses 256 entries and two remaining arguments. `mask2` also uses two but switches to the binding key. All three reuse a prefix of an earlier result's argument list.
+* `ends` repeats the two-argument binding-key experiment with space to remember the original head value and arity. `samespan` recovers the old prepared argument IDs and submits the entire sequence under the original head, keeping the application charge of `ends`. `rerun` passes those IDs through the ordinary full application, with its usual charge.
+
+A shorter suffix changes how Kefir looks for a previously built application. The [sequence index](../../src/check/environment/kernel/values.rs) uses the supplied base and argument list to find a candidate, then checks the head, prior cells and every argument. Identical results can get distinct identities when built by different routes. A new identity can affect every later cache using that ID.
+
+On Std, `siblings`, `fork2` and `mask2` changed elapsed time by +2.36% [+0.75%, +4.00%], +2.67% [+1.54%, +3.81%] and +4.79% [+2.65%, +6.97%] respectively. The last design reduced the work charge by 1.26% while raising instructions 3.97% [3.97%, 3.97%].
+
+To test the role of the sequence lookup, keep the table at 256 entries of 32 bytes. The following are four paired blocks on Std. Each change compares against the same `vecfill` baseline.
+
+| Lookup | Peak managed change (MiB) | Work change | Instructions, change [95% CI] | Elapsed, change [95% CI] |
+| --- | ---: | ---: | ---: | ---: |
+| Short suffix (`ends`) | +296.5 | −1.26% | +4.420% [+4.415, +4.425] | +3.84% [+2.40, +5.29] |
+| Full sequence, short charge (`samespan`) | +79.9 | −1.84% | +2.46% [+2.46, +2.47] | +2.08% [+0.43, +3.76] |
+| Ordinary full application (`rerun`) | −1.7 | −1.51% | +2.450% [+2.446, +2.454] | +1.61% [−0.73, +4.02] |
+
+Comparing the first two directly, the full sequence ran 1.69% faster [0.41%, 2.96%]. Restoring the ordinary application changed the peak again. On Init that last design raised managed memory by 16.4 MiB and retired 2.78% more instructions [2.77%, 2.78%]. These changes affect both the graph and when it can be retained. They do not isolate a count of duplicated values.
+
+### Could inference reuse a checked prefix?
+
+Run a second replay in the [type checker](../../src/check/environment/kernel/infer.rs). Store the source slot, level instance and environment for previously checked proper prefixes of calls with up to eight arguments. Scope entries to one attempt. The other key discards a suffix of unused innermost bindings using the source mask and the same eight-link limit as ordinary inference. Preserve all remaining type annotations. Look up prefixes when entering a call. Publish them once it succeeds. Count entries into five methods during the part a hit would omit. Merge nested intervals so that each observed entry counts at most once per method and model.
+
+With 256 entries and the reduced scope, matches on Std covered 8.12% of all calls to `infer`, 6.63% of `check_expr`, 3.30% of `eval_node`, 1.15% of `thunk`, and only 0.14% of `small_application`. All five methods can call each other. Each percentage uses its own denominator. [Original counts and alternative keys](evidence/memo-inference.csv)
+
+Test just the case where the next function type is already a known syntactic Pi. Cache its closure after the preceding arguments pass checking. Only ordinary checked calls with level instance zero, no formation or external context and no active markers are eligible. Check the remaining arguments as before. Compare 256 slots keyed by the original environment (`piraw`), by the reduced scope with two arguments left (`pitwo`), and by the reduced scope for all proper prefixes (`pihead`).
+
+The experiment exposed another change in the request stream. On Std, `piraw` lowered charged work 0.45% and instructions 0.26% [0.26%, 0.27%]. The L2 fill count rose 7.15% [6.06%, 8.26%]. On Init it rose 7.11% [6.22%, 8.00%]. Even though the reduced scope found more matches on the original stream, `pihead` increased work about 0.95% on each input. Its elapsed changes on Std and Init were −1.58% [−6.81%, +3.95%] and +1.55% [−1.64%, +4.84%]. None of these three designs demonstrated a reliable speedup on either input.
+
+These are exploratory controls on specific traces. A match in replay establishes a possible place to intervene. It cannot predict the cost of building the index, the resulting graph identities, or which later work will fit in memory.
+
+## Would sharing more source expressions balance the work?
+
+[Gruszka](https://github.com/jasisz/gruszka#readme) groups related declarations by namespace. Each [Kefir worker](../../src/check/environment/frozen.rs) must still advance through the original export in order. Is there enough locality left to gain by changing which worker gets the next job?
+
+Record the input frontier, immediate name prefix, original worker and work charge of each job. Compare the current two ranges per worker with a replay that prefers the previous worker for the same prefix. For a new prefix or when that worker would exceed the mean input weight, use the least loaded worker, breaking ties by worker index. As in the current partition, weight a job by the advance in expression frontier plus 32 times the advance in declaration ordinal. Keep file order on every worker.
+
+| Export | Jobs | Distinct (source, worker) pairs, change [95%] | Busiest worker’s charged work / mean, original → replay |
+| --- | ---: | ---: | ---: |
+| Init | 51,821 | −7.05% [−7.76%, −6.34%] | 1.48 → 1.93 |
+| Std | 91,157 | −5.49% [−6.05%, −4.93%] | 1.30 → 1.71 |
+| Cedar | 127,627 | −3.91% [−4.28%, −3.54%] | 1.33 → 1.28 |
+| CSLib | 365,385 | −6.15% [−6.40%, −5.89%] | 1.09 → 1.10 |
+
+[Job totals](evidence/memo-placement.csv) fix the charge of each job to the one observed on the original schedule. This is a load model. Running a different schedule can change those charges. One range per worker is a second control. On Std the original maximum assigned input weight exceeded the mean by only 1.43%. Making that difference even smaller did little to guarantee even service.
+
+A source ID alone cannot justify sharing a result. Consider just those memo queries where the source ID is the only nonzero field allowed. The decrease in distinct worker copies for that subset divided by **all** sampled lookups on Std was 0.060% [0.039%, 0.104%]. One copy can be expensive to rebuild. These counts give neither a time estimate nor permission to reuse a judgment across worker environments.
+
+Sample source IDs at worker memo lookups by taking `h = source.wrapping_mul(0x9e3779b1)` in 32 bits. Keep the source if the top six bits are zero and the ID precedes the job's expression frontier. Group by the next five bits. Resample [32 groups](evidence/memo-strata.csv) with replacement 5,000 times using Python’s `Random(531).choices`, separately for each input. Recompute each ratio and take sorted elements 125 and 4,874, counting from zero. The intervals describe variation across sampled sources on one trace. Work ratios are exact for that replay. Keep the current scheduler.
+
+## How to read the comparisons
+
+All measurements here used an Intel Core i5-10210U with eight logical CPUs and automatic workers. The [image inventory](evidence/memo-images.json) identifies the compiler, allocator, corpus, source digests and checker builds. The parent is `3eaf914`. Its executable was built at `b2c1d93`, before a documentation change. Each candidate trained on the same synthetic workload, with no use of the measured exports. The measured images use native O3, fat LTO and PGO without training instrumentation. To rebuild a measured checkout, run
+
+```sh
+KEFIR_PGO_FEATURES=short-graph-hash,large-graph-cache \
+  KEFIR_PGO_PROOF_THREADS=auto sh scripts/pgo/build.sh --synthetic
+```
+
+Use [the Arena runner](README.md) with accounting changes recorded and mimalloc preloaded into the checker using the settings in the inventory. Verify every verdict, all other public report fields and every input digest. Require identical work and managed capacity for each export across repeats of an image. Match runs by series, case, mode and block. Report arithmetic means and percent changes from geometric mean paired ratios. Brackets are two-sided 95% Student intervals on log ratios, using [variation.py](variation.py). Each interval describes one comparison on this host. Screening many designs increases the chance of a misleading interval.
+
+The [exploratory runs](evidence/memo-screen.csv) use hardware counters. Two images alternate in four blocks. Three images use all six permutations, four use a four-block Williams design, five use five rotations. Each row records the actual order. The series names group controls.
+
+| Series | Designs |
+| --- | --- |
+| `screen1`, `screen4`, `screenCtrl` | Split by key width (`narrow`), same split with full slots (`pad`), omit two zero binding words (`closed`) or one (`zero`), split only by binding tag (`arity`), first reset prototype (`trim`). |
+| `screenSpill` | Keep one probe order with an extension array. |
+| `screenCode`, `screenHold` | Share the lookup code, split the table, or combine both. Hold out Cedar for the combined comparison. |
+| `screenPrefix`, `screenBorrow` | Compare the first key word separately (`gateonly`), put the value first (`frontonly`), or do both (`filter_slot`). Borrow the slot with no other edit (`borrowbase`), with the separate comparison (`borrowkey`), or with both edits (`borrowed`). |
+| `screenFill`, `screenVec` | Reset by length (`trim`, then `vecmemo`), use a uniform fill (`allones`), or combine both (`fill`, then `vecfill`). |
+| `screenSiblings`, `screenReplay`, `screenJudgment` | Leading argument and type reuse against `vecfill`. The preceding series compare to `base`. |
+
+For the [Std](evidence/memo-std.csv) and [Arena](evidence/memo-arena.csv) confirmation runs, A is the parent, B is `vecfill` and C is `dual`. Use the four events `instructions:u`, `l2_lines_in.all:u`, `branch-misses:u` and `mem_load_retired.l3_miss:u`. The full runs also measured memory controller reads and writes across the socket. Minimum coverage was 95% or better. These runs used four blocks on Std and two on Arena. Measure elapsed time separately in four blocks without counters. During these direct Arena runs, sum checker RSS every 100 ms and take the peak and median within each run. This can miss brief spikes and count shared resident pages more than once. The four per-export high water marks use Linux `VmHWM` observed while the process was alive. Managed peaks are per export and deterministic.
+
+The parent profile sampled a separate full run with periods of 1,700,021 user cycles and 50,021 precise user-mode retired loads missing L3. The diagnostic replays, job traces and sampled profiles do not supply timed observations.

@@ -16,6 +16,8 @@ For choosing experiments, interpreting profiles and deciding whether a change
 improves a fresh full check, see the [performance engineering guide](PERFORMANCE.md).
 The [temporary expression study](PERFORMANCE-REGIONS.md) shows how to test
 reclamation on inputs that reach the collector and on the full suite.
+The [evaluation cache study](PERFORMANCE-MEMO.md) tests which lookups and
+initialization writes can be avoided and how changes affect later requests.
 
 ```sh
 python3 scripts/bench/arena.py --checker target/pgo/kefir \

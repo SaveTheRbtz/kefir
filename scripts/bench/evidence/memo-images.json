@@ -1,0 +1,376 @@
+{
+  "compiler": "rustc 1.95.0 x86_64-unknown-linux-gnu",
+  "cpu": "Intel Core i5-10210U",
+  "build": "--synthetic, native O3, fat LTO, 1 codegen unit, overflow checks, short-graph-hash,large-graph-cache, auto workers",
+  "cases": "0dd088221d2a36ce0479ee4652ca35a09a16cb97",
+  "policy": "allow-all-declared-axioms",
+  "parent": "3eaf91412262a6347cd80e8ec52886992f63f715",
+  "profile": "80dc79ce3736473898a36df51949b943",
+  "profile_outcomes": {
+    "accept": 162,
+    "reject": 116
+  },
+  "allocator": [
+    [
+      "MIMALLOC_PURGE_DELAY",
+      "-1"
+    ],
+    [
+      "MIMALLOC_ARENA_EAGER_COMMIT",
+      "1"
+    ],
+    [
+      "MIMALLOC_ALLOW_THP",
+      "2"
+    ]
+  ],
+  "allocator_sha256": "a8a042fa7aae55b92c3007a0572173a28a3e1a85f9eb1bd431d4037982b610fc",
+  "replay_binary": "d65c158ff2f3ac5f421ac769f3a75ae184d0fc549cf8914e16cdc0ffeb878cf7",
+  "census_binary": "dabe89c8e9ac96e70b720e4ccd4faa97279dc7ec67ea3e7617a2dcdf78d2bcdf",
+  "images": {
+    "allones": {
+      "sha256": "8bf0578511cd66f91897a704d9a3aad438c60c04a80cf3eece79ed0ad4580906",
+      "manifest": "3b81304dfc0e181f1cc553c8ac09d820a38a0e94e92b79a2200e190a57e410ea",
+      "changes": {
+        "src/check/environment/kernel.rs": "423c01783602f22d9442282c8039f3651228e8c93e5c3b38f6bbd5601587c983"
+      },
+      "differential": 354,
+      "policy": 310,
+      "cli": 6
+    },
+    "arity": {
+      "sha256": "1d251779434d07568fa4623edcc3f31748378c7c5323d7c9e8c34270494de6e0",
+      "manifest": "8024d7834fece79ada55bc1b93957e4df8b3304a879dfc6441d356ecd8a404c8",
+      "changes": {
+        "src/check/environment/kernel.rs": "fae42e7b10a6b898ddc4f4ca0bba87cf799c63c364eb785868c5cb84db8df233",
+        "src/check/environment/kernel/table.rs": "88b46567e942766d33045a86ee212cdaaf24cf06037c569f40cf33f1c6cb2c37"
+      },
+      "differential": 354,
+      "policy": 310,
+      "cli": 6
+    },
+    "base": {
+      "sha256": "4d89a91c16009d1018c6c8ad8187ce4872169b85322de5c424978bb67884b55c",
+      "manifest": "d9d06b24242b9e9a84f68e971798c7e8a501f961ee722a1fb93707f936dc9f26",
+      "changes": {},
+      "differential": 354,
+      "policy": 310,
+      "cli": 6
+    },
+    "borrowbase": {
+      "sha256": "c6a24e1e4f8341db846f8945bfda5d2458a51675986cd65c1203fc54514d0b48",
+      "manifest": "b61003fa6240723bfa9e150555f6557b3162c05ff9333a25f79728d88abce952",
+      "changes": {
+        "src/check/environment/kernel/table.rs": "809dbafe0926d847fa6a1e2e8fd5a31e56f53ea84904c049d5a42691e34d105d"
+      },
+      "differential": 354,
+      "policy": 310,
+      "cli": 6
+    },
+    "borrowed": {
+      "sha256": "e3a7dbd5dc75016c311c4f92d4f5a719dae36a64ed6cb0e6461887a8611c9eec",
+      "manifest": "b2f8013beb59a19055f7ad4dbaeb8dfb8c6ca244113cb07499ba45b235bca34d",
+      "changes": {
+        "src/check/environment/kernel.rs": "7d103906529acdd7d406813495085a1c25cff43ac826e54882cb065ae3da2100",
+        "src/check/environment/kernel/table.rs": "75c02626e99856b62c8fddfe07b0ad422d9ca3325e5d7ee24ef28fe24da03133"
+      },
+      "differential": 354,
+      "policy": 310,
+      "cli": 6
+    },
+    "borrowkey": {
+      "sha256": "d28d243d829092a4ce7845b75d668ff868b71720594791de5b22b99da939666d",
+      "manifest": "10877dcb0674573c1de2d5796e9b57dc00cbc0e1c1d98522da9aac7399cf9a9f",
+      "changes": {
+        "src/check/environment/kernel.rs": "449d03a9df0f595acebc9b7e8fa3bbeedb8ed872fbbe86531844119da3f5c70d",
+        "src/check/environment/kernel/table.rs": "75c02626e99856b62c8fddfe07b0ad422d9ca3325e5d7ee24ef28fe24da03133"
+      },
+      "differential": 354,
+      "policy": 310,
+      "cli": 6
+    },
+    "closed": {
+      "sha256": "82067ee35eb983a9c3ddc4b58a4bcad58da96c436b85da75dcf6861bb513edc3",
+      "manifest": "51df9b11fa66bb4978deb5dbc0edf040e233fb013403d3098420e84c5b416744",
+      "changes": {
+        "src/check/environment/kernel.rs": "fcd950ac3127a4d8564694333350f6b3c2d2aa762508725ed63f2815a76bc1cb",
+        "src/check/environment/kernel/table.rs": "0cc29e2c1d3c07bb959978ae62eeb10743f8f413e74648f70d5292fba6098604"
+      },
+      "differential": 354,
+      "policy": 310,
+      "cli": 6
+    },
+    "dual": {
+      "sha256": "4fcc7e0b98e5b8848f1298c109a0b50cf46edef0bd185063a0eb4958f5f514b5",
+      "manifest": "71e54b5075297f1c9156932961c3dc17507df2513b615d7fbe146ddeeb445e57",
+      "changes": {
+        "src/check/environment/kernel.rs": "7794e280be99220f1106dbcc790ceb3af76c7aff093c52bcb45934ed9d01d02c",
+        "src/check/environment/kernel/eval.rs": "fb276dd7c82a9a5a7713a187b40217eff9b30ec0e9a7c8d7f097b5350d6f7a2a",
+        "src/check/environment/kernel/table.rs": "83c62784a45e05a4ff8f86463c5ddc5176f6e4592b1eaf01700c7ec90a692426"
+      },
+      "differential": 354,
+      "policy": 310,
+      "cli": 6
+    },
+    "ends": {
+      "sha256": "049bae15c1a1fc89cc28f35d02aa53a90d9b7013e7dcc7990a1275f062a19301",
+      "manifest": "25f28367effab2c6ecd9b90812838eab6c382e8c1dcf042d89f138b14bfe3ff6",
+      "changes": {
+        "src/cache_stats.rs": "142b6c1cb591f722a06527bc9583f341700d7d33b4181cb820d401e108937382",
+        "src/check/environment/kernel.rs": "fd9d1ab6b949ecfb0bc40c47b935fa6fcfbf9e35d23decf08e5933afb1fef789",
+        "src/check/environment/kernel/eval.rs": "914063141c8c5261420215b01e88b1f45bac0da4f9744e01a1bfd2f946d5c035",
+        "src/check/environment/kernel/retention.rs": "55371a8fcdc62af9c17417412d547e48fe58f65015bd2c43d948e72c6c6d1844",
+        "src/check/environment/kernel/table.rs": "57cb20053999e1bb2921a7d3b6e7c2560fd9ddc090dc4d4e3b65dd259e050f3d"
+      },
+      "differential": 354,
+      "policy": 310,
+      "cli": 6
+    },
+    "fill": {
+      "sha256": "bfd07a8feb3509ad2cc08bef36262ab56a0b22f084f0f94ce3edd138b5136cbe",
+      "manifest": "20d627e92fea9e6f26df9f409dcd881a42a67fe78320f6bf65f6ed7cdd55567d",
+      "changes": {
+        "src/check/environment/kernel.rs": "369110a83f16bc0613ee0588ac7f843fa6df1c66400afe0a1bb75d52574f6e64",
+        "src/check/environment/kernel/retention.rs": "55371a8fcdc62af9c17417412d547e48fe58f65015bd2c43d948e72c6c6d1844",
+        "src/check/environment/kernel/table.rs": "892d068cf93e4c8d2235146b5c7eee49963b5c8e9e42b72e3a9d58d3808e61ba"
+      },
+      "differential": 354,
+      "policy": 310,
+      "cli": 6
+    },
+    "filter_slot": {
+      "sha256": "d0ee733f886e0083a7bb0aed204701565c1cb0307131b30c4cb20b76afa6b817",
+      "manifest": "1ebad7ecca25d3d6c814174922173b4f570c3dab781056b472aa7eb84ba271b2",
+      "changes": {
+        "src/check/environment/kernel.rs": "7d103906529acdd7d406813495085a1c25cff43ac826e54882cb065ae3da2100",
+        "src/check/environment/kernel/table.rs": "200801ecc6c6c1a1ad1d37c77088f1280e571e9a6748929c9783e9d673e28b0a"
+      },
+      "differential": 354,
+      "policy": 310,
+      "cli": 6
+    },
+    "fork2": {
+      "sha256": "c6a8f267df25019c110660882d0a338b9a41ad587acd29a565fc8b94c1a9bf95",
+      "manifest": "73a3c4990fd884fc03289ea22d85a3f36f3ba301ad4acca0028f378b12087ac2",
+      "changes": {
+        "src/cache_stats.rs": "142b6c1cb591f722a06527bc9583f341700d7d33b4181cb820d401e108937382",
+        "src/check/environment/kernel.rs": "6819bc6be70ac89603f18043ff63fcd3b1fb9a1ef8ec2a325b704e4db16612c2",
+        "src/check/environment/kernel/eval.rs": "07fdbc6acc4b33b2614f039b019caf8bb464e2fcb6c8ffee712368d77de06015",
+        "src/check/environment/kernel/retention.rs": "55371a8fcdc62af9c17417412d547e48fe58f65015bd2c43d948e72c6c6d1844",
+        "src/check/environment/kernel/table.rs": "57cb20053999e1bb2921a7d3b6e7c2560fd9ddc090dc4d4e3b65dd259e050f3d"
+      },
+      "differential": 354,
+      "policy": 310,
+      "cli": 6
+    },
+    "frontonly": {
+      "sha256": "35fcb19bc9bee253007a2359c65b759d33b0f00f0e65f8815cf576a0d1768252",
+      "manifest": "a1664b82f54ecfa658a7a53158c025e0801d42ff293d3ac29334d92d960611d4",
+      "changes": {
+        "src/check/environment/kernel.rs": "ad0f081660601150d3b7d138c3d1e1eaac24202dca7b0b778a7e8b95622a646a"
+      },
+      "differential": 354,
+      "policy": 310,
+      "cli": 6
+    },
+    "gateonly": {
+      "sha256": "3b042f1741daef56b25e93268ab05add5ff8ec161af183f2637e3fdcacdb7370",
+      "manifest": "5742b7c3530a6dc3c64ac33c72ae051365496293c4aadf25fd7209291defb11c",
+      "changes": {
+        "src/check/environment/kernel.rs": "449d03a9df0f595acebc9b7e8fa3bbeedb8ed872fbbe86531844119da3f5c70d",
+        "src/check/environment/kernel/table.rs": "200801ecc6c6c1a1ad1d37c77088f1280e571e9a6748929c9783e9d673e28b0a"
+      },
+      "differential": 354,
+      "policy": 310,
+      "cli": 6
+    },
+    "mask2": {
+      "sha256": "997c275fbaaad3208ef4a794efb22f99e9f208b6c0a1c2d875c5da0a8d63206a",
+      "manifest": "74c905b12df7ebe31bd8b9e61a2c5f2fd13af793ebd070ad15bf85a1bc8a7cf9",
+      "changes": {
+        "src/cache_stats.rs": "142b6c1cb591f722a06527bc9583f341700d7d33b4181cb820d401e108937382",
+        "src/check/environment/kernel.rs": "063f1617e50a881452e499df20eb894c6a33f42289f900dc4d816651c72836bf",
+        "src/check/environment/kernel/eval.rs": "a927296c3e9113c048979842546b330b225d6fbacd9901a513011efedcde5185",
+        "src/check/environment/kernel/retention.rs": "55371a8fcdc62af9c17417412d547e48fe58f65015bd2c43d948e72c6c6d1844",
+        "src/check/environment/kernel/table.rs": "57cb20053999e1bb2921a7d3b6e7c2560fd9ddc090dc4d4e3b65dd259e050f3d"
+      },
+      "differential": 354,
+      "policy": 310,
+      "cli": 6
+    },
+    "narrow": {
+      "sha256": "67dafc7765848dbeebecd63017bcb6bdba747c35dff5f4809e99a40c5d12e311",
+      "manifest": "69d6acb5496a7a721a29103da3ecf66a6d4ddc26f861c7fc75ea2c1a3e235481",
+      "changes": {
+        "src/check/environment/kernel.rs": "7794e280be99220f1106dbcc790ceb3af76c7aff093c52bcb45934ed9d01d02c",
+        "src/check/environment/kernel/table.rs": "83c62784a45e05a4ff8f86463c5ddc5176f6e4592b1eaf01700c7ec90a692426"
+      },
+      "differential": 354,
+      "policy": 310,
+      "cli": 6
+    },
+    "pad": {
+      "sha256": "2b655d3a5a43c285e376c8103e0552dcb324c4547e31facc8f5995768057429b",
+      "manifest": "e501a4040499837bf25218d0628b365f3845734fb9a511ab9ab4d2a28eb261bd",
+      "changes": {
+        "src/check/environment/kernel.rs": "fae42e7b10a6b898ddc4f4ca0bba87cf799c63c364eb785868c5cb84db8df233",
+        "src/check/environment/kernel/table.rs": "92647d11c07e394209428052cc966f693cd63c24cd8021ffe264296d9cc566e0"
+      },
+      "differential": 354,
+      "policy": 310,
+      "cli": 6
+    },
+    "pihead": {
+      "sha256": "75a6d21656e5a9c1f028afc871f3b939e811609bbefd70f4e99816059f162c5f",
+      "manifest": "ef206e618d7a3fe3e8729c8beace98788a8cd569f7f1daddeea648e52d2b56f1",
+      "changes": {
+        "src/cache_stats.rs": "9d25369c47825f9ad3af5ea801468e63eff31d1b052edb87b45f127b96ea9849",
+        "src/check/environment/kernel.rs": "c9a8a19378d0cfb53ca6c131d6127f329c2576ea1f854d310147b54b8233683f",
+        "src/check/environment/kernel/infer.rs": "af03543c3cb1cc9ef5c4e45f5bbc196f4eeca68085382377c9253406cbc5a36c",
+        "src/check/environment/kernel/retention.rs": "55371a8fcdc62af9c17417412d547e48fe58f65015bd2c43d948e72c6c6d1844",
+        "src/check/environment/kernel/table.rs": "57cb20053999e1bb2921a7d3b6e7c2560fd9ddc090dc4d4e3b65dd259e050f3d"
+      },
+      "differential": 354,
+      "policy": 310,
+      "cli": 6
+    },
+    "piraw": {
+      "sha256": "7a49bdd9a11da3276f229b4f9d0e3db940cf4fec9c5f1a85c343bd12dc318fc3",
+      "manifest": "c89bafa976f41d99e1c1474521cc324c808013b5f6617bddb6309eac3de8f153",
+      "changes": {
+        "src/cache_stats.rs": "9d25369c47825f9ad3af5ea801468e63eff31d1b052edb87b45f127b96ea9849",
+        "src/check/environment/kernel.rs": "c9a8a19378d0cfb53ca6c131d6127f329c2576ea1f854d310147b54b8233683f",
+        "src/check/environment/kernel/infer.rs": "bcf935dc452d250ba1edffb7c285ff5a9f1bb5a33a546c2a272d1a770f52af8a",
+        "src/check/environment/kernel/retention.rs": "55371a8fcdc62af9c17417412d547e48fe58f65015bd2c43d948e72c6c6d1844",
+        "src/check/environment/kernel/table.rs": "57cb20053999e1bb2921a7d3b6e7c2560fd9ddc090dc4d4e3b65dd259e050f3d"
+      },
+      "differential": 354,
+      "policy": 310,
+      "cli": 6
+    },
+    "pitwo": {
+      "sha256": "a3c60eab93569a79f3e20f4283ea6d87c1d706eccff56b18c0e7a15138b14941",
+      "manifest": "acec734938c9b9c97117305b8767841eee92ad01b4909056fe40e09eb16e08ca",
+      "changes": {
+        "src/cache_stats.rs": "9d25369c47825f9ad3af5ea801468e63eff31d1b052edb87b45f127b96ea9849",
+        "src/check/environment/kernel.rs": "c9a8a19378d0cfb53ca6c131d6127f329c2576ea1f854d310147b54b8233683f",
+        "src/check/environment/kernel/infer.rs": "40b64328dbfb63f565a1da52bada094215cabf428386db04a40390b2c8a5ab1b",
+        "src/check/environment/kernel/retention.rs": "55371a8fcdc62af9c17417412d547e48fe58f65015bd2c43d948e72c6c6d1844",
+        "src/check/environment/kernel/table.rs": "57cb20053999e1bb2921a7d3b6e7c2560fd9ddc090dc4d4e3b65dd259e050f3d"
+      },
+      "differential": 354,
+      "policy": 310,
+      "cli": 6
+    },
+    "rerun": {
+      "sha256": "a117c3462e1e78f4b4e55044e58eb29fe1bd1596f388b112dcd6a1492d73897a",
+      "manifest": "c4b69b542aa598937c1689e24fe73002345762bc65dd6b55fce43c62c174bdd9",
+      "changes": {
+        "src/cache_stats.rs": "142b6c1cb591f722a06527bc9583f341700d7d33b4181cb820d401e108937382",
+        "src/check/environment/kernel.rs": "fd9d1ab6b949ecfb0bc40c47b935fa6fcfbf9e35d23decf08e5933afb1fef789",
+        "src/check/environment/kernel/eval.rs": "ce850d22a65edb081c38220ee52a16ded9afea789a50b8a24cfbacad297f7bf4",
+        "src/check/environment/kernel/retention.rs": "55371a8fcdc62af9c17417412d547e48fe58f65015bd2c43d948e72c6c6d1844",
+        "src/check/environment/kernel/table.rs": "57cb20053999e1bb2921a7d3b6e7c2560fd9ddc090dc4d4e3b65dd259e050f3d"
+      },
+      "differential": 354,
+      "policy": 310,
+      "cli": 6
+    },
+    "samespan": {
+      "sha256": "aba474454ba7ea71cb10ac91c973de3f59ef1776fb71eeb612bae051a83afbc5",
+      "manifest": "4052f26ec3a2694857984df955c0bf0e331f3f0ca3e91731f9d56e995592f8b6",
+      "changes": {
+        "src/cache_stats.rs": "142b6c1cb591f722a06527bc9583f341700d7d33b4181cb820d401e108937382",
+        "src/check/environment/kernel.rs": "fd9d1ab6b949ecfb0bc40c47b935fa6fcfbf9e35d23decf08e5933afb1fef789",
+        "src/check/environment/kernel/eval.rs": "9420b716db04425e6beeb485ece4593d528000c1ff877ccbb8680dde5359d918",
+        "src/check/environment/kernel/retention.rs": "55371a8fcdc62af9c17417412d547e48fe58f65015bd2c43d948e72c6c6d1844",
+        "src/check/environment/kernel/table.rs": "57cb20053999e1bb2921a7d3b6e7c2560fd9ddc090dc4d4e3b65dd259e050f3d"
+      },
+      "differential": 354,
+      "policy": 310,
+      "cli": 6
+    },
+    "sharedprobe": {
+      "sha256": "2c702a56d98daa5a87ebc6e3e112c5e4114bfba79b3d6ffceccd1c2c7541b502",
+      "manifest": "9bf1b31d48a7080881572ec95d20b71f495b552e11c72415c396aa575f6713b2",
+      "changes": {
+        "src/check/environment/kernel/eval.rs": "fb276dd7c82a9a5a7713a187b40217eff9b30ec0e9a7c8d7f097b5350d6f7a2a"
+      },
+      "differential": 354,
+      "policy": 310,
+      "cli": 6
+    },
+    "siblings": {
+      "sha256": "47d44cb0d98b80bc970fd344d9e9e65e523e8300fff2bc29c1967e935d23a0e1",
+      "manifest": "4f478c602b5d2db055cbe37f85b1b8502c575cffe05b4d926f08735859f213b3",
+      "changes": {
+        "src/cache_stats.rs": "142b6c1cb591f722a06527bc9583f341700d7d33b4181cb820d401e108937382",
+        "src/check/environment/kernel.rs": "e0301bc1847726004e545141f5ed50adb8804e411047af80f1c31eafb83abae7",
+        "src/check/environment/kernel/eval.rs": "6813d26fbfad32720068bdba75837cbeb42a6686a9f17f5c8bb1a73cebf96127",
+        "src/check/environment/kernel/retention.rs": "55371a8fcdc62af9c17417412d547e48fe58f65015bd2c43d948e72c6c6d1844",
+        "src/check/environment/kernel/table.rs": "57cb20053999e1bb2921a7d3b6e7c2560fd9ddc090dc4d4e3b65dd259e050f3d"
+      },
+      "differential": 354,
+      "policy": 310,
+      "cli": 6
+    },
+    "spill": {
+      "sha256": "2c30ee3a493926f6f08491b13f8be10568eddcf2917d4d533f6df09d73cae414",
+      "manifest": "780e2945054c2a35b80adc65f7060bad759c5330c7167fea7aab83338df5f91d",
+      "changes": {
+        "src/check/environment/kernel.rs": "fac9e7595b73eaf0011033d6b37108cfb6abfb2457633431a832ebb4f901d975",
+        "src/check/environment/kernel/table.rs": "b86e0d0a375e0485b9f9bde8b06a51128c96b53777a18ff5c7ba1d7e39fd187b"
+      },
+      "differential": 354,
+      "policy": 310,
+      "cli": 6
+    },
+    "trim": {
+      "sha256": "7690c55a05e9422fce9ec73222b64dd5ef72a9d25a575afcb394bd70a108aac0",
+      "manifest": "b1609301177ced41c2e0aca301fb673811e7d8c78ff2724118f04c42d7754174",
+      "changes": {
+        "src/check/environment/kernel.rs": "80e7f3d785af515474d750159f2e024c1b696e726a151c1d6ef093f6ce4d7395",
+        "src/check/environment/kernel/retention.rs": "55371a8fcdc62af9c17417412d547e48fe58f65015bd2c43d948e72c6c6d1844",
+        "src/check/environment/kernel/table.rs": "892d068cf93e4c8d2235146b5c7eee49963b5c8e9e42b72e3a9d58d3808e61ba"
+      },
+      "differential": 354,
+      "policy": 310,
+      "cli": 6
+    },
+    "vecfill": {
+      "sha256": "ad5a3b86c29816968fdff58a5264d86489f3ad43d2afbf6297d087d982e28a72",
+      "manifest": "115a152432ba4195e370da78fb110c2dddb9be336eca757e06f8e963a71b116e",
+      "changes": {
+        "src/check/environment/kernel.rs": "82d6d9b0ead5b456d168067497388be59174e4a85314eb6ccac29638bc3b5fc9",
+        "src/check/environment/kernel/retention.rs": "55371a8fcdc62af9c17417412d547e48fe58f65015bd2c43d948e72c6c6d1844",
+        "src/check/environment/kernel/table.rs": "57cb20053999e1bb2921a7d3b6e7c2560fd9ddc090dc4d4e3b65dd259e050f3d"
+      },
+      "differential": 354,
+      "policy": 310,
+      "cli": 6
+    },
+    "vecmemo": {
+      "sha256": "978cc092fb04e04d0d2b13483c55d5a27ad67cbc80d1e57a76a266353dd63d26",
+      "manifest": "c97f77f09f01b9700cfc92437c0ebbf05a87f372051ef0f3672bc95bf54cabba",
+      "changes": {
+        "src/check/environment/kernel.rs": "ac3f0d05a82b690c1a01fbe2a9ac1212597fa1b9599920fae3637191a8082657",
+        "src/check/environment/kernel/retention.rs": "55371a8fcdc62af9c17417412d547e48fe58f65015bd2c43d948e72c6c6d1844",
+        "src/check/environment/kernel/table.rs": "57cb20053999e1bb2921a7d3b6e7c2560fd9ddc090dc4d4e3b65dd259e050f3d"
+      },
+      "differential": 354,
+      "policy": 310,
+      "cli": 6
+    },
+    "zero": {
+      "sha256": "cd1a44e89bc1c0761dc6fb2a638c0ee8ca848990237d49319985534791abfc24",
+      "manifest": "4f3deb504ce53a0c3915ba7301093e1d3424e7b01ab95922b68d7ca14ecf5614",
+      "changes": {
+        "src/check/environment/kernel.rs": "7794e280be99220f1106dbcc790ceb3af76c7aff093c52bcb45934ed9d01d02c",
+        "src/check/environment/kernel/table.rs": "c1c0d3cef1741c6b8dff137d886d9ced3a70fd1bda326efda798b5db2fa8a655"
+      },
+      "differential": 354,
+      "policy": 310,
+      "cli": 6
+    }
+  }
+}
