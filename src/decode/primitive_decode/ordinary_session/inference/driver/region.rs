@@ -1,6 +1,6 @@
 //! A driver starts before any job can publish to its caller. Compact only
-//! when the entire call is a comparison chain, optionally with its waiting
-//! inference parent. At this boundary no child reply is in transit.
+//! in a comparison chain with an optional inference parent, or just after
+//! that parent takes a comparison reply. The parent owns every reply handle.
 use super::*;
 
 pub(super) struct Region {
@@ -75,8 +75,9 @@ impl Region {
                 roots += machine.prepare_relocation(&mut work.session.caches, work.budget)?;
             }
         }
-        work.expressions.compact_suffix(
-            self.start,
+        work.expressions.retire_region(
+            self.side,
+            roots,
             |visit| {
                 if let Owner::Inference(parent) = &mut root.owner {
                     parent.visit_roots(visit);

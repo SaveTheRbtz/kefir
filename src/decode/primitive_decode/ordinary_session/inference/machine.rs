@@ -99,13 +99,21 @@ impl Frame {
 }
 
 impl Machine {
-    // Called only on the inference parent suspended for comparison.
+    pub(super) fn has_comparison_reply(&self) -> bool {
+        self.request.is_none() && matches!(self.response, Some(Response::Comparison(..)))
+    }
+
+    // The parent either awaits a comparison or has taken its reply.
     pub(super) fn prepare_relocation(
         &mut self,
         ledger: &mut crate::resource::SessionCacheBudget,
         budget: &mut Budget,
     ) -> Result<usize, ResourceError> {
-        if !matches!(self.request, Some(Demand::Comparison { .. })) || self.response.is_some() {
+        if !matches!(
+            (self.request, self.response),
+            (Some(Demand::Comparison { .. }), None)
+        ) && !self.has_comparison_reply()
+        {
             return Err(ResourceError::Invariant);
         }
         // Memo keys include both environment IDs and hashes of bindings.
@@ -143,6 +151,10 @@ impl Machine {
     pub(super) fn visit_roots(&mut self, visit: &mut dyn FnMut(&mut ExprId)) {
         if let Some(Demand::Comparison { left, right, .. }) = &mut self.request {
             visit(left);
+            visit(right);
+        }
+        // resume_comparison keeps the expected type for a let continuation.
+        if let Some(Response::Comparison(right, _)) = &mut self.response {
             visit(right);
         }
         if let Some(result) = &mut self.pending {

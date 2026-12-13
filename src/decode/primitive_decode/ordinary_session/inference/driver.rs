@@ -546,10 +546,13 @@ pub(super) fn run(
             return Err(Stop::ProbeYield);
         }
         if work.expressions.len() >= region.next
-            && matches!(
-                descendants.last().or(root.as_ref()),
-                Some(Job { owner: Owner::Comparison(_), .. })
-            )
+            && match descendants.last().or(root.as_ref()).map(|job| &job.owner) {
+                Some(Owner::Comparison(_)) => true,
+                // Identical operands produce a reply without ever creating a
+                // comparison job. Reuse this same threshold check on resume.
+                Some(Owner::Inference(parent)) => parent.has_comparison_reply(),
+                _ => false,
+            }
         {
             region.collect(
                 root.as_mut().ok_or(ResourceError::Invariant)?,

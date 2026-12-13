@@ -3,6 +3,52 @@ use super::*;
 use crate::syntax::compact::Marks;
 
 impl Expressions {
+    /// A suspended caller often keeps no new term, or just one variable or
+    /// sort. These rows use no side storage and have no expression children.
+    /// Keep the original level or local ID. Multiple aliases must follow the
+    /// same row. The caller owns all roots and has prepaid two visits.
+    pub(crate) fn retire_region(
+        &mut self,
+        mark: Watermark,
+        root_bound: usize,
+        mut roots: impl FnMut(&mut dyn FnMut(&mut ExprId)),
+        b: &mut Budget,
+    ) -> Result<(), ResourceError> {
+        let start = mark.nodes;
+        let mut first = None;
+        let mut multiple = false;
+        roots(&mut |id| {
+            if id.0 as usize >= start {
+                multiple |= *first.get_or_insert(*id) != *id;
+            }
+        });
+        let Some(id) = first else {
+            return self.discard_since(mark, b);
+        };
+        let row = self.raw_get(id)?;
+        if !multiple && matches!(row.tag(), 0..=2) {
+            let leaf = *row.stored;
+            // Reuse the first slot. Its block base counts escapes strictly
+            // before that block, so retaining the directory entry is valid.
+            self.discard_since(
+                Watermark {
+                    nodes: start + 1,
+                    ..mark
+                },
+                b,
+            )?;
+            self.nodes[start] = leaf;
+            roots(&mut |root| {
+                if *root == id {
+                    *root = ExprId(start as u32);
+                }
+            });
+            return Ok(());
+        }
+        b.charge_work(root_bound as u64 + 1)?;
+        self.compact_suffix(start, roots, b)
+    }
+
     /// Only while the caller owns ALL handles into this generated suffix.
     /// Visit exactly the same mutable root slots for marking and relocation.
     /// All budget checks precede relocation. An invariant failure is terminal.
@@ -164,6 +210,91 @@ impl Expressions {
 mod tests {
     use super::*;
     use crate::syntax::names::Names;
+
+    #[test]
+    fn region_reuses_the_first_slot_without_bitmap_space() {
+        use crate::resource::profile::MANAGED_LIVE_BYTES;
+        let mut b = Budget::new();
+        let levels = Levels::new(&mut b).unwrap();
+        let names = Names::new(&mut b).unwrap();
+        let mut e = Expressions::default();
+        let older = e
+            .append(ExprKind::Bound(0), &levels, &names, &mut b)
+            .unwrap();
+        let escaped = ExprKind::Constant(NameId::ANONYMOUS, &[LevelId::ZERO; 19]);
+        for _ in 0..=OPERAND_BLOCK {
+            let mark = e.watermark();
+            let first = e.append(escaped, &levels, &names, &mut b).unwrap();
+            for kind in [
+                ExprKind::Free(7),
+                ExprKind::Bound(2),
+                ExprKind::Sort(LevelId::ZERO),
+            ] {
+                let term = e.append(kind, &levels, &names, &mut b).unwrap();
+                let mut roots = [term, older, term];
+                let spare = MANAGED_LIVE_BYTES - b.snapshot().live_capacity_bytes;
+                b.reserve(spare).unwrap();
+                e.retire_region(
+                    mark,
+                    roots.len(),
+                    |visit| roots.iter_mut().for_each(visit),
+                    &mut b,
+                )
+                .unwrap();
+                b.release(spare).unwrap();
+                assert_eq!(roots, [first, older, first]);
+                assert_eq!(e.len(), mark.nodes + 1);
+                assert_eq!(e.level_lists.len(), mark.level_lists);
+                assert_eq!(e.extra_operands.len(), mark.extra_operands);
+                assert_eq!(
+                    e.raw_get(first).unwrap().kind(&e, &levels, &mut b).unwrap(),
+                    kind
+                );
+                let fresh = e.append(escaped, &levels, &names, &mut b).unwrap();
+                assert_eq!(
+                    e.raw_get(fresh).unwrap().kind(&e, &levels, &mut b).unwrap(),
+                    escaped
+                );
+            }
+            let mut retained = older;
+            e.retire_region(mark, 1, |visit| visit(&mut retained), &mut b)
+                .unwrap();
+            assert_eq!(e.len(), mark.nodes);
+            assert_eq!(e.append(escaped, &levels, &names, &mut b).unwrap(), first);
+        }
+    }
+
+    #[test]
+    fn region_preserves_distinct_roots_and_a_single_parent_with_children() {
+        let mut b = Budget::new();
+        let levels = Levels::new(&mut b).unwrap();
+        let names = Names::new(&mut b).unwrap();
+        for keep_app in [false, true] {
+            let mut e = Expressions::default();
+            let mark = e.watermark();
+            let mut push = |kind| e.append(kind, &levels, &names, &mut b).unwrap();
+            push(ExprKind::Bound(0));
+            let x = push(ExprKind::Free(1));
+            let y = push(ExprKind::Free(1));
+            let app = push(ExprKind::App(x, y));
+            let mut roots = if keep_app { [app, app] } else { [x, y] };
+            e.retire_region(mark, 2, |visit| roots.iter_mut().for_each(visit), &mut b)
+                .unwrap();
+            if keep_app {
+                assert_eq!(roots, [ExprId(2); 2]);
+                assert_eq!(
+                    e.raw_get(roots[0])
+                        .unwrap()
+                        .kind(&e, &levels, &mut b)
+                        .unwrap(),
+                    ExprKind::App(ExprId(0), ExprId(1))
+                );
+            } else {
+                assert_eq!(roots, [ExprId(0), ExprId(1)]);
+                assert_eq!(e.len(), 2);
+            }
+        }
+    }
 
     #[test]
     fn level_relocation_preserves_identity_and_compacts_argument_lists() {
