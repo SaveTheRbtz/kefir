@@ -117,7 +117,7 @@ Use the [original 7,856,803,652-byte Navier–Stokes export](evidence/ns-lifetim
 
 ## What survived the first fix on GRH?
 
-The [terminal serial report](evidence/grh-row-pressure.json) gave a precise location. After 6,410.762 s the chunked parent declined for storage at declaration 533,001, `GlobalTheory.ArcQ.isArcFr_eq_of_overBase`. Its reported peak was 73,752,943,203 bytes. This single run included the speculative work and retry. The report covers the retry's accounting. Keep it separate from the historical refusal at declaration 829,257.
+The [terminal serial report](evidence/grh-row-pressure.json) gave a precise location. After 6,410.762 s the chunked parent declined for storage at declaration 533,001, `GlobalTheory.ArcQ.isArcFr_eq_of_overBase`. Its reported peak was 73,752,943,203 bytes. This single run included the speculative work and retry. The report covers the retry's accounting. Keep it separate from the historical refusal at declaration 829,257. The [parallel proof study](PERFORMANCE-PARALLEL.md) isolates this declaration and measures the work inside and after its worker team.
 
 Look up the last explicit expression before the reported input position in the original index. Its zero-based ID is 298,136,351. At entry to the last growth the length was 4,293,918,720. That leaves **at least 3,995,782,368 generated rows**, or 59.54 GiB at 16 bytes each, even before filling that chunk. The bound alone cannot distinguish reachable rows from garbage.
 

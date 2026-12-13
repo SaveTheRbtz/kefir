@@ -1,0 +1,76 @@
+# When one proof outlasts its worker team
+
+**The checker can become serial twice.** A worker can keep running after its peers finish. A failed fast check can then send the proof to an independent serial attempt. Adding more work to the ordinary queue cannot help once that queue empties.
+
+## Reproduce the expensive judgment
+
+The 96 GiB [Zen 3 timeout](evidence/zen3.json) on `376c695` gave a lower bound of 44,462 seconds and no verdict. That process averaged about 1.12 logical CPUs out of 24. It did not identify its current declaration. An [earlier storage investigation](PERFORMANCE-LIFETIMES.md) independently located a problem at declaration 533,001, `GlobalTheory.ArcQ.isArcFr_eq_of_overBase`. Use that as a test of the mechanism. Success on the reduced input cannot establish where the timed-out process stopped or that GRH will finish.
+
+On Zen 3, check the original declaration and its dependency closure from scratch with `--single-pass --axiom-policy=allow-all-declared-axioms`. The closure contains 89,847 declarations in 19,847,855 records, occupies 1,069,088,596 bytes and has SHA-256 `c7594750486651feeafeead6ea7706c6871b50465923bf39188fcc22df608fc9`. The proof to watch is last. The negative control changes the final judgment, with digest `25f5ddb39bd2ec2d7f5836236a14356dee5d6ad4cd85a421fae0eceeb7248633`.
+
+* The original 16 GiB diagnostic (`diag533`) saw 24 [active threads](evidence/parts-activity.csv) at 6.13 s, then one from 8.17 s through the stop at 146.7 s. “Active” means over 200 ms of CPU since the previous poll about two seconds earlier, among threads still alive. Counts can include multiple generations and omit short-lived threads.
+* One of 81,966 pending declarations needed repair. Both the worker and the serial retry reached the 2²⁸ step allowance, at 268,435,728 and 268,438,645 steps. This is the positive-only kernel's local limit. A miss makes another route responsible for the judgment.
+* Raising only that allowance to 2³⁵ (`long533`) hit the worker's storage bound at 469,695,405 and 830,101,463 steps. The serial repair could now finish at 1,459,107,083 steps. This one check took 33.75 s. A larger local allowance can still leave a single worker doing the expensive part.
+
+## How much parallelism helps?
+
+The [diagnostic observations](evidence/parts-closure.csv) used Rust 1.95, Windows GNU, Zen 3, O2, ten codegen units and introspection. These ran at below-normal priority during separate build work. The following 96 GiB groups are exploratory, unpaired means ± 95% Student intervals. Use separate optimized PGO runs for release comparisons.
+
+| Diagnostic | Runs | Wall (s) | CPU (s) | Parallel repair (s) | Total / largest worker steps |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Longer worker attempt (`cap96`) | 3 | 17.67 ± 0.27 | 77.35 ± 1.19 | — | — |
+| Group by source position (`partwide96`) | 3 | 15.67 ± 0.26 | 93.41 ± 0.50 | 6.77 ± 0.34 | 3.14 |
+| Split at shared subterms (`dagwide96`, grain 3,365) | 5 | 13.93 ± 0.17 | 107.76 ± 1.55 | 5.06 ± 0.12 | 6.68 |
+
+For the last group, divide the 80,749 new source positions by 24 workers and round up. The walk visited 33,709 rows and selected 197 split points. The [worker step counts](evidence/parts-lanes.csv) quantify imbalance in this phase. Steps have unequal costs, and the ratio includes repeated work. Cutting much more frequently, at 141 rows, cost 23.49 and 26.18 s, over 320 CPU-seconds each. More workers can be busy reconstructing the same context. The input-derived grain avoids that extreme here. These trials cannot establish that this choice is optimal elsewhere.
+
+## What the checker now requires
+
+The [batch](../../src/check/environment/frozen.rs) joins before a costly missed judgment can use the whole configured team. A worker still yields on the ordinary local limit. A [retained serial attempt or a partition](../../src/check/environment/kernel.rs) can renew a window only with enough work headroom and more entries holding **checked** inferences. Charge the scan. Keep the mandatory work limit.
+
+The [partition plan](../../src/check/environment/kernel/parallel.rs) counts a new source row once and propagates a split through every occurrence. A source slot decides ownership only. The team borrows frozen declaration columns and original syntax. Workers have private bindings, levels, values, caches and budgets. A shared negative lookup bit in an early experiment made charges schedule-dependent. Its replacement starts cold on each worker.
+
+* Each worker checks the declared type and rebuilds the enclosing contexts. It verifies the domain of a lambda and the type and value of a let before entering the body.
+* Walk applications in argument order. An actual argument can instantiate the next dependent domain while its typing obligation runs on another worker. Every assigned argument and every result comparison must succeed before the team can certify the declaration. No speculative result escapes a worker.
+* Account for worker work and simultaneous capacity. Failed positive checks still need the ordinary verification path. Tests corrupt the binder, let, left and right subproofs and final result independently with 2, 3, 5 and 11 workers.
+
+## What changed on ordinary inputs?
+
+Compare the short-spine parent with the cooperative checker on the Intel i5-10210U. Both builds used native O3, fat LTO, synthetic PGO, mimalloc and automatic parallelism on eight logical CPUs. [Std](evidence/parts-std.csv) covers four paired blocks each for timing and counters. [Arena](evidence/parts-arena.csv) covers four paired timing blocks and two reversed counter blocks. Each Arena run checks all 278 exports afresh. All twelve returned 162 accepts and 116 rejects, with identical work charges and managed peaks on every export. A denotes the parent and B the cooperative checker in the raw data. The maximum charged capacity was 5,826,528,749 bytes.
+
+Changes use paired log ratios and 95% Student intervals. RSS is the sum of checker resident sizes sampled every 100 ms. Shared resident pages can count more than once and spikes can fall between samples. Individual VmHWM values are the largest reported by the kernel during polling. Memory controller counts include unrelated socket traffic.
+
+The main reason to use the new route is the long judgment above. Arena showed a small increase in user instructions. Its timing interval still allows a regression. Keep the slow 164.20 s run in the comparison. With the same demand for CPU service and the same rate per logical CPU, perfect occupancy would still take 136.68 s [131.77, 141.60] on this build, far above 60 s. Find opportunities to remove work as well as [gaps in service](README.md#proof-timelines).
+
+### Std
+
+| Metric | Parent | Cooperative | Change [95% CI] |
+| --- | ---: | ---: | ---: |
+| Wall (s) | 7.402 | 7.287 | −1.52% [−7.81, +5.21] |
+| CPU (s) | 36.62 | 36.59 | −0.09% [−3.12, +3.04] |
+| Peak RSS (GiB) | 3.006 | 3.090 | +2.82% [−6.44, +13.00] |
+| Median RSS (GiB) | 1.835 | 1.870 | +1.85% [−7.62, +12.28] |
+| User instructions (B) | 58.677 | 58.736 | +0.100% [+0.098, +0.103] |
+| L2 fills (B) | 2.058 | 2.084 | +1.26% [+0.26, +2.27] |
+| Retired loads missing L3 (M) | 118.66 | 120.23 | +1.34% [+0.08, +2.61] |
+| Branch misses (M) | 565.38 | 563.82 | −0.28% [−0.72, +0.17] |
+
+### Arena
+
+| Metric | Parent | Cooperative | Change [95% CI] |
+| --- | ---: | ---: | ---: |
+| Wall (s) | 147.51 | 151.46 | +2.56% [−5.61, +11.44] |
+| CPU (s) | 1084.0 | 1093.5 | +0.85% [−2.07, +3.87] |
+| Peak RSS (GiB) | 10.137 | 10.191 | +0.50% [−3.78, +4.96] |
+| Median RSS (GiB) | 7.064 | 7.040 | −0.36% [−2.59, +1.93] |
+| User instructions (B) | 1640.979 | 1642.780 | +0.110% [+0.106, +0.114] |
+| L2 fills (B) | 60.758 | 60.725 | −0.05% [−1.70, +1.62] |
+| Retired loads missing L3 (M) | 3471.91 | 3460.54 | −0.32% [−3.26, +2.70] |
+| Branch misses (M) | 14973.58 | 14908.79 | −0.43% [−1.63, +0.78] |
+| IMC reads (GiB) | 1534.8 | 1513.5 | −1.24% [−20.35, +22.46] |
+| IMC writes (GiB) | 462.8 | 454.0 | −1.77% [−20.86, +21.94] |
+| Mathlib VmHWM (GiB) | 6.281 | 6.288 | +0.11% [−6.40, +7.07] |
+| CSLib VmHWM (GiB) | 4.765 | 4.675 | −1.93% [−8.11, +4.67] |
+| Cedar VmHWM (GiB) | 3.806 | 3.766 | −1.04% [−5.31, +3.42] |
+| con-leche VmHWM (GiB) | 3.659 | 3.775 | +3.25% [−5.26, +12.54] |
+| Arena Euler VmHWM (GiB) | 3.831 | 3.881 | +1.20% [−8.75, +12.23] |
