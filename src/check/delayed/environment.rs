@@ -1,4 +1,4 @@
-//! Persistent session-local de Bruijn environments, with 32-way path copying.
+//! Persistent session-local de Bruijn environments, with skew-binary skip links.
 //! Origin invariant: handles are used only with their creating caller session.
 //! Binding slots are opaque caller-owned values, not reusable local identities.
 //! No handle interning or cross-store equivalence is supplied here.
@@ -27,39 +27,30 @@ impl BindingId {
         self.0
     }
 }
-const MISSING: u32 = u32::MAX;
-const LEVELS: usize = 7;
+// Myers, An applicative random-access stack (1983). Every extension
+// keeps one binding and a parent. Equal leading spans of length 2^k - 1
+// combine with the new binding to form the next larger skip. An older
+// environment can be extended again without copying either path.
 #[derive(Clone, Copy)]
-struct Root {
-    node: u32,
+struct Node {
+    binding: BindingId,
+    parent: EnvId,
+    skip: EnvId,
     len: u32,
-    height: u8,
 }
-#[derive(Clone, Copy)]
-struct Block([u32; 32]);
+
 #[derive(Default)]
 pub(crate) struct Environment {
-    roots: Vec<Root>,
-    blocks: Vec<Block>,
+    nodes: Vec<Node>,
     failure: Cell<Option<ResourceError>>,
 }
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(size_of::<EnvId>() == 4);
-#[cfg(target_pointer_width = "64")]
-const _: () = assert!(size_of::<BindingId>() == 4);
-#[cfg(target_pointer_width = "64")]
-const _: () = assert!(size_of::<Root>() == 12);
-#[cfg(target_pointer_width = "64")]
-const _: () = assert!(size_of::<Block>() == 128);
-#[cfg(target_pointer_width = "64")]
-const _: () = assert!(size_of::<Environment>() <= 56);
+const _: () = assert!(size_of::<Node>() == 16);
 
 impl Environment {
-    /// Optional read-only diagnostics bypass semantic fuel and sticky operation
-    /// state. Handles still require this exact session-owned environment.
     #[cfg(feature = "introspection")]
     pub(crate) fn diagnostic_len(&self, env: EnvId) -> Result<u32, ResourceError> {
-        self.root(env).map(|root| root.len)
+        Ok(self.node(env)?.len)
     }
 
     #[cfg(feature = "introspection")]
@@ -68,31 +59,8 @@ impl Environment {
         env: EnvId,
         index: u32,
     ) -> Result<BindingId, ResourceError> {
-        let root = self.root(env)?;
-        let position = root
-            .len
-            .checked_sub(index)
-            .and_then(|n| n.checked_sub(1))
-            .ok_or(ResourceError::Invariant)?;
-        if usize::from(root.height) >= LEVELS {
-            return Err(ResourceError::Invariant);
-        }
-        let mut node = root.node;
-        for level in (0..=root.height).rev() {
-            let block = self
-                .blocks
-                .get(node as usize)
-                .ok_or(ResourceError::Invariant)?;
-            let digit = ((position >> (u32::from(level) * 5)) & 31) as usize;
-            let value = block.0[digit];
-            if level == 0 {
-                return Ok(BindingId(value));
-            }
-            node = value;
-        }
-        Err(ResourceError::Invariant)
+        self.find(env, index, |_| Ok(()))
     }
-
     pub(crate) fn new() -> Self {
         Self::default()
     }
@@ -108,23 +76,26 @@ impl Environment {
         self.failure.set(result.as_ref().err().copied());
         result
     }
-    fn root(&self, env: EnvId) -> Result<Root, ResourceError> {
+    fn node(&self, env: EnvId) -> Result<Node, ResourceError> {
         if env == EnvId::EMPTY {
-            return Ok(Root {
-                node: MISSING,
+            return Ok(Node {
+                binding: BindingId(0),
+                parent: EnvId::EMPTY,
+                skip: EnvId::EMPTY,
                 len: 0,
-                height: 0,
             });
         }
-        self.roots
+        self.nodes
             .get((env.0 - 1) as usize)
             .copied()
             .ok_or(ResourceError::Invariant)
     }
+
     pub(crate) fn len(&self, env: EnvId) -> Result<u32, ResourceError> {
         self.begin()?;
-        self.end(self.root(env).map(|root| root.len))
+        self.end(self.node(env).map(|node| node.len))
     }
+
     pub(crate) fn lookup(
         &self,
         env: EnvId,
@@ -132,34 +103,33 @@ impl Environment {
         b: &mut Budget,
     ) -> Result<BindingId, ResourceError> {
         self.begin()?;
-        let result = (|| {
-            let root = self.root(env)?;
-            let position = root
-                .len
-                .checked_sub(index)
-                .and_then(|n| n.checked_sub(1))
-                .ok_or(ResourceError::Invariant)?;
-            if usize::from(root.height) >= LEVELS {
-                return Err(ResourceError::Invariant);
-            }
-            b.charge_work(u64::from(root.height) + 2)?;
-            let mut node = root.node;
-            for level in (0..=root.height).rev() {
-                let block = self
-                    .blocks
-                    .get(node as usize)
-                    .ok_or(ResourceError::Invariant)?;
-                let digit = ((position >> (u32::from(level) * 5)) & 31) as usize;
-                let value = block.0[digit];
-                if level == 0 {
-                    return Ok(BindingId(value));
-                }
-                node = value;
-            }
-            Err(ResourceError::Invariant)
-        })();
-        self.end(result)
+        self.end(self.find(env, index, |cost| b.charge_work(cost)))
     }
+
+    fn find(
+        &self,
+        env: EnvId,
+        index: u32,
+        mut charge: impl FnMut(u64) -> Result<(), ResourceError>,
+    ) -> Result<BindingId, ResourceError> {
+        charge(2)?;
+        let mut current = self.node(env)?;
+        if index >= current.len {
+            return Err(ResourceError::Invariant);
+        }
+        let target = current.len - index;
+        while current.len > target {
+            charge(2)?;
+            let skip = self.node(current.skip)?;
+            current = if skip.len >= target {
+                skip
+            } else {
+                self.node(current.parent)?
+            };
+        }
+        Ok(current.binding)
+    }
+
     pub(crate) fn extend(
         &mut self,
         env: EnvId,
@@ -167,115 +137,105 @@ impl Environment {
         b: &mut Budget,
     ) -> Result<EnvId, ResourceError> {
         self.begin()?;
-        let mark = self.blocks.len();
-        let result = self.extend_inner(env, binding, b);
-        if result.is_err() {
-            self.blocks.truncate(mark);
-        }
+        let result = (|| {
+            b.charge_work(4)?;
+            let parent = self.node(env)?;
+            let first = self.node(parent.skip)?;
+            let second = self.node(first.skip)?;
+            let skip = if parent.len - first.len == first.len - second.len {
+                first.skip
+            } else {
+                env
+            };
+            let len = parent.len.checked_add(1).ok_or(ResourceError::Counter)?;
+            let next = self
+                .nodes
+                .len()
+                .checked_add(1)
+                .ok_or(ResourceError::Counter)?;
+            let id = EnvId(u32::try_from(next).map_err(|_| ResourceError::Counter)?);
+            b.grow_vec(&mut self.nodes, next)?;
+            self.nodes.push(Node {
+                binding,
+                parent: env,
+                skip,
+                len,
+            });
+            Ok(id)
+        })();
         self.end(result)
     }
-    fn extend_inner(
-        &mut self,
-        env: EnvId,
-        binding: BindingId,
-        b: &mut Budget,
-    ) -> Result<EnvId, ResourceError> {
-        let old = self.root(env)?;
-        let len = old.len.checked_add(1).ok_or(ResourceError::Counter)?;
-        if usize::from(old.height) >= LEVELS {
-            return Err(ResourceError::Invariant);
-        }
-        let grows = u64::from(old.len) == 1u64 << (5 * (u32::from(old.height) + 1));
-        let height = old.height + u8::from(grows);
-        let count = usize::from(height) + 1;
-        if count > LEVELS {
-            return Err(ResourceError::Invariant);
-        }
-        let next_roots = self
-            .roots
-            .len()
-            .checked_add(1)
-            .ok_or(ResourceError::Counter)?;
-        let id = EnvId(u32::try_from(next_roots).map_err(|_| ResourceError::Counter)?);
-        let next_blocks = self
-            .blocks
-            .len()
-            .checked_add(count)
-            .ok_or(ResourceError::Counter)?;
-        if next_blocks > MISSING as usize {
-            return Err(ResourceError::Counter);
-        }
-        // Charge one bounded traversal plus all 32 entries copied/initialized per
-        // block. grow_vec additionally charges old-capacity copying and reserves
-        // old+new allocation overlap. No per-entry accounting in the loops.
-        b.charge_work(1 + 34 * count as u64)?;
-        b.grow_vec(&mut self.roots, next_roots)?;
-        b.grow_vec(&mut self.blocks, next_blocks)?;
-        b.reserve_frames(count)?;
-        let built = self.copy_path(old, binding, height, grows);
-        let cleanup = b.release_frames(count);
-        // Cleanup defects are internal and take precedence over a failed route.
-        cleanup?;
-        let node = built?;
-        // All capacities and cleanup succeeded: publish exactly one new root.
-        self.roots.push(Root { node, len, height });
-        Ok(id)
-    }
-    fn copy_path(
-        &mut self,
-        old: Root,
-        binding: BindingId,
-        height: u8,
-        grows: bool,
-    ) -> Result<u32, ResourceError> {
-        let mut path = [MISSING; LEVELS];
-        let mut node = if grows { MISSING } else { old.node };
-        for level in (0..=height).rev() {
-            path[usize::from(level)] = node;
-            if node != MISSING {
-                let block = self
-                    .blocks
-                    .get(node as usize)
-                    .ok_or(ResourceError::Invariant)?;
-                if level != 0 {
-                    let digit = ((old.len >> (u32::from(level) * 5)) & 31) as usize;
-                    node = block.0[digit];
-                }
-            }
-        }
-        let mut child = binding.0;
-        for level in 0..=height {
-            let original = path[usize::from(level)];
-            let mut block = if original == MISSING {
-                Block([MISSING; 32])
-            } else {
-                *self
-                    .blocks
-                    .get(original as usize)
-                    .ok_or(ResourceError::Invariant)?
-            };
-            if grows && level == height {
-                block.0[0] = old.node;
-            }
-            let digit = ((old.len >> (u32::from(level) * 5)) & 31) as usize;
-            block.0[digit] = child;
-            child = u32::try_from(self.blocks.len()).map_err(|_| ResourceError::Counter)?;
-            self.blocks.push(block);
-        }
-        Ok(child)
-    }
+
     pub(crate) fn retire(self, b: &mut Budget) -> Result<(), ResourceError> {
         let failure = self.failure.get();
-        let bytes = self.roots.capacity() * crate::resource::charged::bytes::<Root>()
-            + self.blocks.capacity() * crate::resource::charged::bytes::<Block>();
+        let bytes = self.nodes.capacity() * crate::resource::charged::bytes::<Node>();
         drop(self);
         b.release(bytes as u64)?;
         failure.map_or(Ok(()), Err)
     }
 }
 
-// Charged sizes (64-bit layout) of this module's stored types.
-crate::resource::charged::charged! {
-    Root => 12,
-    Block => 128,
+crate::resource::charged::charged! { Node => 16 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn random_access_preserves_branches_and_the_entire_payload() {
+        let mut env = Environment::new();
+        let mut b = Budget::new();
+        let mut path = vec![EnvId::EMPTY];
+        for i in 0..=65536u32 {
+            let parent = *path.last().unwrap();
+            let next = env.extend(parent, BindingId(i), &mut b).unwrap();
+            path.push(next);
+            if i < 256 || (i + 1).is_power_of_two() || i.is_power_of_two() {
+                let other = env.extend(parent, BindingId(u32::MAX), &mut b).unwrap();
+                assert_eq!(env.len(next).unwrap(), i + 1);
+                assert_eq!(env.lookup(other, 0, &mut b).unwrap().0, u32::MAX);
+                for j in 0..=i {
+                    assert_eq!(env.lookup(next, j, &mut b).unwrap().0, i - j);
+                    if j > 0 {
+                        assert_eq!(env.lookup(other, j, &mut b).unwrap().0, i - j);
+                    }
+                }
+            }
+        }
+        for (length, id) in path.into_iter().enumerate().skip(1) {
+            let length = length as u32;
+            for j in [
+                0,
+                length / 2,
+                length - 1,
+                length.wrapping_mul(0x9e3779b9) % length,
+            ] {
+                let mut cost = 0u64;
+                let value = env
+                    .find(id, j, |n| {
+                        cost += n;
+                        Ok(())
+                    })
+                    .unwrap();
+                assert_eq!(value.0, length - 1 - j);
+                assert!(cost <= 6 * u64::from(length.ilog2() + 1));
+            }
+        }
+        env.retire(&mut b).unwrap();
+        assert_eq!(b.snapshot().live_capacity_bytes, 0);
+    }
+
+    #[test]
+    fn failure_is_sticky_and_cleanup_releases_nodes() {
+        let mut env = Environment::new();
+        let mut b = Budget::new();
+        let one = env.extend(EnvId::EMPTY, BindingId(1), &mut b).unwrap();
+        assert!(matches!(
+            env.lookup(one, 1, &mut b),
+            Err(ResourceError::Invariant)
+        ));
+        assert!(env.lookup(one, 0, &mut b).is_err());
+        assert!(env.retire(&mut b).is_err());
+        assert_eq!(b.snapshot().live_capacity_bytes, 0);
+    }
 }

@@ -40,10 +40,10 @@ pub(super) struct Machine {
 }
 #[cfg(not(feature = "introspection"))]
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(size_of::<Machine>() == 192);
+const _: () = assert!(size_of::<Machine>() == 168);
 #[cfg(feature = "introspection")]
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(size_of::<Machine>() == 208);
+const _: () = assert!(size_of::<Machine>() == 184);
 
 impl Machine {
     pub(super) fn new(
