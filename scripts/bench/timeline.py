@@ -1,4 +1,4 @@
-"""Record the scheduler events for a fresh Arena run or a Windows proof."""
+"""Record one fresh Arena run under perf, then build an offline proof timeline."""
 import argparse
 import json
 import os
@@ -72,9 +72,47 @@ def record_windows(directory, args):
     collect.save(directory / "windows.json", info)
 
 
+def compare(left, right):
+    """Compare two diagnostic captures without treating samples as replicates."""
+    def load(directory):
+        def read(name):
+            return json.loads((directory / name).read_text())
+        stats = read("summary.json")
+        if (directory / "windows.json").exists():
+            report = read("windows.json")
+            workload = report["input_sha256"], report["report"]["outcome"]
+        else:
+            report = read("arena.json")
+            workload = (report["arena"], read("cores.json"),
+                        sorted((r["name"], r["outcome"]) for r in report["results"]))
+        if report["checker_sha256"] != stats["binary"]:
+            raise ValueError("stale timeline summary")
+        return stats, workload
+    a, expected = load(left)
+    b, actual = load(right)
+    if expected != actual or a["by_cpu_s"].keys() != b["by_cpu_s"].keys():
+        raise ValueError("different inputs, outcomes or CPUs")
+    print("Diagnostic seconds                   before       after       delta")
+
+    def line(label, x, y):
+        print(f"{label:<32} {x:10.3f}  {y:10.3f}  {y-x:+10.3f}")
+
+    for key in ("wall_s", "scheduled_s", "capacity_gap_s", "gap_with_ready_s", "full_core_gap_s"):
+        line(key, a[key], b[key])
+    if a["source"] == "Linux perf":
+        for active in (False, True):
+            line("gap with teams" if active else "gap outside worker teams",
+                 *(sum(r["gap_s"] for r in d["team_windows"] if bool(r["teams"]) == active)
+                   for d in (a, b)))
+        tails = [{r["name"]: r["last_two_finishes_apart_s"] for r in d["largest_exports"]
+                  if "last_two_finishes_apart_s" in r} for d in (a, b)]
+        for name in sorted(tails[0].keys() & tails[1].keys()):
+            line("last finish gap · " + name, tails[0][name], tails[1][name])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["record", "record-windows"])
+    parser.add_argument("action", choices=["record", "record-windows", "render", "compare"])
     parser.add_argument("directory", type=Path)
     parser.add_argument("options", nargs=argparse.REMAINDER, help="arena.py options for record")
     args = parser.parse_args()
@@ -82,6 +120,15 @@ def main():
         record(args.directory, args.options)
     elif args.action == "record-windows":
         record_windows(args.directory, args.options)
+    elif args.action == "compare":
+        if len(args.options) != 1:
+            parser.error("compare needs two rendered directories")
+        compare(args.directory, Path(args.options[0]))
+    elif args.options:
+        parser.error("render takes only the recording directory")
+    else:
+        from prooftrace import render
+        render(args.directory)
 
 
 if __name__ == "__main__":

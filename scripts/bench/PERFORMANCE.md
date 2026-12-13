@@ -4,7 +4,7 @@ Kefir's target is **under 60 seconds from starting fresh checks of all 278 Arena
 
 ## Run one investigation
 
-Start with a slow verified result. Work backwards from the finish and forwards from the input until both accounts meet at the same operation. Then change one cause and check the whole chain.
+Start with a slow verified result. Capture a [proof timeline](README.md#proof-timelines) on the same workload. Rank the intervals by unoccupied CPU time and identify the work still running at the last join. Work backwards from the finish and forwards from the input until both accounts meet at the same operation. Then change one cause, capture a second timeline and compare the same boundaries. Confirm the finish in separate untraced pairs.
 
 | Step | Evidence to bring back | What would change the next step? |
 | --- | --- | --- |

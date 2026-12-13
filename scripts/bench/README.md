@@ -545,9 +545,10 @@ Start each performance investigation with a fresh scheduler trace. Repeat it for
 python3 -B scripts/bench/timeline.py record target/proof-before \
   --checker target/pgo/kefir --exports target/arena-corpus/exports \
   --results target/arena-corpus/results.json --allow-accounting-changes
+python3 -B scripts/bench/timeline.py render target/proof-before
 ```
 
-Use a fresh directory for each capture. Append `--case std` to the recording command for a short check. The command accepts the single-run options from [arena.py](arena.py), including repeated `--allocator-env` options. It records just that command and its descendants. Linux perf needs permission to sample context switches and the user CPU clock. Keep symbols in the optimized executable and leave it in place until symbolization finishes. Kernel symbol restrictions can hide wait sites. Keep raw traces local, as they can include paths and addresses.
+Use a fresh directory for each capture. Append `--case std` to the recording command for a short check. The command accepts the single-run options from [arena.py](arena.py), including repeated `--allocator-env` options. It records just that command and its descendants. Linux perf needs permission to sample context switches and the user CPU clock. Keep symbols in the optimized executable and leave it in place until rendering finishes. Kernel symbol restrictions can hide wait sites. Keep raw traces local, as they can include paths and addresses.
 
 ### Windows
 
@@ -556,9 +557,21 @@ Compile a separate diagnostic collector in an x64 developer prompt with ETW and 
 ```bat
 cl /nologo /O2 /std:c++17 /EHsc /DKEFIR_TIMELINE /Fe:timeline.exe scripts\bench\windows\instructions.cpp advapi32.lib ole32.lib
 py -3 -B scripts\bench\timeline.py record-windows target\proof-win --collector timeline.exe --checker "%CHECKER%" --input "%PROOF%" --expected accept
+py -3 -B scripts\bench\timeline.py render target\proof-win
 ```
 
 This is a single-pass check with all declared axioms allowed. The collector checks for lost events and caps event payload at 128 MiB before writing only the target's records. Its additional storage makes it suitable for a focused reproduction. Keep the ordinary collector for multi-hour runs. The platform checks and instruction counter selection are those of the [Zen 3 comparison](#zen-3-comparison).
+
+### Read the result
+
+Open `timeline.html` locally. No server or external assets are needed. Keep `summary.json` with the experiment. The ranked worker windows group the gaps between team changes. Use `python3 -B scripts/bench/timeline.py compare target/proof-before target/proof-after` for side-by-side totals and the interval between the last two worker finishes in each large export. The comparison checks that both traces cover the same workload and CPU set. Compare the scheduled seconds to OS CPU service when available. Clock boundaries, interrupts and sampling affect this cross-check.
+
+1. In the overview, **look for a gap on all siblings of a core**. Each CPU lane shows scheduled checker threads. Colors identify exports. A blank may contain other system activity. The gap buttons jump to the five longest uncovered physical-core intervals in the current selection. Drag to zoom, wheel to change scale, hover for evidence and double-click to reset the range.
+2. Select an export to see its threads. Follow the last finishing worker backwards. Compare the start of worker service, the last two finishes, actual CPU service per worker and elapsed time in the file. The Linux labels follow the process, the checker thread it starts and that thread's children. They describe ancestry. The CPU sample rows show locations observed during user-mode sampling, grouped by the first visible Kefir symbol in each stack. The samples can miss inlined and short operations.
+3. Distinguish **preemption, blocking and missing work**. Linux preemption marks a ready thread. On a voluntary switch, the kernel call chain can identify a futex, page wait or timer. Its interval ends at dispatch, so it includes any delay after wakeup. A read syscall alone does not establish an I/O wait. Windows can split the off-CPU interval at a ReadyThread event. Unattributed waits remain visible. A long join on a coordinator can overlap useful service on every worker.
+4. `capacity_gap_s` counts unoccupied logical CPU-seconds. `gap_with_ready_s` integrates the smaller of unoccupied lanes and observed ready threads at each instant. They may have different priorities or eligibility. `full_core_gap_s` counts a physical core only while **all** its logical CPUs lack checker work. Thread-seconds can overlap. None of these sums is a wall-time prediction. Change one scheduling decision, repeat the trace and check both the gap and the verified finish.
+
+The layout follows [Nsight Systems](https://docs.nvidia.com/nsight-systems/UserGuide/index.html) in lining up work queues and CPU activity on one time axis. The distinction between waking up and actually running follows [Perfetto's scheduling analysis](https://perfetto.dev/docs/data-sources/cpu-scheduling). The event sources are [Linux perf scheduling records](https://man7.org/linux/man-pages/man2/perf_event_open.2.html), [ETW CSwitch](https://learn.microsoft.com/en-us/windows/win32/etw/cswitch) and [ETW ReadyThread](https://learn.microsoft.com/en-us/windows/win32/etw/readythread).
 
 ### Check collection cost
 

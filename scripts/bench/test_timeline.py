@@ -1,0 +1,103 @@
+"""Known scheduler sequences for the Linux and ETW timelines."""
+from io import StringIO
+import unittest
+
+from prooftrace import Trace, linux, summarize, wait_reason, windows
+
+
+class Timeline(unittest.TestCase):
+    def setUp(self):
+        self.report = dict(elapsed_seconds=1, checker_sha256="image", results=[
+            dict(pid=8, start_seconds=0, seconds=1, name="proof"),
+        ])
+        self.cores = [["core0", [0, 4]], ["core1", [1]]]
+        self.raw = """\
+      8/8       [004] 900.000000000: PERF_RECORD_COMM exec: kefir:8/8
+      8/8       [004] 900.100000000: PERF_RECORD_FORK(8:9):(8:8)
+      8/9       [000] 900.110000000: PERF_RECORD_SWITCH IN
+      8/8       [004] 900.190000000: context-switches/period=1/:
+\tffffffff82a00000 schedule
+\tffffffff82b00000 futex_do_wait
+
+      8/8       [004] 900.200000000: PERF_RECORD_SWITCH OUT
+      7/7       [004] 900.200000000: PERF_RECORD_COMM exec: unrelated:7/7
+      8/9       [000] 900.250000000: cpu-clock/period=10000000/u:
+\t00000000000a0000 kefir::check::environment::kernel::defeq::compare
+      8/9       [000] 900.300000000: PERF_RECORD_SWITCH OUT preempt
+      8/9       [001] 900.400000000: PERF_RECORD_SWITCH IN
+      8/9       [001] 900.800000000: PERF_RECORD_EXIT(8:9):(7:7)
+      8/8       [000] 900.900000000: PERF_RECORD_SWITCH IN
+      8/8       [000] 901.000000000: PERF_RECORD_EXIT(8:8):(7:7)
+"""
+
+    def decode(self, raw):
+        return linux(Trace(self.report, self.cores, "Linux"), 900, StringIO(raw)).data()
+
+    def test_migration_smt_overlap_and_gap(self):
+        data = self.decode(self.raw)
+        self.assertEqual(data["threads"], [[0, 8, "Process"], [0, 9, "Checker"]])
+        self.assertEqual(data["samples"][0][:4], [250000, 1, 0, "Compare"])
+        stats = summarize(data)
+        self.assertEqual(stats["by_cpu_s"], {0: .29, 1: .4, 4: .2})
+        self.assertEqual(stats["time_at_concurrency_s"], {0: .2, 1: .71, 2: .09})
+        self.assertEqual(stats["thread_seconds"]["Process"]["sync"], .7)
+        self.assertEqual(stats["thread_seconds"]["Checker"]["ready"], .1)
+        self.assertEqual(stats["capacity_gap_s"], 2.11)
+        self.assertEqual(stats["full_core_gap_s"], 1.2)
+        self.assertEqual(stats["gap_with_ready_s"], .1)
+
+    def test_worker_windows_preserve_total_gap_and_overlap(self):
+        trace = Trace(self.report, self.cores, "Linux perf")
+        trace.cases.append(dict(pid=11, start_seconds=.3, seconds=.7, name="other"))
+        trace.threads = [[0, 9, "Worker"], [0, 10, "Worker"], [1, 12, "Worker"]]
+        trace.span(0, 100000, 500000, 0)
+        trace.span(1, 200000, 700000, 1)
+        trace.span(2, 300000, 900000, 4)
+        stats = summarize(trace.data())
+        rows = stats["team_windows"]
+        self.assertEqual([r["teams"] for r in rows],
+                         [[], ["proof"], ["other", "proof"], ["other"], []])
+        self.assertAlmostEqual(sum(r["gap_s"] for r in rows), stats["capacity_gap_s"])
+        self.assertEqual(stats["largest_exports"][0]["last_two_finishes_apart_s"], .2)
+
+    def test_wait_evidence(self):
+        for symbol, kind in (("io_schedule", "io"), ("futex_wait", "sync"),
+                             ("do_nanosleep", "timer"), ("schedule", "wait"),
+                             ("__x64_sys_read", "wait")):
+            self.assertEqual(wait_reason(["schedule", symbol])[0], kind)
+        self.assertEqual(wait_reason([])[0], "wait")
+
+    def test_reject_incomplete_or_ambiguous_capture(self):
+        for broken in (self.raw + "PERF_RECORD_LOST 1\n", self.raw.rsplit("8/8", 1)[0],
+                       self.raw.replace("8/9       [001] 900.800", "8/9       [000] 900.800"),
+                       self.raw.replace("8/9       [000]", "8/9       [004]"),
+                       self.raw.replace("PERF_RECORD_SWITCH IN", "other")):
+            with self.assertRaises(ValueError):
+                summarize(self.decode(broken))
+
+    def test_windows_wakeup_separates_ready_delay(self):
+        info = dict(name="proof", checker_sha256="image", target=[30, 100, 1100], switches=3)
+        raw = """\
+QPC 1000
+C 0 3
+P 30 100 1100
+I 100 42 0 0 0
+O 200 42 0 5 29
+R 300 42 3 0 0
+I 450 42 3 0 0
+O 500 42 3 5 9
+I 750 42 0 0 0
+O 1100 42 0 4 0
+complete
+"""
+        stats = summarize(windows(info, StringIO(raw)).data())
+        self.assertEqual(stats["thread_seconds"]["Thread"],
+                         dict(run=.5, sync=.1, ready=.15, io=.25))
+        for broken in (raw.replace("complete", ""), raw.replace("P 30", "P 31"),
+                       raw.replace("O 500 42 3", "O 500 42 0")):
+            with self.assertRaises(ValueError):
+                windows(info, StringIO(broken))
+
+
+if __name__ == "__main__":
+    unittest.main()
