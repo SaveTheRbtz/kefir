@@ -537,6 +537,8 @@ atomic lookup already uses relaxed ordering.
 
 ## Proof timelines
 
+The [worked examples](PERFORMANCE-TIMELINE.md) trace an early gap to the export queue and a late one to proof scheduling. They include the separate timing and counter runs used to decide whether to change either policy.
+
 Start each performance investigation with a fresh scheduler trace. Repeat it for the proposed change. Use the same checker, input set, worker policy and allocator as the ordinary measurement. Measure the primary endpoint again without recording. The tracer consumes CPU and the act of recording can change scheduling.
 
 ### Linux
