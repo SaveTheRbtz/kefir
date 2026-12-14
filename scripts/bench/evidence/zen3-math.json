@@ -1,0 +1,466 @@
+{
+  "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+  "original": "1f97d53babb48aca46f3d17bd309da23c978d17e",
+  "current": "0d6f6db47aae8e2c0563baeb70cf03c000e8a647",
+  "images": {
+    "1BF0D42C66705B4C2ED459B943770EC77923B09D26520435A4FDE53C40E43AEB": {
+      "source_manifest_id": "907dbe8c9d2a",
+      "rust": "rustc 1.95.0 (59807616e 2026-04-14)\nbinary: rustc\ncommit-hash: 59807616e1fa2540724bfbac14d7976d7e4a3860\ncommit-date: 2026-04-14\nhost: x86_64-pc-windows-msvc\nrelease: 1.95.0\nLLVM version: 22.1.2",
+      "target": "x86_64-pc-windows-msvc",
+      "cpu": "znver3",
+      "opt_level": 3,
+      "lto": "fat",
+      "codegen_units": 1,
+      "overflow_checks": true,
+      "features": [
+        "short-graph-hash",
+        "large-graph-cache"
+      ],
+      "allocator": "Windows system",
+      "training_sha256": "E4CE3B361E22007ECB14E9AC184EFB8D8E17E717BFA2EA10CCE303001BE3C353",
+      "invalid_sha256": "115301A341FE8D0423BF529C16B4C6BFDA107EE127027974B9E3224A67B1C7B5",
+      "mode": "pgo",
+      "profiler_flush": "training driver",
+      "profile_sha256": "F32D27AABCBFB5836DE9D49A4CF29C72A3CA21758A11D327D610509A0179DEA2",
+      "source_archive_sha256": "09BF4203ADA9D22BDDEEDB654F04ACF0D837DC8D7442712E0600D881E073CAC2",
+      "sha256": "1BF0D42C66705B4C2ED459B943770EC77923B09D26520435A4FDE53C40E43AEB",
+      "revision": "0d6f6db47aae8e2c0563baeb70cf03c000e8a647",
+      "source": "907dbe8c9d2abff0eb243dfbd3a51a012adc3e3770b45921818150c985ae5251",
+      "budget": 16
+    },
+    "3A9EA3C540BB965A59BE6E0AC93A06E2D9BB7041613BBBB202AC06D425817206": {
+      "source_manifest_id": "77a893635d4a",
+      "rust": "rustc 1.95.0 (59807616e 2026-04-14)\nbinary: rustc\ncommit-hash: 59807616e1fa2540724bfbac14d7976d7e4a3860\ncommit-date: 2026-04-14\nhost: x86_64-pc-windows-msvc\nrelease: 1.95.0\nLLVM version: 22.1.2",
+      "target": "x86_64-pc-windows-msvc",
+      "cpu": "znver3",
+      "opt_level": 3,
+      "lto": "fat",
+      "codegen_units": 1,
+      "overflow_checks": true,
+      "features": [],
+      "allocator": "Windows system",
+      "training_sha256": "E4CE3B361E22007ECB14E9AC184EFB8D8E17E717BFA2EA10CCE303001BE3C353",
+      "invalid_sha256": "115301A341FE8D0423BF529C16B4C6BFDA107EE127027974B9E3224A67B1C7B5",
+      "mode": "pgo",
+      "profiler_flush": "training driver",
+      "profile_sha256": "DA4ED2B9A2FD7C8032E1ADA289E0BC2BA1A33F3622C5FFF6FA335A7EA22BAA5A",
+      "source_archive_sha256": "6D0A17B54A3949D5110063BE8D2A94BABE705FBA5C5FB6B0A6824BE5FBFEEDFC",
+      "sha256": "3A9EA3C540BB965A59BE6E0AC93A06E2D9BB7041613BBBB202AC06D425817206",
+      "revision": "1f97d53babb48aca46f3d17bd309da23c978d17e",
+      "source": "77a893635d4a7b9486f5815debc6c8aca66f910746f710ec43af057f93eb60fb",
+      "budget": 16
+    }
+  },
+  "inputs": {
+    "ExtendedRiemannHypothesis": "496f3f5c8d6c1e6eabbbbdccc66b1eeece90d519477a00db25fe74515adb46ea"
+  },
+  "bytes": {
+    "ExtendedRiemannHypothesis": 1409299652
+  },
+  "trials": [
+    {
+      "utc": "2026-12-14T21:09:29.993894+00:00",
+      "seconds": 57.45468660000188,
+      "peak": 618471424,
+      "sampled_peak": 600797184,
+      "median": 281726976,
+      "samples": 1149,
+      "period": 0.05,
+      "max_gap": 0.06599829999322537,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms"
+      ],
+      "resource_profile": "sha256:071e4734f38fcfc62fa4b35684892a3b7f0289453ea88a149c481f8409a05ecc",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "133156",
+        "accounting": {
+          "input_bytes": "1409299652",
+          "records": "25802350",
+          "work_charged": "31747982055951",
+          "peak_live_capacity_bytes": "897485313"
+        }
+      },
+      "mismatches": [],
+      "instructions": 386782322611,
+      "switches": 11389,
+      "threads": 5,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "ExtendedRiemannHypothesis",
+      "input": "496f3f5c8d6c1e6eabbbbdccc66b1eeece90d519477a00db25fe74515adb46ea",
+      "size": 1409299652,
+      "budget": 16,
+      "block": 0,
+      "revision": "1f97d53babb48aca46f3d17bd309da23c978d17e",
+      "binary": "3A9EA3C540BB965A59BE6E0AC93A06E2D9BB7041613BBBB202AC06D425817206",
+      "source": "77a893635d4a7b9486f5815debc6c8aca66f910746f710ec43af057f93eb60fb",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/ExtendedRiemannHypothesis.json"
+    },
+    {
+      "utc": "2026-12-14T21:10:27.503616+00:00",
+      "seconds": 57.7602104999969,
+      "peak": 618815488,
+      "sampled_peak": 587235328,
+      "median": 282099712.0,
+      "samples": 1156,
+      "period": 0.05,
+      "max_gap": 0.064033799993922,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms"
+      ],
+      "resource_profile": "sha256:071e4734f38fcfc62fa4b35684892a3b7f0289453ea88a149c481f8409a05ecc",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "133156",
+        "accounting": {
+          "input_bytes": "1409299652",
+          "records": "25802350",
+          "work_charged": "31747982055951",
+          "peak_live_capacity_bytes": "897485313"
+        }
+      },
+      "mismatches": [],
+      "instructions": 387565036042,
+      "switches": 20,
+      "threads": 5,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "ExtendedRiemannHypothesis",
+      "input": "496f3f5c8d6c1e6eabbbbdccc66b1eeece90d519477a00db25fe74515adb46ea",
+      "size": 1409299652,
+      "budget": 16,
+      "block": 1,
+      "revision": "1f97d53babb48aca46f3d17bd309da23c978d17e",
+      "binary": "3A9EA3C540BB965A59BE6E0AC93A06E2D9BB7041613BBBB202AC06D425817206",
+      "source": "77a893635d4a7b9486f5815debc6c8aca66f910746f710ec43af057f93eb60fb",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/ExtendedRiemannHypothesis.json"
+    },
+    {
+      "utc": "2026-12-14T21:11:31.373444+00:00",
+      "seconds": 55.57669840000017,
+      "peak": 619405312,
+      "sampled_peak": 589942784,
+      "median": 283080704.0,
+      "samples": 1112,
+      "period": 0.05,
+      "max_gap": 0.06404789999942295,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms"
+      ],
+      "resource_profile": "sha256:071e4734f38fcfc62fa4b35684892a3b7f0289453ea88a149c481f8409a05ecc",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "133156",
+        "accounting": {
+          "input_bytes": "1409299652",
+          "records": "25802350",
+          "work_charged": "31747982055951",
+          "peak_live_capacity_bytes": "897485313"
+        }
+      },
+      "mismatches": [],
+      "instructions": 387289390383,
+      "switches": 23,
+      "threads": 5,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "ExtendedRiemannHypothesis",
+      "input": "496f3f5c8d6c1e6eabbbbdccc66b1eeece90d519477a00db25fe74515adb46ea",
+      "size": 1409299652,
+      "budget": 16,
+      "block": 2,
+      "revision": "1f97d53babb48aca46f3d17bd309da23c978d17e",
+      "binary": "3A9EA3C540BB965A59BE6E0AC93A06E2D9BB7041613BBBB202AC06D425817206",
+      "source": "77a893635d4a7b9486f5815debc6c8aca66f910746f710ec43af057f93eb60fb",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/ExtendedRiemannHypothesis.json"
+    },
+    {
+      "utc": "2026-12-14T21:12:39.144758+00:00",
+      "seconds": 55.46571449999465,
+      "peak": 619433984,
+      "sampled_peak": 600576000,
+      "median": 285931520.0,
+      "samples": 1110,
+      "period": 0.05,
+      "max_gap": 0.06403750000026776,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms"
+      ],
+      "resource_profile": "sha256:071e4734f38fcfc62fa4b35684892a3b7f0289453ea88a149c481f8409a05ecc",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "133156",
+        "accounting": {
+          "input_bytes": "1409299652",
+          "records": "25802350",
+          "work_charged": "31747982055951",
+          "peak_live_capacity_bytes": "897485313"
+        }
+      },
+      "mismatches": [],
+      "instructions": 387476353453,
+      "switches": 48,
+      "threads": 5,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "ExtendedRiemannHypothesis",
+      "input": "496f3f5c8d6c1e6eabbbbdccc66b1eeece90d519477a00db25fe74515adb46ea",
+      "size": 1409299652,
+      "budget": 16,
+      "block": 3,
+      "revision": "1f97d53babb48aca46f3d17bd309da23c978d17e",
+      "binary": "3A9EA3C540BB965A59BE6E0AC93A06E2D9BB7041613BBBB202AC06D425817206",
+      "source": "77a893635d4a7b9486f5815debc6c8aca66f910746f710ec43af057f93eb60fb",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/ExtendedRiemannHypothesis.json"
+    },
+    {
+      "utc": "2026-12-14T21:09:23.926357+00:00",
+      "seconds": 6.010874999999942,
+      "peak": 4500258816,
+      "sampled_peak": 4450451456,
+      "median": 1092943872,
+      "samples": 121,
+      "period": 0.05,
+      "max_gap": 0.06816299999627518,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--single-pass"
+      ],
+      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "133156",
+        "accounting": {
+          "input_bytes": "1409299652",
+          "records": "25802350",
+          "work_charged": "1648257462674",
+          "peak_live_capacity_bytes": "7780363505"
+        }
+      },
+      "mismatches": [],
+      "instructions": 169193528394,
+      "switches": 26244,
+      "threads": 29,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "ExtendedRiemannHypothesis",
+      "input": "496f3f5c8d6c1e6eabbbbdccc66b1eeece90d519477a00db25fe74515adb46ea",
+      "size": 1409299652,
+      "budget": 16,
+      "block": 0,
+      "revision": "0d6f6db47aae8e2c0563baeb70cf03c000e8a647",
+      "binary": "1BF0D42C66705B4C2ED459B943770EC77923B09D26520435A4FDE53C40E43AEB",
+      "source": "907dbe8c9d2abff0eb243dfbd3a51a012adc3e3770b45921818150c985ae5251",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/ExtendedRiemannHypothesis.json"
+    },
+    {
+      "utc": "2026-12-14T21:11:25.324776+00:00",
+      "seconds": 5.99087850000069,
+      "peak": 4479381504,
+      "sampled_peak": 4466946048,
+      "median": 1152753664.0,
+      "samples": 120,
+      "period": 0.05,
+      "max_gap": 0.06872859999566572,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--single-pass"
+      ],
+      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "133156",
+        "accounting": {
+          "input_bytes": "1409299652",
+          "records": "25802350",
+          "work_charged": "1648257462674",
+          "peak_live_capacity_bytes": "7780363505"
+        }
+      },
+      "mismatches": [],
+      "instructions": 169442300156,
+      "switches": 16440,
+      "threads": 29,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "ExtendedRiemannHypothesis",
+      "input": "496f3f5c8d6c1e6eabbbbdccc66b1eeece90d519477a00db25fe74515adb46ea",
+      "size": 1409299652,
+      "budget": 16,
+      "block": 1,
+      "revision": "0d6f6db47aae8e2c0563baeb70cf03c000e8a647",
+      "binary": "1BF0D42C66705B4C2ED459B943770EC77923B09D26520435A4FDE53C40E43AEB",
+      "source": "907dbe8c9d2abff0eb243dfbd3a51a012adc3e3770b45921818150c985ae5251",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/ExtendedRiemannHypothesis.json"
+    },
+    {
+      "utc": "2026-12-14T21:12:27.004332+00:00",
+      "seconds": 5.926389299995208,
+      "peak": 4483375104,
+      "sampled_peak": 4437815296,
+      "median": 1113493504,
+      "samples": 119,
+      "period": 0.05,
+      "max_gap": 0.07130699999834178,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--single-pass"
+      ],
+      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "133156",
+        "accounting": {
+          "input_bytes": "1409299652",
+          "records": "25802350",
+          "work_charged": "1648257462674",
+          "peak_live_capacity_bytes": "7780363505"
+        }
+      },
+      "mismatches": [],
+      "instructions": 169423418421,
+      "switches": 14974,
+      "threads": 29,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "ExtendedRiemannHypothesis",
+      "input": "496f3f5c8d6c1e6eabbbbdccc66b1eeece90d519477a00db25fe74515adb46ea",
+      "size": 1409299652,
+      "budget": 16,
+      "block": 2,
+      "revision": "0d6f6db47aae8e2c0563baeb70cf03c000e8a647",
+      "binary": "1BF0D42C66705B4C2ED459B943770EC77923B09D26520435A4FDE53C40E43AEB",
+      "source": "907dbe8c9d2abff0eb243dfbd3a51a012adc3e3770b45921818150c985ae5251",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/ExtendedRiemannHypothesis.json"
+    },
+    {
+      "utc": "2026-12-14T21:12:32.985100+00:00",
+      "seconds": 6.100814800003718,
+      "peak": 4460068864,
+      "sampled_peak": 4433707008,
+      "median": 1136015360.0,
+      "samples": 122,
+      "period": 0.05,
+      "max_gap": 0.07619820000400068,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--single-pass"
+      ],
+      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "133156",
+        "accounting": {
+          "input_bytes": "1409299652",
+          "records": "25802350",
+          "work_charged": "1648257462674",
+          "peak_live_capacity_bytes": "7780363505"
+        }
+      },
+      "mismatches": [],
+      "instructions": 169398032408,
+      "switches": 20083,
+      "threads": 29,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "ExtendedRiemannHypothesis",
+      "input": "496f3f5c8d6c1e6eabbbbdccc66b1eeece90d519477a00db25fe74515adb46ea",
+      "size": 1409299652,
+      "budget": 16,
+      "block": 3,
+      "revision": "0d6f6db47aae8e2c0563baeb70cf03c000e8a647",
+      "binary": "1BF0D42C66705B4C2ED459B943770EC77923B09D26520435A4FDE53C40E43AEB",
+      "source": "907dbe8c9d2abff0eb243dfbd3a51a012adc3e3770b45921818150c985ae5251",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/ExtendedRiemannHypothesis.json"
+    }
+  ]
+}

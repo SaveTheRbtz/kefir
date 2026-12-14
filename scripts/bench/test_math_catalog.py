@@ -38,3 +38,65 @@ class MathInventory(unittest.TestCase):
                 self.assertGreater(spec["compressed_bytes"], 0)
                 self.assertTrue(spec["url"].startswith("https://math.mit.edu/~drew/"))
                 self.assertTrue(spec["url"].endswith("/" + name + ".solution.ndjson.zst"))
+
+
+class MathResults(unittest.TestCase):
+    def setUp(self):
+        import zen3
+        from test_zen3 import fixture
+
+        self.zen3 = zen3
+        folder = Path(__file__).parent / "windows"
+        self.published = json.loads((folder / "published.json").read_bytes())
+        self.jobs = math_cases.names(folder / "jobs.csv")
+        self.data = fixture("ns")
+        self.data.update(corpus=math_cases.REVISION, inputs={}, bytes={})
+        self.trial = self.data["trials"].pop()
+        self.data["images"]["B"] = dict(self.data["images"]["A"], revision=self.data["current"],
+                                        features=["short-graph-hash", "large-graph-cache"])
+
+    def add(self, name, block, arm, wall, outcome="accept"):
+        digest = self.data["inputs"][name] = self.published[name]["sha256"]
+        size = self.data["bytes"][name] = 200
+        opts = self.trial["options"] + (["--single-pass"] if arm == "B" else [])
+        report = dict(outcome=outcome, code="checked" if outcome == "accept" else "resource.storage",
+                      accounting={"input_bytes": str(size)}, checked_declarations="7")
+        self.data["trials"].append(dict(
+            self.trial, task=name, config=self.jobs[name]["config"], input=digest, size=size,
+            corpus=math_cases.REVISION, revision=self.data["images"][arm]["revision"], binary=arm,
+            block=block, seconds=wall, matched=1, outcomes={outcome: 1}, options=opts, report=report))
+
+    def test_count_matched_exports_once_per_pass(self):
+        for name, wall in (("ExtendedRiemannHypothesis", 30), ("HeckeArtin", 10), ("ZagierMZV", 20)):
+            for arm in "AB":
+                self.add(name, 0, arm, wall)
+        self.add("HeckeArtin", 1, "A", 300)
+        self.add("FourExponentials", 0, "A", 400)
+        self.add("SharpHigherABC", 0, "A", 1, "decline")
+        self.add("SharpHigherABC", 0, "B", 3)
+        rows = self.zen3.math_rows(self.data)
+        self.assertIn("ERH | 1f97d53 | accept | 1 | 30.0", rows[0])
+        for row in rows[-2:]:
+            self.assertIn("2/453 paired, 1 excluded | 1 | 15.0", row)
+        for arm in "AB":
+            for name in ("HeckeArtin", "ZagierMZV"):
+                if (arm, name) != ("A", "HeckeArtin"):
+                    self.add(name, 1, arm, 20)
+        self.assertIn("2/453 paired, 1 excluded | 2 | 17.5 ±", self.zen3.math_rows(self.data)[-1])
+
+    def test_reject_changed_input_or_different_checks(self):
+        from copy import deepcopy
+        name = "ExtendedRiemannHypothesis"
+        for arm in "AB":
+            self.add(name, 0, arm, 20)
+        for change in ({"size": 201}, {"corpus": "wrong"}, {"config": self.jobs["Schanuel"]["config"]},
+                       {"report": dict(self.data["trials"][0]["report"], checked_declarations="6")}):
+            data = deepcopy(self.data)
+            data["trials"][-1].update(change)
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.zen3.math_rows(data)
+        self.data["inputs"][name] = "a" * 64
+        for r in self.data["trials"]:
+            r["input"] = "a" * 64
+        with self.assertRaisesRegex(ValueError, "published solution"):
+            self.zen3.math_rows(self.data)

@@ -740,6 +740,41 @@ The other revision can still run. A timeout is a lower bound, never a verdict
 or a sample in a mean. The snapshot keeps earlier completed observations
 separate. The memory safety stop still interrupts the experiment.
 
+### OpenAI math
+
+Count one fresh solution export per [Comparator configuration](windows/jobs.csv).
+The [pinned release](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean)
+has 456 configurations in 449 solution modules. Two configurations name
+the same theorem. The catalog keeps both and includes the nested Hodge
+challenge and the one additional definition. Regenerate it from an upstream
+checkout with `python3 scripts/bench/windows/math_catalog.py CHECKOUT -o jobs.csv`.
+
+Report OpenAI's [ERH](https://math.mit.edu/~drew/erh/),
+[classical abc](https://math.mit.edu/~drew/abc/) and
+[Schanuel](https://math.mit.edu/~drew/schanuel/) separately. ERH includes
+the RH, GRH and ERH targets together. The older [Alpöge GRH
+benchmark](https://math.mit.edu/~drew/grh/) has different inputs and a
+different budget. Each OpenAI check has a 16 GiB managed limit.
+Acceptance means Kefir checked the exported solution under the stated
+axiom policy. The benchmark does not run Comparator's statement comparison.
+
+Use the same optimized fork and standard images as for NS. Across the three
+major cases, run four pairs each in current/fork, fork/current, fork/current,
+current/fork order. Track the other 453 cases by configuration. The README
+shows the mean per export of each metric over the common accepted set,
+including each export's own OS peak and sampled median. A pass includes
+one check of every member on both builds. Only repeated complete passes
+provide an interval. An unpaired input waits for its second result. Paired
+declines or rejections count as exclusions and stay in the
+[run records](evidence/zen3-math.json).
+
+Copy only `images.json` and `runs/*.json` from the math run directory to
+a local directory. Run `python3 scripts/bench/windows/math_snapshot.py DIRECTORY SNAPSHOT`
+then `python3 scripts/bench/zen3.py --write --import-math SNAPSHOT`.
+Supply the whole series as it grows. The importer checks the published
+solution hashes, refuses a changed or missing run from the same build,
+and keeps the existing Arena, NS and GRH results.
+
 ### What to compare
 
 - Use the Ryzen 9 5900X on Windows, with all 24 logical CPUs available. Give

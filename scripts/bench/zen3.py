@@ -8,14 +8,17 @@ import json
 from math import isfinite
 from pathlib import Path
 import re
+from statistics import mean
 
 from variation import sample
+from windows import math_cases
 
 ROOT = Path(__file__).resolve().parents[2]
 EVIDENCE = Path("scripts/bench/evidence/zen3.json")
+MATH = Path("scripts/bench/evidence/zen3-math.json")
 START = "<!-- zen3:start -->"
 END = "<!-- zen3:end -->"
-FORK = "1f97d53babb48aca46f3d17bd309da23c978d17e"
+FORK = math_cases.FORK
 TASKS = {"arena": "Arena", "ns": "NS", "grh": "GRH"}
 GIB = 1 << 30
 
@@ -49,14 +52,15 @@ def revisions(data):
     return current
 
 
-def groups(data):
-    current = revisions(data)
+def groups(data, current=None):
+    if current is None:
+        current = revisions(data)
     trials = defaultdict(list)
     stops = {}
     seen = set()
     for i, row in enumerate(data["trials"] + data.get("timeouts", [])):
         task, rev = row["task"], row["revision"]
-        check(task in TASKS and rev in (FORK, current[task]), "unexpected trial")
+        check(task in current and rev in (FORK, current[task]), "unexpected trial")
         budget = 96 if task == "grh" else 16
         key = task, rev, row["block"]
         check(key not in seen, "duplicate trial")
@@ -110,7 +114,73 @@ def groups(data):
     return trials, stops
 
 
-def render(data):
+def table_row(label, rev, result, rows):
+    values = [interval([r[k] for r in rows], unit, digits)
+              for k, unit, digits in (("seconds", 1, 1), ("instructions", 1e12, 3),
+                                      ("peak", GIB, 2), ("median", GIB, 2))]
+    return "| " + " | ".join([label, rev[:7], result, str(len(rows)), *values]) + " |"
+
+
+def math_rows(data):
+    """One observation per major proof or complete pass over the paired subset."""
+    jobs = math_cases.names(ROOT / "scripts/bench/windows/jobs.csv")
+    published = json.loads((ROOT / "scripts/bench/windows/published.json").read_bytes())
+    check(data["corpus"] == math_cases.REVISION and data["original"] == FORK, "wrong corpus or fork")
+    rev = data["current"]
+    check(rev != FORK and re.fullmatch("[0-9a-f]{40}", rev), "invalid math revision")
+    builds = (FORK, rev)
+    trials, _ = groups(data, dict.fromkeys(jobs, rev))
+    accepted = {}
+    for row in data["trials"]:
+        name = row["task"]
+        check(row["config"] == jobs[name]["config"] and row["corpus"] == data["corpus"],
+              "wrong math configuration")
+        check(row["size"] == data["bytes"][name] and re.fullmatch("[0-9a-f]{64}", row["input"]),
+              "wrong math input")
+        if name in published:
+            check(row["input"] == published[name]["sha256"], "wrong published solution")
+        if row["report"]["outcome"] == "accept":
+            count = int(row["report"]["checked_declarations"])
+            check(count > 0 and accepted.setdefault(name, count) == count,
+                  "different solution declaration counts")
+        check(isinstance(row["block"], int) and row["block"] >= 0, "invalid block")
+    for group in trials.values():
+        check(len({(r["report"]["outcome"], r["report"]["code"]) for r in group}) == 1,
+              "inconsistent math verdicts")
+    for build in builds:
+        rows = [r for r in data["trials"] if r["revision"] == build]
+        check(len({r["binary"] for r in rows}) <= 1, "mixed math builds")
+        check(len({r["resource_profile"] for r in rows}) <= 1, "mixed math profiles")
+    lines = []
+    for name, label in math_cases.MAJOR.items():
+        for build in builds:
+            rows = trials[name, build]
+            outcomes = {(r["report"]["outcome"], r["report"]["code"]) for r in rows}
+            result = next(iter(outcomes))[0] if rows else "pending"
+            lines.append(table_row(label, build, result, rows))
+    # A block is a pass over the same cases on both builds. Include a
+    # case only if both accepted it. Never count proofs as repetitions.
+    other = jobs.keys() - math_cases.MAJOR.keys()
+    by_case = {(name, build): {r["block"]: r for r in trials[name, build]}
+               for name in other for build in builds}
+    paired = {name for name in other if all(0 in by_case[name, b] for b in builds)}
+    common = {name for name in paired if all(r["report"]["outcome"] == "accept"
+              for b in builds for r in trials[name, b])}
+    blocks = set.intersection(*(set(by_case[n, b]) for n in common for b in builds)) if common else set()
+    for build in builds:
+        passes = []
+        for block in sorted(blocks):
+            runs = [by_case[name, build][block] for name in common]
+            passes.append({k: mean(r[k] for r in runs) if all(r[k] is not None for r in runs) else None
+                           for k in ("seconds", "instructions", "peak", "median")})
+        label = f"{len(common)}/{len(other)} paired"
+        if common != paired:
+            label += f", {len(paired)-len(common)} excluded"
+        lines.append(table_row("Other math", build, label, passes))
+    return lines
+
+
+def render(data, math=None):
     trials, stops = groups(data)
     lines = [
         START, "## Zen 3 benchmarks", "",
@@ -142,10 +212,13 @@ def render(data):
                         result += f" + timeout ≥{stops[task, rev]:,} s"
             else:
                 result = "pending"
-            values = [interval([r[k] for r in rows], unit, digits)
-                      for k, unit, digits in (("seconds", 1, 1), ("instructions", 1e12, 3),
-                                              ("peak", GIB, 2), ("median", GIB, 2))]
-            lines.append("| " + " | ".join([label, rev[:7], result, str(len(rows)), *values]) + " |")
+            lines.append(table_row(label, rev, result, rows))
+    if math:
+        lines.extend(math_rows(math))
+        lines.extend(["", f"[OpenAI math](https://github.com/openai/math/tree/{math_cases.REVISION}/lean) "
+                      "includes ERH, classical abc and Schanuel. Other math gives per-export means "
+                      "over the same accepted pairs on both revisions. Runs count complete passes "
+                      f"over that subset. [Results]({MATH.as_posix()})"])
     lines.extend([
         "", "Managed limits are 96 GiB for GRH and 16 GiB elsewhere. "
         "Working sets are sampled every 50 ms for medians and the Arena peak. NS and GRH use OS peaks. "
@@ -205,7 +278,9 @@ def update(text, section):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--write", action="store_true", help="refresh the README section")
-    parser.add_argument("--import-task", nargs=2, metavar=("TASK", "SNAPSHOT"))
+    sources = parser.add_mutually_exclusive_group()
+    sources.add_argument("--import-task", nargs=2, metavar=("TASK", "SNAPSHOT"))
+    sources.add_argument("--import-math", type=Path, metavar="SNAPSHOT")
     args = parser.parse_args()
     path = ROOT / "README.md"
     current = path.read_text()
@@ -216,10 +291,25 @@ def main():
         if not args.write or task not in TASKS:
             parser.error("--import-task needs --write and a valid workload")
         data = merge(data, json.loads(Path(source).read_bytes()), task)
-    updated = update(current, render(data))
+    math = json.loads((ROOT / MATH).read_bytes()) if (ROOT / MATH).exists() else None
+    if args.import_math:
+        if not args.write:
+            parser.error("--import-math needs --write")
+        incoming = json.loads(args.import_math.read_bytes())
+        check(incoming["trials"], "empty math snapshot")
+        if math:
+            key = lambda r: (r["task"], r["revision"], r["block"])
+            new = {key(r): r for r in incoming["trials"]}
+            for old in math["trials"]:
+                if old["revision"] in (FORK, incoming["current"]):
+                    check(new.get(key(old)) == old, "missing or changed math run")
+        math = incoming
+    updated = update(current, render(data, math))
     if args.write:
         if args.import_task:
             evidence.write_text(json.dumps(data, indent=2) + "\n")
+        if args.import_math:
+            (ROOT / MATH).write_text(json.dumps(math, indent=2) + "\n")
         path.write_text(updated)
     elif updated != current:
         raise SystemExit("refresh README.md with scripts/bench/zen3.py --write")
