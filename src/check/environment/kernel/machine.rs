@@ -12,6 +12,7 @@ struct Machine<'a, 'e, 'w, 'rows> {
 }
 
 pub(super) fn run(k: &mut Kernel<'_, '_, '_>, request: &Request<'_>, formed: bool) -> R<()> {
+    k.using_registers = true;
     let mut machine = Machine { k };
     machine.event(Event::Attempt);
     let result = machine.declaration(request, formed);

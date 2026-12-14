@@ -285,54 +285,6 @@ impl Machine<'_, '_, '_, '_> {
         }
         Ok(own)
     }
-
-    // A syntactic Pi between consecutive arguments stays in this loop
-    // only. Every escaping result is a native graph ID.
-    fn infer_call(&mut self, mut head: ExprId, arg: ExprId, env: u32) -> R<u32> {
-        let mut args = [arg; SMALL_SPINE];
-        let mut len = 1;
-        while len < args.len() {
-            let row = self.k.exprs.get(head, self.k.b)?;
-            if env != 0 && row.loose_range() == 0 {
-                break;
-            }
-            let Some((f, a)) = row.application_operands(self.k.b) else {
-                break;
-            };
-            self.k.step()?;
-            args[len] = a;
-            len += 1;
-            head = f;
-        }
-        let (mut ty, _) = self.judge(head, env, None)?;
-        let mut pending = None;
-        for i in (0..len).rev() {
-            let f = match pending.take() {
-                Some(c) => Val::Pi(c),
-                None => self.function(ty)?,
-            };
-            let dom = self.domain(f)?;
-            let (_, arg) = self.judge(args[i], env, Some(dom))?;
-            if i != 0
-                && let Val::Pi(c) = f
-            {
-                self.event(Event::Apply);
-                let row = self.k.exprs.get(c.body, self.k.b)?;
-                let inner = self.bind_pi(c, arg, row)?;
-                if let Some((dom, body)) = row.pi_operands(self.k.exprs, self.k.b)? {
-                    pending = Some(Clo {
-                        dom,
-                        body,
-                        env: inner,
-                        li: c.li,
-                    });
-                } else {
-                    ty = self.k.thunk(c.body, inner, c.li)?;
-                }
-            } else {
-                ty = self.apply(f, dom, arg)?;
-            }
-        }
-        Ok(ty)
-    }
 }
+
+mod window;

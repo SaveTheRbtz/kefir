@@ -1,14 +1,81 @@
 # Experimental closure evaluator
 
-The `closure-machine` feature replaces the typing and comparison loop for
+The `closure-machine` feature replaces the typing loop for
 ordinary theorem and definition jobs dispatched to proof workers. A successful
 job checks the declared type and value in the new loop. Small exports and the
 serial repair path still run through the standard checker. The feature is off
 by default.
 
+**The standard worker remains faster on the local exports.**
+In three full Intel trials per build, the register evaluator took
+147.81 ± 1.75 s against 145.00 ± 5.44 s for the standard worker.
+The paired difference was +1.95% (95% CI −2.27 to +6.34%).
+Registers reduced L2 fills by 6.62% but increased the instruction
+count by 4.02% and sampled peak RSS by 2.91%. No version reached
+60 seconds.
+
+## Register evaluator
+
+The [typing loop](../../src/check/environment/kernel/machine/typing.rs)
+checks an application once, returning its intrinsic type and a reference
+to the argument. It checks even those arguments the function discards.
+There are two changes from the [initial shared graph](#shared-graph).
+
+* **Fused binders** use one local when the theorem statement and proof
+  begin with the same binder domain. Each application can reuse a
+  completed check only in its original scope. The caller still has to
+  compare the actual result with its own expected type. A lambda whose
+  result type is independent of its argument keeps that result directly.
+* **Registers** hold up to eight arguments in source order. These are slots
+  in a [stack array](../../src/check/environment/kernel/machine/typing/window.rs).
+  A bound variable can select a slot directly. A compound expression can
+  export the pending prefix into the graph. Reduction uses the same
+  representation for short beta applications. Longer calls use additional
+  batches during checking and the existing spill buffer during evaluation.
+
+The [three-way comparison](evidence/closure-registers.csv) uses the
+standard worker from `ca94eea` (A), fused binders from `70c6dbe` (B)
+and fused binders plus registers (C). All builds used synthetic PGO and
+fat LTO without counters. Each local export ran in all six orders.
+The full suite ran in orders ABC, BCA and CAB. All nine fresh checks
+matched 162 accepts and 116 rejects apiece. Each change below compares
+with the standard worker in the same block. All intervals are 95%.
+The [measurement details](#conditions-and-uncertainty) also apply here.
+
+| Workload | Metric | Standard | Fused | Registers | Fused vs standard | Registers vs standard |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Init | Wall (s) | 3.516 ± 0.044 | 3.83 ± 0.29 | 3.73 ± 0.21 | +8.61% [+1.11, +16.67] | +6.10% [+1.59, +10.81] |
+| Init | CPU (s) | 19.03 ± 0.22 | 19.33 ± 0.57 | 18.98 ± 0.58 | +1.50% [-1.17, +4.24] | -0.31% [-2.39, +1.81] |
+| Init | Instructions (G) | 33.183 ± <0.001 | 34.396 ± <0.001 | 34.194 ± <0.001 | +3.657% [+3.654, +3.660] | +3.048% [+3.045, +3.052] |
+| Init | L2 fills (G) | 1.129 ± 0.004 | 1.033 ± 0.009 | 1.039 ± 0.017 | -8.53% [-9.45, -7.59] | -7.95% [-9.48, -6.38] |
+| Init | Branch misses (G) | 0.304 ± <0.001 | 0.317 ± <0.001 | 0.305 ± <0.001 | +4.29% [+3.99, +4.58] | +0.17% [+0.00, +0.33] |
+| Init | Peak (GiB) | 2.109 ± 0.025 | 2.028 ± 0.015 | 2.024 ± 0.046 | -3.84% [-5.22, -2.44] | -4.07% [-6.77, -1.29] |
+| Std | Wall (s) | 6.404 ± 0.027 | 7.185 ± 0.042 | 7.134 ± 0.043 | +12.20% [+11.58, +12.83] | +11.41% [+10.46, +12.36] |
+| Std | CPU (s) | 33.52 ± 0.12 | 35.47 ± 0.40 | 34.508 ± 0.095 | +5.80% [+4.64, +6.98] | +2.94% [+2.62, +3.27] |
+| Std | Instructions (G) | 59.094 ± <0.001 | 65.765 ± 0.001 | 66.034 ± 0.001 | +11.289% [+11.287, +11.292] | +11.744% [+11.742, +11.747] |
+| Std | L2 fills (G) | 2.022 ± 0.007 | 1.924 ± 0.011 | 1.930 ± 0.017 | -4.83% [-5.35, -4.32] | -4.56% [-5.59, -3.52] |
+| Std | Branch misses (G) | 0.540 ± <0.001 | 0.590 ± <0.001 | 0.564 ± <0.001 | +9.32% [+9.17, +9.47] | +4.42% [+4.30, +4.53] |
+| Std | Peak (GiB) | 3.029 ± 0.041 | 3.46 ± 0.11 | 2.945 ± 0.077 | +14.20% [+9.13, +19.52] | -2.78% [-5.81, +0.34] |
+| Arena | Wall (s) | 145.00 ± 5.44 | 150.08 ± 9.88 | 147.81 ± 1.75 | +3.49% [+0.45, +6.62] | +1.95% [-2.27, +6.34] |
+| Arena | CPU (s) | 1081.23 ± 10.11 | 1103.17 ± 20.15 | 1088.46 ± 8.79 | +2.03% [+0.95, +3.12] | +0.67% [-0.05, +1.39] |
+| Arena | Instructions (G) | 1645.547 ± 0.007 | 1714.093 ± 0.014 | 1711.618 ± 0.027 | +4.166% [+4.164, +4.167] | +4.015% [+4.013, +4.017] |
+| Arena | L2 fills (G) | 60.47 ± 0.15 | 56.49 ± 0.66 | 56.47 ± 0.60 | -6.59% [-7.67, -5.49] | -6.62% [-7.55, -5.68] |
+| Arena | Branch misses (G) | 14.398 ± 0.037 | 15.015 ± 0.024 | 14.483 ± 0.029 | +4.28% [+4.18, +4.38] | +0.59% [+0.45, +0.73] |
+| Arena | Peak (GiB) | 10.13 ± 0.36 | 10.74 ± 0.41 | 10.42 ± 0.32 | +6.05% [-1.22, +13.86] | +2.91% [+0.55, +5.32] |
+| Arena | Median (GiB) | 7.05 ± 0.17 | 7.42 ± 0.64 | 7.53 ± 0.28 | +5.19% [-1.46, +12.28] | +6.86% [+1.29, +12.73] |
+
+The [regression tests](../../tests/closure_machine.rs) include a shared
+lambda with a dependent result, a pair of proofs that differ only in one
+let binding and applications at the eight-slot boundary. Serial replay
+must reproduce the complete rejection, including accounting. Separate
+differential runs checked 61 cases for each release and diagnostic build.
+Both diagnostic builds also checked 84 projections at widths 2, 7, 8, 9
+and 17, including wrong indices and ill-typed discarded arguments.
+
+
 ## Shared graph
 
-The second version checks a term and returns its intrinsic type together
+The second version (`1b3fc7e`) checks a term and returns its intrinsic type together
 with an operand for the enclosing application. A bound variable already
 has a value. Other operands can keep their source expression and context.
 Typing, substitution and conversion use the same IDs. Each nonidentical
@@ -22,8 +89,8 @@ over 278 exports. All verdicts matched. The paired difference was
 [4.835, 4.842] and L2 fills decreased by 10.33% [8.30, 12.32].
 Sampled peak RSS changed by +4.88% [−1.88, +12.10]. Init wall time
 changed by +3.23% [−8.56, +16.54] and Std by +10.62% [+3.60, +18.12]
-in three local pairs each. A and B, the build settings and the
-interval calculations follow the same conventions as below.
+in three local pairs each. A denotes the standard worker
+and B this shared graph. Both used the same build settings as the first version.
 
 This version represents all lambda types by closures. Even a function
 whose result type ignores its argument can therefore cause the checker to

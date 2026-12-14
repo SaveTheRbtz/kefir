@@ -280,3 +280,70 @@ fn a_formation_donor_does_not_justify_a_different_let_value() {
         }
     }
 }
+
+#[test]
+fn application_preserves_argument_order_across_the_inline_limit() {
+    use serde_json::json;
+    use std::fmt::Write;
+
+    // R : Prop → Prop and prove : ∀ A : Prop, R A. Apply a projection
+    // to X Y ... Y. Only the outermost variable selects X. Check the
+    // result through both a dependent Pi and a beta reduction.
+    let prelude = r#"{"in":1,"str":{"pre":0,"str":"X"}}
+{"in":2,"str":{"pre":0,"str":"Y"}}
+{"in":3,"str":{"pre":0,"str":"R"}}
+{"in":4,"str":{"pre":0,"str":"prove"}}
+{"in":5,"str":{"pre":0,"str":"pick"}}
+{"in":6,"str":{"pre":0,"str":"result"}}
+{"ie":0,"sort":0}
+{"axiom":{"isUnsafe":false,"levelParams":[],"name":1,"type":0}}
+{"axiom":{"isUnsafe":false,"levelParams":[],"name":2,"type":0}}
+{"ie":1,"const":{"name":1,"us":[]}}
+{"ie":2,"const":{"name":2,"us":[]}}
+{"ie":3,"forallE":{"binderInfo":"default","name":0,"type":0,"body":0}}
+{"axiom":{"isUnsafe":false,"levelParams":[],"name":3,"type":3}}
+{"ie":4,"const":{"name":3,"us":[]}}
+{"ie":5,"bvar":0}
+{"ie":6,"app":{"fn":4,"arg":5}}
+{"ie":7,"forallE":{"binderInfo":"default","name":0,"type":0,"body":6}}
+{"axiom":{"isUnsafe":false,"levelParams":[],"name":4,"type":7}}
+{"ie":8,"const":{"name":4,"us":[]}}
+{"ie":9,"app":{"fn":4,"arg":1}}
+"#;
+    for (arity, beta) in [(8, true), (9, false)] {
+        for (position, valid) in [(arity - 1, true), (0, false)] {
+            let mut input = prelude.to_owned();
+            let mut emit = |row: Value| writeln!(input, "{row}").unwrap();
+            let mut n = 10;
+            emit(json!({"ie":n,"bvar":position}));
+            let binder = if beta {
+                "lam"
+            } else {
+                n += 1;
+                emit(json!({"ie":n,"app":{"fn":4,"arg":n-1}}));
+                "forallE"
+            };
+            for _ in 0..arity {
+                n += 1;
+                emit(
+                    json!({"ie":n,(binder):{"name":0,"binderInfo":"default","type":0,"body":n-1}}),
+                );
+            }
+            if !beta {
+                emit(json!({"axiom":{"isUnsafe":false,"levelParams":[],"name":5,"type":n}}));
+                n += 1;
+                emit(json!({"ie":n,"const":{"name":5,"us":[]}}));
+            }
+            for i in 0..arity {
+                n += 1;
+                emit(json!({"ie":n,"app":{"fn":n-1,"arg":if i==0 {1} else {2}}}));
+            }
+            if beta {
+                n += 1;
+                emit(json!({"ie":n,"app":{"fn":8,"arg":n-1}}));
+            }
+            emit(json!({"thm":{"all":[6],"levelParams":[],"name":6,"type":9,"value":n}}));
+            check(&input, valid);
+        }
+    }
+}

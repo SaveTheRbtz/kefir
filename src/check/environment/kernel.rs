@@ -662,6 +662,8 @@ enum OriginalBodyProbe {
 }
 
 pub(crate) struct Kernel<'e, 'w, 'rows> {
+    #[cfg(feature = "closure-machine")]
+    using_registers: bool,
     body_probe: OriginalBodyProbe,
     env: &'e Environment<'e>,
     names: &'w Names<'w>,
@@ -910,6 +912,8 @@ impl<'e, 'w, 'rows> Kernel<'e, 'w, 'rows> {
             probing_modular_shape: false,
             equation_body: None,
             equation_carrier: None,
+            #[cfg(feature = "closure-machine")]
+            using_registers: false,
             source_judgments: None,
             infer_cache: a.infer_cache,
             const_type: Map::default(),

@@ -433,6 +433,10 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             } else {
                 let f = self.eval_node(head, env, li, node)?;
                 let args = &mut slots[start..];
+                #[cfg(feature = "closure-machine")]
+                if self.using_registers {
+                    return self.execute_call(f, args, env, li);
+                }
                 for slot in args.iter_mut() {
                     *slot = self.thunk(ExprId::from_stored_original(*slot), env, li)?;
                 }

@@ -1,8 +1,9 @@
 # What would get Intel Arena under one minute?
 
 **[The experimental evaluator now runs end to end](PERFORMANCE-CLOSURES.md).**
-The first version took 24.9% longer on Intel (95% CI 23.2 to 26.5%).
-Sharing the graph brought the difference to +0.24% (−7.64 to +8.80%).
+In the latest three Intel blocks, the register version took 147.81 ± 1.75 s versus
+145.00 ± 5.44 s for the standard worker (95% CIs). The paired difference
+was +1.95% [−2.27, +6.34]. All 278 verdicts matched in every run.
 
 **The gap is 597 ± 6 CPU-seconds even at full occupancy.** At `46480df`, [four fresh checks of all 278 exports](PERFORMANCE-PARALLEL.md#does-this-help-the-intel-minute) on the i5-10210U took **148.21 ± 3.49 s** and **1,076.77 ± 5.66 CPU-s** (95% Student intervals). Eight logical CPUs at full occupancy allow 480 CPU-s in a minute. At the observed occupancy the allowance falls to about 436 CPU-s. The projections below use two recordings at `2c73254`. The application and sequence recurrence observers use that same source. The later [online prediction](#can-the-worker-choose-a-sequence-in-advance) and [value access](#how-long-does-a-new-value-need-its-payload) experiments use the checker source at `46480df`. Event counts agree on every export. Transferring time fractions across builds is a modeling assumption.
 
