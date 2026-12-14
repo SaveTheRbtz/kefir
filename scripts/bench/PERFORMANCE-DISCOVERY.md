@@ -481,3 +481,34 @@ Direct comparison sent two argument lists to [typed comparison](../../src/check/
 **Keep the decision about demand with the head.** The guarded experiment reused an existing value on exact head, universe instance and operand identity. It attempted typed comparison of unequal operands only for a fully applied committed inductive family, following the rule already used for [type conversion](../../src/check/environment/kernel/defeq.rs). Every other mismatch went through ordinary evaluation. That restored the original work and managed peak on all 16 positive controls. Repeat the negative controls whenever changing the guard.
 
 In the CSV, `direct` postpones both outer applications, `one` postpones only the expected type and `rigid` adds the guard to `one`. `program` compiles the binder sequence and `slots` also passes the operands directly. `recursive` extends direct comparison to suspended subterms. The two deepest positive cells for each recursive case are empty because depth 12 already exceeded ten million work units. This cutoff applied only to that experiment.
+
+## Are two paths still sharing the right work?
+
+[Generate a shared proof DAG](divergent.py) whose paths differ in the variables that the body ignores. Given `a b : A`, `J : A → A → A`, `P : A → Prop` and an outer variable `x : A`, start both sides at `x`. At each level construct
+
+```text
+left'  = J ((λ r : A, left) a) ((λ r : A, left) b)
+right' = J right right
+```
+
+The two calls use the same lambda. Both children on the right name the same row. Each new lambda shifts the index of `x` in the left body. In the default control, the second argument to `use : (z : A) → P z → P z` must have type `P left` and the result must check against `P right`. This tests whether a checker can keep the same value through checking, substitution and comparison. Use `--mode index` to compare only the result index or `--mode type` to put the left term inside a declaration's type.
+
+```sh
+python3 -B scripts/bench/divergent.py 20 target/shared.ndjson
+python3 -B scripts/bench/divergent.py 16 target/discarded-type.ndjson --variant ill
+python3 -B scripts/bench/divergent.py 4 target/nearest.ndjson --variant nearest
+```
+
+The first should pass. In the second, one argument at every level supplies the type `A` where an element of `A` is required. Reject it even though the body ignores that argument. The third changes the left leaf to read the innermost binder. The baseline declines with `support.semantic`. Record that separately from a rejection. Accepting the changed leaf would be a correctness failure.
+
+**Sweep depths on both sides of a jump in memory.** Compare `5ca5ad4` with an experiment that always uses the complete environment ID for open terms in [the evaluation memo](../../src/check/environment/kernel/eval.rs). The [observed work and capacity](evidence/architecture-divergent.csv) in the default control look very different at depth 16 and almost identical at 21.
+
+| Depth | Control work | Full environment work | Control peak, bytes | Full environment peak, bytes |
+| ---: | ---: | ---: | ---: | ---: |
+| 14 | 1,129,412 | 1,129,743 | 1,162,090 | 1,162,090 |
+| 16 | 1,132,243 | 1,374,394 | 1,162,090 | 2,096,806 |
+| 20 | 1,133,755 | 1,376,006 | 1,162,090 | 2,096,806 |
+| 21 | 1,375,897 | 1,376,409 | 2,096,806 | 2,096,806 |
+| 22 | 1,376,278 | 1,376,834 | 2,096,806 | 2,096,806 |
+
+This is evidence of a change in where the jump occurs. The data do not establish exponential growth. Each of four native O2 images ran all 48 fixtures twice, reversing order on the second pass. All agreed on 33 accepts, 12 rejects and three declines. Each reproduced its own charges exactly. The other two images carry a neutral value beside its type (`paired`) or pass [argument slots directly](PERFORMANCE-APPLICATIONS.md#did-passing-the-argument-directly-eliminate-the-lookup) (`registers`).
