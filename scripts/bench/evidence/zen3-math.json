@@ -52,12 +52,418 @@
     }
   },
   "inputs": {
+    "ClassicalABC": "cc285f15a6f4141e1078a8e87a9182932f175a30af24362ebade5f63fd496f3c",
     "ExtendedRiemannHypothesis": "496f3f5c8d6c1e6eabbbbdccc66b1eeece90d519477a00db25fe74515adb46ea"
   },
   "bytes": {
+    "ClassicalABC": 920430309,
     "ExtendedRiemannHypothesis": 1409299652
   },
   "trials": [
+    {
+      "utc": "2026-12-14T21:13:41.662705+00:00",
+      "seconds": 31.690698799997335,
+      "peak": 350076928,
+      "sampled_peak": 340582400,
+      "median": 193849344.0,
+      "samples": 634,
+      "period": 0.05,
+      "max_gap": 0.06403050000517396,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms"
+      ],
+      "resource_profile": "sha256:071e4734f38fcfc62fa4b35684892a3b7f0289453ea88a149c481f8409a05ecc",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "98250",
+        "accounting": {
+          "input_bytes": "920430309",
+          "records": "16941260",
+          "work_charged": "31605526716676",
+          "peak_live_capacity_bytes": "459400201"
+        }
+      },
+      "mismatches": [],
+      "instructions": 219979529207,
+      "switches": 72,
+      "threads": 5,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "ClassicalABC",
+      "input": "cc285f15a6f4141e1078a8e87a9182932f175a30af24362ebade5f63fd496f3c",
+      "size": 920430309,
+      "budget": 16,
+      "block": 0,
+      "revision": "1f97d53babb48aca46f3d17bd309da23c978d17e",
+      "binary": "3A9EA3C540BB965A59BE6E0AC93A06E2D9BB7041613BBBB202AC06D425817206",
+      "source": "77a893635d4a7b9486f5815debc6c8aca66f910746f710ec43af057f93eb60fb",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/ClassicalABC.json"
+    },
+    {
+      "utc": "2026-12-14T21:14:13.409102+00:00",
+      "seconds": 31.517238599997654,
+      "peak": 349945856,
+      "sampled_peak": 341311488,
+      "median": 194535424,
+      "samples": 631,
+      "period": 0.05,
+      "max_gap": 0.06403870000212919,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms"
+      ],
+      "resource_profile": "sha256:071e4734f38fcfc62fa4b35684892a3b7f0289453ea88a149c481f8409a05ecc",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "98250",
+        "accounting": {
+          "input_bytes": "920430309",
+          "records": "16941260",
+          "work_charged": "31605526716676",
+          "peak_live_capacity_bytes": "459400201"
+        }
+      },
+      "mismatches": [],
+      "instructions": 220263944851,
+      "switches": 50,
+      "threads": 5,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "ClassicalABC",
+      "input": "cc285f15a6f4141e1078a8e87a9182932f175a30af24362ebade5f63fd496f3c",
+      "size": 920430309,
+      "budget": 16,
+      "block": 1,
+      "revision": "1f97d53babb48aca46f3d17bd309da23c978d17e",
+      "binary": "3A9EA3C540BB965A59BE6E0AC93A06E2D9BB7041613BBBB202AC06D425817206",
+      "source": "77a893635d4a7b9486f5815debc6c8aca66f910746f710ec43af057f93eb60fb",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/ClassicalABC.json"
+    },
+    {
+      "utc": "2026-12-14T21:14:48.852947+00:00",
+      "seconds": 31.787263400001393,
+      "peak": 348884992,
+      "sampled_peak": 348880896,
+      "median": 190932992.0,
+      "samples": 636,
+      "period": 0.05,
+      "max_gap": 0.06399049999890849,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms"
+      ],
+      "resource_profile": "sha256:071e4734f38fcfc62fa4b35684892a3b7f0289453ea88a149c481f8409a05ecc",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "98250",
+        "accounting": {
+          "input_bytes": "920430309",
+          "records": "16941260",
+          "work_charged": "31605526716676",
+          "peak_live_capacity_bytes": "459400201"
+        }
+      },
+      "mismatches": [],
+      "instructions": 220269974028,
+      "switches": 24,
+      "threads": 5,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "ClassicalABC",
+      "input": "cc285f15a6f4141e1078a8e87a9182932f175a30af24362ebade5f63fd496f3c",
+      "size": 920430309,
+      "budget": 16,
+      "block": 2,
+      "revision": "1f97d53babb48aca46f3d17bd309da23c978d17e",
+      "binary": "3A9EA3C540BB965A59BE6E0AC93A06E2D9BB7041613BBBB202AC06D425817206",
+      "source": "77a893635d4a7b9486f5815debc6c8aca66f910746f710ec43af057f93eb60fb",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/ClassicalABC.json"
+    },
+    {
+      "utc": "2026-12-14T21:15:28.455300+00:00",
+      "seconds": 31.537519299999985,
+      "peak": 348622848,
+      "sampled_peak": 345862144,
+      "median": 190357504,
+      "samples": 631,
+      "period": 0.05,
+      "max_gap": 0.06407860000035726,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms"
+      ],
+      "resource_profile": "sha256:071e4734f38fcfc62fa4b35684892a3b7f0289453ea88a149c481f8409a05ecc",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "98250",
+        "accounting": {
+          "input_bytes": "920430309",
+          "records": "16941260",
+          "work_charged": "31605526716676",
+          "peak_live_capacity_bytes": "459400201"
+        }
+      },
+      "mismatches": [],
+      "instructions": 220132283292,
+      "switches": 24,
+      "threads": 5,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "ClassicalABC",
+      "input": "cc285f15a6f4141e1078a8e87a9182932f175a30af24362ebade5f63fd496f3c",
+      "size": 920430309,
+      "budget": 16,
+      "block": 3,
+      "revision": "1f97d53babb48aca46f3d17bd309da23c978d17e",
+      "binary": "3A9EA3C540BB965A59BE6E0AC93A06E2D9BB7041613BBBB202AC06D425817206",
+      "source": "77a893635d4a7b9486f5815debc6c8aca66f910746f710ec43af057f93eb60fb",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/ClassicalABC.json"
+    },
+    {
+      "utc": "2026-12-14T21:13:37.715103+00:00",
+      "seconds": 3.888393500004895,
+      "peak": 3672707072,
+      "sampled_peak": 3599548416,
+      "median": 614014976.0,
+      "samples": 78,
+      "period": 0.05,
+      "max_gap": 0.06394130000262521,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--single-pass"
+      ],
+      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "98250",
+        "accounting": {
+          "input_bytes": "920430309",
+          "records": "16941260",
+          "work_charged": "1619252713554",
+          "peak_live_capacity_bytes": "5568183056"
+        }
+      },
+      "mismatches": [],
+      "instructions": 107029096312,
+      "switches": 10717,
+      "threads": 29,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "ClassicalABC",
+      "input": "cc285f15a6f4141e1078a8e87a9182932f175a30af24362ebade5f63fd496f3c",
+      "size": 920430309,
+      "budget": 16,
+      "block": 0,
+      "revision": "0d6f6db47aae8e2c0563baeb70cf03c000e8a647",
+      "binary": "1BF0D42C66705B4C2ED459B943770EC77923B09D26520435A4FDE53C40E43AEB",
+      "source": "907dbe8c9d2abff0eb243dfbd3a51a012adc3e3770b45921818150c985ae5251",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/ClassicalABC.json"
+    },
+    {
+      "utc": "2026-12-14T21:14:44.982297+00:00",
+      "seconds": 3.816963500001293,
+      "peak": 3688357888,
+      "sampled_peak": 3619610624,
+      "median": 543555584,
+      "samples": 77,
+      "period": 0.05,
+      "max_gap": 0.06489739999960875,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--single-pass"
+      ],
+      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "98250",
+        "accounting": {
+          "input_bytes": "920430309",
+          "records": "16941260",
+          "work_charged": "1619252713554",
+          "peak_live_capacity_bytes": "5568183056"
+        }
+      },
+      "mismatches": [],
+      "instructions": 107023507932,
+      "switches": 10688,
+      "threads": 29,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "ClassicalABC",
+      "input": "cc285f15a6f4141e1078a8e87a9182932f175a30af24362ebade5f63fd496f3c",
+      "size": 920430309,
+      "budget": 16,
+      "block": 1,
+      "revision": "0d6f6db47aae8e2c0563baeb70cf03c000e8a647",
+      "binary": "1BF0D42C66705B4C2ED459B943770EC77923B09D26520435A4FDE53C40E43AEB",
+      "source": "907dbe8c9d2abff0eb243dfbd3a51a012adc3e3770b45921818150c985ae5251",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/ClassicalABC.json"
+    },
+    {
+      "utc": "2026-12-14T21:15:20.694833+00:00",
+      "seconds": 3.878725200003828,
+      "peak": 3684814848,
+      "sampled_peak": 3676905472,
+      "median": 632799232.0,
+      "samples": 78,
+      "period": 0.05,
+      "max_gap": 0.06492760000401177,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--single-pass"
+      ],
+      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "98250",
+        "accounting": {
+          "input_bytes": "920430309",
+          "records": "16941260",
+          "work_charged": "1619252713554",
+          "peak_live_capacity_bytes": "5568183056"
+        }
+      },
+      "mismatches": [],
+      "instructions": 106977315362,
+      "switches": 10829,
+      "threads": 29,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "ClassicalABC",
+      "input": "cc285f15a6f4141e1078a8e87a9182932f175a30af24362ebade5f63fd496f3c",
+      "size": 920430309,
+      "budget": 16,
+      "block": 2,
+      "revision": "0d6f6db47aae8e2c0563baeb70cf03c000e8a647",
+      "binary": "1BF0D42C66705B4C2ED459B943770EC77923B09D26520435A4FDE53C40E43AEB",
+      "source": "907dbe8c9d2abff0eb243dfbd3a51a012adc3e3770b45921818150c985ae5251",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/ClassicalABC.json"
+    },
+    {
+      "utc": "2026-12-14T21:15:24.627040+00:00",
+      "seconds": 3.7720604999994976,
+      "peak": 3667808256,
+      "sampled_peak": 3664723968,
+      "median": 575881216.0,
+      "samples": 76,
+      "period": 0.05,
+      "max_gap": 0.0797859000012977,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--single-pass"
+      ],
+      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "98250",
+        "accounting": {
+          "input_bytes": "920430309",
+          "records": "16941260",
+          "work_charged": "1619252713554",
+          "peak_live_capacity_bytes": "5568183056"
+        }
+      },
+      "mismatches": [],
+      "instructions": 106985150933,
+      "switches": 10270,
+      "threads": 29,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "ClassicalABC",
+      "input": "cc285f15a6f4141e1078a8e87a9182932f175a30af24362ebade5f63fd496f3c",
+      "size": 920430309,
+      "budget": 16,
+      "block": 3,
+      "revision": "0d6f6db47aae8e2c0563baeb70cf03c000e8a647",
+      "binary": "1BF0D42C66705B4C2ED459B943770EC77923B09D26520435A4FDE53C40E43AEB",
+      "source": "907dbe8c9d2abff0eb243dfbd3a51a012adc3e3770b45921818150c985ae5251",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/ClassicalABC.json"
+    },
     {
       "utc": "2026-12-14T21:09:29.993894+00:00",
       "seconds": 57.45468660000188,
