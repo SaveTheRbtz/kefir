@@ -4,6 +4,8 @@
 
 **Make both checking and comparison cheap on the first visit.** Eliminating all [repeat visits to a source row](#what-if-every-return-to-a-source-row-were-free) still leaves about 89 seconds at full occupancy. Short sequences [often recur](#how-short-does-a-sequence-have-to-be-to-repeat), but [predicting them in advance](#can-the-worker-choose-a-sequence-in-advance) reaches much less work. A new evaluator needs to eliminate [table and binding accesses](#would-cheaper-dispatch-alone-be-enough) while checking an application, instantiating its result and comparing types. It also needs to get Mathlib's team started early enough.
 
+**Allow fallback inside a declaration.** A [study of all 32 combinations of five kernel services](#how-much-of-the-kernel-must-a-replacement-handle) found that a 5× faster evaluator covering everything except native natural arithmetic would miss the minute if it had to finish a whole job. Taking over smaller calls could fit if we also cut idle time. The 5× factor is a design assumption.
+
 **Price the next evaluator before building it.** [Checking arguments to a constant plus all conversions](PERFORMANCE-APPLICATIONS.md#how-cheap-must-an-operation-become) accounts for about 90% of worker CPU time. With 64 idle CPU-seconds, the target allows 210.6–212.0 CPU-seconds for this work. A design that speeds up its own path 5× needs to cover more than 95% of those two parts. [Specializing pairs of constant heads](PERFORMANCE-APPLICATIONS.md#could-a-proof-pattern-replace-a-whole-derivation) misses too much even when we credit every first occurrence.
 
 **Charge for scheduling.** [Replaying 5.93 billion operations](PERFORMANCE-SIMD.md) on the two Proofiler timelines leaves about six CPU nanoseconds per request for new overhead if the operations themselves get 4× faster. Taking the fullest queue spent 38 ns even in the cheapest case. Pushing to a stack of full batches reduces dispatch costs, but then a whole batch can cost only 1.27 times one scalar call on average.
@@ -478,3 +480,62 @@ Use a single representation through the whole comparison and the application tha
 [MM0's verifier](https://github.com/digama0/mm0/blob/master/mm0-c/verifier.c#L2164-L2249) supplies an example of matching a substitution against a target with a stack. [LFSC](https://homepage.divms.uiowa.edu/~ajreynol/smt09.pdf#page=7) uses argument spines and compiled side conditions. [Grégoire and Leroy](https://xavierleroy.org/publi/strong-reduction.pdf#page=4) describe comparing after weak reduction. These are mechanisms to test. Kefir must also handle dependent arguments, proof irrelevance, universes, local identity, declaration visibility and all resource limits.
 
 Measure the number of graph publications and lookups eliminated **on first visits**, the cost of guards and fallbacks, and the cost of reconstructing shared values. Test rejected operands, mismatched universe instances and shifted locals. Include the [delay to Mathlib](PERFORMANCE-DISCOVERY.md#could-the-change-reach-a-minute) in the full evaluation. An improvement to the lifetime of the payload alone leaves open how often the checker still needs to probe a table or traverse a binding chain.
+
+## How much of the kernel must a replacement handle?
+
+**Keep fallback inside a declaration.** Suppose a fast evaluator can handle the existing requests except for native natural arithmetic. If it needs every call in a job to fit, it reaches **74.44 ± 0.12%** of worker CPU. Let it handle complete argument checks, inference misses and comparisons within other jobs and that rises to **91.24 ± 0.05%**. Omitting proof and eta queries too drops the latter to **67.67 ± 0.48%**. These are observed calls on the old evaluator. A different algorithm may avoid requesting some of them.
+
+### Where would the fast path end?
+
+In two fresh complete checks of the evaluator at `4f2e65b`, mark a call when it requests one of five services. Each bit describes a request even if the operation returns a cached answer or makes no progress.
+
+| Bit | Service | Mark in the current evaluator |
+| ---: | --- | --- |
+| 1 | Beta reduction | A lambda in either [application loop](../../src/check/environment/kernel/eval.rs) |
+| 2 | Delta reduction | [Unfold a value](../../src/check/environment/kernel/defeq/delta.rs) |
+| 4 | Elimination | [Recursor or quotient reduction](../../src/check/environment/kernel/reduce.rs), projection, field lookup or projection typing |
+| 8 | Proof and eta queries | Test whether a term or [argument is a proof](../../src/check/environment/kernel/defeq/arguments.rs), function eta or [structure eta](../../src/check/environment/kernel/defeq/eta.rs) |
+| 16 | Native natural arithmetic | Recognized unary successor or binary operation or predicate before the lazy admission guard |
+
+These hooks capture particular calls. For example, they do not classify every use of literals or implicit use of a previously checked result. An empty mask still permits substantial evaluation.
+
+Use a stack of counters private to each proof worker. Enter a frame at each [Pi argument check or inference miss](../../src/check/environment/kernel/infer.rs) and [nontrivial comparison](../../src/check/environment/kernel/defeq.rs). On return, combine the child's service bits with the parent's using OR. Credit the frame's mask with its CPU ticks minus its immediate children's ticks. Keep separate totals for entire [worker jobs](../../src/check/environment/frozen.rs), including work outside those frames.
+
+A subtree fits when all bits of its mask are supported. Every child of a fitting call also fits. Sum **exclusive** ticks for those masks to count the union once. To count the independent entries into that union, sum **calls minus direct children** over the same masks. This counts maximal fitting subtrees even when a non-fitting parent has many fitting children. The two runs agreed exactly on **728,721,835 calls** and **1,444,142 jobs**. [Per-mask counts](evidence/architecture-tree-counts.csv)
+
+### Would five times faster be enough?
+
+| Unit and supported services (mask) | Worker CPU, % ± 95% CI | Entries | Capacity at 5×, s | Same gaps at 5×, s | Longest lane at 5×, s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Whole job, except native arithmetic (15) | 74.44 ± 0.12 | 1,339,920 | 62.33–63.53 | 76.33–79.83 | 61.22–66.75 |
+| Subtree, no marked requests (0) | 44.03 ± 0.53 | 113,179,885 | 93.05–93.85 | 107.08–110.13 | 81.33–86.36 |
+| Subtree, beta and delta (3) | 53.83 ± 0.12 | 81,922,638 | 83.24–84.05 | 97.26–100.33 | 76.38–81.42 |
+| Subtree, beta, delta and elimination (7) | 67.67 ± 0.48 | 58,311,588 | 69.34–70.27 | 83.33–86.57 | 68.38–73.26 |
+| Subtree, except elimination (27) | 59.83 ± 0.71 | 71,540,990 | 77.34–78.20 | 91.35–94.48 | 73.90–78.27 |
+| Subtree, except proof and eta (23) | 71.85 ± 0.42 | 55,139,835 | 65.17–66.10 | 79.15–82.43 | 66.73–71.52 |
+| Subtree, except native arithmetic (15) | 91.24 ± 0.05 | 12,123,735 | 46.09–46.80 | 60.06–63.13 | 54.45–58.81 |
+| Subtree, all five (31) | 97.36 ± 0.17 | 5,671,105 | 40.40–40.67 | 54.38–56.97 | 52.22–56.12 |
+
+Ranges include two sampling periods, two full [Proofiler recordings](PERFORMANCE-APPLICATIONS.md#count-each-instant-once) and both extreme assignments of measured fractions to workers within each export. They are sensitivity ranges. Capacity divides total CPU seconds by eight. The lane bound adds time to first dispatch to the longest remaining worker service on each team. The unchanged gaps column also charges the original idle CPU time. These constraints overlap. Check capacity, late teams and the longest lane together. Apply the unchanged gap estimate only when retaining the old idle time.
+
+**Two of the 32 service combinations fit with 64 idle CPU-seconds.** Assume a uniform 5× speedup inside each supported subtree. Only masks 15 and 31 meet all three constraints in all eight scenarios, including the bound from teams that start late. Every other combination exceeds the capacity of eight fully busy CPUs. With the recorded gaps only mask 31 fits. This is a requirement on a replacement that takes over entire calls. A different algorithm that avoids making a request could change the result.
+
+With mask 15 the 64 idle CPU-seconds add eight seconds to the capacity estimate, giving 54.09–54.80 s. Mathlib sets the longest lane in every scenario. Its slowest projection leaves **1.19 s** for extra work on that lane. Across all workers, the remaining CPU budget divided by 12,123,735 entries is **3.43–3.90 μs per entry**. Averages can hide an overloaded lane. With no transition cost this design needs a 3.99–4.57× speedup inside the covered calls, or 5.01–5.80× if the gaps stay unchanged.
+
+### What should the next prototype do?
+
+Keep one representation of a value through checking, inference and comparison. Carry the original substitution, head and ordered arguments into unfolding, elimination and proof or eta queries. Keep the existing native arithmetic helpers. Let a caller resume at its first unsupported operation with completed arguments intact. Restarting the whole declaration puts even perfect scheduling outside the minute in the first row.
+
+Measure the cost of first visits, including maintaining the representation, resuming, sharing and reclaiming its storage. Count any work repeated after fallback. Preserve the [depth limit](PERFORMANCE-APPLICATIONS.md#can-a-different-reducer-save-enough), argument typing and laziness on expensive discarded arguments. Recalculate coverage if the new checker changes which calls happen. Compare observed service and Mathlib's first dispatch with the bounds before expanding the prototype.
+
+### Reproduce the bounds
+
+The [worker data](evidence/architecture-tree-workers.csv) use anonymous ordinals within each export and observation. Missing masks have zero ticks. For each worker sum `exclusive` or `job_ticks` over rows where `mask & ~allow == 0`, then divide by that worker's `total` once. Save one row per worker with columns `export,eligible`. Use one period at a time.
+
+```sh
+python3 proofiler.py budget recording/timeline.html --target 60 --factor 5 --worker-shares shares.csv
+```
+
+[Proofiler](https://github.com/SaveTheRbtz/kefir-proofiler/tree/b97e56db1b116c2a28c0912dc7709835a5ab9b90#could-a-single-worker-still-miss-the-deadline) assigns the largest fractions to the longest workers and then to the shortest. Each team shares a start delay in this model. The two orders give the extrema for both total service and the team's maximum. Compare the slowest worker separately in each ordering. [All service combinations and deadlines](evidence/architecture-tree-pairings.csv) also include the factor required under a limit of 64 idle CPU-seconds. The model grants perfect knowledge of whether a subtree fits and charges nothing for entering, leaving or recovering. Retention and previous memo hits may depend on work outside the chosen calls.
+
+Use timer periods of 1,367,029 and 2,270,023 ns of thread CPU time. The first recording included 15,424 ticks reported as overruns out of 881,269 and the second 12 out of 531,931. Assign overruns at delivery. Both reproduced the parent work and peak charges on all 278 reports. Intervals on measured fractions are 95% Student intervals over the two observations. They describe repeatability only. In [reversed local pairs](evidence/architecture-heads-local.csv) the observer increased Std CPU time 7.80% [7.24%, 8.37%]. The timed reducer and its control ran without these diagnostic counters.
