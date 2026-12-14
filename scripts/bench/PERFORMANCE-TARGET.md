@@ -2,7 +2,7 @@
 
 **A candidate has to remove more than half the CPU work.** On the i5-10210U, all 278 fresh checks at `2c73254` took [146.22 ± 2.86 s and 1,074.11 ± 3.72 CPU-s](PERFORMANCE-PARALLEL.md#does-this-affect-the-full-intel-check). Four order-balanced direct pairs against `63502e2` do not resolve a change in wall time. Eight logical CPUs at full occupancy allow 480 CPU-s in a minute. At the observed occupancy the allowance is about 441 CPU-s. Reaching either target also requires getting the last large job started in time.
 
-**Which experiment next?** Test one representation for whole dependent applications, including their types, suspended arguments and comparisons. Fall back locally when an application refers beyond its nearest 64 bindings. [Two full runs](#does-that-coverage-hold-across-all-278-exports) put 91.43 ± 0.13% of worker time inside the proposed scope. Even a hypothetical [fivefold speedup there](#would-a-fivefold-improvement-be-enough) needs help from earlier scheduling on the recorded timelines.
+**Make first visits cheaper too.** A source row has appeared before on the same worker in 83% of the calls we tracked. Even making all those calls free [leaves about 89 seconds at full occupancy](#what-if-every-return-to-a-source-row-were-free). Test a representation that can check a new application, instantiate its result and compare types directly from the same arguments. Measure what it costs to handle the cases that fall back to the existing evaluator.
 
 Use [Proofiler](README.md#proof-timelines) to find what can disappear together. Recheck the arithmetic on a complete capture whenever the algorithm, service rate or start times change. Large percentages from overlapping call paths cannot be added. The [phase experiment](PERFORMANCE-DISCOVERY.md#which-parts-need-to-get-faster-together) shows why making conversion free still misses the deadline.
 
@@ -162,3 +162,37 @@ Mathlib finishes last in all four scenarios. The model applies one coverage frac
 **Test the evaluator and the launch delay together.** At 5× with 5.2 CPU-s of preparation, the 64-position case needs to recover another **7.3–27.8 CPU-s of idle time** in the recorded schedules. Multiply the excess over 60 s in the middle column by eight and add preparation. With those gaps unchanged the new path would need to be 5.21–5.90× faster before charging for transfers.
 
 The shorter direct runs have less idle time. Transferring the same per-export coverage, weighted by dispatched CPU, to 972.5 worker CPU-s gives about 58 s at 5× including preparation. That margin is smaller than the direct timing uncertainty alone. Measure total CPU time, Mathlib’s first dispatch and the final join in the same run before relying on the projection.
+
+## What if every return to a source row were free?
+
+**Frequent repeats account for a minority of the time.** A first visit can lead to a whole proof. A later visit might only construct a suspended argument. In [two fresh Arena runs](evidence/architecture-repeat-inputs.csv) both observers counted 499,419,577 open application calls after the existing fast paths. They saw exactly the same counts in each export. Each run reproduced all input hashes, 162 accepts, 116 rejects and both resource charges on all 278 exports.
+
+| Earlier visit on this worker | Matching calls | Sampled worker time | Seconds left at full occupancy | With recorded idle time |
+| --- | ---: | ---: | ---: | ---: |
+| Same row, any operation | 415,739,370 | 38.95 ± 0.89% | 88.8–89.2 | 102.8–105.4 |
+| Same row and operation | 341,014,806 | 32.58 ± 0.91% | 96.7–97.1 | 110.8–113.4 |
+| Same row and operation in this job | 202,258,329 | 16.84 ± 0.42% | 116.4–116.7 | 130.4–132.9 |
+
+The broadest match covered 41.12 ± 0.91% on Mathlib and 32.33 ± 0.32% on Init. Grant it a free answer even when bindings, universe arguments or checkedness differ, or when a previous attempt failed. An actual checker must establish the full judgment. The experiment never returned an answer from these matches. It measures one form of worker-local reuse. Different source rows can still represent equivalent work.
+
+### How to count a return
+
+Use the [same four entry sites](#how-much-checking-time-could-a-short-mask-cover) as the width experiment. Distinguish inference, evaluation including forcing, and construction of a delayed value. Give each frozen worker its own initially empty array indexed by original expression slot. A word stores the last job number and two sets of three bits, one for operations seen during the worker's lifetime and one for operations seen in that job. Test before setting the bits. Start job numbers at one. Clear the job bits on the first visit in a different job.
+
+On entry combine the matches with those already active on the call stack. Restore the previous set on return. Count each thread CPU tick once per active category regardless of recursion. Raw columns starting with `infer_`, `eval_` or `delay_` count calls. The unprefixed columns `any`, `role` and `job_role` count ticks. The three rows overlap.
+
+Keep this extra storage and timing code in a separate native O2 observer. At sampling periods of 1,700,033 and 2,270,041 ns, 3,021 of 725,550 and 23 of 515,193 ticks respectively arrived late. Assign those ticks at delivery. The ± values are 95% Student intervals over two runs. They describe repeatability and cannot correct for observer overhead or sampling bias.
+
+### How fast must a first visit be?
+
+Split the time under open application calls into two disjoint parts. Give any nested repeat priority, including its entire subtree. The remaining time inside a call goes to first visits. For each export divide each count by all its worker ticks. [Apply those fractions](evidence/architecture-repeat-budget.csv) to each of the two Proofiler timelines with `budget --remaining`. Keep other work fixed. The ranges span the four combinations of period and timeline. They are model sensitivities, with no claim of measured speedup.
+
+Even deleting all first-visit time alone leaves 68.6–68.8 s at full occupancy. To test a mixed strategy, divide each part by its own speedup, add unchanged time, then solve for the first-visit speedup that gives 60 seconds. The [calculation](evidence/architecture-repeat-tradeoff.csv) includes the illustrative 5.2 CPU-s of setup in both total work columns. The last column preserves the delay to Mathlib's team launch and excludes extra setup on that lane.
+
+| Speedup on repeats | First visits at full occupancy | With recorded idle time | On the longest lane |
+| --- | ---: | ---: | ---: |
+| 3× | 2.98–3.01× | 7.56–10.56× | 3.82–5.80× |
+| 5× | 2.33–2.35× | 4.41–5.30× | 2.75–3.64× |
+| Free | 1.75–1.76× | 2.72–3.04× | 1.93–2.34× |
+
+At **5× on both**, the model gives 58.2–60.8 seconds with the recorded gaps. This is the broader scope of all open applications, including wide ones. A prototype that only speeds up repeated work still has to explain where it saves the cost of building and comparing the first result.
