@@ -13,6 +13,26 @@ Use the two loops in [DuoDiscover, §2 and appendix A.1](https://arxiv.org/pdf/2
 5. **Recheck the ranking after each full observation.** Use the tool below. Keep separate records for each target, version and measurement context. If the quick test fails, change it or use the full check directly. The ranking test can reject a misleading shortcut even when a particular edit deserves to stay.
 6. **Combine selectively.** Give a worker confirmed changes to reconcile. Recheck the combination against each parent on the same workloads. Avoid double-counting work removed by both changes. Confirm the final choice in fresh, order-balanced pairs outside the tests used for selection. Publish ordinary timings with intervals, matched instructions, memory traffic, capacity and outcomes. Record a decline or timeout as such.
 
+## Choose a second workload
+
+Before trying an edit, ask which part of the full check the proposed shortcut exercises. Then look for a workload with a different mix. On a [recording with caller histories](README.md#which-path-called-the-evaluator), query the sampled location and every visible caller using [Proofiler](https://github.com/SaveTheRbtz/kefir-proofiler/tree/eb7c6d3b584bc7d21d4a40f00fca394cd3701c2f#choose-a-smaller-proof-for-a-quick-test).
+
+```sh
+python3 -B ../kefir-proofiler/proofiler.py coverage target/proof-before/timeline.html \
+  small_application thunk_general unfold_value
+```
+
+Three workers chose overlapping regions of this evaluator independently. The [two Linux captures](evidence/discovery-coverage.csv) show how much double counting would cost. `any` counts a sample once. `overlap` counts it once if at least two queries match, even if a function recurs.
+
+| Full Arena, user cycles per sample | Total samples | Any region | Overlap | Unfolding on Mathlib | Unfolding on Reachability |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 37,000,009 | 59,578 | 24,740 (41.5%) | 13,045 | 5,455 / 30,929 (17.6%) | 225 / 269 (83.6%) |
+| 51,000,017 | 43,971 | 18,124 (41.2%) | 9,668 | 3,895 / 22,746 (17.1%) | 201 / 238 (84.5%) |
+
+For example, use Reachability to stress repeated unfolding. Check the result independently on ordinary libraries such as Init or Std. Keep a rejected export that would catch a missed premise. Each row above is one recording on a different optimized image, with bounded call histories and hardware throttling. Use the counts to choose experiments. They give neither a confidence interval nor the exclusive time an edit could remove.
+
+Both recordings also show the largest shortage of runnable work in the opening seconds with CSLib and Mathlib busiest. The intervals account for 37.96 and 40.34 CPU-seconds of shortfall. Across each entire run, worker synchronization overlapped only 1.10 and 0.81 CPU-milliseconds of shortfall. For a new queue design, first show how it could relieve [that early shortage](PERFORMANCE-TIMELINE.md#find-the-gap-before-choosing-a-queue) or remove CPU work.
+
 ## Check a ranking
 
 From the repository root, replay the existing verified CSV receipts.
