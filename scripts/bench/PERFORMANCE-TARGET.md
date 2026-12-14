@@ -2,6 +2,8 @@
 
 **The gap is 597 ± 6 CPU-seconds even at full occupancy.** At `46480df`, [four fresh checks of all 278 exports](PERFORMANCE-PARALLEL.md#does-this-help-the-intel-minute) on the i5-10210U took **148.21 ± 3.49 s** and **1,076.77 ± 5.66 CPU-s** (95% Student intervals). Eight logical CPUs at full occupancy allow 480 CPU-s in a minute. At the observed occupancy the allowance falls to about 436 CPU-s. The projections below use two recordings at `2c73254`. The application and sequence recurrence observers use that same source. The later [online prediction](#can-the-worker-choose-a-sequence-in-advance) and [value access](#how-long-does-a-new-value-need-its-payload) experiments use the checker source at `46480df`. Event counts agree on every export. Transferring time fractions across builds is a modeling assumption.
 
+**Account for how many files can start together.** The [two foreground slots](#can-two-file-slots-carry-this-work) limit which large exports can overlap. At an assumed 5× inside the new evaluator with both callbacks and direct proof classification, even the best file order needs 61.73–63.55 s at the recorded launch delays. Test faster first visits and earlier dispatch together.
+
 **Make both checking and comparison cheap on the first visit.** Eliminating all [repeat visits to a source row](#what-if-every-return-to-a-source-row-were-free) still leaves about 89 seconds at full occupancy. Short sequences [often recur](#how-short-does-a-sequence-have-to-be-to-repeat), but [predicting them in advance](#can-the-worker-choose-a-sequence-in-advance) reaches much less work. A new evaluator needs to eliminate [table and binding accesses](#would-cheaper-dispatch-alone-be-enough) while checking an application, instantiating its result and comparing types. It also needs to get Mathlib's team started early enough.
 
 **Allow fallback inside a declaration.** A [study of all 32 combinations of five kernel services](#how-much-of-the-kernel-must-a-replacement-handle) found that a 5× faster evaluator covering everything except native natural arithmetic would miss the minute if it had to finish a whole job. Taking over smaller calls could fit if we also cut idle time. [Returning immediately after the old helper](#can-the-fast-evaluator-call-the-old-one-and-continue) reaches more work. The 5× factor is a design assumption.
@@ -591,3 +593,79 @@ python3 proofiler.py budget recording/timeline.html --target 60 --factor 5 --wor
 In [two recordings](evidence/architecture-helpers-stacks.csv), assign each worker sample to the nearest visible call among `proj`, `proj_type`, `ctor_field`, `iota`, `iota_args` and `quot_reduce`. Proofiler's [account command](PERFORMANCE-APPLICATIONS.md#count-each-instant-once) attributed **118.89 ± 17.08 CPU-s** to these regions. Add `whnf`, `whnf_core`, `force`, `eval`, `apply_many`, `defeq`, `defeq_inner`, `infer`, `infer_miss` and `check_applied_argument` to the choices. That leaves **12.99 ± 0.69 CPU-s** with the six functions. Match exact method names after `::Kernel>::` including their closures. Short stacks may hide callers. Test whether existing [projection](../../src/check/environment/kernel/eval.rs) and [recursor](../../src/check/environment/kernel/reduce.rs) code could call back into the new evaluator just to normalize the operand.
 
 **Checks and uncertainty.** Two complete fresh runs at the [same two timer periods](#reproduce-the-bounds) agreed on 278 reports, both charges and each team's multiset of worker counts. The first recorded 14,690 overruns among 855,912 ticks, the second 12 among 510,173. Assign overruns at delivery. A synthetic clock on 1,024 nested calls including repeated entry and same-tick calls agreed with an independent stack walk. The [four Std counter pairs](evidence/architecture-helpers-local.csv) attributed +1.843% [+1.840%, +1.847%] user instructions and +4.01% [−0.10%, +8.28%] CPU time to the observer. All measured intervals use 95% Student intervals, paired on log ratios for costs. They omit systematic effects of observation. The two direct Std pairs had much wider CPU intervals [−59.47%, +210.67%].
+
+## Can the elimination rules keep their current implementation?
+
+**Start by keeping the rules and changing who normalizes their operands.** Calling back into the proposed fast evaluator from projections and recursors would expose 91.34 ± 0.03% of worker CPU to it when it also handles direct proof classification. That still leaves another constraint. With two large exports in flight, the best possible packing of their individual times at 5× needs **61.73–63.55 seconds**. This assumes the same delays to first dispatch as the recordings and no overhead for switching.
+
+Take over the [outer calls above](#can-the-fast-evaluator-call-the-old-one-and-continue) and return to the existing elimination, proof, eta and native arithmetic code when needed. Allow that code to call the new evaluator to obtain weak head normal form in just two places.
+
+* In [`proj`](../../src/check/environment/kernel/eval.rs), reduce the term whose field is needed. Keep the constructor, field, projection and budget checks in the existing implementation.
+* In [`iota_args`](../../src/check/environment/kernel/reduce.rs), reduce the recursor's major premise. The same rule chooses the constructor branch and applies its arguments.
+
+Include the second normalization after expanding a string at each site. Never switch during an excluded proof, eta or native arithmetic operation. When the callback returns, restore the caller even on failure. If a callback reaches another excluded helper, count another round trip. Each table entry uses one current call tree, with no simultaneous credit to the caller and callee.
+
+### How much of the evaluator has to change?
+
+Compare two boundaries. **Wrapper** (`bridge` in the data) uses the four previously marked proof and eta functions. **Classifier** (`proof`) also leaves [the direct argument classifier](../../src/check/environment/kernel/defeq/arguments.rs) and [proposition tests](../../src/check/environment/kernel/infer.rs) on the old path, including cache checks and every nested request. **All elimination** is a separate comparison where the new evaluator handles the elimination rules directly.
+
+| Proof boundary | Callback | Eligible worker CPU | Trips into old code | Trips back into new code | Required speedup | Extra ns per round trip at 5× |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Wrapper | None | 82.57 ± 0.15% | 66,788,742 | 0 | 5.83–8.77× | Miss |
+| Wrapper | Projection | 90.12 ± 0.14% | 78,803,750 | 23,527,108 | 4.16–5.02× | Mixed |
+| Wrapper | Recursor | 83.78 ± 0.02% | 71,371,143 | 5,737,292 | 5.52–8.13× | Miss |
+| Wrapper | Both | 91.34 ± 0.03% | 83,386,151 | 29,264,400 | 4.02–4.76× | 97.1–378.6 |
+| Wrapper | All elimination | 93.96 ± 0.05% | 24,445,146 | 0 | 3.71–4.34× | 1702.2–2589.9 |
+| Classifier | None | 78.09 ± 0.21% | 167,082,481 | 0 | 8.05–19.11× | Miss |
+| Classifier | Projection | 85.59 ± 0.24% | 179,097,476 | 23,525,435 | 4.99–6.55× | Miss |
+| Classifier | Recursor | 79.26 ± 0.46% | 171,664,882 | 5,737,292 | 7.39–16.35× | Miss |
+| Classifier | Both | 86.77 ± 0.49% | 183,679,877 | 29,262,727 | 4.77–6.19× | Mixed |
+| Classifier | All elimination | 89.36 ± 0.61% | 125,368,581 | 0 | 4.31–5.43× | Mixed |
+
+The CPU column is the eligible fraction with a 95% Student interval over two sample periods. This first table lets all files start together. The ranges for required speed assume free transitions and 64 idle CPU-seconds. They cover both pairings of workers, both captures and both periods. The last column prices a uniform extra cost per round trip at 5× for every assignment within a team. "Miss" means that all four replays miss for some assignment even without overhead. "Mixed" means only some replays have that problem.
+
+### What would have to happen on the machine?
+
+[Replay the schedule](evidence/architecture-callback-schedule.csv) with the least favorable pairing within each team. Subtract projected CPU demand from 480 CPU-seconds. Subtract Mathlib's longest remaining worker service from 60 seconds. The latest start is relative to the **start of the suite**. Count any wait to run after that point against the same deadline. The cost sensitivity uses [38.41 ns](PERFORMANCE-SIMD.md) as a scale from an earlier queue experiment. It is a hypothetical charge here. Keep the measured fraction and call count together on each worker.
+
+| Proof boundary, both callbacks | Eligible work speedup | CPU-s needed | CPU-s available for gaps | First Mathlib worker by |
+| --- | ---: | ---: | ---: | ---: |
+| Wrapper | 4× | 417.28–418.90 | 61.10–62.72 | 38.02–38.06 s |
+| Wrapper | 5× | 371.84–373.44 | 106.56–108.16 | 41.16–41.20 s |
+| Wrapper, 38.41 ns extra | 5× | 376.17–377.76 | 102.24–103.83 | 40.92–40.95 s |
+| Classifier | 4× | 451.21–453.30 | 26.70–28.79 | 35.28–35.46 s |
+| Classifier | 5× | 408.04–410.14 | 69.86–71.96 | 38.24–38.42 s |
+| Classifier, 38.41 ns extra | 5× | 416.22–418.31 | 61.69–63.78 | 37.79–37.85 s |
+
+The observed first dispatch on Mathlib came 37.24 and 40.54 s after starting its process. At the classifier boundary, even eliminating every gap after the first worker starts would leave too much lost time for a 4× design. Before **any** team started, [Proofiler's initial window](evidence/architecture-callback-gaps.csv) had already lost 40.62 and 41.09 CPU-seconds. Of these, 39.34 and 40.28 had no ready checker thread to fill them. The [earlier queue experiment](PERFORMANCE-TIMELINE.md#find-the-gap-before-choosing-a-queue) also shows why filling an early gap can increase later contention.
+
+### Can two file slots carry this work?
+
+The [default runner](arena.py) assigns [eleven inputs of at least 8 MiB](evidence/architecture-callback-files.csv) to two foreground slots. A slot stays occupied through the check. The worker model lets every input start at time zero. Test the extra constraint separately.
+
+For each file, add its delay to the first worker to the longest remaining service of any of its workers. Give every worker a free CPU whenever it needs one. Ignore all other costs after launch. Assign these eleven durations to slots to minimize the latest finish. [The two-slot calculation](evidence/architecture-callback-slots.csv) tries all 1,024 partitions after fixing one file's slot. For three slots, assign the longest files first, branch on each distinct slot load and stop exploring an assignment once it cannot beat the best complete one. Allow any file order, so a queue that must serve the largest first could take longer.
+
+| Proof boundary | Callback | Two slots at 5×, s | Three slots at 5×, s | Speedup needed with two slots | Launch speedup needed at 5× |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Wrapper | Projection | 62.25–64.70 | 55.81–60.05 | 6.01–8.20× | 1.06–1.12× |
+| Wrapper | Both | 61.73–63.55 | 55.34–59.36 | 5.73–7.09× | 1.04–1.09× |
+| Wrapper | All elimination | 60.24–62.07 | 53.97–58.04 | 5.09–6.01× | 1.01–1.05× |
+| Classifier | Projection | 64.56–67.04 | 58.80–62.77 | 8.57–12.74× | 1.11–1.19× |
+| Classifier | Both | 64.18–65.87 | 58.31–62.27 | 7.96–10.08× | 1.10–1.15× |
+| Classifier | All elimination | 62.99–64.47 | 56.90–60.97 | 6.61–7.96× | 1.07–1.11× |
+
+The last two columns change one quantity at a time until the best two-slot partition fits. First keep the measured delays and speed up eligible worker time. Then fix the worker improvement at 5× and divide all delays to first dispatch by a common factor. Keep these bounds separate from total CPU, idle time and memory. They assume unchanged demand elsewhere. Reordering or overlapping large exports can change both their delays and their peak memory.
+
+**How much work must disappear?** With both callbacks and the wrapper boundary, a two-slot design needs 5.73–7.09× faster eligible work if launch delays stay fixed. If the retained operations get twice as fast, the algorithm must eliminate 65.1–71.8% of eligible CPU work as well. This assumes the same savings on each worker and zero new overhead. The fraction is one minus two divided by the required factor. At 5×, shortening the first-dispatch delays by 4.1–8.1% instead would satisfy the file constraint alone.
+
+**Test two coupled changes.** Use one worker-local value across argument checking, substitution, normalization and conversion. Keep the common proof classification lookup on that path. Pass the same value ID through the old projection and recursor code and resume directly on a normalization request. Keep the typing, visibility, resource and depth checks. In the runner, test whether a third reader can use the initial gap and release a ready proof team sooner without delaying Mathlib or raising peak memory. Also measure time to first dispatch in isolation. Moving only ready proof jobs between cores cannot fill the initial window. Check the combination on fresh inputs before drawing a speed conclusion.
+
+### Check the measurements
+
+Use the [observations](evidence/architecture-callback-workers.csv) for one scope, period and callback policy. Feed [Proofiler](https://github.com/SaveTheRbtz/kefir-proofiler/tree/77aa29763faad1215dd3836374a25069f62d1530#how-much-overhead-fits-on-each-call) one row per worker with `eligible = fast / ticks` and `calls = helpers + callbacks`. Both directions include the matching return. [Per-worker limits](evidence/architecture-callback-replay.csv) also show sensitivity to assigning every overrun to eligible or ineligible work on its original worker.
+
+The [service table](evidence/architecture-callback-service.csv) supplies the inputs from both recordings in microseconds. Use the earliest `first_us` for the team delay. Each `Worker` row gives the recorded CPU time for one thread lifetime. The `Other` row gives the total non-worker CPU time and the whole capture's unused CPU time, summed over all eight logical CPUs. The worker IDs in these recordings have no correspondence with the observer ordinals. Replaying these inputs reproduced the full recordings' time and cost bounds for the [24,445,146-call example](#how-much-can-it-cost-to-return).
+
+All four fresh Arena checks agreed on every outcome and resource charge and on 5,671,105 outer calls. Per-worker counts agreed across both timer periods within each scope. The no-callback and all-elimination totals for the wrapper scope matched the earlier observer independently. A deterministic clock on 1,080 synthetic roots matched all five policies including nested callbacks. In the [four balanced Std pairs per scope](evidence/architecture-callback-local.csv) the wrapper observer added 1.670% [1.667%, 1.673%] user instructions. The classifier observer added 2.257% [2.255%, 2.258%]. Their CPU changes were +4.92% [−0.71%, +10.87%] and +3.38% [0.93%, 5.89%]. The paired intervals are 95% Student intervals on log ratios.
+
+Overruns accounted for 14,162 of 850,434 and 20 of 509,918 ticks in the wrapper observations and 14,576 of 856,029 and 9 of 512,251 in the classifier observations. Credit them at delivery. In the shorter-period wrapper run, charging all overruns to the old path pushes the slowest Mathlib worker to 60.14 s in one replay with both callbacks. The small confidence interval for mean coverage does not include this systematic effect.
