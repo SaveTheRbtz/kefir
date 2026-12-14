@@ -289,7 +289,11 @@ where
         let g = self.generation;
         debug_assert_eq!(hash, Self::key_hash(&k));
         let i = hash & (self.size - 1);
-        if !matches!(self.slots[i], Some((x, _)) if x.epoch() == g.get()) {
+        // Once the table stops growing, only instrumentation needs
+        // the occupancy count. Avoid a demand read on a blind insertion.
+        if (cfg!(feature = "cache-stats") || self.size < LOSSY_CAP)
+            && !matches!(self.slots[i], Some((x, _)) if x.epoch() == g.get())
+        {
             self.used += 1;
         }
         #[cfg(feature = "cache-stats")]

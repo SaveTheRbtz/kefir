@@ -679,11 +679,33 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     ) -> R<u32> {
         let key = SequenceKey::new(base, args);
         let hash = Lossy::<SequenceKey, u32>::key_hash(&key);
-        let found = self
-            .cell_index
-            .candidate_hashed(&key, hash)
-            .copied()
-            .filter(|&id| sequence_matches(self.vals[id as usize], &self.cells, head, prev, args));
+        // Each suffix is built from existing arguments before its fresh
+        // result ID is allocated. No previous suffix in this graph can
+        // contain the newest value. Still publish the new result below.
+        let found = if args
+            .last()
+            .is_some_and(|&i| i as usize + 1 == self.vals.len())
+        {
+            debug_assert!(
+                self.cell_index
+                    .candidate_hashed(&key, hash)
+                    .is_none_or(|&id| !sequence_matches(
+                        self.vals[id as usize],
+                        &self.cells,
+                        head,
+                        prev,
+                        args
+                    ))
+            );
+            None
+        } else {
+            self.cell_index
+                .candidate_hashed(&key, hash)
+                .copied()
+                .filter(|&id| {
+                    sequence_matches(self.vals[id as usize], &self.cells, head, prev, args)
+                })
+        };
         self.cell_index.lookups += 1;
         self.cell_index.hits += u64::from(found.is_some());
         cache_event!(Cells, lookup(found.is_some()));
@@ -958,6 +980,30 @@ mod sequence_tests {
                 assert_eq!(stamp.key().0, key.0);
             }
         }
+    }
+
+    #[test]
+    fn capped_sequence_table_still_publishes_and_resets() {
+        let mut index = Lossy::<SequenceKey, u32> {
+            size: LOSSY_CAP,
+            ..Default::default()
+        };
+        index.slots.resize(LOSSY_CAP, None);
+        let mut budget = Budget::new();
+        let mut reserved = 0;
+        let key = SequenceKey::new(1, &[2, 3]);
+        for id in [4, 5] {
+            index.insert(key, id, &mut budget, &mut reserved).unwrap();
+            assert_eq!(index.get(&key), Some(&id));
+            assert_eq!(index.used, usize::from(cfg!(feature = "cache-stats")));
+        }
+        assert_eq!(reserved, 0);
+        index.reset();
+        assert_eq!(index.get(&key), None);
+        index.insert(key, 6, &mut budget, &mut reserved).unwrap();
+        assert_eq!(index.get(&key), Some(&6));
+        assert_eq!(index.used, 1);
+        assert_eq!(index.size, LOSSY_START);
     }
     #[test]
     fn sequence_epoch_wrap_clears_retained_buckets() {

@@ -171,3 +171,74 @@ Use [all 278 exports](evidence/timeline-walk-arena.csv), with two reversed count
 | Median RSS (GiB) | 7.073 | 7.032 | −0.58% [−3.34%, +2.25%] |
 
 The [resource ledger](evidence/timeline-walk-ledger.csv) changed on 44 files. A carried child occupies no stored frame. This can save a stack growth charge. No file had a higher managed peak, and the maximum remained 5,860,586,130 bytes. The suite time interval includes both gains and losses. Keep direct descent for its measured reduction in comparison work. The synthetic controls do not give an estimate of a full GRH speedup.
+
+## Can we know a sequence lookup will miss?
+
+The timeline showed that even a team with no work shortage spends a lot of time in application evaluation. Switch from the CPU samples to the loads that missed L3. A load in the [sequence table](../../src/check/environment/kernel/values.rs) was prominent in Std and Init. Two questions matter. Could a probe ever succeed? If we skip the probe, do we still need to read its bucket to record the new result?
+
+Every stored sequence uses existing value IDs and then acquires a fresh result ID. The final argument of an application is particularly likely to have just been allocated. If it is still the newest value, no previous result can contain that argument. This only rules out a hit. [Earlier measurements](evidence/replay-sequences.csv) on Std found 2,692,106 such requests and no hits among them. Later requests used those results 552,706 times. [Omitting insertion as well](PERFORMANCE-REPLAY.md) lost sharing.
+
+On insertion, a table counts previously vacant buckets to decide when to grow. Once it reaches its capacity limit, that count cannot affect growth. In a statistics build the counter still measures occupancy. Check the two changes separately and together on the same Intel machine.
+
+| Arm | Probe when last argument is newest | Read old occupancy on insertion at capacity |
+| --- | --- | --- |
+| A | Yes | Yes |
+| B | No | Yes |
+| C | Yes | No |
+| D | No | No |
+
+All arms publish new results under the original growth and replacement rules. A hash hit still requires an exact head, prefix and argument comparison. The occupancy change applies to the bounded tables in [table.rs](../../src/check/environment/kernel/table.rs). The early miss applies only to the sequence index.
+
+### Check which load disappeared
+
+All four [diagnostic captures](evidence/timeline-tip-loads.csv) used the effective period of 100,007 identified in the [calibration](README.md#which-loads-coincide-with-a-busy-interval). Disassembly at the recorded offsets showed the same four-byte load of the tag in an eight-byte bucket. Across Std and Init together it accounted for 118 of 1,711 samples in A, 75 of 1,702 in B, 114 of 1,710 in C and 65 of 1,676 in D. These are locations in single traces. Only B and D can skip the initial read. A miss in B can still demand the same data later.
+
+### Does the whole request become cheaper?
+
+Use [four counter blocks](evidence/timeline-tip-local.csv) per input in the orders ABDC, BCAD, CDBA, DACB. Pair each variant with the control in its block. These intervals and the intervals below use Student's t on paired log ratios at 95%. Screening intervals are exploratory. All builds used synthetic PGO, native O3, fat LTO and mimalloc. The two exports each had the same result, work charge and peak managed capacity in all arms.
+
+| Export | Arm | Time with counters | User instructions | Retired loads missing L3 | L2 fills |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Std | B | +0.42% [−2.20%, +3.11%] | −0.122% [−0.128%, −0.115%] | −0.31% [−0.41%, −0.20%] | −1.90% [−3.02%, −0.75%] |
+| Std | C | −1.03% [−1.91%, −0.14%] | −0.067% [−0.069%, −0.065%] | −0.24% [−0.58%, +0.10%] | −1.40% [−2.06%, −0.73%] |
+| Std | D | −0.62% [−2.57%, +1.38%] | −0.113% [−0.117%, −0.110%] | −2.48% [−2.70%, −2.26%] | −2.68% [−4.21%, −1.12%] |
+| Init | B | −0.42% [−1.82%, +1.00%] | −0.119% [−0.124%, −0.115%] | −0.28% [−0.45%, −0.10%] | −1.98% [−2.15%, −1.81%] |
+| Init | C | −0.58% [−2.10%, +0.97%] | −0.059% [−0.063%, −0.055%] | −0.06% [−0.41%, +0.29%] | −0.58% [−1.50%, +0.34%] |
+| Init | D | −1.15% [−2.79%, +0.51%] | −0.095% [−0.099%, −0.091%] | −2.40% [−2.69%, −2.10%] | −2.45% [−3.36%, −1.54%] |
+
+A store may still have to obtain the cache line. In [four further pairs](evidence/timeline-tip-rfo.csv), AB, BA, BA, AB, B in that **two-arm** file denotes D above. Measure misses on demand reads and on requests for ownership (RFO) separately. Their rates need not move together.
+
+| Export | L2 demand read misses | L2 RFO misses | All L2 fills |
+| --- | ---: | ---: | ---: |
+| Std | −1.83% [−2.43%, −1.23%] | +2.60% [+0.37%, +4.89%] | −2.50% [−3.20%, −1.80%] |
+| Init | −2.16% [−3.47%, −0.82%] | +1.76% [+0.46%, +3.08%] | −3.54% [−4.94%, −2.11%] |
+
+Demand read misses fell while ownership misses rose. L2 fills fell on both inputs. The narrower set of retired loads missing L3 cannot establish how the memory controller sees this tradeoff. Use independent memory counters and separate untraced timings on the full suite.
+
+### Full check of both changes
+
+A termination signal interrupted block 4 during its second arm. Restart the entire pair in the planned order. The unpaired control `f9c0dda574bc4ee6aa759b2bc61fb72c` checked all 278 in 163.402 s, with 1,136.56 CPU-s, 9.763 GiB peak and 6.877 GiB median RSS. Exclude it from both the means and the paired intervals. Keep every completed pair.
+
+The [Arena pairs](evidence/timeline-tip-arena.csv) compare A with D above. Their raw rows use the labels A and B respectively. Measure counters in AB, BA order and direct time and aggregate RSS in BA, AB, AB, BA order.
+
+| Full Arena | Before | After | Paired change [95% CI] |
+| --- | ---: | ---: | ---: |
+| Wall (s) | 148.06 | 144.58 | −2.36% [−4.86%, +0.21%] |
+| CPU (s) | 1085.47 | 1074.13 | −1.04% [−1.59%, −0.49%] |
+| User instructions (billions) | 1643.167 | 1640.533 | −0.1603% [−0.1653%, −0.1553%] |
+| L2 fills (billions) | 61.15 | 59.18 | −3.23% [−6.29%, −0.07%] |
+| Retired loads missing L3 (millions) | 3412.16 | 3325.44 | −2.54% [−3.68%, −1.39%] |
+| IMC reads (GiB) | 1371.9 | 1354.4 | −1.27% [−4.89%, +2.49%] |
+| IMC writes (GiB) | 419.9 | 418.5 | −0.33% [−2.54%, +1.93%] |
+| Peak RSS (GiB) | 10.188 | 9.962 | −2.21% [−9.65%, +5.83%] |
+| Median RSS (GiB) | 7.072 | 6.992 | −1.14% [−4.02%, +1.83%] |
+
+All twelve runs reproduced every verdict and every per-export charge and managed peak. The maximum was 5,860,586,130 bytes. Aggregate checker RSS is sampled every 100 ms. The socket-wide IMC intervals span zero. The counter results support a reduction in retired user instructions and in retired loads missing L3. This does not establish an improvement in external memory bandwidth.
+
+Keep both changes for the reduction in CPU time and traffic through the cache hierarchy. The mean elapsed time fell from 148.06 ± 0.95 s to 144.58 ± 3.41 s (95% intervals across four direct runs per image). The paired interval still allows a small slowdown. Holding service demand and the rate per CPU fixed, filling every gap on eight logical CPUs would give **134.27 ± 0.75 s**. Hitting 60 s at that rate would require reducing service from 1,074 to at most 480 CPU-seconds.
+
+### Go back to the scheduling lanes
+
+For the [separate diagnostic captures](evidence/timeline-runs.csv), compare `timeline-together` with `timeline-tipcap`. Recorded time fell by 4.902 s. Multiplying by eight gives 39.2 CPU-s of difference. Scheduled service fell by 22.56 CPU-s. The part of the gap overlapping visible ready work fell by 18.95 CPU-s while the unfilled shortfall **rose** by 2.29 CPU-s. A large part of the difference is outside the change in checker work. Use the independent direct pairs above for the time estimate.
+
+With the [occupancy filter](evidence/timeline-occupancy.csv), 11,805 of the 85,361 CPU samples at full occupancy in `timeline-tipcap` were in `small_application`. The paired tags and offsets in the [load recordings](evidence/timeline-tip-loads.csv) also let us compare the bucket read just when all logical CPUs were occupied. That site had 87 of 1,274 L3 samples in A and 51 of 1,257 in D. Those two recordings cover Std and Init only. In D the load at `thunk_general+0x1c5` had 72 samples and `eval+0x340` had 55. Both read the value field at offset 16 of a 20-byte [evaluation slot](PERFORMANCE-MEMO.md#what-does-a-load-miss-tell-us). They are different callers of one table probe.
