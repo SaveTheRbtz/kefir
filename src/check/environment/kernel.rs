@@ -1612,11 +1612,9 @@ fn attempt(
         }
         #[cfg(feature = "closure-machine")]
         if matches!(trial, Trial::Frozen { .. }) {
-            // The machine and native helpers share only the graph's scoped
-            // judgments. No lexical receipt is published by this traversal.
-            k.lexical = Default::default();
-            k.source_judgments = None;
-            return machine::run(&mut k, request);
+            // Closed and lexical source judgments remain owned by this
+            // retention. They are published only after successful cleanup.
+            return machine::run(&mut k, request, formation_proven);
         }
         if matches!(trial, Trial::Serial) && retain {
             // Entries inherited from a previous declaration cannot earn time.

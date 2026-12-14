@@ -8,7 +8,11 @@ use std::process::Command;
 
 const META: &str = r#"{"meta":{"exporter":{"name":"test","version":"1"},"format":{"version":"3.1.0"},"lean":{"version":"test","githash":"0000000000000000000000000000000000000000"}}}"#;
 
-fn check(input: &str, valid: bool) {
+fn check(input: &str, valid: bool) -> String {
+    check_jobs(input, valid, 1)
+}
+
+fn check_jobs(input: &str, valid: bool, jobs: usize) -> String {
     let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
         "kefir-closure-{}-{:?}",
         std::process::id(),
@@ -39,15 +43,16 @@ fn check(input: &str, valid: bool) {
         "{report}"
     );
     assert_eq!(report["outcome"], if valid { "accept" } else { "reject" });
+    let stats = String::from_utf8(result.stderr).unwrap();
     if std::thread::available_parallelism().is_ok_and(|n| n.get() > 1) {
         // A serial restart could otherwise hide a missing dispatch or a
         // machine that gives up on every valid theorem.
-        let stats = String::from_utf8(result.stderr).unwrap();
-        let completed = if valid { "completed=1" } else { "completed=0" };
+        let completed = format!("completed={}", jobs - usize::from(!valid));
+        let attempts = format!("attempts={jobs}");
         assert_eq!(stats.lines().count(), 1, "{stats}");
         assert_eq!(
             stats.split_whitespace().take(3).collect::<Vec<_>>(),
-            ["MACHINE", "attempts=1", completed]
+            ["MACHINE", &attempts, &completed]
         );
     }
     if !valid {
@@ -55,6 +60,7 @@ fn check(input: &str, valid: bool) {
         assert_eq!(report["declaration_kind"], "thm");
         assert_eq!(result.stdout, run(1).stdout);
     }
+    stats
 }
 
 #[test]
@@ -130,4 +136,147 @@ fn repeated_closed_let_finishes_in_the_machine() {
     )
     .unwrap();
     check(&input, true);
+}
+
+#[test]
+fn shared_lambda_retains_exactly_its_result_dependencies() {
+    // D : Type, R : Type → Prop, prove : (X : Type) → R X.
+    // Both calls share f = fun X : Type => prove INDEX. The first proves
+    // R D. The second applies f to the sort literal Prop. Its type is
+    // R D if INDEX is D, and R Prop if INDEX is X.
+    let input = r#"{"in":1,"str":{"pre":0,"str":"D"}}
+{"in":2,"str":{"pre":0,"str":"R"}}
+{"in":3,"str":{"pre":0,"str":"prove"}}
+{"in":4,"str":{"pre":0,"str":"both"}}
+{"in":5,"str":{"pre":0,"str":"result"}}
+{"il":1,"succ":0}
+{"ie":0,"sort":0}
+{"ie":1,"sort":1}
+{"axiom":{"isUnsafe":false,"levelParams":[],"name":1,"type":1}}
+{"ie":2,"const":{"name":1,"us":[]}}
+{"ie":3,"forallE":{"binderInfo":"default","name":0,"type":1,"body":0}}
+{"axiom":{"isUnsafe":false,"levelParams":[],"name":2,"type":3}}
+{"ie":4,"const":{"name":2,"us":[]}}
+{"ie":5,"bvar":0}
+{"ie":6,"app":{"fn":4,"arg":5}}
+{"ie":7,"forallE":{"binderInfo":"default","name":0,"type":1,"body":6}}
+{"axiom":{"isUnsafe":false,"levelParams":[],"name":3,"type":7}}
+{"ie":8,"const":{"name":3,"us":[]}}
+{"ie":9,"app":{"fn":4,"arg":2}}
+{"ie":10,"app":{"fn":4,"arg":0}}
+{"ie":11,"forallE":{"binderInfo":"default","name":0,"type":SECOND,"body":9}}
+{"ie":12,"forallE":{"binderInfo":"default","name":0,"type":9,"body":11}}
+{"axiom":{"isUnsafe":false,"levelParams":[],"name":4,"type":12}}
+{"ie":13,"const":{"name":4,"us":[]}}
+{"ie":14,"app":{"fn":8,"arg":INDEX}}
+{"ie":15,"lam":{"binderInfo":"default","name":0,"type":1,"body":14}}
+{"ie":16,"app":{"fn":15,"arg":2}}
+{"ie":17,"app":{"fn":15,"arg":LITERAL}}
+{"ie":18,"app":{"fn":13,"arg":16}}
+{"ie":19,"app":{"fn":18,"arg":17}}
+{"thm":{"all":[5],"levelParams":[],"name":5,"type":9,"value":19}}"#;
+    let case = |index: &str, literal: &str, second: &str| {
+        input
+            .replace("INDEX", index)
+            .replace("LITERAL", literal)
+            .replace("SECOND", second)
+    };
+    // A closed result needs no re-inference on either application.
+    let stats = check(&case("2", "0", "9"), true);
+    if !stats.is_empty() {
+        assert!(
+            stats.split_whitespace().any(|s| s == "infer_fallback=0"),
+            "{stats}"
+        );
+    }
+    // Type itself is too large for this binder even if f discards it.
+    check(&case("2", "1", "9"), false);
+    // A dependent result must specialize again at the second call.
+    check(&case("5", "0", "10"), true);
+    check(&case("5", "0", "9"), false);
+}
+
+#[test]
+fn a_formation_donor_does_not_justify_a_different_let_value() {
+    use serde_json::json;
+    use std::fmt::Write;
+
+    // X Y P : Prop, p : X, use : (z : Prop) → z → P, idX : X → X.
+    // Only the let value changes. Both proofs refer to the same open
+    // application of use, whose second argument always has type X.
+    const WARMUP: usize = 128;
+    for (rhs, valid) in [(1, true), (2, false)] {
+        let mut input = String::from(
+            r#"{"in":1,"str":{"pre":0,"str":"X"}}
+{"in":2,"str":{"pre":0,"str":"Y"}}
+{"in":3,"str":{"pre":0,"str":"P"}}
+{"in":4,"str":{"pre":0,"str":"p"}}
+{"in":5,"str":{"pre":0,"str":"use"}}
+{"in":6,"str":{"pre":0,"str":"idX"}}
+{"ie":0,"sort":0}
+{"axiom":{"isUnsafe":false,"levelParams":[],"name":1,"type":0}}
+{"axiom":{"isUnsafe":false,"levelParams":[],"name":2,"type":0}}
+{"axiom":{"isUnsafe":false,"levelParams":[],"name":3,"type":0}}
+{"ie":1,"const":{"name":1,"us":[]}}
+{"ie":2,"const":{"name":2,"us":[]}}
+{"ie":3,"const":{"name":3,"us":[]}}
+{"axiom":{"isUnsafe":false,"levelParams":[],"name":4,"type":1}}
+{"ie":4,"const":{"name":4,"us":[]}}
+{"ie":5,"bvar":0}
+{"ie":6,"forallE":{"binderInfo":"default","name":0,"type":5,"body":3}}
+{"ie":7,"forallE":{"binderInfo":"default","name":0,"type":0,"body":6}}
+{"axiom":{"isUnsafe":false,"levelParams":[],"name":5,"type":7}}
+{"ie":8,"const":{"name":5,"us":[]}}
+{"ie":9,"app":{"fn":8,"arg":5}}
+{"ie":10,"forallE":{"binderInfo":"default","name":0,"type":1,"body":1}}
+{"axiom":{"isUnsafe":false,"levelParams":[],"name":6,"type":10}}
+{"ie":11,"const":{"name":6,"us":[]}}
+"#,
+        );
+        let mut emit = |row: Value| writeln!(input, "{row}").unwrap();
+        // Distinct proof roots activate the statement table before the
+        // first theorem of type P. The entire batch runs on one worker.
+        let mut next = 12;
+        let mut previous = 4;
+        for name in 7..7 + WARMUP {
+            emit(json!({"in":name,"str":{"pre":0,"str":format!("t{name}")}}));
+            emit(
+                json!({"thm":{"all":[name],"levelParams":[],"name":name,"type":1,"value":previous}}),
+            );
+            emit(json!({"ie":next,"const":{"name":name,"us":[]}}));
+            previous = next;
+            next += 1;
+        }
+
+        // Each nested idX application visits both the application and
+        // its head. This puts the enclosing open check above OPEN_MIN_WORK.
+        let mut proof = 4;
+        for _ in 0..520 {
+            emit(json!({"ie":next,"app":{"fn":11,"arg":proof}}));
+            proof = next;
+            next += 1;
+        }
+        let open = next;
+        emit(json!({"ie":open,"app":{"fn":9,"arg":proof}}));
+        for (i, value) in [1, rhs].into_iter().enumerate() {
+            let name = 7 + WARMUP + i;
+            next += 1;
+            emit(json!({"in":name,"str":{"pre":0,"str":format!("result{i}")}}));
+            emit(
+                json!({"ie":next,"letE":{"name":0,"nondep":false,"type":0,"value":value,"body":open}}),
+            );
+            emit(json!({"thm":{"all":[name],"levelParams":[],"name":name,"type":3,"value":next}}));
+        }
+        let stats = check_jobs(&input, valid, WARMUP + 2);
+        if !stats.is_empty() {
+            // No lambda or previously confirmed closed application can
+            // trigger infer-only here. Only a matching open check can.
+            let reused = stats
+                .split_whitespace()
+                .find_map(|s| s.strip_prefix("infer_fallback="))
+                .unwrap()
+                != "0";
+            assert_eq!(reused, valid, "{stats}");
+        }
+    }
 }

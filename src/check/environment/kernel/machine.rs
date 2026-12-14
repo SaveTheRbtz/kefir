@@ -11,10 +11,10 @@ struct Machine<'a, 'e, 'w, 'rows> {
     k: &'a mut Kernel<'e, 'w, 'rows>,
 }
 
-pub(super) fn run(k: &mut Kernel<'_, '_, '_>, request: &Request<'_>) -> R<()> {
+pub(super) fn run(k: &mut Kernel<'_, '_, '_>, request: &Request<'_>, formed: bool) -> R<()> {
     let mut machine = Machine { k };
     machine.event(Event::Attempt);
-    let result = machine.declaration(request);
+    let result = machine.declaration(request, formed);
     if result.is_ok() {
         machine.event(Event::Completed);
     }
@@ -22,16 +22,57 @@ pub(super) fn run(k: &mut Kernel<'_, '_, '_>, request: &Request<'_>) -> R<()> {
 }
 
 impl Machine<'_, '_, '_, '_> {
-    fn declaration(&mut self, request: &Request<'_>) -> R<()> {
-        let Some(body) = request.value else {
+    fn declaration(&mut self, request: &Request<'_>, formed: bool) -> R<()> {
+        let Some(mut value) = request.value else {
             return no();
         };
-        let sort = self.formation_sort(request.ty, 0)?;
-        if request.kind == Kind::Theorem && !self.k.is_zero(sort)? {
-            return no();
+        let mut ty = request.ty;
+        let mut env = 0;
+        let saved = self.k.lexical.cursor;
+        let depth = self.k.depth;
+        let locals = self.k.binders.len();
+        let result = (|| {
+            // Share one typed context across matching Pi/lambda binders.
+            // A formation donor fixes the original type, declaration kind
+            // and ordered universe parameters. A failed donor fails the batch.
+            while let Some((domain, cod)) = self
+                .k
+                .exprs
+                .get(ty, self.k.b)?
+                .pi_operands(self.k.exprs, self.k.b)?
+                && let lambda = self.k.exprs.get(value, self.k.b)?
+                && let Some((annotation, body)) = lambda.lambda_operands(self.k.exprs, self.k.b)?
+                && domain == annotation
+            {
+                self.k.enter()?;
+                if !formed {
+                    self.formation_sort(domain, env)?;
+                }
+                let dv = self.k.thunk(domain, env, 0)?;
+                let x = self.k.open_local(dv)?;
+                let inner = self.k.env_push(env, x, dv)?;
+                self.k
+                    .enter_lexical(env, inner, domain, None, (value, lambda), true);
+                (ty, value, env) = (cod, body, inner);
+            }
+            // The consumer only needs formation and, for theorems,
+            // Prop. imax(u, v) is identically zero iff v is. Test the
+            // remaining sort before entering a potentially large proof.
+            if !formed {
+                let level = self.formation_sort(ty, env)?;
+                if request.kind == Kind::Theorem && !self.k.is_zero(level)? {
+                    return no();
+                }
+            }
+            let expected = self.k.thunk(ty, env, 0)?;
+            self.judge(value, env, Some(expected)).map(|_| ())
+        })();
+        self.k.lexical.cursor = saved;
+        self.k.binders.truncate(locals);
+        while self.k.depth > depth {
+            self.k.leave();
         }
-        let ty = self.k.thunk(request.ty, 0, 0)?;
-        self.judge(body, 0, Some(ty)).map(|_| ())
+        result
     }
 
     #[inline(always)]

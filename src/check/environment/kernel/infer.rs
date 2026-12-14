@@ -104,7 +104,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     }
     // The caller restores the cursor before inspecting the body result. A
     // failed extension hides its entire subtree, including nested substitutions.
-    fn enter_lexical(
+    pub(super) fn enter_lexical(
         &mut self,
         parent: u32,
         env: u32,
@@ -1278,7 +1278,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     }
     /// Conservative: false only if value `v` provably does not depend on the
     /// local value `x`. Values created before `x` cannot depend on it.
-    fn mentions(&mut self, v: u32, x: u32) -> R<bool> {
+    pub(super) fn mentions(&mut self, v: u32, x: u32) -> R<bool> {
         let Val::Local { id: xid, .. } = self.vals[x as usize] else {
             return Ok(true);
         };

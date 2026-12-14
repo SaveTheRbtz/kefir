@@ -53,7 +53,7 @@ impl Machine<'_, '_, '_, '_> {
         self.k.b.observe(crate::resource::Event::Inferences, 1);
         let mut compare = expected;
         let ty = match node.kind(self.k.exprs, self.k.levels, self.k.b)? {
-            ExprKind::App(f, a) => self.infer_call(f, a, env)?,
+            ExprKind::App(f, a) => self.application(expr, node, env, f, a)?,
             ExprKind::Constant(name, levels) => {
                 let (ci, li) = self.k.inference_instance(name, levels, 0, true)?;
                 let Some(t) = self.k.const_view(ci)?.ty else {
@@ -68,10 +68,14 @@ impl Machine<'_, '_, '_, '_> {
                 let u = self.formation_sort(dom, env)?;
                 let dv = self.k.thunk(dom, env, 0)?;
                 let x = self.k.open_local(dv)?;
-                let cod = self
-                    .k
-                    .env_push(env, x, dv)
-                    .and_then(|inner| self.formation_sort(body, inner));
+                let cod = self.k.env_push(env, x, dv).and_then(|inner| {
+                    let saved = self
+                        .k
+                        .enter_lexical(env, inner, dom, None, (expr, node), true);
+                    let result = self.formation_sort(body, inner);
+                    self.k.lexical.cursor = saved;
+                    result
+                });
                 self.k.close_local();
                 let level = self.k.imax(u, cod?)?;
                 self.k.push(Val::Sort(level))?
@@ -94,16 +98,30 @@ impl Machine<'_, '_, '_, '_> {
                         Some((f, d)) => Some(self.apply(f, d, Argument::Known(x))?),
                     };
                     let inner = self.k.env_push(env, x, dv)?;
-                    self.judge(body, inner, cod)
+                    let saved = self
+                        .k
+                        .enter_lexical(env, inner, dom, None, (expr, node), true);
+                    let result = self.judge(body, inner, cod);
+                    self.k.lexical.cursor = saved;
+                    result
                 })();
                 self.k.close_local();
-                result?;
-                self.k.push(Val::LamTy(Clo {
-                    dom,
-                    body,
-                    env,
-                    li: 0,
-                }))?
+                let (body_ty, _) = result?;
+                // Only synthesis can choose this arrow. Its codomain is
+                // the body's own checked type, never a supplied expectation.
+                if expected.is_none() && !self.k.mentions(body_ty, x)? {
+                    self.k.push(Val::Arrow {
+                        dom: dv,
+                        cod: body_ty,
+                    })?
+                } else {
+                    self.k.push(Val::LamTy(Clo {
+                        dom,
+                        body,
+                        env,
+                        li: 0,
+                    }))?
+                }
             }
             ExprKind::Let(_, dom, rhs, body, _) => {
                 self.formation_sort(dom, env)?;
@@ -112,7 +130,12 @@ impl Machine<'_, '_, '_, '_> {
                 let vv = self.argument(arg)?;
                 self.k.mark_let(vv)?;
                 let inner = self.k.env_push(env, vv, tv)?;
-                self.judge(body, inner, compare.take())?.0
+                let saved = self
+                    .k
+                    .enter_lexical(env, inner, dom, Some(rhs), (expr, node), true);
+                let result = self.judge(body, inner, compare.take());
+                self.k.lexical.cursor = saved;
+                result?.0
             }
             ExprKind::Projection(name, index, subject) => {
                 let ci = self.k.const_info(name)?;
@@ -204,6 +227,63 @@ impl Machine<'_, '_, '_, '_> {
             }
             _ => no(),
         }
+    }
+
+    // A published judgment certifies well-typedness, not a result type.
+    // Recover the intrinsic type in this graph. The enclosing judge still
+    // compares it to its own expectation and caches only that actual type.
+    fn application(
+        &mut self,
+        expr: ExprId,
+        node: Expression<'_>,
+        env: u32,
+        f: ExprId,
+        a: ExprId,
+    ) -> R<u32> {
+        if self.k.markers != 0 || node.has_free() || expr.slot() as usize >= self.k.expression_end {
+            return self.infer_call(f, a, env);
+        }
+        let closed = node.loose_range() == 0;
+        let params = if closed && !node.has_param() {
+            &[][..]
+        } else {
+            self.k.params
+        };
+        let Some(rows) = self.k.source_judgments.as_deref() else {
+            return self.infer_call(f, a, env);
+        };
+        let hit = if closed {
+            rows.contains(expr.slot(), params)
+        } else {
+            let Some(frames) = self.k.lexical.active(env, self.k.binders.len()) else {
+                return self.infer_call(f, a, env);
+            };
+            if node.loose_range() as usize > frames.len() {
+                return self.infer_call(f, a, env);
+            }
+            let hit = rows.open.might_match(expr.slot())
+                && rows.open.contains(expr.slot(), frames, params, self.k.b)?;
+            cache_event!(OpenChecks, lookup(hit));
+            hit
+        };
+        if hit {
+            self.event(Event::InferFallback);
+            return self.k.infer(expr, env, 0, false);
+        }
+        let start = self.k.steps;
+        let own = self.infer_call(f, a, env)?;
+        let work = self.k.steps - start;
+        if let Some(rows) = self.k.source_judgments.as_deref_mut() {
+            if closed && work >= source_judgments::MIN_WORK {
+                rows.stage(expr.slot(), params, self.k.b)?;
+            } else if !closed
+                && work >= source_judgments::OPEN_MIN_WORK
+                && let Some(frames) = self.k.lexical.active(env, self.k.binders.len())
+            {
+                rows.open.stage(expr.slot(), frames, params, self.k.b)?;
+            }
+        }
+        Ok(own)
     }
 
     // A syntactic Pi between consecutive arguments stays in this loop
