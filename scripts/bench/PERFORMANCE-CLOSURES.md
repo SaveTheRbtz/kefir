@@ -103,7 +103,8 @@ identical event counts. The release timings above exclude tracing.
 [Four paired trials per workload](evidence/closure-registers-zen3.csv)
 compare the standard checker (`ca94eea`, A) with the opt-in register worker
 (`e2b7c64`, B). Both used uninstrumented synthetic PGO, fat LTO, `znver3`
-and a 16 GiB budget. All eight Arena checks matched all 278 reports.
+and a 16 GiB budget. All eight Arena checks matched all 278 reports. Both
+versions accepted the standalone 7,856,803,652-byte NS proof four times.
 The intervals are 95% as in the [measurement notes](#conditions-and-uncertainty).
 
 | Workload | Metric | Standard | Registers | Paired change |
@@ -112,6 +113,10 @@ The intervals are 95% as in the [measurement notes](#conditions-and-uncertainty)
 | Arena | Instructions (G) | 1912.747 ± 2.212 | 2006.692 ± 1.820 | +4.911% [+4.827, +4.996] |
 | Arena | Peak (GiB) | 9.81 ± 0.50 | 9.29 ± 0.55 | -5.276% [-10.233, -0.045] |
 | Arena | Median (GiB) | 5.63 ± 0.15 | 5.54 ± 0.19 | -1.552% [-4.359, +1.337] |
+| NS | Wall (s) | 35.29 ± 0.37 | 35.24 ± 0.19 | -0.141% [-1.002, +0.727] |
+| NS | Instructions (G) | 1121.267 ± 0.717 | 1162.784 ± 1.132 | +3.703% [+3.565, +3.841] |
+| NS | Peak (GiB) | 8.80 ± 0.11 | 8.45 ± 0.05 | -3.933% [-5.406, -2.438] |
+| NS | Median (GiB) | 4.79 ± 0.09 | 4.59 ± 0.06 | -4.299% [-5.507, -3.076] |
 
 ## Shared graph
 
