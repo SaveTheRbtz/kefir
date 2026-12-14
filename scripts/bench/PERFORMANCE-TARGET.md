@@ -2,7 +2,7 @@
 
 **A candidate has to remove more than half the CPU work.** On the i5-10210U, all 278 fresh checks at `2c73254` took [146.22 ± 2.86 s and 1,074.11 ± 3.72 CPU-s](PERFORMANCE-PARALLEL.md#does-this-affect-the-full-intel-check). Four order-balanced direct pairs against `63502e2` do not resolve a change in wall time. Eight logical CPUs at full occupancy allow 480 CPU-s in a minute. At the observed occupancy the allowance is about 441 CPU-s. Reaching either target also requires getting the last large job started in time.
 
-**Which experiment next?** Test one representation for whole dependent applications, including their types, suspended arguments and comparisons. At unchanged idle time, a [fivefold speedup would need to cover about 89% of worker CPU](#what-would-justify-replacing-the-evaluator). This is a threshold an implementation has to beat. There is no measured fivefold improvement.
+**Which experiment next?** Test one representation for whole dependent applications, including their types, suspended arguments and comparisons. Fall back locally when an application refers beyond its nearest 64 bindings. [Two full runs](#does-that-coverage-hold-across-all-278-exports) put 91.43 ± 0.13% of worker time inside the proposed scope. Even a hypothetical [fivefold speedup there](#would-a-fivefold-improvement-be-enough) needs help from earlier scheduling on the recorded timelines.
 
 Use [Proofiler](README.md#proof-timelines) to find what can disappear together. Recheck the arithmetic on a complete capture whenever the algorithm, service rate or start times change. Large percentages from overlapping call paths cannot be added. The [phase experiment](PERFORMANCE-DISCOVERY.md#which-parts-need-to-get-faster-together) shows why making conversion free still misses the deadline.
 
@@ -127,3 +127,38 @@ Transfer the worker fraction from the two full timelines to the direct timing se
 | 5× | 77% | 82% | 89% |
 
 **Test a 64-position view first.** Keep the existing compact rows and compare with computing wider selections only for affected subgraphs. Test a consumer that checks a complete dependent application and uses those same views to evaluate its result type and compare it with the expected type. Measure conversions back to ordinary values, memo lookups, allocations and repeat visits. Count every fallback and every failed attempt. At 92% coverage even a fourfold improvement needs a smaller idle interval. Measure Mathlib's first dispatch and last lane again before expanding the implementation. Recheck negative premises and the full independent exports before accepting any gain.
+
+### Does that coverage hold across all 278 exports?
+
+**Fall back within a declaration.** Test a 64-position view for one dependent application at a time. Handle wider scopes on demand. Con Leche shows why the fallback matters. A single wide use can otherwise exclude a large amount of work that would fit.
+
+[Two full runs](evidence/architecture-scope-inputs.csv) used the same observer at periods of 1,250,047 and 2,270,041 ns of thread CPU. All input hashes, 162 accepts, 116 rejects and both production charges per export matched. The two runs each saw 499,419,577 qualifying misses on 88 workers in 11 exports. The table shows the share of sampled worker time in an eligible region. The other 267 exports had no such workers. Their full costs remain in the model.
+
+| Input | Existing mask | 64 positions | 128 positions | 64 with whole-declaration fallback, at most |
+| --- | ---: | ---: | ---: | ---: |
+| All workers | 76.20 ± 0.68% | 91.43 ± 0.13% | 93.58 ± 0.09% | 89.21 ± 0.46% |
+| Mathlib | 80.91 ± 0.46% | 93.45 ± 0.28% | 94.56 ± 0.25% | 93.45 ± 0.28% |
+| Cedar | 64.28 ± 0.73% | 83.65 ± 1.14% | 92.19 ± 1.59% | 79.70 ± 1.85% |
+| Con Leche | 36.99 ± 1.78% | 78.92 ± 1.15% | 90.89 ± 1.16% | 54.25 ± 0.42% |
+
+The 95% Student intervals describe repeatability over two runs of this O2 observer. In the first run 21,456 of 910,116 timer ticks were delivered late and attributed to whatever was running at delivery. In the second that fell to 12 of 511,813. The small intervals cannot exclude systematic error from sampling or instrumentation.
+
+Local fallback requires all enclosing misses to fit (`tree`). Whole-declaration fallback requires **every** miss in the job to fit. The observer retained separate counts for time inside a matching stack and time in jobs whose misses all fit. On each worker take the smaller count as the upper bound for the intersection. For the lower bound subtract time outside all observed misses from the second count, flooring at zero. Sum those bounds across workers. The `whole_64_hi` column is optimistic even before charging for any restart.
+
+### Would a fivefold improvement be enough?
+
+[Cross both observations with both Proofiler captures](evidence/architecture-scope-budget.csv). For each export, set `remaining` to `1 − 0.8 × tree_64 / samples` in the [`--remaining` CSV](#could-we-skip-enough-repeated-or-exceptional-work) and use `--factor 1`. The fraction already includes the speedup. Give no credit outside worker dispatches. Use the same method for the other widths. The ranges in seconds span four scenarios before setup and transfers. They show sensitivity to the recordings.
+
+| Region running 5× faster | All CPUs busy | Same unused CPU-seconds | Last lane including launch |
+| --- | ---: | ---: | ---: |
+| Existing mask | 61.4–61.6 | 75.4–77.9 | 61.6–64.9 |
+| 32 positions | 53.6–53.8 | 67.6–70.1 | 57.9–61.3 |
+| 64, whole declaration at best | 48.5–48.7 | 62.5–65.0 | 54.7–58.0 |
+| 64, local fallback | 46.3–46.5 | 60.3–62.8 | 54.7–58.0 |
+| 128, local fallback | 44.2–44.4 | 58.1–60.7 | 54.0–57.3 |
+
+Mathlib finishes last in all four scenarios. The model applies one coverage fraction per export. Assigning Mathlib’s least favorable observed coverage to its longest worker raises the 64-position estimate for that lane to 55.2–58.6 s. Cedar and Con Leche together account for 52.19 ± 3.07% of the extra sampled time that widening from 64 to 128 positions would reach.
+
+**Test the evaluator and the launch delay together.** At 5× with 5.2 CPU-s of preparation, the 64-position case needs to recover another **7.3–27.8 CPU-s of idle time** in the recorded schedules. Multiply the excess over 60 s in the middle column by eight and add preparation. With those gaps unchanged the new path would need to be 5.21–5.90× faster before charging for transfers.
+
+The shorter direct runs have less idle time. Transferring the same per-export coverage, weighted by dispatched CPU, to 972.5 worker CPU-s gives about 58 s at 5× including preparation. That margin is smaller than the direct timing uncertainty alone. Measure total CPU time, Mathlib’s first dispatch and the final join in the same run before relying on the projection.
