@@ -91,6 +91,47 @@ Retained scheduler time exceeded child CPU time by 6.84–6.93 s.
 These captures support sample inspection only. All timings above
 come from separate uninstrumented binaries.
 
+### Does the default binary change?
+
+The experiment is opt-in. Independently rebuild both revisions with the
+feature **off** and synthetic PGO. In [four paired blocks](evidence/closure-conversion-default.csv),
+A is `0d6f6db`, B is `a5ab9f0`. All 278 reports agreed, including resource
+charges. Wall time changed by −0.44% [−3.51%, +2.72%].
+User instructions increased 0.476% [0.475%, 0.478%] while L2 fills fell
+1.84% [1.53%, 2.14%]. Peak RSS changed by −1.09% [−6.98%, +5.17%].
+The 95% paired intervals describe the particular binaries.
+Code layout and the training profiles can differ between builds even
+with the same checker path.
+
+### Did instruction delivery improve?
+
+Use [36 system-wide PMU groups](evidence/closure-conversion-slots.csv)
+on Init. Run each of the six orders once, alternating which group runs
+first. Here A is the new standard binary, B enables register conversion
+and C also specializes telescope reads. Each group counted all logical
+CPUs during the check with 100% counter coverage. Other processes can
+contribute.
+
+Use twice `cpu_clk_unhalted.thread_any` as slot capacity on this four-wide
+SMT2 processor. Divide `uops_retired.retire_slots` by capacity in each
+group and average the two fractions. The supply group adds
+`idq_uops_not_delivered.core` and `icache_64b.iftag_stall`. Divide the
+first by capacity for the front-end fraction. The branch group adds
+`uops_issued.any` and `int_misc.recovery_cycles_any`. Estimate bad
+speculation as issued minus retired plus twice recovery cycles, divided
+by that group's capacity. The back end gets the remainder.
+
+| Init, slot share in % | Retiring | Front end | Bad speculation | Back end |
+| --- | ---: | ---: | ---: | ---: |
+| A | 31.22 ± 1.35 | 33.62 ± 0.16 | 16.29 ± 0.40 | 18.87 ± 1.28 |
+| B | 31.04 ± 0.37 | 32.94 ± 0.11 | 16.65 ± 0.37 | 19.37 ± 0.21 |
+| C | 30.97 ± 0.77 | 33.52 ± 0.24 | 16.57 ± 0.33 | 18.93 ± 0.76 |
+
+The front-end fraction fell by 0.68 ± 0.19 percentage points in B versus A.
+The change in undelivered slots was −2.45 ± 4.87 billion. Those 95%
+Student intervals support a smaller share. The absolute saving remains
+uncertain.
+
 ## Register evaluator
 
 The [typing loop](../../src/check/environment/kernel/machine/typing.rs)
