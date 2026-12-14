@@ -135,7 +135,9 @@ def render(data):
                 else:
                     states = {(r["report"]["outcome"], r["report"]["code"]) for r in rows}
                     check(len(states) == 1, "different final results")
-                    result = states.pop()[0]
+                    result, code = states.pop()
+                    if result == "decline" and code == "resource.storage":
+                        result = "decline (storage)"
                     if (task, rev) in stops:
                         result += f" + timeout ≥{stops[task, rev]:,} s"
             else:
@@ -148,7 +150,7 @@ def render(data):
         "", "Managed limits are 96 GiB for GRH and 16 GiB elsewhere. "
         "Working sets are sampled every 50 ms for medians and the Arena peak. NS and GRH use OS peaks. "
         "Instructions include system work during checker time slices. "
-        "A timeout gives a lower bound. One run has no interval. "
+        "A decline measures time to refusal. A timeout gives a lower bound. One run has no interval. "
         "[Method](scripts/bench/README.md#zen-3-comparison) · "
         f"[Runs]({EVIDENCE.as_posix()})", END,
     ])

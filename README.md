@@ -20,10 +20,10 @@ Ryzen 9 5900X on Windows, PGO and fat LTO. Each workload lists fork `1f97d53` th
 | Arena | 63502e2 | 278/278 | 4 | 44.7 ± 0.5 | 1.916 ± 0.001 | 9.32 ± 0.29 | 5.62 ± 0.15 |
 | NS | 1f97d53 | accept | 4 | 343.8 ± 5.1 | 2.203 ± 0.002 | 2.42 ± <0.01 | 1.32 ± 0.01 |
 | NS | 63502e2 | accept | 4 | 36.1 ± 0.5 | 1.124 ± 0.001 | 8.71 ± 0.09 | 4.77 ± 0.12 |
-| GRH | 1f97d53 | pending | 0 | — | — | — | — |
+| GRH | 1f97d53 | decline (storage) | 1 | 414.4 | 4.330 | 33.40 | 1.78 |
 | GRH | 63502e2 | timeout | 0 | ≥3,600 | — | — | — |
 
-Managed limits are 96 GiB for GRH and 16 GiB elsewhere. Working sets are sampled every 50 ms for medians and the Arena peak. NS and GRH use OS peaks. Instructions include system work during checker time slices. A timeout gives a lower bound. One run has no interval. [Method](scripts/bench/README.md#zen-3-comparison) · [Runs](scripts/bench/evidence/zen3.json)
+Managed limits are 96 GiB for GRH and 16 GiB elsewhere. Working sets are sampled every 50 ms for medians and the Arena peak. NS and GRH use OS peaks. Instructions include system work during checker time slices. A decline measures time to refusal. A timeout gives a lower bound. One run has no interval. [Method](scripts/bench/README.md#zen-3-comparison) · [Runs](scripts/bench/evidence/zen3.json)
 <!-- zen3:end -->
 
 ![Mathlib: peak memory against instructions for every checker on the Lean Kernel Arena](images/kefir-pareto-mathlib-public-20261208-0014.png)

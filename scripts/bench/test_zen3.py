@@ -129,6 +129,8 @@ class ZenComparison(unittest.TestCase):
                                  report={"outcome": "decline", "code": "storage"},
                                  outcomes={"decline": 1})
         self.assertIn("GRH | 1f97d53 | decline | 1 | 120.0 | — |", zen3.render(data))
+        data["trials"][0]["report"]["code"] = "resource.storage"
+        self.assertIn("GRH | 1f97d53 | decline (storage) | 1 | 120.0 | — |", zen3.render(data))
 
     def test_standalone_proof_must_read_every_byte(self):
         data = fixture("ns")
