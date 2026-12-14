@@ -778,12 +778,16 @@ From the run directory, use 64-bit Python 3.14 with Git and curl on PATH.
 ```powershell
 py -3.14 -B math_prepare.py prepare
 py -3.14 -B math_suite.py --first
+py -3.14 -B math_suite.py --mathlib
 py -3.14 -B math_prepare.py prepare --full
 py -3.14 -B math_suite.py --all --full
 ```
 
 The first two commands test one pending solution using Mathlib and
-its dependencies. Skip them to go straight to all 59 pinned packages.
+its dependencies. The third checks all remaining solutions that need
+only those packages, including transitive imports. The full pass
+reuses completed pairs and builds shared modules only as needed.
+To start with all 59 pinned packages, use just the last two commands.
 Preparation checks out the Lean sources, installs Lean 4.34.1 locally,
 builds [lean4export](https://github.com/leanprover/lean4export/tree/076e8e57707e813375e8f9da8bf989799ace9680)
 and obtains Mathlib's build cache. Full mode applies the upstream

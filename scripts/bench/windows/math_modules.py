@@ -28,7 +28,7 @@ def source(name):
     return (HODGE / path if path.parts[0] == "HodgeConjecture" else path).as_posix()
 
 
-def parse_graph(w, roots):
+def parse_graph(w, roots, progress=None):
     # Lean 4.34.1 Shell.lean:489. Nonempty 'errors' do not set an error exit.
     graph, extra = {}, {}
     next_names = set(roots)
@@ -53,11 +53,13 @@ def parse_graph(w, roots):
                         next_names.add(mod)
                     elif prefix not in BASE:
                         extra[name].add(prefix)
+            if progress and len(graph) // 10_000 != (len(graph) - len(part)) // 10_000:
+                progress(len(graph))
         next_names.difference_update(graph)
     return graph, extra
 
 
-def schedule(jobs, graph, extra):
+def schedule(jobs, graph, extra, *, mathlib_only=False):
     grouped = defaultdict(list)
     for name, row in jobs.items():
         grouped[row["solution_module"]].append(name)
@@ -104,6 +106,10 @@ def schedule(jobs, graph, extra):
         active -= len(end)
     if active:
         raise ValueError("unclosed ownership")
+    # The full schedule puts all Mathlib-only roots first. Stop at this
+    # prefix so a subsequent full pass can still reuse shared dependencies.
+    if mathlib_only:
+        return [step for step in plan if not step["requires"]]
     return plan
 
 

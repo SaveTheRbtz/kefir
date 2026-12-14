@@ -26,6 +26,7 @@ class Sources(unittest.TestCase):
         plan = modules.schedule(jobs, graph, packages)
         self.assertEqual([s["jobs"] for s in plan], [["C"], ["A1", "A2"], ["B"]])
         self.assertEqual(plan[-1]["requires"], ["External"])
+        self.assertEqual(modules.schedule(jobs, graph, packages, mathlib_only=True), plan[:2])
         self.assertEqual(plan[0]["retire"], ["OAI.C"])
         self.assertEqual(plan[-1]["retire"], ["OAI.A", "OAI.B", "OAI.Mid", "OAI.Shared"])
         for k in ("start", "retire"):
@@ -33,6 +34,13 @@ class Sources(unittest.TestCase):
         graph["OAI.A"].add("OAI.Mid")
         with self.assertRaisesRegex(ValueError, "cycle"):
             modules.schedule(jobs, graph, packages)
+
+    def test_minimal_queue_skips_indirect_external_imports(self):
+        graph = {"OAI.A": {"OAI.B"}, "OAI.B": set()}
+        packages = {"OAI.A": set(), "OAI.B": {"External"}}
+        jobs = {"A": dict(solution_module="OAI.A")}
+        self.assertEqual(modules.schedule(jobs, graph, packages, mathlib_only=True), [])
+        self.assertEqual(modules.schedule(jobs, graph, packages)[0]["requires"], ["External"])
 
     def test_header_parser_failures_are_fatal_even_on_zero_exit(self):
         w = SimpleNamespace(run=Mock(return_value='{"imports":[{"errors":["missing"]}]}'),

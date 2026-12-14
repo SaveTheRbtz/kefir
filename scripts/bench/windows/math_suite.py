@@ -83,7 +83,7 @@ def complete(name, job, published, builds, blocks):
     return True
 
 
-def generated(jobs, builds, *, full=False, first=False):
+def generated(jobs, builds, *, full=False, first=False, mathlib_only=False):
     """Build one module at a time, with exports scoped to a single configuration."""
     from math_prepare import Workspace
     from math_export import solution
@@ -94,8 +94,10 @@ def generated(jobs, builds, *, full=False, first=False):
     require(work.receipt.exists(), "Run math_prepare.py prepare for this mode first")
     roots = {job["solution_module"] for job in jobs.values()}
     print(now(), "reading Lean dependencies", len(roots), flush=True)
-    plan = schedule(jobs, *parse_graph(work, roots))
-    print(now(), len(plan), "builds, expected live modules", max(t["peak_modules"] for t in plan),
+    graph, extra = parse_graph(work, roots, lambda n: print(now(), "read", n, "modules", flush=True))
+    plan = schedule(jobs, graph, extra, mathlib_only=mathlib_only)
+    del graph, extra
+    print(now(), len(plan), "builds, expected live modules", max((t["peak_modules"] for t in plan), default=0),
           "external builds", sum(bool(t["requires"]) for t in plan), flush=True)
     logs = HERE / "source-logs"
     logs.mkdir(exist_ok=True)
@@ -130,18 +132,21 @@ def generated(jobs, builds, *, full=False, first=False):
 
 def main():
     parser = ArgumentParser(description=__doc__)
-    parser.add_argument("--all", action="store_true", help="include solutions built from source")
-    parser.add_argument("--first", action="store_true", help="only the next pending source build")
+    queue_mode = parser.add_mutually_exclusive_group()
+    queue_mode.add_argument("--all", action="store_true", help="include solutions built from source")
+    queue_mode.add_argument("--first", action="store_true", help="only the next pending source build")
+    queue_mode.add_argument("--mathlib", action="store_true", help="only source jobs using the minimal packages")
     parser.add_argument("--full", action="store_true", help="use all upstream dependencies")
     parser.add_argument("cases", nargs="*", help="specific configuration names")
     args = parser.parse_args()
     jobs = names(HERE / "jobs.csv")
     published = read(HERE / "published.json")
-    require(not args.cases or not (args.all or args.first), "choose a queue or explicit cases")
-    require(not (args.first and args.all), "choose --all or --first")
+    queued = args.all or args.first or args.mathlib
+    require(not (args.cases and queued), "choose a queue or explicit cases")
+    require(not (args.mathlib and args.full), "use the minimal workspace with --mathlib")
     queue = args.cases or [*MAJOR, *(k for k in published if k not in MAJOR)]
-    if args.all or args.first:
-        queue = ([] if args.first else queue) + [k for k in jobs if k not in published]
+    if queued:
+        queue = (queue if args.all else []) + [k for k in jobs if k not in published]
     require(len(queue) == len(set(queue)) and set(queue) | published.keys() <= jobs.keys(), "Invalid queue")
     builds = images()
     (HERE / "runs").mkdir(exist_ok=True)
@@ -162,7 +167,7 @@ def main():
             check(name, jobs[name], path, digest, None, builds, blocks)
     local = {n: jobs[n] for n in queue if n not in published}
     if local:
-        generated(local, builds, full=args.full, first=args.first)
+        generated(local, builds, full=args.full, first=args.first, mathlib_only=args.mathlib)
 
 
 if __name__ == "__main__":
