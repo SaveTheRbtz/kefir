@@ -126,3 +126,48 @@ Filter the same [CPU samples by occupancy](README.md#what-runs-when-every-cpu-is
 | After cyclic assignment | 660 / 3,898 | 10,313 / 71,512 |
 
 These are counts of observed sample locations, including inlined work. A sample represents one running thread. An almost empty machine can lose many CPU-seconds while generating very few samples. Use the integral in the Global gap lane for the scale of the shortage. Use the conditional profile to locate code. A shorter queue gap leaves substantial work inside the evaluator.
+
+## Can the structural walk do less stack work?
+
+The [Windows samples](PERFORMANCE-PARALLEL.md#where-does-the-full-grh-run-spend-its-serial-time) motivate a change to the [structural walk](../../src/check/environment/normalization/full/positive.rs). With depth-first traversal, the last expression pushed at a node is immediately popped. Keep it in a local variable instead. The first visit to the root needs no heap slot either.
+
+A pending pair in the last four stack entries still suppresses an exact duplicate. Push the later siblings in the original order before testing for that duplicate. Continue to meter each visited pair and every stored frame. Keep all level pairs on the stack so the existing fallback for a whole universe obligation can truncate to the same boundary. Do not keep comparison results after the walk.
+
+### Separate stack depth from sharing
+
+Use the [generator](structural_controls.py) on the Intel machine. For example, `python3 -B scripts/bench/structural_controls.py 64 512 target/grid.ndjson` compares two balanced trees of the same type with different sharing. Add `--shared` to wrap those trees in six more levels of repeated subtrees. For skinny trees use `128 2048` and either `--spine left` or `--spine right`. One places a fresh copy of the atom at the innermost function application, the other at the end of the argument chain. Repeat each shape with count 16 and `--reject` to check a mismatch. For the balanced controls the mismatch is the claimed result type. For the chains it is a substituted leaf.
+
+Run one new checker process per input with `--single-pass --proof-threads=1 --axiom-policy=allow-all-declared-axioms` and the input path in `IN`. Use native O3, fat LTO, synthetic PGO and mimalloc. For each shape time the entire `perf stat` command, including startup. These small controls locate changes in instructions. The separate, unprofiled Arena checks below measure end-to-end time. The [primary comparison](evidence/timeline-walk-combined.csv) uses the cyclic assignment in both arms. The [earlier comparison](evidence/timeline-walk.csv) tests the same change on the cooperative checker before that assignment. Both comparisons reduced instructions on all six valid shapes. Use paired log ratios with 95% Student intervals for AB, BA, BA, AB. Rounded endpoints can coincide.
+
+| Shape | Casts | Elapsed (ms) | Change [95% CI] | User instructions (M) | Change [95% CI] |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| grid 32 | 512 | 53.397 → 51.849 | −3.44% [−21.18, +18.28] | 500.756 → 396.237 | −20.87% [−20.87, −20.87] |
+| grid 64 | 512 | 195.296 → 168.012 | −13.97% [−14.60, −13.33] | 2219.564 → 1794.151 | −19.17% [−19.17, −19.17] |
+| shared 64 | 512 | 271.538 → 235.807 | −13.16% [−14.51, −11.79] | 3111.337 → 2539.039 | −18.39% [−18.39, −18.39] |
+| grid 256 | 128 | 1033.232 → 945.618 | −8.48% [−9.39, −7.56] | 10359.373 → 8641.870 | −16.58% [−16.58, −16.58] |
+| left 128 | 2048 | 44.922 → 43.846 | −2.39% [−3.05, −1.74] | 302.613 → 283.665 | −6.26% [−6.26, −6.26] |
+| right 128 | 2048 | 44.015 → 43.047 | −2.20% [−3.32, −1.06] | 312.121 → 295.007 | −5.48% [−5.48, −5.48] |
+
+All six invalid controls were rejected by both builds. The six valid ones matched the public outcomes and had identical work charges and peak managed capacity. These tests cannot establish what fraction of GRH takes this path, how often comparisons repeat or whether a different strategy can avoid them entirely.
+
+### Impact on Arena
+
+Use the [earlier controls](evidence/timeline-walk-controls.csv) on two ordinary inputs, four pairs each with counters. Std took +1.09% [−4.96%, +7.52%] with −0.0008% [−0.0074%, +0.0058%] user instructions. Init took +0.04% [−2.95%, +3.12%] with +0.0007% [−0.0043%, +0.0057%] instructions. One Std run overlapped a short offline inspection. Managed peaks matched in all pairs.
+
+After the scheduling change, compare the [sequential diagnostic captures](evidence/timeline-runs.csv) named `lanes-reflect` and `lanes-together`. The shortfall over the three exports went from 56.30 to 55.33 CPU-s. For con-leche the last two workers finished 1.426 s apart before and 1.406 s apart after. Use these single traces to check for a new gap. Estimate performance separately.
+
+Use [all 278 exports](evidence/timeline-walk-arena.csv), with two reversed counter pairs followed by four untraced pairs in BA, AB, AB, BA order. A keeps the earlier stack and B carries the first child. Sample aggregate RSS every 100 ms. Each of the twelve checks reproduced the 162 accepts and 116 rejects. Use the same 95% paired intervals as above. IMC counters include the whole socket.
+
+| Arena | A | B | Paired change [95% CI] |
+| --- | ---: | ---: | ---: |
+| Wall (s) | 146.51 | 147.09 | +0.40% [−2.35%, +3.22%] |
+| CPU (s) | 1081.13 | 1085.29 | +0.38% [−0.37%, +1.14%] |
+| User instructions (billions) | 1643.205 | 1643.172 | −0.0020% [−0.0090%, +0.0051%] |
+| L2 fills (billions) | 59.98 | 61.00 | +1.70% [−8.19%, +12.66%] |
+| Retired loads missing L3 (millions) | 3395.28 | 3402.43 | +0.21% [−5.82%, +6.63%] |
+| IMC reads (GiB) | 1356.9 | 1365.9 | +0.66% [−28.38%, +41.45%] |
+| IMC writes (GiB) | 416.3 | 418.7 | +0.56% [−14.52%, +18.30%] |
+| Peak RSS (GiB) | 9.997 | 10.017 | +0.21% [−6.96%, +7.93%] |
+| Median RSS (GiB) | 7.073 | 7.032 | −0.58% [−3.34%, +2.25%] |
+
+The [resource ledger](evidence/timeline-walk-ledger.csv) changed on 44 files. A carried child occupies no stored frame. This can save a stack growth charge. No file had a higher managed peak, and the maximum remained 5,860,586,130 bytes. The suite time interval includes both gains and losses. Keep direct descent for its measured reduction in comparison work. The synthetic controls do not give an estimate of a full GRH speedup.

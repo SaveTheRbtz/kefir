@@ -49,3 +49,13 @@ timeline-coop,2,138.336401,139.632176,6.439077,"std,mathlib,std","1.162118,1.158
 timeline-coop,3,34.564859,36.0648,4.939083,"cslib,mathlib,cslib","1.499905,1.499588,1.069943",617,"small_application=80,infer_inner=73,check_here=72,thunk_general=45,eval=30"
 timeline-coop,4,139.710595,140.585791,4.262103,"reachability,reachability,init","0.875162,0.875111,0.875032",235,"check_here=47,thunk_general=33,small_application=31,apply_many=15,eval=14"
 timeline-coop,5,143.510973,143.809545,1.467968,"perf/magma-string-pair-n9,init,perf/magma-string-pair-n9","0.298541,0.200444,0.12023",80,"thunk_general=10,eval=9,small_application=7,unfold_value=5,infer_inner=4"
+lanes-descend,1,7.322923,11.107964,23.839694,"con-leche,std,con-leche","2.208949,1.558493,0.900632",557,"check_here=63,infer_inner=60,small_application=44,thunk_general=43,eval=29"
+lanes-descend,2,0.0,2.959223,20.714277,"con-leche,con-leche,con-leche","2.955719,0.001122,0.000258",256,"check_here=69,small_application=23,append_general=14,insert=13,bind=11"
+lanes-descend,3,16.673594,18.851411,14.25051,"reachability,reachability,reachability","2.172763,0.943385,0.021738",277,"thunk_general=66,small_application=40,eval=28,unfold_value=19,apply_many=19"
+lanes-descend,4,14.77374,16.59655,9.763908,"std,std,std","1.676847,1.258323,0.438939",413,"infer_inner=73,small_application=47,thunk_general=44,eval=24,check_expr=21"
+lanes-descend,5,4.523784,4.523812,2.8e-05,"con-leche,con-leche,con-leche","2.8e-05,2.8e-05,2.8e-05",0,
+lanes-together,1,7.353705,10.923152,23.742968,"con-leche,std,con-leche","1.995235,1.557708,0.589355",409,"check_here=64,small_application=44,thunk_general=34,infer_inner=33,eval=28"
+lanes-together,2,0.0,2.897769,20.28384,"con-leche,con-leche,con-leche","2.89483,0.001103,0.000295",250,"check_here=69,small_application=16,infer_inner=15,syn_eq=12,bind=11"
+lanes-together,3,14.408109,15.750754,6.868296,"std,std,std","1.237046,1.024376,0.517878",342,"small_application=54,thunk_general=44,infer_inner=42,eval=17,spines=15"
+lanes-together,4,15.83173,16.787831,4.432738,"reachability,reachability,reachability","0.950792,0.928963,0.836696",281,"small_application=57,thunk_general=57,eval=32,unfold_value=27,apply_many=14"
+lanes-together,5,15.750818,15.750821,3e-06,"reachability,reachability,reachability","3e-06,3e-06,3e-06",0,

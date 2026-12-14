@@ -22,13 +22,18 @@ mod reuse;
 use reuse::{C1_SLOTS, NORMAL_FORM_SLOTS, Reuse};
 pub(crate) type PairScratch = Reuse<C1_SLOTS>;
 
-fn push(stack: &mut Vec<Pair>, pair: Pair, budget: &mut Budget) -> Result<(), ResourceError> {
+#[inline]
+fn pending(stack: &[Pair], pair: Pair) -> bool {
     // One fixed-alpha, immutable structural conjunction. An exact queued pair
     // still has to complete before the whole walk succeeds. Raw bound indices
     // do not depend on binder depth here. No result, negative or equivalence
     // closure is cached, and no obligation survives this invocation.
     // Four comparisons are bounded parent-visit work; no extra storage/hash.
-    if stack.iter().rev().take(4).any(|pending| *pending == pair) {
+    stack.iter().rev().take(4).any(|pending| *pending == pair)
+}
+
+fn push(stack: &mut Vec<Pair>, pair: Pair, budget: &mut Budget) -> Result<(), ResourceError> {
+    if pending(stack, pair) {
         return Ok(());
     }
     let needed = stack.len().checked_add(1).ok_or(ResourceError::Counter)?;
@@ -309,15 +314,22 @@ fn walk<R: Rule, const SLOTS: usize>(
     // the enclosing obligation's raw derivation stays valid by congruence.
     let mut obligation: Option<(LevelId, LevelId, usize)> = None;
     let result = (|| {
-        push(&mut stack, Pair::Expression(left, right), budget)?;
+        // Carry the first expression child directly into the next
+        // iteration. Stack entries describe only deferred siblings.
+        // Level comparisons keep their original obligation boundaries.
+        let mut next = Some(Pair::Expression(left, right));
         loop {
             if obligation.is_some_and(|(_, _, base)| stack.len() <= base) {
                 obligation = None;
             }
-            let Some(pair) = stack.pop() else {
+            let pair = if let Some(pair) = next.take() {
+                pair
+            } else if let Some(pair) = stack.pop() {
+                budget.release_frames(1)?;
+                pair
+            } else {
                 break;
             };
-            budget.release_frames(1)?;
             budget.charge_work(1)?;
             budget.observe(Event::ConversionSteps, 1);
             budget.observe(Event::MachineSteps, 1);
@@ -346,7 +358,8 @@ fn walk<R: Rule, const SLOTS: usize>(
                         }
                         if !reuse.seen(pair, budget, || true)? {
                             push(&mut stack, Pair::Expression(aa, ba), budget)?;
-                            push(&mut stack, Pair::Expression(af, bf), budget)?;
+                            let child = Pair::Expression(af, bf);
+                            next = (!pending(&stack, child)).then_some(child);
                         }
                         continue;
                     }
@@ -405,7 +418,8 @@ fn walk<R: Rule, const SLOTS: usize>(
                         (ExprKind::Projection(an, ai, av), ExprKind::Projection(bn, bi, bv))
                             if ai == bi && same_name(names, an, bn, budget)? =>
                         {
-                            push(&mut stack, Pair::Expression(av, bv), budget)?;
+                            let child = Pair::Expression(av, bv);
+                            next = (!pending(&stack, child)).then_some(child);
                         }
                         // Checked lets bind by de Bruijn position, not display name.
                         // C1 compares the nondependent flag in this guard;
@@ -417,7 +431,8 @@ fn walk<R: Rule, const SLOTS: usize>(
                         ) if !alpha || a_nondep == b_nondep => {
                             push(&mut stack, Pair::Expression(ab, bb), budget)?;
                             push(&mut stack, Pair::Expression(av, bv), budget)?;
-                            push(&mut stack, Pair::Expression(at, bt), budget)?;
+                            let child = Pair::Expression(at, bt);
+                            next = (!pending(&stack, child)).then_some(child);
                         }
                         // In one validated context, de Bruijn bodies bind by position.
                         // Pi/lambda names and BinderInfo carry no conversion premise;
@@ -425,7 +440,8 @@ fn walk<R: Rule, const SLOTS: usize>(
                         (ExprKind::Pi(_, ad, ab, _), ExprKind::Pi(_, bd, bb, _))
                         | (ExprKind::Lambda(_, ad, ab, _), ExprKind::Lambda(_, bd, bb, _)) => {
                             push(&mut stack, Pair::Expression(ab, bb), budget)?;
-                            push(&mut stack, Pair::Expression(ad, bd), budget)?;
+                            let child = Pair::Expression(ad, bd);
+                            next = (!pending(&stack, child)).then_some(child);
                         }
                         (ExprKind::Constant(an, aa), ExprKind::Constant(bn, ba))
                             if aa.len() == ba.len() && same_name(names, an, bn, budget)? =>
@@ -567,4 +583,46 @@ fn universe_obligation(
 // Charged sizes (64-bit layout) of this module's stored types.
 crate::resource::charged::charged! {
     Pair => 12,
+}
+
+#[cfg(test)]
+#[test]
+fn structural_walk_checks_carried_and_deferred_pairs_after_level_conversion() {
+    use crate::syntax::expressions::{BinderInfo, ExprKind::*, Expressions};
+    use crate::syntax::names::Names;
+
+    let mut b = Budget::new();
+    let names = Names::new(&mut b).unwrap();
+    let mut levels = Levels::new(&mut b).unwrap();
+    let zero = LevelId::ZERO;
+    let other_zero = levels
+        .append(LevelKind::Max(zero, zero), &names, &mut b)
+        .unwrap();
+    let one = levels
+        .append(LevelKind::Succ(zero), &names, &mut b)
+        .unwrap();
+    let mut expressions = Expressions::default();
+    let mut push = |kind| expressions.append(kind, &levels, &names, &mut b).unwrap();
+    let [p, q, r] = [zero, other_zero, one].map(|u| push(Sort(u)));
+    let mut arrow = |a, b| push(Pi(NameId::ANONYMOUS, a, b, BinderInfo::Default));
+    let left = arrow(p, p);
+    // The first pair duplicates the pending pair on the equal path.
+    let duplicate = arrow(q, q);
+    let bad_domain = arrow(r, q);
+    let bad_body = arrow(q, r);
+    let mut compare = |right| {
+        compare_structure(
+            left,
+            right,
+            LevelRule::Universe(&mut levels, None),
+            &expressions,
+            &names,
+            &mut b,
+            None,
+        )
+    };
+    assert_eq!(compare(duplicate), Ok(()));
+    assert_eq!(compare(bad_domain), Err(HeadError::Unsupported));
+    assert_eq!(compare(bad_body), Err(HeadError::Unsupported));
+    assert_eq!(compare(duplicate), Ok(()));
 }
