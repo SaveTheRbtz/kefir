@@ -52,24 +52,258 @@
     }
   },
   "inputs": {
+    "AlgebraicIndependenceEPi": "7be9bb225571169267db9604515571ae848111d279dd1db10b8d940d2a5da13c",
+    "AlgebraicIndependenceExpPi": "24e306dde40d42d1c772b44c88482137a297ca26a8f6ac787866d36a8b426af1",
     "ClassicalABC": "cc285f15a6f4141e1078a8e87a9182932f175a30af24362ebade5f63fd496f3c",
+    "ComplexFourExponentials": "65319b4433bfc6c1d50b99ea19383b388f4d6402a6c239934e9e0a1291f9f6c2",
+    "ComplexLogarithms": "2a0d61e55e74b4db84b2a4803384fc4fc0654ffc3912e96d6af113aa0e8462c9",
     "EffectiveABC": "d7b6cb7657ced57815da34b6ff8e9aa106d4dde956e75b874bec68fa5c65c23b",
+    "ExponentialPowers": "d8e2fd36bc8c5c7c614774a4962ec98801169bc0f10c1a8c0ba985288e228c98",
     "ExtendedRiemannHypothesis": "496f3f5c8d6c1e6eabbbbdccc66b1eeece90d519477a00db25fe74515adb46ea",
+    "FourExponentials": "c6f576896a96c802a19c76ddf4357753ec233faff2b315e798f239bd3f0dcc53",
     "HeckeArtin": "65330f4a561f611b2ae694fea647bb7bf1b84dab7fa06468d1b3395bf4acb100",
     "MinimalFourTermException": "3409ade6cf311d027b3e8dc30cf68ace6d9b7cf75837633b1c4947feff8fb679",
     "Schanuel": "b79c97f7d5e9717965b87f8d491e9661642ddad8f9949be8b7815ecffeb54556",
-    "SharpHigherABC": "7319fafff1c71f0941f6df58ef9e4051dedffd39264968b06f59304ede1b701a"
+    "SchanuelDiscrepancies": "20719a7cfe5f267dfc5856f0c91e33168684784f7f94d06031997bb006ee3b54",
+    "SharpHigherABC": "7319fafff1c71f0941f6df58ef9e4051dedffd39264968b06f59304ede1b701a",
+    "TranscendentalExpExp": "371df56a57f6de7671106c45af73a4475b44e9a73bf41287cd5b9a9c24ed92a3"
   },
   "bytes": {
+    "AlgebraicIndependenceEPi": 1532528590,
+    "AlgebraicIndependenceExpPi": 1532657642,
     "ClassicalABC": 920430309,
+    "ComplexFourExponentials": 1426255277,
+    "ComplexLogarithms": 1425924960,
     "EffectiveABC": 951475632,
+    "ExponentialPowers": 1532512175,
     "ExtendedRiemannHypothesis": 1409299652,
+    "FourExponentials": 1426326755,
     "HeckeArtin": 1367032329,
     "MinimalFourTermException": 1085715719,
     "Schanuel": 2065143431,
-    "SharpHigherABC": 1091662510
+    "SchanuelDiscrepancies": 2065535787,
+    "SharpHigherABC": 1091662510,
+    "TranscendentalExpExp": 1532513166
   },
   "trials": [
+    {
+      "utc": "2026-12-14T21:29:36.117709+00:00",
+      "seconds": 62.94998399999895,
+      "peak": 1297313792,
+      "sampled_peak": 1041526784,
+      "median": 322617344,
+      "samples": 1259,
+      "period": 0.05,
+      "max_gap": 0.0640553000048385,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms"
+      ],
+      "resource_profile": "sha256:071e4734f38fcfc62fa4b35684892a3b7f0289453ea88a149c481f8409a05ecc",
+      "outcomes": {
+        "decline": 1
+      },
+      "report": {
+        "outcome": "decline",
+        "code": "resource.work",
+        "checked_declarations": "137666",
+        "accounting": {
+          "input_bytes": "1524596424",
+          "records": "27946332",
+          "work_charged": "281474744719175",
+          "peak_live_capacity_bytes": "1863288919"
+        },
+        "location": {
+          "record": "27946332",
+          "declaration": "137667"
+        }
+      },
+      "mismatches": [],
+      "instructions": 502464350479,
+      "switches": 22,
+      "threads": 5,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "AlgebraicIndependenceEPi",
+      "input": "7be9bb225571169267db9604515571ae848111d279dd1db10b8d940d2a5da13c",
+      "size": 1532528590,
+      "budget": 16,
+      "block": 0,
+      "revision": "1f97d53babb48aca46f3d17bd309da23c978d17e",
+      "binary": "3A9EA3C540BB965A59BE6E0AC93A06E2D9BB7041613BBBB202AC06D425817206",
+      "source": "77a893635d4a7b9486f5815debc6c8aca66f910746f710ec43af057f93eb60fb",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/AlgebraicIndependenceEPi.json"
+    },
+    {
+      "utc": "2026-12-14T21:28:31.849379+00:00",
+      "seconds": 64.21266860000469,
+      "peak": 5235720192,
+      "sampled_peak": 5171216384,
+      "median": 617762816,
+      "samples": 1285,
+      "period": 0.05,
+      "max_gap": 0.07124610000028042,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--single-pass"
+      ],
+      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+      "outcomes": {
+        "decline": 1
+      },
+      "report": {
+        "outcome": "decline",
+        "code": "resource.work",
+        "checked_declarations": "137666",
+        "accounting": {
+          "input_bytes": "1524596424",
+          "records": "27946332",
+          "work_charged": "281474014036360",
+          "peak_live_capacity_bytes": "1107070380"
+        },
+        "location": {
+          "record": "27946332",
+          "declaration": "137667"
+        }
+      },
+      "mismatches": [],
+      "instructions": 624099660346,
+      "switches": 27382,
+      "threads": 101,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "AlgebraicIndependenceEPi",
+      "input": "7be9bb225571169267db9604515571ae848111d279dd1db10b8d940d2a5da13c",
+      "size": 1532528590,
+      "budget": 16,
+      "block": 0,
+      "revision": "0d6f6db47aae8e2c0563baeb70cf03c000e8a647",
+      "binary": "1BF0D42C66705B4C2ED459B943770EC77923B09D26520435A4FDE53C40E43AEB",
+      "source": "907dbe8c9d2abff0eb243dfbd3a51a012adc3e3770b45921818150c985ae5251",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/AlgebraicIndependenceEPi.json"
+    },
+    {
+      "utc": "2026-12-14T21:31:46.208252+00:00",
+      "seconds": 63.018624099997396,
+      "peak": 1296732160,
+      "sampled_peak": 1170329600,
+      "median": 325337088,
+      "samples": 1261,
+      "period": 0.05,
+      "max_gap": 0.06405999999697087,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms"
+      ],
+      "resource_profile": "sha256:071e4734f38fcfc62fa4b35684892a3b7f0289453ea88a149c481f8409a05ecc",
+      "outcomes": {
+        "decline": 1
+      },
+      "report": {
+        "outcome": "decline",
+        "code": "resource.work",
+        "checked_declarations": "137663",
+        "accounting": {
+          "input_bytes": "1524560892",
+          "records": "27946220",
+          "work_charged": "281474832552954",
+          "peak_live_capacity_bytes": "1863285123"
+        },
+        "location": {
+          "record": "27946220",
+          "declaration": "137664"
+        }
+      },
+      "mismatches": [],
+      "instructions": 503152746560,
+      "switches": 26,
+      "threads": 5,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "AlgebraicIndependenceExpPi",
+      "input": "24e306dde40d42d1c772b44c88482137a297ca26a8f6ac787866d36a8b426af1",
+      "size": 1532657642,
+      "budget": 16,
+      "block": 0,
+      "revision": "1f97d53babb48aca46f3d17bd309da23c978d17e",
+      "binary": "3A9EA3C540BB965A59BE6E0AC93A06E2D9BB7041613BBBB202AC06D425817206",
+      "source": "77a893635d4a7b9486f5815debc6c8aca66f910746f710ec43af057f93eb60fb",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/AlgebraicIndependenceExpPi.json"
+    },
+    {
+      "utc": "2026-12-14T21:30:43.548277+00:00",
+      "seconds": 62.60415659999853,
+      "peak": 5154865152,
+      "sampled_peak": 5141549056,
+      "median": 611364864.0,
+      "samples": 1252,
+      "period": 0.05,
+      "max_gap": 0.07091980000404874,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--single-pass"
+      ],
+      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+      "outcomes": {
+        "decline": 1
+      },
+      "report": {
+        "outcome": "decline",
+        "code": "resource.work",
+        "checked_declarations": "137663",
+        "accounting": {
+          "input_bytes": "1524560892",
+          "records": "27946220",
+          "work_charged": "281474073393365",
+          "peak_live_capacity_bytes": "1104899544"
+        },
+        "location": {
+          "record": "27946220",
+          "declaration": "137664"
+        }
+      },
+      "mismatches": [],
+      "instructions": 614128996803,
+      "switches": 28274,
+      "threads": 101,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "AlgebraicIndependenceExpPi",
+      "input": "24e306dde40d42d1c772b44c88482137a297ca26a8f6ac787866d36a8b426af1",
+      "size": 1532657642,
+      "budget": 16,
+      "block": 0,
+      "revision": "0d6f6db47aae8e2c0563baeb70cf03c000e8a647",
+      "binary": "1BF0D42C66705B4C2ED459B943770EC77923B09D26520435A4FDE53C40E43AEB",
+      "source": "907dbe8c9d2abff0eb243dfbd3a51a012adc3e3770b45921818150c985ae5251",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/AlgebraicIndependenceExpPi.json"
+    },
     {
       "utc": "2026-12-14T21:13:41.662705+00:00",
       "seconds": 31.690698799997335,
@@ -475,6 +709,158 @@
       "config": "ComparatorChallenges/ClassicalABC.json"
     },
     {
+      "utc": "2026-12-14T21:38:24.642354+00:00",
+      "seconds": 51.00459520000004,
+      "peak": 614375424,
+      "sampled_peak": 522739712,
+      "median": 276393984,
+      "samples": 1021,
+      "period": 0.05,
+      "max_gap": 0.0640302999963751,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms"
+      ],
+      "resource_profile": "sha256:071e4734f38fcfc62fa4b35684892a3b7f0289453ea88a149c481f8409a05ecc",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "129652",
+        "accounting": {
+          "input_bytes": "1426255277",
+          "records": "26169656",
+          "work_charged": "31643464747618",
+          "peak_live_capacity_bytes": "888419027"
+        }
+      },
+      "mismatches": [],
+      "instructions": 381673759070,
+      "switches": 26,
+      "threads": 5,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "ComplexFourExponentials",
+      "input": "65319b4433bfc6c1d50b99ea19383b388f4d6402a6c239934e9e0a1291f9f6c2",
+      "size": 1426255277,
+      "budget": 16,
+      "block": 0,
+      "revision": "1f97d53babb48aca46f3d17bd309da23c978d17e",
+      "binary": "3A9EA3C540BB965A59BE6E0AC93A06E2D9BB7041613BBBB202AC06D425817206",
+      "source": "77a893635d4a7b9486f5815debc6c8aca66f910746f710ec43af057f93eb60fb",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/ComplexFourExponentials.json"
+    },
+    {
+      "utc": "2026-12-14T21:38:18.328957+00:00",
+      "seconds": 6.257808000002115,
+      "peak": 4994756608,
+      "sampled_peak": 4898869248,
+      "median": 1051033600,
+      "samples": 125,
+      "period": 0.05,
+      "max_gap": 0.06778530000156024,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--single-pass"
+      ],
+      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "129652",
+        "accounting": {
+          "input_bytes": "1426255277",
+          "records": "26169656",
+          "work_charged": "1626485043292",
+          "peak_live_capacity_bytes": "8716376506"
+        }
+      },
+      "mismatches": [],
+      "instructions": 181415975126,
+      "switches": 14556,
+      "threads": 29,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "ComplexFourExponentials",
+      "input": "65319b4433bfc6c1d50b99ea19383b388f4d6402a6c239934e9e0a1291f9f6c2",
+      "size": 1426255277,
+      "budget": 16,
+      "block": 0,
+      "revision": "0d6f6db47aae8e2c0563baeb70cf03c000e8a647",
+      "binary": "1BF0D42C66705B4C2ED459B943770EC77923B09D26520435A4FDE53C40E43AEB",
+      "source": "907dbe8c9d2abff0eb243dfbd3a51a012adc3e3770b45921818150c985ae5251",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/ComplexFourExponentials.json"
+    },
+    {
+      "utc": "2026-12-14T21:39:19.933770+00:00",
+      "seconds": 6.239840000002005,
+      "peak": 5065162752,
+      "sampled_peak": 5009227776,
+      "median": 1017720832,
+      "samples": 125,
+      "period": 0.05,
+      "max_gap": 0.07050950000120793,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--single-pass"
+      ],
+      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "129649",
+        "accounting": {
+          "input_bytes": "1425924960",
+          "records": "26161737",
+          "work_charged": "1626490377138",
+          "peak_live_capacity_bytes": "8617060862"
+        }
+      },
+      "mismatches": [],
+      "instructions": 181381769016,
+      "switches": 13774,
+      "threads": 29,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "ComplexLogarithms",
+      "input": "2a0d61e55e74b4db84b2a4803384fc4fc0654ffc3912e96d6af113aa0e8462c9",
+      "size": 1425924960,
+      "budget": 16,
+      "block": 0,
+      "revision": "0d6f6db47aae8e2c0563baeb70cf03c000e8a647",
+      "binary": "1BF0D42C66705B4C2ED459B943770EC77923B09D26520435A4FDE53C40E43AEB",
+      "source": "907dbe8c9d2abff0eb243dfbd3a51a012adc3e3770b45921818150c985ae5251",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/ComplexLogarithms.json"
+    },
+    {
       "utc": "2026-12-14T21:17:11.565550+00:00",
       "seconds": 41.348952699998335,
       "peak": 764440576,
@@ -574,6 +960,115 @@
       "source": "907dbe8c9d2abff0eb243dfbd3a51a012adc3e3770b45921818150c985ae5251",
       "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
       "config": "ComparatorChallenges/EffectiveABC.json"
+    },
+    {
+      "utc": "2026-12-14T21:36:09.208573+00:00",
+      "seconds": 62.73118709999835,
+      "peak": 1296961536,
+      "sampled_peak": 911151104,
+      "median": 322666496,
+      "samples": 1255,
+      "period": 0.05,
+      "max_gap": 0.06403839999984484,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms"
+      ],
+      "resource_profile": "sha256:071e4734f38fcfc62fa4b35684892a3b7f0289453ea88a149c481f8409a05ecc",
+      "outcomes": {
+        "decline": 1
+      },
+      "report": {
+        "outcome": "decline",
+        "code": "resource.work",
+        "checked_declarations": "137652",
+        "accounting": {
+          "input_bytes": "1524083895",
+          "records": "27939746",
+          "work_charged": "281474393997186",
+          "peak_live_capacity_bytes": "1863285355"
+        },
+        "location": {
+          "record": "27939746",
+          "declaration": "137653"
+        }
+      },
+      "mismatches": [],
+      "instructions": 501757254224,
+      "switches": 28,
+      "threads": 5,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "ExponentialPowers",
+      "input": "d8e2fd36bc8c5c7c614774a4962ec98801169bc0f10c1a8c0ba985288e228c98",
+      "size": 1532512175,
+      "budget": 16,
+      "block": 0,
+      "revision": "1f97d53babb48aca46f3d17bd309da23c978d17e",
+      "binary": "3A9EA3C540BB965A59BE6E0AC93A06E2D9BB7041613BBBB202AC06D425817206",
+      "source": "77a893635d4a7b9486f5815debc6c8aca66f910746f710ec43af057f93eb60fb",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/ExponentialPowers.json"
+    },
+    {
+      "utc": "2026-12-14T21:35:05.526236+00:00",
+      "seconds": 63.626429799995094,
+      "peak": 5081092096,
+      "sampled_peak": 5027438592,
+      "median": 617824256,
+      "samples": 1273,
+      "period": 0.05,
+      "max_gap": 0.07220850000157952,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--single-pass"
+      ],
+      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+      "outcomes": {
+        "decline": 1
+      },
+      "report": {
+        "outcome": "decline",
+        "code": "resource.work",
+        "checked_declarations": "137652",
+        "accounting": {
+          "input_bytes": "1524083895",
+          "records": "27939746",
+          "work_charged": "281474056742233",
+          "peak_live_capacity_bytes": "1107066272"
+        },
+        "location": {
+          "record": "27939746",
+          "declaration": "137653"
+        }
+      },
+      "mismatches": [],
+      "instructions": 623702635152,
+      "switches": 27295,
+      "threads": 101,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "ExponentialPowers",
+      "input": "d8e2fd36bc8c5c7c614774a4962ec98801169bc0f10c1a8c0ba985288e228c98",
+      "size": 1532512175,
+      "budget": 16,
+      "block": 0,
+      "revision": "0d6f6db47aae8e2c0563baeb70cf03c000e8a647",
+      "binary": "1BF0D42C66705B4C2ED459B943770EC77923B09D26520435A4FDE53C40E43AEB",
+      "source": "907dbe8c9d2abff0eb243dfbd3a51a012adc3e3770b45921818150c985ae5251",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/ExponentialPowers.json"
     },
     {
       "utc": "2026-12-14T21:09:29.993894+00:00",
@@ -978,6 +1473,107 @@
       "source": "907dbe8c9d2abff0eb243dfbd3a51a012adc3e3770b45921818150c985ae5251",
       "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
       "config": "ComparatorChallenges/ExtendedRiemannHypothesis.json"
+    },
+    {
+      "utc": "2026-12-14T21:37:22.479951+00:00",
+      "seconds": 51.50409750000108,
+      "peak": 615374848,
+      "sampled_peak": 526372864,
+      "median": 277145600.0,
+      "samples": 1030,
+      "period": 0.05,
+      "max_gap": 0.06402520000119694,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms"
+      ],
+      "resource_profile": "sha256:071e4734f38fcfc62fa4b35684892a3b7f0289453ea88a149c481f8409a05ecc",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "129655",
+        "accounting": {
+          "input_bytes": "1426326755",
+          "records": "26172092",
+          "work_charged": "31643501565605",
+          "peak_live_capacity_bytes": "888419027"
+        }
+      },
+      "mismatches": [],
+      "instructions": 381576483362,
+      "switches": 22,
+      "threads": 5,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "FourExponentials",
+      "input": "c6f576896a96c802a19c76ddf4357753ec233faff2b315e798f239bd3f0dcc53",
+      "size": 1426326755,
+      "budget": 16,
+      "block": 0,
+      "revision": "1f97d53babb48aca46f3d17bd309da23c978d17e",
+      "binary": "3A9EA3C540BB965A59BE6E0AC93A06E2D9BB7041613BBBB202AC06D425817206",
+      "source": "77a893635d4a7b9486f5815debc6c8aca66f910746f710ec43af057f93eb60fb",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/FourExponentials.json"
+    },
+    {
+      "utc": "2026-12-14T21:37:16.232415+00:00",
+      "seconds": 6.192337399996177,
+      "peak": 5104279552,
+      "sampled_peak": 5037301760,
+      "median": 931422208.0,
+      "samples": 124,
+      "period": 0.05,
+      "max_gap": 0.07624329999816837,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--single-pass"
+      ],
+      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "129655",
+        "accounting": {
+          "input_bytes": "1426326755",
+          "records": "26172092",
+          "work_charged": "1626472620548",
+          "peak_live_capacity_bytes": "8562196074"
+        }
+      },
+      "mismatches": [],
+      "instructions": 181403245013,
+      "switches": 14760,
+      "threads": 29,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "FourExponentials",
+      "input": "c6f576896a96c802a19c76ddf4357753ec233faff2b315e798f239bd3f0dcc53",
+      "size": 1426326755,
+      "budget": 16,
+      "block": 0,
+      "revision": "0d6f6db47aae8e2c0563baeb70cf03c000e8a647",
+      "binary": "1BF0D42C66705B4C2ED459B943770EC77923B09D26520435A4FDE53C40E43AEB",
+      "source": "907dbe8c9d2abff0eb243dfbd3a51a012adc3e3770b45921818150c985ae5251",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/FourExponentials.json"
     },
     {
       "utc": "2026-12-14T21:16:09.887483+00:00",
@@ -1586,6 +2182,107 @@
       "config": "ComparatorChallenges/Schanuel.json"
     },
     {
+      "utc": "2026-12-14T21:27:14.925854+00:00",
+      "seconds": 72.20078849999845,
+      "peak": 1194283008,
+      "sampled_peak": 795955200,
+      "median": 363538432.0,
+      "samples": 1444,
+      "period": 0.05,
+      "max_gap": 0.06402209999941988,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms"
+      ],
+      "resource_profile": "sha256:071e4734f38fcfc62fa4b35684892a3b7f0289453ea88a149c481f8409a05ecc",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "173164",
+        "accounting": {
+          "input_bytes": "2065535787",
+          "records": "37661957",
+          "work_charged": "31657572758930",
+          "peak_live_capacity_bytes": "1749924875"
+        }
+      },
+      "mismatches": [],
+      "instructions": 535570382578,
+      "switches": 24,
+      "threads": 5,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "SchanuelDiscrepancies",
+      "input": "20719a7cfe5f267dfc5856f0c91e33168684784f7f94d06031997bb006ee3b54",
+      "size": 2065535787,
+      "budget": 16,
+      "block": 0,
+      "revision": "1f97d53babb48aca46f3d17bd309da23c978d17e",
+      "binary": "3A9EA3C540BB965A59BE6E0AC93A06E2D9BB7041613BBBB202AC06D425817206",
+      "source": "77a893635d4a7b9486f5815debc6c8aca66f910746f710ec43af057f93eb60fb",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/SchanuelDiscrepancies.json"
+    },
+    {
+      "utc": "2026-12-14T21:27:06.147833+00:00",
+      "seconds": 8.722977699995681,
+      "peak": 7428378624,
+      "sampled_peak": 7380996096,
+      "median": 1422905344,
+      "samples": 175,
+      "period": 0.05,
+      "max_gap": 0.08310450000135461,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--single-pass"
+      ],
+      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "173164",
+        "accounting": {
+          "input_bytes": "2065535787",
+          "records": "37661957",
+          "work_charged": "1629346793435",
+          "peak_live_capacity_bytes": "10465721440"
+        }
+      },
+      "mismatches": [],
+      "instructions": 255077214993,
+      "switches": 21420,
+      "threads": 29,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "SchanuelDiscrepancies",
+      "input": "20719a7cfe5f267dfc5856f0c91e33168684784f7f94d06031997bb006ee3b54",
+      "size": 2065535787,
+      "budget": 16,
+      "block": 0,
+      "revision": "0d6f6db47aae8e2c0563baeb70cf03c000e8a647",
+      "binary": "1BF0D42C66705B4C2ED459B943770EC77923B09D26520435A4FDE53C40E43AEB",
+      "source": "907dbe8c9d2abff0eb243dfbd3a51a012adc3e3770b45921818150c985ae5251",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/SchanuelDiscrepancies.json"
+    },
+    {
       "utc": "2026-12-14T21:18:48.371170+00:00",
       "seconds": 37.49608840000292,
       "peak": 619929600,
@@ -1685,6 +2382,115 @@
       "source": "907dbe8c9d2abff0eb243dfbd3a51a012adc3e3770b45921818150c985ae5251",
       "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
       "config": "ComparatorChallenges/SharpHigherABC.json"
+    },
+    {
+      "utc": "2026-12-14T21:33:57.989128+00:00",
+      "seconds": 63.03489420000551,
+      "peak": 1297530880,
+      "sampled_peak": 1271500800,
+      "median": 325095424,
+      "samples": 1261,
+      "period": 0.05,
+      "max_gap": 0.06403240000508958,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms"
+      ],
+      "resource_profile": "sha256:071e4734f38fcfc62fa4b35684892a3b7f0289453ea88a149c481f8409a05ecc",
+      "outcomes": {
+        "decline": 1
+      },
+      "report": {
+        "outcome": "decline",
+        "code": "resource.work",
+        "checked_declarations": "137652",
+        "accounting": {
+          "input_bytes": "1524083895",
+          "records": "27939746",
+          "work_charged": "281474886656542",
+          "peak_live_capacity_bytes": "1863286155"
+        },
+        "location": {
+          "record": "27939746",
+          "declaration": "137653"
+        }
+      },
+      "mismatches": [],
+      "instructions": 502830017977,
+      "switches": 29,
+      "threads": 5,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "TranscendentalExpExp",
+      "input": "371df56a57f6de7671106c45af73a4475b44e9a73bf41287cd5b9a9c24ed92a3",
+      "size": 1532513166,
+      "budget": 16,
+      "block": 0,
+      "revision": "1f97d53babb48aca46f3d17bd309da23c978d17e",
+      "binary": "3A9EA3C540BB965A59BE6E0AC93A06E2D9BB7041613BBBB202AC06D425817206",
+      "source": "77a893635d4a7b9486f5815debc6c8aca66f910746f710ec43af057f93eb60fb",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/TranscendentalExpExp.json"
+    },
+    {
+      "utc": "2026-12-14T21:32:53.611082+00:00",
+      "seconds": 64.32228279999981,
+      "peak": 5213884416,
+      "sampled_peak": 5154017280,
+      "median": 617439232,
+      "samples": 1287,
+      "period": 0.05,
+      "max_gap": 0.06932499999675201,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--single-pass"
+      ],
+      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+      "outcomes": {
+        "decline": 1
+      },
+      "report": {
+        "outcome": "decline",
+        "code": "resource.work",
+        "checked_declarations": "137652",
+        "accounting": {
+          "input_bytes": "1524083895",
+          "records": "27939746",
+          "work_charged": "281474017138829",
+          "peak_live_capacity_bytes": "1107066272"
+        },
+        "location": {
+          "record": "27939746",
+          "declaration": "137653"
+        }
+      },
+      "mismatches": [],
+      "instructions": 623814159806,
+      "switches": 28560,
+      "threads": 101,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "TranscendentalExpExp",
+      "input": "371df56a57f6de7671106c45af73a4475b44e9a73bf41287cd5b9a9c24ed92a3",
+      "size": 1532513166,
+      "budget": 16,
+      "block": 0,
+      "revision": "0d6f6db47aae8e2c0563baeb70cf03c000e8a647",
+      "binary": "1BF0D42C66705B4C2ED459B943770EC77923B09D26520435A4FDE53C40E43AEB",
+      "source": "907dbe8c9d2abff0eb243dfbd3a51a012adc3e3770b45921818150c985ae5251",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/TranscendentalExpExp.json"
     }
   ]
 }
