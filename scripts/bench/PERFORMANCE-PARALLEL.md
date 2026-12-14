@@ -265,6 +265,27 @@ The [one-hour attempt](https://github.com/SaveTheRbtz/kefir/blob/94a315f28af7042
 
 The process used 2.75 of 24 logical CPUs on average between the first and last readings. Its OS peak through the last sample was 57.49 GiB. The last **39.5 minutes observed** averaged 0.999 logical CPUs. There is no declaration identifier in the production samples. The earlier diagnostic helps choose which proofs to isolate, but cannot name the last proof in this run. Narrower teams remove redundant work on selected inputs. A follow-up trace needs to distinguish a lack of independent work from work that is ready but undispatched.
 
+### Can two expensive declarations proceed together?
+
+In the [diagnostic](evidence/repair-spans.csv), repairs of 962,302 and 962,301 were consecutive and serial. The first interval lasted 26.88 s and the second 29.21 s. Both declarations occur in the **same** original strict dependency closure ending at 962,302, along with 962,288. These checks can proceed concurrently once their immutable inputs are available. They need their own original environments and their own proof obligations even when one declaration depends on the other.
+
+Test a separate scheduler on the same `2c73254` parent as the diagnostic. After the ordinary workers join, collect outstanding declarations that reached the first work window. Give two declarations separate attempts at the longer allowance before partitioning a single proof. Keep the original scope of each. Join the attempts, charge their work and sum their peak capacities. Only a success can discharge that particular obligation. Keep failed attempts in the ordinary repair queue. After a successful batch, permit more concurrent attempts up to the thread limit if the largest observed charge per attempt would still fit for each. A later graph can be larger. Stop batching if a pair fails.
+
+Run [four fresh pairs](evidence/repair-jobs.csv) per closure in AB, BA, BA, AB order, under the same Zen 3 build, counter and 96 GiB rules as above. Both arms accepted all 63,075 declarations in the target and all 89,847 in the control. The table reports arithmetic means ± 95% Student intervals and paired changes with 95% intervals on log ratios.
+
+| Check | Metric | Original retry | Concurrent retry | Paired change |
+| --- | --- | ---: | ---: | ---: |
+| 962,302 | Wall (s) | 45.82 ± 0.43 | 28.54 ± 0.16 | −37.72% [−38.42%, −37.02%] |
+| | Instructions (billions) | 329.31 ± 0.06 | 325.72 ± 0.02 | −1.09% [−1.11%, −1.06%] |
+| | Peak (GiB) | 2.44 ± 0.04 | 4.058 ± 0.004 | +66.15% [+63.20%, +69.16%] |
+| | Median (GiB) | 1.15 ± 0.01 | 1.56 ± 0.03 | +35.93% [+33.67%, +38.24%] |
+| 533,001 | Wall (s) | 10.18 ± 0.07 | 10.14 ± 0.14 | −0.39% [−2.27%, +1.52%] |
+| | Instructions (billions) | 272.06 ± 0.04 | 272.07 ± 0.13 | +0.005% [−0.057%, +0.066%] |
+| | Peak (GiB) | 4.83 ± 0.02 | 4.83 ± 0.01 | −0.12% [−0.53%, +0.31%] |
+| | Median (GiB) | 1.07 ± 0.02 | 1.06 ± 0.01 | −0.24% [−3.34%, +2.96%] |
+
+The target's managed peak increased from 4,463,205,542 to 5,959,708,470 bytes. The control had identical charges. Keep the scheduler experimental. It saved substantial elapsed time on the selected proof at a cost in memory, with little change in instructions. Neither closure tests what happens when two difficult graphs together exceed the process allowance. Test that case before enabling concurrent retries. The production run above used the ordinary retry order.
+
 ## What changed when partitioning was first introduced?
 
 Compare the short-spine parent with the cooperative checker on the Intel i5-10210U. Both builds used native O3, fat LTO, synthetic PGO, mimalloc and automatic parallelism on eight logical CPUs. [Std](evidence/parts-std.csv) covers four paired blocks each for timing and counters. [Arena](evidence/parts-arena.csv) covers four paired timing blocks and two reversed counter blocks. Each Arena run checks all 278 exports afresh. All twelve returned 162 accepts and 116 rejects, with identical work charges and managed peaks on every export. A denotes the parent and B the cooperative checker in the raw data. The maximum charged capacity was 5,826,528,749 bytes.
