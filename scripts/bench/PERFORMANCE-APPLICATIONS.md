@@ -198,3 +198,28 @@ The [two fresh diagnostic runs](evidence/architecture-inversion.csv) agree on co
 **Use the last row as the scope of an experiment.** It includes the recursive inference, value construction and reduction done in the argument subtrees. Optimizing the handful of instructions in the entry point could never earn that credit. Even a general solution to recovering indices would leave too much work on the original path.
 
 At 5× with the original gaps, the remaining allowance for setup and slower cases is only **4.5–25.0 CPU-seconds**. With [64 idle CPU-seconds](PERFORMANCE-TARGET.md#what-would-fit-in-a-minute), that rises to 70.9–72.9. If `L` CPU-seconds inside the region keep running at their original speed and `p` seconds are new work, the extra cost is `0.8 × L + p`. At the tighter end, even zero setup permits only 5.7 CPU-seconds of unchanged work with the old gaps, or 88.6 with the improved schedule. This estimate assumes preserved costs elsewhere. Only a full run can verify a speedup.
+
+## Can several applications share one lookup?
+
+Consider giving an application a slot that holds its suspension, reduction result and intrinsic type. A checked bit would still be independent of all three. One possible way to address such slots is to group applications that have the same bindings. If many rows share a group, finding the group could replace many individual lookups.
+
+**The groups were too small for that argument.** On the two small inputs, grouping by captured variables would reduce the number of lookups by a factor of 3.51–3.59 if one lookup per group replaced one per visit across all application visits. This idealization makes returning to a group free. It says nothing about the price of each lookup or the cost of other operations.
+
+[Count original application requests](evidence/architecture-regions.csv) at entry to inference, suspension and evaluation. Start a fresh table per kernel attempt on each proof worker. Keep the incoming universe instance. For each open row with a plain read mask, group by that mask and the exact ordered sequence of value and type IDs it selects. Count one slot for each distinct source row in the group. This optimistic layout even lets disconnected parts of the source graph share a group. When a mask is unavailable, fall back to the complete environment in both layouts. Give closed rows the empty environment.
+
+| Open rows with masks | Init | Std |
+| --- | ---: | ---: |
+| Visits | 21,195,160 | 34,571,282 |
+| Distinct slots | 10,051,356 | 16,192,361 |
+| Groups of matching captures | 6,786,198 | 11,137,734 |
+| Slots per group | 1.48 | 1.45 |
+| Slots in a group of one | 55.1% | 55.8% |
+| Slots used by multiple operations | 17.2% | 18.0% |
+| Slots per complete environment | 2.53 | 2.42 |
+| Increase in distinct slots using complete environments | 26.0% | 26.5% |
+
+Indexing a group directly by source row number also wastes space. Even allocating blocks of just four consecutive slots on demand uses 3.56× as many open slots on both inputs. The count charges four slots per distinct `source_id / 4` in a group. Using the full environment helps group size at the expense of duplicated values whenever an irrelevant binding changes.
+
+These are exact counts on a diagnostic execution repeated twice, with no dropped events and unchanged outcomes and charges. Logging and sorting raised CPU time by 85% [38, 147] on Init and 73% [33, 126] on Std in two reversed pairs. Keep these numbers out of timing comparisons.
+
+**For the next evaluator, pass a reference to the suspended computation along the edge that already requests it.** Try direct links from an argument to its checked type and reduction, with independent checks on both arguments even on a match. Reuse the same links when a conversion forces it. Only create a searchable entry to rediscover it from another context. Test how often that rediscovery is needed, including divergent binder histories that agree on every variable read. Count all work on the old path against the [fallback allowance](#how-large-a-change-could-fit-with-the-current-scheduler) before optimizing the lookup itself.
