@@ -223,3 +223,27 @@ Indexing a group directly by source row number also wastes space. Even allocatin
 These are exact counts on a diagnostic execution repeated twice, with no dropped events and unchanged outcomes and charges. Logging and sorting raised CPU time by 85% [38, 147] on Init and 73% [33, 126] on Std in two reversed pairs. Keep these numbers out of timing comparisons.
 
 **For the next evaluator, pass a reference to the suspended computation along the edge that already requests it.** Try direct links from an argument to its checked type and reduction, with independent checks on both arguments even on a match. Reuse the same links when a conversion forces it. Only create a searchable entry to rediscover it from another context. Test how often that rediscovery is needed, including divergent binder histories that agree on every variable read. Count all work on the old path against the [fallback allowance](#how-large-a-change-could-fit-with-the-current-scheduler) before optimizing the lookup itself.
+
+## Did passing the argument directly eliminate the lookup?
+
+**A new path can hide work from an old counter.** In one experiment an argument carried references to both its original syntax and its caller's bindings. The checker could compare the result of one application with the domain of the next before building either. It kept a positive receipt separately from the synthesized type. If a subsequent query needed the intrinsic type, the checker had to derive it. The expected type could never serve as the answer.
+
+The `registers` experiment on `5ca5ad4` did this for up to 16 arguments at the original universe instance. It could also evaluate short applications directly from the argument slots. In [one fresh diagnostic run](evidence/architecture-link-counts.csv) all 278 exports agreed with the control on the result and report apart from build identifiers and resource charges. Of 354,273,659 arguments entering the new path, 25,745,151 completed a structural match. Later queries requested 8,681,799 reconstructions. These are counts of events, so the ratio need not be a probability for an individual receipt.
+
+| Millions of calls, all threads | [Original](evidence/architecture-slot-counts.csv) | Old function in new build | With its replacement | Net |
+| --- | ---: | ---: | ---: | ---: |
+| Check an argument | 355.18 | 12.66 | 366.94 | +3.31% |
+| Infer a missing type | 144.54 | 61.60 | 155.70 | +7.72% |
+| Probe a source evaluation | 692.87 | 578.57 | 695.94 | +0.44% |
+| Start a short application | 361.18 | 322.52 | 364.76 | +0.99% |
+| Push a binding | 730.91 | 612.42 | 612.42 | −16.21% |
+| Allocate a value | 504.40 | 510.08 | 510.08 | +1.12% |
+| Compare different IDs | 243.70 | 248.37 | 248.37 | +1.91% |
+
+For the first four rows, add `check_in_frame`, `slot` plus `receipt_materialized`, `register` and `eval_frame` respectively. Count an attempted evaluation even when it returns to the original path. The accounting omits a frame’s private reads. Compare probes only at the source lookup boundary. One such call can still make more than one physical probe. The [control](evidence/architecture-slot-variants.csv) shares the same checker source digest, `bdc4314e`, as this round's control.
+
+[Credit only reductions in calls](evidence/architecture-link-budget.csv) as in the [earlier estimate](#give-the-shortcut-every-saving-it-appears-to-earn), using the workers of each threaded export. Counting the old names alone would suggest 196–198 CPU-seconds of savings. Including the replacements leaves **11.5–12.0 CPU-seconds** even if all increases and additional code are free. These are two projections on the original recordings. The cost of a replacement call could differ substantially.
+
+[Four fresh Proofiler captures on Init](evidence/architecture-link-profile.csv) show where the time went. In AB then BA order, `infer_miss` went from 6.49 and 6.30 worker CPU-seconds to 1.55 and 1.63. Together with the new functions it took **7.74 and 7.60**. Each sample goes to the nearest named function once. These are groups of visible operations. The new functions also do comparison and binding work. The CSV marks the new paths with `replacement=1`. These native O2 recordings have ordinary symbols, so inlined callees can land on their callers. Use those totals to investigate the shift. Keep them separate from the full recordings with inlined symbols above.
+
+In two reversed pairs without the diagnostic counters the same algorithm **increased** retired user instructions by 4.10% [4.07, 4.13] on Init and 4.39% [4.39, 4.40] on Std. These are 95% paired log intervals for the O2 builds. Keep the current evaluator. Require any replacement to reduce the cost across both paths, including the work that crosses back from a successful shortcut.
