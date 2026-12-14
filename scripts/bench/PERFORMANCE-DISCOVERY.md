@@ -90,6 +90,27 @@ The command assumes the recorded order and the advance commitment of scores. Do 
 
 These thresholds guide exploration. Repeated looks, reusing measurements across decisions and selecting which states to confirm all affect inference. Report an independent paired estimate for the selected edit. Never substitute the ranking statistic for a speedup or count individual exports, sampling points or processor events as independent full runs.
 
+## Does the new algorithm preserve sharing?
+
+Vary the cost of a computation and the number of times it is needed **independently**. A quick test with only one use can reward an evaluator for deleting the very lookup that keeps later uses cheap.
+
+The [beta control](beta_controls.py) builds a chain of identity functions. Each call has a distinct source ID and uses the same function. Its result appears in a dependent type, so the checker must justify the application. The invalid version changes one argument to `b` while supplying evidence for `a`. An optimization that reuses a result on the function alone risks accepting this proof.
+
+```sh
+python3 -B scripts/bench/beta_controls.py 512 512 target/beta-valid.ndjson
+python3 -B scripts/bench/beta_controls.py 512 512 target/beta-invalid.ndjson --reject
+IN=target/beta-valid.ndjson target/release/kefir --axiom-policy=allow-all-declared-axioms
+IN=target/beta-invalid.ndjson target/release/kefir --axiom-policy=allow-all-declared-axioms
+```
+
+Expect accept and reject respectively. Repeat with 128 and 512 for both dimensions. Record `accounting.work_charged` as well as the verdict.
+
+On `63502e2`, a trial evaluator applied short lambda bodies directly, bypassing their evaluation cache. In [two native O2 probe pairs](evidence/beta-probe.csv) it retired 2.90% fewer user instructions [2.84%, 2.96%] across grind-ring-5, loop-unfolded-once-bad and init-prelude. The paired elapsed change was −4.58% [−53.98%, +97.83%]. Both are 95% Student intervals on log ratios.
+
+All [24 generated inputs](evidence/beta-sharing.csv) gave the right verdict on all three builds. At depth 512 with 512 calls, the invalid input cost 1,976,418 units on the control and 4,066,398 with direct application. Restricting the shortcut to constant or local heads left the nested function on the cached path and cost 1,979,486 units.
+
+To isolate repeated work, subtract the control charge in each cell. Increasing calls from 128 to 512 added 1,179,648 more excess units at depth 512 than at depth 128. That is exactly **eight units per extra depth and use** over this rectangle. The guarded version's difference was zero. These are deterministic charges, with no timing inference. Stop the unguarded trial here. Require a replacement evaluator to preserve sharing across distinct call sites and distinguish different substitutions.
+
 ## Trial on the Intel checker
 
 Three workers started independently at [e140637](https://github.com/SaveTheRbtz/kefir/tree/e140637966e51ede51ec9822cbbc7345a6244b21). Each chose a target from the [full scheduler traces](PERFORMANCE-TIMELINE.md) and wrote its own evaluator. They shared the machine through an exclusive measurement lock and exchanged failure cases. A second review looked for missed fallible reads, physical stack growth and compiler changes that might undo an apparent saving. All intervals below are two-sided 95% Student intervals on paired log ratios. They describe repetition noise within a comparison. Selecting winners creates further uncertainty.
