@@ -1,0 +1,313 @@
+"""Pinned Windows prerequisites for one OAI solution at a time.
+
+python math_prepare.py checkout
+python math_prepare.py prepare
+python math_prepare.py build --config QuasiRiemannHypothesis.json
+
+Use --full with prepare and build for imports outside Mathlib. Run any
+network-dependent preparation before timing. Nothing here invokes Kefir,
+Comparator, a challenge, a default library build or a proof export.
+"""
+import argparse
+import ctypes as ct
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import zipfile
+
+from math_cases import EXPORTER as EXPORT, LEAN, MATHLIB, REVISION as MATH
+
+ROOT = Path(r"D:\kfm-0a7d")
+TREE = "3c4f656aec8dc5163e2d477d5c5267c50b92ab56"
+TOOL = "lean-4.34.1-windows"
+ARCHIVE = "457698d4e2132243e899ff32178d7ae63c16431d09ed9ad524d859c3581992af"
+FILES = {
+    "lakefile.lean": "ee45fe3b2f1ecf8fbdb0513b00fc6ed9195a612db9327cd76fc9b792de63190f",
+    "lean-toolchain": "d5edba4e4b8faad9c1baeadb265716d20d03be4d1a2647dc5e35b0c0325bea7b",
+    "lake-manifest.json": "b0848e3682e0e50761a717d4ea92a40321db8d695a22d3790b3e8b8b13814168",
+}
+MINIMAL = "kefir_min.lean"
+
+
+def check(ok, reason):
+    if not ok:
+        raise ValueError(reason)
+
+
+def sha(path):
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def pins(directory):
+    rows = json.loads((directory / "lake-manifest.json").read_bytes())["packages"]
+    deps = {r["name"].strip("«»"): r for r in rows}
+    check(len(rows) == len(deps), "duplicate package name")
+    return deps
+
+
+def minimal_config(project):
+    # Retain the package options and all library declarations, including the
+    # custom source root for the Hodge helpers. No other Git package is
+    # required, so the hooks that patch those packages must also stay out.
+    original = (project / "lakefile.lean").read_text(encoding="utf8")
+    start = original.index("require «fixed-point-theorems»")
+    end = original.index("private def preResolutionPatchNames")
+    direct = original.index("require mathlib from git")
+    return (original[:start] + original[direct:end]).encode("utf8")
+
+
+class Workspace:
+    def __init__(self, root=ROOT, full=False, toolchain=None):
+        self.root = Path(root).resolve()
+        self.full = full
+        self.project = self.root / "m" / "lean"
+        self.packages = self.project / ".lake/packages"
+        self.x = self.root / "x"
+        self.exporter = self.x / ".lake/build/bin/lean4export.exe"
+        self.tools = Path(toolchain).resolve() if toolchain else self.root / TOOL
+        self.bin = self.tools / "bin"
+        self.lake = [str(self.bin / "lake.exe"), "--quiet", "--no-ansi"]
+        if not self.full:
+            self.lake += ["--file=" + MINIMAL]
+        self.receipt = self.root / ("full.json" if self.full else "minimal.json")
+        env = self.env = os.environ.copy()
+        for key in ("LEAN_PATH", "LEAN_SRC_PATH", "ELAN_TOOLCHAIN", "LAKE_PACKAGES_DIR",
+                    "MATHLIB_CACHE_GET_URL", "MATHLIB_CACHE_FROM", "MATHLIB_CACHE_REPO_SCOPE"):
+            env.pop(key, None)
+        env.update(PATH=str(self.bin) + os.pathsep + env["PATH"],
+                   LEAN_SYSROOT=str(self.tools), MATHLIB_NO_CACHE_ON_UPDATE="1",
+                   MATHLIB_CACHE_DIR=str(self.root / "cache"),
+                   TMP=str(self.root / "tmp"), TEMP=str(self.root / "tmp"),
+                   LEAN_ABORT_ON_PANIC="1", GIT_TERMINAL_PROMPT="0")
+        i = int(env.get("GIT_CONFIG_COUNT", "0"))
+        for key, value in (("core.autocrlf", "false"), ("core.longpaths", "true")):
+            env[f"GIT_CONFIG_KEY_{i}"] = key
+            env[f"GIT_CONFIG_VALUE_{i}"] = value
+            i += 1
+        env["GIT_CONFIG_COUNT"] = str(i)
+
+    def room(self):
+        free = shutil.disk_usage(self.root).free
+        if free < 32 << 30:
+            raise OSError(f"Only {free / 2**30:.2f} GiB available on D: before next step")
+
+    def run(self, cwd, *args, read=False, optional=False, data=None):
+        self.room()
+        if not read and not optional:
+            print(f"[{cwd}] {subprocess.list2cmdline(args)}", flush=True)
+        result = subprocess.run(args, cwd=cwd, env=self.env, input=data,
+                                stdout=subprocess.PIPE if read else None,
+                                stderr=subprocess.DEVNULL if optional else None, check=not optional)
+        if optional:
+            return result.returncode == 0
+        if read:
+            return result.stdout.decode("utf8").strip()
+
+    def repo(self, path, url, rev, sparse=False):
+        # A partial, shallow fetch plus sparse checkout materializes lean/
+        # only. Other repositories also fetch a single pinned revision.
+        check(re.fullmatch(r"https://github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+", url), url)
+        check(re.fullmatch("[0-9a-f]{40}", rev), rev)
+        path.mkdir(exist_ok=True, parents=True)
+
+        def git(*args, **options):
+            return self.run(path, "git", *args, **options)
+
+        if not (path / ".git").exists():
+            check(not any(path.iterdir()), f"nonempty checkout destination {path}")
+            git("init", "--quiet")
+            git("config", "--local", "core.autocrlf", "false")
+            git("config", "--local", "core.longpaths", "true")
+            git("remote", "add", "origin", url)
+        check(git("remote", "get-url", "origin", read=True) == url, f"unexpected remote at {path}")
+        if not git("rev-parse", "--verify", "--quiet", "HEAD", optional=True, read=True):
+            extra = []
+            if sparse:
+                git("config", "remote.origin.promisor", "true")
+                git("config", "remote.origin.partialclonefilter", "blob:none")
+                git("sparse-checkout", "set", "--no-cone", "--stdin", data=b"/lean/\n")
+                extra.append("--filter=blob:none")
+            git("fetch", "--depth=1", "--no-tags", *extra, "origin", rev)
+            git("checkout", "--quiet", "--detach", rev)
+        check(git("rev-parse", "HEAD", read=True) == rev, f"unexpected revision at {path}")
+
+    def checkout(self):
+        self.repo(self.project.parent, "https://github.com/openai/math.git", MATH, sparse=True)
+        self.verify_checkout()
+        print("Verified lean/ at", MATH, flush=True)
+
+    def verify_checkout(self):
+        self.verify_sources()
+        # A Windows checkout may translate LF text files into CRLF. Ask
+        # Git to compare their cleaned contents against the pinned tree.
+        self.run(self.project.parent, "git", "-c", "core.autocrlf=true",
+                 "diff", "--quiet", "HEAD", "--", "lean")
+
+    def verify_sources(self):
+        check(self.run(self.project, "git", "rev-parse", "HEAD", read=True) == MATH, MATH)
+        check(self.run(self.project, "git", "rev-parse", "HEAD:lean", read=True) == TREE, TREE)
+        for name, expected in FILES.items():
+            data = (self.project / name).read_bytes().replace(b"\r\n", b"\n")
+            check(hashlib.sha256(data).hexdigest() == expected, f"wrong {name}")
+        check(len(list((self.project / "ComparatorChallenges").rglob("*.json"))) == 456,
+              "incomplete challenge checkout")
+
+    def install(self):
+        if not self.tools.exists():
+            check(self.tools == self.root / TOOL, f"missing custom toolchain {self.tools}")
+            url = f"https://github.com/leanprover/lean4/releases/download/v4.34.1/{TOOL}.zip"
+            archive = self.root / (TOOL + ".zip")
+            if not archive.exists():
+                tmp = archive.with_suffix(".part")
+                self.run(self.root, "curl.exe", "--disable", "--proto", "=https",
+                         "--location", "--fail", "--retry", "3", "--silent", "--show-error",
+                         "--output", str(tmp), url)
+                check(sha(tmp) == ARCHIVE, "Lean archive digest mismatch")
+                tmp.replace(archive)
+            check(sha(archive) == ARCHIVE, "Lean archive digest mismatch")
+            stage = self.root / "tmp" / "lean-dist"
+            with zipfile.ZipFile(archive) as zipfile_in:
+                zipfile_in.extractall(stage)
+            (stage / TOOL).rename(self.tools)
+        for name in ("lean.exe", "lake.exe", "leantar.exe"):
+            check((self.bin / name).is_file(), "missing " + name)
+        check(self.run(self.root, str(self.bin / "lean.exe"), "--githash", read=True) == LEAN, LEAN)
+        # Invoke the actual 4.34.1 binaries throughout. No elan shims and no
+        # modification to the exporter's upstream 4.34.0 toolchain marker.
+        self.repo(self.x, "https://github.com/leanprover/lean4export.git", EXPORT)
+        self.run(self.x, "git", "diff", "--quiet", "HEAD")
+        self.build_process([str(self.bin / "lake.exe"), "build", "lean4export"], cwd=self.x)
+        check(self.exporter.is_file(), str(self.exporter))
+
+    def deps(self):
+        deps = pins(self.project)
+        check(len(deps) == 59 and deps["mathlib"]["rev"] == MATHLIB, "unexpected dependency set")
+        ml = self.packages / "mathlib"
+        self.repo(ml, deps["mathlib"]["url"], MATHLIB)
+        check((ml / "lean-toolchain").read_bytes().strip() ==
+              (self.project / "lean-toolchain").read_bytes().strip(), "Mathlib toolchain mismatch")
+        shared = pins(ml)
+        check(len(shared) == 8, "unexpected Mathlib manifest")
+        for key, spec in shared.items():
+            check(all(spec[n] == deps[key][n] for n in ("url", "rev", "subDir")), key)
+        for key in (deps if self.full else shared):
+            if key == "mathlib":
+                continue
+            check(re.fullmatch("[A-Za-z0-9_-]+", key), key)
+            spec = deps[key]
+            self.repo(self.packages / key, spec["url"], spec["rev"])
+        for key in ["mathlib", *shared]:
+            self.run(self.packages / key, "git", "diff", "--quiet", "HEAD")
+        if not self.full:
+            path = self.project / MINIMAL
+            content = minimal_config(self.project)
+            if not path.exists():
+                path.write_bytes(content)
+            check(path.read_bytes() == content, "minimal project definition changed")
+            return
+        # The full upstream configuration runs 11 patches on load and 16
+        # more on update. Apply those pinned files explicitly to the pinned
+        # roots so that no unpinned branch is resolved by a lake update.
+        patches = sorted((self.project / "patches").glob("*-lean4341.patch"))
+        check(len(patches) == 27, "missing compatibility patches")
+        for patch in patches:
+            key = patch.name.removesuffix("-lean4341.patch")
+            check(key in deps, key)
+            cwd = self.packages / key  # also the repo root for lemmata/lean
+            reverse = ("git", "apply", "--reverse", "--check", str(patch))
+            if not self.run(cwd, *reverse, optional=True):
+                self.run(cwd, "git", "apply", "--check", str(patch))
+                self.run(cwd, "git", "apply", str(patch))
+            self.run(cwd, *reverse)
+
+    def prepare(self):
+        self.checkout()
+        self.install()
+        self.deps()
+        # Mathlib's checker compares the pins to its own package manifest.
+        self.build_process([*self.lake, "--reconfigure", "exe", "cache", "get"])
+        ml = self.packages / "mathlib"
+        check((ml / ".lake/build/lib/lean/Mathlib.olean").is_file(), "Mathlib cache incomplete")
+        self.run(ml, "git", "diff", "--quiet", "HEAD")
+        self.verify_sources()
+        record = dict(math=MATH, mathlib=MATHLIB, lean=LEAN, lean4export=EXPORT,
+                      full=self.full, project=str(self.project), lake=self.lake,
+                      config_sha256=sha(self.project / ("lakefile.lean" if self.full else MINIMAL)),
+                      exporter=str(self.exporter), exporter_sha256=sha(self.exporter))
+        self.receipt.write_text(json.dumps(record, indent=2) + "\n", encoding="utf8")
+        print("Ready:", self.receipt, flush=True)
+
+    def build_process(self, command, log=None, output=None, *, cwd=None):
+        # Lake may create several compiler processes. Terminate only this
+        # invocation's process tree if host or disk headroom is exhausted.
+        self.room()
+        with subprocess.Popen(command, cwd=cwd or self.project, env=self.env,
+                              stdout=output or log, stderr=log) as child:
+            while True:
+                try:
+                    if child.wait(timeout=2):
+                        raise subprocess.CalledProcessError(child.returncode, command)
+                    return
+                except subprocess.TimeoutExpired:
+                    mem = (ct.c_ulonglong * 8)()
+                    mem[0] = ct.sizeof(mem)
+                    ok = ct.windll.kernel32.GlobalMemoryStatusEx(ct.byref(mem))
+                    if (ok and min(mem[2], mem[4]) >= 8 << 30 and
+                            shutil.disk_usage(self.root).free >= 16 << 30):
+                        continue
+                    if child.poll() is None:
+                        subprocess.run(["taskkill.exe", "/T", "/F", "/PID", str(child.pid)], check=True)
+                    raise OSError("Insufficient host or disk headroom")
+
+    def build(self, configs, log=None):
+        check(configs, "specify --config, no default build")
+        self.verify_sources()
+        receipt = json.loads(self.receipt.read_bytes())
+        check(receipt["lake"] == self.lake and receipt["exporter_sha256"] == sha(self.exporter),
+              "prepare this mode and toolchain first")
+        check(receipt["config_sha256"] == sha(self.project / ("lakefile.lean" if self.full else MINIMAL)),
+              "project definition changed")
+        check(self.run(self.packages / "mathlib", "git", "rev-parse", "HEAD", read=True) == MATHLIB,
+              "Mathlib pin changed")
+        sources = self.project / "ComparatorChallenges"
+        modules = {}
+        for config in configs:
+            check(re.fullmatch(r"(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.json", config), config)
+            row = json.loads((sources / config).read_bytes())
+            mod = row["solution_module"]
+            check(re.fullmatch(r"(?:OAI|ComparatorChallenges)(?:\.[A-Za-z0-9_]+)+", mod), mod)
+            check((self.project / (mod.replace(".", "/") + ".lean")).is_file(), mod)
+            modules[mod] = None
+        for mod in modules:
+            self.build_process([*self.lake, "build", f"+{mod}:olean"], log)
+            artifact = self.project / ".lake/build/lib/lean" / (mod.replace(".", "/") + ".olean")
+            check(artifact.is_file(), f"no artifact for {mod}")
+            print("Built", mod, flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=["checkout", "prepare", "build"])
+    parser.add_argument("--root", type=Path, default=ROOT)
+    parser.add_argument("--toolchain", type=Path)
+    parser.add_argument("--full", action="store_true")
+    parser.add_argument("--config", action="append")
+    args = parser.parse_args()
+    run = Workspace(args.root, args.full, args.toolchain)
+    check(os.name == "nt" and run.root.drive.upper() == "D:", "use a dedicated D: directory on Windows")
+    (run.root / "tmp").mkdir(parents=True, exist_ok=True)
+    if args.action == "checkout":
+        run.checkout()
+    elif args.action == "prepare":
+        run.prepare()
+    else:
+        run.build(args.config)
+
+
+if __name__ == "__main__":
+    main()

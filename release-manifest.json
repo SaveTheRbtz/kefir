@@ -462,6 +462,7 @@
     "scripts/bench/windows/math_cases.py": "ea2a0279b6e9fbb0f35aa8c718b0a3be6b5091f0f2a82daf4fe4393841b6e918",
     "scripts/bench/windows/math_catalog.py": "b99ad5b5f993b7f8a489b26a58c3b08edd302bd742318b7dcb49d8242d441dc5",
     "scripts/bench/windows/math_download.py": "26c14da6ddbc0bbf8f83e87c8a7202bcac4c6db5ffed3e6992b963eaad07f58c",
+    "scripts/bench/windows/math_prepare.py": "bb7a06056a3373de02ba84693455272a13a3a5ad1fa3fd129d8bd53579088118",
     "scripts/bench/windows/math_snapshot.py": "a96520a0e52757c13b54eeb1a7d38195102a2c08e689a78e71d0c93fb7ed0ad3",
     "scripts/bench/windows/math_suite.py": "82cfbefa0195aec23f510b65419ae6c036e30901f245fd11089e4e97416e9ce7",
     "scripts/bench/windows/published.json": "7e950813259407e352f31103405bbf414f6d1a481c1439f981d3ca849a17cbbb",
