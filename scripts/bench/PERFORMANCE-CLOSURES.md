@@ -73,6 +73,31 @@ Both diagnostic builds also checked 84 projections at widths 2, 7, 8, 9
 and 17, including wrong indices and ill-typed discarded arguments.
 
 
+## Worker coverage and utilization
+
+In separate diagnostic runs, [all three workers](evidence/closure-worker-counts.csv)
+completed 1,444,142 of 1,444,142 attempts. Eleven exports dispatched jobs.
+The register worker used standard typed conversion on 125,392,553 of
+400,716,511 expected-type checks. This count includes identical IDs in
+the denominator. The earlier private worker counted comparisons only
+after identity. Neither fraction measures CPU time.
+
+The fused and register builds count recovery from a prior checked
+application and synthesis from a lambda body as inference fallbacks.
+On the shared and fused builds a materialization counts a new environment
+record. On the register build a slot exported from the array counts even
+if the graph already has that record. Its bindings include beta reduction.
+
+[Proofiler observations](evidence/closure-worker-service.csv) come from
+one Linux O2 run per build with worker counters and switch recording.
+During the register run, 33.92 unused CPU-seconds coincided with ready
+checker threads and 101.87 did not. Mathlib first dispatched a worker
+after 47.87 s. Its reader ran for 44.22 s and waited runnable for 3.65 s.
+The eight Mathlib workers used 74.32 to 84.34 CPU-seconds each.
+The first recording had overlapping CPU spans. We repeated the check
+and used only the valid recording for scheduling data. Both yielded
+identical event counts. The release timings above exclude tracing.
+
 ## Shared graph
 
 The second version (`1b3fc7e`) checks a term and returns its intrinsic type together
