@@ -4,7 +4,7 @@
 
 ## Reproduce the expensive judgment
 
-The 96 GiB [Zen 3 timeout](evidence/zen3.json) on `376c695` gave a lower bound of 44,462 seconds and no verdict. That process averaged about 1.12 logical CPUs out of 24. It did not identify its current declaration. An [earlier storage investigation](PERFORMANCE-LIFETIMES.md) independently located a problem at declaration 533,001, `GlobalTheory.ArcQ.isArcFr_eq_of_overBase`. Use that as a test of the mechanism. Success on the reduced input cannot establish where the timed-out process stopped or that GRH will finish.
+The 96 GiB [Zen 3 timeout](https://github.com/SaveTheRbtz/kefir/blob/719654574c4d3f37a14dde54f7a9d24089b07961/scripts/bench/evidence/zen3.json#L876) on `376c695` gave a lower bound of 44,462 seconds and no verdict. That process averaged about 1.12 logical CPUs out of 24. It did not identify its current declaration. An [earlier storage investigation](PERFORMANCE-LIFETIMES.md) independently located a problem at declaration 533,001, `GlobalTheory.ArcQ.isArcFr_eq_of_overBase`. Use that as a test of the mechanism. Success on the reduced input cannot establish where the timed-out process stopped or that GRH will finish.
 
 On Zen 3, check the original declaration and its dependency closure from scratch with `--single-pass --axiom-policy=allow-all-declared-axioms`. The closure contains 89,847 declarations in 19,847,855 records, occupies 1,069,088,596 bytes and has SHA-256 `c7594750486651feeafeead6ea7706c6871b50465923bf39188fcc22df608fc9`. The proof to watch is last. The negative control changes the final judgment, with digest `25f5ddb39bd2ec2d7f5836236a14356dee5d6ad4cd85a421fae0eceeb7248633`.
 
@@ -90,6 +90,12 @@ The call sites in `950ee69` narrow the diagnosis considerably.
 3. [The comparison driver](../../src/check/environment/normalization/full/comparison.rs) called `compare_structure` at line 475. That is the initial identity test before normalization. An optimization confined to comparing final normal forms would miss it.
 
 Each recording saw just one thread scheduled. These correlated snapshots of one check cannot identify which declaration missed, measure how often the same pair recurs or show how long the full check takes. A useful next diagnostic is to label the missed job, distinguish a bypassed split from an exhausted worker and test the exact job in isolation with the same frontiers. An available proof worker cannot take over an ordinary comparison carrying live binders just by taking another queue entry.
+
+## Does the serial interval persist?
+
+The [96 GiB run of `63502e2`](evidence/zen3.json) timed out at 3,600 s. The runner stopped that checker and cancelled its three remaining repetitions. For the same process, [three external observations](evidence/zen3-grh-service.csv) record Windows process age, accumulated CPU time, thread count and working set. Divide consecutive changes in CPU time by changes in age. The two intervals, from minutes 25.9 to 35.9 and 35.9 to 55.5, averaged **0.999 and 0.996 logical CPUs** out of 24. Each sample saw two live threads. Neither thread counts nor cumulative CPU time identify which thread was computing or what it was checking.
+
+These observations come from one optimized PGO and fat LTO process. There is no run-to-run interval or completed check. The peak at the last observation is a lower bound on peak usage. Keep these observations separate from the completed-run metrics in the README.
 
 ## What changed on ordinary inputs?
 
