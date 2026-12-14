@@ -108,3 +108,53 @@ Only the guarded version reduced instruction counts on both inputs and avoided t
 These means include counter collection on the **O2 screening builds** in AB then BA order, with automatic parallelism. Each event had 100% coverage. The CSV includes each run and the nine exports above ten billion user instructions. The RSS sampler summed processes running the checker image every 100 ms, with a maximum gap of 124 ms. The sampler used 2.71 CPU-seconds per suite on average and can miss transient peaks. Child CPU time includes the counter wrapper.
 
 Two pairs capture little of the variation between builds or over longer periods. The wall interval is encouraging for this particular build. A reduction of this size would leave almost the entire [597 CPU-second deficit](PERFORMANCE-TARGET.md) even if it transferred to production. The added cache traffic and branch misses, changes in resource charges and small size of the opportunity argue for leaving this code out of the checker. Test an algorithm that discharges an entire typing obligation together with its conversions.
+
+## Could a proof pattern replace a whole derivation?
+
+**Even making all the work attributed to constant pairs free leaves 65 seconds at full occupancy.** Include applications with local variables, lambdas and other producers. Also address the conversions that start elsewhere. Making both of those broader regions five times faster would leave 47.9–48.1 seconds of CPU demand divided by eight. We would still need to improve the schedule.
+
+Consider `f a (g b)`. In one fresh export we might have already checked a derivation about how `f` consumes the result of `g`. Can we prove that derivation under typed parameters, then use it on new inputs? [Certifying, incremental type checking](https://mqtthiqs.github.io/academia/cpp2012.pdf#page=5) illustrates attaching substitutions to open derivations. Here a match would still require exact scope, universes, checking of the substituted arguments and independently established premises.
+
+### Give every match the benefit of the doubt
+
+In [two full runs](evidence/architecture-edges.csv), mark each argument being checked by [infer_arguments](../../src/check/environment/kernel/infer.rs) outside conversion. For a syntactic constant taking a constant or a constant application, use four integers as the key.
+
+* The name of the function taking the argument and the position of that argument, including any already applied prefix.
+* The name of the function producing the argument and the number of operands supplied to it, possibly zero.
+
+Start over for each worker in each export. Credit even incomplete earlier attempts and ignore differences in all operands, bindings and universe levels. A new application inference interrupts its parent's attribution. A nontrivial [conversion](../../src/check/environment/kernel/defeq.rs) keeps the initiating argument for its entire dynamic extent. This assigns nested work once, including calls that might still be necessary. A shared operand means an exact expression ID occurs among both the last 32 earlier arguments and the outermost 32 operands of the producer. This extra filter misses links through substitutions.
+
+Of 350,609,716 checked argument steps, 178,414,957 had a previous occurrence of their pair on that worker. Of these, 68,374,786 also shared an operand. There were 12,854,933 distinct keys summed over workers. All counts agreed between runs, as did the outcomes and resource charges of every export with production.
+
+| Work credited to the design | Worker CPU, 95% interval | Assumed speed | Fully busy | Same gaps | Longest Mathlib lane with dispatch delay |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Repeated pair sharing an operand | 21.76 ± 0.30% | Free | 110.3–110.5 s | 124.3–126.8 s | 89.8–93.1 s |
+| Any repeated pair | 47.10 ± 0.02% | Free | 78.7–78.9 s | 92.7–95.2 s | 73.6–76.9 s |
+| Any constant pair, even on first sight | 58.11 ± 0.30% | Free | 65.0–65.3 s | 79.0–81.5 s | 65.1–68.4 s |
+| Repeated pairs and all conversions | 73.37 ± 0.53% | 5× | 64.2–64.5 s | 78.2–80.8 s | 65.1–68.5 s |
+| Any argument to a constant | 84.78 ± 0.46% | 5× | 52.9–53.1 s | 66.9–69.4 s | 59.4–62.7 s |
+| Any argument to a constant and all conversions | 89.856 ± 0.006% | 5× | 47.9–48.1 s | 61.9–64.4 s | 56.5–59.8 s |
+
+The [ranges](evidence/architecture-edges-budget.csv) cross two observations with both full Proofiler timelines, using each export's own fractions. Other threads keep their original cost. The ± values are Student intervals in percentage points across the two sampling periods. They measure repeatability only. With thread CPU timers at 1,700,033 and 2,270,041 ns, the observers recorded 729,636 and 544,140 ticks. Charge 3,171 and 22 late ticks at delivery. Exclude 50,981 and 37,763 ticks spent classifying calls. The diagnostic still changes the code and its memory accesses. In two reversed local pairs, CPU time rose 11.53% [−8.80, +36.39] on Init and 11.83% [−19.92, +56.17] on Std.
+
+### How cheap must an operation become?
+
+Use the last row to price a new evaluator. Outside conversion, checking arguments to a constant accounts for **34.79 ± 0.16%** of worker time. All nontrivial conversion accounts for **55.07 ± 0.16%**. Add them once. In the two timelines everything else needs [204.0–205.4 CPU-seconds](evidence/architecture-edges-cost.csv). Leaving room for 64 idle CPU-seconds gives the proposed algorithm **210.6–212.0 CPU-seconds**.
+
+Normalize those two parts by the original 344,148,948 argument steps under constant heads and [240,396,859 nontrivial comparisons](evidence/architecture-slot-workers.csv). Let `a` and `c` be the new total CPU time in each part divided by its original count, in nanoseconds. Let `p` be any extra setup, guards or recovery in CPU-seconds that the two parts exclude. At the tighter end the test is
+
+```text
+0.344149 × a + 0.240397 × c + p ≤ 210.6
+```
+
+| Scenario | ns per original argument | ns per original comparison |
+| --- | ---: | ---: |
+| Current service in the recordings | 1,006–1,007 | 2,282–2,283 |
+| Same speedup on both, zero setup | 237–238 | 537–541 |
+| Comparisons 3× faster, zero setup | 80–85 | 761 |
+| Comparisons 4× faster, zero setup | 213–217 | 570–571 |
+| One candidate budget | 200 | 500 |
+
+The last line allows roughly 21.6 CPU-seconds for setup and recovery. These are aggregate costs including all callees assigned to that part. A replacement can eliminate calls entirely. Keep the denominator fixed so that extra calls also count. The measurements come from different builds, and these costs cannot predict individual call latency.
+
+**A design that speeds its own path up 5× has to reach at least 95.4–95.6% of the two parts before paying for setup.** Measure time still using the old evaluator, including the time spent returning to it. With 64 idle CPU-seconds, an implementation covering only the common shapes would have to be substantially faster to meet the deadline.
