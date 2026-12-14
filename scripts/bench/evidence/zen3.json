@@ -973,6 +973,108 @@
       "task": "grh",
       "block": 1,
       "revision": "1f97d53babb48aca46f3d17bd309da23c978d17e"
+    },
+    {
+      "utc": "2026-12-14T06:26:54.652945+00:00",
+      "seconds": 412.0254977000004,
+      "peak": 35858628608,
+      "sampled_peak": 35852939264,
+      "median": 1897086976,
+      "samples": 8241,
+      "period": 0.05,
+      "max_gap": 0.06404600000041683,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms"
+      ],
+      "resource_profile": "sha256:ef450a3b901fb182140915b39cdf85707e2abd9753c699e48a8990120640b6ea",
+      "outcomes": {
+        "decline": 1
+      },
+      "report": {
+        "outcome": "decline",
+        "code": "resource.storage",
+        "checked_declarations": "245310",
+        "accounting": {
+          "input_bytes": "4558374618",
+          "records": "83763264",
+          "work_charged": "472807716421",
+          "peak_live_capacity_bytes": "52149186659"
+        },
+        "location": {
+          "record": "83763264",
+          "declaration": "245311"
+        }
+      },
+      "mismatches": [],
+      "instructions": 4307239987781,
+      "switches": 80,
+      "threads": 7,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "source": "861a83f384d14fb0b659246f1f53e1e644d60fb31356aba6f6058aa82151d91e",
+      "binary": "A54335AAA37F1C45B144C7AD1F21A4DC6B84DF9F8E65B8610ADE70679DFFB83D",
+      "input": "5ea74b912147c5c93cc2b6d70cc727cf908df2f62ac6a20480a3fa02f6be244e",
+      "budget": 96,
+      "task": "grh",
+      "block": 2,
+      "revision": "1f97d53babb48aca46f3d17bd309da23c978d17e"
+    },
+    {
+      "utc": "2026-12-14T06:33:46.744749+00:00",
+      "seconds": 412.8182151000001,
+      "peak": 35858677760,
+      "sampled_peak": 35852902400,
+      "median": 1824550912,
+      "samples": 8257,
+      "period": 0.05,
+      "max_gap": 0.06457920000048034,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms"
+      ],
+      "resource_profile": "sha256:ef450a3b901fb182140915b39cdf85707e2abd9753c699e48a8990120640b6ea",
+      "outcomes": {
+        "decline": 1
+      },
+      "report": {
+        "outcome": "decline",
+        "code": "resource.storage",
+        "checked_declarations": "245310",
+        "accounting": {
+          "input_bytes": "4558374618",
+          "records": "83763264",
+          "work_charged": "472807716421",
+          "peak_live_capacity_bytes": "52149186659"
+        },
+        "location": {
+          "record": "83763264",
+          "declaration": "245311"
+        }
+      },
+      "mismatches": [],
+      "instructions": 4308121973524,
+      "switches": 58,
+      "threads": 7,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "source": "861a83f384d14fb0b659246f1f53e1e644d60fb31356aba6f6058aa82151d91e",
+      "binary": "A54335AAA37F1C45B144C7AD1F21A4DC6B84DF9F8E65B8610ADE70679DFFB83D",
+      "input": "5ea74b912147c5c93cc2b6d70cc727cf908df2f62ac6a20480a3fa02f6be244e",
+      "budget": 96,
+      "task": "grh",
+      "block": 3,
+      "revision": "1f97d53babb48aca46f3d17bd309da23c978d17e"
     }
   ],
   "timeouts": [
