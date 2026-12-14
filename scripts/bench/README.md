@@ -556,6 +556,12 @@ Look first at **Global gap**. Red shows the shortfall. Amber shows gaps with vis
 
 On Linux, click a **Last worker** button to zoom to the interval between the final two worker finishes for that export. The first number measures elapsed time. The second ranks the workers by their share of global shortfall during actual dispatches, including any migrations. Divide each instant's shortfall equally among running threads. Ignore time waiting for I/O, locks or dispatch. Treat the result as a clue about where spare capacity overlaps a worker. The command `python3 -B scripts/bench/timeline.py compare target/proof-before target/proof-after` shows the two measures separately. The Windows collector lacks worker roles, so it reports global shortfall only.
 
+### What runs when every CPU is busy?
+
+Use the sample filter to see **All CPUs running**, **Gap covered by ready work** or **Unfilled gap**. The last choice includes mixed intervals where ready work covers only part of the deficit. The filter changes the dots and symbol counts. It leaves the scheduling lanes and utilization totals in view. The classification uses all checker processes even when you select one export. Copy **Link to interval** to revisit the same time range in the local HTML file.
+
+The renderer writes the same breakdown to `samples_by_occupancy` in `summary.json`. It joins sorted sample timestamps to scheduler intervals before drawing, taking the state at the inclusive start and excluding the end. Points outside the recorded window stay separate. A high share of samples at full occupancy suggests a place to reduce CPU demand. During a shortfall, ask whether work on the remaining thread could start sooner or split across idle cores. Inspect the call path and test the hypothesis with independent timing and counter runs.
+
 ### Which loads coincide with a busy interval?
 
 On Intel hosts with the `mem_load_retired.l3_miss` event, append `--l3-miss-period 65537` to the Linux recording command. This requests one sample every 65,537 qualifying user loads. Select **L3 misses** in the viewer to keep the export, thread and time selection fixed while switching the dots, histograms and location list. Each histogram scales to its own busiest bin in this mode. Hover a dot for its CPU, symbol and offset. Keep the same executable for disassembly. Other machines may require a different event.

@@ -2,7 +2,7 @@
 from io import StringIO
 import unittest
 
-from prooftrace import Trace, linux, summarize, wait_reason, windows
+from prooftrace import Trace, classify_samples, linux, summarize, wait_reason, windows
 from windows.live import decode
 
 
@@ -50,6 +50,29 @@ class Timeline(unittest.TestCase):
         gap, = stats["largest_shortfalls"]
         self.assertEqual(gap["busiest"][0], dict(name="proof", tid=9, role="Checker", run_s=.59))
         self.assertEqual(gap["sites"], {"kefir::check::environment::kernel::defeq::compare": 1})
+
+    def test_samples_use_global_half_open_gaps_before_display_binning(self):
+        trace = Trace(self.report, self.cores, "Linux perf")
+        trace.threads = [[0, 8, "Process"], [0, 9, "Checker"], [0, 10, "Worker"]]
+        trace.span(0, 0, 1000000, 0)
+        trace.span(1, 0, 10, 4)
+        trace.span(1, 10, 30, -1, "ready")
+        trace.span(1, 30, 1000000, 4)
+        trace.span(2, 0, 20, 1)
+        trace.span(2, 30, 1000000, 1)
+        for time in (9, 10, 19, 20, 30, 1000000):
+            trace.sample(0, time, 0, ["leaf"], outer="caller")
+        trace.load_samples = [trace.samples[3].copy()]
+        data = trace.data()
+        data["gap_slices"] = []
+        summarize(data, gap_slices=data["gap_slices"])
+        groups = classify_samples(data)
+        self.assertEqual(data["gap_slices"], [[10, 20, 0, 1], [20, 30, 1, 1]])
+        self.assertEqual([s[5] for s in data["samples"]],
+                         ["full", "ready", "ready", "shortfall", "full", "outside"])
+        self.assertEqual(groups["samples"]["ready"], dict(count=2, locations={"leaf": 2}))
+        self.assertEqual(groups["functions"]["full"]["locations"], {"caller": 2})
+        self.assertEqual(groups["load_samples"], {"shortfall": dict(count=1, locations={"leaf": 1})})
 
     def test_live_capture_clips_only_observed_dispatches(self):
         events = """QPC 1000

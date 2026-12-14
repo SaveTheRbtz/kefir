@@ -113,3 +113,16 @@ Use the [separate 278-export trials](evidence/timeline-reflect-arena.csv) for pe
 The [per-export ledger](evidence/timeline-reflect-ledger.csv) changed for 11 inputs. Peak managed capacity rose on seven and fell on four. The maximum across files rose from 5,826,528,749 to 5,860,586,130 bytes on Mathlib. Every repeated run in each arm reproduced the same per-file charge and peak. These numbers are independent of the RSS sampling interval.
 
 Keep the cyclic assignment for this class of computations. Reachability by itself finished in less than half the time and used fewer instructions. Full-suite instructions rose by 0.0252% [0.0146%, 0.0358%]. The time and RSS intervals on the suite include both gains and losses. This policy addresses an observed imbalance in one class of proofs. It does not predict a gain for a different long declaration or for GRH.
+
+## Where to look after a gap shrinks
+
+Filter the same [CPU samples by occupancy](README.md#what-runs-when-every-cpu-is-busy). Across four [full recordings](evidence/timeline-occupancy.csv), the most common location during a shortfall was `Run::check_here`. With eight logical CPUs running, the most common location was `small_application` in all four.
+
+| Trace | `check_here` during a shortfall | `small_application` at full occupancy |
+| --- | ---: | ---: |
+| Initial | 655 / 3,896 | 11,246 / 80,231 |
+| First available slot | 597 / 2,933 | 10,713 / 76,029 |
+| Before cyclic assignment | 582 / 3,060 | 12,610 / 88,839 |
+| After cyclic assignment | 660 / 3,898 | 10,313 / 71,512 |
+
+These are counts of observed sample locations, including inlined work. A sample represents one running thread. An almost empty machine can lose many CPU-seconds while generating very few samples. Use the integral in the Global gap lane for the scale of the shortage. Use the conditional profile to locate code. A shorter queue gap leaves substantial work inside the evaluator.

@@ -601,6 +601,33 @@ def windows(info, lines, *, window=False):
     return trace
 
 
+def classify_samples(data):
+    """Tag each point with the global scheduler state before display binning."""
+    gaps = data["gap_slices"]
+    profiles = {}
+    for event in ("samples", "functions", "load_samples"):
+        if not data[event]:
+            continue
+        counts = defaultdict(Counter)
+        index = 0
+        for dot in data[event]:
+            t, _, _, _, site = dot
+            while index < len(gaps) and gaps[index][1] <= t:
+                index += 1
+            state = "full"
+            if not 0 <= t < data["duration"]:
+                state = "outside"
+            elif index < len(gaps) and gaps[index][0] <= t:
+                state = "shortfall" if gaps[index][2] else "ready"
+            dot.append(state)
+            counts[state][data["details"][site]] += 1
+        profiles[event] = {
+            state: dict(count=sites.total(), locations=dict(sites.most_common(12)))
+            for state, sites in counts.items()
+        }
+    return profiles
+
+
 def render(directory, *, image=None):
     if (directory / "slice.json").exists():
         from windows.live import read_slice
@@ -615,6 +642,7 @@ def render(directory, *, image=None):
     data = trace.data()
     data["gap_slices"] = []
     summary = summarize(data, trace.cpu_seconds, gap_slices=data["gap_slices"])
+    summary["samples_by_occupancy"] = classify_samples(data)
     for row, share in zip(data["attempts"], summary.pop("attempt_shares_us"), strict=True):
         row.append(share)
     data["windows"] = summary["team_windows"]
