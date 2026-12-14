@@ -2,6 +2,8 @@
 
 **Only under a tight cost limit.** In a replay of 278 fresh Arena checks, pushing similar requests into batches could fit [one minute on the Intel laptop](PERFORMANCE-TARGET.md) if a batch of eight cost at most 1.27 times one scalar call on average. Requiring a closer match left too much work for the scalar tail. The times below are cost models. The production checker still uses the original rules and has no vector interpreter.
 
+[Relaxing the matching rule at the end](#how-cheap-would-each-extra-shape-have-to-be) reduced the proportion of mixed batches to 7.35%. Even if different shapes cost nothing extra, this put one Mathlib worker at 60.12 seconds in one recording. [The next design](#which-design-still-has-room) needs to reduce work inside the checks and bring the last worker in earlier.
+
 An Intel AVX2 vector holds eight 32-bit IDs. Consider a worker with several suspended proof checks. Whenever it needs a comparison, a binding lookup or another operation, it puts the job into that operation’s queue. Up to eight jobs execute the same rule together. [Laine, Karras and Aila](https://research.nvidia.com/sites/default/files/pubs/2013-07_Megakernels-Considered-Harmful/laine2013hpg_paper.pdf#page=4) use queues to collect similar work in a renderer. For a proof checker, the first question is whether enough similar work is ready at once.
 
 ## Measure how many lanes can be filled
@@ -118,3 +120,30 @@ The `hint` row has advance knowledge of how many helper calls that entry will ma
 These [projections](evidence/architecture-stages-budget.csv) use 64 idle CPU-seconds. The two policies using advance information show why prioritizing large jobs and grouping checks of similar cost are different decisions. Even the future helper count leaves just **1.74–2.18 CPU-seconds**, about three nanoseconds per entry for the scheduler, gathering operands and any additional divergence. A different evaluator that removes helper calls would change the calculation.
 
 The [observer](evidence/architecture-stages-local.csv) counted all 5,926,839,792 requests again, with the same verdicts, charges and per-worker totals. Two reversed pairs on Init and Std repeated all counts. On Std, recording and replaying the six policies added 31.2% [7.7, 59.8] CPU and 44.4% [23.9, 68.2] peak RSS, with 95% paired log intervals. These costs belong to the measurement.
+
+## How cheap would each extra shape have to be?
+
+Return to the eleven operations. With the [same inputs and checks](evidence/architecture-mix-counts.csv), count the distinct shapes in each batch. Two controls repeat the original push policies. In `relax`, after the last job has started and no full batch remains, regroup the partial batches by operation alone. Continue sending full batches until no more can run. In `judgments`, first drop the shape constraint only for value operations. Retain it for argument checking, inference and comparison until the next stall. Finally, finish the remaining requests at scalar cost.
+
+Suppose one full batch can share the first shape's entire cost. Each additional shape costs a fraction `a` of an original call to that operation on that export. The [cost model](evidence/architecture-mix-budget.csv) adds up the prices of additional shapes as `additional_shape_s`. Multiply this number by `a` and subtract from the spare CPU budget. A shape distinguishes possible work. Two syntax tags can share code, and two identical tags can still branch in different directions. The calculation is a test of sensitivity to divergence.
+
+| Policy | Requests in full batches | Batches with multiple shapes | Model if extra shapes are free, s | At one call per shape, s |
+| --- | ---: | ---: | ---: | ---: |
+| Operation | 94.49% | 95.23% | 56.37–56.39 | 91.58–91.65 |
+| Shape | 84.06% | 0% | 66.28–66.32 | 66.28–66.32 |
+| Relax once | 91.23% | 7.35% | 59.85–59.88 | 62.53–62.55 |
+| Relax in two steps | 90.85% | 6.67% | 59.95–59.97 | 62.07–62.09 |
+
+These estimates include dispatch and 64 idle CPU-seconds. Each row uses one full diagnostic with two reference timelines. With just the operation as key, the average packet contained **3.70 shapes**. The allowance per extra shape was 10.2–10.3% of an original call. With one relaxation it dropped to 4.6–5.4%. Even at zero extra cost, that policy’s last worker reached **56.70–60.12 s** using its own counts, or 55.52–60.13 s over alternative pairings.
+
+**The margin is too small to call a win.** The two control policies exactly reproduced the earlier counts. Their measured dispatch costs changed by +1.16 and −0.72 CPU-seconds in this rerun, which also counts shapes. The one-step policy has only 0.98–1.17 CPU-seconds to spare. On [two reversed pairs on Std](evidence/architecture-mix-local.csv), that dispatcher cost 99.26 ± 12.94 ns per packet, a 95% Student interval. The full diagnostic and both small checks again reproduced all verdicts and charges.
+
+For a more demanding test, price one call per shape. With one relaxation the dispatcher would have **59.79–59.91 CPU-seconds** available, compared with 80.16 measured. Even a 25% cut would leave almost no room to save and reload suspended checks. An online implementation also needs to respect declaration release times and preserve already validated premises.
+
+## Which design still has room?
+
+**Reduce the work each lane needs before trying to fill every lane.** The [joint model](PERFORMANCE-APPLICATIONS.md#what-if-one-side-improves-much-more) gives 55.53–55.59 s if both value operations and judgments cost a quarter as much and the schedule loses 64 CPU-seconds. Keeping the recorded gaps gives 61.40–64.00 s. The longest worker including launch needs 56.04–59.49 s even assuming continuous service. Near the slower end, half a second of delay could erase the remaining margin on that worker.
+
+The [argument slot prototype](PERFORMANCE-APPLICATIONS.md#did-passing-the-argument-directly-eliminate-the-lookup) put the caller's bindings in reach and still made more inference and conversion requests. To revisit [compiled rules](PERFORMANCE-TARGET.md#what-would-make-a-large-change-plausible), first change which operands get constructed. Carry a checked producer's result and a consumer's domain into the same loop. Compare the two substitutions directly through nested applications and reductions. Use the same suspended value ID if a binder escapes. Share one instruction across operands already in that loop where possible, so obtaining the operands needs no queues of unrelated declarations. Every argument still needs independent type evidence.
+
+Build the declaration plan during the fresh check. Count setup, every return to the ordinary evaluator and all the helpers that moved into the loop. Use [the adverse examples](PERFORMANCE-DISCOVERY.md#are-two-paths-still-sharing-the-right-work) and take a time sample under the whole replacement on each export. At a 4× target the spare time beyond that model is only **35–36 CPU-seconds**. Returning 50 CPU-seconds of original work to scalar speed would cost 37.5 CPU-seconds before setup. That would already miss. These limits are specific to this schedule and the two recorded service distributions.
