@@ -8,7 +8,7 @@ import time
 from math_download import fetch
 from math_export import check_roots
 from collect import GIB, HERE, arena, image, measure, now, read, require, room, save
-from math_cases import FORK, LEAN, MAJOR, REVISION, names, verify_export
+from math_cases import FORK, LEAN, MAJOR, REVISION, names, pair_order, verify_export
 
 
 def images():
@@ -37,11 +37,7 @@ def check(name, job, target, digest, provenance, builds, blocks):
     size = target.stat().st_size
     cases = [dict(name=name, path=target, size=size, sha256=digest)]
     for block in range(blocks):
-        # Counterbalance within each export, keeping the two images adjacent.
-        order = list(builds)
-        if block % 4 in (1, 2):
-            order.reverse()
-        for key in order:
+        for key in pair_order(job["config"], block, major=name in MAJOR):
             spec, exe, info = builds[key]
             identity, out = key_and_path(name, job, spec, info, block, digest)
             identity["size"] = size

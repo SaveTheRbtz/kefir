@@ -14,6 +14,17 @@ FORK = "1f97d53babb48aca46f3d17bd309da23c978d17e"
 JOBS = "940c3d0ba0e1fc03cf9cafbbea82acf00c371f5586022f010e37f2e5df0c8775"
 
 
+def pair_order(config, block, *, major):
+    """Keep the first checker independent of module order and batch restarts."""
+    order = ("current16", "original16")
+    # Most exports run once. Use only the pinned configuration path so
+    # neither input size nor verdict can affect the choice.
+    fork_first = not major and bool(hashlib.sha256(config.encode()).digest()[0] & 1)
+    if block % 4 in (1, 2):
+        fork_first = not fork_first
+    return order[::-1] if fork_first else order
+
+
 def verify_export(source):
     expected = dict(math=REVISION, mathlib=MATHLIB, lean=LEAN, lean4export=EXPORTER)
     if (not isinstance(source, dict) or not expected.items() <= source.items()

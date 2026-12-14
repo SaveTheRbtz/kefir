@@ -807,7 +807,11 @@ Keep `runs/`, `source-logs/` and the preparation receipts on D.
 
 Use the same optimized fork and standard images as for NS. Across the three
 major cases, run four pairs each in current/fork, fork/current, fork/current,
-current/fork order. Track the other 453 cases by configuration. The README
+current/fork order. Track the other 453 cases by configuration. The first
+24 published minor pairs and the source pilot ran current first. For
+subsequent cases, the low bit of the first SHA-256 byte of the configuration
+path chooses the first build (one selects the fork). This varies the order
+even when each proof runs once and stays stable on restart. The README
 shows the mean per export of each metric over the common accepted set,
 including each export's own OS peak and sampled median. A pass includes
 one check of every member on both builds. Only repeated complete passes

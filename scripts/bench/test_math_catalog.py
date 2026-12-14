@@ -27,6 +27,22 @@ class MathInventory(unittest.TestCase):
             "OAI.NumberTheory.ERH.extended_riemann_hypothesis",
         ])
 
+    def test_pair_order_is_stable_across_restarts_and_subsets(self):
+        pair = ("current16", "original16")
+        first = set()
+        for name, job in self.jobs.items():
+            major = name in math_cases.MAJOR
+            orders = [math_cases.pair_order(job["config"], i, major=major) for i in range(4)]
+            a, b = orders[:2]
+            self.assertCountEqual(a, pair)
+            self.assertEqual(orders, [a, a[::-1], a[::-1], a])
+            self.assertEqual(b, math_cases.pair_order(job["config"], 5, major=major))
+            if major:
+                self.assertEqual(a, pair)
+            else:
+                first.add(a[0])
+        self.assertEqual(first, set(pair))
+
     def test_prepared_solutions(self):
         pinned = json.loads((self.directory / "published.json").read_bytes())
         self.assertEqual(len(pinned), 27)
