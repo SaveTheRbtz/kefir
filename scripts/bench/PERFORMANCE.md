@@ -4,6 +4,7 @@ Kefir's target is **under 60 seconds from starting fresh checks of all 278 Arena
 
 ## Run one investigation
 
+For the one-minute target, start with the [CPU, energy and memory traffic measurements](PERFORMANCE-TARGET.md).
 For parallel experiments, use the [guide to testing a quick benchmark](PERFORMANCE-DISCOVERY.md).
 It covers independent searches, scheduling full checks and detecting when a local test starts ranking edits incorrectly.
 
