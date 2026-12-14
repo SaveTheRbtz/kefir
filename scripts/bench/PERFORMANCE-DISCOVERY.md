@@ -227,3 +227,43 @@ python3 -B ../fidelity.py --history discovery-round2-full.json \
 One full run cost 16.75 times as much as the worker score and 7.37 times as much as the production score. Both rankings remain **untested**. The required separation was 2.84%. Two states produced no resolved pair. A paired confidence interval answers a different question. CPU service fell, all four wall observations favored the candidate and the wall interval still includes zero.
 
 **Repeat once on new builds.** Train both images again in reversed build order, checking the same Rust source identities. Run four direct pairs in AB, BA, BA, AB order. Repeat the hardware counters if the executable digests change. Keep these results separate and also report all eight pairs. Require both wall estimates to favor the edit and the pooled two-sided 97.5% interval to exclude zero. Splitting the 5% error allowance over two looks covers the decision to check again on this edit. It does not cover selecting the edit in the first place. Recheck correctness, memory and other supported targets before integration.
+
+### Can a smaller index pay for a second lookup?
+
+The interning worker asked whether an already stored value can supply its own equality key. The control's value index holds a full key plus generation and value ID in 28 bytes. The candidate stores one 8-byte entry with a 24-bit fingerprint, an 8-bit nonzero generation and the full 32-bit value ID. The fingerprint covers every bit used in bucket growth. Treat a match as a hint. Retrieve the original value and compare all key fields, including both halves of a small natural. A mutable reduction cache never participates in equality. Clear the entire retained table before reusing generation one.
+
+The [first prototype](evidence/discovery-round2-screens.csv) saved 0.544% [0.527%, 0.562%] of instructions on Init plus two smaller exports. After adding a dedicated stamp, collision accounting and tests, the saving shrank to 0.063% [0.049%, 0.076%]. The worker’s score was the inverse geometric mean of L2 fills. Fills changed by +0.10% [−2.38%, +2.64%] on the final O2 source. A [separate PGO check](evidence/discovery-index-probe.csv) found **more** instructions on both Init (+0.132% [0.102%, 0.161%]) and Std (+0.129% [0.104%, 0.154%]). Use the exact source sent to the full check when testing the ranking.
+
+**Why test the index further?** Both optimized inputs saved 80 MiB of managed capacity. On Std, charged work fell by 18,937 units. In the O2 prototype, one matched control restored the old 28-byte cost only for deciding which graph data to retain. The baseline charge of 1,834,793,612 returned, and the 80 MiB saving persisted. That isolates retention as an explanation on Std. It does not establish the same cause on every input.
+
+Four tests cover bucket identity, high-bit IDs and growth charges, generation rollover and equal fingerprints on unequal values. They passed at 16 GiB and in a separate Linux diagnostic build with a 96 GiB limit and a runtime check on level IDs. This was a local test of the data structure. GRH and the large Navier–Stokes proof were outside this Linux experiment.
+
+**Account for queueing.** For this worker the final two counter pairs took 17.39 seconds and the two held-out Std pairs took 30.36 seconds. Waiting for the measurement lock took 763 and 1,071 seconds respectively. A quick score can be cheap in CPU time and slow to return. Keep wait time out of the score. Schedule short, complete comparisons together when long full runs could separate their arms. Do not sum waits across workers that can queue simultaneously.
+
+Compare this edit separately against the original control. Both production binaries matched the same 670 differential, policy and CLI checks. Before ordinary timings, we asked for a smaller managed peak on large inputs, favorable instruction and RSS estimates and no slower wall estimate, with the upper end of the wall interval below +1%. One percent is also the smallest separation we would count in a ranking. It is a decision margin for this study.
+
+The [12 full checks](evidence/discovery-index-arena.csv) matched every outcome. The [accounting changes](evidence/discovery-index-charges.csv) repeated exactly. Managed peak fell on 53 exports and stayed the same on the rest. Work rose on two and fell on four. The highest per-export charge for memory fell from 5,860,586,130 to 5,816,562,490 bytes on Mathlib, a 41.98 MiB saving. The sum of individual savings cannot predict peak memory across simultaneous processes.
+
+| Full Arena | Control | Smaller index | Paired change [95% CI] |
+| --- | ---: | ---: | ---: |
+| Wall (s) | 143.74 | 143.99 | +0.18% [−0.49%, +0.85%] |
+| CPU (s) | 1073.36 | 1073.57 | +0.02% [−0.72%, +0.77%] |
+| User instructions (billions) | 1640.532 | 1642.397 | +0.1137% [+0.1052%, +0.1222%] |
+| L2 fills (billions) | 60.49 | 59.28 | −2.00% [−5.72%, +1.86%] |
+| Retired loads missing L3 (millions) | 3335.56 | 3307.87 | −0.83% [−2.98%, +1.37%] |
+| IMC reads (GiB) | 1343.1 | 1330.1 | −0.98% [−10.01%, +8.97%] |
+| IMC writes (GiB) | 417.8 | 409.8 | −1.91% [−8.46%, +5.10%] |
+| Peak RSS (GiB) | 10.083 | 9.909 | −1.75% [−4.58%, +1.16%] |
+| Median RSS (GiB) | 7.034 | 6.993 | −0.62% [−4.51%, +3.44%] |
+
+[Per-workload counts](evidence/discovery-index-transfer.csv) show that `navier-stokes-euler` retired 0.191% fewer instructions [0.179%, 0.202%] while Mathlib retired 0.116% more [0.097%, 0.135%]. As in the other comparison, use two counter pairs at 100% coverage and four independent direct pairs. [Host observations](evidence/discovery-index-host.csv) include other processes. Neither full calculation adjusts for them.
+
+Replay the two tests against the index experiment alone.
+
+```sh
+cd scripts/bench/evidence
+python3 -B ../fidelity.py --history discovery-index-full.json \
+  discovery-index-worker.json discovery-index-proxy.json
+```
+
+One full check took 16.52 times the cost of the O2 score and 7.05 times the cost of the production score. Both tests remain **untested** with two states and no resolved pair at 2.43% separation. **Keep the existing index.** The measured capacity reduction was real. The interval for aggregate peak RSS includes an increase, the elapsed estimate was slightly slower, and the counter pairs show an instruction increase. No combination with the evaluator qualified for testing.
