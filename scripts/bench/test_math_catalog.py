@@ -100,3 +100,19 @@ class MathResults(unittest.TestCase):
             r["input"] = "a" * 64
         with self.assertRaisesRegex(ValueError, "published solution"):
             self.zen3.math_rows(self.data)
+
+    def test_generated_export_requires_matching_provenance(self):
+        name = next(n for n in self.jobs if n not in self.published)
+        self.published[name] = {"sha256": "d" * 64}  # fixture input
+        source = dict(math=math_cases.REVISION, mathlib=math_cases.MATHLIB,
+                      lean=math_cases.LEAN, lean4export=math_cases.EXPORTER,
+                      full=False, config_sha256="a"*64, exporter_sha256="b"*64)
+        for arm in "AB":
+            self.add(name, 0, arm, 20)
+            self.data["trials"][-1]["export"] = source.copy()
+        self.assertIn("1/453 paired", self.zen3.math_rows(self.data)[-1])
+        for change in (None, dict(source, mathlib="c"*40), dict(source, full=1),
+                       dict(source, config_sha256="a"), dict(source, exporter_sha256="d"*64)):
+            self.data["trials"][-1]["export"] = change
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.zen3.math_rows(self.data)

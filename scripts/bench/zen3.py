@@ -131,6 +131,7 @@ def math_rows(data):
     builds = (FORK, rev)
     trials, _ = groups(data, dict.fromkeys(jobs, rev))
     accepted = {}
+    sources = {}
     for row in data["trials"]:
         name = row["task"]
         check(row["config"] == jobs[name]["config"] and row["corpus"] == data["corpus"],
@@ -139,6 +140,10 @@ def math_rows(data):
               "wrong math input")
         if name in published:
             check(row["input"] == published[name]["sha256"], "wrong published solution")
+        else:
+            source = row.get("export")
+            math_cases.verify_export(source)
+            check(sources.setdefault(name, source) == source, "different export builds")
         if row["report"]["outcome"] == "accept":
             count = int(row["report"]["checked_declarations"])
             check(count > 0 and accepted.setdefault(name, count) == count,
