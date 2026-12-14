@@ -67,3 +67,44 @@ These are event counts from one paired diagnostic. Per value saved, the new path
 For each operation, multiply its assigned time by the ratio of new to old calls, capped at one. Ignore every increase and all new code. A missing denominator gets no savings. The `fewer-calls` scenario still takes **130.0–130.3 seconds at full occupancy**. This assumes the calls removed cost the average for their operation. An unusually expensive subset could save more, and a cold path could save less. Discounting the calls a second time under their parents would hide the problem.
 
 The [unused index control](PERFORMANCE-DISCOVERY.md#can-two-matching-heads-still-hide-an-expensive-unused-argument) also exposed a scaling failure on valid inputs. Eagerly comparing operands of two matching definitions can do far more work than unfolding a definition that ignores its argument.
+
+## Which experiments cut both kinds of work?
+
+Nine prototypes tested different ways to avoid building a value, substituting arguments or reconstructing a key. Each started from `9f44f37`. These [measurements](evidence/architecture-slot-variants.csv) used native O2, 24 code generation units, the production graph options and mimalloc, with LTO and PGO off. Run each pair in both orders on fresh processes, checking outcomes and recording both resource charges. Brackets give 95% paired Student intervals on log ratios. Two pairs give little precision for elapsed time. All counter coverage exceeded 95%. Managed capacity changes repeated exactly.
+
+| Experiment | User instructions on Init | User instructions on Std | Managed peak on Std |
+| --- | ---: | ---: | ---: |
+| `graph/row` verifies the key against the existing value or closure | +0.24% [+0.23, +0.25] | +0.29% [+0.28, +0.31] | −4.46% |
+| `graph/packed` stores common evaluation keys in 16 bytes and spills wide fields | +0.79% [+0.78, +0.80] | +0.34% [+0.33, +0.35] | −2.51% |
+| `zip/slotwalk` borrows operands through beta and Pi substitution | +1.53% [+1.52, +1.54] | +1.63% [+1.59, +1.66] | −0.47% |
+| `shape/plan` compiles up to eight explicit binders into operand selectors | +1.04% [+1.02, +1.05] | +0.24% [+0.23, +0.25] | −3.30% |
+| `shape/operands` also compares typed operand arrays directly | +1.44% [+1.43, +1.45] | +0.77% [+0.77, +0.78] | −6.78% |
+| `push/frame` suspends both types until demanded | +0.55% [+0.54, +0.56] | +0.32% [+0.30, +0.35] | −10.33% |
+| `push/chain` recursively compares suspended arguments | +10.87% [+10.85, +10.88] | +10.97% [+10.96, +10.98] | +3.31% |
+| `push/use` builds the inferred type and suspends the expected one | −0.94% [−0.95, −0.93] | −1.06% [−1.07, −1.05] | −5.69% |
+| `push/rigid` restricts the shortcut on unequal IDs to fully applied inductive families | −0.99% [−1.00, −0.98] | −0.85% [−0.86, −0.85] | −5.70% |
+
+The first layout saves 144 MiB on each input. Eight workers each hold up to 2¹⁹ slots for values and as many for closures. Cutting 20 and 16 bytes per slot predicts the entire saving. Verifying the key requires a dependent read of the object. The local wall intervals include both gains and losses.
+
+The borrowed operands illustrate why we need to count work beyond the operation being changed. Inside comparison on Init, binding construction fell from 8,485,706 to 6,695,888 (−21.1%). Application sequence calls fell only from 5,686,375 to 5,675,328 (−0.19%). The [single paired counts](evidence/architecture-slot-borrow.csv) come from a build that can switch between materialized bindings (A) and borrowed operands (B). The checker still runs almost every application.
+
+Only the guarded version reduced instruction counts on both inputs and avoided the [discarded argument problem](PERFORMANCE-DISCOVERY.md#can-two-matching-heads-still-hide-an-expensive-unused-argument). Test it on the full suite before considering any change to the production build.
+
+### Did the saving transfer to the full suite?
+
+**It got smaller.** In [four complete runs](evidence/architecture-slot-arena.csv) the instruction saving fell to 0.467% overall, including 0.416% [0.414, 0.418] on Mathlib. All four reproduced the 162 accepts and 116 rejects. The guarded prototype changed work charges on 74 exports and peak managed capacity on 28. Each build repeated its own charges exactly. The control agreed with the production charges throughout.
+
+| All 278 exports | Control | Guarded | Paired change, 95% interval |
+| --- | ---: | ---: | ---: |
+| Wall seconds | 176.79 | 174.37 | −1.37% [−2.63, −0.09] |
+| Child CPU-seconds | 1,264.08 | 1,259.43 | −0.37% [−6.44, +6.09] |
+| Billion user instructions | 2,128.145 | 2,118.215 | −0.467% [−0.467, −0.466] |
+| Billion L2 lines filled | 59.62 | 60.81 | +2.00% [+0.85, +3.16] |
+| Billion branch misses | 14.07 | 14.23 | +1.19% [+1.18, +1.21] |
+| Peak aggregate RSS, GiB | 9.84 | 10.03 | +1.90% [−14.36, +21.24] |
+| Median aggregate RSS, GiB | 6.51 | 6.60 | +1.44% [−6.99, +10.64] |
+| Largest per-export managed peak, GiB | 5.458 | 5.460 | +0.036% |
+
+These means include counter collection on the **O2 screening builds** in AB then BA order, with automatic parallelism. Each event had 100% coverage. The CSV includes each run and the nine exports above ten billion user instructions. The RSS sampler summed processes running the checker image every 100 ms, with a maximum gap of 124 ms. The sampler used 2.71 CPU-seconds per suite on average and can miss transient peaks. Child CPU time includes the counter wrapper.
+
+Two pairs capture little of the variation between builds or over longer periods. The wall interval is encouraging for this particular build. A reduction of this size would leave almost the entire [597 CPU-second deficit](PERFORMANCE-TARGET.md) even if it transferred to production. The added cache traffic and branch misses, changes in resource charges and small size of the opportunity argue for leaving this code out of the checker. Test an algorithm that discharges an entire typing obligation together with its conversions.
