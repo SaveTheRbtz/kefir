@@ -3,7 +3,7 @@
   "current": {
     "arena": "2c73254226b24d232abb56596b244d3872bea7b5",
     "ns": "2c73254226b24d232abb56596b244d3872bea7b5",
-    "grh": "63502e2a0e968392d9c8216d717220238eb1405a"
+    "grh": "2c73254226b24d232abb56596b244d3872bea7b5"
   },
   "inputs": {
     "arena": "a86bfb38fc24a78b6b0e1dc7f8efaebf4c87b349ab14ce5386ae343abcd8006f",
@@ -206,6 +206,28 @@
       "source_archive_sha256": "65141DCD424AC41FBA1E030034E36891A97DC9C62B3D1C343D70F8461604DF8C",
       "source": "c4bb40e61d35e729568b70baba4caa44e396c1f2218823ab7451e71a3be23814",
       "budget": 16,
+      "revision": "2c73254226b24d232abb56596b244d3872bea7b5"
+    },
+    "E33F7B6C31FCF40AFDC563BC765452AFA193B5DF6B7431FF4DFF7BBA6AE656CD": {
+      "rust": "rustc 1.95.0 (59807616e 2026-04-14)\nbinary: rustc\ncommit-hash: 59807616e1fa2540724bfbac14d7976d7e4a3860\ncommit-date: 2026-04-14\nhost: x86_64-pc-windows-msvc\nrelease: 1.95.0\nLLVM version: 22.1.2",
+      "mode": "pgo",
+      "profile_sha256": "66D024E3B69C0167D8B5C1BD03320FB715A2B71EA3DECD306F81063F3BDF3E01",
+      "target": "x86_64-pc-windows-msvc",
+      "cpu": "znver3",
+      "opt_level": 3,
+      "lto": "fat",
+      "codegen_units": 1,
+      "overflow_checks": true,
+      "features": [
+        "short-graph-hash",
+        "large-graph-cache"
+      ],
+      "allocator": "Windows system",
+      "training_sha256": "E4CE3B361E22007ECB14E9AC184EFB8D8E17E717BFA2EA10CCE303001BE3C353",
+      "invalid_sha256": "115301A341FE8D0423BF529C16B4C6BFDA107EE127027974B9E3224A67B1C7B5",
+      "source_archive_sha256": "9EEFE4C9DDC2AD517FDB61CECA21D6363F3C62EECDB6BB1FE4BF5FDE42609BF3",
+      "source": "fa6b369a94a9435f17d3b3a50bbdd7a48dd57b9481cc60d5731323de1389e92d",
+      "budget": 96,
       "revision": "2c73254226b24d232abb56596b244d3872bea7b5"
     }
   },
@@ -1102,19 +1124,19 @@
   "timeouts": [
     {
       "status": "timeout",
-      "started": "2026-12-14T05:13:04.678938+00:00",
-      "last_sample": "2026-12-14T06:13:04.694363+00:00",
-      "runner_exit": "2026-12-14T06:13:05.171499+00:00",
+      "started": "2026-12-14T08:14:17.600608+00:00",
+      "last_sample": "2026-12-14T09:14:17.616365+00:00",
+      "runner_exit": "2026-12-14T09:14:18.544797+00:00",
       "exit_code": 1,
       "limit_s": 3600,
-      "source": "f98f8e02f79e9d75d4d6b671bf0542c0abc8c9f9fdc99c6b70dfe073308de783",
-      "binary": "C567F405AB249C18345026B2D906DEAEB823FB52AF646486750A7AC75DCC5969",
+      "source": "fa6b369a94a9435f17d3b3a50bbdd7a48dd57b9481cc60d5731323de1389e92d",
+      "binary": "E33F7B6C31FCF40AFDC563BC765452AFA193B5DF6B7431FF4DFF7BBA6AE656CD",
       "input": "5ea74b912147c5c93cc2b6d70cc727cf908df2f62ac6a20480a3fa02f6be244e",
       "budget": 96,
       "task": "grh",
       "block": 0,
-      "revision": "63502e2a0e968392d9c8216d717220238eb1405a",
-      "cancelled": 3
+      "cancelled": 3,
+      "revision": "2c73254226b24d232abb56596b244d3872bea7b5"
     }
   ]
 }

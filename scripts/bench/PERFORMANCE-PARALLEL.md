@@ -154,6 +154,23 @@ Compare `63502e2` (A) with `2c73254` (B) on the i5-10210U. Both used native O3, 
 
 The gain on the shared proof does not establish an Intel speedup. Even if all eight logical CPUs stayed busy at the same service rate, B would take 134.26 ± 0.46 s. The one-minute target allows 480 CPU-seconds, less than half the present work. [Use the full timeline](PERFORMANCE-DISCOVERY.md#which-parts-need-to-get-faster-together) to estimate whether a proposed change reaches enough of it.
 
+### Does the full GRH check finish?
+
+**No.** The [96 GiB Windows run](evidence/zen3.json) of `2c73254` reached the one-hour limit. The runner stopped the checker and cancelled three further attempts. The reduced proof's acceptance establishes a local improvement only.
+
+The [120 external readings](evidence/dag-grh-service.csv) cover the first 3,572 s of this uninstrumented PGO and fat LTO run. Divide changes in process CPU seconds by elapsed seconds. Across the observed period the process averaged 4.02 of 24 logical CPUs. The average hides several returns to parallel work.
+
+| Process age (s) | Mean logical CPUs in use | Working set at endpoints (GiB) |
+| --- | ---: | ---: |
+| 121–271 | 23.67 | 21.52 → 21.37 |
+| 391–631 | 1.00 | 17.62 → 28.10 |
+| 661–691 | 23.37 | 37.13 → 67.58 |
+| 721–991 | 1.00 | 18.52 → 19.37 |
+| 1,051–1,081 | 23.01 | 58.78 → 57.13 |
+| 1,681–3,572 | 0.999 | 17.75 → 38.93 |
+
+All 63 intervals in the last row averaged between 0.98 and 1.01 logical CPUs each. The process peak had already reached 81.35 GiB. This is one censored run with no confidence interval. The observations cannot identify the declaration, distinguish productive work from repeated reduction, or separate waiting for a peer from having no peer to wake. Capture the retry ordinal and live stacks in a separate diagnostic before choosing the next split.
+
 ## What changed when partitioning was first introduced?
 
 Compare the short-spine parent with the cooperative checker on the Intel i5-10210U. Both builds used native O3, fat LTO, synthetic PGO, mimalloc and automatic parallelism on eight logical CPUs. [Std](evidence/parts-std.csv) covers four paired blocks each for timing and counters. [Arena](evidence/parts-arena.csv) covers four paired timing blocks and two reversed counter blocks. Each Arena run checks all 278 exports afresh. All twelve returned 162 accepts and 116 rejects, with identical work charges and managed peaks on every export. A denotes the parent and B the cooperative checker in the raw data. The maximum charged capacity was 5,826,528,749 bytes.
