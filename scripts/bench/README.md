@@ -766,6 +766,8 @@ benchmark lease held, run `py -3.14 -B math_suite.py ExtendedRiemannHypothesis`
 or omit the names to request all 27 [published solutions](windows/published.json).
 The runner downloads each compressed solution from MIT and checks its
 uncompressed SHA-256 before starting Kefir and again after both builds.
+It verifies that each requested declaration has a body. Only the compressed
+archive and measurements need to stay on D after a published pair.
 Restart in the same directory to resume. Changed inputs or builds require
 a new directory.
 

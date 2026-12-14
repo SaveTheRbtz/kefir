@@ -25,9 +25,16 @@ class PublishedExport(unittest.TestCase):
             packed = path / "Example.ndjson.zst"
             packed.write_bytes(data)
             with self.assertRaisesRegex(ValueError, "input checksum"):
-                math_download.fetch("Example", dict(spec, sha256="0"*64), path, math_cases.LEAN)
+                with math_download.fetch("Example", dict(spec, sha256="0"*64), path, math_cases.LEAN):
+                    self.fail("Unverified export")
             self.assertEqual(list(path.iterdir()), [packed])
-            self.assertEqual(math_download.fetch("Example", spec, path, math_cases.LEAN), spec["sha256"])
-            self.assertEqual((path / "Example.ndjson").read_bytes(), payload)
+            with math_download.fetch("Example", spec, path, math_cases.LEAN) as (target, digest):
+                self.assertEqual(digest, spec["sha256"])
+                self.assertEqual(target.read_bytes(), payload)
+            self.assertEqual(list(path.iterdir()), [packed])
+            with self.assertRaisesRegex(RuntimeError, "interrupted"):
+                with math_download.fetch("Example", spec, path, math_cases.LEAN):
+                    raise RuntimeError("interrupted")
+            self.assertEqual(list(path.iterdir()), [packed])
             with self.assertRaisesRegex(ValueError, "Unexpected solution"):
                 math_download.download("Other", spec, path)

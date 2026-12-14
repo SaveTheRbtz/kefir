@@ -6,6 +6,7 @@ import subprocess
 import time
 
 from math_download import fetch
+from math_export import check_roots
 from collect import GIB, HERE, arena, image, measure, now, read, require, room, save
 from math_cases import FORK, LEAN, MAJOR, REVISION, names, verify_export
 
@@ -156,8 +157,9 @@ def main():
         blocks = 4 if name in MAJOR else 1
         if complete(name, jobs[name], published, builds, blocks):
             continue
-        digest = fetch(name, published[name], HERE / "inputs", LEAN)
-        check(name, jobs[name], HERE / "inputs" / (name + ".ndjson"), digest, None, builds, blocks)
+        with fetch(name, published[name], HERE / "inputs", LEAN) as (path, digest):
+            check_roots(path, jobs[name]["targets"].split())
+            check(name, jobs[name], path, digest, None, builds, blocks)
     local = {n: jobs[n] for n in queue if n not in published}
     if local:
         generated(local, builds, full=args.full, first=args.first)
