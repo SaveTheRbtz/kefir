@@ -139,11 +139,10 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         self.lexical.disable();
         saved
     }
-    // With check=false, callers supply a well-typed-input/substitution premise;
-    // this computes an intrinsic type and grants no checked-entry receipt.
+    // A cache key only. A skipped binding still occupies its original
+    // position in the context used to interpret all syntax.
     #[inline(always)]
-    pub(super) fn infer(&mut self, e: ExprId, env: u32, li: u32, check: bool) -> R<u32> {
-        let node = self.exprs.get(e, self.b)?;
+    pub(super) fn inference_scope(&mut self, node: Expression<'w>, env: u32) -> R<u32> {
         let env_key = if node.loose_range() == 0 {
             0
         } else if node.is_application()
@@ -170,6 +169,15 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         } else {
             env
         };
+        Ok(env_key)
+    }
+
+    // With check=false, callers supply a well-typed-input/substitution premise;
+    // this computes an intrinsic type and grants no checked-entry receipt.
+    #[inline(always)]
+    pub(super) fn infer(&mut self, e: ExprId, env: u32, li: u32, check: bool) -> R<u32> {
+        let node = self.exprs.get(e, self.b)?;
+        let env_key = self.inference_scope(node, env)?;
         let key = (e.slot(), env_key, li);
         if let Some(&(t, checked)) = self.infer_cache.get(&key)
             && (checked || !check)

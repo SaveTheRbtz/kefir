@@ -6,7 +6,30 @@ job checks the declared type and value in the new loop. Small exports and the
 serial repair path still run through the standard checker. The feature is off
 by default.
 
-## Measured result
+## Shared graph
+
+The second version checks a term and returns its intrinsic type together
+with an operand for the enclosing application. A bound variable already
+has a value. Other operands can keep their source expression and context.
+Typing, substitution and conversion use the same IDs. Each nonidentical
+pair goes directly to typed conversion. The private type table, virtual
+frames and structural comparison pass are gone.
+
+In [two fresh Intel pairs](evidence/closure-graph.csv), the standard
+worker took 153.37 ± 1.69 s and this version took 153.75 ± 10.90 s
+over 278 exports. All verdicts matched. The paired difference was
++0.24% (95% CI −7.64 to +8.80%). Instructions increased by 4.839%
+[4.835, 4.842] and L2 fills decreased by 10.33% [8.30, 12.32].
+Sampled peak RSS changed by +4.88% [−1.88, +12.10]. Init wall time
+changed by +3.23% [−8.56, +16.54] and Std by +10.62% [+3.60, +18.12]
+in three local pairs each. A and B, the build settings and the
+interval calculations follow the same conventions as below.
+
+This version represents all lambda types by closures. Even a function
+whose result type ignores its argument can therefore cause the checker to
+materialize that argument and infer the result type again.
+
+## First version with private substitutions
 
 **Keep the standard worker as the default.** On the Intel i5-10210U the
 prototype took 187.52 s versus 150.19 s for a fresh pass over 278 exports.
@@ -24,7 +47,7 @@ or capacity changed on the 11 exports that used worker teams. Both checkers
 also accepted the 7,856,803,652-byte Alpöge–Buckmaster proof on Zen 3.
 GRH is a separate Windows check with a 96 GiB limit and a one-hour timeout.
 
-## How much ran in the new machine?
+## How much ran in the first version?
 
 One independent diagnostic on all 278 exports recorded
 [per-export counts](evidence/closure-machine-counts.csv). These are event
@@ -113,7 +136,10 @@ over time. Samples within a run do not count as independent trials.
 
 ## Run it
 
-For a release comparison, start in a clean checkout and build both programs
+The feature selects the experimental worker in the checked-out revision.
+Use [`f99290c`](https://github.com/SaveTheRbtz/kefir/tree/f99290c) to
+reproduce the first version with its matching runner. For a release
+comparison, start in a clean checkout and build both programs
 with the same Rust toolchain. The control below uses the regular worker on the
 same source tree. The recorded comparisons used the preceding checker from
 `ca94eea` as the control. Train separately on the generated inputs.
@@ -152,19 +178,19 @@ For one file, set `KEFIR_MACHINE_STATS=1` and `IN` on the diagnostic
 process. Each active worker emits one `MACHINE` line at thread exit.
 The ordinary feature compiles out counter collection and printing.
 
-## Follow one application
+## Follow one application in the first version
 
-1. [Judge the source](../../src/check/environment/kernel/machine/typing.rs).
+1. [Judge the source](https://github.com/SaveTheRbtz/kefir/blob/8eef04f0bbafe8fddf0d4a3976b3505e5e420699/src/check/environment/kernel/machine/typing.rs).
    To check `f a`, synthesize the type of `f`, expose its next binder and check
    `a` against that domain. This step also checks arguments a reduction discards.
    For a constant, check the occurrence and universe instance before returning
    its type as suspended syntax. The local table stores each expression's own
    type under its exact environment. An expected type never becomes a cache entry.
-2. [Delay substitution](../../src/check/environment/kernel/machine.rs).
+2. [Delay substitution](https://github.com/SaveTheRbtz/kefir/blob/8eef04f0bbafe8fddf0d4a3976b3505e5e420699/src/check/environment/kernel/machine.rs).
    Extend the codomain's environment with the checked argument and its caller
    context. A closed result needs no environment. An unused argument can leave
    a gap so outer variable indices still refer to the correct bindings.
-3. [Compare closures](../../src/check/environment/kernel/machine/conversion.rs).
+3. [Compare closures](https://github.com/SaveTheRbtz/kefir/blob/8eef04f0bbafe8fddf0d4a3976b3505e5e420699/src/check/environment/kernel/machine/conversion.rs).
    Walk both heads using an argument stack. Beta reduction and let substitution
    extend temporary environments. Only a positive structural comparison finishes
    the operation here. The stack and step allowances bound speculative work.

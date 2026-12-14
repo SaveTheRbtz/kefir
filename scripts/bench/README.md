@@ -66,7 +66,7 @@ traffic from every process on the monitored host.
 ## Experimental proof worker
 
 The [closure evaluator](PERFORMANCE-CLOSURES.md) checks complete worker
-declarations with suspended substitutions. Use `--closure-stats` with
+declarations on a shared value graph. Use `--closure-stats` with
 a `closure-machine-stats` build to record worker attempts, completions and
 calls back into the standard evaluator. A serial file has zero attempts.
 Use the plain `closure-machine` feature for timing.

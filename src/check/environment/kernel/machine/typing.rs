@@ -1,21 +1,22 @@
-//! Bidirectional checking of the current declaration's original syntax.
-//! Only substitution inside a type can use a virtual environment.
+//! A judgment always returns the intrinsic type. A checked bound variable
+//! also supplies its already available value. Other arguments keep their
+//! exact source context until a consumer needs an operand ID.
 
 use super::*;
 
+#[derive(Clone, Copy)]
+pub(super) enum Argument {
+    Known(u32),
+    Original(ExprId, u32),
+}
+
 impl Machine<'_, '_, '_, '_> {
-    pub(super) fn infer(&mut self, expr: ExprId, env: u32) -> R<Term> {
-        self.judge(expr, env, None)
-    }
-
-    pub(super) fn check(&mut self, expr: ExprId, env: u32, ty: Term) -> R<()> {
-        self.judge(expr, env, Some(ty)).map(|_| ())
-    }
-
-    // Return the intrinsic type even in checking mode. In particular a DAG
-    // of lets may use a checked RHS again as its body under a different
-    // expectation. Cache the actual result, never the caller's expectation.
-    fn judge(&mut self, expr: ExprId, env: u32, expected: Option<Term>) -> R<Term> {
+    pub(super) fn judge(
+        &mut self,
+        expr: ExprId,
+        env: u32,
+        expected: Option<u32>,
+    ) -> R<(u32, Argument)> {
         self.event(if expected.is_some() {
             Event::Check
         } else {
@@ -27,31 +28,45 @@ impl Machine<'_, '_, '_, '_> {
         result
     }
 
-    fn judge_inner(&mut self, expr: ExprId, env: u32, expected: Option<Term>) -> R<Term> {
+    fn judge_inner(&mut self, expr: ExprId, env: u32, expected: Option<u32>) -> R<(u32, Argument)> {
         let node = self.k.exprs.get(expr, self.k.b)?;
         if let Some(i) = node.bound_index() {
-            let actual = self.bound_type(env, i)?;
-            return self.require_type(actual, expected);
+            let binding = self.k.env_at(env, i)?;
+            let ty = binding.ty();
+            // Only original typed environments can reach this judgment.
+            // Substitutions inside a Pi have no such authority.
+            if ty == NONE {
+                return no();
+            }
+            self.require_type(ty, expected)?;
+            return Ok((ty, Argument::Known(binding.val)));
         }
         let env = if node.loose_range() == 0 { 0 } else { env };
-        if let Some(ty) = self.lookup(expr, env) {
-            return self.require_type(ty, expected);
+        let original = Argument::Original(expr, env);
+        let key = (expr.slot(), self.k.inference_scope(node, env)?, 0);
+        if let Some(&(ty, true)) = self.k.infer_cache.get(&key) {
+            cache_event!(InferCache, lookup(true));
+            self.require_type(ty, expected)?;
+            return Ok((ty, original));
         }
+        cache_event!(InferCache, lookup(false));
+        self.k.b.observe(crate::resource::Event::Inferences, 1);
+        let mut compare = expected;
         let ty = match node.kind(self.k.exprs, self.k.levels, self.k.b)? {
-            ExprKind::Constant(name, arguments) => {
-                let (ci, li) = self.k.inference_instance(name, arguments, 0, true)?;
-                let Some(ty) = self.k.const_view(ci)?.ty else {
+            ExprKind::App(f, a) => self.infer_call(f, a, env)?,
+            ExprKind::Constant(name, levels) => {
+                let (ci, li) = self.k.inference_instance(name, levels, 0, true)?;
+                let Some(t) = self.k.const_view(ci)?.ty else {
                     return no();
                 };
-                if ty.slot() as usize >= self.k.expression_end {
+                if t.slot() as usize >= self.k.expression_end {
                     return no();
                 }
-                Term::Source(ty, Env::Native(0), li)
+                self.k.thunk(t, 0, li)?
             }
-            ExprKind::App(f, a) => self.infer_call(f, a, env)?,
             ExprKind::Pi(_, dom, body, _) => {
                 let u = self.formation_sort(dom, env)?;
-                let dv = self.k.eval(dom, env, 0)?;
+                let dv = self.k.thunk(dom, env, 0)?;
                 let x = self.k.open_local(dv)?;
                 let cod = self
                     .k
@@ -59,59 +74,141 @@ impl Machine<'_, '_, '_, '_> {
                     .and_then(|inner| self.formation_sort(body, inner));
                 self.k.close_local();
                 let level = self.k.imax(u, cod?)?;
-                Term::Value(self.k.push(Val::Sort(level))?)
+                self.k.push(Val::Sort(level))?
             }
-            ExprKind::Let(_, dom, rhs, body, _) => {
-                let inner = self.let_scope(dom, rhs, env)?;
-                let own = self.judge(body, inner, expected)?;
-                self.remember(expr, env, own)?;
-                return Ok(own);
-            }
-            ExprKind::Lambda(_, dom, body, _) if expected.is_some() => {
-                let ty = expected.ok_or(ResourceError::Invariant)?;
-                let f = self.function(ty)?;
+            ExprKind::Lambda(_, dom, body, _) => {
                 self.formation_sort(dom, env)?;
-                let dv = self.k.eval(dom, env, 0)?;
-                let expected = self.domain(f)?;
-                self.require_type(Term::Value(dv), Some(expected))?;
+                let dv = self.k.thunk(dom, env, 0)?;
+                let function = if let Some(t) = compare.take() {
+                    let f = self.function(t)?;
+                    let domain = self.domain(f)?;
+                    self.require_type(dv, Some(domain))?;
+                    Some((f, domain))
+                } else {
+                    None
+                };
                 let x = self.k.open_local(dv)?;
                 let result = (|| {
-                    let cod = self.apply(f, Term::Value(x))?;
+                    let cod = match function {
+                        None => None,
+                        Some((f, d)) => Some(self.apply(f, d, Argument::Known(x))?),
+                    };
                     let inner = self.k.env_push(env, x, dv)?;
-                    self.check(body, inner, cod)
+                    self.judge(body, inner, cod)
                 })();
                 self.k.close_local();
                 result?;
-                // The checked body licenses its intrinsic type under this
-                // binder. The caller's expected type is never a cache value.
-                let own = self.k.push(Val::LamTy(Clo {
+                self.k.push(Val::LamTy(Clo {
                     dom,
                     body,
                     env,
                     li: 0,
-                }))?;
-                let ty = Term::Value(own);
-                self.remember(expr, env, ty)?;
-                return Ok(ty);
+                }))?
             }
-            ExprKind::Lambda(..) | ExprKind::Projection(..) | ExprKind::MData(..) => {
-                self.event(Event::InferFallback);
-                Term::Value(self.k.infer(expr, env, 0, true)?)
+            ExprKind::Let(_, dom, rhs, body, _) => {
+                self.formation_sort(dom, env)?;
+                let tv = self.k.thunk(dom, env, 0)?;
+                let (_, arg) = self.judge(rhs, env, Some(tv))?;
+                let vv = self.argument(arg)?;
+                self.k.mark_let(vv)?;
+                let inner = self.k.env_push(env, vv, tv)?;
+                self.judge(body, inner, compare.take())?.0
             }
-            // Native leaf rules check sorts, literals and
-            // free-variable scope. Their graph already caches these results.
-            _ => {
-                let actual = Term::Value(self.k.infer(expr, env, 0, true)?);
-                return self.require_type(actual, expected);
+            ExprKind::Projection(name, index, subject) => {
+                let ci = self.k.const_info(name)?;
+                let (xt, arg) = self.judge(subject, env, None)?;
+                let xv = self.argument(arg)?;
+                self.k.proj_type(xv, xt, index, ci, true)?
             }
+            ExprKind::Sort(l) => {
+                // Original terms are checked at the identity substitution.
+                let s = self.k.succ(l)?;
+                self.k.push(Val::Sort(s))?
+            }
+            ExprKind::Natural(_) => self.k.nat_type()?,
+            ExprKind::String(_) => self.k.str_type()?,
+            // Frozen ordinary checks never have a checked free-local context.
+            ExprKind::Free(_) | ExprKind::MData(..) | ExprKind::Bound(_) => return no(),
         };
-        self.remember(expr, env, ty)?;
-        self.require_type(ty, expected)
+        // Only a checked intrinsic type is published, never the expected
+        // type supplied to an introduction rule.
+        cache_map_put!(
+            InferCache,
+            self.k.b,
+            &mut self.k.reserved,
+            &mut self.k.infer_cache,
+            key,
+            (ty, true)
+        )?;
+        self.require_type(ty, compare)?;
+        Ok((ty, original))
     }
 
-    // Peel one inline batch to bound stack use on left-associated calls.
-    // Each step consumes just one dependent binder in source order.
-    fn infer_call(&mut self, mut head: ExprId, arg: ExprId, env: u32) -> R<Term> {
+    pub(super) fn formation_sort(&mut self, expr: ExprId, env: u32) -> R<LevelId> {
+        let (ty, _) = self.judge(expr, env, None)?;
+        self.k.sort_of(ty)
+    }
+
+    fn argument(&mut self, arg: Argument) -> R<u32> {
+        match arg {
+            Argument::Known(v) => Ok(v),
+            Argument::Original(e, env) => self.k.thunk(e, env, 0),
+        }
+    }
+
+    fn function(&mut self, ty: u32) -> R<Val> {
+        let w = self.k.pi_like(ty)?;
+        Ok(self.k.vals[w as usize])
+    }
+
+    fn domain(&mut self, f: Val) -> R<u32> {
+        match f {
+            Val::Pi(c) | Val::LamTy(c) => self.k.thunk(c.dom, c.env, c.li),
+            Val::Arrow { dom, .. } => Ok(dom),
+            _ => no(),
+        }
+    }
+
+    fn bind_pi(&mut self, c: Clo, arg: Argument, row: Expression<'_>) -> R<u32> {
+        if row.loose_range() == 0 {
+            return Ok(0);
+        }
+        let v = match row.plain_binding_mask() {
+            Some(mask) if mask & 1 == 0 => 0,
+            _ => self.argument(arg)?,
+        };
+        self.event(Event::Bind);
+        let before = self.k.envs.len();
+        let id = self.k.env_push(c.env, v, NONE)?;
+        if id as usize == before {
+            self.event(Event::Materialize);
+        }
+        Ok(id)
+    }
+
+    // dom is this very function's domain, already used to check arg.
+    fn apply(&mut self, f: Val, dom: u32, arg: Argument) -> R<u32> {
+        self.event(Event::Apply);
+        match f {
+            Val::Pi(c) => {
+                let row = self.k.exprs.get(c.body, self.k.b)?;
+                let env = self.bind_pi(c, arg, row)?;
+                self.k.thunk(c.body, env, c.li)
+            }
+            Val::Arrow { cod, .. } => Ok(cod),
+            Val::LamTy(c) => {
+                let v = self.argument(arg)?;
+                let env = self.k.env_push(c.env, v, dom)?;
+                self.event(Event::InferFallback);
+                self.k.infer(c.body, env, c.li, false)
+            }
+            _ => no(),
+        }
+    }
+
+    // A syntactic Pi between consecutive arguments stays in this loop
+    // only. Every escaping result is a native graph ID.
+    fn infer_call(&mut self, mut head: ExprId, arg: ExprId, env: u32) -> R<u32> {
         let mut args = [arg; SMALL_SPINE];
         let mut len = 1;
         while len < args.len() {
@@ -127,50 +224,35 @@ impl Machine<'_, '_, '_, '_> {
             len += 1;
             head = f;
         }
-        let mut ty = self.infer(head, env)?;
-        for &arg in args[..len].iter().rev() {
-            let f = self.function(ty)?;
+        let (mut ty, _) = self.judge(head, env, None)?;
+        let mut pending = None;
+        for i in (0..len).rev() {
+            let f = match pending.take() {
+                Some(c) => Val::Pi(c),
+                None => self.function(ty)?,
+            };
             let dom = self.domain(f)?;
-            // Even a constant codomain can discard an ill-typed argument.
-            self.check(arg, env, dom)?;
-            ty = self.apply(f, Term::source(arg, env))?;
+            let (_, arg) = self.judge(args[i], env, Some(dom))?;
+            if i != 0
+                && let Val::Pi(c) = f
+            {
+                self.event(Event::Apply);
+                let row = self.k.exprs.get(c.body, self.k.b)?;
+                let inner = self.bind_pi(c, arg, row)?;
+                if let Some((dom, body)) = row.pi_operands(self.k.exprs, self.k.b)? {
+                    pending = Some(Clo {
+                        dom,
+                        body,
+                        env: inner,
+                        li: c.li,
+                    });
+                } else {
+                    ty = self.k.thunk(c.body, inner, c.li)?;
+                }
+            } else {
+                ty = self.apply(f, dom, arg)?;
+            }
         }
         Ok(ty)
-    }
-
-    fn formation_sort(&mut self, expr: ExprId, env: u32) -> R<LevelId> {
-        let ty = self.infer(expr, env)?;
-        let value = self.eval(ty)?;
-        self.k.sort_of(value)
-    }
-
-    fn let_scope(&mut self, dom: ExprId, rhs: ExprId, env: u32) -> R<u32> {
-        self.formation_sort(dom, env)?;
-        let ty = self.k.eval(dom, env, 0)?;
-        self.check(rhs, env, Term::Value(ty))?;
-        let v = self.k.thunk(rhs, env, 0)?;
-        self.k.mark_let(v)?;
-        self.k.env_push(env, v, ty)
-    }
-
-    fn bound_type(&mut self, env: u32, index: u32) -> R<Term> {
-        let binding = self.k.env_at(env, index)?;
-        if binding.ty() != NONE {
-            return Ok(Term::Value(binding.ty()));
-        }
-        self.k
-            .infer_value(binding.val)?
-            .map(Term::Value)
-            .map_or_else(no, Ok)
-    }
-
-    fn require_type(&mut self, actual: Term, expected: Option<Term>) -> R<Term> {
-        if let Some(ty) = expected
-            && actual != ty
-            && !self.equal(actual, ty)?
-        {
-            return no();
-        }
-        Ok(actual)
     }
 }

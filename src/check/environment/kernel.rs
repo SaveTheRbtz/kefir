@@ -637,8 +637,6 @@ struct Arena {
 #[derive(Default)]
 pub(crate) struct Lane {
     arena: Option<Arena>,
-    #[cfg(feature = "closure-machine")]
-    machine: machine::Storage,
     stack_base: usize,
 }
 impl Lane {
@@ -1614,11 +1612,11 @@ fn attempt(
         }
         #[cfg(feature = "closure-machine")]
         if matches!(trial, Trial::Frozen { .. }) {
-            // The new machine owns its checkedness table. Native helpers
-            // cannot publish lexical judgments for its suspended scopes.
+            // The machine and native helpers share only the graph's scoped
+            // judgments. No lexical receipt is published by this traversal.
             k.lexical = Default::default();
             k.source_judgments = None;
-            return machine::run(&mut k, &mut lane.machine, request);
+            return machine::run(&mut k, request);
         }
         if matches!(trial, Trial::Serial) && retain {
             // Entries inherited from a previous declaration cannot earn time.
