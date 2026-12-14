@@ -260,3 +260,46 @@ The [native O2 screens](evidence/architecture-variants.csv) use two fresh pairs 
 * **Compare before constructing.** Keep the final type suspended (`micro/suspend`), compare its source with the substituted expected type (`micro/zipper`), or keep the recipe inside the inference entry (`micro/fusion`). Preserve the obligation to synthesize an intrinsic type. A missed shortcut must continue ordinary checking. Review found that the last two prototypes indexed a leaf probe differently from its writer for some universe instances. Full tags prevented false hits, but the measurements include avoidable misses. No estimate is available for the corrected implementation.
 
 Other rows in the raw data cover packed spines and disjoint suspension IDs (`machine`), flat telescope substitutions (`blocks`), reverse indices on the values themselves (`linear`), separately growing subtables of exact memo entries (`columns`) and grouping replaceable entries by nearby value IDs (`tiles`). None establishes the large reduction in end-to-end service the minute requires. These screens cannot rule out small wall-time gains or predict a different design with the same aim.
+
+## Can the checker predict the whole comparison?
+
+**A frequent path can be a very short one.** Even if a checker could select the right sequence from every earlier comparison on the worker, it would cover about 23% of comparison time. The price of handling a new sequence matters much more than the call counts suggest.
+
+A comparison can only follow a previously compiled straight-line path if it takes the required branches. Test a generous version. Give each worker a dictionary of the paths already completed in this export. Record each **outermost nontrivial** call to `defeq_with` from after the identity and entry checks to return from `defeq_inner`. Include all of its nested calls. Keep the observer separate from the production checker. No part of the checker reads a prediction.
+
+### What counts as a match?
+
+Record a byte for a comparison's entry mode and a byte for its exit (true, false or error). Between those, record entries to slow comparison, quick comparison, lazy delta, unfolding a value, weak head reduction without delta, forcing a recipe, the two spine comparison routines, a short application, application inference, applying several arguments and instantiating a binder. Preserve their order. Two paths match when these byte strings match exactly. Ignore operand identities, universe levels, reductions inside unmarked functions and all other branches. Even a match can still require different checks.
+
+Keep the first 4,096 events plus one overflow marker. Skip longer paths. Admit new strings until a worker's dictionary reaches 64 MiB of payload, then continue looking up old ones. The data distinguish a new path, a match on the last path for this key, another match among the last four, a match outside the four for a known key, a match for a new key and both limits. The last three outcome columns overlap these categories. The event totals include the overflow marker.
+
+* **Last** predicts the previous path for the same comparison mode and ordered pair of heads. Use a value's tag. Add its name slot and arity for a constant, the spine length for a local, or the structure name slot and field index for a projection. Leave suspended values unforced.
+* **Four** grants a free choice among the last four distinct paths for that key. Update their order on every access.
+* **Any** grants a free choice among **all** previously recorded paths on this worker, even for unrelated keys.
+
+Count how many thread CPU ticks arrive during each top-level comparison. Attribute that count to the decision after the comparison ends. Exclude the dictionary lookup, update and key construction. Keep ticks at the boundary between reading the counter and changing the timer category as unmatched comparison time. The extra event writes inside each path still cost CPU time.
+
+Across [two independent full checks](evidence/architecture-paths.csv) the 88 workers saw exactly **109,674,644** top-level comparisons. The paths had 6,417,628 distinct byte strings and 179,644 head keys summed over workers, after applying the recording limits. The verdicts, input hashes and both resource charges agreed on all 278 exports. Even errors are allowed in the path alphabet. Eight comparisons returned false and none returned an error.
+
+| Prediction | Calls covered | Sampled comparison time | On Mathlib alone |
+| --- | ---: | ---: | ---: |
+| Last | 69.55% | 3.98 ± 0.13% | 3.56 ± 0.04% |
+| Four | 81.52% | 9.64 ± 0.57% | 9.19 ± 0.30% |
+| Any | 93.52% | 22.91 ± 0.09% | 20.94 ± 0.14% |
+| First observation | 5.85% | 61.16 ± 1.06% | 59.32 ± 0.35% |
+| Beyond recording limits | 0.63% | 15.85 ± 0.91% | 19.67 ± 0.38% |
+
+The first three rows are nested. The call percentages are deterministic counts. Sample intervals are two-sided 95% Student intervals across the two periods used above. Of 750,501 and 557,667 ticks, 3,319 and 19 arrived late, 33,426 and 24,866 were in observation, and 314 and 209 were at comparison boundaries. The observer saw conversion for 56.52 ± 0.18% of worker time, about one percentage point more than the application observer. This difference is a warning about systematic measurement error. In [separate local checks](evidence/architecture-paths-local.csv) the comparison observer added 12.37% [0.96%, 25.06%] to total Init CPU time over two pairs. An unrelated test overlapped part of the last Std control, so use those two runs only for the counts.
+
+### What would perfect prediction buy?
+
+[Model two changes together](evidence/architecture-paths-budget.csv). In each export let *p* be the fraction of comparison ticks covered by that prediction. Match the two observers by CPU sampling period. Use the split above with an eligible portion *cp* and unchanged time for the remaining *c*(1 − *p*). Scale both the matching comparisons and the repeated application time outside conversion by 5×, or remove both for the limit case. Cross both periods with the two timelines. Keep the remaining work, including unmatched boundary ticks, in every model.
+
+| Paths given a speedup | Both 5×, full occupancy | Both free, full occupancy | Both free, original idle time | Both free, last lane |
+| --- | ---: | ---: | ---: | ---: |
+| Last | 97.4–97.6 | 87.4–87.7 | 101.4–103.9 | 79.2–82.5 |
+| Four | 94.3–94.5 | 83.5–83.7 | 97.5–100.0 | 77.0–80.2 |
+| Any | 87.0–87.2 | 74.4–74.6 | 88.3–90.9 | 72.4–75.6 |
+| Any plus every path beyond the limits | 78.2–78.4 | 63.4–63.6 | 77.4–79.9 | 64.6–67.9 |
+
+The ranges in seconds reflect the four input combinations. The last row already gives credit for every unknown path beyond the recording limits. It still requires doing something about first occurrences. An algorithm that avoids comparison before it starts or reuses smaller pieces inside a new comparison can reach work that this model leaves in place.
