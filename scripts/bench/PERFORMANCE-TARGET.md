@@ -2,7 +2,7 @@
 
 **The gap is 597 ± 6 CPU-seconds even at full occupancy.** At `46480df`, [four fresh checks of all 278 exports](PERFORMANCE-PARALLEL.md#does-this-help-the-intel-minute) on the i5-10210U took **148.21 ± 3.49 s** and **1,076.77 ± 5.66 CPU-s** (95% Student intervals). Eight logical CPUs at full occupancy allow 480 CPU-s in a minute. At the observed occupancy the allowance falls to about 436 CPU-s. The projections below use two earlier recordings to compare possible changes against that deadline.
 
-**Target application checking and type comparison together.** Pruning all [repeat visits to a source row](#what-if-every-return-to-a-source-row-were-free) would still leave about 89 seconds at full occupancy. Even a perfect choice among previously seen [whole comparison paths](#can-the-checker-predict-the-whole-comparison) covers only 23% of comparison time. Short sequences recur inside new comparisons. [Test a common representation](#how-short-does-a-sequence-have-to-be-to-repeat) that makes these short operations cheap even on a first visit. At 5× on both regions, the modeled time with the original gaps is 59.3–61.8 seconds. That leaves too little margin to ignore dispatch, setup or the delay to Mathlib’s first worker.
+**Make both checking and comparison cheap on the first visit.** Eliminating all [repeat visits to a source row](#what-if-every-return-to-a-source-row-were-free) still leaves about 89 seconds at full occupancy. Short sequences [often recur](#how-short-does-a-sequence-have-to-be-to-repeat), but [predicting them in advance](#can-the-worker-choose-a-sequence-in-advance) reaches much less work. A new evaluator needs to eliminate [table and binding accesses](#would-cheaper-dispatch-alone-be-enough) while checking an application, instantiating its result and comparing types. It also needs to get Mathlib's team started early enough.
 
 Use [Proofiler](README.md#proof-timelines) to find what can disappear together. Recheck the arithmetic on a complete capture whenever the algorithm, service rate or start times change. Large percentages from overlapping call paths cannot be added. The [phase experiment](PERFORMANCE-DISCOVERY.md#which-parts-need-to-get-faster-together) shows why making conversion free still misses the deadline.
 
@@ -361,3 +361,56 @@ Measure three quantities together on the next prototype.
 3. **Time to dispatch and finish Mathlib.** Measure this on a fresh full run with the other 277 exports present. An improvement in worker CPU can still leave the last team too little time.
 
 Do not tune the number of events to eight. It is one tested length in a projection of the old code. A guarded operation must follow the semantics of the checker, and a new representation will change the event stream.
+
+## Can the worker choose a sequence in advance?
+
+**Knowing that a sequence recurs tells us little about which one to run.** Given the first event and, where available, the preceding group, the worker predicted a whole group during 25.99 ± 0.42% of comparison time. Adding the two outermost operands’ heads gave 27.61 ± 0.27%. The earlier 98% figure allowed a search for a match after the group finished.
+
+### Test the decision before the result is known
+
+In [two new complete runs](evidence/architecture-forecast.csv) start fresh at every outermost comparison. Use the same eight-event partition including short tails. Mark the outer return separately from a nested return. At the first event of each group, read one table using the preceding group and the known first event. The first group has no predecessor. A second table adds the outermost mode and the [ordered operand heads](#what-counts-as-a-match) observed at comparison entry. Each question gets its own 32,768 direct-mapped slots per worker, each holding a full key and the four most recent distinct groups for that key. Replace on collision. The checker always takes the original path. Only the diagnostic reads or updates the tables.
+
+For reproduction, encode the entry modes in declaration order starting at zero, nested exits as 16–18, outer exits as 20–22 and the twelve intermediate events in [recording order](#what-counts-as-a-match) starting at 32. Add one to each tag. Pack the previous group in six bits per tag, earliest in the low bits. Shift left six and append the known tag. To locate the slot, fold in seven words in order, the mode and the two head triples (all seven zero for the first table). For each word, XOR it into the running value, multiply by `0x9e3779b97f4a7c15` modulo 2⁶⁴ and rotate left 25. Take the low 15 bits. Use value tags for constant, local, projection, indirection, sort, lambda, Pi, lambda type, arrow, natural, string and delayed value in that order, starting at zero. Use zero for absent name and length fields.
+
+* **Latest** picks the last continuation for this key before the next event. A complete hit predicts up to seven transitions correctly.
+* **Prefix** also gives the latest choice credit for the part before the first disagreement. Require at least two matching tags. Include the work from the last matching tag until the next tag, even when this work makes the prediction fail.
+* **Choose from four** allows a perfect choice among the four stored continuations after observing the group. This tests a more generous dispatcher. It cannot measure an online decision.
+
+For each event count the thread CPU ticks until the next event or return. Exclude setup, prediction and updates. The count still includes marker overhead, unobserved calls and work that would survive a correct prediction. The `best1` and `best4` columns give an additional hindsight test. For each key, choose the one or four groups with the most ticks over this very run, even on their first use. A key sampled only once scores perfectly. In the CSV, `warm`, `latest` and `four` count groups with a prediction, a complete latest match and a complete match among four. Divide `exact`, `prefix`, `any` and `choice` by `conversion` for the table below. The `paid` column counts ticks with any prediction and `contexts` counts the keys with at least one sample. No memory or warm-up limits apply to those columns.
+
+The two periods of 1,700,033 and 2,270,041 ns reproduced **322,401,987 groups**, all [comparison counts](evidence/architecture-fragments.csv), the 278 input hashes, verdicts, work and peak capacity charges. Of 788,153 and 587,878 ticks, 3,492 and 26 arrived late and were counted at delivery. Exclude 57,958 and 43,390 in the observer. In [two reversed pairs](evidence/architecture-forecast-local.csv) on each smaller input, total CPU changed by +22.37% [−13.25%, +72.59%] on Init and +17.68% [+12.04%, +23.62%] on Std. These are 95% Student intervals on paired log ratios.
+
+### Does recovery from a wrong prediction close the gap?
+
+Use 95% Student intervals across the two sampling periods for the comparison percentages. [Model 5×](evidence/architecture-forecast-budget.csv) on the selected time and on repeated applications outside comparison. Use the same four combinations as above. Keep every miss and the remainder of each failed group at original cost. Assume no added overhead.
+
+| What the worker knows | Match | Comparison time | All CPUs busy | With recorded gaps |
+| --- | --- | ---: | ---: | ---: |
+| Previous group | Latest | 25.99 ± 0.42% | 85.2–85.6 s | 99.2–101.8 s |
+| Previous group | Prefix | 45.50 ± 0.39% | 74.5–74.8 s | 88.5–91.0 s |
+| Previous group | Choose from four | 45.03 ± 0.07% | 74.7–75.0 s | 88.8–91.3 s |
+| Previous group | Best prefix of four | 67.08 ± 0.75% | 62.6–62.8 s | 76.6–79.1 s |
+| Also operand heads | Latest | 27.61 ± 0.27% | 84.3–84.7 s | 98.4–100.9 s |
+| Also operand heads | Prefix | 42.77 ± 0.30% | 76.0–76.3 s | 90.0–92.5 s |
+| Also operand heads | Choose from four | 43.19 ± 0.02% | 75.8–76.0 s | 89.8–92.3 s |
+| Also operand heads | Best prefix of four | 56.13 ± 0.04% | 68.6–68.9 s | 82.6–85.1 s |
+
+**Stop using fixed groups as the execution unit.** Even making the best of the two single-choice prefixes free leaves 68.2–68.5 seconds at full occupancy. Choosing the best prefix from four with hindsight and making it free leaves 67.3–69.8 seconds with the recorded gaps. Both cases still assume a separate 5× improvement to repeated applications outside comparison. Fixed grouping loses the chance to resume inside a miss. Test a machine that follows the actual outcome of each rule and passes its arguments straight to the next rule.
+
+The difference matters for the choice of screening input. Adding operand heads gave 37.66 ± 0.91% for a complete latest prediction on Std, and only 22.71 ± 1.16% on Mathlib. Both were measured with the same two sampling periods. Screen the cost of an individual operation on Std and check coverage on the full workload.
+
+### Would cheaper dispatch alone be enough?
+
+**The new evaluator has to change how it looks up values and bindings.** Keep these operations at their original cost while granting 5× on both the rest of conversion and the repeated applications outside it. The narrowest joint search gives **66.5–67.8 seconds at full occupancy**.
+
+In each [inline recording](#which-work-is-big-enough-to-matter), select samples with `::defeq_with` on the visible path. Within that set, count each sample once if any symbol from the [table or binding queries](evidence/architecture-symbols.json) also appears. Weight by that worker's running time per sample. Divide by eight for seconds at full occupancy. As a cross-check, add the eligible times of `tables+binding` and `conversion` and subtract their union. [The intersections](evidence/architecture-conversion-overlap.csv) are 30.53 and 30.73 seconds. These are inclusive paths. They can contain other work and miss callers truncated in the recording.
+
+| Table and binding search | Share of visible conversion | Both other parts 5×, all CPUs busy | Required speedup here with the recorded gaps |
+| --- | ---: | ---: | ---: |
+| All [listed symbols](evidence/architecture-symbols.json) | 46.3–46.6% | 68.8–70.3 s | 3.95–5.86× |
+| Exclude the generic SIMD mask operation | 43.4–43.8% | 67.3–68.8 s | 3.90–5.93× |
+| Also exclude `hashbrown` | 41.9–42.1% | 66.5–67.8 s | 3.86–5.97× |
+
+Combine the two recordings with the two [application observations](evidence/architecture-calls-split.csv). Let *C* be the conversion time in the latter estimate, *F* the fixed time after accelerating repeated applications, and *H* the intersection. Transfer either the absolute time of the intersection or its share of visible conversion multiplied by *C*. Model time as *F* + (*C* − *H*)/5 + *H*/*k*, where *k* speeds up the intersection. For the last column add the original unused time and solve for *k* at 60 seconds. The ranges span these choices. They describe model sensitivity. Neither changing the selection nor transferring between observers measures a speedup.
+
+If the rest of conversion vanished entirely, the answer would depend on the search. With all symbols, *F* + *H* gives 61.1–63.0 seconds. With both exclusions it gives 58.2–59.8. A claim that lookup alone makes a minute impossible would depend on how we classify the samples. The need to reduce lookup costs at a finite 5× on the rest survives both exclusions.
