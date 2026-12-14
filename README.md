@@ -26,12 +26,11 @@ Ryzen 9 5900X on Windows, PGO and fat LTO. Each workload lists fork `1f97d53` th
 Managed limits are 96 GiB for GRH and 16 GiB elsewhere. Working sets are sampled every 50 ms for medians and the Arena peak. NS and GRH use OS peaks. Instructions include system work during checker time slices. A decline measures time to refusal. A timeout gives a lower bound. One run has no interval. [Method](scripts/bench/README.md#zen-3-comparison) · [Runs](scripts/bench/evidence/zen3.json)
 <!-- zen3:end -->
 
-The first opt-in [closure evaluator](scripts/bench/PERFORMANCE-CLOSURES.md)
-(`8eef04f`) matched all 278 Arena verdicts and accepted NS. In four Zen 3
-pairs it took 45.84 ± 0.38 s on Arena and 36.14 ± 0.22 s on NS.
-The standard worker took 43.63 ± 0.35 s and 34.89 ± 0.16 s respectively
-(95% CIs). The prototype’s [GRH attempt](scripts/bench/evidence/closure-grh.json)
-timed out at one hour with the 96 GiB budget.
+The opt-in [register evaluator](scripts/bench/PERFORMANCE-CLOSURES.md#register-evaluation-on-zen-3)
+(`e2b7c64`) took 44.33 ± 0.55 s on Arena versus 44.18 ± 0.31 s for the
+standard worker (four pairs, 95% CIs).
+The [first prototype’s GRH run](scripts/bench/evidence/closure-grh.json)
+(`8eef04f`) timed out after one hour at 96 GiB.
 
 ![Mathlib: peak memory against instructions for every checker on the Lean Kernel Arena](images/kefir-pareto-mathlib-public-20261208-0014.png)
 

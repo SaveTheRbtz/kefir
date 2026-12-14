@@ -98,6 +98,21 @@ The first recording had overlapping CPU spans. We repeated the check
 and used only the valid recording for scheduling data. Both yielded
 identical event counts. The release timings above exclude tracing.
 
+## Register evaluation on Zen 3
+
+[Four paired trials per workload](evidence/closure-registers-zen3.csv)
+compare the standard checker (`ca94eea`, A) with the opt-in register worker
+(`e2b7c64`, B). Both used uninstrumented synthetic PGO, fat LTO, `znver3`
+and a 16 GiB budget. All eight Arena checks matched all 278 reports.
+The intervals are 95% as in the [measurement notes](#conditions-and-uncertainty).
+
+| Workload | Metric | Standard | Registers | Paired change |
+| --- | --- | ---: | ---: | ---: |
+| Arena | Wall (s) | 44.18 ± 0.31 | 44.33 ± 0.55 | +0.348% [-0.621, +1.327] |
+| Arena | Instructions (G) | 1912.747 ± 2.212 | 2006.692 ± 1.820 | +4.911% [+4.827, +4.996] |
+| Arena | Peak (GiB) | 9.81 ± 0.50 | 9.29 ± 0.55 | -5.276% [-10.233, -0.045] |
+| Arena | Median (GiB) | 5.63 ± 0.15 | 5.54 ± 0.19 | -1.552% [-4.359, +1.337] |
+
 ## Shared graph
 
 The second version (`1b3fc7e`) checks a term and returns its intrinsic type together
