@@ -1,5 +1,9 @@
 # What would get Intel Arena under one minute?
 
+**[The experimental evaluator now runs end to end](PERFORMANCE-CLOSURES.md).**
+It completed every dispatched worker judgment in a diagnostic pass.
+In two paired Intel runs the full check took 24.9% longer (95% CI 23.2 to 26.5%).
+
 **The gap is 597 ± 6 CPU-seconds even at full occupancy.** At `46480df`, [four fresh checks of all 278 exports](PERFORMANCE-PARALLEL.md#does-this-help-the-intel-minute) on the i5-10210U took **148.21 ± 3.49 s** and **1,076.77 ± 5.66 CPU-s** (95% Student intervals). Eight logical CPUs at full occupancy allow 480 CPU-s in a minute. At the observed occupancy the allowance falls to about 436 CPU-s. The projections below use two recordings at `2c73254`. The application and sequence recurrence observers use that same source. The later [online prediction](#can-the-worker-choose-a-sequence-in-advance) and [value access](#how-long-does-a-new-value-need-its-payload) experiments use the checker source at `46480df`. Event counts agree on every export. Transferring time fractions across builds is a modeling assumption.
 
 **Account for how many files can start together.** The [two foreground slots](#can-two-file-slots-carry-this-work) limit which large exports can overlap. At an assumed 5× inside the new evaluator with both callbacks and direct proof classification, even the best file order needs 61.73–63.55 s at the recorded launch delays. Test faster first visits and earlier dispatch together.

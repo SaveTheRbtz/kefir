@@ -63,6 +63,14 @@ perf unit and coverage percentage. For a total in MiB, divide by 1,024
 and by `elapsed_seconds` to obtain GiB/s. Memory-controller totals include
 traffic from every process on the monitored host.
 
+## Experimental proof worker
+
+The [closure evaluator](PERFORMANCE-CLOSURES.md) checks complete worker
+declarations with suspended substitutions. Use `--closure-stats` with
+a `closure-machine-stats` build to record worker attempts, completions and
+calls back into the standard evaluator. A serial file has zero attempts.
+Use the plain `closure-machine` feature for timing.
+
 ## Cache efficiency
 
 Build with the `cache-stats` Cargo feature and pass `--cache-stats` when running

@@ -1,0 +1,181 @@
+# Experimental closure evaluator
+
+The `closure-machine` feature replaces the typing and comparison loop for
+ordinary theorem and definition jobs dispatched to proof workers. A successful
+job checks the declared type and value in the new loop. Small exports and the
+serial repair path still run through the standard checker. The feature is off
+by default.
+
+## Measured result
+
+**Keep the standard worker as the default.** On the Intel i5-10210U the
+prototype took 187.52 s versus 150.19 s for a fresh pass over 278 exports.
+The paired increase was 24.9% (95% CI 23.2 to 26.5%). User instructions
+rose 43.8%. Peak memory on Init fell 10.8%, but the full suite's sampled
+peak grew 12.5%. Both machines used all available logical CPUs with the
+normal scheduler. The prototype missed the one-minute Intel target.
+
+[Raw paired trials](evidence/closure-machine.csv) use `A` for the standard
+checker (`ca94eea`) and `B` for the opt-in evaluator (`8eef04f`). These
+identifiers describe the measured Rust sources. Both builds used the
+same pre-experiment documentation in the build directory. Every Arena
+run matched all reports, with 162 accepts and 116 rejects. Charged work
+or capacity changed on the 11 exports that used worker teams. Both checkers
+also accepted the 7,856,803,652-byte Alpöge–Buckmaster proof on Zen 3.
+GRH is a separate Windows check with a 96 GiB limit and a one-hour timeout.
+
+## How much ran in the new machine?
+
+One independent diagnostic on all 278 exports recorded
+[per-export counts](evidence/closure-machine-counts.csv). These are event
+counts from one pass. They do not estimate shares of CPU time.
+
+| Event | Count |
+| --- | ---: |
+| Worker declaration attempts | 1,444,142 |
+| Returned success before graph publication | 1,444,142 |
+| Applications of a binder, including introduction checks | 531,049,298 |
+| Virtual bindings created | 464,468,233 |
+| Bindings materialized in the native graph | 271,499,955 |
+| Comparisons after trivial identity | 521,756,146 |
+| Calls to native typed conversion | 221,188,132 |
+| Compound terms sent to ordinary inference | 672,407 |
+
+The machine finished every worker attempt while still requesting native
+conversion on 42.4% of its comparisons. Those calls can trigger further
+reduction, elimination and proof classification. The inference counter
+includes lambda synthesis, projection and metadata cases. It excludes
+native leaf rules and internal calls made by the native helpers.
+
+In this diagnostic the Proofiler trace showed 1,757.97 CPU-seconds
+scheduled over 237.74 seconds on eight logical CPUs. Of the remaining
+143.91 CPU-seconds, 76.13 coincided with runnable checker threads.
+Mathlib first dispatched a proof worker 51.63 seconds after launch.
+Its reader ran for 46.48 seconds and waited runnable for 5.15 seconds.
+The eight Mathlib workers received 98.71 to 110.94 CPU-seconds each.
+This single trace includes counter and recording overhead. The timed
+builds below ran separately.
+
+## Conditions and uncertainty
+
+Rust 1.95.0, synthetic PGO, O3, one codegen unit, fat LTO, checked overflow,
+a 16 GiB managed budget and no diagnostic features. Intel used native
+code with mimalloc, purge delay −1, arena eager commit 1 and THP 2.
+Windows used `znver3` and the system allocator. The [Windows method](README.md#zen-3-comparison)
+describes the scheduling and counter checks. Arena revision
+`0dd088221d2a36ce0479ee4652ca35a09a16cb97` supplied the fresh inputs.
+No checked proofs or library-dependent preparation survived between checks.
+
+Intel used three local pairs per export and two full-suite pairs in
+opposite orders. Zen 3 used four pairs per workload. Entries are arithmetic
+means ± two-sided 95% Student intervals. Paired changes use the geometric
+mean of within-pair ratios and Student intervals on log ratios. With two
+pairs, a close match between ratios can give a narrow interval even if
+individual readings vary. Treat those intervals as provisional.
+
+G means billions of events. Intel counts cover user space. L2 fills count
+cache lines. Linux CPU time includes the per-process perf wrappers. Local
+peaks use the process high-water mark. Linux suite memory sums active
+checker RSS every 100 ms. Windows counts include kernel work on checker
+time slices. Its 50 ms samples provide the working-set median and Arena
+peak. NS uses the OS peak. The median column summarizes each run's median
+over time. Samples within a run do not count as independent trials.
+
+| Run | Metric | Standard | Closures | Paired change, 95% CI (%) |
+| --- | --- | ---: | ---: | ---: |
+| Intel Init | Wall (s) | 3.87 ± 0.73 | 4.91 ± 0.12 | +27.16% [+7.90, +49.85] |
+| Intel Init | CPU (s) | 19.67 ± 1.18 | 26.39 ± 0.84 | +34.17% [+23.90, +45.30] |
+| Intel Init | Instructions (G) | 33.181 ± 0.001 | 50.781 ± <0.001 | +53.041% [+53.037, +53.045] |
+| Intel Init | L2 fills (G) | 1.147 ± 0.021 | 1.311 ± 0.021 | +14.29% [+10.65, +18.04] |
+| Intel Init | Branch misses (G) | 0.305 ± 0.002 | 0.401 ± 0.003 | +31.52% [+30.30, +32.76] |
+| Intel Init | Peak (GiB) | 2.08 ± 0.10 | 1.86 ± 0.17 | -10.78% [-18.40, -2.46] |
+| Intel Std | Wall (s) | 6.61 ± 0.37 | 8.82 ± 0.53 | +33.56% [+21.75, +46.53] |
+| Intel Std | CPU (s) | 34.48 ± 1.86 | 46.70 ± 2.39 | +35.44% [+35.01, +35.88] |
+| Intel Std | Instructions (G) | 59.095 ± 0.004 | 93.501 ± 0.002 | +58.222% [+58.210, +58.234] |
+| Intel Std | L2 fills (G) | 2.040 ± 0.013 | 2.363 ± 0.039 | +15.85% [+13.29, +18.47] |
+| Intel Std | Branch misses (G) | 0.540 ± 0.001 | 0.719 ± 0.002 | +33.14% [+32.47, +33.82] |
+| Intel Std | Peak (GiB) | 3.04 ± 0.22 | 2.87 ± 0.08 | -5.81% [-11.79, +0.57] |
+| Intel Arena | Wall (s) | 150.19 ± 11.64 | 187.52 ± 12.07 | +24.85% [+23.23, +26.50] |
+| Intel Arena | CPU (s) | 1088.61 ± 37.13 | 1376.28 ± 96.71 | +26.42% [+21.93, +31.08] |
+| Intel Arena | Instructions (G) | 1645.548 ± 0.136 | 2367.046 ± 0.109 | +43.845% [+43.840, +43.851] |
+| Intel Arena | L2 fills (G) | 60.767 ± 1.620 | 68.044 ± 1.101 | +11.97% [+7.28, +16.88] |
+| Intel Arena | Branch misses (G) | 14.403 ± 0.039 | 17.975 ± 0.124 | +24.80% [+23.61, +26.00] |
+| Intel Arena | Peak (GiB) | 9.81 ± 0.15 | 11.04 ± 0.14 | +12.52% [+12.18, +12.87] |
+| Intel Arena | Median (GiB) | 6.89 ± 1.07 | 7.84 ± 0.29 | +13.76% [-6.10, +37.83] |
+| Zen3 Arena | Wall (s) | 43.63 ± 0.35 | 45.84 ± 0.38 | +5.06% [+4.12, +6.01] |
+| Zen3 Arena | Instructions (G) | 1913.495 ± 1.461 | 2671.125 ± 1.188 | +39.594% [+39.536, +39.652] |
+| Zen3 Arena | Peak (GiB) | 9.54 ± 0.31 | 9.83 ± 0.31 | +2.99% [-1.39, +7.57] |
+| Zen3 Arena | Median (GiB) | 5.37 ± 0.16 | 5.71 ± 0.16 | +6.34% [+3.45, +9.31] |
+| Zen3 NS | Wall (s) | 34.89 ± 0.16 | 36.14 ± 0.22 | +3.57% [+2.54, +4.61] |
+| Zen3 NS | Instructions (G) | 1122.310 ± 0.996 | 1590.527 ± 1.547 | +41.719% [+41.649, +41.789] |
+| Zen3 NS | Peak (GiB) | 8.82 ± 0.02 | 8.64 ± 0.04 | -1.96% [-2.48, -1.43] |
+| Zen3 NS | Median (GiB) | 4.69 ± 0.02 | 5.32 ± 0.09 | +13.32% [+11.66, +15.01] |
+
+## Run it
+
+For a release comparison, start in a clean checkout and build both programs
+with the same Rust toolchain. The control below uses the regular worker on the
+same source tree. The recorded comparisons used the preceding checker from
+`ca94eea` as the control. Train separately on the generated inputs.
+
+```sh
+export CARGO_PROFILE_RELEASE_LTO=fat
+export CARGO_PROFILE_RELEASE_OPT_LEVEL=3
+export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
+export KEFIR_PGO_PROOF_THREADS=auto
+features=short-graph-hash,large-graph-cache
+CARGO_TARGET_DIR=target/control KEFIR_PGO_FEATURES=$features \
+  sh scripts/pgo/build.sh --synthetic
+CARGO_TARGET_DIR=target/closures KEFIR_PGO_FEATURES=$features,closure-machine \
+  sh scripts/pgo/build.sh --synthetic
+python3 scripts/bench/arena.py --baseline target/control/pgo/kefir \
+  --checker target/closures/pgo/kefir --pairs 2 --candidate-first \
+  --exports target/arena-corpus/exports --results target/arena-corpus/results.json \
+  --events instructions:u,l2_lines_in.all:u,branch-misses:u \
+  --allow-accounting-changes --output target/closure-pairs.json
+```
+
+Use the [allocator options](README.md#native-baseline)
+on both sides to match the Intel measurements. The L2 event is specific to
+the test CPU. Run the [worker regression tests](../../tests/closure_machine.rs)
+and collect coverage with a separate diagnostic build.
+
+```sh
+cargo test --locked --features closure-machine-stats --test closure_machine
+cargo build --release --locked --features short-graph-hash,large-graph-cache,closure-machine-stats
+python3 scripts/bench/arena.py --checker target/release/kefir --closure-stats \
+  --exports target/arena-corpus/exports --results target/arena-corpus/results.json \
+  --allow-accounting-changes --output target/closure-counts.json
+```
+
+For one file, set `KEFIR_MACHINE_STATS=1` and `IN` on the diagnostic
+process. Each active worker emits one `MACHINE` line at thread exit.
+The ordinary feature compiles out counter collection and printing.
+
+## Follow one application
+
+1. [Judge the source](../../src/check/environment/kernel/machine/typing.rs).
+   To check `f a`, synthesize the type of `f`, expose its next binder and check
+   `a` against that domain. This step also checks arguments a reduction discards.
+   For a constant, check the occurrence and universe instance before returning
+   its type as suspended syntax. The local table stores each expression's own
+   type under its exact environment. An expected type never becomes a cache entry.
+2. [Delay substitution](../../src/check/environment/kernel/machine.rs).
+   Extend the codomain's environment with the checked argument and its caller
+   context. A closed result needs no environment. An unused argument can leave
+   a gap so outer variable indices still refer to the correct bindings.
+3. [Compare closures](../../src/check/environment/kernel/machine/conversion.rs).
+   Walk both heads using an argument stack. Beta reduction and let substitution
+   extend temporary environments. Only a positive structural comparison finishes
+   the operation here. The stack and step allowances bound speculative work.
+4. On an inconclusive comparison, discard its private frames, materialize the
+   original two types and call ordinary typed conversion. This preserves the
+   existing rules for unfolding, elimination, eta and proof irrelevance. The
+   surrounding application continues with the arguments it already checked.
+   An incomplete declaration takes the usual repair route.
+
+The machine charges its frame and judgment buffers separately from the retained
+native graph. Only native values can enter that graph. Returning a Boolean
+from a structural comparison lets the next comparison reuse the same scratch
+space. Ending the declaration invalidates all virtual frame indices, even
+when native values survive.
