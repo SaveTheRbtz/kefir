@@ -247,3 +247,24 @@ For the first four rows, add `check_in_frame`, `slot` plus `receipt_materialized
 [Four fresh Proofiler captures on Init](evidence/architecture-link-profile.csv) show where the time went. In AB then BA order, `infer_miss` went from 6.49 and 6.30 worker CPU-seconds to 1.55 and 1.63. Together with the new functions it took **7.74 and 7.60**. Each sample goes to the nearest named function once. These are groups of visible operations. The new functions also do comparison and binding work. The CSV marks the new paths with `replacement=1`. These native O2 recordings have ordinary symbols, so inlined callees can land on their callers. Use those totals to investigate the shift. Keep them separate from the full recordings with inlined symbols above.
 
 In two reversed pairs without the diagnostic counters the same algorithm **increased** retired user instructions by 4.10% [4.07, 4.13] on Init and 4.39% [4.39, 4.40] on Std. These are 95% paired log intervals for the O2 builds. Keep the current evaluator. Require any replacement to reduce the cost across both paths, including the work that crosses back from a successful shortcut.
+
+## Can transitive equality remove most comparisons?
+
+**Count what remains after the existing shortcut.** In a [fresh check of all 278 exports](evidence/architecture-prior.csv) the 88 proof workers compared different IDs 240,396,859 times. In 118,330,280 of those calls (49.22%) the two IDs were already connected. But the checker already found a positive pair in its table 95,758,495 times and obtained the same ID by forcing both sides another 9,699,200 times. Just 12,650,537 connected pairs (5.26% of all calls) reached `quick`. Earlier exits, including direct congruence, account for the remainder.
+
+Keep one disjoint-set forest per evaluation graph. Join IDs after a successful comparison, a redirect on force or memo replacement, a weak head or core reduction or a successful definition unfolding. Ask whether the IDs are connected **on entry**. Keep running the original checker in every case. It returned false in six of the connected calls and aborted a probe in 17,604. These are intermediate calls, including speculative attempts. Connectivity alone has no authority to change a result. Both resource charges and all 162 accepts and 116 rejects matched the reference.
+
+In the CSV, `hit_*` counts every operation inside one or more such calls once. These subtrees contain **zero** of the 349,515,121 argument checks and only 76,338 of the 138,809,855 inference misses. To estimate the scope, multiply each [operation’s exclusive worker time](evidence/architecture-slot-service.csv) on each export by the fraction of its entries inside those calls. The two recordings give 139.5–141.0 CPU-seconds (14.0–14.2% of worker time). Leaving the cost of the existing pair and forced-ID shortcuts in place subtracts their share of comparison entries alone, giving 23.3–23.4 CPU-seconds. These are sensitivity estimates with equal cost per entry. Fast returns likely cost less than average. Neither range is a measured saving or a confidence interval.
+
+### What if the checker knew every later equality?
+
+At graph disposal, revisit original allocations. As in the [rebuilding step in egg](https://arxiv.org/pdf/2004.03082#page=6), wait until the queries have finished to repair congruence. Here two simple passes repeat until nothing merges. Give each binding a number keyed by parent, value and optional type. Merge values with equal constructor fields after substituting representatives. Preserve the source, level instance, local ID, projection tags and argument order where applicable. Try once with singleton sets, then independently with all the joins observed at run time.
+
+[Two reversed pairs on each input](evidence/architecture-classes.csv) gave identical counts across repeats. Sum the worker graphs separately. The last three columns show misses, then distinct keys after each reconstruction. Keep source row, environment, level instance and checking mode in each key, including failed attempts.
+
+| Workers | Values created | Structural classes | With all joins | Inference misses | Structural keys | Keys with all joins |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Init | 10,558,286 | 10,117,961 | 4,291,522 | 3,738,962 | 3,729,339 | 3,719,440 |
+| Std | 17,920,777 | 17,223,611 | 7,542,190 | 6,313,682 | 6,273,365 | 6,258,691 |
+
+Even hindsight leaves distinct keys for all but 0.52% and 0.87% of the inference misses while merging 59% and 58% of the values. The smaller graph counts say little about peak live storage or work avoidable before the first check. The observer kept its own memory outside managed accounting and reproduced both charges. [Observer CPU time](evidence/architecture-class-cost.csv) rose 723% [653, 799] on Init and 700% [132, 2,666] on Std, with 95% paired log intervals. Use this reconstruction only to study opportunities.
