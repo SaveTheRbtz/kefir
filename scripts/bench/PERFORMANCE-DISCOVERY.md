@@ -228,6 +228,31 @@ One full run cost 16.75 times as much as the worker score and 7.37 times as much
 
 **Repeat once on new builds.** Train both images again in reversed build order, checking the same Rust source identities. Run four direct pairs in AB, BA, BA, AB order. Repeat the hardware counters if the executable digests change. Keep these results separate and also report all eight pairs. Require both wall estimates to favor the edit and the pooled two-sided 97.5% interval to exclude zero. Splitting the 5% error allowance over two looks covers the decision to check again on this edit. It does not cover selecting the edit in the first place. Recheck correctness, memory and other supported targets before integration.
 
+### Did the time saving repeat?
+
+Both builds reproduced byte-for-byte after independent synthetic PGO training in fresh directories. Each passed the 670 differential, policy and CLI checks again. The executable hashes matched the first comparison so we retained its two counter pairs. We also ran `cargo check` for x86-64 Windows GNU locally and compared the WASI builds under Node. All seven WASI inputs agreed on the public report, including resource charges, after excluding build and specification identifiers. The inputs were the two recursor fixtures and the five depth tests above. The Windows check covered compilation only.
+
+The [second set of four direct pairs](evidence/discovery-round2-repeat.csv) took 144.24 seconds for the control and 143.35 for the candidate. Wall time changed by −0.62% [−1.65%, +0.43%] and CPU time by −0.69% [−1.21%, −0.17%]. All outcomes, work charges and managed peaks matched. Keep the [host samples](evidence/discovery-round2-repeat-host.csv) with the run IDs. When joining the first set and this one, pair A and B within the same file and block. The numbering restarts in the second file.
+
+| All eight direct pairs | Control | Evaluator edit | Paired change [95% CI] |
+| --- | ---: | ---: | ---: |
+| Wall (s) | 144.68 | 143.34 | −0.92% [−1.72%, −0.12%] |
+| CPU (s) | 1077.55 | 1070.23 | −0.68% [−0.93%, −0.43%] |
+| Peak RSS (GiB) | 10.032 | 10.117 | +0.87% [−2.13%, +3.98%] |
+| Median RSS (GiB) | 7.033 | 7.074 | +0.57% [−0.58%, +1.73%] |
+
+The edit finished first in seven pairs. The **97.5% wall interval was −1.877% to +0.041%**. Compute the mean and standard error of the eight log ratios of B to A. Use 2.841244 as the two-sided Student multiplier with seven degrees of freedom and transform both limits back to percentages. We set this stricter criterion after seeing the initial four pairs and [before the repeat](https://github.com/SaveTheRbtz/kefir/commit/5bb798763526102585d979d4dd14b038082532d8). The timing evidence narrowly missed it. Keep the change as a research lead. The production evaluator stays unchanged.
+
+```sh
+cd scripts/bench/evidence
+python3 -B ../fidelity.py --history discovery-round2-extended.json \
+  discovery-round2-worker.json discovery-round2-proxy.json
+```
+
+The [extended record](evidence/discovery-round2-extended.json) adds eight observations and zero new source states. Both rankings remain untested at 1.78% separation. More timing repeats on the same two variants cannot establish a six-state ranking.
+
+For the next search, use the measured CPU service to set a minimum scale. Even spreading the candidate's work perfectly across eight logical CPUs would take 133.78 seconds [133.57, 133.98] at unchanged service cost. A minute allows only 480 CPU-seconds. Look for a way to remove entire families of repeated proof operations. Measure how often they recur under identical premises before implementing another cache.
+
 ### Can a smaller index pay for a second lookup?
 
 The interning worker asked whether an already stored value can supply its own equality key. The control's value index holds a full key plus generation and value ID in 28 bytes. The candidate stores one 8-byte entry with a 24-bit fingerprint, an 8-bit nonzero generation and the full 32-bit value ID. The fingerprint covers every bit used in bucket growth. Treat a match as a hint. Retrieve the original value and compare all key fields, including both halves of a small natural. A mutable reduction cache never participates in equality. Clear the entire retained table before reusing generation one.
