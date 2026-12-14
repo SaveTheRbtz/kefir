@@ -1,0 +1,53 @@
+{
+  "context": "i5-10210U/8lp/rust-native-fat-lto-synthetic-pgo-mimalloc/278-direct/discover",
+  "runs": [
+    {
+      "state": "53a8a15c5d00386934f804238aea52005e27ad29e4be12511ec8ea90e047052b",
+      "run_id": "1bdfa7deeff3480e941721fb6291e1a1",
+      "seconds": 143.9674690560205,
+      "correct": true
+    },
+    {
+      "state": "080ce289c307d4c257fcf8de3d2261ecec0c9bf82a390cc5ddcf7b4087b93689",
+      "run_id": "8752338414674855a508a39e243507d7",
+      "seconds": 145.2200130490819,
+      "correct": true
+    },
+    {
+      "state": "53a8a15c5d00386934f804238aea52005e27ad29e4be12511ec8ea90e047052b",
+      "run_id": "c2cf096812524a40b712494fffe23dc1",
+      "seconds": 143.68230235693045,
+      "correct": true
+    },
+    {
+      "state": "080ce289c307d4c257fcf8de3d2261ecec0c9bf82a390cc5ddcf7b4087b93689",
+      "run_id": "55f1e9765fd14459bb1448bc2b2eb254",
+      "seconds": 143.20532566600014,
+      "correct": true
+    },
+    {
+      "state": "53a8a15c5d00386934f804238aea52005e27ad29e4be12511ec8ea90e047052b",
+      "run_id": "25b52a767e3041d79e5e77f85c7f9c3c",
+      "seconds": 145.3797750970116,
+      "correct": true
+    },
+    {
+      "state": "080ce289c307d4c257fcf8de3d2261ecec0c9bf82a390cc5ddcf7b4087b93689",
+      "run_id": "966ba3639e734593a2d22e3b36efed5d",
+      "seconds": 143.57071088894736,
+      "correct": true
+    },
+    {
+      "state": "53a8a15c5d00386934f804238aea52005e27ad29e4be12511ec8ea90e047052b",
+      "run_id": "006e2acf5bf94087a17555f07d0293de",
+      "seconds": 144.15342195006087,
+      "correct": true
+    },
+    {
+      "state": "080ce289c307d4c257fcf8de3d2261ecec0c9bf82a390cc5ddcf7b4087b93689",
+      "run_id": "350d16d50eec4fa8a3250e190c73385a",
+      "seconds": 144.04539590899367,
+      "correct": true
+    }
+  ]
+}
