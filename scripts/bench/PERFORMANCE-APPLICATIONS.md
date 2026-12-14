@@ -374,3 +374,54 @@ Several tradeoffs explain why these are still experiments.
 ### Did syntax reuse survive the production build?
 
 Rebuild the control and the borrowed-row change with native O3, one codegen unit, synthetic PGO and fat LTO. The [four local pairs](evidence/architecture-heads-local.csv) labeled `borrowed-pgo` used AB, BA, BA, AB order. Reports including work and managed peaks agreed. Instruction savings shrank to 0.451% [0.448%, 0.455%] on Init and 0.384% [0.379%, 0.390%] on Std. The 95% intervals for elapsed time span zero on both inputs. On Std the change was +1.56% [−2.81%, +6.14%] and L2 fills rose 1.82% [0.59%, 3.06%]. Keep the current evaluator. Reusing one row leaves the costs of constructing values, maintaining bindings and comparing results in place.
+
+## Could the evaluator keep its bindings in two stacks?
+
+A proof worker repeatedly extends one environment while reading a different one. For example, a Pi type supplies the expected domain, but the argument lives in the caller's environment. After checking the argument the worker extends the Pi environment and goes on to the next domain. A single mutable stack can spend more work switching between the two paths than checking them.
+
+[Baker's shallow binding](https://www.plover.com/~mjd/misc/hbaker-archive/ShallowBinding.html) suggests measuring how far an active view of the bindings would have to move. Keep the persistent parent links for suspended work. On a read, move the view to the requested environment. On an extension, move to the parent and finish on the resulting child. Charge one extra write for that extension even if the child already exists. An upward step removes a binding and a downward step restores one. With two views, pick the nearer by distance through the lowest common ancestor. Replace the less recently used view on a tie. No information about the next request enters either choice.
+
+### Measure movement before replacing the stack
+
+Use a separate depth and jump link per environment. Each jump merges two equal-length spans below the new edge if possible. Compare the resulting distances with explicit walks on generated branching trees, including paths 131,072 edges deep. Keep the links with a retained graph but restart the cursors at its root. Count operations after the work check in thread-local storage. The observer [recorded all 278 fresh checks](evidence/binding-motion.csv) at `ca94eea` and reproduced every outcome and both resource charges. Its side storage is outside those charges. Two additional observations each on Init and Std reproduced the counts. The worker totals, including 8,875,425 reads stopped at the work check, agree with an [independent earlier observer](evidence/architecture-slot-workers.csv). Denied requests do not move either cursor.
+
+| Worker requests | Count | One cursor, edges per request | Two cursors, edges per request |
+| --- | ---: | ---: | ---: |
+| Read | 1,046,889,726 | 4.23 | 0.96 |
+| Extend | 693,218,020 | 9.10 | 3.37 |
+| Both, in execution order | 1,740,107,746 | 6.17 | 1.92 |
+| Replay reads alone | 1,046,889,726 | 4.98 | 1.99 |
+
+These are counts of hypothetical switches, excluding the extension write. The first two rows partition the third. The last row ignores all extensions and leaves the cursors where the previous read left them. The CSV separates reads of the top, indices 1–63 and deeper indices, and typed and untyped extensions. Use `one_up + one_down` and `two_up + two_down` for distance. The `all` rows include the per-file rows. The `mixed` columns count switches between reading and extending. The `tail64` columns select movements of at least 64 edges regardless of the variable index. Counts of attempts and denials appear only on the top row.
+
+**Moving less often still leaves billions of operations.** With two cursors, extensions cause 70.0% of the movement. Including their writes gives 4.033 billion steps, compared with 11.426 billion for one cursor. At an illustrative additional 5 ns of CPU per step, those would cost 20.16 and 57.13 CPU-seconds. The [5× evaluator scenarios](evidence/architecture-callback-schedule.csv) allow 42.56–44.16 CPU-seconds after reserving 64 for idle capacity. Select `bridge`, both callbacks, factor five and zero added cost. Even the two-cursor design would have only 10.55–10.95 ns per step if it spent the entire margin here. These are sensitivities. They assume the evaluator already achieves 5× before any additional movement. Selection, restoration, cache traffic and changes in the number of requests all need measurement.
+
+### Test what the new representation could replace
+
+A worker could also keep the type and the value of each expression side by side. A [direct directory](evidence/reader-directory.csv) used the high 16 bits and two successive bytes of the original source ID. An occupied field with a different scope still required an exact lookup in the old table. Let N be occupied source rows and D be rows publishing both fields. With a 32-byte pair and 20-byte separate entries, even a free directory would require D/N above 60% to save payload. The observed fractions were 47.11% and 47.34% on Init and Std. Compute D as `e_after_t + t_after_e`. Of those pairs 97.76% and 97.58% published a type first. That suggested passing the argument row from checking to evaluation. Using the source ID alone would lose binding and universe identity.
+
+[Paired observations](evidence/reader-screens.csv) use two pairs in opposite orders per export, native O2 with 24 code generation units, automatic proof teams, mimalloc and both graph features, without LTO or PGO. Compare with the current checker built the same way. Both coordinator variants and their control also record one timestamp before frozen verification. Keep their results separate. Intervals are paired 95% Student intervals on log ratios. Each checker produced the reference outcome and report apart from the separately recorded build, work and storage fields.
+
+| Experiment | Init user instructions, change in % [95% CI] | Std user instructions, change in % [95% CI] |
+| --- | ---: | ---: |
+| Direct directory for types and values | +1.48 [+1.46, +1.49] | +0.71 [+0.66, +0.77] |
+| Reuse a 64-byte application plan between evaluation and inference | +1.02 [+1.00, +1.04] | +0.98 [+0.98, +0.98] |
+| Pass the argument row through checking and delayed evaluation | −1.54 [−1.55, −1.52] | −1.26 [−1.27, −1.24] |
+| Split at a shared function prefix | +0.61 [+0.61, +0.62] | +0.60 [+0.57, +0.63] |
+| Reuse completed reductions during substitution | +1.24 [+1.24, +1.25] | +1.59 [+1.59, +1.59] |
+| Advance two binding stacks on reads and extensions | +2.85 [+2.85, +2.86] | +2.63 [+2.63, +2.63] |
+| Update the stacks only on reads | +2.23 [+2.22, +2.24] | +2.02 [+2.02, +2.03] |
+| Compile operand classification into two tables and combine shallow depths directly | −0.75 [−0.76, −0.73] | −0.64 [−0.65, −0.63] |
+| Intern exact 128-bit universe support sets | −0.17 [−0.19, −0.16] | −0.15 [−0.16, −0.14] |
+
+The two stack experiments test a cheaper approximation. Use two circular arrays of 64 environment IDs and keep the exact parent chain as the authority. Reuse a view on an exact match and replace the older view on a miss. Fill positions lazily by following the real parents. Read index zero directly and preserve the long jump for indices beyond the window. Clear both views on restoring a graph. These implementations keep interning and the full evaluation path. They test the cost of adding movable views, while the movement counts above describe a potential replacement with an exact distance calculation.
+
+Checking the circular views against explicit ancestor walks passed on 65,535 extensions and 262,140 reads. The read-only variant still took 2.23% more instructions on Init and 2.02% more on Std. Wall time changed by +2.97% [−15.36%, +25.26%] and +0.73% [−34.77%, +55.54%]. The timing data leave the sign open. Keep the two views as an option for a machine that can **remove** interning and repeated environment construction on its common path. Adding a cache in front of the existing one did not demonstrate that saving.
+
+A different experiment used a [shared application prefix](https://github.com/tani/Lean.jl/blob/3b04e6eb00129ae84e9868561b979ae11b3081d8/src/infer.jl#L153-L180) as the unit of inference. Count incoming function edges in two spare header bits and split only at a repeated bounded neutral prefix. Neither these bits nor an already available weak head establish a typing result. Substituting completed reductions reduced charged work by 5.78% and 3.20% but raised retired instructions on both inputs. Charged work misses the cost of reading more metadata.
+
+### Could an earlier reader finish pay for the difference?
+
+[Timing the isolated Mathlib reader](evidence/reader-gate.csv) through stream cleanup gave 22.478 → 21.309 s for the wider universe sets. The change was −5.21% [−12.46%, +2.65%]. At that point charged work fell by 1.826% and managed peak increased by 512 KiB in both pairs. The support set is accepted only after an exact match. A collision or a name outside its range uses the original walk.
+
+Stop each private process after the marker. The marker precedes frozen proof verification and can even precede an error. These four observations have **no Mathlib verdict**, and the time through process termination in the CSV includes an additional 7.8–8.5 ms. This isolates one stage. Concurrent starts and the time needed to verify every job still determine the deadline.
