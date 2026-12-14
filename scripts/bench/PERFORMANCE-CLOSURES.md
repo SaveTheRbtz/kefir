@@ -112,7 +112,13 @@ same pre-experiment documentation in the build directory. Every Arena
 run matched all reports, with 162 accepts and 116 rejects. Charged work
 or capacity changed on the 11 exports that used worker teams. Both checkers
 also accepted the 7,856,803,652-byte Alpöge–Buckmaster proof on Zen 3.
-GRH is a separate Windows check with a 96 GiB limit and a one-hour timeout.
+The [GRH attempt](evidence/closure-grh.json) reached the one-hour cap
+without a verdict. It used the 96 GiB build of the first prototype on
+Zen 3. The process averaged at most 1.1 logical CPUs in 44 of 60
+one-minute samples. The median sample was 1.00 CPU and the highest
+was 23.67 of 24. These observations describe one attempt. The saved
+resident bytes are snapshots. Final instructions and peak memory were
+unavailable on timeout.
 
 ## How much ran in the first version?
 

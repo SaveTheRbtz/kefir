@@ -27,10 +27,11 @@ Managed limits are 96 GiB for GRH and 16 GiB elsewhere. Working sets are sampled
 <!-- zen3:end -->
 
 The first opt-in [closure evaluator](scripts/bench/PERFORMANCE-CLOSURES.md)
-(`8eef04f`) matched all 278 Arena verdicts and accepted NS. In four fresh
-Zen 3 pairs it took
-45.84 ± 0.38 s on Arena and 36.14 ± 0.22 s on NS. The standard worker took
-43.63 ± 0.35 s and 34.89 ± 0.16 s respectively (95% CIs).
+(`8eef04f`) matched all 278 Arena verdicts and accepted NS. In four Zen 3
+pairs it took 45.84 ± 0.38 s on Arena and 36.14 ± 0.22 s on NS.
+The standard worker took 43.63 ± 0.35 s and 34.89 ± 0.16 s respectively
+(95% CIs). The prototype’s [GRH attempt](scripts/bench/evidence/closure-grh.json)
+timed out at one hour with the 96 GiB budget.
 
 ![Mathlib: peak memory against instructions for every checker on the Lean Kernel Arena](images/kefir-pareto-mathlib-public-20261208-0014.png)
 
