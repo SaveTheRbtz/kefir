@@ -124,13 +124,20 @@ def system_counters(events):
 
 def closure_report(stderr):
     """Add complete per-thread records. Serial checks have no worker rows."""
-    fields = ("attempts", "completed", "infer", "check", "infer_fallback",
-              "compare", "convert_fallback", "apply", "bind", "materialize")
-    total = Counter(dict.fromkeys(fields, 0))
+    base = ("attempts", "completed", "infer", "check", "infer_fallback",
+            "compare", "convert_fallback", "apply", "bind", "materialize")
+    heads = ("type_heads", "term_heads", "fixed_pairs", "single_delta",
+             "shared_delta", "definitions")
+    total = Counter(dict.fromkeys(base, 0))
+    fields = None
     for line in stderr.splitlines():
         if not line.startswith(b"MACHINE "):
             continue
         pairs = [item.partition("=") for item in line.decode("ascii").split()[1:]]
+        if fields is None:
+            # Accept the previous worker format, but never mix versions
+            # or silently fill in missing counters on just one thread.
+            fields = base if len(pairs) == len(base) else base + heads
         if (len(pairs) != len(fields) or {k for k, _, _ in pairs} != set(fields)
                 or not all(value.isdecimal() for _, _, value in pairs)):
             raise ValueError("malformed closure machine counters")
@@ -138,6 +145,10 @@ def closure_report(stderr):
         if (row["completed"] > row["attempts"] or row["convert_fallback"] > row["compare"]
                 or row["materialize"] > row["bind"]):
             raise ValueError("inconsistent closure machine counters")
+        if "type_heads" in row and (
+                row["fixed_pairs"] + row["shared_delta"] > row["type_heads"] + row["term_heads"]
+                or row["definitions"] > row["bind"]):
+            raise ValueError("inconsistent conversion counters")
         total.update(row)
     return total
 

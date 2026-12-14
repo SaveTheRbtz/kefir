@@ -126,6 +126,10 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         Ok(r)
     }
     pub(super) fn defeq_slow(&mut self, a: u32, c: u32, mode: Compared) -> R<bool> {
+        #[cfg(feature = "closure-machine")]
+        if self.using_registers {
+            return self.compare_heads(a, c, mode);
+        }
         // A fully applied, committed inductive family has no head reduction.
         // Its parameters and indices are checked by the usual typed spine comparison.
         if mode == Compared::Types
@@ -177,6 +181,18 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             Lazy::Decided(r) => return Ok(r),
             Lazy::Stuck(a, c) => (a, c),
         };
+        self.finish_conversion(a, c, offered, mode)
+    }
+
+    /// Both operands have reached stuck heads. Projection, eta and
+    /// proof-aware argument comparison have the same premises in both loops.
+    pub(super) fn finish_conversion(
+        &mut self,
+        a: u32,
+        c: u32,
+        offered: (u32, u32),
+        mode: Compared,
+    ) -> R<bool> {
         if self.try_projection_congruence(a, c, offered)? {
             return Ok(true);
         }

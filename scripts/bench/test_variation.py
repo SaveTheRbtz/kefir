@@ -28,6 +28,15 @@ class VariationTests(unittest.TestCase):
         self.assertEqual(total["attempts"], 4)
         self.assertEqual(total["completed"], 2)
         self.assertEqual(total["convert_fallback"], 4)
+        full = (line.rstrip() + b" type_heads=4 term_heads=6 fixed_pairs=3 "
+                b"single_delta=11 shared_delta=4 definitions=2\n")
+        total = arena.closure_report(full + full)
+        self.assertEqual(total["single_delta"], 22)
+        self.assertEqual(total["term_heads"], 12)
+        for bad in (full + line, line + full, full.replace(b"shared_delta=4", b"shared_delta=8"),
+                    full.replace(b"definitions=2", b"definitions=4"), full.split(b" definitions")[0]):
+            with self.assertRaises(ValueError):
+                arena.closure_report(bad)
         for bad in (line[:-5], line.replace(b"=1 ", b"=3 "), line.replace(b"check=", b"infer="),
                     line.replace(b"bind=3", b"bind=-3")):
             with self.assertRaises(ValueError):

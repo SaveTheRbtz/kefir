@@ -347,3 +347,55 @@ fn application_preserves_argument_order_across_the_inline_limit() {
         }
     }
 }
+
+#[test]
+fn unfolding_a_short_definition_keeps_the_remaining_arguments() {
+    // A : D → D → Prop := fun _ => R. With known : R a, only the
+    // second argument of A b _ determines whether known fits. The
+    // discarded argument must still be checked against D.
+    let input = r#"{"il":1,"succ":0}
+{"ie":0,"sort":0}
+{"ie":1,"sort":1}
+{"in":1,"str":{"pre":0,"str":"D"}}
+{"in":2,"str":{"pre":0,"str":"a"}}
+{"in":3,"str":{"pre":0,"str":"b"}}
+{"in":4,"str":{"pre":0,"str":"R"}}
+{"in":5,"str":{"pre":0,"str":"A"}}
+{"in":6,"str":{"pre":0,"str":"known"}}
+{"in":7,"str":{"pre":0,"str":"result"}}
+{"axiom":{"isUnsafe":false,"levelParams":[],"name":1,"type":1}}
+{"ie":2,"const":{"name":1,"us":[]}}
+{"axiom":{"isUnsafe":false,"levelParams":[],"name":2,"type":2}}
+{"axiom":{"isUnsafe":false,"levelParams":[],"name":3,"type":2}}
+{"ie":3,"forallE":{"binderInfo":"default","body":0,"name":0,"type":2}}
+{"axiom":{"isUnsafe":false,"levelParams":[],"name":4,"type":3}}
+{"ie":4,"forallE":{"binderInfo":"default","body":3,"name":0,"type":2}}
+{"ie":5,"const":{"name":4,"us":[]}}
+{"ie":6,"lam":{"binderInfo":"default","body":5,"name":0,"type":2}}
+{"def":{"all":[5],"hints":"abbrev","levelParams":[],"name":5,"safety":"safe","type":4,"value":6}}
+{"ie":7,"const":{"name":2,"us":[]}}
+{"ie":8,"app":{"arg":7,"fn":5}}
+{"axiom":{"isUnsafe":false,"levelParams":[],"name":6,"type":8}}
+{"ie":9,"const":{"name":5,"us":[]}}
+{"ie":10,"const":{"name":3,"us":[]}}
+{"ie":11,"app":{"arg":FIRST,"fn":9}}
+{"ie":12,"app":{"arg":LAST,"fn":11}}
+{"ie":13,"const":{"name":6,"us":[]}}
+{"thm":{"all":[7],"levelParams":[],"name":7,"type":12,"value":13}}"#;
+    for (first, last, valid) in [("10", "7", true), ("10", "10", false), ("0", "7", false)] {
+        let stats = check_jobs(
+            &input.replace("FIRST", first).replace("LAST", last),
+            valid,
+            2,
+        );
+        if valid && !stats.is_empty() {
+            for key in ["type_heads=", "single_delta=", "definitions="] {
+                let count = stats
+                    .split_whitespace()
+                    .find_map(|s| s.strip_prefix(key))
+                    .unwrap();
+                assert_ne!(count, "0", "{stats}");
+            }
+        }
+    }
+}

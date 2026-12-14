@@ -94,6 +94,18 @@ enum Event {
     ConvertFallback,
     Apply,
     Bind,
+    #[cfg(feature = "closure-machine-stats")]
+    TypeHeads,
+    #[cfg(feature = "closure-machine-stats")]
+    TermHeads,
+    #[cfg(feature = "closure-machine-stats")]
+    FixedPair,
+    #[cfg(feature = "closure-machine-stats")]
+    SingleDelta,
+    #[cfg(feature = "closure-machine-stats")]
+    SharedDelta,
+    #[cfg(feature = "closure-machine-stats")]
+    Definition,
     Materialize,
 }
 
@@ -119,10 +131,10 @@ mod stats {
             {
                 return;
             }
-            let [a, c, i, k, f, e, d, p, b, m] = self.0;
+            let [a, c, i, k, f, e, d, p, b, ty, tm, r, s, l, u, m] = self.0;
             let _ = writeln!(
                 std::io::stderr().lock(),
-                "MACHINE attempts={a} completed={c} infer={i} check={k} infer_fallback={f} compare={e} convert_fallback={d} apply={p} bind={b} materialize={m}"
+                "MACHINE attempts={a} completed={c} infer={i} check={k} infer_fallback={f} compare={e} convert_fallback={d} apply={p} bind={b} materialize={m} type_heads={ty} term_heads={tm} fixed_pairs={r} single_delta={s} shared_delta={l} definitions={u}"
             );
         }
     }

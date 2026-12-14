@@ -350,6 +350,8 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             natpred: 0,
             selector: match delta {
                 Some((2, _)) => Selector::Unknown,
+                #[cfg(feature = "closure-machine")]
+                Some(_) if self.using_registers => Selector::Unknown,
                 _ => Selector::Other,
             },
             quot: match sig.kind {
@@ -430,6 +432,12 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         let Some(mut body) = info.value else {
             return Ok(Selector::Other);
         };
+        let abbreviation = matches!(info.delta, Some((2, _)));
+        // Only abbreviations can use the projection shortcut on long
+        // spines. A shorter call may still fit the register window.
+        if !abbreviation && supplied > SMALL_SPINE as u32 {
+            return Ok(Selector::Unknown);
+        }
         let mut arity = 0;
         let shape = loop {
             self.step()?;
@@ -439,13 +447,22 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                 .kind(self.exprs, self.levels, self.b)?
             {
                 ExprKind::Lambda(_, _, next, _) => {
+                    if !abbreviation && arity == SMALL_SPINE as u32 {
+                        break Selector::Other;
+                    }
                     if arity == supplied {
                         return Ok(Selector::Unknown);
                     }
                     arity += 1;
                     body = next;
                 }
-                ExprKind::Projection(..) => break Selector::Projection { arity, body },
+                ExprKind::Projection(..) if abbreviation => {
+                    break Selector::Projection { arity, body };
+                }
+                #[cfg(feature = "closure-machine")]
+                _ if self.using_registers && (1..=SMALL_SPINE as u32).contains(&arity) => {
+                    break Selector::Function { arity, body };
+                }
                 _ => break Selector::Other,
             }
         };

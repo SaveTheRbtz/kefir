@@ -529,13 +529,21 @@ struct ConstantSlot {
     view: u32,
 }
 
-/// Shape of an abbreviation's immutable body. No evaluated value, type,
-/// or equality evidence survives here, only the source of a projection.
+/// A syntactic lambda prefix and the original body following it.
+/// Holds no graph value, evaluated type or comparison result.
 #[derive(Clone, Copy)]
 enum Selector {
     Unknown,
     Other,
-    Projection { arity: u32, body: ExprId },
+    Projection {
+        arity: u32,
+        body: ExprId,
+    },
+    #[cfg(feature = "closure-machine")]
+    Function {
+        arity: u32,
+        body: ExprId,
+    },
 }
 
 #[derive(Clone, Copy)]

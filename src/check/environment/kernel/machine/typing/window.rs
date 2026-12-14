@@ -209,4 +209,34 @@ impl Kernel<'_, '_, '_> {
         }
         Ok(f)
     }
+
+    /// A committed definition with a syntactic lambda prefix. Read the
+    /// already checked spine directly as the body's environment, without
+    /// allocating a lambda closure or visiting the prefix again.
+    pub(in super::super::super) fn execute_definition(
+        &mut self,
+        body: ExprId,
+        li: u32,
+        arity: usize,
+        args: &[u32],
+    ) -> R<u32> {
+        self.application_span(args.len() as u64 + 1)?;
+        #[cfg(feature = "closure-machine-stats")]
+        {
+            stats::record(Event::Definition);
+            for _ in 0..arity {
+                stats::record(Event::Bind);
+            }
+        }
+        let mut reg = Window::new(0, li);
+        reg.values[..arity].copy_from_slice(&args[..arity]);
+        reg.len = arity;
+        let node = self.exprs.get(body, self.b)?;
+        let answer = reg.read(self, body, node)?;
+        if arity == args.len() {
+            self.force(answer)
+        } else {
+            self.apply_admitted(answer, &args[arity..])
+        }
+    }
 }

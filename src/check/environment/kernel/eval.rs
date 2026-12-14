@@ -560,7 +560,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     }
     /// Apply `f` to several arguments, peeling consecutive lambdas into one
     /// environment extension instead of building a closure per beta step.
-    pub(super) fn apply_many(&mut self, mut f: u32, args: &[u32]) -> R<u32> {
+    pub(super) fn apply_many(&mut self, f: u32, args: &[u32]) -> R<u32> {
         // Admit the known span once, before forcing or mutation.
         // The monotone index covers lambda peeling and remaining-spine loops;
         // nested reductions retain their own independent charges.
@@ -569,6 +569,12 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             .checked_add(1)
             .ok_or(ResourceError::Counter)?;
         self.application_span(work)?;
+        self.apply_admitted(f, args)
+    }
+
+    /// The caller has charged the entire application, including this
+    /// suffix, before evaluating the body of any consumed lambdas.
+    pub(super) fn apply_admitted(&mut self, mut f: u32, args: &[u32]) -> R<u32> {
         let mut i = 0;
         while i < args.len() {
             f = self.force(f)?;
@@ -840,9 +846,9 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     }
     /// Applying a projection of a bound variable substitutes exactly one
     /// argument. Leave the subject suspended and replay the suffix in order.
-    fn select_field(&mut self, ci: u32, spine: u32) -> R<Option<u32>> {
+    fn select_field(&mut self, pattern: Selector, spine: u32) -> R<Option<u32>> {
         let len = self.cells.get(spine).len;
-        let Selector::Projection { arity, body } = self.selector(ci, len)? else {
+        let Selector::Projection { arity, body } = pattern else {
             return Ok(None);
         };
         if len < arity {
@@ -894,7 +900,19 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     }
 
     pub(super) fn unfold(&mut self, ci: u32, li: u32, spine: u32) -> R<u32> {
-        if let Some(value) = self.select_field(ci, spine)? {
+        let len = self.cells.get(spine).len;
+        let shape = self.selector(ci, len)?;
+        #[cfg(feature = "closure-machine")]
+        if self.using_registers
+            && let Selector::Function { arity, body } = shape
+            && arity <= len
+        {
+            let mut slots = [0; SMALL_SPINE];
+            if let Some(args) = self.cells.short_arguments(spine, 0, &mut slots) {
+                return self.execute_definition(body, li, arity as usize, args);
+            }
+        }
+        if let Some(value) = self.select_field(shape, spine)? {
             return Ok(value);
         }
         let body = self.const_body(ci, li)?;
