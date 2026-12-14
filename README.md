@@ -28,8 +28,8 @@ Ryzen 9 5900X on Windows, PGO and fat LTO. Each workload lists fork `1f97d53` th
 | abc | 0d6f6db | accept | 4 | 3.8 ± 0.1 | 0.107 ± <0.001 | 3.43 ± 0.01 | 0.55 ± 0.06 |
 | Schanuel | 1f97d53 | pending | 0 | — | — | — | — |
 | Schanuel | 0d6f6db | pending | 0 | — | — | — | — |
-| Other math | 1f97d53 | 0/453 paired | 0 | — | — | — | — |
-| Other math | 0d6f6db | 0/453 paired | 0 | — | — | — | — |
+| Other math | 1f97d53 | 4/453 paired | 1 | 43.3 | 0.304 | 0.61 | 0.22 |
+| Other math | 0d6f6db | 4/453 paired | 1 | 4.7 | 0.134 | 3.71 | 0.88 |
 
 [OpenAI math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) includes ERH, classical abc and Schanuel. Other math gives per-export means over the same accepted pairs on both revisions. Runs count complete passes over that subset. [Results](scripts/bench/evidence/zen3-math.json)
 

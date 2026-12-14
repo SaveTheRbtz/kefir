@@ -758,6 +758,17 @@ different budget. Each OpenAI check has a 16 GiB managed limit.
 Acceptance means Kefir checked the exported solution under the stated
 axiom policy. The benchmark does not run Comparator's statement comparison.
 
+In a fresh benchmark directory on D, copy the Python and data files under
+[`windows/`](windows/), the benchmark's `arena.py`, `instructions.exe` and
+the build descriptions in `revs.json` (`original16` and `current16`).
+Use the same parent directory as the other Windows suites. With the host's
+benchmark lease held, run `py -3.14 -B math_suite.py ExtendedRiemannHypothesis`
+or omit the names to request all 27 [published solutions](windows/published.json).
+The runner downloads each compressed solution from MIT and checks its
+uncompressed SHA-256 before starting Kefir and again after both builds.
+Restart in the same directory to resume. Changed inputs or builds require
+a new directory.
+
 Use the same optimized fork and standard images as for NS. Across the three
 major cases, run four pairs each in current/fork, fork/current, fork/current,
 current/fork order. Track the other 453 cases by configuration. The README

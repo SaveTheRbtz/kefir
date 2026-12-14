@@ -7,6 +7,7 @@ import re
 
 REVISION = "0a7d702ba75db81ba09de7600adeefcd637588c1"
 EXPORTER = "076e8e57707e813375e8f9da8bf989799ace9680"
+LEAN = "5045d0056413266e57c625dcd7c365b10e377c52"
 MAJOR = {"ExtendedRiemannHypothesis": "ERH", "ClassicalABC": "abc", "Schanuel": "Schanuel"}
 FORK = "1f97d53babb48aca46f3d17bd309da23c978d17e"
 JOBS = "940c3d0ba0e1fc03cf9cafbbea82acf00c371f5586022f010e37f2e5df0c8775"
