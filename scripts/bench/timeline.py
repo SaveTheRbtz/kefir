@@ -1,4 +1,4 @@
-"""Record one fresh Arena run under perf, then build an offline proof timeline."""
+"""Record a proof check or open the separate Kefir Proofiler renderer."""
 import argparse
 import json
 import os
@@ -97,53 +97,18 @@ def record_windows(directory, args):
     collect.save(directory / "windows.json", info)
 
 
-def compare(left, right, *, html=None):
-    """Compare two diagnostic captures without treating samples as replicates."""
-    def load(directory):
-        def read(name):
-            return json.loads((directory / name).read_text())
-        stats = read("summary.json")
-        stats.setdefault("shortfall_s", stats["capacity_gap_s"] - stats["gap_with_ready_s"])
-        if (directory / "windows.json").exists():
-            report = read("windows.json")
-            workload = report["input_sha256"], report["report"]["outcome"]
-        else:
-            report = read("arena.json")
-            workload = (report["arena"], read("cores.json"),
-                        sorted((r["name"], r["outcome"]) for r in report["results"]))
-        if report["checker_sha256"] != stats["binary"]:
-            raise ValueError("stale timeline summary")
-        return stats, workload
-    a, expected = load(left)
-    b, actual = load(right)
-    if expected != actual or a["by_cpu_s"].keys() != b["by_cpu_s"].keys():
-        raise ValueError("different inputs, outcomes or CPUs")
-    if html is not None:
-        import trace_pair
-        trace_pair.write(html, left, right, a, b)
-    print("Diagnostic seconds                   before       after       delta")
-
-    def line(label, x, y):
-        print(f"{label:<32} {x:10.3f}  {y:10.3f}  {y-x:+10.3f}")
-
-    for key in ("wall_s", "scheduled_s", "capacity_gap_s", "gap_with_ready_s", "shortfall_s",
-                "full_core_gap_s"):
-        line(key, a[key], b[key])
-    if a["source"] == "Linux perf":
-        for active in (False, True):
-            line("gap with teams" if active else "gap outside worker teams",
-                 *(sum(r["gap_s"] for r in d["team_windows"] if bool(r["teams"]) == active)
-                   for d in (a, b)))
-        tails = [{r["name"]: r["last_two_finishes_apart_s"] for r in d["largest_exports"]
-                  if "last_two_finishes_apart_s" in r} for d in (a, b)]
-        for name in sorted(tails[0].keys() & tails[1].keys()):
-            line("last finish gap · " + name, tails[0][name], tails[1][name])
-    if "worker_tails" in a and "worker_tails" in b:
-        shares = [{r["name"]: r["shortfall_share_s"] for r in d["worker_tails"]}
-                  for d in (a, b)]
-        common = shares[0].keys() & shares[1].keys()
-        for name in sorted(common, key=lambda k: (-max(s[k] for s in shares), k)):
-            line("tail share (CPU-s) · " + name, shares[0][name], shares[1][name])
+def proofiler(action, directory, options):
+    """Preserve existing rendering commands in installations with both repos."""
+    sibling = HERE.parents[2] / "kefir-proofiler"
+    script = Path(os.environ.get("KEFIR_PROOFILER", sibling)) / "proofiler.py"
+    if not script.is_file():
+        raise SystemExit(
+            f"Proofiler missing at {script}. Clone https://github.com/SaveTheRbtz/kefir-proofiler "
+            "beside Kefir or set KEFIR_PROOFILER to its directory. Recording works separately."
+        )
+    # Existing scripts read the entire JSON summary from stdout.
+    flags = ["--json"] if action == "render" else []
+    return subprocess.call([sys.executable, "-B", str(script), action, str(directory), *options, *flags])
 
 
 def main():
@@ -156,17 +121,8 @@ def main():
         record(args.directory, args.options)
     elif args.action == "record-windows":
         record_windows(args.directory, args.options)
-    elif args.action == "compare":
-        options = argparse.ArgumentParser(description=compare.__doc__)
-        options.add_argument("right", type=Path)
-        options.add_argument("--html", type=Path, help="write a new offline comparison page")
-        opt = options.parse_args(args.options)
-        compare(args.directory, opt.right, html=opt.html)
     else:
-        from prooftrace import render
-        options = argparse.ArgumentParser(description="Symbolize a live Windows recording")
-        options.add_argument("--image", type=Path)
-        render(args.directory, image=options.parse_args(args.options).image)
+        raise SystemExit(proofiler(args.action, args.directory, args.options))
 
 
 if __name__ == "__main__":

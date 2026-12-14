@@ -537,6 +537,20 @@ atomic lookup already uses relaxed ordering.
 
 ## Proof timelines
 
+Record with [timeline.py](timeline.py). View and compare recordings with
+[Kefir Proofiler](https://github.com/SaveTheRbtz/kefir-proofiler#readme).
+Its repository contains the viewer, trace readers, symbolization, tests and an
+illustrated guide. Install it beside the Kefir checkout once to use the commands
+below. From Kefir’s root, run
+
+```sh
+git clone https://github.com/SaveTheRbtz/kefir-proofiler.git ../kefir-proofiler
+```
+
+If you keep it elsewhere, set `KEFIR_PROOFILER` to the directory containing
+`proofiler.py`. Only `render` and `compare` invoke Proofiler. Recording a run and
+opening an existing HTML timeline work without a separate checkout.
+
 The [worked examples](PERFORMANCE-TIMELINE.md) trace an early gap to the export queue and a late one to proof scheduling. They include the separate timing and counter runs used to decide whether to change either policy.
 
 Start each performance investigation with a fresh scheduler trace. Repeat it for the proposed change. Use the same checker, input set, worker policy and allocator as the ordinary measurement. Measure the primary endpoint again without recording. The tracer consumes CPU and the act of recording can change scheduling.
@@ -651,7 +665,7 @@ cl.exe /nologo /O2 /std:c++17 /EHsc /Fe:live.exe scripts\bench\windows\live.cpp 
 scripts\bench\windows\live.ps1 -ProcessId $checkerPid -Checker $exe -Symbols $pdb -Directory target\live -Collector .\live.exe
 ```
 
-Render on a machine with `llvm-symbolizer` on the path. Put the captured image and its `kefir.pdb` together, then run `python3 -B scripts/bench/timeline.py render target/live --image path/to/kefir.exe`. Only the small recording directory and those two build artifacts need to move. [Symbolization](windows/live.py) checks both file digests. Switch between **CPU time** for the first Kefir inline frame and **Enclosing function** for the outermost frame at the same sample IP. This groups inlined helpers without unwinding a call stack. Offsets outside the checker image are recorded as zero. See the [five live GRH captures](PERFORMANCE-PARALLEL.md#where-does-the-full-grh-run-spend-its-serial-time).
+Render on a machine with `llvm-symbolizer` on the path. Put the captured image and its `kefir.pdb` together, then run `python3 -B scripts/bench/timeline.py render target/live --image path/to/kefir.exe`. Only the small recording directory and those two build artifacts need to move. [Symbolization](https://github.com/SaveTheRbtz/kefir-proofiler/blob/main/live.py) checks both file digests. Switch between **CPU time** for the first Kefir inline frame and **Enclosing function** for the outermost frame at the same sample IP. This groups inlined helpers without unwinding a call stack. Offsets outside the checker image are recorded as zero. See the [five live GRH captures](PERFORMANCE-PARALLEL.md#where-does-the-full-grh-run-spend-its-serial-time).
 
 To identify a serial retry while it is still in progress, launch a separate `introspection` build with `KEFIR_PROOF_SPANS=1`. Redirect that checker's standard error to a fresh UTF-8 log, for example with `cmd.exe` redirection. Add `-RepairLog D:\traces\checker.stderr` to the live command. The [marker](../../src/check/environment/kernel/markers.rs) brackets ordinary verification of a missed frozen declaration. The log can include declaration names, so keep it private.
 
