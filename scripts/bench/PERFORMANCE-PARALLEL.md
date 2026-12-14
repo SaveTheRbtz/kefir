@@ -93,11 +93,68 @@ Each recording saw just one thread scheduled. These correlated snapshots of one 
 
 ## Does the serial interval persist?
 
-The [96 GiB run of `63502e2`](evidence/zen3.json) timed out at 3,600 s. The runner stopped that checker and cancelled its three remaining repetitions. For the same process, [three external observations](evidence/zen3-grh-service.csv) record Windows process age, accumulated CPU time, thread count and working set. Divide consecutive changes in CPU time by changes in age. The two intervals, from minutes 25.9 to 35.9 and 35.9 to 55.5, averaged **0.999 and 0.996 logical CPUs** out of 24. Each sample saw two live threads. Neither thread counts nor cumulative CPU time identify which thread was computing or what it was checking.
+The [96 GiB run of `63502e2`](https://github.com/SaveTheRbtz/kefir/blob/b07c2288553cb8d549500c5be1df6f68c428c8c1/scripts/bench/evidence/zen3.json) timed out at 3,600 s. The runner stopped that checker and cancelled its three remaining repetitions. For the same process, [three external observations](evidence/zen3-grh-service.csv) record Windows process age, accumulated CPU time, thread count and working set. Divide consecutive changes in CPU time by changes in age. The two intervals, from minutes 25.9 to 35.9 and 35.9 to 55.5, averaged **0.999 and 0.996 logical CPUs** out of 24. Each sample saw two live threads. Neither thread counts nor cumulative CPU time identify which thread was computing or what it was checking.
 
 These observations come from one optimized PGO and fat LTO process. There is no run-to-run interval or completed check. The peak at the last observation is a lower bound on peak usage. Keep these observations separate from the completed-run metrics in the README.
 
-## What changed on ordinary inputs?
+## When do additional proof workers duplicate most of a check?
+
+**Follow the last workers through the retry.** A separate diagnostic build of `63502e2` on Windows recorded 78 expensive misses in a full GRH check. The first reverse-order retry was declaration 990,216, `UpperTheory.HeckeLevelFrameExistence.CF.rl_ktypes`. The original timed-out process had no declaration markers. These observations identify a failure mode without assigning that process to this declaration.
+
+| Live ETW slice | Wall (s) | Scheduled (CPU-s) | Samples | Selected stack |
+| --- | ---: | ---: | ---: | --- |
+| Two remaining partitions | 6.003 | 12.004 | 12,004 | 10,359 under `defeq_with` |
+| Entry to fallback | 8.007 | 8.006 | 8,007 | 6,874 under `infer_at` |
+| Later fallback | 8.015 | 8.014 | 8,015 | 7,584 under `infer_at` |
+
+The [three windows](evidence/dag-windows.csv) come from a single diagnostic, stopped after about 562 s. Use [Proofiler](https://github.com/SaveTheRbtz/kefir-proofiler/tree/88b5806306a8bbf774ea8531ba87439b13bd335f) with stacks. A thread already running at the start may never switch out during a slice. The trace includes service between its first and last supported samples. Count recursive frames once per sample. These are overlapping call paths. None is a separate benchmark trial.
+
+The source range held 2,869 positions. The partitioner visited 214 at a grain of 120. Of 24 workers, 22 finished after 1,131 steps each. Two exhausted their private storage after 6.98 and 7.00 billion steps. The retained retry reached 7.78 billion steps. It had 2,334,258 checked inferences at two successive reviews, so the second stopped it. The fallback's first 421,858 nontrivial identity walks made 805,306,416 visits. Only 53,948,643 visits were in successful walks. No pair failed admission for lack of space. A larger pair table would address a different problem.
+
+### Test the two explanations separately
+
+Keep all the dependencies and proofs of that declaration in a strict 507,306,382-byte export. It has 9,447,652 records and 63,075 declarations. The reduced input reproduced the same partition width, visits and grain. Both owners exhausted storage and the serial attempt stopped after 3.49 billion steps.
+
+1. **Could one check progress past a long comparison?** The [kernel](../../src/check/environment/kernel.rs) still reviews after 2²⁸ steps. Only a growing count of checked inferences earns another window. Previously the window was fixed. Now it can grow to the number of steps already allowed if both it and the scan fit the work ledger. Otherwise the original window must fit. Inherited entries and unchecked results earn nothing. The ordinary first pass still yields. This rule never certifies a premise.
+2. **Are the two remaining checks independent?** A diagnostic with the local retry limit relaxed measured 35.57 and 36.03 billion steps inside the two argument checks. Walking the syntax showed that one argument contained the other. One graph with progress reviews needed 36.42 billion steps for the whole attempt. A second CPU can redo almost all the same work.
+
+Compare [four order-balanced pairs](evidence/dag-closures.csv) of uninstrumented Windows O3, synthetic PGO and fat LTO images with 96 GiB. `owners` divides available storage among the owners with work. `joined` uses the ordinary serial retry. Both use growing review windows. The original `prior` timed out at the 210-second limit for this input. There is no measured speedup relative to that timeout.
+
+| Shared proof | Two owners | Serial retry | Paired change [95% CI] |
+| --- | ---: | ---: | ---: |
+| Wall (s) | 134.22 | 127.76 | −4.82% [−5.90%, −3.72%] |
+| Instructions (B) | 1,427.22 | 759.89 | −46.76% [−46.80%, −46.71%] |
+| Peak (GiB) | 31.29 | 16.70 | −46.62% [−49.11%, −44.01%] |
+| Median (GiB) | 14.54 | 7.47 | −48.65% [−48.82%, −48.49%] |
+
+### Keep genuinely independent work
+
+The [production plan](../../src/check/environment/kernel/parallel.rs) keeps the original split points. When the only cut starts at the root there is already just one owner. When a single cut propagates through ancestors, trace reachability from inside and outside the cut with two spare bits in each mark. Charge each visit, at most once per side. Repeated visits within one side do not count as sharing across the cut. If the two sides together have less than one grain of unshared rows, put all premises on one graph. With multiple origins keep the existing team. All checks, including the result conversion, still have to succeed.
+
+On the strict input the two sides reached 195 and 211 rows with 192 in common. That leaves 22 independent rows. The much larger proof at 829,257 also had one cut origin, but 30,776 rows on one side and 730 on the other with no overlap. Counting origins alone would serialize that proof. A second control, the 89,847-declaration export above, has several distinct origins.
+
+On the shared proof, the production build (`dag`) accepted all four checks. Mean wall time was 126.44 ± 1.10 s, instructions 751.16 ± 0.04 billion, peak 16.690 ± 0.001 GiB and median 7.356 ± 0.007 GiB. These are separate observations. Use only the paired ablation to compare one owner with two. The serial control entered the kernel through a different path.
+
+On the independent proof (`split`), use the four pairs against `63502e2`. Wall time moved from 10.23 to 10.18 s, −0.43% [−0.93%, +0.08%]. Instructions changed +0.010% [−0.029%, +0.048%] and peak −0.16% [−0.49%, +0.17%]. The wrong final judgment (`bad`) still rejected after 89,846 checked declarations. That single negative has no interval. All Windows controls used `--single-pass` and automatic workers. Intervals here and below are two-sided 95% Student intervals on means or paired log ratios.
+
+### Does this affect the full Intel check?
+
+Compare `63502e2` (A) with `2c73254` (B) on the i5-10210U. Both used native O3, synthetic PGO, fat LTO, mimalloc and automatic parallelism. Use four order-balanced direct pairs for elapsed time, CPU time and summed RSS sampled every 100 ms. Measure user instructions in separate pairs, four on [Std](evidence/dag-std.csv) and two on [all 278 Arena exports](evidence/dag-arena.csv). Each full check returned 162 accepts and 116 rejects. Every work and managed peak charge matched. The largest was 5,860,586,130 bytes.
+
+| Workload | Metric | A | B | Paired change [95% CI] |
+| --- | --- | ---: | ---: | ---: |
+| Std | Wall (s) | 6.57 ± 0.20 | 6.71 ± 0.33 | +2.11% [−4.55%, +9.23%] |
+| Std | User instructions (B) | 58.9495 ± 0.0023 | 58.9492 ± 0.0009 | −0.0005% [−0.0035%, +0.0025%] |
+| Std | Peak RSS (GiB) | 2.92 ± 0.05 | 2.97 ± 0.08 | +1.85% [−0.12%, +3.85%] |
+| Arena | Wall (s) | 149.73 ± 2.07 | 146.22 ± 2.86 | −2.35% [−5.36%, +0.76%] |
+| Arena | CPU (s) | 1,076.56 ± 2.75 | 1,074.11 ± 3.72 | −0.23% [−0.51%, +0.06%] |
+| Arena | User instructions (B) | 1,640.53 ± 0.07 | 1,640.53 ± 0.21 | −0.0002% [−0.0088%, +0.0085%] |
+| Arena | Peak RSS (GiB) | 10.21 ± 0.28 | 10.05 ± 0.50 | −1.54% [−8.33%, +5.74%] |
+| Arena | Median RSS (GiB) | 7.07 ± 0.12 | 6.96 ± 0.24 | −1.64% [−6.23%, +3.18%] |
+
+The gain on the shared proof does not establish an Intel speedup. Even if all eight logical CPUs stayed busy at the same service rate, B would take 134.26 ± 0.46 s. The one-minute target allows 480 CPU-seconds, less than half the present work. [Use the full timeline](PERFORMANCE-DISCOVERY.md#which-parts-need-to-get-faster-together) to estimate whether a proposed change reaches enough of it.
+
+## What changed when partitioning was first introduced?
 
 Compare the short-spine parent with the cooperative checker on the Intel i5-10210U. Both builds used native O3, fat LTO, synthetic PGO, mimalloc and automatic parallelism on eight logical CPUs. [Std](evidence/parts-std.csv) covers four paired blocks each for timing and counters. [Arena](evidence/parts-arena.csv) covers four paired timing blocks and two reversed counter blocks. Each Arena run checks all 278 exports afresh. All twelve returned 162 accepts and 116 rejects, with identical work charges and managed peaks on every export. A denotes the parent and B the cooperative checker in the raw data. The maximum charged capacity was 5,826,528,749 bytes.
 
