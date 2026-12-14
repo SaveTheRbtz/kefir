@@ -424,3 +424,24 @@ Start from an opaque function `G : A → A`. Each iterator replaces its input fu
 Compare `63502e2` (A) with a test build (B) that calls `eval_node` in place of `thunk_general` at the end of [thunk](../../src/check/environment/kernel/eval.rs). Keep the direct bound-variable read. Both use native Intel O2, 24 codegen units, both graph features, mimalloc and automatic workers. [All 18 generated cases](evidence/demand-discard.csv) reproduced the same verdict, work and capacity per image on a second pass in reverse order. At depth 16 the accepted proof's managed peak rose from **1,162,090 to 24,725,918 bytes**.
 
 Does this risk matter in practice? In [two reversed pairs on seven Arena exports](evidence/demand-checks.csv), the strict strategy cut user instructions on Init by 2.57% [2.55%, 2.58%] and on Std by 2.93% [2.92%, 2.94%]. On `perf/short-circuit-and-bad`, both checkers rejected, yet instructions rose **755.2% [754.1%, 756.3%]** and managed peak rose from 114,159,474 to 1,326,152,442 bytes. These are paired 95% log intervals. Batch wall and CPU time repeat on each row of a run. Count each run once. Keep demand-driven evaluation and test the negative input before promoting another strategy to a full run.
+
+## Can an earlier check turn a shortcut into repeated reduction?
+
+**Vary when arguments are first demanded.** A comparison strategy can pass both a repeated-expression test and a discarded-argument test, yet lose sharing when an earlier premise forces only one side. Use the [generator](forced_controls.py) to change that order.
+
+```sh
+for depth in 10 12 14 16; do
+    python3 -B scripts/bench/forced_controls.py "$depth" "target/forced-$depth.ndjson"
+    IN="target/forced-$depth.ndjson" target/release/kefir --axiom-policy=allow-all-declared-axioms
+done
+python3 -B scripts/bench/forced_controls.py 6 target/forced-bad.ndjson --reject
+IN=target/forced-bad.ndjson target/release/kefir --axiom-policy=allow-all-declared-axioms
+```
+
+Here `G` and `H` map types to types. Build two copies of `D f x = f (f x)` with distinct syntax and binder names. Both `a` and `b` denote `(D^depth G) A`. Check a witness applied to a seed of type `a`, then compare the result type `A → H a` to `A → H b`. The negative uses a different base type in `b`. Expect four accepts and one rejection. Check that the generator really emits two bodies. Interning them together hid the failure in our first replay.
+
+A test build tried to avoid structural equality work when its first operand had a constant head. It followed up to eight application edges before deciding whether to try syntax. The fallback still had to prove conversion. After the seed check, one argument can already have a value. Waiting for two unevaluated arguments can then miss the cheap proof that their sources agree.
+
+On [Std and Cedar](evidence/forced-libraries.csv) together this saved 3.66% [3.65%, 3.67%] of user instructions. Elapsed time changed −6.65% [−29.23%, +23.15%]. Two reversed native O2 pairs used automatic workers, mimalloc and both graph features. A is `63502e2` and B the test build. The 95% Student intervals on paired log ratios measure repetition after selection.
+
+**Reject the edit on scaling.** Subtract adjacent [work charges](evidence/forced-depths.csv) for depths 10, 12, 14, 16 to remove fixed startup costs. The control added 204 units each time. The test build added 14,199, then 56,143, then 223,868. Its peak managed bytes rose to 3,099,742 against 1,162,090. All verdicts and charges repeated exactly twice per image, including a second depth-six control. The two production PGO builds in the table also gave the constant increments. No timing extrapolation is needed to veto a shortcut that turns this linear construction into roughly four times the work for each two extra levels.
