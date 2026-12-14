@@ -1,0 +1,137 @@
+{
+  "ExtendedRiemannHypothesis": {
+    "url": "https://math.mit.edu/~drew/erh/exports/ExtendedRiemannHypothesis.solution.ndjson.zst",
+    "compressed_bytes": 182015149,
+    "sha256": "496f3f5c8d6c1e6eabbbbdccc66b1eeece90d519477a00db25fe74515adb46ea"
+  },
+  "HeckeArtin": {
+    "url": "https://math.mit.edu/~drew/erh/exports/HeckeArtin.solution.ndjson.zst",
+    "compressed_bytes": 176585054,
+    "sha256": "65330f4a561f611b2ae694fea647bb7bf1b84dab7fa06468d1b3395bf4acb100"
+  },
+  "ClassicalABC": {
+    "url": "https://math.mit.edu/~drew/abc/exports/ClassicalABC.solution.ndjson.zst",
+    "compressed_bytes": 119937315,
+    "sha256": "cc285f15a6f4141e1078a8e87a9182932f175a30af24362ebade5f63fd496f3c"
+  },
+  "EffectiveABC": {
+    "url": "https://math.mit.edu/~drew/abc/exports/EffectiveABC.solution.ndjson.zst",
+    "compressed_bytes": 123894359,
+    "sha256": "d7b6cb7657ced57815da34b6ff8e9aa106d4dde956e75b874bec68fa5c65c23b"
+  },
+  "SharpHigherABC": {
+    "url": "https://math.mit.edu/~drew/abc/exports/SharpHigherABC.solution.ndjson.zst",
+    "compressed_bytes": 141818818,
+    "sha256": "7319fafff1c71f0941f6df58ef9e4051dedffd39264968b06f59304ede1b701a"
+  },
+  "MinimalFourTermException": {
+    "url": "https://math.mit.edu/~drew/abc/exports/MinimalFourTermException.solution.ndjson.zst",
+    "compressed_bytes": 141029784,
+    "sha256": "3409ade6cf311d027b3e8dc30cf68ace6d9b7cf75837633b1c4947feff8fb679"
+  },
+  "Schanuel": {
+    "url": "https://math.mit.edu/~drew/schanuel/exports/Schanuel.solution.ndjson.zst",
+    "compressed_bytes": 264782459,
+    "sha256": "b79c97f7d5e9717965b87f8d491e9661642ddad8f9949be8b7815ecffeb54556"
+  },
+  "SchanuelDiscrepancies": {
+    "url": "https://math.mit.edu/~drew/schanuel/exports/SchanuelDiscrepancies.solution.ndjson.zst",
+    "compressed_bytes": 264717045,
+    "sha256": "20719a7cfe5f267dfc5856f0c91e33168684784f7f94d06031997bb006ee3b54"
+  },
+  "AlgebraicIndependenceEPi": {
+    "url": "https://math.mit.edu/~drew/schanuel/exports/AlgebraicIndependenceEPi.solution.ndjson.zst",
+    "compressed_bytes": 196928495,
+    "sha256": "7be9bb225571169267db9604515571ae848111d279dd1db10b8d940d2a5da13c"
+  },
+  "AlgebraicIndependenceExpPi": {
+    "url": "https://math.mit.edu/~drew/schanuel/exports/AlgebraicIndependenceExpPi.solution.ndjson.zst",
+    "compressed_bytes": 196966019,
+    "sha256": "24e306dde40d42d1c772b44c88482137a297ca26a8f6ac787866d36a8b426af1"
+  },
+  "TranscendentalExpExp": {
+    "url": "https://math.mit.edu/~drew/schanuel/exports/TranscendentalExpExp.solution.ndjson.zst",
+    "compressed_bytes": 196957135,
+    "sha256": "371df56a57f6de7671106c45af73a4475b44e9a73bf41287cd5b9a9c24ed92a3"
+  },
+  "ExponentialPowers": {
+    "url": "https://math.mit.edu/~drew/schanuel/exports/ExponentialPowers.solution.ndjson.zst",
+    "compressed_bytes": 196958727,
+    "sha256": "d8e2fd36bc8c5c7c614774a4962ec98801169bc0f10c1a8c0ba985288e228c98"
+  },
+  "FourExponentials": {
+    "url": "https://math.mit.edu/~drew/schanuel/exports/FourExponentials.solution.ndjson.zst",
+    "compressed_bytes": 183206830,
+    "sha256": "c6f576896a96c802a19c76ddf4357753ec233faff2b315e798f239bd3f0dcc53"
+  },
+  "ComplexFourExponentials": {
+    "url": "https://math.mit.edu/~drew/schanuel/exports/ComplexFourExponentials.solution.ndjson.zst",
+    "compressed_bytes": 183202869,
+    "sha256": "65319b4433bfc6c1d50b99ea19383b388f4d6402a6c239934e9e0a1291f9f6c2"
+  },
+  "ComplexLogarithms": {
+    "url": "https://math.mit.edu/~drew/schanuel/exports/ComplexLogarithms.solution.ndjson.zst",
+    "compressed_bytes": 183180974,
+    "sha256": "2a0d61e55e74b4db84b2a4803384fc4fc0654ffc3912e96d6af113aa0e8462c9"
+  },
+  "PadicSchanuel": {
+    "url": "https://math.mit.edu/~drew/leopoldt/exports/PadicSchanuel.solution.ndjson.zst",
+    "compressed_bytes": 248740858,
+    "sha256": "63c37e2d57f0984938757511a262e59d475990b41466c034f2401db6c281a62f"
+  },
+  "PadicLogarithms": {
+    "url": "https://math.mit.edu/~drew/leopoldt/exports/PadicLogarithms.solution.ndjson.zst",
+    "compressed_bytes": 114424978,
+    "sha256": "09f9c68973d3c8f6be2539d0d887c1874eb5c270f83faf286d2e3a3c3ad8a446"
+  },
+  "HoffmanBasis": {
+    "url": "https://math.mit.edu/~drew/leopoldt/exports/HoffmanBasis.solution.ndjson.zst",
+    "compressed_bytes": 184692129,
+    "sha256": "236a8e5180c6fa38b38317886a1c978452aa1b8070dbc82e481d38b6dbb01ac6"
+  },
+  "ZagierMZV": {
+    "url": "https://math.mit.edu/~drew/leopoldt/exports/ZagierMZV.solution.ndjson.zst",
+    "compressed_bytes": 184634173,
+    "sha256": "f72a1a9a2d426a906a958a230fab558291abaf9fa2caf68413d5e1f113702fe1"
+  },
+  "RiemannZetaValues": {
+    "url": "https://math.mit.edu/~drew/leopoldt/exports/RiemannZetaValues.solution.ndjson.zst",
+    "compressed_bytes": 184608418,
+    "sha256": "3c7acfc0f26563b3f38f74a91f37c0b06d776fdcd45ffb29aa968b4762ec3903"
+  },
+  "CurvePeriodApproximation": {
+    "url": "https://math.mit.edu/~drew/leopoldt/exports/CurvePeriodApproximation.solution.ndjson.zst",
+    "compressed_bytes": 185971968,
+    "sha256": "34dd0631c22c454551d0afe32449ed6166d42c94ae24fb286619126daec0ede7"
+  },
+  "PiPolynomialApproximation": {
+    "url": "https://math.mit.edu/~drew/leopoldt/exports/PiPolynomialApproximation.solution.ndjson.zst",
+    "compressed_bytes": 186703867,
+    "sha256": "38800b0b3b0dc963364dbf5be24202253127e34290c5a1f9e401fc3fcdbb3d91"
+  },
+  "CurvePeriodSubspace": {
+    "url": "https://math.mit.edu/~drew/leopoldt/exports/CurvePeriodSubspace.solution.ndjson.zst",
+    "compressed_bytes": 184772767,
+    "sha256": "745e0e5ec799007eec36a4d2573a9ef78f83d512c854181b8376cc2c0a4ccd18"
+  },
+  "TruncatedVojta": {
+    "url": "https://math.mit.edu/~drew/vojta/exports/TruncatedVojta.solution.ndjson.zst",
+    "compressed_bytes": 237463125,
+    "sha256": "5e2302052e74f7b7ec920746f8953c1704b81e0d7768ae00e7c165c0ad4df240"
+  },
+  "EffectiveVojta": {
+    "url": "https://math.mit.edu/~drew/vojta/exports/EffectiveVojta.solution.ndjson.zst",
+    "compressed_bytes": 210750603,
+    "sha256": "9f840976159e2ae089ce6363f721b4b7e8baae1444e264986b6b27713f68c758"
+  },
+  "UnboundedVojta": {
+    "url": "https://math.mit.edu/~drew/vojta/exports/UnboundedVojta.solution.ndjson.zst",
+    "compressed_bytes": 211537415,
+    "sha256": "7348eb4f140f19bc0bb851c42f5110a79d123c7215ba7d428b50a462bb5f5de0"
+  },
+  "EffectiveZilberPink": {
+    "url": "https://math.mit.edu/~drew/zilber-pink/exports/EffectiveZilberPink.solution.ndjson.zst",
+    "compressed_bytes": 596961080,
+    "sha256": "d1bcbd2f4d7d287f57bdcd858a8b6dd004c338b3339569f8473993e7156c0bd2"
+  }
+}
