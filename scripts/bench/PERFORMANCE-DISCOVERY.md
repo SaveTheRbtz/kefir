@@ -58,6 +58,41 @@ Mathlib's team started after 36.14 and 37.85 s. With launch unchanged, perfect d
 
 These are scenarios. Only the last row uses dispatch durations alone. Other rows estimate each worker's eligible share from its exclusive sampled phase. Samples can miss inlined operations and both captures reported throttling. Keep overhead, lost sharing and memory pressure in the next experiment. The CSV retains the largest modeled time and highest required factor for each constraint. `both` marks a row selected by both criteria. `factor` selects on modeled time at 4× and `goal` on factor required for 60 s.
 
+## Would matching a faster checker get us there?
+
+**Both CPU demand and time to first proof matter.** On this Intel host Kefir needs to remove about 60% of CPU service at its current occupancy. A second checker already retires 43% fewer user instructions and would still miss the deadline by nearly half a minute even if all eight logical CPUs were busy. Use it to find mechanisms worth testing. Never use its answers, caches or training data in a Kefir run.
+
+[Full runs](evidence/architecture-scale.csv) use independent processes for the same 278 inputs, two foreground file jobs, six background jobs and automatic proof teams. Means ± 95% Student intervals come from six direct runs of Kefir `63502e2` and four of [nano-lean `cd5f470`](https://github.com/sdiehl/nano-lean/tree/cd5f470d6be6cd921842e9d119eaa60cf89604ae). Each checker has two additional counter runs. RSS sums live checker processes about every 100 ms. Short peaks can escape sampling.
+
+| Whole suite | Kefir | nano-lean |
+| --- | ---: | ---: |
+| Wall (s) | 150.80 ± 3.90 | 97.03 ± 3.72 |
+| CPU (s) | 1,083.09 ± 4.23 | 710.22 ± 6.86 |
+| CPU divided by eight (s) | 135.39 ± 0.53 | 88.78 ± 0.86 |
+| User instructions (billions) | 1,640.54 ± 0.02 | 930.83 ± 0.69 |
+| L2 fills (billions) | 60.92 ± 1.58 | 33.12 ± 2.62 |
+| Peak RSS (GiB) | 10.12 ± 0.28 | 18.32 ± 1.31 |
+| Median RSS (GiB) | 6.94 ± 0.08 | 11.88 ± 3.71 |
+
+The [reference executable](https://github.com/sdiehl/nano-lean/blob/cd5f470d6be6cd921842e9d119eaa60cf89604ae/src/bin/nl-fast.rs) used Rust 1.100.1, native release, fat LTO, the project's mimalloc and `-C llvm-args=-align-all-functions=6`. Run `nl-fast --check-imports --no-cache -q -j 8 FILE` on this host with no local configuration. Kefir used its native synthetic PGO recipe and the [same controls as the row study](#when-should-the-search-change-scale). These are unpaired observations of different implementations and policies. All 248 prescribed results agree. Of the 30 where either result is allowed, nano-lean accepted ten more. Those ten account for less than 0.025 billion user instructions on each engine.
+
+**Does order explain the difference?** [Run the same reference binary with and without dependency ordering](evidence/architecture-order.csv). In two reversed pairs, B adds `--no-reorder` to A. Retired instructions rose 5.50% [5.49%, 5.52%] on Std and 10.33% [9.76%, 10.89%] on CSLib. On CSLib this moves the mean from 136.78 to 150.91 billion against Kefir's 273.52 billion. Elapsed time changed +11.13% [−9.96%, +37.15%] on that file. These paired 95% log intervals isolate the flag on this engine. Transferring [its ordering algorithm](https://github.com/sdiehl/nano-lean/blob/cd5f470d6be6cd921842e9d119eaa60cf89604ae/src/reorder.rs) to Kefir would also have to preserve each declaration's legal environment and earliest failure.
+
+**Check the denominator.** In separate diagnostic images count arguments presented to checked application inference and calls reaching conversion with differing identities. Use the same originals and reverse the engine order for the second observation. Verify all input hashes, verdicts, Kefir reports including charges, and reference declaration totals with zero cache hits. Use native O2 for the Kefir counters and the same release recipe as above for the reference. The [operation counts](evidence/architecture-operations.csv) use thread-local sums. The two checks below account for roughly two thirds of Kefir's user instructions.
+
+| Millions of requests | Kefir | nano-lean |
+| --- | ---: | ---: |
+| CSLib checked argument positions | 65.18 | 64.35 ± 0.09 |
+| CSLib nonidentical operands at conversion entry | 37.77 | 17.67 ± 0.05 |
+| Mathlib checked argument positions | 180.37 | 178.20 ± 0.14 |
+| Mathlib nonidentical operands at conversion entry | 126.38 | 54.54 ± 0.04 |
+
+The Kefir counts agreed exactly in both runs. Intervals describe repeated counts on the same engine. These [entry points](../../src/check/environment/kernel/infer.rs) can require different amounts of CPU work. Some identical arguments bypass [comparison](../../src/check/environment/kernel/defeq.rs) in Kefir. The [other evaluator](https://github.com/sdiehl/nano-lean/blob/cd5f470d6be6cd921842e9d119eaa60cf89604ae/src/value_checker/eval.rs) can intern a neutral application without calling `apply`, and can bind several beta arguments without a `push` per argument. The comparison column counts `eq_calls − eq_same` before consulting prior results. A smaller count at any of these boundaries can mean a different route through the code.
+
+**Change one thing in Kefir.** Does constructing fewer values and meeting fewer unequal IDs actually close the gap? On Std, the [strict strategy](#what-must-the-evaluator-leave-alone) reduced new value rows by 14.13% and differing-ID comparisons by 19.12% in both observations. It also increased application evaluations by 4.50%. The net instruction saving was only 2.93% [2.92%, 2.94%]. Count the work that moved and the cost of verifying every premise before extrapolating from an identity shortcut.
+
+**What would have to change together?** Even the reference uses 230 more CPU-seconds than the entire one-minute allowance. Its Mathlib process took 88.27 ± 4.26 s, including 62.62 ± 1.01 s in its own timed check. The 25.65 ± 3.86 s difference includes import, startup, contention and cleanup. At the mean and with that difference fixed, the check has under 34.35 s. Test for reductions in end-to-end costs of constructing and comparing values, including misses and forced work, alongside an earlier first dispatch. Check [both bounds](#could-the-change-reach-a-minute) again before committing to a replacement.
+
 ## Check a ranking
 
 From the repository root, replay the existing verified CSV receipts.
