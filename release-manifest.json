@@ -619,7 +619,7 @@
     "src/syntax/mod.rs": "c28f28bda7a94dfa6e5de734e8a757c8d7be08acb765a42a9f98aef5f5842a61",
     "src/syntax/names.rs": "49d6c0f032a99939676d8c4cab5ac6ba919dcf6db0d9079e05a53efd233c2499",
     "src/syntax/names/diagnostic.rs": "6c794773c028bf66fc9f71cefa4af292c5b9e367cfe67eaf740f5d9709721b3b",
-    "tests/dependent_arguments.rs": "38dac5985296d37417cb3edd6174f7b992f4dfba352eaafda1502a9b194f3874",
+    "tests/dependent_arguments.rs": "94842dd4bb083adbadcf55934609b588cc4a41f8e6b14d9a3853e43e93ac230a",
     "tests/proof_workers.rs": "3ccc70f17c222410c2a153e62ae43b3704aa6738ca0750177294ef593fb460d3",
     "tests/recursor_fields.ndjson": "a9fad105637027f08aeb209bf496ae6341afe8dcaa644569bc1a47f39e18f73b",
     "tests/recursor_fields.rs": "f3f828ce336cf470a8cbbdbe7dca4b8cd34f776e3da1fae46dc822b1bbc11d94",

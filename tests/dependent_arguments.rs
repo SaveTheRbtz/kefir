@@ -51,6 +51,40 @@ fn dependent_argument_uses_the_checked_bound_variable() {
 }
 
 #[test]
+fn matching_indices_still_require_both_arguments_to_be_well_typed() {
+    // Under x y : D, use (fun _ : D => x) y as either index of
+    // combine x (elem x). Replacing y with D itself leaves the same
+    // beta result but makes the original index ill-typed.
+    let prefix = INPUT.split_once(r#"{"ie":14,"app""#).unwrap().0;
+    let suffix = r#"{"ie":14,"bvar":2}
+{"ie":15,"lam":{"binderInfo":"default","name":0,"type":2,"body":14}}
+{"ie":16,"app":{"fn":15,"arg":DISCARDED}}
+{"ie":17,"app":{"fn":13,"arg":FIRST}}
+{"ie":18,"app":{"fn":10,"arg":SECOND}}
+{"ie":19,"app":{"fn":17,"arg":18}}
+{"ie":20,"lam":{"binderInfo":"default","name":0,"type":2,"body":19}}
+{"ie":21,"lam":{"binderInfo":"default","name":0,"type":2,"body":20}}
+{"ie":22,"forallE":{"binderInfo":"default","name":0,"type":2,"body":3}}
+{"ie":23,"forallE":{"binderInfo":"default","name":0,"type":2,"body":22}}
+{"thm":{"all":[6],"levelParams":[],"name":6,"type":23,"value":21}}
+"#;
+    for (first, second) in [("16", "5"), ("5", "16"), ("16", "16")] {
+        let proof = suffix.replace("FIRST", first).replace("SECOND", second);
+        for (operand, expected) in [("4", Outcome::Accept), ("2", Outcome::Reject)] {
+            let input = format!("{prefix}{}", proof.replace("DISCARDED", operand));
+            let mut report = Vec::new();
+            let result = Run::new(false).check(&mut Cursor::new(input), &mut report);
+            assert_eq!(
+                result,
+                expected,
+                "indices ({first}, {second}), operand {operand}: {}",
+                String::from_utf8_lossy(&report)
+            );
+        }
+    }
+}
+
+#[test]
 fn a_suspended_type_can_be_forced_and_then_used_again() {
     // For x : D, let T := (fun A : Type => A) D. Both y and z use
     // that same application as their type. Checking y := x forces
