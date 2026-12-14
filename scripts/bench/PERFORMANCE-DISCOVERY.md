@@ -33,6 +33,31 @@ For example, use Reachability to stress repeated unfolding. Check the result ind
 
 Both recordings also show the largest shortage of runnable work in the opening seconds with CSLib and Mathlib busiest. The intervals account for 37.96 and 40.34 CPU-seconds of shortfall. Across each entire run, worker synchronization overlapped only 1.10 and 0.81 CPU-milliseconds of shortfall. For a new queue design, first show how it could relieve [that early shortage](PERFORMANCE-TIMELINE.md#find-the-gap-before-choosing-a-queue) or remove CPU work.
 
+## Could the change reach a minute?
+
+**Test both how much work remains and when it can begin.** On the [Intel control](evidence/discovery-round2-arena.csv) four fresh direct checks averaged 145.11 ± 2.35 s and 1,077.34 ± 3.63 CPU-s (95% Student intervals). Eight fully occupied logical CPUs allow 480 CPU-s. Even then, a proposal needs to save over 597 CPU-s at the mean. At the same utilization the allowance falls to about 445 CPU-s.
+
+Run the [Proofiler budget command](https://github.com/SaveTheRbtz/kefir-proofiler/tree/7f372df#could-faster-workers-meet-a-deadline) on each complete timeline. Start without a phase selection to model every worker dispatch. Then narrow the experiment.
+
+```sh
+python3 -B ../kefir-proofiler/proofiler.py budget target/proof-before/timeline.html \
+  --target 60 --factor 4 --phases Evaluate Compare Reduce Infer Kernel
+```
+
+Here is the [sensitivity to a fourfold speedup](evidence/worker-budget.csv) on the two recordings above. Each cell gives seconds for the earlier and later capture. The three columns describe overlapping constraints. The first two keep work outside the selected worker phases fixed. The last starts every export at time zero, keeps each team's relative delay to first dispatch and scales eligible work on each worker individually.
+
+| Worker work made 4× faster | Full occupancy | Same unused CPU time | Longest lane including launch |
+| --- | ---: | ---: | ---: |
+| Evaluation | 100.1 / 101.3 | 108.3 / 113.0 | 83.7 / 85.4 |
+| Also comparison and reduction | 85.8 / 86.6 | 93.9 / 98.3 | 76.0 / 78.1 |
+| Also inference | 63.0 / 63.8 | 71.2 / 75.5 | 64.7 / 66.5 |
+| Also the remaining Kernel phase | 50.2 / 51.2 | 58.3 / 62.9 | 57.6 / 59.3 |
+| All worker work | 43.5 / 44.2 | 51.7 / 55.9 | 53.3 / 55.1 |
+
+Mathlib's team started after 36.14 and 37.85 s. With launch unchanged, perfect distribution across CPUs still requires a 2.78× and 3.02× speedup of **all** its worker work. Even eliminating evaluation, comparison and reduction everywhere on the worker threads leaves 69.0 and 69.5 s at full occupancy. Prioritize a path that also changes inference and how the graph is built, then remeasure the launch delay and remaining gaps.
+
+These are scenarios. Only the last row uses dispatch durations alone. Other rows estimate each worker's eligible share from its exclusive sampled phase. Samples can miss inlined operations and both captures reported throttling. Keep overhead, lost sharing and memory pressure in the next experiment. The CSV retains the largest modeled time and highest required factor for each constraint. `both` marks a row selected by both criteria. `factor` selects on modeled time at 4× and `goal` on factor required for 60 s.
+
 ## Check a ranking
 
 From the repository root, replay the existing verified CSV receipts.

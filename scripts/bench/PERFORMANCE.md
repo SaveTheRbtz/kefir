@@ -55,6 +55,8 @@ Across those same runs, the eight logical CPUs supplied 7.39 busy CPU equivalent
 
 For a proposed rewrite, budget for the code it will still call. If other service stays fixed and a new engine speeds a fraction `f` of current proof-check CPU service `S` by a factor `k`, its total demand is `U + S × (1 − f + f/k) + H`, where `U` is other service and `H` is new overhead. A minute on eight CPUs allows 480 CPU-seconds. In two full diagnostic runs, even doubling the speed of *every completed proof check* would still require 82.70 and 84.17 elapsed seconds at full occupancy (mean bound 83.43 s, 95% CI 74.10–92.77). A rewrite covering 80% of that service would need **5.72× and 6.11×** on the covered work with zero new overhead. Measure the union of delegated helper intervals on each thread before committing to that scope. [Per-workload proof service](evidence/arena-completed-service-by-workload.csv)
 
+Before implementing a large change, [check it against the time target](PERFORMANCE-DISCOVERY.md#could-the-change-reach-a-minute). A worker pool can fit the total CPU budget and still start too late to meet the deadline. State which costs and release times the change could move. Test the most favorable defensible case first.
+
 ## Test what the instrument can see
 
 **How much measurement error would change the decision?** Calculate the smallest bias that would move your estimate across the threshold. Compare it with a run that disables the observer. If the two are close, vary how you measure the work. Sampling twice as often still pays the same cost to mark each function entry. [A rewrite near its CPU budget](PERFORMANCE-STUDIES.md#how-expensive-could-the-measuring-instrument-be)

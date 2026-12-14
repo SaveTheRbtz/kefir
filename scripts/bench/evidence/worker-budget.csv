@@ -1,0 +1,48 @@
+capture,scope,limiting,constraint,export,thread,delay_s,fixed_s,eligible_s,required_factor,modeled_s,unsampled_worker_cpu_s
+previous,all,both,capacity,,,0.0,12.669194,123.469636,2.6087,43.536603,
+previous,all,both,same gaps,,,8.184221,12.669194,123.469636,3.154,51.720824,
+previous,all,both,fixed lane,mathlib,552,36.141257,0.0,68.498701,2.871,53.265932,
+previous,all,both,late teams,mathlib,,36.141257,0.0,66.317935,2.7796,52.720741,
+previous,eval,both,capacity,,,0.0,88.116584,48.022246,impossible,100.122146,0.0
+previous,eval,both,same gaps,,,8.184221,88.116584,48.022246,impossible,108.306366,0.0
+previous,eval,factor,fixed lane,mathlib,555,36.141257,40.771442,27.137973,impossible,83.697192,0.0
+previous,eval,goal,fixed lane,mathlib,548,36.141257,36.97609,25.765058,impossible,79.558612,0.0
+previous,eval,factor,late teams,std,,4.202293,73.390829,46.550249,impossible,89.230685,0.0
+previous,eval,goal,late teams,mathlib,,36.141257,39.647622,26.670313,impossible,82.456458,0.0
+previous,eval-conv,both,capacity,,,0.0,68.96162,67.177211,impossible,85.755922,0.0
+previous,eval-conv,both,same gaps,,,8.184221,68.96162,67.177211,impossible,93.940143,0.0
+previous,eval-conv,factor,fixed lane,mathlib,549,36.141257,30.650704,36.860503,impossible,76.007086,0.0
+previous,eval-conv,goal,fixed lane,mathlib,548,36.141257,28.812538,33.92861,impossible,73.435947,0.0
+previous,eval-conv,factor,late teams,cedar,,7.443967,52.662322,62.755605,impossible,75.795191,0.0
+previous,eval-conv,goal,late teams,mathlib,,36.141257,29.816817,36.501118,impossible,75.083354,0.0
+previous,eval-conv-infer,both,capacity,,,0.0,38.589665,97.549165,4.5562,62.976957,0.0
+previous,eval-conv-infer,both,same gaps,,,8.184221,38.589665,97.549165,7.3755,71.161177,0.0
+previous,eval-conv-infer,both,fixed lane,mathlib,549,36.141257,15.587865,51.923342,6.2779,64.709958,0.0
+previous,eval-conv-infer,both,late teams,mathlib,,36.141257,14.335682,51.982253,5.4586,63.472502,0.0
+previous,kernel,both,capacity,,,0.0,21.499899,114.638932,2.9776,50.159631,0.0
+previous,kernel,both,same gaps,,,8.184221,21.499899,114.638932,3.7815,58.343852,0.0
+previous,kernel,both,fixed lane,mathlib,552,36.141257,5.741965,62.756736,3.464,57.572406,0.0
+previous,kernel,both,late teams,mathlib,,36.141257,5.371139,60.946796,3.2966,56.749095,0.0
+fresh,all,both,capacity,,,0.0,13.058259,124.638212,2.6552,44.217812,
+fresh,all,both,same gaps,,,11.696998,13.058259,124.638212,3.5364,55.91481,
+fresh,all,both,fixed lane,mathlib,552,37.846158,0.0,68.967116,3.1131,55.087937,
+fresh,all,both,late teams,mathlib,,37.846158,0.0,66.808078,3.0156,54.548178,
+fresh,eval,both,capacity,,,0.0,89.138501,48.55797,impossible,101.277993,0.0
+fresh,eval,both,same gaps,,,11.696998,89.138501,48.55797,impossible,112.974992,0.0
+fresh,eval,factor,fixed lane,mathlib,555,37.846158,40.718003,27.43767,impossible,85.423579,0.0
+fresh,eval,goal,fixed lane,mathlib,548,37.846158,37.736671,25.452664,impossible,81.945995,0.0
+fresh,eval,factor,late teams,cedar,,7.766614,71.065644,45.219907,impossible,90.137234,0.0
+fresh,eval,goal,late teams,mathlib,,37.846158,39.905525,26.902553,impossible,84.477321,0.0
+fresh,eval-conv,both,capacity,,,0.0,69.531283,68.165188,impossible,86.57258,0.0
+fresh,eval-conv,both,same gaps,,,11.696998,69.531283,68.165188,impossible,98.269578,0.0
+fresh,eval-conv,factor,fixed lane,mathlib,553,37.846158,30.895746,37.321859,impossible,78.072369,0.0
+fresh,eval-conv,goal,fixed lane,mathlib,548,37.846158,28.536304,34.653031,impossible,75.04572,0.0
+fresh,eval-conv,both,late teams,mathlib,,37.846158,29.857481,36.950597,impossible,76.941289,0.0
+fresh,eval-conv-infer,both,capacity,,,0.0,39.176578,98.519892,4.7312,63.806552,0.0
+fresh,eval-conv-infer,both,same gaps,,,11.696998,39.176578,98.519892,10.795,75.50355,0.0
+fresh,eval-conv-infer,both,fixed lane,mathlib,552,37.846158,15.170262,53.796854,7.7033,66.465634,0.0
+fresh,eval-conv-infer,both,late teams,mathlib,,37.846158,14.384786,52.423292,6.7477,65.336767,0.0
+fresh,kernel,both,capacity,,,0.0,22.395239,115.301231,3.0661,51.220547,0.0
+fresh,kernel,both,same gaps,,,11.696998,22.395239,115.301231,4.4505,62.917546,0.0
+fresh,kernel,both,fixed lane,mathlib,552,37.846158,5.632523,63.334593,3.8335,59.312329,0.0
+fresh,kernel,both,late teams,mathlib,,37.846158,5.446445,61.361633,3.6727,58.633012,0.0
