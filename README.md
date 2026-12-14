@@ -26,8 +26,8 @@ Ryzen 9 5900X on Windows, PGO and fat LTO. Each workload lists fork `1f97d53` th
 | ERH | 0d6f6db | accept | 4 | 6.0 ± 0.1 | 0.169 ± <0.001 | 4.17 ± 0.02 | 1.05 ± 0.04 |
 | abc | 1f97d53 | accept | 4 | 31.6 ± 0.2 | 0.220 ± <0.001 | 0.33 ± <0.01 | 0.18 ± <0.01 |
 | abc | 0d6f6db | accept | 4 | 3.8 ± 0.1 | 0.107 ± <0.001 | 3.43 ± 0.01 | 0.55 ± 0.06 |
-| Schanuel | 1f97d53 | pending | 0 | — | — | — | — |
-| Schanuel | 0d6f6db | pending | 0 | — | — | — | — |
+| Schanuel | 1f97d53 | accept | 4 | 72.7 ± 1.0 | 0.535 ± <0.001 | 1.11 ± <0.01 | 0.34 ± <0.01 |
+| Schanuel | 0d6f6db | accept | 4 | 8.8 ± 0.1 | 0.255 ± <0.001 | 6.83 ± 0.15 | 1.33 ± 0.06 |
 | Other math | 1f97d53 | 4/453 paired | 1 | 43.3 | 0.304 | 0.61 | 0.22 |
 | Other math | 0d6f6db | 4/453 paired | 1 | 4.7 | 0.134 | 3.71 | 0.88 |
 

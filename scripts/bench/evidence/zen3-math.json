@@ -57,6 +57,7 @@
     "ExtendedRiemannHypothesis": "496f3f5c8d6c1e6eabbbbdccc66b1eeece90d519477a00db25fe74515adb46ea",
     "HeckeArtin": "65330f4a561f611b2ae694fea647bb7bf1b84dab7fa06468d1b3395bf4acb100",
     "MinimalFourTermException": "3409ade6cf311d027b3e8dc30cf68ace6d9b7cf75837633b1c4947feff8fb679",
+    "Schanuel": "b79c97f7d5e9717965b87f8d491e9661642ddad8f9949be8b7815ecffeb54556",
     "SharpHigherABC": "7319fafff1c71f0941f6df58ef9e4051dedffd39264968b06f59304ede1b701a"
   },
   "bytes": {
@@ -65,6 +66,7 @@
     "ExtendedRiemannHypothesis": 1409299652,
     "HeckeArtin": 1367032329,
     "MinimalFourTermException": 1085715719,
+    "Schanuel": 2065143431,
     "SharpHigherABC": 1091662510
   },
   "trials": [
@@ -1178,6 +1180,410 @@
       "source": "907dbe8c9d2abff0eb243dfbd3a51a012adc3e3770b45921818150c985ae5251",
       "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
       "config": "ComparatorChallenges/MinimalFourTermException.json"
+    },
+    {
+      "utc": "2026-12-14T21:21:42.830290+00:00",
+      "seconds": 72.84157640000194,
+      "peak": 1194774528,
+      "sampled_peak": 980078592,
+      "median": 363286528,
+      "samples": 1457,
+      "period": 0.05,
+      "max_gap": 0.06406589999824064,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms"
+      ],
+      "resource_profile": "sha256:071e4734f38fcfc62fa4b35684892a3b7f0289453ea88a149c481f8409a05ecc",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "173156",
+        "accounting": {
+          "input_bytes": "2065143431",
+          "records": "37659973",
+          "work_charged": "31661120558348",
+          "peak_live_capacity_bytes": "1749923851"
+        }
+      },
+      "mismatches": [],
+      "instructions": 535292225666,
+      "switches": 22,
+      "threads": 5,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "Schanuel",
+      "input": "b79c97f7d5e9717965b87f8d491e9661642ddad8f9949be8b7815ecffeb54556",
+      "size": 2065143431,
+      "budget": 16,
+      "block": 0,
+      "revision": "1f97d53babb48aca46f3d17bd309da23c978d17e",
+      "binary": "3A9EA3C540BB965A59BE6E0AC93A06E2D9BB7041613BBBB202AC06D425817206",
+      "source": "77a893635d4a7b9486f5815debc6c8aca66f910746f710ec43af057f93eb60fb",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/Schanuel.json"
+    },
+    {
+      "utc": "2026-12-14T21:22:55.727459+00:00",
+      "seconds": 72.00460459999886,
+      "peak": 1192288256,
+      "sampled_peak": 780480512,
+      "median": 365936640.0,
+      "samples": 1440,
+      "period": 0.05,
+      "max_gap": 0.06404029999976046,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms"
+      ],
+      "resource_profile": "sha256:071e4734f38fcfc62fa4b35684892a3b7f0289453ea88a149c481f8409a05ecc",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "173156",
+        "accounting": {
+          "input_bytes": "2065143431",
+          "records": "37659973",
+          "work_charged": "31661120558348",
+          "peak_live_capacity_bytes": "1749923851"
+        }
+      },
+      "mismatches": [],
+      "instructions": 535769642331,
+      "switches": 28,
+      "threads": 5,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "Schanuel",
+      "input": "b79c97f7d5e9717965b87f8d491e9661642ddad8f9949be8b7815ecffeb54556",
+      "size": 2065143431,
+      "budget": 16,
+      "block": 1,
+      "revision": "1f97d53babb48aca46f3d17bd309da23c978d17e",
+      "binary": "3A9EA3C540BB965A59BE6E0AC93A06E2D9BB7041613BBBB202AC06D425817206",
+      "source": "77a893635d4a7b9486f5815debc6c8aca66f910746f710ec43af057f93eb60fb",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/Schanuel.json"
+    },
+    {
+      "utc": "2026-12-14T21:24:16.574294+00:00",
+      "seconds": 73.41684560000431,
+      "peak": 1194975232,
+      "sampled_peak": 1160175616,
+      "median": 365023232,
+      "samples": 1469,
+      "period": 0.05,
+      "max_gap": 0.06404930000280729,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms"
+      ],
+      "resource_profile": "sha256:071e4734f38fcfc62fa4b35684892a3b7f0289453ea88a149c481f8409a05ecc",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "173156",
+        "accounting": {
+          "input_bytes": "2065143431",
+          "records": "37659973",
+          "work_charged": "31661120558348",
+          "peak_live_capacity_bytes": "1749923851"
+        }
+      },
+      "mismatches": [],
+      "instructions": 535428429351,
+      "switches": 29,
+      "threads": 5,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "Schanuel",
+      "input": "b79c97f7d5e9717965b87f8d491e9661642ddad8f9949be8b7815ecffeb54556",
+      "size": 2065143431,
+      "budget": 16,
+      "block": 2,
+      "revision": "1f97d53babb48aca46f3d17bd309da23c978d17e",
+      "binary": "3A9EA3C540BB965A59BE6E0AC93A06E2D9BB7041613BBBB202AC06D425817206",
+      "source": "77a893635d4a7b9486f5815debc6c8aca66f910746f710ec43af057f93eb60fb",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/Schanuel.json"
+    },
+    {
+      "utc": "2026-12-14T21:25:47.805443+00:00",
+      "seconds": 72.33835479999834,
+      "peak": 1194684416,
+      "sampled_peak": 1188982784,
+      "median": 361631744,
+      "samples": 1447,
+      "period": 0.05,
+      "max_gap": 0.06407670000044163,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms"
+      ],
+      "resource_profile": "sha256:071e4734f38fcfc62fa4b35684892a3b7f0289453ea88a149c481f8409a05ecc",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "173156",
+        "accounting": {
+          "input_bytes": "2065143431",
+          "records": "37659973",
+          "work_charged": "31661120558348",
+          "peak_live_capacity_bytes": "1749923851"
+        }
+      },
+      "mismatches": [],
+      "instructions": 535073811858,
+      "switches": 25,
+      "threads": 5,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "Schanuel",
+      "input": "b79c97f7d5e9717965b87f8d491e9661642ddad8f9949be8b7815ecffeb54556",
+      "size": 2065143431,
+      "budget": 16,
+      "block": 3,
+      "revision": "1f97d53babb48aca46f3d17bd309da23c978d17e",
+      "binary": "3A9EA3C540BB965A59BE6E0AC93A06E2D9BB7041613BBBB202AC06D425817206",
+      "source": "77a893635d4a7b9486f5815debc6c8aca66f910746f710ec43af057f93eb60fb",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/Schanuel.json"
+    },
+    {
+      "utc": "2026-12-14T21:21:34.006730+00:00",
+      "seconds": 8.76739980000275,
+      "peak": 7462916096,
+      "sampled_peak": 7397072896,
+      "median": 1476929536.0,
+      "samples": 176,
+      "period": 0.05,
+      "max_gap": 0.07375529999990249,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--single-pass"
+      ],
+      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "173156",
+        "accounting": {
+          "input_bytes": "2065143431",
+          "records": "37659973",
+          "work_charged": "1629499496616",
+          "peak_live_capacity_bytes": "10449232416"
+        }
+      },
+      "mismatches": [],
+      "instructions": 254983975791,
+      "switches": 53728,
+      "threads": 29,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "Schanuel",
+      "input": "b79c97f7d5e9717965b87f8d491e9661642ddad8f9949be8b7815ecffeb54556",
+      "size": 2065143431,
+      "budget": 16,
+      "block": 0,
+      "revision": "0d6f6db47aae8e2c0563baeb70cf03c000e8a647",
+      "binary": "1BF0D42C66705B4C2ED459B943770EC77923B09D26520435A4FDE53C40E43AEB",
+      "source": "907dbe8c9d2abff0eb243dfbd3a51a012adc3e3770b45921818150c985ae5251",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/Schanuel.json"
+    },
+    {
+      "utc": "2026-12-14T21:24:07.788173+00:00",
+      "seconds": 8.72277700000268,
+      "peak": 7254757376,
+      "sampled_peak": 7210291200,
+      "median": 1391628288,
+      "samples": 175,
+      "period": 0.05,
+      "max_gap": 0.07540229999722214,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--single-pass"
+      ],
+      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "173156",
+        "accounting": {
+          "input_bytes": "2065143431",
+          "records": "37659973",
+          "work_charged": "1629499496616",
+          "peak_live_capacity_bytes": "10449232416"
+        }
+      },
+      "mismatches": [],
+      "instructions": 254719324761,
+      "switches": 21199,
+      "threads": 29,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "Schanuel",
+      "input": "b79c97f7d5e9717965b87f8d491e9661642ddad8f9949be8b7815ecffeb54556",
+      "size": 2065143431,
+      "budget": 16,
+      "block": 1,
+      "revision": "0d6f6db47aae8e2c0563baeb70cf03c000e8a647",
+      "binary": "1BF0D42C66705B4C2ED459B943770EC77923B09D26520435A4FDE53C40E43AEB",
+      "source": "907dbe8c9d2abff0eb243dfbd3a51a012adc3e3770b45921818150c985ae5251",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/Schanuel.json"
+    },
+    {
+      "utc": "2026-12-14T21:25:30.046797+00:00",
+      "seconds": 8.791448399999354,
+      "peak": 7342936064,
+      "sampled_peak": 7301120000,
+      "median": 1410291712.0,
+      "samples": 176,
+      "period": 0.05,
+      "max_gap": 0.07137510000029579,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--single-pass"
+      ],
+      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "173156",
+        "accounting": {
+          "input_bytes": "2065143431",
+          "records": "37659973",
+          "work_charged": "1629499496616",
+          "peak_live_capacity_bytes": "10449232416"
+        }
+      },
+      "mismatches": [],
+      "instructions": 254578264218,
+      "switches": 23051,
+      "threads": 29,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "Schanuel",
+      "input": "b79c97f7d5e9717965b87f8d491e9661642ddad8f9949be8b7815ecffeb54556",
+      "size": 2065143431,
+      "budget": 16,
+      "block": 2,
+      "revision": "0d6f6db47aae8e2c0563baeb70cf03c000e8a647",
+      "binary": "1BF0D42C66705B4C2ED459B943770EC77923B09D26520435A4FDE53C40E43AEB",
+      "source": "907dbe8c9d2abff0eb243dfbd3a51a012adc3e3770b45921818150c985ae5251",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/Schanuel.json"
+    },
+    {
+      "utc": "2026-12-14T21:25:38.894817+00:00",
+      "seconds": 8.854885599997942,
+      "peak": 7254130688,
+      "sampled_peak": 7224754176,
+      "median": 1441755136.0,
+      "samples": 178,
+      "period": 0.05,
+      "max_gap": 0.07103659999847878,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--single-pass"
+      ],
+      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "173156",
+        "accounting": {
+          "input_bytes": "2065143431",
+          "records": "37659973",
+          "work_charged": "1629499496616",
+          "peak_live_capacity_bytes": "10449232416"
+        }
+      },
+      "mismatches": [],
+      "instructions": 254742240564,
+      "switches": 22247,
+      "threads": 29,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "Schanuel",
+      "input": "b79c97f7d5e9717965b87f8d491e9661642ddad8f9949be8b7815ecffeb54556",
+      "size": 2065143431,
+      "budget": 16,
+      "block": 3,
+      "revision": "0d6f6db47aae8e2c0563baeb70cf03c000e8a647",
+      "binary": "1BF0D42C66705B4C2ED459B943770EC77923B09D26520435A4FDE53C40E43AEB",
+      "source": "907dbe8c9d2abff0eb243dfbd3a51a012adc3e3770b45921818150c985ae5251",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/Schanuel.json"
     },
     {
       "utc": "2026-12-14T21:18:48.371170+00:00",
