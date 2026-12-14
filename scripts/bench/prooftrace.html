@@ -90,7 +90,7 @@ async function start(){
   eventPicker.onchange=()=>draw();
   let lo=0,hi=d.duration,focus=-1,width,height,left,rows=[],anchor=null;
   let byGap=true;
-  const meta=d.source+"  /  "+d.binary.slice(0,12)+"  /  "+d.cases.length+" exports";
+  const meta=d.source+"  /  "+d.binary.slice(0,12)+"  /  "+d.cases.length+(d.cases.length===1?" export":" exports");
   $("meta").textContent=meta;
   $("note").textContent="Empty core lanes mean no selected checker was scheduled there. Other work can run in the gaps. Sibling lanes share a physical core. "+(
     d.source==="Linux perf" ?
@@ -98,6 +98,9 @@ async function start(){
     "Ready includes preemption and observed wakeups. Other waits include unknown sites and any dispatch latency without a recorded wakeup.");
   if(d.throttle_events)$("note").textContent+=" Perf reported "+d.throttle_events.toLocaleString()+
     " throttle events across the recording. Burst sampling may be biased. Check totals with separate counters.";
+  if(d.load_period&&d.load_period!==d.requested_load_period)
+    $("note").textContent+=" L3 sample period "+d.load_period.toLocaleString()+
+      " differs from the requested "+d.requested_load_period.toLocaleString()+".";
   if(d.shortfalls.length){
     const pane=$("shortfalls");
     label(pane,"p","Fewer running and visibly ready threads than logical CPUs · Ranked by missing CPU-seconds across the whole run. Each label names the busiest thread in the interval.");

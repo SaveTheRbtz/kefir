@@ -29,7 +29,11 @@ def record(directory, args):
             raise ValueError("L3 miss period must be positive")
         # A stack's innermost frame can point past the load. Request the
         # sample IP alone for this event, retaining stacks for switch-outs.
-        extra = ["-e", f"mem_load_retired.l3_miss/period={opt.l3_miss_period},call-graph=no/upp"]
+        # A vendor event alias can carry its own default period. Set the
+        # count explicitly too. The two software events set their periods
+        # locally, so this does not retune the clock or switch sampling.
+        extra = ["-e", f"mem_load_retired.l3_miss/period={opt.l3_miss_period},call-graph=no/upp",
+                 "-c", str(opt.l3_miss_period)]
     directory.mkdir(parents=True, exist_ok=False)
     (directory / "cores.json").write_text(json.dumps(topology()) + "\n")
     # Only the runner and descendants. A switch sample supplies a wait stack.

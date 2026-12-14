@@ -96,15 +96,22 @@ complete
 
     def test_precise_load_keeps_leaf_offset_separate_from_cpu_samples(self):
         load = """\
-      8/9       [000] 900.225000000: mem_load_retired.l3_miss/period=2053,call-graph=no/upp:   00000000000a0010 memcpy+0x10
+      8/9       [000] 900.225000000:   100007   mem_load_retired.l3_miss/period=2053,call-graph=no/upp:   00000000000a0010 memcpy+0x10
 """
         raw = self.raw.replace("      8/9       [000] 900.250", load+"      8/9       [000] 900.250")
+        raw = raw.replace(": cpu-clock/", ": 10000000  cpu-clock/").replace(
+            ": context-switches/", ": 1  context-switches/")
         stats = summarize(self.decode(raw.replace("::compare\n", "::compare+0x56\n")))
-        self.assertEqual(stats["load_period"], 2053)
+        self.assertEqual(stats["load_period"], 100007)
+        self.assertEqual(stats["requested_load_period"], 2053)
         self.assertEqual(stats["top_load_locations"], {"memcpy+0x10": 1})
         self.assertEqual(stats["top_sample_locations"], {"kefir::check::environment::kernel::defeq::compare": 1})
         with self.assertRaisesRegex(ValueError, "sampling period"):
             self.decode(raw.replace(load, load + load.replace("2053", "4093")))
+        with self.assertRaisesRegex(ValueError, "sampling period"):
+            self.decode(raw.replace(load, load + load.replace("100007", "4093")))
+        with self.assertRaisesRegex(ValueError, "sampling period"):
+            self.decode(raw.replace("100007", ""))
         with self.assertRaisesRegex(ValueError, "unrecognized load"):
             self.decode(raw.replace(",call-graph=no", ""))
 

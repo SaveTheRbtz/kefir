@@ -62,6 +62,7 @@ class Trace:
         self.functions = []
         self.load_samples = []
         self.load_period = None
+        self.requested_load_period = None
         self.throttles = None
         self.attempts = []
         self.details = {"": 0}
@@ -104,6 +105,7 @@ class Trace:
                     samples=sorted(self.samples), details=list(self.details),
                     functions=sorted(self.functions),
                     load_samples=sorted(self.load_samples), load_period=self.load_period,
+                    requested_load_period=self.requested_load_period,
                     throttle_events=self.throttles,
                     attempts=sorted(self.attempts))
 
@@ -194,11 +196,19 @@ def linux(trace, start, lines):
         if key not in trace.live:
             continue  # e.g. the Python child before exec
         i = trace.live[key]
+        # perf script prints the effective sample period separately from
+        # the requested event name. Switch and lifetime records have none.
+        period = None
+        if event[:1].isdigit():
+            count, event = event.split(None, 1)
+            period = int(count)
         if hit := LOAD.fullmatch(event):
-            period = int(hit[1])
-            if period <= 0 or trace.load_period not in (None, period):
+            requested = int(hit[1])
+            if (not requested or not period or trace.load_period not in (None, period)
+                    or trace.requested_load_period not in (None, requested)):
                 raise ValueError("inconsistent load sampling period")
             trace.load_period = period
+            trace.requested_load_period = requested
             # Use the sampled IP, including its offset. A stack frame
             # could point at the next instruction or a caller in Kefir.
             site = hit[2] or "[unknown]"
@@ -248,7 +258,7 @@ def read_linux(directory):
     trace = Trace(report, cores, "Linux perf")
     command = [
         "perf", "script", "--ns", "--show-switch-events", "--show-task-events",
-        "--show-lost-events", "--no-inline", "-F", "pid,tid,cpu,time,event,ip,sym,symoff",
+        "--show-lost-events", "--no-inline", "-F", "pid,tid,cpu,time,period,event,ip,sym,symoff",
         "-i", str(directory / "perf.data"),
     ]
     with subprocess.Popen(command, stdout=subprocess.PIPE, text=True, errors="replace") as proc:
@@ -487,6 +497,7 @@ def summarize(data, child_cpu=None, *, gap_slices=None):
         top_sample_locations=dict(locations.most_common(12)),
         top_functions=dict(Counter(data["details"][s[-1]] for s in data["functions"]).most_common(12)),
         load_period=data["load_period"],
+        requested_load_period=data["requested_load_period"],
         throttle_events=data["throttle_events"],
         load_samples=len(data["load_samples"]),
         top_load_locations=dict(Counter(data["details"][s[-1]]
