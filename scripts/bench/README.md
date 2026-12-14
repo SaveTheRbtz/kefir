@@ -715,7 +715,7 @@ to publish the completed NS series independently. Repeat with `arena` or
 `grh` as those results arrive. Each update keeps the other workloads and
 any arm without new data at their last measured revision. Import the whole
 snapshot from a given queue so blocks from separate builds stay separate.
-Use `--write` alone after recording a timeout.
+The snapshot includes timeouts. Import them with the same command for `grh`.
 Running the command without `--write` checks for stale generated text.
 
 The operator stopped the first GRH check of `376c695` after 12 h 21 min
@@ -723,6 +723,13 @@ and canceled its three repeats. Its timeout receipt bounds elapsed time
 between the last live sample and runner exit (44,462.87–44,464.23 s).
 Only the lower whole seconds appear in the table. No completed check,
 peak, median, or retired instruction count was available for this run.
+
+Each new GRH check has a **one-hour wall limit**. This excludes building,
+hashing the input and waiting for memory. The runner stops only that checker,
+closes the counter session and cancels the remaining repeats of that image.
+The other revision can still run. A timeout is a lower bound, never a verdict
+or a sample in a mean. The snapshot keeps earlier completed observations
+separate. The memory safety stop still interrupts the experiment.
 
 ### What to compare
 

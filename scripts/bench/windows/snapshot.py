@@ -8,7 +8,7 @@ def main():
                             **{k:v[2] for k, v in NATIVE.items()}),
                 bytes=dict(arena=sum(c["size"] for c in read(HERE/"cases.json")),
                            **{k:v[1] for k, v in NATIVE.items()}),
-                images={}, trials=[])
+                images={}, trials=[], timeouts=[])
     for name, spec in specs.items():
         exe, receipt = image(spec, name.startswith("original"))
         info = {field: receipt[field] for field in ("rust", "mode", "profile_sha256", "target",
@@ -20,6 +20,9 @@ def main():
             for path in sorted(HERE.glob(f"{task}-{spec['key']}-*.json")):
                 row = read(path)
                 require(row["binary"] == receipt["sha256"], path)
+                if row.get("status") == "timeout":
+                    data["timeouts"].append(row)
+                    continue
                 if row["report"]:
                     rep = row["report"]
                     row["report"] = {k:rep[k] for k in ("outcome","code","checked_declarations",

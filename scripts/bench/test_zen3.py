@@ -51,6 +51,43 @@ class ZenComparison(unittest.TestCase):
         with self.assertRaises(ValueError):
             zen3.merge(refreshed, incoming, "arena")
 
+    def test_timeout_snapshot_updates_only_its_arm(self):
+        data = fixture("grh")
+        data["bytes"] = {"grh": 123}
+        data["images"]["A"]["budget"] = 96
+        data["trials"][0].update(budget=96, matched=1, outcomes={"accept": 1},
+                                utc="2026-12-13T00:00:00+00:00",
+                                report={"outcome": "accept", "code": "checked",
+                                        "accounting": {"input_bytes": "123"}})
+        new = "b" * 40
+        incoming = deepcopy(data)
+        incoming.update(current=new, trials=[])
+        incoming["images"]["B"] = dict(incoming["images"]["A"], revision=new,
+                                      features=["short-graph-hash", "large-graph-cache"])
+        stop = dict(task="grh", status="timeout", exit_code=1, budget=96, block=0,
+                    input="hash", binary="B", source="test", revision=new,
+                    started="2026-12-13T01:00:00+00:00", last_sample="2026-12-13T02:00:00+00:00",
+                    runner_exit="2026-12-13T02:00:01+00:00")
+        incoming["timeouts"] = [stop]
+        result = zen3.merge(data, incoming, "grh")
+        self.assertEqual(result["trials"], data["trials"])
+        self.assertIn("GRH | bbbbbbb | timeout | 0 | ≥3,600", zen3.render(result))
+        self.assertEqual(zen3.merge(result, incoming, "grh"), result)
+        older = deepcopy(incoming)
+        older["timeouts"][0]["started"] = "2026-12-13T00:59:00+00:00"
+        with self.assertRaises(ValueError):
+            zen3.merge(result, older, "grh")
+
+        # A timeout after one completed run must leave only that run in the mean.
+        incoming["timeouts"] = [dict(stop, block=1)]
+        incoming["trials"] = [dict(data["trials"][0], revision=new, binary="B",
+                                    options=["--axiom-policy=allow-all-declared-axioms", "--single-pass"])]
+        result = zen3.merge(data, incoming, "grh")
+        self.assertIn("accept + timeout ≥3,600 s | 1 | 120.0", zen3.render(result))
+        incoming["trials"][0]["block"] = 2
+        with self.assertRaises(ValueError):
+            zen3.merge(data, incoming, "grh")
+
     def test_run_is_observation(self):
         data = fixture()
         self.assertIn("278/278 | 1 | 120.0 | 1.000 | 4.00 | 1.00 |", zen3.render(data))

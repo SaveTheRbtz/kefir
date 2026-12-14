@@ -16,6 +16,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 GIB = 1 << 30
 PERIOD = 0.05
+GRH_TIMEOUT = 60 * 60
 K32 = ct.WinDLL("kernel32", use_last_error=True)
 NATIVE = {
     "ns": ("navier-stokes-alpoge-buckmaster", 7856803652,
@@ -71,8 +72,16 @@ def resident(proc, *, peak=False):
     return m[1 if peak else 2]
 
 
+class CheckTimeout(Exception):
+    def __init__(self, last_sample, exit_code):
+        super().__init__("Checker exceeded its wall time limit")
+        self.last_sample = last_sample
+        self.exit_code = exit_code
+
+
 class Monitor:
-    def __init__(self):
+    def __init__(self, timeout=None):
+        self.timeout = timeout
         self.live = {}
         self.stopped = threading.Event()
         self.samples = []
@@ -113,7 +122,17 @@ class Monitor:
                 if self.error:
                     child.kill()
                     raise self.error
-                out, err = child.communicate()
+                try:
+                    out, err = child.communicate(timeout=self.timeout)
+                except subprocess.TimeoutExpired:
+                    last_sample = now()
+                    if child.poll() is None:
+                        child.kill()
+                        child.communicate()
+                        if self.error:
+                            raise self.error
+                        raise CheckTimeout(last_sample, child.returncode) from None
+                    out, err = child.communicate()
                 end = qpc()
                 high = resident(child, peak=True)
             finally:
@@ -194,7 +213,7 @@ def measure(task, cases, exe, original):
     options = ["--axiom-policy=allow-all-declared-axioms"]
     if task != "arena" and not original:
         options.append("--single-pass")
-    watcher = Monitor()
+    watcher = Monitor(GRH_TIMEOUT if task == "grh" else None)
     with subprocess.Popen([str(HERE / "instructions.exe")], stdin=-1, stdout=-1, text=True) as meter:
         require(meter.stdout.readline().strip() == "ready", "Cannot start instruction counters")
         def check(case, idle=False):
@@ -206,6 +225,13 @@ def measure(task, cases, exe, original):
         try:
             jobs, normal, idle = arena.run_files(cases, None, check)
             end = time.monotonic()
+        except CheckTimeout as stopped:
+            # Close the counter session without treating a partial run as a sample.
+            meter.communicate("", timeout=60)
+            if watcher.error:
+                raise watcher.error
+            return dict(status="timeout", started=when, last_sample=stopped.last_sample,
+                        runner_exit=now(), exit_code=stopped.exit_code, limit_s=GRH_TIMEOUT)
         finally:
             watcher.stopped.set()
             watcher.thread.join()
@@ -253,14 +279,19 @@ def main():
         images = {name: image(specs[name], name.startswith("original")) for name in names}
         print(now(), "checking inputs", task, flush=True)
         cases, digest = inputs(task)
+        stopped = set()
         for i, reverse in enumerate([False, True, True, False]):
             for name in names[::-1] if reverse else names:
+                if name in stopped:
+                    continue
                 spec = specs[name]
                 path = HERE / f"{task}-{spec['key']}-{i}.json"
                 if path.exists():
                     prev = read(path)
                     require(prev["input"] == digest and prev["source"] == spec["manifest"]
                             and prev["binary"] == images[name][1]["sha256"], "Conflicting result")
+                    if prev.get("status") == "timeout":
+                        stopped.add(name)
                     continue
                 exe, info = images[name]
                 while room() < (104 if task == "grh" else 40) * GIB:
@@ -270,6 +301,12 @@ def main():
                 result = measure(task, cases, exe, name.startswith("original"))
                 result.update(source=spec["manifest"], binary=info["sha256"], input=digest,
                               budget=budget, task=task, block=i, revision=spec["revision"])
+                if result.get("status") == "timeout":
+                    stopped.add(name)
+                    result["cancelled"] = 3 - i
+                    save(path, result)
+                    print(now(), path.name, "timeout", result["limit_s"], flush=True)
+                    continue
                 save(path, result)
                 print(now(), path.name, result["seconds"], result["instructions"], result["outcomes"],
                       result["mismatches"][:3], flush=True)

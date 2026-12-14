@@ -76,11 +76,14 @@ def groups(data):
               and re.fullmatch(r"[A-Fa-f0-9]{64}", binary["profile_sha256"]),
               "wrong codegen, target or profile")
         if i >= len(data["trials"]):
-            check(row["status"] == "timeout" and row["exit_code"] != 0
-                  and not trials[task, rev] and (task, rev) not in stops, "ambiguous timeout")
+            check(task == "grh" and row["status"] == "timeout" and row["exit_code"] != 0
+                  and (task, rev) not in stops, "ambiguous timeout")
             start, last, end = (datetime.fromisoformat(row[k])
                                 for k in ("started", "last_sample", "runner_exit"))
             check(start.tzinfo and start < last <= end, "invalid timeout interval")
+            check(all(t["binary"] == row["binary"] and t["block"] < row["block"]
+                      and datetime.fromisoformat(t["utc"]) < start
+                      for t in trials[task, rev]), "inconsistent trials before timeout")
             stops[task, rev] = int((last - start).total_seconds())
             continue
         check(row["period"] == 0.05, "mixed protocols")
@@ -120,7 +123,7 @@ def render(data):
     for task, label in TASKS.items():
         for rev in (FORK, revisions(data)[task]):
             rows = trials[task, rev]
-            if (task, rev) in stops:
+            if not rows and (task, rev) in stops:
                 elapsed = stops[task, rev]
                 lines.append(f"| {label} | {rev[:7]} | timeout | 0 | ≥{elapsed:,} | — | — | — |")
                 continue
@@ -133,6 +136,8 @@ def render(data):
                     states = {(r["report"]["outcome"], r["report"]["code"]) for r in rows}
                     check(len(states) == 1, "different final results")
                     result = states.pop()[0]
+                    if (task, rev) in stops:
+                        result += f" + timeout ≥{stops[task, rev]:,} s"
             else:
                 result = "pending"
             values = [interval([r[k] for r in rows], unit, digits)
@@ -151,21 +156,26 @@ def render(data):
 
 
 def merge(data, snapshot, task):
-    """Replace only the completed series in this workload's latest snapshot."""
+    """Replace only the arms reported in this workload's latest snapshot."""
     check(all(data[k][task] == snapshot[k][task] for k in ("inputs", "bytes")), "input changed")
     current = revisions(data).copy()
     incoming = revisions(snapshot)
-    fresh = [r for r in snapshot["trials"] if r["task"] == task]
+    trials = [r for r in snapshot["trials"] if r["task"] == task]
+    stops = [r for r in snapshot.get("timeouts", []) if r["task"] == task]
+    fresh = trials + stops
     check(fresh and all(r["revision"] in (FORK, incoming[task]) for r in fresh), "unexpected series")
     changed = {FORK if r["revision"] == FORK else current[task] for r in fresh}
 
     def replaced(row):
         return row["task"] == task and row["revision"] in changed
 
+    def start(r):
+        return datetime.fromisoformat(r["started"] if r.get("status") == "timeout" else r["utc"])
+
     for rev in changed:
-        before = {datetime.fromisoformat(r["utc"]) for r in data["trials"]
+        before = {start(r) for r in data["trials"] + data.get("timeouts", [])
                   if replaced(r) and r["revision"] == rev}
-        after = {datetime.fromisoformat(r["utc"]) for r in fresh
+        after = {start(r) for r in fresh
                  if (r["revision"] == FORK) == (rev == FORK)}
         check(not before or before <= after or min(after) > max(before), "stale snapshot")
     if current[task] in changed:
@@ -176,8 +186,8 @@ def merge(data, snapshot, task):
         image = snapshot["images"][key]
         check(images.setdefault(key, image) == image, "conflicting build receipts")
     result = dict(data, current=current, images=images,
-                  trials=[r for r in data["trials"] if not replaced(r)] + fresh,
-                  timeouts=[r for r in data.get("timeouts", []) if not replaced(r)])
+                  trials=[r for r in data["trials"] if not replaced(r)] + trials,
+                  timeouts=[r for r in data.get("timeouts", []) if not replaced(r)] + stops)
     render(result)
     return result
 
