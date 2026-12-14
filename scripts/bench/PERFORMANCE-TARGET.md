@@ -196,3 +196,67 @@ Even deleting all first-visit time alone leaves 68.6–68.8 s at full occupancy.
 | Free | 1.75–1.76× | 2.72–3.04× | 1.93–2.34× |
 
 At **5× on both**, the model gives 58.2–60.8 seconds with the recorded gaps. This is the broader scope of all open applications, including wide ones. A prototype that only speeds up repeated work still has to explain where it saves the cost of building and comparing the first result.
+
+## Would a compiled application be enough?
+
+**Only if it also accelerates conversion.** Use a compiler to specialize the recurring operations of applying a constant at a given arity. A program could know how to find and instantiate each Pi binder, test the arguments and compare the resulting types. Every use would still have to supply its own proof obligations, universe instance and substitutions. Measure the cost of building a program during the check. A match on the key below confers no typing authority.
+
+### Give time to just one call
+
+In [two full checks](evidence/architecture-calls-inputs.csv), instrument `infer_application` and `small_application` on entry. Follow the syntactic spine to its head, even past any closed prefix that ordinary inference could check separately. Count arguments. For a constant head, record how many times this worker previously saw the same name slot and arity in this export. Both operations contribute. The optimistic model lets a program compiled during one operation serve the other. Different universe instances, bindings and arguments can all select the same key.
+
+Assign each thread CPU sample to the **innermost** of these calls. A nested bound-headed application interrupts its caller's attribution even if it runs under an eligible constant. Separately track whether any nontrivial `defeq_with` comparison is active. Direct value identity returns before that marker. Count the intersection once. Some work assigned to a caller would still need to run in callees that don't set a marker. The estimate also credits failed attempts.
+
+Across 11 exports, 88 workers made **447,781,002 calls** in each run. Of those, 412,807,201 had a previously seen key. Summing distinct keys on each worker gives 3,237,731 possible programs. Even after 64 earlier visits, 380,976,408 calls qualify. That last group accounts for 74.73 ± 0.45% of sampled worker time. A visit measures an opportunity for specialization. It does not establish that execution would take the same path.
+
+Both runs checked all 278 inputs and reproduced every verdict and work and storage charge. At thread CPU periods of 1,700,033 and 2,270,041 ns, 2,772 of 720,688 and 5 of 538,502 ticks respectively were delivered late. Charge them at delivery. Exclude 52,873 and 39,535 ticks inside the observer's key construction and lookup. The ± values are 95% Student intervals across the two runs. Neither the timer nor these exclusions correct for changes to code layout and memory traffic.
+
+### What is left if it works?
+
+[Cross the two observations with both Proofiler timelines](evidence/architecture-calls-budget.csv). Reuse the [per-export calculation](#what-if-every-return-to-a-source-row-were-free) with no benefit outside the worker intervals. A repeated call has at least one earlier visit to its key. In the data, `plain1` excludes time inside comparisons, `warm1` includes comparisons under repeated calls, and `both1` also accelerates comparisons elsewhere. The numeric suffixes give the minimum number of previous visits. All times below are modeled seconds before any extra setup.
+
+| Work removed or accelerated | Worker time | All CPUs busy | Same unused CPU-seconds | Last lane with launch |
+| --- | ---: | ---: | ---: | ---: |
+| Conversion free | 55.44 ± 0.42% | 68.3–68.6 | 82.3–84.9 | 66.9–70.2 |
+| Free repeats outside conversion | 37.91 ± 0.22% | 90.2–90.4 | 104.2–106.7 | 80.6–83.9 |
+| Repeats including conversion under them, 5× | 87.01 ± 0.52% | 50.7–50.9 | 64.7–67.2 | 57.4–60.7 |
+| Repeats and all conversion, 5× | 93.34 ± 0.20% | 44.4–44.6 | 58.4–60.9 | 54.2–57.5 |
+| At least 16 earlier visits and all conversion, 5× | 90.50 ± 0.13% | 47.2–47.4 | 61.2–63.7 | 55.6–58.9 |
+| At least 64 earlier visits and all conversion, 5× | 88.14 ± 0.27% | 49.6–49.8 | 63.5–66.1 | 56.7–60.0 |
+
+### How much must comparison improve?
+
+Give the 37.91% outside conversion a fivefold improvement. [Solve for conversion alone](evidence/architecture-calls-split.csv) using [Proofiler’s `--split`](https://github.com/SaveTheRbtz/kefir-proofiler/tree/e3a68941c7e5dc5f67538e1c8e4dcf55cffb8773#how-much-faster-must-a-second-change-be). For each export write one CSV row with the header `export,fixed,eligible`. Let *a* be the fraction of ticks in repeated applications outside comparison and *c* the fraction in any comparison. Set `fixed` to 1 − *a* − *c* + *a*/5 and `eligible` to *c*. Fractions refer to the original time. Leave all other exports alone.
+
+```sh
+python3 ../kefir-proofiler/proofiler.py budget target/trace/timeline.html \
+  --target 60 --factor 5 --split split.csv
+```
+
+Conversion still needs **2.35–2.36×** even at full occupancy, **4.47–5.35×** with the same gaps, and **2.89–3.80×** to finish Mathlib's limiting lane. At 5× on both parts, divide the CPU time left before 60 seconds by the number of distinct keys. The range with the same gaps runs from a deficit of 2.20 µs per key to a surplus of 4.01 µs. A large JIT compilation per key would consume this margin quickly. Even a free program cannot make a slow comparison cheap.
+
+[Try a more specific key](evidence/architecture-calls-local.csv). Split by operation and include the exact outer syntax tag of each argument, packed into four bits. Assign no match beyond 32 arguments. On Init, the number of distinct keys grows from 110,376 to 273,659. On Std it grows from 182,269 to 441,292. With 64 earlier visits required, coverage on Init falls from 72.02 ± 2.99% to 57.49 ± 5.06%, and on Std from 69.64 ± 0.75% to 55.51 ± 1.97%. Few distinct programs and stable control flow are different requirements.
+
+These are separate diagnostics on the original Init and Std exports, with two pairs per case in opposite order. Even the coarser observer raised total CPU use on Init by 11.02% [10.61%, 11.43%] and on Std by 9.36% [6.79%, 11.98%]. Those are 95% Student intervals on paired log ratios. The figures above measure coverage in these observers. Use direct production runs to decide whether to ship a change.
+
+### Which designs did we try?
+
+The [native O2 screens](evidence/architecture-variants.csv) use two fresh pairs in opposite order per input, automatic proof workers, 24 codegen units, mimalloc, both graph features and no LTO. Each image ran on the exact same original export as its control. All verdicts and declaration counts matched. Keep changed work and memory charges visible. A probe that loses a shared identity can cost time or change which proof fits a budget. The table gives paired percentage changes and 95% Student intervals on log ratios. Counter coverage was at least 95%. L2 fills measure cache traffic at one level. Memory in the last column is the deterministic change in peak managed capacity, in percent.
+
+| Experiment on Init | User instructions | L2 fills | Wall time | Managed peak |
+| --- | ---: | ---: | ---: | ---: |
+| `joined/fused` | −1.36 [−1.36, −1.35] | +1.77 [+0.82, +2.73] | +1.87 [−4.72, +8.92] | −0.57 |
+| `unified/united` | −0.37 [−0.37, −0.37] | +2.38 [−0.57, +5.41] | +3.45 [−10.68, +19.82] | −7.13 |
+| `acyclic/both` | +0.05 [+0.03, +0.07] | −6.89 [−12.11, −1.36] | −0.20 [−13.55, +15.20] | −6.91 |
+| `stable/bank` | +7.13 [+7.12, +7.15] | −4.83 [−9.18, −0.28] | +1.02 [−10.13, +13.55] | +4.50 |
+| `stable/fused` | +8.69 [+8.65, +8.73] | −6.88 [−17.24, +4.79] | +3.61 [−55.02, +138.68] | −0.94 |
+| `micro/suspend` | +3.10 [+3.09, +3.11] | +4.23 [−0.30, +8.97] | +1.91 [−34.08, +57.54] | +0.76 |
+| `micro/zipper` | +8.94 [+8.93, +8.96] | +4.44 [+0.79, +8.21] | +1.79 [−7.66, +12.19] | −0.39 |
+| `micro/fusion` | +9.53 [+9.48, +9.57] | +2.84 [−10.20, +17.76] | +6.40 [−1.85, +15.36] | −0.45 |
+
+* **Skip memoization on a single edge.** Mark an application when the decoder sees it as an argument. Invalidate the hint on a second edge or any other parent position. Use two otherwise unused binder bits and remove them from the logical descriptor. In a [separate diagnostic](evidence/architecture-fanout.csv), only 5.57% of checked inference requests for these open applications hit on Init, against 62.39% for other open applications. Std gave 4.90% against 58.63%. The hinted inference misses enclosed 77.66 ± 0.66% and 71.62 ± 0.05% of worker samples. Much of this time belongs to the children. Ordinary evaluation of those same candidates also had 22.37% and 16.77% hits respectively. Skipping both stores (`acyclic/both`) lost some sharing and changed work charges.
+* **Pass the computed operands on.** Reuse the last completed short inference's known operands in evaluation only when both source children, the raw caller and the instance agree (`joined/fused`). Re-enter ordinary demand for missing values. This also avoids redundant node loads. On Std it saved 1.17% [1.16%, 1.18%] of instructions. Putting a checked type and evaluation in independent fields of one exact table (`unified/united`) reduced Std's charged peak by 5.87%, but measured peak RSS rose by 12.25% [2.46%, 22.98%].
+* **Share an immutable frame.** Give a beta or Pi application a bank of slots. Refer to the same slots through stable prefixes under nested calls (`stable/bank`). Use the single-edge hint to issue an executable call against those slots, keeping source operands for first demand (`stable/fused`). In a [separate count](evidence/architecture-frames.csv) on Init, 411,057 slots could serve both a prefix and the program. Compare this with 9,677,543 checked Pi arguments. On Std the corresponding counts were 604,155 and 16,149,608. These ratios describe call volume.
+* **Compare before constructing.** Keep the final type suspended (`micro/suspend`), compare its source with the substituted expected type (`micro/zipper`), or keep the recipe inside the inference entry (`micro/fusion`). Preserve the obligation to synthesize an intrinsic type. A missed shortcut must continue ordinary checking. Review found that the last two prototypes indexed a leaf probe differently from its writer for some universe instances. Full tags prevented false hits, but the measurements include avoidable misses. No estimate is available for the corrected implementation.
+
+Other rows in the raw data cover packed spines and disjoint suspension IDs (`machine`), flat telescope substitutions (`blocks`), reverse indices on the values themselves (`linear`), separately growing subtables of exact memo entries (`columns`) and grouping replaceable entries by nearby value IDs (`tiles`). None establishes the large reduction in end-to-end service the minute requires. These screens cannot rule out small wall-time gains or predict a different design with the same aim.
