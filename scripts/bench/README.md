@@ -732,7 +732,8 @@ between the last live sample and runner exit (44,462.87–44,464.23 s).
 Only the lower whole seconds appear in the table. No completed check,
 peak, median, or retired instruction count was available for this run.
 
-Each new GRH check has a **one-hour wall limit**. This excludes building,
+Each new GRH check has a **two-hour wall limit**. Earlier runs retain their
+recorded time limits. The limit excludes building,
 hashing the input and waiting for memory. The runner stops only that checker,
 closes the counter session and cancels the remaining repeats of that image.
 The other revision can still run. A timeout is a lower bound, never a verdict

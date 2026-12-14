@@ -16,7 +16,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 GIB = 1 << 30
 PERIOD = 0.05
-GRH_TIMEOUT = 60 * 60
+GRH_TIMEOUT = 2 * 60 * 60
 K32 = ct.WinDLL("kernel32", use_last_error=True)
 NATIVE = {
     "ns": ("navier-stokes-alpoge-buckmaster", 7856803652,

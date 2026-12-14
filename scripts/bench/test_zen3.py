@@ -72,6 +72,10 @@ class ZenComparison(unittest.TestCase):
         result = zen3.merge(data, incoming, "grh")
         self.assertEqual(result["trials"], data["trials"])
         self.assertIn("GRH | bbbbbbb | timeout | 0 | ≥3,600", zen3.render(result))
+        longer = dict(stop, last_sample="2026-12-13T03:00:00+00:00",
+                      runner_exit="2026-12-13T03:00:01+00:00", limit_s=7200)
+        refreshed = zen3.merge(data, dict(incoming, timeouts=[longer]), "grh")
+        self.assertIn("GRH | bbbbbbb | timeout | 0 | ≥7,200", zen3.render(refreshed))
         self.assertEqual(zen3.merge(result, incoming, "grh"), result)
         older = deepcopy(incoming)
         older["timeouts"][0]["started"] = "2026-12-13T00:59:00+00:00"
