@@ -1,0 +1,21 @@
+{
+  "target": "evaluation and result layout",
+  "yardstick": "O2 theta-stack-1 reciprocal Init user cycles x 1e12, two PMU pairs + controls",
+  "scores": [
+    {
+      "state": "53a8a15c5d00386934f804238aea52005e27ad29e4be12511ec8ea90e047052b",
+      "image": "3a5036d0d2dbd1faeb77f9df2b36c178b4adee5d5aa53540ef4bc11874ee06f2",
+      "score": 19.442407458689413,
+      "correct": true,
+      "seconds": 8.8269256768981
+    },
+    {
+      "state": "bd0dc2d47a091de9f4f333dacf8cb64a1b2676595e8eaca03703339bfb55c4af",
+      "image": "c01bf73a2549945feb4e586ff3c303e895e6a900d4b7cbf11edf9e25a54d0866",
+      "score": 19.726468157012118,
+      "correct": true,
+      "seconds": 8.374875706038438
+    }
+  ],
+  "context": "i5-10210U/8lp/rust-native-fat-lto-synthetic-pgo-mimalloc/278-direct/duo2-discover"
+}

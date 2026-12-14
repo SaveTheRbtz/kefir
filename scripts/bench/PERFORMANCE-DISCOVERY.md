@@ -159,3 +159,71 @@ python3 -B scripts/bench/fidelity.py scripts/bench/evidence/discovery-full.json 
 Each state key hashes the sorted JSON map of paths to file digests for the Rust sources, Cargo files, build script and toolchain file. The score is 10¹² divided by the geometric mean of instructions across the four Init and Std checks per image. Its measured cost includes those executions. Compilation, synthetic training and the separate fixture suite are excluded. We recomputed the ranking after each direct report. One full run took 6.92 times as long as measuring the quick score. The final noise bound required a separation of 2.16%. The two states contributed zero resolved pairs. We still cannot tell whether the quick test ranks full timings correctly.
 
 **Keep the current checker.** The instruction saving persisted, but neither total service nor elapsed time had a clear improvement. Memory traffic is too noisy to identify the cause. At the control’s service cost and perfect occupancy, eight logical CPUs would still need 134.36 seconds [134.14, 134.58]. Seek an operation shared by multiple proof paths that can eliminate substantial work before spending another full comparison on dispatch.
+
+## Second search on the Intel host
+
+**Compare the two edits directly when quick tests disagree.** A fixed reference executable scored differently across blocks. That difference was large enough to change which edit we would try next. We used a fresh head-to-head comparison to challenge both predictions and kept the original choice for full Arena.
+
+Six workers started from the same [source](https://github.com/SaveTheRbtz/kefir/commit/6d19e010a13aed47ae6dfdcb2deda22c601f7653) in two waves of three. Each picked a target, estimated its scope from Proofiler, proposed a competing explanation and wrote a cheap scoring program. The first three chose related callers. Measuring their [overlap](#choose-a-second-workload) let us divide the experiments by the operations they might remove. After those attempts, new workers explored comparison, return conventions and interning. All used the same native O2 control with LTO off. The measurement lock covered one test block at a time.
+
+**Check which binary actually ran.** In one debug test pass, Cargo reused the preceding worker’s test executable in a shared target directory. We discarded that pass. Fresh target directories with native code generation ran 72 tests for the evaluator and 76 for the index. Both passed. The timed production builds had separate fresh directories from the start. For [all 40 images](evidence/discovery-round2-identities.csv), including diagnostics, we recomputed the expected build identity from the source file digests, release inventory, specification and the control’s build settings and compared it with the checker report. All matched. Preserve the executable digest separately. The build identity alone cannot tell two optimization levels apart.
+
+Read the [short trials](evidence/discovery-round2-screens.csv) within a worker, trial and block. The six searches covered 26 distinct edits to the control in 43 comparisons (170 timed arms). The reduction and equality workers combined multiple checks per arm, leaving their run IDs empty. Each arm's score and cost repeat across its rows. Count each score’s cost once. Comparison and return trials include the extra correctness controls in that cost. For the others, count the listed test workloads. Waiting for the machine, compiling and checking file digests are separate. Some rows cover a whole export and others a prefix ending at a complete declaration. The two prefixes span 67,107,782 bytes for reduction and 25,147,064 bytes for comparison. The intervals below are 95% Student intervals on paired log ratios. With two pairs the interval has just one degree of freedom. The `oldret` retention control ran a single pair. These are exploratory results after selection.
+
+| Operation and quick score | Observation | Change in instructions, two pairs |
+| --- | --- | ---: |
+| Reduction rules, inverse CPU time | Carrying demand counts across declarations bought 42,466 extra hits on a Mathlib prefix. 32,113 were already cheap projections. Counting by level instance (`exact32`) raised managed peak 1.47%. | −0.166% [−0.177%, −0.154%] for `exact32` |
+| Binding walks, inverse CPU time | A link to the fourth ancestor could skip 79,038,711 of 153,211,418 edges on Init. The larger rows cost 40 MiB at peak. | −0.392% [−0.407%, −0.376%] |
+| Application plans, inverse CPU time | 1,932,420 hits in 7,897,973 attempts on Init. The hit still had to prepare the arguments. | +0.253% [+0.235%, +0.270%] |
+| Equality of reduced pairs, inverse instructions | The best of four attempts retired more instructions on both the short test and a separate grind case. | +0.021% [+0.019%, +0.024%] and +0.528% [+0.449%, +0.607%] |
+
+A second application change illustrates the value of a different input. Reusing closure values identified by three or four untyped bindings saved 0.329% [0.303%, 0.356%] of Init instructions. On Std the saving shrank to 0.079% [0.071%, 0.086%]. We sent two independent candidates to production builds, one for instruction count and one for memory.
+
+### Does a quick test choose the right variant?
+
+The evaluator worker tried five changes. The leading score on Init was `splitword`, which handled bound variables directly, moved the nonleaf and leaf miss paths out of line and set a 32-bit representation on the private resource error. A second variant, `decision`, also changed how comparison returns a Boolean. We measured user cycles with hardware counters in AB and BA order. The score was 10¹² divided by median cycles, with a correctness gate.
+
+| Init trial | Control score | Candidate score | Candidate cycles vs adjacent control |
+| --- | ---: | ---: | ---: |
+| `splitword` | 19.442 | 19.726 | −1.44% [−2.87%, +0.01%] |
+| `decision` | 19.025 | 19.394 | −1.90% [−2.04%, −1.77%] |
+
+Absolute scores predict that `decision` costs 1.71% more cycles. Relative to the neighboring control in each block, the prediction is 0.47% fewer cycles. The extra references cost 17.09 seconds on top of 16.34 seconds to score the two candidates. Neither prediction came from running the two variants together.
+
+Freeze both predictions. Run the candidates [head-to-head](evidence/discovery-round2-heads.csv) on three unseen exports, `perf/magma-string-pair-n9`, `perf/grind-ring-5` and `perf/short-circuit-and-bad`. Alternate counter and ordinary runs with four balanced pairs of each kind. All 48 reports matched with identical charges, including 16 rejections. Cycles changed by −0.62% [−2.83%, +1.65%] and ordinary wall time by −1.95% [−6.41%, +2.73%]. Instructions fell 0.191% [0.182%, 0.201%]. **Neither ranking was confirmed.** The comparison took 13.87 seconds after a 449-second queue. Both candidates were already built. Putting them in the same block cost less than measuring the adjacent references here.
+
+Use that observation when several workers test related changes. If their top two edits switch places when divided by the same reference measured at different times, run both edits together in reversed orders on a reserved input. Set the comparison and its stopping rule before seeing the outcome. Record the scores that triggered it. Keep them frozen even when the new test points elsewhere. If either the mechanism or the input mix has changed, version the next test separately.
+
+### Follow the chosen edit to production
+
+The original `splitword` choice stayed fixed. Its O2 instruction saving on Init was 1.524% [1.521%, 1.526%] and on Std was 1.382% [1.380%, 1.384%]. Retired stores rose on both. The initial explanation, that a smaller stack frame would cut stores, failed on these builds. An isolated compiler probe instead showed a change in how Rust returned a value ID or error. The same eight bytes passed as a pair of 32-bit values. The control passed one 64-bit value. The analogous Boolean result grew from two to eight bytes. The linked production code also changed which functions were inlined. A smaller individual symbol cannot establish a smaller call stack.
+
+Both native O3 images used fat LTO, independent synthetic PGO training, automatic workers, the same graph features and tuned mimalloc as the [first full check](#check-the-end-to-end-result). They matched 354 differential cases, 310 policy checks and six CLI controls per build. Generated chains at depths 8,192 and 32,768 agreed on both acceptance and rejection. Both declined at 65,540. These tests do not exercise every physical stack limit or compiler target.
+
+[Two counter pairs per export](evidence/discovery-round2-probe.csv) show the instruction reduction survived optimization. Init saved 2.112% [2.084%, 2.140%] and Std saved 1.859% [1.846%, 1.872%]. On this build Std stores fell 0.507% [0.504%, 0.509%] while undelivered micro-ops rose 2.12% [1.19%, 3.07%]. The [full counter pairs](evidence/discovery-round2-transfer.csv) show savings across the five largest libraries, from 1.33% on `navier-stokes-euler` to 2.07% on Cedar. Branch misses on Arena rose 1.29% [0.98%, 1.61%]. These observations leave several possible causes of the elapsed result.
+
+Use [12 fresh full runs](evidence/discovery-round2-arena.csv) in the same design as before. All 162 acceptances and 116 rejections, per-export work charges and managed peaks matched in every run. Counter coverage was 100%. [Host readings](evidence/discovery-round2-host.csv) and RSS samples are separate from charged capacity.
+
+| Full Arena | Control | Evaluator edit | Paired change [95% CI] |
+| --- | ---: | ---: | ---: |
+| Wall (s) | 145.11 | 143.33 | −1.23% [−3.12%, +0.71%] |
+| CPU (s) | 1077.34 | 1070.15 | −0.67% [−1.16%, −0.17%] |
+| User instructions (billions) | 1640.542 | 1612.926 | −1.6833% [−1.6931%, −1.6735%] |
+| L2 fills (billions) | 60.60 | 59.63 | −1.61% [−4.08%, +0.93%] |
+| Retired loads missing L3 (millions) | 3330.33 | 3306.87 | −0.70% [−4.02%, +2.73%] |
+| IMC reads (GiB) | 1358.8 | 1345.0 | −1.01% [−10.98%, +10.07%] |
+| IMC writes (GiB) | 421.1 | 417.0 | −0.96% [−8.49%, +7.18%] |
+| Peak RSS (GiB) | 10.041 | 10.071 | +0.34% [−7.39%, +8.70%] |
+| Median RSS (GiB) | 7.050 | 7.095 | +0.64% [−1.74%, +3.07%] |
+
+Replay each decision for the worker’s O2 cycles and the production build’s Init and Std instructions. The reference is direct full time. Keep both scores frozen.
+
+```sh
+cd scripts/bench/evidence
+python3 -B ../fidelity.py --history discovery-round2-full.json \
+  discovery-round2-worker.json discovery-round2-proxy.json
+```
+
+One full run cost 16.75 times as much as the worker score and 7.37 times as much as the production score. Both rankings remain **untested**. The required separation was 2.84%. Two states produced no resolved pair. A paired confidence interval answers a different question. CPU service fell, all four wall observations favored the candidate and the wall interval still includes zero.
+
+**Repeat once on new builds.** Train both images again in reversed build order, checking the same Rust source identities. Run four direct pairs in AB, BA, BA, AB order. Repeat the hardware counters if the executable digests change. Keep these results separate and also report all eight pairs. Require both wall estimates to favor the edit and the pooled two-sided 97.5% interval to exclude zero. Splitting the 5% error allowance over two looks covers the decision to check again on this edit. It does not cover selecting the edit in the first place. Recheck correctness, memory and other supported targets before integration.
