@@ -2,6 +2,8 @@
 
 **A candidate has to remove more than half the CPU work.** On the i5-10210U, all 278 fresh checks at `2c73254` took [146.22 ± 2.86 s and 1,074.11 ± 3.72 CPU-s](PERFORMANCE-PARALLEL.md#does-this-affect-the-full-intel-check). Four order-balanced direct pairs against `63502e2` do not resolve a change in wall time. Eight logical CPUs at full occupancy allow 480 CPU-s in a minute. At the observed occupancy the allowance is about 441 CPU-s. Reaching either target also requires getting the last large job started in time.
 
+**Which experiment next?** Test one representation for whole dependent applications, including their types, suspended arguments and comparisons. At unchanged idle time, a [fivefold speedup would need to cover about 89% of worker CPU](#what-would-justify-replacing-the-evaluator). This is a threshold an implementation has to beat. There is no measured fivefold improvement.
+
 Use [Proofiler](README.md#proof-timelines) to find what can disappear together. Recheck the arithmetic on a complete capture whenever the algorithm, service rate or start times change. Large percentages from overlapping call paths cannot be added. The [phase experiment](PERFORMANCE-DISCOVERY.md#which-parts-need-to-get-faster-together) shows why making conversion free still misses the deadline.
 
 ## Can the same work just run faster?
@@ -81,3 +83,47 @@ Feed the remaining CPU fraction per export to [Proofiler budget](https://github.
 | Accelerate the costliest 25% by 4× | 58.8–58.9 | 72.7–75.3 | 62.8–66.1 |
 
 In the scenarios CSV, `free` deletes all repeated names, `minimum` pays the cheapest and `ordered` pays the first in descending job-count order. Their speed factor applies to all remaining workers. For `cpu` and `work`, the suffix is the percentage selected and speed applies only to those jobs. Distribution across workers, dependencies and cache effects can change. Keep the original independent checks as the acceptance test.
+
+## Can one representation serve checking, evaluation and comparison?
+
+Test a different unit of work. Give a block of applications its function, ordered arguments and **just the typed bindings each child uses**. Pass these views through inference, suspended substitutions and comparison without constructing a new dictionary at each transition. Distinguish the type of an argument from its unforced value. Preserve exact source and universe identity, premise order, scope, checkedness and the original work and memory limits. A projection can locate a variable. It cannot certify a judgment or decide that a discarded argument needs no type check.
+
+[McBride's co-de-Bruijn terms](https://arxiv.org/abs/1807.04085) illustrate pruning scopes near the root. [Abel and Kraus, p. 10](https://arxiv.org/pdf/1111.0085#page=10) found nearly equal elapsed times for ordered lists and ordinary closures on their full proof input. A compact environment alone offers little reason to expect the required speedup.
+
+### What does it cost to prepare the views?
+
+Use the [original row's binding mask](../../src/syntax/expressions.rs) after the input graph freezes. Number the set bits of the parent in order. Each child selects positions in that tuple. Shift the body's mask right by one under a binder and retain the new variable separately if bit zero was set. Keep domains and let values in the old context. Parent and child masks are already available, so independent chunks can be processed concurrently. Never treat a missing mask as an empty one.
+
+[Four pairs per input](evidence/architecture-setup.csv) switched the pass off (A) and on (B) in the same native O2 image. Each B built two 32-bit selections per source row plus one extra word per let. A separate inverse check reconstructed the child masks and checked the parent unions. The plan was then dropped. Setup includes allocation, worker launch, fill and release, excluding the inverse check. All original reports matched byte for byte within each comparison. The diagnostic paid for its storage separately. A production implementation would have to fit in the same managed budget as checking.
+
+| Original input | App, lambda, Pi and let rows with short masks | Extra payload | Setup wall (ms) | Setup CPU (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Init | 5,902,855 / 6,074,219 | 46.87 MiB | 23.98 ± 1.40 | 147.06 ± 2.83 |
+| Std | 9,235,510 / 9,814,309 | 75.83 MiB | 38.20 ± 1.45 | 236.80 ± 5.09 |
+
+A second build kept the plan alive during Std checking and removed the inverse pass. Construction cost 239.11 ± 3.58 CPU-ms. At this rate, 232.6 million input records would cost about 5.2 CPU-s to prepare. This extrapolation ignores differences in syntax and contention. In four pairs the **whole process** changed by +0.68 CPU-s [−1.92, +3.28] and +0.055 wall seconds [−0.717, +0.828]. The checking code did not consume the plan in either experiment. Actual savings and interactions with the rest of the working set remain unmeasured.
+
+### How much checking time could a short mask cover?
+
+[Measure at run time](evidence/architecture-mask.csv) in a separate O2 build. On each worker sample thread CPU while a miss on an open source application is active, from inference, evaluation or delayed construction. Each sample belongs to one innermost miss, or to none. For a fallback that gives up on the entire subtree, require **every enclosing miss** to fit. This credits everything inside the chosen regions, including calls that a new evaluator might still need. No replay or crossing cost is charged.
+
+| Input | Misses with stored mask | CPU with stored mask | CPU with a 32-bit plan | CPU with a 64-bit plan | CPU with a 128-bit plan |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Init | 98.14% | 84.51 ± 0.15% | 90.78 ± 0.07% | 94.15 ± 0.21% | 94.28 ± 0.20% |
+| Std | 95.59% | 73.75 ± 0.13% | 85.02 ± 0.22% | 92.07 ± 0.17% | 92.63 ± 0.21% |
+| CSLib | 97.72% | 83.50 ± 0.59% | 88.51 ± 0.31% | 92.430 ± 0.014% | 92.789 ± 0.001% |
+
+A 32-bit plan here assumes the exact support can be recovered whenever the highest required index is below 32. The current mask can be absent even there. A deep child can force range-only storage before a binder reduces the range again. On Std, recovering those masks adds **0.38 percentage points of misses** and **11.27 ± 0.14 percentage points of worker CPU**. The wider columns similarly estimate eligibility by index range. An eligibility estimate includes the entire interval of a failed call as well. None measures a faster implementation.
+
+Use the `tree` columns for this table. The `near` columns allow reentry on a narrower nested miss, `job` classifies the entire job by its widest miss and `fit` counts individual misses. Width counts were repeatable. The time columns use four runs each for Init and Std and two for held-out CSLib, with different sampling periods. The narrow intervals on CSLib only describe agreement between those two observations. They cannot account for systematic error. Intervals here and for setup are 95% Student intervals on trial means or paired differences. The observer changed total CPU by +3.06% [−4.35%, +11.06%] on Init, +2.02% [−1.44%, +5.60%] on Std and +5.56% [−11.39%, +25.74%] on CSLib, using paired log ratios. All outcomes and original charges matched. Sampling and O2 code generation can affect these fractions.
+
+### What would justify replacing the evaluator?
+
+Transfer the worker fraction from the two full timelines to the direct timing series. That gives 972–973 worker CPU-s out of 1,074. Add the illustrative 5.2 CPU-s for setup. The [two timeline observations](evidence/architecture-inline-coverage.csv) store eligible CPU divided by eight in the `all` rows. Divide this by the sum of eligible and other seconds to recover the worker fraction. For a fraction *f* of worker CPU sped up by *k*, subtract `worker CPU × f × (1 − 1/k)` from total CPU. Allow 480 CPU-s with perfect occupancy, 441 at current average occupancy or 384 if the current absolute idle time persists.
+
+| Speed inside the new evaluator | Worker coverage needed at full occupancy | At current occupancy | With unchanged idle time |
+| --- | ---: | ---: | ---: |
+| 4× | 82% | 88% | 95% |
+| 5× | 77% | 82% | 89% |
+
+**Test a 64-position view first.** Keep the existing compact rows and compare with computing wider selections only for affected subgraphs. Test a consumer that checks a complete dependent application and uses those same views to evaluate its result type and compare it with the expected type. Measure conversions back to ordinary values, memo lookups, allocations and repeat visits. Count every fallback and every failed attempt. At 92% coverage even a fourfold improvement needs a smaller idle interval. Measure Mathlib's first dispatch and last lane again before expanding the implementation. Recheck negative premises and the full independent exports before accepting any gain.
