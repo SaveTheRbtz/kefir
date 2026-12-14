@@ -48,6 +48,18 @@ Create two JSON objects. Additional proxy files may follow. Keep the input to ea
 
 Use a lowercase SHA-256 of the canonical source snapshot for `state`. Preserve paths as well as bytes. Record the executable digest alongside it. Rebuilding unchanged code, renaming a patch or having another worker test it cannot create another state. Group repeats of the same state and pool only measurements of the same objective. A bug in the test requires a new version and fresh scores. Preserve the failed attempt. Keep interrupted infrastructure runs separate from checker failures.
 
+### When to stop using a quick test
+
+Freeze each score before seeing the first full result for its source. Append full observations in the order they finish. In a BA block, B arrives first. Sorting file names can change the decision. Replay after each new observation, passing all the applicable tests together.
+
+```sh
+python3 -B fidelity.py --history evidence/discovery-full.json evidence/discovery-proxy.json
+```
+
+Read `action` first. With `untested`, keep exploring and seek distinct edits whose full results the machine can separate. With `validated`, use the ranking to choose which edit to check next. On `stop`, retire that version. The first trigger stays in `stop` even if later observations of the same sources make `latest` look favorable. Switch tests or measure directly. Always inspect `latest.missed_failures` for incorrect answers.
+
+The command assumes the recorded order and the advance commitment of scores. Do not use a test designed after seeing the results to reconstruct decisions. In the [first trial](evidence/discovery-arena.csv) we can reconstruct all eight decisions. The required separation went from 4.47% at observation three to 6.23% at four, then fell to 2.16% at eight. None of those observations resolved a pair.
+
 ### Read the result
 
 - The full score is inverse median seconds per state. Within each matched state, center the natural logs of direct times. Pool squared residuals with one degree of freedom spent on each state mean. Use the [one-sided 95% upper bound on standard deviation](https://www.itl.nist.gov/div898/handbook/prc/section2/prc231.htm) from the lower 5% chi-square quantile. This assumes independent, approximately normal log errors with common variance. Check for drift, order effects and a changing noise floor.

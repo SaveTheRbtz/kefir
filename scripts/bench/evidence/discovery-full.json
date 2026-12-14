@@ -2,15 +2,15 @@
   "context": "i5-10210U/8lp/rust-native-fat-lto-synthetic-pgo-mimalloc/278-direct/discover",
   "runs": [
     {
-      "state": "53a8a15c5d00386934f804238aea52005e27ad29e4be12511ec8ea90e047052b",
-      "run_id": "1bdfa7deeff3480e941721fb6291e1a1",
-      "seconds": 143.9674690560205,
-      "correct": true
-    },
-    {
       "state": "080ce289c307d4c257fcf8de3d2261ecec0c9bf82a390cc5ddcf7b4087b93689",
       "run_id": "8752338414674855a508a39e243507d7",
       "seconds": 145.2200130490819,
+      "correct": true
+    },
+    {
+      "state": "53a8a15c5d00386934f804238aea52005e27ad29e4be12511ec8ea90e047052b",
+      "run_id": "1bdfa7deeff3480e941721fb6291e1a1",
+      "seconds": 143.9674690560205,
       "correct": true
     },
     {
@@ -38,15 +38,15 @@
       "correct": true
     },
     {
-      "state": "53a8a15c5d00386934f804238aea52005e27ad29e4be12511ec8ea90e047052b",
-      "run_id": "006e2acf5bf94087a17555f07d0293de",
-      "seconds": 144.15342195006087,
-      "correct": true
-    },
-    {
       "state": "080ce289c307d4c257fcf8de3d2261ecec0c9bf82a390cc5ddcf7b4087b93689",
       "run_id": "350d16d50eec4fa8a3250e190c73385a",
       "seconds": 144.04539590899367,
+      "correct": true
+    },
+    {
+      "state": "53a8a15c5d00386934f804238aea52005e27ad29e4be12511ec8ea90e047052b",
+      "run_id": "006e2acf5bf94087a17555f07d0293de",
+      "seconds": 144.15342195006087,
       "correct": true
     }
   ]

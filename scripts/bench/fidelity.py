@@ -150,6 +150,29 @@ def evaluate(full, proxy):
     return result
 
 
+def track(full, proxy):
+    """Replay full runs in arrival order against predeclared local scores.
+
+    A later measurement can change the statistics. It cannot reopen a
+    retired version of a test. Keep evaluating so new failures stay visible.
+    """
+    runs, history = [], []
+    current = evaluate(dict(full, runs=runs), proxy)
+    stop = None
+    for run in full["runs"]:
+        runs.append(run)
+        current = evaluate(dict(full, runs=runs), proxy)
+        event = dict(run_id=run["run_id"], matched=current["matched"], status=current["status"])
+        for key in ("cost_ratio", "separation", "voting_states", "resolved_pairs", "tau", "p"):
+            if key in current:
+                event[key] = current[key]
+        history.append(event)
+        if stop is None and current["status"] in ("unsafe", "reverse", "invalid"):
+            stop = dict(run_id=run["run_id"], reason=current["status"])
+    return dict(action="stop" if stop else current["status"], stop=stop,
+                latest=current, history=history)
+
+
 def replay(arena, local, case, metric):
     """Replay a *single* verified Intel study. Its CSVs identify binaries, not sources."""
     context = arena.stem
@@ -193,12 +216,17 @@ if __name__ == "__main__":
     parser.add_argument("proxy", type=Path, nargs="+")
     parser.add_argument("--case", help="replay one accepted export from verified evidence CSVs")
     parser.add_argument("--metric", choices=["elapsed_s", "user_instructions"])
+    parser.add_argument("--history", action="store_true",
+                        help="check each chronological full run against predeclared JSON scores")
     args = parser.parse_args()
-    if args.case:
+    if args.history and args.case:
+        parser.error("--history requires ordered JSON runs and predeclared scores")
+    elif args.case:
         results = [replay(args.full, p, args.case, args.metric or "elapsed_s") for p in args.proxy]
     elif args.metric:
         parser.error("--metric requires --case")
     else:
         full = json.loads(args.full.read_bytes())
-        results = [evaluate(full, json.loads(p.read_bytes())) for p in args.proxy]
+        check = track if args.history else evaluate
+        results = [check(full, json.loads(p.read_bytes())) for p in args.proxy]
     print(json.dumps(results, indent=2))

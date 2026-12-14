@@ -1,9 +1,11 @@
 """Known rankings and measurement failures for the fast evaluator check."""
+import csv
+import json
 import math
 from pathlib import Path
 import unittest
 
-from fidelity import chi_square_05, evaluate, replay
+from fidelity import chi_square_05, evaluate, replay, track
 
 
 def experiment(scores, seconds=None, repetitions=2):
@@ -19,6 +21,18 @@ def experiment(scores, seconds=None, repetitions=2):
 
 
 class Fidelity(unittest.TestCase):
+    def test_observation_order_matches_direct_execution_within_blocks(self):
+        evidence = Path(__file__).with_name("evidence")
+        full = json.loads((evidence / "discovery-full.json").read_bytes())
+        proxy = json.loads((evidence / "discovery-proxy.json").read_bytes())
+        with (evidence / "discovery-arena.csv").open(newline="") as f:
+            direct = [r for r in csv.DictReader(f) if r["mode"] == "direct"]
+        direct.sort(key=lambda r: (int(r["block"]), r["order"].index(r["arm"])))
+        events = track(full, proxy)["history"]
+        self.assertEqual([e["run_id"] for e in events], [r["run_id"] for r in direct])
+        self.assertAlmostEqual(events[2]["separation"], .04471626)
+        self.assertTrue(all(e["status"] == "untested" for e in events))
+
     def test_verified_receipts_match_binaries_even_when_the_arm_was_renamed(self):
         evidence = Path(__file__).with_name("evidence")
         full = evidence / "timeline-tip-arena.csv"
@@ -76,6 +90,30 @@ class Fidelity(unittest.TestCase):
         result = evaluate(*experiment9)
         self.assertEqual(result["p"]["permutations"], 10000)
         self.assertEqual(result, evaluate(*experiment9))
+
+    def test_history_retires_drifted_version_even_if_last_snapshot_recovers(self):
+        full, proxy = experiment([6, 5, 4, 3, 2, 1, 7, 0])
+        report = track(full, proxy)
+        self.assertEqual(report["history"][11]["status"], "validated")
+        self.assertEqual(report["stop"], dict(run_id="6-0", reason="invalid"))
+        self.assertEqual(report["latest"], evaluate(full, proxy))
+        self.assertEqual(report["latest"]["status"], "validated")
+        self.assertEqual(report["action"], "stop")
+
+    def test_history_preserves_arrival_order_and_reports_failures_after_stop(self):
+        full, proxy = experiment(range(4))
+        runs = full["runs"]
+        last = runs.pop(0)
+        last.update(correct=False, run_id="a")
+        runs.append(last)
+        report = track(full, proxy)
+        self.assertEqual([e["run_id"] for e in report["history"]], [r["run_id"] for r in runs])
+        self.assertEqual(report["stop"], dict(run_id="3-0", reason="reverse"))
+        self.assertEqual(report["latest"]["status"], "unsafe")
+        self.assertEqual(report["action"], "stop")
+        pending = track(dict(full, runs=[]), proxy)
+        self.assertEqual(pending["action"], "untested")
+        self.assertIsNone(pending["stop"])
 
     def test_reject_invalid_trials_and_quarantine_failed_snapshots(self):
         full, proxy = experiment([6, 5, 4, 3, 2, 1])
