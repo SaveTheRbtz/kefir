@@ -1,8 +1,13 @@
 """Known scheduler sequences for the Linux and ETW timelines."""
+from contextlib import redirect_stdout
 from io import StringIO
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
 from prooftrace import Trace, attach_paths, classify_samples, linux, summarize, wait_reason, windows
+from timeline import compare
 from windows.live import decode
 
 
@@ -50,6 +55,37 @@ class Timeline(unittest.TestCase):
         gap, = stats["largest_shortfalls"]
         self.assertEqual(gap["busiest"][0], dict(name="proof", tid=9, role="Checker", run_s=.59))
         self.assertEqual(gap["sites"], {"kefir::check::environment::kernel::defeq::compare": 1})
+
+    def test_comparison_links_and_checks_workload_before_writing(self):
+        with TemporaryDirectory() as work:
+            root = Path(work)
+            a, b = root / "old #1", root / "new"
+            output = root / "report.html"
+            for directory in (a, b):
+                directory.mkdir()
+                data = self.decode(self.raw)
+                data["cases"][0][0] = "<input>"
+                stats = summarize(data)
+                (directory / "summary.json").write_text(json.dumps(stats))
+                (directory / "timeline.html").touch()
+                (directory / "cores.json").write_text(json.dumps(self.cores))
+                info = dict(arena="same", checker_sha256=stats["binary"],
+                            results=[dict(name="<input>", outcome="accept")])
+                (directory / "arena.json").write_text(json.dumps(info))
+            with redirect_stdout(StringIO()):
+                compare(a, b, html=output)
+                with self.assertRaises(FileExistsError):
+                    compare(a, b, html=output)
+            page = output.read_text(encoding="utf-8")
+            self.assertIn("old%20%231/timeline.html#window=0,1000000", page)
+            self.assertIn("&lt;input&gt;", page)
+            self.assertNotIn("<input>", page)
+            self.assertIn("<td>0.297</td>", page)  # 0.89 scheduled seconds / three CPUs
+            info["results"][0]["outcome"] = "reject"
+            (b / "arena.json").write_text(json.dumps(info))
+            with self.assertRaisesRegex(ValueError, "different inputs"):
+                compare(a, b, html=root / "wrong.html")
+            self.assertFalse((root / "wrong.html").exists())
 
     def test_samples_use_global_half_open_gaps_before_display_binning(self):
         trace = Trace(self.report, self.cores, "Linux perf")

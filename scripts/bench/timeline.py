@@ -86,7 +86,7 @@ def record_windows(directory, args):
     collect.save(directory / "windows.json", info)
 
 
-def compare(left, right):
+def compare(left, right, *, html=None):
     """Compare two diagnostic captures without treating samples as replicates."""
     def load(directory):
         def read(name):
@@ -107,6 +107,9 @@ def compare(left, right):
     b, actual = load(right)
     if expected != actual or a["by_cpu_s"].keys() != b["by_cpu_s"].keys():
         raise ValueError("different inputs, outcomes or CPUs")
+    if html is not None:
+        import trace_pair
+        trace_pair.write(html, left, right, a, b)
     print("Diagnostic seconds                   before       after       delta")
 
     def line(label, x, y):
@@ -143,9 +146,11 @@ def main():
     elif args.action == "record-windows":
         record_windows(args.directory, args.options)
     elif args.action == "compare":
-        if len(args.options) != 1:
-            parser.error("compare needs two rendered directories")
-        compare(args.directory, Path(args.options[0]))
+        options = argparse.ArgumentParser(description=compare.__doc__)
+        options.add_argument("right", type=Path)
+        options.add_argument("--html", type=Path, help="write a new offline comparison page")
+        opt = options.parse_args(args.options)
+        compare(args.directory, opt.right, html=opt.html)
     else:
         from prooftrace import render
         options = argparse.ArgumentParser(description="Symbolize a live Windows recording")

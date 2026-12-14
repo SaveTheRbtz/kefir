@@ -541,6 +541,15 @@ The [worked examples](PERFORMANCE-TIMELINE.md) trace an early gap to the export 
 
 Start each performance investigation with a fresh scheduler trace. Repeat it for the proposed change. Use the same checker, input set, worker policy and allocator as the ordinary measurement. Measure the primary endpoint again without recording. The tracer consumes CPU and the act of recording can change scheduling.
 
+After rendering both directories, create a side-by-side report with links to the busiest threads during gaps.
+
+```sh
+python3 -B scripts/bench/timeline.py compare target/proof-before target/proof-after \
+  --html target/comparison.html
+```
+
+Keep the page beside its recording directories. The links use the time range of each gap within its own run. The report checks the recorded workload, results and CPUs before writing a new file. Use the same build of the renderer for both inputs. To reconcile elapsed seconds, divide scheduled CPU-seconds, gaps with visibly ready work and the remaining shortfall by the logical CPU count. The three terms sum to elapsed time apart from rounding. The physical-core gap and last-worker shares overlap those terms and should never be added to them.
+
 ### Linux
 
 ```sh
