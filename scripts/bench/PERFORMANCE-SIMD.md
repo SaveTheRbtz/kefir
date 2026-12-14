@@ -83,3 +83,38 @@ The first Mathlib worker started 37.24 or 40.54 seconds after launch in the two 
 Each replay uses a separate native O2 diagnostic build of the same checker as `46480df`, with automatic parallelism, 24 codegen units and mimalloc. Observer allocations are outside the managed budget. Each job runs in its normal position. Reordering takes place only on the side recording. Check all input hashes, outcomes, report fields and both charges. The counters have to reproduce the [reference call totals](evidence/architecture-slot-workers.csv) per operation and export.
 
 [Pull](evidence/architecture-packets-local.csv) and [push](evidence/architecture-fill-local.csv) repeated in AB then BA order on Init and Std. Every count reproduced, excluding timers. The paired builds measure the additional cost of recording and simulating **all** policies. Use CPU time spent inside a particular replay to compare dispatchers. On Std, queue costs per packet were 125.78 ± 21.91 ns for pulling with shape and a limit of 512, 98.87 ± 4.73 ns for pushing by operation and 102.45 ± 18.47 ns for pushing by shape. These are 95% Student intervals on two trial means. Compare packets of different widths by their **total** cost across the suite.
+
+## Which boundary would leave time to schedule?
+
+**Try leaving intermediate work on the current worker.** The [staged pipelines of Menon et al.](https://www.vldb.org/pvldb/vol11/p1-menon.pdf#page=5) buffer results at selected boundaries and fuse work inside each stage. Kefir could use two boundaries where it already has a proof obligation. One is checking a dependent argument. The other is comparing two different IDs. Keep substitution, reduction and value access within the current obligation. Pass only operands and a place for the answer to another stage. Never share a judgment across fresh checks.
+
+The [two boundaries](PERFORMANCE-APPLICATIONS.md#count-the-entire-subtree-that-might-disappear) have **349,515,121 + 240,396,859** entries on proof workers, one tenth of the low-level event count. Count recursive entries too. Their subtrees together cover **94.83 ± 0.46%** of worker time. That high fraction includes all the work a replacement still has to do.
+
+| Speed inside those subtrees | Total CPU-s before new overhead | Allowance per entry with 64 idle CPU-s |
+| ---: | ---: | ---: |
+| 3× | 469.1–471.0 | Already 53–55 CPU-s over budget |
+| 4× | 390.4–392.3 | 40.1–43.5 ns |
+| 5× | 343.1–345.1 | 120.2–123.5 ns |
+
+For each [`inside_union` capacity row](evidence/architecture-inversion-budget.csv), multiply `fixed_s + eligible_s / speed` by eight, subtract from 416 and divide by 589,911,980. Ranges span four combinations of timelines and sampling periods. The two event streams carry very different amounts of work. Measure divergence and time inside the fused code before spending that allowance. Reusing a type needs its own completed check even if the argument is discarded.
+
+## Do eight similar checks need the same work?
+
+Test [both boundaries on the same inputs](evidence/architecture-stages-counts.csv). Give each call to one of the other nine operations to its innermost active argument check or comparison. On return restore the caller’s counters. Requests outside both scopes keep their original cost. Replay the sequence of entries to those two boundaries, with one cursor per job and the same rule for pushing full batches. Keep processing all nested checks in the replay. This test allows a parent to suspend and resume at no cost, with each child assigned independently to a batch. The dispatcher here is free.
+
+For each batch of eight checks, charge one entry. For each of the nine operations charge the **maximum** count over the eight lanes. For example, if only one lane needs four lookups, the whole batch pays for four lookups. This assumes perfect alignment of the instruction streams for each operation even if the calls occur in a different order or on different sides of a recursive call. It ignores differences within a single lookup. Compare with dividing the same batched work by eight. Both estimates keep scalar tails and all other work at the measured prices.
+
+The `hint` row has advance knowledge of how many helper calls that entry will make, excluding nested checks. Group by boundary and the integer part of log₂(1 + helpers), capped at 15. It cannot be used as a prediction at entry. The separate `longest` row sorts whole jobs by their final number of boundary entries and groups by input shape.
+
+| Queues | Entries in full batches | If perfectly balanced, s | With lane maxima, s |
+| --- | ---: | ---: | ---: |
+| Boundary | 97.75% | 45.67–45.71 | 86.09–86.21 |
+| Also shape | 91.57% | 51.90–51.92 | 82.28–82.44 |
+| Shape, longest job first | 94.81% | 48.31–48.36 | 80.08–80.25 |
+| Future number of helpers | 92.27% | 51.74–51.75 | 59.73–59.78 |
+| Boundary, exclusive graph | 30.45% | 112.44–112.46 | 126.29–126.32 |
+| Shape, exclusive graph | 0.003% | 145.35–145.60 | 145.35–145.60 |
+
+These [projections](evidence/architecture-stages-budget.csv) use 64 idle CPU-seconds. The two policies using advance information show why prioritizing large jobs and grouping checks of similar cost are different decisions. Even the future helper count leaves just **1.74–2.18 CPU-seconds**, about three nanoseconds per entry for the scheduler, gathering operands and any additional divergence. A different evaluator that removes helper calls would change the calculation.
+
+The [observer](evidence/architecture-stages-local.csv) counted all 5,926,839,792 requests again, with the same verdicts, charges and per-worker totals. Two reversed pairs on Init and Std repeated all counts. On Std, recording and replaying the six policies added 31.2% [7.7, 59.8] CPU and 44.4% [23.9, 68.2] peak RSS, with 95% paired log intervals. These costs belong to the measurement.
