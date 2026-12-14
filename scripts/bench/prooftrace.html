@@ -39,6 +39,8 @@ p{color:var(--dim);font-size:12px;margin:9px 0}
 #sites{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:7px}
 #sites div{background:#162635;padding:8px 10px;border-radius:3px;font:12px monospace;
  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#sites span{display:block;margin-top:5px;color:#bdd1de;white-space:normal}
+#sites span.flip{color:#ffcf83}
 #error{white-space:pre-wrap;color:#ffaf90}
 </style>
 <main>
@@ -90,6 +92,8 @@ async function start(){
   const byCore=new Map(d.cores.flatMap(([name,sibs])=>sibs.map(c=>[c,name])));
   const [canvas,select,tip]=[$("view"),$("cases"),$("tip")], ctx=canvas.getContext("2d");
   const eventPicker=$("event");
+  const profileUnit=d.cycle_period?"User cycle":"CPU";
+  if(d.cycle_period)eventPicker.options[0].text="User cycles";
   if(d.load_samples?.length)eventPicker.add(new Option("L3 misses","loads"));
   if(d.functions?.length)eventPicker.add(new Option("Enclosing function","outer"));
   eventPicker.hidden=eventPicker.length===1;
@@ -108,6 +112,23 @@ async function start(){
     for(const dot of paths)for(const id of new Set(dot[6]))counts.set(id,(counts.get(id)||0)+1);
     caller.hidden=false;
     caller.add(new Option("Matched stacks · "+paths.length+" / "+d.samples.length,"matched"));
+    // Inference can invoke comparison, and comparison can ask for inference.
+    // For the two modules count only the nearest visible caller per sample.
+    if(d.cycle_period){
+      const category=d.details.map(s=>s.includes("::kernel::infer::")?"infer":
+        s.includes("::kernel::defeq::")?"defeq":"");
+      const group=label(caller,"optgroup","");
+      group.label="Nearest of two kernel callers";
+      for(const dot of d.samples){
+        const rank=dot[6]?.findIndex(i=>category[i])??-1;
+        if(rank>=0)dot.requester=dot[6][rank];
+        dot.nearest=category[dot.requester]||"neither";
+        dot.shallow=rank<3?dot.nearest:"neither";
+      }
+      for(const [key,text] of [["infer","Inference"],["defeq","Definitional equality"],["neither","Neither visible"]]){
+        group.append(new Option(text,key));
+      }
+    }
     for(const [site,count] of [...counts].sort((a,b)=>b[1]-a[1])){
       const option=new Option(count+" · "+compact(site),site);
       option.title=d.details[site];caller.add(option);
@@ -124,6 +145,8 @@ async function start(){
     "Ready includes preemption and observed wakeups. Other waits include unknown sites and any dispatch latency without a recorded wakeup.");
   if(d.throttle_events)$("note").textContent+=" Perf reported "+d.throttle_events.toLocaleString()+
     " throttle events across the recording. Burst sampling may be biased. Check totals with separate counters.";
+  if(d.cycle_period)$("note").textContent+=" User cycles · period "+d.cycle_period.toLocaleString()+
+    ". Last branch records show a bounded call history. Some callers can be missing.";
   if(d.load_period&&d.load_period!==d.requested_load_period)
     $("note").textContent+=" L3 sample period "+d.load_period.toLocaleString()+
       " differs from the requested "+d.requested_load_period.toLocaleString()+".";
@@ -136,7 +159,7 @@ async function start(){
       const el=label(pane,"button",name+" · "+w.shortfall_s.toFixed(2)+" CPU-s");
       el.title=[fmt(Math.round(w.start_s*1e6))+" – "+fmt(Math.round(w.end_s*1e6)),
         ...w.busiest.map(t=>t.name+" / "+t.role+" "+t.tid+" · "+fmt(Math.round(t.run_s*1e6))+" running"),
-        ...Object.entries(w.sites).map(([s,n])=>n+" of "+w.samples+" CPU time samples · "+s)].join("\n");
+        ...Object.entries(w.sites).map(([s,n])=>n+" of "+w.samples+" "+profileUnit+" samples · "+s)].join("\n");
       el.onclick=()=>{select.value=focus=-1;range(w.start_s*1e6,w.end_s*1e6)};
     }
   }
@@ -232,7 +255,7 @@ async function start(){
     const loads=eventPicker.value==="loads";
     const outer=eventPicker.value==="outer";
     const points=loads?d.load_samples:outer?d.functions:d.samples;
-    const unit=loads?"L3 miss":"CPU";
+    const unit=loads?"L3 miss":profileUnit;
     states.sample[0]=unit+" sample";
     $("legend").replaceChildren();
     const legend=focus<0?current.slice(0,colors.length).map(id=>[d.cases[id][0],colors[rank[id]%colors.length]]):Object.values(states);
@@ -267,9 +290,11 @@ async function start(){
       if(ex){ex.busy+=delta;ex.items.push(v)}
     }
     const phases={}, samples={}, sites=new Map();
+    const depths=d.cycle_period&&!caller.value?new Map():null;
     if(points.length){
       row(loads?"L3 MISSES  /  SAMPLED LOADS · PERIOD "+d.load_period:
-        outer?"CPU SAMPLES  /  ENCLOSING FUNCTION":"CPU SAMPLES  /  LOCATION","header");
+        outer?"CPU SAMPLES  /  ENCLOSING FUNCTION":
+        d.cycle_period?"USER CYCLES  /  LBR · PERIOD "+d.cycle_period:"CPU SAMPLES  /  LOCATION","header");
       for(const name of ["Decode","Syntax","Infer","Evaluate","Reduce","Compare","Other"])
         samples[name]=row(name,"sample",name);
     }
@@ -277,9 +302,21 @@ async function start(){
       const [t,i,c,s]=dot;
       if(t>=hi)break;
       if(t<lo||focus>=0&&work(i)!==focus||occupancy.value&&dot[5]!==occupancy.value)continue;
-      if(caller.value&&(!dot[6]||caller.value!=="matched"&&!dot[6].includes(+caller.value)))continue;
+      if(caller.value&&caller.value!==dot.nearest&&
+        (!dot[6]||caller.value!=="matched"&&!dot[6].includes(+caller.value)))continue;
       phases[s]=(phases[s]||0)+1;
       sites.set(dot[4],(sites.get(dot[4])||0)+1);
+      if(depths){
+        let site=depths.get(dot[4]);
+        if(!site){
+          site={short:{infer:0,defeq:0,neither:0},full:{infer:0,defeq:0,neither:0},callers:new Map()};
+          depths.set(dot[4],site);
+        }
+        site.short[dot.shallow]++;
+        site.full[dot.nearest]++;
+        const id=dot.requester;
+        if(id!==undefined)site.callers.set(id,(site.callers.get(id)||0)+1);
+      }
       (samples[s]||samples.Other).dots.push(dot);
       lanes[c].dots.push(dot);
       if(threads[i])threads[i].dots.push(dot);
@@ -337,12 +374,25 @@ async function start(){
     $("sampletitle").textContent=count?(loads?"Sampled instructions in ":outer?"Enclosing functions in ":"First visible locations in ")+count.toLocaleString()+
       " "+unit+" samples · Hover for the full symbol"+(loads?" · Bar heights relative to the busiest bin in each row":""):
       points.length?"No matching samples in this interval":"";
+    if(count&&depths)$("sampletitle").textContent+=
+      " · Nearest caller within three frames → all visible frames. Amber indicates a change of leader.";
     $("sites").replaceChildren();
     for(const [index,n] of [...sites].sort((a,b)=>b[1]-a[1]).slice(0,8)){
       const symbol=d.details[index], rate=(100*n/count).toFixed(1)+"%";
       const el=label($("sites"),"div",rate+"  "+symbol.split("::").at(-1));
       el.title=n.toLocaleString()+" samples · "+symbol;
       el.style.background="linear-gradient(to right,#1d4551 "+rate+",#162635 "+rate+")";
+      if(depths){
+        const {short:a,full:b,callers}=depths.get(index);
+        const format=c=>"Infer "+c.infer+" · Defeq "+c.defeq+" · Neither "+c.neither;
+        const flip=(a.infer-a.defeq)*(b.infer-b.defeq)<0;
+        label(el,"span","3 · "+format(a));
+        const detail=label(el,"span","All · "+format(b));
+        if(flip)detail.className="flip";
+        if(callers.size)el.title+="\nNearest visible inference or comparison callers"+
+          [...callers].sort((x,y)=>y[1]-x[1]).slice(0,5)
+            .map(([id,n])=>"\n"+n.toLocaleString()+" · "+d.details[id]).join("");
+      }
     }
     $("range").textContent=fmt(lo)+" – "+fmt(hi)+"  ·  "+fmt(dt);
     $("permalink").href="#window="+lo+","+hi;

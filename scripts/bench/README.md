@@ -571,6 +571,16 @@ Use the sample filter to see **All CPUs running**, **Gap covered by ready work**
 
 The renderer writes the same breakdown to `samples_by_occupancy` in `summary.json`. It joins sorted sample timestamps to scheduler intervals before drawing, taking the state at the inclusive start and excluding the end. Points outside the recorded window stay separate. A high share of samples at full occupancy suggests a place to reduce CPU demand. During a shortfall, ask whether work on the remaining thread could start sooner or split across idle cores. Inspect the call path and test the hypothesis with independent timing and counter runs.
 
+### Which path called the evaluator?
+
+On hardware with [perf last branch record support](https://man7.org/linux/man-pages/man1/perf-record.1.html), append `--lbr-cycle-period 37000009` to the Linux recording command. This replaces the CPU clock dots with samples of user cycles. Keep the scheduler trace and the same optimized checker. Use a separate run for L3 misses. The supplied period is an example for this Intel host. Check `perf evlist -v -i target/proof-before/perf.data` for the cycle period and branch stack. Rendering checks that the samples have the requested period and that some have resolved Kefir callers.
+
+Select **Matched stacks** in the caller menu to check coverage. Pick a function to see every sample where it is a visible caller, including through intervening frames. **Nearest of two kernel callers** answers a different question. Starting just above the sampled instruction, find the first resolved caller from `kernel::infer` or `kernel::defeq`. Classify the point once. **Neither visible** includes truncated and unresolved histories. These three options partition the current selection. Use the occupancy filter and zoom without changing the caller choice.
+
+Leave **All callers** selected to see both counts for each hot location. The first row looks through three resolved Kefir callers. The second uses all visible callers. Amber flags a reversal between inference and comparison. Hover the location for the five most frequent nearest callers. Zoom or select an export to see if the reversal persists.
+
+The last branch history is finite. Inlining, tail calls and unresolved addresses can hide frames. Retain unknown leaf samples in the denominator. Treat a visible caller as a lead and compare against a [shorter history](PERFORMANCE-STUDIES.md#would-a-shorter-trace-change-the-proposed-rewrite) before choosing which code to change.
+
 ### Which loads coincide with a busy interval?
 
 On Intel hosts with the `mem_load_retired.l3_miss` event, append `--l3-miss-period 65537` to the Linux recording command. This requests one sample every 65,537 qualifying user loads. Select **L3 misses** in the viewer to keep the export, thread and time selection fixed while switching the dots, histograms and location list. Each histogram scales to its own busiest bin in this mode. Hover a dot for its CPU, symbol and offset. Keep the same executable for disassembly. Other machines may require a different event.

@@ -44,10 +44,11 @@ def panel(label, href, stats, scale):
             out.append(f'<p>{row["shortfall_share_s"]:.3f} CPU-s · ' +
                        window(row, row["name"]) + '</p>')
     samples = stats.get("samples_by_occupancy", {}).get("samples", {})
+    unit = "cycle samples" if stats.get("cycle_period") else "CPU samples"
     for key, title in [("full", "All CPUs running"), ("shortfall", "Unfilled gap")]:
         if key in samples:
             group = samples[key]
-            out.append(f'<h3>{title} · {group["count"]:,} samples</h3>')
+            out.append(f'<h3>{title} · {group["count"]:,} {unit}</h3>')
             for site, count in list(group["locations"].items())[:3]:
                 out.append(f'<p title="{escape(site)}">{count:,} · {escape(site.split("::")[-1])}</p>')
     return "".join(out) + "</section>"

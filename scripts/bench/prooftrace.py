@@ -63,6 +63,7 @@ class Trace:
         self.paths = {}
         self.load_samples = []
         self.load_period = None
+        self.cycle_period = None
         self.requested_load_period = None
         self.throttles = None
         self.attempts = []
@@ -111,6 +112,7 @@ class Trace:
                     samples=sorted(self.samples), details=list(self.details),
                     functions=sorted(self.functions),
                     load_samples=sorted(self.load_samples), load_period=self.load_period,
+                    cycle_period=self.cycle_period,
                     requested_load_period=self.requested_load_period,
                     throttle_events=self.throttles,
                     attempts=sorted(self.attempts))
@@ -156,6 +158,7 @@ HEADER = re.compile(r"^\s*(\d+)/\s*(\d+)\s+\[(\d+)\]\s+(\d+)\.(\d{9}):\s+(.*)")
 FORK = re.compile(r"PERF_RECORD_FORK\((\d+):(\d+)\):\((\d+):(\d+)\)")
 LOAD = re.compile(r"mem_load_retired\.l3_miss/period=(\d+),call-graph=no/upp:"
                   r"\s+[0-9a-fA-F]+(?:\s+(.+))?")
+LBR = re.compile(r"cycles/period=(\d+),call-graph=lbr/uH?:")
 OFFSET = re.compile(r"\+0x[0-9a-fA-F]+$")
 
 
@@ -208,7 +211,20 @@ def linux(trace, start, lines):
         if event[:1].isdigit():
             count, event = event.split(None, 1)
             period = int(count)
-        if hit := LOAD.fullmatch(event):
+        if hit := LBR.fullmatch(event):
+            if not period or period != int(hit[1]) or trace.cycle_period not in (None, period):
+                raise ValueError("inconsistent cycle sampling period")
+            trace.cycle_period = period
+            # Keep an unresolved leaf in the denominator, even when perf
+            # resolved one of the callers. Return sites are already adjusted.
+            frames = [OFFSET.sub("", f) for f in frames]
+            trace.sample(i, t, cpu, frames[:1])
+            callers = [f for f in frames[1:] if "kefir::" in f]
+            if callers:
+                trace.call_path(t, i, cpu, callers)
+        elif event.startswith("cycles/"):
+            raise ValueError(f"unrecognized cycle sample {event}")
+        elif hit := LOAD.fullmatch(event):
             requested = int(hit[1])
             if (not requested or not period or trace.load_period not in (None, period)
                     or trace.requested_load_period not in (None, requested)):
@@ -271,6 +287,9 @@ def read_linux(directory):
         linux(trace, report["monotonic_start"], proc.stdout)
     if proc.returncode:
         raise ValueError(f"perf script exited with {proc.returncode}")
+    requested = directory / "lbr-period.txt"
+    if requested.exists() and (trace.cycle_period != int(requested.read_text()) or not trace.paths):
+        raise ValueError("missing LBR caller samples or wrong cycle period")
     # perf script does not print throttling in its normal text output.
     # This aggregate includes all events and the runner, even when the
     # timeline itself is filtered to just one export.
@@ -503,6 +522,7 @@ def summarize(data, child_cpu=None, *, gap_slices=None):
         top_sample_locations=dict(locations.most_common(12)),
         top_functions=dict(Counter(data["details"][s[-1]] for s in data["functions"]).most_common(12)),
         load_period=data["load_period"],
+        cycle_period=data["cycle_period"],
         requested_load_period=data["requested_load_period"],
         throttle_events=data["throttle_events"],
         load_samples=len(data["load_samples"]),
@@ -637,6 +657,8 @@ def classify_samples(data):
 def attach_paths(data, paths):
     """Filter either inline or enclosing locations by the same caller."""
     for points in (data["samples"], data["functions"]):
+        if not points:
+            continue
         attached = 0
         for point in points:
             if stack := paths.get(tuple(point[:3])):

@@ -110,6 +110,26 @@ class Timeline(unittest.TestCase):
         self.assertEqual(groups["functions"]["full"]["locations"], {"caller": 2})
         self.assertEqual(groups["load_samples"], {"shortfall": dict(count=1, locations={"leaf": 1})})
 
+    def test_lbr_keeps_unknown_leaf_and_matches_only_real_callers(self):
+        line = "cpu-clock/period=10000000/u:"
+        event = "17003 cycles/period=17003,call-graph=lbr/u:"
+        raw = self.raw.replace(line, event + "\n\t10 [unknown]\n\t40 kefir::solver+0x4")
+        trace = linux(Trace(self.report, self.cores, "Linux perf"), 900, StringIO(raw))
+        data = trace.data()
+        data["gap_slices"] = []
+        stats = summarize(data, gap_slices=data["gap_slices"])
+        self.assertEqual(stats["cycle_period"], 17003)
+        self.assertEqual(stats["top_sample_locations"], {"[unknown]": 1})
+        classify_samples(data)
+        calls = attach_paths(data, trace.paths)
+        self.assertEqual(calls["callers"], {"kefir::solver": 1,
+                         "kefir::check::environment::kernel::defeq::compare": 1})
+        self.assertEqual(data["samples"][0][5], "shortfall")
+        with self.assertRaisesRegex(ValueError, "cycle sampling period"):
+            self.decode(raw.replace("17003 cycles", "4000 cycles"))
+        with self.assertRaisesRegex(ValueError, "unrecognized cycle"):
+            self.decode(raw.replace("call-graph=lbr", "call-graph=no"))
+
     def test_live_capture_clips_only_observed_dispatches(self):
         events = """QPC 1000
 C 0 1

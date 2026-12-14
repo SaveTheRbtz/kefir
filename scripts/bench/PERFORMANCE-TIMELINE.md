@@ -242,3 +242,25 @@ Keep both changes for the reduction in CPU time and traffic through the cache hi
 For the [separate diagnostic captures](evidence/timeline-runs.csv), compare `timeline-together` with `timeline-tipcap`. Recorded time fell by 4.902 s. Multiplying by eight gives 39.2 CPU-s of difference. Scheduled service fell by 22.56 CPU-s. The part of the gap overlapping visible ready work fell by 18.95 CPU-s while the unfilled shortfall **rose** by 2.29 CPU-s. A large part of the difference is outside the change in checker work. Use the independent direct pairs above for the time estimate.
 
 With the [occupancy filter](evidence/timeline-occupancy.csv), 11,805 of the 85,361 CPU samples at full occupancy in `timeline-tipcap` were in `small_application`. The paired tags and offsets in the [load recordings](evidence/timeline-tip-loads.csv) also let us compare the bucket read just when all logical CPUs were occupied. That site had 87 of 1,274 L3 samples in A and 51 of 1,257 in D. Those two recordings cover Std and Init only. In D the load at `thunk_general+0x1c5` had 72 samples and `eval+0x340` had 55. Both read the value field at offset 16 of a 20-byte [evaluation slot](PERFORMANCE-MEMO.md#what-does-a-load-miss-tell-us). They are different callers of one table probe.
+
+## How deep is the caller that led to evaluation?
+
+The clock samples above repeatedly point to `small_application`. Inference and definitional equality both use it. A comparison can happen inside inference, so an inclusive profile can attribute the same evaluation to both. Which path is closer to the sampled instruction?
+
+Use [hardware caller histories](README.md#which-path-called-the-evaluator) on the same optimized Intel binary as D. Record Std and Init in sequence with one file at a time, using a period of 25,303,129 user cycles. Repeat over all 278 with automatic file scheduling and 37,000,009 cycles. Check the event configuration and actual periods. The first recording resolved at least one Kefir caller for 4,455 of 4,677 points. The second resolved 56,507 of 59,578. The full run reproduced all public verdicts. Keep both recordings separate from the timing pairs.
+
+Filter to **All CPUs running** and to points where `small_application` was the sampled location. From the same [observations](evidence/timeline-lbr.csv), find the first visible caller in either `kernel::infer` or `kernel::defeq`, walking outward. Repeat with only the first three visible Kefir callers. Leave a point unassigned if neither module occurs within the chosen depth.
+
+| Input | Samples | Infer within three | Defeq within three | Infer in history | Defeq in history | Neither in history |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Init | 202 | 92 | 43 | 109 | 92 | 1 |
+| Std | 288 | 111 | 67 | 132 | 154 | 2 |
+| All 278 | 7,520 | 2,569 | 1,608 | 3,081 | 4,345 | 94 |
+
+**The full-suite ranking reverses when more frames are visible.** Inference leads with a three-caller limit. With the recorded history, comparison leads. The viewer's nearest-caller menu uses the latter rule. Selecting any individual function uses an inclusive count instead. For example, 6,439 of these 7,520 points had some inference caller and 4,423 had some comparison caller. Both counts include nested work.
+
+Hover the location to see the nearest functions. At full occupancy, `infer_inner` (2,100 points) led all individual functions. The top comparison caller was [`unfold_value`](../../src/check/environment/kernel/defeq/delta.rs) with 1,902 points, including 1,124 from Mathlib. Switch to **Unfilled gap**. Now `unfold_value` leads with 113 of the 241 samples in `small_application`. Just seven of the 113 came from Mathlib. The two leading inputs were `perf/magma-list-pair-n21` (40) and Reachability (34).
+
+An unfolding change aimed at reducing total work needs a test on Mathlib. To check whether it lets other cores start sooner or shortens a tail, inspect the intervals for the two smaller inputs as well. A sample inside evaluation cannot tell us how often a cached reduction avoided that evaluation.
+
+These counts describe one recording per workload. The CPU clock and cycle samples have different weights. Perf reported throttling across both recordings, and branch history is finite. Missing callers, inlined code and sampling bias can affect the ranking. There is no independent speedup estimate from a stack count.
