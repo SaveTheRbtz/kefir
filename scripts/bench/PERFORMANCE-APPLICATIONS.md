@@ -317,3 +317,60 @@ Only one design reduced user instructions on both small inputs. It produced an a
 Of the nine inputs above ten billion user instructions, only Init and Std saved instructions. Mathlib alone added 2.65 billion, +0.246% [+0.235, +0.257]. Every run reproduced all 162 accepts, 116 rejects and the non-accounting report fields. Charges were repeatable per image. Work changed on 80 inputs, rising on 28. Peak managed capacity changed on 26, rising on 15.
 
 Counters covered the full measured interval. Child CPU includes `perf stat`. Sample the sum of checker RSS at 100 ms intervals, which can count shared pages several times. In the clean pairs the longest gap between samples was 117 ms and the sampler used 2.77 CPU-seconds on average. The intervals are too wide to establish any improvement in wall time or memory.
+
+## Can a different reducer save enough?
+
+**The reducer saved about 1% of full-suite instructions.** The new reducer remembered completed intermediate results and recognized values already in head form when allocating them. The original evaluator can force a delayed argument before spending a reduction frame. Entering the new reducer first changed which valid terms fit.
+
+[Four complete Arena checks](evidence/architecture-heads-arena.csv) in AB then BA order compared the parent (A) with this reducer (B). Each run checked all 278 fresh exports, with 162 accepts and 116 rejects. All reports matched except for work charges on 202 exports and managed peaks on 20. These are Intel screening builds from `4f2e65b`, native O2 with 24 codegen units, both graph features, automatic proof workers and mimalloc, without LTO or PGO. Use the [production comparison](PERFORMANCE-PARALLEL.md#does-this-help-the-intel-minute) for the current speed.
+
+| Across 278 checks | A mean | B mean | Paired change, 95% CI |
+| --- | ---: | ---: | ---: |
+| Elapsed seconds | 182.01 | 179.03 | −1.63% [−7.44%, +4.54%] |
+| Child CPU seconds | 1,268.54 | 1,260.86 | −0.61% [−3.46%, +2.33%] |
+| Retired user instructions, billions | 2,128.15 | 2,107.20 | −0.985% [−0.986%, −0.983%] |
+| User L2 fills, billions | 59.85 | 60.88 | +1.73% [−0.30%, +3.80%] |
+| Sampled peak RSS, GiB | 10.14 | 9.90 | −2.35% [−29.07%, +34.45%] |
+| Sampled median RSS, GiB | 6.59 | 6.50 | −1.39% [−5.06%, +2.42%] |
+
+Intervals use Student's t on the two log ratios. The 100 ms process sampler itself used 29.71 CPU-seconds per run on average, outside the child counts. A 0.63 s Proofiler test overlapped the second A run. The wall-time estimate cannot settle a small gain.
+
+**Test the depth limit directly.** Give [a delayed identity application](../../src/check/environment/kernel/eval.rs) zero through five remaining frames. Each observation starts with a fresh graph. After a refusal check that the depth is restored and retry. Core observation stops before unfolding a definition. Full observation can also unfold definitions.
+
+| First success in remaining frames | Core | Full |
+| --- | ---: | ---: |
+| Original | 2 | 2 |
+| Timed reducer | 3 | 4 |
+| Force before entering the reducer | 2 | 2 |
+
+The repaired ordering passed this diagnostic. The table of times describes the original prototype. Keep the depth test. The experiment gives no timing estimate for the repair.
+
+### What else moved the cost?
+
+[Local runs](evidence/architecture-heads-local.csv) used the same compiler settings in two reversed pairs on each of Init and Std. Each alternative ran separately against the same parent. The columns give percentage changes in retired user instructions with paired 95% intervals. A different number of instructions can reflect different sharing, table sizes, retention decisions or failed attempts.
+
+| Change | Init | Std |
+| --- | ---: | ---: |
+| Reuse intermediate heads and classify constants (`reducer`) | −1.26 [−1.27, −1.25] | −1.02 [−1.05, −1.00] |
+| Keep classification and the comparison guard alone (`classification`) | −0.63 [−0.64, −0.61] | −0.63 [−0.64, −0.62] |
+| Compare two deferred type views (`deferred`) | +1.81 [+1.81, +1.81] | +1.40 [+1.38, +1.42] |
+| Check a candidate result ID during inference (`candidate`) | −1.52 [−1.52, −1.52] | −1.13 [−1.15, −1.11] |
+| Compile short applications on first use (`selectors`) | +0.635 [+0.580, +0.691] | +0.509 [+0.506, +0.512] |
+| Pass the original operand views to the evaluator (`views`) | +2.23 [+2.19, +2.28] | +2.15 [+2.14, +2.15] |
+| Store common evaluation keys inline (`compact`) | +2.61 [+2.60, +2.62] | +2.15 [+2.13, +2.16] |
+| Intern entire short neutral applications (`spine`) | −0.59 [−0.60, −0.57] | −0.51 [−0.52, −0.50] |
+| Use only the exact checked cache for nested calls (`checked`) | −2.03 [−2.04, −2.02] | −0.98 [−1.02, −0.94] |
+| Also produce and pass used neutral arguments (`carry`) | −0.07 [−0.07, −0.06] | +0.84 [+0.83, +0.85] |
+| Try the source slot before mixing in bindings (`source`) | +0.89 [+0.84, +0.93] | +0.98 [+0.97, +0.98] |
+| Reuse the borrowed source row in checking and inference (`borrowed`) | −1.351 [−1.369, −1.333] | −1.144 [−1.150, −1.137] |
+
+Several tradeoffs explain why these are still experiments.
+
+* Carrying the consumer's type into the producer (`candidate`) permits reuse only after independently deriving the same head, universes, prefix and every argument ID. Init instructions fell, yet L2 fills rose 4.25% [3.15%, 5.36%] and elapsed time rose 4.83% [2.77%, 6.93%].
+* The compact table used 16-byte slots in one array with a separate append-only store for long keys. It kept the original bucket sequence. Two 24-bit IDs and 15 remaining bits for instance and tag fit the short form. This reduced the Std managed peak from 3.39 to 3.30 GB. Its L2 fills changed −0.27% [−3.27%, +2.82%].
+* Exact interning of short applications (`spine`) let a call in two steps find a call made in one. It checked the entire ordered argument sequence under the same head and levels, without crossing projections. On Std the managed peak rose 0.70% and branch misses rose 2.80% [2.55%, 3.05%].
+* Using the source ordinal as the first probe (`source`) kept exact keys and charges. On collisions it used a mixed offset and an odd stride through the same array. Std L2 fills increased 17.86% [13.88%, 21.99%]. Avoiding a hash on the first probe can still mean more memory traffic.
+
+### Did syntax reuse survive the production build?
+
+Rebuild the control and the borrowed-row change with native O3, one codegen unit, synthetic PGO and fat LTO. The [four local pairs](evidence/architecture-heads-local.csv) labeled `borrowed-pgo` used AB, BA, BA, AB order. Reports including work and managed peaks agreed. Instruction savings shrank to 0.451% [0.448%, 0.455%] on Init and 0.384% [0.379%, 0.390%] on Std. The 95% intervals for elapsed time span zero on both inputs. On Std the change was +1.56% [−2.81%, +6.14%] and L2 fills rose 1.82% [0.59%, 3.06%]. Keep the current evaluator. Reusing one row leaves the costs of constructing values, maintaining bindings and comparing results in place.
