@@ -1,14 +1,33 @@
 # What would get Intel Arena under one minute?
 
-**The gap is 597 ± 6 CPU-seconds even at full occupancy.** At `46480df`, [four fresh checks of all 278 exports](PERFORMANCE-PARALLEL.md#does-this-help-the-intel-minute) on the i5-10210U took **148.21 ± 3.49 s** and **1,076.77 ± 5.66 CPU-s** (95% Student intervals). Eight logical CPUs at full occupancy allow 480 CPU-s in a minute. At the observed occupancy the allowance falls to about 436 CPU-s. The projections below use two earlier recordings to compare possible changes against that deadline.
+**The gap is 597 ± 6 CPU-seconds even at full occupancy.** At `46480df`, [four fresh checks of all 278 exports](PERFORMANCE-PARALLEL.md#does-this-help-the-intel-minute) on the i5-10210U took **148.21 ± 3.49 s** and **1,076.77 ± 5.66 CPU-s** (95% Student intervals). Eight logical CPUs at full occupancy allow 480 CPU-s in a minute. At the observed occupancy the allowance falls to about 436 CPU-s. The projections below use two recordings at `2c73254`. The application and sequence recurrence observers use that same source. The later [online prediction](#can-the-worker-choose-a-sequence-in-advance) and [value access](#how-long-does-a-new-value-need-its-payload) experiments use the checker source at `46480df`. Event counts agree on every export. Transferring time fractions across builds is a modeling assumption.
 
 **Make both checking and comparison cheap on the first visit.** Eliminating all [repeat visits to a source row](#what-if-every-return-to-a-source-row-were-free) still leaves about 89 seconds at full occupancy. Short sequences [often recur](#how-short-does-a-sequence-have-to-be-to-repeat), but [predicting them in advance](#can-the-worker-choose-a-sequence-in-advance) reaches much less work. A new evaluator needs to eliminate [table and binding accesses](#would-cheaper-dispatch-alone-be-enough) while checking an application, instantiating its result and comparing types. It also needs to get Mathlib's team started early enough.
 
 Use [Proofiler](README.md#proof-timelines) to find what can disappear together. Recheck the arithmetic on a complete capture whenever the algorithm, service rate or start times change. Large percentages from overlapping call paths cannot be added. The [phase experiment](PERFORMANCE-DISCOVERY.md#which-parts-need-to-get-faster-together) shows why making conversion free still misses the deadline.
 
+## What would fit in a minute?
+
+**Aim to make repeated applications and all definitional comparisons four times faster, and start Mathlib earlier.** Together these regions account for [93.34 ± 0.20% of worker CPU time](#what-is-left-if-it-works). Speeding them up by 3× would use the whole minute even with near-perfect occupancy. A 4× change gives the scheduler room to work.
+
+| Speedup in both regions | CPU time divided by eight | With recorded gaps | Longest worker including launch |
+| ---: | ---: | ---: | ---: |
+| 3× | 59.9–60.1 s | 73.9–76.4 s | 62.9–66.2 s |
+| 4× | 50.2–50.4 s | 64.2–66.7 s | 57.5–60.8 s |
+| 5× | 44.4–44.6 s | 58.4–60.9 s | 54.2–57.5 s |
+
+These [Proofiler projections](evidence/architecture-joint-target.csv) use two full timelines and two thread CPU sampling periods. The ranges show sensitivity across the four combinations. For each export use `eligible` equal to [all time in comparison plus the time spent on repeated applications outside comparison](#how-much-must-comparison-improve), divided by worker time. Set `fixed` to one minus that fraction and run `budget --split`. Each sample counts once. All 267 inputs without these workers keep their full cost.
+
+For a 4× prototype, use two additional checks.
+
+* **Unused capacity.** A full minute allows 480 CPU-seconds. At 50.4 seconds of fully occupied time, about 77 CPU-seconds remain. The recordings lost 110–132 CPU-seconds. Aim for at most 64, or eight wall seconds spread over the pool. That would leave about 1.6 seconds for setup and other costs at the slower end of the model.
+* **Mathlib launch.** The longest worker still needs about 20.3 seconds of CPU after dispatch. Start the team within 38 seconds of the suite start and measure how long the worker waits to run after that. Even a busy pool can leave the limiting worker waiting too long.
+
+These are separate constraints on one schedule. Do not add the savings. These targets allow a small margin on this host. Recalculate them from a new timeline on different hardware. Only a complete fresh run can establish that the changes compose.
+
 ## Can the same work just run faster?
 
-In [three more complete checks](evidence/architecture-energy.csv), the same production image used almost the entire configured 15 W sustained package allowance. The machine was on AC with a 27.98 s averaging window. Keep the power settings fixed across the comparison.
+In [three complete checks](evidence/architecture-energy.csv), the production image at `2c73254` used almost the entire configured 15 W sustained package allowance. The machine was on AC with a 27.98 s averaging window. Keep the power settings fixed across the comparison.
 
 | Across 278 checks | Total | Measured rate | Rate at 60 s with unchanged totals |
 | --- | ---: | ---: | ---: |
@@ -414,3 +433,42 @@ In each [inline recording](#which-work-is-big-enough-to-matter), select samples 
 Combine the two recordings with the two [application observations](evidence/architecture-calls-split.csv). Let *C* be the conversion time in the latter estimate, *F* the fixed time after accelerating repeated applications, and *H* the intersection. Transfer either the absolute time of the intersection or its share of visible conversion multiplied by *C*. Model time as *F* + (*C* − *H*)/5 + *H*/*k*, where *k* speeds up the intersection. For the last column add the original unused time and solve for *k* at 60 seconds. The ranges span these choices. They describe model sensitivity. Neither changing the selection nor transferring between observers measures a speedup.
 
 If the rest of conversion vanished entirely, the answer would depend on the search. With all symbols, *F* + *H* gives 61.1–63.0 seconds. With both exclusions it gives 58.2–59.8. A claim that lookup alone makes a minute impossible would depend on how we classify the samples. The need to reduce lookup costs at a finite 5× on the rest survives both exclusions.
+
+## How long does a new value need its payload?
+
+**Separate the lifetime of an ID from the lifetime of the data behind it.** Of the 295,974,758 values created inside a comparison, 77.77% had no further payload access after that comparison returned. Only 33.26% had no further access after the group in which they were created. That difference makes the whole comparison a better scope to test for temporary storage.
+
+### Follow the row beyond a return
+
+Track a [fresh value](../../src/check/environment/kernel/values.rs) through moves of the [retained graph](../../src/check/environment/kernel/retention.rs). At the paired append to `vals` and `meta`, record its initial kind, kernel instance, outermost comparison and group. Instrument the 187 indexing sites for those two vectors in the kernel. Count each subsequent access, including mutations. Count a delayed value under its initial kind even after it redirects. Keep a separate vector of these records in the observer. It moves alongside the retained graph. Charge the checker exactly as before. Exclude the extra vector and its 24-byte header from the checker budget. Keep the original 1,880-byte charge for the retained snapshot.
+
+Use the [same event boundaries](#test-the-decision-before-the-result-is-known) and a separate interval for the work between successive comparisons. Use the widest observed scope for each value. A later kernel instance takes precedence over another comparison, and another comparison over another group. Leave an untouched row in its own category. The row's ID may still have been compared, passed to another function or stored in a table.
+
+[The full pass](evidence/architecture-value-lifetimes.csv) tracked the same 109,674,644 outer comparisons, 2,002,416,232 events and 322,401,987 groups on 88 workers. It reproduced all 278 input hashes, verdicts and both resource charges. [Two further observations on each of Init and Std](evidence/architecture-value-local.csv) gave identical counts to their full-suite runs. These are counts from this checker on these files. No sampling interval applies. In [two reversed pairs](evidence/architecture-value-controls.csv) per input the observer added 30.15% [12.69%, 50.32%] CPU time on Init and 32.00% [9.55%, 59.07%] on Std, with paired 95% Student intervals on log ratios. Use this observer for access patterns only.
+
+| Value created during a comparison | Created | Untouched | Same group only | Later in this comparison | Different interval | Later kernel |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Initially delayed | 33,892,269 | 6,456,725 | 1,176,876 | 19,593,108 | 5,411,183 | 1,254,377 |
+| Bare head | 13,716,504 | 1,556,783 | 3,354,086 | 3,324,671 | 1,549,117 | 3,931,847 |
+| Applied | 152,280,977 | 19,415,009 | 22,563,323 | 76,037,819 | 23,429,364 | 10,835,462 |
+| Binder or arrow | 71,366,396 | 9,792,210 | 26,062,011 | 22,159,758 | 7,867,340 | 5,485,077 |
+| Other | 24,718,612 | 218,341 | 7,837,827 | 10,621,323 | 3,688,861 | 2,352,260 |
+| All | 295,974,758 | 37,439,068 | 60,994,123 | 131,736,679 | 41,945,865 | 23,859,023 |
+
+The columns after the creation count are disjoint. “Different interval” includes the caller after comparison, another comparison, or both, in the same kernel instance. “Later kernel” requires another instance to access the retained row. “Applied” includes constant and local heads with nonempty spines.
+
+The values created by callers have a different lifetime. Of 168,834,776 values created outside comparison, 76.29% were touched across an interval or kernel boundary. Restricting work to one comparison must still allow references back into that older graph.
+
+The 464,809,534 rows represent 12.12 GiB of cumulative 20-byte values and eight-byte metadata. Even all comparison rows with no later observed touch account for only 6.00 GiB of initial payload. These totals count each row once. Peak live memory and traffic depend on reuse. The workers indexed the two arrays 8,490,732,156 times. A single row can participate in many lookups, and an indexed access need never reach DRAM.
+
+### What would make a large change plausible?
+
+Use a single representation through the whole comparison and the application that requested it. Test the following mechanism on the first visit to each pair of signatures.
+
+1. Within a fresh check, decode explicit [Pi domains and results](../../src/check/environment/kernel/infer.rs) into operations on the original argument slots. Keep the caller's environment and universe instance. Stop at a binder whose shape depends on reduction. Charge any preparation and allow no unchecked signature to justify a premise.
+2. Compare the producer's result with the consumer's domain before instantiating both as graph nodes. For example, given an independently typed `Eq.refl A x` and expected `Eq B a b` at matching universe levels, compare `A` with `B`, then `x` with `a` and `x` with `b`. Retain the checks on `A` and `x`. On a stuck comparison the ordinary conversion rules must still be able to use the original operands.
+3. Pass operands on through nested comparisons. A value that becomes shared or escapes needs an identity and a valid owner. Update each suspended computation at most once. A reference kept by a memo table, equality witness, closure, or older value must remain valid even if this trace never reads its payload again.
+
+[MM0's verifier](https://github.com/digama0/mm0/blob/master/mm0-c/verifier.c#L2164-L2249) supplies an example of matching a substitution against a target with a stack. [LFSC](https://homepage.divms.uiowa.edu/~ajreynol/smt09.pdf#page=7) uses argument spines and compiled side conditions. [Grégoire and Leroy](https://xavierleroy.org/publi/strong-reduction.pdf#page=4) describe comparing after weak reduction. These are mechanisms to test. Kefir must also handle dependent arguments, proof irrelevance, universes, local identity, declaration visibility and all resource limits.
+
+Measure the number of graph publications and lookups eliminated **on first visits**, the cost of guards and fallbacks, and the cost of reconstructing shared values. Test rejected operands, mismatched universe instances and shifted locals. Include the [delay to Mathlib](PERFORMANCE-DISCOVERY.md#could-the-change-reach-a-minute) in the full evaluation. An improvement to the lifetime of the payload alone leaves open how often the checker still needs to probe a table or traverse a binding chain.
