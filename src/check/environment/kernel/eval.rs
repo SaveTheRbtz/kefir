@@ -936,3 +936,66 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         self.scratch_finish(result, [items])
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::syntax::expressions::{BinderInfo::Default as Explicit, ExprKind::*};
+
+    #[test]
+    fn a_suspended_identity_can_use_the_last_two_frames() {
+        for full in [false, true] {
+            let mut b = Budget::new();
+            let names = Names::new(&mut b).unwrap();
+            let mut levels = Levels::new(&mut b).unwrap();
+            let one = levels
+                .append(LevelKind::Succ(LevelId::ZERO), &names, &mut b)
+                .unwrap();
+            let mut exprs = Expressions::default();
+            let mut push = |kind| exprs.append(kind, &levels, &names, &mut b).unwrap();
+            // (fun X : Sort 1 => X) Prop
+            let prop = push(Sort(LevelId::ZERO));
+            let ty = push(Sort(one));
+            let var = push(Bound(0));
+            let id = push(Lambda(NameId::ANONYMOUS, ty, var, Explicit));
+            let app = push(App(id, prop));
+            let scope = Scope {
+                formation: None,
+                parameters: &[],
+                before: 0,
+                mode: Mode::Safe,
+                expression_end: exprs.len(),
+                level_end: levels.len(),
+            };
+            let env = Environment::default();
+            let mut lane = Lane::default();
+            let mut k =
+                Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+            k.init().unwrap();
+            let v = k.thunk(app, 0, 0).unwrap();
+            assert!(matches!(k.vals[v as usize], Val::Delayed { .. }));
+
+            // A failed observation must leave the suspension available for retry.
+            k.depth = MAX_DEPTH;
+            let observe = |k: &mut Kernel<'_, '_, '_>| {
+                if full { k.whnf(v) } else { k.whnf_core(v) }
+            };
+            assert!(matches!(observe(&mut k), Err(KErr::Unsupported)));
+            assert_eq!(k.depth, MAX_DEPTH);
+            assert!(matches!(k.vals[v as usize], Val::Delayed { .. }));
+            assert_eq!(
+                (k.meta[v as usize].core, k.meta[v as usize].whnf),
+                (NONE, NONE)
+            );
+
+            // Forcing and head reduction can reuse the same two frames.
+            k.depth -= 2;
+            let result = observe(&mut k).unwrap();
+            assert_eq!(k.depth, MAX_DEPTH - 2);
+            assert!(matches!(k.vals[result as usize], Val::Sort(l) if l == LevelId::ZERO));
+            k.depth = 0;
+            assert_eq!(k.whnf_core(v).unwrap(), result);
+            assert_eq!(k.whnf(v).unwrap(), result);
+        }
+    }
+}
