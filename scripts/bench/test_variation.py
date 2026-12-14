@@ -20,6 +20,19 @@ def run(seconds, count=100, sha="build"):
 
 
 class VariationTests(unittest.TestCase):
+    def test_closure_machine_worker_totals(self):
+        line = (b"MACHINE attempts=2 completed=1 infer=8 check=3 infer_fallback=0 "
+                b"compare=3 convert_fallback=2 apply=4 bind=3 materialize=1\n")
+        self.assertEqual(arena.closure_report(b"")["attempts"], 0)
+        total = arena.closure_report(line + b"PROOF_SPAN other\n" + line)
+        self.assertEqual(total["attempts"], 4)
+        self.assertEqual(total["completed"], 2)
+        self.assertEqual(total["convert_fallback"], 4)
+        for bad in (line[:-5], line.replace(b"=1 ", b"=3 "), line.replace(b"check=", b"infer="),
+                    line.replace(b"bind=3", b"bind=-3")):
+            with self.assertRaises(ValueError):
+                arena.closure_report(bad)
+
     def test_accounting_comparison_still_checks_limits_and_verdicts(self):
         args = SimpleNamespace(exports=Path("."), checker="kefir", single_pass=True,
                                proof_threads=None, allow_accounting_changes=False)
