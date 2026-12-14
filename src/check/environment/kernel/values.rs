@@ -265,6 +265,41 @@ fn untyped_children_and_indexed_siblings_keep_distinct_identities() {
     assert_eq!(envs.len(), 997);
 }
 
+// Walk the range of a full support mask at a time. One page holds
+// 512 exact jump links, independent of graph size and binder depth.
+const HOP: u32 = u64::BITS;
+const LINK_BYTES: usize = 4096;
+const LINKS: usize = LINK_BYTES / size_of::<(u32, u32)>();
+
+fn ancestor(envs: &[EnvNode], cache: &mut [(u32, u32)], mut env: u32, hops: u32) -> u32 {
+    for _ in 0..hops {
+        if env == 0 {
+            break;
+        }
+        let hash = env.wrapping_mul(0x9e37_79b1);
+        let slot = cache.get_mut((hash >> (32 - LINKS.ilog2())) as usize);
+        if let Some(&(from, to)) = slot.as_deref() {
+            cache_event!(Ancestors, lookup(from == env));
+            if from == env {
+                env = to;
+                continue;
+            }
+        }
+        let start = env;
+        for _ in 0..HOP {
+            env = envs[env as usize].parent;
+        }
+        if let Some(slot) = slot {
+            if slot.0 != 0 {
+                cache_event!(Ancestors, evict());
+            }
+            cache_event!(Ancestors, admit(0, LINKS, LINK_BYTES as u64));
+            *slot = (start, env);
+        }
+    }
+    env
+}
+
 impl<'e, 'w> Kernel<'e, 'w, '_> {
     /// Structural key of a value form; thunks and redirections are not interned.
     fn intern_key(&self, v: &Val) -> Option<ValueKey> {
@@ -344,17 +379,11 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     #[inline]
     pub(super) fn env_at(&mut self, mut env: u32, mut i: u32) -> R<EnvNode> {
         self.steps_by(u64::from(i) + 1)?;
-        // The root is its own parent. Crossing it within a group therefore
-        // leaves the same zero cursor for the next check. Keep the group
-        // bounded so an invalid index never walks the whole claimed distance.
-        while i >= 4 {
-            if env == 0 {
-                return no();
-            }
-            for _ in 0..4 {
-                env = self.envs[env as usize].parent;
-            }
-            i -= 4;
+        // Zero is its own parent. Even an invalid index can overrun the
+        // root only by a bounded amount before we test it again.
+        if i >= HOP {
+            env = self.distant_parent(env, i / HOP)?;
+            i %= HOP;
         }
         for _ in 0..i {
             env = self.envs[env as usize].parent;
@@ -363,6 +392,19 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             return no();
         }
         Ok(self.envs[env as usize])
+    }
+    #[inline(never)]
+    fn distant_parent(&mut self, env: u32, hops: u32) -> R<u32> {
+        // Only long-running attempts can amortize an extra page. Short
+        // attempts follow the same parents with an empty cache.
+        if self.distant.is_empty()
+            && self.steps > MAX_STEPS
+            && self.b.has_storage_headroom(LINK_BYTES as u64)
+        {
+            room(self.b, &mut self.reserved, &mut self.distant, LINKS)?;
+            self.distant.resize(LINKS, (0, 0));
+        }
+        Ok(ancestor(&self.envs, &mut self.distant, env, hops))
     }
     /// A key for the entries an expression with loose range `r` can read:
     /// the entry values themselves for `r <= 2`, else the environment identity.
@@ -1145,4 +1187,33 @@ mod capture_tests {
             Some([u32::MAX, 0, 0])
         );
     }
+}
+
+#[test]
+fn deep_hops_follow_exact_parents_across_branches_and_collisions() {
+    let mut envs = vec![EnvNode {
+        parent: 0,
+        val: NONE,
+        annotation: NONE,
+    }];
+    let mut cache = vec![(0, 0); LINKS];
+    for id in 1..=20_000 {
+        let parent = if id % 13 == 0 { id - 7 } else { id - 1 };
+        envs.push(EnvNode {
+            parent,
+            val: id,
+            annotation: NONE,
+        });
+        for hops in [1, 2, 3, 7, 19] {
+            let mut want = id;
+            for _ in 0..hops * HOP {
+                want = envs[want as usize].parent;
+            }
+            assert_eq!(ancestor(&envs, &mut [], id, hops), want);
+            assert_eq!(ancestor(&envs, &mut cache, id, hops), want);
+            assert_eq!(ancestor(&envs, &mut cache, id, hops), want);
+        }
+    }
+    assert_eq!(ancestor(&envs, &mut cache, 1, u32::MAX / HOP), 0);
+    assert_eq!(ancestor(&envs, &mut cache, 0, 1), 0);
 }

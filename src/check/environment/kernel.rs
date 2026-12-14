@@ -703,6 +703,9 @@ pub(crate) struct Kernel<'e, 'w, 'rows> {
     /// It only withholds an optional literal fold; no result,
     /// equality or failure is stored or concluded from it.
     let_marks: Vec<u64>,
+    // (starting environment, ancestor) for long de Bruijn walks only.
+    // Parents never change. A new attempt always starts with an empty cache.
+    distant: Vec<(u32, u32)>,
 
     /// Evaluation results and pending thunks by (expression, environment,
     /// level instance); closed expressions use environment 0.
@@ -896,6 +899,7 @@ impl<'e, 'w, 'rows> Kernel<'e, 'w, 'rows> {
             nats: Vec::new(),
             natural_store: Store::default(),
             let_marks: Vec::new(),
+            distant: Vec::new(),
             memo: a.memo,
             clo_index: a.clo_index,
             env_index: a.env_index,

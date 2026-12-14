@@ -424,6 +424,10 @@ impl GraphRetention {
         // Borrowed metadata and speculative/failed-route receipts never escape.
         let views = std::mem::take(&mut k.consts);
         drop_vec(k, views)?;
+        if !k.distant.is_empty() {
+            let links = std::mem::take(&mut k.distant);
+            drop_vec(k, links)?;
+        }
         let failures = std::mem::take(&mut k.args_fail);
         drop_map(k, failures)?;
         let comparisons = std::mem::take(&mut k.level_eq);

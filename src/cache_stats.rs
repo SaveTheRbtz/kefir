@@ -36,6 +36,7 @@ caches! {
     Schema => "schema_matches", Probes;
     FieldWalk => "fieldless_walks", Probes;
     NoRule => "negative_recursor_rules", Probes;
+    Ancestors => "environment_ancestors", Direct;
     DirectBinding => "direct_environment_edges", Probes;
     Interned => "interned_graph_nodes", Bytes;
     WeakHeads => "weak_head_values", Probes;
