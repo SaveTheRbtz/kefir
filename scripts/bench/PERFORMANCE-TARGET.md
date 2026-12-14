@@ -1,8 +1,8 @@
 # What would get Intel Arena under one minute?
 
-**A candidate has to remove more than half the CPU work.** On the i5-10210U, all 278 fresh checks at `2c73254` took [146.22 ± 2.86 s and 1,074.11 ± 3.72 CPU-s](PERFORMANCE-PARALLEL.md#does-this-affect-the-full-intel-check). Four order-balanced direct pairs against `63502e2` do not resolve a change in wall time. Eight logical CPUs at full occupancy allow 480 CPU-s in a minute. At the observed occupancy the allowance is about 441 CPU-s. Reaching either target also requires getting the last large job started in time.
+**The gap is 597 ± 6 CPU-seconds even at full occupancy.** At `46480df`, [four fresh checks of all 278 exports](PERFORMANCE-PARALLEL.md#does-this-help-the-intel-minute) on the i5-10210U took **148.21 ± 3.49 s** and **1,076.77 ± 5.66 CPU-s** (95% Student intervals). Eight logical CPUs at full occupancy allow 480 CPU-s in a minute. At the observed occupancy the allowance falls to about 436 CPU-s. The projections below use two earlier recordings to compare possible changes against that deadline.
 
-**Make first visits cheaper too.** A source row has appeared before on the same worker in 83% of the calls we tracked. Even making all those calls free [leaves about 89 seconds at full occupancy](#what-if-every-return-to-a-source-row-were-free). Test a representation that can check a new application, instantiate its result and compare types directly from the same arguments. Measure what it costs to handle the cases that fall back to the existing evaluator.
+**Target application checking and type comparison together.** Pruning all [repeat visits to a source row](#what-if-every-return-to-a-source-row-were-free) would still leave about 89 seconds at full occupancy. Even a perfect choice among previously seen [whole comparison paths](#can-the-checker-predict-the-whole-comparison) covers only 23% of comparison time. Short sequences recur inside new comparisons. [Test a common representation](#how-short-does-a-sequence-have-to-be-to-repeat) that makes these short operations cheap even on a first visit. At 5× on both regions, the modeled time with the original gaps is 59.3–61.8 seconds. That leaves too little margin to ignore dispatch, setup or the delay to Mathlib’s first worker.
 
 Use [Proofiler](README.md#proof-timelines) to find what can disappear together. Recheck the arithmetic on a complete capture whenever the algorithm, service rate or start times change. Large percentages from overlapping call paths cannot be added. The [phase experiment](PERFORMANCE-DISCOVERY.md#which-parts-need-to-get-faster-together) shows why making conversion free still misses the deadline.
 
@@ -303,3 +303,61 @@ The first three rows are nested. The call percentages are deterministic counts. 
 | Any plus every path beyond the limits | 78.2–78.4 | 63.4–63.6 | 77.4–79.9 | 64.6–67.9 |
 
 The ranges in seconds reflect the four input combinations. The last row already gives credit for every unknown path beyond the recording limits. It still requires doing something about first occurrences. An algorithm that avoids comparison before it starts or reuses smaller pieces inside a new comparison can reach work that this model leaves in place.
+
+## How short does a sequence have to be to repeat?
+
+**A whole comparison is too large a unit for this kind of reuse.** In this projection, 8-event groups and their short tails repeated during 98.38 ± 0.15% of comparison time. For 32 events, coverage fell to 49.52 ± 0.09%. Test whether the short groups can be recognized early enough to help. The measurement knows the sequence only after executing it.
+
+### Count partial matches
+
+Use [the same events](#what-counts-as-a-match) and start a fresh sequence at each outermost comparison. Take nonoverlapping groups of 8, 32, 128 or 512 events in parallel over the same stream. Restart the grouping at every comparison. A final group with fewer events is a tail. Keep separate dictionaries by worker and group size, starting empty in each run. Credit only earlier groups, even if they belong to the current comparison. These events describe execution and can cross call boundaries. They omit operand identities, so they cannot serve as proof certificates.
+
+Pack up to eight tags left to right in six bits each, starting from the word 1. That encoding is exact, including length. To combine successive words, start from zero, multiply by `0x9e3779b97f4a7c15` modulo 2⁶⁴, rotate left by 17 bits and XOR in the next word. Give even collisions in longer groups a match. Limit each dictionary to 2²² entries. The `blocked` columns record misses after saturation. No dictionary ran out of entries.
+
+Record thread CPU ticks at the end of each eight-event group or final tail. Sum those increments for longer groups. Assign a tick to the group that ends after its delivery. Exclude the time spent probing and updating dictionaries. In [two full runs](evidence/architecture-fragments.csv) the observer recorded **2,002,416,232 events** in the same 109,674,644 comparisons. Both reproduced all 278 input hashes, verdicts, work charges and peak capacities. With thread CPU periods of 1,700,033 and 2,270,041 ns, 3,502 of 785,818 ticks and 21 of 587,849 ticks arrived late. Count these at delivery. Exclude 68,960 and 51,905 ticks respectively in the observer.
+
+In [two reversed pairs on each smaller check](evidence/architecture-fragments-local.csv) the observer added 21.47% [15.53%, 27.71%] CPU time on Init and 17.16% [3.67%, 32.39%] on Std. These 95% intervals use paired log ratios. Do not transfer observer times directly to the optimized checker.
+
+### Could these groups matter at the required scale?
+
+The first two coverage columns give the fraction of comparison time spent in repeated complete groups and in those groups **plus** matching tails. Intervals are 95% Student estimates from the two runs. The matching group count includes tails. [For the three times in seconds](evidence/architecture-fragments-budget.csv) use the latter coverage with the per-export split above. Accelerate those groups by 5× and give the same speedup to repeated applications outside comparison. Ranges use the same four combinations of period and Proofiler timeline.
+
+| Events | Matching groups | Full only | Including tails | All CPUs busy | Same unused CPU-seconds | Last lane |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 8 | 319,813,657 | 91.41 ± <0.01% | 98.38 ± 0.15% | 45.3–45.5 | 59.3–61.8 | 54.5–57.8 |
+| 32 | 127,938,061 | 34.38 ± 0.78% | 49.52 ± 0.09% | 72.3–72.5 | 86.3–88.7 | 71.2–74.5 |
+| 128 | 104,850,823 | 9.53 ± 0.15% | 29.96 ± 1.31% | 83.0–83.3 | 97.1–99.6 | 77.8–81.2 |
+| 512 | 102,856,088 | 2.69 ± 0.38% | 25.39 ± 1.35% | 85.5–85.9 | 99.6–102.1 | 78.7–82.1 |
+
+On the eight-event model the matching groups account for an estimated **1,697–1,700 ns of CPU time per match**, on average. Take the difference in `capacity_s` between the `plain1` 5× case and the eight-event 5× case, multiply by eight CPUs, and divide by 0.8 and the number of matches. The time comes from the original dispatches weighted by the observers. It includes all the work between events.
+
+That gives **about 340 ns per matched group at 5×**, including its share of preparation and any checks required to follow that path. At 5× the recorded schedules range from 44.5 ns per match **over** the time allowance to 18.1 ns under it. Compute that balance as eight times (60 − modeled seconds with the same gaps) divided by the matching group count. If the applications alone achieve 5×, the matching comparison groups need 4.75–5.76× with the same gaps. Excluding the shorter tails raises that to 6.64–9.03×.
+
+With 32 events per group, even removing the matching comparison work entirely would leave 65.4–65.7 seconds at full occupancy with the same 5× application improvement. In these traces, increasing the group size trades away too much coverage before any of the expected savings from specialization can help.
+
+### Would a few hand-written cases suffice?
+
+Keep a histogram of sampled **complete eight-event groups** on Init and Std in a separate observer. Rank groups by sampled ticks with ties broken by the packed word, ascending. Choose the ranking on the opposite export at the other period. [Count hits](evidence/architecture-fragment-transfer.csv) on each test export, divided by **all** its comparison ticks including tails. The `same` columns use the other period on the same export. The `other` columns give the cross-export percentages below after dividing by `conversion`. Both pairs on each export preserved the control report.
+
+| Highest-ranked groups selected | Test on Init | Test on Std |
+| ---: | ---: | ---: |
+| 1 | 2.21 ± 1.86% | 2.07 ± 0.87% |
+| 8 | 7.26 ± 2.56% | 6.67 ± 0.31% |
+| 64 | 22.92 ± 7.49% | 19.83 ± 3.06% |
+| 512 | 51.89 ± 8.97% | 45.36 ± 9.95% |
+
+[The highest-ranked group](evidence/architecture-fragment-rank.csv) begins with a comparison of types, a quick check, a slow check, a spine comparison, a nonproof comparison, another quick and slow check and a weak head reduction. The table uses 95% Student intervals across two runs, with different training observations. Sparse sampling can misrank rarely observed groups. The ranking sees samples only, while the earlier dictionary sees every group. Even granting free execution on a match, the handful of most common sequences leaves most of the work intact.
+
+### What to try in the checker
+
+Test **one shared representation of a pending application and a pending comparison**. Let an instruction hold the function, a view of the source argument slots, their environment and universe substitution, and a continuation. A checked argument must still yield its own type. Keep that result and the original unforced value distinct, and allow a comparison to consume them directly. Allocate a persistent node only when another use needs the identity or the result escapes. Otherwise moving between two short operations should not require publishing, interning and looking up the same intermediate result.
+
+[Vmgen](https://www.complang.tuwien.ac.at/anton/vmgen/html-docs/Superinstructions.html) illustrates combining several primitive instructions into one. [PEP 659](https://peps.python.org/pep-0659/) explains the cost of returning to generic execution midway through a large region. For Kefir, choose boundaries where the checker can continue with the same outstanding obligations. Generate the small operations from the kernel rules, independently of any library. At run time, inspect the actual tags and scopes. Charge work already performed on every exit. A failed guard must preserve all remaining checks and any limits in force.
+
+Measure three quantities together on the next prototype.
+
+1. **Time reached after guards.** Attribute time only to operations that can run through the proposed representation, excluding child checks that still use the old path.
+2. **Cost per transition.** Include decoding, checking guards, passing operands, spills, failed attempts, and rebuilding shared results. Compare the total with the allowance above.
+3. **Time to dispatch and finish Mathlib.** Measure this on a fresh full run with the other 277 exports present. An improvement in worker CPU can still leave the last team too little time.
+
+Do not tune the number of events to eight. It is one tested length in a projection of the old code. A guarded operation must follow the semantics of the checker, and a new representation will change the event stream.
