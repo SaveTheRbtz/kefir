@@ -346,3 +346,19 @@ One full check took 16.52 times the cost of the O2 score and 7.05 times the cost
 Two reversed counter pairs saved 0.480% [0.419%, 0.541%] of user instructions on Init and 0.352% [0.342%, 0.362%] on Std. Across all 278 exports the saving fell to 0.2691% [0.2688%, 0.2694%]. L2 fills rose 0.97% [0.40%, 1.55%]. One earlier attempt had inadequate counter coverage. Restart both arms before using any data from that block.
 
 Six separate direct pairs gave 150.80 → 152.18 s, **+0.89% [−3.89%, +5.90%]**. Peak RSS changed by −0.13% [−3.59%, +3.45%]. Every run returned 162 accepts and 116 rejects with identical work and capacity charges per input. Intervals on changes use 95% Student limits on paired log ratios. The timing result leaves room for a small gain. Even its optimistic end falls far short of the [work reduction needed for a minute](#could-the-change-reach-a-minute). Leave this edit out and measure whole evaluation strategies.
+
+## What must the evaluator leave alone?
+
+**Check every argument, including the ones a function discards.** Whether the checker needs the argument's value is a separate question. Test both mistakes with a [small generator](discard_controls.py).
+
+```sh
+python3 -B scripts/bench/discard_controls.py 16 target/unused.ndjson
+python3 -B scripts/bench/discard_controls.py 16 target/unused-ill.ndjson --variant ill
+python3 -B scripts/bench/discard_controls.py 16 target/unused-wrong.ndjson --variant mismatch
+```
+
+Start from an opaque function `G : A → A`. Each iterator replaces its input function `f` with `λ x, f (f x)`. Sixteen iterations fit in a 2,752-byte export. Strict evaluation can construct 65,536 applications of `G` before a function discards the result and returns `a`. A proof of `P a` then suffices. The second input supplies a type where an element of `A` is required. The third returns `b` and still supplies the proof of `P a`. Expect accept, reject, reject.
+
+Compare `63502e2` (A) with a test build (B) that calls `eval_node` in place of `thunk_general` at the end of [thunk](../../src/check/environment/kernel/eval.rs). Keep the direct bound-variable read. Both use native Intel O2, 24 codegen units, both graph features, mimalloc and automatic workers. [All 18 generated cases](evidence/demand-discard.csv) reproduced the same verdict, work and capacity per image on a second pass in reverse order. At depth 16 the accepted proof's managed peak rose from **1,162,090 to 24,725,918 bytes**.
+
+Does this risk matter in practice? In [two reversed pairs on seven Arena exports](evidence/demand-checks.csv), the strict strategy cut user instructions on Init by 2.57% [2.55%, 2.58%] and on Std by 2.93% [2.92%, 2.94%]. On `perf/short-circuit-and-bad`, both checkers rejected, yet instructions rose **755.2% [754.1%, 756.3%]** and managed peak rose from 114,159,474 to 1,326,152,442 bytes. These are paired 95% log intervals. Batch wall and CPU time repeat on each row of a run. Count each run once. Keep demand-driven evaluation and test the negative input before promoting another strategy to a full run.
