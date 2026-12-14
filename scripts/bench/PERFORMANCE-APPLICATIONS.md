@@ -268,3 +268,52 @@ At graph disposal, revisit original allocations. As in the [rebuilding step in e
 | Std | 17,920,777 | 17,223,611 | 7,542,190 | 6,313,682 | 6,273,365 | 6,258,691 |
 
 Even hindsight leaves distinct keys for all but 0.52% and 0.87% of the inference misses while merging 59% and 58% of the values. The smaller graph counts say little about peak live storage or work avoidable before the first check. The observer kept its own memory outside managed accounting and reproduced both charges. [Observer CPU time](evidence/architecture-class-cost.csv) rose 723% [653, 799] on Init and 700% [132, 2,666] on Std, with 95% paired log intervals. Use this reconstruction only to study opportunities.
+
+## What happens when the value travels with its type?
+
+**Preserve one identity for a suspended computation.** The checker has to verify the argument’s type even when substitution discards the value. Delaying the construction of a value and keeping its identity private have different effects on later comparison.
+
+Run [four diagnostic modes on Init](evidence/architecture-link-demand.csv) in the same image. All four let a definition read an incoming sequence of arguments as its binding environment. Change two decisions independently. First, build bounded applications with known neutral heads immediately or delay them. Second, publish suspensions in the ordinary evaluation memo or keep them local until forced. A neutral head can take arguments without yet reducing its body.
+
+| When built | Suspension ID | Comparisons, millions | Weak-head calls in comparison, millions | New values, millions | Managed peak, GiB |
+| --- | --- | ---: | ---: | ---: | ---: |
+| At producer | Published | 4.53 | 1.77 | 10.83 | 2.05 |
+| On demand | Published | 7.44 | 2.12 | 15.65 | 2.30 |
+| At producer | Local | 5.28 | 3.51 | 14.40 | 2.36 |
+| On demand | Local | 9.68 | 5.43 | 26.49 | 3.02 |
+
+These counts cover all threads. Both changes together added 1.49 million comparisons and 1.57 million weak-head calls beyond the sum of their separate effects. The interaction is the last row minus both middle rows plus the first. All four accepted. The first and last modes reproduced all counts and charges in a second diagnostic build. The two middle modes are single observations.
+
+Only one design reduced user instructions on both small inputs. It produced an argument’s intrinsic type and its neutral value in a single traversal. The [eight proof workers](evidence/architecture-link-edges.csv) did this for 287,086 of 8,824,828 checked arguments on Init and 501,208 of 14,875,213 on Std. A separate experiment kept the type but allocated a fresh suspension per link. On Init that yielded 543,141 force attempts for 557,544 new links and only **two** direct reads of a pending link’s type. A force can be retried. Counting the attempts measures work.
+
+### Which results carried over to the whole suite?
+
+[Local screens](evidence/architecture-link-variants.csv) report paired changes in retired user instructions with 95% Student intervals on log ratios. Each uses one AB and one BA pair in fresh processes. These are native Intel O2 screening builds from `5ca5ad4` with both graph features, mimalloc and 24 codegen units, without PGO, LTO or diagnostic counters. All cases used automatic parallelism.
+
+| Experiment | Change | Init | Std |
+| --- | --- | ---: | ---: |
+| `bridge` | Pass argument slots through recursive checks | +3.81% [+3.80, +3.82] | +4.28% [+4.28, +4.29] |
+| `registers` | Also evaluate short applications from those slots | +4.10% [+4.07, +4.13] | +4.39% [+4.39, +4.40] |
+| `walk` | Use slots only to instantiate the arguments and result | +1.69% [+1.68, +1.70] | +1.48% [+1.48, +1.49] |
+| `direct` | Give the checked application its own suspension | +4.61% [+4.60, +4.63] | +4.98% [+4.97, +4.99] |
+| `paired` | Produce the neutral value and intrinsic type together | −0.268% [−0.286, −0.251] | −0.039% [−0.053, −0.026] |
+| `plain` | Delay applications that produce a type | +3.43% [+3.41, +3.44] | +3.31% [+3.27, +3.36] |
+| `need` | Also try structural comparison before forcing | +12.36% [+12.35, +12.37] | +12.02% [+12.02, +12.02] |
+| `spine` | Let a definition read its incoming arguments directly | +1.66% [+1.63, +1.69] | +1.92% [+1.91, +1.92] |
+| `demand` | Also defer neutral construction and keep suspensions local | +41.89% [+41.87, +41.91] | +35.39% [+35.38, +35.40] |
+
+**The local winner lost its advantage.** Test `paired` on [all 278 exports](evidence/architecture-link-arena.csv) in AB, BA, AB order. A separate analysis overlapped A in the first pair for about eleven seconds. The primary comparison uses the two clean pairs. Including all three changes the wall estimate to −0.25% [−1.92, +1.44] and instructions to +0.339% [+0.338, +0.340]. These are screening builds. Compare variants within this experiment.
+
+| All exports | A, original | B, paired | Paired change, 95% interval |
+| --- | ---: | ---: | ---: |
+| Elapsed, s | 179.09 | 178.00 | −0.61% [−4.25, +3.17] |
+| Child CPU, s | 1,264.91 | 1,277.10 | +0.96% [+0.47, +1.46] |
+| Retired user instructions, billions | 2,128.15 | 2,135.37 | +0.339% [+0.335, +0.343] |
+| L2 fills, billions | 60.46 | 63.47 | +4.98% [+4.38, +5.59] |
+| Branch misses, billions | 14.10 | 14.32 | +1.54% [+0.77, +2.32] |
+| Peak RSS, GiB | 10.04 | 9.81 | −2.23% [−38.16, +54.57] |
+| Median RSS, GiB | 6.70 | 6.55 | −2.33% [−5.56, +1.02] |
+
+Of the nine inputs above ten billion user instructions, only Init and Std saved instructions. Mathlib alone added 2.65 billion, +0.246% [+0.235, +0.257]. Every run reproduced all 162 accepts, 116 rejects and the non-accounting report fields. Charges were repeatable per image. Work changed on 80 inputs, rising on 28. Peak managed capacity changed on 26, rising on 15.
+
+Counters covered the full measured interval. Child CPU includes `perf stat`. Sample the sum of checker RSS at 100 ms intervals, which can count shared pages several times. In the clean pairs the longest gap between samples was 117 ms and the sampler used 2.77 CPU-seconds on average. The intervals are too wide to establish any improvement in wall time or memory.
