@@ -338,3 +338,11 @@ python3 -B ../fidelity.py --history discovery-index-full.json \
 ```
 
 One full check took 16.52 times the cost of the O2 score and 7.05 times the cost of the production score. Both tests remain **untested** with two states and no resolved pair at 2.43% separation. **Keep the existing index.** The measured capacity reduction was real. The interval for aggregate peak RSS includes an increase, the elapsed estimate was slightly slower, and the counter pairs show an instruction increase. No combination with the evaluator qualified for testing.
+
+## When should the search change scale?
+
+**Stop optimizing the second lookup.** In [one final test of argument inference](evidence/discovery-borrow.csv), arm A used the sources of `63502e2`. Arm B passed a previously read immutable expression row to inference at the application head and after checking for binders. Recover the source ID from the row, keep the lookup charge and preserve every other premise. Both arms used the same native O3, fat LTO, synthetic PGO and mimalloc recipe on the eight-thread Intel host.
+
+Two reversed counter pairs saved 0.480% [0.419%, 0.541%] of user instructions on Init and 0.352% [0.342%, 0.362%] on Std. Across all 278 exports the saving fell to 0.2691% [0.2688%, 0.2694%]. L2 fills rose 0.97% [0.40%, 1.55%]. One earlier attempt had inadequate counter coverage. Restart both arms before using any data from that block.
+
+Six separate direct pairs gave 150.80 → 152.18 s, **+0.89% [−3.89%, +5.90%]**. Peak RSS changed by −0.13% [−3.59%, +3.45%]. Every run returned 162 accepts and 116 rejects with identical work and capacity charges per input. Intervals on changes use 95% Student limits on paired log ratios. The timing result leaves room for a small gain. Even its optimistic end falls far short of the [work reduction needed for a minute](#could-the-change-reach-a-minute). Leave this edit out and measure whole evaluation strategies.
