@@ -60,6 +60,7 @@ class Trace:
         self.spans = []
         self.samples = []
         self.functions = []
+        self.paths = {}
         self.load_samples = []
         self.load_period = None
         self.requested_load_period = None
@@ -91,6 +92,11 @@ class Trace:
         self.samples.append([when, i, cpu, phase(site), self.details.setdefault(site, len(self.details))])
         if outer is not None:
             self.functions.append([when, i, cpu, phase(outer), self.details.setdefault(outer, len(self.details))])
+
+    def call_path(self, t, thread, cpu, frames):
+        if (t, thread, cpu) in self.paths:
+            raise ValueError("multiple call paths at one display timestamp")
+        self.paths[t, thread, cpu] = [self.details.setdefault(f, len(self.details)) for f in frames]
 
     def data(self):
         cases = [[r["name"], r["pid"], round(1e6 * r["start_seconds"]),
@@ -628,6 +634,20 @@ def classify_samples(data):
     return profiles
 
 
+def attach_paths(data, paths):
+    """Filter either inline or enclosing locations by the same caller."""
+    for points in (data["samples"], data["functions"]):
+        attached = 0
+        for point in points:
+            if stack := paths.get(tuple(point[:3])):
+                point.append(stack)
+                attached += 1
+        if attached != len(paths):
+            raise ValueError("call paths do not identify unique samples")
+    hits = Counter(data["details"][i] for stack in paths.values() for i in set(stack))
+    return dict(matched=len(paths), samples=len(data["samples"]), callers=dict(hits.most_common()))
+
+
 def render(directory, *, image=None):
     if (directory / "slice.json").exists():
         from windows.live import read_slice
@@ -643,6 +663,8 @@ def render(directory, *, image=None):
     data["gap_slices"] = []
     summary = summarize(data, trace.cpu_seconds, gap_slices=data["gap_slices"])
     summary["samples_by_occupancy"] = classify_samples(data)
+    if trace.paths:
+        summary["call_stacks"] = attach_paths(data, trace.paths)
     for row, share in zip(data["attempts"], summary.pop("attempt_shares_us"), strict=True):
         row.append(share)
     data["windows"] = summary["team_windows"]

@@ -6,6 +6,7 @@ param(
     [Parameter(Mandatory)][string]$Directory,
     [ValidateRange(100, 30000)][int]$Milliseconds = 8000,
     [string]$RepairLog,
+    [switch]$Stacks,
     [string]$Collector = "$PSScriptRoot\live.exe"
 )
 $ErrorActionPreference = 'Stop'
@@ -40,7 +41,9 @@ try {
     $marker = Get-RepairAnnotation
     $utc = [DateTime]::UtcNow.ToString('o')
     $before = $proc.CPU
-    $control | & $probe
+    $options = @()
+    if ($Stacks) { $options += '--stacks' }
+    $control | & $probe @options
     if ($LASTEXITCODE) { throw "ETW recording failed ($LASTEXITCODE)" }
     $proc.Refresh()
     $after = ($proc.Threads | ForEach-Object { $_.Id } | Sort-Object) -join ' '
@@ -57,6 +60,7 @@ try {
         checker_sha256 = $digest
         symbols = $pdb
         threads = $proc.Threads.Count
+        stacks = [bool]$Stacks
         cpu = $proc.CPU - $before
         ws = $proc.WorkingSet64
     } | ConvertTo-Json

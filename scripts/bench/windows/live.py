@@ -32,10 +32,17 @@ def symbolize(image, offsets):
 
 def decode(info, lines, resolve):
     """Only switch records establish dispatch, including at the capture edges."""
-    switches, dots = [], []
+    switches, dots, walks = [], [], {}
     for line in lines:
         if line.startswith("S "):
             dots.append(tuple(map(int, line.split()[1:])))
+        elif line.startswith("B "):
+            tick, tid, ip, *returns = map(int, line.split()[1:])
+            key = tick, tid, ip
+            if key in walks:
+                raise ValueError("ambiguous stack for one CPU sample")
+            # A return address points after the call. Resolve its last byte.
+            walks[key] = [address - 1 for address in returns if address > 1]
         else:
             switches.append(line)
     if not dots or not switches or switches[-1].strip() != "complete":
@@ -51,7 +58,10 @@ def decode(info, lines, resolve):
     for a, b, i, cpu, state, _ in trace.spans:
         if state == "run":
             runs[i, cpu].append((a, b))
-    names = resolve({offset for _, _, _, offset in dots})
+    offsets = {offset for _, _, _, offset in dots}
+    for tick, tid, _, ip in dots:
+        offsets.update(walks.get((tick, tid, ip), ()))
+    names = resolve(offsets)
     positions = defaultdict(int)
     for tick, tid, cpu, offset in dots:
         t = round((tick - start) * 1e6 / int(qpc))
@@ -64,6 +74,18 @@ def decode(info, lines, resolve):
             raise ValueError("sample without a matching dispatch, try a longer recording")
         leaf, outer = names[offset]
         trace.sample(i, t, cpu, [leaf], outer=outer)
+        # Join on the original clock, thread and exact sample IP. A
+        # kernel sample can have a separate user walk for the same tick.
+        if offset and (path := walks.get((tick, tid, offset))):
+            callers = []
+            for address in path:
+                site, function = names[address]
+                if function.startswith("kefir::"):
+                    callers.append(site if site.startswith(function + " (") else function + " → " + site)
+            if callers:
+                trace.call_path(t, i, cpu, callers)
+    if info.get("stacks") and not trace.paths:
+        raise ValueError("no matching checker call stacks")
     return trace
 
 

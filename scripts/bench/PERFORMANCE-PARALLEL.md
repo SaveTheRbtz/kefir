@@ -73,6 +73,24 @@ Only one checker thread ran in each window. The numbers of logical CPUs it used 
 
 The percentages include samples outside the checker image in the denominator. These ranges describe correlated observations of one process. They give neither a run-to-run interval nor the identity of the declaration. A CPU sample in the comparison path also cannot tell whether the comparison was necessary or whether another attempt already did the same work. A subsequent experiment must check those alternatives. Treat this run as profiled when comparing elapsed times.
 
+## Which comparison is running?
+
+For a second set of [live recordings](evidence/timeline-grh-stacks.csv), enable [call stacks](README.md#which-caller-reached-the-hot-instruction) on the same process. Use the enclosing function to identify the caller and the inline location at its return site to distinguish calls from within that function. Include only samples whose timestamp, thread and instruction pointer match a recorded stack. Keep **all** profile samples in the percentage denominator, including those outside the checker.
+
+| Start UTC on Dec 14 | Samples | Matched | Body in serial repair | Initial structural comparison inside that path | Share of all samples |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 00:26:46 | 6,014 | 5,576 | 5,576 | 3,594 | 59.76% |
+| 00:27:36 | 7,102 | 6,618 | 6,618 | 4,326 | 60.91% |
+| 00:32:01 | 6,306 | 5,877 | 5,877 | 4,007 | 63.54% |
+
+The call sites in `950ee69` narrow the diagnosis considerably.
+
+1. [Pending::repair](../../src/check/environment/frozen.rs) runs after the worker join. This path has reached ordinary verification. An expensive miss can try a split check first, but the stack cannot distinguish an unsuccessful retry from one that never ran.
+2. [Ordinary::check](../../src/check/environment/validation.rs) called `infer_at` at line 355. That is the inference of the **value**. Checking the declared type and comparing the inferred type against it have different call sites.
+3. [The comparison driver](../../src/check/environment/normalization/full/comparison.rs) called `compare_structure` at line 475. That is the initial identity test before normalization. An optimization confined to comparing final normal forms would miss it.
+
+Each recording saw just one thread scheduled. These correlated snapshots of one check cannot identify which declaration missed, measure how often the same pair recurs or show how long the full check takes. A useful next diagnostic is to label the missed job, distinguish a bypassed split from an exhausted worker and test the exact job in isolation with the same frontiers. An available proof worker cannot take over an ordinary comparison carrying live binders just by taking another queue entry.
+
 ## What changed on ordinary inputs?
 
 Compare the short-spine parent with the cooperative checker on the Intel i5-10210U. Both builds used native O3, fat LTO, synthetic PGO, mimalloc and automatic parallelism on eight logical CPUs. [Std](evidence/parts-std.csv) covers four paired blocks each for timing and counters. [Arena](evidence/parts-arena.csv) covers four paired timing blocks and two reversed counter blocks. Each Arena run checks all 278 exports afresh. All twelve returned 162 accepts and 116 rejects, with identical work charges and managed peaks on every export. A denotes the parent and B the cooperative checker in the raw data. The maximum charged capacity was 5,826,528,749 bytes.

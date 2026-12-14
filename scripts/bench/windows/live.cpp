@@ -7,8 +7,10 @@
 #include <objbase.h>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <thread>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -18,7 +20,11 @@ const GUID thread_events = {
     0x3d6fa8d1, 0xfe05, 0x11d0, {0x9d, 0xda, 0, 0xc0, 0x4f, 0xd7, 0xba, 0x7c}};
 const GUID profiles = {
     0xce1dbfb4, 0x137e, 0x4da6, {0x87, 0xb0, 0x3f, 0x59, 0xaa, 0x10, 0x2c, 0xbc}};
+const GUID stack_walk = {
+    0xdef2fe46, 0x7bd6, 0x4b80, {0xbd, 0x94, 0xf5, 0x7f, 0xe2, 0x0d, 0x0c, 0xe3}};
 U64 base, size;
+ULONG pid;
+bool stacks;
 std::unordered_set<ULONG> watch;
 std::vector<Switch> events;
 struct Dot {
@@ -28,6 +34,12 @@ struct Dot {
     ULONG offset;
 };
 std::vector<Dot> dots;
+struct Stack {
+    U64 time;
+    ULONG tid;
+    std::vector<ULONG> offsets;
+};
+std::vector<Stack> walks;
 bool changed;
 void WINAPI observe(EVENT_RECORD *e) {
     const auto &h = e->EventHeader;
@@ -35,6 +47,23 @@ void WINAPI observe(EVENT_RECORD *e) {
     const auto words = static_cast<const ULONG *>(e->UserData);
     const U64 tick = h.TimeStamp.QuadPart;
     const auto cpu = e->BufferContext.ProcessorIndex;
+    if (stacks && h.ProviderId == stack_walk && op == 32 && e->UserDataLength >= 24 &&
+        !(h.Flags & EVENT_HEADER_FLAG_32_BIT_HEADER) && words[2] == pid && watch.count(words[3])) {
+        // StackWalk_Event contains the original profile QPC, then PID,
+        // TID and frame addresses. Retain only checker-relative offsets.
+        Stack walk{};
+        memcpy(&walk.time, e->UserData, sizeof walk.time);
+        walk.tid = words[3];
+        for (size_t n = 16; n + sizeof(U64) <= e->UserDataLength; n += sizeof(U64)) {
+            U64 ip;
+            memcpy(&ip, static_cast<const BYTE *>(e->UserData) + n, sizeof ip);
+            if (ip >= base && ip - base < size && ++recorded <= record_limit)
+                walk.offsets.push_back(ULONG(ip - base));
+        }
+        if (!walk.offsets.empty())
+            walks.push_back(std::move(walk));
+        return;
+    }
     if (h.ProviderId == profiles && op == 46 && e->UserDataLength >= 12 &&
         !(h.Flags & EVENT_HEADER_FLAG_32_BIT_HEADER)) {
         ULONG tid = words[2];
@@ -84,8 +113,11 @@ int error(const char *what, ULONG code) {
 }
 } // namespace
 
-int main() {
-    ULONG pid, ms, tid;
+int main(int argc, char **argv) {
+    stacks = argc == 2 && !strcmp(argv[1], "--stacks");
+    if (argc > 1 && !stacks)
+        return error("expected [--stacks]", 1);
+    ULONG ms, tid;
     if (scanf_s("%lu %lu %llu %llu", &pid, &ms, &base, &size) != 4 || ms < 100 || ms > 30000)
         return error("expected pid duration_ms image-base image-size tids...", 1);
     while (scanf_s("%lu", &tid) == 1)
@@ -111,6 +143,14 @@ int main() {
     if (rc) {
         s.id = 0;
         return error("StartTrace", rc);
+    }
+    if (stacks) {
+        CLASSIC_EVENT_ID sample{};
+        sample.EventGuid = profiles;
+        sample.Type = 46;
+        rc = TraceSetInformation(s.id, TraceStackTracingInfo, &sample, sizeof sample);
+        if (rc)
+            return error("enable stack walking", rc);
     }
     EVENT_TRACE_LOGFILEW stream{};
     stream.LoggerName = s.name;
@@ -147,6 +187,14 @@ int main() {
     for (const auto &v : dots)
         if (v.time >= U64(start.QuadPart) && v.time < U64(end.QuadPart))
             fprintf(f, "S %llu %lu %u %lu\n", v.time, v.tid, v.cpu, v.offset);
+    for (const auto &v : walks) {
+        if (v.time < U64(start.QuadPart) || v.time >= U64(end.QuadPart))
+            continue;
+        fprintf(f, "B %llu %lu", v.time, v.tid);
+        for (ULONG offset : v.offsets)
+            fprintf(f, " %lu", offset);
+        fputc('\n', f);
+    }
     fputs("complete\n", f);
     if (ferror(f) || fclose(f))
         return error("write", 1);

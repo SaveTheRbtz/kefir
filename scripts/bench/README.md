@@ -632,6 +632,14 @@ The collector looks at the most recent repair record in the last 64 lines before
 
 The default window is eight seconds. Use `-Milliseconds` for 100–30,000 ms. The collector filters [sampled profile events](https://learn.microsoft.com/en-us/windows/win32/etw/sampledprofile) and switches to selected threads. It fails on buffer loss or a change in the observed thread set. A first switch out establishes where the thread was running at the start. A last switch in can extend to the end. An unobserved sleeper has no lane. A sample without a corresponding dispatch, including a thread running throughout with no switch, prevents rendering. Try a longer capture in that case. A live window carries neither a verdict nor whole-run counter data. Record the extra profiling when reporting the run.
 
+### Which caller reached the hot instruction?
+
+Add `-Stacks` to the live command for a short diagnostic. This enables [stack walks for profile events](https://learn.microsoft.com/en-us/windows/win32/api/evntrace/nf-evntrace-tracesetinformation) in that ETW session. It can cost CPU on the rest of the machine too. Only checker image offsets for the requested PID and threads are retained. Leave this off for timing.
+
+Match each [StackWalk event](https://learn.microsoft.com/en-us/windows/win32/etw/stackwalk-event) to its sample by original timestamp, thread ID and first retained instruction pointer. A kernel sample can come with a separate user stack. Reject ambiguous matches and keep unmatched points in the complete sample count. Resolve one byte before each return address to identify the call site. Symbols after an arrow indicate an inline location within the enclosing function.
+
+Select **Matched stacks** to see coverage or pick a caller to filter the CPU samples. The menu counts each call site at most once per stack, including recursive calls. The counts cover the complete recording. The location list below the lanes follows the selected interval and occupancy filter. Hover a dot to see its nearest callers. Missing, truncated or inlined frames can hide calls. See the [GRH result](PERFORMANCE-PARALLEL.md#which-comparison-is-running).
+
 ### Read the result
 
 Open `timeline.html` locally. No server or external assets are needed. Keep `summary.json` with the experiment. The ranked worker windows group the gaps between team changes. Use `python3 -B scripts/bench/timeline.py compare target/proof-before target/proof-after` for side-by-side totals and the interval between the last two worker finishes in each large export. The comparison checks that both traces cover the same workload and CPU set. Compare the scheduled seconds to OS CPU service when available. Clock boundaries, interrupts and sampling affect this cross-check.

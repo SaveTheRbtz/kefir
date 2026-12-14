@@ -2,7 +2,7 @@
 from io import StringIO
 import unittest
 
-from prooftrace import Trace, classify_samples, linux, summarize, wait_reason, windows
+from prooftrace import Trace, attach_paths, classify_samples, linux, summarize, wait_reason, windows
 from windows.live import decode
 
 
@@ -98,6 +98,42 @@ complete
                 read(events.replace("S 1100 9 0", bad))
         with self.assertRaisesRegex(ValueError, "incomplete"):
             read(events.replace("complete", ""))
+
+    def test_live_stacks_match_qpc_thread_and_sample_ip(self):
+        events = """QPC 1000
+C 0 1
+P 8 1000 2000
+O 1500 9 0 1 0
+S 1100 9 0 123
+S 1200 9 0 123
+B 1100 10 123 83
+B 1100 9 123 80 80 85
+B 1200 9 124 81
+B 1201 9 123 82
+complete
+"""
+
+        def resolve(offsets):
+            self.assertEqual(offsets, {123, 79, 84})
+            return {123: ("leaf", "outer"), 79: ("kefir::step (x.rs:5)", "kefir::step"),
+                    84: ("runtime", "runtime")}
+
+        info = dict(name="live", checker_sha256="digest", pid=8, stacks=True)
+        trace = decode(info, StringIO(events), resolve)
+        data = trace.data()
+        data["gap_slices"] = []
+        summarize(data, gap_slices=data["gap_slices"])
+        classify_samples(data)
+        self.assertEqual(attach_paths(data, trace.paths),
+                         dict(matched=1, samples=2, callers={"kefir::step (x.rs:5)": 1}))
+        for points in (data["samples"], data["functions"]):
+            self.assertEqual(points[0][6], [data["details"].index("kefir::step (x.rs:5)")] * 2)
+            self.assertEqual(len(points[1]), 6)
+        with self.assertRaisesRegex(ValueError, "ambiguous stack"):
+            decode(info, StringIO(events.replace("1100 10", "1100 9")), resolve)
+        with self.assertRaisesRegex(ValueError, "no matching"):
+            decode(info, StringIO(events.replace("1100 9 123 80", "1100 9 122 80")),
+                   lambda _: {123: ("leaf", "outer")})
 
     def test_shortfalls_split_on_ready_and_clip_threads_and_samples(self):
         trace = Trace(self.report, [["core", [0, 1]]], "Linux perf")
