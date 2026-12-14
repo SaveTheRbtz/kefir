@@ -4,7 +4,7 @@
 
 **Make both checking and comparison cheap on the first visit.** Eliminating all [repeat visits to a source row](#what-if-every-return-to-a-source-row-were-free) still leaves about 89 seconds at full occupancy. Short sequences [often recur](#how-short-does-a-sequence-have-to-be-to-repeat), but [predicting them in advance](#can-the-worker-choose-a-sequence-in-advance) reaches much less work. A new evaluator needs to eliminate [table and binding accesses](#would-cheaper-dispatch-alone-be-enough) while checking an application, instantiating its result and comparing types. It also needs to get Mathlib's team started early enough.
 
-**Allow fallback inside a declaration.** A [study of all 32 combinations of five kernel services](#how-much-of-the-kernel-must-a-replacement-handle) found that a 5× faster evaluator covering everything except native natural arithmetic would miss the minute if it had to finish a whole job. Taking over smaller calls could fit if we also cut idle time. The 5× factor is a design assumption.
+**Allow fallback inside a declaration.** A [study of all 32 combinations of five kernel services](#how-much-of-the-kernel-must-a-replacement-handle) found that a 5× faster evaluator covering everything except native natural arithmetic would miss the minute if it had to finish a whole job. Taking over smaller calls could fit if we also cut idle time. [Returning immediately after the old helper](#can-the-fast-evaluator-call-the-old-one-and-continue) reaches more work. The 5× factor is a design assumption.
 
 **Price the next evaluator before building it.** [Checking arguments to a constant plus all conversions](PERFORMANCE-APPLICATIONS.md#how-cheap-must-an-operation-become) accounts for about 90% of worker CPU time. With 64 idle CPU-seconds, the target allows 210.6–212.0 CPU-seconds for this work. A design that speeds up its own path 5× needs to cover more than 95% of those two parts. [Specializing pairs of constant heads](PERFORMANCE-APPLICATIONS.md#could-a-proof-pattern-replace-a-whole-derivation) misses too much even when we credit every first occurrence.
 
@@ -494,10 +494,10 @@ In two fresh complete checks of the evaluator at `4f2e65b`, mark a call when it 
 | 1 | Beta reduction | A lambda in either [application loop](../../src/check/environment/kernel/eval.rs) |
 | 2 | Delta reduction | [Unfold a value](../../src/check/environment/kernel/defeq/delta.rs) |
 | 4 | Elimination | [Recursor or quotient reduction](../../src/check/environment/kernel/reduce.rs), projection, field lookup or projection typing |
-| 8 | Proof and eta queries | Test whether a term or [argument is a proof](../../src/check/environment/kernel/defeq/arguments.rs), function eta or [structure eta](../../src/check/environment/kernel/defeq/eta.rs) |
+| 8 | Proof and eta queries | `is_proof`, the [`arg_is_proof` wrapper](../../src/check/environment/kernel/defeq/arguments.rs), function eta or [structure eta](../../src/check/environment/kernel/defeq/eta.rs) |
 | 16 | Native natural arithmetic | Recognized unary successor or binary operation or predicate before the lazy admission guard |
 
-These hooks capture particular calls. For example, they do not classify every use of literals or implicit use of a previously checked result. An empty mask still permits substantial evaluation.
+These hooks capture particular calls. For example, they do not classify every use of literals or implicit use of a previously checked result. An empty mask still permits substantial evaluation. In particular, [argument proof classification can bypass the wrapper](#can-the-fast-evaluator-call-the-old-one-and-continue).
 
 Use a stack of counters private to each proof worker. Enter a frame at each [Pi argument check or inference miss](../../src/check/environment/kernel/infer.rs) and [nontrivial comparison](../../src/check/environment/kernel/defeq.rs). On return, combine the child's service bits with the parent's using OR. Credit the frame's mask with its CPU ticks minus its immediate children's ticks. Keep separate totals for entire [worker jobs](../../src/check/environment/frozen.rs), including work outside those frames.
 
@@ -539,3 +539,55 @@ python3 proofiler.py budget recording/timeline.html --target 60 --factor 5 --wor
 [Proofiler](https://github.com/SaveTheRbtz/kefir-proofiler/tree/b97e56db1b116c2a28c0912dc7709835a5ab9b90#could-a-single-worker-still-miss-the-deadline) assigns the largest fractions to the longest workers and then to the shortest. Each team shares a start delay in this model. The two orders give the extrema for both total service and the team's maximum. Compare the slowest worker separately in each ordering. [All service combinations and deadlines](evidence/architecture-tree-pairings.csv) also include the factor required under a limit of 64 idle CPU-seconds. The model grants perfect knowledge of whether a subtree fits and charges nothing for entering, leaving or recovering. Retention and previous memo hits may depend on work outside the chosen calls.
 
 Use timer periods of 1,367,029 and 2,270,023 ns of thread CPU time. The first recording included 15,424 ticks reported as overruns out of 881,269 and the second 12 out of 531,931. Assign overruns at delivery. Both reproduced the parent work and peak charges on all 278 reports. Intervals on measured fractions are 95% Student intervals over the two observations. They describe repeatability only. In [reversed local pairs](evidence/architecture-heads-local.csv) the observer increased Std CPU time 7.80% [7.24%, 8.37%]. The timed reducer and its control ran without these diagnostic counters.
+
+## Can the fast evaluator call the old one and continue?
+
+**Calling an old helper is much cheaper in the model than abandoning its caller.** Across 5,671,105 outer calls, only 108,314 (1.91%) reached the native arithmetic guards. Giving up on those calls loses more than a quarter of worker time. Keeping the existing arithmetic and resuming after it returns leaves **96.14 ± 0.01%** of worker time in the proposed evaluator. This measures where the current kernel spends its time. We have yet to make that work faster.
+
+The [whole-subtree calculation](#how-much-of-the-kernel-must-a-replacement-handle) knows which services a call will request before entering it. An implementation would discover some of those requests deep inside the call. Compare three ways to handle that first request.
+
+* **Restart** gives credit only to complete outer calls that need none of the excluded helpers. Count all other calls at their original cost. This is generous to restart because a failed attempt would also spend time before it fails.
+* **Stop** also credits the part before the first such request. The existing checker finishes that call from there, retaining all earlier results.
+* **Resume** calls the existing helper with the current state, charges everything it does at the old rate and resumes the faster caller when it returns. Count one round trip even if the helper immediately declines. A second helper inside the first stays at the old rate.
+
+An outer call starts at the first argument check, inference miss or nontrivial comparison with none already active. Each worker keeps a set of active helper families. Count a round trip when that set goes from containing no excluded family to containing one. At each CPU tick, give credit for resumption if an outer call is active and the set includes no excluded family. To estimate where a failed attempt would stop, record the first request for each family in the outer call. This also counts short calls with no CPU tick.
+
+| Existing helpers | Calls that need them | CPU in complete calls that avoid them | CPU before the first request in other calls | CPU available with resumption |
+| --- | ---: | ---: | ---: | ---: |
+| Native arithmetic | 108,314 | 73.13 ± 0.25% | 5.98 ± 0.11% | 96.14 ± 0.01% |
+| Selected proof and eta queries | 785,273 | 22.26 ± 0.05% | 12.93 ± 0.61% | 94.94 ± 0.23% |
+| Both of the above | 830,827 | 16.74 ± 0.28% | 13.32 ± 0.49% | 93.86 ± 0.20% |
+| Elimination | 1,151,382 | 12.36 ± 0.29% | 12.19 ± 0.42% | 84.74 ± 0.13% |
+| All three | 1,276,727 | 9.74 ± 0.21% | 11.13 ± 0.35% | 82.76 ± 0.26% |
+
+Percentages use all worker CPU as the denominator. Add the first two CPU columns for **stop**. For arithmetic alone, the corresponding capacity estimates at 5× are **63.70–64.87 s** for restart, **57.74–58.90 s** for stop and **41.55–41.91 s** for resume, assuming eight fully occupied CPUs. With stop the longest worker including launch delay still takes 59.08–64.32 s.
+
+The proof hooks here cover `is_proof`, `arg_is_proof`, `eta` and `struct_eta`. The second is a wrapper already called under structure eta. The two [direct calls from `same_args`](../../src/check/environment/kernel/defeq/arguments.rs) to `arg_is_proof_with_type` and standalone calls to `prop_status` remain eligible unless enclosed by another excluded operation. Native arithmetic starts **after** recognizing a successor, operation or predicate. These distinctions affect how much functionality needs a fast implementation.
+
+### How much can it cost to return?
+
+| Existing helpers | Round trips | Longest worker including dispatch at 5× | Required speedup with 64 idle CPU-s | Extra time per round trip at 5× |
+| --- | ---: | ---: | ---: | ---: |
+| Native arithmetic | 1,666,445 | 52.61–56.75 s | 3.50–4.01× | 29.99–48.49 μs |
+| Selected proof and eta queries | 22,801,384 | 53.64–57.62 s | 3.62–4.22× | 1.98–3.13 μs |
+| Both of the above | 24,445,146 | 54.00–58.15 s | 3.72–4.37× | 1.68–2.57 μs |
+| Elimination | 46,103,295 | 59.60–63.51 s | 5.19–7.20× | Already misses |
+| All three | 66,788,742 | 60.85–64.70 s | 5.76–8.62× | Already misses |
+
+The last column assumes one common incremental cost and requires every assignment within each team to fit. Ranges are sensitivities across captures and sampling periods. For the other modeled columns include both extreme assignments. Passing the bounds does not guarantee a feasible schedule.
+
+The rate calculation uses [two recordings](PERFORMANCE-APPLICATIONS.md#count-each-instant-once), both possible extremes for worker matching and the [same helper entry points](#where-would-the-fast-path-end). The excluded families are elimination (1), proof and eta queries (2) and native natural arithmetic (4). For each row in the [worker observations](evidence/architecture-helpers-workers.csv) divide `ok`, `ok + prefix` or `fast` by `ticks` for restart, stop or resume. Use one period and one exclusion set with Proofiler's [worker shares](#reproduce-the-bounds). [All projections](evidence/architecture-helpers-replay.csv) assume a 5× improvement in the credited work, apart from the column that solves for the speedup required.
+
+Reserve 64 idle CPU-seconds. For total capacity, divide the remaining CPU-seconds by the number of round trips. Do the same for each late group of teams with their own start time and counts. For each team, try the longest recorded worker with each measured pair of eligible fraction and return count. Divide its remaining seconds by that count. Take the smallest of all the allowances. The ranking of individual workers can change when adding a cost per return. Keep each measured fraction together with its own count.
+
+To reproduce the last column, add a `calls` column equal to `cross` beside each eligible fraction for resume. Use the smallest [Proofiler allowance](https://github.com/SaveTheRbtz/kefir-proofiler/tree/77aa29763faad1215dd3836374a25069f62d1530#how-much-overhead-fits-on-each-call). For the combination of arithmetic and selected proof queries, enumeration of all 40,320 assignments on each team confirmed the worst total service and slowest individual worker at the limit on the second recording at the first period.
+
+```sh
+python3 proofiler.py budget recording/timeline.html --target 60 --factor 5 --worker-calls calls.csv --idle-cpu 64
+```
+
+### Where does elimination spend the time?
+
+In [two recordings](evidence/architecture-helpers-stacks.csv), assign each worker sample to the nearest visible call among `proj`, `proj_type`, `ctor_field`, `iota`, `iota_args` and `quot_reduce`. Proofiler's [account command](PERFORMANCE-APPLICATIONS.md#count-each-instant-once) attributed **118.89 ± 17.08 CPU-s** to these regions. Add `whnf`, `whnf_core`, `force`, `eval`, `apply_many`, `defeq`, `defeq_inner`, `infer`, `infer_miss` and `check_applied_argument` to the choices. That leaves **12.99 ± 0.69 CPU-s** with the six functions. Match exact method names after `::Kernel>::` including their closures. Short stacks may hide callers. Test whether existing [projection](../../src/check/environment/kernel/eval.rs) and [recursor](../../src/check/environment/kernel/reduce.rs) code could call back into the new evaluator just to normalize the operand.
+
+**Checks and uncertainty.** Two complete fresh runs at the [same two timer periods](#reproduce-the-bounds) agreed on 278 reports, both charges and each team's multiset of worker counts. The first recorded 14,690 overruns among 855,912 ticks, the second 12 among 510,173. Assign overruns at delivery. A synthetic clock on 1,024 nested calls including repeated entry and same-tick calls agreed with an independent stack walk. The [four Std counter pairs](evidence/architecture-helpers-local.csv) attributed +1.843% [+1.840%, +1.847%] user instructions and +4.01% [−0.10%, +8.28%] CPU time to the observer. All measured intervals use 95% Student intervals, paired on log ratios for costs. They omit systematic effects of observation. The two direct Std pairs had much wider CPU intervals [−59.47%, +210.67%].
