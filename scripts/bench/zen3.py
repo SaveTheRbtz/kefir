@@ -121,8 +121,8 @@ def table_row(label, rev, result, rows):
     return "| " + " | ".join([label, rev[:7], result, str(len(rows)), *values]) + " |"
 
 
-def math_rows(data):
-    """One observation per major proof or complete pass over the paired subset."""
+def math_summary(data):
+    """Count each build's successes, then time the same proofs on both."""
     jobs = math_cases.names(ROOT / "scripts/bench/windows/jobs.csv")
     published = json.loads((ROOT / "scripts/bench/windows/published.json").read_bytes())
     check(data["corpus"] == math_cases.REVISION and data["original"] == FORK, "wrong corpus or fork")
@@ -178,11 +178,15 @@ def math_rows(data):
             runs = [by_case[name, build][block] for name in common]
             passes.append({k: mean(r[k] for r in runs) if all(r[k] is not None for r in runs) else None
                            for k in ("seconds", "instructions", "peak", "median")})
-        label = f"{len(common)}/{len(other)} accepted"
-        if common != paired:
-            label += f", {len(paired)-len(common)} excluded"
+        successes = sum(by_case[name, build][0]["report"]["outcome"] == "accept" for name in paired)
+        label = f"{successes}/{len(paired)} accepted" if paired else "pending"
         lines.append(table_row("Other math", build, label, passes))
-    return lines
+    note = (f"[OpenAI math](https://github.com/openai/math/tree/{math_cases.REVISION}/lean) "
+            f"includes ERH, classical abc and Schanuel. Both builds have checked {len(paired)} "
+            f"of the {len(other)} other exports. Other math gives per-export means over the "
+            f"{len(common)} accepted by both. Runs count complete passes over that subset. "
+            f"[Results]({MATH.as_posix()})")
+    return lines, note
 
 
 def render(data, math=None):
@@ -219,11 +223,8 @@ def render(data, math=None):
                 result = "pending"
             lines.append(table_row(label, rev, result, rows))
     if math:
-        lines.extend(math_rows(math))
-        lines.extend(["", f"[OpenAI math](https://github.com/openai/math/tree/{math_cases.REVISION}/lean) "
-                      "includes ERH, classical abc and Schanuel. Other math gives per-export means "
-                      "over the same accepted pairs on both revisions. Runs count complete passes "
-                      f"over that subset. [Results]({MATH.as_posix()})"])
+        rows, note = math_summary(math)
+        lines.extend([*rows, "", note])
     lines.extend([
         "", "GRH gets 96 GiB and a two-hour timeout for new checks. All other budgets are 16 GiB. "
         "Medians and the Arena peak use 50 ms working-set samples. Single exports use OS peaks. "

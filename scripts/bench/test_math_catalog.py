@@ -90,15 +90,23 @@ class MathResults(unittest.TestCase):
         self.add("FourExponentials", 0, "A", 400)
         self.add("SharpHigherABC", 0, "A", 1, "decline")
         self.add("SharpHigherABC", 0, "B", 3)
-        rows = self.zen3.math_rows(self.data)
+        rows, note = self.zen3.math_summary(self.data)
         self.assertIn("ERH | 1f97d53 | accept | 1 | 30.0", rows[0])
-        for row in rows[-2:]:
-            self.assertIn("2/453 accepted, 1 excluded | 1 | 15.0", row)
+        self.assertIn("2/3 accepted | 1 | 15.0", rows[-2])
+        self.assertIn("3/3 accepted | 1 | 15.0", rows[-1])
+        self.assertIn("checked 3 of the 453", note)
+        self.assertIn("2 accepted by both", note)
         for arm in "AB":
             for name in ("HeckeArtin", "ZagierMZV"):
                 if (arm, name) != ("A", "HeckeArtin"):
                     self.add(name, 1, arm, 20)
-        self.assertIn("2/453 accepted, 1 excluded | 2 | 17.5 ±", self.zen3.math_rows(self.data)[-1])
+        self.assertIn("3/3 accepted | 2 | 17.5 ±", self.zen3.math_summary(self.data)[0][-1])
+
+    def test_unpaired_export_remains_pending(self):
+        self.add("HeckeArtin", 0, "A", 10)
+        rows, note = self.zen3.math_summary(self.data)
+        self.assertIn("checked 0 of the 453", note)
+        self.assertTrue(all("pending | 0 | —" in line for line in rows[-2:]))
 
     def test_reject_changed_input_or_different_checks(self):
         from copy import deepcopy
@@ -110,12 +118,12 @@ class MathResults(unittest.TestCase):
             data = deepcopy(self.data)
             data["trials"][-1].update(change)
             with self.subTest(change=change), self.assertRaises(ValueError):
-                self.zen3.math_rows(data)
+                self.zen3.math_summary(data)
         self.data["inputs"][name] = "a" * 64
         for r in self.data["trials"]:
             r["input"] = "a" * 64
         with self.assertRaisesRegex(ValueError, "published solution"):
-            self.zen3.math_rows(self.data)
+            self.zen3.math_summary(self.data)
 
     def test_generated_export_requires_matching_provenance(self):
         name = next(n for n in self.jobs if n not in self.published)
@@ -126,9 +134,9 @@ class MathResults(unittest.TestCase):
         for arm in "AB":
             self.add(name, 0, arm, 20)
             self.data["trials"][-1]["export"] = source.copy()
-        self.assertIn("1/453 accepted", self.zen3.math_rows(self.data)[-1])
+        self.assertIn("1/1 accepted", self.zen3.math_summary(self.data)[0][-1])
         for change in (None, dict(source, mathlib="c"*40), dict(source, full=1),
                        dict(source, config_sha256="a"), dict(source, exporter_sha256="d"*64)):
             self.data["trials"][-1]["export"] = change
             with self.subTest(change=change), self.assertRaises(ValueError):
-                self.zen3.math_rows(self.data)
+                self.zen3.math_summary(self.data)
