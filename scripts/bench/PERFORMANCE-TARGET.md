@@ -4,6 +4,8 @@
 
 **Make both checking and comparison cheap on the first visit.** Eliminating all [repeat visits to a source row](#what-if-every-return-to-a-source-row-were-free) still leaves about 89 seconds at full occupancy. Short sequences [often recur](#how-short-does-a-sequence-have-to-be-to-repeat), but [predicting them in advance](#can-the-worker-choose-a-sequence-in-advance) reaches much less work. A new evaluator needs to eliminate [table and binding accesses](#would-cheaper-dispatch-alone-be-enough) while checking an application, instantiating its result and comparing types. It also needs to get Mathlib's team started early enough.
 
+[Give each worker sample to just one operation](PERFORMANCE-APPLICATIONS.md). Building and accessing values takes about half of worker CPU time. Typing and comparison account for nearly all of the rest. A prototype finished 95.81% of the comparisons it attempted before constructing the outer application, yet saved only 5.43% of new values across the whole suite. Count the extra requests it creates for operands as well.
+
 Use [Proofiler](README.md#proof-timelines) to find what can disappear together. Recheck the arithmetic on a complete capture whenever the algorithm, service rate or start times change. Large percentages from overlapping call paths cannot be added. The [phase experiment](PERFORMANCE-DISCOVERY.md#which-parts-need-to-get-faster-together) shows why making conversion free still misses the deadline.
 
 ## What would fit in a minute?
