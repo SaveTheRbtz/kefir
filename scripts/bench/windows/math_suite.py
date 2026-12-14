@@ -1,12 +1,13 @@
-"""Measure a pinned subset of the OpenAI suite under the Windows lease."""
+"""Measure pinned OpenAI solutions under the Windows lease."""
 from argparse import ArgumentParser
 import ctypes as ct
 import os
+import subprocess
 import time
 
 from math_download import fetch
 from collect import GIB, HERE, arena, image, measure, now, read, require, room, save
-from math_cases import FORK, LEAN, MAJOR, REVISION, names
+from math_cases import FORK, LEAN, MAJOR, REVISION, names, verify_export
 
 
 def images():
@@ -24,8 +25,13 @@ def images():
     return builds
 
 
-def check(name, job, digest, builds, blocks):
-    target = HERE / "inputs" / (name + ".ndjson")
+def key_and_path(name, job, spec, info, block, digest):
+    identity = dict(task=name, input=digest, budget=16, block=block, revision=spec["revision"],
+                    binary=info["sha256"], source=spec["manifest"], corpus=REVISION, config=job["config"])
+    return identity, HERE / "runs" / f"{name}-{spec['key']}-{block}.json"
+
+
+def check(name, job, target, digest, provenance, builds, blocks):
     require(arena.digest(target) == digest, name)
     size = target.stat().st_size
     cases = [dict(name=name, path=target, size=size, sha256=digest)]
@@ -36,10 +42,10 @@ def check(name, job, digest, builds, blocks):
             order.reverse()
         for key in order:
             spec, exe, info = builds[key]
-            identity = dict(task=name, input=digest, size=size, budget=16, block=block,
-                            revision=spec["revision"], binary=info["sha256"],
-                            source=spec["manifest"], corpus=REVISION, config=job["config"])
-            out = HERE / "runs" / f"{name}-{spec['key']}-{block}.json"
+            identity, out = key_and_path(name, job, spec, info, block, digest)
+            identity["size"] = size
+            if provenance:
+                identity["export"] = provenance
             if out.exists():
                 previous = read(out)
                 require(identity.items() <= previous.items(), "Conflicting result " + str(out))
@@ -55,14 +61,87 @@ def check(name, job, digest, builds, blocks):
     require(arena.digest(target) == digest, name)
 
 
+def complete(name, job, published, builds, blocks):
+    # A completed pair needs no further copy of the source export.
+    # Match both receipts even after that temporary file has gone away.
+    digest = published.get(name, {}).get("sha256")
+    source = None
+    for block in range(blocks):
+        for spec, _, info in builds.values():
+            identity, path = key_and_path(name, job, spec, info, block, digest)
+            if not path.exists():
+                return False
+            row = read(path)
+            digest = digest or row["input"]
+            if name not in published:
+                verify_export(row.get("export"))
+                source = source or row["export"]
+                identity["export"] = source
+            identity["input"] = digest
+            require(identity.items() <= row.items() and row.get("report"), path)
+    return True
+
+
+def generated(jobs, builds, *, full=False, first=False):
+    """Build one module at a time, with exports scoped to a single configuration."""
+    from math_prepare import Workspace
+    from math_export import solution
+    from math_modules import parse_graph, retire, schedule
+
+    work = Workspace(full=full)
+    work.verify_checkout()
+    require(work.receipt.exists(), "Run math_prepare.py prepare for this mode first")
+    roots = {job["solution_module"] for job in jobs.values()}
+    print(now(), "reading Lean dependencies", len(roots), flush=True)
+    plan = schedule(jobs, *parse_graph(work, roots))
+    print(now(), len(plan), "builds, expected live modules", max(t["peak_modules"] for t in plan),
+          "external builds", sum(bool(t["requires"]) for t in plan), flush=True)
+    logs = HERE / "source-logs"
+    logs.mkdir(exist_ok=True)
+    failed = []
+    for group in plan:
+        pending = [n for n in group["jobs"] if not complete(n, jobs[n], {}, builds, 1)]
+        if pending:
+            if group["requires"] and not full:
+                raise RuntimeError("Use math_prepare.py prepare --full for remaining external packages")
+            name = pending[0]
+            print(now(), "building", group["module"], len(group["start"]), flush=True)
+            try:
+                with (logs / (name + ".log")).open("ab") as log:
+                    work.build([jobs[name]["config"].removeprefix("ComparatorChallenges/")], log)
+                    for name in pending:
+                        with solution(name, jobs[name], work, log) as (path, sha, source):
+                            check(name, jobs[name], path, sha, source, builds, 1)
+            except subprocess.CalledProcessError as error:
+                if first:
+                    raise
+                print(now(), "preparation failed", name, error, flush=True)
+                failed.append(name)
+        # All processes for this group have exited. A failed attempt
+        # remains pending on restart and can rebuild its private modules.
+        removed = retire(work, group, apply=True)
+        if pending:
+            print(now(), "released", sum(removed.values()), "bytes", flush=True)
+            if first:
+                break
+    require(not failed, f"Unfinished solution builds: {failed!r}")
+
+
 def main():
     parser = ArgumentParser(description=__doc__)
-    parser.add_argument("cases", nargs="*", help="Challenge names, defaulting to all published exports")
+    parser.add_argument("--all", action="store_true", help="include solutions built from source")
+    parser.add_argument("--first", action="store_true", help="only the next pending source build")
+    parser.add_argument("--full", action="store_true", help="use all upstream dependencies")
+    parser.add_argument("cases", nargs="*", help="specific configuration names")
     args = parser.parse_args()
     jobs = names(HERE / "jobs.csv")
     published = read(HERE / "published.json")
+    require(not args.cases or not (args.all or args.first), "choose a queue or explicit cases")
+    require(not (args.first and args.all), "choose --all or --first")
     queue = args.cases or [*MAJOR, *(k for k in published if k not in MAJOR)]
-    require(len(queue) == len(set(queue)) and set(queue) <= published.keys() <= jobs.keys(), "Invalid queue")
+    if args.all or args.first:
+        queue = ([] if args.first else queue) + [k for k in jobs if k not in published]
+    require(len(queue) == len(set(queue)) and set(queue) | published.keys() <= jobs.keys(), "Invalid queue")
     builds = images()
     (HERE / "runs").mkdir(exist_ok=True)
     (HERE / "inputs").mkdir(exist_ok=True)
@@ -72,8 +151,16 @@ def main():
     require(not receipts.exists() or read(receipts) == manifest, "Start a new directory for new builds")
     save(receipts, manifest)
     for name in queue:
+        if name not in published:
+            continue
+        blocks = 4 if name in MAJOR else 1
+        if complete(name, jobs[name], published, builds, blocks):
+            continue
         digest = fetch(name, published[name], HERE / "inputs", LEAN)
-        check(name, jobs[name], digest, builds, 4 if name in MAJOR else 1)
+        check(name, jobs[name], HERE / "inputs" / (name + ".ndjson"), digest, None, builds, blocks)
+    local = {n: jobs[n] for n in queue if n not in published}
+    if local:
+        generated(local, builds, full=args.full, first=args.first)
 
 
 if __name__ == "__main__":

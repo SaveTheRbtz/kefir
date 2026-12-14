@@ -1,0 +1,106 @@
+"""Exercise the source queue without Windows, Git, networking or external proofs."""
+import json
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+# The runner is copied as flat files into the Windows benchmark directory.
+with patch.object(sys, "path", [str(Path(__file__).parent / "windows"), *sys.path]):
+    import math_cases
+    import math_export
+    import math_modules as modules
+    from math_prepare import Workspace
+
+
+class Sources(unittest.TestCase):
+    def test_transitive_lifetimes_and_external_packages(self):
+        # One module has two named jobs. A second imports it through a helper.
+        jobs = {n: dict(solution_module="OAI." + n[0]) for n in ("A1", "A2", "B", "C")}
+        graph = {"OAI.A": {"OAI.Shared"}, "OAI.B": {"OAI.Mid"}, "OAI.Mid": {"OAI.A"},
+                 "OAI.C": {"OAI.Shared"}, "OAI.Shared": set()}
+        packages = {m: set() for m in graph}
+        packages["OAI.Mid"].add("External")
+        plan = modules.schedule(jobs, graph, packages)
+        self.assertEqual([s["jobs"] for s in plan], [["C"], ["A1", "A2"], ["B"]])
+        self.assertEqual(plan[-1]["requires"], ["External"])
+        self.assertEqual(plan[0]["retire"], ["OAI.C"])
+        self.assertEqual(plan[-1]["retire"], ["OAI.A", "OAI.B", "OAI.Mid", "OAI.Shared"])
+        for k in ("start", "retire"):
+            self.assertCountEqual([m for step in plan for m in step[k]], graph.keys())
+        graph["OAI.A"].add("OAI.Mid")
+        with self.assertRaisesRegex(ValueError, "cycle"):
+            modules.schedule(jobs, graph, packages)
+
+    def test_header_parser_failures_are_fatal_even_on_zero_exit(self):
+        w = SimpleNamespace(run=Mock(return_value='{"imports":[{"errors":["missing"]}]}'),
+                            project=Path("."), bin=Path("."))
+        with self.assertRaisesRegex(ValueError, "missing"):
+            modules.parse_graph(w, {"OAI.Example"})
+        self.assertEqual(w.run.call_args.kwargs["data"], b"OAI/Example.lean\n")
+        self.assertEqual(modules.source("HodgeConjecture.A"),
+                         "ComparatorChallenges/HodgeConjectureCMAbelianVarieties/HodgeConjecture/A.lean")
+        for unsafe in (".", "OAI../Example", "Mathlib.Init"):
+            with self.assertRaises(ValueError):
+                modules.local_path(unsafe)
+
+    def test_retirement_only_counts_owned_products(self):
+        with TemporaryDirectory() as tmp:
+            work = Workspace(root=tmp)
+            lib = work.project / ".lake/build/lib/lean/OAI"
+            lib.mkdir(parents=True)
+            for name in ("A.olean", "A.olean.private.hash", "A.lean", "A.unknown", "B.olean"):
+                (lib / name).write_bytes(b"test")
+            group = dict(start=["OAI.B"], retire=["OAI.A"])
+            self.assertEqual(modules.retire(work, group), {"olean": 4, "olean.private.hash": 4})
+            self.assertEqual(len(list(lib.iterdir())), 5)
+
+
+class Export(unittest.TestCase):
+    rows = (b'{"in":1,"str":{"pre":0,"str":"OAI"}}\r\n'
+            b'{"in":2,"str":{"pre":1,"str":"abc"}}\r\n'
+            b'{"thm":{"name":2,"value":4}}\r\n'
+            b'{"in":3,"str":{"pre":1,"str":"aux"}}\r\n'
+            b'{"def":{"name":3,"value":7}}\r\n')
+    roots = ["OAI.abc", "OAI.aux"]
+
+    def test_names_alone_and_axioms_do_not_pass(self):
+        with TemporaryDirectory() as tmp:
+            file = Path(tmp) / "sample"
+            file.write_bytes(self.rows)
+            math_export.check_roots(file, self.roots)
+            for old, new in ((b'"abc"', b'"abcd"'), (b'"thm"', b'"axiom"'),
+                             (b'"name":3', b'"name":30'), (b'"value":7', b'"type":7')):
+                file.write_bytes(self.rows.replace(old, new))
+                with self.subTest(change=new), self.assertRaises(ValueError):
+                    math_export.check_roots(file, self.roots)
+
+    def test_export_all_roots_once_then_release_on_error(self):
+        with TemporaryDirectory() as tmp:
+            w = Workspace(root=tmp)
+            (w.root / "tmp").mkdir()
+            w.project.mkdir(parents=True)
+            job = dict(config="sample.json", targets=" ".join(self.roots), solution_module="OAI.Example")
+            config = dict(theorem_names=self.roots[:1], definition_names=self.roots[1:],
+                          solution_module=job["solution_module"])
+            (w.project / job["config"]).write_text(json.dumps(config))
+            receipt = dict(math=math_cases.REVISION, lean=math_cases.LEAN, mathlib=math_cases.MATHLIB,
+                           lean4export=math_cases.EXPORTER, full=False, config_sha256="a"*64,
+                           exporter_sha256="b"*64)
+            w.receipt.write_text(json.dumps(receipt))
+
+            def generate(command, *, log, output):
+                self.assertEqual(command[-4:], ["OAI.Example", "--", *self.roots])
+                meta = {"lean": {"githash": math_cases.LEAN}, "format": {"version": "3.1.0"}}
+                output.write(json.dumps({"meta": meta}).encode() + b"\n" + self.rows)
+
+            w.build_process = generate
+            with self.assertRaisesRegex(RuntimeError, "checker failed"):
+                with math_export.solution("sample", job, w, None) as (path, digest, provenance):
+                    self.assertTrue(path.exists())
+                    self.assertEqual(provenance, receipt)
+                    self.assertEqual(len(digest), 64)
+                    raise RuntimeError("checker failed")
+            self.assertEqual(list((w.root / "tmp").iterdir()), [])

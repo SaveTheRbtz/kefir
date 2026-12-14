@@ -769,6 +769,36 @@ uncompressed SHA-256 before starting Kefir and again after both builds.
 Restart in the same directory to resume. Changed inputs or builds require
 a new directory.
 
+**Building the other 429 solutions on Windows.** Use an empty
+`D:\kfm-0a7d` reserved for this suite and keep the benchmark lease.
+From the run directory, use 64-bit Python 3.14 with Git and curl on PATH.
+
+```powershell
+py -3.14 -B math_prepare.py prepare
+py -3.14 -B math_suite.py --first
+py -3.14 -B math_prepare.py prepare --full
+py -3.14 -B math_suite.py --all --full
+```
+
+The first two commands test one pending solution using Mathlib and
+its dependencies. Skip them to go straight to all 59 pinned packages.
+Preparation checks out the Lean sources, installs Lean 4.34.1 locally,
+builds [lean4export](https://github.com/leanprover/lean4export/tree/076e8e57707e813375e8f9da8bf989799ace9680)
+and obtains Mathlib's build cache. Full mode applies the upstream
+compatibility patches. The full command includes the 27 published
+solutions and skips completed pairs. Supply individual configuration
+names instead of `--all` for a smaller batch.
+
+Lean parses the imports before the runner builds each solution module.
+The runner passes all targets from one configuration to the exporter,
+checks their declarations are present and keeps the file through both
+checks. Export and compilation time stay outside the measured interval.
+The file is temporary. The runner releases generated module artifacts
+after their last dependent build and records build failures for retry.
+A source build needs 32 GiB free disk at entry. A disk reading below
+16 GiB or available host memory below 8 GiB interrupts the build.
+Keep `runs/`, `source-logs/` and the preparation receipts on D.
+
 Use the same optimized fork and standard images as for NS. Across the three
 major cases, run four pairs each in current/fork, fork/current, fork/current,
 current/fork order. Track the other 453 cases by configuration. The README
