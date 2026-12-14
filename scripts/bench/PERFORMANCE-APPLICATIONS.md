@@ -2,6 +2,8 @@
 
 **On this Intel laptop, even making value construction and access free leaves 76 seconds of work at full occupancy.** Making all the other observed typing and conversion work free leaves 79 seconds. Look for an algorithm that removes both the logical steps and the data movement those steps require.
 
+**One change large enough to test** would replace the evaluator for recursive Pi argument checks and all nontrivial conversions. They cover [94.83 ± 0.46% of worker CPU time](#count-the-entire-subtree-that-might-disappear). Making all that work five times faster [projects 56.9–59.4 seconds with the recorded gaps](#how-large-a-change-could-fit-with-the-current-scheduler). This is a required scale of improvement. The [nine prototypes](#which-experiments-cut-both-kinds-of-work) each affected a much smaller part of a check.
+
 The [production target](PERFORMANCE-TARGET.md) is 60 seconds for 278 fresh checks. The most recent production measurement here is **148.21 ± 3.49 seconds** at `46480df`. Each check reads the original input and starts with an empty proof environment.
 
 ## Count each instant once
@@ -158,3 +160,41 @@ Normalize those two parts by the original 344,148,948 argument steps under const
 The last line allows roughly 21.6 CPU-seconds for setup and recovery. These are aggregate costs including all callees assigned to that part. A replacement can eliminate calls entirely. Keep the denominator fixed so that extra calls also count. The measurements come from different builds, and these costs cannot predict individual call latency.
 
 **A design that speeds its own path up 5× has to reach at least 95.4–95.6% of the two parts before paying for setup.** Measure time still using the old evaluator, including the time spent returning to it. With 64 idle CPU-seconds, an implementation covering only the common shapes would have to be substantially faster to meet the deadline.
+
+## Could a later witness pay for an earlier argument?
+
+Suppose `combine : (x : D) → F x → P` and `elem : (x : D) → F x`. In `combine x (elem x)`, checking the second argument can give us independent evidence that `x` is a well-typed index. Would making all such checks free be enough? [Twelf's reconstruction rules](https://www.cs.cmu.edu/~twelf/guide-1-4/twelf_4.html) motivate looking at the position of a variable in a later premise or in the result.
+
+**A successful comparison alone cannot supply that evidence.** Try `combine ((fun _ : D => x) D) (elem x)`. Reduction discards the ill-typed argument. The two indices would match, but accepting the term would be unsound. The [regression test](../../tests/dependent_arguments.rs) uses the redex on either side and on both, and distinguishes the valid discarded operand `y : D` from `D` itself. A future shortcut needs a checked, independently obtained type, the original index under its exact typed substitution, a matching domain and an acyclic justification. It must check the original term if any condition is uncertain.
+
+### Count the entire subtree that might disappear
+
+Instrument the [ordinary Pi argument checks](../../src/check/environment/kernel/infer.rs) in a separate observer. Record whether the current argument occurs directly in a later supplied binder's domain, directly in the resulting type, or possibly anywhere in the remaining Pi body. For the direct tests, follow the syntactic Pi prefix and look for exactly the bound variable, either alone or as an operand of a constant. Adjust the index as we cross each binder. Include unknown read sets in the broadest dependency test. None of these tests grants permission to skip work.
+
+Give each category the full time inside any qualifying argument check, including every nested call. Count a tick once even under several qualifying arguments. Separately flag all time in nontrivial conversion. The union with conversion models a second algorithm that could speed up **every** conversion, including those that start elsewhere. These credits assume free discovery and include subproofs that could still need checking.
+
+| Argument condition | Dynamic checks | Worker CPU under the check | Outside conversion | With all conversion |
+| --- | ---: | ---: | ---: | ---: |
+| Direct index in a later supplied domain | 140,901,591 | 24.01 ± 0.52% | 15.54 ± 0.42% | 70.76 ± 0.40% |
+| Direct index in the resulting type | 62,798,609 | 10.15 ± 0.28% | 6.58 ± 0.19% | 61.80 ± 1.01% |
+| Either direct occurrence | 150,277,200 | 26.35 ± 0.27% | 16.90 ± 0.23% | 72.12 ± 0.59% |
+| Any possible dependence | 196,196,509 | 38.72 ± 0.47% | 22.91 ± 0.17% | 78.13 ± 0.64% |
+| Every Pi argument check through this entry point | 349,515,121 | 90.52 ± 0.57% | 39.61 ± 0.35% | 94.83 ± 0.46% |
+
+The [two fresh diagnostic runs](evidence/architecture-inversion.csv) agree on counts, on all 278 outcomes and on every charge. Worker check counts match the [independent counters](evidence/architecture-slot-workers.csv) on each of the eleven threaded exports. Use the same timers as in the [pair experiment](#give-every-match-the-benefit-of-the-doubt). Of 701,931 and 524,537 ticks, 2,912 and 15 were late. Exclude 26,649 and 20,053 ticks inside the probe. Intervals are 95% Student intervals in percentage points across the two periods. CPU cost of observing Init and Std in two reversed pairs was +5.84% [+4.06, +7.65] and +5.97% [+0.14, +12.15].
+
+### How large a change could fit with the current scheduler?
+
+[Replay these fractions on both timelines](evidence/architecture-inversion-budget.csv). As before, leave all non-worker time and all other exports unchanged. Treat the three columns as separate tests of feasibility. They give ranges across recordings and sampling periods.
+
+| Assumption | Fully busy | Same gaps | Longest Mathlib lane with dispatch delay |
+| --- | ---: | ---: | ---: |
+| Every check with a direct occurrence is free | 104.6–104.8 s | 118.6–121.1 s | 85.7–89.0 s |
+| Every check with any possible dependence is free | 89.2–89.5 s | 103.2–105.7 s | 77.2–80.6 s |
+| Direct occurrences and all conversions 5× faster | 65.5–65.7 s | 79.5–82.0 s | 64.8–68.1 s |
+| All possible dependencies and all conversions 5× faster | 59.5–59.8 s | 73.5–76.1 s | 61.9–65.2 s |
+| All Pi argument checks through this entry point and all conversions 5× faster | 42.9–43.1 s | **56.9–59.4 s** | 53.8–57.1 s |
+
+**Use the last row as the scope of an experiment.** It includes the recursive inference, value construction and reduction done in the argument subtrees. Optimizing the handful of instructions in the entry point could never earn that credit. Even a general solution to recovering indices would leave too much work on the original path.
+
+At 5× with the original gaps, the remaining allowance for setup and slower cases is only **4.5–25.0 CPU-seconds**. With [64 idle CPU-seconds](PERFORMANCE-TARGET.md#what-would-fit-in-a-minute), that rises to 70.9–72.9. If `L` CPU-seconds inside the region keep running at their original speed and `p` seconds are new work, the extra cost is `0.8 × L + p`. At the tighter end, even zero setup permits only 5.7 CPU-seconds of unchanged work with the old gaps, or 88.6 with the improved schedule. This estimate assumes preserved costs elsewhere. Only a full run can verify a speedup.
