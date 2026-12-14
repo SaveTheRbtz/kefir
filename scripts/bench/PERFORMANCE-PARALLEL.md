@@ -156,7 +156,7 @@ The gain on the shared proof does not establish an Intel speedup. Even if all ei
 
 ### Does the full GRH check finish?
 
-**No.** The [96 GiB Windows run](evidence/zen3.json) of `2c73254` reached the one-hour limit. The runner stopped the checker and cancelled three further attempts. The reduced proof's acceptance establishes a local improvement only.
+**No.** The [96 GiB Windows run](https://github.com/SaveTheRbtz/kefir/blob/4ee558a62d67174deb6e9388e866c41dd2f44434/scripts/bench/evidence/zen3.json) of `2c73254` reached the one-hour limit. The runner stopped the checker and cancelled three further attempts. The reduced proof's acceptance establishes a local improvement only.
 
 The [120 external readings](evidence/dag-grh-service.csv) cover the first 3,572 s of this uninstrumented PGO and fat LTO run. Divide changes in process CPU seconds by elapsed seconds. Across the observed period the process averaged 4.02 of 24 logical CPUs. The average hides several returns to parallel work.
 
@@ -170,6 +170,100 @@ The [120 external readings](evidence/dag-grh-service.csv) cover the first 3,572 
 | 1,681–3,572 | 0.999 | 17.75 → 38.93 |
 
 All 63 intervals in the last row averaged between 0.98 and 1.01 logical CPUs each. The process peak had already reached 81.35 GiB. This is one censored run with no confidence interval. The observations cannot identify the declaration, distinguish productive work from repeated reduction, or separate waiting for a peer from having no peer to wake. Capture the retry ordinal and live stacks in a separate diagnostic before choosing the next split.
+
+## Can a busy proof team be doing the same work?
+
+**Yes.** In one failed parallel attempt on GRH, 14 of 24 lanes had no exclusive typing obligation under the reconstructed plan. They still executed **58.44% of that attempt's kernel steps**. Later, with a single lane running, many samples showed long walks to recover bound variables. The two observations call for different changes.
+
+### Separate parallel attempts from serial retries
+
+Run the original GRH export on Zen 3 at 96 GiB with the checker from `2c73254`. Use a separate diagnostic image. Record the declaration ordinal at the beginning of each repair and the decision to start a serial fallback. For each plan log the range, visited rows, number of cut origins (one or several) and team size. At the end of each lane record its steps, storage charge, values, environments, inference entries and success flag. Also read process CPU time and working set about every five seconds. Keep these runs out of the README speed comparison.
+
+[One diagnostic](evidence/repair-spans.csv) stopped after 2,700 seconds. From the first repair at 569.811 s to the last sample at 2,698.962 s there were 22 repairs. Of 13 planned teams, seven fell back. Nine other repairs went straight to the serial check. The intervals from those 16 serial markers to the next repair or last sample add up to 1,611.6 s. They can include work between repairs. No confidence interval is available for this single censored observation.
+
+For declaration 989,170, the team ran from 882.761 to 953.486 s. External readings entirely inside the interval averaged 23.54 logical CPUs. The next 206.77 s, starting at serial fallback, averaged 1.00 CPU over the available readings. All 24 [parallel attempts](evidence/repair-lanes.csv) failed with 33,554,432 value rows each. A common row count alone cannot identify the failure reason.
+
+### Who owned a premise?
+
+Reconstruct [ownership](evidence/repair-owners.csv) using the original export's slot numbers. Walk the [same planner](../../src/check/environment/kernel/parallel.rs) in child order, recording its cut bits and verifying the visited count and split pattern. Starting at the root, propagate two multiplicities in descending slot order. A whole application has an owner. A prefix of a longer spine only routes arguments to that longer application. Pass both counts to split arguments as whole visits and to a split function application as prefix visits. A lambda or let passes the whole count into a split body. An unsplit body has its own owner. Shared premises still execute on every lane. Hash each exclusive site with the planner's multiplier and take the high word of the product with team size. The bit for lane `i` in `owner_mask` says that it could receive at least one exclusive premise. This is a static reconstruction. A lane can fail before reaching its first assignment.
+
+* The 13 plans have 289 lanes. Of those, 95 had no exclusive assignment. Their 217,604,683,476 steps account for 32.31% of the 673,487,139,850 steps logged by those teams. These counts exclude the later serial retries.
+* For 989,170 the root covers 144,647 consecutive slots, of which the planner visited 10,438. Of 61 whole visits to split rows, 44 are lambdas and four are lets. The remaining 13 owner sites reach ten lanes. Each of the 14 unassigned lanes ran 10,605,116,700 steps. One assigned lane did too. **Equal work counters alone would misclassify that lane.** Sum the steps where the mask bit is clear to get 148,471,633,800 out of 254,044,665,023.
+
+With a single split origin, first apply the existing shared-prefix test. Then cap the team by the number of grains the walk reached, rounding up. With 24 available CPUs the grain for 989,170 is ⌈144,647 / 24⌉ = 6,027 rows, so ⌈10,438 / 6,027⌉ = 2 workers. Multiple independent cuts keep their team. Every exclusive obligation still belongs to exactly one lane, and a joint success still requires all parts. This changes per-lane work and memory allowances as well as replay. The paired measurements below estimate the combined effect. Reachable size is an estimate of useful parallelism, not a guarantee of equal time.
+
+### What kept the serial lane busy?
+
+Use [Proofiler](README.md#proof-timelines) on the [eight ETW windows](evidence/repair-windows.csv). Compare the sampled PC and its callers against `::env_at`. In two eight-second windows between the markers for 832,214 and 831,973 the lookup appeared in 6,374 / 8,011 and 6,566 / 8,005 samples. A later window after the 831,973 marker had 6,836 / 8,003. Each recorded just one running checker thread. Stacks overlap between predicates. Those proportions describe selected windows and cannot estimate the saving on a complete check.
+
+A lookup at distance *d* follows *d* parent links in an immutable environment. Divide that distance by the width of a 64-bit support mask. A long-running attempt can remember 512 exact start and ancestor pairs in one 4 KiB page. Each hit replaces 64 dependent reads. A collision falls back to following the same parents. The root points to itself and the final lookup must still find a non-root binding. The mandatory charge stays *d* + 1. Short attempts and attempts without room for the page can walk the same path with no table. Release its charge before retaining a graph. `--cache-stats` reports these probes under `environment_ancestors` in a diagnostic build.
+
+### Does either change shorten a check?
+
+Run [three strict dependency closures](evidence/repair-closures.csv) on Windows with 96 GiB and all 24 logical CPUs. Each includes its original theorem bodies. Check with the single-pass options above. Use the [Zen 3 build and counters](README.md#zen-3-comparison) with fresh processes, no checker instrumentation and separate synthetic PGO training. Recheck the hashes before and after. Each arm must accept the same declaration count and return the same semantic report. Check resource charges separately. Run AB then BA, adding BA then AB for the shorter control.
+
+These are paired changes in percent with two-sided 95% Student intervals on log ratios. Two pairs give just one degree of freedom. The intervals describe repeatability on these inputs, which guided the design. The absolute wall times below use arithmetic means ± 95% Student intervals. Windows counts include system instructions during checker time slices. Peak is the OS high-water mark and median uses 50 ms samples.
+
+| Change and last declaration | Wall | Instructions | Peak | Median |
+| --- | ---: | ---: | ---: | ---: |
+| reach/533001 | −0.74 [−2.96, +1.53] | −0.006 [−0.023, +0.011] | +0.62 [−0.70, +1.96] | −1.04 [−2.73, +0.67] |
+| reach/989170 | −16.90 [−23.35, −9.90] | −63.729 [−63.741, −63.717] | −53.54 [−57.43, −49.28] | +23.84 [+14.67, +33.76] |
+| correct/832214 | −78.14 [−78.58, −77.70] | −48.609 [−48.652, −48.567] | +0.02 [−0.02, +0.07] | −5.97 [−7.10, −4.82] |
+| paired/533001 | +0.96 [−0.33, +2.27] | −0.022 [−0.047, +0.003] | −0.12 [−0.70, +0.47] | −0.18 [−2.90, +2.61] |
+| paired/989170 | −16.89 [−17.42, −16.35] | −62.779 [−62.800, −62.757] | −53.03 [−54.95, −51.04] | +22.05 [+15.72, +28.74] |
+
+* **Team size alone** (`reach`) changes the planner on `2c73254`. The 989,170 check fell from 253.99 ± 7.77 s to 211.07 ± 10.61 s. The multiple-cut control, 533,001, used the same team. Its wall interval includes no effect.
+* **Ancestor links alone** (`correct`) change the environment walk on the same parent. For 832,214 the 66,675 declarations took 179.78 ± 1.71 s before and 39.30 ± 1.16 s after. Both charged 52,264,040,666 work units. The managed peak rose by exactly 4,096 bytes. An optional page can leave less room for a later mandatory allocation near the budget.
+* **Team size after adding links** (`paired`) tests the additional effect. On 989,170, with 81,640 declarations, time fell from 222.68 ± 8.28 s to 185.08 ± 5.69 s. Charged work fell from 318,065,455,996 to 105,629,332,972. OS peak fell from 66.83 ± 1.19 to 31.39 ± 0.75 GiB, while **median rose from 7.68 ± 0.25 to 9.37 ± 0.20 GiB**. The control again had identical charges across arms. Comparing different campaigns would discard the pairing.
+
+### Can a deep lookup help when every requested index changes?
+
+Generate a curried binary `combine : A → A → A`, a seed `a : A` and a definition taking *d* arguments of type `A`. Starting at the seed, wrap the result in `combine` applied to de Bruijn variable *d − 1 − ((i + j) mod (d/2))* and the previous result. Here *i* counts wraps from zero and *j* counts definitions from zero. Use 32,768 binders with 24,576 wraps for one definition. For the batch use 24,576 binders, 18,944 wraps and two definitions after 2,050 simple definitions of `a`. A bad seed of unrelated type `B` at the end of the deep chain still failed checking after 563,709,396 work units. In a separate diagnostic it hit the link table 3,842,577 times before rejection.
+
+[Direct timings and separate PMU pairs](evidence/repair-depth.csv) on Intel compare the parent with the links alone. Use four direct pairs and two counter pairs per case, with the Linux build below and `--single-pass`. Report paired changes in percent with the same intervals. Peak RSS comes from `wait4`. Both accepted inputs kept their work charges. In the separate cache diagnostic the deep case reused 3,842,577 of 4,188,156 links. The batch reused 52,194,575 of 53,244,895.
+
+| Input | Wall | CPU time | Instructions | Peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| deep | −39.45 [−44.86, −33.50] | −39.49 [−44.87, −33.58] | −27.6642 [−27.6648, −27.6637] | −0.43 [−0.63, −0.23] |
+| batch | −37.10 [−38.11, −36.09] | −37.65 [−38.08, −37.23] | −24.2936 [−24.2938, −24.2933] | −0.12 [−6.37, +6.54] |
+
+### Does this help the Intel minute?
+
+The [Intel runs](evidence/repair-intel.csv) use the i5-10210U with eight logical CPUs, native O3, fat LTO, synthetic PGO, tuned mimalloc and automatic workers. Start fresh on all 278 original Arena exports. Check all input hashes and compare verdicts and receipts against the production build. Time and memory come from direct trials. Sample the sum of checker RSS every 100 ms for Arena. Use `wait4` for the peak of a single Std check. Measure user instructions separately with at least 95% counter coverage. The table gives paired changes in percent and 95% intervals.
+
+* In `screen`, A uses the original planner and B changes only file scheduling. Keep two foreground files. Raise the 8 MiB threshold for assigning other files to the idle queue to at least the second-largest file's size divided by the six spare CPUs. C uses the original scheduler and the new team sizes alone. Use the order column to match each arm with A within each block. Only four blocks include C. Use four direct pairs for B and two for C on Arena, two counter pairs for both. Std for C uses six direct pairs and four counter pairs.
+* In `link`, A uses the original planner and B adds the ancestor links. In `joint`, A has the links and B adds team sizing. Use four direct pairs and two counter pairs in each series. The A and B labels are local to each comparison.
+
+| Change | Wall | CPU time | User instructions | Peak RSS | Median RSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| screen/std/C | +1.83 [−1.55, +5.33] | −0.42 [−1.33, +0.49] | +0.0036 [+0.0001, +0.0070] | −2.94 [−9.33, +3.90] |
+| screen/arena/B | −0.52 [−5.86, +5.12] | −0.28 [−4.26, +3.87] | −0.0001 [−0.0027, +0.0025] | +0.72 [−5.50, +7.35] | −0.07 [−2.89, +2.82] |
+| screen/arena/C | +2.92 [−17.06, +27.70] | +0.31 [−0.39, +1.02] | +0.0001 [−0.0054, +0.0056] | −2.61 [−22.55, +22.47] | −2.77 [−24.48, +25.18] |
+| link/std | −0.16 [−5.17, +5.11] | +0.08 [−2.36, +2.58] | +0.2461 [+0.2260, +0.2663] | +0.82 [−8.04, +10.53] |
+| link/arena | −0.95 [−2.46, +0.58] | −0.56 [−1.06, −0.06] | +0.3043 [+0.3009, +0.3077] | +0.45 [−4.74, +5.93] | −0.53 [−5.34, +4.54] |
+| joint/std | −2.08 [−9.54, +6.00] | +0.51 [−1.49, +2.55] | −0.0008 [−0.0195, +0.0179] | +0.96 [−8.90, +11.88] |
+| joint/arena | +0.28 [−2.28, +2.92] | +0.13 [−0.16, +0.41] | +0.0006 [−0.0001, +0.0014] | +0.93 [−2.76, +4.76] | −0.63 [−3.84, +2.68] |
+
+**No clear wall-time saving on Arena.** With the links (`e1b1dbe`), CPU time fell by 0.56% [0.06%, 1.06%] and branch misses fell by 2.31% [1.50%, 3.11%]. User instructions rose by 0.304% [0.301%, 0.308%]. The direct wall interval allows a small slowdown. Adding the reachable-work cap (`46480df`) left all 278 verdicts and charges intact again. The largest managed peak stayed at 5,860,586,130 bytes. Across the four final direct checks, mean elapsed time was **148.21 ± 3.49 s** and total CPU time was **1,076.77 ± 5.66 s**. A minute still allows at most 480 CPU-s. Spending less time on rare repairs cannot close that gap.
+
+One Arena timing in arm A of `joint` overlapped about 23 seconds of trace analysis. Repeat block 4 in the same order as block 7 and use that independent pair above. The raw file retains the first pair as `overlap`. With the original four blocks the paired wall change is +0.03% [−2.66%, +2.80%]. With all five it is +0.07% [−1.76%, +1.94%]. Neither alters the conclusion.
+
+The percentages above compare only the two arms of each experiment. In the Linux files wall and CPU are seconds, RSS is KiB, managed capacity is bytes, and counter columns are counts. Windows memory columns are bytes. Two counter pairs can establish repeatability over those runs, with limited information about other layouts or machines.
+
+### What happened on the original GRH input?
+
+The [one-hour attempt](https://github.com/SaveTheRbtz/kefir/blob/94a315f28af7042075a3a444b2db4a3df8b70b67/scripts/bench/evidence/zen3.json) at `46480df` **timed out**. The runner stopped the 96 GiB checker and cancelled three unused attempts. There is no completion time, instruction total or variance estimate. Compare the [120 external samples](evidence/repair-service.csv) of this uninstrumented Zen 3 process with the earlier run above. Use the differences in cumulative CPU seconds and process age at the two endpoints of each interval.
+
+| Process age (s) | Mean logical CPUs in use | Working set at endpoints (GiB) |
+| --- | ---: | ---: |
+| 121–271 | 23.65 | 21.27 → 21.98 |
+| 391–541 | 1.00 | 17.79 → 21.24 |
+| 631–751 | 2.00 | 19.77 → 48.55 |
+| 871–961 | 3.14 | 19.18 → 24.06 |
+| 1,141–1,171 | 19.13 | 23.22 → 20.00 |
+| 1,201–3,572 | 1.00 | 18.88 → 56.48 |
+
+The process used 2.75 of 24 logical CPUs on average between the first and last readings. Its OS peak through the last sample was 57.49 GiB. The last **39.5 minutes observed** averaged 0.999 logical CPUs. There is no declaration identifier in the production samples. The earlier diagnostic helps choose which proofs to isolate, but cannot name the last proof in this run. Narrower teams remove redundant work on selected inputs. A follow-up trace needs to distinguish a lack of independent work from work that is ready but undispatched.
 
 ## What changed when partitioning was first introduced?
 
