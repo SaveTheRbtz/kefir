@@ -41,6 +41,8 @@ use std::mem::size_of;
 use std::num::NonZeroU32;
 
 mod constants;
+#[cfg(feature = "closure-machine")]
+mod machine;
 #[cfg(feature = "introspection")]
 mod markers;
 #[cfg(feature = "introspection")]
@@ -635,6 +637,8 @@ struct Arena {
 #[derive(Default)]
 pub(crate) struct Lane {
     arena: Option<Arena>,
+    #[cfg(feature = "closure-machine")]
+    machine: machine::Storage,
     stack_base: usize,
 }
 impl Lane {
@@ -1607,6 +1611,14 @@ fn attempt(
         restored_graph = restored;
         if !restored {
             k.init()?;
+        }
+        #[cfg(feature = "closure-machine")]
+        if matches!(trial, Trial::Frozen { .. }) {
+            // The new machine owns its checkedness table. Native helpers
+            // cannot publish lexical judgments for its suspended scopes.
+            k.lexical = Default::default();
+            k.source_judgments = None;
+            return machine::run(&mut k, &mut lane.machine, request);
         }
         if matches!(trial, Trial::Serial) && retain {
             // Entries inherited from a previous declaration cannot earn time.

@@ -23,6 +23,8 @@ introspection = []
 cache-stats = []
 short-graph-hash = []
 large-graph-cache = []
+closure-machine = []
+closure-machine-stats = ["closure-machine"]
 
 [dependencies]
 num-bigint = { version = "=0.4.6", default-features = false, features = ["std"] }

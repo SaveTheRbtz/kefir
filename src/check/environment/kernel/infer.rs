@@ -617,6 +617,58 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         Ok(fty)
     }
 
+    // Both evaluators check the same occurrence before choosing whether to
+    // suspend its type. A cached constant slot alone never proves visibility.
+    #[inline]
+    pub(super) fn inference_instance(
+        &mut self,
+        n: NameId,
+        ls: &[LevelId],
+        li: u32,
+        check: bool,
+    ) -> R<(u32, u32)> {
+        let ci = self.const_info(n)?;
+        if check {
+            let env = self.env;
+            env.check_use(
+                &ConstantUse {
+                    name: n,
+                    arguments: ls,
+                    parameters: self.params,
+                    before: self.before,
+                    formation: self.formation,
+                    mode: self.mode,
+                    expression_end: self.expression_end,
+                    level_end: self.level_end,
+                },
+                self.levels,
+                self.names,
+                self.b,
+            )
+            .or_else(|e| match e {
+                UseError::Resource(e) => Err(e.into()),
+                _ => no(),
+            })?;
+        }
+        // Common universe lists stay on the stack. Rare longer lists
+        // use a charged temporary buffer without a fixed arity cap.
+        if ls.len() != self.const_view(ci)?.params.len() {
+            return no();
+        }
+        if ls.len() > LEVEL_ARGS {
+            let cli = self.wide_instance(ci, ls, li)?;
+            return Ok((ci, cli));
+        }
+        let mut buf = [LevelId::ZERO; LEVEL_ARGS];
+        for (slot, &l) in buf.iter_mut().zip(ls) {
+            let l = self.subst_level(l, li)?;
+            *slot = self.canon_level(l)?;
+        }
+        let levels = &buf[..ls.len()];
+        let cli = self.intern_li(ci, levels)?;
+        Ok((ci, cli))
+    }
+
     fn infer_inner(
         &mut self,
         e: ExprId,
@@ -650,45 +702,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                 self.push(Val::Sort(s))
             }
             ExprKind::Constant(n, ls) => {
-                let ci = self.const_info(n)?;
-                if check {
-                    let env = self.env;
-                    env.check_use(
-                        &ConstantUse {
-                            name: n,
-                            arguments: ls,
-                            parameters: self.params,
-                            before: self.before,
-                            formation: self.formation,
-                            mode: self.mode,
-                            expression_end: self.expression_end,
-                            level_end: self.level_end,
-                        },
-                        self.levels,
-                        self.names,
-                        self.b,
-                    )
-                    .or_else(|e| match e {
-                        UseError::Resource(e) => Err(e.into()),
-                        _ => no(),
-                    })?;
-                }
-                // Common universe lists stay on the stack. Rare longer lists
-                // use a charged temporary buffer without a fixed arity cap.
-                if ls.len() != self.const_view(ci)?.params.len() {
-                    return no();
-                }
-                if ls.len() > LEVEL_ARGS {
-                    let cli = self.wide_instance(ci, ls, li)?;
-                    return self.const_type(ci, cli);
-                }
-                let mut buf = [LevelId::ZERO; LEVEL_ARGS];
-                for (slot, &l) in buf.iter_mut().zip(ls) {
-                    let l = self.subst_level(l, li)?;
-                    *slot = self.canon_level(l)?;
-                }
-                let levels = &buf[..ls.len()];
-                let cli = self.intern_li(ci, levels)?;
+                let (ci, cli) = self.inference_instance(n, ls, li, check)?;
                 self.const_type(ci, cli)
             }
             ExprKind::App(first_function, first_argument) => {
