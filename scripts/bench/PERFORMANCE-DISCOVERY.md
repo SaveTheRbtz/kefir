@@ -93,6 +93,33 @@ The Kefir counts agreed exactly in both runs. Intervals describe repeated counts
 
 **What would have to change together?** Even the reference uses 230 more CPU-seconds than the entire one-minute allowance. Its Mathlib process took 88.27 ± 4.26 s, including 62.62 ± 1.01 s in its own timed check. The 25.65 ± 3.86 s difference includes import, startup, contention and cleanup. At the mean and with that difference fixed, the check has under 34.35 s. Test for reductions in end-to-end costs of constructing and comparing values, including misses and forced work, alongside an earlier first dispatch. Check [both bounds](#could-the-change-reach-a-minute) again before committing to a replacement.
 
+## Which parts need to get faster together?
+
+**Target the work shared by inference, checking and conversion.** Changing only how a comparison runs leaves too much else on the CPU. For each [full recording](#could-the-change-reach-a-minute), ask [Proofiler](https://github.com/SaveTheRbtz/kefir-proofiler/tree/71686c6c66e4bed7e68992422c6cd1f5ad85e1b7) to count the union of the sampled call paths on each worker. Include all visible callees. A recursive call still counts once. For example, run the following command and then repeat without `infer_inner`.
+
+```sh
+python3 proofiler.py budget timeline.html --target 60 --factor 4 --under infer_inner check_expr defeq_with
+```
+
+| Work given a fourfold speedup | Full occupancy (s) | Same idle time (s) | Last assigned worker (s) |
+| --- | ---: | ---: | ---: |
+| Conversion (`defeq_with`) | 93.0 / 94.2 | 101.1 / 105.9 | 80.1 / 81.7 |
+| Checking (`check_expr`) | 63.5 / 65.3 | 71.7 / 77.0 | 64.4 / 66.8 |
+| Checking and conversion | 53.0 / 54.5 | 61.2 / 66.2 | 58.4 / 60.5 |
+| Both plus inference (`infer_inner`) | 49.6 / 51.0 | 57.8 / 62.7 | 56.7 / 58.6 |
+
+The [two estimates in each cell](evidence/architecture-under.csv) are separate sensitivity tests. They use the earlier and later recordings in that order. Even making all visible conversion work free leaves 78.6 and 79.7 seconds at full occupancy. In the last row, closing about three seconds of idle time in the second recording would change the decision. The [early publication experiment](PERFORMANCE-SHARING.md#can-readers-start-before-the-stream-ends) also increased CPU costs. Recheck both constraints after changing the schedule. Missing frames can hide work, and callers may still need their callees. No measured speedup follows from this model.
+
+### Does a large instruction footprint explain the gap?
+
+On CSLib, Kefir retired 273.52 billion user instructions at 0.707 ± 0.006 instructions per cycle. The [reference above](#would-matching-a-faster-checker-get-us-there) retired 136.81 billion at 0.612 ± 0.010. Kefir saw 10.87 ± 0.22 billion instruction-cache tag misses against 1.71 ± 0.55 billion. Estimated frontend-bound shares were 34.7 ± 2.1% and 26.8 ± 4.4%. The gap in instructions persists even with better overall throughput per cycle.
+
+Use [two reversed blocks](evidence/architecture-pipeline.csv) on each export with K for Kefir and N for the reference. Run four groups separately, in reverse order in block two. All counters had 100% coverage. Following this Intel host's `perf list --details tma_frontend_bound`, divide undelivered micro-ops per cycle in group 1 by `2 × (1 + one_thread_active / ref_xclk)` from group 0. The SMT overlap can vary between groups. Intervals are 95% Student intervals across the two estimates.
+
+**Intervene on code size.** Build two Kefir images with one synthetic profile (SHA-256 `468abe8b20958ee949553c9e929799dc0b1fc2aee97e2ec18c8a156fc24571e7`). B alone passes `-Cllvm-args=--hot-callsite-threshold=525` while using the profile. This sets [LLVM's hot threshold](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.2/llvm/lib/Analysis/InlineCost.cpp#L109-L114) to the locally hot value. The linked body of `infer_arguments` went from 130,564 to 66,358 bytes. Total text shrank just 2.4%.
+
+In [two reversed pairs](evidence/architecture-inlining.csv), instruction-cache tag misses changed +0.28% [−8.83%, +10.30%] on Std and +0.04% [−4.62%, +4.93%] on CSLib. Retired instructions rose 0.66% [0.64%, 0.69%] and 0.59% [0.57%, 0.62%]. These are paired 95% log intervals. All reports preserved charges and verdicts. The intervention failed to remove the predicted misses. It leaves open the effect of changing the instruction stream throughout the evaluator.
+
 ## Check a ranking
 
 From the repository root, replay the existing verified CSV receipts.

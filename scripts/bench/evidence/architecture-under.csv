@@ -1,0 +1,47 @@
+capture,scope,limiting,constraint,export,thread,delay_s,fixed_s,eligible_s,required_factor,modeled_s,unsampled_worker_cpu_s
+previous,check_expr,both,capacity,,,0.0,39.340552,96.798278,4.6854,63.540122,0.0
+previous,check_expr,both,same gaps,,,8.184221,39.340552,96.798278,7.7592,71.724342,0.0
+previous,check_expr,both,fixed lane,mathlib,555,36.141257,14.996816,52.912599,5.9708,64.366223,0.0
+previous,check_expr,both,late teams,mathlib,,36.141257,13.559531,52.758404,5.1226,62.890389,0.0
+previous,defeq_with,both,capacity,,,0.0,78.561559,57.577272,impossible,92.955877,0.0
+previous,defeq_with,both,same gaps,,,8.184221,78.561559,57.577272,impossible,101.140097,0.0
+previous,defeq_with,factor,fixed lane,mathlib,549,36.141257,36.172537,31.33867,impossible,80.148462,0.0
+previous,defeq_with,goal,fixed lane,mathlib,548,36.141257,33.171358,29.56979,impossible,76.705062,0.0
+previous,defeq_with,factor,late teams,cedar,,7.443967,61.144363,54.273564,impossible,82.156721,0.0
+previous,defeq_with,goal,late teams,mathlib,,36.141257,34.744794,31.573141,impossible,78.779336,0.0
+previous,infer_arguments defeq_with,both,capacity,,,0.0,62.582461,73.556369,impossible,80.971554,0.0
+previous,infer_arguments defeq_with,both,same gaps,,,8.184221,62.582461,73.556369,impossible,89.155774,0.0
+previous,infer_arguments defeq_with,factor,fixed lane,mathlib,549,36.141257,26.722055,40.789152,impossible,73.0606,0.0
+previous,infer_arguments defeq_with,goal,fixed lane,mathlib,548,36.141257,24.490657,38.250491,impossible,70.194537,0.0
+previous,infer_arguments defeq_with,both,late teams,mathlib,,36.141257,25.261166,41.056769,impossible,71.666615,0.0
+previous,check_expr defeq_with,both,capacity,,,0.0,25.274135,110.864696,3.1926,52.990309,0.0
+previous,check_expr defeq_with,both,same gaps,,,8.184221,25.274135,110.864696,4.177,61.174529,0.0
+previous,check_expr defeq_with,both,fixed lane,mathlib,552,36.141257,6.882997,61.615704,3.6296,58.42818,0.0
+previous,check_expr defeq_with,both,late teams,mathlib,,36.141257,6.410969,59.906966,3.4335,57.528967,0.0
+previous,infer_inner check_expr defeq_with,both,capacity,,,0.0,20.786802,115.352028,2.9417,49.624809,0.0
+previous,infer_inner check_expr defeq_with,both,same gaps,,,8.184221,20.786802,115.352028,3.7176,57.80903,0.0
+previous,infer_inner check_expr defeq_with,both,fixed lane,mathlib,552,36.141257,4.564126,63.934575,3.3136,56.689027,0.0
+previous,infer_inner check_expr defeq_with,both,late teams,mathlib,,36.141257,3.934591,62.383344,3.131,55.671684,0.0
+fresh,check_expr,both,capacity,,,0.0,41.153661,96.542809,5.1226,65.289364,0.0
+fresh,check_expr,both,same gaps,,,11.696998,41.153661,96.542809,13.5037,76.986362,0.0
+fresh,check_expr,both,fixed lane,mathlib,555,37.846158,15.911343,52.24433,8.3691,66.818583,0.0
+fresh,check_expr,both,late teams,mathlib,,37.846158,14.527776,52.280302,6.8555,65.44401,0.0
+fresh,defeq_with,both,capacity,,,0.0,79.732389,57.964082,impossible,94.223409,0.0
+fresh,defeq_with,both,same gaps,,,11.696998,79.732389,57.964082,impossible,105.920408,0.0
+fresh,defeq_with,factor,fixed lane,mathlib,551,37.846158,35.909126,31.891321,impossible,81.728114,0.0
+fresh,defeq_with,goal,fixed lane,mathlib,548,37.846158,34.021138,29.168197,impossible,79.159345,0.0
+fresh,defeq_with,factor,late teams,cedar,,7.766614,61.591764,54.693786,impossible,83.031825,0.0
+fresh,defeq_with,goal,late teams,mathlib,,37.846158,35.035963,31.772115,impossible,80.82515,0.0
+fresh,infer_arguments defeq_with,both,capacity,,,0.0,63.800719,73.895752,impossible,82.274657,0.0
+fresh,infer_arguments defeq_with,both,same gaps,,,11.696998,63.800719,73.895752,impossible,93.971655,0.0
+fresh,infer_arguments defeq_with,factor,fixed lane,mathlib,549,37.846158,26.340709,40.845397,impossible,74.398217,0.0
+fresh,infer_arguments defeq_with,goal,fixed lane,mathlib,548,37.846158,25.503216,37.686119,impossible,72.770903,0.0
+fresh,infer_arguments defeq_with,both,late teams,mathlib,,37.846158,25.697249,41.110829,impossible,73.821114,0.0
+fresh,check_expr defeq_with,both,capacity,,,0.0,26.805834,110.890637,3.3407,54.528493,0.0
+fresh,check_expr defeq_with,both,same gaps,,,11.696998,26.805834,110.890637,5.1584,66.225491,0.0
+fresh,check_expr defeq_with,both,fixed lane,mathlib,553,37.846158,7.408931,60.808674,4.124,60.457257,0.0
+fresh,check_expr defeq_with,both,late teams,mathlib,,37.846158,7.116559,59.691519,3.9696,59.885596,0.0
+fresh,infer_inner check_expr defeq_with,both,capacity,,,0.0,22.148309,115.548162,3.0527,51.035349,0.0
+fresh,infer_inner check_expr defeq_with,both,same gaps,,,11.696998,22.148309,115.548162,4.4179,62.732348,0.0
+fresh,infer_inner check_expr defeq_with,both,fixed lane,mathlib,552,37.846158,4.681253,64.285863,3.6792,58.598876,0.0
+fresh,infer_inner check_expr defeq_with,both,late teams,mathlib,,37.846158,4.522565,62.285513,3.5327,57.940101,0.0
