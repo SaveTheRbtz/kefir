@@ -120,6 +120,12 @@ impl Plan {
             // combined have less than one grain of independent work.
             if self.visited - shared < self.grain {
                 self.workers = 1;
+            } else {
+                // The source interval also contains rows outside this walk.
+                // At a single cut, give each owner one grain of reachable
+                // syntax, rounding up for the last partial grain. Every
+                // extra owner would have to replay the same split path.
+                self.workers = self.workers.min(self.visited.div_ceil(self.grain));
             }
         }
         Some(())
@@ -551,10 +557,14 @@ mod tests {
         let nested = push(App(spine, common));
         let independent = push(App(spine, right));
         let joined = push(App(spine, large));
-        for (root, multiple, workers) in [
-            (nested, false, 1),
-            (independent, false, 2),
-            (joined, true, 2),
+        for (root, multiple, available, workers) in [
+            (nested, false, 2, 1),
+            (independent, false, 2, 2),
+            (joined, true, 2, 2),
+            // A sparse interval can offer more workers than this single
+            // cut can use. Multiple cuts retain their original team.
+            (independent, false, 6, 2),
+            (joined, true, 6, 6),
         ] {
             let mut plan = Plan {
                 first: y.slot() + 1,
@@ -563,7 +573,7 @@ mod tests {
                 first_cut: None,
                 multiple_cuts: false,
                 grain: 8,
-                workers: 2,
+                workers: available,
             };
             assert_eq!(plan.visit(root, &exprs, &levels, &mut b), Some(true));
             assert_eq!(plan.multiple_cuts, multiple);

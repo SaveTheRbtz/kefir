@@ -392,7 +392,7 @@
     "src/check/environment/kernel/natural_store.rs": "10b779d6bb885bafc70070f98a87cb22fea3015f6cae7035b8125ac256036737",
     "src/check/environment/kernel/negative.rs": "d20a8b830671efce189769bb0b053fe34c3567b4153e1f827c8cb35a8b0d5b60",
     "src/check/environment/kernel/node_index.rs": "f3aca2e7629cab49432c750aed248ba0f90614ad25e0d792f7715857e9f90f08",
-    "src/check/environment/kernel/parallel.rs": "0fcace5be4947edf0e1e2c1be4aedd985d9fe1b77edf3c8b58a1ccb68c0c27f4",
+    "src/check/environment/kernel/parallel.rs": "7b6d4c84693524de83fc9e408e106682cba96f0df12ee4034a1a535547037938",
     "src/check/environment/kernel/read_key_cache.rs": "a73e3e4b0a8fe59109ce36be31d75ef9609e5d40cd4fd5828ccda6795d3e1050",
     "src/check/environment/kernel/read_large.rs": "9f4b091a4f4ad420ec099df40674debbdbd7813068f25df11bd2ef5217e784bd",
     "src/check/environment/kernel/read_wide.rs": "ed8e456c373a04fa1d15e7d06dc694d843df3d8e6875b84e7ca4bc9e613bc185",
