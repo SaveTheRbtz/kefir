@@ -36,17 +36,11 @@ Ryzen 9 5900X on Windows, PGO and fat LTO. Each workload lists fork `1f97d53` th
 Managed limits are 96 GiB for GRH and 16 GiB elsewhere. Working sets are sampled every 50 ms for medians and the Arena peak. NS and GRH use OS peaks. Instructions include system work during checker time slices. A decline measures time to refusal. A timeout gives a lower bound. One run has no interval. [Method](scripts/bench/README.md#zen-3-comparison) · [Runs](scripts/bench/evidence/zen3.json)
 <!-- zen3:end -->
 
-The [register evaluator](scripts/bench/PERFORMANCE-CLOSURES.md#register-evaluation-on-zen-3)
-(`e2b7c64`, opt-in) matched all 278 Arena verdicts and accepted NS.
-Four pairs per workload used the standard worker at `ca94eea` as control.
-Values are means ± 95% CI.
-
-| Workload | Worker | Wall (s) | Instructions (T) | Peak (GiB) | Median (GiB) |
-| --- | --- | ---: | ---: | ---: | ---: |
-| Arena | Standard | 44.18 ± 0.31 | 1.913 ± 0.002 | 9.81 ± 0.50 | 5.63 ± 0.15 |
-| Arena | Registers | 44.33 ± 0.55 | 2.007 ± 0.002 | 9.29 ± 0.55 | 5.54 ± 0.19 |
-| NS | Standard | 35.29 ± 0.37 | 1.121 ± 0.001 | 8.80 ± 0.11 | 4.79 ± 0.09 |
-| NS | Registers | 35.24 ± 0.19 | 1.163 ± 0.001 | 8.45 ± 0.05 | 4.59 ± 0.06 |
+The [experimental evaluator](scripts/bench/PERFORMANCE-CLOSURES.md#comparing-heads-in-registers)
+at `a5ab9f0` matched Arena and accepted NS. In four pairs against `0d6f6db`
+it took 45.13 ± 0.99 s on Arena and 35.73 ± 0.43 s on NS. It reduced
+NS peak memory by 4.88% (95% CI 4.01–5.74%) but ran slower on both.
+The standard worker remains the default.
 
 The [first prototype’s GRH run](scripts/bench/evidence/closure-grh.json)
 (`8eef04f`) timed out after one hour at 96 GiB.

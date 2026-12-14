@@ -6,13 +6,90 @@ job checks the declared type and value in the new loop. Small exports and the
 serial repair path still run through the standard checker. The feature is off
 by default.
 
-**The standard worker remains faster on the local exports.**
-In three full Intel trials per build, the register evaluator took
-147.81 ± 1.75 s against 145.00 ± 5.44 s for the standard worker.
-The paired difference was +1.95% (95% CI −2.27 to +6.34%).
-Registers reduced L2 fills by 6.62% but increased the instruction
-count by 4.02% and sampled peak RSS by 2.91%. No version reached
-60 seconds.
+**The latest prototype still takes over two minutes on Intel.** Replacing
+part of conversion reduced instructions against the previous register
+evaluator. The standard worker remains the default. The new code ran
+more instructions and used more peak memory than standard on Intel.
+
+## Comparing heads in registers
+
+With `closure-machine` at `a5ab9f0`, [conversion](../../src/check/environment/kernel/machine/conversion.rs)
+retains a fixed operand while unfolding the other. It consults the
+existing reduction policy when either head needs arithmetic or both
+sides can move. Recursive term comparisons retain proof irrelevance.
+When a definition begins with up to eight lambdas, the evaluator can
+read its arguments directly from the checked spine. It charges the
+whole application before executing the body and applies any suffix in
+source order.
+
+The [Intel runs](evidence/closure-conversion.csv) compare the standard
+worker (A) and previous register worker (B), both at `0d6f6db`, with
+the new worker (C). Init and Std ran in all six orders. Each of three
+full blocks (ABC, BCA, CAB) checked 278 fresh exports per build with
+162 accepts and 116 rejects. All 11 inputs that used workers changed
+resource accounting relative to A. Within each build it was repeatable.
+See [conditions and uncertainty](#conditions-and-uncertainty) for the
+counter and interval definitions. The block counts here supersede those
+for the initial experiment.
+
+| Input | Metric | Standard | Registers | New | New vs standard, 95% CI (%) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Init | Wall (s) | 4.08 ± 0.31 | 4.31 ± 0.29 | 4.28 ± 0.32 | +4.95 [−1.00, +11.27] |
+| Std | Wall (s) | 7.60 ± 0.30 | 8.33 ± 0.16 | 8.34 ± 0.33 | +9.76 [+7.27, +12.31] |
+| Arena | Wall (s) | 151.91 ± 15.10 | 155.40 ± 1.00 | 153.70 ± 8.26 | +1.21 [−3.61, +6.27] |
+| Arena | CPU (s) | 1094.71 ± 30.24 | 1095.01 ± 3.95 | 1091.24 ± 5.98 | −0.31 [−2.76, +2.19] |
+| Arena | Instructions (G) | 1639.419 ± 0.009 | 1711.621 ± 0.026 | 1698.302 ± 0.011 | +3.592 [+3.591, +3.593] |
+| Arena | L2 fills (G) | 61.97 ± 0.62 | 56.76 ± 0.19 | 57.12 ± 0.41 | −7.83 [−8.56, −7.09] |
+| Arena | Branch misses (G) | 14.47 ± 0.06 | 14.50 ± 0.02 | 14.40 ± 0.03 | −0.47 [−0.81, −0.13] |
+| Arena | Peak (GiB) | 9.82 ± 0.32 | 10.51 ± 0.22 | 10.81 ± 0.20 | +10.10 [+5.24, +15.18] |
+| Arena | Median (GiB) | 6.76 ± 0.20 | 7.47 ± 0.37 | 7.54 ± 0.10 | +11.57 [+7.23, +16.09] |
+
+Against B the full Arena change was −0.778% [−0.779, −0.777] in
+instructions, +2.87% [+1.54, +4.22] in peak RSS and −1.11%
+[−6.57, +4.66] in wall time. Reducing the work of unfolding alone
+leaves substantial work in the rest of checking.
+
+On [Zen 3](evidence/closure-conversion-zen3.csv), A is the standard
+worker and B is the new worker. Four pairs (BA, AB, AB, BA) per workload
+matched all Arena verdicts and accepted NS on both builds.
+
+| Workload | Metric | Standard | New | Change, 95% CI (%) |
+| --- | --- | ---: | ---: | ---: |
+| Arena | Wall (s) | 44.35 ± 0.80 | 45.13 ± 0.99 | +1.77 [+0.19, +3.37] |
+| Arena | Instructions (G) | 1911.23 ± 1.81 | 1997.15 ± 1.72 | +4.50 [+4.47, +4.52] |
+| Arena | Peak (GiB) | 9.33 ± 0.34 | 8.97 ± 0.22 | −3.83 [−7.55, +0.04] |
+| Arena | Median (GiB) | 5.54 ± 0.38 | 5.56 ± 0.18 | +0.37 [−7.00, +8.33] |
+| NS | Wall (s) | 35.39 ± 0.30 | 35.73 ± 0.43 | +0.95 [+0.24, +1.66] |
+| NS | Instructions (G) | 1120.71 ± 1.14 | 1154.06 ± 1.90 | +2.98 [+2.82, +3.13] |
+| NS | Peak (GiB) | 8.82 ± 0.06 | 8.39 ± 0.04 | −4.88 [−5.74, −4.01] |
+| NS | Median (GiB) | 4.73 ± 0.06 | 4.66 ± 0.07 | −1.68 [−3.53, +0.20] |
+
+### Which work ran?
+
+Three separate full [counter runs](evidence/closure-conversion-counts.csv)
+agreed by export. All 1,444,142 dispatched jobs completed in the machine.
+The 127,883,408 `convert_fallback` calls count nonidentical root pairs
+that require full conversion, including the new loop. Recursive conversion
+visited 28,998,227 type pairs and 75,764,823 term pairs on its slow path.
+It took 8,913,500 one-sided unfolding steps. Across all evaluation,
+20,247,386 definition calls entered the body directly.
+
+In three [Proofiler recordings](evidence/closure-conversion-samples.csv)
+at different cycle periods, 86.5–86.8% of samples touched at least one
+of the five functions in the last five columns. About 69% touched more
+than one. These are overlapping call paths, with ranges across traces.
+Inlining can remove a named frame entirely. For example, the counter
+runs establish that the head loop executed despite zero standalone
+`compare_heads` frames. Look for ways to reuse a checked application
+in conversion, where avoiding both traversals could matter.
+
+[Proofiler](https://github.com/SaveTheRbtz/kefir-proofiler/tree/b1ec7d0)
+marked ambiguous final switches as unknown using `--bound-exits`.
+Omitted CPU time due to those intervals was at most 8.655, 15.276
+and 111.633 ms. Those bounds do not cover other timing errors.
+Retained scheduler time exceeded child CPU time by 6.84–6.93 s.
+These captures support sample inspection only. All timings above
+come from separate uninstrumented binaries.
 
 ## Register evaluator
 
