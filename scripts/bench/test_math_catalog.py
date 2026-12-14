@@ -77,12 +77,12 @@ class MathResults(unittest.TestCase):
         rows = self.zen3.math_rows(self.data)
         self.assertIn("ERH | 1f97d53 | accept | 1 | 30.0", rows[0])
         for row in rows[-2:]:
-            self.assertIn("2/453 paired, 1 excluded | 1 | 15.0", row)
+            self.assertIn("2/453 accepted, 1 excluded | 1 | 15.0", row)
         for arm in "AB":
             for name in ("HeckeArtin", "ZagierMZV"):
                 if (arm, name) != ("A", "HeckeArtin"):
                     self.add(name, 1, arm, 20)
-        self.assertIn("2/453 paired, 1 excluded | 2 | 17.5 ±", self.zen3.math_rows(self.data)[-1])
+        self.assertIn("2/453 accepted, 1 excluded | 2 | 17.5 ±", self.zen3.math_rows(self.data)[-1])
 
     def test_reject_changed_input_or_different_checks(self):
         from copy import deepcopy
@@ -110,7 +110,7 @@ class MathResults(unittest.TestCase):
         for arm in "AB":
             self.add(name, 0, arm, 20)
             self.data["trials"][-1]["export"] = source.copy()
-        self.assertIn("1/453 paired", self.zen3.math_rows(self.data)[-1])
+        self.assertIn("1/453 accepted", self.zen3.math_rows(self.data)[-1])
         for change in (None, dict(source, mathlib="c"*40), dict(source, full=1),
                        dict(source, config_sha256="a"), dict(source, exporter_sha256="d"*64)):
             self.data["trials"][-1]["export"] = change

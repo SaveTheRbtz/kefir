@@ -178,7 +178,7 @@ def math_rows(data):
             runs = [by_case[name, build][block] for name in common]
             passes.append({k: mean(r[k] for r in runs) if all(r[k] is not None for r in runs) else None
                            for k in ("seconds", "instructions", "peak", "median")})
-        label = f"{len(common)}/{len(other)} paired"
+        label = f"{len(common)}/{len(other)} accepted"
         if common != paired:
             label += f", {len(paired)-len(common)} excluded"
         lines.append(table_row("Other math", build, label, passes))
@@ -225,10 +225,10 @@ def render(data, math=None):
                       "over the same accepted pairs on both revisions. Runs count complete passes "
                       f"over that subset. [Results]({MATH.as_posix()})"])
     lines.extend([
-        "", "Managed limits are 96 GiB for GRH and 16 GiB elsewhere. "
-        "Working sets are sampled every 50 ms for medians and the Arena peak. NS and GRH use OS peaks. "
-        "Instructions include system work during checker time slices. "
-        "A decline measures time to refusal. A timeout gives a lower bound. One run has no interval. "
+        "", "GRH gets 96 GiB and a two-hour timeout for new checks. All other budgets are 16 GiB. "
+        "Medians and the Arena peak use 50 ms working-set samples. Single exports use OS peaks. "
+        "Instructions include system work during checker time slices. Declines measure time to "
+        "refusal. Timeouts give lower bounds. One run has no interval. "
         "[Method](scripts/bench/README.md#zen-3-comparison) · "
         f"[Runs]({EVIDENCE.as_posix()})", END,
     ])
