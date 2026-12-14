@@ -4,6 +4,9 @@ Kefir's target is **under 60 seconds from starting fresh checks of all 278 Arena
 
 ## Run one investigation
 
+For parallel experiments, use the [guide to testing a quick benchmark](PERFORMANCE-DISCOVERY.md).
+It covers independent searches, scheduling full checks and detecting when a local test starts ranking edits incorrectly.
+
 Start with a slow verified result. Capture a [proof timeline](README.md#proof-timelines) on the same workload. Rank the intervals by unoccupied CPU time and identify the work still running at the last join. Work backwards from the finish and forwards from the input until both accounts meet at the same operation. Then change one cause, capture a second timeline and compare the same boundaries. Confirm the finish in separate untraced pairs.
 
 Check the **Global gap** lane before choosing a scheduling experiment. Separate gaps with ready work from intervals where too few threads were visibly available. Compare each last worker's exposure [alone and in the full run](PERFORMANCE-TIMELINE.md#which-worker-tails-are-covered). Divide total checker CPU time by available logical CPUs to estimate the time needed at full occupancy with unchanged service cost. If even that exceeds the target, the next experiment needs to reduce the cost of the work itself.
