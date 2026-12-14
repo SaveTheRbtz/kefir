@@ -1020,16 +1020,23 @@ impl<'e, 'w, 'rows> Kernel<'e, 'w, 'rows> {
             return Ok(true);
         };
         let scan = self.infer_cache.capacity() as u64;
-        if !self.b.has_work_headroom(scan.saturating_add(MAX_STEPS)) {
+        // Completing one dependent argument can take longer than the
+        // initial window. After progress, allow at most the work already
+        // earned. Doubling also bounds the number of full cache scans.
+        let window = if self.b.has_work_headroom(scan.saturating_add(self.deadline)) {
+            self.deadline
+        } else if self.b.has_work_headroom(scan.saturating_add(MAX_STEPS)) {
+            MAX_STEPS
+        } else {
             return Ok(true);
-        }
+        };
         self.b.charge_work(scan)?;
         let checked = self.infer_cache.values().filter(|(_, ok)| *ok).count();
         if checked <= previous {
             return Ok(true);
         }
         self.checked_at_review = Some(checked);
-        self.deadline = self.steps.saturating_add(MAX_STEPS);
+        self.deadline = self.steps.saturating_add(window);
         Ok(false)
     }
 

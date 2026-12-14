@@ -19,6 +19,8 @@ struct Plan {
     first: u32,
     marks: Vec<u8>,
     visited: usize,
+    first_cut: Option<ExprId>,
+    multiple_cuts: bool,
     grain: usize,
     workers: usize,
 }
@@ -28,7 +30,7 @@ impl Plan {
         e.slot()
             .checked_sub(self.first)
             .and_then(|i| self.marks.get(i as usize))
-            == Some(&2)
+            .is_some_and(|mark| mark & 2 != 0)
     }
 
     // Count new rows once, but propagate cuts through *every* reference to
@@ -55,19 +57,72 @@ impl Plan {
         b.charge_work(1).ok()?;
         let start = self.visited;
         self.visited += 1;
-        let child = match exprs.get(e, b).ok()?.kind(exprs, levels, b).ok()? {
-            ExprKind::App(f, a) => {
-                let left = self.visit(f, exprs, levels, b)?;
-                self.visit(a, exprs, levels, b)? || left
-            }
-            ExprKind::Lambda(_, _, body, _) | ExprKind::Let(_, _, _, body, _) => {
-                self.visit(body, exprs, levels, b)?
-            }
-            _ => false,
-        };
+        let mut child = false;
+        for sub in children(e, exprs, levels, b)?.into_iter().flatten() {
+            child |= self.visit(sub, exprs, levels, b)?;
+        }
+        // Count a group only where a cut originates. An inherited cut,
+        // including another path into the same DAG, is not a new group.
         let split = child || self.visited - start >= self.grain;
+        if split && !child {
+            self.multiple_cuts = self.first_cut.replace(e).is_some();
+        }
         self.marks[i] = if split { 2 } else { 1 };
         Some(split)
+    }
+
+    // A single cut can have a substantial independent sibling. Count rows
+    // reached both inside and outside the cut. A diamond confined to either
+    // side contributes nothing. The high bits never affect which premises
+    // get checked. Each row is visited at most once per side.
+    fn overlap(
+        &mut self,
+        e: ExprId,
+        inside: bool,
+        exprs: &Expressions,
+        levels: &Levels,
+        b: &mut Budget,
+    ) -> Option<usize> {
+        let Some(mark) = e
+            .slot()
+            .checked_sub(self.first)
+            .and_then(|i| self.marks.get_mut(i as usize))
+        else {
+            return Some(0);
+        };
+        let inside = inside || self.first_cut == Some(e);
+        let bit = if inside { 4 } else { 8 };
+        if *mark & bit != 0 {
+            return Some(0);
+        }
+        b.charge_work(1).ok()?;
+        let mut shared = usize::from(*mark & (4 | 8) != 0);
+        *mark |= bit;
+        for sub in children(e, exprs, levels, b)?.into_iter().flatten() {
+            shared += self.overlap(sub, inside, exprs, levels, b)?;
+        }
+        Some(shared)
+    }
+
+    fn select_team(
+        &mut self,
+        root: ExprId,
+        exprs: &Expressions,
+        levels: &Levels,
+        b: &mut Budget,
+    ) -> Option<()> {
+        if self.first_cut == Some(root) {
+            // There is just the root spine (or a binder with one whole body).
+            self.workers = 1;
+        } else if !self.multiple_cuts {
+            let shared = self.overlap(root, false, exprs, levels, b)?;
+            // Keep the shared premises on one graph if the two sides
+            // combined have less than one grain of independent work.
+            if self.visited - shared < self.grain {
+                self.workers = 1;
+            }
+        }
+        Some(())
     }
 
     // Fibonacci hashing spreads neighboring spine ends over the available
@@ -76,6 +131,19 @@ impl Plan {
         let hash = e.slot().wrapping_mul(0x9e37_79b1);
         ((u64::from(hash) * self.workers as u64) >> 32) as usize
     }
+}
+
+fn children(
+    e: ExprId,
+    exprs: &Expressions,
+    levels: &Levels,
+    b: &mut Budget,
+) -> Option<[Option<ExprId>; 2]> {
+    Some(match exprs.get(e, b).ok()?.kind(exprs, levels, b).ok()? {
+        ExprKind::App(f, a) => [Some(f), Some(a)],
+        ExprKind::Lambda(_, _, body, _) | ExprKind::Let(_, _, _, body, _) => [Some(body), None],
+        _ => [None, None],
+    })
 }
 
 pub(in crate::check::environment) fn check_parts(
@@ -109,10 +177,11 @@ pub(in crate::check::environment) fn check_parts(
         first,
         marks: Vec::new(),
         visited: 0,
+        first_cut: None,
+        multiple_cuts: false,
         grain: len.div_ceil(workers),
         workers,
     };
-    let handles_bytes = (workers as u64).checked_mul(bytes::<Handle<'_>>() as u64)?;
     b.charge_work(len as u64).ok()?;
     b.grow_vec(&mut plan.marks, len).ok()?;
     plan.marks.resize(len, 0);
@@ -120,6 +189,9 @@ pub(in crate::check::environment) fn check_parts(
         if !plan.visit(body, syntax.2, syntax.1, b)? {
             return Some(false);
         }
+        plan.select_team(body, syntax.2, syntax.1, b)?;
+        let workers = plan.workers;
+        let handles_bytes = (workers as u64).checked_mul(bytes::<Handle<'_>>() as u64)?;
         b.reserve(handles_bytes).ok()?;
         let plan = &plan;
         let joined = std::thread::scope(|s| {
@@ -349,8 +421,8 @@ mod tests {
     use crate::syntax::expressions::{BinderInfo::Default as Explicit, ExprKind::*};
 
     // Under P : Prop, p : P, f : P -> P, g : P -> P -> P,
-    // check let x : P := p in g (f x) (f (f x)). The two arms share f x.
-    fn example(fault: &str, workers: usize) -> Option<bool> {
+    // check let x : P := p in g (f x) (f (f x)) or use (f p) on the right.
+    fn example(fault: &str, workers: usize, shared: bool) -> Option<bool> {
         let mut b = Budget::new();
         let names = Names::new(&mut b).unwrap();
         let levels = Levels::new(&mut b).unwrap();
@@ -368,7 +440,8 @@ mod tests {
             .fold(result, |body, d| push(Pi(n, d, body, Explicit)));
         let fx = push(App(q, a));
         let left = push(App(p, if fault == "left" { q } else { fx }));
-        let right = push(App(q, if fault == "right" { p } else { fx }));
+        let other = if shared { fx } else { push(App(q, r)) };
+        let right = push(App(q, if fault == "right" { p } else { other }));
         let body = push(App(left, right));
         let body = push(Let(n, r, if fault == "let" { p } else { q }, body, false));
         let domain = if fault == "binder" { fty } else { gty };
@@ -438,6 +511,7 @@ mod tests {
             k.steps + k.infer_cache.capacity() as u64
         );
         assert!(!k.exhausted().unwrap());
+        let previous_deadline = k.deadline;
         k.steps = k.deadline + 1;
         k.infer_cache.insert((1, 0, 0), (0, false));
         assert!(
@@ -446,20 +520,76 @@ mod tests {
         );
         k.infer_cache.insert((1, 0, 0), (0, true));
         assert!(!k.exhausted().unwrap());
+        assert_eq!(k.deadline - k.steps, previous_deadline);
+        k.steps += MAX_STEPS + 1;
+        assert!(
+            !k.exhausted().unwrap(),
+            "one long argument can still finish"
+        );
         k.steps = k.deadline + 1;
         assert!(k.exhausted().unwrap(), "old inferences cannot pay twice");
     }
 
     #[test]
+    fn sharing_within_one_branch_does_not_serialize_independent_checks() {
+        let mut b = Budget::new();
+        let names = Names::new(&mut b).unwrap();
+        let levels = Levels::new(&mut b).unwrap();
+        let mut exprs = Expressions::default();
+        let mut push = |kind| exprs.append(kind, &levels, &names, &mut b).unwrap();
+        let x = push(Bound(0));
+        let y = push(Bound(1));
+        let mut diamond = |arg| {
+            let prefix = push(App(x, arg));
+            push(App(prefix, arg))
+        };
+        let common = (0..3).fold(x, |arg, _| diamond(arg));
+        let left = diamond(common);
+        let right = (0..3).fold(y, |arg, _| diamond(arg));
+        let large = diamond(right);
+        let spine = push(App(x, left));
+        let nested = push(App(spine, common));
+        let independent = push(App(spine, right));
+        let joined = push(App(spine, large));
+        for (root, multiple, workers) in [
+            (nested, false, 1),
+            (independent, false, 2),
+            (joined, true, 2),
+        ] {
+            let mut plan = Plan {
+                first: y.slot() + 1,
+                marks: vec![0; (root.slot() - y.slot()) as usize],
+                visited: 0,
+                first_cut: None,
+                multiple_cuts: false,
+                grain: 8,
+                workers: 2,
+            };
+            assert_eq!(plan.visit(root, &exprs, &levels, &mut b), Some(true));
+            assert_eq!(plan.multiple_cuts, multiple);
+            let cuts = plan.marks.clone();
+            plan.select_team(root, &exprs, &levels, &mut b).unwrap();
+            assert_eq!(plan.workers, workers);
+            assert!(plan.marks.iter().zip(cuts).all(|(new, old)| new & 3 == old));
+        }
+    }
+
+    #[test]
     fn all_premises_are_required_across_partitions() {
-        for workers in [2, 3, 5, 11] {
-            assert_eq!(example("", workers), Some(true), "workers={workers}");
-            for fault in ["left", "right", "let", "binder", "result"] {
+        for shared in [false, true] {
+            for workers in [2, 3, 5, 11] {
                 assert_eq!(
-                    example(fault, workers),
-                    Some(false),
-                    "fault={fault} workers={workers}"
+                    example("", workers, shared),
+                    Some(true),
+                    "workers={workers}"
                 );
+                for fault in ["left", "right", "let", "binder", "result"] {
+                    assert_eq!(
+                        example(fault, workers, shared),
+                        Some(false),
+                        "fault={fault} workers={workers}"
+                    );
+                }
             }
         }
     }
