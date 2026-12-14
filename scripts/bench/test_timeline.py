@@ -327,6 +327,28 @@ complete
             self.assertEqual(wait_reason(["schedule", symbol])[0], kind)
         self.assertEqual(wait_reason([])[0], "wait")
 
+    def test_waits_compete_for_the_same_gap_after_ready_work(self):
+        trace = Trace(self.report, self.cores, "Linux perf")
+        trace.threads = [[0, i, "Worker"] for i in range(6)]
+        trace.span(0, 0, 1000000, 0)
+        trace.span(1, 0, 1000000, -1, "ready")
+        trace.span(2, 400000, 900000, 1)
+        trace.span(3, 0, 300000, -1, "sync", "mutex")
+        trace.span(4, 100000, 1000000, -1, "sync", "join")
+        trace.span(5, 200000, 800000, -1, "io", "read")
+        trace.span(5, 800000, 900000, -1, "timer")
+        stats = summarize(trace.data())
+        waits = stats["wait_overlap"]
+        self.assertEqual(stats["shortfall_s"], .5)
+        self.assertEqual(waits["combined_s"], .5)
+        sync, io, timer = waits["groups"]
+        self.assertEqual((sync["thread_s"], sync["overlap_s"]), (1.2, .5))
+        self.assertEqual((io["thread_s"], io["overlap_s"]), (.6, .2))
+        self.assertEqual(sync["example"], dict(name="proof", tid=4, site="join",
+                                               start_s=.1, end_s=1, exposed_s=.4))
+        self.assertEqual(timer["overlap_s"], 0)
+        self.assertNotIn("example", timer)
+
     def test_reject_incomplete_or_ambiguous_capture(self):
         for broken in (self.raw + "PERF_RECORD_LOST 1\n", self.raw.rsplit("8/8", 1)[0],
                        self.raw.replace("8/9       [001] 900.800", "8/9       [000] 900.800"),
@@ -353,6 +375,7 @@ complete
         stats = summarize(windows(info, StringIO(raw)).data())
         self.assertEqual(stats["thread_seconds"]["Thread"],
                          dict(run=.5, sync=.1, ready=.15, io=.25))
+        self.assertEqual(stats["wait_overlap"]["combined_s"], .35)
         for broken in (raw.replace("complete", ""), raw.replace("P 30", "P 31"),
                        raw.replace("O 500 42 3", "O 500 42 0")):
             with self.assertRaises(ValueError):

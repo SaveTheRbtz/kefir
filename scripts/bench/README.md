@@ -565,6 +565,14 @@ Look first at **Global gap**. Red shows the shortfall. Amber shows gaps with vis
 
 On Linux, click a **Last worker** button to zoom to the interval between the final two worker finishes for that export. The first number measures elapsed time. The second ranks the workers by their share of global shortfall during actual dispatches, including any migrations. Divide each instant's shortfall equally among running threads. Ignore time waiting for I/O, locks or dispatch. Treat the result as a clue about where spare capacity overlaps a worker. The command `python3 -B scripts/bench/timeline.py compare target/proof-before target/proof-after` shows the two measures separately. The Windows collector lacks worker roles, so it reports global shortfall only.
 
+### Do the waits overlap a shortage of work?
+
+Expand **Waits across the full run**. Compare thread time with empty CPU time that coincided with the wait. The latter counts at most one waiting thread per unfilled slot, after allowing for visible ready work. Exclude time before the first dispatch. The combined overlap uses all waiters together. Adding individual rows could count the same slot several times.
+
+Each button selects the export and zooms to the wait that spent the most time overlapping a shortfall in that row. Hover for the thread ID, site and interval. Check what the other threads were doing during the wait. For example, a parent can be waiting for a child to finish the only remaining proof. Waking that parent would give it nothing useful to do.
+
+The renderer writes `wait_overlap` to `summary.json`. Windows reports one thread class. Linux infers roles from the thread that created each task. A blocking stack can include wake-to-dispatch delay on Linux. Unknown sites stay separate. A thread spinning on a lock appears as running, so examine CPU samples too. See the [wait study](PERFORMANCE-TIMELINE.md#how-much-worker-synchronization-coincides-with-empty-slots).
+
 ### What runs when every CPU is busy?
 
 Use the sample filter to see **All CPUs running**, **Gap covered by ready work** or **Unfilled gap**. The last choice includes mixed intervals where ready work covers only part of the deficit. The filter changes the dots and symbol counts. It leaves the scheduling lanes and utilization totals in view. The classification uses all checker processes even when you select one export. Copy **Link to interval** to revisit the same time range in the local HTML file.

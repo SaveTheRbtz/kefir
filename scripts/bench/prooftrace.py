@@ -396,12 +396,75 @@ def shortfall_shares(data, curve, tails):
     return shares, sorted(ranked, key=lambda r: -r["shortfall_share_s"])
 
 
+def wait_overlap(data, gaps):
+    """How many empty slots coincide with waits after accounting for ready work?
+
+    Cap every group by the simultaneous shortfall. Compute the combined
+    value independently because two groups can overlap the same empty slot.
+    """
+    events = []
+    totals = Counter()
+    groups = {}
+    for index, (a, b, i, _, state, _) in enumerate(data["spans"]):
+        if state in ("run", "ready", "new"):
+            continue
+        key = data["threads"][i][2], state
+        groups[index] = key
+        totals[key] += b - a
+        events.extend(((a, 1, index), (b, -1, index)))
+    for a, b, missing, _ in gaps:
+        if missing:
+            events.extend(((a, missing, -1), (b, -missing, -1)))
+
+    active, overlap = Counter(), Counter()
+    starts, best = {}, {}
+    prev = missing = combined = exposed = 0
+    for t, change, index in sorted(events):
+        if t > prev and missing:
+            # Integrate real time with any shortfall for each individual
+            # span, and CPU time with a waiter for each group.
+            dt = t - prev
+            exposed += dt
+            combined += dt * min(missing, active.total())
+            for key, count in active.items():
+                overlap[key] += dt * min(missing, count)
+        prev = t
+        if index == -1:
+            missing += change
+            continue
+        key = groups[index]
+        active[key] += change
+        if change > 0:
+            starts[index] = exposed
+        else:
+            duration = exposed - starts.pop(index)
+            if duration and (key not in best or duration > best[key][0]):
+                best[key] = duration, index
+
+    rows = []
+    for key in sorted(totals, key=lambda k: (-overlap[k], -totals[k], k)):
+        role, state = key
+        row = dict(role=role, state=state, thread_s=totals[key] / 1e6,
+                   overlap_s=overlap[key] / 1e6)
+        if key in best:
+            duration, index = best[key]
+            a, b, i, _, _, site = data["spans"][index]
+            case, tid, _ = data["threads"][i]
+            row["example"] = dict(name=data["cases"][case][0], tid=tid,
+                                  site=data["details"][site], start_s=a / 1e6,
+                                  end_s=b / 1e6, exposed_s=duration / 1e6)
+        rows.append(row)
+    return dict(combined_s=combined / 1e6, groups=rows)
+
+
 def summarize(data, child_cpu=None, *, gap_slices=None):
     """Integrate switch edges, including time before/after all checkers.
 
     Missing checker time is a capacity bound. Even when ready threads exist,
     the OS can be running other programs, interrupts, or the tracer itself.
     """
+    if gap_slices is None:
+        gap_slices = []
     physical = {c: name for name, cpus in data["cores"] for c in cpus}
     duration = data["duration"]
     service, by_role, slices = Counter(), defaultdict(Counter), []
@@ -441,7 +504,7 @@ def summarize(data, child_cpu=None, *, gap_slices=None):
         ready_lost += dt * covered
         # Integrate before binning for display. A queue surplus in the
         # second half of a pixel cannot fill a gap in the first half.
-        if dt and gaps and gap_slices is not None:
+        if dt and gaps:
             if gap_slices and gap_slices[-1][1:] == [prev, gaps - covered, covered]:
                 gap_slices[-1][1] = t
             else:
@@ -512,6 +575,7 @@ def summarize(data, child_cpu=None, *, gap_slices=None):
         capacity_gap_s=seconds(duration * len(physical) - sum(service.values())),
         gap_with_ready_s=seconds(missing_ready),
         shortfall_s=seconds(sum(v for v, _, _ in deficits)),
+        wait_overlap=wait_overlap(data, gap_slices),
         largest_shortfalls=shortfalls(data, deficits),
         full_core_gap_s=seconds(sum(d for d, _, _ in holes)),
         by_cpu_s={c: seconds(service[c]) for c in sorted(physical)},
@@ -691,6 +755,7 @@ def render(directory, *, image=None):
         row.append(share)
     data["windows"] = summary["team_windows"]
     data["shortfalls"] = summary["largest_shortfalls"]
+    data["wait_overlap"] = summary["wait_overlap"]
     data["tails"] = summary["worker_tails"]
     (directory / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     print(json.dumps(summary, indent=2))

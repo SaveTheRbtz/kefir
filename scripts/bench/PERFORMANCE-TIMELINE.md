@@ -264,3 +264,21 @@ Hover the location to see the nearest functions. At full occupancy, `infer_inner
 An unfolding change aimed at reducing total work needs a test on Mathlib. To check whether it lets other cores start sooner or shortens a tail, inspect the intervals for the two smaller inputs as well. A sample inside evaluation cannot tell us how often a cached reduction avoided that evaluation.
 
 These counts describe one recording per workload. The CPU clock and cycle samples have different weights. Perf reported throttling across both recordings, and branch history is finite. Missing callers, inlined code and sampling bias can affect the ranking. There is no independent speedup estimate from a stack count.
+
+## How much worker synchronization coincides with empty slots?
+
+The full Intel recording with caller histories shows 522.671 thread-seconds of synchronization waits over 144.323 seconds of elapsed time. Does that explain why some CPUs were idle? First separate the process entry thread from the checker that it [starts and joins](../../src/run.rs), and the checker from the [proof workers it joins](../../src/check/environment/frozen.rs).
+
+At each scheduler or wait transition, let `d` count the unfilled slots after allowing for ready work. For a group with `w` waiters, accumulate `min(d, w) × duration`. Repeat with all waiters together. Two groups can overlap the same empty slot. This measures overlap, with no assumption that waking a thread earlier could shorten the check.
+
+| Synchronization in the 278-export trace | Thread time | Overlap with unfilled slots | Largest individual overlap |
+| --- | ---: | ---: | --- |
+| Process | 314.948 s | 25.973 CPU-s | Mathlib, 10.594 s |
+| Checker | 207.701 s | 5.012 CPU-s | CSLib, 1.206 s |
+| Worker | 21.480 ms | 1.099 CPU-ms | Reachability, 148 µs |
+
+Use [the wait buttons](README.md#do-the-waits-overlap-a-shortage-of-work) to see each interval. The Mathlib process entry thread slept in `futex_do_wait` for almost the entire check. Its checker and workers kept running. In CSLib the checker slept from 34.029 to 35.236 s while six workers ran for at least part of the interval. It waited again until the last worker finished at 35.673 s. The largest exposed worker synchronization wait was in `rwsem_down_write_slowpath`. The trace does not identify a contested application lock there.
+
+Across [nine full Arena recordings](evidence/timeline-waits.csv), worker synchronization overlapped **0.452 to 7.268 CPU-ms** of unfilled slots per run, below 0.02% of the shortfall in each. Those recordings include different scheduling policies, binaries and sampling events. The range is descriptive. On the three live GRH stack recordings the total overlap across all recorded wait classes was at most 188 µs in each window. Only threads visible to the live collector enter that count.
+
+These observations give little reason to start by replacing blocking primitives in the workers. They leave open the cost of spinning, atomics, scheduling dependencies and work that was never dispatched. The CSV repeats the combined overlap and shortfall on each row of a recording. The example column identifies a single wait. Its overlap is the time that wait spent with any shortfall.

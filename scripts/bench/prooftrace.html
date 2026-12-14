@@ -33,6 +33,13 @@ canvas{display:block;width:100%;cursor:crosshair;touch-action:none}
 p{color:var(--dim);font-size:12px;margin:9px 0}
 #gaps{margin:16px 0;font-size:13px}
 #gaps button{font:12px monospace}
+#waits{font-size:13px;margin:12px 0}
+#waits summary{cursor:pointer;color:#a6e6e2}
+#waits table{border-collapse:collapse;max-width:100%;font:12px monospace}
+#waits th,#waits td{text-align:right;padding:5px 9px;border-bottom:1px solid var(--edge)}
+#waits th:first-child,#waits td:first-child{text-align:left}
+#waits button{font:12px monospace;min-height:25px;overflow-wrap:anywhere}
+#waits div{overflow-x:auto}
 #windows button,#shortfalls button,#attempts button,#tails button{margin:0 6px 4px 0;font:12px monospace}
 #attempts button{border-bottom:3px solid #8ddcea}
 #attempts button.miss{border-color:#ff9076}
@@ -61,6 +68,7 @@ p{color:var(--dim);font-size:12px;margin:9px 0}
 <div id="tip" hidden></div>
 <p>Global gap across all exports · <i style="background:#ed8489"></i>Shortfall · <i style="background:#f1b353"></i>Gap with ready work · Drag to zoom · Wheel at pointer · Double-click to reset · Hover a slice or sample for details.</p>
 <div id="gaps"></div>
+<details id="waits" hidden></details>
 <div id="attempts"></div>
 <div id="shortfalls"></div>
 <div id="tails"></div>
@@ -191,6 +199,38 @@ async function start(){
   const rank=[];
   order.forEach((id,r)=>{rank[id]=r;option(id,d.cases[id][0]+" · "+fmt(length(id)))});
   const work=id=>d.threads[id][0];
+  if(d.wait_overlap){
+    const {combined_s,groups}=d.wait_overlap;
+    const pane=$("waits");
+    pane.hidden=false;
+    const short=d.gap_slices.reduce((s,[a,b,n])=>s+(b-a)*n,0);
+    const us=s=>Math.round(s*1e6);
+    label(pane,"summary","Waits across the full run · "+fmt(us(combined_s))+" of "+fmt(short)+
+          " CPU time in unfilled gaps overlapped a recorded wait");
+    label(pane,"p","Each row counts at most one waiter per unfilled slot. Rows can overlap. "+
+      "This includes threads waiting for other proofs to finish. First dispatch and ready time are excluded.");
+    if(groups.length){
+      const table=label(label(pane,"div",""),"table","");
+      const head=table.insertRow();
+      for(const title of ["Role and wait","Thread time","Gap overlap · CPU time","Largest single overlap · open wait"])
+        label(head,"th",title);
+      for(const r of groups){
+        const row=table.insertRow();
+        label(row,"td",r.role+" · "+states[r.state][0]);
+        label(row,"td",fmt(us(r.thread_s)));
+        label(row,"td",fmt(us(r.overlap_s)));
+        const e=r.example, cell=label(row,"td",e?"":"—");
+        if(!e)continue;
+        const btn=label(cell,"button",e.name+" · "+fmt(us(e.exposed_s)));
+        btn.title="TID "+e.tid+" · "+e.site+" · "+fmt(us(e.start_s))+" – "+fmt(us(e.end_s));
+        btn.onclick=()=>{
+          select.value=focus=d.cases.findIndex(c=>c[0]===e.name);
+          const pad=us(e.end_s-e.start_s)/10;
+          range(us(e.start_s)-pad,us(e.end_s)+pad);
+        };
+      }
+    }
+  }
   function explain([a,b,i,mode,name,before,steps,ok,run,title,share]){
     return d.cases[work(i)][0]+" · TID "+d.threads[i][1]+" · "+mode+" attempt"+
       "\n"+title+"\nName ID "+name+" · "+before+" prior entries · "+(ok?"success":"miss")+
