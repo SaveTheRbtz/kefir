@@ -445,3 +445,39 @@ A test build tried to avoid structural equality work when its first operand had 
 On [Std and Cedar](evidence/forced-libraries.csv) together this saved 3.66% [3.65%, 3.67%] of user instructions. Elapsed time changed −6.65% [−29.23%, +23.15%]. Two reversed native O2 pairs used automatic workers, mimalloc and both graph features. A is `63502e2` and B the test build. The 95% Student intervals on paired log ratios measure repetition after selection.
 
 **Reject the edit on scaling.** Subtract adjacent [work charges](evidence/forced-depths.csv) for depths 10, 12, 14, 16 to remove fixed startup costs. The control added 204 units each time. The test build added 14,199, then 56,143, then 223,868. Its peak managed bytes rose to 3,099,742 against 1,162,090. All verdicts and charges repeated exactly twice per image, including a second depth-six control. The two production PGO builds in the table also gave the constant increments. No timing extrapolation is needed to veto a shortcut that turns this linear construction into roughly four times the work for each two extra levels.
+
+## Can two matching heads still hide an expensive unused argument?
+
+**Test both a closed type and the type of an application.** A prototype matched the original checker on all 278 Arena verdicts. On a separate 2,926-byte input, it charged **22.2 times** the work of the original checker. Another design passed that test, then needed **22.5 times** the original work when both types came from applications.
+
+Use [this generator](unused_index.py) with `target` as an existing output directory. Use fresh destination names. Pass each file as `IN` to a checker with `--axiom-policy=allow-all-declared-axioms`.
+
+```sh
+python3 scripts/bench/unused_index.py 16 target/closed.ndjson
+python3 scripts/bench/unused_index.py 16 target/applied.ndjson --applied
+python3 scripts/bench/unused_index.py 9 target/observed.ndjson --applied --variant observed
+python3 scripts/bench/unused_index.py 16 target/ill.ndjson --applied --variant ill
+```
+
+Let `G` be an opaque function from `A` to `A`. Each new source row in the doubling chain composes the previous function with itself. Call the resulting function `f`. At depth 16, expanding `f a` produces 65,536 applications of `G`. Define a regular family `I x := P`, where `P` is a proposition.
+
+* The closed case supplies a witness of `I (f a)` to a function expecting `I (f b)`.
+* The applied case supplies `h (f a)` to `k (f b)`. The result type of `h` and the domain of the remaining argument to `k` now require substitution.
+* Both should pass. In `observed`, change the family body to `Q x` for an opaque predicate `Q`. The distinct bases now matter. In `ill`, keep the constant family and supply the type `A` itself where an element is required. Both mutants must fail.
+
+### Check growth before checking speed
+
+[Two fresh checks per cell](evidence/unused-index.csv) gave identical charges in each native O2 image. The harness checked the exit status and verdict in all 384 runs. These are work units from the checker, without timing noise.
+
+| Case | Depth | Original | Direct comparison | Compiled operands | Guarded comparison |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Closed | 16 | 1,125,276 | 24,961,139 | 1,125,285 | 1,125,276 |
+| Applied | 8 | 1,125,144 | 1,238,709 | 1,238,225 | 1,125,144 |
+| Applied | 12 | 1,125,300 | 2,273,031 | 2,135,731 | 1,125,300 |
+| Applied | 16 | 1,125,456 | 24,961,314 | 25,309,940 | 1,125,456 |
+
+Direct comparison sent two argument lists to [typed comparison](../../src/check/environment/kernel/defeq/arguments.rs) before building the outer values. For a regular definition that bypassed [the normal choice of whether to compare its arguments](../../src/check/environment/kernel/defeq/delta.rs). The compiled version used this shortcut only when the caller supplied the right shape. At depth 16, the applied case increased managed capacity from 1,162,090 to 56,186,402 bytes with direct comparison. All three still returned the expected verdict.
+
+**Keep the decision about demand with the head.** The guarded experiment reused an existing value on exact head, universe instance and operand identity. It attempted typed comparison of unequal operands only for a fully applied committed inductive family, following the rule already used for [type conversion](../../src/check/environment/kernel/defeq.rs). Every other mismatch went through ordinary evaluation. That restored the original work and managed peak on all 16 positive controls. Repeat the negative controls whenever changing the guard.
+
+In the CSV, `direct` postpones both outer applications, `one` postpones only the expected type and `rigid` adds the guard to `one`. `program` compiles the binder sequence and `slots` also passes the operands directly. `recursive` extends direct comparison to suspended subterms. The two deepest positive cells for each recursive case are empty because depth 12 already exceeded ten million work units. This cutoff applied only to that experiment.
