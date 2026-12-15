@@ -144,6 +144,7 @@
     "PadicSchanuel": "63c37e2d57f0984938757511a262e59d475990b41466c034f2401db6c281a62f",
     "ParityLifts": "61a46116f4095f8fb73c9bc45f49a770806b2bb49f6266c679c21b3a99bfea0c",
     "PartialPermutation": "da81aa362326a11b3ecaf85a3a6ba17a31b64d5949f8f556e8d8b5f4e9fc60e4",
+    "PartitionConsistency": "a3c02a0aec66612ddb5e568734c7def3a5cb3f61c726bec7657b1b80162c72b8",
     "PeriodicGroup": "c5793ac957ff924f8e46055a437ba4ecb95f2229201dc3e96bd1e840ba1bdc99",
     "PettyProjectionVolume": "fa990f86503c955cce69f32ba73c876e4d73d46ee0cbbe21cd60ed52d2267466",
     "PiPolynomialApproximation": "38800b0b3b0dc963364dbf5be24202253127e34290c5a1f9e401fc3fcdbb3d91",
@@ -301,6 +302,7 @@
     "PadicSchanuel": 1940018960,
     "ParityLifts": 65325395,
     "PartialPermutation": 410910733,
+    "PartitionConsistency": 138023982,
     "PeriodicGroup": 460681396,
     "PettyProjectionVolume": 590799161,
     "PiPolynomialApproximation": 1452296019,
@@ -11618,6 +11620,133 @@
       "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
       "config": "ComparatorChallenges/PartialPermutation.json",
       "size": 410910733,
+      "export": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": false,
+        "config_sha256": "4acebed8c9330435c137c02e823a53b1dd62f1dc6ffa71aa67fee779802cf399",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    {
+      "utc": "2026-12-15T20:52:30.747231+00:00",
+      "seconds": 4.59091339999577,
+      "peak": 320532480,
+      "sampled_peak": 187592704,
+      "median": 50823168.0,
+      "samples": 92,
+      "period": 0.05,
+      "max_gap": 0.06401289999485016,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms"
+      ],
+      "resource_profile": "sha256:071e4734f38fcfc62fa4b35684892a3b7f0289453ea88a149c481f8409a05ecc",
+      "outcomes": {
+        "decline": 1
+      },
+      "report": {
+        "outcome": "decline",
+        "code": "support.semantic",
+        "checked_declarations": "20968",
+        "accounting": {
+          "input_bytes": "133510040",
+          "records": "2489780",
+          "work_charged": "908645981",
+          "peak_live_capacity_bytes": "452180497"
+        },
+        "location": {
+          "record": "2489780",
+          "declaration": "20969"
+        }
+      },
+      "mismatches": [],
+      "instructions": 39925614476,
+      "switches": 23,
+      "threads": 5,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "PartitionConsistency",
+      "input": "a3c02a0aec66612ddb5e568734c7def3a5cb3f61c726bec7657b1b80162c72b8",
+      "budget": 16,
+      "block": 0,
+      "revision": "1f97d53babb48aca46f3d17bd309da23c978d17e",
+      "binary": "3A9EA3C540BB965A59BE6E0AC93A06E2D9BB7041613BBBB202AC06D425817206",
+      "source": "77a893635d4a7b9486f5815debc6c8aca66f910746f710ec43af057f93eb60fb",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/PartitionConsistency.json",
+      "size": 138023982,
+      "export": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": false,
+        "config_sha256": "4acebed8c9330435c137c02e823a53b1dd62f1dc6ffa71aa67fee779802cf399",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    {
+      "utc": "2026-12-15T20:52:26.179218+00:00",
+      "seconds": 4.510967100010021,
+      "peak": 389222400,
+      "sampled_peak": 360554496,
+      "median": 167206912.0,
+      "samples": 90,
+      "period": 0.05,
+      "max_gap": 0.0640078000142239,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--single-pass"
+      ],
+      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+      "outcomes": {
+        "decline": 1
+      },
+      "report": {
+        "outcome": "decline",
+        "code": "support.semantic",
+        "checked_declarations": "20968",
+        "accounting": {
+          "input_bytes": "133510040",
+          "records": "2489780",
+          "work_charged": "540732234",
+          "peak_live_capacity_bytes": "471271081"
+        },
+        "location": {
+          "record": "2489780",
+          "declaration": "20969"
+        }
+      },
+      "mismatches": [],
+      "instructions": 40671537220,
+      "switches": 20,
+      "threads": 5,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "PartitionConsistency",
+      "input": "a3c02a0aec66612ddb5e568734c7def3a5cb3f61c726bec7657b1b80162c72b8",
+      "budget": 16,
+      "block": 0,
+      "revision": "0d6f6db47aae8e2c0563baeb70cf03c000e8a647",
+      "binary": "1BF0D42C66705B4C2ED459B943770EC77923B09D26520435A4FDE53C40E43AEB",
+      "source": "907dbe8c9d2abff0eb243dfbd3a51a012adc3e3770b45921818150c985ae5251",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/PartitionConsistency.json",
+      "size": 138023982,
       "export": {
         "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
         "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
