@@ -1,0 +1,157 @@
+{
+  "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+  "source": "0d6f6db47aae8e2c0563baeb70cf03c000e8a647",
+  "managed_budget_GiB": 16,
+  "options": [
+    "--axiom-policy=allow-all-declared-axioms",
+    "--single-pass"
+  ],
+  "windows": "Ryzen 9 5900X, rustc 1.95.0 MSVC, znver3, O3, fat LTO, one CGU, system allocator, short-graph-hash and large-graph-cache. Baseline receipts in zen3-math.json.",
+  "profile_sha256": "f32d27aabcbfb5836de9d49a4cf29c72a3ca21758a11d327d610509a0179dea2",
+  "linux": "i5-10210U, O3 native, same features, 24 CGUs, no PGO or LTO. Cross-check of 2x and 4x. One perf stat observation per input and limit, 100% coverage. Concurrent diagnostics preclude timing comparisons.",
+  "profiles": {
+    "4194304": {
+      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+      "inventory_sha256": "907dbe8c9d2abff0eb243dfbd3a51a012adc3e3770b45921818150c985ae5251",
+      "windows_sha256": "1bf0d42c66705b4c2ed459b943770ec77923b09d26520435a4fde53c40e43aeb"
+    },
+    "8388608": {
+      "resource_profile": "sha256:6c70a53d5338904f46d27fad109096d5063e5e3773a150884ed4251109a05655",
+      "inventory_sha256": "ab1b9da03816401e7da39d8ce83891005dd701288d187c1191df358219766060",
+      "windows_sha256": "5d95aca0ea1d46837a765301f13c86c102e0818b0493ee4b4e2b980ca4b83b3f",
+      "linux_sha256": "1ad638550477dc9de78534a2bec47bf516e5fa763d164df8bd98212c60f9f9eb"
+    },
+    "16777216": {
+      "resource_profile": "sha256:bb3451bf6d4a9e84c2d3e663adfbf0a04afc5937a74e4ab9efabf90efee3c18d",
+      "inventory_sha256": "738d128074035a1e4fc5c154d0df5578a7a3c1dc9ff7b00acba1b8ab172c0d8f",
+      "windows_sha256": "a796d48698680ab0543e90e70b8854edf7f592956be11036f34269743bf96298",
+      "linux_sha256": "64379cb23386f1c15119e8e4efee70b3ec3757e4bb5dc411e0f50a0a46db4ab0"
+    }
+  },
+  "outcome": "decline",
+  "code": "resource.reduction_path",
+  "inputs": {
+    "LogspaceEquality": {
+      "input_sha256": "4682c9cdf738bfc7c0b83860223451c480c5d53d77d12158254670c6930beaaf",
+      "bytes": 440582043,
+      "name": "OAI.ExactDerandomization.Vessel.Sleigh.Wax.Good.remains",
+      "declaration": 47774,
+      "record": 7296623,
+      "input_bytes": 388078397,
+      "checked_declarations": 47773,
+      "peak_live_capacity_bytes": 3513355157,
+      "runs": [
+        {
+          "limit": 4194304,
+          "work_charged": 2815532949
+        },
+        {
+          "limit": 8388608,
+          "work_charged": 2987854781,
+          "linux_instructions_user": 810103950182
+        },
+        {
+          "limit": 16777216,
+          "work_charged": 3333620644,
+          "linux_instructions_user": 856183519214
+        }
+      ]
+    },
+    "PlanarL1": {
+      "input_sha256": "1a52387a2d59f433557cb1e73a37a0dda50e86003e658fa07df38f33a3fed15b",
+      "bytes": 442287137,
+      "name": "OAI.PlanarL1.Columns.Model.CoupledState",
+      "declaration": 46458,
+      "record": 6460651,
+      "input_bytes": 345268160,
+      "checked_declarations": 46457,
+      "peak_live_capacity_bytes": 649219292,
+      "runs": [
+        {
+          "limit": 4194304,
+          "work_charged": 1593116014
+        },
+        {
+          "limit": 8388608,
+          "work_charged": 2315836688,
+          "linux_instructions_user": 148626375789
+        },
+        {
+          "limit": 16777216,
+          "work_charged": 3809227415,
+          "linux_instructions_user": 238241775608
+        }
+      ]
+    }
+  },
+  "linux_diagnostic": {
+    "source": "142a84a37ac024772c410d1cfe8d7041575a32e2",
+    "observation": "4x, automatic parallelism. Count maximum successful reservations and log the first denied next step in each attempt. The public report describes the serial replay. Additional serial checks use one proof thread.",
+    "inputs": {
+      "LogspaceEquality": {
+        "peak_live_capacity_bytes": 3513214949,
+        "denied_next_step": 16777217,
+        "overflow_site": "src/check/environment/normalization/machine/substitution.rs:88",
+        "attempts_hitting_cap": 2,
+        "work_at_1x": 2797907997,
+        "work_at_2x": 2970321281,
+        "work_at_4x": 3316262958,
+        "private_attempt_steps": {
+          "worker": {
+            "steps": 148375202,
+            "stop": "Resource(Storage)"
+          },
+          "worker_cold": {
+            "steps": 144676399,
+            "stop": "Resource(Storage)"
+          },
+          "repair": {
+            "steps": 536872227,
+            "stop": "StepLimit"
+          },
+          "serial": {
+            "steps": 268436213,
+            "stop": "StepLimit"
+          }
+        },
+        "review_columns": [
+          "steps",
+          "checked",
+          "prior_threshold",
+          "entries"
+        ],
+        "repair_reviews": [
+          [
+            268436507,
+            327,
+            0,
+            340
+          ],
+          [
+            536872227,
+            327,
+            327,
+            340
+          ]
+        ],
+        "serial_reviews": [
+          [
+            268436213,
+            10479,
+            10531,
+            10717
+          ]
+        ]
+      },
+      "PlanarL1": {
+        "peak_live_capacity_bytes": 619692028,
+        "denied_next_step": 16777217,
+        "overflow_site": "src/check/environment/normalization/machine/substitution.rs:88",
+        "attempts_hitting_cap": 2,
+        "work_at_1x": 1577689865,
+        "work_at_2x": 2300410539,
+        "work_at_4x": 3793801266
+      }
+    }
+  }
+}

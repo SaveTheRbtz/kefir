@@ -328,6 +328,37 @@ We tested that local explanation by making an *unused* field type more expensive
 
 Why did the checker reach this size? Before the public refusal, 32 regularly spaced windows of the live store contained 229,030 application rows and 215,877 distinct pairs of child IDs. That establishes repeated constructors in those windows. Their deterministic placement leaves the total number of reusable rows unknown. To test a sharing policy, follow admissions, exact matches and lifetimes across the growing store. Then measure whether it avoids the boundary on the original proof and what each lookup costs on proofs that already finish. The original decline took 19,341.7 seconds in one run. Its elapsed variability and the result after a representation change remain open. [Live-row sample and run identity](evidence/grh-allocation-boundary.json)
 
+### Does a longer reduction path finish the proof?
+
+On the Windows Ryzen 9 5900X we rebuilt `0d6f6db` twice, changing only
+`REDUCTION_PATH` and the resulting inventory. We reused the original PGO
+profile, fat LTO, 16 GiB managed limit, checker arguments and byte-identical
+OpenAI exports. Both larger limits produced `resource.reduction_path` at
+exactly the original input record and declaration. [Receipts and build identities](evidence/reduction-path.json)
+
+| Export | First unfinished declaration | Work at 2²² | Work at 2²³ | Work at 2²⁴ | Managed peak at all three limits (bytes) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| LogspaceEquality | 47,774 | 2,815,532,949 | 2,987,854,781 | 3,333,620,644 | 3,513,355,157 |
+| PlanarL1 | 46,458 | 1,593,116,014 | 2,315,836,688 | 3,809,227,415 | 649,219,292 |
+
+Linux reproduced the four new verdicts, locations, checked counts, charges and
+managed peaks. The Windows controls come from the pinned series. Each larger limit ran once per host and export. Charges are
+exact checker counters. These concurrent functional tests provide no estimate
+of elapsed time or run-to-run variation.
+
+A separate Linux trace of `142a84a` at 2²⁴ shows how the theorem
+`OAI.ExactDerandomization.Vessel.Sleigh.Wax.Good.remains` reached that limit.
+
+1. The value kernel ran out of worker storage twice, including a retry with its previous graph released.
+2. After the workers joined, the kernel retried with the full budget. Its two progress checks counted 327 checked entries at both 268,436,507 and 536,872,227 private steps. The second check ended the attempt.
+3. The ordinary checker reached 16,777,216 and requested one more step while substituting a binder. The file restarted serially. The private attempt on the replay stopped after 268,436,213 steps and the ordinary checker reached the same boundary again.
+
+The final report covers the replay. Private steps, the public path and charged
+work measure different things. The separate inductive declaration
+`OAI.PlanarL1.Columns.Model.CoupledState` reached the same substitution site.
+The denied reservation gives a lower bound of 16,777,217 for continuing each
+observed route. Neither proof finished on that route. We kept the default at 2²².
+
 ### How much space does the next append need?
 
 At the [GRH refusal](#test-what-triggered-a-limit), one more row needed 64 GiB of new capacity while 32 GiB was still live. A useful design test is to state three costs separately. How much can the store leave unused? What additional space does growth require? What does an ordinary lookup pay? [Tarjan and Zwick](https://arxiv.org/abs/2211.11009) distinguish steady and temporary space. A [segment directory](https://github.com/uxlfoundation/oneTBB/blob/master/include/oneapi/tbb/detail/_segment_table.h) also offers constant-time access, but selecting a segment adds work to a dependent read.
