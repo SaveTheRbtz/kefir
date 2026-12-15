@@ -606,10 +606,7 @@ enum NatLit {
     Small(u64),
     /// Canonical decimal digits of a value above `u64::MAX`.
     Big(Vec<u8>),
-    Computed(
-        Box<[crate::check::natural::BinaryNat; 1]>,
-        std::cell::Cell<u64>,
-    ),
+    Computed(Box<[crate::check::natural::BinaryNat; 1]>, u32),
     Evicted(Recipe),
 }
 

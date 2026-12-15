@@ -8,29 +8,150 @@ pub(super) struct Recipe {
     pub(super) right: u32,
 }
 
+#[derive(Clone, Copy)]
 struct Resident {
+    prev: u32,
+    next: u32,
     recipe: Recipe,
     id: u32,
     bytes: u64,
 }
 
-crate::resource::charged::charged! { Resident => 24 }
+crate::resource::charged::charged! { Resident => 32 }
 
 #[derive(Default)]
 pub(super) struct Store {
+    // Live records form a circular LRU list. Natural literals refer to
+    // their slot directly. Vacant records reuse the next link for a free list.
     entries: Vec<Resident>,
-    clock: u64,
+    newest: u32,
+    free: u32,
+    len: u32,
     bytes: u64,
     power_bytes: u64,
-    power_slots: usize,
+    powers: u32,
 }
 
-// Memory threshold uses portable charged bytes, including the retained backend
-// envelope. An oversize operand (and its pinned partner) may be live while used.
+// Keep the preference for expensive powers. The slot limit applies only
+// to the preferred set, so a victim search passes at most 16 powers and
+// one pinned operand. The number of ordinary results depends on their size.
 const BYTES: u64 = 16 << 20;
-const SLOTS: usize = 256;
 const PREFERRED_POWER_BYTES: u64 = BYTES / 4;
-const PREFERRED_POWER_SLOTS: usize = SLOTS / 16;
+const PREFERRED_POWER_SLOTS: u32 = 16;
+
+fn index_bytes(len: usize) -> u64 {
+    (logical(len) * crate::resource::charged::bytes::<Resident>()) as u64
+}
+
+impl Store {
+    fn size_after_insert(&self, bytes: u64) -> u64 {
+        self.bytes + bytes + index_bytes(self.entries.len().max(self.len as usize + 1))
+    }
+
+    fn unlink(&mut self, at: u32) {
+        let Resident { prev, next, .. } = self.entries[at as usize];
+        self.entries[prev as usize].next = next;
+        self.entries[next as usize].prev = prev;
+        if self.newest == at {
+            self.newest = prev;
+        }
+    }
+
+    fn append(&mut self, at: u32) {
+        let last = self.newest;
+        let first = self.entries[last as usize].next;
+        self.entries[last as usize].next = at;
+        self.entries[first as usize].prev = at;
+        self.entries[at as usize].prev = last;
+        self.entries[at as usize].next = first;
+        self.newest = at;
+    }
+
+    fn touch(&mut self, at: u32) {
+        if at == self.newest {
+            return;
+        }
+        if self.entries[self.newest as usize].next == at {
+            self.newest = at;
+        } else {
+            self.unlink(at);
+            self.append(at);
+        }
+    }
+
+    fn push(&mut self, entry: Resident, b: &mut Budget, reserved: &mut u64) -> R<u32> {
+        let at = if self.len as usize == self.entries.len() {
+            room(b, reserved, &mut self.entries, 1)?;
+            self.entries.push(entry);
+            self.len
+        } else {
+            let index = self.free;
+            self.free = self.entries[index as usize].next;
+            self.entries[index as usize] = entry;
+            index
+        };
+        if self.len == 0 {
+            self.entries[at as usize].prev = at;
+            self.entries[at as usize].next = at;
+            self.newest = at;
+        } else {
+            self.append(at);
+        }
+        self.len += 1;
+        self.bytes += entry.bytes;
+        if entry.recipe.op == Operation::Pow {
+            self.power_bytes += entry.bytes;
+            self.powers += 1;
+        }
+        cache_event!(
+            Naturals,
+            admit(
+                self.len as usize,
+                logical(self.entries.len()),
+                self.bytes + index_bytes(self.entries.len())
+            )
+        );
+        Ok(at)
+    }
+
+    fn victim(&mut self, pin: u32, incoming_power: u64, b: &mut Budget) -> R<Option<Resident>> {
+        if self.len == 0 {
+            return Ok(None);
+        }
+        let protect = self.powers + u32::from(incoming_power != 0) <= PREFERRED_POWER_SLOTS
+            && self.power_bytes + incoming_power <= PREFERRED_POWER_BYTES;
+        let mut oldest_power = None;
+        let mut i = self.newest;
+        let at = loop {
+            b.charge_work(1)?;
+            i = self.entries[i as usize].next;
+            let e = &self.entries[i as usize];
+            if e.id != pin {
+                if !protect || e.recipe.op != Operation::Pow {
+                    break i;
+                }
+                oldest_power.get_or_insert(i);
+            }
+            if i == self.newest {
+                let Some(power) = oldest_power else {
+                    return Ok(None);
+                };
+                break power;
+            }
+        };
+        let e = self.entries[at as usize];
+        self.unlink(at);
+        self.entries[at as usize].next = self.free;
+        self.free = at;
+        self.len -= 1;
+        self.bytes -= e.bytes;
+        if e.recipe.op == Operation::Pow {
+            self.power_bytes -= e.bytes;
+            self.powers -= 1;
+        }
+        Ok(Some(e))
+    }
+}
 
 impl Kernel<'_, '_, '_> {
     /// Input IDs name earlier completed naturals in this graph (NONE denotes zero).
@@ -51,7 +172,6 @@ impl Kernel<'_, '_, '_> {
         let id = self.nats.len() as u32;
         let v = self.nat(r)?;
         self.remember_natural(id, recipe, bytes, NONE)?;
-        self.touch_natural(id)?;
         Ok(v)
     }
     pub(super) fn adjacent_computed(&mut self, id: u32, op: Operation) -> R<u32> {
@@ -74,40 +194,17 @@ impl Kernel<'_, '_, '_> {
         self.nat(n)
     }
 
-    pub(super) fn remember_natural(
-        &mut self,
-        id: u32,
-        recipe: Recipe,
-        bytes: u64,
-        pin: u32,
-    ) -> R<()> {
+    fn remember_natural(&mut self, id: u32, recipe: Recipe, bytes: u64, pin: u32) -> R<()> {
         let store = &mut self.natural_store;
-        let power = recipe.op == Operation::Pow;
-        while !store.entries.is_empty()
-            && (store.entries.len() >= SLOTS || store.bytes + bytes > BYTES)
-        {
-            self.b.charge_work(store.entries.len() as u64)?;
-            let prefer_powers = store.power_slots != 0
-                && store.power_slots + usize::from(power) <= PREFERRED_POWER_SLOTS
-                && store.power_bytes + if power { bytes } else { 0 } <= PREFERRED_POWER_BYTES;
-            let mut oldest = None;
-            for (index, entry) in store.entries.iter().enumerate() {
-                if entry.id == pin {
-                    continue;
-                }
-                let NatLit::Computed(_, touched) = &self.nats[entry.id as usize] else {
-                    return Err(ResourceError::Invariant.into());
-                };
-                let order = (
-                    prefer_powers && entry.recipe.op == Operation::Pow,
-                    touched.get(),
-                );
-                if oldest.is_none_or(|(_, current)| order < current) {
-                    oldest = Some((index, order));
-                }
-            }
-            let Some((index, _)) = oldest else { break };
-            let entry = store.entries.swap_remove(index);
+        let power = if recipe.op == Operation::Pow {
+            bytes
+        } else {
+            0
+        };
+        while store.size_after_insert(bytes) > BYTES {
+            let Some(entry) = store.victim(pin, power, self.b)? else {
+                break;
+            };
             cache_event!(Naturals, evict());
             self.nats[entry.id as usize] = NatLit::Evicted(entry.recipe);
             self.b.release(entry.bytes)?;
@@ -115,20 +212,21 @@ impl Kernel<'_, '_, '_> {
                 .reserved
                 .checked_sub(entry.bytes)
                 .ok_or(ResourceError::Invariant)?;
-            store.bytes -= entry.bytes;
-            if entry.recipe.op == Operation::Pow {
-                store.power_bytes -= entry.bytes;
-                store.power_slots -= 1;
-            }
         }
-        room(self.b, &mut self.reserved, &mut store.entries, 1)?;
-        store.entries.push(Resident { id, recipe, bytes });
-        store.bytes += bytes;
-        cache_event!(Naturals, admit(store.entries.len(), SLOTS, store.bytes));
-        if power {
-            store.power_bytes += bytes;
-            store.power_slots += 1;
-        }
+        let NatLit::Computed(_, slot) = &mut self.nats[id as usize] else {
+            return Err(ResourceError::Invariant.into());
+        };
+        *slot = store.push(
+            Resident {
+                id,
+                recipe,
+                bytes,
+                prev: 0,
+                next: 0,
+            },
+            self.b,
+            &mut self.reserved,
+        )?;
         Ok(())
     }
 
@@ -136,13 +234,8 @@ impl Kernel<'_, '_, '_> {
         if id == NONE {
             return Ok(());
         }
-        #[cfg(feature = "cache-stats")]
-        match &self.nats[id as usize] {
-            NatLit::Evicted(_) => crate::cache_stats::Cache::Naturals.lookup(false),
-            NatLit::Computed(..) => crate::cache_stats::Cache::Naturals.lookup(true),
-            _ => {}
-        }
         if let NatLit::Evicted(recipe) = self.nats[id as usize] {
+            cache_event!(Naturals, lookup(false));
             let old = self.reserved;
             let value = replay(&self.nats, recipe, self.b, &mut self.reserved, 0)?;
             if !matches!(value, NatLit::Computed(..)) {
@@ -150,18 +243,12 @@ impl Kernel<'_, '_, '_> {
             }
             self.nats[id as usize] = value;
             self.remember_natural(id, recipe, self.reserved - old, pin)?;
-        }
-        self.touch_natural(id)
-    }
-
-    fn touch_natural(&mut self, id: u32) -> R<()> {
-        if let NatLit::Computed(_, touched) = &self.nats[id as usize] {
-            self.natural_store.clock = self
-                .natural_store
-                .clock
-                .checked_add(1)
-                .ok_or(ResourceError::Counter)?;
-            touched.set(self.natural_store.clock);
+        } else if let NatLit::Computed(_, slot) = self.nats[id as usize]
+            && slot != NONE
+        {
+            // Witness values have no recipe and never enter this store.
+            cache_event!(Naturals, lookup(true));
+            self.natural_store.touch(slot);
         }
         Ok(())
     }
@@ -215,6 +302,9 @@ fn replay(
 }
 impl Store {
     pub(super) fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.len == 0
     }
 }
+
+#[cfg(test)]
+mod tests;
