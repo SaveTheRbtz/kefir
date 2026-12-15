@@ -42,6 +42,23 @@ class VariationTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 arena.closure_report(bad)
 
+    def test_unexpected_exit_preserves_the_checker_verdict_and_fails_the_trial(self):
+        args = SimpleNamespace(exports=Path("."), checker="kefir", single_pass=False,
+                               proof_threads=None, allow_accounting_changes=True)
+        for events, stdout, detail in [
+            (["instructions:u"], b'{"outcome":"reject","code":"checking.failed"}',
+             "perf stat exit 0, expected 1, checker outcome='reject' code='checking.failed'"),
+            ([], b"", "checker exit 0, expected 1, empty checker output"),
+            ([], b"\xff", "checker exit 0, expected 1, invalid checker JSON"),
+            ([], b"null", "checker exit 0, expected 1, missing checker report"),
+        ]:
+            child = SimpleNamespace(returncode=0, stdout=stdout, stderr=b"warning")
+            with self.subTest(stdout=stdout), patch.object(arena.subprocess, "run", return_value=child):
+                with self.assertRaises(ValueError) as error:
+                    arena.check(dict(name="one"), dict(exit_code=1), args, events, 0)
+                self.assertIn(detail, str(error.exception))
+                self.assertIn("warning", str(error.exception))
+
     def test_accounting_comparison_still_checks_limits_and_verdicts(self):
         args = SimpleNamespace(exports=Path("."), checker="kefir", single_pass=True,
                                proof_threads=None, allow_accounting_changes=False)

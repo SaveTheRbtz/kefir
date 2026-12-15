@@ -185,6 +185,19 @@ def aggregate_caches(results):
     return totals
 
 
+def exit_report(stdout):
+    """Keep the checker's verdict when a wrapper returns an unexpected status."""
+    if not stdout:
+        return "empty checker output"
+    try:
+        report = json.loads(stdout)
+    except (ValueError, RecursionError):
+        return f"invalid checker JSON ({len(stdout)} bytes)"
+    if not isinstance(report, dict):
+        return "missing checker report"
+    return f"checker outcome={report.get('outcome')!r} code={report.get('code')!r}"
+
+
 def check(case, reference, args, events, pool_start, background=False):
     name = case["name"]
     command = [str(args.checker), "--axiom-policy=allow-all-declared-axioms"]
@@ -218,8 +231,10 @@ def check(case, reference, args, events, pool_start, background=False):
         if env.get("LD_PRELOAD") and b"cannot be preloaded" in run.stderr:
             raise ValueError(f"{name}: {run.stderr.decode(errors='replace').strip()}")
         if run.returncode != reference["exit_code"]:
-            raise ValueError(f"{name}: exit {run.returncode}, expected {reference['exit_code']}: "
-                             f"{run.stderr.decode(errors='replace')}")
+            command_name = "perf stat" if events else "checker"
+            raise ValueError(f"{name}: {command_name} exit {run.returncode}, "
+                             f"expected {reference['exit_code']}, {exit_report(run.stdout)}, "
+                             f"stderr={run.stderr.decode(errors='replace')!r}")
         actual = json.loads(run.stdout)
         expected = json.loads(reference["stdout"])
         for field in ("build", "specification"):
