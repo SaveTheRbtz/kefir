@@ -188,6 +188,7 @@
     "ThreeStateSupercritical": "ccaff112fa144f758c4012749083f25a72116a6119a8697eb4ef89be5305776e",
     "ThreeStateTreeClauses": "1e1f3ba92d565dbf48a63571e081188ff1df62c7dc789ae43772df77523c5319",
     "ThreeTorus": "91815a270a0c3c10217906aede4d608b0cb459517c6d514f7e4a7756fbcb6efd",
+    "TingleySphereIsometry": "9935ca06cfd3b039a667d1940f0adf204c5ab6c9cc7032b34a9a405656fa21c8",
     "TorsionFreeHyperbolic": "76f20a5987bb8f2fa97c10c432f971139c645702b02baf3fe254638b4510d08e",
     "TraceIdealTransportSupport": "5bee2052d68f0e40a727c18724161050f318e9529bfb6387351d72002a7c8f87",
     "TraceReconstruction": "8faa312a5389bc9d645265d2928734b5db69834d5ff9eee92d9a3d33c50df99f",
@@ -340,6 +341,7 @@
     "ThreeStateSupercritical": 145007528,
     "ThreeStateTreeClauses": 196487045,
     "ThreeTorus": 605326654,
+    "TingleySphereIsometry": 162168266,
     "TorsionFreeHyperbolic": 320910559,
     "TraceIdealTransportSupport": 343416528,
     "TraceReconstruction": 319416190,
@@ -17065,6 +17067,125 @@
       "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
       "config": "ComparatorChallenges/ThreeTorus.json",
       "size": 605326654,
+      "export": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": false,
+        "config_sha256": "4acebed8c9330435c137c02e823a53b1dd62f1dc6ffa71aa67fee779802cf399",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    {
+      "utc": "2026-12-15T19:46:29.202254+00:00",
+      "seconds": 4.397937400004594,
+      "peak": 95195136,
+      "sampled_peak": 86040576,
+      "median": 49819648.0,
+      "samples": 88,
+      "period": 0.05,
+      "max_gap": 0.06299950001994148,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms"
+      ],
+      "resource_profile": "sha256:071e4734f38fcfc62fa4b35684892a3b7f0289453ea88a149c481f8409a05ecc",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "28433",
+        "accounting": {
+          "input_bytes": "162168266",
+          "records": "3008699",
+          "work_charged": "560835285",
+          "peak_live_capacity_bytes": "119206385"
+        }
+      },
+      "mismatches": [],
+      "instructions": 32925257768,
+      "switches": 21,
+      "threads": 5,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "TingleySphereIsometry",
+      "input": "9935ca06cfd3b039a667d1940f0adf204c5ab6c9cc7032b34a9a405656fa21c8",
+      "budget": 16,
+      "block": 0,
+      "revision": "1f97d53babb48aca46f3d17bd309da23c978d17e",
+      "binary": "3A9EA3C540BB965A59BE6E0AC93A06E2D9BB7041613BBBB202AC06D425817206",
+      "source": "77a893635d4a7b9486f5815debc6c8aca66f910746f710ec43af057f93eb60fb",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/TingleySphereIsometry.json",
+      "size": 162168266,
+      "export": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": false,
+        "config_sha256": "4acebed8c9330435c137c02e823a53b1dd62f1dc6ffa71aa67fee779802cf399",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    {
+      "utc": "2026-12-15T19:46:28.421751+00:00",
+      "seconds": 0.7233640999766067,
+      "peak": 906870784,
+      "sampled_peak": 886861824,
+      "median": 62074880,
+      "samples": 15,
+      "period": 0.05,
+      "max_gap": 0.0620041000074707,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--single-pass"
+      ],
+      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "28433",
+        "accounting": {
+          "input_bytes": "162168266",
+          "records": "3008699",
+          "work_charged": "471335841",
+          "peak_live_capacity_bytes": "1196174894"
+        }
+      },
+      "mismatches": [],
+      "instructions": 17837699256,
+      "switches": 4959,
+      "threads": 29,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "TingleySphereIsometry",
+      "input": "9935ca06cfd3b039a667d1940f0adf204c5ab6c9cc7032b34a9a405656fa21c8",
+      "budget": 16,
+      "block": 0,
+      "revision": "0d6f6db47aae8e2c0563baeb70cf03c000e8a647",
+      "binary": "1BF0D42C66705B4C2ED459B943770EC77923B09D26520435A4FDE53C40E43AEB",
+      "source": "907dbe8c9d2abff0eb243dfbd3a51a012adc3e3770b45921818150c985ae5251",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/TingleySphereIsometry.json",
+      "size": 162168266,
       "export": {
         "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
         "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
