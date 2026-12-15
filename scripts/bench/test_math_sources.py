@@ -12,10 +12,27 @@ with patch.object(sys, "path", [str(Path(__file__).parent / "windows"), *sys.pat
     import math_cases
     import math_export
     import math_modules as modules
-    from math_prepare import Workspace
+    from math_prepare import Workspace, build_batches
 
 
 class Sources(unittest.TestCase):
+    def test_bounded_builds_finish_imports_before_dependents(self):
+        graph = {"Main": {"A", "B", "C"}, "A": {"Common"}, "B": {"Common"},
+                 "C": set(), "Common": set()}
+        for size in (1, 2, 3, len(graph) + 1):
+            batches = list(build_batches(graph, size))
+            order = [m for batch in batches for m in batch]
+            self.assertCountEqual(order, graph.keys())
+            self.assertTrue(all(1 <= len(batch) <= size for batch in batches))
+            for m, imports in graph.items():
+                for dep in imports:
+                    self.assertLess(order.index(dep), order.index(m))
+            self.assertEqual(batches, list(build_batches(dict(reversed(graph.items())), size)))
+        with self.assertRaises(ValueError):
+            list(build_batches(graph, 0))
+        with self.assertRaises(ValueError):
+            list(build_batches({"A": {"B"}, "B": {"A"}}, 2))
+
     def test_transitive_lifetimes_and_external_packages(self):
         # One module has two named jobs. A second imports it through a helper.
         jobs = {n: dict(solution_module="OAI." + n[0]) for n in ("A1", "A2", "B", "C")}

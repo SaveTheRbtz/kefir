@@ -815,6 +815,20 @@ A source build needs 32 GiB free disk at entry. A disk reading below
 16 GiB or available host memory below 8 GiB interrupts the build.
 Keep `runs/`, `source-logs/` and the preparation receipts on D.
 
+If many Lean compilers start together and the memory guard stops a build,
+compile that solution in smaller batches before resuming the same queue.
+For example, the following retry uses at most four new local modules per
+Lake invocation. Dependencies come first. Lake can reuse finished modules.
+Use `--full` on the build if the original pass used it.
+
+```powershell
+py -3.14 -B math_prepare.py build --config SnakyCertificate.json --batch-size 4
+py -3.14 -B math_suite.py --mathlib
+```
+
+The batch size leaves checker parallelism and memory limits unchanged.
+It does not bound compiler threads or external dependency builds.
+
 Use the same optimized fork and standard images as for NS. Across the three
 major cases, run four pairs each in current/fork, fork/current, fork/current,
 current/fork order. Track the other 453 cases by configuration. The first

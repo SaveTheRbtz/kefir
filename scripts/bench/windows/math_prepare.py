@@ -10,7 +10,9 @@ Comparator, a challenge, a default library build or a proof export.
 """
 import argparse
 import ctypes as ct
+from graphlib import TopologicalSorter
 import hashlib
+from itertools import batched
 import json
 import os
 from pathlib import Path
@@ -264,7 +266,7 @@ class Workspace:
                         subprocess.run(["taskkill.exe", "/T", "/F", "/PID", str(child.pid)], check=True)
                     raise OSError("Insufficient host or disk headroom")
 
-    def build(self, configs, log=None):
+    def build(self, configs, log=None, *, batch_size=None):
         check(configs, "specify --config, no default build")
         self.verify_sources()
         receipt = json.loads(self.receipt.read_bytes())
@@ -284,10 +286,24 @@ class Workspace:
             check((self.project / (mod.replace(".", "/") + ".lean")).is_file(), mod)
             modules[mod] = None
         for mod in modules:
-            self.build_process([*self.lake, "build", f"+{mod}:olean"], log)
+            if batch_size is None:
+                batches = [(mod,)]
+            else:
+                from math_modules import parse_graph
+                graph, _ = parse_graph(self, [mod])
+                batches = build_batches(graph, batch_size)
+            for batch in batches:
+                self.build_process([*self.lake, "build", *(f"+{m}:olean" for m in batch)], log)
             artifact = self.project / ".lake/build/lib/lean" / (mod.replace(".", "/") + ".olean")
             check(artifact.is_file(), f"no artifact for {mod}")
             print("Built", mod, flush=True)
+
+
+def build_batches(graph, batch_size):
+    """Keep each Lake invocation within a bounded set of new local imports."""
+    check(batch_size > 0, "batch size must be positive")
+    order = TopologicalSorter({m: sorted(graph[m]) for m in sorted(graph)})
+    return batched(order.static_order(), batch_size)
 
 
 def main():
@@ -297,7 +313,10 @@ def main():
     parser.add_argument("--toolchain", type=Path)
     parser.add_argument("--full", action="store_true")
     parser.add_argument("--config", action="append")
+    parser.add_argument("--batch-size", type=int, help="limit new local modules per Lake build")
     args = parser.parse_args()
+    if args.batch_size is not None and (args.action != "build" or args.batch_size < 1):
+        parser.error("--batch-size requires build and a positive integer")
     run = Workspace(args.root, args.full, args.toolchain)
     check(os.name == "nt" and run.root.drive.upper() == "D:", "use a dedicated D: directory on Windows")
     (run.root / "tmp").mkdir(parents=True, exist_ok=True)
@@ -306,7 +325,7 @@ def main():
     elif args.action == "prepare":
         run.prepare()
     else:
-        run.build(args.config)
+        run.build(args.config, batch_size=args.batch_size)
 
 
 if __name__ == "__main__":
