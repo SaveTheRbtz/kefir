@@ -22,12 +22,14 @@ def fixture(task="arena"):
 class ZenComparison(unittest.TestCase):
     def test_timeout_is_not_a_completed_trial(self):
         data = fixture("grh")
-        data["images"]["A"]["budget"] = 96
+        data["images"]["A"].update(budget=96, revision=data["current"],
+                                   features=["short-graph-hash", "large-graph-cache"])
         stop = dict(data["trials"].pop(), status="timeout", exit_code=1, budget=96,
+                    revision=data["current"],
                     started="2026-12-13T07:52:59.75+00:00", last_sample="2026-12-13T20:14:02+00:00",
                     runner_exit="2026-12-13T20:14:04+00:00")
         data["timeouts"] = [stop]
-        self.assertIn("GRH | 1f97d53 | timeout | 0 | ≥44,462 | — | — | — |", zen3.render(data))
+        self.assertIn("GRH | aaaaaaa | timeout | 0 | ≥44,462 | — | — | — |", zen3.render(data))
         for field, value in (("exit_code", 0), ("budget", 16), ("last_sample", stop["started"])):
             with self.subTest(field=field), self.assertRaises(ValueError):
                 zen3.render(dict(data, timeouts=[dict(stop, **{field: value})]))
@@ -71,6 +73,8 @@ class ZenComparison(unittest.TestCase):
         incoming["timeouts"] = [stop]
         result = zen3.merge(data, incoming, "grh")
         self.assertEqual(result["trials"], data["trials"])
+        self.assertNotIn("GRH | 1f97d53", zen3.render(result))
+        self.assertEqual(zen3.render(result).count("| GRH |"), 1)
         self.assertIn("GRH | bbbbbbb | timeout | 0 | ≥3,600", zen3.render(result))
         longer = dict(stop, last_sample="2026-12-13T03:00:00+00:00",
                       runner_exit="2026-12-13T03:00:01+00:00", limit_s=7200)
@@ -127,14 +131,13 @@ class ZenComparison(unittest.TestCase):
             zen3.render(data)
 
     def test_decline_and_missing_counter(self):
-        data = fixture("grh")
-        data["images"]["A"]["budget"] = 96
-        data["trials"][0].update(budget=96, matched=1, gaps=2, instructions=None,
+        data = fixture("ns")
+        data["trials"][0].update(matched=1, gaps=2, instructions=None,
                                  report={"outcome": "decline", "code": "storage"},
                                  outcomes={"decline": 1})
-        self.assertIn("GRH | 1f97d53 | decline | 1 | 120.0 | — |", zen3.render(data))
+        self.assertIn("NS | 1f97d53 | decline | 1 | 120.0 | — |", zen3.render(data))
         data["trials"][0]["report"]["code"] = "resource.storage"
-        self.assertIn("GRH | 1f97d53 | decline (storage) | 1 | 120.0 | — |", zen3.render(data))
+        self.assertIn("NS | 1f97d53 | decline (storage) | 1 | 120.0 | — |", zen3.render(data))
 
     def test_standalone_proof_must_read_every_byte(self):
         data = fixture("ns")

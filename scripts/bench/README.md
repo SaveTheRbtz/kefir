@@ -714,8 +714,9 @@ These Arena totals come from one trace. Recheck the gap on a second execution be
 
 ## Zen 3 comparison
 
-The [README table](../../README.md#zen-3-benchmarks) compares the branch point
-`1f97d53` with a named measured revision. Publishing measurements changes
+The [README table](../../README.md#zen-3-benchmarks) pairs the branch point
+`1f97d53` with a named measured revision for Arena, NS and OpenAI math.
+Run and report GRH only on the branch. Publishing measurements changes
 the release inventory, so the revision labels identify the actual checker
 sources. Keep the [per-run evidence](evidence/zen3.json) with the table.
 Run `python3 scripts/bench/zen3.py --write --import-task ns /path/to/zen3.json`
@@ -726,19 +727,12 @@ snapshot from a given queue so blocks from separate builds stay separate.
 The snapshot includes timeouts. Import them with the same command for `grh`.
 Running the command without `--write` checks for stale generated text.
 
-The operator stopped the first GRH check of `376c695` after 12 h 21 min
-and canceled its three repeats. Its timeout receipt bounds elapsed time
-between the last live sample and runner exit (44,462.87–44,464.23 s).
-Only the lower whole seconds appear in the table. No completed check,
-peak, median, or retired instruction count was available for this run.
-
-Each new GRH check has a **two-hour wall limit**. Earlier runs retain their
-recorded time limits. The limit excludes building,
-hashing the input and waiting for memory. The runner stops only that checker,
-closes the counter session and cancels the remaining repeats of that image.
-The other revision can still run. A timeout is a lower bound, never a verdict
-or a sample in a mean. The snapshot keeps earlier completed observations
-separate. The memory safety stop still interrupts the experiment.
+Each GRH check has a **two-hour wall limit**. The limit excludes building,
+hashing the input and waiting for memory. On timeout the runner stops the
+checker, closes the counter session and cancels the remaining repeats.
+The table gives a lower bound in whole seconds from the last live sample.
+Only completed runs count toward means and intervals. The memory safety
+stop still interrupts the experiment.
 
 Each GRH attempt also saves external process samples in `service/` under
 the same filename as its receipt. Every twentieth 50 ms memory poll reads
@@ -856,13 +850,12 @@ and keeps the existing Arena, NS and GRH results.
   serial on the fork. A training-only executable flushes LLVM counters
   before process exit. Merge those profiles and rebuild the normal CLI
   with only `-Cprofile-use`. Confirm the executable, input and source hashes.
-- Leave the standard 16 GiB managed limit in force except on GRH, where
-  both builds use 96 GiB. Change `MANAGED_LIVE_BYTES` in the staged
+- Leave the standard 16 GiB managed limit in force except for the branch's
+  96 GiB GRH build. Change `MANAGED_LIVE_BYTES` in the staged
   profile and refresh the release inventory. The branch checks each
   level store before its length reaches 2³¹ when the budget permits
   that many rows. Older branch revisions with a static assertion need
-  this guard in place of the assertion for GRH. The fork has no tagged
-  level stores. Require 104 GiB of
+  this guard in place of the assertion for GRH. Require 104 GiB of
   available physical and commit headroom to start GRH. Stop a trial if
   either falls below 8 GiB and exclude that interrupted attempt.
 - Check all 278 exports in Arena revision
@@ -881,8 +874,9 @@ and keeps the existing Arena, NS and GRH results.
 
 ### What the numbers measure
 
-Alternate current/fork, fork/current, fork/current, current/fork. Verify
-inputs before the block. Time from dispatch through the last report and
+For Arena and NS, alternate current/fork, fork/current, fork/current,
+current/fork. Run up to four branch checks for GRH, stopping at the first
+timeout. Verify inputs before the block. Time from dispatch through the last report and
 process exit, excluding builds, file verification, starting the counter
 session and draining its buffers. Count Arena as one batch. Each column
 reports the arithmetic mean of per-run statistics and a two-sided 95%
@@ -930,14 +924,14 @@ Keep the following files with that runner.
 - `exports/` contains the Arena NDJSON tree. `cases.json` lists cases
   in decreasing size order with their name, size, SHA-256, expected outcome
   and reference report after removing the fields allowed to differ above.
-- `revs.json` maps `original16`, `original96`, `current16` and `current96` to
+- `revs.json` maps `original16`, `current16` and `current96` to
   revision, budget in GiB, full source manifest digest and its 12-digit
   prefix in `key`. Use the exact source and binary digests in
   [the published receipts](evidence/zen3.json).
 - The parent directory holds `inputs/` with the two full proofs,
   `training.ndjson`, `invalid.ndjson`, source trees and archives named
   `kefir-workers-<key>` and `kefir-workers-<key>.tar.gz`. Its `bin/` holds
-  the four executables and matching build receipts checked by
+  the three executables and matching build receipts checked by
   [image](windows/collect.py).
 
 After acquiring the host benchmark lease, run `python -B collect.py` once.

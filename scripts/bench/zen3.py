@@ -190,17 +190,19 @@ def math_summary(data):
 
 
 def render(data, math=None):
-    trials, stops = groups(data)
+    current = revisions(data)
+    trials, stops = groups(data, current)
     lines = [
         START, "## Zen 3 benchmarks", "",
         "Ryzen 9 5900X on Windows, PGO and fat LTO. "
-        f"Each workload lists fork `{FORK[:7]}` then the measured branch revision. "
+        f"GRH runs on the branch only. Other workloads list fork `{FORK[:7]}` first. "
         "Means ± 95% CI across completed runs.", "",
         "| Workload | Revision | Result | Runs | Wall (s) | Instructions (T) | Peak (GiB) | Median (GiB) |",
         "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |",
     ]
     for task, label in TASKS.items():
-        for rev in (FORK, revisions(data)[task]):
+        builds = (current[task],) if task == "grh" else (FORK, current[task])
+        for rev in builds:
             rows = trials[task, rev]
             if not rows and (task, rev) in stops:
                 elapsed = stops[task, rev]
@@ -228,8 +230,8 @@ def render(data, math=None):
     lines.extend([
         "", "GRH gets 96 GiB and a two-hour timeout for new checks. All other budgets are 16 GiB. "
         "Medians and the Arena peak use 50 ms working-set samples. Single exports use OS peaks. "
-        "Instructions include system work during checker time slices. Declines measure time to "
-        "refusal. Timeouts give lower bounds. One run has no interval. "
+        "Instructions include system work during checker time slices. "
+        "Timeouts give lower bounds. One run has no interval. "
         "[Method](scripts/bench/README.md#zen-3-comparison) · "
         f"[Runs]({EVIDENCE.as_posix()})", END,
     ])

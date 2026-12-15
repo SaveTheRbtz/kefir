@@ -228,6 +228,7 @@ def inputs(task):
 
 
 def measure(task, cases, exe, original, *, service=None):
+    require(task != "grh" or not original, "GRH runs on the branch only")
     options = ["--axiom-policy=allow-all-declared-axioms"]
     if task != "arena" and not original:
         options.append("--single-pass")
@@ -261,8 +262,7 @@ def measure(task, cases, exe, original, *, service=None):
     require(len(profiles) == 1, "Multiple resource profiles")
     profile = profiles.pop()
     if task == "grh":
-        require(profile == ("sha256:ef450a3b901fb182140915b39cdf85707e2abd9753c699e48a8990120640b6ea"
-                            if original else "sha256:2938878e90300054cc046bf50b857dfa6e6d6cb48dd6905c2f901b4f5e4a7a83"), profile)
+        require(profile == "sha256:2938878e90300054cc046bf50b857dfa6e6d6cb48dd6905c2f901b4f5e4a7a83", profile)
     else:
         require(profile == arena.STANDARD_PROFILES[17 if original else 18], profile)
     different = []
@@ -293,7 +293,7 @@ def main():
     specs = read(HERE / "revs.json")
     for task in ("ns", "arena", "grh"):
         budget = 96 if task == "grh" else 16
-        names = [arm + str(budget) for arm in ("current", "original")]
+        names = ("current96",) if task == "grh" else ("current16", "original16")
         images = {name: image(specs[name], name.startswith("original")) for name in names}
         print(now(), "checking inputs", task, flush=True)
         cases, digest = inputs(task)

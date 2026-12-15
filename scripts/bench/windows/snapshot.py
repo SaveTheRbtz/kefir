@@ -10,6 +10,8 @@ def main():
                            **{k:v[1] for k, v in NATIVE.items()}),
                 images={}, trials=[], timeouts=[])
     for name, spec in specs.items():
+        if name == "original96":  # Older directories still list the retired GRH build.
+            continue
         exe, receipt = image(spec, name.startswith("original"))
         info = {field: receipt[field] for field in ("rust", "mode", "profile_sha256", "target",
             "cpu", "opt_level", "lto", "codegen_units", "overflow_checks", "features",

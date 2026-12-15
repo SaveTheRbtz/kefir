@@ -2,6 +2,7 @@
 import ctypes as ct
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -13,6 +14,34 @@ class ProcessTrace(unittest.TestCase):
         self.collect = module_from_spec(spec)
         with patch.object(ct, "WinDLL", create=True):
             spec.loader.exec_module(self.collect)
+
+    def test_only_grh_skips_the_fork(self):
+        runner = self.collect
+        with self.assertRaisesRegex(RuntimeError, "GRH"):
+            runner.measure("grh", [], None, True)
+        builds = {name: dict(key=name, manifest=name, revision=name)
+                  for name in ("original16", "current16", "current96")}
+
+        def measure(task, cases, exe, original, *, service):
+            self.assertEqual(original, exe == "original16")
+            if task == "grh":
+                return dict(status="timeout", limit_s=7200)
+            return dict(seconds=1, instructions=1, outcomes={}, mismatches=[])
+
+        with (TemporaryDirectory() as directory, patch.object(runner, "HERE", Path(directory)),
+              patch.dict(runner.os.environ, {}, clear=True), patch("builtins.print"),
+              patch.object(runner, "room", return_value=128 << 30),
+              patch.object(runner, "image", side_effect=lambda spec, _: (spec["key"], {"sha256": "x"})),
+              patch.object(runner, "inputs", return_value=([], "hash")),
+              patch.object(runner, "measure", side_effect=measure) as run):
+            runner.save(runner.HERE / "revs.json", builds)
+            runner.main()
+            runner.main()  # Resuming must also respect the timeout.
+            pair = ["current16", "original16"]
+            order = pair + pair[::-1] + pair[::-1] + pair
+            self.assertEqual([(c.args[0], c.args[2]) for c in run.call_args_list],
+                             [(task, name) for task in ("ns", "arena") for name in order]
+                             + [("grh", "current96")])
 
     def test_cumulative_cpu_and_reads(self):
         def times(handle, *fields):
