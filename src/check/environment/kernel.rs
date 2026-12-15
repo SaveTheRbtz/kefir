@@ -493,6 +493,61 @@ const _: () = assert!(
                 as u64
 );
 
+// Inference records must distinguish checked terms from types obtained
+// without checking the term. EnvNode::UNTYPED bounds all allocated value
+// IDs. Only borrow bit 31 when it cannot be part of an ID. Wider profiles
+// (including 96 GiB) put the flag in its own word.
+const INFERENCE_WORDS: usize = 1 + (EnvNode::UNTYPED > 1 << 31) as usize;
+
+#[derive(Clone, Copy)]
+struct Inferred([u32; INFERENCE_WORDS]);
+
+impl Inferred {
+    const CHECKED: u32 = 1 << 31;
+
+    #[inline]
+    fn new(id: u32, checked: bool) -> Self {
+        debug_assert!(id < EnvNode::UNTYPED);
+        let mut words = [0; INFERENCE_WORDS];
+        words[0] = id;
+        if checked {
+            words[INFERENCE_WORDS - 1] |= Self::CHECKED;
+        }
+        Self(words)
+    }
+
+    #[inline]
+    fn checked(self) -> bool {
+        self.0[INFERENCE_WORDS - 1] & Self::CHECKED != 0
+    }
+
+    #[inline]
+    fn id(self) -> u32 {
+        if INFERENCE_WORDS == 1 {
+            self.0[0] & !Self::CHECKED
+        } else {
+            self.0[0]
+        }
+    }
+}
+
+#[test]
+fn inference_status_is_independent_of_the_entire_value_range() {
+    for id in [
+        0,
+        EnvNode::UNTYPED - 1,
+        Inferred::CHECKED - 1,
+        Inferred::CHECKED,
+    ] {
+        if id < EnvNode::UNTYPED {
+            for checked in [false, true] {
+                let cached = Inferred::new(id, checked);
+                assert_eq!((cached.id(), cached.checked()), (id, checked));
+            }
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Rec<'e> {
     family: u32,
@@ -624,7 +679,7 @@ struct Arena {
     clo_index: Lossy<(u32, u32, u32, u32, u32, u32), u32>,
     env_index: NodeIndex,
     env_lossy: Lossy<EnvKey, u32>,
-    infer_cache: Map<(u32, u32, u32), (u32, bool)>,
+    infer_cache: Map<(u32, u32, u32), Inferred>,
     eq_ok: Lossy<(u32, u32), ()>,
     val_index: Lossy<(u32, u32, u32, u32, u32), u32>,
     cell_index: Lossy<SequenceKey, u32>,
@@ -734,7 +789,7 @@ pub(crate) struct Kernel<'e, 'w, 'rows> {
     source_judgments: Option<&'w mut SourceJudgments>,
     /// Exact: DAG-shared subterms must be checked once (losing an entry can
     /// make checking exponential), so this one is not lossy.
-    infer_cache: Map<(u32, u32, u32), (u32, bool)>,
+    infer_cache: Map<(u32, u32, u32), Inferred>,
     const_type: Map<(u32, u32), u32>,
     const_body: Map<(u32, u32), u32>,
     /// Arguments a definition ignores (see `absent_args`), by constant.
@@ -1044,7 +1099,7 @@ impl<'e, 'w, 'rows> Kernel<'e, 'w, 'rows> {
             return Ok(true);
         };
         self.b.charge_work(scan)?;
-        let checked = self.infer_cache.values().filter(|(_, ok)| *ok).count();
+        let checked = self.infer_cache.values().filter(|t| t.checked()).count();
         if checked <= previous {
             return Ok(true);
         }
@@ -1857,6 +1912,7 @@ crate::resource::charged::charged! {
     ((u64, [u32; 16]), u32) => 80,
     ((u32, u32), u32) => 12,
     ((u32, u32, u32), (u32, bool)) => 20,
+    ((u32, u32, u32), Inferred) => 12 + 4 * INFERENCE_WORDS,
     ((u32, u32, u32), u32) => 16,
     EnvNode => 12,
     Cell => 16,

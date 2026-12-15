@@ -178,11 +178,11 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         let node = self.exprs.get(e, self.b)?;
         let env_key = self.inference_scope(node, env)?;
         let key = (e.slot(), env_key, li);
-        if let Some(&(t, checked)) = self.infer_cache.get(&key)
-            && (checked || !check)
+        if let Some(t) = self.infer_cache.get(&key)
+            && (t.checked() || !check)
         {
             cache_event!(InferCache, lookup(true));
-            return Ok(t);
+            return Ok(t.id());
         }
         cache_event!(InferCache, lookup(false));
         self.infer_miss(e, env, li, check, node, key)
@@ -429,7 +429,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                         &mut self.reserved,
                         &mut self.infer_cache,
                         key,
-                        (v, true),
+                        Inferred::new(v, true),
                     )?;
                     return Ok(v);
                 }
@@ -473,7 +473,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             &mut self.reserved,
             &mut self.infer_cache,
             key,
-            (t, check),
+            Inferred::new(t, check),
         )?;
         Ok(t)
     }
@@ -1055,7 +1055,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                 let key = (e.slot(), if loose == 0 { 0 } else { env }, 0);
                 // A lambda already checked in this environment (DAG sharing)
                 // only needs its recorded type compared with this one.
-                let seen = matches!(self.infer_cache.get(&key), Some(&(_, true)));
+                let seen = self.infer_cache.get(&key).is_some_and(|t| t.checked());
                 cache_event!(InferCache, lookup(seen));
                 let w = self.whnf(ty)?;
                 if !seen
@@ -1100,7 +1100,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                         &mut self.reserved,
                         &mut self.infer_cache,
                         key,
-                        (lt, true),
+                        Inferred::new(lt, true),
                     )?;
                     return Ok(());
                 }

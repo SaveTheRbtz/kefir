@@ -25,7 +25,7 @@ struct Owned {
     clo_index: Lossy<(u32, u32, u32, u32, u32, u32), u32>,
     env_index: NodeIndex,
     env_lossy: Lossy<EnvKey, u32>,
-    infer_cache: Map<(u32, u32, u32), (u32, bool)>,
+    infer_cache: Map<(u32, u32, u32), Inferred>,
     const_type: Map<(u32, u32), u32>,
     const_body: Map<(u32, u32), u32>,
     absent: Map<u32, u64>,
@@ -279,6 +279,31 @@ where
     release(k, bytes as u64)
 }
 
+// Keep the graph retention policy independent of how the inference
+// result is packed. Price a full ID and checked flag on every profile.
+// Only the handoff estimate includes this difference. Real allocations,
+// releases and the snapshot reservation always use the stored layout.
+fn inference_padding(len: usize) -> u64 {
+    if len == 0 {
+        return 0;
+    }
+    let capacity = logical(len);
+    let separate = map_bytes::<(u32, u32, u32), (u32, bool)>(capacity);
+    let stored = map_bytes::<(u32, u32, u32), Inferred>(capacity);
+    (separate - stored) as u64
+}
+
+#[test]
+fn inference_retention_weight_tracks_capacity_across_profiles() {
+    assert_eq!(inference_padding(0), 0);
+    for len in [1, 4, 5, 8, 9, 4096, 4097] {
+        let capacity = logical(len);
+        let stored = map_bytes::<(u32, u32, u32), Inferred>(capacity);
+        let separate = map_bytes::<(u32, u32, u32), (u32, bool)>(capacity);
+        assert_eq!(stored as u64 + inference_padding(len), separate as u64);
+    }
+}
+
 impl Retention {
     pub(in crate::check::environment) fn has_published_graph(&self) -> bool {
         self.graph.published
@@ -443,6 +468,7 @@ impl GraphRetention {
         let replacement = k.memo.slots.len() as u64 * 2 * Exact::SLOT as u64;
         let footprint = k
             .reserved
+            .saturating_add(inference_padding(k.infer_cache.len()))
             .saturating_add(replacement)
             .saturating_add(level_bytes)
             .saturating_add(crate::resource::charged::bytes::<Snapshot>() as u64);

@@ -44,7 +44,10 @@ impl Machine<'_, '_, '_, '_> {
         let env = if node.loose_range() == 0 { 0 } else { env };
         let original = Argument::Original(expr, env);
         let key = (expr.slot(), self.k.inference_scope(node, env)?, 0);
-        if let Some(&(ty, true)) = self.k.infer_cache.get(&key) {
+        if let Some(t) = self.k.infer_cache.get(&key)
+            && t.checked()
+        {
+            let ty = t.id();
             cache_event!(InferCache, lookup(true));
             self.require_type(ty, expected)?;
             return Ok((ty, original));
@@ -161,7 +164,7 @@ impl Machine<'_, '_, '_, '_> {
             &mut self.k.reserved,
             &mut self.k.infer_cache,
             key,
-            (ty, true)
+            Inferred::new(ty, true)
         )?;
         self.require_type(ty, compare)?;
         Ok((ty, original))

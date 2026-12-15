@@ -506,7 +506,7 @@ mod tests {
         let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
         k.init().unwrap();
         k.steps = MAX_STEPS + 1;
-        k.infer_cache.insert((0, 0, 0), (0, true));
+        k.infer_cache.insert((0, 0, 0), Inferred::new(0, true));
         assert!(k.exhausted().unwrap(), "a frozen worker must yield");
         k.checked_at_review = Some(0);
         let work = k.b.snapshot().work_charged;
@@ -519,12 +519,12 @@ mod tests {
         assert!(!k.exhausted().unwrap());
         let previous_deadline = k.deadline;
         k.steps = k.deadline + 1;
-        k.infer_cache.insert((1, 0, 0), (0, false));
+        k.infer_cache.insert((1, 0, 0), Inferred::new(0, false));
         assert!(
             k.exhausted().unwrap(),
             "an unchecked type earns no extension"
         );
-        k.infer_cache.insert((1, 0, 0), (0, true));
+        k.infer_cache.insert((1, 0, 0), Inferred::new(0, true));
         assert!(!k.exhausted().unwrap());
         assert_eq!(k.deadline - k.steps, previous_deadline);
         k.steps += MAX_STEPS + 1;
