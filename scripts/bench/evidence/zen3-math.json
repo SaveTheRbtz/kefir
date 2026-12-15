@@ -59,6 +59,7 @@
     "ArtinCAT0": "fc7b3478a76f7ff440b1e427a0d4ac511cd4349db7303e501d408e7296365532",
     "BackwardIntertwiners": "79bae2b8a43cf2da46b4daa90ffacab9ceb6efc178fd35c2cd633ad236e1b224",
     "BalancedBoxRouting": "b37677bde3ea9da6d80d923bbb94c5dee9205bf6897ca0f538310d8a13d847db",
+    "BalancedThreeStack": "bb16e307f513b72eac5203a251c02b2735714518f0d2483cd3290ca968e300db",
     "BarnetteHamiltonian": "d4bd22c6f46a2b898d6ed5ef7beced864c7b3629aedc00276a9df22959f2e2b0",
     "BogomolovPopInjectivity": "5ee1785b216ee99daa3c66c9121790410cea0e29735d694852912ae5a955ee04",
     "BoundedTreePotentials": "f645454f2993854df311ef0b5f2e599d6bdd7152feb846b8a1a45008d0c3c3ea",
@@ -96,6 +97,7 @@
     "ExtendedRiemannHypothesis": "496f3f5c8d6c1e6eabbbbdccc66b1eeece90d519477a00db25fe74515adb46ea",
     "FiniteCircle": "d2dbb643e5b8cba69c03174666b17e50da4e26b2c969e22e5093abb98f521b4b",
     "FiniteCongruenceGraph": "3cb238eba31343758a95bc44011a9168e5b17840d49bcfc45eb8862242bc4013",
+    "ForcedNavierStokesComputation": "bb16e307f513b72eac5203a251c02b2735714518f0d2483cd3290ca968e300db",
     "ForestSpace": "a99322d2df33414b8f55c51fda9bb3c447e1cedb3385bf9db0e5fa03c45c56a1",
     "FormulaHitting": "6c9ae990de7face94b28e99c3b7db2a9b65f0c0b59adbaf3d25e8d987b470393",
     "FourExponentials": "c6f576896a96c802a19c76ddf4357753ec233faff2b315e798f239bd3f0dcc53",
@@ -200,6 +202,7 @@
     "ArtinCAT0": 156450755,
     "BackwardIntertwiners": 452438864,
     "BalancedBoxRouting": 300067746,
+    "BalancedThreeStack": 345704211,
     "BarnetteHamiltonian": 261307541,
     "BogomolovPopInjectivity": 306265541,
     "BoundedTreePotentials": 229321099,
@@ -237,6 +240,7 @@
     "ExtendedRiemannHypothesis": 1409299652,
     "FiniteCircle": 308982093,
     "FiniteCongruenceGraph": 11370451,
+    "ForcedNavierStokesComputation": 345704211,
     "ForestSpace": 267518564,
     "FormulaHitting": 122618779,
     "FourExponentials": 1426326755,
@@ -1137,6 +1141,125 @@
       "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
       "config": "ComparatorChallenges/BalancedBoxRouting.json",
       "size": 300067746,
+      "export": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": false,
+        "config_sha256": "4acebed8c9330435c137c02e823a53b1dd62f1dc6ffa71aa67fee779802cf399",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    {
+      "utc": "2026-12-15T17:44:44.974726+00:00",
+      "seconds": 10.694906199991237,
+      "peak": 176250880,
+      "sampled_peak": 157126656,
+      "median": 91516928.0,
+      "samples": 214,
+      "period": 0.05,
+      "max_gap": 0.0640205999952741,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms"
+      ],
+      "resource_profile": "sha256:071e4734f38fcfc62fa4b35684892a3b7f0289453ea88a149c481f8409a05ecc",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "49552",
+        "accounting": {
+          "input_bytes": "345704211",
+          "records": "6399627",
+          "work_charged": "1223948358",
+          "peak_live_capacity_bytes": "235054833"
+        }
+      },
+      "mismatches": [],
+      "instructions": 77266216293,
+      "switches": 18,
+      "threads": 5,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "BalancedThreeStack",
+      "input": "bb16e307f513b72eac5203a251c02b2735714518f0d2483cd3290ca968e300db",
+      "budget": 16,
+      "block": 0,
+      "revision": "1f97d53babb48aca46f3d17bd309da23c978d17e",
+      "binary": "3A9EA3C540BB965A59BE6E0AC93A06E2D9BB7041613BBBB202AC06D425817206",
+      "source": "77a893635d4a7b9486f5815debc6c8aca66f910746f710ec43af057f93eb60fb",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/BalancedThreeStack.json",
+      "size": 345704211,
+      "export": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": false,
+        "config_sha256": "4acebed8c9330435c137c02e823a53b1dd62f1dc6ffa71aa67fee779802cf399",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    {
+      "utc": "2026-12-15T17:44:55.726590+00:00",
+      "seconds": 1.4657132999855094,
+      "peak": 1817575424,
+      "sampled_peak": 1803730944,
+      "median": 156082176.0,
+      "samples": 30,
+      "period": 0.05,
+      "max_gap": 0.06500550001510419,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--single-pass"
+      ],
+      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "49552",
+        "accounting": {
+          "input_bytes": "345704211",
+          "records": "6399627",
+          "work_charged": "964664173",
+          "peak_live_capacity_bytes": "2566087289"
+        }
+      },
+      "mismatches": [],
+      "instructions": 39188459176,
+      "switches": 6194,
+      "threads": 29,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "BalancedThreeStack",
+      "input": "bb16e307f513b72eac5203a251c02b2735714518f0d2483cd3290ca968e300db",
+      "budget": 16,
+      "block": 0,
+      "revision": "0d6f6db47aae8e2c0563baeb70cf03c000e8a647",
+      "binary": "1BF0D42C66705B4C2ED459B943770EC77923B09D26520435A4FDE53C40E43AEB",
+      "source": "907dbe8c9d2abff0eb243dfbd3a51a012adc3e3770b45921818150c985ae5251",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/BalancedThreeStack.json",
+      "size": 345704211,
       "export": {
         "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
         "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
@@ -5974,6 +6097,125 @@
       "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
       "config": "ComparatorChallenges/FiniteCongruenceGraph.json",
       "size": 11370451,
+      "export": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": false,
+        "config_sha256": "4acebed8c9330435c137c02e823a53b1dd62f1dc6ffa71aa67fee779802cf399",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    {
+      "utc": "2026-12-15T17:45:23.626290+00:00",
+      "seconds": 10.664447899995139,
+      "peak": 177209344,
+      "sampled_peak": 149794816,
+      "median": 91904000.0,
+      "samples": 214,
+      "period": 0.05,
+      "max_gap": 0.06306590000167489,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms"
+      ],
+      "resource_profile": "sha256:071e4734f38fcfc62fa4b35684892a3b7f0289453ea88a149c481f8409a05ecc",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "49552",
+        "accounting": {
+          "input_bytes": "345704211",
+          "records": "6399627",
+          "work_charged": "1223948358",
+          "peak_live_capacity_bytes": "235054833"
+        }
+      },
+      "mismatches": [],
+      "instructions": 77304252608,
+      "switches": 19,
+      "threads": 5,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "ForcedNavierStokesComputation",
+      "input": "bb16e307f513b72eac5203a251c02b2735714518f0d2483cd3290ca968e300db",
+      "budget": 16,
+      "block": 0,
+      "revision": "1f97d53babb48aca46f3d17bd309da23c978d17e",
+      "binary": "3A9EA3C540BB965A59BE6E0AC93A06E2D9BB7041613BBBB202AC06D425817206",
+      "source": "77a893635d4a7b9486f5815debc6c8aca66f910746f710ec43af057f93eb60fb",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/ForcedNavierStokesComputation.json",
+      "size": 345704211,
+      "export": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": false,
+        "config_sha256": "4acebed8c9330435c137c02e823a53b1dd62f1dc6ffa71aa67fee779802cf399",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    {
+      "utc": "2026-12-15T17:45:22.060969+00:00",
+      "seconds": 1.509553900017636,
+      "peak": 1856700416,
+      "sampled_peak": 1816424448,
+      "median": 226244608.0,
+      "samples": 30,
+      "period": 0.05,
+      "max_gap": 0.06297790000098757,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--single-pass"
+      ],
+      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "49552",
+        "accounting": {
+          "input_bytes": "345704211",
+          "records": "6399627",
+          "work_charged": "964664173",
+          "peak_live_capacity_bytes": "2566087289"
+        }
+      },
+      "mismatches": [],
+      "instructions": 39182597503,
+      "switches": 6422,
+      "threads": 29,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "ForcedNavierStokesComputation",
+      "input": "bb16e307f513b72eac5203a251c02b2735714518f0d2483cd3290ca968e300db",
+      "budget": 16,
+      "block": 0,
+      "revision": "0d6f6db47aae8e2c0563baeb70cf03c000e8a647",
+      "binary": "1BF0D42C66705B4C2ED459B943770EC77923B09D26520435A4FDE53C40E43AEB",
+      "source": "907dbe8c9d2abff0eb243dfbd3a51a012adc3e3770b45921818150c985ae5251",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/ForcedNavierStokesComputation.json",
+      "size": 345704211,
       "export": {
         "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
         "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
