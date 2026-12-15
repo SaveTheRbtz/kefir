@@ -265,6 +265,41 @@ The [one-hour attempt](https://github.com/SaveTheRbtz/kefir/blob/94a315f28af7042
 
 The process used 2.75 of 24 logical CPUs on average between the first and last readings. Its OS peak through the last sample was 57.49 GiB. The last **39.5 minutes observed** averaged 0.999 logical CPUs. There is no declaration identifier in the production samples. The earlier diagnostic helps choose which proofs to isolate, but cannot name the last proof in this run. Narrower teams remove redundant work on selected inputs. A follow-up trace needs to distinguish a lack of independent work from work that is ready but undispatched.
 
+### What did the second hour show?
+
+The fresh 96 GiB [run at `0d6f6db`](evidence/zen3.json) reached the
+**two-hour timeout**. It used 1.86 logical CPUs on average.
+Intervals averaging at most 1.1 CPUs covered 6,654 of
+7,199 observed seconds. Only 197 seconds averaged at least
+22.8 CPUs (95% of 24). This is one censored run. There is no confidence
+interval, completed verdict or instruction count.
+
+| Seconds from first sample | Mean logical CPUs | Working set at endpoints (GiB) | Additional process reads (GiB) |
+| ---: | ---: | ---: | ---: |
+| 0–92 | 1.181 | 0.19 → 19.52 | 56.910 |
+| 92–292 | 23.377 | 19.52 → 20.50 | 0.000 |
+| 292–1,173 | 2.959 | 20.50 → 19.17 | 0.000 |
+| 1,173–4,838 | 0.999 | 19.17 → 67.98 | 0.000 |
+| 4,838–4,841 | 0.977 | 67.98 → 0.23 | 0.014 |
+| 4,841–7,199 | 0.997 | 0.23 → 11.92 | 28.370 |
+
+The process read counter reached precisely the input length
+(61,570,595,788 bytes) at 92 s and stayed there through 4,840 s.
+The working set fell from 67.98 GiB to 0.23 GiB in three seconds.
+By the final sample the read counter exceeded one input length by 28.38 GiB.
+This matches [the serial restart path](../../src/run.rs) after an
+inconclusive parallel check. A single-pass parallel check may rewind on
+failure. The process samples cannot identify the failing declaration,
+the reason for restarting or which file supplied each read.
+
+[External samples](evidence/grh-service.csv) use the same production
+image as the timeout. Poll working set every 50 ms. Every twentieth poll,
+record the monotonic timestamp, process kernel plus user time and read
+transfer bytes. Divide CPU time differences by actual elapsed time.
+The file sums these intervals in groups of up to 60, splitting at the
+transitions above. Threshold durations overlap. The largest one-second sample
+was 71.06 GiB. The OS peak and managed charge remain unknown.
+
 ### Can two expensive declarations proceed together?
 
 In the [diagnostic](evidence/repair-spans.csv), repairs of 962,302 and 962,301 were consecutive and serial. The first interval lasted 26.88 s and the second 29.21 s. Both declarations occur in the **same** original strict dependency closure ending at 962,302, along with 962,288. These checks can proceed concurrently once their immutable inputs are available. They need their own original environments and their own proof obligations even when one declaration depends on the other.
