@@ -128,6 +128,7 @@
     "LogBrunnMinkowski": "e3262ea1eec00fcc9c5e6b0aee99c8f92cb867970e8c532f826207aafe5b8dc7",
     "LogKodairaFiberNegative": "cb782d925373a2d3ae1baa328f1d139bcb542413a4c2e402a6e9f25da8ca6245",
     "LogspaceEquality": "4682c9cdf738bfc7c0b83860223451c480c5d53d77d12158254670c6930beaaf",
+    "MatrixRemoval": "3326529e904745f749c9567b5a4d9c10868d36a24df82b7cf9d70c498682d66c",
     "MetricEntropyDuality": "8c006ad8ba9317fc8283c77a0fbb5bd2d6253e75d9860de2c7a7fc49a81bf965",
     "MidpointLenses": "e9bae2c919b3b558de49d2ffd780900a36ab3d491ac49be3e90647e106fd82d3",
     "MinimalFourTermException": "3409ade6cf311d027b3e8dc30cf68ace6d9b7cf75837633b1c4947feff8fb679",
@@ -271,6 +272,7 @@
     "LogBrunnMinkowski": 680382013,
     "LogKodairaFiberNegative": 489609684,
     "LogspaceEquality": 440582043,
+    "MatrixRemoval": 88529183,
     "MetricEntropyDuality": 116477195,
     "MidpointLenses": 219652429,
     "MinimalFourTermException": 1085715719,
@@ -9740,6 +9742,125 @@
       "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
       "config": "ComparatorChallenges/LogspaceEquality.json",
       "size": 440582043,
+      "export": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": false,
+        "config_sha256": "4acebed8c9330435c137c02e823a53b1dd62f1dc6ffa71aa67fee779802cf399",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    {
+      "utc": "2026-12-15T17:52:17.081232+00:00",
+      "seconds": 2.963821800018195,
+      "peak": 229703680,
+      "sampled_peak": 220987392,
+      "median": 40636416.0,
+      "samples": 60,
+      "period": 0.05,
+      "max_gap": 0.06304959999397397,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms"
+      ],
+      "resource_profile": "sha256:071e4734f38fcfc62fa4b35684892a3b7f0289453ea88a149c481f8409a05ecc",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "18331",
+        "accounting": {
+          "input_bytes": "88529183",
+          "records": "1657960",
+          "work_charged": "294966279",
+          "peak_live_capacity_bytes": "263275641"
+        }
+      },
+      "mismatches": [],
+      "instructions": 21355315738,
+      "switches": 17,
+      "threads": 5,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "MatrixRemoval",
+      "input": "3326529e904745f749c9567b5a4d9c10868d36a24df82b7cf9d70c498682d66c",
+      "budget": 16,
+      "block": 0,
+      "revision": "1f97d53babb48aca46f3d17bd309da23c978d17e",
+      "binary": "3A9EA3C540BB965A59BE6E0AC93A06E2D9BB7041613BBBB202AC06D425817206",
+      "source": "77a893635d4a7b9486f5815debc6c8aca66f910746f710ec43af057f93eb60fb",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/MatrixRemoval.json",
+      "size": 88529183,
+      "export": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": false,
+        "config_sha256": "4acebed8c9330435c137c02e823a53b1dd62f1dc6ffa71aa67fee779802cf399",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    {
+      "utc": "2026-12-15T17:52:20.100666+00:00",
+      "seconds": 0.7347528999962378,
+      "peak": 508624896,
+      "sampled_peak": 415780864,
+      "median": 150274048,
+      "samples": 15,
+      "period": 0.05,
+      "max_gap": 0.06292549998033792,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--single-pass"
+      ],
+      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "18331",
+        "accounting": {
+          "input_bytes": "88529183",
+          "records": "1657960",
+          "work_charged": "284459902",
+          "peak_live_capacity_bytes": "974676142"
+        }
+      },
+      "mismatches": [],
+      "instructions": 12879328692,
+      "switches": 4167,
+      "threads": 29,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "MatrixRemoval",
+      "input": "3326529e904745f749c9567b5a4d9c10868d36a24df82b7cf9d70c498682d66c",
+      "budget": 16,
+      "block": 0,
+      "revision": "0d6f6db47aae8e2c0563baeb70cf03c000e8a647",
+      "binary": "1BF0D42C66705B4C2ED459B943770EC77923B09D26520435A4FDE53C40E43AEB",
+      "source": "907dbe8c9d2abff0eb243dfbd3a51a012adc3e3770b45921818150c985ae5251",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/MatrixRemoval.json",
+      "size": 88529183,
       "export": {
         "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
         "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
