@@ -28,10 +28,10 @@ Ryzen 9 5900X on Windows, PGO and fat LTO. Each workload lists fork `1f97d53` th
 | abc | 0d6f6db | accept | 4 | 3.8 ± 0.1 | 0.107 ± <0.001 | 3.43 ± 0.01 | 0.55 ± 0.06 |
 | Schanuel | 1f97d53 | accept | 4 | 72.7 ± 1.0 | 0.535 ± <0.001 | 1.11 ± <0.01 | 0.34 ± <0.01 |
 | Schanuel | 0d6f6db | accept | 4 | 8.8 ± 0.1 | 0.255 ± <0.001 | 6.83 ± 0.15 | 1.33 ± 0.06 |
-| Other math | 1f97d53 | 83/87 accepted | 1 | 23.3 | 0.172 | 0.34 | 0.13 |
-| Other math | 0d6f6db | 83/87 accepted | 1 | 3.0 | 0.084 | 2.54 | 0.45 |
+| Other math | 1f97d53 | 87/91 accepted | 1 | 22.7 | 0.168 | 0.33 | 0.13 |
+| Other math | 0d6f6db | 87/91 accepted | 1 | 3.0 | 0.082 | 2.50 | 0.44 |
 
-[OpenAI math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) includes ERH, classical abc and Schanuel. Both builds have checked 87 of the 453 other exports. Other math gives per-export means over the 83 accepted by both. Runs count complete passes over that subset. [Results](scripts/bench/evidence/zen3-math.json)
+[OpenAI math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) includes ERH, classical abc and Schanuel. Both builds have checked 91 of the 453 other exports. Other math gives per-export means over the 87 accepted by both. Runs count complete passes over that subset. [Results](scripts/bench/evidence/zen3-math.json)
 
 GRH gets 96 GiB and a two-hour timeout for new checks. All other budgets are 16 GiB. Medians and the Arena peak use 50 ms working-set samples. Single exports use OS peaks. Instructions include system work during checker time slices. Declines measure time to refusal. Timeouts give lower bounds. One run has no interval. [Method](scripts/bench/README.md#zen-3-comparison) · [Runs](scripts/bench/evidence/zen3.json)
 <!-- zen3:end -->
