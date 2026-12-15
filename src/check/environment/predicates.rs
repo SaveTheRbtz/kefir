@@ -376,8 +376,9 @@ impl Environment<'_> {
         Ok(Some(equality))
     }
 
-    /// Same-owner committed arithmetic authority. No signature/auxiliary phase
-    /// or generated declaration can query or mint these original referents.
+    /// During inductive formation only an earlier, committed definition from
+    /// the exact Nat arithmetic manifest can reduce. The staged signatures
+    /// themselves supply no computation.
     pub(crate) fn natural_arithmetic_kind(
         &self,
         site: &ConstantUse<'_>,
@@ -386,12 +387,9 @@ impl Environment<'_> {
         budget: &mut Budget,
     ) -> Result<Option<crate::check::natural::Operation>, UseError> {
         use crate::check::natural::Operation;
-        if site.formation.is_some() {
-            return Ok(None);
-        }
-        self.check_visibility(site.before, None)?;
-        let division = self.certified_division_slot(site.before, None)?;
-        let modulus = self.certified_modulus_slot(site.before, None)?;
+        self.check_visibility(site.before, site.formation)?;
+        let division = self.certified_division_slot(site.before, site.formation)?;
+        let modulus = self.certified_modulus_slot(site.before, site.formation)?;
         if self.predicates.0[6..10] == [0; 4]
             && division.is_none()
             && modulus.is_none()
@@ -407,6 +405,15 @@ impl Environment<'_> {
         let old = self.predicates.0[6..10]
             .iter()
             .position(|&slot| slot == encoded);
+        if site.formation.is_some()
+            && (old.is_none()
+                || self.stage.is_some_and(|stage| stage.auxiliary.is_some())
+                || self
+                    .natural_type_slot(site.before, site.formation, site.expression_end, budget)?
+                    .is_none())
+        {
+            return Ok(None);
+        }
         let operation = old
             .map(|index| {
                 [
@@ -534,4 +541,108 @@ impl Environment<'_> {
         }
         Ok(Some(NameId(name)))
     }
+}
+
+#[test]
+fn inductive_arithmetic_reads_only_an_earlier_certificate_in_the_live_scope() {
+    use crate::check::natural::Operation;
+    use crate::syntax::levels::LevelId;
+
+    // Storage test. Supply the two certificates directly so this tests the
+    // consumer independently of the prelude matcher that issues them.
+    let mut b = Budget::new();
+    let mut names = Names::new(&mut b).unwrap();
+    let levels = Levels::new(&mut b).unwrap();
+    let [add, family] = ["add", "Family"].map(|s| {
+        names
+            .append(NameId::ANONYMOUS, Component::String(s), &mut b)
+            .unwrap()
+    });
+    let mut expressions = Expressions::default();
+    let ty = expressions
+        .append(ExprKind::Sort(LevelId::ZERO), &levels, &names, &mut b)
+        .unwrap();
+    let mut env = Environment::default();
+    env.publish_validated(
+        &Request {
+            kind: Kind::Definition,
+            name: add,
+            parameters: &[],
+            ty,
+            value: Some(ty),
+            all: &[add],
+            safety: Safety::Safe,
+            hint: None,
+        },
+        &names,
+        &mut b,
+    )
+    .unwrap();
+    env.natural.0[0] = env.committed;
+    env.natural.0[4] = ty.slot();
+    env.predicates.0[6] = env.committed;
+
+    let group = [family];
+    let signature = || SignatureInput {
+        kind: SignatureKind::Inductive,
+        name: family,
+        parameters: &[],
+        ty,
+        all: &group,
+    };
+    let site = |phase: Formation, name| ConstantUse {
+        name,
+        arguments: &[],
+        parameters: &[],
+        before: phase.before(),
+        formation: Some(phase),
+        mode: constant_use::Mode::Safe,
+        expression_end: expressions.len(),
+        level_end: levels.len(),
+    };
+    let query = |env: &Environment<'_>, use_site: ConstantUse<'_>, budget: &mut Budget| {
+        env.natural_arithmetic_kind(&use_site, &levels, &names, budget)
+    };
+    let checkpoint = env.signature_stage_checkpoint().unwrap();
+    let aux = env
+        .begin_auxiliary_stage(
+            expressions.len(),
+            levels.len(),
+            &expressions,
+            &levels,
+            &mut b,
+        )
+        .unwrap();
+    let aux = env
+        .stage_signature(aux, signature(), &names, &mut b)
+        .unwrap();
+    assert_eq!(query(&env, site(aux, add), &mut b), Ok(None));
+    env.retire_signature_stage(checkpoint, aux, &names, &mut b)
+        .unwrap();
+
+    let empty = env
+        .begin_stage(expressions.len(), levels.len(), &mut b)
+        .unwrap();
+    assert_eq!(query(&env, site(empty, add), &mut b), Ok(None));
+    let live = env
+        .stage_signature(empty, signature(), &names, &mut b)
+        .unwrap();
+    let stale = Err(UseError::Resource(ResourceError::Invariant));
+    assert_eq!(aux.before(), live.before());
+    assert_eq!(query(&env, site(aux, add), &mut b), stale);
+    assert_eq!(query(&env, site(empty, add), &mut b), stale);
+    assert_eq!(
+        query(&env, site(live, add), &mut b),
+        Ok(Some(Operation::Add))
+    );
+    let mut invalid = site(live, add);
+    invalid.level_end += 1;
+    assert_eq!(query(&env, invalid, &mut b), stale);
+    let mut invalid = site(live, add);
+    invalid.expression_end += 1;
+    assert_eq!(query(&env, invalid, &mut b), stale);
+    // Even a slot match cannot promote a private signature.
+    env.predicates.0[6] = live.before() as u32;
+    assert_eq!(query(&env, site(live, family), &mut b), Ok(None));
+    assert_eq!(query(&env, site(live, add), &mut b), Ok(None));
 }

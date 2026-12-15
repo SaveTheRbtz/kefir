@@ -151,6 +151,20 @@ impl Environment<'_> {
         expressions: &Expressions,
         b: &mut Budget,
     ) -> Result<Option<ExprId>, ResourceError> {
+        self.natural_type_slot(before, formation, expression_end, b)?
+            .map(|slot| expressions.resolve_slot(slot, b))
+            .transpose()
+    }
+
+    /// Literal typing and arithmetic use the same committed Nat certificate.
+    /// A staged inductive may consume it but cannot supply it.
+    pub(super) fn natural_type_slot(
+        &self,
+        before: usize,
+        formation: Option<Formation>,
+        expression_end: usize,
+        b: &mut Budget,
+    ) -> Result<Option<u32>, ResourceError> {
         self.check_visibility(before, formation)?;
         b.charge_work(1)?;
         let certificate = self.natural;
@@ -180,7 +194,7 @@ impl Environment<'_> {
         }
         // Resolve only the retained original slot. In particular, neither the
         // current name index nor any staged declaration supplies this authority.
-        Ok(Some(expressions.resolve_slot(certificate.0[4], b)?))
+        Ok(Some(certificate.0[4]))
     }
 }
 
