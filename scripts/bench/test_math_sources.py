@@ -12,10 +12,26 @@ with patch.object(sys, "path", [str(Path(__file__).parent / "windows"), *sys.pat
     import math_cases
     import math_export
     import math_modules as modules
-    from math_prepare import AINTLIB, AINTLIB_TREE, Workspace, build_batches, checkout_aintlib
+    from math_prepare import (AINTLIB, AINTLIB_TREE, Workspace, build_batches, checkout_aintlib,
+                              restore_patch_bytes)
 
 
 class Sources(unittest.TestCase):
+    def test_lake_and_git_read_the_same_patch_even_in_a_crlf_checkout(self):
+        blob = b"GIT binary patch\nliteral 0\nHcmV?d00001\n"
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "example.patch"
+            path.write_bytes(blob.replace(b"\n", b"\r\n"))
+            restore_patch_bytes(path, blob)
+            self.assertEqual(path.read_bytes(), blob)
+            restore_patch_bytes(path, blob)
+            self.assertEqual(list(path.parent.iterdir()), [path])
+            for modified in (blob + b"more", blob.replace(b"\n", b"\r\n", 1)):
+                path.write_bytes(modified)
+                with self.assertRaises(ValueError):
+                    restore_patch_bytes(path, blob)
+                self.assertEqual(path.read_bytes(), modified)
+
     def test_queue_bounds_each_pending_build_and_skips_completed_pairs(self):
         # The measurement and download drivers require Windows and Python 3.14.
         with (patch.dict(sys.modules, {"collect": Mock(), "math_download": Mock()}),

@@ -19,6 +19,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+from tempfile import TemporaryDirectory
 import zipfile
 
 from math_cases import EXPORTER as EXPORT, LEAN, MATHLIB, REVISION as MATH
@@ -226,14 +227,16 @@ class Workspace:
             key = patch.name.removesuffix("-lean4341.patch")
             check(key in deps, key)
             cwd = self.packages / key  # also the repo root for lemmata/lean
-            # CRLF checkout conversion can corrupt Git binary patch headers.
+            # Lake checks the on-disk file again while loading the project.
             data = subprocess.check_output(["git", "cat-file", "blob", f"{MATH}:lean/patches/{patch.name}"],
                                            cwd=self.project, env=self.env)
-            reverse = ("git", "apply", "--reverse", "--check", "-")
-            if not self.run(cwd, *reverse, data=data, optional=True):
-                self.run(cwd, "git", "apply", "--check", "-", data=data)
-                self.run(cwd, "git", "apply", "-", data=data)
-            self.run(cwd, *reverse, data=data)
+            restore_patch_bytes(patch, data)
+            path = str(patch.resolve())
+            reverse = ("git", "apply", "--reverse", "--check", path)
+            if not self.run(cwd, *reverse, optional=True):
+                self.run(cwd, "git", "apply", "--check", path)
+                self.run(cwd, "git", "apply", path)
+            self.run(cwd, *reverse)
 
     def prepare(self):
         self.checkout()
@@ -305,6 +308,19 @@ class Workspace:
             artifact = self.project / ".lake/build/lib/lean" / (mod.replace(".", "/") + ".olean")
             check(artifact.is_file(), f"no artifact for {mod}")
             print("Built", mod, flush=True)
+
+
+def restore_patch_bytes(patch, blob):
+    """Undo only Git's LF-to-CRLF checkout of an authenticated patch."""
+    current = patch.read_bytes()
+    if current == blob:
+        return
+    check(not patch.is_symlink() and current == blob.replace(b"\n", b"\r\n"),
+          f"unexpected local changes in {patch}")
+    with TemporaryDirectory(dir=patch.parent) as tmp:
+        source = Path(tmp) / patch.name
+        source.write_bytes(blob)
+        source.replace(patch)
 
 
 def checkout_aintlib(git):

@@ -807,9 +807,10 @@ names instead of `--all` for a smaller batch.
 
 The pinned AINTLIB tree has an empty file named `2026-07-16T07:39:08Z`.
 Windows cannot create it. The runner verifies the tree without that file
-and leaves its deletion staged against the pinned commit. It reads the
-compatibility patches directly from the OpenAI commit so checkout line
-endings cannot alter a binary patch.
+and leaves its deletion staged against the pinned commit. Lake rechecks
+the compatibility patches on disk. The runner compares each patch with
+the pinned Git blob and reverses an exact LF-to-CRLF checkout conversion
+before Git or Lake reads it. Other local changes stop preparation.
 
 Lean parses the imports before the runner builds each solution module.
 The runner passes all targets from one configuration to the exporter,
