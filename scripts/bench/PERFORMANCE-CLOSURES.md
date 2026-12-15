@@ -132,6 +132,63 @@ The change in undelivered slots was −2.45 ± 4.87 billion. Those 95%
 Student intervals support a smaller share. The absolute saving remains
 uncertain.
 
+## Which changes helped on a fresh Arena check?
+
+**None of the eight changes showed a clear wall time improvement.**
+H had the lowest mean. Its paired interval spans 6.28% faster to 1.86%
+slower. F took 5.71% longer [2.55%, 8.97%]. The default stays unchanged.
+
+[Two Intel experiments](evidence/closure-variants.csv) tested
+changes to evaluation and recovery against the same standard binary A
+at `a5ab9f0`. Each block ran all 278 exports afresh on each binary.
+All 52 suite runs produced 162 accepts and 116 rejects.
+The two A rows give the controls for
+B–F and G–I respectively. Each comparison uses A from the same block.
+
+**Change the way an application passes its type to conversion.** Start
+with B, the [register evaluator](#comparing-heads-in-registers). C uses
+one loop for source arguments and substitutions during conversion. It
+retains the checked value and its intrinsic type together when the
+consumer needs both. D transports a judgment past unused binders after
+matching syntax and typed captures. E caches how a Pi type reads its
+arguments and repeats the reads affected by changed arguments. F lets
+comparison borrow both the producer's and the caller's substitutions
+before constructing graph nodes.
+
+**Change elimination or recovery in the standard worker.** G keeps a
+projection or recursor waiting for its constructor and evaluates just
+the selected result when possible. H gives unresolved declarations
+separate budgets and sums the work charged. I reuses a call
+across additional unused binders during long retries. H and I matched
+A's work and memory charges throughout Arena. Their effect on a long
+GRH retry remains unknown.
+
+| Full Arena | Wall (s) | Change (%) | User instructions (G) | Change (%) | Peak RSS (GiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| A · Standard | 146.14 ± 3.90 | — | 1647.226 ± 0.004 | — | 10.11 ± 0.21 |
+| B · Registers | 147.56 ± 4.92 | +0.96 [−3.83, +5.98] | 1698.309 ± 0.010 | +3.101 [+3.101, +3.102] | 10.59 ± 0.22 |
+| C · Shared binder loop | 147.79 ± 4.81 | +1.12 [−2.31, +4.67] | 1673.605 ± 0.006 | +1.601 [+1.601, +1.602] | 10.43 ± 0.22 |
+| D · Typing across extra binders | 147.81 ± 3.10 | +1.16 [−2.32, +4.76] | 1716.545 ± 0.006 | +4.208 [+4.208, +4.209] | 10.61 ± 0.23 |
+| E · Predecoded Pi domains | 148.50 ± 3.58 | +1.62 [−1.78, +5.14] | 1683.536 ± 0.011 | +2.204 [+2.204, +2.205] | 10.69 ± 0.22 |
+| F · Two borrowed frames | 154.45 ± 1.99 | +5.71 [+2.55, +8.97] | 1848.760 ± 0.006 | +12.235 [+12.235, +12.235] | 10.80 ± 0.30 |
+| A · Standard | 147.85 ± 7.51 | — | 1647.225 ± 0.008 | — | 10.08 ± 0.31 |
+| G · Constructor demand | 149.01 ± 5.73 | +0.80 [−2.31, +4.01] | 1657.544 ± 0.010 | +0.626 [+0.626, +0.627] | 10.00 ± 0.12 |
+| H · Concurrent retries | 144.41 ± 1.34 | −2.29 [−6.28, +1.86] | 1646.625 ± 0.012 | −0.036 [−0.038, −0.035] | 10.25 ± 0.34 |
+| I · Calls across binder shifts | 147.96 ± 9.24 | +0.06 [−2.19, +2.35] | 1646.639 ± 0.005 | −0.036 [−0.036, −0.035] | 9.90 ± 0.26 |
+
+Arithmetic means ± 95% Student intervals. The paired changes use log
+ratios and 95% intervals. See [measurement conditions](#conditions-and-uncertainty).
+The `registers` group balanced every position and ordered neighbor pair
+across six blocks. The `standard` group did the same across four.
+
+For the separate Init and Std tests, `vm` compares C and D to B in all
+six orders. The `compiled` and `dual` pairs compare E and F to B in four
+blocks each. On Std, C reduced instructions by 0.698% [0.695%, 0.701%]
+and E by 1.507% [1.504%, 1.510%] against B. On Arena both still used
+more instructions than A. C cut CPU time by 1.73% [1.27%, 2.18%] and
+L2 line fills by 7.60% [7.12%, 8.08%] against A. Its wall interval still
+includes both a gain and a loss.
+
 ## Register evaluator
 
 The [typing loop](../../src/check/environment/kernel/machine/typing.rs)
