@@ -16,6 +16,31 @@ with patch.object(sys, "path", [str(Path(__file__).parent / "windows"), *sys.pat
 
 
 class Sources(unittest.TestCase):
+    def test_queue_bounds_each_pending_build_and_skips_completed_pairs(self):
+        # The measurement and download drivers require Windows and Python 3.14.
+        with (patch.dict(sys.modules, {"collect": Mock(), "math_download": Mock()}),
+              patch.object(sys, "path", [str(Path(__file__).parent / "windows"), *sys.path])):
+            import math_suite as suite
+
+        jobs = {name: dict(solution_module=f"OAI.{name}", config=f"ComparatorChallenges/{name}.json")
+                for name in ("A", "B", "C")}
+        graph = {job["solution_module"]: set() for job in jobs.values()}
+        with (TemporaryDirectory() as root,
+              patch.object(suite, "HERE", Path(root)),
+              patch.object(suite, "complete", side_effect=lambda name, *_: name == "B"),
+              patch("math_prepare.Workspace") as factory,
+              patch.object(modules, "parse_graph", return_value=(graph, graph)),
+              patch.object(modules, "retire", return_value={}),
+              patch.object(math_export, "solution") as export,
+              patch.object(suite, "check") as check,
+              patch("builtins.print")):
+            export.return_value.__enter__.return_value = ("path", "sha", "source")
+            suite.generated(jobs, {}, mathlib_only=True, batch_size=4)
+        calls = factory.return_value.build.call_args_list
+        self.assertCountEqual([c.args[0] for c in calls], [["A.json"], ["C.json"]])
+        self.assertTrue(all(c.kwargs == {"batch_size": 4} for c in calls))
+        self.assertEqual(check.call_count, 2)
+
     def test_windows_aintlib_checkout_keeps_the_pin_and_checks_the_filtered_tree(self):
         marker = "100644 blob e69de29bb2d1d6434b8b29ae775ad8c2e48c5391\t2026-07-16T07:39:08Z\0"
         other = "100644 blob " + "1" * 40 + "\tSource.lean\0"

@@ -79,7 +79,7 @@ def complete(name, job, published, builds, blocks):
     return True
 
 
-def generated(jobs, builds, *, full=False, first=False, mathlib_only=False):
+def generated(jobs, builds, *, full=False, first=False, mathlib_only=False, batch_size=None):
     """Build one module at a time, with exports scoped to a single configuration."""
     from math_prepare import Workspace
     from math_export import solution
@@ -107,7 +107,8 @@ def generated(jobs, builds, *, full=False, first=False, mathlib_only=False):
             print(now(), "building", group["module"], len(group["start"]), flush=True)
             try:
                 with (logs / (name + ".log")).open("ab") as log:
-                    work.build([jobs[name]["config"].removeprefix("ComparatorChallenges/")], log)
+                    config = jobs[name]["config"].removeprefix("ComparatorChallenges/")
+                    work.build([config], log, batch_size=batch_size)
                     for name in pending:
                         with solution(name, jobs[name], work, log) as (path, sha, source):
                             check(name, jobs[name], path, sha, source, builds, 1)
@@ -133,8 +134,11 @@ def main():
     queue_mode.add_argument("--first", action="store_true", help="only the next pending source build")
     queue_mode.add_argument("--mathlib", action="store_true", help="only source jobs using the minimal packages")
     parser.add_argument("--full", action="store_true", help="use all upstream dependencies")
+    parser.add_argument("--batch-size", type=int, help="limit new local modules per Lake build")
     parser.add_argument("cases", nargs="*", help="specific configuration names")
     args = parser.parse_args()
+    if args.batch_size is not None and args.batch_size < 1:
+        parser.error("--batch-size requires a positive integer")
     jobs = names(HERE / "jobs.csv")
     published = read(HERE / "published.json")
     queued = args.all or args.first or args.mathlib
@@ -163,7 +167,8 @@ def main():
             check(name, jobs[name], path, digest, None, builds, blocks)
     local = {n: jobs[n] for n in queue if n not in published}
     if local:
-        generated(local, builds, full=args.full, first=args.first, mathlib_only=args.mathlib)
+        generated(local, builds, full=args.full, first=args.first, mathlib_only=args.mathlib,
+                  batch_size=args.batch_size)
 
 
 if __name__ == "__main__":
