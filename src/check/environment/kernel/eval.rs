@@ -60,6 +60,66 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         }
     }
 
+    // Like source_eval_key, this walks at most 32 links per environment.
+    // The source fixes the positions. After matching universe instances,
+    // raw value IDs suffice for evaluation. Inference still needs types.
+    #[inline]
+    fn same_bindings(&self, node: Expression<'w>, mut a: u32, mut b: u32) -> bool {
+        if a == b {
+            return true;
+        }
+        let Some(mut mask) = node.plain_binding_mask() else {
+            return false;
+        };
+        while mask != 0 {
+            if a == 0 || b == 0 {
+                return false;
+            }
+            let left = self.envs[a as usize];
+            let right = self.envs[b as usize];
+            if mask & 1 != 0 && left.val != right.val {
+                return false;
+            }
+            a = left.parent;
+            b = right.parent;
+            if a == b {
+                break;
+            }
+            mask >>= 1;
+        }
+        true
+    }
+
+    #[inline]
+    fn nearby(&self, e: ExprId, env: u32, li: u32, node: Expression<'w>) -> Result<u32, usize> {
+        let at = (e.slot().wrapping_mul(0x9e37_79b9)
+            >> (u32::BITS - self.nearby_thunks.len().ilog2())) as usize;
+        let [old, scope, instance, value] = self.nearby_thunks[at];
+        let hit = old == e.slot()
+            && instance == li
+            && value != NONE
+            && self.same_bindings(node, scope, env);
+        cache_event!(Nearby, lookup(hit));
+        if hit { Ok(value) } else { Err(at) }
+    }
+
+    #[inline]
+    fn remember_nearby(&mut self, at: usize, e: ExprId, env: u32, li: u32, value: u32) {
+        #[cfg(feature = "cache-stats")]
+        if self.nearby_thunks[at][3] != NONE {
+            crate::cache_stats::Cache::Nearby.evict();
+        }
+        cache_event!(
+            Nearby,
+            admit(
+                0,
+                self.nearby_thunks.len(),
+                std::mem::size_of_val(&self.nearby_thunks) as u64
+            )
+        );
+        self.nearby_thunks[at] = [e.slot(), env, li, value];
+    }
+
     /// A lazily evaluated argument; cheap forms are evaluated directly.
     #[inline(always)]
     pub(super) fn thunk(&mut self, e: ExprId, env: u32, li: u32) -> R<u32> {
@@ -99,13 +159,10 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         let li = self.evaluation_instance(node, li);
         let loose = node.loose_range();
         let normalized_env = if loose == 0 { 0 } else { env };
-        let at = (e.slot().wrapping_mul(0x9e37_79b9) >> 27) as usize;
-        let [old, scope, instance, value] = self.nearby_thunks[at];
-        let hit = old == e.slot() && scope == normalized_env && instance == li && value != NONE;
-        cache_event!(Nearby, lookup(hit));
-        if hit {
-            return Ok(value);
-        }
+        let at = match self.nearby(e, normalized_env, li, node) {
+            Ok(v) => return Ok(v),
+            Err(at) => at,
+        };
         // An already neutral head only accumulates argument cells. Building a
         // bounded neutral tree here cannot beta-reduce or demand a discarded
         // function body. Missing evidence leaves the original recipe available.
@@ -123,12 +180,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             self.delayed_source(e, env, li, node, loose)?
         };
 
-        #[cfg(feature = "cache-stats")]
-        if self.nearby_thunks[at][3] != NONE {
-            crate::cache_stats::Cache::Nearby.evict();
-        }
-        cache_event!(Nearby, admit(0, 32, 512));
-        self.nearby_thunks[at] = [e.slot(), normalized_env, li, value];
+        self.remember_nearby(at, e, normalized_env, li, value);
         Ok(value)
     }
 
@@ -221,7 +273,15 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             return self.eval_leaf(e, li, node, lookups);
         }
         if let Some((f, a)) = node.application_operands(self.b) {
-            return self.eval_memoized(e, env, li, node, ExprKind::App(f, a));
+            let env = if node.loose_range() == 0 { 0 } else { env };
+            let at = match self.nearby(e, env, li, node) {
+                // A thunk can already have been forced and redirected.
+                Ok(v) => return self.force(v),
+                Err(at) => at,
+            };
+            let value = self.eval_memoized(e, env, li, node, ExprKind::App(f, a))?;
+            self.remember_nearby(at, e, env, li, value);
+            return Ok(value);
         }
         let kind = node.kind(self.exprs, self.levels, self.b)?;
         self.eval_memoized(e, env, li, node, kind)
@@ -1019,5 +1079,81 @@ mod tests {
             assert_eq!(k.whnf_core(v).unwrap(), result);
             assert_eq!(k.whnf(v).unwrap(), result);
         }
+    }
+
+    #[test]
+    fn a_projected_recipe_can_fail_and_retry_under_a_different_top_binding() {
+        let mut b = Budget::new();
+        let names = Names::new(&mut b).unwrap();
+        let mut levels = Levels::new(&mut b).unwrap();
+        let one = levels
+            .append(LevelKind::Succ(LevelId::ZERO), &names, &mut b)
+            .unwrap();
+        let mut exprs = Expressions::default();
+        let mut push = |kind| exprs.append(kind, &levels, &names, &mut b).unwrap();
+        let prop = push(Sort(LevelId::ZERO));
+        let ty = push(Sort(one));
+        let var = push(Bound(0));
+        let id = push(Lambda(NameId::ANONYMOUS, ty, var, Explicit));
+
+        let skipped = push(Bound(1));
+        let app = push(App(id, skipped));
+        let last = push(Bound(31));
+        let last_app = push(App(id, last));
+        let beyond = push(Bound(32));
+        let wide_app = push(App(id, beyond));
+
+        let scope = Scope {
+            formation: None,
+            parameters: &[],
+            before: 0,
+            mode: Mode::Safe,
+            expression_end: exprs.len(),
+            level_end: levels.len(),
+        };
+        let env = Environment::default();
+        let mut lane = Lane::default();
+        let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+        k.init().unwrap();
+
+        let p = k.eval(prop, 0, 0).unwrap();
+        let t = k.eval(ty, 0, 0).unwrap();
+        let x = k.fresh_local(t).unwrap();
+        let parent = k.env_push(0, p, t).unwrap();
+        let other = k.env_push(0, x, t).unwrap();
+        let a = k.env_push(parent, p, t).unwrap();
+        let b = k.env_push(parent, x, t).unwrap();
+        let c = k.env_push(other, p, t).unwrap();
+        let v = k.thunk(app, a, 0).unwrap();
+        let node = k.exprs.get(app, k.b).unwrap();
+        assert!(matches!(k.vals[v as usize], Val::Delayed { .. }));
+        assert_eq!(k.nearby(app, b, 0, node), Ok(v));
+        assert!(k.nearby(app, b, 1, node).is_err());
+        assert!(k.nearby(app, c, 0, node).is_err());
+        k.depth = MAX_DEPTH;
+        assert!(matches!(k.eval(app, b, 0), Err(KErr::Unsupported)));
+        assert!(matches!(k.vals[v as usize], Val::Delayed { .. }));
+        assert_eq!(k.depth, MAX_DEPTH);
+        k.depth = 0;
+        assert_eq!(k.eval(app, b, 0).unwrap(), p);
+        assert!(matches!(k.vals[v as usize], Val::Ind(y) if y == p));
+        assert_eq!(k.eval(app, a, 0).unwrap(), p);
+        assert_eq!(k.eval(app, c, 0).unwrap(), x);
+
+        // A difference at the highest representable position must count.
+        // Beyond it, even agreeing values need the full environment key.
+        let (mut left, mut right) = (parent, other);
+        for _ in 0..31 {
+            left = k.env_push(left, p, t).unwrap();
+            right = k.env_push(right, p, t).unwrap();
+        }
+        let last = k.exprs.get(last_app, k.b).unwrap();
+        assert_eq!(last.plain_binding_mask(), Some(1 << 31));
+        assert!(!k.same_bindings(last, left, right));
+        let wide = k.exprs.get(wide_app, k.b).unwrap();
+        assert_eq!(wide.plain_binding_mask(), None);
+        let one = k.env_push(left, p, t).unwrap();
+        let two = k.env_push(left, x, t).unwrap();
+        assert!(!k.same_bindings(wide, one, two));
     }
 }
