@@ -517,7 +517,7 @@
     "src/check/environment/kernel/defeq/delta.rs": "b1fb55099c41e611546d025093747f3c403ca246e0747c033a2a1e53524bf3ac",
     "src/check/environment/kernel/defeq/eta.rs": "701b6dd448554d9940249bb295038a8495322e4e02f39b10dac22cfbf057d7bd",
     "src/check/environment/kernel/defeq/nat.rs": "c760a44d29c16d44ac790420450239a14aabfc5b8119cd575837e7cc4e9c6162",
-    "src/check/environment/kernel/defeq/syntax.rs": "4d95d7b3b02ca6d4d24806b87d57bcdffac7ce6c419bcbdb8f550b3ee190e821",
+    "src/check/environment/kernel/defeq/syntax.rs": "4397a8cdecc9519c139134930eb745d6d01338d67b0b6634e6e9428bd2c8ec22",
     "src/check/environment/kernel/derived.rs": "39442a64aae496dede24a481913c615d825f69c437728f5b6514375f7f52f8db",
     "src/check/environment/kernel/derived/enum_handler.rs": "01b5143303d409cd2ed578ae9243cee8dc399306eef14c0959dcfab58a24b4ac",
     "src/check/environment/kernel/eval.rs": "30c5d49e8f3aabcec82ff32dbae5eb6498b84af9671a35f15f52dc6d17567ecc",

@@ -398,6 +398,10 @@ mod tests {
         let right = nested(u, v);
         let wrong_value = nested(y, v);
         let wrong_body = nested(u, z);
+        let fy = push(Pi(NameId::ANONYMOUS, y, ty, Explicit));
+        let fz = push(Pi(NameId::ANONYMOUS, z, ty, Explicit));
+        let yy = push(Pi(NameId::ANONYMOUS, fy, fy, Explicit));
+        let zz = push(Pi(NameId::ANONYMOUS, fz, fz, Explicit));
         let scope = Scope {
             formation: None,
             parameters: &[],
@@ -427,6 +431,9 @@ mod tests {
         assert!(!k.syn_clo(clo(env, x), clo(env, y)).unwrap());
         assert!(k.syn_clo(clo(env, y), clo(env, z)).unwrap());
         assert!(!k.syn_bounded(y, env, 0, z, env, 0).unwrap());
+        // The same pair of indices denotes equal captures in the Pi domain.
+        // In the body, only one now refers to a matched binder.
+        assert!(!k.syn_clo(clo(env, yy), clo(env, zz)).unwrap());
         // Only the innermost real binding differs. The read mask for
         // index one must be shifted before inspecting captured values.
         let different = k.env_push(inner, other, sort).unwrap();
