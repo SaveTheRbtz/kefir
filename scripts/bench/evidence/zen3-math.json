@@ -160,6 +160,7 @@
     "ProjectionCounterexample": "4699c27b744bddb0c0f4b201472269c077617372f8c0386e8fce48756ef0ec2f",
     "ProjectionVolume": "b2c114accbebdcc924ab3f40016f57aa527d87e7dc98f4f16a127f9276bfd4ec",
     "QuadricBundles": "44d17bff84ac01a2320cf21f56e6c7e616caf841cb02db1c693aa45906bb536b",
+    "RandomizedMeanPayoff": "33c83e66b72fdcd774011111cec73ca8e90d62f79a360c52a6ea8bf0a9cd1132",
     "RecursivePotentials": "26cd37673ecff516f91a4ee012225358c835a615924616599878dc5f4acbc721",
     "ReflexiveFixedPoints": "e2168c0862cbe198192f61f167109d2e127c599d4d0d191968f8609c80f49d64",
     "RiemannZetaValues": "3c7acfc0f26563b3f38f74a91f37c0b06d776fdcd45ffb29aa968b4762ec3903",
@@ -326,6 +327,7 @@
     "ProjectionCounterexample": 365046378,
     "ProjectionVolume": 386669442,
     "QuadricBundles": 618572844,
+    "RandomizedMeanPayoff": 153649719,
     "RecursivePotentials": 315942706,
     "ReflexiveFixedPoints": 223539365,
     "RiemannZetaValues": 1435554331,
@@ -13538,6 +13540,125 @@
       "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
       "config": "ComparatorChallenges/QuadricBundles.json",
       "size": 618572844,
+      "export": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": false,
+        "config_sha256": "4acebed8c9330435c137c02e823a53b1dd62f1dc6ffa71aa67fee779802cf399",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    {
+      "utc": "2026-12-15T23:53:16.949216+00:00",
+      "seconds": 37.57929689998855,
+      "peak": 5252759552,
+      "sampled_peak": 5185126400,
+      "median": 1848496128.0,
+      "samples": 752,
+      "period": 0.05,
+      "max_gap": 0.0640580999897793,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms"
+      ],
+      "resource_profile": "sha256:071e4734f38fcfc62fa4b35684892a3b7f0289453ea88a149c481f8409a05ecc",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "23046",
+        "accounting": {
+          "input_bytes": "153649719",
+          "records": "2899412",
+          "work_charged": "1086357468",
+          "peak_live_capacity_bytes": "6310442729"
+        }
+      },
+      "mismatches": [],
+      "instructions": 176810115578,
+      "switches": 20,
+      "threads": 5,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "RandomizedMeanPayoff",
+      "input": "33c83e66b72fdcd774011111cec73ca8e90d62f79a360c52a6ea8bf0a9cd1132",
+      "budget": 16,
+      "block": 0,
+      "revision": "1f97d53babb48aca46f3d17bd309da23c978d17e",
+      "binary": "3A9EA3C540BB965A59BE6E0AC93A06E2D9BB7041613BBBB202AC06D425817206",
+      "source": "77a893635d4a7b9486f5815debc6c8aca66f910746f710ec43af057f93eb60fb",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/RandomizedMeanPayoff.json",
+      "size": 153649719,
+      "export": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": false,
+        "config_sha256": "4acebed8c9330435c137c02e823a53b1dd62f1dc6ffa71aa67fee779802cf399",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    {
+      "utc": "2026-12-15T23:52:38.718137+00:00",
+      "seconds": 38.173296299995854,
+      "peak": 6090043392,
+      "sampled_peak": 5862567936,
+      "median": 2421610496.0,
+      "samples": 764,
+      "period": 0.05,
+      "max_gap": 0.06403639999916777,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--single-pass"
+      ],
+      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "23046",
+        "accounting": {
+          "input_bytes": "153649719",
+          "records": "2899412",
+          "work_charged": "1374750225",
+          "peak_live_capacity_bytes": "6452860782"
+        }
+      },
+      "mismatches": [],
+      "instructions": 187031227546,
+      "switches": 4535,
+      "threads": 29,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "RandomizedMeanPayoff",
+      "input": "33c83e66b72fdcd774011111cec73ca8e90d62f79a360c52a6ea8bf0a9cd1132",
+      "budget": 16,
+      "block": 0,
+      "revision": "0d6f6db47aae8e2c0563baeb70cf03c000e8a647",
+      "binary": "1BF0D42C66705B4C2ED459B943770EC77923B09D26520435A4FDE53C40E43AEB",
+      "source": "907dbe8c9d2abff0eb243dfbd3a51a012adc3e3770b45921818150c985ae5251",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/RandomizedMeanPayoff.json",
+      "size": 153649719,
       "export": {
         "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
         "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
