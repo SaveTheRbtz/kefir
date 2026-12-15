@@ -225,15 +225,15 @@ impl StoredExpression {
     const BOUND_HEAD: u32 = Self::MAX_NEUTRAL_COST + 1;
     const UNKNOWN_HEAD: u32 = Self::BOUND_HEAD << 1;
 
-    fn neutral_operand(self, argument: bool) -> u32 {
-        let ordinal = (self.header & STORED_ORDINAL_MASK) >> STORED_ORDINAL_SHIFT;
-        match self.header & TAG_MASK {
+    const fn neutral_code(header: u32, argument: bool) -> u32 {
+        let ordinal = (header & STORED_ORDINAL_MASK) >> STORED_ORDINAL_SHIFT;
+        match header & TAG_MASK {
             0 if argument => 0,
             0 => Self::BOUND_HEAD,
-            6 if self.header & STORED_ESCAPE == 0 && ordinal <= 4 => 0,
+            6 if header & STORED_ESCAPE == 0 && ordinal <= 4 => 0,
             3 if ordinal != 0 => {
                 ordinal
-                    | if self.header & STORED_ESCAPE != 0 {
+                    | if header & STORED_ESCAPE != 0 {
                         Self::BOUND_HEAD
                     } else {
                         0
@@ -245,6 +245,26 @@ impl StoredExpression {
             3..=5 if argument => 1,
             _ => Self::UNKNOWN_HEAD,
         }
+    }
+
+    // Bit 31 and bits 0..7 are the entire input to neutral_code.
+    // Rotate them together so the two child lookups are independent.
+    const NEUTRAL_MASK: u32 = (STORED_BITS | TAG_MASK).rotate_left(1);
+    const fn neutral_codes(argument: bool) -> [u8; 512] {
+        let mut codes = [0; 512];
+        let mut i = 0;
+        while i < codes.len() {
+            codes[i] = Self::neutral_code((i as u32).rotate_right(1), argument) as u8;
+            i += 1;
+        }
+        codes
+    }
+
+    fn neutral_operand(self, argument: bool) -> u32 {
+        const FUNCTION: [u8; 512] = StoredExpression::neutral_codes(false);
+        const ARGUMENT: [u8; 512] = StoredExpression::neutral_codes(true);
+        let table = if argument { &ARGUMENT } else { &FUNCTION };
+        u32::from(table[(self.header.rotate_left(1) & Self::NEUTRAL_MASK) as usize])
     }
 
     fn neutral_application_bits(self, argument: Self) -> u32 {
@@ -1318,8 +1338,34 @@ impl Expressions {
         budget: &mut Budget,
     ) -> Result<ExprId, ExpressionError> {
         // append or append_application charged before either child lookup. Keep
-        // their order and all common validation/planning in prepare_append.
+        // their order and use prepare_append whenever a reservation may be needed.
         let (x, y) = (self.summary(a, budget)?, self.summary(b, budget)?);
+        // Between directory boundaries a streaming application with room
+        // in the current allocation has no side data to reserve or publish.
+        // Both children and their parent must still use binding masks. The
+        // top two depths and every encoded range take the usual checked path.
+        let depth = x.stored_depth().max(y.stored_depth());
+        let slot = self.nodes.len();
+        if !EXPORT
+            && depth < RANGE_ONLY_DEPTH - 1
+            && !slot.is_multiple_of(OPERAND_BLOCK)
+            && slot < u32::MAX as usize
+            && nodes::has_room(&self.nodes, slot + 1)
+        {
+            let descriptor = Descriptor::new(
+                3,
+                BinderInfo::Default,
+                depth + 1,
+                x.flags() | y.flags(),
+                [a.0, b.0, 0],
+            );
+            self.nodes.push(StoredExpression {
+                header: descriptor.header | x.neutral_application_bits(y),
+                fields: [a.0, b.0],
+                loose: x.loose | y.loose,
+            });
+            return Ok(ExprId(slot as u32));
+        }
         let depth = x
             .depth()
             .max(y.depth())
@@ -1694,6 +1740,67 @@ mod neutral_shape_tests {
             fields: [0; 2],
             loose: 0,
         }
+    }
+
+    #[test]
+    fn neutral_operand_uses_only_the_packed_tag_ordinal_and_escape() {
+        for index in 0..=StoredExpression::NEUTRAL_MASK {
+            for extra in [0, !(STORED_BITS | TAG_MASK)] {
+                let header = index.rotate_right(1) | extra;
+                for argument in [false, true] {
+                    assert_eq!(
+                        node(header).neutral_operand(argument),
+                        StoredExpression::neutral_code(header, argument)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn application_masks_stop_at_range_and_depth_boundaries() {
+        use crate::syntax::names::Names;
+        let mut b = Budget::new();
+        let names = Names::new(&mut b).unwrap();
+        let levels = Levels::new(&mut b).unwrap();
+        let mut store = Expressions::default();
+        let mut var = |i| {
+            store
+                .append(ExprKind::Bound(i), &levels, &names, &mut b)
+                .unwrap()
+        };
+        let (a, z, wide) = (var(0), var(31), var(32));
+        // Cross directory and capacity boundaries with both depth encodings.
+        let mut f = a;
+        for _ in 0..2 * OPERAND_BLOCK {
+            f = store.append_application(f, z, &mut b).unwrap();
+            let row = store.get(f, &mut b).unwrap();
+            assert_eq!(row.plain_binding_mask(), Some(1 | 1 << 31));
+            let app = store.append_application(f, wide, &mut b).unwrap();
+            let row = store.get(app, &mut b).unwrap();
+            assert_eq!(row.plain_binding_mask(), None);
+            assert_eq!(row.loose_range(), 33);
+            assert_eq!(row.application_operands(&mut b), Some((f, wide)));
+        }
+        let mut f = a;
+        for depth in 1..=STRUCTURE_DEPTH {
+            f = store.append_application(f, z, &mut b).unwrap();
+            if depth >= RANGE_ONLY_DEPTH - 1 {
+                let row = store.get(f, &mut b).unwrap();
+                assert_eq!(row.depth(), depth);
+                assert_eq!(row.loose_range(), 32);
+                assert_eq!(
+                    row.plain_binding_mask(),
+                    (depth < RANGE_ONLY_DEPTH).then_some(1 | 1 << 31)
+                );
+            }
+        }
+        let len = store.len();
+        assert_eq!(
+            store.append_application(f, z, &mut b),
+            Err(ResourceError::StructureDepth.into())
+        );
+        assert_eq!(store.len(), len);
     }
 
     #[test]
