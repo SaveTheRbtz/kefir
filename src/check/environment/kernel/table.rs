@@ -427,6 +427,47 @@ impl Exact {
         (h ^ (h >> 32)) as u32
     }
 
+    #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+    #[inline(always)]
+    fn locate(&self, key: &[u32; 4]) -> Probe {
+        use std::arch::x86_64::*;
+        let (groups, tail) = self.slots.as_chunks::<8>();
+        debug_assert!(tail.is_empty());
+        let mask = self.slots.len() - 1;
+        let hash = key[0] as usize;
+        let mut at = hash & mask & !7;
+        let mut active = u32::MAX << (hash & 7);
+        loop {
+            let lanes = &groups[at >> 3];
+            // SAFETY: eight initialized 32-bit directory entries, unaligned
+            // load, and AVX2 is required by this binary. Hash agreement only
+            // authorizes the complete key comparison below.
+            let mut bits = unsafe {
+                let block = _mm256_loadu_si256(lanes.as_ptr().cast());
+                let different = _mm256_xor_si256(block, _mm256_set1_epi32(hash as i32));
+                let tags = _mm256_andnot_si256(_mm256_set1_epi32(mask as i32), different);
+                let hits = _mm256_cmpeq_epi32(tags, _mm256_setzero_si256());
+                let empty = _mm256_cmpeq_epi32(block, _mm256_set1_epi32(-1));
+                _mm256_movemask_ps(_mm256_castsi256_ps(_mm256_or_si256(hits, empty))) as u32
+            };
+            bits &= active;
+            active = u32::MAX;
+            while bits != 0 {
+                let index = at + bits.trailing_zeros() as usize;
+                let word = self.slots[index];
+                if word == NONE {
+                    return Probe::Vacant(index);
+                }
+                let id = word & mask as u32;
+                if self.entries[id as usize].key == *key {
+                    return Probe::Found(id);
+                }
+                bits &= bits - 1;
+            }
+            at = (at + 8) & mask;
+        }
+    }
+    #[cfg(not(all(target_arch = "x86_64", target_feature = "avx2")))]
     #[inline]
     fn locate(&self, key: &[u32; 4]) -> Probe {
         let size = self.slots.len();
