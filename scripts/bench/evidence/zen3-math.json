@@ -55,6 +55,7 @@
     "AlgebraicIndependenceEPi": "7be9bb225571169267db9604515571ae848111d279dd1db10b8d940d2a5da13c",
     "AlgebraicIndependenceExpPi": "24e306dde40d42d1c772b44c88482137a297ca26a8f6ac787866d36a8b426af1",
     "AmplitudeDamping": "94c9b31a14650ff56775db61ee2c3f2946fa9accb777e65f9c833ff515b7d114",
+    "ArnoldCounterexample": "1c60751d98369b13a20356f65656db991048b16f6e895c73efd110db56a27135",
     "ArtinCAT0": "fc7b3478a76f7ff440b1e427a0d4ac511cd4349db7303e501d408e7296365532",
     "BackwardIntertwiners": "79bae2b8a43cf2da46b4daa90ffacab9ceb6efc178fd35c2cd633ad236e1b224",
     "BalancedBoxRouting": "b37677bde3ea9da6d80d923bbb94c5dee9205bf6897ca0f538310d8a13d847db",
@@ -96,6 +97,7 @@
     "GaussianReplacement": "91891e7d06a1177bf3d0caab2733fcdae644289c55d62d5686f629a1001f2f62",
     "GrahamSpherical": "089c9e78b83696e4c3083d0eb5c3b16d607eff12de8c2a1d3a37861c8362afca",
     "HadamardCubeFiber": "a3ecc3d4e90eb1b780ed702de12803e5a2f71c10df101b1e83c43ebb4928d849",
+    "HarmonicGrowth": "213552bc22a14278f143e365e9b87121e55076854493affc29b210cb370bd8d1",
     "HeckeArtin": "65330f4a561f611b2ae694fea647bb7bf1b84dab7fa06468d1b3395bf4acb100",
     "HilbertCrouzeix": "b0cbef7b1e71d09fdf2f2e949e14a1b08691dada64d94538c1012febf447099e",
     "HoffmanBasis": "236a8e5180c6fa38b38317886a1c978452aa1b8070dbc82e481d38b6dbb01ac6",
@@ -121,6 +123,7 @@
     "Rokhlin": "394205565d098f5c61b1ee0c1529ae9dc3fb0d543ea62b6e9fac934c2be733f4",
     "Schanuel": "b79c97f7d5e9717965b87f8d491e9661642ddad8f9949be8b7815ecffeb54556",
     "SchanuelDiscrepancies": "20719a7cfe5f267dfc5856f0c91e33168684784f7f94d06031997bb006ee3b54",
+    "SecondKahnKalai": "1be2c7d48c6e2d2c98cb39c12bbe4f5c3a1adfdd824c9b801855c680275ea590",
     "SharpHigherABC": "7319fafff1c71f0941f6df58ef9e4051dedffd39264968b06f59304ede1b701a",
     "SidorenkoCounterexample": "833705cb281858849d1c136929f3c1921b592e345684800e39084da5fc84c8df",
     "SingleFold": "405d94f22271898469a6ffcc65fdec502e5c1673f66f5c42a52a10440bfd0393",
@@ -151,6 +154,7 @@
     "AlgebraicIndependenceEPi": 1532528590,
     "AlgebraicIndependenceExpPi": 1532657642,
     "AmplitudeDamping": 529510220,
+    "ArnoldCounterexample": 535288232,
     "ArtinCAT0": 156450755,
     "BackwardIntertwiners": 452438864,
     "BalancedBoxRouting": 300067746,
@@ -192,6 +196,7 @@
     "GaussianReplacement": 520804788,
     "GrahamSpherical": 211841905,
     "HadamardCubeFiber": 92185854,
+    "HarmonicGrowth": 784847397,
     "HeckeArtin": 1367032329,
     "HilbertCrouzeix": 337808688,
     "HoffmanBasis": 1436135568,
@@ -217,6 +222,7 @@
     "Rokhlin": 809948012,
     "Schanuel": 2065143431,
     "SchanuelDiscrepancies": 2065535787,
+    "SecondKahnKalai": 98788251,
     "SharpHigherABC": 1091662510,
     "SidorenkoCounterexample": 455680783,
     "SingleFold": 547344388,
@@ -571,6 +577,125 @@
       "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
       "config": "ComparatorChallenges/AmplitudeDamping.json",
       "size": 529510220,
+      "export": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": false,
+        "config_sha256": "4acebed8c9330435c137c02e823a53b1dd62f1dc6ffa71aa67fee779802cf399",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    {
+      "utc": "2026-12-15T08:10:16.850462+00:00",
+      "seconds": 18.13776679999137,
+      "peak": 335888384,
+      "sampled_peak": 224776192,
+      "median": 128212992,
+      "samples": 363,
+      "period": 0.05,
+      "max_gap": 0.06305270000302698,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms"
+      ],
+      "resource_profile": "sha256:071e4734f38fcfc62fa4b35684892a3b7f0289453ea88a149c481f8409a05ecc",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "62907",
+        "accounting": {
+          "input_bytes": "535288232",
+          "records": "10025678",
+          "work_charged": "2092347499",
+          "peak_live_capacity_bytes": "470594869"
+        }
+      },
+      "mismatches": [],
+      "instructions": 134705588308,
+      "switches": 21,
+      "threads": 5,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "ArnoldCounterexample",
+      "input": "1c60751d98369b13a20356f65656db991048b16f6e895c73efd110db56a27135",
+      "budget": 16,
+      "block": 0,
+      "revision": "1f97d53babb48aca46f3d17bd309da23c978d17e",
+      "binary": "3A9EA3C540BB965A59BE6E0AC93A06E2D9BB7041613BBBB202AC06D425817206",
+      "source": "77a893635d4a7b9486f5815debc6c8aca66f910746f710ec43af057f93eb60fb",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/ArnoldCounterexample.json",
+      "size": 535288232,
+      "export": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": false,
+        "config_sha256": "4acebed8c9330435c137c02e823a53b1dd62f1dc6ffa71aa67fee779802cf399",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    {
+      "utc": "2026-12-15T08:10:35.045098+00:00",
+      "seconds": 2.3473054000060074,
+      "peak": 2992668672,
+      "sampled_peak": 2917249024,
+      "median": 560381952,
+      "samples": 47,
+      "period": 0.05,
+      "max_gap": 0.06424900000274647,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--single-pass"
+      ],
+      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "62907",
+        "accounting": {
+          "input_bytes": "535288232",
+          "records": "10025678",
+          "work_charged": "1540642780",
+          "peak_live_capacity_bytes": "4294384662"
+        }
+      },
+      "mismatches": [],
+      "instructions": 67191669579,
+      "switches": 8392,
+      "threads": 29,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "ArnoldCounterexample",
+      "input": "1c60751d98369b13a20356f65656db991048b16f6e895c73efd110db56a27135",
+      "budget": 16,
+      "block": 0,
+      "revision": "0d6f6db47aae8e2c0563baeb70cf03c000e8a647",
+      "binary": "1BF0D42C66705B4C2ED459B943770EC77923B09D26520435A4FDE53C40E43AEB",
+      "source": "907dbe8c9d2abff0eb243dfbd3a51a012adc3e3770b45921818150c985ae5251",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/ArnoldCounterexample.json",
+      "size": 535288232,
       "export": {
         "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
         "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
@@ -5877,6 +6002,125 @@
       }
     },
     {
+      "utc": "2026-12-15T08:19:29.446534+00:00",
+      "seconds": 26.21729870000854,
+      "peak": 343412736,
+      "sampled_peak": 334569472,
+      "median": 160112640,
+      "samples": 525,
+      "period": 0.05,
+      "max_gap": 0.06406319999950938,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms"
+      ],
+      "resource_profile": "sha256:071e4734f38fcfc62fa4b35684892a3b7f0289453ea88a149c481f8409a05ecc",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "74128",
+        "accounting": {
+          "input_bytes": "784847397",
+          "records": "14708378",
+          "work_charged": "3789756123",
+          "peak_live_capacity_bytes": "461801442"
+        }
+      },
+      "mismatches": [],
+      "instructions": 197509012062,
+      "switches": 21,
+      "threads": 5,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "HarmonicGrowth",
+      "input": "213552bc22a14278f143e365e9b87121e55076854493affc29b210cb370bd8d1",
+      "budget": 16,
+      "block": 0,
+      "revision": "1f97d53babb48aca46f3d17bd309da23c978d17e",
+      "binary": "3A9EA3C540BB965A59BE6E0AC93A06E2D9BB7041613BBBB202AC06D425817206",
+      "source": "77a893635d4a7b9486f5815debc6c8aca66f910746f710ec43af057f93eb60fb",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/HarmonicGrowth.json",
+      "size": 784847397,
+      "export": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": false,
+        "config_sha256": "4acebed8c9330435c137c02e823a53b1dd62f1dc6ffa71aa67fee779802cf399",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    {
+      "utc": "2026-12-15T08:19:55.719386+00:00",
+      "seconds": 3.307219800000894,
+      "peak": 3764899840,
+      "sampled_peak": 3703840768,
+      "median": 867450880.0,
+      "samples": 66,
+      "period": 0.05,
+      "max_gap": 0.0754224999982398,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--single-pass"
+      ],
+      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "74128",
+        "accounting": {
+          "input_bytes": "784847397",
+          "records": "14708378",
+          "work_charged": "3045076824",
+          "peak_live_capacity_bytes": "5305354415"
+        }
+      },
+      "mismatches": [],
+      "instructions": 96022029453,
+      "switches": 12038,
+      "threads": 29,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "HarmonicGrowth",
+      "input": "213552bc22a14278f143e365e9b87121e55076854493affc29b210cb370bd8d1",
+      "budget": 16,
+      "block": 0,
+      "revision": "0d6f6db47aae8e2c0563baeb70cf03c000e8a647",
+      "binary": "1BF0D42C66705B4C2ED459B943770EC77923B09D26520435A4FDE53C40E43AEB",
+      "source": "907dbe8c9d2abff0eb243dfbd3a51a012adc3e3770b45921818150c985ae5251",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/HarmonicGrowth.json",
+      "size": 784847397,
+      "export": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": false,
+        "config_sha256": "4acebed8c9330435c137c02e823a53b1dd62f1dc6ffa71aa67fee779802cf399",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    {
       "utc": "2026-12-14T21:16:09.887483+00:00",
       "seconds": 54.59672750000027,
       "peak": 629329920,
@@ -8991,6 +9235,125 @@
       "source": "907dbe8c9d2abff0eb243dfbd3a51a012adc3e3770b45921818150c985ae5251",
       "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
       "config": "ComparatorChallenges/SchanuelDiscrepancies.json"
+    },
+    {
+      "utc": "2026-12-15T08:21:29.955114+00:00",
+      "seconds": 2.5855324000003748,
+      "peak": 70946816,
+      "sampled_peak": 62918656,
+      "median": 37670912.0,
+      "samples": 52,
+      "period": 0.05,
+      "max_gap": 0.06301149999490008,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms"
+      ],
+      "resource_profile": "sha256:071e4734f38fcfc62fa4b35684892a3b7f0289453ea88a149c481f8409a05ecc",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "20154",
+        "accounting": {
+          "input_bytes": "98788251",
+          "records": "1848217",
+          "work_charged": "309982133",
+          "peak_live_capacity_bytes": "73687187"
+        }
+      },
+      "mismatches": [],
+      "instructions": 19020522181,
+      "switches": 18,
+      "threads": 5,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "SecondKahnKalai",
+      "input": "1be2c7d48c6e2d2c98cb39c12bbe4f5c3a1adfdd824c9b801855c680275ea590",
+      "budget": 16,
+      "block": 0,
+      "revision": "1f97d53babb48aca46f3d17bd309da23c978d17e",
+      "binary": "3A9EA3C540BB965A59BE6E0AC93A06E2D9BB7041613BBBB202AC06D425817206",
+      "source": "77a893635d4a7b9486f5815debc6c8aca66f910746f710ec43af057f93eb60fb",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/SecondKahnKalai.json",
+      "size": 98788251,
+      "export": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": false,
+        "config_sha256": "4acebed8c9330435c137c02e823a53b1dd62f1dc6ffa71aa67fee779802cf399",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    {
+      "utc": "2026-12-15T08:21:32.596560+00:00",
+      "seconds": 0.47452329999941867,
+      "peak": 544550912,
+      "sampled_peak": 504356864,
+      "median": 42735616.0,
+      "samples": 10,
+      "period": 0.05,
+      "max_gap": 0.06401700001151767,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--single-pass"
+      ],
+      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "20154",
+        "accounting": {
+          "input_bytes": "98788251",
+          "records": "1848217",
+          "work_charged": "295408580",
+          "peak_live_capacity_bytes": "710728149"
+        }
+      },
+      "mismatches": [],
+      "instructions": 10715904519,
+      "switches": 4058,
+      "threads": 29,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "SecondKahnKalai",
+      "input": "1be2c7d48c6e2d2c98cb39c12bbe4f5c3a1adfdd824c9b801855c680275ea590",
+      "budget": 16,
+      "block": 0,
+      "revision": "0d6f6db47aae8e2c0563baeb70cf03c000e8a647",
+      "binary": "1BF0D42C66705B4C2ED459B943770EC77923B09D26520435A4FDE53C40E43AEB",
+      "source": "907dbe8c9d2abff0eb243dfbd3a51a012adc3e3770b45921818150c985ae5251",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/SecondKahnKalai.json",
+      "size": 98788251,
+      "export": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": false,
+        "config_sha256": "4acebed8c9330435c137c02e823a53b1dd62f1dc6ffa71aa67fee779802cf399",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
     },
     {
       "utc": "2026-12-14T21:18:48.371170+00:00",
