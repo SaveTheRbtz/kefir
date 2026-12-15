@@ -43,6 +43,7 @@ caches! {
     CoreHeads => "delta_free_values", Probes;
     Views => "restored_constant_views", Probes;
     Nearby => "nearby_thunks", Direct;
+    CheckedArguments => "checked_arguments", Direct;
     NeutralSourceDemand => "bounded_neutral_sources", Probes;
     Leaves => "leaf_results", Direct;
     CopiedNodes => "theorem_copy_nodes", Bytes;

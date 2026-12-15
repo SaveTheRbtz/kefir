@@ -811,7 +811,45 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                 return no();
             }
         }
+        // Preserve the original definition's probe and its cursor updates.
+        if matches!(self.body_probe, OriginalBodyProbe::Seeking { .. }) {
+            self.check_expr(arg, expected, env)?;
+            return Ok(None);
+        }
+
+        // check_expr checks the source at instance zero. The evaluated
+        // expected type already includes the Pi's universe substitution.
+        // This attempt fixes the frontier, parameters, formation and free
+        // context. An open term still needs the whole typed environment,
+        // including annotations, even when its evaluated value is shared.
+        let scope = if subject.loose_range() == 0 { 0 } else { env };
+        let key = (arg, scope, expected);
+        let at = (arg.slot().wrapping_mul(0x9e37_79b9)
+            >> (u32::BITS - self.checked_arguments.len().ilog2())) as usize;
+        let hit = self.checked_arguments[at] == Some(key);
+        cache_event!(CheckedArguments, lookup(hit));
+        if hit {
+            // Keep the outer check's stack guard and work charge.
+            self.enter()?;
+            self.leave();
+            return Ok(None);
+        }
         self.check_expr(arg, expected, env)?;
+        // Publish after success. A recursive check can replace this slot.
+        // Never use the expected type as the argument's value or intrinsic type.
+        #[cfg(feature = "cache-stats")]
+        if self.checked_arguments[at].is_some() {
+            crate::cache_stats::Cache::CheckedArguments.evict();
+        }
+        cache_event!(
+            CheckedArguments,
+            admit(
+                0,
+                self.checked_arguments.len(),
+                std::mem::size_of_val(&self.checked_arguments) as u64
+            )
+        );
+        self.checked_arguments[at] = Some(key);
         Ok(None)
     }
     /// A checked constructor domain headed by a fully applied inductive with
@@ -1390,4 +1428,86 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     }
 
     // ---------- definitional equality (positive) ----------
+}
+
+#[cfg(test)]
+#[test]
+fn a_checked_argument_needs_both_its_type_and_its_typing_environment() {
+    use crate::syntax::expressions::{BinderInfo::Default as Explicit, ExprKind::*};
+    let mut b = Budget::new();
+    let names = Names::new(&mut b).unwrap();
+    let mut levels = Levels::new(&mut b).unwrap();
+    let one = levels
+        .append(LevelKind::Succ(LevelId::ZERO), &names, &mut b)
+        .unwrap();
+    let mut exprs = Expressions::default();
+    let mut push = |kind| exprs.append(kind, &levels, &names, &mut b).unwrap();
+    let prop = push(Sort(LevelId::ZERO));
+    let ty = push(Sort(one));
+    let var = push(Bound(0));
+    let id = push(Lambda(NameId::ANONYMOUS, ty, var, Explicit));
+    let arg = push(App(id, var));
+    let scope = Scope {
+        formation: None,
+        parameters: &[],
+        before: 0,
+        mode: Mode::Safe,
+        expression_end: exprs.len(),
+        level_end: levels.len(),
+    };
+    let env = Environment::default();
+    let mut lane = Lane::default();
+    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+    k.init().unwrap();
+    let p = k.eval(prop, 0, 0).unwrap();
+    let t = k.eval(ty, 0, 0).unwrap();
+    let x = k.fresh_local(p).unwrap();
+    let good = k.env_push(0, p, t).unwrap();
+    let bad = k.env_push(0, x, p).unwrap();
+    let pi = Clo {
+        dom: var,
+        body: ty,
+        env: k.env_push(0, t, NONE).unwrap(),
+        li: 0,
+    };
+
+    // (fun X : Type => X) Prop : Type. A probe must see the whole check.
+    k.body_probe = OriginalBodyProbe::Seeking {
+        root: arg,
+        subject: arg,
+    };
+    assert_eq!(k.check_applied_argument(arg, good, pi).unwrap(), None);
+    assert!(k.checked_arguments.iter().all(Option::is_none));
+    k.body_probe = OriginalBodyProbe::Inactive;
+    assert_eq!(k.check_applied_argument(arg, good, pi).unwrap(), None);
+    assert!(k.checked_arguments.contains(&Some((arg, good, t))));
+    let before = k.steps;
+    assert_eq!(k.check_applied_argument(arg, good, pi).unwrap(), None);
+    assert_eq!(k.steps - before, 2); // Domain lookup and outer check.
+
+    // Changing the expected domain to Prop or supplying a proof in place
+    // of Prop must each fail, even after checking the same application.
+    let wrong = Clo { env: good, ..pi };
+    assert!(matches!(
+        k.check_applied_argument(arg, good, wrong),
+        Err(KErr::Unsupported)
+    ));
+    assert!(matches!(
+        k.check_applied_argument(arg, bad, pi),
+        Err(KErr::Unsupported)
+    ));
+    // Deliberately misannotate the same raw value. A key based on the
+    // evaluated argument alone would incorrectly hit the earlier check.
+    let reannotated = k.env_push(0, p, p).unwrap();
+    assert!(matches!(
+        k.check_applied_argument(arg, reannotated, pi),
+        Err(KErr::Unsupported)
+    ));
+    assert!(k.checked_arguments.contains(&Some((arg, good, t))));
+    k.depth = MAX_DEPTH;
+    assert!(matches!(
+        k.check_applied_argument(arg, good, pi),
+        Err(KErr::Unsupported)
+    ));
+    assert_eq!(k.depth, MAX_DEPTH);
 }

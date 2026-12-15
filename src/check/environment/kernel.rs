@@ -816,6 +816,9 @@ pub(crate) struct Kernel<'e, 'w, 'rows> {
     // Last application or recipe per slot. Only the source, universe
     // instance and bindings it can read determine its denotation.
     nearby_thunks: [[u32; 4]; 128],
+    // Positive checks only. Like nearby_thunks this is fixed stack storage
+    // for one attempt, never part of the arena or the retained graph.
+    checked_arguments: [Option<(ExprId, u32, u32)>; 128],
     source_support: Map<u32, u64>,
     /// Bounded eval/thunk environment representatives.
     /// Exact raw values at complete source-fixed positions select an actual
@@ -979,6 +982,7 @@ impl<'e, 'w, 'rows> Kernel<'e, 'w, 'rows> {
             context_sources: [0; 64],
             leaf_results: [(0, 0, NONE); 128],
             nearby_thunks: [[NONE; 4]; 128],
+            checked_arguments: [None; 128],
             source_support: Map::default(),
             read_environments: Map::default(),
             wide_read_environments: Map::default(),
