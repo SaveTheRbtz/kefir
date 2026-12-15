@@ -740,6 +740,22 @@ The other revision can still run. A timeout is a lower bound, never a verdict
 or a sample in a mean. The snapshot keeps earlier completed observations
 separate. The memory safety stop still interrupts the experiment.
 
+Each GRH attempt also saves external process samples in `service/` under
+the same filename as its receipt. Every twentieth 50 ms memory poll reads
+the checker’s cumulative CPU time and transfer count. The four columns
+are monotonic time in seconds, CPU seconds, bytes read and working set in
+bytes. Missing readings leave longer intervals. Both completed checks and
+timeouts can have samples. Only the receipt supplies scored measurements.
+
+To explore the [two-hour attempt](PERFORMANCE-PARALLEL.md#what-did-the-second-hour-show)
+with [Proofiler](https://github.com/SaveTheRbtz/kefir-proofiler#follow-a-long-check-on-windows),
+run the following from the Kefir checkout. For a new recording, supply the
+raw JSON path and the logical CPU count available to that checker.
+
+```sh
+python3 ../kefir-proofiler/proofiler.py service scripts/bench/evidence/grh-service.csv --cpus 24 --html grh.html
+```
+
 ### OpenAI math
 
 Count one fresh solution export per [Comparator configuration](windows/jobs.csv).

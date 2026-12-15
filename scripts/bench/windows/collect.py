@@ -79,9 +79,22 @@ class CheckTimeout(Exception):
         self.exit_code = exit_code
 
 
+def process_sample(proc, timestamp, working_set):
+    """Get cumulative process CPU seconds and transfer bytes, even on timeout."""
+    handle = ct.c_void_p(int(proc._handle))
+    times = (ct.c_ulonglong * 4)()
+    io = (ct.c_ulonglong * 6)()
+    if (working_set > 0 and
+            K32.GetProcessTimes(handle, *(ct.byref(times, 8 * i) for i in range(4))) and
+            K32.GetProcessIoCounters(handle, ct.byref(io))):
+        return timestamp, (times[2] + times[3]) / 1e7, io[3], working_set
+    return None
+
+
 class Monitor:
-    def __init__(self, timeout=None):
+    def __init__(self, timeout=None, service=None):
         self.timeout = timeout
+        self.service = service
         self.live = {}
         self.stopped = threading.Event()
         self.samples = []
@@ -98,6 +111,11 @@ class Monitor:
                 value = sum(resident(p) for p in live.values())
                 t = time.monotonic()
                 self.samples.append((t, value))
+                if self.service is not None and len(self.samples) % 20 == 0 and live:
+                    proc, = live.values()
+                    row = process_sample(proc, t, value)
+                    if row is not None:
+                        self.service.append(row)
                 if len(self.samples) % 1200 == 0:
                     print(now(), "live", len(live), "resident", value, flush=True)
                 deadline += PERIOD
@@ -209,11 +227,11 @@ def inputs(task):
     return cases, digest
 
 
-def measure(task, cases, exe, original):
+def measure(task, cases, exe, original, *, service=None):
     options = ["--axiom-policy=allow-all-declared-axioms"]
     if task != "arena" and not original:
         options.append("--single-pass")
-    watcher = Monitor(GRH_TIMEOUT if task == "grh" else None)
+    watcher = Monitor(GRH_TIMEOUT, service) if task == "grh" else Monitor()
     with subprocess.Popen([str(HERE / "instructions.exe")], stdin=-1, stdout=-1, text=True) as meter:
         require(meter.stdout.readline().strip() == "ready", "Cannot start instruction counters")
         def check(case, idle=False):
@@ -298,16 +316,24 @@ def main():
                     print(now(), "waiting for memory", task, room(), flush=True)
                     time.sleep(15)
                 print(now(), "start", task, name, i, flush=True)
-                result = measure(task, cases, exe, name.startswith("original"))
+                service = [] if task == "grh" else None
+                result = measure(task, cases, exe, name.startswith("original"), service=service)
                 result.update(source=spec["manifest"], binary=info["sha256"], input=digest,
                               budget=budget, task=task, block=i, revision=spec["revision"])
-                if result.get("status") == "timeout":
+                timed_out = result.get("status") == "timeout"
+                if timed_out:
                     stopped.add(name)
                     result["cancelled"] = 3 - i
-                    save(path, result)
+                save(path, result)
+                if service:
+                    # Keep partial observations out of the scored receipt and
+                    # snapshot.py's input glob. The sampler has already joined.
+                    folder = HERE / "service"
+                    folder.mkdir(exist_ok=True)
+                    save(folder / path.name, service)
+                if timed_out:
                     print(now(), path.name, "timeout", result["limit_s"], flush=True)
                     continue
-                save(path, result)
                 print(now(), path.name, result["seconds"], result["instructions"], result["outcomes"],
                       result["mismatches"][:3], flush=True)
 
