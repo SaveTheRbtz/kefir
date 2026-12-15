@@ -36,6 +36,10 @@ Ryzen 9 5900X on Windows, PGO and fat LTO. Each workload lists fork `1f97d53` th
 GRH gets 96 GiB and a two-hour timeout for new checks. All other budgets are 16 GiB. Medians and the Arena peak use 50 ms working-set samples. Single exports use OS peaks. Instructions include system work during checker time slices. Declines measure time to refusal. Timeouts give lower bounds. One run has no interval. [Method](scripts/bench/README.md#zen-3-comparison) · [Runs](scripts/bench/evidence/zen3.json)
 <!-- zen3:end -->
 
+In a [separate Zen 3 rerun](scripts/bench/PERFORMANCE-MEMO.md#did-the-arithmetic-change-transfer-to-zen-3),
+`c19d32b` accepted all four OpenAI proofs that hit the work limit on
+`0d6f6db`. Each took 6.66–6.90 s in a single pass.
+
 The [experimental evaluator](scripts/bench/PERFORMANCE-CLOSURES.md#comparing-heads-in-registers)
 at `a5ab9f0` matched Arena and accepted NS. In four pairs against `0d6f6db`
 it took 45.13 ± 0.99 s on Arena and 35.73 ± 0.43 s on NS. It reduced

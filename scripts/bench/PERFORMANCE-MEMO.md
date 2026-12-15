@@ -158,6 +158,34 @@ A source ID alone cannot justify sharing a result. Consider just those memo quer
 
 Sample source IDs at worker memo lookups by taking `h = source.wrapping_mul(0x9e3779b1)` in 32 bits. Keep the source if the top six bits are zero and the ID precedes the job's expression frontier. Group by the next five bits. Resample [32 groups](evidence/memo-strata.csv) with replacement 5,000 times using Python’s `Random(531).choices`, separately for each input. Recompute each ratio and take sorted elements 125 and 4,874, counting from zero. The intervals describe variation across sampled sources on one trace. Work ratios are exact for that replay. Keep the current scheduler.
 
+## Did the arithmetic change transfer to Zen 3?
+
+The [main series](evidence/zen3-math.json) at `0d6f6db` declined four
+OpenAI solutions for work. [Recheck just those four](evidence/natural-zen3.csv)
+from fresh input using the fork and the indexed natural store at `c19d32b`.
+All four have a common dependency. This is a check of one failure mode,
+with one observation per export and build. The full OpenAI table keeps its
+original revision and includes only common successes in its time averages.
+
+| Build | Result | Wall (s) | Instructions (G) | Peak (GiB) | Median (GiB) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Fork `1f97d53`, fresh | 4 declines | 63.20 | 502.34 | 1.21 | 0.30 |
+| Standard `0d6f6db`, earlier | 4 declines | 63.69 | 621.44 | 4.82 | 0.57 |
+| Indexed `c19d32b`, fresh | 4 accepts | 6.77 | 193.25 | 4.81 | 0.94 |
+
+These are per-export means. No repeated passes are available for a
+confidence interval. Time to refusal and time to acceptance describe
+different amounts of checking. The fresh acceptances covered 137,793–137,801
+declarations each and consumed every input byte. Individual times ranged
+from 6.66 to 6.90 s. Median working set rose relative to the earlier
+standard run even though peak working sets were similar.
+
+Use [the Windows protocol](README.md#openai-math) at 16 GiB, MSVC native
+Zen 3, O3, synthetic PGO and fat LTO. The follow-up records identify the
+source by the SHA-256 of the release manifest, verified against
+`git show c19d32b:release-manifest.json`. Both arms use the same published
+solution hashes as the main series.
+
 ## How to read the comparisons
 
 All measurements here used an Intel Core i5-10210U with eight logical CPUs and automatic workers. The [image inventory](evidence/memo-images.json) identifies the compiler, allocator, corpus, source digests and checker builds. The parent is `3eaf914`. Its executable was built at `b2c1d93`, before a documentation change. Each candidate trained on the same synthetic workload, with no use of the measured exports. The measured images use native O3, fat LTO and PGO without training instrumentation. To rebuild a measured checkout, run
