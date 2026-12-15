@@ -887,6 +887,26 @@ mod evaluation_tests {
     }
 
     #[test]
+    fn lookup_starts_at_the_home_slot_and_stops_at_the_first_vacancy() {
+        // Cover every position in an eight-word group and wrap at
+        // every distance. The hash tag also matches the empty marker.
+        for start in 0..32 {
+            let mut memo = Exact::default();
+            memo.grow_to(32).unwrap();
+            for i in 0..15 {
+                let key = [!31 | start, i, 0, 0];
+                let next = ((start + i) & 31) as usize;
+                assert!(matches!(memo.locate(&key), Probe::Vacant(at) if at == next));
+                // A different tag skips whole groups of these entries.
+                let other = [start, i, 0, 0];
+                assert!(matches!(memo.locate(&other), Probe::Vacant(at) if at == next));
+                memo.publish(next, key, i);
+                assert!(matches!(memo.locate(&key), Probe::Found(id) if id == i));
+            }
+        }
+    }
+
+    #[test]
     fn unrepresentable_keys_stay_out_of_the_table() {
         let mut memo = Exact::default();
         let mut reserved = 0;
