@@ -5,9 +5,11 @@ from pathlib import Path
 from runpy import run_path
 
 
-def generate(output, depth, *, reject=False):
+def generate(output, depth, *, reject=False, copies=1):
     if depth < 0:
         raise ValueError("expected nonnegative depth")
+    if copies < 1:
+        raise ValueError("expected at least one function row")
     terms = run_path(str(Path(__file__).resolve().parents[1] / "pgo" / "workload.py"))
     export = terms["Export"](output)
     app, pi = terms["app"], terms["pi"]
@@ -30,21 +32,23 @@ def generate(output, depth, *, reject=False):
     def bind(name, domain, body):
         return fresh("lam", name=export.name(name), type=domain, body=body, binderInfo="default")
 
-    def iterator(label, base):
+    def iterator(label, base, rows):
         x = export.write_expression("bvar", 0)
         f = export.write_expression("bvar", 1)
         body = bind(label, ty, apply(f, apply(f, x)))
-        twice = bind("f", export.lower(function), body)
+        # Distinct outer lambdas share the same inner body. Cycling through
+        # them tests reuse when another successful comparison intervenes.
+        twice = [bind("f", export.lower(function), body) for _ in range(rows)]
         value = export.lower("G")
-        for _ in range(depth):
-            value = apply(twice, value)
+        for i in range(depth):
+            value = apply(twice[i % rows], value)
         return apply(value, export.lower(base))
 
     def target(arg):
         return pi("z", "A", app("H", arg))
 
-    a = iterator("source", "A")
-    b = iterator("renamed", "B" if reject else "A")
+    a = iterator("source", "A", 1)
+    b = iterator("renamed", "B" if reject else "A", copies)
     # Checking seed against the domain demands a before comparing the result.
     export.declare("axiom", "seed", a)
     export.declare("axiom", "witness", pi("w", a, target(a)))
@@ -56,6 +60,9 @@ if __name__ == "__main__":
     cli.add_argument("depth", type=int)
     cli.add_argument("destination", type=Path)
     cli.add_argument("--reject", action="store_true")
+    cli.add_argument("--copies", type=int, default=1, help="distinct outer function rows on the right")
     args = cli.parse_args()
+    if args.copies < 1:
+        cli.error("--copies must be positive")
     with args.destination.open("x", encoding="ascii", newline="\n") as out:
-        generate(out, args.depth, reject=args.reject)
+        generate(out, args.depth, reject=args.reject, copies=args.copies)

@@ -446,6 +446,82 @@ On [Std and Cedar](evidence/forced-libraries.csv) together this saved 3.66% [3.6
 
 **Reject the edit on scaling.** Subtract adjacent [work charges](evidence/forced-depths.csv) for depths 10, 12, 14, 16 to remove fixed startup costs. The control added 204 units each time. The test build added 14,199, then 56,143, then 223,868. Its peak managed bytes rose to 3,099,742 against 1,162,090. All verdicts and charges repeated exactly twice per image, including a second depth-six control. The two production PGO builds in the table also gave the constant increments. No timing extrapolation is needed to veto a shortcut that turns this linear construction into roughly four times the work for each two extra levels.
 
+### How long must a successful comparison stay available?
+
+At `baf6737` the four positive checks above added 14,016, 30,914 and
+147,646 work units between depths. A rebuild of `63502e2` still added 204
+each time. The later checker had stopped reusing syntax comparisons under
+a binder. Its cache key omits binder depth. The same two indices can denote
+equal captures in a Pi domain and different variables in its body.
+
+**Change the sharing pattern without changing the proof.** Give the right
+side two distinct outer lambdas for `D`, sharing the same body. Alternate
+them at successive applications. Use the same checker invocation as above.
+
+```sh
+python3 -B scripts/bench/forced_controls.py 18 target/alternating.ndjson --copies 2
+python3 -B scripts/bench/forced_controls.py 6 target/alternating-bad.ndjson --copies 2 --reject
+```
+
+| Where a matched pair survives | Depth 18, one row | Depth 18, alternating | Managed peak, alternating (bytes) |
+| --- | ---: | ---: | ---: |
+| Only at binder depth zero (`origin`) | 2,305,351 | 2,305,423 | 8,998,726 |
+| Existing cache for closed pairs (`closed`) | 1,125,696 | 2,305,422 | 8,998,726 |
+| Last success at the same cutoff (`last`) | 1,125,696 | 1,764,779 | 5,066,566 |
+| All pairs below binders (`bounded`) | 1,125,696 | 1,125,770 | 1,162,090 |
+| Only lambdas and Pis below binders (`binders`) | 1,125,696 | 1,125,770 | 1,162,090 |
+
+The middle columns give exact work units. Each optimized build checked
+[25 inputs](evidence/syntax-sharing.csv) twice in opposite orders, accepting
+20 and rejecting all five changed bases. Separate diagnostic builds
+reproduced the charges. At depth 16 with one row the function-only walk reused
+15 comparisons and built 64 short applications, down from 8,264. With
+two rows the added work stayed at 204 per two levels from 12 through 18.
+
+Two traces explain why the numbers jump. With two rows at depth 16, both
+function pairs landed in slot 7 of the 16-slot [cache](../../src/check/environment/kernel/table.rs)
+in the closed-pair experiment. Neither pair survived to its next use.
+With eight rows at depth 18 the function-only walk still succeeded on its first
+try. The extra 1,025 units came from [growing the input expression array](../../src/syntax/expressions/nodes.rs)
+during decoding. It charged for copying 64 rows of 16 bytes and one allocation.
+
+**Test the cost on other proofs.** Caching every successful pair below
+a binder changed which comparisons completed within the probe. On
+`perf/grind-field-kernel-cancel` managed peak rose from 287,032,834 to
+313,771,106 bytes. Four order-balanced pairs on the i5-10210U measured 3.66%
+longer elapsed time [2.48%, 4.85%] and 10.48% more peak RSS [10.45%, 10.51%].
+Restricting reuse to lambdas and Pis restored both original charges. The
+elapsed change was −0.09% [−1.26%, +1.08%] and peak RSS changed by +0.16%
+[−0.28%, +0.60%]. These are 95% Student intervals on paired log ratios
+with native O3, fat LTO, synthetic PGO, mimalloc and automatic workers.
+
+The function-only experiment kept the ordered source IDs and binder depth
+for one [syntax walk](../../src/check/environment/kernel/defeq/syntax.rs).
+Both environments and universe instances stay fixed within that walk.
+Each new function proof visits the domain and body. After the root visit,
+63 steps allow at most 31 pairs (372 bytes on the stack). A test using
+the same indices in a domain and its body fails if the depth is removed.
+
+**Keep the current evaluator.** On the one-row example at depth 18 the
+experiment cut elapsed time from 23.58 ± 0.45 to 1.81 ± 0.04 ms and peak
+RSS by 65.45% [65.26%, 65.64%]. All four complete Arena pairs were slower.
+Each pass returned 162 accepts and 116 rejects. Nine inputs changed charges.
+
+| Full Arena | Current | Function pairs | Paired change [95% CI] |
+| --- | ---: | ---: | ---: |
+| Wall (s) | 139.25 ± 3.11 | 143.03 ± 2.84 | +2.72% [+0.06%, +5.44%] |
+| CPU (s) | 1,039.30 ± 7.22 | 1,048.53 ± 7.95 | +0.89% [+0.64%, +1.13%] |
+| Instructions (G) | 1,603.509 ± 0.011 | 1,606.457 ± 0.013 | +0.184% [+0.182%, +0.185%] |
+| L2 fills (G) | 58.16 ± 0.26 | 59.33 ± 0.26 | +2.01% [+1.17%, +2.86%] |
+| Peak RSS (GiB) | 9.01 ± 0.17 | 9.18 ± 0.13 | +1.80% [−1.30%, +5.01%] |
+
+In the [paired observations](evidence/syntax-pairs.csv), A is `baf6737`.
+B is the function-only experiment except in `cancel-bounded`, where it
+retained every matched pair below a binder. For the generated examples
+use twelve pairs after warmup, process peaks and separate counter runs.
+For Arena use four fresh pairs, user counters at 100% coverage and combined
+RSS sampled every 100 ms. The ± values give 95% Student intervals on means.
+
 ## Can two matching heads still hide an expensive unused argument?
 
 **Test both a closed type and the type of an application.** A prototype matched the original checker on all 278 Arena verdicts. On a separate 2,926-byte input, it charged **22.2 times** the work of the original checker. Another design passed that test, then needed **22.5 times** the original work when both types came from applications.
