@@ -41,10 +41,11 @@ For comparisons with a fixed process count, use `--jobs N`.
 Omit `--case` for the entire suite. `--events` uses Linux `perf stat` on each
 checker and its threads. Choose events available on the host. The JSON includes
 per-case counts and counter coverage. `elapsed_seconds` covers all process
-launches, checking and report comparisons. The runner hashes the exports after
-timing and reports that duration separately. It starts with an empty result set
-on every invocation. Pass `--single-pass` to measure the resident, one-pass file
-reader and record the selected mode in the JSON.
+launches, checking and report comparisons. After timing, the runner checks the
+size and SHA-256 digest of each export. It verifies files in parallel using the
+available CPUs and reports the duration in `verification_seconds`. Each run starts
+with an empty result set. Pass `--single-pass` to measure the resident, one-pass
+file reader and record the selected mode in the JSON.
 
 On systems with POSIX child resource accounting, `child_cpu_seconds` sums user
 and kernel CPU service for children reaped during the timed file pool. An

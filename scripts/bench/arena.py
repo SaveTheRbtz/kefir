@@ -389,10 +389,17 @@ def measure(args, cases, refs, events, binary_hash, arena):
 def verify_inputs(cases, exports):
     # Verify corpus identity after timing so the runner itself never warms inputs.
     verify = monotonic()
-    for case in cases:
+
+    def verify_one(case):
         path = exports / (case["name"] + ".ndjson")
         if path.stat().st_size != case["size"] or digest(path) != case["sha256"]:
             raise ValueError(f"{path}: export differs from Arena")
+
+    # A digest is sequential within a file. Different exports can be
+    # hashed independently. Consume map in input order to surface the
+    # same first failure even when smaller exports finish earlier.
+    with ThreadPoolExecutor(max_workers=available_cpus()) as pool:
+        list(pool.map(verify_one, cases))
     return monotonic() - verify
 
 

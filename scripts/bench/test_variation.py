@@ -155,6 +155,23 @@ class VariationTests(unittest.TestCase):
         metrics = summarize([(old, new)])["suite"]["cache_efficiency"]
         self.assertEqual(metrics["stable"]["misses"]["candidate_mean"], 1)
 
+    def test_verify_inputs_rechecks_size_and_contents_in_input_order(self):
+        with TemporaryDirectory() as tmp:
+            exports = Path(tmp)
+            cases = []
+            for name in ("first", "second"):
+                path = exports / (name + ".ndjson")
+                path.write_bytes(b"proof")
+                cases.append(dict(name=name, size=5, sha256=arena.digest(path)))
+
+            self.assertGreaterEqual(arena.verify_inputs(cases, exports), 0)
+            (exports / "second.ndjson").write_bytes(b"wrong")
+            with self.assertRaisesRegex(ValueError, r"second\.ndjson"):
+                arena.verify_inputs(cases, exports)
+            (exports / "first.ndjson").write_bytes(b"shorter")
+            with self.assertRaisesRegex(ValueError, r"first\.ndjson"):
+                arena.verify_inputs(cases, exports)
+
     def test_file_scheduling_uses_the_available_cpus_and_preserves_input_order(self):
         cases = [dict(size=8 << 20, i=0), dict(size=8 << 20, i=1)]
         cases.extend(dict(size=1, i=i) for i in range(2, 31))
