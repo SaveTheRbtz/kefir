@@ -131,6 +131,7 @@
     "LogBrunnMinkowski": "e3262ea1eec00fcc9c5e6b0aee99c8f92cb867970e8c532f826207aafe5b8dc7",
     "LogKodairaFiberNegative": "cb782d925373a2d3ae1baa328f1d139bcb542413a4c2e402a6e9f25da8ca6245",
     "LogspaceEquality": "4682c9cdf738bfc7c0b83860223451c480c5d53d77d12158254670c6930beaaf",
+    "MassAction": "3f9ce1ededbe3f02c354882c41901317c2a53a854417ef7b3c0067706cb99a24",
     "MatrixRemoval": "3326529e904745f749c9567b5a4d9c10868d36a24df82b7cf9d70c498682d66c",
     "MetricEntropyDuality": "8c006ad8ba9317fc8283c77a0fbb5bd2d6253e75d9860de2c7a7fc49a81bf965",
     "MidpointLenses": "e9bae2c919b3b558de49d2ffd780900a36ab3d491ac49be3e90647e106fd82d3",
@@ -286,6 +287,7 @@
     "LogBrunnMinkowski": 680382013,
     "LogKodairaFiberNegative": 489609684,
     "LogspaceEquality": 440582043,
+    "MassAction": 276938679,
     "MatrixRemoval": 88529183,
     "MetricEntropyDuality": 116477195,
     "MidpointLenses": 219652429,
@@ -10121,6 +10123,125 @@
       "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
       "config": "ComparatorChallenges/LogspaceEquality.json",
       "size": 440582043,
+      "export": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": false,
+        "config_sha256": "4acebed8c9330435c137c02e823a53b1dd62f1dc6ffa71aa67fee779802cf399",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    {
+      "utc": "2026-12-15T20:27:32.374277+00:00",
+      "seconds": 8.434781699994346,
+      "peak": 189755392,
+      "sampled_peak": 132005888,
+      "median": 75345920,
+      "samples": 169,
+      "period": 0.05,
+      "max_gap": 0.06398059998173267,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms"
+      ],
+      "resource_profile": "sha256:071e4734f38fcfc62fa4b35684892a3b7f0289453ea88a149c481f8409a05ecc",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "43022",
+        "accounting": {
+          "input_bytes": "276938679",
+          "records": "5131698",
+          "work_charged": "1012048406",
+          "peak_live_capacity_bytes": "248916667"
+        }
+      },
+      "mismatches": [],
+      "instructions": 61410504046,
+      "switches": 18,
+      "threads": 5,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "MassAction",
+      "input": "3f9ce1ededbe3f02c354882c41901317c2a53a854417ef7b3c0067706cb99a24",
+      "budget": 16,
+      "block": 0,
+      "revision": "1f97d53babb48aca46f3d17bd309da23c978d17e",
+      "binary": "3A9EA3C540BB965A59BE6E0AC93A06E2D9BB7041613BBBB202AC06D425817206",
+      "source": "77a893635d4a7b9486f5815debc6c8aca66f910746f710ec43af057f93eb60fb",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/MassAction.json",
+      "size": 276938679,
+      "export": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": false,
+        "config_sha256": "4acebed8c9330435c137c02e823a53b1dd62f1dc6ffa71aa67fee779802cf399",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    {
+      "utc": "2026-12-15T20:27:40.865383+00:00",
+      "seconds": 1.1905812000040896,
+      "peak": 1425043456,
+      "sampled_peak": 1400459264,
+      "median": 110010368.0,
+      "samples": 24,
+      "period": 0.05,
+      "max_gap": 0.06328269999357872,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--single-pass"
+      ],
+      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "43022",
+        "accounting": {
+          "input_bytes": "276938679",
+          "records": "5131698",
+          "work_charged": "794953854",
+          "peak_live_capacity_bytes": "2084325428"
+        }
+      },
+      "mismatches": [],
+      "instructions": 31432651876,
+      "switches": 5478,
+      "threads": 29,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "MassAction",
+      "input": "3f9ce1ededbe3f02c354882c41901317c2a53a854417ef7b3c0067706cb99a24",
+      "budget": 16,
+      "block": 0,
+      "revision": "0d6f6db47aae8e2c0563baeb70cf03c000e8a647",
+      "binary": "1BF0D42C66705B4C2ED459B943770EC77923B09D26520435A4FDE53C40E43AEB",
+      "source": "907dbe8c9d2abff0eb243dfbd3a51a012adc3e3770b45921818150c985ae5251",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/MassAction.json",
+      "size": 276938679,
       "export": {
         "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
         "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
