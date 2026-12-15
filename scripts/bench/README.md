@@ -805,6 +805,12 @@ compatibility patches. The full command includes the 27 published
 solutions and skips completed pairs. Supply individual configuration
 names instead of `--all` for a smaller batch.
 
+The pinned AINTLIB tree has an empty file named `2026-07-16T07:39:08Z`.
+Windows cannot create it. The runner verifies the tree without that file
+and leaves its deletion staged against the pinned commit. It reads the
+compatibility patches directly from the OpenAI commit so checkout line
+endings cannot alter a binary patch.
+
 Lean parses the imports before the runner builds each solution module.
 The runner passes all targets from one configuration to the exporter,
 checks their declarations are present and keeps the file through both

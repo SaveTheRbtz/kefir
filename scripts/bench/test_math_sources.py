@@ -12,10 +12,24 @@ with patch.object(sys, "path", [str(Path(__file__).parent / "windows"), *sys.pat
     import math_cases
     import math_export
     import math_modules as modules
-    from math_prepare import Workspace, build_batches
+    from math_prepare import AINTLIB, AINTLIB_TREE, Workspace, build_batches, checkout_aintlib
 
 
 class Sources(unittest.TestCase):
+    def test_windows_aintlib_checkout_keeps_the_pin_and_checks_the_filtered_tree(self):
+        marker = "100644 blob e69de29bb2d1d6434b8b29ae775ad8c2e48c5391\t2026-07-16T07:39:08Z\0"
+        other = "100644 blob " + "1" * 40 + "\tSource.lean\0"
+        git = Mock(side_effect=[marker + other, AINTLIB_TREE, None, AINTLIB_TREE, None, None])
+        checkout_aintlib(git)
+        self.assertEqual(git.call_args_list[1].kwargs["data"], other.encode())
+        git.assert_called_with("update-ref", "--no-deref", "HEAD", AINTLIB, "0" * 40)
+        for replies in ([other], [marker * 2], [marker.replace("e69de", "12345")],
+                        [marker, "unexpected"], [marker, AINTLIB_TREE, None, "unexpected"]):
+            git = Mock(side_effect=replies)
+            with self.assertRaises(ValueError):
+                checkout_aintlib(git)
+            self.assertNotIn("update-ref", [c.args[0] for c in git.call_args_list])
+
     def test_bounded_builds_finish_imports_before_dependents(self):
         graph = {"Main": {"A", "B", "C"}, "A": {"Common"}, "B": {"Common"},
                  "C": set(), "Common": set()}

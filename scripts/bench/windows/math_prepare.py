@@ -33,6 +33,8 @@ FILES = {
     "lake-manifest.json": "b0848e3682e0e50761a717d4ea92a40321db8d695a22d3790b3e8b8b13814168",
 }
 MINIMAL = "kefir_min.lean"
+AINTLIB = "160e446617a2168c34c95bbe7a76c4105b392434"
+AINTLIB_TREE = "509b36fa4e4b0be1b9a46f6cfd8b4409ce42568c"
 
 
 def check(ok, reason):
@@ -135,7 +137,10 @@ class Workspace:
                 git("sparse-checkout", "set", "--no-cone", "--stdin", data=b"/lean/\n")
                 extra.append("--filter=blob:none")
             git("fetch", "--depth=1", "--no-tags", *extra, "origin", rev)
-            git("checkout", "--quiet", "--detach", rev)
+            if rev == AINTLIB:
+                checkout_aintlib(git)
+            else:
+                git("checkout", "--quiet", "--detach", rev)
         check(git("rev-parse", "HEAD", read=True) == rev, f"unexpected revision at {path}")
 
     def checkout(self):
@@ -221,11 +226,14 @@ class Workspace:
             key = patch.name.removesuffix("-lean4341.patch")
             check(key in deps, key)
             cwd = self.packages / key  # also the repo root for lemmata/lean
-            reverse = ("git", "apply", "--reverse", "--check", str(patch))
-            if not self.run(cwd, *reverse, optional=True):
-                self.run(cwd, "git", "apply", "--check", str(patch))
-                self.run(cwd, "git", "apply", str(patch))
-            self.run(cwd, *reverse)
+            # CRLF checkout conversion can corrupt Git binary patch headers.
+            data = subprocess.check_output(["git", "cat-file", "blob", f"{MATH}:lean/patches/{patch.name}"],
+                                           cwd=self.project, env=self.env)
+            reverse = ("git", "apply", "--reverse", "--check", "-")
+            if not self.run(cwd, *reverse, data=data, optional=True):
+                self.run(cwd, "git", "apply", "--check", "-", data=data)
+                self.run(cwd, "git", "apply", "-", data=data)
+            self.run(cwd, *reverse, data=data)
 
     def prepare(self):
         self.checkout()
@@ -297,6 +305,23 @@ class Workspace:
             artifact = self.project / ".lake/build/lib/lean" / (mod.replace(".", "/") + ".olean")
             check(artifact.is_file(), f"no artifact for {mod}")
             print("Built", mod, flush=True)
+
+
+def checkout_aintlib(git):
+    # Git for Windows rejects colons even when the path is excluded by
+    # sparse checkout. Omit exactly the pinned empty marker at the root.
+    # The index records that deletion against the original detached commit.
+    marker = "2026-07-16T07:39:08Z"
+    entry = "100644 blob e69de29bb2d1d6434b8b29ae775ad8c2e48c5391\t" + marker
+    entries = git("ls-tree", "-z", AINTLIB, read=True).split("\0")
+    check(entries.count(entry) == 1 and entries[-1] == "", "unexpected AINTLIB tree")
+    entries.remove(entry)
+    tree = git("mktree", "-z", read=True, data="\0".join(entries).encode())
+    check(tree == AINTLIB_TREE, "unexpected Windows AINTLIB tree")
+    git("read-tree", "-m", "-u", tree)
+    check(git("write-tree", read=True) == tree, "incomplete AINTLIB index")
+    git("diff", "--quiet")
+    git("update-ref", "--no-deref", "HEAD", AINTLIB, "0" * 40)
 
 
 def build_batches(graph, batch_size):
