@@ -3,7 +3,7 @@
 use super::values::NeutralHead;
 use super::*;
 
-// Only delayed_source publishes a suspension. It may later redirect to
+// Only delay_probed publishes a suspension. It may later redirect to
 // its result, so keep the tag through both states. All other entries are
 // finished values and stay that way. The strict bound keeps even a tagged
 // ID below the vacant sentinel NONE. With larger IDs, zero disables the
@@ -124,66 +124,100 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     #[inline(always)]
     pub(super) fn thunk(&mut self, e: ExprId, env: u32, li: u32) -> R<u32> {
         let node = self.exprs.get(e, self.b)?;
-        let bound = node.bound_index();
-        if let Some(index) = bound {
+        if let Some(index) = node.bound_index() {
             // kind() would observe exactly this read; preserve diagnostics too.
             self.b.observe(crate::resource::Event::TableLookups, 1);
             return Ok(self.env_at(env, index)?.val);
         }
-        self.thunk_general(e, env, li, node)
-    }
-    /// Same source/node identity as the caller. No fresh get or cache scope.
-    #[inline(never)]
-    fn thunk_general(&mut self, e: ExprId, env: u32, li: u32, node: Expression<'w>) -> R<u32> {
-        // These non-application forms already have a direct evaluator.
-        if node.is_application() {
-            // Probe the recent-thunk table before loading application operands.
-            self.b.observe(crate::resource::Event::TableLookups, 1);
-        } else if let Some(lookups) = node.leaf_lookups() {
+        if let Some(lookups) = node.leaf_lookups() {
             let li = self.evaluation_instance(node, li);
             return self.eval_leaf(e, li, node, lookups);
-        } else {
-            let kind = node.kind(self.exprs, self.levels, self.b)?;
-            match kind {
-                ExprKind::Bound(i) => return Ok(self.env_at(env, i)?.val),
-                ExprKind::Lambda(..)
-                | ExprKind::Pi(..)
-                | ExprKind::Natural(_)
-                | ExprKind::String(_) => {
-                    let li = self.evaluation_instance(node, li);
-                    return self.eval_memoized(e, env, li, node, kind);
-                }
-                _ => {}
-            }
         }
+        if node.is_application() {
+            self.b.observe(crate::resource::Event::TableLookups, 1);
+            return self.source_value(e, env, li, node, false);
+        }
+        self.thunk_general(e, env, li, node)
+    }
+
+    // Both demand modes use the same source, bindings and universe key.
+    // A strict hit must still follow the stored recipe to its result.
+    #[inline(always)]
+    fn source_value(
+        &mut self,
+        e: ExprId,
+        env: u32,
+        li: u32,
+        node: Expression<'w>,
+        strict: bool,
+    ) -> R<u32> {
+        debug_assert!(!strict || node.is_application());
         let li = self.evaluation_instance(node, li);
-        let loose = node.loose_range();
-        let normalized_env = if loose == 0 { 0 } else { env };
-        let at = match self.nearby(e, normalized_env, li, node) {
+        let env = if node.loose_range() == 0 { 0 } else { env };
+        let at = match self.nearby(e, env, li, node) {
+            Ok(v) if strict => {
+                self.b.observe(crate::resource::Event::TableLookups, 1);
+                return self.force(v);
+            }
             Ok(v) => return Ok(v),
             Err(at) => at,
         };
-        // An already neutral head only accumulates argument cells. Building a
-        // bounded neutral tree here cannot beta-reduce or demand a discarded
-        // function body. Missing evidence leaves the original recipe available.
-        let ready = match node.neutral_application_reads() {
-            Some(reads) => self.ready_function_bindings(env, reads)?,
-            None => false,
-        };
-        cache_event!(NeutralSourceDemand, lookup(ready));
-        let value = if ready {
-            let (f, a) = node
-                .application_operands(self.b)
-                .ok_or(ResourceError::Invariant)?;
-            self.eval_memoized(e, env, li, node, ExprKind::App(f, a))?
-        } else {
-            self.delayed_source(e, env, li, node, loose)?
-        };
-
-        self.remember_nearby(at, e, normalized_env, li, value);
+        let value = self.source_miss(e, env, li, node, strict)?;
+        self.remember_nearby(at, e, env, li, value);
         Ok(value)
     }
 
+    // Only strict requests and bounded neutral trees can evaluate now.
+    // Check readiness and charge the binding walk before refining a key.
+    // Other requests may reuse a value or create a suspension.
+    #[inline(never)]
+    fn source_miss(
+        &mut self,
+        e: ExprId,
+        env: u32,
+        li: u32,
+        node: Expression<'w>,
+        strict: bool,
+    ) -> R<u32> {
+        let ready = if strict {
+            true
+        } else {
+            let ready = match node.neutral_application_reads() {
+                Some(reads) => self.ready_function_bindings(env, reads)?,
+                None => false,
+            };
+            cache_event!(NeutralSourceDemand, lookup(ready));
+            ready
+        };
+        let operands = if ready {
+            Some(
+                node.application_operands(self.b)
+                    .ok_or(ResourceError::Invariant)?,
+            )
+        } else {
+            None
+        };
+        let probe = self.probe_source(e, env, li, node, node.loose_range())?;
+        match operands {
+            Some((f, a)) => self.eval_probed(e, env, li, ExprKind::App(f, a), probe),
+            None => self.delay_probed(e, env, li, probe),
+        }
+    }
+
+    #[inline(never)]
+    fn thunk_general(&mut self, e: ExprId, env: u32, li: u32, node: Expression<'w>) -> R<u32> {
+        let kind = node.kind(self.exprs, self.levels, self.b)?;
+        match kind {
+            ExprKind::Lambda(..)
+            | ExprKind::Pi(..)
+            | ExprKind::Natural(_)
+            | ExprKind::String(_) => {
+                let li = self.evaluation_instance(node, li);
+                self.eval_memoized(e, env, li, node, kind)
+            }
+            _ => self.source_value(e, env, li, node, false),
+        }
+    }
     fn ready_function_bindings(&mut self, mut env: u32, mut reads: u32) -> R<bool> {
         if reads != 0 {
             self.steps_by(u64::from(u32::BITS - reads.leading_zeros()))?;
@@ -235,19 +269,12 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         }
         Ok(first)
     }
-    fn delayed_source(
-        &mut self,
-        e: ExprId,
-        env: u32,
-        li: u32,
-        node: Expression<'w>,
-        loose: u32,
-    ) -> R<u32> {
-        let vacancy = match self.probe_source(e, env, li, node, loose)? {
+    #[inline(always)]
+    fn delay_probed(&mut self, e: ExprId, env: u32, li: u32, probe: MemoProbe) -> R<u32> {
+        let vacancy = match probe {
             MemoProbe::Hit(v) => return Ok(v & !RECIPE),
             MemoProbe::Miss(place) => place,
         };
-        let env = if loose == 0 { 0 } else { env };
         // Delayed values have no structural interner key.
         let v = self.push_fresh(Val::Delayed { e, env, li }, None)?;
         self.memo
@@ -268,23 +295,23 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         li: u32,
         node: Expression<'w>,
     ) -> R<u32> {
-        let li = self.evaluation_instance(node, li);
+        if node.is_application() {
+            return self.source_value(e, env, li, node, true);
+        }
+        self.eval_head(e, env, li, node)
+    }
+    #[inline(always)]
+    fn eval_head(&mut self, e: ExprId, env: u32, li: u32, node: Expression<'w>) -> R<u32> {
         if let Some(lookups) = node.leaf_lookups() {
-            return self.eval_leaf(e, li, node, lookups);
+            let instance = self.evaluation_instance(node, li);
+            self.eval_leaf(e, instance, node, lookups)
+        } else if let Some(index) = node.bound_index() {
+            self.b.observe(crate::resource::Event::TableLookups, 1);
+            let v = self.env_at(env, index)?.val;
+            self.force(v)
+        } else {
+            self.eval_other_head(e, env, li, node)
         }
-        if let Some((f, a)) = node.application_operands(self.b) {
-            let env = if node.loose_range() == 0 { 0 } else { env };
-            let at = match self.nearby(e, env, li, node) {
-                // A thunk can already have been forced and redirected.
-                Ok(v) => return self.force(v),
-                Err(at) => at,
-            };
-            let value = self.eval_memoized(e, env, li, node, ExprKind::App(f, a))?;
-            self.remember_nearby(at, e, env, li, value);
-            return Ok(value);
-        }
-        let kind = node.kind(self.exprs, self.levels, self.b)?;
-        self.eval_memoized(e, env, li, node, kind)
     }
 
     // Sorts and constants are closed and always evaluated directly.
@@ -302,6 +329,18 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                 .observe(crate::resource::Event::TableLookups, lookups);
             return Ok(value);
         }
+        self.eval_leaf_miss(e, li, node, lookups, at)
+    }
+    // Keep decoding and publication out of the inlined leaf hit path.
+    #[inline(never)]
+    fn eval_leaf_miss(
+        &mut self,
+        e: ExprId,
+        li: u32,
+        node: Expression<'w>,
+        lookups: u64,
+        at: usize,
+    ) -> R<u32> {
         let value = match self.memo.probe(&(e.slot(), li, 0, 0, 0)) {
             MemoProbe::Hit(v) => {
                 self.b
@@ -368,6 +407,18 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             _ => {}
         }
         let probe = self.probe_source(e, env, li, node, loose)?;
+        let env = if loose == 0 { 0 } else { env };
+        self.eval_probed(e, env, li, kind, probe)
+    }
+    #[inline(always)]
+    fn eval_probed(
+        &mut self,
+        e: ExprId,
+        env: u32,
+        li: u32,
+        kind: ExprKind<'w>,
+        probe: MemoProbe,
+    ) -> R<u32> {
         if let MemoProbe::Hit(entry) = probe {
             if entry < RECIPE {
                 debug_assert!(!matches!(
@@ -381,7 +432,6 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                 return self.force(v);
             }
         }
-        let env = if loose == 0 { 0 } else { env };
         self.enter()?;
         let r = match kind {
             ExprKind::App(f, a) => self.small_application(f, a, env, li),
@@ -491,7 +541,11 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                 slots[start] = argument.slot();
                 head = function;
             } else {
-                let f = self.eval_node(head, env, li, node)?;
+                // This row ends the source spine. A constant directly names a
+                // finished value, and a bound head must be forced before we
+                // visit the ordered operands. Keep the generic decoder for
+                // lambda, projection, let, free and unsupported heads.
+                let f = self.eval_head(head, env, li, node)?;
                 let args = &mut slots[start..];
                 #[cfg(feature = "closure-machine")]
                 if self.using_registers {
@@ -500,9 +554,29 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                 for slot in args.iter_mut() {
                     *slot = self.thunk(ExprId::from_stored_original(*slot), env, li)?;
                 }
-                return self.apply_many(f, args);
+                // Evaluation has already forced f. A neutral value cannot
+                // change while its arguments are built. Apply the whole
+                // short spine in one operation, with the same span charge
+                // and ordered result identities as apply_many.
+                self.application_span(args.len() as u64 + 1)?;
+                let (head, prev) = match self.vals[f as usize] {
+                    Val::Const { ci, li, spine, .. } => (NeutralHead::Constant(ci, li), spine),
+                    Val::Local { id, spine } => (NeutralHead::Local(id), spine),
+                    _ => return self.apply_admitted(f, args),
+                };
+                return self.append_neutral(f, head, prev, args);
             }
         }
+    }
+
+    #[inline(never)]
+    fn eval_other_head(&mut self, e: ExprId, env: u32, li: u32, node: Expression<'w>) -> R<u32> {
+        debug_assert!(
+            !node.is_application() && node.bound_index().is_none() && node.leaf_lookups().is_none()
+        );
+        let li = self.evaluation_instance(node, li);
+        let kind = node.kind(self.exprs, self.levels, self.b)?;
+        self.eval_memoized(e, env, li, node, kind)
     }
     fn spilled_application(
         &mut self,
@@ -660,38 +734,14 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                     f = self.eval(body, env, c.li)?;
                 }
                 Val::Local { id, spine } => {
-                    if (2..=8).contains(&(args.len() - i)) && !self.cell_index.off {
-                        return self.extend_sequence(f, NeutralHead::Local(id), spine, &args[i..]);
-                    }
-                    let mut spine = spine;
-                    for &a in &args[i..args.len() - 1] {
-                        spine = self.cell(spine, a, 0)?;
-                    }
-                    return self.extend_neutral(
-                        NeutralHead::Local(id),
-                        spine,
-                        args[args.len() - 1],
-                        0,
-                    );
+                    return self.append_neutral(f, NeutralHead::Local(id), spine, &args[i..]);
                 }
                 Val::Const { ci, li, spine, .. } => {
-                    if (2..=8).contains(&(args.len() - i)) && !self.cell_index.off {
-                        return self.extend_sequence(
-                            f,
-                            NeutralHead::Constant(ci, li),
-                            spine,
-                            &args[i..],
-                        );
-                    }
-                    let mut spine = spine;
-                    for &a in &args[i..args.len() - 1] {
-                        spine = self.cell(spine, a, 0)?;
-                    }
-                    return self.extend_neutral(
+                    return self.append_neutral(
+                        f,
                         NeutralHead::Constant(ci, li),
                         spine,
-                        args[args.len() - 1],
-                        0,
+                        &args[i..],
                     );
                 }
                 // Project without unfolding the field: a certified head such
@@ -711,6 +761,26 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         }
         Ok(f)
     }
+    // f is the forced head with this existing spine. Keep the complete
+    // suffix together for sequence interning, even after peeling lambdas.
+    #[inline]
+    fn append_neutral(
+        &mut self,
+        f: u32,
+        head: NeutralHead,
+        mut spine: u32,
+        args: &[u32],
+    ) -> R<u32> {
+        if (2..=8).contains(&args.len()) && !self.cell_index.off {
+            return self.extend_sequence(f, head, spine, args);
+        }
+        let (&last, prefix) = args.split_last().ok_or(ResourceError::Invariant)?;
+        for &a in prefix {
+            spine = self.cell(spine, a, 0)?;
+        }
+        self.extend_neutral(head, spine, last, 0)
+    }
+
     pub(super) fn apply(&mut self, mut f: u32, a: u32) -> R<u32> {
         f = self.force(f)?;
         loop {
@@ -1023,6 +1093,50 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
 mod tests {
     use super::*;
     use crate::syntax::expressions::{BinderInfo::Default as Explicit, ExprKind::*};
+
+    #[test]
+    fn strict_and_lazy_requests_share_a_recipe_after_nearby_eviction() {
+        let mut b = Budget::new();
+        let names = Names::new(&mut b).unwrap();
+        let mut levels = Levels::new(&mut b).unwrap();
+        let one = levels
+            .append(LevelKind::Succ(LevelId::ZERO), &names, &mut b)
+            .unwrap();
+        let mut exprs = Expressions::default();
+        let mut push = |kind| exprs.append(kind, &levels, &names, &mut b).unwrap();
+        let prop = push(Sort(LevelId::ZERO));
+        let ty = push(Sort(one));
+        let var = push(Bound(0));
+        let id = push(Lambda(NameId::ANONYMOUS, ty, var, Explicit));
+        let binding = push(Let(NameId::ANONYMOUS, ty, prop, var, false));
+        let app = push(App(id, binding));
+        let scope = Scope {
+            formation: None,
+            parameters: &[],
+            before: 0,
+            mode: Mode::Safe,
+            expression_end: exprs.len(),
+            level_end: levels.len(),
+        };
+        let env = Environment::default();
+        let mut lane = Lane::default();
+        let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+        k.init().unwrap();
+        let inner = k.thunk(binding, 0, 0).unwrap();
+        let outer = k.thunk(app, 0, 0).unwrap();
+        for id in [inner, outer] {
+            assert!(matches!(k.vals[id as usize], Val::Delayed { .. }));
+        }
+        k.nearby_thunks.fill([NONE; 4]);
+        let v = k.eval(app, 0, 0).unwrap();
+        assert_eq!(v, k.eval(prop, 0, 0).unwrap());
+        k.nearby_thunks.fill([NONE; 4]);
+        for (source, id) in [(binding, inner), (app, outer)] {
+            assert!(matches!(k.vals[id as usize], Val::Ind(t) if t==v));
+            assert_eq!(k.thunk(source, 0, 0).unwrap(), id);
+            assert_eq!(k.eval(source, 0, 0).unwrap(), v);
+        }
+    }
 
     #[test]
     fn a_suspended_identity_can_use_the_last_two_frames() {
