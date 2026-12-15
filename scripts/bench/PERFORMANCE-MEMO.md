@@ -158,6 +158,92 @@ A source ID alone cannot justify sharing a result. Consider just those memo quer
 
 Sample source IDs at worker memo lookups by taking `h = source.wrapping_mul(0x9e3779b1)` in 32 bits. Keep the source if the top six bits are zero and the ID precedes the job's expression frontier. Group by the next five bits. Resample [32 groups](evidence/memo-strata.csv) with replacement 5,000 times using Python’s `Random(531).choices`, separately for each input. Recompute each ratio and take sorted elements 125 and 4,874, counting from zero. The intervals describe variation across sampled sources on one trace. Work ratios are exact for that replay. Keep the current scheduler.
 
+## Why did four OpenAI proofs reach the work limit?
+
+The four [published solutions that declined on Zen 3](evidence/zen3-math.json)
+all reached the same
+`ME.counts` declaration. Reproduce one with
+[`TranscendentalExpExp`](windows/published.json) on Intel. The one-worker
+diagnostic observed 163,151 repeated operand fingerprints among 164,344
+decimal multiplications costing at least 2¹⁸ units. Fingerprints indicate
+possible reuse. The checker never trusts them.
+
+The [arithmetic store](../../src/check/environment/kernel/natural_store.rs)
+used to evict at 256 results even with less than 1 MiB of its 16 MiB occupied.
+Recomputing discarded operands could reach the 32-level replay limit
+and send checking to the syntax evaluator. Two independent changes each
+allowed the proof to finish at the original work limit. Replacing recursive
+replay with a charged explicit stack took 1.685 trillion units. Keeping
+the recursion limit and letting the store grow past 256 took 1.667 trillion.
+At 4,096 entries the latter held 8,103,416 bytes of payload. These are
+single observations of resource charges, distinct from CPU instructions.
+
+The [cache counters](evidence/natural-hits.csv) also explain why choosing
+an eviction policy on that proof alone would have been misleading. The
+serial control evicted 3,087 results before refusal. With eight workers,
+both SIEVE and indexed LRU finished with 29,326 hits and no evictions.
+The largest store held 5,501 entries and the maximum charge was
+10,797,632 bytes. The original counter measured payload only. The new
+counter includes the index.
+
+Arena's `perf/gf3-matrix-product` filled the store. The control
+missed six times in 98,266 probes. [SIEVE](https://www.usenix.org/conference/nsdi24/presentation/zhang-yazhuo)
+with a second chance for powers missed 772 times. A variant that
+protected powers within a quarter of the allowance hit the work limit. The [indexed list](../../src/check/environment/kernel/natural_store.rs)
+keeps exact recency and restores six misses. Each hit can move one slot
+directly. Victim selection skips at most the original 16 preferred
+powers and one pinned operand. The depth limit still applies on a miss.
+
+[Fresh Intel measurements](evidence/natural-family.csv) use eight logical
+CPUs, native O3, synthetic PGO and fat LTO. All six orders ran on
+`TranscendentalExpExp` for the standard checker at `a5ab9f0` (A),
+protected SIEVE (B) and second-chance SIEVE (C). Indexed LRU at `c19d32b` (D)
+ran separately four times. These are arithmetic means ± 95% Student
+intervals.
+
+| TranscendentalExpExp | Declarations | Result | Wall (s) | User instructions (G) | Peak RSS (GiB) |
+| --- | ---: | --- | ---: | ---: | ---: |
+| A | 137,652 | work decline | 109.44 ± 1.49 | 545.637 ± 0.004 | 4.316 ± 0.042 |
+| B | 137,799 | accept | 18.90 ± 0.59 | 168.489 ± 0.002 | 3.993 ± 0.109 |
+| C | 137,799 | accept | 19.33 ± 1.21 | 168.490 ± 0.003 | 4.068 ± 0.053 |
+| D | 137,799 | accept | 18.75 ± 1.36 | 168.491 ± 0.002 | 3.998 ± 0.088 |
+
+A measures time to refusal. Each of the three related exports ran once
+per build. A declined all three. B, C and D checked them. All four
+solutions share the failure site.
+
+[Four paired checks](evidence/natural-local.csv) of the matrix product
+in AD, DA, DA, AD order took 1.001 ± 0.023 s in A and 0.962 ± 0.011 s
+in D. Paired wall change was −3.88% [−5.93%, −1.78%], instructions
+−3.778% [−3.778%, −3.777%] and L2 fills −2.72% [−4.68%, −0.72%].
+Managed peak fell from 62,112,226 to 55,553,386 bytes. Process peak
+changed by +0.08% [−0.21%, +0.37%]. Init and Std both retained the same
+work and memory charges. Paired instruction changes were −0.001%
+[−0.006%, +0.004%] and −0.002% [−0.006%, +0.001%] respectively.
+Paired intervals use log ratios.
+
+The [full comparison](evidence/natural-arena.csv) used AD, DA, AD.
+Each run checked all 278 exports afresh, with 162 accepts and 116
+rejects. Only the matrix product changed resource charges. The memory
+columns use summed checker RSS sampled at 100 ms. Every Linux counter
+had at least 95% coverage.
+
+| Full Arena | A | D | Paired change, 95% CI (%) |
+| --- | ---: | ---: | ---: |
+| Wall (s) | 147.79 ± 8.31 | 146.38 ± 4.82 | −0.94 [−3.96, +2.17] |
+| CPU (s) | 1087.75 ± 6.30 | 1086.78 ± 7.12 | −0.09 [−0.33, +0.15] |
+| Instructions (G) | 1647.227 ± 0.013 | 1646.980 ± 0.042 | −0.0150 [−0.0181, −0.0119] |
+| L2 fills (G) | 60.40 ± 0.43 | 60.44 ± 0.31 | +0.06 [−0.34, +0.46] |
+| Peak (GiB) | 10.02 ± 0.75 | 9.99 ± 0.48 | −0.33 [−8.07, +8.05] |
+| Median (GiB) | 6.96 ± 0.40 | 6.87 ± 0.37 | −1.37 [−11.17, +9.52] |
+
+The [earlier comparison](evidence/natural-stream.csv) used ACE, CEA,
+EAC on Arena, with E an independent prototype using substitution frames.
+C added 0.426% [0.422%, 0.429%] to instructions relative to A. The matrix
+case alone added 7.0445–7.0446 billion per run. The paired wall change
+was +0.90% [−1.98%, +3.86%]. A file transfer overlapped the second C
+run. The same file includes six orders on Init and Std.
+
 ## Did the arithmetic change transfer to Zen 3?
 
 The [main series](evidence/zen3-math.json) at `0d6f6db` declined four
