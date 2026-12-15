@@ -4,6 +4,90 @@
 
 This table belongs to the worker's evaluation graph. The [temporary expression study](PERFORMANCE-REGIONS.md) found no mid-check collections on Arena. Here the question is how much work can be removed when building and retiring a worker's private graph. The [shared declaration tables](PERFORMANCE-SHARING.md) stay immutable.
 
+## Can a checked application supply its operand?
+
+**Share a suspended argument with its evaluated result inside one graph.**
+[This change](../../src/check/environment/kernel/eval.rs) shipped as
+`12f68c7` (B). It requires the same source, universe instance and bindings
+read by the source. An incomplete read mask requires the same environment.
+The caller still checks the argument against the current domain.
+
+[Four blocks](evidence/application-eval.csv) compare each variant with the
+standard worker A at `208a716`. B took 145.76 s against 148.46 s.
+It retired fewer instructions but pulled more lines into L2. The elapsed
+interval includes zero. C keeps the evaluator and its leaf lookup out of
+line. D combines B and C and packs the operand and its checked type into
+the existing 20-byte inference entry. E only passes the borrowed source
+row through inference.
+
+| Change | Wall | User instructions | L2 line fills | Peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| B vs A | -1.81% [-4.12, +0.56] | -0.691% [-0.692, -0.689] | +2.01% [+1.87, +2.15] | +0.07% [-8.25, +9.14] |
+| C vs A | +0.88% [-2.02, +3.87] | +0.917% [+0.915, +0.918] | -1.02% [-1.56, -0.49] | +0.21% [-3.84, +4.44] |
+| D vs A | -0.57% [-3.30, +2.24] | -0.418% [-0.419, -0.418] | -2.98% [-3.68, -2.29] | +1.49% [-5.16, +8.60] |
+| E vs A | +0.98% [-3.02, +5.14] | -0.051% [-0.052, -0.049] | +1.12% [+0.81, +1.43] | -1.77% [-6.63, +3.34] |
+
+The [cache counters](evidence/application-queries.csv) show why the hit
+rate alone can mislead. On Std, D reached the full evaluation table 25.45
+million times, down from 32.14 million on A. Its hit rate fell from 53.6%
+to 44.2%. The direct table grew from 512 bytes to 2 KiB per attempt and
+handled 27.01 million probes, up from 16.07 million. These are separate
+single passes with counters enabled.
+
+### Does the stored operand pay for itself?
+
+[Rebuild and train B and D again](evidence/application-rebuild.csv).
+The second set ran four blocks with a third schedule P. It uses the D
+binary. Once small files run out, idle slots pool their 8 MiB input
+allowances and start the smallest remaining files that fit. This limits
+input bytes. Resident memory also depends on the work each file causes.
+
+| Change | Wall | User instructions | L2 line fills | Peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| D vs B, first builds | +1.26% [-2.12, +4.76] | +0.274% [+0.273, +0.276] | -4.89% [-5.48, -4.31] | +1.42% [-1.89, +4.84] |
+| D vs B, rebuilds | -1.06% [-6.52, +4.73] | +0.275% [+0.274, +0.276] | -3.01% [-3.62, -2.40] | +0.38% [-4.89, +5.93] |
+| P vs D, rebuilds | +0.38% [-4.83, +5.87] | -0.0005% [-0.0013, +0.0003] | +0.26% [-0.39, +0.92] | +2.16% [-3.46, +8.11] |
+
+D consistently reduced L2 line fills and increased instructions.
+Neither build pair resolved the elapsed change.
+Keep the simpler B. All four P runs started four more files before the
+first of the two foreground processes finished. That moved work earlier
+without demonstrating a shorter suite. Keep the existing schedule.
+
+### Where did the CPU time go?
+
+[Proofiler](evidence/application-trace.csv) recorded each schedule once,
+separately from the timings. Startup lasts until the first observed proof
+worker on either initial foreground export. Shortfall counts idle CPU time
+with too few running or ready checker threads to fill the machine. The gap
+includes all unused capacity, even when another thread was ready.
+
+| Build | Startup (s) | Startup shortfall (CPU-s) | Total shortfall (CPU-s) | Total gap (CPU-s) |
+| --- | ---: | ---: | ---: | ---: |
+| A | 11.61 | 37.968–38.007 | 61.98 | 95.19 |
+| D | 11.61 | 40.421–40.442 | 64.363–64.365 | 86.091–86.096 |
+| P | 13.21 | 33.298–33.333 | 53.048–53.050 | 82.597–82.599 |
+
+P recorded less shortfall during startup, but the first proof worker on
+either large export started 1.60 s later than in the D capture.
+These ranges bound [missing final switches](https://github.com/SaveTheRbtz/kefir-proofiler/tree/182792e#inspect-a-linux-capture-with-a-missing-final-switch).
+Startup also allows one microsecond per clipped dispatch or preemption for
+display rounding. They describe uncertainty within each trace. D is from
+the first build set and P from the second. The paired timing runs isolate
+the schedule. Their `cpu_gap_s` is eight times elapsed less child CPU time,
+which includes wrapper service and cannot distinguish ready threads.
+
+All 32 timed runs checked 278 fresh exports with 162 accepts and 116
+rejects each. Brackets give paired 95% Student intervals on log ratios
+within a build set. The i5-10210U used automatic workers, mimalloc, native
+O3, fat LTO and synthetic PGO. The second set includes the [level ID guard](../../src/syntax/levels.rs),
+which folds away at 16 GiB. The first set shares A on Arena, with a
+single row per observation. Init and Std used separate controls for E.
+The `front` group uses separate Std runs with instruction delivery counters.
+Arena RSS sums checker processes sampled every 100 ms. Local peaks use
+the process high-water mark. Managed peaks are per export. Charges repeated per variant. Versus A, B changed work on 78
+exports. Of 26 managed peaks that changed, 11 fell and 15 rose.
+
 ## Which changes survived the full comparison?
 
 Each of the 18 runs checked all exports and returned 162 accepts and 116 rejects. The three builds ran in the same blocks. The [raw observations](evidence/memo-arena.csv) cover four blocks for time and RSS and two reversed blocks for counters. Brackets give paired 95% intervals on the change. A negative change means a reduction.
