@@ -924,11 +924,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     pub(super) fn open_local(&mut self, ty: u32) -> R<u32> {
         const DEPTH_KEY: u32 = 1 << 31;
         let depth = self.binders.len();
-        let top = if depth <= 128
-            && self.checked_context.is_none()
-            && self.formation.is_none()
-            && self.markers == 0
-        {
+        let top = if depth <= 128 && self.checked_context.is_none() && self.formation.is_none() {
             self.b.charge_work(depth as u64)?;
             binder_rank(&self.binders, ty)
         } else {

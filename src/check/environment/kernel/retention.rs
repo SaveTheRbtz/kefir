@@ -409,7 +409,6 @@ impl GraphRetention {
 
     pub(super) fn capture(&mut self, k: &mut Kernel<'_, '_, '_>) -> R<()> {
         if !k.natural_store.is_empty()
-            || k.markers != 0
             || !k.binders.is_empty()
             || !k.free_values.is_empty()
             || k.quot_types.is_some()
@@ -434,8 +433,6 @@ impl GraphRetention {
         drop_map(k, comparisons)?;
         let syntax = std::mem::take(&mut k.syn_ok);
         drop_lossy(k, syntax)?;
-        let markers = std::mem::take(&mut k.marker_vals);
-        drop_map(k, markers)?;
         // Only positive rule trees travel with the graph.
         k.keep_trees()?;
         // Leave room for the next evaluation table when deciding whether

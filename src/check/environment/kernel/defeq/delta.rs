@@ -350,8 +350,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             _ => None,
         })
     }
-    // Invariant: synthetic markers belong only to syn_eq environments and
-    // are never evaluated here. Cached reductions carry no checkedness.
+    // Cached reductions carry no checkedness.
     pub(in super::super) fn unfold_value(&mut self, v: u32) -> R<u32> {
         let Val::Const {
             ci,

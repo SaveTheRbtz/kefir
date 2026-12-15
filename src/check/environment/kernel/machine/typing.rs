@@ -240,7 +240,7 @@ impl Machine<'_, '_, '_, '_> {
         f: ExprId,
         a: ExprId,
     ) -> R<u32> {
-        if self.k.markers != 0 || node.has_free() || expr.slot() as usize >= self.k.expression_end {
+        if node.has_free() || expr.slot() as usize >= self.k.expression_end {
             return self.infer_call(f, a, env);
         }
         let closed = node.loose_range() == 0;

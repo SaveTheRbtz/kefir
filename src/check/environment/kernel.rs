@@ -228,8 +228,6 @@ const SYN_BUDGET: u64 = 64;
 const ALPHA_MIN_STEPS: u64 = 4096;
 /// Short staged formation checks often visit a wide telescope only once.
 const FORMATION_CONTEXT_KEY_MIN_STEPS: u64 = 1 << 20;
-/// Local ids at and above this are syntactic-comparison placeholders.
-const MARKER_BASE: u32 = 0xF000_0000;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum KErr {
@@ -765,8 +763,6 @@ pub(crate) struct Kernel<'e, 'w, 'rows> {
     lexical: source_judgments::Lexical,
     // Types of currently open binders, outermost first.
     binders: Vec<u32>,
-    markers: u32,
-    marker_vals: Map<u32, u32>,
     syn_ok: Lossy<(u32, u32, u32, u32, u32, u32), ()>,
     local_index: Map<(u32, u32), u32>,
     args_fail: Map<(u32, u32), ()>,
@@ -939,8 +935,6 @@ impl<'e, 'w, 'rows> Kernel<'e, 'w, 'rows> {
             cell_index: a.cell_index,
             lexical: Default::default(),
             binders: Vec::new(),
-            markers: 0,
-            marker_vals: Map::default(),
             syn_ok: a.syn_ok,
             local_index: a.local_index,
             args_fail: a.args_fail,

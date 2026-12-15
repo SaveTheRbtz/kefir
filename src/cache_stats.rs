@@ -69,7 +69,6 @@ caches! {
     LevelSubst => "level_subst", Entries;
     LinstIndex => "linst_index", Entries;
     LocalIndex => "local_index", Entries;
-    MarkerVals => "marker_vals", Entries;
     ReadEnvironments => "read_environments", Entries;
     ReadPlans => "read_plans", Entries;
     RenameIds => "rename_ids", Entries;

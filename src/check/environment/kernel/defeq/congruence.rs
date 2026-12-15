@@ -45,9 +45,6 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     /// ordinary typed-spine premise; recursor metadata chooses order only.
     /// No failed comparison is remembered or used as a negative verdict.
     pub(in super::super) fn try_recursor_congruence(&mut self, a: u32, c: u32) -> R<bool> {
-        if self.markers != 0 {
-            return Ok(false);
-        }
         let (
             Val::Const {
                 ci: ca,

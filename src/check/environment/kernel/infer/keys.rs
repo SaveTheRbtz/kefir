@@ -123,7 +123,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             return Ok(None);
         }
         let highest = self.envs[top as usize];
-        if !matches!(self.vals[highest.val as usize], Val::Local { id, spine: 0 } if id < MARKER_BASE)
+        if !matches!(self.vals[highest.val as usize], Val::Local { spine: 0, .. })
             || highest.ty() == NONE
             || !matches!(
                 self.vals[highest.ty() as usize],
@@ -154,7 +154,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             let Val::Local { id, spine: 0 } = self.vals[n.val as usize] else {
                 return Ok(None);
             };
-            if id >= MARKER_BASE || n.ty() == NONE || self.locals[id as usize] != n.ty() {
+            if n.ty() == NONE || self.locals[id as usize] != n.ty() {
                 return Ok(None);
             }
             if !matches!(

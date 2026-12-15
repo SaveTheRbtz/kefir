@@ -115,7 +115,6 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     ) -> source_judgments::Cursor {
         let saved = self.lexical.cursor;
         if checked
-            && self.markers == 0
             && self
                 .lexical
                 .can_extend(parent, self.binders.len(), value.is_none())
@@ -213,7 +212,6 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             let scope_ok = || {
                 !node.has_free()
                     && (e.slot() as usize) < self.expression_end
-                    && self.markers == 0
                     && node.loose_range() as usize <= frames.len()
             };
             if let Some(rows) = self.source_judgments.as_ref() {
@@ -264,7 +262,6 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                 && (source_judgments::MIN_WORK..source_judgments::OPEN_MIN_WORK).contains(&work)
                 && !node.has_free()
                 && (e.slot() as usize) < self.expression_end
-                && self.markers == 0
                 && self.source_judgments.is_some()
                 && let Some(frames) = self.lexical.active(env, self.binders.len())
                 && node.loose_range() as usize <= frames.len()
@@ -277,7 +274,6 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             if work >= source_judgments::OPEN_MIN_WORK
                 && !node.has_free()
                 && (e.slot() as usize) < self.expression_end
-                && self.markers == 0
                 && node.loose_range() as usize <= depth
                 && let Some(frames) = self.lexical.active(env, self.binders.len())
                 && self.source_judgments.is_some()
