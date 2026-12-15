@@ -153,5 +153,191 @@
         "work_at_4x": 3793801266
       }
     }
+  },
+  "follow_up": {
+    "compiler": "O3, one codegen unit, fat LTO, fresh synthetic PGO, short-graph-hash and large-graph-cache. Default parallelism. Both checks used the same exports, options and 16 GiB profile as above.",
+    "windows": "Ryzen 9 5900X, Windows MSVC 1.95.0 znver3, system allocator. Functional checks outside the timing series.",
+    "source": "988dcf226f49b8930059fefebed2bab6f30c961b with the three source replacements below, before test-only additions.",
+    "windows_build_sha256": {
+      "binary": "fc0c43dd29c897da0d8ce07e4f50219b6215280db5211692fbc4a4ca7d6405f3",
+      "source": "de1a0d664c4430777cca77a9da67faac528740a2556b9162db77c8411262275a",
+      "archive": "20eae509ba0e62ccf0694911ca2d2dda8817ac1e8b0fd18e72dc0df3157b3396",
+      "pgo": "766c46e1df35130ef71e5e7ee5e4fc1b0ebce292bde14fd749930e03829a7e75",
+      "files": {
+        "src/check/environment/kernel/defeq.rs": "56173baaf8c931dc7338a83722d0b61a27baa3192655b12ffc344047c1809875",
+        "src/check/environment/natural.rs": "41dc41788137722fe3ba486838c49072e4e5d3254f1b1e77f0d6299eb914c04f",
+        "src/check/environment/predicates.rs": "7279c68297cc935f459c6497810f7b5df781899f4bee99a1f8a891e345a0977c"
+      }
+    },
+    "linux": "i5-10210U, native, mimalloc. A separate O3 build with counters enabled recorded path lengths, once per mode.",
+    "linux_build_sha256": "58558c84427620a49009d56e5ab78207540d27ca75d1012334c20bd8ad294724",
+    "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+    "inputs": {
+      "LogspaceEquality": {
+        "windows": {
+          "checked_declarations": 50662,
+          "input_bytes": 440582043,
+          "records": 8309458,
+          "work_charged": 2092269611,
+          "peak_live_capacity_bytes": 4830398859
+        },
+        "windows_receipt_sha256": "33ec93b26b9cc6faf9d63bd41ee6da28a40315c7653b80ac95fbbaf2463c1d66",
+        "linux_max_including_reservations": 1191108,
+        "linux": {
+          "checked_declarations": 50662,
+          "input_bytes": 440582043,
+          "records": 8309458,
+          "work_charged": 1953527153,
+          "peak_live_capacity_bytes": 4287603376
+        }
+      },
+      "PlanarL1": {
+        "windows": {
+          "checked_declarations": 53582,
+          "input_bytes": 442287137,
+          "records": 8287989,
+          "work_charged": 1307421788,
+          "peak_live_capacity_bytes": 3173505950
+        },
+        "windows_receipt_sha256": "4e6049087654cfb752ffa2025327f23eb87e821a861630e8cf3f1c79be753ed3",
+        "linux_max_including_reservations": 274,
+        "linux": {
+          "checked_declarations": 53582,
+          "input_bytes": 442287137,
+          "records": 8287989,
+          "work_charged": 1274506149,
+          "peak_live_capacity_bytes": 2489630857
+        }
+      }
+    },
+    "logspace_theorem_private_steps": {
+      "ordinal": 47774,
+      "serial": 343134,
+      "automatic": 345529
+    },
+    "logspace_path": {
+      "serial_and_automatic_excluding_optional_probe": 1158469,
+      "method": "Max over successful after_reduction and after_height calls across threads. Exclude only the tentative allowance in kernel/negative.rs. Keep the check active. Test the threshold with separate serial binaries.",
+      "serial_checks": [
+        {
+          "limit": 1191108,
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": 50662,
+          "binary_sha256": "009435ad7cf9bcfde492a8786f9a3fd1220bbf0a36f91a75427a25715c8200cd"
+        },
+        {
+          "limit": 1191107,
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": 50662,
+          "binary_sha256": "876493975bfd9d5b7fb4d54748dd9c67f93f055bdde2bd3c98ac96ff0aaf880c"
+        },
+        {
+          "limit": 1158469,
+          "outcome": "accept",
+          "code": "checked",
+          "checked_declarations": 50662,
+          "binary_sha256": "59833fafbe70d752a62532b40950c940f05b4c41ed87da770a5459bc7efec0b8"
+        },
+        {
+          "limit": 1158468,
+          "outcome": "decline",
+          "code": "resource.reduction_path",
+          "checked_declarations": 41767,
+          "binary_sha256": "ba5626f3654f74be34f89a8d437a8c342aa0fd0fa36fd726f0e2229403f84fb4",
+          "first_unfinished_declaration": 41768,
+          "record": 5804208
+        }
+      ]
+    },
+    "serial_linux": {
+      "method": "i5-10210U, --proof-threads=1 in addition to the shared options. Control first, then candidate first in the last two pairs. Fresh processes under perf stat, OS peak from wait4.",
+      "image_sha256": {
+        "control": "954e27d739ae5f427bc3ea3b78066b67c16426f61ff1d0e12fd8c20010f5cf58",
+        "fields": "47fbbfa56559d826f1659e8aa7aa13bea0b58e4f5d28a97380631cb4bb62f246",
+        "both": "58558c84427620a49009d56e5ab78207540d27ca75d1012334c20bd8ad294724"
+      },
+      "LogspaceEquality": {
+        "control": {
+          "code": "resource.reduction_path",
+          "checked_declarations": 47773,
+          "elapsed_seconds": [
+            103.4825,
+            101.757057,
+            104.036444
+          ],
+          "instructions_user": [
+            314233847471,
+            314228415121,
+            314236006073
+          ],
+          "peak_rss_KiB": [
+            4142424,
+            4144624,
+            4144460
+          ]
+        },
+        "fields": {
+          "code": "checked",
+          "checked_declarations": 50662,
+          "elapsed_seconds": [
+            31.778785,
+            31.838258,
+            31.896142
+          ],
+          "instructions_user": [
+            120407211566,
+            120404691344,
+            120402371928
+          ],
+          "peak_rss_KiB": [
+            2420148,
+            2428284,
+            2428340
+          ]
+        }
+      },
+      "PlanarL1": {
+        "fields": {
+          "code": "resource.reduction_path",
+          "checked_declarations": 46457,
+          "elapsed_seconds": [
+            13.437438,
+            13.3046,
+            13.336805
+          ],
+          "instructions_user": [
+            55714155071,
+            55715593021,
+            55714955898
+          ],
+          "peak_rss_KiB": [
+            1103312,
+            1103432,
+            1103340
+          ]
+        },
+        "both": {
+          "code": "checked",
+          "checked_declarations": 53582,
+          "elapsed_seconds": [
+            12.581526,
+            12.626676,
+            12.685397
+          ],
+          "instructions_user": [
+            41384427783,
+            41384842600,
+            41384876815
+          ],
+          "peak_rss_KiB": [
+            763816,
+            763808,
+            763724
+          ]
+        }
+      }
+    }
   }
 }

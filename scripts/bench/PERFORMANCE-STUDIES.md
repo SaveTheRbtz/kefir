@@ -359,6 +359,56 @@ work measure different things. The separate inductive declaration
 The denied reservation gives a lower bound of 16,777,217 for continuing each
 observed route. Neither proof finished on that route. We kept the default at 2²².
 
+#### Which calculation exhausted the path?
+
+Two different computations ended at the same substitution routine. We changed
+how the checker reached it and repeated the checks with the original 2²²
+limit. Both complete exports passed on the Intel laptop and on Zen 3.
+
+* **LogspaceEquality.** Both projected fields hid applications of
+  `OAI.ExactDerandomization.Relay.Fare.limit`. Fully reducing either field
+  first lost the chance to compare the common head. Comparing the whole
+  structures still hit the limit. Exposing both fields and resuming the
+  original typed comparison let the private evaluator finish declaration
+  47,774 in 343,134 serial steps. A regression test compares fields at
+  different indices. It accepts equal values that compute differently
+  and rejects unequal ones.
+* **PlanarL1.** Changing projection order alone left the decline at 46,458.
+  While forming the inductive family, the checker was expanding definitions
+  of natural number arithmetic. It can now use previously verified addition,
+  multiplication, exponentiation and subtraction. The current inductive
+  group cannot provide those definitions. In directed tests we replaced
+  each operator with a function that returns its first argument, keeping
+  its name and type. The checker followed the replacement body in every
+  case. It accepted matching indices and declined mismatches.
+
+The public path has a separate maximum. In serial and automatic Linux traces
+of LogspaceEquality it reached **1,158,469**. Separate serial builds accepted
+at that limit and declined at **1,158,468** on declaration 41,768. This
+boundary applies to this evaluation order. An optional inequality check
+asked for space for 32,768 steps after 1,158,340. Its request raised the
+observed maximum to 1,191,108 if counted. Denying it at 1,191,107 still
+allowed the proof to finish. Both PlanarL1 traces peaked at 274.
+
+[Follow-up receipts](evidence/reduction-path.json) record the optimized
+builds and the diagnostic variants separately. The Zen 3 checks used fresh
+synthetic PGO and fat LTO. Each ran once outside the timed series. Finishing
+the files raised the managed peaks to 4.50 GiB and 2.96 GiB respectively
+on Zen 3. The earlier declines processed only part of each file.
+
+On the i5-10210U, three serial checks per build started a fresh process
+with the same input and options. Means and two-sided 95% Student intervals
+describe time and resources to **each outcome**. Only the completed checks
+processed every record. The instruction counts cover user mode. Peak RSS
+comes from the OS and differs from managed capacity.
+
+| Export | Change | Outcome | Wall (s) | Instructions (G) | Peak RSS (GiB) |
+| --- | --- | --- | ---: | ---: | ---: |
+| LogspaceEquality | Control | Stopped at 47,774 | 103.09 ± 2.95 | 314.233 ± 0.010 | 3.952 ± 0.003 |
+| LogspaceEquality | Compare fields | Checked 50,662 | 31.84 ± 0.15 | 120.405 ± 0.006 | 2.313 ± 0.011 |
+| PlanarL1 | Compare fields | Stopped at 46,458 | 13.36 ± 0.17 | 55.715 ± 0.002 | 1.052 ± <0.001 |
+| PlanarL1 | Also use certified arithmetic | Checked 53,582 | 12.63 ± 0.13 | 41.385 ± <0.001 | 0.728 ± <0.001 |
+
 ### How much space does the next append need?
 
 At the [GRH refusal](#test-what-triggered-a-limit), one more row needed 64 GiB of new capacity while 32 GiB was still live. A useful design test is to state three costs separately. How much can the store leave unused? What additional space does growth require? What does an ordinary lookup pay? [Tarjan and Zwick](https://arxiv.org/abs/2211.11009) distinguish steady and temporary space. A [segment directory](https://github.com/uxlfoundation/oneTBB/blob/master/include/oneapi/tbb/detail/_segment_table.h) also offers constant-time access, but selecting a segment adds work to a dependent read.

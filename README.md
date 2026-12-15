@@ -38,6 +38,9 @@ GRH gets 96 GiB and a two-hour timeout for new checks. All other budgets are 16 
 In a [separate Zen 3 rerun](scripts/bench/PERFORMANCE-MEMO.md#did-the-arithmetic-change-transfer-to-zen-3),
 `c19d32b` accepted all four OpenAI proofs that hit the work limit on
 `0d6f6db`. Each took 6.66–6.90 s in a single pass.
+A [follow-up on Zen 3](scripts/bench/PERFORMANCE-STUDIES.md#which-calculation-exhausted-the-path)
+with `3cba826` and `9c3af26` checked all 50,662 declarations in
+`LogspaceEquality` and 53,582 in `PlanarL1` at the original reduction limit.
 
 The [experimental evaluator](scripts/bench/PERFORMANCE-CLOSURES.md#comparing-heads-in-registers)
 at `a5ab9f0` matched Arena and accepted NS. In four pairs against `0d6f6db`
