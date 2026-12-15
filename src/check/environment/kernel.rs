@@ -146,17 +146,14 @@ struct SequenceKey(u32);
 const SEQUENCE_BITS: u32 = u32::BITS - 3 - u8::BITS;
 const SEQUENCE_HASH: u32 = (1 << SEQUENCE_BITS) - 1;
 const _: () = assert!(LOSSY_CAP <= 1 << SEQUENCE_BITS);
-/// Linear probing preserves call-by-need sharing. Losing an entry can
-/// re-evaluate an entire shared subterm. Each filled slot holds a complete
-/// packed key and a value. `NONE` in the value word marks a vacant slot.
-///
-/// The vector length counts all addressable buckets, including vacancies.
-/// Retained capacity outside that length is inaccessible and uncharged.
-/// Growth reserves both logical sizes until in-place migration completes.
+/// The open-addressed directory holds a high hash fragment above the
+/// low bits that index dense immutable keys. The fill threshold leaves
+/// at least one index unused, so NONE can never identify a published
+/// entry. The full key, including the hash, must agree on every hit.
 #[derive(Default)]
 struct Exact {
-    slots: Vec<MemoSlot>,
-    used: usize,
+    slots: Vec<u32>,
+    entries: Vec<MemoSlot>,
 }
 /// Evaluation memo key: expression slot, level instance, read-key tag and
 /// two read-key words.
@@ -178,12 +175,6 @@ struct MemoVacancy {
     index: usize,
     key: [u32; 4],
 }
-// Only the value marks a vacancy. A uniform byte pattern lets the
-// compiler initialize a whole range of buckets with a single fill.
-const MEMO_VACANT: MemoSlot = MemoSlot {
-    key: [NONE; 4],
-    val: NONE,
-};
 /// Level instances below this bound leave two bits for the read-key tag.
 const MEMO_LEVEL_INSTANCES: u32 = 1 << 30;
 

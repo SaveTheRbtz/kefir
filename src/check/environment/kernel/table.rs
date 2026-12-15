@@ -354,10 +354,18 @@ impl Resettable for Exact {
     /// each bucket before it can be probed again.
     fn reset_table(&mut self) {
         self.slots.clear();
-        self.used = 0;
+        self.entries.clear();
     }
 }
+const _: () = assert!(
+    4 * crate::resource::charged::bytes::<u32>()
+        + 3 * crate::resource::charged::bytes::<MemoSlot>()
+        <= 4 * Exact::SLOT
+);
 impl Exact {
+    // Preserve the previous per-bucket reservation, including replacement
+    // headroom. Each four buckets need four u32 words and at most three
+    // MemoSlots. This bound also covers the smaller half-full tables.
     pub(super) const SLOT: usize = crate::resource::charged::bytes::<MemoSlot>();
     /// Double at half load, or three quarters from `MEMO_DENSE` onward,
     /// so a vacancy remains for migration and probing.
@@ -420,9 +428,28 @@ impl Exact {
     }
 
     #[inline]
-    pub(super) fn home(k: &[u32; 4], size: usize) -> usize {
-        k[0] as usize & (size - 1)
+    fn locate(&self, key: &[u32; 4]) -> Probe {
+        let size = self.slots.len();
+        let mask = size - 1;
+        let hash = key[0];
+        let mut at = hash as usize & mask;
+        loop {
+            let word = self.slots[at];
+            if word == NONE {
+                return Probe::Vacant(at);
+            }
+            // For a power-of-two size the index consumes just the mask
+            // bits. Compare all remaining hash bits before loading a row.
+            if ((word ^ hash) as usize) < size {
+                let id = word & mask as u32;
+                if self.entries[id as usize].key == *key {
+                    return Probe::Found(id);
+                }
+            }
+            at = (at + 1) & mask;
+        }
     }
+
     #[inline]
     pub(super) fn probe(&self, k: &MemoKey) -> MemoProbe {
         let result = self.probe_key(k);
@@ -444,22 +471,13 @@ impl Exact {
                 key: k,
             }));
         }
-        let size = self.slots.len();
-        let mask = size - 1;
-        let mut i = Self::home(&k, size);
-        loop {
-            let s = self.slots[i];
-            if s.val == NONE {
-                return MemoProbe::Miss(Some(MemoVacancy {
-                    size,
-                    index: i,
-                    key: k,
-                }));
-            }
-            if s.key == k {
-                return MemoProbe::Hit(s.val);
-            }
-            i = (i + 1) & mask;
+        match self.locate(&k) {
+            Probe::Found(id) => MemoProbe::Hit(self.entries[id as usize].val),
+            Probe::Vacant(index) => MemoProbe::Miss(Some(MemoVacancy {
+                size: self.slots.len(),
+                index,
+                key: k,
+            })),
         }
     }
     /// Reuse the vacant slot from this key's probe in the current attempt.
@@ -481,18 +499,10 @@ impl Exact {
         };
         let size = self.slots.len();
         if vacancy.size == size
-            && self.used < Self::grow_at(size)
-            && self.slots[vacancy.index].val == NONE
+            && self.entries.len() < Self::grow_at(size)
+            && self.slots[vacancy.index] == NONE
         {
-            self.slots[vacancy.index] = MemoSlot {
-                key: vacancy.key,
-                val: v,
-            };
-            self.used += 1;
-            cache_event!(
-                Evaluation,
-                admit(self.used, size, (size * Self::SLOT) as u64)
-            );
+            self.publish(vacancy.index, vacancy.key, v);
             Ok(())
         } else {
             self.insert(vacancy.key, v, b, reserved)
@@ -502,7 +512,7 @@ impl Exact {
         if self.slots.is_empty() {
             charge_bytes(b, reserved, LOSSY_START * Self::SLOT)?;
             self.grow_to(LOSSY_START)?;
-        } else if self.used >= Self::grow_at(self.slots.len()) {
+        } else if self.entries.len() >= Self::grow_at(self.slots.len()) {
             let old_size = self.slots.len();
             let grown = old_size.checked_mul(2).ok_or(ResourceError::Counter)?;
             let new_bytes = grown
@@ -518,39 +528,7 @@ impl Exact {
             // Physical growth only. Logical admission reserves both
             // buffers above and retires the old logical charge below,
             // independent of allocator reuse.
-            let vacant = self
-                .slots
-                .iter()
-                .position(|s| s.val == NONE)
-                .ok_or(ResourceError::Invariant)?;
             self.grow_to(grown)?;
-            // Start after an original vacancy and visit each old bucket once.
-            // Each old cluster is visited from its home side. Reinserted entries
-            // occupy an already-visited cyclic rank in either half. The two
-            // cuts (vacant and vacant + old_size) stay empty: a home rank is
-            // at most its original slot rank, so reinsertion stops by that rank
-            // in its half. Later clearing cannot open a completed probe path.
-            // Growth below full load guarantees an original vacancy and termination.
-            let first = (vacant + 1) & (old_size - 1);
-            for range in [first..old_size, 0..first] {
-                for at in range {
-                    let s = self.slots[at];
-                    if s.val != NONE {
-                        let mut i = Self::home(&s.key, grown);
-                        // At its new home the original loop clears this row, observes
-                        // that vacancy on its first probe, and writes the same row back.
-                        if i == at {
-                            continue;
-                        }
-                        self.slots[at].val = NONE;
-                        while self.slots[i].val != NONE {
-                            i = (i + 1) & (grown - 1);
-                        }
-                        self.slots[i] = s;
-                    }
-                }
-            }
-
             let old_bytes = u64::try_from(old_bytes).map_err(|_| ResourceError::Counter)?;
             let remaining = reserved
                 .checked_sub(old_bytes)
@@ -558,36 +536,51 @@ impl Exact {
             b.release(old_bytes)?;
             *reserved = remaining;
         }
-        let size = self.slots.len();
-        let mask = size - 1;
-        let mut i = Self::home(&k, size);
-        loop {
-            let s = &mut self.slots[i];
-            if s.val == NONE {
-                *s = MemoSlot { key: k, val: v };
-                self.used += 1;
-                cache_event!(
-                    Evaluation,
-                    admit(self.used, size, (size * Self::SLOT) as u64)
-                );
-                return Ok(());
-            }
-            if s.key == k {
-                s.val = v;
-                return Ok(());
-            }
-            i = (i + 1) & mask;
+        match self.locate(&k) {
+            Probe::Found(id) => self.entries[id as usize].val = v,
+            Probe::Vacant(at) => self.publish(at, k, v),
         }
+        Ok(())
     }
+    #[inline]
+    fn publish(&mut self, at: usize, key: [u32; 4], val: u32) {
+        let size = self.slots.len();
+        let id = self.entries.len();
+        debug_assert!(id < Self::grow_at(size) && id < self.entries.capacity());
+        self.entries.push(MemoSlot { key, val });
+        self.slots[at] = (key[0] & !((size - 1) as u32)) | id as u32;
+        cache_event!(
+            Evaluation,
+            admit(self.entries.len(), size, (size * Self::SLOT) as u64)
+        );
+    }
+    // Rebuild just the directory. Every entry keeps its insertion-order
+    // index, but the next hash bit now selects a bucket instead of tagging
+    // the index. Reserve both vectors before publishing any new index.
     fn grow_to(&mut self, size: usize) -> R<()> {
+        // Even the 96 GiB profile cannot grow from 2^31 to 2^32 buckets:
+        // the old and replacement reservations together require 120 GiB.
+        let mask = u32::try_from(size - 1).map_err(|_| ResourceError::Counter)?;
+        self.entries
+            .try_reserve_exact(Self::grow_at(size) - self.entries.len())
+            .map_err(|_| alloc_failed())?;
         self.slots
             .try_reserve_exact(size - self.slots.len())
             .map_err(|_| alloc_failed())?;
-        self.slots.resize(size, MEMO_VACANT);
+        self.slots.clear();
+        self.slots.resize(size, NONE);
+        for (id, row) in self.entries.iter().enumerate() {
+            let hash = row.key[0];
+            let mut at = hash as usize & (size - 1);
+            while self.slots[at] != NONE {
+                at = (at + 1) & (size - 1);
+            }
+            self.slots[at] = (hash & !mask) | id as u32;
+        }
         Ok(())
     }
     pub(super) fn held(&self) -> usize {
-        self.slots.capacity() * Self::SLOT
+        self.slots.capacity() * size_of::<u32>() + self.entries.capacity() * size_of::<MemoSlot>()
     }
 }
 /// At least `n` physical slots (fallible); new slots are vacant.
@@ -768,10 +761,10 @@ mod evaluation_tests {
                 .unwrap();
             memo.insert_probed(100 + i, outer, &mut budget, &mut reserved)
                 .unwrap();
-            assert_eq!(memo.used, i as usize + 1);
+            assert_eq!(memo.entries.len(), i as usize + 1);
         }
         assert!(memo.slots.len() > LOSSY_START);
-        for i in 0..memo.used as u32 {
+        for i in 0..memo.entries.len() as u32 {
             assert!(matches!(memo.probe(&key(i)),MemoProbe::Hit(v) if v==100+i));
         }
         assert_eq!(reserved, (memo.slots.len() * Exact::SLOT) as u64);
@@ -794,7 +787,7 @@ mod evaluation_tests {
         reserved = 0;
         memo.reset_table();
         assert!(memo.slots.is_empty());
-        assert_eq!(memo.used, 0);
+        assert_eq!(memo.entries.len(), 0);
         assert_eq!(memo.held(), held);
 
         for i in count..2 * count {
@@ -814,6 +807,45 @@ mod evaluation_tests {
     }
 
     #[test]
+    fn distinct_keys_with_one_hash_wrap_and_survive_resizing() {
+        // Vary the binding and compensate in the source so even the full
+        // 32-bit hash agrees. The cluster begins at the final slot and
+        // wraps to zero. The highest bit picks the corresponding key form.
+        let scope = 1 << 30;
+        let seed = (0..=u32::MAX)
+            .find(|&x| {
+                let y = x.wrapping_mul(0x9e37_79b1);
+                (y ^ (y >> 16)) & 255 == 255
+            })
+            .unwrap();
+        let key = |i| {
+            let e = seed ^ Exact::salt(scope, i, 0);
+            if e < 1 << 31 {
+                (e, 0, 1, i, 0)
+            } else {
+                (e & !(1 << 31), scope, 4, i, 0)
+            }
+        };
+        let mut memo = Exact::default();
+        let mut budget = Budget::new();
+        let mut reserved = 0;
+        for i in 0..100 {
+            let slot = miss(&memo, key(i));
+            memo.insert_probed(NONE - 1 - i, slot, &mut budget, &mut reserved)
+                .unwrap();
+        }
+        assert_eq!(memo.entries.len(), 100);
+        assert_eq!(memo.entries[0].key[0] & 255, 255);
+        for (i, row) in memo.entries.iter().enumerate() {
+            assert_eq!(row.key[0], memo.entries[0].key[0]);
+            assert!(
+                matches!(memo.probe(&key(i as u32)), MemoProbe::Hit(v) if v == NONE - 1 - i as u32)
+            );
+        }
+        assert!(miss(&memo, key(100)).is_some());
+    }
+
+    #[test]
     fn unrepresentable_keys_stay_out_of_the_table() {
         let mut memo = Exact::default();
         let mut reserved = 0;
@@ -822,6 +854,6 @@ mod evaluation_tests {
         assert!(place.is_none());
         memo.insert_probed(0, place, &mut Budget::new(), &mut reserved)
             .unwrap();
-        assert_eq!((memo.used, memo.slots.len(), reserved), (0, 0, 0));
+        assert_eq!((memo.entries.len(), memo.slots.len(), reserved), (0, 0, 0));
     }
 }
