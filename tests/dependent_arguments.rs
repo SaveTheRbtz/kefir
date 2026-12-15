@@ -218,3 +218,93 @@ fn bound_reads_distinguish_the_oldest_binder_from_its_neighbors() {
         }
     }
 }
+
+#[test]
+fn forwarding_aliases_do_not_repeat_a_failed_argument_probe_at_each_layer() {
+    use serde_json::json;
+    use std::fmt::Write;
+
+    // first x = base x, alias x = first x. A mismatch used to cause
+    // three comparisons of the same argument pair per layer, one under
+    // each forwarding definition and one at the rigid head base.
+    let check = |depth, mut y, discard, expected| {
+        let mut input = INPUT.split_once(r#"{"ie":14,"app""#).unwrap().0.to_owned();
+        input.push_str(
+            r#"{"in":7,"str":{"pre":0,"str":"base"}}
+{"in":8,"str":{"pre":0,"str":"first"}}
+{"in":9,"str":{"pre":0,"str":"alias"}}
+{"ie":14,"forallE":{"binderInfo":"default","name":0,"type":2,"body":2}}
+"#,
+        );
+        if discard {
+            // first x = (let _ := x; base). The wrapper forwards x but
+            // its target can still identify two different arguments.
+            input.push_str(
+                r#"{"axiom":{"isUnsafe":false,"levelParams":[],"name":7,"type":2}}
+{"ie":15,"const":{"name":7,"us":[]}}
+{"ie":16,"letE":{"body":15,"name":0,"nondep":false,"type":2,"value":4}}
+"#,
+            );
+        } else {
+            input.push_str(
+                r#"{"axiom":{"isUnsafe":false,"levelParams":[],"name":7,"type":14}}
+{"ie":15,"const":{"name":7,"us":[]}}
+{"ie":16,"app":{"fn":15,"arg":4}}
+"#,
+            );
+        }
+        input.push_str(r#"{"ie":17,"lam":{"binderInfo":"default","name":0,"type":2,"body":16}}
+{"def":{"all":[8],"name":8,"levelParams":[],"safety":"safe","hints":{"regular":3},"type":14,"value":17}}
+{"ie":18,"const":{"name":8,"us":[]}}
+{"ie":19,"app":{"fn":18,"arg":4}}
+{"ie":20,"lam":{"binderInfo":"default","name":0,"type":2,"body":19}}
+{"def":{"all":[9],"name":9,"levelParams":[],"safety":"safe","hints":{"regular":3},"type":14,"value":20}}
+{"ie":21,"const":{"name":9,"us":[]}}
+"#);
+        let mut next = 22;
+        let mut append = |tag: &str, fields: serde_json::Value| {
+            let id = next;
+            next += 1;
+            writeln!(input, "{}", json!({"ie":id, (tag):fields})).unwrap();
+            id
+        };
+        // combine (alias^n x) (elem (alias^n y)) under x y : D.
+        let mut x = 5;
+        for _ in 0..depth {
+            x = append("app", json!({"fn":21,"arg":x}));
+            y = append("app", json!({"fn":21,"arg":y}));
+        }
+        let consume = append("app", json!({"fn":13,"arg":x}));
+        let produce = append("app", json!({"fn":10,"arg":y}));
+        let mut value = append("app", json!({"fn":consume,"arg":produce}));
+        let mut ty = 3;
+        let binder = |body| json!({"binderInfo":"default","name":0,"type":2,"body":body});
+        for _ in 0..2 {
+            value = append("lam", binder(value));
+            ty = append("forallE", binder(ty));
+        }
+        writeln!(
+            input,
+            "{}",
+            json!({"thm":{
+                "all":[6], "name":6, "levelParams":[], "type":ty, "value":value
+            }})
+        )
+        .unwrap();
+        let mut report = Vec::new();
+        let result = Run::new(false).check(&mut Cursor::new(input), &mut report);
+        assert_eq!(result, expected, "{}", String::from_utf8_lossy(&report));
+        let report: serde_json::Value = serde_json::from_slice(&report).unwrap();
+        report["accounting"]["work_charged"]
+            .as_str()
+            .unwrap()
+            .parse::<u64>()
+            .unwrap()
+    };
+    check(4, 5, false, Outcome::Accept);
+    check(4, 4, true, Outcome::Accept);
+    let [a, b, c] = [0, 2, 4].map(|n| check(n, 4, false, Outcome::Reject));
+    // Compare two equal depth increments without the fixed startup cost.
+    // Even a two-way retry at every layer would quadruple marginal work.
+    assert!(c.saturating_sub(b) < 4 * b.saturating_sub(a), "{a} {b} {c}");
+}
