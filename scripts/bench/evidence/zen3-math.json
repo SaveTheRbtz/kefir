@@ -81,6 +81,7 @@
     "DaugavetModuli": "68afa41cd909c582ecb6afa505e41cd7018939d91c6b1fb8f7a193d16ea21c0e",
     "DeligneDrinfeld": "10500aae1c83ad033fdae813d61672e91710a0002a15721c15ed87c91372c534",
     "DiamondDistortion": "932f076822bc42704ad5b95374b6418e6d8980c883422af9b29645981fa3b616",
+    "DirectCrouzeix": "6ec45c30debd631d2dc40aecc1347329f0fc430d25148e92722e1b6c8248daa0",
     "EffectiveABC": "d7b6cb7657ced57815da34b6ff8e9aa106d4dde956e75b874bec68fa5c65c23b",
     "EffectiveVojta": "9f840976159e2ae089ce6363f721b4b7e8baae1444e264986b6b27713f68c758",
     "EffectiveZilberPink": "d1bcbd2f4d7d287f57bdcd858a8b6dd004c338b3339569f8473993e7156c0bd2",
@@ -95,6 +96,7 @@
     "FormulaHitting": "6c9ae990de7face94b28e99c3b7db2a9b65f0c0b59adbaf3d25e8d987b470393",
     "FourExponentials": "c6f576896a96c802a19c76ddf4357753ec233faff2b315e798f239bd3f0dcc53",
     "FourRowPermanent": "79a192fe82360a8b35af5595488e04443c6b60772259dc950e0ae80c382d6451",
+    "GaussianMoat": "918d1003c3281cd899b42a8d378d3187a0d81394284ad2b70038c01a725c8c30",
     "GaussianReplacement": "91891e7d06a1177bf3d0caab2733fcdae644289c55d62d5686f629a1001f2f62",
     "GeneralizedStarHeight": "792957476b5b11d53a7cf15abffae8f6eee6609c5f44d3625d661a1192005c23",
     "GrahamSpherical": "089c9e78b83696e4c3083d0eb5c3b16d607eff12de8c2a1d3a37861c8362afca",
@@ -191,6 +193,7 @@
     "DaugavetModuli": 304147124,
     "DeligneDrinfeld": 517725029,
     "DiamondDistortion": 173326215,
+    "DirectCrouzeix": 572882884,
     "EffectiveABC": 951475632,
     "EffectiveVojta": 1645258295,
     "EffectiveZilberPink": 4700412142,
@@ -205,6 +208,7 @@
     "FormulaHitting": 122618779,
     "FourExponentials": 1426326755,
     "FourRowPermanent": 80908439,
+    "GaussianMoat": 611355118,
     "GaussianReplacement": 520804788,
     "GeneralizedStarHeight": 201835387,
     "GrahamSpherical": 211841905,
@@ -3917,6 +3921,125 @@
       }
     },
     {
+      "utc": "2026-12-15T10:41:57.239547+00:00",
+      "seconds": 20.32088269999076,
+      "peak": 326037504,
+      "sampled_peak": 241369088,
+      "median": 139776000,
+      "samples": 407,
+      "period": 0.05,
+      "max_gap": 0.06407230001059361,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms"
+      ],
+      "resource_profile": "sha256:071e4734f38fcfc62fa4b35684892a3b7f0289453ea88a149c481f8409a05ecc",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "68678",
+        "accounting": {
+          "input_bytes": "572882884",
+          "records": "10692777",
+          "work_charged": "2247907084",
+          "peak_live_capacity_bytes": "456844305"
+        }
+      },
+      "mismatches": [],
+      "instructions": 146277575273,
+      "switches": 33,
+      "threads": 5,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "DirectCrouzeix",
+      "input": "6ec45c30debd631d2dc40aecc1347329f0fc430d25148e92722e1b6c8248daa0",
+      "budget": 16,
+      "block": 0,
+      "revision": "1f97d53babb48aca46f3d17bd309da23c978d17e",
+      "binary": "3A9EA3C540BB965A59BE6E0AC93A06E2D9BB7041613BBBB202AC06D425817206",
+      "source": "77a893635d4a7b9486f5815debc6c8aca66f910746f710ec43af057f93eb60fb",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/DirectCrouzeix.json",
+      "size": 572882884,
+      "export": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": false,
+        "config_sha256": "4acebed8c9330435c137c02e823a53b1dd62f1dc6ffa71aa67fee779802cf399",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    {
+      "utc": "2026-12-15T10:41:54.604383+00:00",
+      "seconds": 2.5780630000081146,
+      "peak": 3297189888,
+      "sampled_peak": 3214057472,
+      "median": 559648768.0,
+      "samples": 52,
+      "period": 0.05,
+      "max_gap": 0.06491739999910351,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--single-pass"
+      ],
+      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "68678",
+        "accounting": {
+          "input_bytes": "572882884",
+          "records": "10692777",
+          "work_charged": "1631170372",
+          "peak_live_capacity_bytes": "4439923998"
+        }
+      },
+      "mismatches": [],
+      "instructions": 71275355073,
+      "switches": 9233,
+      "threads": 29,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "DirectCrouzeix",
+      "input": "6ec45c30debd631d2dc40aecc1347329f0fc430d25148e92722e1b6c8248daa0",
+      "budget": 16,
+      "block": 0,
+      "revision": "0d6f6db47aae8e2c0563baeb70cf03c000e8a647",
+      "binary": "1BF0D42C66705B4C2ED459B943770EC77923B09D26520435A4FDE53C40E43AEB",
+      "source": "907dbe8c9d2abff0eb243dfbd3a51a012adc3e3770b45921818150c985ae5251",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/DirectCrouzeix.json",
+      "size": 572882884,
+      "export": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": false,
+        "config_sha256": "4acebed8c9330435c137c02e823a53b1dd62f1dc6ffa71aa67fee779802cf399",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    {
       "utc": "2026-12-14T21:17:11.565550+00:00",
       "seconds": 41.348952699998335,
       "peak": 764440576,
@@ -5775,6 +5898,125 @@
       "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
       "config": "ComparatorChallenges/FourRowPermanent.json",
       "size": 80908439,
+      "export": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": false,
+        "config_sha256": "4acebed8c9330435c137c02e823a53b1dd62f1dc6ffa71aa67fee779802cf399",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    {
+      "utc": "2026-12-15T10:29:46.561496+00:00",
+      "seconds": 19.749040400012746,
+      "peak": 328302592,
+      "sampled_peak": 249393152,
+      "median": 141295616,
+      "samples": 395,
+      "period": 0.05,
+      "max_gap": 0.06403949999366887,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms"
+      ],
+      "resource_profile": "sha256:071e4734f38fcfc62fa4b35684892a3b7f0289453ea88a149c481f8409a05ecc",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "74204",
+        "accounting": {
+          "input_bytes": "611355118",
+          "records": "11380753",
+          "work_charged": "2271759283",
+          "peak_live_capacity_bytes": "459880413"
+        }
+      },
+      "mismatches": [],
+      "instructions": 146395956234,
+      "switches": 20,
+      "threads": 5,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "GaussianMoat",
+      "input": "918d1003c3281cd899b42a8d378d3187a0d81394284ad2b70038c01a725c8c30",
+      "budget": 16,
+      "block": 0,
+      "revision": "1f97d53babb48aca46f3d17bd309da23c978d17e",
+      "binary": "3A9EA3C540BB965A59BE6E0AC93A06E2D9BB7041613BBBB202AC06D425817206",
+      "source": "77a893635d4a7b9486f5815debc6c8aca66f910746f710ec43af057f93eb60fb",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/GaussianMoat.json",
+      "size": 611355118,
+      "export": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": false,
+        "config_sha256": "4acebed8c9330435c137c02e823a53b1dd62f1dc6ffa71aa67fee779802cf399",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    {
+      "utc": "2026-12-15T10:30:06.367133+00:00",
+      "seconds": 2.624696300001233,
+      "peak": 3030290432,
+      "sampled_peak": 2967597056,
+      "median": 410439680,
+      "samples": 53,
+      "period": 0.05,
+      "max_gap": 0.06738199999381322,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--single-pass"
+      ],
+      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "74204",
+        "accounting": {
+          "input_bytes": "611355118",
+          "records": "11380753",
+          "work_charged": "1692758474",
+          "peak_live_capacity_bytes": "4364087056"
+        }
+      },
+      "mismatches": [],
+      "instructions": 71728333584,
+      "switches": 8255,
+      "threads": 29,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "GaussianMoat",
+      "input": "918d1003c3281cd899b42a8d378d3187a0d81394284ad2b70038c01a725c8c30",
+      "budget": 16,
+      "block": 0,
+      "revision": "0d6f6db47aae8e2c0563baeb70cf03c000e8a647",
+      "binary": "1BF0D42C66705B4C2ED459B943770EC77923B09D26520435A4FDE53C40E43AEB",
+      "source": "907dbe8c9d2abff0eb243dfbd3a51a012adc3e3770b45921818150c985ae5251",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/GaussianMoat.json",
+      "size": 611355118,
       "export": {
         "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
         "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
