@@ -158,3 +158,52 @@ fn independent_conversions_do_not_complete_a_stuck_recursor() {
         assert_eq!(check(c_ty, value), Outcome::Decline, "expression {value}");
     }
 }
+
+#[test]
+fn matching_projected_fields_can_share_their_computation() {
+    use std::fmt::Write as _;
+
+    // Hide Parcel.make under a regular definition. Both projections stay
+    // stuck in whnf_core, and different indices rule out field congruence.
+    const PACK: &str = r#"{"in":52,"str":{"pre":0,"str":"pack"}}
+{"def":{"name":52,"type":85,"value":90,"levelParams":[],"all":[52],"safety":"safe","hints":{"regular":1}}}
+{"ie":182,"const":{"name":52,"us":[]}}
+"#;
+    // h : P (pack x high).1 must inhabit P (pack low y).2.
+    const CAST: &str = r#"{"ie":215,"app":{"fn":182,"arg":214}}
+{"ie":216,"app":{"fn":215,"arg":5}}
+{"ie":217,"proj":{"typeName":29,"idx":0,"struct":216}}
+{"ie":218,"app":{"fn":182,"arg":9}}
+{"ie":219,"app":{"fn":218,"arg":Y}}
+{"ie":220,"proj":{"typeName":29,"idx":1,"struct":219}}
+{"ie":221,"app":{"fn":26,"arg":217}}
+{"ie":222,"app":{"fn":26,"arg":220}}
+{"ie":223,"forallE":{"binderInfo":"default","body":222,"name":0,"type":221}}
+{"ie":224,"lam":{"binderInfo":"default","body":8,"name":0,"type":221}}
+{"in":53,"str":{"pre":0,"str":"projected"}}
+{"thm":{"name":53,"type":223,"value":224,"levelParams":[],"all":[53]}}
+"#;
+    let mut prefix = format!("{INPUT}{PACK}");
+    // 147 is flipSwitch. Rows 212, 213 and 214 apply it 30, 31 and 32 times to low.
+    let mut arg = 9;
+    for ie in 183..=214 {
+        writeln!(prefix, r#"{{"ie":{ie},"app":{{"fn":147,"arg":{arg}}}}}"#).unwrap();
+        arg = ie;
+    }
+    let check = |y: &str, expected| {
+        let input = format!("{prefix}{}", CAST.replace('Y', y));
+        let mut report = Vec::new();
+        let result = Run::new(false).check(&mut Cursor::new(input), &mut report);
+        assert_eq!(result, expected);
+        let doc: Value = serde_json::from_slice(&report).unwrap();
+        doc["accounting"]["work_charged"]
+            .as_str()
+            .unwrap()
+            .parse::<u64>()
+            .unwrap()
+    };
+    let shared = check("214", Outcome::Accept);
+    let reduced = check("212", Outcome::Accept);
+    check("213", Outcome::Reject);
+    assert!(shared < reduced);
+}

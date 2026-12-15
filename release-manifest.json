@@ -511,7 +511,7 @@
     "src/check/environment/kernel.rs": "d1875f1e524c7937fa6988a18af5270afa816e3549aa95f973af1ab1e40df885",
     "src/check/environment/kernel/constants.rs": "09a25a0120f682c04091c1b7556fbf377a7524d28c238fd9443c4c9b579bd445",
     "src/check/environment/kernel/declaration_witness.rs": "a28bbb736a8306cd2cc9ebdbba13acbfd7b639e80c17cfd10a168a1c1b1da33c",
-    "src/check/environment/kernel/defeq.rs": "7ef5106099c9abdca538e88cc156d7b860b1de4b11bbc6e44f10c89ceb46a413",
+    "src/check/environment/kernel/defeq.rs": "56173baaf8c931dc7338a83722d0b61a27baa3192655b12ffc344047c1809875",
     "src/check/environment/kernel/defeq/arguments.rs": "262cff42b25de63d4cf4d812f8a77e1a588b7cfe817a41b303a837eee792b233",
     "src/check/environment/kernel/defeq/congruence.rs": "9f42a46ed0c7c29897d238216f97031b2159b818c5b97d7a3152bd4b718ffc52",
     "src/check/environment/kernel/defeq/delta.rs": "b1fb55099c41e611546d025093747f3c403ca246e0747c033a2a1e53524bf3ac",
@@ -721,7 +721,7 @@
     "tests/dependent_arguments.rs": "98bf64ec575fac81c58b0bacbab2915184ec788156f9c3fc8dab8c745c99f8fb",
     "tests/proof_workers.rs": "3ccc70f17c222410c2a153e62ae43b3704aa6738ca0750177294ef593fb460d3",
     "tests/recursor_fields.ndjson": "a9fad105637027f08aeb209bf496ae6341afe8dcaa644569bc1a47f39e18f73b",
-    "tests/recursor_fields.rs": "9e128ea880b6474d0b813e356ad6426acd4970f8ecaf5af5ad6ab8a6e9ab7464",
+    "tests/recursor_fields.rs": "0d9d253ad02d5f3efb5bad32d49d9b5e016be8722c63a83511e247f069241381",
     "tests/recursor_universes.ndjson": "961a796b1b6a7a5faff51e0d108acfcae808a4868212e255d379d6e09eb0dd9c"
   },
   "license_supplied": true,

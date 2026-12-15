@@ -196,6 +196,17 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         if self.try_projection_congruence(a, c, offered)? {
             return Ok(true);
         }
+        // Compare the selected fields (or neutral projections) before either
+        // field unfolds on its own. If both normal forms are already cached,
+        // reuse them below without an extra level of conversion.
+        if matches!(self.vals[a as usize], Val::Proj { .. })
+            && matches!(self.vals[c as usize], Val::Proj { .. })
+            && (self.meta[a as usize].whnf == NONE || self.meta[c as usize].whnf == NONE)
+            && let Some(wa) = self.expose_stuck_projection(a)?
+            && let Some(wc) = self.expose_stuck_projection(c)?
+        {
+            return self.defeq_with(wa, wc, mode);
+        }
         // Stuck projections reduce their structures fully before the
         // structural rules.
         if matches!(self.vals[a as usize], Val::Proj { .. })
