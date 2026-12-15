@@ -857,10 +857,12 @@ and keeps the existing Arena, NS and GRH results.
   before process exit. Merge those profiles and rebuild the normal CLI
   with only `-Cprofile-use`. Confirm the executable, input and source hashes.
 - Leave the standard 16 GiB managed limit in force except on GRH, where
-  both builds use 96 GiB. In the branch GRH build, replace the static
-  16 GiB proof that level IDs fit below the tag bit with a checked
-  append to each level store. Decline storage before either length
-  reaches 2³¹. The fork has no tagged level stores. Require 104 GiB of
+  both builds use 96 GiB. Change `MANAGED_LIVE_BYTES` in the staged
+  profile and refresh the release inventory. The branch checks each
+  level store before its length reaches 2³¹ when the budget permits
+  that many rows. Older branch revisions with a static assertion need
+  this guard in place of the assertion for GRH. The fork has no tagged
+  level stores. Require 104 GiB of
   available physical and commit headroom to start GRH. Stop a trial if
   either falls below 8 GiB and exclude that interrupted attempt.
 - Check all 278 exports in Arena revision

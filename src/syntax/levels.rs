@@ -158,13 +158,20 @@ impl Level {
 
 // Original syntax grows from zero. An eligible evaluator keeps its generated
 // rows in a distinct range so extending the original prefix cannot recycle
-// a retained handle. Each separately charged vector fits below the tag bit.
+// a retained handle. Keep each store's exclusive frontier representable too.
 const GENERATED: usize = 1 << 31;
-const _: () = assert!(
-    crate::resource::profile::MANAGED_LIVE_BYTES
-        / (<Level as crate::resource::charged::Charged>::BYTES as u64)
-        < GENERATED as u64
-);
+
+#[inline]
+fn check_level_count(required: usize, budget_bytes: u64) -> Result<(), ResourceError> {
+    // The ordinary 16 GiB budget alone bounds both vectors. Larger profiles
+    // can actually reach the tag bit, so guard the vector being extended.
+    const ROW_BYTES: u64 = <Level as crate::resource::charged::Charged>::BYTES as u64;
+    if budget_bytes / ROW_BYTES >= GENERATED as u64 && required >= GENERATED {
+        return Err(ResourceError::Storage);
+    }
+    Ok(())
+}
+
 const DECODED_PARAM_CAPACITY: usize = 256;
 // The binary-search work bound uses the exact base-two logarithm.
 const _: () = assert!(DECODED_PARAM_CAPACITY.is_power_of_two());
@@ -579,6 +586,7 @@ impl<'rows> Levels<'rows> {
             None => self.nodes.owned()?,
         };
         let required = rows.len().checked_add(1).ok_or(ResourceError::Counter)?;
+        check_level_count(required, crate::resource::profile::MANAGED_LIVE_BYTES)?;
         budget.grow_vec(rows, required)?;
         rows.push(Level {
             kind,
@@ -608,6 +616,18 @@ crate::resource::charged::charged! {
 mod graph_tests {
     use super::*;
     use crate::syntax::names::Names;
+
+    #[test]
+    fn high_memory_profiles_keep_each_level_store_below_the_tag_bit() {
+        let grh = 96 << 30;
+        check_level_count(GENERATED - 1, grh).unwrap();
+        for count in [GENERATED, GENERATED + 1] {
+            assert!(matches!(
+                check_level_count(count, grh),
+                Err(ResourceError::Storage)
+            ));
+        }
+    }
 
     #[test]
     fn later_duplicates_do_not_change_a_published_parameter_scope() {
