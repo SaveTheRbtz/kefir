@@ -712,10 +712,11 @@
     "src/syntax/names.rs": "49d6c0f032a99939676d8c4cab5ac6ba919dcf6db0d9079e05a53efd233c2499",
     "src/syntax/names/diagnostic.rs": "6c794773c028bf66fc9f71cefa4af292c5b9e367cfe67eaf740f5d9709721b3b",
     "tests/closure_machine.rs": "8ec534d0201caa0cb48535d6933754a10f0759a6f38aa4381ef0714a118a7285",
+    "tests/conversion_order.ndjson": "2f0c18392c26c011373b20f55b3a2980cb1c03dcc62aff8aae10c235ccd2c140",
     "tests/dependent_arguments.rs": "94842dd4bb083adbadcf55934609b588cc4a41f8e6b14d9a3853e43e93ac230a",
     "tests/proof_workers.rs": "3ccc70f17c222410c2a153e62ae43b3704aa6738ca0750177294ef593fb460d3",
     "tests/recursor_fields.ndjson": "a9fad105637027f08aeb209bf496ae6341afe8dcaa644569bc1a47f39e18f73b",
-    "tests/recursor_fields.rs": "f3f828ce336cf470a8cbbdbe7dca4b8cd34f776e3da1fae46dc822b1bbc11d94",
+    "tests/recursor_fields.rs": "9e128ea880b6474d0b813e356ad6426acd4970f8ecaf5af5ad6ab8a6e9ab7464",
     "tests/recursor_universes.ndjson": "961a796b1b6a7a5faff51e0d108acfcae808a4868212e255d379d6e09eb0dd9c"
   },
   "license_supplied": true,

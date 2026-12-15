@@ -129,3 +129,32 @@ fn field_selector_substitutes_the_right_binder_and_field() {
         }
     }
 }
+
+#[test]
+fn independent_conversions_do_not_complete_a_stuck_recursor() {
+    // Q is an indexed proposition, with constructor mk : P → Q P.
+    // f : Q P → Prop eliminates its argument, returning P in the mk case.
+    // Let A = f h for opaque h : Q P, B = f (mk p) and C = P.
+    // Proof irrelevance gives A ~ B and iota gives B ~ C. The direct
+    // comparison of A with C gets stuck on h. Two unused lets must not
+    // let a cache answer that third comparison by transitivity.
+    const INPUT: &str = include_str!("conversion_order.ndjson");
+    let check = |ty: u32, value: u32| {
+        let input = replace(INPUT, |row| {
+            let Some(thm) = row.get_mut("thm") else {
+                return false;
+            };
+            thm["type"] = ty.into();
+            thm["value"] = value.into();
+            true
+        });
+        outcome(&input)
+    };
+    let (b_ty, c_ty, a, b) = (43, 1, 44, 45);
+    assert_eq!(check(b_ty, a), Outcome::Accept);
+    assert_eq!(check(c_ty, b), Outcome::Accept);
+    // Direct, after B ~ C, after A ~ B, and after both in either order.
+    for value in [a, 46, 48, 47, 49] {
+        assert_eq!(check(c_ty, value), Outcome::Decline, "expression {value}");
+    }
+}
