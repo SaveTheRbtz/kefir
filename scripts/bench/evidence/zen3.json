@@ -1617,6 +1617,198 @@
       "task": "ns",
       "block": 7,
       "revision": "2e16403772d2348b6fe206978491bfdfbd6f4ed9"
+    },
+    {
+      "utc": "2026-12-16T16:48:15.776104+00:00",
+      "seconds": 31.44669129999238,
+      "peak": 8507432960,
+      "sampled_peak": 8491700224,
+      "median": 4351991808,
+      "samples": 629,
+      "period": 0.05,
+      "max_gap": 0.07494170000427403,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--single-pass"
+      ],
+      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "747561",
+        "accounting": {
+          "input_bytes": "7856803652",
+          "records": "139123952",
+          "work_charged": "24195977974",
+          "peak_live_capacity_bytes": "13281667308"
+        }
+      },
+      "mismatches": [],
+      "instructions": 1039470486011,
+      "switches": 82308,
+      "threads": 29,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "source": "b7b5c9b0600d3e6eb79b263d2e4964ccd63595257d928cb9afee62e36cf22ac9",
+      "binary": "E97FDEA5A0117639DF585E94EEFFBD264DD4BF67EFD97280FBE0DB0F10B1CA71",
+      "input": "26f0c44e978c3069112027a76ac5bf2a9a157829a504e5b0dc62804152481877",
+      "budget": 16,
+      "task": "ns",
+      "block": 8,
+      "revision": "2e16403772d2348b6fe206978491bfdfbd6f4ed9"
+    },
+    {
+      "utc": "2026-12-16T16:51:24.500829+00:00",
+      "seconds": 31.747380600019824,
+      "peak": 8506040320,
+      "sampled_peak": 8429064192,
+      "median": 4345221120,
+      "samples": 635,
+      "period": 0.05,
+      "max_gap": 0.07190660000196658,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--single-pass"
+      ],
+      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "747561",
+        "accounting": {
+          "input_bytes": "7856803652",
+          "records": "139123952",
+          "work_charged": "24195977974",
+          "peak_live_capacity_bytes": "13281667308"
+        }
+      },
+      "mismatches": [],
+      "instructions": 1040169797133,
+      "switches": 80356,
+      "threads": 29,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "source": "b7b5c9b0600d3e6eb79b263d2e4964ccd63595257d928cb9afee62e36cf22ac9",
+      "binary": "E97FDEA5A0117639DF585E94EEFFBD264DD4BF67EFD97280FBE0DB0F10B1CA71",
+      "input": "26f0c44e978c3069112027a76ac5bf2a9a157829a504e5b0dc62804152481877",
+      "budget": 16,
+      "task": "ns",
+      "block": 9,
+      "revision": "2e16403772d2348b6fe206978491bfdfbd6f4ed9"
+    },
+    {
+      "utc": "2026-12-16T16:54:03.228282+00:00",
+      "seconds": 31.678104300022824,
+      "peak": 8598335488,
+      "sampled_peak": 8455925760,
+      "median": 4416180224.0,
+      "samples": 634,
+      "period": 0.05,
+      "max_gap": 0.08174729999154806,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--single-pass"
+      ],
+      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "747561",
+        "accounting": {
+          "input_bytes": "7856803652",
+          "records": "139123952",
+          "work_charged": "24195977974",
+          "peak_live_capacity_bytes": "13281667308"
+        }
+      },
+      "mismatches": [],
+      "instructions": 1039379809102,
+      "switches": 82083,
+      "threads": 29,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "source": "b7b5c9b0600d3e6eb79b263d2e4964ccd63595257d928cb9afee62e36cf22ac9",
+      "binary": "E97FDEA5A0117639DF585E94EEFFBD264DD4BF67EFD97280FBE0DB0F10B1CA71",
+      "input": "26f0c44e978c3069112027a76ac5bf2a9a157829a504e5b0dc62804152481877",
+      "budget": 16,
+      "task": "ns",
+      "block": 10,
+      "revision": "2e16403772d2348b6fe206978491bfdfbd6f4ed9"
+    },
+    {
+      "utc": "2026-12-16T16:55:07.168309+00:00",
+      "seconds": 31.81621439999435,
+      "peak": 8506515456,
+      "sampled_peak": 8454316032,
+      "median": 4344184832,
+      "samples": 637,
+      "period": 0.05,
+      "max_gap": 0.07653360001859255,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--single-pass"
+      ],
+      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "747561",
+        "accounting": {
+          "input_bytes": "7856803652",
+          "records": "139123952",
+          "work_charged": "24195977974",
+          "peak_live_capacity_bytes": "13281667308"
+        }
+      },
+      "mismatches": [],
+      "instructions": 1039914452142,
+      "switches": 84051,
+      "threads": 29,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "source": "b7b5c9b0600d3e6eb79b263d2e4964ccd63595257d928cb9afee62e36cf22ac9",
+      "binary": "E97FDEA5A0117639DF585E94EEFFBD264DD4BF67EFD97280FBE0DB0F10B1CA71",
+      "input": "26f0c44e978c3069112027a76ac5bf2a9a157829a504e5b0dc62804152481877",
+      "budget": 16,
+      "task": "ns",
+      "block": 11,
+      "revision": "2e16403772d2348b6fe206978491bfdfbd6f4ed9"
     }
   ],
   "timeouts": [
