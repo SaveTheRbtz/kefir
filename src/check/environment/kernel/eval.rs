@@ -537,7 +537,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         kind: ExprKind<'w>,
         probe: MemoProbe,
     ) -> R<u32> {
-        if let MemoProbe::Hit(entry) = probe {
+        let env = if let MemoProbe::Hit(entry) = probe {
             if entry < RECIPE {
                 debug_assert!(!matches!(
                     self.vals[entry as usize],
@@ -546,10 +546,16 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                 return Ok(entry);
             }
             let v = entry & !RECIPE;
-            if !matches!(self.vals[v as usize], Val::Delayed { .. }) {
-                return self.force(v);
+            // A matching scope can hold this very recipe in a binding
+            // that the expression ignores. Redirect only to the result
+            // evaluated in the original capture, as in force_recipe.
+            match self.vals[v as usize] {
+                Val::Delayed { env, .. } => env,
+                _ => return self.force(v),
             }
-        }
+        } else {
+            env
+        };
         self.enter()?;
         let r = match kind {
             ExprKind::App(f, a) => self.small_application(f, a, env, li),
@@ -1498,6 +1504,69 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn strict_memo_hits_evaluate_the_original_capture() {
+        for level in [32, 128, 255, 256, 512] {
+            let mut b = Budget::new();
+            let names = Names::new(&mut b).unwrap();
+            let mut levels = Levels::new(&mut b).unwrap();
+            let mut exprs = Expressions::default();
+            let mut push = |kind| exprs.append(kind, &levels, &names, &mut b).unwrap();
+            let prop = push(Sort(LevelId::ZERO));
+            let head = push(Bound(level));
+            // The lambda reads the second value, never the newest one.
+            let x = push(Bound(2));
+            let arg = push(Lambda(NameId::ANONYMOUS, prop, x, Explicit));
+            let app = push(App(head, arg));
+            let scope = Scope {
+                formation: None,
+                parameters: &[],
+                before: 0,
+                mode: Mode::Safe,
+                expression_end: exprs.len(),
+                level_end: levels.len(),
+            };
+            let env = Environment::default();
+            let mut lane = Lane::default();
+            let mut k =
+                Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+            k.init().unwrap();
+            let t = k.eval(prop, 0, 0).unwrap();
+            let x = k.fresh_local(t).unwrap();
+            let arrow = k.push(Val::Arrow { dom: t, cod: t }).unwrap();
+            let ty = k.push(Val::Arrow { dom: arrow, cod: t }).unwrap();
+            let f = k.fresh_local(ty).unwrap();
+            let mut shared = k.env_push(0, f, ty).unwrap();
+            for _ in 1..level {
+                shared = k.env_push(shared, x, t).unwrap();
+            }
+            let first = k.env_push(shared, x, t).unwrap();
+            k.steps_by(4096).unwrap();
+            let thunk = k.thunk(app, first, 0).unwrap();
+            assert!(matches!(k.vals[thunk as usize], Val::Delayed { .. }));
+            // The original suspension is itself an unused binding at this
+            // call. Exercise the full memo even for short binding masks.
+            k.nearby_thunks.fill([NONE; 4]);
+            let sibling = k.env_push(shared, thunk, t).unwrap();
+            let v = k.eval(app, sibling, 0).unwrap();
+            let Val::Local { spine, .. } = k.vals[v as usize] else {
+                panic!()
+            };
+            let Val::Lam(c) = k.vals[k.cells.get(spine).item as usize] else {
+                panic!()
+            };
+            let linked = matches!(k.vals[thunk as usize],Val::Ind(r) if r==v);
+            let captured = k.env_at(c.env, 0).unwrap().val;
+            assert!(
+                !linked || captured != thunk,
+                "self-capture at level {level}"
+            );
+            let w = k.force(thunk).unwrap();
+            assert!(k.defeq(v, w).unwrap());
+            k.check_expr(app, t, sibling).unwrap();
         }
     }
 
