@@ -349,12 +349,97 @@ where
     }
 }
 
+// Only evaluated sorts and constants are here. There is no binding
+// context or suspension to encode. Constant decoding can intern levels
+// and values but cannot change the expression memo.
+impl LeafTable {
+    pub(super) const BYTES: usize = crate::resource::charged::bytes::<((u32, u32), u32)>();
+    #[inline(always)]
+    pub(super) fn probe(&self, key: (u32, u32)) -> (usize, u32) {
+        if self.rows.is_empty() {
+            return (0, NONE);
+        }
+        let mask = self.rows.len() - 1;
+        let mut at = hash_words([key.0, key.1]) as usize & mask;
+        loop {
+            let (other, v) = self.rows[at];
+            if other == key || v == NONE {
+                return (at, v);
+            }
+            at = (at + 1) & mask;
+        }
+    }
+    #[inline]
+    pub(super) fn insert(
+        &mut self,
+        mut at: usize,
+        key: (u32, u32),
+        v: u32,
+        b: &mut Budget,
+        reserved: &mut u64,
+    ) -> R<()> {
+        if v == NONE {
+            return Err(ResourceError::Invariant.into());
+        }
+        if self.len >= self.rows.len() / 2 {
+            self.grow(b, reserved)?;
+            at = self.probe(key).0;
+        }
+        debug_assert_eq!(self.rows[at].1, NONE);
+        self.rows[at] = (key, v);
+        self.len += 1;
+        cache_event!(
+            LeafValues,
+            admit(
+                self.len,
+                self.rows.len(),
+                (self.rows.len() * Self::BYTES) as u64
+            )
+        );
+        Ok(())
+    }
+    #[inline(never)]
+    fn grow(&mut self, b: &mut Budget, reserved: &mut u64) -> R<()> {
+        let old = self.rows.len();
+        let size = old
+            .checked_mul(2)
+            .ok_or(ResourceError::Counter)?
+            .max(LOSSY_START);
+        charge_bytes(
+            b,
+            reserved,
+            size.checked_mul(Self::BYTES)
+                .ok_or(ResourceError::Counter)?,
+        )?;
+        let mut rows = if old == 0 {
+            std::mem::take(&mut self.rows)
+        } else {
+            Vec::new()
+        };
+        rows.try_reserve_exact(size).map_err(|_| alloc_failed())?;
+        rows.resize(size, ((NONE, NONE), NONE));
+        for row in std::mem::replace(&mut self.rows, rows) {
+            if row.1 != NONE {
+                let at = self.probe(row.0).0;
+                self.rows[at] = row;
+            }
+        }
+        let charge = (old * Self::BYTES) as u64;
+        b.release(charge)?;
+        *reserved = reserved
+            .checked_sub(charge)
+            .ok_or(ResourceError::Invariant)?;
+        Ok(())
+    }
+}
 impl Resettable for Exact {
     /// Forget the previous attempt in constant time. Growth initializes
     /// each bucket before it can be probed again.
     fn reset_table(&mut self) {
         self.slots.clear();
         self.entries.clear();
+        self.leaves.rows.clear();
+        self.leaves.len = 0;
     }
 }
 const _: () = assert!(
@@ -711,7 +796,9 @@ impl Exact {
         Ok(())
     }
     pub(super) fn held(&self) -> usize {
-        self.slots.capacity() * size_of::<u32>() + self.entries.capacity() * size_of::<MemoSlot>()
+        self.slots.capacity() * size_of::<u32>()
+            + self.entries.capacity() * size_of::<MemoSlot>()
+            + self.leaves.rows.capacity() * LeafTable::BYTES
     }
 }
 /// At least `n` physical slots (fallible); new slots are vacant.
@@ -1095,5 +1182,41 @@ mod evaluation_tests {
                 assert!(matches!(memo.locate(&missing), Probe::Vacant(_)));
             }
         }
+    }
+
+    #[test]
+    fn leaf_table_keeps_both_key_words_through_growth_and_reset() {
+        let mut memo = Exact::default();
+        let mut b = Budget::new();
+        let mut reserved = 0;
+        let key = |v: u32| (v >> 3, v & 7);
+        for v in 0..513 {
+            let (place, present) = memo.leaves.probe(key(v));
+            assert_eq!(present, NONE);
+            memo.leaves
+                .insert(place, key(v), v, &mut b, &mut reserved)
+                .unwrap();
+            assert_eq!(reserved, (memo.leaves.rows.len() * LeafTable::BYTES) as u64);
+        }
+        for v in 0..513 {
+            assert_eq!(memo.leaves.probe(key(v)).1, v);
+        }
+        let held = memo.held();
+        memo.reset_table();
+        assert_eq!(memo.held(), held);
+        assert!(memo.leaves.rows.is_empty());
+        assert_eq!(memo.leaves.len, 0);
+        for v in 0..513 {
+            assert_eq!(memo.leaves.probe(key(v)).1, NONE);
+        }
+        let mut b = Budget::new();
+        let mut reserved = 0;
+        let (place, _) = memo.leaves.probe(key(0));
+        memo.leaves
+            .insert(place, key(0), 9, &mut b, &mut reserved)
+            .unwrap();
+        assert_eq!(reserved, (LOSSY_START * LeafTable::BYTES) as u64);
+        assert_eq!(memo.leaves.probe(key(0)).1, 9);
+        assert_eq!(memo.leaves.probe(key(9)).1, NONE);
     }
 }

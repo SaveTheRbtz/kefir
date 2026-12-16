@@ -244,6 +244,7 @@ fn cache_statistics_follow_joined_workers_and_preserve_the_verdict() {
             "computed_naturals",
             "retained_graph",
             "evaluation_memo",
+            "evaluated_leaves",
             "infer_cache",
             "leaf_results",
             "nearby_thunks",

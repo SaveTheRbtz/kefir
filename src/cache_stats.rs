@@ -90,6 +90,7 @@ caches! {
     Graph => "retained_graph", Limited;
     Donors => "proof_statement_donors", Bytes;
     Evaluation => "evaluation_memo", Bytes;
+    LeafValues => "evaluated_leaves", Bytes;
     Closures => "closure_index", Bytes;
     Bindings => "binding_index", Bytes;
     PowerComparisons => "natural_power_comparisons", Probes;

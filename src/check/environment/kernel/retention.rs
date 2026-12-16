@@ -466,6 +466,10 @@ impl GraphRetention {
         // This estimate affects retention only. The real reservation
         // still happens at growth, including within a single declaration.
         let replacement = k.memo.slots.len() as u64 * 2 * Exact::SLOT as u64;
+        // The two tables grow independently. Reserve space here for the
+        // larger possible replacement. Each real allocation is charged in full.
+        let leaf_bytes = k.memo.leaves.rows.len() as u64 * 2 * LeafTable::BYTES as u64;
+        let replacement = replacement.max(leaf_bytes);
         let footprint = k
             .reserved
             .saturating_add(inference_padding(k.infer_cache.len()))
@@ -564,5 +568,5 @@ impl GraphRetention {
 
 // Charged sizes (64-bit layout) of this module's stored types.
 crate::resource::charged::charged! {
-    Snapshot => 1896,
+    Snapshot => 1928,
 }

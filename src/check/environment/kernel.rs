@@ -155,6 +155,14 @@ const _: () = assert!(LOSSY_CAP <= 1 << SEQUENCE_BITS);
 struct Exact {
     slots: Vec<u32>,
     entries: Vec<MemoSlot>,
+    leaves: LeafTable,
+}
+/// Sorts and constants have no bound arguments. Their keys fit beside
+/// their values in a single array. NONE in the value field means empty.
+#[derive(Default)]
+struct LeafTable {
+    rows: Vec<((u32, u32), u32)>,
+    len: usize,
 }
 /// Evaluation memo key: expression slot, level instance, read-key tag and
 /// two read-key words.

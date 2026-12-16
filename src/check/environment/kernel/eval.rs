@@ -365,8 +365,12 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         lookups: u64,
         at: usize,
     ) -> R<u32> {
-        let value = match self.memo.probe(&(e.slot(), li, 0, 0, 0)) {
-            MemoProbe::Hit(v) => {
+        let key = (e.slot(), li);
+        let (place, found) = self.memo.leaves.probe(key);
+        let cached = (found != NONE).then_some(found);
+        cache_event!(LeafValues, lookup(cached.is_some()));
+        let value = match cached {
+            Some(v) => {
                 self.b
                     .observe(crate::resource::Event::TableLookups, lookups);
                 debug_assert!(matches!(
@@ -375,14 +379,17 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                 ));
                 v
             }
-            MemoProbe::Miss(slot) => {
+            None => {
                 let kind = node.kind(self.exprs, self.levels, self.b)?;
                 self.enter()?;
                 let result = self.eval_inner(e, 0, li, kind);
                 self.leave();
                 let v = result?;
-                self.memo
-                    .insert_probed(v, slot, self.b, &mut self.reserved)?;
+                if e.slot() < 1 << 31 && li < MEMO_LEVEL_INSTANCES {
+                    self.memo
+                        .leaves
+                        .insert(place, key, v, self.b, &mut self.reserved)?;
+                }
                 v
             }
         };
