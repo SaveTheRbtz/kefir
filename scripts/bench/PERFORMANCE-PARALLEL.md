@@ -1183,8 +1183,30 @@ time or peak measurement.
 
 On the larger replay the longest continuous stretch at or below
 1.1 CPUs shrank from 225 s to 4 s. The new run still averaged only
-3.70 busy CPUs out of 24. These single observations support testing
-the full proof, with no estimate of repeatability.
+3.70 busy CPUs out of 24.
+
+**Did the workers finish?** In a [separate diagnostic replay](evidence/guarded-success.csv)
+of 829,555, all 24 workers finished their checks. The join succeeded on
+declaration 66,970 without a serial retry. The largest worker peak was
+2.82 GiB. The sum of worker peaks was 47.67 GiB. Of 2,956.52 worker
+seconds, 45.95% went to binding waits and 38.61% to reviews. The wait
+fractions were close to those in the [failed replay](evidence/guarded-retry.csv).
+The change let the workers fit within their storage shares. They still
+spent most of their time waiting for prerequisites.
+
+**Did full GRH finish?** The [production check](evidence/zen3.json) accepted
+all 1,468,418 declarations in 2,120.85 s with 31.786 T instructions.
+Peak working set was 60.48 GiB, sampled median 21.44 GiB and managed
+peak 80.81 GiB under the 96 GiB budget. Each replay and the full check
+ran once, so there is no confidence interval for these measurements.
+
+The [process timeline](evidence/guarded-activity.csv) covers 2,119.08 s.
+It averaged 4.69 of 24 logical CPUs. Use was at or below 1.1 CPUs for
+908.10 s, including a continuous stretch from 336 to 527 s. At least
+90% of CPUs were busy for 191.92 s. The timeline groups up to ten
+consecutive samples with the same read activity and utilization band.
+It cannot identify which declaration occupied a low-utilization interval.
+For that, record declaration boundaries alongside the process samples.
 
 **What did this cost on the other workloads?** Use the four paired
 blocks on each platform and keep the controls for each series separate.
