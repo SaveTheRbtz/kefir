@@ -588,3 +588,58 @@ The first should pass. In the second, one argument at every level supplies the t
 | 22 | 1,376,278 | 1,376,834 | 2,096,806 | 2,096,806 |
 
 This is evidence of a change in where the jump occurs. The data do not establish exponential growth. Each of four native O2 images ran all 48 fixtures twice, reversing order on the second pass. All agreed on 33 accepts, 12 rejects and three declines. Each reproduced its own charges exactly. The other two images carry a neutral value beside its type (`paired`) or pass [argument slots directly](PERFORMANCE-APPLICATIONS.md#did-passing-the-argument-directly-eliminate-the-lookup) (`registers`).
+
+## Does a successful check preserve the producer's type?
+
+A proof can cost much more to check when several consumers use the
+same subproof. Give `join` the type `(x : A) → P x → P x → P x`.
+Start with `pa : P a` and build `p' = join a p p` at each level.
+The [generator](repeated_proof.py) passes the **same expression ID**
+twice. At depth 22 the export still has just 86 records and 3,449 bytes.
+
+```sh
+python3 -B scripts/bench/repeated_proof.py 22 target/shared-proof.ndjson
+python3 -B scripts/bench/repeated_proof.py 22 target/bad-premise.ndjson --variant premise
+python3 -B scripts/bench/repeated_proof.py 22 target/bad-result.ndjson --variant result
+```
+
+With `--axiom-policy=allow-all-declared-axioms`, accept the first.
+Reject the second, which passes a proof of `P b` as the final argument,
+and the third, which claims the whole result proves `P b`.
+
+An experimental evaluator compared dependent argument types inside
+the caller's frame. When the comparison succeeded, one version returned
+without saving the type. The next consumer could have a different
+expected type and had to check the producer again. Two variants saved
+the producer's own checked codomain, either evaluated or suspended.
+Caching the consumer's goal under the producer's ID would be unsound
+without a justification for reusing that judgment in the new context.
+
+At depth 22 the valid proof cost **13,720,963** charged units when the
+type was discarded and **1,125,817** with a suspension. The wrong result
+cost 26,307,229 and 1,133,594 respectively. The [depth sweep](evidence/repeated-proof.csv)
+includes the original evaluator and a version that always constructs
+the value before comparing (`publish`). All five agreed on the 33
+outcomes. These are deterministic budget charges, distinct from
+retired instructions.
+
+On Std, saving the suspension reduced argument frames from 16,550,026
+to 2,168,621. Direct comparisons that succeeded fell from 14,939,464 to
+591,738. A high success count included repeated work. These counts
+come from separate diagnostic builds that matched the timed builds'
+work and managed memory charges.
+
+| Init + Std | Wall (s) | Wall change | Instructions | Peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Control | 10.82 ± 0.40 | — | — | — |
+| Discard | 16.44 ± 0.32 | +52.01% [46.80, 57.41] | +84.832% [84.828, 84.837] | −5.44% [−6.92, −3.94] |
+| Evaluate | 11.16 ± 0.55 | +3.17% [−2.57, 9.24] | +7.588% [7.585, 7.590] | +1.59% [−2.87, 6.25] |
+| Suspend | 11.22 ± 0.30 | +3.71% [2.37, 5.06] | +7.773% [7.771, 7.776] | +0.36% [−3.88, 4.78] |
+
+[Four balanced blocks](evidence/repeated-proof-local.csv) on the Intel
+i5-10210U, native O2 without PGO or LTO, using user-mode counters.
+Sum time and instructions over Init and Std and take the larger peak
+RSS. Means and paired log changes have 95% Student intervals. All
+arms include the experimental [compact lookup](PERFORMANCE-PARALLEL.md).
+Reusing the result addressed the repeated work. Both versions still
+executed more instructions than the control. Keep the existing evaluator.
