@@ -22,9 +22,9 @@ Ryzen 9 5900X · Windows · PGO + fat LTO · Percent change from `1f97d53` in pa
 | ERH | **6.0** (−89%) | 0.169 (−56%) | 4.17 (+624%) | 1.05 (+297%) |
 | abc | **3.8** (−88%) | 0.107 (−51%) | 3.43 (+953%) | 0.55 (+207%) |
 | Schanuel | **8.8** (−88%) | 0.255 (−52%) | 6.83 (+514%) | 1.33 (+293%) |
-| Other math | **2.9** (−85%) | 0.073 (−49%) | 2.37 (+604%) | 0.42 (+235%) |
+| Other math | **2.9** (−85%) | 0.072 (−49%) | 2.36 (+606%) | 0.42 (+234%) |
 
-**Other math** averages the 165 proofs both builds accepted across 172 of 453 [OpenAI exports](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) tested.
+**Other math** averages the 167 proofs both builds accepted across 174 of 453 [OpenAI exports](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) tested.
 
 <details>
 <summary>Measured builds, coverage and 95% confidence intervals</summary>
@@ -37,7 +37,7 @@ Ryzen 9 5900X · Windows · PGO + fat LTO · Percent change from `1f97d53` in pa
 | ERH | `0d6f6db` | accept | 4 | 6.0 ± 0.1 | 0.169 ± <0.001 | 4.17 ± 0.02 | 1.05 ± 0.04 |
 | abc | `0d6f6db` | accept | 4 | 3.8 ± 0.1 | 0.107 ± <0.001 | 3.43 ± 0.01 | 0.55 ± 0.06 |
 | Schanuel | `0d6f6db` | accept | 4 | 8.8 ± 0.1 | 0.255 ± <0.001 | 6.83 ± 0.15 | 1.33 ± 0.06 |
-| Other math | `0d6f6db` | 165/172 accepted by both | 1 | 2.9 | 0.073 | 2.37 | 0.42 |
+| Other math | `0d6f6db` | 167/174 accepted by both | 1 | 2.9 | 0.072 | 2.36 | 0.42 |
 
 Values are means ± 95% CI. One run has no interval. Percentages compare unrounded means. GRH runs only on the branch with a two-hour limit and 96 GiB. Other checks use 16 GiB.
 
