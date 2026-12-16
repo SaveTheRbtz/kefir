@@ -364,6 +364,113 @@ interval open and CPU samples bounded its duration. One attempt with
 a changing thread set was excluded. These windows were selected while
 the process ran. Their counts cannot measure a whole-run saving.
 
+### Can we save the work of reading bindings?
+
+**Keep the [wide prefix](../../src/check/environment/kernel/read_wide.rs) at
+`2e16403`.** It cut the time to check a GRH dependency closure by 3.14%
+[1.89%, 4.38%] on Zen 3. Intel Arena used fewer instructions, with
+no clear change in wall time or memory. The saved path remains experimental.
+
+The first two [stack captures](evidence/grh-captures-808f51c.csv) showed
+repeated calls to `wide_evaluation_read_key`. Later captures showed
+long walks in `env_at`. The former reads several values in one environment.
+The latter looks up one ancestor at a time.
+
+* **B, a wide prefix.** A source can name up to 16 positions among the
+  first 256 bindings. Keep the value IDs up to the highest requested
+  position for the last environment. Read more parents only to extend
+  that prefix. A four-word mask selects the values in order. Keep the
+  [short prefix](PERFORMANCE-MEMO.md) independent so that recursive calls
+  do not evict the wider one. The new prefix uses 1,036 bytes plus the
+  optional tag. It is inline and initialized on first use. Only the root
+  has a missing value, and its parent is itself. A missing last value
+  therefore detects an incomplete walk.
+* **C, a saved path.** The earlier 4 KiB page stored 512 pairs of a start
+  and an ancestor 64 links away. Instead keep one path, a length and the
+  ID at every 64th step. Ancestors have decreasing IDs. Use binary search
+  to find where a different head could join this path. Walk at most 64
+  links to confirm an exact match. A miss replaces the path. Beyond the
+  page, follow actual parents. This only changes a lookup when the
+  existing page is available.
+
+Compare both changes independently to A, `808f51c`, on the [same dependency closure](evidence/grh-bindings-832214.csv)
+of GRH declaration 832,214 on Zen 3. Use all six orders of the three
+images, one fresh process each. Use MSVC Rust 1.95, O3, znver3,
+96 GiB, synthetic PGO per image and fat LTO with no diagnostics.
+Sample working sets every 50 ms. Peak uses the OS counter. ETW
+counts instructions in the checker time slices, including system work.
+Report arithmetic means ± 95% Student intervals and 95% intervals on
+paired log ratios. No adjustment for testing several comparisons.
+Each accepted 66,675 declarations with identical work (52,515,836,708)
+and managed peak (6,161,402,878 bytes). These are paired comparisons
+on one selected input. They give no completion estimate for GRH.
+
+| Change | Measure | Control | Trial | Change, % [95% CI] |
+| --- | --- | ---: | ---: | ---: |
+| Reusable wide prefix | Wall (s) | 39.543 ± 0.366 | 38.299 ± 0.270 | -3.143 [-4.377, -1.893] |
+|  | Instructions (G) | 240.781 ± 0.056 | 228.412 ± 0.054 | -5.137 [-5.155, -5.119] |
+|  | Peak (GiB) | 4.174 ± 0.004 | 4.172 ± 0.001 | -0.039 [-0.129, +0.052] |
+|  | Median (GiB) | 2.142 ± 0.012 | 2.132 ± 0.008 | -0.471 [-1.167, +0.230] |
+| Saved path | Wall (s) | 39.543 ± 0.366 | 39.194 ± 0.433 | -0.884 [-1.729, -0.031] |
+|  | Instructions (G) | 240.781 ± 0.056 | 239.918 ± 0.068 | -0.359 [-0.371, -0.347] |
+|  | Peak (GiB) | 4.174 ± 0.004 | 4.172 ± 0.002 | -0.044 [-0.169, +0.081] |
+|  | Median (GiB) | 2.142 ± 0.012 | 2.105 ± 0.026 | -1.754 [-3.115, -0.374] |
+
+**Check the mechanism independently.** On the Intel i5-10210U,
+compare two closures over the same variables. One wraps an argument
+in an identity function. Change the depth, number of calls and leaves in
+each tree. [Eight direct and eight counter pairs](evidence/grh-bindings-synthetic.csv)
+per input alternate AB, BA, BA, AB, BA, AB, AB, BA. Each pair checks the
+same generated input from scratch. Values are percentage changes for B.
+
+| Binders | Calls | Leaves | Elapsed | Instructions | Peak RSS |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 96 | 131 | 100 | -24.82 [-26.73, -22.87] | -27.52 [-27.52, -27.52] | -0.16 [-0.47, +0.16] |
+| 192 | 192 | 254 | -32.83 [-33.68, -31.97] | -41.58 [-41.58, -41.58] | +0.04 [-0.10, +0.18] |
+| 256 | 256 | 193 | -36.03 [-36.71, -35.34] | -46.87 [-46.87, -46.87] | -0.06 [-0.15, +0.03] |
+
+**Change just the farthest read.** Hold the call count at 192 and leaf
+count at 48. Keep the other reads near the top of the environment.
+In six [counter blocks](evidence/grh-bindings-boundaries.csv) per input,
+vary the order of A, B and a separate arithmetic lookup. B saved
+19.164% [19.164%, 19.165%] of instructions at depth 64 and 44.720%
+[44.720%, 44.720%] at 256. At 63 and 257, the change rounded to zero.
+The narrow intervals reflect repeatable work on a fixed input. In a
+separate diagnostic, the wide prefix saw 34,368 hits and 192 misses
+at both eligible depths and no requests at either outside depth.
+
+**Return to full Arena.** Use native O3, synthetic PGO, fat LTO, mimalloc
+and automatic workers across eight logical CPUs. Four paired blocks per
+series. BA, AB, AB, BA for direct runs, AB, BA, BA, AB for counters.
+Each pass matched 162 accepts and 116 rejects with identical work and
+managed peaks. Elapsed, CPU and RSS come from direct runs. Sum live RSS
+every 100 ms. Each local block sums Init and Std and takes the larger
+peak. Means use 95% Student intervals. Changes use paired log ratios with
+95% intervals. Each interval describes a single comparison.
+
+| Fresh Arena | Control | Wide prefix | Paired change, % [95% CI] |
+| --- | ---: | ---: | ---: |
+| Elapsed (s) | 134.810 ± 7.214 | 131.245 ± 1.922 | -2.606 [-7.902, +2.995] |
+| Checker CPU (s) | 957.297 ± 20.645 | 956.908 ± 2.034 | -0.034 [-2.124, +2.101] |
+| Peak RSS (GiB) | 8.871 ± 0.337 | 8.806 ± 0.186 | -0.719 [-5.538, +4.345] |
+| Median RSS (GiB) | 5.922 ± 0.382 | 6.045 ± 0.120 | +2.133 [-3.873, +8.514] |
+| User instructions (G) | 1534.507 ± 0.011 | 1531.551 ± 0.009 | -0.193 [-0.194, -0.192] |
+| L2 line fills (G) | 54.576 ± 0.525 | 54.339 ± 0.604 | -0.435 [-2.424, +1.594] |
+| Branch misses (G) | 11.811 ± 0.022 | 11.801 ± 0.012 | -0.082 [-0.331, +0.167] |
+
+For Init plus Std under counters, elapsed time changed -1.022 [-7.108, +5.463]%,
+user instructions -0.041 [-0.043, -0.039]% and peak RSS +0.266 [-4.001, +4.724]%.
+[Local and suite pairs](evidence/grh-bindings-receipts.csv).
+
+**Why did the local pair save so little?** A [diagnostic run](evidence/grh-bindings-prefixes.csv)
+observed 3,703 wide hits in 7,136 requests on Init and 15,124 in 59,849
+on Std. The short prefix had 8.47 and 14.19 million requests respectively.
+In the [four full counter pairs](evidence/grh-bindings-exports.csv), Init and
+Std together accounted for 1.16% of the total instruction decrease.
+Con-Leche accounted for 48.37%, Mathlib 20.74% and Cedar 18.56%.
+The shares divide mean differences. They do not measure elapsed time
+or the fraction of instructions spent in the affected code.
+
 ### Can two expensive declarations proceed together?
 
 In the [diagnostic](evidence/repair-spans.csv), repairs of 962,302 and 962,301 were consecutive and serial. The first interval lasted 26.88 s and the second 29.21 s. Both declarations occur in the **same** original strict dependency closure ending at 962,302, along with 962,288. These checks can proceed concurrently once their immutable inputs are available. They need their own original environments and their own proof obligations even when one declaration depends on the other.
