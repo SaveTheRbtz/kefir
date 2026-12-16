@@ -145,6 +145,24 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         if params.len() != self.li_levels(li).len() {
             return Err(ResourceError::Invariant.into());
         }
+        if !self.identity_arguments(params, li)? {
+            return Ok(());
+        }
+        cache_map_put!(
+            ConstType,
+            self.b,
+            &mut self.reserved,
+            &mut self.const_type,
+            (ci, li),
+            expected,
+        )?;
+        Ok(())
+    }
+
+    // Validated signatures have distinct formal names. Both callers have
+    // checked arity before comparing the ordered actuals.
+    fn identity_arguments(&mut self, params: &[NameId], li: u32) -> R<bool> {
+        debug_assert_eq!(params.len(), self.li_levels(li).len());
         self.b.charge_work(
             (params.len() as u64)
                 .checked_mul(Levels::DECODED_PARAM_SEARCH_WORK)
@@ -156,18 +174,37 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                 .levels
                 .unique_decoded_param(canonical, self.li_levels(li)[i])
             {
-                return Ok(());
+                return Ok(false);
             }
         }
-        cache_map_put!(
-            ConstType,
-            self.b,
-            &mut self.reserved,
-            &mut self.const_type,
-            (ci, li),
-            expected,
-        )?;
-        Ok(())
+        Ok(true)
+    }
+
+    // Only change the substitution used to evaluate an original template.
+    // The constant value and its type/body memo keep their full level list.
+    // A matching parameter name alone would allow a second decoded handle.
+    // Reuse requires each actual to be the unique original handle for that
+    // formal, and no raw imax that active substitution could rebuild.
+    fn eval_template(&mut self, e: ExprId, li: u32, declared: &[NameId]) -> R<u32> {
+        if li != 0
+            && self.formation.is_none()
+            && self.checked_context.is_none()
+            && self.quot_types.is_none()
+            && (e.slot() as usize) < self.expression_end
+            && !self.levels.has_raw_imax_rebuild()
+        {
+            let inst = self.linsts[li as usize];
+            let params = match &inst.owner {
+                InstanceOwner::Singleton(n) => std::slice::from_ref(n),
+                InstanceOwner::Pair(pair) => pair.as_slice(),
+                InstanceOwner::Committed(span) => super::super::view(&self.env.names, *span)?,
+                InstanceOwner::Declared { .. } => return self.eval(e, 0, li),
+            };
+            if params == declared && self.identity_arguments(params, li)? {
+                return self.eval(e, 0, 0);
+            }
+        }
+        self.eval(e, 0, li)
     }
 
     pub(super) fn canon(&mut self, n: NameId) -> R<u32> {
@@ -408,10 +445,12 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         if let Some(&v) = cache_get!(ConstType, self.const_type, &(ci, li)) {
             return Ok(v);
         }
-        let Some(ty) = self.const_view(ci)?.ty else {
+        let info = self.const_view(ci)?;
+        let params = info.params;
+        let Some(ty) = info.ty else {
             return no();
         };
-        let v = self.eval(ty, 0, li)?;
+        let v = self.eval_template(ty, li, params)?;
         cache_map_put!(
             ConstType,
             self.b,
@@ -474,10 +513,12 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         if let Some(&v) = cache_get!(ConstBody, self.const_body, &(ci, li)) {
             return Ok(v);
         }
-        let Some(body) = self.const_view(ci)?.value else {
+        let info = self.const_view(ci)?;
+        let params = info.params;
+        let Some(body) = info.value else {
             return no();
         };
-        let v = self.eval(body, 0, li)?;
+        let v = self.eval_template(body, li, params)?;
         cache_map_put!(
             ConstBody,
             self.b,
@@ -612,4 +653,107 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     }
 
     // ---------- evaluation ----------
+}
+
+#[test]
+fn only_exact_universe_identities_skip_template_substitution() {
+    use crate::syntax::expressions::{BinderInfo, ExprKind::*};
+    use crate::syntax::names::Component;
+
+    let mut b = Budget::new();
+    let mut names = Names::new(&mut b).unwrap();
+    let [u, v, alias, f] = ["u", "v", "u", "f"].map(|s| {
+        names
+            .append(NameId::ANONYMOUS, Component::String(s), &mut b)
+            .unwrap()
+    });
+    let mut levels = Levels::new(&mut b).unwrap();
+    let [a, c] = [u, v].map(|n| {
+        let l = levels.append(LevelKind::Param(n), &names, &mut b).unwrap();
+        levels.observe_decoded_param(n, l, &names, &mut b).unwrap();
+        l
+    });
+    let mut exprs = Expressions::default();
+    let mut push = |k| exprs.append(k, &levels, &names, &mut b).unwrap();
+    let dom = push(Sort(a));
+    let cod = push(Sort(c));
+    // def f.{u,v} (A : Sort u) (_ : Sort v) : Sort u := A
+    let tail = push(Pi(NameId::ANONYMOUS, cod, dom, BinderInfo::Default));
+    let ty = push(Pi(NameId::ANONYMOUS, dom, tail, BinderInfo::Default));
+    let a_ref = push(Bound(1));
+    let inner = push(Lambda(NameId::ANONYMOUS, cod, a_ref, BinderInfo::Default));
+    let body = push(Lambda(NameId::ANONYMOUS, dom, inner, BinderInfo::Default));
+    let mut env = Environment::default();
+    env.publish_validated(
+        &Request {
+            kind: Kind::Definition,
+            name: f,
+            parameters: &[u, v],
+            ty,
+            value: Some(body),
+            all: &[f],
+            safety: Safety::Safe,
+            hint: Some(Hint::Abbrev),
+        },
+        &names,
+        &mut b,
+    )
+    .unwrap();
+
+    let scope = Scope {
+        formation: None,
+        parameters: &[u, v],
+        before: env.len(),
+        mode: Mode::Safe,
+        expression_end: exprs.len(),
+        level_end: levels.len(),
+    };
+    let mut lane = Lane::default();
+    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+    k.init().unwrap();
+    let (ci, id) = k.inference_instance(f, &[a, c], 0, true).unwrap();
+    let (_, swap) = k.inference_instance(f, &[c, a], 0, true).unwrap();
+    assert_ne!(id, 0);
+    assert_eq!(k.li_levels(id), &[a, c]);
+    let identity = k.const_type(ci, id).unwrap();
+    let reversed = k.const_type(ci, swap).unwrap();
+    let subst = |k: &Kernel<'_, '_, '_>, t: u32| match k.vals[t as usize] {
+        Val::Pi(cl) | Val::Lam(cl) => cl.li,
+        _ => panic!("expected binder"),
+    };
+    assert_eq!(subst(&k, identity), 0);
+    assert_eq!(subst(&k, reversed), swap);
+    let domain = k.binder_dom(reversed).unwrap();
+    assert!(matches!(k.vals[domain as usize], Val::Sort(l) if l == c));
+    assert_eq!(k.const_type(ci, id).unwrap(), identity);
+    let wrong_formals = k.eval_template(ty, id, &[v, u]).unwrap();
+    assert_eq!(subst(&k, wrong_formals), id);
+
+    let value = k.const_body(ci, id).unwrap();
+    let exchanged = k.const_body(ci, swap).unwrap();
+    assert_eq!(subst(&k, value), 0);
+    assert_eq!(subst(&k, exchanged), swap);
+    let domain = k.binder_dom(exchanged).unwrap();
+    assert!(matches!(k.vals[domain as usize], Val::Sort(l) if l == c));
+
+    // A decoded imax can force a rebuild. Query the template directly
+    // so that an earlier constant-type hit cannot skip the guard.
+    let pos = k.levels.append(LevelKind::Succ(c), k.names, k.b).unwrap();
+    let raw = k
+        .levels
+        .append(LevelKind::IMax(a, pos), k.names, k.b)
+        .unwrap();
+    k.levels.observe_input_imax(raw).unwrap();
+    let rebuild = k.eval_template(ty, id, &[u, v]).unwrap();
+    assert_eq!(subst(&k, rebuild), id);
+
+    // A second handle with a structurally equal name invalidates uniqueness.
+    let duplicate = k
+        .levels
+        .append(LevelKind::Param(alias), k.names, k.b)
+        .unwrap();
+    k.levels
+        .observe_decoded_param(alias, duplicate, k.names, k.b)
+        .unwrap();
+    assert!(!k.identity_arguments(&[u, v], id).unwrap());
 }
