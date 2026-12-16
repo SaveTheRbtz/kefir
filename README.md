@@ -51,7 +51,7 @@ Values are means ± 95% CI. One run has no interval. Percentages compare unround
 
 Three [experimental builds](scripts/bench/PERFORMANCE-PARALLEL.md#can-a-compact-lookup-finish-grh-without-slowing-arena)
 accepted all 1,468,418 GRH declarations on Zen 3 in 1,563–1,887 s
-(one run each). Fixed binder assignments took **1,562.6 s**, 32.646 T
+(one run each). The unguarded prototype took **1,562.6 s**, 32.646 T
 instructions and 59.93 GiB peak (20.66 GiB median). The compact lookup
 slowed NS by 1.16% [0.36%, 1.96%] in eight paired runs.
 
@@ -191,6 +191,11 @@ serial reader. In serial mode, the ordinary Linux file reader can pre-scan
 files of at least 640 MiB to release proof rows. `--single-pass` uses the
 streaming reader. The Rust file entry points are `Run::check_file`,
 `Run::check_file_single_pass` and `Run::check_file_parallel`.
+
+When one expensive declaration remains, the checker can use the same
+worker budget to [divide checks within the proof](scripts/bench/PERFORMANCE-PARALLEL.md#can-one-scheduler-handle-both-arguments-and-binders).
+It assigns arguments and bindings automatically. Every worker must succeed
+before the team can certify the declaration.
 
 For a build tuned to the machine it runs on, use
 `RUSTFLAGS="-C target-cpu=native" cargo build --release --locked`.
