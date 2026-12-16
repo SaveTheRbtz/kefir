@@ -300,6 +300,70 @@ The file sums these intervals in groups of up to 60, splitting at the
 transitions above. Threshold durations overlap. The largest one-second sample
 was 71.06 GiB. The OS peak and managed charge remain unknown.
 
+### Which code ran while the other cores were idle?
+
+**The expensive operation changed during the run.** In two late windows,
+over half the CPU samples fell in a single loop over parent links.
+After the working set dropped and reads resumed, the same loop appeared
+in 4 of 6,208 samples and 112 of 7,205 samples. Improving the lookup
+alone leaves a second problem to solve.
+
+The [fresh GRH check](evidence/zen3.json) at `808f51c` on the Ryzen 9 5900X
+timed out at two hours. The [process measurements](evidence/grh-service-808f51c.csv)
+span 7,199.1 seconds at 1.75 logical CPUs on average. Intervals averaging
+at most 1.1 CPUs account for 6,702.0 seconds. Those at or above
+22.8 CPUs account for 163.0 seconds. The largest one-second working set
+sample was 70.24 GiB. This censored run has no final verdict, instruction
+total, OS peak or confidence interval.
+
+| Seconds from first sample | Mean logical CPUs | Working set at endpoints (GiB) | Additional process reads (GiB) |
+| ---: | ---: | ---: | ---: |
+| 0–90 | 1.171 | 0.19 → 19.33 | 56.899 |
+| 90–327 | 20.013 | 19.33 → 17.81 | 0.000 |
+| 327–1,037 | 1.552 | 17.81 → 21.79 | 0.000 |
+| 1,037–1,071 | 15.940 | 21.79 → 19.96 | 0.000 |
+| 1,071–4,911 | 0.991 | 19.96 → 68.09 | 0.000 |
+| 4,911–4,915 | 1.000 | 68.09 → 0.27 | 0.026 |
+| 4,915–7,199 | 0.998 | 0.27 → 19.91 | 28.358 |
+
+The process read counter stayed at the exact input size from 90.0 to
+4,914.1 s, then grew another 28.38 GiB. The checker can
+[seek back to the start](../../src/run.rs) after a parallel attempt.
+The counter and the change in stacks are consistent with that path.
+They cannot identify the declaration or reason for a retry.
+
+[Ten live ETW windows](evidence/grh-captures-808f51c.csv) cover 60.49 s of
+this same optimized process. Each shows one running checker thread.
+Within any one window, a ready checker thread waited at most 189 µs
+in total while a CPU was free. Look for work that the checker has
+yet to make runnable.
+
+* At 463 and 744 s from launch the caller stacks include
+  `verify_original_declaration`. The separate query for
+  `wide_evaluation_read_key` matched 1,403 of 8,000 samples and 893 of 5,504.
+* At 3,000 and 4,391 s, 2,796 of 5,213 and 3,046 of 5,206 sampled
+  program counters landed on the [64-step walk](../../src/check/environment/kernel/values.rs)
+  in `ancestor` at line 289 of that build. Counting visible callers
+  too, `env_at` appeared in 3,348 and 3,506 samples.
+* At 4,930 s, `State::check_with_axiom_policy` was visible in 4,506
+  samples. At 6,011 s, `defeq_with` appeared in 5,062 samples.
+
+Use [Proofiler](https://github.com/SaveTheRbtz/kefir-proofiler/tree/781ffdcbe4554435ff30c1ea4fd9218e72f3428d#follow-a-long-check-on-windows)
+with `service grh-service-808f51c.csv --cpus 24 --html grh.html`.
+When replaying the original local traces, add one `--capture` pair per
+row using `plot_start_s` and the rendered timeline. The first process sample
+was about 0.962 s after launch. Match the image, symbols and process
+before combining traces. The process file groups at most 60 intervals
+using the convention above. No samples are added in the gaps between
+captures. Sampling can perturb the process.
+
+Each stack query counts a sample at most once. Columns overlap.
+`leaf_ancestor_walk` uses only the sampled instruction location.
+`sample_bounded` flags slices where scheduler records left a running
+interval open and CPU samples bounded its duration. One attempt with
+a changing thread set was excluded. These windows were selected while
+the process ran. Their counts cannot measure a whole-run saving.
+
 ### Can two expensive declarations proceed together?
 
 In the [diagnostic](evidence/repair-spans.csv), repairs of 962,302 and 962,301 were consecutive and serial. The first interval lasted 26.88 s and the second 29.21 s. Both declarations occur in the **same** original strict dependency closure ending at 962,302, along with 962,288. These checks can proceed concurrently once their immutable inputs are available. They need their own original environments and their own proof obligations even when one declaration depends on the other.
