@@ -1,0 +1,122 @@
+{
+  "image": {
+    "source_manifest_id": "ca519d59e3aa",
+    "rust": "rustc 1.95.0 (59807616e 2026-04-14)\nbinary: rustc\ncommit-hash: 59807616e1fa2540724bfbac14d7976d7e4a3860\ncommit-date: 2026-04-14\nhost: x86_64-pc-windows-msvc\nrelease: 1.95.0\nLLVM version: 22.1.2",
+    "target": "x86_64-pc-windows-msvc",
+    "cpu": "znver3",
+    "opt_level": 3,
+    "lto": "fat",
+    "codegen_units": 1,
+    "overflow_checks": true,
+    "features": [
+      "short-graph-hash",
+      "large-graph-cache"
+    ],
+    "allocator": "Windows system",
+    "training_sha256": "E4CE3B361E22007ECB14E9AC184EFB8D8E17E717BFA2EA10CCE303001BE3C353",
+    "invalid_sha256": "115301A341FE8D0423BF529C16B4C6BFDA107EE127027974B9E3224A67B1C7B5",
+    "mode": "pgo",
+    "profiler_flush": "training driver",
+    "profile_sha256": "71A5DA0699A0D2DE0CC3902E323F8319A7B4089A083C2A028F060C08BE107F50",
+    "source_archive_sha256": "C8AE8D7A7EC5D6D52DBA53C9A1EC8A6085B7EEC180B17F23A8C47632B1A88831",
+    "sha256": "C65A8A6ECC9D6864F1661A8776EC04185196134E1FD8DD53A50A24090B6BAB04"
+  },
+  "build": {
+    "manifest": "ca519d59e3aa4584b55b2eb1df8390a9c34dd894cc2c63fd20494a29042d5f36",
+    "budget": 96,
+    "key": "ca519d59e3aa",
+    "archive": "c8ae8d7a7ec5d6d52dba53c9a1ec8a6085b7eec180b17f23a8c47632b1a88831",
+    "experimental": "pack41/source",
+    "delta_sha256": "fb6a81ba4180cff375f8460a3644ce0ff01290a4aa6e7bae48de66723a71b1b8",
+    "linux": "292ac2d284a745039fb8faecc474c9537e7759fdc4daa405cb5401241b15d3dc",
+    "base": "808f51c3c5e3265ef9a079f8cf28041bf84f4d47"
+  },
+  "check": {
+    "utc": "2026-12-16T15:29:20.620164+00:00",
+    "seconds": 1875.4730720000225,
+    "peak": 61908619264,
+    "sampled_peak": 61857013760,
+    "median": 21878468608.0,
+    "samples": 37510,
+    "period": 0.05,
+    "max_gap": 0.08607270001084544,
+    "jobs": [
+      1,
+      0
+    ],
+    "options": [
+      "--axiom-policy=allow-all-declared-axioms",
+      "--single-pass"
+    ],
+    "resource_profile": "sha256:2938878e90300054cc046bf50b857dfa6e6d6cb48dd6905c2f901b4f5e4a7a83",
+    "outcomes": {
+      "accept": 1
+    },
+    "report": {
+      "protocol": "kefir-result-1",
+      "outcome": "accept",
+      "code": "checked",
+      "specification": "sha256:ed2d802a2f17f4d33781bddc5642af18ff1ac4aaaf17bebdb9fefa5f755ed5ab",
+      "build": "sha256:b12c5ac9207c3766c76abc28119de0cbbff6ef8d3f617a6d36e3ebcf69401f48",
+      "resource_profile": "sha256:2938878e90300054cc046bf50b857dfa6e6d6cb48dd6905c2f901b4f5e4a7a83",
+      "checked_declarations": "1468418",
+      "assumed_axioms": [
+        {
+          "declaration": "476",
+          "name": [
+            {
+              "string": "propext"
+            }
+          ]
+        },
+        {
+          "declaration": "531",
+          "name": [
+            {
+              "string": "Quot"
+            },
+            {
+              "string": "sound"
+            }
+          ]
+        },
+        {
+          "declaration": "1045",
+          "name": [
+            {
+              "string": "Classical"
+            },
+            {
+              "string": "choice"
+            }
+          ]
+        }
+      ],
+      "accounting": {
+        "input_bytes": "61570595788",
+        "records": "1080769508",
+        "work_charged": "2350998551867",
+        "peak_live_capacity_bytes": "88286147220"
+      },
+      "detail": "not_requested"
+    },
+    "mismatches": [],
+    "instructions": 25567942594018,
+    "switches": 1032945,
+    "threads": 368,
+    "trace_lost": 0,
+    "buffers_lost": 0,
+    "matched": 1,
+    "gaps": 0,
+    "task": "grh",
+    "block": 1,
+    "order": "G",
+    "arm": "G",
+    "budget": 96,
+    "input": "5ea74b912147c5c93cc2b6d70cc727cf908df2f62ac6a20480a3fa02f6be244e",
+    "source": "ca519d59e3aa4584b55b2eb1df8390a9c34dd894cc2c63fd20494a29042d5f36",
+    "binary": "C65A8A6ECC9D6864F1661A8776EC04185196134E1FD8DD53A50A24090B6BAB04",
+    "revision": null,
+    "experimental": "292ac2d284a745039fb8faecc474c9537e7759fdc4daa405cb5401241b15d3dc"
+  }
+}

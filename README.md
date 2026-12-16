@@ -35,6 +35,12 @@ Ryzen 9 5900X on Windows, PGO and fat LTO. GRH runs on the branch only. Other wo
 GRH gets 96 GiB and a two-hour timeout for new checks. All other budgets are 16 GiB. Medians and the Arena peak use 50 ms working-set samples. Single exports use OS peaks. Instructions include system work during checker time slices. Timeouts give lower bounds. One run has no interval. [Method](scripts/bench/README.md#zen-3-comparison) · [Runs](scripts/bench/evidence/zen3.json)
 <!-- zen3:end -->
 
+An [experimental GRH build](scripts/bench/PERFORMANCE-PARALLEL.md#did-the-full-grh-check-finish)
+accepted all 1,468,418 declarations on Zen 3 in **1,875.5 s**. It used
+25.568 T instructions, 57.66 GiB peak and 20.38 GiB median memory
+(one run). The same change slowed Arena by 2.73% [1.14%, 4.34%] in
+four paired runs, so the table keeps the published checker separate.
+
 In a [separate Zen 3 rerun](scripts/bench/PERFORMANCE-MEMO.md#did-the-arithmetic-change-transfer-to-zen-3),
 `c19d32b` accepted all four OpenAI proofs that hit the work limit on
 `0d6f6db`. Each took 6.66–6.90 s in a single pass.

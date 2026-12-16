@@ -583,6 +583,94 @@ limit by 7,593,216,478 bytes. This is a projection. Retention, numbering
 and work can all change on the full input. Test reducing the number of
 constructed entries before relying on a narrower link alone.
 
+### Can a distant binding prevent evaluation reuse?
+
+Two uses of an application can have different environments even if every
+variable the application reads is identical. The evaluator at `2e16403`
+compares selected bindings up to position 255. Beyond that limit it
+normally uses the complete environment.
+
+We tried keeping the lowest and highest possible positions in the two
+halves of an application's range word. Two otherwise unused binder bits
+distinguish a pair from an interval that may have interior reads. The
+row stays 16 bytes. Above position 65,535 it keeps the old range.
+If a source reads at most two positions, compare the corresponding
+immutable value IDs. Otherwise compare the environment suffix from the
+first possible read. Never infer a type from this equality. Reusing a
+suspension also requires forcing it in its original capture. A later
+caller can have that same suspension in an unused binding.
+
+**Transfer test on Zen 3.** Compare `2e16403` with both changes together.
+Use the 96 GiB profile on GRH dependencies and 16 GiB elsewhere. Each
+row has four matched blocks of optimized MSVC, synthetic PGO, fat LTO
+checks. Times are whole-run means ± 95% Student CI. Changes use 95%
+Student intervals on paired log ratios. ETW includes system instructions
+in checker time slices. The single-file peak is the OS high water mark.
+Arena peaks are sampled sums at 50 ms.
+
+| Input | Before (s) | After (s) | Elapsed change | Instruction change | Peak change |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [GRH 832214](evidence/grh-inline-832214.csv) | 38.421 ± 0.146 | 13.860 ± 0.144 | −63.93 [−64.40, −63.45]% | −52.00 [−52.04, −51.97]% | −52.52 [−54.62, −50.32]% |
+| [NS](evidence/zen3-bindings-ns.csv) | 31.163 ± 0.568 | 31.447 ± 0.583 | +0.91 [−2.09, +4.00]% | +0.47 [+0.40, +0.53]% | −0.05 [−0.48, +0.38]% |
+| [Arena](evidence/zen3-bindings-arena.csv) | 38.211 ± 0.585 | 39.253 ± 0.243 | +2.73 [+1.14, +4.34]% | +0.39 [+0.30, +0.48]% | +1.53 [−10.02, +14.57]% |
+
+All checks matched the expected outcomes. The smaller GRH dependency
+export accepted 66,675 declarations. Its work charge fell from
+52,515,836,708 to 10,431,496,129. The [larger dependency
+export](evidence/grh-inline-829555.csv) accepted 66,970 declarations in
+189.83 s with a 9.34 GiB peak. This was one check without an
+interval. The two dependency exports represent different problems.
+The earlier storage diagnostic used another revision and observers.
+Do not divide those times to infer a speedup.
+
+**The idle time remained.** [Proofiler samples](evidence/grh-inline-service.csv)
+cover 187.99 s of the larger run. Process CPU time averaged 1.084 of 24
+logical CPUs. Intervals using at most 1.1 CPUs occupied 186.00 s. The
+process had already read all input after the second sample. These
+observations alone cannot identify an individual busy thread.
+
+The Arena comparison used four orders, ABDC, BCAD, CDBA and DACB.
+A is `808f51c`, B is `2e16403`, C keeps the wide comparison outside the
+common path and D adds the capture and range changes to B. Every build
+appears once in each position. On both Arena and NS the combined
+change raised instructions. The observed Arena slowdown rules out
+promoting this version on the strength of the GRH result alone.
+### Did the full GRH check finish?
+
+**Yes, with the experimental representation.** The [verified 96 GiB
+run](evidence/grh-projected-check.json) accepted 1,468,418 declarations
+from 61,570,595,788 bytes in 1,875.47 seconds on the Ryzen 9 5900X.
+It retired 25.568 trillion instructions. The working set peaked at
+57.66 GiB. Its median across 37,510 samples was 20.38 GiB. This is
+one completed run with a two-hour limit. There is no confidence
+interval and no completed control from which to estimate a speedup.
+
+The runner checked the input and executable hashes before and after
+the run. The executable used the same source and profile as the
+dependency checks above. The resource ledger peaked at 88,286,147,220
+bytes. This reservation includes unused capacity. Windows measures
+resident pages separately. The receipt gives the base revision,
+source delta digest, build manifest, training profile, image digest
+and outcomes. The base revision alone cannot reproduce this build.
+
+**Where could another worker help?** In the [process
+timeline](evidence/grh-projected-activity.csv), reads stopped advancing
+92.01 seconds after the first sample. During the 1,874.01 observed
+seconds the checker used 8,365.67 CPU-seconds, averaging 4.46 out of
+24 logical CPUs. Intervals at or below 1.1 CPUs covered 1,237.99
+seconds. The longest continuous stretch ran from 984 to 1,448 seconds.
+Intervals at or above 23 CPUs covered 194.94 seconds. That leaves both
+a long tail and short bursts of high demand. Splitting work in the
+tail matters more than increasing initial concurrency. A process
+counter cannot distinguish a serial computation from other workers
+waiting on the same result.
+
+To replay in [Proofiler](https://github.com/SaveTheRbtz/kefir-proofiler),
+run `python3 proofiler.py service /path/to/grh-projected-activity.csv --cpus 24 --html grh.html`. Each CSV row combines at most ten consecutive one-second
+intervals with the same CPU band and read activity. Durations and CPU
+seconds add across rows. The peak field retains the highest sampled
+working set in the group.
+
 ### Can two expensive declarations proceed together?
 
 In the [diagnostic](evidence/repair-spans.csv), repairs of 962,302 and 962,301 were consecutive and serial. The first interval lasted 26.88 s and the second 29.21 s. Both declarations occur in the **same** original strict dependency closure ending at 962,302, along with 962,288. These checks can proceed concurrently once their immutable inputs are available. They need their own original environments and their own proof obligations even when one declaration depends on the other.
