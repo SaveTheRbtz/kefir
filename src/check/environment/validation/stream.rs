@@ -365,3 +365,95 @@ pub(crate) fn check_with_axiom_policy<R: Read>(
         rejection,
     })
 }
+
+#[cfg(all(test, not(target_family = "wasm")))]
+#[test]
+fn split_lambdas_keep_the_annotation_during_conversion() {
+    use crate::check::environment::kernel::check_parts;
+    use crate::check::environment::normalization::{Mode, Scope};
+    use std::io::Cursor;
+
+    // In this fixture A (41) compares with B (43) and B compares with
+    // C (1), but comparing A with C gets stuck. In (fun x : A => x)
+    // checked against B -> C, x must still have type A in the body.
+    let fixture = include_str!("../../../../tests/conversion_order.ndjson");
+    let (prefix, _) = fixture.split_once("{\"thm\":").unwrap();
+    for (annotation, result, expected) in [(41, 43, true), (43, 1, true), (41, 1, false)] {
+        // The first shape cuts at the body. In the second, the two
+        // let chains hide enough distinct rows to require replanning
+        // with two separate annotation owners. In both, the body is x.
+        let direct = format!(
+            r#"{{"ie":51,"bvar":0}}
+{{"ie":52,"lam":{{"binderInfo":"default","body":51,"name":0,"type":{annotation}}}}}"#
+        );
+        let sparse = format!(
+            r#"{{"ie":51,"forallE":{{"binderInfo":"default","body":50,"name":0,"type":43}}}}
+{{"ie":52,"bvar":0}}
+{{"ie":53,"letE":{{"body":52,"name":0,"nondep":false,"type":0,"value":{annotation}}}}}
+{{"ie":54,"letE":{{"body":52,"name":0,"nondep":false,"type":0,"value":53}}}}
+{{"ie":55,"letE":{{"body":52,"name":0,"nondep":false,"type":0,"value":43}}}}
+{{"ie":56,"letE":{{"body":52,"name":0,"nondep":false,"type":0,"value":55}}}}
+{{"ie":57,"lam":{{"binderInfo":"default","body":52,"name":0,"type":54}}}}
+{{"ie":58,"lam":{{"binderInfo":"default","body":57,"name":0,"type":56}}}}"#
+        );
+        for (rows, ty, value) in [(direct, 50, 52), (sparse, 51, 58)] {
+            let input = format!(
+                r#"{prefix}{{"ie":50,"forallE":{{"binderInfo":"default","body":{result},"name":0,"type":43}}}}
+{rows}
+{{"thm":{{"all":[11],"levelParams":[],"name":11,"type":{ty},"value":{value}}}}}
+"#
+            );
+            let mut reader = Cursor::new(input);
+            let mut b = Budget::new();
+            let mut decoder = Decoder::new(&mut b).unwrap();
+            let mut state = State::new(&mut b).unwrap();
+            let mut stream = Stream::<_, FailureReport>::new(&mut reader, &mut decoder, &mut b)
+                .ok()
+                .unwrap();
+            let mut ordinal = 0;
+            let mut verdict = None;
+            while verdict.is_none() {
+                let next = stream.next_ignoring_syntax(&mut b, |item, decoder, b| {
+                    if matches!(item, Item::Syntax(_)) {
+                        return Ok(());
+                    }
+                    ordinal += 1;
+                    let admission = match item {
+                        Item::Declaration(r) if r.kind == Kind::Theorem => {
+                            let syntax = decoder.syntax();
+                            let scope = Scope {
+                                formation: None,
+                                parameters: r.parameters,
+                                before: state.environment.len(),
+                                mode: Mode::Safe,
+                                expression_end: syntax.2.len(),
+                                level_end: syntax.1.len(),
+                            };
+                            verdict =
+                                Some(check_parts(&state.environment, &r, &scope, syntax, 0, 2, b));
+                            return Ok(());
+                        }
+                        Item::Declaration(r) => state.check_with_axiom_policy(
+                            &r,
+                            ordinal,
+                            decoder,
+                            b,
+                            crate::AxiomPolicy::ExcludeNativeMarked,
+                            None,
+                        )?,
+                        Item::Inductive(r) => state.check_inductive(&r, ordinal, decoder, b)?,
+                        _ => unreachable!(),
+                    };
+                    assert!(admission == Admission::Installed);
+                    Ok(())
+                });
+                assert!(matches!(next, Ok(Next::Header | Next::Item(()))));
+            }
+            assert_eq!(
+                verdict,
+                Some(Some(expected)),
+                "{annotation} -> {result}, row {value}"
+            );
+        }
+    }
+}

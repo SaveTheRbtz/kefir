@@ -1163,6 +1163,42 @@ mod tests {
         let after = b.snapshot();
         assert_eq!(before.live_capacity_bytes, after.live_capacity_bytes);
         assert!(before.work_charged < after.work_charged);
+        if fault.is_empty() {
+            use crate::resource::profile::{MANAGED_LIVE_BYTES, WORK_CHARGED};
+            let setup = len as u64
+                + workers as u64
+                    * (bytes::<Handle<'_>>()
+                        + bytes::<Progress>()
+                        + 8 * bytes::<std::sync::atomic::AtomicU64>()) as u64;
+            // No work left, a shortfall before launch, then just enough
+            // to start the team but too little to initialize a kernel.
+            for (space, work, planned) in [
+                (setup, 0, false),
+                (setup - 1, WORK_CHARGED, true),
+                (setup, WORK_CHARGED, true),
+            ] {
+                let mut low = Budget::new();
+                low.reserve(MANAGED_LIVE_BYTES - space).unwrap();
+                low.charge_work(WORK_CHARGED - work).unwrap();
+                let initial = low.snapshot();
+                assert_eq!(
+                    check_parts(
+                        &Environment::default(),
+                        &req,
+                        &scope,
+                        (&names, &levels, &exprs),
+                        0,
+                        workers,
+                        &mut low
+                    ),
+                    Some(false)
+                );
+                let final_state = low.snapshot();
+                assert_eq!(initial.live_capacity_bytes, final_state.live_capacity_bytes);
+                assert_eq!(initial.work_charged < final_state.work_charged, planned);
+            }
+        }
+
         after
     }
 
@@ -1255,6 +1291,12 @@ mod tests {
         assert!(matches!(k.vals[forced as usize], Val::Sort(_)));
         assert_eq!(k.force(passed).unwrap(), forced);
         assert!(k.let_bit(2 * u64::from(passed)));
+
+        // A bulk charge crosses the review boundary. Account for it even
+        // though the second worker never finished the required argument.
+        k.prefix.observe(2, k.steps);
+        assert!(matches!(k.steps_by(MAX_STEPS), Err(KErr::FailedPremise)));
+        assert_eq!(k.charged, k.steps);
     }
 
     #[test]
@@ -1279,5 +1321,111 @@ mod tests {
         assert_eq!(next.through, 0);
         next.observe(2, MAX_STEPS);
         next.review(Some(&team), MAX_STEPS + 1).unwrap();
+    }
+
+    // g : (Q : Prop) -> Q -> Q -> Q. The first argument determines the
+    // type of the later ones. In the dense case both inner spines use
+    // the same syntax, so non-owners skip the whole tail twice.
+    #[test]
+    fn dependent_arguments_observe_the_correct_occurrence() {
+        for sparse in [false, true] {
+            for fault in ["", "domain", "tail"] {
+                let mut b = Budget::new();
+                let names = Names::new(&mut b).unwrap();
+                let mut levels = Levels::new(&mut b).unwrap();
+                let one = levels
+                    .append(LevelKind::Succ(LevelId::ZERO), &names, &mut b)
+                    .unwrap();
+                let mut exprs = Expressions::default();
+                let n = NameId::ANONYMOUS;
+                let mut push = |kind| exprs.append(kind, &levels, &names, &mut b).unwrap();
+                let prop = push(Sort(LevelId::ZERO));
+                let [g, p, q] = [0, 1, 2].map(|i| push(Bound(i)));
+                let gty = [p, g, prop]
+                    .into_iter()
+                    .fold(q, |body, d| push(Pi(n, d, body, Explicit)));
+                let ty = [gty, g, prop]
+                    .into_iter()
+                    .fold(q, |body, d| push(Pi(n, d, body, Explicit)));
+                let mut domains = [gty, g, prop];
+                if sparse {
+                    let type1 = push(Sort(one));
+                    for (d, sort) in domains.iter_mut().zip([prop, prop, type1]) {
+                        for _ in 0..14 {
+                            *d = push(Let(n, sort, *d, g, false));
+                        }
+                    }
+                }
+                // Under P : Prop, p : P and g, the nested call is g P p p.
+                let head = push(App(g, if fault == "domain" { p } else { q }));
+                // Distinct spines let the sparse plan isolate two ordinary
+                // arguments before the nested call. Otherwise share the call.
+                let f = if sparse { push(App(g, q)) } else { head };
+                let inner = push(App(f, p));
+                let shared = push(App(inner, if fault == "tail" { q } else { p }));
+                let outer = push(App(head, if sparse { p } else { shared }));
+                let both = push(App(outer, shared));
+                let value = domains
+                    .into_iter()
+                    .fold(both, |body, d| push(Lambda(n, d, body, Explicit)));
+                if sparse {
+                    let first = ty.slot() + 1;
+                    let len = (value.slot() - first + 1) as usize;
+                    let mut plan = Plan {
+                        first,
+                        marks: vec![0; len],
+                        visited: 0,
+                        first_cut: None,
+                        multiple_cuts: false,
+                        grain: len.div_ceil(3),
+                        resized: false,
+                        workers: 3,
+                    };
+                    assert_eq!(plan.prepare(value, &exprs, &levels, &mut b), Some(true));
+                    assert!(plan.split(shared));
+                    assert_eq!(plan.workers, 3);
+                }
+                let req = Request {
+                    kind: Kind::Theorem,
+                    name: n,
+                    parameters: &[],
+                    ty,
+                    value: Some(value),
+                    all: &[n],
+                    safety: Safety::Safe,
+                    hint: None,
+                };
+                let scope = Scope {
+                    formation: None,
+                    parameters: &[],
+                    before: 0,
+                    mode: Mode::Safe,
+                    expression_end: exprs.len(),
+                    level_end: levels.len(),
+                };
+                for threads in [3, 4, 8] {
+                    let mut check = || {
+                        let before = b.snapshot();
+                        assert_eq!(
+                            check_parts(
+                                &Environment::default(),
+                                &req,
+                                &scope,
+                                (&names, &levels, &exprs),
+                                0,
+                                threads,
+                                &mut b
+                            ),
+                            Some(fault.is_empty()),
+                            "{fault} {threads}"
+                        );
+                        let after = b.snapshot();
+                        assert_eq!(after.live_capacity_bytes, before.live_capacity_bytes);
+                        after.work_charged - before.work_charged
+                    };
+                    assert_eq!(check(), check());
+                }
+            }
+        }
     }
 }
