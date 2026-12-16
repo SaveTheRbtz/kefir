@@ -432,70 +432,82 @@ impl Exact {
         (h ^ (h >> 32)) as u32
     }
 
-    #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+    // There can be holes in a group after a split. Compare all matching
+    // fingerprints before taking the first available lane. A key in a
+    // following group is possible only after every earlier group fills.
     #[inline(always)]
     fn locate_where(&self, key: &[u32; 4], same: &impl Fn(&[u32; 4], &[u32; 4]) -> bool) -> Probe {
-        use std::arch::x86_64::*;
+        let mask = self.slots.len() - 1;
         let (groups, tail) = self.slots.as_chunks::<8>();
         debug_assert!(tail.is_empty());
-        let mask = self.slots.len() - 1;
-        let hash = key[0] as usize;
-        let mut at = hash & mask & !7;
-        let mut active = u32::MAX << (hash & 7);
+        let mut at = key[0] as usize & mask & !7;
         loop {
             let lanes = &groups[at >> 3];
-            // SAFETY: eight initialized 32-bit directory entries, unaligned
-            // load, and AVX2 is required by this binary. Hash agreement only
-            // authorizes the complete key comparison below.
-            let mut bits = unsafe {
-                let block = _mm256_loadu_si256(lanes.as_ptr().cast());
-                let different = _mm256_xor_si256(block, _mm256_set1_epi32(hash as i32));
-                let tags = _mm256_andnot_si256(_mm256_set1_epi32(mask as i32), different);
-                let hits = _mm256_cmpeq_epi32(tags, _mm256_setzero_si256());
-                let empty = _mm256_cmpeq_epi32(block, _mm256_set1_epi32(-1));
-                _mm256_movemask_ps(_mm256_castsi256_ps(_mm256_or_si256(hits, empty))) as u32
-            };
-            bits &= active;
-            active = u32::MAX;
-            while bits != 0 {
-                let index = at + bits.trailing_zeros() as usize;
-                let word = self.slots[index];
-                if word == NONE {
-                    return Probe::Vacant(index);
-                }
+            let (mut hits, vacant) = Self::masks(lanes, key[0], mask as u32);
+            while hits != 0 {
+                let word = lanes[hits.trailing_zeros() as usize];
                 let id = word & mask as u32;
                 if same(&self.entries[id as usize].key, key) {
                     return Probe::Found(id);
                 }
-                bits &= bits - 1;
+                hits &= hits - 1;
+            }
+            if vacant != 0 {
+                return Probe::Vacant(at + vacant.trailing_zeros() as usize);
             }
             at = (at + 8) & mask;
         }
     }
-    #[cfg(not(all(target_arch = "x86_64", target_feature = "avx2")))]
-    #[inline]
-    fn locate_where(&self, key: &[u32; 4], same: &impl Fn(&[u32; 4], &[u32; 4]) -> bool) -> Probe {
-        let size = self.slots.len();
-        let mask = size - 1;
-        let hash = key[0];
-        let mut at = hash as usize & mask;
-        loop {
-            let word = self.slots[at];
-            if word == NONE {
-                return Probe::Vacant(at);
-            }
-            // For a power-of-two size the index consumes just the mask
-            // bits. Compare all remaining hash bits before loading a row.
-            if ((word ^ hash) as usize) < size {
-                let id = word & mask as u32;
-                if same(&self.entries[id as usize].key, key) {
-                    return Probe::Found(id);
-                }
-            }
-            at = (at + 1) & mask;
+    const HOME: u32 = 1 << 31;
+    #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+    #[inline(always)]
+    fn masks(lanes: &[u32; 8], hash: u32, mask: u32) -> (u32, u32) {
+        use std::arch::x86_64::*;
+        // SAFETY: one group has eight initialized 32-bit words, the load
+        // is unaligned, and this binary requires AVX2.
+        unsafe {
+            let block = _mm256_loadu_si256(lanes.as_ptr().cast());
+            let different = _mm256_xor_si256(block, _mm256_set1_epi32(hash as i32));
+            let tags =
+                _mm256_andnot_si256(_mm256_set1_epi32((mask | Self::HOME) as i32), different);
+            let hits = _mm256_cmpeq_epi32(tags, _mm256_setzero_si256());
+            let free = _mm256_cmpeq_epi32(block, _mm256_set1_epi32(-1));
+            let matching = _mm256_andnot_si256(free, hits);
+            (
+                _mm256_movemask_ps(_mm256_castsi256_ps(matching)) as u32,
+                _mm256_movemask_ps(_mm256_castsi256_ps(free)) as u32,
+            )
         }
     }
-
+    #[cfg(not(all(target_arch = "x86_64", target_feature = "avx2")))]
+    #[inline(always)]
+    fn masks(lanes: &[u32; 8], hash: u32, mask: u32) -> (u32, u32) {
+        let mut hits = 0;
+        let mut free = 0;
+        for (i, &word) in lanes.iter().enumerate() {
+            if word == NONE {
+                free |= 1 << i;
+            } else if (word ^ hash) & !(mask | Self::HOME) == 0 {
+                hits |= 1 << i;
+            }
+        }
+        (hits, free)
+    }
+    // The high bit marks an entry in its home group. The low bits index
+    // dense rows. The unused all-ones index distinguishes a vacant lane.
+    #[inline(always)]
+    fn word(hash: u32, id: u32, mask: u32, at: usize) -> u32 {
+        let home = (hash & mask) >> 3 == at as u32 >> 3;
+        (hash & !(mask | Self::HOME)) | id | ((home as u32) << 31)
+    }
+    fn migrate(&mut self, id: u32, mask: u32) {
+        let hash = self.entries[id as usize].key[0];
+        let mut at = (hash & mask & !7) as usize;
+        while self.slots[at] != NONE {
+            at = (at + 1) & mask as usize;
+        }
+        self.slots[at] = Self::word(hash, id, mask, at);
+    }
     #[inline]
     fn locate(&self, key: &[u32; 4]) -> Probe {
         self.locate_where(key, &|a, b| a == b)
@@ -622,34 +634,79 @@ impl Exact {
         let id = self.entries.len();
         debug_assert!(id < Self::grow_at(size) && id < self.entries.capacity());
         self.entries.push(MemoSlot { key, val });
-        self.slots[at] = (key[0] & !((size - 1) as u32)) | id as u32;
+        self.slots[at] = Self::word(key[0], id as u32, (size - 1) as u32, at);
         cache_event!(
             Evaluation,
             admit(self.entries.len(), size, (size * Self::SLOT) as u64)
         );
     }
-    // Rebuild just the directory. Every entry keeps its insertion-order
-    // index, but the next hash bit now selects a bucket instead of tagging
-    // the index. Reserve both vectors before publishing any new index.
+    // Rebuild just the directory. Each key keeps its insertion index.
+    fn split_groups(&mut self, split: u32, mask: u32) {
+        // Each entry stored in its home group stays in the same lane
+        // or moves to its twin in the upper half. The directory still
+        // carries the distinguishing hash bit. Only displaced keys need
+        // a fresh probe, after both halves have received all home keys.
+        let (lo, hi) = self.slots.split_at_mut(split as usize);
+        let n = self.entries.len();
+        // One extra row per displaced key fits the newly reserved half.
+        debug_assert!(self.entries.capacity() >= 2 * n);
+        for (low, high) in lo
+            .as_chunks_mut::<8>()
+            .0
+            .iter_mut()
+            .zip(hi.as_chunks_mut::<8>().0)
+        {
+            let words = *low;
+            if words.iter().copied().fold(u32::MAX, |a, b| a & b) & Self::HOME == 0 {
+                for word in words {
+                    if word & Self::HOME == 0 {
+                        self.entries.push(MemoSlot {
+                            key: [0; 4],
+                            val: word & (split - 1),
+                        });
+                    }
+                }
+            }
+            // Clear the split bit where it becomes part of the row index.
+            // Test the empty sentinel separately since it has both bits set.
+            for i in 0..8 {
+                let word = words[i];
+                low[i] = if word & (Self::HOME | split) == Self::HOME {
+                    word
+                } else {
+                    NONE
+                };
+                high[i] = if (word & (Self::HOME | split) == Self::HOME | split) & (word != NONE) {
+                    word & !split
+                } else {
+                    NONE
+                };
+            }
+        }
+        while self.entries.len() > n {
+            let id = self.entries.pop().unwrap().val;
+            self.migrate(id, mask);
+        }
+    }
+
     fn grow_to(&mut self, size: usize) -> R<()> {
-        // Even the 96 GiB profile cannot grow from 2^31 to 2^32 buckets:
-        // the old and replacement reservations together require 120 GiB.
-        let mask = u32::try_from(size - 1).map_err(|_| ResourceError::Counter)?;
+        // Keep the high bit available for HOME even with a larger budget.
+        // The 96 GiB profile would already decline the 120 GiB reservation.
+        if size > Self::HOME as usize {
+            return Err(ResourceError::Storage.into());
+        }
+        let mask = (size - 1) as u32;
         self.entries
             .try_reserve_exact(Self::grow_at(size) - self.entries.len())
             .map_err(|_| alloc_failed())?;
         self.slots
             .try_reserve_exact(size - self.slots.len())
             .map_err(|_| alloc_failed())?;
-        self.slots.clear();
+        let old = self.slots.len();
         self.slots.resize(size, NONE);
-        for (id, row) in self.entries.iter().enumerate() {
-            let hash = row.key[0];
-            let mut at = hash as usize & (size - 1);
-            while self.slots[at] != NONE {
-                at = (at + 1) & (size - 1);
-            }
-            self.slots[at] = (hash & !mask) | id as u32;
+        if old != 0 {
+            debug_assert_eq!(size, 2 * old);
+            self.split_groups(old as u32, mask);
         }
         Ok(())
     }
@@ -920,7 +977,7 @@ mod evaluation_tests {
     }
 
     #[test]
-    fn lookup_starts_at_the_home_slot_and_stops_at_the_first_vacancy() {
+    fn lookup_starts_at_the_home_group_and_stops_at_the_first_vacancy() {
         // Cover every position in an eight-word group and wrap at
         // every distance. The hash tag also matches the empty marker.
         for start in 0..32 {
@@ -928,7 +985,7 @@ mod evaluation_tests {
             memo.grow_to(32).unwrap();
             for i in 0..15 {
                 let key = [!31 | start, i, 0, 0];
-                let next = ((start + i) & 31) as usize;
+                let next = (((start & !7) + i) & 31) as usize;
                 assert!(matches!(memo.locate(&key), Probe::Vacant(at) if at == next));
                 // A different tag skips whole groups of these entries.
                 let other = [start, i, 0, 0];
@@ -988,5 +1045,55 @@ mod evaluation_tests {
         assert!(matches!(memo.probe(&packed), MemoProbe::Hit(65537)));
         memo.reset_table();
         assert!(matches!(choose(&memo, 7, 16), MemoProbe::Miss(_)));
+    }
+
+    #[test]
+    fn directory_growth_never_overwrites_the_home_bit() {
+        let mut memo = Exact::default();
+        assert!(matches!(
+            memo.grow_to(Exact::HOME as usize + 1),
+            Err(KErr::Resource(ResourceError::Storage))
+        ));
+        assert!(memo.slots.is_empty());
+    }
+
+    #[test]
+    fn split_rechecks_displaced_hits_beyond_the_end_and_across_vacancies() {
+        // Pick a final group, alternating the hash bit that selects its
+        // upper and lower twins. Fill the group and overflow through zero.
+        let mut memo = Exact::default();
+        memo.grow_to(64).unwrap();
+        let mut rows = Vec::new();
+        for round in 0..9u32 {
+            let old = memo.slots.len();
+            let n = Exact::grow_at(old);
+            let mut i = 0u32;
+            while rows.len() < n {
+                let tag = match i % 5 {
+                    0 => u32::MAX,
+                    1 => (old as u32) - 1,
+                    2 => 0,
+                    3 => (old as u32) * 2,
+                    _ => i.wrapping_mul(0x9e37_79b9),
+                };
+                let key = [tag, round, i, 0];
+                let val = rows.len() as u32;
+                let Probe::Vacant(index) = memo.locate(&key) else {
+                    panic!("duplicate input")
+                };
+                memo.publish(index, key, val);
+                rows.push(key);
+                i += 1;
+            }
+            memo.grow_to(old * 2).unwrap();
+            assert_eq!(memo.entries.len(), n);
+            assert_eq!(memo.slots.iter().filter(|&&w| w != NONE).count(), n);
+            for (id, key) in rows.iter().enumerate() {
+                assert!(matches!(memo.locate(key), Probe::Found(v) if v as usize == id));
+                let mut missing = *key;
+                missing[3] = 1;
+                assert!(matches!(memo.locate(&missing), Probe::Vacant(_)));
+            }
+        }
     }
 }
