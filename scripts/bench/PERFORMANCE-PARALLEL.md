@@ -471,6 +471,69 @@ Con-Leche accounted for 48.37%, Mathlib 20.74% and Cedar 18.56%.
 The shares divide mean differences. They do not measure elapsed time
 or the fraction of instructions spent in the affected code.
 
+### What made GRH restart?
+
+**A serial retry of declaration 829,555 exhausted storage.** A diagnostic
+build of `808f51c` on Zen 3 stopped at the first restart. The checker
+[requested 16 GiB](evidence/grh-restart-refused.csv) with 89,228,890,286
+bytes live against a 96 GiB limit. It was short by **3,329,544,366 bytes**.
+The retry returned `resource.storage`. Eight milliseconds later the run
+requested serial replay, having read all 61,570,595,788 input bytes.
+The restart alone would have hidden the original reason.
+
+This also tests the hypothesis that doubling the exact evaluation memo
+caused the decline. Its replacement request at 2²⁹ slots would have been
+20 × (2³⁰ − 3 × 2¹⁹) = 21,443,379,200 bytes. The actual request rules
+that out. The byte count alone cannot distinguish an index replacement
+from a vector growing by 2³⁰ full spine cells. Record the caller before
+attributing this failure to either store.
+
+**Where did the cores go?** All [78 unfinished jobs](evidence/grh-restart-limits.csv)
+reached their worker step allowance. The team joined at 361.088 s.
+Of the [30 retries reached](evidence/grh-restart-retries.csv), 13 succeeded
+with a [partition plan](evidence/grh-restart-plans.csv) and 16 succeeded
+serially. The last one failed after 1,256 s. Serial checks occupied
+4,025 of the 4,514 s after the join. The other 48 jobs were still waiting.
+
+[Proofiler](https://github.com/SaveTheRbtz/kefir-proofiler/tree/658156e5e7fe7cbd8dfb1c7e1e4b2acfbe60b2d6)
+ranks [phases](evidence/grh-restart-service.csv) by unused CPU time from
+one-second process observations. Count only intervals wholly inside a
+phase. The forward pass averaged 13.64 of 24 CPUs, the last two long
+checks each averaged 1.00. That unused capacity sets an upper bound on
+what scheduling alone can recover. In the [individual attempts](evidence/grh-restart-attempts.csv),
+831,973 and 831,967 retained 49.74 and 41.15 GB at return. Keeping both
+graphs alive at those sizes would exceed the available 84.14 GB.
+
+| Original declaration | Rows from type to body | Rows reached | Rows needed for one cut |
+| --- | ---: | ---: | ---: |
+| 829,555 | 5,288,888 | 34,007 | 220,371 |
+| 829,661 | 4,099,218 | 15,652 | 170,801 |
+| 831,973 | 2,039,199 | 17,577 | 84,967 |
+| 832,214 | 983,883 | 11,650 | 40,996 |
+
+To reproduce the [source walk](evidence/grh-restart-walk.csv), start at
+each original body and visit each row above the type once. Follow both
+application operands and the bodies of lambdas and lets, just like
+[`children`](../../src/check/environment/kernel/parallel.rs). The planner
+divides the entire interval by 24 and rounds up. Even **all** reachable
+rows together fall short. None of the four had a plan. Reducing that
+threshold can expose more parallel work but every owner would still
+check the binder domains on its path.
+
+Two [live ETW windows](evidence/grh-restart-etw.csv) during the last retry
+put the sampled instruction on the parent walk at `values.rs:289` in
+4,769 of 8,004 and 4,568 of 8,007 samples. Each window had one running
+checker thread. The denominators include only samples retained on the
+checker timeline. Stack counts can overlap. The second window estimates
+the running interval from the samples.
+
+This single observer run used the same 96 GiB profile, source input and
+optimized build recipe as the timed run, with extra logging at the
+worker limit, retries, progress reviews and allocation failures. It
+stopped at 4,875.84 s. It has no confidence interval and does not
+replace the two-hour result. Times in the retry logs start at worker
+startup. The process plot starts at the first sample about 0.97 s later.
+
 ### Can two expensive declarations proceed together?
 
 In the [diagnostic](evidence/repair-spans.csv), repairs of 962,302 and 962,301 were consecutive and serial. The first interval lasted 26.88 s and the second 29.21 s. Both declarations occur in the **same** original strict dependency closure ending at 962,302, along with 962,288. These checks can proceed concurrently once their immutable inputs are available. They need their own original environments and their own proof obligations even when one declaration depends on the other.
