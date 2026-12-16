@@ -534,6 +534,55 @@ stopped at 4,875.84 s. It has no confidence interval and does not
 replace the two-hour result. Times in the retry logs start at worker
 startup. The process plot starts at the first sample about 0.97 s later.
 
+### Which array actually grew?
+
+**A shorter link let one difficult declaration finish.** On Zen 3 we
+extracted declaration 829,555 and all its dependencies, keeping every
+original proof body. Both [diagnostic runs](evidence/grh-cells-runs.csv)
+used the same 781,347,200 bytes, the 96 GiB profile, MSVC O3, PGO and
+fat LTO. Only the argument representation differed in the Rust sources.
+B used the representation from `808f51c`. C measured distance to the
+preceding argument in the same 26 bits. A zero distance means no
+predecessor. A projection, a length over 63 or an unrepresentable
+distance still gets a full cell. Each short run stays in one array.
+
+| Representation | Outcome | Input reads | Elapsed | Mean logical CPUs | Highest sample | Managed peak |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| B, absolute | Storage decline after 66,969 | 2 | 2,464 s | 1.004 | 66.25 GiB | 81.86 GiB |
+| C, relative | All 66,970 accepted | 1 | 1,560 s | 1.004 | 52.69 GiB | 85.71 GiB |
+
+One observation per variant gives no confidence interval. The outcomes
+differ, so elapsed time cannot establish a speedup. The first failure
+triggered [a serial retry](../../src/run.rs) even with `--single-pass`.
+[Proofiler](evidence/grh-cells-phases.csv) recorded a second read of
+exactly the input length and another 1,256 seconds after that read.
+Working set uses approximately one-second samples. Managed peak is the
+checker's capacity charge, which can include untouched storage.
+
+**Follow the next allocation too.** [Event 49 in B](evidence/grh-cells-growth.csv)
+requested 16 GiB to grow the full argument array with 70,289,950,616
+bytes reserved by the graph. That is within 4,304 bytes of the graph
+reservation at the original full GRH failure. The full run did not log
+the caller, so this is corroboration from a renumbered input. Here the
+request succeeded. The very next large request asked for 21,443,379,200
+bytes to grow the evaluation table at 402,653,184 entries. Both attempts
+in B stopped there.
+
+At that table boundary C had 70,290,117,016 bytes reserved, down from
+87,469,820,312 in B. Its [final graph](evidence/grh-cells-graphs.csv)
+contained 1,340,286,908 compact arguments, 69,694,764 full cells and
+478,110,665 evaluation entries. The graph rows record used payload and
+the corresponding power-of-two logical capacities. The growth log
+records requests of at least 256 MiB before admission, including the
+failed requests. Event numbers follow the combined log in each run.
+
+**The full input has less headroom.** At its first refusal, charges
+outside the graph were approximately 18,938,935,366 bytes. Holding
+that amount fixed at the new table boundary would still exceed the
+limit by 7,593,216,478 bytes. This is a projection. Retention, numbering
+and work can all change on the full input. Test reducing the number of
+constructed entries before relying on a narrower link alone.
+
 ### Can two expensive declarations proceed together?
 
 In the [diagnostic](evidence/repair-spans.csv), repairs of 962,302 and 962,301 were consecutive and serial. The first interval lasted 26.88 s and the second 29.21 s. Both declarations occur in the **same** original strict dependency closure ending at 962,302, along with 962,288. These checks can proceed concurrently once their immutable inputs are available. They need their own original environments and their own proof obligations even when one declaration depends on the other.
