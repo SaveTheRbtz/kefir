@@ -5,7 +5,8 @@
 //! The plan selects occurrences to decompose. It cannot certify any of them.
 //! Every lane traverses split occurrences in source order. Consumers
 //! can continue with an opaque suspension. Demanding its value waits
-//! for the earlier check, and a failed owner releases its waiters.
+//! for binder and split checks. In a resized team ordinary argument
+//! prefixes use bounded lookahead. A failed owner releases its waiters.
 //! Only a successful join can yield a positive result.
 
 use super::*;
@@ -59,6 +60,37 @@ struct Publisher<'a>(&'a Progress);
 impl Drop for Publisher<'_> {
     fn drop(&mut self) {
         self.0.close();
+    }
+}
+
+// Each spine owner checks its own unsplit arguments. In sparse plans
+// consumers can work ahead for a single initial review window in private
+// graphs. Every lane crosses the same prefix before later obligations.
+// No result escapes before a successful join. A later prefix never
+// extends the first deadline and a failed owner wakes every reader.
+#[derive(Default)]
+pub(super) struct Prefix {
+    due: u64,
+    through: u32,
+}
+
+impl Prefix {
+    fn observe(&mut self, ticket: u32, steps: u64) {
+        debug_assert!(ticket > self.through);
+        if self.through == 0 {
+            self.due = steps.saturating_add(MAX_STEPS);
+        }
+        self.through = ticket;
+    }
+
+    pub(super) fn review(&mut self, team: Option<&[Progress]>, steps: u64) -> R<()> {
+        if self.through != 0 && steps >= self.due {
+            for lane in team.ok_or(ResourceError::Invariant)? {
+                lane.wait(self.through)?;
+            }
+            self.through = 0;
+        }
+        Ok(())
     }
 }
 
@@ -278,7 +310,10 @@ impl Plan {
             }
             let (body, fresh) = match row.kind(exprs, levels, b).ok()? {
                 ExprKind::Lambda(_, d, body, _) => (body, self.hidden(d, exprs, levels, b)?),
-                ExprKind::Let(_, _, _, body, _) => (body, 0),
+                ExprKind::Let(_, t, v, body, _) => (
+                    body,
+                    self.hidden(t, exprs, levels, b)? + self.hidden(v, exprs, levels, b)?,
+                ),
                 _ => return Some(true),
             };
             cost.replay += 1;
@@ -629,10 +664,23 @@ impl Part<'_> {
         Some(ok)
     }
 
-    // Owners account for every argument, including an unsplit tail.
-    // An argument's ticket follows all tickets for its nested checks.
-    // Non-owners skip precisely those tail tickets. Their next occurrence
-    // must have the same number, even on a second visit to a shared row.
+    // Split large, independent sites in source order. A small annotation
+    // can still be expensive to reduce. Keep those sites on their stable
+    // syntax owners so they do not steer consecutive large ones.
+    fn binder_owner(&mut self, e: ExprId) -> Option<usize> {
+        if !self.plan.resized {
+            return None;
+        }
+        if self.plan.marks[(e.slot() - self.plan.first) as usize] & DISTRIBUTE == 0 {
+            return Some(self.plan.owner(e));
+        }
+        let owner = self.next;
+        self.next = (self.next + 1) % self.plan.workers;
+        Some(owner)
+    }
+
+    // Count occurrences. Skipped application suffixes still occupy
+    // their slots, including when syntax is reached through several paths.
     fn tick(&mut self) -> R<u32> {
         self.ticket = self.ticket.checked_add(1).ok_or(KErr::Unsupported)?;
         Ok(self.ticket)
@@ -651,14 +699,19 @@ impl Part<'_> {
         let result = (|| match k.exprs.get(e, k.b)?.kind(k.exprs, k.levels, k.b)? {
             ExprKind::Lambda(_, d, body, _) => {
                 let pi = k.pi_like(ty)?;
-                let distribute =
-                    self.plan.marks[(e.slot() - self.plan.first) as usize] & DISTRIBUTE != 0;
-                let owner = self.next;
-                if distribute {
-                    self.next = (self.next + 1) % self.plan.workers;
-                }
+                let owner = self.binder_owner(e);
                 let ticket = self.tick()?;
-                let dv = if !distribute || self.id == owner {
+                let dv = if let Some(id) = owner.filter(|&id| id != self.id) {
+                    k.push_fresh(
+                        Val::Await {
+                            e: d,
+                            env,
+                            owner: id as u32,
+                            ticket,
+                        },
+                        None,
+                    )?
+                } else {
                     let dt = k.infer(d, env, 0, true)?;
                     k.sort_of(dt)?;
                     let dv = k.eval(d, env, 0)?;
@@ -666,20 +719,10 @@ impl Part<'_> {
                     if !k.defeq_types(dv, pd)? {
                         return no();
                     }
-                    if distribute {
+                    if owner.is_some() {
                         self.progress[self.id].publish(ticket);
                     }
                     dv
-                } else {
-                    k.push_fresh(
-                        Val::Await {
-                            e: d,
-                            env,
-                            owner: owner as u32,
-                            ticket,
-                        },
-                        None,
-                    )?
                 };
                 let x = k.open_local(dv)?;
                 let r = (|| {
@@ -691,11 +734,30 @@ impl Part<'_> {
                 r
             }
             ExprKind::Let(_, t, v, body, _) => {
-                let tt = k.infer(t, env, 0, true)?;
-                k.sort_of(tt)?;
-                let tv = k.eval(t, env, 0)?;
-                k.check_expr(v, tv, env)?;
-                let vv = k.thunk(v, env, 0)?;
+                let owner = self.binder_owner(e);
+                let ticket = self.tick()?;
+                let (tv, vv) = if let Some(id) = owner.filter(|&id| id != self.id) {
+                    let promise = |e| Val::Await {
+                        e,
+                        env,
+                        owner: id as u32,
+                        ticket,
+                    };
+                    (
+                        k.push_fresh(promise(t), None)?,
+                        k.push_fresh(promise(v), None)?,
+                    )
+                } else {
+                    let tt = k.infer(t, env, 0, true)?;
+                    k.sort_of(tt)?;
+                    let tv = k.eval(t, env, 0)?;
+                    k.check_expr(v, tv, env)?;
+                    let vv = k.thunk(v, env, 0)?;
+                    if owner.is_some() {
+                        self.progress[self.id].publish(ticket);
+                    }
+                    (tv, vv)
+                };
                 k.mark_let(vv)?;
                 let inner = k.env_push(env, vv, tv)?;
                 self.check(k, body, ty, inner)
@@ -740,6 +802,7 @@ impl Part<'_> {
                 let arg = ExprId::from_stored_original(slot);
                 let pi = k.pi_like(fty)?;
                 let split = self.plan.split(arg);
+                let prefix = last.is_some_and(|last| i > last);
                 if split || own {
                     let dom = k.binder_dom(pi)?;
                     if split {
@@ -749,14 +812,24 @@ impl Part<'_> {
                     }
                 }
                 let ticket = self.tick()?;
-                if split || (own && last.is_some_and(|last| i > last)) {
+                // Every lane traverses the entire prefix before the
+                // final split. The owner has checked each ordinary
+                // argument before publishing it. An advance by a
+                // non-owner certifies only its own earlier obligations.
+                if split || (prefix && (self.plan.resized || own)) {
                     self.progress[self.id].publish(ticket);
                 }
                 if !own && last == Some(i) {
                     self.skip(i)?;
                     return Ok(());
                 }
-                let val = if own && !split {
+                let val = if !split && prefix && self.plan.resized && !own {
+                    if k.prefix.through == 0 {
+                        k.steps_by(self.plan.workers as u64)?;
+                    }
+                    k.prefix.observe(ticket, k.steps);
+                    k.thunk(arg, env, 0)?
+                } else if own && !split {
                     k.thunk(arg, env, 0)?
                 } else {
                     k.push_fresh(
@@ -1182,5 +1255,29 @@ mod tests {
         assert!(matches!(k.vals[forced as usize], Val::Sort(_)));
         assert_eq!(k.force(passed).unwrap(), forced);
         assert!(k.let_bit(2 * u64::from(passed)));
+    }
+
+    #[test]
+    fn later_prefixes_cannot_renew_a_pending_window() {
+        let team = [Progress::default(), Progress::default()];
+        let mut p = Prefix::default();
+        p.review(None, MAX_STEPS).unwrap();
+        p.observe(1, 10);
+        p.observe(2, MAX_STEPS);
+        team[0].publish(2);
+        team[0].close();
+        team[1].publish(1);
+        team[1].close();
+        p.review(Some(&team), MAX_STEPS + 9).unwrap();
+        assert!(matches!(
+            p.review(Some(&team), MAX_STEPS + 10),
+            Err(KErr::FailedPremise)
+        ));
+        let mut next = Prefix::default();
+        next.observe(1, 0);
+        next.review(Some(&team), MAX_STEPS).unwrap();
+        assert_eq!(next.through, 0);
+        next.observe(2, MAX_STEPS);
+        next.review(Some(&team), MAX_STEPS + 1).unwrap();
     }
 }

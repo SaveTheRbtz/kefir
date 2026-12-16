@@ -854,6 +854,7 @@ pub(crate) struct Kernel<'e, 'w, 'rows> {
     deadline: u64,
     checked_at_review: Option<usize>,
     progress: Option<&'w [parallel::Progress]>,
+    prefix: parallel::Prefix,
     charged: u64,
     reserved: u64,
     /// Cached min(bounds.total, bounds.arguments + span_work), saturated.
@@ -1028,6 +1029,7 @@ impl<'e, 'w, 'rows> Kernel<'e, 'w, 'rows> {
             deadline: MAX_STEPS,
             checked_at_review: None,
             progress: None,
+            prefix: parallel::Prefix::default(),
             charged: 0,
             reserved: 0,
             limit: u64::MAX,
@@ -1247,6 +1249,7 @@ impl<'e, 'w, 'rows> Kernel<'e, 'w, 'rows> {
         self.env_lossy.review();
         self.val_index.review();
         self.cell_index.review();
+        self.prefix.review(self.progress, self.steps)?;
         if self.exhausted()? {
             return step_limit();
         }
