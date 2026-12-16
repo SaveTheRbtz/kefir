@@ -377,7 +377,18 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             .intern_env(&mut self.envs, parent, val, ty, self.b, &mut self.reserved)
     }
     #[inline]
-    pub(super) fn env_at(&mut self, mut env: u32, mut i: u32) -> R<EnvNode> {
+    pub(super) fn env_at(&mut self, env: u32, i: u32) -> R<EnvNode> {
+        let env = self.binding_position(env, i)?;
+        if env == 0 {
+            return no();
+        }
+        Ok(self.envs[env as usize])
+    }
+
+    // An optional memo projection must not force a missing binding.
+    // Leave the error to the ordinary lookup if the value is demanded.
+    #[inline]
+    pub(super) fn binding_position(&mut self, mut env: u32, mut i: u32) -> R<u32> {
         self.steps_by(u64::from(i) + 1)?;
         // Zero is its own parent. Even an invalid index can overrun the
         // root only by a bounded amount before we test it again.
@@ -388,10 +399,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         for _ in 0..i {
             env = self.envs[env as usize].parent;
         }
-        if env == 0 {
-            return no();
-        }
-        Ok(self.envs[env as usize])
+        Ok(env)
     }
     #[inline(never)]
     fn distant_parent(&mut self, env: u32, hops: u32) -> R<u32> {
@@ -523,7 +531,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             if !has_free
                 && self.formation.is_none()
                 && self.checked_context.is_none()
-                && self.steps >= 4096
+                && self.steps >= EVAL_READ_MIN_STEPS
             {
                 let reads = mask.count_ones();
                 if mask != u64::MAX && (3..=16).contains(&reads) && mask >> loose == 0 {
@@ -537,7 +545,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             && !has_free
             && self.formation.is_none()
             && self.checked_context.is_none()
-            && self.steps >= 4096
+            && self.steps >= EVAL_READ_MIN_STEPS
         {
             return self.wide_evaluation_read_key(e, env);
         }

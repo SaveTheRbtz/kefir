@@ -113,6 +113,7 @@ const MEMO_DENSE: usize = 1 << 21;
 /// Loose ranges one and two already have exact binding keys. Wider read
 /// plans cover at most four 64-bit words (read_wide).
 const MAX_EVAL_READ_RANGE: u32 = 256;
+const EVAL_READ_MIN_STEPS: u64 = 4096;
 trait Resettable {
     fn reset_table(&mut self);
 }
@@ -910,6 +911,7 @@ pub(crate) struct Kernel<'e, 'w, 'rows> {
     // judgments. Retains these only with exact graph/context IDs and
     // the same immutable source/name origin; no Free or formation context.
     read_plans: Map<u32, Option<[u64; 4]>>,
+    read_bounds: Map<u32, u64>,
     large_read_nodes: Map<(u32, u32, u32), u32>,
     large_read_types: Map<read_large::LargeReadKey, u32>,
     alpha_types: Map<AlphaKey, (u32, [u32; 8])>,
@@ -1063,6 +1065,7 @@ impl<'e, 'w, 'rows> Kernel<'e, 'w, 'rows> {
             read_environments: Map::default(),
             wide_read_environments: Map::default(),
             read_plans: Map::default(),
+            read_bounds: Map::default(),
             large_read_nodes: Map::default(),
             large_read_types: Map::default(),
         }
@@ -1282,6 +1285,7 @@ impl<'e, 'w, 'rows> Kernel<'e, 'w, 'rows> {
         // these owners first; their existing logical charge stays in reserved
         // until the unchanged attempt cleanup releases it. No receipt survives.
         self.read_plans = Map::default();
+        self.read_bounds = Map::default();
         self.large_read_nodes = Map::default();
         self.large_read_types = Map::default();
         // Keep only small stores between attempts: their capacity is not

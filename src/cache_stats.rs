@@ -73,6 +73,8 @@ caches! {
     LinstIndex => "linst_index", Entries;
     LocalIndex => "local_index", Entries;
     ReadEnvironments => "read_environments", Entries;
+    DistantReuse => "distant_read_result", Probes;
+    ReadBounds => "distant_read_bounds", Entries;
     ReadPlans => "read_plans", Entries;
     RenameIds => "rename_ids", Entries;
     RenamedEnvs => "renamed_envs", Entries;

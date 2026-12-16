@@ -379,6 +379,13 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         let exact = self.source_memo_key(e, node, env, loose, li);
         let first = self.memo.probe(&exact);
         let (_, _, kt, k1, k2) = exact;
+        if loose > MAX_EVAL_READ_RANGE
+            && matches!(first, MemoProbe::Miss(Some(_)))
+            && node.is_application()
+            && !node.has_free()
+        {
+            return self.distant_probe(e, env, li, first);
+        }
         if matches!(first, MemoProbe::Miss(_))
             && kt == 3
             && k2 == 0
@@ -1517,6 +1524,74 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn distant_reads_ignore_only_unchanged_or_unread_bindings() {
+        let mut b = Budget::new();
+        let names = Names::new(&mut b).unwrap();
+        let mut levels = Levels::new(&mut b).unwrap();
+        let mut exprs = Expressions::default();
+        let mut push = |kind| exprs.append(kind, &levels, &names, &mut b).unwrap();
+        let prop = push(Sort(LevelId::ZERO));
+        let top = push(Bound(0));
+        let low = push(Bound(256));
+        let mid = push(Bound(257));
+        let high = push(Bound(258));
+        let pair = push(App(high, low));
+        let many = push(App(pair, mid));
+        let missing = push(App(low, top));
+        let scope = Scope {
+            formation: None,
+            parameters: &[],
+            before: 0,
+            mode: Mode::Safe,
+            expression_end: exprs.len(),
+            level_end: levels.len(),
+        };
+        let env = Environment::default();
+        let mut lane = Lane::default();
+        let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+        k.init().unwrap();
+        let t = k.eval(prop, 0, 0).unwrap();
+        let x = k.fresh_local(t).unwrap();
+        let y = k.fresh_local(t).unwrap();
+        let short = k.env_push(0, x, t).unwrap();
+        let cold = k.thunk(missing, short, 0).unwrap();
+        assert!(matches!(k.force(cold), Err(KErr::Unsupported)));
+        k.steps_by(EVAL_READ_MIN_STEPS).unwrap();
+        let mut p = 0;
+        for _ in 0..259 {
+            p = k.env_push(p, x, t).unwrap();
+        }
+        // Even a numerically large ID may describe a very short branch.
+        let one = k.env_push(0, y, t).unwrap();
+        let hot = k.thunk(missing, one, 0).unwrap();
+        assert!(matches!(k.force(hot), Err(KErr::Unsupported)));
+        let mut results = Vec::new();
+        for changed in [None, Some(0), Some(256), Some(257), Some(258)] {
+            let mut s = 0;
+            for i in (0..=258).rev() {
+                s = k
+                    .env_push(s, if changed == Some(i) { y } else { x }, t)
+                    .unwrap();
+            }
+            k.nearby_thunks.fill([NONE; 4]);
+            let a = k.thunk(pair, s, 0).unwrap();
+            let c = k.thunk(many, s, 0).unwrap();
+            results.push((a, c));
+        }
+        assert_eq!(results[0], results[1]);
+        assert_eq!(results[0].0, results[3].0);
+        assert_ne!(results[0].1, results[3].1);
+        for i in [2, 4] {
+            assert_ne!(results[0].0, results[i].0);
+            assert_ne!(results[0].1, results[i].1);
+        }
+        for (a, c) in results {
+            k.force(a).unwrap();
+            k.force(c).unwrap();
         }
     }
 

@@ -677,7 +677,7 @@ impl Exact {
     }
 
     // Tag 3 denotes an ordinary environment. Its suffix field can hold
-    // only a skip through 31 or zero. The high marker keeps these source
+    // a skip below 2^31 or zero. The high marker keeps these source
     // recipes separate. Packed keys have the opposite source high bit.
     #[inline]
     pub(super) fn source_recipe(

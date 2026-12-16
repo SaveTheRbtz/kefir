@@ -45,6 +45,7 @@ struct Owned {
     read_environments: Map<(u64, [u32; 16]), u32>,
     wide_read_environments: Map<read_wide::RepresentativeKey, u32>,
     read_plans: Map<u32, Option<[u64; 4]>>,
+    read_bounds: Map<u32, u64>,
     large_read_nodes: Map<(u32, u32, u32), u32>,
     large_read_types: Map<read_large::LargeReadKey, u32>,
     alpha_types: Map<AlphaKey, (u32, [u32; 8])>,
@@ -98,6 +99,7 @@ impl Owned {
             read_environments: std::mem::take(&mut k.read_environments),
             wide_read_environments: std::mem::take(&mut k.wide_read_environments),
             read_plans: std::mem::take(&mut k.read_plans),
+            read_bounds: std::mem::take(&mut k.read_bounds),
             large_read_nodes: std::mem::take(&mut k.large_read_nodes),
             large_read_types: std::mem::take(&mut k.large_read_types),
             alpha_types: std::mem::take(&mut k.alpha_types),
@@ -153,6 +155,7 @@ impl Owned {
         k.read_environments = self.read_environments;
         k.wide_read_environments = self.wide_read_environments;
         k.read_plans = self.read_plans;
+        k.read_bounds = self.read_bounds;
         k.large_read_nodes = self.large_read_nodes;
         k.large_read_types = self.large_read_types;
         k.alpha_types = self.alpha_types;
@@ -570,5 +573,5 @@ impl GraphRetention {
 
 // Charged sizes (64-bit layout) of this module's stored types.
 crate::resource::charged::charged! {
-    Snapshot => 1952,
+    Snapshot => 1984,
 }
