@@ -715,6 +715,149 @@ intervals with the same CPU band and read activity. Durations and CPU
 seconds add across rows. The peak field retains the highest sampled
 working set in the group.
 
+### Can we divide work inside a single declaration?
+
+**Yes. The extra work can be expensive.** On the dependencies of GRH
+declaration 829,555, dividing binder checks reduced wall time from
+188 to 34 seconds. The same check retired 3.58 times as many instructions.
+It took 576 CPU seconds during the observed intervals, up from 202.
+These are dependency checks, each starting from an empty checker.
+They do not measure the change in a complete GRH run.
+
+Use two previously accepted inputs on the 24-thread Zen 3 host. The
+smaller input includes 66,675 declarations, the larger 66,970. Both
+checks include decoding and all prerequisites. Use the same
+[experimental binding representation](#can-a-distant-binding-prevent-evaluation-reuse)
+in every arm. The reference is the exact binary that completed the full
+check in 1,875 seconds. It can already split application arguments.
+Here its planner reached parts of the proof where it could find no
+such split.
+
+#### Give each binder a fixed owner
+
+Count the distinct syntax rows reached only through the lambda domains,
+let annotations and let values. Charge each extra worker one traversal
+of the common path, counting binder and application edges. Limit workers
+by the available threads, the distinct sites, and one plus the number of
+whole traversals fitting in that row count. This is a scheduling
+estimate. Rows differ in cost, and a worker can need much more than a
+structural traversal to rebuild a context.
+
+Assign eligible binder occurrences in round-robin order. Workers borrow
+the original syntax and each rebuilds its own values, local environment
+and caches. All workers have to succeed. The method avoids sharing
+mutable checker state, but duplicates reductions on common paths.
+On 829,555 the work charge rose from 142.94 to 565.66 billion and the
+peak managed charge from 11.91 to 46.28 GiB.
+
+| Dependency check | Measurement | Reference | Fixed | Paired change (%) |
+| --- | --- | ---: | ---: | ---: |
+| 832,214 | Wall (s) | 13.844 ± 0.095 | 5.501 ± 0.061 | −60.27 [−60.85, −59.68] |
+| 832,214 | Instructions (G) | 109.584 ± 0.062 | 178.971 ± 0.105 | +63.32 [+63.24, +63.40] |
+| 832,214 | Peak (GiB) | 1.984 ± 0.066 | 2.525 ± 0.018 | +27.31 [+22.33, +32.49] |
+| 832,214 | Median (GiB) | 0.809 ± 0.009 | 0.565 ± 0.056 | −30.28 [−36.23, −23.78] |
+| 832,214 | Mean CPUs | 2.451 ± 0.046 | 13.169 ± 0.116 | +437.37 [+427.82, +447.09] |
+| 829,555 | Wall (s) | 187.961 ± 1.414 | 33.904 ± 0.350 | −81.96 [−82.15, −81.78] |
+| 829,555 | Instructions (G) | 537.591 ± 0.107 | 1923.511 ± 0.671 | +257.80 [+257.62, +257.99] |
+| 829,555 | Peak (GiB) | 9.341 ± 0.004 | 22.771 ± 0.017 | +143.77 [+143.59, +143.94] |
+| 829,555 | Median (GiB) | 5.850 ± 0.027 | 12.043 ± 0.303 | +105.85 [+100.35, +111.51] |
+| 829,555 | Mean CPUs | 1.081 ± 0.005 | 17.585 ± 0.465 | +1526.20 [+1487.40, +1565.94] |
+
+#### Can a worker that finishes early take the next binder?
+
+A [Proofiler](https://github.com/SaveTheRbtz/kefir-proofiler/tree/a8920aa)
+process plot showed almost the whole machine occupied early in the
+larger check. CPU use fell gradually with the working set late in the
+check. The cumulative read counter stayed flat. To test whether
+assignment mattered, keep the plan, private contexts and final join.
+Use a single increasing atomic cursor for the next occurrence. Compare
+and exchange only at the frontier. A worker can skip a prefix it already
+knows was claimed. The cursor confers ownership only. It never
+publishes a value or a judgment.
+
+Repeat the fixed binary in the same blocks as this pull strategy.
+Use those contemporaneous fixed runs as the control.
+
+| Dependency check | Measurement | Fixed | Pull | Paired change (%) |
+| --- | --- | ---: | ---: | ---: |
+| 832,214 | Wall (s) | 5.488 ± 0.025 | 5.251 ± 0.119 | −4.33 [−6.79, −1.81] |
+| 832,214 | Instructions (G) | 179.446 ± 0.103 | 179.003 ± 0.459 | −0.25 [−0.45, −0.04] |
+| 832,214 | Peak (GiB) | 2.519 ± 0.009 | 3.045 ± 0.006 | +20.87 [+20.41, +21.33] |
+| 832,214 | Median (GiB) | 0.553 ± 0.064 | 0.539 ± 0.048 | −2.53 [−8.86, +4.25] |
+| 832,214 | Mean CPUs | 13.318 ± 0.171 | 13.751 ± 0.280 | +3.25 [+0.03, +6.56] |
+| 829,555 | Wall (s) | 33.830 ± 0.385 | 32.357 ± 1.282 | −4.37 [−8.22, −0.37] |
+| 829,555 | Instructions (G) | 1923.549 ± 0.408 | 1935.386 ± 13.475 | +0.61 [−0.08, +1.32] |
+| 829,555 | Peak (GiB) | 22.638 ± 0.180 | 29.862 ± 0.466 | +31.91 [+29.47, +34.40] |
+| 829,555 | Median (GiB) | 12.163 ± 0.416 | 12.693 ± 1.110 | +4.26 [−2.76, +11.79] |
+| 829,555 | Mean CPUs | 17.795 ± 0.346 | 19.252 ± 1.053 | +8.15 [+2.31, +14.31] |
+
+In the larger check, sampled time at or above 23 logical CPUs grew
+from 16.25 ± 0.79 to 20.51 ± 2.76 seconds, a paired change of
++25.9% [+4.6%, +51.6%]. At a 12-CPU target the largest cumulative
+shortfall fell from 36.22 to 26.86 CPU seconds, but its paired interval
+[−64.0%, +36.4%] is too wide to establish a smaller tail. For any
+contiguous set of intervals, subtract the process CPU time from
+12 times the elapsed time. Look for the largest positive difference.
+A brief busy interval can offset part of a longer shortfall.
+
+**Keep both schedulers experimental.** Fixed assignment can evaluate a
+binding before its owner has established the premise. Joining all
+results prevents a successful dependent worker from certifying the
+premise on its own. A malformed input could still cause expensive
+speculation before a failed join. Pull also makes the work charge
+depend on scheduling. On the same larger input it ranged from
+568,937,447,292 to 572,304,170,472 across the four checks.
+The extra simultaneous working sets make a full-input memory test
+important even for the fixed version.
+
+#### Recheck the measurements
+
+The [32 receipts](evidence/grh-binder-owners.csv) use MSVC, znver3, O3,
+one code generation unit, synthetic PGO, fat LTO and 96 GiB managed
+capacity. Each run checked the expected declaration count. Compare
+A with C in the fixed series and A with B in the pull series, pairing
+by input and block. The other positions of the four-way small fixed
+series tested different binding representations. Keep them out of the
+owner comparison. Means have 95% Student intervals. Paired changes
+use log ratios. Intervals describe run variation on these inputs.
+ETW counted instructions over the checker lifetime. Peak is the OS
+high-water mark, median uses 50 ms working set observations.
+
+The process counters are approximately one second apart. They omit
+the partial intervals at startup and exit. The CSV gives elapsed
+coverage, mean logical CPUs and seconds at or below 1.1 CPUs. On
+829,555 it also gives time spent below two and at or above 23 CPUs
+and the endpoints and missing CPU seconds for the largest shortfall
+against 50% and 75% targets. These process totals cannot identify
+which particular thread ran or waited.
+
+#### What happened on the entire export?
+
+With the same 96 GiB budget, the [fixed assignment](evidence/grh-fixed-check.json)
+accepted all 1,468,418 declarations in **1,562.63 s**. The
+checker retired 32.646 trillion instructions. Peak working set was
+59.93 GiB and median was 20.66 GiB across 31,253 observations.
+Peak managed capacity was 82.22 GiB.
+Each version ran once. These single observations give no interval
+for the change in total time.
+
+| GRH | Observed time (s) | CPU time (s) | Mean CPUs | ≤1.1 CPUs (s) | ≥23 CPUs (s) | Reads stopped (s) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Reference | 1,874.01 | 8,365.67 | 4.46 | 1,237.99 | 194.94 | 92.01 |
+| Fixed | 1,561.00 | 10,477.44 | 6.71 | 763.97 | 250.01 | 92.00 |
+
+The largest shortfall against 12 logical CPUs in the [fixed
+timeline](evidence/grh-fixed-activity.csv) stretched from
+300 to 1,553 s. The process used
+9,452 fewer CPU seconds than 12 fully occupied
+threads would have used in that window. The reference had a shortfall
+of 15,252 CPU seconds between 294 and 1,866 s. The longest stretch
+at or below 1.1 CPUs lasted 189 seconds with fixed owners, down from
+464 seconds. The trace preserves each crossing of 12 CPUs when
+grouping consecutive samples for replay. These deficits measure
+available capacity. Recoverable time depends on how much of the
+calculation can proceed independently.
+
 ### Can two expensive declarations proceed together?
 
 In the [diagnostic](evidence/repair-spans.csv), repairs of 962,302 and 962,301 were consecutive and serial. The first interval lasted 26.88 s and the second 29.21 s. Both declarations occur in the **same** original strict dependency closure ending at 962,302, along with 962,288. These checks can proceed concurrently once their immutable inputs are available. They need their own original environments and their own proof obligations even when one declaration depends on the other.
