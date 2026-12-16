@@ -525,6 +525,124 @@ host difference was +2.57 ± 18.96 CPU-seconds. Host activity includes
 the harness. These four pairs cannot isolate how much of the difference
 came from contention.
 
+## Can one walk supply the next bound variable?
+
+**Keep the prefix once per kernel.** On 278 fresh Arena checks,
+`808f51c` took 127.52 s versus 129.66 s for `5f45ee9`, a 1.65% saving
+(95% CI 1.10–2.19%). Neither memory interval resolves a change.
+Passing the prefix down the call stack also removed branch misses,
+but cost more instructions and had no clear effect on elapsed time.
+
+For a source that reads positions 1 and 6, Kefir already visits all seven
+entries to place the result in its evaluation table. Keep those seven
+value IDs in de Bruijn order. Another request in the same environment
+can use them immediately. A longer request continues at the saved parent.
+The 32 bits of the source mask bound the list. A kernel needs 140 bytes
+of inline storage including the owner, length and next parent.
+
+A digest picks a bucket. [Exact comparisons](../../src/check/environment/kernel/eval.rs)
+still check the bindings. Each cached read pays the original work charge
+and a missing binder still fails. A change of environment invalidates
+the previous prefix. Restoring a different value graph clears it.
+Only evaluation can use this shortcut. Type inference also needs the
+annotations on the environment entries.
+
+### Does a list belong to each call or to the kernel?
+
+[Reuse counts](evidence/memo-bindings-reuse.csv) on Init and Std with a
+diagnostic build show how far the prefix reaches. On the recursive path, 7,484,085 of 22,544,409 projected
+requests inherited a list from a caller. This covered 75.5% of bound
+arguments and 64.8% of bound heads in short applications. The separate
+per-kernel diagnostic counted all projected probes and both bound-read
+sites. The prefix supplied 28,342,011 of 37,168,705 reads (76.3%).
+Enable `cache-stats` and pass `--cache-stats` to count these as
+`evaluation_binding_prefix` and `evaluation_bound_values`.
+
+The [local screens](evidence/memo-bindings-screens.csv) used two
+blocks in opposite orders for 24 native O2 candidates. The borrowed list led by
+elapsed time. Rebuild that same algorithm with the production settings
+before relying on the ranking. The additional [PGO trials](evidence/memo-bindings-local.csv)
+used four blocks on Init and Std. The columns give paired changes
+in percent with 95% intervals.
+
+| Local variant | User instructions | Branch misses | Elapsed |
+| --- | ---: | ---: | ---: |
+| Borrow per call, O2 | -0.601 [-0.608, -0.593] | -6.58 [-6.82, -6.35] | -4.46 [-11.50, +3.14] |
+| Same algorithm, PGO | +1.100 [+1.097, +1.104] | -6.72 [-6.98, -6.47] | -2.70 [-6.87, +1.65] |
+| Enumerate slots, PGO | +2.137 [+2.132, +2.141] | -6.24 [-6.28, -6.20] | +1.82 [-1.68, +5.45] |
+| Index slots, PGO | +1.193 [+1.190, +1.197] | -6.19 [-6.44, -5.93] | +1.39 [+0.31, +2.49] |
+| Check last slot, PGO | +0.461 [+0.460, +0.463] | -6.84 [-7.19, -6.49] | +0.56 [-3.81, +5.13] |
+| Per kernel, PGO | -0.132 [-0.135, -0.130] | -7.27 [-7.39, -7.15] | -0.11 [-2.69, +2.55] |
+| Only keep inference out of line, PGO | +0.531 [+0.528, +0.535] | +0.43 [+0.18, +0.69] | +2.00 [-3.53, +7.84] |
+
+The enumerated loop in `source_miss` loads and stores a stack counter
+on each link. On Std, [instruction samples](evidence/memo-bindings-loops.csv)
+at periods 600,011 and 777,817 put that loop at 1.61 and 1.64 billion
+instructions. The indexed loop was at 1.16 and 1.26 billion. The early
+per-kernel build was at 0.78 and 0.74 billion. These estimates multiply
+the samples by their period. They exclude the later digest loop and
+are sensitive to sampling bias. The compiler also changed how it
+inlined inference. Keeping `infer_inner` out of line by itself
+controls for one such change.
+
+In [four Init blocks](evidence/memo-bindings-slots.csv), bad
+speculation changed by -0.72 [-0.82, -0.62] percentage points with enumeration
+and -0.66 [-0.73, -0.60] points with one prefix. Instruction-cache tag stall cycles
+changed by +0.10 [+0.04, +0.15] and +0.03 [-0.01, +0.08] billion respectively. These are system
+events, including other host work. Use four slots per physical cycle.
+The any-thread clock and recovery counters count both SMT siblings.
+Use issued minus retired plus twice the summed recovery cycles for
+lost speculation slots. Pair by block with the control in the same
+panel.
+
+### Four pairs on all 278 exports
+
+[Per kernel](evidence/memo-bindings-checked.csv) and
+[per call](evidence/memo-bindings-window.csv) used separate
+controls from `5f45ee9`. The table uses the per-kernel series.
+
+| Fresh Arena | Control | Per kernel | Paired change, % [95% CI] |
+| --- | ---: | ---: | ---: |
+| Elapsed (s) | 129.656 ± 0.713 | 127.522 ± 0.435 | -1.646 [-2.193, -1.095] |
+| Checker CPU (s) | 967.210 ± 3.927 | 951.714 ± 4.885 | -1.602 [-1.797, -1.407] |
+| Peak RSS (GiB) | 8.945 ± 0.151 | 8.818 ± 0.225 | -1.433 [-4.407, +1.634] |
+| Median RSS (GiB) | 6.043 ± 0.173 | 5.988 ± 0.186 | -0.913 [-3.528, +1.772] |
+| User instructions (G) | 1548.533 ± 0.010 | 1534.507 ± 0.007 | -0.906 [-0.906, -0.905] |
+| L2 line fills (G) | 53.838 ± 0.273 | 52.844 ± 0.263 | -1.845 [-2.646, -1.037] |
+| Branch misses (G) | 12.813 ± 0.028 | 11.795 ± 0.013 | -7.941 [-8.179, -7.702] |
+
+With a recursive list, elapsed time changed by +0.32 [-0.29, +0.94]%,
+instructions by +1.828 [+1.828, +1.829]% and branch misses by
+-6.10 [-6.26, -5.94]%. Its counter runs include a 148.46 s observation
+with 103.75 CPU-seconds of other host activity. All runs are included.
+The elapsed, CPU and memory estimates come from separate runs without
+a counter wrapper.
+
+The [counts for eight large exports](evidence/memo-bindings-exports.csv) show why
+the local tests alone were insufficient. With one prefix the instruction
+change on Init was +0.021 [+0.017, +0.025]% and on Mathlib it was
+-1.186 [-1.187, -1.185]%.
+
+[Proofiler](evidence/memo-bindings-trace.csv) recorded one separate
+pass per build. In the per-kernel trace the four cores accumulated
+244.9, 236.9, 243.8, 239.8 CPU-seconds, summing SMT siblings.
+Before the first proof team, the shortage of runnable threads cost
+36.0 CPU-seconds out of 55.0 over the run.
+The trace bounds account for missing exits within a recording.
+Even filling all eight logical CPUs would leave only 480 CPU-seconds
+in a minute. At the measured service cost of 952 CPU-seconds, the next
+step must cut the work per proof or raise throughput per CPU.
+
+The Intel i5-10210U used all eight logical CPUs, mimalloc, native O3,
+fat LTO and synthetic PGO. Each full pass reproduced 162 accepts
+and 116 rejects with identical work and managed peak charges per export.
+Summed checker RSS was sampled every 100 ms. Both full comparisons
+used AB, BA, BA, AB for the counters and BA, AB, AB, BA for direct runs.
+A denotes the control. The local tables pair by block in the recorded
+order, sum Init and Std times and use the larger local peak. Means
+use 95% Student intervals.
+Percentage changes use paired log ratios.
+
 ## How to read the comparisons
 
 All measurements here used an Intel Core i5-10210U with eight logical CPUs and automatic workers. The [image inventory](evidence/memo-images.json) identifies the compiler, allocator, corpus, source digests and checker builds. The parent is `3eaf914`. Its executable was built at `b2c1d93`, before a documentation change. Each candidate trained on the same synthetic workload, with no use of the measured exports. The measured images use native O3, fat LTO and PGO without training instrumentation. To rebuild a measured checkout, run
