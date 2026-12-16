@@ -871,6 +871,9 @@ pub(crate) struct Kernel<'e, 'w, 'rows> {
     completed_type_keys: read_key_cache::ReadKeyCache<true>,
     context_sources: [u64; 64],
     bindings: eval::Bindings,
+    // Wide plans have four mask words. Keep their last environment
+    // separate so shallow recursive calls cannot displace it.
+    wide_bindings: Option<eval::Bindings<{ 4 * u64::BITS as usize }>>,
     leaf_results: [(u32, u32, u32); 128],
     // Last application or recipe per slot. Only the source, universe
     // instance and bindings it can read determine its denotation.
@@ -1038,6 +1041,7 @@ impl<'e, 'w, 'rows> Kernel<'e, 'w, 'rows> {
             completed_type_keys: Default::default(),
             context_sources: [0; 64],
             bindings: eval::Bindings::default(),
+            wide_bindings: None,
             leaf_results: [(0, 0, NONE); 128],
             nearby_thunks: [[NONE; 4]; 128],
             checked_arguments: [None; 128],

@@ -122,6 +122,7 @@ impl Owned {
         k.cells = self.cells;
         k.envs = self.envs;
         k.bindings = eval::Bindings::default();
+        k.wide_bindings = None;
         k.locals = self.locals;
         k.linsts = self.linsts;
         k.linst_levels = self.linst_levels;

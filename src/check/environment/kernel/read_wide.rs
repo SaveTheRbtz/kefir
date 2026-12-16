@@ -7,6 +7,34 @@ const _: () = assert!(size_of::<Map<RepresentativeKey, u32>>() <= 64);
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(size_of::<(RepresentativeKey, u32)>() <= 104);
 
+impl eval::Bindings<{ 4 * u64::BITS as usize }> {
+    fn gather(
+        &mut self,
+        envs: &[EnvNode],
+        env: u32,
+        mask: [u64; 4],
+        highest: u32,
+    ) -> Option<[u32; 16]> {
+        let prefix = self.read(envs, env, highest);
+        // Only the root has a missing value and it is its own parent.
+        // The highest requested position therefore checks the whole walk.
+        if prefix[highest as usize - 1] == NONE {
+            return None;
+        }
+        let mut values = [0; 16];
+        let mut used = 0;
+        for (i, mut word) in mask.into_iter().enumerate() {
+            while word != 0 {
+                let position = i * u64::BITS as usize + word.trailing_zeros() as usize;
+                values[used] = prefix[position];
+                used += 1;
+                word &= word - 1;
+            }
+        }
+        Some(values)
+    }
+}
+
 impl Kernel<'_, '_, '_> {
     /// Called after an exact miss, for ordinary sources with loose range 64–256,
     /// no Free variables/checked context, and the existing activation work.
@@ -56,20 +84,10 @@ impl Kernel<'_, '_, '_> {
         // One upfront charge covers a single streaming parent walk and value
         // collection, even on a miss or failed capture. No per-hop Budget calls.
         self.steps_by(u64::from(highest + reads))?;
-        let mut walk = env;
-        let mut values = [0; 16];
-        let mut used = 0;
-        for position in 0..highest {
-            if walk == 0 {
-                return Ok(original);
-            }
-            let node = self.envs[walk as usize];
-            if mask[(position / 64) as usize] & (1u64 << (position % 64)) != 0 {
-                values[used] = node.val;
-                used += 1;
-            }
-            walk = node.parent;
-        }
+        let bindings = self.wide_bindings.get_or_insert_default();
+        let Some(values) = bindings.gather(&self.envs, env, mask, highest) else {
+            return Ok(original);
+        };
         // Full memo-key equality checks both values, exact source and universes;
         // a hash collision never supplies an equality or checkedness fact.
         if reads <= 2 {
@@ -107,4 +125,49 @@ impl Kernel<'_, '_, '_> {
 // Charged sizes (64-bit layout) of this module's stored types.
 crate::resource::charged::charged! {
     (([u64; 4], [u32; 16]), u32) => 104,
+}
+
+#[test]
+fn wide_keys_use_only_requested_positions_in_the_current_scope() {
+    let mut envs = vec![EnvNode {
+        parent: 0,
+        val: NONE,
+        annotation: NONE,
+    }];
+    for id in 1..=300 {
+        envs.push(EnvNode {
+            parent: id - 1,
+            val: id + 2,
+            annotation: NONE,
+        });
+    }
+    // A sibling with a different top value but an identical tail.
+    envs.push(EnvNode {
+        parent: 299,
+        val: 0,
+        annotation: NONE,
+    });
+    let mut bindings = eval::Bindings::default();
+    for env in [300, 301, 300, 88, 89, 0, 256, 255, 1, 300] {
+        for end in [64, 128, 256, 64, 65, 89, 127, 129, 191, 192, 193, 255, 256] {
+            let mut mask = [0u64; 4];
+            let mut expected = Some([0u32; 16]);
+            let mut used = 0;
+            let mut cur = env;
+            for i in 0..end {
+                if i % 64 == 0 || i % 64 == 63 || i == end - 1 {
+                    mask[i / 64] |= 1 << (i % 64);
+                    if cur == 0 {
+                        expected = None;
+                    }
+                    if let Some(v) = &mut expected {
+                        v[used] = envs[cur as usize].val;
+                    }
+                    used += 1;
+                }
+                cur = envs[cur as usize].parent;
+            }
+            assert_eq!(bindings.gather(&envs, env, mask, end as u32), expected);
+        }
+    }
 }

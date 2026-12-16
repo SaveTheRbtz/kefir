@@ -18,24 +18,44 @@ const RECIPE: u32 = if EnvNode::UNTYPED < 1 << 31 {
 // Parent and value IDs are immutable for the lifetime of this graph.
 // A direct child stored in the annotation cannot change either field.
 // Only the first count slots belong to owner. Further reads resume at rest.
-#[derive(Default)]
-pub(super) struct Bindings {
+pub(super) struct Bindings<const N: usize = { u32::BITS as usize }> {
     owner: u32,
     count: u32,
     rest: u32,
-    values: [u32; u32::BITS as usize],
+    values: [u32; N],
 }
 
-impl Bindings {
+impl<const N: usize> Default for Bindings<N> {
+    fn default() -> Self {
+        Self {
+            owner: 0,
+            count: 0,
+            rest: 0,
+            values: [0; N],
+        }
+    }
+}
+
+impl<const N: usize> Bindings<N> {
+    #[cfg(feature = "cache-stats")]
+    fn stats() -> crate::cache_stats::Cache {
+        use crate::cache_stats::Cache;
+        if N == u32::BITS as usize {
+            Cache::BindingPrefix
+        } else {
+            Cache::WideBindingPrefix
+        }
+    }
+
     #[inline(always)]
-    fn project(&mut self, envs: &[EnvNode], env: u32, mut mask: u32) -> u32 {
-        let end = u32::BITS - mask.leading_zeros();
+    pub(super) fn read(&mut self, envs: &[EnvNode], env: u32, end: u32) -> &[u32; N] {
         let same = self.owner == env;
-        cache_event!(BindingPrefix, lookup(same && self.count >= end));
+        #[cfg(feature = "cache-stats")]
+        Self::stats().lookup(same && self.count >= end);
         if !same {
             #[cfg(feature = "cache-stats")]
             if self.count != 0 {
-                crate::cache_stats::Cache::BindingPrefix.evict();
+                Self::stats().evict();
             }
             self.owner = env;
             self.rest = env;
@@ -51,11 +71,17 @@ impl Bindings {
             }
             self.rest = cursor;
             self.count = end;
-            cache_event!(
-                BindingPrefix,
-                admit(1, 1, std::mem::size_of::<Self>() as u64)
-            );
+            #[cfg(feature = "cache-stats")]
+            Self::stats().admit(0, 1, std::mem::size_of::<Self>() as u64);
         }
+        &self.values
+    }
+}
+
+impl Bindings {
+    #[inline(always)]
+    fn project(&mut self, envs: &[EnvNode], env: u32, mut mask: u32) -> u32 {
+        self.read(envs, env, u32::BITS - mask.leading_zeros());
         // Use the same order and mixing function as the parent walk.
         // A digest only picks a bucket. same_bindings verifies every hit.
         let mut digest = 0u32;
