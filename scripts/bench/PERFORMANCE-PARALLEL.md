@@ -679,6 +679,7 @@ common path and D adds the capture and range changes to B. Every build
 appears once in each position. On both Arena and NS the combined
 change raised instructions. The observed Arena slowdown rules out
 promoting this version on the strength of the GRH result alone.
+
 ### Did the full GRH check finish?
 
 **Yes, with the experimental representation.** The [verified 96 GiB
@@ -892,6 +893,68 @@ give no speed estimate for checking the proposed smaller contexts in
 parallel. To distinguish a planning limit from a lack of independent
 work, record the return site and projected duplication on a separate
 diagnostic build before changing either limit.
+
+### Can a compact lookup finish GRH without slowing Arena?
+
+A third prototype uses the existing mask when the
+binding positions fit. It can test for a closed expression by reading
+one word. It unpacks the endpoints on the less common path. An application
+that reads only position zero keeps the original range of one, so zero
+still means a closed expression. The prototype keeps
+the 16-byte expression and four-byte references.
+
+The prototype accepted all 1,468,418 GRH declarations in 1,887.33 s
+on Zen 3, with 25.479 T instructions, 57.50 GiB peak and 20.38 GiB
+median working set. The [run](evidence/grh-positions-check.json) charged the same work
+and peak managed capacity as the first complete prototype. Each version
+ran once. The [process trace](evidence/grh-positions-activity.csv) still
+shows 1,253 seconds at or below 1.1 CPUs. The longest such interval
+was 470 seconds. The binder split above is a separate experiment.
+
+**Separate the effect of capturing the original scope.** First compare
+the compact lookup to `a452e32`, which already has the scope correction.
+Then repeat with the same two MSVC binaries. These are fresh checks with
+the same budgets and sampling as the table above. Time columns give
+means ± 95% Student CI. Changes are paired log ratios with 95% intervals.
+
+| Zen 3 | Pairs | Original scope (s) | Compact (s) | Time change | Instructions | Peak working set |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Arena | 4 | 38.50 ± 0.16 | 39.04 ± 0.48 | +1.38 [+0.45, +2.33]% | +0.12 [+0.10, +0.15]% | +0.26 [−9.17, +10.67]% |
+| Arena | 8 | 38.77 ± 0.30 | 38.68 ± 0.30 | −0.23 [−1.36, +0.92]% | +0.13 [+0.08, +0.18]% | −1.92 [−5.28, +1.56]% |
+| NS | 4 | 31.27 ± 0.40 | 31.74 ± 0.45 | +1.51 [−0.87, +3.96]% | +0.17 [+0.16, +0.18]% | +0.02 [−2.07, +2.15]% |
+| NS | 8 | 31.27 ± 0.10 | 31.63 ± 0.23 | +1.16 [+0.36, +1.96]% | +0.17 [+0.13, +0.22]% | −0.02 [−0.53, +0.49]% |
+
+The [Windows runs](evidence/binding-positions-zen3.csv) use B for the
+scope correction and D for compact lookups. In the first four blocks
+A is `2e16403` and C scans the syntax for distant positions on demand.
+The later eight blocks alternate BD and DB in balanced groups. The
+initial Arena slowdown did not repeat. Both tests recorded more instructions.
+On NS, the repeat showed a 1.16% [0.36%, 1.96%] slowdown.
+Keep the scope correction and leave the compact lookup experimental.
+The slower NS runs show a cost for the whole change. This comparison
+cannot isolate which part of the lookup caused it.
+
+**Intel i5-10210U.** Use each optimized binary in both ordinary and
+counter trials, native O3, synthetic PGO, fat LTO and mimalloc. All
+runs matched 162 accepts and 116 rejections. The table uses ordinary
+times and RSS, and instructions and L2 fills from separate counter runs.
+RSS sums active processes every 100 ms. Each row compares the specified
+change with its own control.
+
+| Change | Pairs per mode | Before (s) | After (s) | Time change | Instructions | L2 fills | Peak RSS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Capture | 3 | 130.41 ± 6.00 | 135.30 ± 13.15 | +3.71 [−1.58, +9.29]% | +0.0291 [+0.0279, +0.0303]% | +0.78 [−0.71, +2.29]% | −1.22 [−3.05, +0.64]% |
+| Add distant reads | 3 | 133.13 ± 4.71 | 134.75 ± 9.10 | +1.20 [−2.83, +5.39]% | −0.0217 [−0.0227, −0.0206]% | −0.90 [−1.77, −0.03]% | +0.40 [−0.06, +0.87]% |
+| Both | 4 | 133.02 ± 2.89 | 130.08 ± 4.01 | −2.22 [−4.85, +0.49]% | +0.0079 [+0.0077, +0.0080]% | +0.51 [−0.56, +1.59]% | −0.74 [−4.43, +3.10]% |
+
+The [Intel runs](evidence/binding-positions-intel.csv) pair A with B
+within the same series, input and block. Capture compares `2e16403` to
+`a452e32`. Range compares `a452e32` to the new lookup. The third
+arm C tests the earlier representation and the syntax scan respectively.
+Combined compares `2e16403` directly to the new build. Each three-way
+comparison also includes six blocks of Init and Std. The counter
+fields on Linux cover user mode. Other host CPU time includes the
+measurement harness and unrelated processes. Keep every pair.
 
 ### Can two expensive declarations proceed together?
 

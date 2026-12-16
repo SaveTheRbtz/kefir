@@ -1,0 +1,121 @@
+{
+  "image": {
+    "source_manifest_id": "863f6fb6837b",
+    "rust": "rustc 1.95.0 (59807616e 2026-04-14)\nbinary: rustc\ncommit-hash: 59807616e1fa2540724bfbac14d7976d7e4a3860\ncommit-date: 2026-04-14\nhost: x86_64-pc-windows-msvc\nrelease: 1.95.0\nLLVM version: 22.1.2",
+    "target": "x86_64-pc-windows-msvc",
+    "cpu": "znver3",
+    "opt_level": 3,
+    "lto": "fat",
+    "codegen_units": 1,
+    "overflow_checks": true,
+    "features": [
+      "short-graph-hash",
+      "large-graph-cache"
+    ],
+    "allocator": "Windows system",
+    "training_sha256": "E4CE3B361E22007ECB14E9AC184EFB8D8E17E717BFA2EA10CCE303001BE3C353",
+    "invalid_sha256": "115301A341FE8D0423BF529C16B4C6BFDA107EE127027974B9E3224A67B1C7B5",
+    "mode": "pgo",
+    "profiler_flush": "training driver",
+    "profile_sha256": "12575E6750A9F6C8C3BCB855C00AA0809C9B1B9A6C18B12B777FF9A3033E47B3",
+    "source_archive_sha256": "2261CF2D14A9A8C514582E510F0814FE7A19E448F9E9DBD1FF7A22BA37F6C5ED",
+    "sha256": "0DB345FF5FB3DE584BF7ED1549098465E5FA6C74698893E4D6DBF3C11B6CA955"
+  },
+  "build": {
+    "manifest": "863f6fb6837bb8ae00c6ca6870c7c1d9cfdf434d77dc6c8f3a3f77900e76d7c3",
+    "budget": 96,
+    "key": "863f6fb6837b",
+    "archive": "2261cf2d14a9a8c514582e510f0814fe7a19e448f9e9dbd1ff7a22ba37f6c5ed",
+    "experimental": "cheap43/source",
+    "delta_sha256": "930d5edd34e692314fea9d8396bbda17f153527723fba38a1ea8e883abd65340",
+    "linux": "c82dfa8cfe55e410b9b6a2d8688b42103cde018819153dbb1429fdadb7eabcd1",
+    "base": "808f51c3c5e3265ef9a079f8cf28041bf84f4d47"
+  },
+  "check": {
+    "utc": "2026-12-16T17:42:55.407940+00:00",
+    "seconds": 1887.3331102000084,
+    "peak": 61741490176,
+    "sampled_peak": 61643046912,
+    "median": 21884104704,
+    "samples": 37747,
+    "period": 0.05,
+    "max_gap": 0.0828754999965895,
+    "jobs": [
+      1,
+      0
+    ],
+    "options": [
+      "--axiom-policy=allow-all-declared-axioms",
+      "--single-pass"
+    ],
+    "resource_profile": "sha256:2938878e90300054cc046bf50b857dfa6e6d6cb48dd6905c2f901b4f5e4a7a83",
+    "outcomes": {
+      "accept": 1
+    },
+    "report": {
+      "protocol": "kefir-result-1",
+      "outcome": "accept",
+      "code": "checked",
+      "specification": "sha256:5811177662205281906b6eddde9662106a726cf8cfac7eb42a2f78b9a08563bb",
+      "build": "sha256:daf8da1582cf0e7e771e07942170190607ff50be6206fd7f1911da97a90c7529",
+      "resource_profile": "sha256:2938878e90300054cc046bf50b857dfa6e6d6cb48dd6905c2f901b4f5e4a7a83",
+      "checked_declarations": "1468418",
+      "assumed_axioms": [
+        {
+          "declaration": "476",
+          "name": [
+            {
+              "string": "propext"
+            }
+          ]
+        },
+        {
+          "declaration": "531",
+          "name": [
+            {
+              "string": "Quot"
+            },
+            {
+              "string": "sound"
+            }
+          ]
+        },
+        {
+          "declaration": "1045",
+          "name": [
+            {
+              "string": "Classical"
+            },
+            {
+              "string": "choice"
+            }
+          ]
+        }
+      ],
+      "accounting": {
+        "input_bytes": "61570595788",
+        "records": "1080769508",
+        "work_charged": "2350998551867",
+        "peak_live_capacity_bytes": "88286147220"
+      },
+      "detail": "not_requested"
+    },
+    "mismatches": [],
+    "instructions": 25478573148982,
+    "switches": 1166845,
+    "threads": 368,
+    "trace_lost": 0,
+    "buffers_lost": 0,
+    "matched": 1,
+    "gaps": 0,
+    "task": "grh",
+    "block": 1,
+    "arm": "D",
+    "order": "AD",
+    "source": "863f6fb6837bb8ae00c6ca6870c7c1d9cfdf434d77dc6c8f3a3f77900e76d7c3",
+    "binary": "0DB345FF5FB3DE584BF7ED1549098465E5FA6C74698893E4D6DBF3C11B6CA955",
+    "input": "5ea74b912147c5c93cc2b6d70cc727cf908df2f62ac6a20480a3fa02f6be244e",
+    "experimental": "c82dfa8cfe55e410b9b6a2d8688b42103cde018819153dbb1429fdadb7eabcd1",
+    "budget": 96
+  }
+}

@@ -35,11 +35,11 @@ Ryzen 9 5900X on Windows, PGO and fat LTO. GRH runs on the branch only. Other wo
 GRH gets 96 GiB and a two-hour timeout for new checks. All other budgets are 16 GiB. Medians and the Arena peak use 50 ms working-set samples. Single exports use OS peaks. Instructions include system work during checker time slices. Timeouts give lower bounds. One run has no interval. [Method](scripts/bench/README.md#zen-3-comparison) · [Runs](scripts/bench/evidence/zen3.json)
 <!-- zen3:end -->
 
-Two [experimental builds](scripts/bench/PERFORMANCE-PARALLEL.md#what-happened-on-the-entire-export)
-accepted all 1,468,418 GRH declarations on Zen 3. Splitting binder
-checks took **1,562.6 s**, 32.646 T instructions and 59.93 GiB
-peak (20.66 GiB median). The first prototype took 1,875.5 s, 25.568 T
-and 57.66 GiB peak (20.38 GiB median). Each ran once.
+Three [experimental builds](scripts/bench/PERFORMANCE-PARALLEL.md#can-a-compact-lookup-finish-grh-without-slowing-arena)
+accepted all 1,468,418 GRH declarations on Zen 3 in 1,563–1,887 s
+(one run each). Fixed binder assignments took **1,562.6 s**, 32.646 T
+instructions and 59.93 GiB peak (20.66 GiB median). The compact lookup
+slowed NS by 1.16% [0.36%, 1.96%] in eight paired runs.
 
 In a [separate Zen 3 rerun](scripts/bench/PERFORMANCE-MEMO.md#did-the-arithmetic-change-transfer-to-zen-3),
 `c19d32b` accepted all four OpenAI proofs that hit the work limit on
