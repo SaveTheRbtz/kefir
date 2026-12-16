@@ -252,6 +252,30 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         node: Expression<'w>,
         loose: u32,
     ) -> R<MemoProbe> {
+        // Zero, one and two contiguous reads already fit in a memo key.
+        // Above two, store the original scope and visit selected bindings
+        // once for a placement digest. On a suspected hit recheck them
+        // exactly against the immutable scope. Every short recipe gets
+        // just one table probe, regardless of binding width.
+        if loose <= 2 {
+            let (tag, v0, v1) = self.ekey(env, loose);
+            return Ok(self.memo.probe(&(e.slot(), li, tag, v0, v1)));
+        }
+        if let Some(mut bits) = node.plain_binding_mask() {
+            let mut cursor = env;
+            let mut digest = 0u32;
+            while bits != 0 {
+                let n = self.envs[cursor as usize];
+                if bits & 1 != 0 {
+                    digest = digest.wrapping_mul(0x9e37_79b1) ^ n.val;
+                }
+                cursor = n.parent;
+                bits >>= 1;
+            }
+            return Ok(self.memo.source_recipe(e.slot(), li, env, digest, |old| {
+                self.same_bindings(node, old, env)
+            }));
+        }
         let exact = self.source_memo_key(e, node, env, loose, li);
         let first = self.memo.probe(&exact);
         let (_, _, kt, k1, k2) = exact;
@@ -1264,10 +1288,76 @@ mod tests {
         let last = k.exprs.get(last_app, k.b).unwrap();
         assert_eq!(last.plain_binding_mask(), Some(1 << 31));
         assert!(!k.same_bindings(last, left, right));
+        // Evict the direct entry on each transition. Only bit 31 is
+        // selected. Different younger values must share a recipe and a
+        // different value at the selected position needs its own result.
+        let mut changed_suffix = parent;
+        for _ in 0..31 {
+            changed_suffix = k.env_push(changed_suffix, x, t).unwrap();
+        }
+        let delayed = k.thunk(last_app, left, 0).unwrap();
+        k.nearby_thunks.fill([NONE; 4]);
+        assert_eq!(k.thunk(last_app, changed_suffix, 0).unwrap(), delayed);
+        k.nearby_thunks.fill([NONE; 4]);
+        assert_ne!(k.thunk(last_app, right, 0).unwrap(), delayed);
+        k.nearby_thunks.fill([NONE; 4]);
+        assert_eq!(k.eval(last_app, changed_suffix, 0).unwrap(), p);
+        k.nearby_thunks.fill([NONE; 4]);
+        assert_eq!(k.eval(last_app, right, 0).unwrap(), x);
+
         let wide = k.exprs.get(wide_app, k.b).unwrap();
         assert_eq!(wide.plain_binding_mask(), None);
         let one = k.env_push(left, p, t).unwrap();
         let two = k.env_push(left, x, t).unwrap();
         assert!(!k.same_bindings(wide, one, two));
+    }
+
+    #[test]
+    fn source_digest_collision_cannot_choose_the_returned_local() {
+        let mut b = Budget::new();
+        let names = Names::new(&mut b).unwrap();
+        let mut levels = Levels::new(&mut b).unwrap();
+        let mut exprs = Expressions::default();
+        let mut push = |kind| exprs.append(kind, &levels, &names, &mut b).unwrap();
+        let prop = push(Sort(LevelId::ZERO));
+        // A five-argument function selects its first argument. Apply
+        // it to five different variables in the surrounding context.
+        let mut app = push(Bound(4));
+        for _ in 0..5 {
+            app = push(Lambda(NameId::ANONYMOUS, prop, app, Explicit));
+        }
+        for index in 0..5 {
+            let arg = push(Bound(index));
+            app = push(App(app, arg));
+        }
+        let scope = Scope {
+            formation: None,
+            parameters: &[],
+            before: 0,
+            mode: Mode::Safe,
+            expression_end: exprs.len(),
+            level_end: levels.len(),
+        };
+        let env = Environment::default();
+        let mut lane = Lane::default();
+        let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+        k.init().unwrap();
+        let t = k.eval(prop, 0, 0).unwrap();
+        while k.vals.len() < 64 {
+            k.fresh_local(t).unwrap();
+        }
+
+        // The two digests differ by exactly the marker bit. The first
+        // answer must survive a collision with the second, in both orders.
+        let left = [55, 56, 28, 31, 20];
+        let right = [63, 57, 44, 12, 30];
+        for ids in [left, right, left] {
+            let mut scope = 0;
+            for id in ids.into_iter().rev() {
+                scope = k.env_push(scope, id, t).unwrap();
+            }
+            k.nearby_thunks.fill([NONE; 4]);
+            assert_eq!(k.eval(app, scope, 0).unwrap(), ids[0]);
+        }
     }
 }

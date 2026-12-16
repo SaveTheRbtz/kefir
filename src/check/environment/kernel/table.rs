@@ -396,7 +396,12 @@ impl Exact {
     /// The first word alone is only a bucket hash, including after doubling.
     #[inline]
     pub(super) fn encode([expression, instance, first, second]: [u32; 4]) -> [u32; 4] {
-        let salt = Self::salt(instance, first, second);
+        // Source recipes put their raw environment in the third word,
+        // and a digest of the bindings they read in the fourth. Ignore
+        // the raw scope for placement. For a fixed tail this remains a
+        // reversible transform, including packed keys with this marker.
+        let place = if second >= 1 << 31 { 0 } else { first };
+        let salt = Self::salt(instance, place, second);
         let x = (expression ^ salt).wrapping_mul(0x9e37_79b1);
         [x ^ (x >> 16), instance, first, second]
     }
@@ -429,7 +434,7 @@ impl Exact {
 
     #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
     #[inline(always)]
-    fn locate(&self, key: &[u32; 4]) -> Probe {
+    fn locate_where(&self, key: &[u32; 4], same: &impl Fn(&[u32; 4], &[u32; 4]) -> bool) -> Probe {
         use std::arch::x86_64::*;
         let (groups, tail) = self.slots.as_chunks::<8>();
         debug_assert!(tail.is_empty());
@@ -459,7 +464,7 @@ impl Exact {
                     return Probe::Vacant(index);
                 }
                 let id = word & mask as u32;
-                if self.entries[id as usize].key == *key {
+                if same(&self.entries[id as usize].key, key) {
                     return Probe::Found(id);
                 }
                 bits &= bits - 1;
@@ -469,7 +474,7 @@ impl Exact {
     }
     #[cfg(not(all(target_arch = "x86_64", target_feature = "avx2")))]
     #[inline]
-    fn locate(&self, key: &[u32; 4]) -> Probe {
+    fn locate_where(&self, key: &[u32; 4], same: &impl Fn(&[u32; 4], &[u32; 4]) -> bool) -> Probe {
         let size = self.slots.len();
         let mask = size - 1;
         let hash = key[0];
@@ -483,7 +488,7 @@ impl Exact {
             // bits. Compare all remaining hash bits before loading a row.
             if ((word ^ hash) as usize) < size {
                 let id = word & mask as u32;
-                if self.entries[id as usize].key == *key {
+                if same(&self.entries[id as usize].key, key) {
                     return Probe::Found(id);
                 }
             }
@@ -492,13 +497,41 @@ impl Exact {
     }
 
     #[inline]
+    fn locate(&self, key: &[u32; 4]) -> Probe {
+        self.locate_where(key, &|a, b| a == b)
+    }
+
+    #[inline]
     pub(super) fn probe(&self, k: &MemoKey) -> MemoProbe {
-        let result = self.probe_key(k);
+        self.probe_where(k, &|a, b| a == b)
+    }
+
+    // Tag 3 denotes an ordinary environment. Its suffix field can hold
+    // only a skip through 31 or zero. The high marker keeps these source
+    // recipes separate. Packed keys have the opposite source high bit.
+    #[inline]
+    pub(super) fn source_recipe(
+        &self,
+        e: u32,
+        li: u32,
+        env: u32,
+        digest: u32,
+        same: impl Fn(u32) -> bool,
+    ) -> MemoProbe {
+        let key = (e, li, 3, env, digest | (1 << 31));
+        self.probe_where(&key, &|old, new| {
+            old[0] == new[0] && old[1] == new[1] && old[3] == new[3] && same(old[2])
+        })
+    }
+
+    #[inline]
+    fn probe_where(&self, k: &MemoKey, same: &impl Fn(&[u32; 4], &[u32; 4]) -> bool) -> MemoProbe {
+        let result = self.probe_key(k, same);
         cache_event!(Evaluation, lookup(matches!(result, MemoProbe::Hit(_))));
         result
     }
     #[inline]
-    fn probe_key(&self, k: &MemoKey) -> MemoProbe {
+    fn probe_key(&self, k: &MemoKey, same: &impl Fn(&[u32; 4], &[u32; 4]) -> bool) -> MemoProbe {
         let Some(k) = Self::pack(k) else {
             return MemoProbe::Miss(None);
         };
@@ -512,7 +545,7 @@ impl Exact {
                 key: k,
             }));
         }
-        match self.locate(&k) {
+        match self.locate_where(&k, same) {
             Probe::Found(id) => MemoProbe::Hit(self.entries[id as usize].val),
             Probe::Vacant(index) => MemoProbe::Miss(Some(MemoVacancy {
                 size: self.slots.len(),
@@ -916,5 +949,44 @@ mod evaluation_tests {
         memo.insert_probed(0, place, &mut Budget::new(), &mut reserved)
             .unwrap();
         assert_eq!((memo.entries.len(), memo.slots.len(), reserved), (0, 0, 0));
+    }
+
+    #[test]
+    fn source_recipes_verify_digest_collisions_and_packed_keys() {
+        let mut budget = Budget::new();
+        let mut reserved = 0;
+        let mut memo = Exact::default();
+        let li = (1 << 30) - 1;
+        let choose = |m: &Exact, e, env| m.source_recipe(e, li, env, NONE, |old| old == env);
+        for env in 1..128 {
+            let MemoProbe::Miss(place) = choose(&memo, 7, env) else {
+                panic!()
+            };
+            memo.insert_probed(env, place, &mut budget, &mut reserved)
+                .unwrap();
+        }
+        let packed = (7, NONE, 4, 16, NONE);
+        let MemoProbe::Miss(place) = memo.probe(&packed) else {
+            panic!()
+        };
+        memo.insert_probed(65537, place, &mut budget, &mut reserved)
+            .unwrap();
+        for i in 8..4104 {
+            let MemoProbe::Miss(place) = choose(&memo, i, 16) else {
+                panic!()
+            };
+            memo.insert_probed(i, place, &mut budget, &mut reserved)
+                .unwrap();
+        }
+        for env in 1..128 {
+            assert!(matches!(choose(&memo,7,env),MemoProbe::Hit(x) if x==env));
+        }
+        assert!(matches!(
+            memo.source_recipe(7, li, 333, NONE, |old| old == 57),
+            MemoProbe::Hit(57)
+        ));
+        assert!(matches!(memo.probe(&packed), MemoProbe::Hit(65537)));
+        memo.reset_table();
+        assert!(matches!(choose(&memo, 7, 16), MemoProbe::Miss(_)));
     }
 }

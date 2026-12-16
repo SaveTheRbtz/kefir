@@ -149,7 +149,8 @@ const _: () = assert!(LOSSY_CAP <= 1 << SEQUENCE_BITS);
 /// The open-addressed directory holds a high hash fragment above the
 /// low bits that index dense immutable keys. The fill threshold leaves
 /// at least one index unused, so NONE can never identify a published
-/// entry. The full key, including the hash, must agree on every hit.
+/// entry. A hit requires either the full stored key or the same source,
+/// instance and exact values at every binding that source reads.
 #[derive(Default)]
 struct Exact {
     slots: Vec<u32>,
