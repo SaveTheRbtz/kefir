@@ -43,6 +43,8 @@ caches! {
     CoreHeads => "delta_free_values", Probes;
     Views => "restored_constant_views", Probes;
     Nearby => "nearby_thunks", Direct;
+    BindingPrefix => "evaluation_binding_prefix", Direct;
+    BoundValue => "evaluation_bound_values", Probes;
     CheckedArguments => "checked_arguments", Direct;
     NeutralSourceDemand => "bounded_neutral_sources", Probes;
     Leaves => "leaf_results", Direct;

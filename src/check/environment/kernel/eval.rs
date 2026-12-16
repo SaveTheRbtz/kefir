@@ -14,6 +14,59 @@ const RECIPE: u32 = if EnvNode::UNTYPED < 1 << 31 {
     0
 };
 
+// Keep the prefix already read for placement, nearest binder first.
+// Parent and value IDs are immutable for the lifetime of this graph.
+// A direct child stored in the annotation cannot change either field.
+// Only the first count slots belong to owner. Further reads resume at rest.
+#[derive(Default)]
+pub(super) struct Bindings {
+    owner: u32,
+    count: u32,
+    rest: u32,
+    values: [u32; u32::BITS as usize],
+}
+
+impl Bindings {
+    #[inline(always)]
+    fn project(&mut self, envs: &[EnvNode], env: u32, mut mask: u32) -> u32 {
+        let end = u32::BITS - mask.leading_zeros();
+        let same = self.owner == env;
+        cache_event!(BindingPrefix, lookup(same && self.count >= end));
+        if !same {
+            #[cfg(feature = "cache-stats")]
+            if self.count != 0 {
+                crate::cache_stats::Cache::BindingPrefix.evict();
+            }
+            self.owner = env;
+            self.rest = env;
+            self.count = 0;
+        }
+        if self.count < end {
+            let mut cursor = self.rest;
+            for value in &mut self.values[self.count as usize..end as usize] {
+                let node = envs[cursor as usize];
+                debug_assert_eq!(cursor == 0, node.val == NONE);
+                *value = node.val;
+                cursor = node.parent;
+            }
+            self.rest = cursor;
+            self.count = end;
+            cache_event!(
+                BindingPrefix,
+                admit(1, 1, std::mem::size_of::<Self>() as u64)
+            );
+        }
+        // Use the same order and mixing function as the parent walk.
+        // A digest only picks a bucket. same_bindings verifies every hit.
+        let mut digest = 0u32;
+        while mask != 0 {
+            digest = digest.wrapping_mul(0x9e37_79b1) ^ self.values[mask.trailing_zeros() as usize];
+            mask &= mask - 1;
+        }
+        digest
+    }
+}
+
 impl<'e, 'w> Kernel<'e, 'w, '_> {
     #[inline(never)]
     fn force_recipe(&mut self, v: u32, e: ExprId, env: u32, li: u32) -> R<u32> {
@@ -120,6 +173,23 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         self.nearby_thunks[at] = [e.slot(), env, li, value];
     }
 
+    #[inline(always)]
+    fn bound_value(&mut self, env: u32, index: u32) -> R<u32> {
+        let hit = self.bindings.owner == env && index < self.bindings.count;
+        cache_event!(BoundValue, lookup(hit));
+        if hit {
+            // This is the same short walk charged by env_at. The empty
+            // environment links to itself with a missing value.
+            self.steps_by(u64::from(index) + 1)?;
+            let value = self.bindings.values[index as usize];
+            if value == NONE {
+                return no();
+            }
+            return Ok(value);
+        }
+        Ok(self.env_at(env, index)?.val)
+    }
+
     /// A lazily evaluated argument; cheap forms are evaluated directly.
     #[inline(always)]
     pub(super) fn thunk(&mut self, e: ExprId, env: u32, li: u32) -> R<u32> {
@@ -127,7 +197,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         if let Some(index) = node.bound_index() {
             // kind() would observe exactly this read; preserve diagnostics too.
             self.b.observe(crate::resource::Event::TableLookups, 1);
-            return Ok(self.env_at(env, index)?.val);
+            return self.bound_value(env, index);
         }
         if let Some(lookups) = node.leaf_lookups() {
             let li = self.evaluation_instance(node, li);
@@ -261,17 +331,8 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             let (tag, v0, v1) = self.ekey(env, loose);
             return Ok(self.memo.probe(&(e.slot(), li, tag, v0, v1)));
         }
-        if let Some(mut bits) = node.plain_binding_mask() {
-            let mut cursor = env;
-            let mut digest = 0u32;
-            while bits != 0 {
-                let n = self.envs[cursor as usize];
-                if bits & 1 != 0 {
-                    digest = digest.wrapping_mul(0x9e37_79b1) ^ n.val;
-                }
-                cursor = n.parent;
-                bits >>= 1;
-            }
+        if let Some(bits) = node.plain_binding_mask() {
+            let digest = self.bindings.project(&self.envs, env, bits);
             return Ok(self.memo.source_recipe(e.slot(), li, env, digest, |old| {
                 self.same_bindings(node, old, env)
             }));
@@ -331,7 +392,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             self.eval_leaf(e, instance, node, lookups)
         } else if let Some(index) = node.bound_index() {
             self.b.observe(crate::resource::Event::TableLookups, 1);
-            let v = self.env_at(env, index)?.val;
+            let v = self.bound_value(env, index)?;
             self.force(v)
         } else {
             self.eval_other_head(e, env, li, node)
@@ -1317,6 +1378,101 @@ mod tests {
         let one = k.env_push(left, p, t).unwrap();
         let two = k.env_push(left, x, t).unwrap();
         assert!(!k.same_bindings(wide, one, two));
+    }
+
+    #[test]
+    fn binding_prefix_extends_in_order_and_discards_an_old_tail() {
+        let mut rows = vec![EnvNode {
+            parent: 0,
+            val: NONE,
+            annotation: NONE,
+        }];
+        for i in 0..32 {
+            rows.push(EnvNode {
+                parent: i,
+                val: i + 100,
+                annotation: NONE,
+            });
+        }
+        let mut prefix = Bindings::default();
+        for (env, mask) in [
+            (32, 0b101u32),
+            (32, 0b110),
+            (32, 1 << 31 | 1),
+            (32, u32::MAX),
+            (32, 0b1011),
+            (3, 0b100),
+            (3, 0b11001),
+            (0, 0b110),
+            (32, 0b1000),
+        ] {
+            let mut expected = 0u32;
+            let mut cursor = env;
+            let mut bits = mask;
+            while bits != 0 {
+                let entry = rows[cursor as usize];
+                if bits & 1 != 0 {
+                    expected = expected.wrapping_mul(0x9e37_79b1) ^ entry.val;
+                }
+                cursor = entry.parent;
+                bits >>= 1;
+            }
+            let previous = if prefix.owner == env { prefix.count } else { 0 };
+            let retained = previous.max(u32::BITS - mask.leading_zeros());
+            assert_eq!(prefix.project(&rows, env, mask), expected);
+            assert_eq!(prefix.owner, env);
+            assert_eq!(prefix.count, retained);
+            // This fixture's environment IDs equal their depths.
+            assert_eq!(prefix.rest, env.saturating_sub(retained));
+        }
+    }
+
+    #[test]
+    fn bound_reads_charge_the_walk_and_reject_the_empty_environment() {
+        let mut b = Budget::new();
+        let names = Names::new(&mut b).unwrap();
+        let mut levels = Levels::new(&mut b).unwrap();
+        let mut exprs = Expressions::default();
+        let prop = exprs
+            .append(Sort(LevelId::ZERO), &levels, &names, &mut b)
+            .unwrap();
+        let scope = Scope {
+            formation: None,
+            parameters: &[],
+            before: 0,
+            mode: Mode::Safe,
+            expression_end: exprs.len(),
+            level_end: levels.len(),
+        };
+        let env = Environment::default();
+        let mut lane = Lane::default();
+        let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+        k.init().unwrap();
+        let t = k.eval(prop, 0, 0).unwrap();
+        let outer = k.env_push(0, t, NONE).unwrap();
+        let v = k.fresh_local(t).unwrap();
+        let inner = k.env_push(outer, v, NONE).unwrap();
+        // The shorter request can reuse a longer prefix. After switching
+        // owners, even a valid slot in the old tail is out of scope.
+        for (owner, mask) in [(inner, 0b100), (inner, 1), (outer, 1)] {
+            k.bindings.project(&k.envs, owner, mask);
+            for scope in [inner, outer, 0] {
+                for index in 0..=2 {
+                    let start = k.steps;
+                    let direct = k.env_at(scope, index);
+                    let charged = k.steps - start;
+                    let start = k.steps;
+                    let cached = k.bound_value(scope, index);
+                    assert_eq!(k.steps - start, charged);
+                    assert_eq!(charged, u64::from(index) + 1);
+                    match direct {
+                        Ok(node) => assert_eq!(cached.unwrap(), node.val),
+                        Err(KErr::Unsupported) => assert!(matches!(cached, Err(KErr::Unsupported))),
+                        _ => panic!("unexpected error in env_at"),
+                    }
+                }
+            }
+        }
     }
 
     #[test]

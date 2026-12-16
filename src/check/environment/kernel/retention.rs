@@ -121,6 +121,7 @@ impl Owned {
         k.type_cache = self.type_cache;
         k.cells = self.cells;
         k.envs = self.envs;
+        k.bindings = eval::Bindings::default();
         k.locals = self.locals;
         k.linsts = self.linsts;
         k.linst_levels = self.linst_levels;
