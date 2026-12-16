@@ -1,7 +1,7 @@
 {
   "original": "1f97d53babb48aca46f3d17bd309da23c978d17e",
   "current": {
-    "arena": "808f51c3c5e3265ef9a079f8cf28041bf84f4d47",
+    "arena": "2e16403772d2348b6fe206978491bfdfbd6f4ed9",
     "ns": "2e16403772d2348b6fe206978491bfdfbd6f4ed9",
     "grh": "808f51c3c5e3265ef9a079f8cf28041bf84f4d47"
   },
@@ -931,158 +931,6 @@
       "revision": "1f97d53babb48aca46f3d17bd309da23c978d17e"
     },
     {
-      "utc": "2026-12-16T09:27:27.411102+00:00",
-      "seconds": 38.823250800021924,
-      "peak": 9083322368,
-      "sampled_peak": 9083322368,
-      "median": 5532651520,
-      "samples": 765,
-      "period": 0.05,
-      "max_gap": 0.1181495999917388,
-      "jobs": [
-        2,
-        22
-      ],
-      "options": [
-        "--axiom-policy=allow-all-declared-axioms"
-      ],
-      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
-      "outcomes": {
-        "accept": 162,
-        "reject": 116
-      },
-      "report": null,
-      "mismatches": [],
-      "instructions": 1796096880686,
-      "switches": 197488,
-      "threads": 1484,
-      "trace_lost": 0,
-      "buffers_lost": 0,
-      "matched": 278,
-      "gaps": 0,
-      "source": "c240ef323d54621f1ea49ac637dacffb4e30be6a0431d6bf936640d205cb6db1",
-      "binary": "32439BCC40926962CFC7C20B426A3949BBDDD6A73A9DE727C79D594983B74570",
-      "input": "a86bfb38fc24a78b6b0e1dc7f8efaebf4c87b349ab14ce5386ae343abcd8006f",
-      "budget": 16,
-      "task": "arena",
-      "block": 0,
-      "revision": "808f51c3c5e3265ef9a079f8cf28041bf84f4d47"
-    },
-    {
-      "utc": "2026-12-16T09:28:06.293664+00:00",
-      "seconds": 38.72784949999186,
-      "peak": 9533882368,
-      "sampled_peak": 9533882368,
-      "median": 5431566336.0,
-      "samples": 774,
-      "period": 0.05,
-      "max_gap": 0.09287789999507368,
-      "jobs": [
-        2,
-        22
-      ],
-      "options": [
-        "--axiom-policy=allow-all-declared-axioms"
-      ],
-      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
-      "outcomes": {
-        "accept": 162,
-        "reject": 116
-      },
-      "report": null,
-      "mismatches": [],
-      "instructions": 1796031850295,
-      "switches": 189540,
-      "threads": 1516,
-      "trace_lost": 0,
-      "buffers_lost": 0,
-      "matched": 278,
-      "gaps": 0,
-      "source": "c240ef323d54621f1ea49ac637dacffb4e30be6a0431d6bf936640d205cb6db1",
-      "binary": "32439BCC40926962CFC7C20B426A3949BBDDD6A73A9DE727C79D594983B74570",
-      "input": "a86bfb38fc24a78b6b0e1dc7f8efaebf4c87b349ab14ce5386ae343abcd8006f",
-      "budget": 16,
-      "task": "arena",
-      "block": 1,
-      "revision": "808f51c3c5e3265ef9a079f8cf28041bf84f4d47"
-    },
-    {
-      "utc": "2026-12-16T09:29:23.760705+00:00",
-      "seconds": 38.4025289999845,
-      "peak": 9454473216,
-      "sampled_peak": 9454473216,
-      "median": 5170964480.0,
-      "samples": 714,
-      "period": 0.05,
-      "max_gap": 0.13126919997739606,
-      "jobs": [
-        2,
-        22
-      ],
-      "options": [
-        "--axiom-policy=allow-all-declared-axioms"
-      ],
-      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
-      "outcomes": {
-        "accept": 162,
-        "reject": 116
-      },
-      "report": null,
-      "mismatches": [],
-      "instructions": 1795388031657,
-      "switches": 188545,
-      "threads": 1485,
-      "trace_lost": 0,
-      "buffers_lost": 0,
-      "matched": 278,
-      "gaps": 0,
-      "source": "c240ef323d54621f1ea49ac637dacffb4e30be6a0431d6bf936640d205cb6db1",
-      "binary": "32439BCC40926962CFC7C20B426A3949BBDDD6A73A9DE727C79D594983B74570",
-      "input": "a86bfb38fc24a78b6b0e1dc7f8efaebf4c87b349ab14ce5386ae343abcd8006f",
-      "budget": 16,
-      "task": "arena",
-      "block": 2,
-      "revision": "808f51c3c5e3265ef9a079f8cf28041bf84f4d47"
-    },
-    {
-      "utc": "2026-12-16T09:31:19.539322+00:00",
-      "seconds": 38.72842390000005,
-      "peak": 8762847232,
-      "sampled_peak": 8762847232,
-      "median": 5466173440,
-      "samples": 761,
-      "period": 0.05,
-      "max_gap": 0.11505749999196269,
-      "jobs": [
-        2,
-        22
-      ],
-      "options": [
-        "--axiom-policy=allow-all-declared-axioms"
-      ],
-      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
-      "outcomes": {
-        "accept": 162,
-        "reject": 116
-      },
-      "report": null,
-      "mismatches": [],
-      "instructions": 1795685363681,
-      "switches": 188061,
-      "threads": 1507,
-      "trace_lost": 0,
-      "buffers_lost": 0,
-      "matched": 278,
-      "gaps": 0,
-      "source": "c240ef323d54621f1ea49ac637dacffb4e30be6a0431d6bf936640d205cb6db1",
-      "binary": "32439BCC40926962CFC7C20B426A3949BBDDD6A73A9DE727C79D594983B74570",
-      "input": "a86bfb38fc24a78b6b0e1dc7f8efaebf4c87b349ab14ce5386ae343abcd8006f",
-      "budget": 16,
-      "task": "arena",
-      "block": 3,
-      "revision": "808f51c3c5e3265ef9a079f8cf28041bf84f4d47"
-    },
-    {
       "utc": "2026-12-16T13:19:52.700016+00:00",
       "seconds": 31.3284333999909,
       "peak": 8523116544,
@@ -1271,6 +1119,158 @@
       "input": "26f0c44e978c3069112027a76ac5bf2a9a157829a504e5b0dc62804152481877",
       "budget": 16,
       "task": "ns",
+      "block": 3,
+      "revision": "2e16403772d2348b6fe206978491bfdfbd6f4ed9"
+    },
+    {
+      "utc": "2026-12-16T13:24:16.113260+00:00",
+      "seconds": 39.54681299999356,
+      "peak": 8857194496,
+      "sampled_peak": 8857194496,
+      "median": 5352783872,
+      "samples": 765,
+      "period": 0.05,
+      "max_gap": 0.1183469999814406,
+      "jobs": [
+        2,
+        22
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms"
+      ],
+      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+      "outcomes": {
+        "accept": 162,
+        "reject": 116
+      },
+      "report": null,
+      "mismatches": [],
+      "instructions": 1793903974013,
+      "switches": 220801,
+      "threads": 1467,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 278,
+      "gaps": 0,
+      "source": "b7b5c9b0600d3e6eb79b263d2e4964ccd63595257d928cb9afee62e36cf22ac9",
+      "binary": "E97FDEA5A0117639DF585E94EEFFBD264DD4BF67EFD97280FBE0DB0F10B1CA71",
+      "input": "a86bfb38fc24a78b6b0e1dc7f8efaebf4c87b349ab14ce5386ae343abcd8006f",
+      "budget": 16,
+      "task": "arena",
+      "block": 0,
+      "revision": "2e16403772d2348b6fe206978491bfdfbd6f4ed9"
+    },
+    {
+      "utc": "2026-12-16T13:24:55.723108+00:00",
+      "seconds": 39.80287879999378,
+      "peak": 8593399808,
+      "sampled_peak": 8593399808,
+      "median": 5378707456.0,
+      "samples": 788,
+      "period": 0.05,
+      "max_gap": 0.1063799999828916,
+      "jobs": [
+        2,
+        22
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms"
+      ],
+      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+      "outcomes": {
+        "accept": 162,
+        "reject": 116
+      },
+      "report": null,
+      "mismatches": [],
+      "instructions": 1794069136013,
+      "switches": 214194,
+      "threads": 1485,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 278,
+      "gaps": 0,
+      "source": "b7b5c9b0600d3e6eb79b263d2e4964ccd63595257d928cb9afee62e36cf22ac9",
+      "binary": "E97FDEA5A0117639DF585E94EEFFBD264DD4BF67EFD97280FBE0DB0F10B1CA71",
+      "input": "a86bfb38fc24a78b6b0e1dc7f8efaebf4c87b349ab14ce5386ae343abcd8006f",
+      "budget": 16,
+      "task": "arena",
+      "block": 1,
+      "revision": "2e16403772d2348b6fe206978491bfdfbd6f4ed9"
+    },
+    {
+      "utc": "2026-12-16T13:26:14.268921+00:00",
+      "seconds": 39.202880700002424,
+      "peak": 8529842176,
+      "sampled_peak": 8529842176,
+      "median": 5434527744,
+      "samples": 773,
+      "period": 0.05,
+      "max_gap": 0.11524050001753494,
+      "jobs": [
+        2,
+        22
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms"
+      ],
+      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+      "outcomes": {
+        "accept": 162,
+        "reject": 116
+      },
+      "report": null,
+      "mismatches": [],
+      "instructions": 1794061061787,
+      "switches": 197297,
+      "threads": 1489,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 278,
+      "gaps": 0,
+      "source": "b7b5c9b0600d3e6eb79b263d2e4964ccd63595257d928cb9afee62e36cf22ac9",
+      "binary": "E97FDEA5A0117639DF585E94EEFFBD264DD4BF67EFD97280FBE0DB0F10B1CA71",
+      "input": "a86bfb38fc24a78b6b0e1dc7f8efaebf4c87b349ab14ce5386ae343abcd8006f",
+      "budget": 16,
+      "task": "arena",
+      "block": 2,
+      "revision": "2e16403772d2348b6fe206978491bfdfbd6f4ed9"
+    },
+    {
+      "utc": "2026-12-16T13:28:10.983167+00:00",
+      "seconds": 39.66031860001385,
+      "peak": 8725286912,
+      "sampled_peak": 8725286912,
+      "median": 5322510336.0,
+      "samples": 790,
+      "period": 0.05,
+      "max_gap": 0.09028889998444356,
+      "jobs": [
+        2,
+        22
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms"
+      ],
+      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+      "outcomes": {
+        "accept": 162,
+        "reject": 116
+      },
+      "report": null,
+      "mismatches": [],
+      "instructions": 1794016224699,
+      "switches": 250589,
+      "threads": 1513,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 278,
+      "gaps": 0,
+      "source": "b7b5c9b0600d3e6eb79b263d2e4964ccd63595257d928cb9afee62e36cf22ac9",
+      "binary": "E97FDEA5A0117639DF585E94EEFFBD264DD4BF67EFD97280FBE0DB0F10B1CA71",
+      "input": "a86bfb38fc24a78b6b0e1dc7f8efaebf4c87b349ab14ce5386ae343abcd8006f",
+      "budget": 16,
+      "task": "arena",
       "block": 3,
       "revision": "2e16403772d2348b6fe206978491bfdfbd6f4ed9"
     }
