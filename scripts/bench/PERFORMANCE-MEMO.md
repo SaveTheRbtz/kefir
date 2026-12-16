@@ -356,6 +356,47 @@ source by the SHA-256 of the release manifest, verified against
 `git show c19d32b:release-manifest.json`. Both arms use the same published
 solution hashes as the main series.
 
+## Which bindings must an evaluation lookup compare?
+
+**On the Intel i5-10210U, `15f3c06` checked 278 fresh exports in 133.095 ± 3.938 s**, against 138.563 ± 3.976 s at `b90376f`. Elapsed time fell by 3.95% [95% CI 1.69%, 6.15%]. Every pass produced 162 accepts and 116 rejections. These times come from four pairs without perf wrappers.
+
+[Trial data](evidence/memo-binding-groups.csv) · [Changed resource charges](evidence/memo-group-charges.csv) · [Separate cache counters](evidence/memo-group-counts.csv)
+
+### Separate search from reuse
+
+Count the requests as well as the hits. On Std, the old expression memo saw 25,963,176 probes and accepted 13,664,156 new entries. Using only the selected bindings brought those counts to 25,031,672 and 13,026,537. Hits fell too, from 11,704,852 to 11,558,997. These are event counts from separate builds with thread-local counters, one check per input.
+
+* **E** keeps the environment ID and a digest of the bindings read by an open expression. Equal digests require a comparison of those bindings. In one [test](../../src/check/environment/kernel/eval.rs), removing this comparison returns local 55 instead of 63. Short contiguous keys still fit directly.
+* **G** adds eight-slot groups. When the table doubles, the next hash bit sends each entry in its home group to the lower or upper half. Only displaced entries need another probe. Groups can now have holes. Check every candidate in the group before stopping at an empty slot.
+* **F** also stores evaluated sorts and constants separately. Their source and universe instance fit beside the result in 12 bytes per bucket. The general table still owns suspensions. **R** includes the regression tests and explicitly enforces the directory's 31-bit index limit, even in builds with larger memory budgets.
+
+| Comparison | Wall Δ % | CPU Δ % | User instructions Δ % | L2 fills Δ % | Peak RSS Δ % |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| A → E | -2.70 [-4.36, -1.02] | -2.16 [-2.33, -1.99] | -1.887 [-1.888, -1.886] | -2.95 [-3.29, -2.61] | +0.76 [-2.81, +4.46] |
+| E → G | -1.57 [-3.69, +0.60] | -1.78 [-1.99, -1.57] | +0.251 [+0.250, +0.251] | -2.38 [-3.05, -1.69] | +0.27 [-1.08, +1.63] |
+| G → F | -0.74 [-2.30, +0.84] | -0.66 [-0.97, -0.34] | -0.513 [-0.514, -0.512] | -1.58 [-2.50, -0.66] | -1.93 [-3.39, -0.45] |
+| A → R | -3.96 [-7.18, -0.62] | -4.18 [-4.65, -3.71] | -2.130 [-2.131, -2.128] | -6.21 [-6.51, -5.91] | -0.96 [-3.78, +1.94] |
+
+In each counter block E and F ran before G, and A ran before R. Time drift can affect those comparisons. The isolated group and leaf changes reduced CPU time, but both wall intervals include zero. G also raised the instruction count. Across A and R, branch misses rose by 0.47% [0.32%, 0.61%]. Use the independently ordered direct series for elapsed time. Its peak RSS moved from 9.176 ± 0.048 to 8.979 ± 0.109 GiB, a decrease of 2.15% [0.71%, 3.57%]. Its median RSS moved from 6.578 ± 0.059 to 6.217 ± 0.044 GiB, down 5.49% [4.77%, 6.20%].
+
+**Check the managed limit separately.** The two tables grow independently. The highest managed charge rose from 5,790,001,642 to 6,138,378,055 bytes on Mathlib (+6.02%). Peak charges also rose on CSLib (+4.48%) and the Euler export (+4.67%). Each input's charges were identical across repeated checks of a given executable. The budget stayed at 16 GiB.
+
+### Does filling the opening gap shorten the run?
+
+The [Proofiler traces](evidence/memo-group-phases.csv) show how easily idle time can move. Before the first proof team started, the control lacked enough runnable checker threads for 36.82 CPU-seconds. In one alternative trace, starting Cedar alongside Mathlib and CSLib cut this to 3.36. Mathlib's team then started at 43.51 s instead of 37.49 s. These are single captures. Across four schedule pairs, elapsed time changed by −1.01% [−5.46%, +3.65%] and peak RSS rose 9.51% [1.26%, 18.42%]. Keep the existing scheduler.
+
+In a separate R trace the four physical cores accumulated 247.7, 245.6, 248.9 and 255.2 CPU-seconds across SMT siblings. The direct checks used 985.43 ± 7.05 CPU-seconds. Even with perfect scheduling, eight logical CPUs supply only 480 CPU-seconds in a minute.
+
+### Reading the trials
+
+Each timed series uses four blocks. Pair by block within a series. Interleaved experiments share one measurement lock. A is the `b90376f` control. E uses the binding change in `b249b5a`. G adds the directory in `8ab9be7`. The intermediate binaries preceded the regression tests and the explicit capacity guard. R matches all compiled Rust sources at `15f3c06`.
+
+C adds delayed readiness checks to E. D combines that change with F. In `binding`, T changes only readiness. In `tables`, L adds only the leaf table to E. Sum Init and Std within a block and take the larger peak. The `guard` series compares F and R. The `counter` series provides the table above. In `schedule`, B changes only the opening order. The `direct` series uses AR, RA, RA, AR. For all full passes the runner sampled aggregate checker RSS every 100 ms.
+
+Split each timeline at the first worker, first Mathlib worker and last Mathlib worker. Integrate the positive part of eight minus running and ready thread counts to get `no_task_s`. Each core total covers the entire capture and includes both SMT siblings.
+
+The timed builds used Rust 1.95, native O3, one codegen unit, fat LTO, synthetic PGO, mimalloc and automatic workers. Their binaries contained no LLVM training counters. The counter runs used `instructions:u,l2_lines_in.all:u,branch-misses:u` with 100% minimum coverage on Arena. Means use 95% Student intervals. Brackets are 95% Student intervals on paired log ratios converted to percentage changes. They describe repeatability on this host. L2 fills count cache traffic. They do not measure DRAM bandwidth.
+
 ## How to read the comparisons
 
 All measurements here used an Intel Core i5-10210U with eight logical CPUs and automatic workers. The [image inventory](evidence/memo-images.json) identifies the compiler, allocator, corpus, source digests and checker builds. The parent is `3eaf914`. Its executable was built at `b2c1d93`, before a documentation change. Each candidate trained on the same synthetic workload, with no use of the measured exports. The measured images use native O3, fat LTO and PGO without training instrumentation. To rebuild a measured checkout, run
