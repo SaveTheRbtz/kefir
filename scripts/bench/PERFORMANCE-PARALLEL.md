@@ -956,6 +956,35 @@ comparison also includes six blocks of Init and Std. The counter
 fields on Linux cover user mode. Other host CPU time includes the
 measurement harness and unrelated processes. Keep every pair.
 
+#### Can we compute the same information only on demand?
+
+A second design kept the original syntax rows. After a deep memo miss,
+walk application children before the parent. Cache the completed bounds
+once per graph. At an opaque binder include its whole range. As above,
+a hit requires the original source, universe and the values of every
+potentially relevant binding. This version has only been tested on Intel.
+
+| Workload | Pairs | Original (s) | On demand (s) | Wall change | Instructions | L2 fills | Peak RSS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Init + Std | 6 | 9.507 ± 0.529 | 9.242 ± 0.220 | −2.687 [−7.951, +2.878]% | +0.073 [+0.071, +0.076]% | −2.045 [−3.092, −0.987]% | +0.831 [−0.054, +1.723]% |
+| Arena | 4 | 133.906 ± 4.997 | 134.056 ± 5.519 | +0.108 [−5.959, +6.566]% | −0.043 [−0.044, −0.043]% | −0.620 [−1.606, +0.376]% | +0.323 [−4.832, +5.757]% |
+
+[Matched runs](evidence/binding-demand.csv) used the Intel recipe above
+with counters throughout. A is `a452e32`. B computes bounds on demand.
+Sum the two local durations and use the larger peak. Restarted the
+fourth Std pair and the first Arena control after interruptions.
+All 278 outcomes matched in every complete run.
+
+**Measure which inputs reach the new table.** In [separate diagnostic
+runs](evidence/binding-demand-cache.csv), Init and Std made no queries.
+Each still charged 256 more bytes for the eight snapshot descriptors.
+On Con-Leche, computing bounds made 243,252 hits and 118,103 misses.
+The resulting evaluation lookups had 31,773 hits and 34,210 misses.
+The [managed peak](evidence/binding-demand-cost.csv) rose by
+10,301,224 bytes on that export. This includes changes in other live
+data. The work charge changed on just three exports. No Zen 3 GRH
+result here measures this version.
+
 ### Can two expensive declarations proceed together?
 
 In the [diagnostic](evidence/repair-spans.csv), repairs of 962,302 and 962,301 were consecutive and serial. The first interval lasted 26.88 s and the second 29.21 s. Both declarations occur in the **same** original strict dependency closure ending at 962,302, along with 962,288. These checks can proceed concurrently once their immutable inputs are available. They need their own original environments and their own proof obligations even when one declaration depends on the other.
