@@ -858,6 +858,41 @@ grouping consecutive samples for replay. These deficits measure
 available capacity. Recoverable time depends on how much of the
 calculation can proceed independently.
 
+#### Did a dependency planner actually launch its workers?
+
+**Check for a second team before interpreting the time.** The fixed
+scheduler checks every binder premise on one owner. We tried forming
+a smaller context per worker. Collect the earlier bindings each premise
+reads, follow their dependencies, and assign each leaf to the lightest
+worker so far. Recheck the whole dependent result after joining. A limit
+on the planning walk and a bound on replicated work can prevent launch.
+
+Use the same 96 GiB build recipe and inputs as above. Each process has
+an ordinary checker team. A successful split creates additional threads.
+The [ETW collector](windows/instructions.cpp) counts thread starts for
+each process. Compare the count with the earlier unsplit control on the
+same export. Check that no events or buffers were lost. Verify the
+handoff in the CPU timeline as a separate observation.
+
+| GRH replay | Build | Thread starts | Wall (s) | Instructions (G) | Peak (GiB) | Mean CPUs |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 832,214 | Fixed | 53 | 5.667 ± 0.082 | 178.999 ± 0.026 | 2.527 ± 0.021 | 13.515 ± 0.254 |
+| 832,214 | Planner | 29 | 14.380 ± 0.184 | 110.022 ± 0.029 | 1.988 ± 0.104 | 2.365 ± 0.005 |
+| 829,555 | Fixed | 53 | 34.263 ± 0.233 | 1923.856 ± 0.428 | 22.657 ± 0.114 | 17.646 ± 0.105 |
+| 829,555 | Planner | 29 | 192.197 ± 1.726 | 540.122 ± 0.435 | 9.338 ± 0.003 | 1.083 ± 0.003 |
+
+All [four pairs per replay](evidence/grh-planner.csv) accepted. Means
+have 95% Student intervals. In each planner run, the number of starts
+and the exact peak charged capacity matched the [unsplit control](evidence/grh-planner-control.csv).
+The fixed scheduler added 24 starts. The planner did not. Its CPU use
+fell to about one logical CPU for most of the longer check.
+
+The choice of planner cost wall time on both inputs. These measurements
+give no speed estimate for checking the proposed smaller contexts in
+parallel. To distinguish a planning limit from a lack of independent
+work, record the return site and projected duplication on a separate
+diagnostic build before changing either limit.
+
 ### Can two expensive declarations proceed together?
 
 In the [diagnostic](evidence/repair-spans.csv), repairs of 962,302 and 962,301 were consecutive and serial. The first interval lasted 26.88 s and the second 29.21 s. Both declarations occur in the **same** original strict dependency closure ending at 962,302, along with 962,288. These checks can proceed concurrently once their immutable inputs are available. They need their own original environments and their own proof obligations even when one declaration depends on the other.
