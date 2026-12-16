@@ -91,22 +91,29 @@ class MathResults(unittest.TestCase):
         self.add("SharpHigherABC", 0, "A", 1, "decline")
         self.add("SharpHigherABC", 0, "B", 3)
         rows, note = self.zen3.math_summary(self.data)
-        self.assertIn("ERH | 1f97d53 | accept | 1 | 30.0", rows[0])
-        self.assertIn("2/3 accepted | 1 | 15.0", rows[-2])
-        self.assertIn("3/3 accepted | 1 | 15.0", rows[-1])
-        self.assertIn("checked 3 of the 453", note)
-        self.assertIn("2 accepted by both", note)
+        self.assertEqual(len(rows), 4)
+        self.assertIn("ERH | **30.0** (0%)", rows[0].summary())
+        self.assertIn("2/3 accepted by both | 1 | 15.0", rows[-1].details())
+        self.assertIn("Other math | **15.0** (0%)", rows[-1].summary())
+        self.assertIn("3 of 453", note)
         for arm in "AB":
             for name in ("HeckeArtin", "ZagierMZV"):
                 if (arm, name) != ("A", "HeckeArtin"):
                     self.add(name, 1, arm, 20)
-        self.assertIn("3/3 accepted | 2 | 17.5 ±", self.zen3.math_summary(self.data)[0][-1])
+        self.assertIn("2/3 accepted by both | 2 | 17.5 ±", self.zen3.math_summary(self.data)[0][-1].details())
 
     def test_unpaired_export_remains_pending(self):
         self.add("HeckeArtin", 0, "A", 10)
         rows, note = self.zen3.math_summary(self.data)
-        self.assertIn("checked 0 of the 453", note)
-        self.assertTrue(all("pending | 0 | —" in line for line in rows[-2:]))
+        self.assertIn("0 of 453", note)
+        self.assertIn("Other math | pending | —", rows[-1].summary())
+
+    def test_failed_baseline_has_no_delta(self):
+        self.add("ExtendedRiemannHypothesis", 0, "A", 3, "decline")
+        self.add("ExtendedRiemannHypothesis", 0, "B", 9)
+        summary = self.zen3.math_summary(self.data)[0][0].summary()
+        self.assertIn("ERH | **9.0** |", summary)
+        self.assertNotIn("%", summary)
 
     def test_reject_changed_input_or_different_checks(self):
         from copy import deepcopy
@@ -134,7 +141,7 @@ class MathResults(unittest.TestCase):
         for arm in "AB":
             self.add(name, 0, arm, 20)
             self.data["trials"][-1]["export"] = source.copy()
-        self.assertIn("1/1 accepted", self.zen3.math_summary(self.data)[0][-1])
+        self.assertIn("1/1 accepted", self.zen3.math_summary(self.data)[0][-1].details())
         for change in (None, dict(source, mathlib="c"*40), dict(source, full=1),
                        dict(source, config_sha256="a"), dict(source, exporter_sha256="d"*64)):
             self.data["trials"][-1]["export"] = change

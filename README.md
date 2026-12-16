@@ -12,28 +12,42 @@ and their recursors, which it re-derives rather than taking from the export.
 <!-- zen3:start -->
 ## Zen 3 benchmarks
 
-Ryzen 9 5900X on Windows, PGO and fat LTO. GRH runs on the branch only. Other workloads list fork `1f97d53` first. Means ± 95% CI across completed runs.
+Ryzen 9 5900X · Windows · PGO + fat LTO · Percent change from `1f97d53` in parentheses
 
-| Workload | Revision | Result | Runs | Wall (s) | Instructions (T) | Peak (GiB) | Median (GiB) |
+| Workload | Wall time (s) | Instructions (T) | Peak RAM (GiB) | Median RAM (GiB) |
+| --- | ---: | ---: | ---: | ---: |
+| Arena | **38.8** (−87%) | 1.791 (−51%) | 8.51 (+230%) | 4.97 (+238%) |
+| Navier–Stokes | **31.3** (−91%) | 1.040 (−53%) | 7.96 (+229%) | 4.04 (+205%) |
+| GRH | timeout ≥7,201 s | — | — | — |
+| ERH | **6.0** (−89%) | 0.169 (−56%) | 4.17 (+624%) | 1.05 (+297%) |
+| abc | **3.8** (−88%) | 0.107 (−51%) | 3.43 (+953%) | 0.55 (+207%) |
+| Schanuel | **8.8** (−88%) | 0.255 (−52%) | 6.83 (+514%) | 1.33 (+293%) |
+| Other math | **2.9** (−85%) | 0.073 (−49%) | 2.37 (+604%) | 0.42 (+235%) |
+
+**Other math** averages the 165 proofs both builds accepted across 172 of 453 [OpenAI exports](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) tested.
+
+<details>
+<summary>Measured builds, coverage and 95% confidence intervals</summary>
+
+| Workload | Build | Result | Runs | Wall time (s) | Instructions (T) | Peak RAM (GiB) | Median RAM (GiB) |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| Arena | 1f97d53 | 278/278 | 4 | 302.8 ± 7.3 | 3.686 ± 0.002 | 2.58 ± 0.04 | 1.47 ± 0.01 |
-| Arena | a452e32 | 278/278 | 8 | 38.8 ± 0.3 | 1.791 ± <0.001 | 8.51 ± 0.28 | 4.97 ± 0.09 |
-| NS | 1f97d53 | accept | 4 | 343.8 ± 5.1 | 2.203 ± 0.002 | 2.42 ± <0.01 | 1.32 ± 0.01 |
-| NS | a452e32 | accept | 8 | 31.3 ± 0.1 | 1.040 ± <0.001 | 7.96 ± 0.04 | 4.04 ± 0.03 |
-| GRH | 808f51c | timeout | 0 | ≥7,201 | — | — | — |
-| ERH | 1f97d53 | accept | 4 | 56.6 ± 1.9 | 0.387 ± 0.001 | 0.58 ± <0.01 | 0.26 ± <0.01 |
-| ERH | 0d6f6db | accept | 4 | 6.0 ± 0.1 | 0.169 ± <0.001 | 4.17 ± 0.02 | 1.05 ± 0.04 |
-| abc | 1f97d53 | accept | 4 | 31.6 ± 0.2 | 0.220 ± <0.001 | 0.33 ± <0.01 | 0.18 ± <0.01 |
-| abc | 0d6f6db | accept | 4 | 3.8 ± 0.1 | 0.107 ± <0.001 | 3.43 ± 0.01 | 0.55 ± 0.06 |
-| Schanuel | 1f97d53 | accept | 4 | 72.7 ± 1.0 | 0.535 ± <0.001 | 1.11 ± <0.01 | 0.34 ± <0.01 |
-| Schanuel | 0d6f6db | accept | 4 | 8.8 ± 0.1 | 0.255 ± <0.001 | 6.83 ± 0.15 | 1.33 ± 0.06 |
-| Other math | 1f97d53 | 165/172 accepted | 1 | 19.5 | 0.143 | 0.34 | 0.13 |
-| Other math | 0d6f6db | 165/172 accepted | 1 | 2.9 | 0.073 | 2.37 | 0.42 |
+| Arena | `a452e32` | 278/278 | 8 | 38.8 ± 0.3 | 1.791 ± <0.001 | 8.51 ± 0.28 | 4.97 ± 0.09 |
+| Navier–Stokes | `a452e32` | accept | 8 | 31.3 ± 0.1 | 1.040 ± <0.001 | 7.96 ± 0.04 | 4.04 ± 0.03 |
+| GRH | `808f51c` | timeout ≥7,201 s | 0 | — | — | — | — |
+| ERH | `0d6f6db` | accept | 4 | 6.0 ± 0.1 | 0.169 ± <0.001 | 4.17 ± 0.02 | 1.05 ± 0.04 |
+| abc | `0d6f6db` | accept | 4 | 3.8 ± 0.1 | 0.107 ± <0.001 | 3.43 ± 0.01 | 0.55 ± 0.06 |
+| Schanuel | `0d6f6db` | accept | 4 | 8.8 ± 0.1 | 0.255 ± <0.001 | 6.83 ± 0.15 | 1.33 ± 0.06 |
+| Other math | `0d6f6db` | 165/172 accepted by both | 1 | 2.9 | 0.073 | 2.37 | 0.42 |
 
-[OpenAI math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) includes ERH, classical abc and Schanuel. Both builds have checked 172 of the 453 other exports. Other math gives per-export means over the 165 accepted by both. Runs count complete passes over that subset. [Results](scripts/bench/evidence/zen3-math.json)
+Values are means ± 95% CI. One run has no interval. Percentages compare unrounded means. GRH runs only on the branch with a two-hour limit and 96 GiB. Other checks use 16 GiB.
 
-GRH gets 96 GiB and a two-hour timeout for new checks. All other budgets are 16 GiB. Medians and the Arena peak use 50 ms working-set samples. Single exports use OS peaks. Instructions include system work during checker time slices. Timeouts give lower bounds. One run has no interval. [Method](scripts/bench/README.md#zen-3-comparison) · [Runs](scripts/bench/evidence/zen3.json)
+[Method](scripts/bench/README.md#zen-3-comparison) · [Arena, NS and GRH](scripts/bench/evidence/zen3.json) · [OpenAI math](scripts/bench/evidence/zen3-math.json)
+
+</details>
 <!-- zen3:end -->
+
+<details>
+<summary>Experimental schedulers, evaluators and follow-up checks</summary>
 
 Three [experimental builds](scripts/bench/PERFORMANCE-PARALLEL.md#can-a-compact-lookup-finish-grh-without-slowing-arena)
 accepted all 1,468,418 GRH declarations on Zen 3 in 1,563–1,887 s
@@ -56,6 +70,8 @@ The standard worker remains the default.
 
 The [first prototype’s GRH run](scripts/bench/evidence/closure-grh.json)
 (`8eef04f`) timed out after one hour at 96 GiB.
+
+</details>
 
 ![Mathlib: peak memory against instructions for every checker on the Lean Kernel Arena](images/kefir-pareto-mathlib-public-20261208-0014.png)
 

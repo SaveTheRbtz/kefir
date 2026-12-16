@@ -720,6 +720,12 @@ The [README table](../../README.md#zen-3-benchmarks) pairs the branch point
 Run and report GRH only on the branch. Publishing measurements changes
 the release inventory, so the revision labels identify the actual checker
 sources. Keep the [per-run evidence](evidence/zen3.json) with the table.
+Each percentage is 100 × (branch mean / fork mean − 1), using unrounded
+observations. A negative change means less time, fewer instructions or
+less memory. Compare completed Arena batches and proofs accepted on both
+builds. Missing counter coverage suppresses only the instruction comparison.
+Expand the table's details for the measured revisions and 95% intervals.
+
 Run `python3 scripts/bench/zen3.py --write --import-task ns /path/to/zen3.json`
 to publish the completed NS series independently. Repeat with `arena` or
 `grh` as those results arrive. Each update keeps the other workloads and

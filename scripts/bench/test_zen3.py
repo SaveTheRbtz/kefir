@@ -19,6 +19,15 @@ def fixture(task="arena"):
                 images={"A": image}, trials=[trial])
 
 
+def branch_fixture(task="arena"):
+    data = fixture(task)
+    data["images"]["A"].update(revision=data["current"], features=["short-graph-hash", "large-graph-cache"])
+    data["trials"][0]["revision"] = data["current"]
+    if task != "arena":
+        data["trials"][0]["options"].append("--single-pass")
+    return data
+
+
 class ZenComparison(unittest.TestCase):
     def test_timeout_is_not_a_completed_trial(self):
         data = fixture("grh")
@@ -29,7 +38,7 @@ class ZenComparison(unittest.TestCase):
                     started="2026-12-13T07:52:59.75+00:00", last_sample="2026-12-13T20:14:02+00:00",
                     runner_exit="2026-12-13T20:14:04+00:00")
         data["timeouts"] = [stop]
-        self.assertIn("GRH | aaaaaaa | timeout | 0 | ≥44,462 | — | — | — |", zen3.render(data))
+        self.assertIn("GRH | timeout ≥44,462 s | — | — | — |", zen3.render(data))
         for field, value in (("exit_code", 0), ("budget", 16), ("last_sample", stop["started"])):
             with self.subTest(field=field), self.assertRaises(ValueError):
                 zen3.render(dict(data, timeouts=[dict(stop, **{field: value})]))
@@ -73,13 +82,14 @@ class ZenComparison(unittest.TestCase):
         incoming["timeouts"] = [stop]
         result = zen3.merge(data, incoming, "grh")
         self.assertEqual(result["trials"], data["trials"])
-        self.assertNotIn("GRH | 1f97d53", zen3.render(result))
-        self.assertEqual(zen3.render(result).count("| GRH |"), 1)
-        self.assertIn("GRH | bbbbbbb | timeout | 0 | ≥3,600", zen3.render(result))
+        summary, details = zen3.render(result).split("<details>")
+        self.assertEqual(summary.count("| GRH |"), 1)
+        self.assertIn("GRH | timeout ≥3,600 s | — | — | — |", summary)
+        self.assertIn("GRH | `bbbbbbb` | timeout ≥3,600 s | 0 |", details)
         longer = dict(stop, last_sample="2026-12-13T03:00:00+00:00",
                       runner_exit="2026-12-13T03:00:01+00:00", limit_s=7200)
         refreshed = zen3.merge(data, dict(incoming, timeouts=[longer]), "grh")
-        self.assertIn("GRH | bbbbbbb | timeout | 0 | ≥7,200", zen3.render(refreshed))
+        self.assertIn("GRH | timeout ≥7,200 s |", zen3.render(refreshed))
         self.assertEqual(zen3.merge(result, incoming, "grh"), result)
         older = deepcopy(incoming)
         older["timeouts"][0]["started"] = "2026-12-13T00:59:00+00:00"
@@ -97,13 +107,28 @@ class ZenComparison(unittest.TestCase):
             zen3.merge(data, incoming, "grh")
 
     def test_run_is_observation(self):
-        data = fixture()
+        data = branch_fixture()
         self.assertIn("278/278 | 1 | 120.0 | 1.000 | 4.00 | 1.00 |", zen3.render(data))
         second = dict(data["trials"][0], block=1, seconds=122, samples=2440, median=3 << 30)
         data["trials"].append(second)
         line = next(s for s in zen3.render(data).splitlines() if "278/278" in s)
         self.assertIn("2 | 121.0 ± 12.7", line)
         self.assertIn("2.00 ± 12.71", line)
+
+    def test_one_row_compares_unrounded_means_per_metric(self):
+        data = branch_fixture()
+        data["images"]["base"] = fixture()["images"]["A"]
+        trial = data["trials"][0]
+        trial.update(seconds=1.04, peak=6 << 30)
+        data["trials"].append(dict(trial, revision=zen3.FORK, binary="base", seconds=2.04,
+                                   peak=4 << 30, instructions=None))
+        summary, details = zen3.render(data).split("<details>")
+        self.assertEqual(summary.count("| Arena |"), 1)
+        self.assertIn("| Arena | **1.0** (−49%) | 1.000 | 6.00 (+50%) | 1.00 (0%) |", summary)
+        self.assertNotIn(zen3.FORK[:7], details)
+        data["trials"][1]["seconds"] = 0
+        with self.assertRaises(ValueError):
+            zen3.render(data)
 
     def test_bad_coverage_or_different_protocol(self):
         for field, value in (("input", "other"), ("matched", 277), ("trace_lost", 1),
@@ -131,13 +156,13 @@ class ZenComparison(unittest.TestCase):
             zen3.render(data)
 
     def test_decline_and_missing_counter(self):
-        data = fixture("ns")
+        data = branch_fixture("ns")
         data["trials"][0].update(matched=1, gaps=2, instructions=None,
                                  report={"outcome": "decline", "code": "storage"},
                                  outcomes={"decline": 1})
-        self.assertIn("NS | 1f97d53 | decline | 1 | 120.0 | — |", zen3.render(data))
+        self.assertIn("Navier–Stokes | `aaaaaaa` | decline | 1 | 120.0 | — |", zen3.render(data))
         data["trials"][0]["report"]["code"] = "resource.storage"
-        self.assertIn("NS | 1f97d53 | decline (storage) | 1 | 120.0 | — |", zen3.render(data))
+        self.assertIn("Navier–Stokes | decline (storage) | — | — | — |", zen3.render(data))
 
     def test_standalone_proof_must_read_every_byte(self):
         data = fixture("ns")
@@ -149,7 +174,7 @@ class ZenComparison(unittest.TestCase):
         with self.assertRaises(ValueError):
             zen3.render(data)
         row["report"]["accounting"]["input_bytes"] = "123"
-        self.assertIn("NS | 1f97d53 | accept", zen3.render(data))
+        self.assertIn("Navier–Stokes | pending | — | — | — |", zen3.render(data))
 
     def test_no_edits_outside_section(self):
         current = f"title\n{zen3.START}\nold\n{zen3.END}\nbody\n"

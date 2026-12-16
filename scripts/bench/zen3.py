@@ -3,6 +3,7 @@
 
 import argparse
 from collections import defaultdict
+from dataclasses import dataclass
 from datetime import datetime
 import json
 from math import isfinite
@@ -19,8 +20,10 @@ MATH = Path("scripts/bench/evidence/zen3-math.json")
 START = "<!-- zen3:start -->"
 END = "<!-- zen3:end -->"
 FORK = math_cases.FORK
-TASKS = {"arena": "Arena", "ns": "NS", "grh": "GRH"}
+TASKS = {"arena": "Arena", "ns": "Navier–Stokes", "grh": "GRH"}
 GIB = 1 << 30
+METRICS = (("seconds", 1, 1), ("instructions", 1e12, 3), ("peak", GIB, 2), ("median", GIB, 2))
+HEADINGS = "Wall time (s) | Instructions (T) | Peak RAM (GiB) | Median RAM (GiB)"
 
 
 def check(condition, reason):
@@ -32,7 +35,6 @@ def interval(values, unit, digits):
     """Use the whole check, never an individual time sample, as a replicate."""
     if not values or None in values:
         return "—"
-    check(all(isfinite(v) and v > 0 for v in values), "invalid observation")
     mean, _, ci = sample([v / unit for v in values])
     if ci is None:
         return f"{mean:.{digits}f}"
@@ -91,6 +93,10 @@ def groups(data, current=None):
             stops[task, rev] = int((last - start).total_seconds())
             continue
         check(row["period"] == 0.05, "mixed protocols")
+        for field, _, _ in METRICS:
+            value = row[field]
+            if field != "instructions" or value is not None:
+                check(isfinite(value) and value > 0, "invalid observation")
         options = ["--axiom-policy=allow-all-declared-axioms"]
         if task != "arena" and rev != FORK:
             options.append("--single-pass")
@@ -114,11 +120,55 @@ def groups(data, current=None):
     return trials, stops
 
 
-def table_row(label, rev, result, rows):
-    values = [interval([r[k] for r in rows], unit, digits)
-              for k, unit, digits in (("seconds", 1, 1), ("instructions", 1e12, 3),
-                                      ("peak", GIB, 2), ("median", GIB, 2))]
-    return "| " + " | ".join([label, rev[:7], result, str(len(rows)), *values]) + " |"
+def change(current, base):
+    """Compare unrounded means. Missing counter coverage invalidates that metric."""
+    if not base or None in base:
+        return ""
+    difference = 100 * (mean(current) / mean(base) - 1)
+    if difference == 0:
+        return " (0%)"
+    if abs(difference) < 1:
+        return " (<1% lower)" if difference < 0 else " (<1% higher)"
+    sign = "−" if difference < 0 else "+"
+    return f" ({sign}{abs(difference):.0f}%)"
+
+
+@dataclass
+class Comparison:
+    label: str
+    revision: str
+    result: str
+    runs: list
+    base: list
+
+    def summary(self):
+        if not self.runs or self.result.startswith(("decline", "reject")):
+            return f"| {self.label} | {self.result} | — | — | — |"
+        cells = []
+        for key, unit, digits in METRICS:
+            values = [r[key] for r in self.runs]
+            if not values or None in values:
+                cells.append("—")
+                continue
+            value = f"{mean(values) / unit:.{digits}f}"
+            if key == "seconds":
+                value = f"**{value}**"
+            cells.append(value + change(values, [r[key] for r in self.base]))
+        return "| " + " | ".join([self.label, *cells]) + " |"
+
+    def details(self):
+        values = [interval([r[k] for r in self.runs], unit, digits) for k, unit, digits in METRICS]
+        return "| " + " | ".join([self.label, f"`{self.revision[:7]}`", self.result,
+                                  str(len(self.runs)), *values]) + " |"
+
+
+def verdict(rows):
+    if not rows:
+        return "pending"
+    states = {(r["report"]["outcome"], r["report"]["code"]) for r in rows}
+    check(len(states) == 1, "different final results")
+    result, code = states.pop()
+    return "decline (storage)" if (result, code) == ("decline", "resource.storage") else result
 
 
 def math_summary(data):
@@ -156,13 +206,11 @@ def math_summary(data):
         rows = [r for r in data["trials"] if r["revision"] == build]
         check(len({r["binary"] for r in rows}) <= 1, "mixed math builds")
         check(len({r["resource_profile"] for r in rows}) <= 1, "mixed math profiles")
-    lines = []
+    comparisons = []
     for name, label in math_cases.MAJOR.items():
-        for build in builds:
-            rows = trials[name, build]
-            outcomes = {(r["report"]["outcome"], r["report"]["code"]) for r in rows}
-            result = next(iter(outcomes))[0] if rows else "pending"
-            lines.append(table_row(label, build, result, rows))
+        base, runs = trials[name, FORK], trials[name, rev]
+        comparisons.append(Comparison(label, rev, verdict(runs), runs,
+                                      base if verdict(base) == "accept" else []))
     # A block is a pass over the same cases on both builds. Include a
     # case only if both accepted it. Never count proofs as repetitions.
     other = jobs.keys() - math_cases.MAJOR.keys()
@@ -172,68 +220,70 @@ def math_summary(data):
     common = {name for name in paired if all(r["report"]["outcome"] == "accept"
               for b in builds for r in trials[name, b])}
     blocks = set.intersection(*(set(by_case[n, b]) for n in common for b in builds)) if common else set()
-    for build in builds:
-        passes = []
+
+    def passes(build):
+        result = []
         for block in sorted(blocks):
             runs = [by_case[name, build][block] for name in common]
-            passes.append({k: mean(r[k] for r in runs) if all(r[k] is not None for r in runs) else None
+            result.append({k: mean(r[k] for r in runs) if all(r[k] is not None for r in runs) else None
                            for k in ("seconds", "instructions", "peak", "median")})
-        successes = sum(by_case[name, build][0]["report"]["outcome"] == "accept" for name in paired)
-        label = f"{successes}/{len(paired)} accepted" if paired else "pending"
-        lines.append(table_row("Other math", build, label, passes))
-    note = (f"[OpenAI math](https://github.com/openai/math/tree/{math_cases.REVISION}/lean) "
-            f"includes ERH, classical abc and Schanuel. Both builds have checked {len(paired)} "
-            f"of the {len(other)} other exports. Other math gives per-export means over the "
-            f"{len(common)} accepted by both. Runs count complete passes over that subset. "
-            f"[Results]({MATH.as_posix()})")
-    return lines, note
+        return result
+
+    result = f"{len(common)}/{len(paired)} accepted by both" if paired else "pending"
+    comparisons.append(Comparison("Other math", rev, result, passes(rev), passes(FORK)))
+    note = (f"**Other math** averages the {len(common)} proofs both builds accepted "
+            f"across {len(paired)} of {len(other)} "
+            f"[OpenAI exports](https://github.com/openai/math/tree/{math_cases.REVISION}/lean) tested.")
+    return comparisons, note
 
 
 def render(data, math=None):
     current = revisions(data)
     trials, stops = groups(data, current)
-    lines = [
-        START, "## Zen 3 benchmarks", "",
-        "Ryzen 9 5900X on Windows, PGO and fat LTO. "
-        f"GRH runs on the branch only. Other workloads list fork `{FORK[:7]}` first. "
-        "Means ± 95% CI across completed runs.", "",
-        "| Workload | Revision | Result | Runs | Wall (s) | Instructions (T) | Peak (GiB) | Median (GiB) |",
-        "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |",
-    ]
+    comparisons = []
     for task, label in TASKS.items():
-        builds = (current[task],) if task == "grh" else (FORK, current[task])
-        for rev in builds:
-            rows = trials[task, rev]
-            if not rows and (task, rev) in stops:
-                elapsed = stops[task, rev]
-                lines.append(f"| {label} | {rev[:7]} | timeout | 0 | ≥{elapsed:,} | — | — | — |")
-                continue
+        rev = current[task]
+        runs = trials[task, rev]
+        base = trials[task, FORK] if task != "grh" else []
+        for rows in (base, runs):
             if rows:
                 check(len({r["binary"] for r in rows}) == 1, "mixed images")
                 check(len({r["resource_profile"] for r in rows}) == 1, "mixed resource profiles")
-                if task == "arena":
-                    result = "278/278"
-                else:
-                    states = {(r["report"]["outcome"], r["report"]["code"]) for r in rows}
-                    check(len(states) == 1, "different final results")
-                    result, code = states.pop()
-                    if result == "decline" and code == "resource.storage":
-                        result = "decline (storage)"
-                    if (task, rev) in stops:
-                        result += f" + timeout ≥{stops[task, rev]:,} s"
-            else:
-                result = "pending"
-            lines.append(table_row(label, rev, result, rows))
+        if task == "arena":
+            result = "278/278" if runs else "pending"
+        else:
+            result = verdict(runs)
+            if verdict(base) != "accept":
+                base = []
+        if (task, rev) in stops:
+            timeout = f"timeout ≥{stops[task, rev]:,} s"
+            result = f"{result} + {timeout}" if runs else timeout
+        comparisons.append(Comparison(label, rev, result, runs, base))
+    note = ""
     if math:
-        rows, note = math_summary(math)
-        lines.extend([*rows, "", note])
+        extra, note = math_summary(math)
+        comparisons.extend(extra)
+    lines = [
+        START, "## Zen 3 benchmarks", "",
+        f"Ryzen 9 5900X · Windows · PGO + fat LTO · Percent change from `{FORK[:7]}` in parentheses", "",
+        f"| Workload | {HEADINGS} |",
+        "| --- | ---: | ---: | ---: | ---: |",
+        *(c.summary() for c in comparisons), "",
+    ]
+    if note:
+        lines.extend([note, ""])
     lines.extend([
-        "", "GRH gets 96 GiB and a two-hour timeout for new checks. All other budgets are 16 GiB. "
-        "Medians and the Arena peak use 50 ms working-set samples. Single exports use OS peaks. "
-        "Instructions include system work during checker time slices. "
-        "Timeouts give lower bounds. One run has no interval. "
+        "<details>", "<summary>Measured builds, coverage and 95% confidence intervals</summary>", "",
+        f"| Workload | Build | Result | Runs | {HEADINGS} |",
+        "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |",
+        *(c.details() for c in comparisons), "",
+        "Values are means ± 95% CI. One run has no interval. Percentages compare unrounded "
+        "means. GRH runs only on the branch with a two-hour limit and 96 GiB. Other checks "
+        "use 16 GiB.", "",
         "[Method](scripts/bench/README.md#zen-3-comparison) · "
-        f"[Runs]({EVIDENCE.as_posix()})", END,
+        f"[Arena, NS and GRH]({EVIDENCE.as_posix()})"
+        + (f" · [OpenAI math]({MATH.as_posix()})" if math else ""),
+        "", "</details>", END,
     ])
     return "\n".join(lines)
 
