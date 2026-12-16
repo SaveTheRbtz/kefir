@@ -86,33 +86,44 @@ class MathResults(unittest.TestCase):
         for name, wall in (("ExtendedRiemannHypothesis", 30), ("HeckeArtin", 10), ("ZagierMZV", 20)):
             for arm in "AB":
                 self.add(name, 0, arm, wall)
-        self.add("HeckeArtin", 1, "A", 300)
+        for arm in "AB":
+            self.add("ExtendedRiemannHypothesis", 1, arm, 60)
+        self.add("HeckeArtin", 1, "A", 15)
         self.add("FourExponentials", 0, "A", 400)
         self.add("SharpHigherABC", 0, "A", 1, "decline")
         self.add("SharpHigherABC", 0, "B", 3)
-        rows, note = self.zen3.math_summary(self.data)
-        self.assertEqual(len(rows), 4)
-        self.assertIn("ERH | **30.0** (0%)", rows[0].summary())
-        self.assertIn("2/3 accepted by both | 1 | 15.0", rows[-1].details())
-        self.assertIn("Other math | **15.0** (0%)", rows[-1].summary())
-        self.assertIn("3 of 453", note)
+        row, note = self.zen3.math_summary(self.data)
+        self.assertIn("3/4 accepted by both | 1 | 20.0", row.details())
+        self.assertIn("**20.0** (0%)", row.summary())
+        self.assertIn("4 of 456", note)
+        self.add("HeckeArtin", 1, "B", 15)
         for arm in "AB":
-            for name in ("HeckeArtin", "ZagierMZV"):
-                if (arm, name) != ("A", "HeckeArtin"):
-                    self.add(name, 1, arm, 20)
-        self.assertIn("2/3 accepted by both | 2 | 17.5 ±", self.zen3.math_summary(self.data)[0][-1].details())
+            self.add("ZagierMZV", 1, arm, 15)
+        self.assertIn("3/4 accepted by both | 2 | 25.0 ±", self.zen3.math_summary(self.data)[0].details())
+
+    def test_one_openai_row_in_each_table(self):
+        from test_zen3 import fixture
+        for name in math_cases.MAJOR:
+            for arm in "AB":
+                self.add(name, 0, arm, 30)
+        summary, details = self.zen3.render(fixture(), self.data).split("<details>")
+        for table in (summary, details):
+            self.assertEqual(table.count("| [openai/math]"), 1)
+            for label in (*math_cases.MAJOR.values(), "Other math"):
+                self.assertNotIn(f"| {label} |", table)
+        self.assertIn("3/3 accepted by both", details)
 
     def test_unpaired_export_remains_pending(self):
         self.add("HeckeArtin", 0, "A", 10)
-        rows, note = self.zen3.math_summary(self.data)
-        self.assertIn("0 of 453", note)
-        self.assertIn("Other math | pending | —", rows[-1].summary())
+        row, note = self.zen3.math_summary(self.data)
+        self.assertIn("0 of 456", note)
+        self.assertIn("| pending | —", row.summary())
 
     def test_failed_baseline_has_no_delta(self):
         self.add("ExtendedRiemannHypothesis", 0, "A", 3, "decline")
         self.add("ExtendedRiemannHypothesis", 0, "B", 9)
-        summary = self.zen3.math_summary(self.data)[0][0].summary()
-        self.assertIn("ERH | **9.0** |", summary)
+        summary = self.zen3.math_summary(self.data)[0].summary()
+        self.assertIn("0/1 accepted by both | —", summary)
         self.assertNotIn("%", summary)
 
     def test_reject_changed_input_or_different_checks(self):
@@ -141,7 +152,7 @@ class MathResults(unittest.TestCase):
         for arm in "AB":
             self.add(name, 0, arm, 20)
             self.data["trials"][-1]["export"] = source.copy()
-        self.assertIn("1/1 accepted", self.zen3.math_summary(self.data)[0][-1].details())
+        self.assertIn("1/1 accepted", self.zen3.math_summary(self.data)[0].details())
         for change in (None, dict(source, mathlib="c"*40), dict(source, full=1),
                        dict(source, config_sha256="a"), dict(source, exporter_sha256="d"*64)):
             self.data["trials"][-1]["export"] = change

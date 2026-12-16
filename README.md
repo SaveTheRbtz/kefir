@@ -19,12 +19,9 @@ Ryzen 9 5900X · Windows · PGO + fat LTO · Percent change from `1f97d53` in pa
 | Arena | **38.5** (−87%) | 1.783 (−52%) | 8.45 (+228%) | 4.95 (+236%) |
 | Navier–Stokes | **31.2** (−91%) | 1.035 (−53%) | 7.95 (+229%) | 3.96 (+199%) |
 | GRH | **2120.8** | 31.786 | 60.48 | 21.44 |
-| ERH | **6.0** (−89%) | 0.169 (−56%) | 4.17 (+624%) | 1.05 (+297%) |
-| abc | **3.8** (−88%) | 0.107 (−51%) | 3.43 (+953%) | 0.55 (+207%) |
-| Schanuel | **8.8** (−88%) | 0.255 (−52%) | 6.83 (+514%) | 1.33 (+293%) |
-| Other math | **2.9** (−85%) | 0.072 (−49%) | 2.36 (+608%) | 0.42 (+234%) |
+| [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) | **3.0** (−85%) | 0.074 (−49%) | 2.40 (+608%) | 0.43 (+235%) |
 
-**Other math** averages the 168 proofs both builds accepted across 175 of 453 [OpenAI exports](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) tested.
+Both builds tested 178 of 456 OpenAI exports. The row averages the 171 both accepted.
 
 <details>
 <summary>Measured builds, coverage and 95% confidence intervals</summary>
@@ -34,10 +31,7 @@ Ryzen 9 5900X · Windows · PGO + fat LTO · Percent change from `1f97d53` in pa
 | Arena | `b9e24ab` | 278/278 | 4 | 38.5 ± 0.6 | 1.783 ± 0.001 | 8.45 ± 0.35 | 4.95 ± 0.06 |
 | Navier–Stokes | `b9e24ab` | accept | 4 | 31.2 ± 0.6 | 1.035 ± 0.001 | 7.95 ± 0.01 | 3.96 ± 0.09 |
 | GRH | `b9e24ab` | accept | 1 | 2120.8 | 31.786 | 60.48 | 21.44 |
-| ERH | `0d6f6db` | accept | 4 | 6.0 ± 0.1 | 0.169 ± <0.001 | 4.17 ± 0.02 | 1.05 ± 0.04 |
-| abc | `0d6f6db` | accept | 4 | 3.8 ± 0.1 | 0.107 ± <0.001 | 3.43 ± 0.01 | 0.55 ± 0.06 |
-| Schanuel | `0d6f6db` | accept | 4 | 8.8 ± 0.1 | 0.255 ± <0.001 | 6.83 ± 0.15 | 1.33 ± 0.06 |
-| Other math | `0d6f6db` | 168/175 accepted by both | 1 | 2.9 | 0.072 | 2.36 | 0.42 |
+| [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) | `0d6f6db` | 171/178 accepted by both | 1 | 3.0 | 0.074 | 2.40 | 0.43 |
 
 Values are means ± 95% CI. One run has no interval. Percentages compare unrounded means. GRH runs only on the branch with a two-hour limit and 96 GiB. Other checks use 16 GiB.
 
@@ -45,6 +39,15 @@ Values are means ± 95% CI. One run has no interval. Percentages compare unround
 
 </details>
 <!-- zen3:end -->
+
+### More Lean proof repositories
+
+| Repository | Contents | Prebuilt exports |
+|---|---|---|
+| [anthropics/formal-math](https://github.com/anthropics/formal-math) | Six Lean projects with [separate builds](scripts/bench/README.md#additional-lean-projects) | — |
+| [anthropics/fermats-last-theorem](https://github.com/anthropics/fermats-last-theorem) | 13 million lines of Lean | [MIT](https://math.mit.edu/~drew/flt/) |
+| [lsernau/grh-lean](https://github.com/lsernau/grh-lean) | Shorter GRH proofs, 300k and 76k lines of code | [MIT](https://math.mit.edu/~drew/shortgrh/) |
+| [AndrewVSutherland/alpoge-anon-claude](https://github.com/AndrewVSutherland/alpoge-anon-claude) | 41 statements across 15 projects, 14.6 million original lines | [MIT](https://math.mit.edu/~drew/alpoge-anon-claude/) |
 
 <details>
 <summary>Experimental schedulers, evaluators and follow-up checks</summary>

@@ -206,17 +206,11 @@ def math_summary(data):
         rows = [r for r in data["trials"] if r["revision"] == build]
         check(len({r["binary"] for r in rows}) <= 1, "mixed math builds")
         check(len({r["resource_profile"] for r in rows}) <= 1, "mixed math profiles")
-    comparisons = []
-    for name, label in math_cases.MAJOR.items():
-        base, runs = trials[name, FORK], trials[name, rev]
-        comparisons.append(Comparison(label, rev, verdict(runs), runs,
-                                      base if verdict(base) == "accept" else []))
-    # A block is a pass over the same cases on both builds. Include a
-    # case only if both accepted it. Never count proofs as repetitions.
-    other = jobs.keys() - math_cases.MAJOR.keys()
+    # Each export has weight one per complete pass on both builds.
+    # Extra repetitions of individual proofs stay in the raw evidence.
     by_case = {(name, build): {r["block"]: r for r in trials[name, build]}
-               for name in other for build in builds}
-    paired = {name for name in other if all(0 in by_case[name, b] for b in builds)}
+               for name in jobs for build in builds}
+    paired = {name for name in jobs if all(0 in by_case[name, b] for b in builds)}
     common = {name for name in paired if all(r["report"]["outcome"] == "accept"
               for b in builds for r in trials[name, b])}
     blocks = set.intersection(*(set(by_case[n, b]) for n in common for b in builds)) if common else set()
@@ -226,15 +220,15 @@ def math_summary(data):
         for block in sorted(blocks):
             runs = [by_case[name, build][block] for name in common]
             result.append({k: mean(r[k] for r in runs) if all(r[k] is not None for r in runs) else None
-                           for k in ("seconds", "instructions", "peak", "median")})
+                           for k, _, _ in METRICS})
         return result
 
     result = f"{len(common)}/{len(paired)} accepted by both" if paired else "pending"
-    comparisons.append(Comparison("Other math", rev, result, passes(rev), passes(FORK)))
-    note = (f"**Other math** averages the {len(common)} proofs both builds accepted "
-            f"across {len(paired)} of {len(other)} "
-            f"[OpenAI exports](https://github.com/openai/math/tree/{math_cases.REVISION}/lean) tested.")
-    return comparisons, note
+    label = f"[openai/math](https://github.com/openai/math/tree/{math_cases.REVISION}/lean)"
+    note = f"Both builds tested {len(paired)} of {len(jobs)} OpenAI exports."
+    if common:
+        note += f" The row averages the {len(common)} both accepted."
+    return Comparison(label, rev, result, passes(rev), passes(FORK)), note
 
 
 def render(data, math=None):
@@ -262,7 +256,7 @@ def render(data, math=None):
     note = ""
     if math:
         extra, note = math_summary(math)
-        comparisons.extend(extra)
+        comparisons.append(extra)
     lines = [
         START, "## Zen 3 benchmarks", "",
         f"Ryzen 9 5900X · Windows · PGO + fat LTO · Percent change from `{FORK[:7]}` in parentheses", "",

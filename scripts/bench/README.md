@@ -766,9 +766,10 @@ the same theorem. The catalog keeps both and includes the nested Hodge
 challenge and the one additional definition. Regenerate it from an upstream
 checkout with `python3 scripts/bench/windows/math_catalog.py CHECKOUT -o jobs.csv`.
 
-Report OpenAI's [ERH](https://math.mit.edu/~drew/erh/),
+The README combines every tested configuration in one `openai/math` row,
+including [ERH](https://math.mit.edu/~drew/erh/),
 [classical abc](https://math.mit.edu/~drew/abc/) and
-[Schanuel](https://math.mit.edu/~drew/schanuel/) separately. ERH includes
+[Schanuel](https://math.mit.edu/~drew/schanuel/). ERH includes
 the RH, GRH and ERH targets together. The older [Alpöge GRH
 benchmark](https://math.mit.edu/~drew/grh/) has different inputs and a
 different budget. Each OpenAI check has a 16 GiB managed limit.
@@ -852,9 +853,10 @@ path chooses the first build (one selects the fork). This varies the order
 even when each proof runs once and stays stable on restart. The README
 shows the mean per export of each metric over the common accepted set,
 including each export's own OS peak and sampled median. A pass includes
-one check of every member on both builds. Only repeated complete passes
-provide an interval. An unpaired input waits for its second result. Paired
-declines or rejections count as exclusions and stay in the
+one check of every member on both builds. Extra runs of individual proofs
+stay in the evidence so each export contributes equally to the mean.
+Only repeated complete passes provide an interval. An unpaired input waits
+for its second result. Paired declines or rejections count as exclusions and stay in the
 [run records](evidence/zen3-math.json).
 
 Copy only `images.json` and `runs/*.json` from the math run directory to
@@ -863,6 +865,25 @@ then `python3 scripts/bench/zen3.py --write --import-math SNAPSHOT`.
 Supply the whole series as it grows. The importer checks the published
 solution hashes, refuses a changed or missing run from the same build,
 and keeps the existing Arena, NS and GRH results.
+
+### Additional Lean projects
+
+Each project in [Anthropic’s formal-math](https://github.com/anthropics/formal-math/tree/6bb031d7ecd6f25331359cd20e5d4333f389da9b)
+pins its own toolchain and Lake dependencies. Run `lake build` inside the
+individual project directory. Upstream build logs are available for
+[zeta23](https://github.com/anthropics/formal-math/actions/runs/33177803274),
+[3sum-apsp](https://github.com/anthropics/formal-math/actions/runs/37411656515),
+[eth](https://github.com/anthropics/formal-math/actions/runs/40442388505),
+[vp-vnp](https://github.com/anthropics/formal-math/actions/runs/45272623486),
+[lattices](https://github.com/anthropics/formal-math/actions/runs/46534464019)
+and [isp-hilbert-spaces](https://github.com/anthropics/formal-math/actions/runs/46938503872).
+The lattices build runs manually in upstream CI.
+
+For the other [listed repositories](../../README.md#more-lean-proof-repositories),
+choose the **solution** export on the linked MIT page. Decompress it with
+`zstd -d` and check the SHA-256 of the uncompressed file against the published
+hash. Keep the two shorter GRH editions distinct from the timed GRH input.
+Upstream builds and published exports do not count as Kefir measurements.
 
 ### What to compare
 
