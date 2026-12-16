@@ -269,6 +269,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         let r = (|| {
             let v = match self.vals[t as usize] {
                 Val::Sort(_) | Val::Nat(_) | Val::Str(_) => return Ok(t),
+                Val::Await { .. } => return no(),
                 Val::Ind(v) => return self.rename_value(v, rn, old, new, len),
                 Val::Delayed { e, env, li } => {
                     let m = self.source_support(e)?;

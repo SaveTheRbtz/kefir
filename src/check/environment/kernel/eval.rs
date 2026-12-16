@@ -95,7 +95,19 @@ impl Bindings {
 
 impl<'e, 'w> Kernel<'e, 'w, '_> {
     #[inline(never)]
-    fn force_recipe(&mut self, v: u32, e: ExprId, env: u32, li: u32) -> R<u32> {
+    fn force_recipe(&mut self, v: u32) -> R<u32> {
+        let (e, env, li) = match self.vals[v as usize] {
+            Val::Delayed { e, env, li } => (e, env, li),
+            Val::Await {
+                e,
+                env,
+                owner,
+                ticket,
+            } => {
+                return self.force_premise(v, e, env, owner, ticket);
+            }
+            _ => return Err(ResourceError::Invariant.into()),
+        };
         // Creating this suspension has already fixed the source, the normalized
         // universe instance and every binding it reads. The memo points to this
         // value whenever the key is representable. Following that same key here
@@ -115,7 +127,8 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         loop {
             match self.vals[v as usize] {
                 Val::Ind(t) => v = t,
-                Val::Delayed { e, env, li } => v = self.force_recipe(v, e, env, li)?,
+                // Keep both unevaluated forms on the same out-of-line path.
+                Val::Delayed { .. } | Val::Await { .. } => v = self.force_recipe(v)?,
                 _ => return Ok(v),
             }
         }

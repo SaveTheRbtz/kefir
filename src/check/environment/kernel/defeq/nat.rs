@@ -166,7 +166,12 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         self.restore_bounds(saved);
         self.binders.truncate(depth);
         match outcome {
-            Err(e @ (KErr::Resource(_) | KErr::LiteralArithmetic | KErr::StepLimit)) => Err(e),
+            Err(
+                e @ (KErr::Resource(_)
+                | KErr::LiteralArithmetic
+                | KErr::StepLimit
+                | KErr::FailedPremise),
+            ) => Err(e),
             Err(KErr::Abort) if self.steps > self.limit => Err(KErr::Abort),
             _ if self.exhausted()? => step_limit(),
             Err(KErr::Unsupported | KErr::Abort) => Ok(false),

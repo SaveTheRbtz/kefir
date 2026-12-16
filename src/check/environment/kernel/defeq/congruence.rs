@@ -107,7 +107,12 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         self.restore_bounds(saved);
         self.binders.truncate(depth);
         let result = match result {
-            Err(e @ (KErr::Resource(_) | KErr::LiteralArithmetic | KErr::StepLimit)) => Err(e),
+            Err(
+                e @ (KErr::Resource(_)
+                | KErr::LiteralArithmetic
+                | KErr::StepLimit
+                | KErr::FailedPremise),
+            ) => Err(e),
             Err(KErr::Abort) if self.steps > self.limit => Err(KErr::Abort),
             _ if self.exhausted()? => step_limit(),
             Err(KErr::Unsupported | KErr::Abort) | Ok(false) => Ok(false),
@@ -184,7 +189,9 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         // Preserve the exact exhaustion signal before the existing post-probe
         // boundary check. Mandatory failures keep their existing precedence.
         match &result {
-            Err(KErr::Resource(_) | KErr::LiteralArithmetic | KErr::StepLimit) => {}
+            Err(
+                KErr::Resource(_) | KErr::LiteralArithmetic | KErr::StepLimit | KErr::FailedPremise,
+            ) => {}
             Err(KErr::Abort) if self.steps > self.limit => {}
             _ if self.exhausted()? => return step_limit(),
             _ => {}
@@ -252,9 +259,12 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         // check the global boundary before interpreting a tentative result.
         // The ordinary finalizer still charges pending work and owns cleanup.
         match result {
-            Err(error @ (KErr::Resource(_) | KErr::LiteralArithmetic | KErr::StepLimit)) => {
-                Err(error)
-            }
+            Err(
+                error @ (KErr::Resource(_)
+                | KErr::LiteralArithmetic
+                | KErr::StepLimit
+                | KErr::FailedPremise),
+            ) => Err(error),
             Err(KErr::Abort) if self.steps > self.limit => Err(KErr::Abort),
             _ if self.exhausted()? => step_limit(),
             Err(KErr::Abort) => Ok(false),

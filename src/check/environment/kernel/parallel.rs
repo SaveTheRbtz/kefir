@@ -3,17 +3,106 @@
 //! application spines in its own graph. Only original syntax crosses threads.
 //!
 //! The plan selects occurrences to decompose. It cannot certify any of them.
-//! Each worker visits the same split nodes, in source argument order. An earlier
-//! argument's value suffices to instantiate the next domain. Its typing premise
-//! must still succeed on its owner before the joint result can be used. No
-//! partial judgment, generated level or graph escapes this attempt.
+//! Every lane traverses split occurrences in source order. Consumers
+//! can continue with an opaque suspension. Demanding its value waits
+//! for the earlier check, and a failed owner releases its waiters.
+//! Only a successful join can yield a positive result.
 
 use super::*;
 use crate::resource::Snapshot;
 use crate::resource::charged::{bytes, charged};
 
-type Handle<'s> = std::thread::ScopedJoinHandle<'s, Option<(Snapshot, bool)>>;
+type Handle<'s> = std::thread::ScopedJoinHandle<'s, (Snapshot, Option<bool>)>;
 charged! { Handle<'_> => 24, }
+
+// A milestone counts completed premises in SOURCE traversal order. An
+// earlier premise can never wait for a later one. No graph ID crosses
+// workers. A failure closes this owner's stream at its last success.
+#[derive(Default)]
+#[repr(align(64))]
+pub(super) struct Progress {
+    state: std::sync::Mutex<(u32, bool)>,
+    ready: std::sync::Condvar,
+}
+charged! { Progress => 64, }
+
+impl Progress {
+    fn publish(&self, n: u32) {
+        let mut state = self.state.lock().unwrap();
+        debug_assert!(n > state.0 && !state.1);
+        state.0 = n;
+        drop(state);
+        self.ready.notify_all();
+    }
+
+    fn close(&self) {
+        self.state.lock().unwrap().1 = true;
+        self.ready.notify_all();
+    }
+
+    fn wait(&self, n: u32) -> R<()> {
+        let state = self.state.lock().unwrap();
+        let state = self
+            .ready
+            .wait_while(state, |state| state.0 < n && !state.1)
+            .unwrap();
+        if state.0 < n {
+            Err(KErr::FailedPremise)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+// A failed worker, including a failure during setup, releases its readers.
+struct Publisher<'a>(&'a Progress);
+impl Drop for Publisher<'_> {
+    fn drop(&mut self) {
+        self.0.close();
+    }
+}
+
+impl Kernel<'_, '_, '_> {
+    #[inline(never)]
+    pub(super) fn force_premise(
+        &mut self,
+        v: u32,
+        e: ExprId,
+        env: u32,
+        owner: u32,
+        ticket: u32,
+    ) -> R<u32> {
+        let team = self.progress.ok_or(ResourceError::Invariant)?;
+        if owner == NONE {
+            self.steps_by(team.len() as u64)?;
+            for lane in team {
+                lane.wait(ticket)?;
+            }
+        } else {
+            self.step()?;
+            team[owner as usize].wait(ticket)?;
+        }
+        // The promise is private, never interned or entered in the memo.
+        // Evaluate the original source with this lane's own bindings.
+        self.enter()?;
+        let result = self.eval(e, env, 0);
+        self.leave();
+        let value = result?;
+        self.vals[v as usize] = Val::Ind(value);
+        Ok(value)
+    }
+}
+
+#[derive(Default)]
+struct Cost {
+    replay: usize,
+    hidden: usize,
+    sites: usize,
+}
+
+// Bits 1 and 2 mark the original visit and cuts, 4 and 8 the overlap
+// walk. A second visit uses 16. Only split binders can acquire this bit.
+const DISTRIBUTE: u8 = 32;
 
 struct Plan {
     first: u32,
@@ -23,6 +112,8 @@ struct Plan {
     multiple_cuts: bool,
     grain: usize,
     workers: usize,
+    // Only a rescue plan may distribute the binder premises.
+    resized: bool,
 }
 
 impl Plan {
@@ -51,7 +142,8 @@ impl Plan {
         else {
             return Some(false);
         };
-        if self.marks[i] != 0 {
+        let seen = if self.resized { 16 } else { 1 };
+        if self.marks[i] == seen || self.marks[i] == 2 {
             return Some(self.marks[i] == 2);
         }
         b.charge_work(1).ok()?;
@@ -67,8 +159,139 @@ impl Plan {
         if split && !child {
             self.multiple_cuts = self.first_cut.replace(e).is_some();
         }
-        self.marks[i] = if split { 2 } else { 1 };
+        self.marks[i] = if split { 2 } else { seen };
         Some(split)
+    }
+
+    // Never replace a positional plan. Only a complete no-cut pass reaches
+    // this retry, so no split bit survives into the second pass. Use another
+    // visit mark rather than clearing the interval or allocating a second map.
+    fn prepare(
+        &mut self,
+        root: ExprId,
+        exprs: &Expressions,
+        levels: &Levels,
+        b: &mut Budget,
+    ) -> Option<bool> {
+        if self.visit(root, exprs, levels, b)? {
+            self.select_team(root, exprs, levels, b)?;
+            return Some(true);
+        }
+        let reached = self.visited;
+        self.workers = self.workers.min(reached);
+        if self.workers < 2 {
+            return Some(false);
+        }
+        // Bound the extra pass by one visit, two overlap walks, one
+        // traversal of unvisited rows and a bounded walk of occurrences.
+        let work = (self.marks.len() as u64).checked_add(5 * reached as u64 + 1)?;
+        if !b.has_work_headroom(work) {
+            return Some(false);
+        }
+        self.resized = true;
+        self.grain = reached.div_ceil(self.workers);
+        self.visited = 0;
+        if !self.visit(root, exprs, levels, b)? || self.visited != reached {
+            return Some(false);
+        }
+        self.select_team(root, exprs, levels, b)?;
+        let mut cost = Cost::default();
+        if self.workers < 2 || !self.inspect(root, exprs, levels, b, &mut cost)? {
+            return Some(false);
+        }
+        // Every extra lane must have a fresh premise and enough distinct
+        // ignored syntax to cover its replay. This bounds structural visits,
+        // not the semantic cost of one head or conversion.
+        self.workers = self
+            .workers
+            .min(cost.sites)
+            .min(1 + cost.hidden / cost.replay.max(1));
+        Some(self.workers > 1)
+    }
+
+    // An interval gap alone says nothing about work. Count only syntax in
+    // split binder premises missed by the first walk. Each hidden row counts
+    // once, even across a diamond or at several binder occurrences.
+    fn hidden(
+        &mut self,
+        e: ExprId,
+        exprs: &Expressions,
+        levels: &Levels,
+        b: &mut Budget,
+    ) -> Option<usize> {
+        let Some(mark) = e
+            .slot()
+            .checked_sub(self.first)
+            .and_then(|i| self.marks.get_mut(i as usize))
+        else {
+            return Some(0);
+        };
+        if *mark != 0 {
+            return Some(0);
+        }
+        b.charge_work(1).ok()?;
+        *mark = 1;
+        let mut rows = 1;
+        let kind = exprs.get(e, b).ok()?.kind(exprs, levels, b).ok()?;
+        let mut count = |child| self.hidden(child, exprs, levels, b);
+        match kind {
+            ExprKind::Lambda(_, d, body, _)
+            | ExprKind::Pi(_, d, body, _)
+            | ExprKind::App(d, body) => {
+                rows += count(d)? + count(body)?;
+            }
+            ExprKind::Let(_, t, v, body, _) => rows += count(t)? + count(v)? + count(body)?,
+            ExprKind::Projection(_, _, child) | ExprKind::MData(_, child) => rows += count(child)?,
+            _ => {}
+        }
+        Some(rows)
+    }
+
+    // Part follows occurrences rather than distinct syntax. Count replicated
+    // binder extensions and flattened application edges before spawning.
+    // Abort once one lane would expand beyond the entire reachable DAG.
+    fn inspect(
+        &mut self,
+        e: ExprId,
+        exprs: &Expressions,
+        levels: &Levels,
+        b: &mut Budget,
+        cost: &mut Cost,
+    ) -> Option<bool> {
+        if !self.split(e) {
+            return Some(true);
+        }
+        let mut head = e;
+        loop {
+            b.charge_work(1).ok()?;
+            let row = exprs.get(head, b).ok()?;
+            if let Some((f, a)) = row.application_operands(b) {
+                cost.replay += 1;
+                if cost.replay > self.visited || !self.inspect(a, exprs, levels, b, cost)? {
+                    return Some(false);
+                }
+                head = f;
+                continue;
+            }
+            if head != e {
+                return Some(true);
+            }
+            let (body, fresh) = match row.kind(exprs, levels, b).ok()? {
+                ExprKind::Lambda(_, d, body, _) => (body, self.hidden(d, exprs, levels, b)?),
+                ExprKind::Let(_, _, _, body, _) => (body, 0),
+                _ => return Some(true),
+            };
+            cost.replay += 1;
+            if cost.replay > self.visited {
+                return Some(false);
+            }
+            cost.hidden += fresh;
+            if fresh > 1 {
+                self.marks[(e.slot() - self.first) as usize] |= DISTRIBUTE;
+                cost.sites += 1;
+            }
+            return self.inspect(body, exprs, levels, b, cost);
+        }
     }
 
     // A single cut can have a substantial independent sibling. Count rows
@@ -186,46 +409,109 @@ pub(in crate::check::environment) fn check_parts(
         first_cut: None,
         multiple_cuts: false,
         grain: len.div_ceil(workers),
+        resized: false,
         workers,
     };
+    // A positional scan reads each row once, then at most once per
+    // overlap side. Reserve room for these charges before planning.
+    if !b.has_storage_headroom(len.max(8) as u64) || !b.has_work_headroom(4 * len as u64 + 1) {
+        return Some(false);
+    }
     b.charge_work(len as u64).ok()?;
     b.grow_vec(&mut plan.marks, len).ok()?;
     plan.marks.resize(len, 0);
     let result = (|| {
-        if !plan.visit(body, syntax.2, syntax.1, b)? {
+        if !plan.prepare(body, syntax.2, syntax.1, b)? {
             return Some(false);
         }
-        plan.select_team(body, syntax.2, syntax.1, b)?;
         let workers = plan.workers;
         let handles_bytes = (workers as u64).checked_mul(bytes::<Handle<'_>>() as u64)?;
-        b.reserve(handles_bytes).ok()?;
+        let progress_bytes = (workers as u64).checked_mul(bytes::<Progress>() as u64)?;
+        let bookkeeping = handles_bytes.checked_add(progress_bytes)?;
+        // Every worker needs at least the immutable-prefix reader's bitmap.
+        let words = env.by_name.len().div_ceil(64).max(8) as u64;
+        let readers = words
+            .checked_mul(bytes::<std::sync::atomic::AtomicU64>() as u64)?
+            .checked_mul(workers as u64)?;
+        if !b.has_storage_headroom(bookkeeping.checked_add(readers)?)
+            || !b.has_work_headroom(workers as u64)
+        {
+            return Some(false);
+        }
+        b.reserve(bookkeeping).ok()?;
         let plan = &plan;
-        let joined = std::thread::scope(|s| {
+        let joined = (|| {
+            let mut progress = Vec::new();
+            progress.try_reserve_exact(workers).ok()?;
+            progress.resize_with(workers, Progress::default);
+            let progress = &progress[..];
             let mut handles = Vec::<Handle<'_>>::new();
             handles.try_reserve_exact(workers).ok()?;
-            for id in 0..workers {
-                let budget = b.worker_budget(workers as u64)?;
-                let lane = Part { plan, id };
-                handles.push(
-                    std::thread::Builder::new()
+            b.worker_budget(workers as u64)?;
+            std::thread::scope(|s| {
+                let mut handles = handles;
+                let mut complete = true;
+                for id in 0..workers {
+                    let mut budget = b
+                        .worker_budget(workers as u64)
+                        .expect("unchanged parent budget");
+                    let lane = Part {
+                        plan,
+                        id,
+                        next: 0,
+                        ticket: 0,
+                        progress,
+                    };
+                    let start = std::thread::Builder::new()
                         .stack_size(CHECK_STACK)
-                        .spawn_scoped(s, move || lane.run(env, request, scope, syntax, budget))
-                        .ok()?,
-                );
-            }
-            let mut peak = 0u64;
-            let mut complete = true;
-            for handle in handles {
-                let (snapshot, success) = handle.join().ok()??;
-                b.charge_work(snapshot.work_charged).ok()?;
-                peak = peak.checked_add(snapshot.peak_live_capacity_bytes)?;
-                complete &= success;
-            }
-            b.reserve(peak).ok()?;
-            b.release(peak).ok()?;
-            Some(complete)
-        });
-        b.release(handles_bytes).ok()?;
+                        .spawn_scoped(s, move || {
+                            let _publisher = Publisher(&progress[id]);
+                            let mut uncharged = 0;
+                            let outcome =
+                                lane.run(env, request, scope, syntax, &mut budget, &mut uncharged);
+                            let mut snapshot = budget.snapshot();
+                            if let Some(total) = snapshot.work_charged.checked_add(uncharged) {
+                                snapshot.work_charged = total;
+                                (snapshot, outcome)
+                            } else {
+                                (snapshot, None)
+                            }
+                        });
+                    match start {
+                        Ok(handle) => handles.push(handle),
+                        Err(_) => {
+                            for absent in &progress[id..] {
+                                absent.close();
+                            }
+                            complete = false;
+                            break;
+                        }
+                    }
+                }
+                let mut peak = Some(0u64);
+                let mut total = Some(0u64);
+                let mut valid = true;
+                for handle in handles {
+                    match handle.join() {
+                        Ok((snapshot, outcome)) => {
+                            total = total.and_then(|n| n.checked_add(snapshot.work_charged));
+                            peak =
+                                peak.and_then(|n| n.checked_add(snapshot.peak_live_capacity_bytes));
+                            valid &= outcome.is_some();
+                            complete &= outcome == Some(true);
+                        }
+                        Err(_) => valid = false,
+                    }
+                }
+                let charge = total.and_then(|work| b.charge_work(work).ok());
+                let peak = peak?;
+                b.reserve(peak).ok()?;
+                b.release(peak).ok()?;
+                charge?;
+                valid.then_some(complete)
+            })
+        })();
+        b.release(bookkeeping).ok()?;
         joined
     })();
     let allocation = plan.marks.capacity();
@@ -237,6 +523,9 @@ pub(in crate::check::environment) fn check_parts(
 struct Part<'a> {
     plan: &'a Plan,
     id: usize,
+    next: usize,
+    ticket: u32,
+    progress: &'a [Progress],
 }
 
 impl Environment<'_> {
@@ -275,13 +564,14 @@ impl Environment<'_> {
 
 impl Part<'_> {
     fn run(
-        &self,
+        mut self,
         env: &Environment,
         request: &Request<'_>,
         scope: &Scope<'_>,
         (names, source, exprs): (&Names, &Levels, &Expressions),
-        mut b: Budget,
-    ) -> Option<(Snapshot, bool)> {
+        b: &mut Budget,
+        uncharged: &mut u64,
+    ) -> Option<bool> {
         #[cfg(feature = "cache-stats")]
         let _flush = crate::cache_stats::Worker;
         let anchor = 0u8;
@@ -293,8 +583,9 @@ impl Part<'_> {
             .advance_original(scope.level_end, source, Some(&universes))
             .ok()?;
         levels.start_graph().ok()?;
-        let reader = env.part_reader(&mut b)?;
-        let mut k = Kernel::new_in(&reader, names, exprs, &mut levels, &mut b, scope, &mut lane);
+        let reader = env.part_reader(b)?;
+        let mut k = Kernel::new_in(&reader, names, exprs, &mut levels, b, scope, &mut lane);
+        k.progress = Some(self.progress);
         k.checked_at_review = Some(0);
         let body = request.value?;
         #[cfg(feature = "introspection")]
@@ -323,20 +614,31 @@ impl Part<'_> {
         let reserved = k.reserved;
         drop(k);
         let charge = b.charge_work(pending);
-        let cleanup = select_cleanup([
-            b.release(reserved),
-            levels.end_graph(&mut b),
-            reader.retire(&mut b),
-        ]);
+        let cleanup = select_cleanup([b.release(reserved), levels.end_graph(b), reader.retire(b)]);
+        if charge == Err(ResourceError::Work) {
+            // Do not lose the unflushed steps if the worker ran out of its
+            // local allowance. The parent admits the sum at the join.
+            *uncharged = pending;
+        }
         let ok = match finish_attempt(result, charge, cleanup, false) {
             Ok((ok, _)) => ok,
             Err(e) if e == ResourceError::Storage.into() => false,
+            Err(e) if e == ResourceError::Work.into() => false,
             Err(_) => return None,
         };
-        Some((b.snapshot(), ok))
+        Some(ok)
     }
 
-    fn check(&self, k: &mut Kernel<'_, '_, '_>, e: ExprId, ty: u32, env: u32) -> R<()> {
+    // Owners account for every argument, including an unsplit tail.
+    // An argument's ticket follows all tickets for its nested checks.
+    // Non-owners skip precisely those tail tickets. Their next occurrence
+    // must have the same number, even on a second visit to a shared row.
+    fn tick(&mut self) -> R<u32> {
+        self.ticket = self.ticket.checked_add(1).ok_or(KErr::Unsupported)?;
+        Ok(self.ticket)
+    }
+
+    fn check(&mut self, k: &mut Kernel<'_, '_, '_>, e: ExprId, ty: u32, env: u32) -> R<()> {
         let own = self.plan.owner(e) == self.id;
         if !self.plan.split(e) {
             return if own {
@@ -348,14 +650,37 @@ impl Part<'_> {
         k.enter()?;
         let result = (|| match k.exprs.get(e, k.b)?.kind(k.exprs, k.levels, k.b)? {
             ExprKind::Lambda(_, d, body, _) => {
-                let dt = k.infer(d, env, 0, true)?;
-                k.sort_of(dt)?;
-                let dv = k.eval(d, env, 0)?;
                 let pi = k.pi_like(ty)?;
-                let pd = k.binder_dom(pi)?;
-                if !k.defeq_types(dv, pd)? {
-                    return no();
+                let distribute =
+                    self.plan.marks[(e.slot() - self.plan.first) as usize] & DISTRIBUTE != 0;
+                let owner = self.next;
+                if distribute {
+                    self.next = (self.next + 1) % self.plan.workers;
                 }
+                let ticket = self.tick()?;
+                let dv = if !distribute || self.id == owner {
+                    let dt = k.infer(d, env, 0, true)?;
+                    k.sort_of(dt)?;
+                    let dv = k.eval(d, env, 0)?;
+                    let pd = k.binder_dom(pi)?;
+                    if !k.defeq_types(dv, pd)? {
+                        return no();
+                    }
+                    if distribute {
+                        self.progress[self.id].publish(ticket);
+                    }
+                    dv
+                } else {
+                    k.push_fresh(
+                        Val::Await {
+                            e: d,
+                            env,
+                            owner: owner as u32,
+                            ticket,
+                        },
+                        None,
+                    )?
+                };
                 let x = k.open_local(dv)?;
                 let r = (|| {
                     let cod = k.instantiate(pi, x)?;
@@ -384,33 +709,66 @@ impl Part<'_> {
     }
 
     fn application(
-        &self,
+        &mut self,
         k: &mut Kernel<'_, '_, '_>,
         mut head: ExprId,
         ty: u32,
         env: u32,
         own: bool,
     ) -> R<()> {
+        let owner = self.plan.owner(head) as u32;
         let mut args = k.scratch.pop().unwrap_or_default();
         args.clear();
         let r = (|| {
+            // A non-owner only needs the domains through its final split.
+            let mut last = None;
             while let Some((f, a)) = k.exprs.get(head, k.b)?.application_operands(k.b) {
+                if last.is_none() && self.plan.split(a) {
+                    last = Some(args.len());
+                }
                 k.step()?;
                 k.scratch_room(&mut args, 1)?;
                 args.push(a.slot());
                 head = f;
             }
+            if !own && last.is_none() {
+                self.skip(args.len())?;
+                return Ok(());
+            }
             let mut fty = k.infer(head, env, 0, true)?;
-            for &slot in args.iter().rev() {
+            for (i, &slot) in args.iter().enumerate().rev() {
                 let arg = ExprId::from_stored_original(slot);
                 let pi = k.pi_like(fty)?;
-                let dom = k.binder_dom(pi)?;
-                if self.plan.split(arg) {
-                    self.check(k, arg, dom, env)?;
-                } else if own {
-                    k.check_expr(arg, dom, env)?;
+                let split = self.plan.split(arg);
+                if split || own {
+                    let dom = k.binder_dom(pi)?;
+                    if split {
+                        self.check(k, arg, dom, env)?;
+                    } else {
+                        k.check_expr(arg, dom, env)?;
+                    }
                 }
-                let val = k.thunk(arg, env, 0)?;
+                let ticket = self.tick()?;
+                if split || (own && last.is_some_and(|last| i > last)) {
+                    self.progress[self.id].publish(ticket);
+                }
+                if !own && last == Some(i) {
+                    self.skip(i)?;
+                    return Ok(());
+                }
+                let val = if own && !split {
+                    k.thunk(arg, env, 0)?
+                } else {
+                    k.push_fresh(
+                        Val::Await {
+                            e: arg,
+                            env,
+                            owner: if split { NONE } else { owner },
+                            ticket,
+                        },
+                        None,
+                    )?
+                };
                 fty = k.instantiate(pi, val)?;
             }
             if own && !k.defeq_types(fty, ty)? {
@@ -420,7 +778,16 @@ impl Part<'_> {
         })();
         k.scratch_finish(r, [args])
     }
+
+    fn skip(&mut self, count: usize) -> R<()> {
+        self.ticket = self
+            .ticket
+            .checked_add(u32::try_from(count).map_err(|_| KErr::Unsupported)?)
+            .ok_or(KErr::Unsupported)?;
+        Ok(())
+    }
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -573,6 +940,7 @@ mod tests {
                 first_cut: None,
                 multiple_cuts: false,
                 grain: 8,
+                resized: false,
                 workers: available,
             };
             assert_eq!(plan.visit(root, &exprs, &levels, &mut b), Some(true));
@@ -602,5 +970,217 @@ mod tests {
                 }
             }
         }
+    }
+
+    // The application owner needs both f and g. Their domains go to
+    // consecutive owners, so it must consume another worker's premise.
+    fn rescued_telescope(fault: &str, workers: usize) -> Snapshot {
+        let mut b = Budget::new();
+        let names = Names::new(&mut b).unwrap();
+        let mut levels = Levels::new(&mut b).unwrap();
+        let one = levels
+            .append(LevelKind::Succ(LevelId::ZERO), &names, &mut b)
+            .unwrap();
+        let mut exprs = Expressions::default();
+        let n = NameId::ANONYMOUS;
+        let mut push = |kind| exprs.append(kind, &levels, &names, &mut b).unwrap();
+        let prop = push(Sort(LevelId::ZERO));
+        let type1 = push(Sort(one));
+        let [a, p, q, r, s] = [0, 1, 2, 3, 4].map(|i| push(Bound(i)));
+        // P : Prop, p : P, f : P → P, g : P → P → P ⊢ P
+        let fty = push(Pi(n, p, q, Explicit));
+        let inner = push(Pi(n, r, s, Explicit));
+        let gty = push(Pi(n, q, inner, Explicit));
+        let unary = push(Pi(n, q, r, Explicit));
+        let ty = [gty, fty, a, prop]
+            .into_iter()
+            .fold(r, |body, d| push(Pi(n, d, body, Explicit)));
+        // Widen the interval without adding work to the reachable DAG.
+        for _ in 0..64 {
+            push(Bound(0));
+        }
+        // Each annotation has private syntax hidden from the spine walk.
+        // A valid annotation reduces to the declared domain. Replace the
+        // first with a malformed type or make the last one well formed but
+        // unequal to the declared binary function type.
+        let mut domains = [prop, a, fty, gty];
+        if fault == "early" {
+            domains[0] = type1;
+        }
+        if fault == "late" {
+            domains[3] = unary;
+        }
+        for (d, sort) in domains.iter_mut().zip([type1, prop, prop, prop]) {
+            for _ in 0..8 {
+                *d = push(Let(n, sort, *d, a, false));
+            }
+        }
+        // let x : P := p in g (f x) (f x)
+        let fx = push(App(q, if fault == "shared" { p } else { a }));
+        let left = push(App(p, fx));
+        let application = push(App(left, fx));
+        let body = push(Let(
+            n,
+            r,
+            if fault == "let" { p } else { q },
+            application,
+            false,
+        ));
+        let mut value = body;
+        let mut lambdas = [body; 4];
+        for (slot, d) in lambdas.iter_mut().zip(domains.into_iter().rev()) {
+            value = push(Lambda(n, d, value, Explicit));
+            *slot = value;
+        }
+
+        let first = ty.slot() + 1;
+        let len = (value.slot() - first + 1) as usize;
+        let mut plan = Plan {
+            first,
+            marks: vec![0; len],
+            visited: 0,
+            first_cut: None,
+            multiple_cuts: false,
+            grain: len.div_ceil(workers),
+            resized: false,
+            workers,
+        };
+        assert_eq!(plan.prepare(value, &exprs, &levels, &mut b), Some(true));
+        assert!(plan.resized);
+        assert_eq!(plan.workers, workers);
+        for e in lambdas {
+            assert!(plan.split(e));
+            assert_ne!(plan.marks[(e.slot() - first) as usize] & DISTRIBUTE, 0);
+        }
+        assert!(!plan.split(fx));
+
+        let req = Request {
+            kind: Kind::Theorem,
+            name: n,
+            parameters: &[],
+            ty,
+            value: Some(value),
+            all: &[n],
+            safety: Safety::Safe,
+            hint: None,
+        };
+        let scope = Scope {
+            formation: None,
+            parameters: &[],
+            before: 0,
+            mode: Mode::Safe,
+            expression_end: exprs.len(),
+            level_end: levels.len(),
+        };
+        let before = b.snapshot();
+        let answer = check_parts(
+            &Environment::default(),
+            &req,
+            &scope,
+            (&names, &levels, &exprs),
+            0,
+            workers,
+            &mut b,
+        );
+        assert_eq!(
+            answer,
+            Some(fault.is_empty()),
+            "fault={fault} workers={workers}"
+        );
+        let after = b.snapshot();
+        assert_eq!(before.live_capacity_bytes, after.live_capacity_bytes);
+        assert!(before.work_charged < after.work_charged);
+        after
+    }
+
+    #[test]
+    fn resized_team_requires_every_domain_and_shared_argument() {
+        for workers in [2, 4] {
+            for fault in ["", "early", "late", "let", "shared"] {
+                let first = rescued_telescope(fault, workers);
+                assert_eq!(
+                    first,
+                    rescued_telescope(fault, workers),
+                    "fault={fault} workers={workers}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn closing_a_publisher_wakes_waiters_without_granting_the_missing_ticket() {
+        let gate = Progress::default();
+        std::thread::scope(|s| {
+            let reader = s.spawn(|| {
+                gate.wait(2).unwrap();
+                assert!(matches!(gate.wait(3), Err(KErr::FailedPremise)));
+            });
+            let publisher = Publisher(&gate);
+            gate.publish(2);
+            drop(publisher);
+            reader.join().unwrap();
+        });
+        assert!(gate.wait(1).is_ok());
+        assert!(gate.wait(3).is_err());
+    }
+
+    #[test]
+    fn a_missing_publisher_never_grants_an_argument_or_its_value() {
+        let mut b = Budget::new();
+        let names = Names::new(&mut b).unwrap();
+        let mut levels = Levels::new(&mut b).unwrap();
+        let mut exprs = Expressions::default();
+        let e = exprs
+            .append(Sort(LevelId::ZERO), &levels, &names, &mut b)
+            .unwrap();
+        let scope = Scope {
+            formation: None,
+            parameters: &[],
+            before: 0,
+            mode: Mode::Safe,
+            expression_end: exprs.len(),
+            level_end: levels.len(),
+        };
+        let env = Environment::default();
+        let mut lane = Lane::default();
+        let team = [Progress::default(), Progress::default()];
+        let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+        k.init().unwrap();
+        k.progress = Some(&team);
+        team[0].publish(2);
+        team[1].publish(1);
+        team[1].close();
+        let pending = k
+            .push_fresh(
+                Val::Await {
+                    e,
+                    env: 0,
+                    owner: NONE,
+                    ticket: 2,
+                },
+                None,
+            )
+            .unwrap();
+        let before = k.vals.len();
+        assert!(matches!(k.force(pending), Err(KErr::FailedPremise)));
+        assert_eq!(k.vals.len(), before);
+        assert!(matches!(k.vals[pending as usize], Val::Await { .. }));
+        let passed = k
+            .push_fresh(
+                Val::Await {
+                    e,
+                    env: 0,
+                    owner: 1,
+                    ticket: 1,
+                },
+                None,
+            )
+            .unwrap();
+        k.mark_let(passed).unwrap();
+        assert!(k.let_bit(2 * u64::from(passed)));
+        let forced = k.force(passed).unwrap();
+        assert!(matches!(k.vals[forced as usize], Val::Sort(_)));
+        assert_eq!(k.force(passed).unwrap(), forced);
+        assert!(k.let_bit(2 * u64::from(passed)));
     }
 }

@@ -23,7 +23,10 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     }
     /// Mark a let-bound value that may still need reduction.
     pub(super) fn mark_let(&mut self, v: u32) -> R<()> {
-        if matches!(self.vals[v as usize], Val::Delayed { .. } | Val::Ind(_)) {
+        if matches!(
+            self.vals[v as usize],
+            Val::Delayed { .. } | Val::Await { .. } | Val::Ind(_)
+        ) {
             self.set_let_bit(2 * u64::from(v))?;
         }
         Ok(())
@@ -52,8 +55,10 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             return Ok(true);
         }
         // Already reduced by another route: folding costs nothing more.
-        if !matches!(self.vals[w as usize], Val::Delayed { .. })
-            && self.meta[w as usize].whnf != NONE
+        if !matches!(
+            self.vals[w as usize],
+            Val::Delayed { .. } | Val::Await { .. }
+        ) && self.meta[w as usize].whnf != NONE
         {
             return Ok(true);
         }
@@ -139,7 +144,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                     }
                     continue;
                 }
-                Val::Delayed { e, env, .. } => {
+                Val::Await { e, env, .. } | Val::Delayed { e, env, .. } => {
                     let node = self.exprs.get(e, self.b)?;
                     if node.has_free() {
                         return Ok(false);

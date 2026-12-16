@@ -1340,7 +1340,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                         stack.push(t);
                         continue;
                     }
-                    Val::Delayed { e, env, .. } => {
+                    Val::Await { e, env, .. } | Val::Delayed { e, env, .. } => {
                         (env, self.exprs.get(e, self.b)?.loose_range(), 0)
                     }
                     Val::Lam(c) | Val::Pi(c) | Val::LamTy(c) => {

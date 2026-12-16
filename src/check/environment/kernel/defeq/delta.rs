@@ -211,7 +211,12 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         self.restore_bounds(saved);
         self.binders.truncate(depth);
         match result {
-            Err(e @ (KErr::Resource(_) | KErr::LiteralArithmetic | KErr::StepLimit)) => Err(e),
+            Err(
+                e @ (KErr::Resource(_)
+                | KErr::LiteralArithmetic
+                | KErr::StepLimit
+                | KErr::FailedPremise),
+            ) => Err(e),
             Err(KErr::Abort) if self.steps > self.limit => Err(KErr::Abort),
             _ if self.exhausted()? => step_limit(),
             Err(KErr::Unsupported | KErr::Abort) => Ok(None),
@@ -326,7 +331,12 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             // Preserve detected exhaustion and mandatory failures before the
             // existing post-probe boundary check; neither permits a verdict.
             match &result {
-                Err(KErr::Resource(_) | KErr::LiteralArithmetic | KErr::StepLimit) => {}
+                Err(
+                    KErr::Resource(_)
+                    | KErr::LiteralArithmetic
+                    | KErr::StepLimit
+                    | KErr::FailedPremise,
+                ) => {}
                 Err(KErr::Abort) if self.steps > self.limit => {}
                 _ if self.exhausted()? => return step_limit(),
                 _ => {}

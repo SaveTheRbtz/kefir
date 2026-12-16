@@ -1363,6 +1363,7 @@ impl Kernel<'_, '_, '_> {
                     Some(x) => Self::read_node(rb, TNode::Proj { x, idx, sci })?,
                 },
                 Val::Nat(_) | Val::Sort(_) | Val::Str(_) => Some(TRef::Closed(v)),
+                Val::Await { .. } => None,
                 Val::Ind(_) => return Err(ResourceError::Invariant.into()),
             }
         };

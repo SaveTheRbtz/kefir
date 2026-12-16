@@ -239,6 +239,8 @@ const FORMATION_CONTEXT_KEY_MIN_STEPS: u64 = 1 << 20;
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum KErr {
     Unsupported,
+    /// A different part closed without validating a required premise.
+    FailedPremise,
     /// Exhaustion detected at an existing global step guard.
     StepLimit,
     LiteralArithmetic,
@@ -407,6 +409,14 @@ enum Val {
         e: ExprId,
         env: u32,
         li: u32,
+    },
+    /// A private split-check suspension. It cannot be evaluated until
+    /// the corresponding occurrence has passed its assigned check.
+    Await {
+        e: ExprId,
+        env: u32,
+        owner: u32,
+        ticket: u32,
     },
     /// Forced thunk: same meaning as the target value.
     Ind(u32),
@@ -843,6 +853,7 @@ pub(crate) struct Kernel<'e, 'w, 'rows> {
     steps: u64,
     deadline: u64,
     checked_at_review: Option<usize>,
+    progress: Option<&'w [parallel::Progress]>,
     charged: u64,
     reserved: u64,
     /// Cached min(bounds.total, bounds.arguments + span_work), saturated.
@@ -1016,6 +1027,7 @@ impl<'e, 'w, 'rows> Kernel<'e, 'w, 'rows> {
             steps: 0,
             deadline: MAX_STEPS,
             checked_at_review: None,
+            progress: None,
             charged: 0,
             reserved: 0,
             limit: u64::MAX,
