@@ -534,6 +534,50 @@ stopped at 4,875.84 s. It has no confidence interval and does not
 replace the two-hour result. Times in the retry logs start at worker
 startup. The process plot starts at the first sample about 0.97 s later.
 
+### Do faster long walks shorten a full check?
+
+Deep lookup dominated two sampling windows of the long GRH retry. We tried
+three ways to carry information from one lookup to the next. The
+[saved path](#can-we-save-the-work-of-reading-bindings) keeps exact
+ancestors from a single walk. The second variant records an arithmetic
+progression only after verifying each edge in the run. The third uses a
+cheaper proof. Each nonzero parent is older than its child. If a chain
+of 64 edges ends at a nonzero node with ID exactly 64 smaller than the
+start, every edge on that chain subtracts one. A zero endpoint cannot
+certify a run because zero is its own parent.
+
+| Experiment | Control | Deep instructions | Branching instructions | Arena instructions | Arena time |
+| --- | --- | ---: | ---: | ---: | ---: |
+| [Saved path](evidence/grh-ascent-receipts.csv) | `808f51c` | [−8.766 [−8.766, −8.766]%](evidence/grh-ascent-deep.csv) | −19.355 [−19.355, −19.354]% | −0.002 [−0.003, −0.001]% | −1.772 [−9.576, +6.705]% |
+| [Measured stride](evidence/grh-affine-receipts.csv) | `808f51c` | [−77.423 [−77.424, −77.423]%](evidence/grh-affine-deep.csv) | +62.063 [+62.062, +62.063]% | +0.222 [+0.221, +0.222]% | +2.337 [−2.640, +7.569]% |
+| [Consecutive IDs](evidence/grh-unit32-receipts.csv) | `2e16403` | [−77.445 [−77.446, −77.445]%](evidence/grh-unit32-deep.csv) | −88.557 [−88.557, −88.557]% | +0.059 [+0.059, +0.060]% | +0.395 [−5.678, +6.858]% |
+
+Each Intel result is a paired percentage change with a 95% Student
+interval on log ratios. For the deep case build 24,576 applications
+under 32,768 binders, changing the requested position each time. The
+branching case uses 18,432 applications and adds a lambda every eighth
+application. Each uses four native PGO pairs under perf. Arena uses
+four counter pairs and four independent wall-time pairs. All 278 fresh
+reports matched, including charged work and managed capacity.
+
+**The best synthetic shortcut added work on GRH.** Recheck declaration
+832,214 with its 66,674 dependencies on Zen 3. In [four fresh
+pairs](evidence/grh-consecutive-832214.csv), consecutive IDs increased
+instructions from 228.419 ± 0.058 to 230.881 ± 0.033 billion
+(+1.08% [1.06%, 1.10%]). Time changed from 39.80 ± 0.25 to 39.90 ±
+0.58 seconds (+0.25% [−0.64%, +1.15%]). Peak working set changed
++0.01% [−0.11%, +0.14%]. These optimized MSVC builds used the 96 GiB
+profile and checked the same declarations with identical charges.
+
+A partial shortcut can also spoil an existing hit. Try 64 steps from
+IDs 128, 400 and 191 in that order on a chain where each parent is one
+ID lower. Their directory slots are distinct. The latest run covers 127
+through 191. Starting again at 128, the stride variant takes the one
+known edge down to 127. The remaining 63 steps no longer qualify for
+the cached jump from 128. This counterexample shows how a shortcut can
+add work. The measurements do not identify how often this happened on
+GRH. None of these variants replaced the existing walker.
+
 ### Which array actually grew?
 
 **A shorter link let one difficult declaration finish.** On Zen 3 we
