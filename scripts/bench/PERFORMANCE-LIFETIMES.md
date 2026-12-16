@@ -451,3 +451,64 @@ O uses one word. One reserved value says that only the delta-free computation ha
 | Std | 3,777,229,566 → 3,687,472,446 | +0.364% [+0.363, +0.366] | +3.42% [−7.30, +15.39] |
 
 The smaller representation saved another 64 and 85.6 MiB respectively. Both workloads retired more instructions and neither resolved a change in elapsed time. Keep N for the sharing trials. Consider O again if independent large proofs show a need for that extra space.
+
+### Does placing both heads in the value row help?
+
+**The combined row reduced managed memory.** Mathlib's maximum charge fell
+from 5.479 to 5.342 GiB. The other 52 [changed peaks](evidence/heads-packed-ledger.csv)
+also fell. For 225 exports both accounting fields stayed the same.
+The interval on the peak resident set across concurrent checkers still
+allows a change in either direction.
+
+The evaluator at `808f51c` stores each 20-byte value separately from
+two four-byte head IDs. The experiment combines all three in 24 bytes. A reserved
+ID records completion of the delta-free computation. A full head ID
+also implies that the delta-free computation finished. When that
+computation changes a projection or constant, keep its result in the
+variant payload. The reduction of a recursor or quotient and the
+unfolding of a definition can use the same word since the kinds are
+disjoint. Never include cached results in value equality.
+
+In a [separate census](evidence/heads-packed-states.csv) of Init and Std,
+10,163,965 of 11,028,382 successful delta-free computations kept the
+same head. Of 4,496,162 cache hits, 83,677 returned a different head.
+Both heads still matter. Among completed full computations after a
+change, 130,923 differed from both the input and the delta-free head.
+
+| Fresh Arena | Control | Combined row | Paired change, % [95% CI] |
+| --- | ---: | ---: | ---: |
+| Elapsed (s) | 133.651 ± 3.895 | 135.254 ± 4.636 | +1.195 [-3.170, +5.756] |
+| Checker CPU (s) | 961.440 ± 7.503 | 959.763 ± 12.434 | -0.176 [-2.110, +1.797] |
+| Peak RSS (GiB) | 8.764 ± 0.389 | 8.787 ± 0.328 | +0.271 [-4.835, +5.651] |
+| Median RSS (GiB) | 5.970 ± 0.143 | 6.138 ± 0.098 | +2.820 [-1.042, +6.833] |
+| User instructions (G) | 1534.510 ± 0.009 | 1530.887 ± 0.006 | -0.236 [-0.237, -0.235] |
+| L2 line fills (G) | 54.777 ± 0.499 | 53.958 ± 0.308 | -1.494 [-2.800, -0.170] |
+| Branch misses (G) | 11.803 ± 0.019 | 11.820 ± 0.024 | +0.137 [-0.227, +0.503] |
+
+[Four pairs](evidence/heads-packed-receipts.csv) per series, on the Intel
+i5-10210U with eight logical CPUs and automatic workers. Native O3,
+synthetic PGO, fat LTO and mimalloc. A is the control. Each pass checked all
+278 exports afresh and matched all 162 accepts and 116 rejects. Direct
+runs used BA, AB, AB, BA and separate counter runs AB, BA, BA, AB.
+Means ± 95% Student intervals and paired changes on log ratios.
+On Init plus Std under counters, time changed +1.146 [-6.606, +9.542]%, user
+instructions -0.279 [-0.283, -0.275]% and the larger process peak
+-4.983 [-6.917, -3.008]%.
+
+**Why did the work count change on five exports?** The decision to keep a
+graph for the next declaration uses its estimated size. Keep the combined
+row and add back four bytes per capacity slot and one 24-byte vector
+header *only to this estimate*. The [five work counts](evidence/heads-packed-retention.csv)
+all returned to their original values, while the smaller storage charges
+remained. These single reruns test a deterministic decision. Keep the current
+layout until the resident memory or timing benefit is clear.
+
+**Check the overlap.** Every 100 ms, sum RSS for the live checkers.
+[Peak times](evidence/heads-packed-overlap.csv) overlap Mathlib and different
+neighbors. This sum can double-count shared pages and miss short peaks.
+For the last two blocks of each series, [per-process readings](evidence/heads-packed-child.csv)
+show who contributed to the peak and each observed Linux high-water mark.
+The [two Proofiler recordings](evidence/heads-packed-traces.csv) show
+35.74 and 35.59 CPU-seconds of insufficient runnable work before CSLib's
+first worker. Mathlib's first worker ran at 34.85 and 34.74 s. These are
+single diagnostic observations. The row change leaves this gap in place.
