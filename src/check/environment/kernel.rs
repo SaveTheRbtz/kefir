@@ -154,7 +154,7 @@ const _: () = assert!(LOSSY_CAP <= 1 << SEQUENCE_BITS);
 #[derive(Default)]
 struct Exact {
     slots: Vec<u32>,
-    entries: Vec<MemoSlot>,
+    entries: MemoRows,
     leaves: LeafTable,
 }
 /// Sorts and constants have no bound arguments. Their keys fit beside
@@ -171,6 +171,13 @@ type MemoKey = (u32, u32, u32, u32, u32);
 struct MemoSlot {
     key: [u32; 4],
     val: u32,
+}
+/// The first full dense table keeps its rows when the directory doubles.
+/// Each part owns a contiguous range of insertion IDs.
+#[derive(Default)]
+struct MemoRows {
+    first: Vec<MemoSlot>,
+    overflow: Vec<MemoSlot>,
 }
 /// A source hit always names a published value. A miss owns its
 /// encoded key until the caller can publish the completed evaluation.

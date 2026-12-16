@@ -432,6 +432,79 @@ impl LeafTable {
         Ok(())
     }
 }
+
+impl MemoRows {
+    // Keep the first dense allocation for the lifetime of this table.
+    // Even while split_groups borrows spare rows, the first part must
+    // fill before the second can hold any entries.
+    const FIRST: usize = Exact::grow_at(MEMO_DENSE);
+
+    #[inline(always)]
+    fn len(&self) -> usize {
+        self.first.len() + self.overflow.len()
+    }
+    #[inline]
+    fn capacity(&self) -> usize {
+        self.first.capacity() + self.overflow.capacity()
+    }
+    fn ensure(&mut self, n: usize) -> R<()> {
+        debug_assert!(n >= self.len());
+        // Once the first vector can hold the first dense table it
+        // cannot grow again. Use any spare capacity it actually got.
+        self.first
+            .try_reserve_exact(Self::FIRST.min(n).saturating_sub(self.first.len()))
+            .map_err(|_| alloc_failed())?;
+        let first = self.first.capacity();
+        if n > first {
+            self.overflow
+                .try_reserve_exact(n - first - self.overflow.len())
+                .map_err(|_| alloc_failed())?;
+        }
+        Ok(())
+    }
+    #[inline]
+    fn clear(&mut self) {
+        self.overflow.clear();
+        self.first.clear();
+    }
+    #[inline(always)]
+    fn push(&mut self, value: MemoSlot) {
+        if self.first.len() < self.first.capacity() {
+            self.first.push(value)
+        } else {
+            self.overflow.push(value)
+        }
+    }
+    fn pop(&mut self) -> Option<MemoSlot> {
+        self.overflow.pop().or_else(|| self.first.pop())
+    }
+    #[cfg(test)]
+    fn iter(&self) -> impl Iterator<Item = &MemoSlot> {
+        self.first.iter().chain(self.overflow.iter())
+    }
+}
+impl std::ops::Index<usize> for MemoRows {
+    type Output = MemoSlot;
+    #[inline(always)]
+    fn index(&self, i: usize) -> &MemoSlot {
+        if i < self.first.len() {
+            &self.first[i]
+        } else {
+            &self.overflow[i - self.first.len()]
+        }
+    }
+}
+impl std::ops::IndexMut<usize> for MemoRows {
+    #[inline(always)]
+    fn index_mut(&mut self, i: usize) -> &mut MemoSlot {
+        if i < self.first.len() {
+            &mut self.first[i]
+        } else {
+            &mut self.overflow[i - self.first.len()]
+        }
+    }
+}
+
 impl Resettable for Exact {
     /// Forget the previous attempt in constant time. Growth initializes
     /// each bucket before it can be probed again.
@@ -455,7 +528,7 @@ impl Exact {
     /// Double at half load, or three quarters from `MEMO_DENSE` onward,
     /// so a vacancy remains for migration and probing.
     #[inline]
-    fn grow_at(size: usize) -> usize {
+    const fn grow_at(size: usize) -> usize {
         if size >= MEMO_DENSE {
             size / 4 * 3
         } else {
@@ -686,19 +759,23 @@ impl Exact {
         } else if self.entries.len() >= Self::grow_at(self.slots.len()) {
             let old_size = self.slots.len();
             let grown = old_size.checked_mul(2).ok_or(ResourceError::Counter)?;
-            let new_bytes = grown
+            // SLOT is exactly one MemoSlot. Once the first part is
+            // full, it stays in place and remains charged. Only the
+            // directory and the later rows can need replacements.
+            let keep = if old_size >= MEMO_DENSE {
+                MemoRows::FIRST
+            } else {
+                0
+            };
+            let new_bytes = (grown - keep)
                 .checked_mul(Self::SLOT)
                 .ok_or(ResourceError::Counter)?;
-            let old_bytes = old_size
+            let old_bytes = (old_size - keep)
                 .checked_mul(Self::SLOT)
                 .ok_or(ResourceError::Counter)?;
-            // The old logical buffer stays charged while physical backing
-            // grows and entries migrate. A failed allocation leaves the
-            // successful reservation with the attempt owner for retirement.
+            // Reserve before either allocation. On failure the attempt
+            // owner retires every successful reservation.
             charge_bytes(b, reserved, new_bytes)?;
-            // Physical growth only. Logical admission reserves both
-            // buffers above and retires the old logical charge below,
-            // independent of allocator reuse.
             self.grow_to(grown)?;
             let old_bytes = u64::try_from(old_bytes).map_err(|_| ResourceError::Counter)?;
             let remaining = reserved
@@ -781,9 +858,7 @@ impl Exact {
             return Err(ResourceError::Storage.into());
         }
         let mask = (size - 1) as u32;
-        self.entries
-            .try_reserve_exact(Self::grow_at(size) - self.entries.len())
-            .map_err(|_| alloc_failed())?;
+        self.entries.ensure(Self::grow_at(size))?;
         self.slots
             .try_reserve_exact(size - self.slots.len())
             .map_err(|_| alloc_failed())?;
@@ -1022,6 +1097,43 @@ mod evaluation_tests {
             assert!(miss(&memo, key(i)).is_some());
             assert!(matches!(memo.probe(&key(i + count)), MemoProbe::Hit(v) if v == i + count));
         }
+    }
+
+    #[test]
+    fn dense_growth_keeps_the_first_rows_and_their_charge() {
+        let mut memo = Exact::default();
+        let mut budget = Budget::new();
+        let mut reserved = 0;
+        let key = |i: usize| (i as u32, 0, 0, 0, 0);
+        let edge = MemoRows::FIRST;
+        for i in 0..edge {
+            let slot = miss(&memo, key(i));
+            memo.insert_probed(i as u32, slot, &mut budget, &mut reserved)
+                .unwrap();
+        }
+        assert_eq!(memo.slots.len(), MEMO_DENSE);
+        let first = memo.entries.first.as_ptr();
+        let retained = (edge * size_of::<MemoSlot>()) as u64;
+        let old = reserved;
+        let slot = miss(&memo, key(edge));
+        memo.insert_probed(edge as u32, slot, &mut budget, &mut reserved)
+            .unwrap();
+        assert_eq!(memo.entries.first.as_ptr(), first);
+        assert_eq!(
+            memo.entries.overflow.len(),
+            (edge + 1).saturating_sub(memo.entries.first.capacity())
+        );
+        assert_eq!(reserved, 2 * old);
+        assert_eq!(
+            budget.snapshot().peak_live_capacity_bytes,
+            old + reserved - retained
+        );
+        for i in [0, edge - 1, edge] {
+            assert!(matches!(memo.probe(&key(i)), MemoProbe::Hit(v) if v == i as u32));
+        }
+        memo.reset_table();
+        assert_eq!(memo.entries.len(), 0);
+        assert!(memo.entries.overflow.is_empty());
     }
 
     #[test]
