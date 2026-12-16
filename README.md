@@ -17,7 +17,7 @@ Ryzen 9 5900X on Windows, PGO and fat LTO. GRH runs on the branch only. Other wo
 | Workload | Revision | Result | Runs | Wall (s) | Instructions (T) | Peak (GiB) | Median (GiB) |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | Arena | 1f97d53 | 278/278 | 4 | 302.8 ± 7.3 | 3.686 ± 0.002 | 2.58 ± 0.04 | 1.47 ± 0.01 |
-| Arena | 0d6f6db | 278/278 | 4 | 44.3 ± 0.8 | 1.911 ± 0.002 | 9.33 ± 0.34 | 5.54 ± 0.38 |
+| Arena | 808f51c | 278/278 | 4 | 38.7 ± 0.3 | 1.796 ± 0.001 | 8.58 ± 0.53 | 5.03 ± 0.24 |
 | NS | 1f97d53 | accept | 4 | 343.8 ± 5.1 | 2.203 ± 0.002 | 2.42 ± <0.01 | 1.32 ± 0.01 |
 | NS | 808f51c | accept | 4 | 31.5 ± 0.6 | 1.041 ± <0.001 | 7.94 ± 0.02 | 4.05 ± 0.09 |
 | GRH | 0d6f6db | timeout | 0 | ≥7,201 | — | — | — |
