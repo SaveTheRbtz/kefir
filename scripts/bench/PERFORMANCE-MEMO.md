@@ -397,6 +397,134 @@ Split each timeline at the first worker, first Mathlib worker and last Mathlib w
 
 The timed builds used Rust 1.95, native O3, one codegen unit, fat LTO, synthetic PGO, mimalloc and automatic workers. Their binaries contained no LLVM training counters. The counter runs used `instructions:u,l2_lines_in.all:u,branch-misses:u` with 100% minimum coverage on Arena. Means use 95% Student intervals. Brackets are 95% Student intervals on paired log ratios converted to percentage changes. They describe repeatability on this host. L2 fills count cache traffic. They do not measure DRAM bandwidth.
 
+## When can a constant skip universe substitution?
+
+For a declaration with formals `[u, v]`, opening its type at `[u, v]` can reuse
+the original expression. Opening it at `[v, u]` usually cannot. Kefir checks
+the order and requires each actual to be the unique decoded handle for that
+formal. A second handle with an equal name disables reuse. Private contexts
+and levels that can require an `imax` rebuild keep the general evaluator.
+Only [template evaluation](../../src/check/environment/kernel/constants.rs)
+drops the identity mapping. A constant and its cache keys keep the actuals.
+
+### Intel Arena
+
+[Paired runs](evidence/memo-universe.csv) · [Changed charges](evidence/memo-universe-charges.csv) · [CSLib worker peaks](evidence/memo-universe-peaks.csv)
+
+| All 278 exports | Control | Skip identities | Change in % [95% CI] |
+| --- | ---: | ---: | ---: |
+| Elapsed (s) | 133.348 ± 2.515 | 132.324 ± 1.208 | -0.764 [-2.441, +0.942] |
+| CPU (s) | 984.584 ± 3.544 | 975.065 ± 1.327 | -0.967 [-1.420, -0.512] |
+| Peak RSS (GiB) | 8.999 ± 0.237 | 9.051 ± 0.365 | +0.556 [-3.691, +4.991] |
+| Median RSS (GiB) | 6.199 ± 0.232 | 6.171 ± 0.030 | -0.429 [-3.828, +3.090] |
+| User instructions (G) | 1569.353 ± 0.008 | 1549.805 ± 0.014 | -1.246 [-1.246, -1.245] |
+| L2 fills (G) | 54.230 ± 0.369 | 54.030 ± 0.265 | -0.369 [-0.897, +0.162] |
+| Branch misses (G) | 12.973 ± 0.027 | 12.856 ± 0.026 | -0.904 [-1.049, -0.758] |
+
+All 16 fresh runs produced 162 accepts and 116 rejections. **CPU time and
+retired instructions fell.** The elapsed time interval includes zero.
+The first four rows use R without perf wrappers. The counter
+rows use an earlier build with identical production source apart from
+comments. The two optimized builds I and R gave exactly the same work
+and capacity charges for each export.
+
+A is `c848d5a`. I is the initial optimization. R (`38ead74`) adds
+regression tests and comments. Each series ran four pairs, with the
+control first in pairs one and four. Both local series check Init and Std
+separately. The Intel i5-10210U used eight logical CPUs, native O3, synthetic PGO,
+fat LTO and mimalloc. Means have 95% Student intervals. Compute the
+paired interval on log ratios with [variation.py](variation.py). Sum RSS
+across live checkers every 100 ms before taking each run's peak and median.
+The remaining busy CPU time on the host includes the harness. No time has
+been subtracted.
+
+In [one Proofiler capture per image](evidence/memo-universe-traces.csv),
+`source_miss` still accounted for 10,246 of 42,340 worker samples on I,
+compared with 10,662 of 43,073 on A. Across eight logical CPUs the shortfall
+in running and ready threads was 51.822–51.851 CPU-seconds on I and
+52.574–52.576 on A. Those bounds cover missing thread exits in each trace.
+About 35 CPU-seconds in each came before the first proof worker ran.
+Even filling every such gap throughout I at the same processing rate would
+recover only about 6.5 wall seconds. The bulk of the cost is in running code.
+
+### Why did CSLib's managed peak rise?
+
+Mathlib still set the suite's largest managed peak. It fell 15.3 MiB.
+CSLib went the other way, up 184.0 MiB. The
+[worker join](../../src/check/environment/frozen.rs) reserves the sum of
+the workers' high-water marks. They can occur at different times.
+
+A separate diagnostic recorded the caller, bytes and job whenever
+`Budget::reserve` raised a worker's peak above 192 MiB. Every worker
+reached that threshold. Take its final such record and the live charge
+before and after that job. The eight peaks plus 992,717,984 fixed bytes
+reproduced each timed CSLib charge exactly. In the CSV, `origin` is A,
+`identity` is I and `work_charged` is the increase during the job.
+
+Four control peaks and all eight candidate peaks occurred while
+[doubling the evaluation table](../../src/check/environment/kernel/table.rs).
+Each growth reserved 80 MiB for 2²² slots at 20 bytes apiece while the
+previous reservation was live. Each worker ended that job below 1.5 MiB.
+The changed pattern of table growth explains the charge increase. The
+physical memory comparison uses the RSS samples above.
+
+### What if the first dense rows stay in place?
+
+The evaluation table doubles at three-quarters load once its directory
+has 2²¹ buckets. Keep the first 1,572,864 rows in their original vector
+and hold later rows in a second one. At the first doubling from 2²¹ buckets, 30 MiB of
+the old 40 MiB reservation covers rows that stay put. Reserving the
+remaining 50 MiB of the new 80 MiB table brings the transient charge to
+90 MiB, down from 120 MiB. A later doubling can still replace the second
+vector. The retention policy continues to allow for replacing both.
+
+* **R** uses one vector (`38ead74`).
+* **P** selects a vector by comparing each row ID with the fixed split.
+* **C** selects by the first vector's length. The same test proves the
+  row is in bounds on the common path. Insertions fill that vector to
+  its allocated capacity. Its allocation stops growing once it can hold
+  the first dense table.
+
+[Paired runs](evidence/memo-dense-growth.csv) · [Changed charges](evidence/memo-dense-charges.csv) · [Isolated CSLib runs](evidence/memo-dense-cslib.csv)
+
+| All 278 exports | R paired with C | C | C vs R, % [95% CI] | P vs its own R, % [95% CI] |
+| --- | ---: | ---: | ---: | ---: |
+| Elapsed (s) | 130.067 ± 1.017 | 130.306 ± 2.696 | +0.178 [-2.358, +2.781] | +2.580 [+1.858, +3.308] |
+| CPU (s) | 969.339 ± 2.821 | 968.613 ± 6.220 | -0.075 [-0.758, +0.612] | +0.784 [+0.237, +1.335] |
+| Peak RSS (GiB) | 8.961 ± 0.125 | 8.728 ± 0.356 | -2.619 [-7.457, +2.473] | -2.264 [-7.900, +3.717] |
+| Median RSS (GiB) | 6.193 ± 0.024 | 5.914 ± 0.113 | -4.510 [-6.250, -2.738] | -1.882 [-8.877, +5.649] |
+| User instructions (G) | 1549.799 ± 0.005 | 1548.540 ± 0.008 | -0.081 [-0.082, -0.081] | +0.046 [+0.045, +0.046] |
+| L2 fills (G) | 53.861 ± 0.146 | 53.813 ± 0.293 | -0.090 [-0.471, +0.294] | +1.146 [+0.357, +1.941] |
+| Branch misses (G) | 12.853 ± 0.019 | 12.799 ± 0.013 | -0.417 [-0.578, -0.256] | +0.427 [+0.167, +0.688] |
+
+Both changes preserved all work charges across 32 full passes, each
+with 162 accepts and 116 rejections. Managed peaks were identical for
+P and C. Against R they fell on 11 exports, including 228.0 MiB on
+Mathlib and 228.3 MiB on CSLib. The extra 24-byte vector header
+raised 35 peaks by 24 or 192 bytes. The rest were unchanged.
+
+Each comparison used four pairs with counters (R first in pairs one
+and four) and four direct pairs with the orders reversed. The table
+uses direct runs for time and RSS. On Init and Std, run every order
+of R, P and C once. Compared with P, C changed user instructions by
+-0.113 [-0.115, -0.112]% and L2 fills by -1.062 [-1.631, -0.489]%.
+
+For CSLib alone, Linux reported the process peak in `ru_maxrss`
+at exit. With six pairs, R used 4.163 ± 0.181 GiB and C used
+3.965 ± 0.209 GiB, a paired change of -4.793 [-11.720, +2.677]%.
+Four earlier pairs comparing P with R gave -6.875 [-13.486, +0.243]%.
+
+**Kefir uses C (`d4bdd24`).** The length check also serves as the
+bounds check. Median RSS fell 4.51% in the direct runs. The peak RSS
+and elapsed intervals still include a small regression. The counter
+runs showed no clear change in median RSS (+0.12% [−3.99%, +4.40%]).
+
+Keep P as a control. Its elapsed time rose in every direct pair, as did
+other host activity (+20.79 ± 4.26 CPU-seconds per run). For C the
+host difference was +2.57 ± 18.96 CPU-seconds. Host activity includes
+the harness. These four pairs cannot isolate how much of the difference
+came from contention.
+
 ## How to read the comparisons
 
 All measurements here used an Intel Core i5-10210U with eight logical CPUs and automatic workers. The [image inventory](evidence/memo-images.json) identifies the compiler, allocator, corpus, source digests and checker builds. The parent is `3eaf914`. Its executable was built at `b2c1d93`, before a documentation change. Each candidate trained on the same synthetic workload, with no use of the measured exports. The measured images use native O3, fat LTO and PGO without training instrumentation. To rebuild a measured checkout, run
