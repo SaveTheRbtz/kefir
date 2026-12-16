@@ -2,6 +2,9 @@
 
 **The checker can become serial twice.** A worker can keep running after its peers finish. A failed fast check can then send the proof to an independent serial attempt. Adding more work to the ordinary queue cannot help once that queue empties.
 
+For the current declaration scheduler, see [which checks can run in parallel](#can-one-scheduler-handle-both-arguments-and-binders)
+and [where the workers waited](#where-the-time-went).
+
 ## Reproduce the expensive judgment
 
 The 96 GiB [Zen 3 timeout](https://github.com/SaveTheRbtz/kefir/blob/719654574c4d3f37a14dde54f7a9d24089b07961/scripts/bench/evidence/zen3.json#L876) on `376c695` gave a lower bound of 44,462 seconds and no verdict. That process averaged about 1.12 logical CPUs out of 24. It did not identify its current declaration. An [earlier storage investigation](PERFORMANCE-LIFETIMES.md) independently located a problem at declaration 533,001, `GlobalTheory.ArcQ.isArcFr_eq_of_overBase`. Use that as a test of the mechanism. Success on the reduced input cannot establish where the timed-out process stopped or that GRH will finish.
@@ -801,7 +804,7 @@ contiguous set of intervals, subtract the process CPU time from
 12 times the elapsed time. Look for the largest positive difference.
 A brief busy interval can offset part of a longer shortfall.
 
-**Keep both schedulers experimental.** Fixed assignment can evaluate a
+**Neither prototype was ready to ship.** Fixed assignment can evaluate a
 binding before its owner has established the premise. Joining all
 results prevents a successful dependent worker from certifying the
 premise on its own. A malformed input could still cause expensive
@@ -893,6 +896,148 @@ give no speed estimate for checking the proposed smaller contexts in
 parallel. To distinguish a planning limit from a lack of independent
 work, record the return site and projected duplication on a separate
 diagnostic build before changing either limit.
+
+#### Can one scheduler handle both arguments and binders?
+
+The [default splitter](../../src/check/environment/kernel/parallel.rs)
+uses one fixed assignment for the premises **inside one expensive declaration**.
+It replaces the application-only implementation. There is no scheduler
+switch. The pull experiment stays out because its work charge varied
+between identical runs.
+
+The outer workers have joined before the split. The file queue, declaration
+queue and final verifier have different jobs and stay in place.
+
+| Risk in the prototype | How the first guarded version addresses it |
+| --- | --- |
+| A consumer evaluates an unchecked domain or argument | Store the source and local environment. Demand waits for the responsible worker to finish the check. |
+| A worker certifies its own part of an argument that other workers still need to check | Wait for every worker on a split argument. Require every worker to succeed at the final join. |
+| The work charge depends on who finishes first | Assign binder occurrences in source order and whole argument spines by syntax ID. Each worker owns its graph and mutable caches. |
+| A worker fails before another can read its result | Close its progress record on exit. Close records for workers that could not start. Join everyone who started. |
+| Planning or a failed team consumes the remaining budget | Check planning and setup headroom. Divide the remaining allowance, account for pending work and sum worker peaks. Keep the budget in force on retry. |
+| The planner duplicates a large common path or starts no useful work | Admit workers based on distinct hidden rows and repeated visits. Verify thread starts against the CPU timeline. |
+
+**Why a wait cannot cycle.** All workers visit the same split occurrences
+in the same order. A domain precedes the body. An argument follows all
+checks nested inside it and precedes the next argument. Skipping a suffix
+of unsplit arguments advances the count by exactly its length. Reusing
+syntax in two places therefore gives two distinct numbers. Every wait
+inside a premise refers to a strictly earlier number. A worker publishes only after its
+own check succeeds. A failed wait ends the attempt,
+including inside a tentative comparison.
+
+**When to add workers.** Keep a cut that the source interval already
+provides. If the interval is too sparse for any cut, retry with the
+number of distinct reachable rows divided by the available workers,
+rounded up. Split only lambda annotations with more than one new hidden
+row. Check let annotations and values in every participating graph.
+Require at least one eligible site per worker and enough hidden rows
+to pay for one more traversal of the common path per extra worker.
+A row count bounds structural visits. It cannot bound reduction time
+or predict the size of a worker's evaluation graph.
+
+**What to verify.** Failed attempts never prove a declaration. The
+ordinary verifier can retry in the original scope with the remaining
+budget. A failed global charge or an internal error still stops checking.
+Exercise malformed early and late annotations, invalid lets, shared
+dependent arguments, missing publishers and tight budgets.
+Repeated runs must agree on outcomes and resource charges, including
+the malformed cases.
+
+#### What the guarded version fixes
+
+The unguarded fixed owners made the expensive parts run concurrently.
+The first replacement keeps fixed assignment and waits on demand.
+A worker that only needs a reference can continue without waiting.
+Each reference names a premise occurrence and captures the original
+expression and the consumer's bindings. When forced, the worker checks
+progress and evaluates the source in its own graph.
+
+**Conversion order matters.** In [the conversion fixture](../../tests/conversion_order.ndjson)
+use the propositions at rows 41, 43 and 1 as A, B and C. Check the
+identity function with a binder annotated A against B → C. The checker
+can establish A against B and B against C separately while getting stuck
+on A against C. Substituting the expected domain for the annotation let
+this case pass. Keep A for the body. The split must still discharge the
+direct comparison. Two positive controls check the individual conversions.
+
+A narrower experiment permits evaluating an annotation without waiting if
+a checked product already contains that exact source. Require the original
+level instance, no free variables and identical captured values at every
+position the source may read. The owner still checks formation and
+conversion. The owner and consumer never compare IDs across graphs.
+
+#### Where the time went
+
+Keep the [dependency checks](evidence/guarded-grh.csv) separate from the
+README suite. These two exports contain the original dependencies of
+GRH declarations 832,214 and 829,555. All variants here use the same
+experimental packed binding lookup, 96 GiB, MSVC, znver3, O3, synthetic
+PGO and fat LTO. Use the ordinary lookup in the production comparisons.
+An ETW start count of 53 against 29 on the old splitter confirms a new
+team started. The CPU column measures busy time on the process timeline
+divided by observed seconds. A start does not mean a worker stays busy.
+
+| Input | Fixed assignment | Wall (s) | Peak RAM (GiB) | Logical CPUs |
+| --- | --- | ---: | ---: | ---: |
+| 832,214 | Unguarded | 5.549 ± 0.065 | 2.526 ± 0.007 | 13.32 ± 0.16 |
+| 832,214 | Guarded, exact match | 11.712 ± 0.046 | 3.499 ± 0.001 | 4.81 ± 0.10 |
+| 829,555 | Unguarded | 34.104 ± 0.192 | 22.621 ± 0.155 | 17.58 ± 0.03 |
+| 829,555 | Guarded, exact match | 132.092 ± 0.680 | 34.837 ± 0.019 | 4.22 ± 0.03 |
+
+In series 76, the build with exact matching ran 0.87% faster on the
+smaller input than the first guarded build (paired 95% CI
+0.30–1.43%). That does little to explain the difference from unguarded
+assignment. On the larger input elapsed time grew by 287.3% [283.4, 291.3]
+while instructions grew by 12.31% [12.27, 12.34]. Separate extra work
+from the loss of concurrency before changing placement.
+
+**What was blocking the workers?** In a separate diagnostic build,
+record elapsed time and time in each kind of wait in thread-local
+counters. Flush once per worker at exit. Include the progress check
+and lock acquisition in the wait, and exclude evaluation after the
+check. The [48 worker records](evidence/guarded-waits.csv) reproduce
+the same work and managed peak as the uninstrumented exact-match build.
+
+| GRH replay | Worker seconds | Domain waits | Ordinary argument waits | Split argument waits | Exact matches |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 832,214 | 208.1 | 3.80% | **80.60%** | 0.52% | 0 of 49,795 |
+| 829,555 | 3,049.7 | 1.04% | **81.39%** | 0.02% | 23 of 155,549 |
+
+Each row is one diagnostic check. Divide summed nanoseconds by the sum
+of worker lifetimes in nanoseconds. These shares measure lost concurrency.
+Several blocked workers can be waiting for the same owner. Summing their
+waits would overstate recoverable wall time. The final worker on 829,555
+spent 98.78 of its 128.37 seconds waiting for ordinary arguments.
+
+The shortcut never fired on the smaller input. Its small timing difference
+cannot be a saving from skipped waits on this input. Leave it out. Instead
+test checking the necessary argument prefix locally and distributing the
+remaining binder checks separately. On the larger replay, repeated domains
+accounted for 62.59 billion steps. This figure includes the first copy
+and does not say how many can be avoided.
+
+#### Reproduce the comparison
+
+* In [Intel trials](evidence/guarded-intel.csv), A is the previous
+  splitter at `a452e32`. Use the unmodified lookup throughout. B in
+  series 72 adds guarded premises. Series 73 groups both suspension
+  tags in the existing slow path.
+  Run Init and Std separately, sum time and counters within each block
+  and use the larger peak. Full Arena runs check all 278 exports from
+  scratch. Four pairs in BA, AB, AB, BA order use native O3, synthetic
+  PGO, fat LTO and automatic worker counts. Compare outcomes, work and
+  capacity charges as well as PMU coverage.
+* On Zen 3, A is always the unguarded fixed prototype. In series 72
+  B guards demand and D uses the old application split. In series 76
+  B adds exact matching and D repeats guarded demand. The smaller
+  replay uses all six permutations. The larger replay uses BA, AB,
+  AB, BA. Match on series, input and block. Retain the exact image and
+  input hashes. Only compare one change at a time.
+* Show means with 95% Student intervals and paired percentage changes
+  with 95% intervals on the log ratio, using the [variation helper](variation.py).
+  The unit of replication is a whole run. Individual samples and
+  workers within a single run never count as independent repeats.
 
 ### Can a compact lookup finish GRH without slowing Arena?
 
