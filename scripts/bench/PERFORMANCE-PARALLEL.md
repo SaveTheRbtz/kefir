@@ -935,6 +935,11 @@ distinct hidden rows to cover one more traversal of the common path
 per extra worker. This bounds structural visits. It cannot predict the
 time to reduce a term or the size of a worker's evaluation graph.
 
+**One owner can still exhaust its share.** The
+[storage investigation](#why-did-a-worker-team-give-up-on-grh)
+shows how this sent a proof back to the serial verifier and why
+the default now [reuses evaluations across deep contexts](#can-we-avoid-the-retry-within-the-same-budget).
+
 **On failure**, retry in the original scope with the remaining
 budget if possible. A failed global charge or an internal error stops
 checking. Test malformed early and late annotations, invalid lets,
@@ -1150,10 +1155,90 @@ peaks matched. In a separate control trace, none of 47,149 cycle
 samples included the splitter. Use the full suite to detect regressions.
 It gives little information about the speed of the split itself.
 
+#### Can we avoid the retry within the same budget?
+
+Keep the same workers and their equal capacity shares. Test whether
+constructing fewer intermediate values lets the team finish.
+
+**Reuse an evaluation when the surrounding bindings differ.** In
+`b9e24ab`, on a miss for an application whose loose range exceeds 256,
+the evaluator can [find the relevant positions](../../src/check/environment/kernel/read_wide.rs)
+on demand. It walks application operands using a scratch stack and caches
+bounds for each row in the current graph. Every potential read must be
+covered. With at most two positions, compare the captured values. With
+possible interior reads, require the entire environment suffix to agree.
+The source and universe instance must match in both cases. If the
+required bindings are unavailable, keep the initial miss. The usual
+type checks still apply. No cached value crosses workers.
+
+[Series 94](evidence/guarded-windows.csv) repeats the protocol above
+with `47fea14` as A and `b9e24ab` as B. G uses the latter with 96 GiB.
+The GRH dependency checks ran once per build. A timeout has no completed
+time or peak measurement.
+
+| GRH replay | Previous result | New result | New peak RAM | New managed peak |
+| --- | ---: | ---: | ---: | ---: |
+| 832,214 | 21.95 s | 9.11 s | 3.54 GiB | 4.91 GiB |
+| 829,555 | Timeout at 420 s | 127.68 s | 31.28 GiB | 47.95 GiB |
+
+On the larger replay the longest continuous stretch at or below
+1.1 CPUs shrank from 225 s to 4 s. The new run still averaged only
+3.70 busy CPUs out of 24. These single observations support testing
+the full proof, with no estimate of repeatability.
+
+**What did this cost on the other workloads?** Use the four paired
+blocks on each platform and keep the controls for each series separate.
+
+| Workload | Wall change | Instruction change | Peak RAM change |
+| --- | ---: | ---: | ---: |
+| Zen 3 Arena | +0.39% [−2.24, +3.08] | −0.115% [−0.150, −0.080] | +0.03% [−3.23, +3.39] |
+| Zen 3 Navier–Stokes | +0.79% [−0.88, +2.49] | −0.062% [−0.155, +0.032] | +0.24% [−0.48, +0.97] |
+| Intel Arena | +0.32% [−3.99, +4.83] | −0.132% [−0.132, −0.131] | −1.08% [−4.64, +2.61] |
+
+The wall intervals allow a small gain or loss. On Intel, a retained
+snapshot costs 32 extra bytes. The [managed peak](evidence/guarded-accounts.csv)
+grew by 32 bytes on 31 exports and 256 on ten. It rose by 286,736 bytes
+on beta-ladder and 10,301,224 on Con-Leche. Only those last two exports
+and Mathlib changed the work charge. Check the OS peak separately.
+
+#### Can scheduling alone get Intel Arena below a minute?
+
+Measure the complete change directly. In [series 97](evidence/guarded-intel.csv),
+pair the old application splitter at `a452e32` with the new scheduler
+and lookup at `b9e24ab`. Each of the eight runs started from scratch
+and matched all 162 accepts and 116 rejections.
+
+| Intel Arena | Previous | New | Paired change, 95% CI |
+| --- | ---: | ---: | ---: |
+| Wall (s) | 129.54 ± 2.02 | 129.18 ± 0.76 | −0.28% [−2.31, +1.80] |
+| User instructions (G) | 1,531.987 ± 0.008 | 1,524.698 ± 0.008 | −0.476% [−0.476, −0.475] |
+| L2 fills (G) | 54.36 ± 0.28 | 53.72 ± 0.33 | −1.18% [−1.99, −0.36] |
+| Peak RSS (GiB) | 8.84 ± 0.20 | 8.86 ± 0.30 | +0.29% [−2.68, +3.34] |
+
+Use [two separate Proofiler recordings](evidence/guarded-profile.json).
+In the new run, 45,331 of 47,803 cycle samples had a caller trace.
+No recorded symbol contained `::kernel::parallel::`. Sampling can miss
+a short invocation. The trace puts 72.33% of the samples in evaluation,
+inference and comparison combined.
+
+Of the 284.79 CPU seconds outside checker execution, 209.64 had ready
+work. Only 75.15 had too few runnable threads. The largest such gap
+spanned 6.44–13.36 s, with CSLib and Mathlib the two busiest checkers.
+It accounted for 37.99 CPU seconds. Even recovering all 75.15 at the
+same total CPU cost would account for 9.39 s on eight logical CPUs.
+Treat this calculation as a description of that recording. Trace
+collection and other processes affect its elapsed time.
+
+Look next at the amount of evaluation done while workers are busy.
+Preserve the fresh 278-export comparison and measure the change in
+instructions and elapsed time outside the profiler.
+
 #### Reproduce the comparison
 
 * In [Intel trials](evidence/guarded-intel.csv), A is the previous
-  splitter at `a452e32`. Use the unmodified lookup throughout. B in
+  splitter at `a452e32`, except in series 94 where A is `47fea14`.
+  Series 94 and 97 use `b9e24ab` for B. The other Intel comparisons
+  use the original binding lookup throughout. B in
   series 72 adds guarded premises. Series 73 groups both suspension
   tags in the existing slow path. Series 76 adds exact matching, 87
   tests a dedicated worker and 92 measures the bounded scheduler.
@@ -1163,7 +1248,7 @@ It gives little information about the speed of the split itself.
   fat LTO and automatic worker counts. In series 83, B checks the prefix
   on every worker, C also distributes small annotations and lets. Use
   ABC, CBA, BCA, ACB. Check outcomes, work, capacity and PMU coverage.
-* On Zen 3, A is always the unguarded fixed prototype. B in series
+* In [the Zen 3 experiments](evidence/guarded-grh.csv), A is the unguarded fixed prototype. B in series
   72, 76, 80, 83, 86, 87 and 92 tests guarded demand, exact matching,
   one owner per binder with exact matching, repeated prefix checks,
   checks on demand, a dedicated worker and bounded lookahead respectively.
@@ -1245,7 +1330,9 @@ A second design kept the original syntax rows. After a deep memo miss,
 walk application children before the parent. Cache the completed bounds
 once per graph. At an opaque binder include its whole range. As above,
 a hit requires the original source, universe and the values of every
-potentially relevant binding. This version has only been tested on Intel.
+potentially relevant binding. These first trials used Intel. See
+[the later comparison with the new scheduler](#can-we-avoid-the-retry-within-the-same-budget)
+for the Zen 3 results.
 
 | Workload | Pairs | Original (s) | On demand (s) | Wall change | Instructions | L2 fills | Peak RSS |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -1265,8 +1352,7 @@ On Con-Leche, computing bounds made 243,252 hits and 118,103 misses.
 The resulting evaluation lookups had 31,773 hits and 34,210 misses.
 The [managed peak](evidence/binding-demand-cost.csv) rose by
 10,301,224 bytes on that export. This includes changes in other live
-data. The work charge changed on just three exports. No Zen 3 GRH
-result here measures this version.
+data. The work charge changed on just three exports.
 
 ### Can two expensive declarations proceed together?
 
