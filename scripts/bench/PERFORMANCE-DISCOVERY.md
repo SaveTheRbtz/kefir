@@ -643,3 +643,19 @@ RSS. Means and paired log changes have 95% Student intervals. All
 arms include the experimental [compact lookup](PERFORMANCE-PARALLEL.md).
 Reusing the result addressed the repeated work. Both versions still
 executed more instructions than the control. Keep the existing evaluator.
+
+**Can we remember only that the proof checked?** A sixth evaluator
+put a flag under the complete inference key after a successful direct
+comparison. The first request for the intrinsic type reconstructed it
+without rechecking the arguments and replaced the flag. All 33 outcomes
+still matched. The valid depth-22 proof cost 1,125,837 units.
+
+Separate counters recorded 200,159 reconstructions for 441,968 flags
+on Init and 254,065 for 591,460 on Std. Both builds reproduced the
+timed resource charges. In [four fresh blocks](evidence/repeated-proof-receipts.csv)
+with the same setup, switching from a suspended type to the flag changed
+wall time by −1.486 [−5.950, +3.190]%, instructions by
++0.148 [+0.145, +0.151]% and peak RSS by
+−0.019 [−1.295, +1.274]%. Against the original evaluator in those
+blocks wall time changed by +3.265 [+0.289, +6.329]%. Deferring the type
+alone did not close the gap.
