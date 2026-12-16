@@ -182,6 +182,7 @@
     "SingleFold": "405d94f22271898469a6ffcc65fdec502e5c1673f66f5c42a52a10440bfd0393",
     "SmoothObstruction": "9efd6cda7ab24fadc1fc3d86e06d0b19a25dfca0a946600af233958e9ec31721",
     "SnakyCertificate": "f782fd40eae1dd5a0fef0f8cbc76c4b879f244a25a4d4cd08d550a129bdcf500",
+    "SnakyTwentyOne": "b30b9329d26f4b6b905be5a094545e066c31d14cab25b10033eb5c49aa6ade4c",
     "SolenoidalSheetPrograms": "2e7f0f2a327e2a8267637aace0a5f51176db7b179ef9343c66380891b1f20e50",
     "SpinAngle": "26b27ae6e446c48328309c6b0d2cf8e42652725a50f544abee1cef538bc3b146",
     "SplitTangentIntegrability": "e020b90adb52a8252bc83fa1286498fcaa417d5a4973facd73b2bbe3be9f800d",
@@ -352,6 +353,7 @@
     "SingleFold": 547344388,
     "SmoothObstruction": 612890763,
     "SnakyCertificate": 32837876,
+    "SnakyTwentyOne": 77105152,
     "SolenoidalSheetPrograms": 402772714,
     "SpinAngle": 473673052,
     "SplitTangentIntegrability": 619581309,
@@ -16395,6 +16397,125 @@
       "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
       "config": "ComparatorChallenges/SnakyCertificate.json",
       "size": 32837876,
+      "export": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": false,
+        "config_sha256": "4acebed8c9330435c137c02e823a53b1dd62f1dc6ffa71aa67fee779802cf399",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    {
+      "utc": "2026-12-16T01:26:55.168131+00:00",
+      "seconds": 73.18051259999629,
+      "peak": 2503876608,
+      "sampled_peak": 2501844992,
+      "median": 50690048.0,
+      "samples": 1464,
+      "period": 0.05,
+      "max_gap": 0.06407329998910427,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms"
+      ],
+      "resource_profile": "sha256:071e4734f38fcfc62fa4b35684892a3b7f0289453ea88a149c481f8409a05ecc",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "34104",
+        "accounting": {
+          "input_bytes": "77105152",
+          "records": "1403080",
+          "work_charged": "2835212930",
+          "peak_live_capacity_bytes": "3458115643"
+        }
+      },
+      "mismatches": [],
+      "instructions": 530060702375,
+      "switches": 112,
+      "threads": 5,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "SnakyTwentyOne",
+      "input": "b30b9329d26f4b6b905be5a094545e066c31d14cab25b10033eb5c49aa6ade4c",
+      "budget": 16,
+      "block": 0,
+      "revision": "1f97d53babb48aca46f3d17bd309da23c978d17e",
+      "binary": "3A9EA3C540BB965A59BE6E0AC93A06E2D9BB7041613BBBB202AC06D425817206",
+      "source": "77a893635d4a7b9486f5815debc6c8aca66f910746f710ec43af057f93eb60fb",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/SnakyTwentyOne.json",
+      "size": 77105152,
+      "export": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": false,
+        "config_sha256": "4acebed8c9330435c137c02e823a53b1dd62f1dc6ffa71aa67fee779802cf399",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    {
+      "utc": "2026-12-16T01:26:38.540776+00:00",
+      "seconds": 16.569851399981417,
+      "peak": 7432351744,
+      "sampled_peak": 7391862784,
+      "median": 1383903232.0,
+      "samples": 332,
+      "period": 0.05,
+      "max_gap": 0.07830749999266118,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--single-pass"
+      ],
+      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "34104",
+        "accounting": {
+          "input_bytes": "77105152",
+          "records": "1403080",
+          "work_charged": "2783809734",
+          "peak_live_capacity_bytes": "11662684540"
+        }
+      },
+      "mismatches": [],
+      "instructions": 375052394934,
+      "switches": 23579,
+      "threads": 29,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "SnakyTwentyOne",
+      "input": "b30b9329d26f4b6b905be5a094545e066c31d14cab25b10033eb5c49aa6ade4c",
+      "budget": 16,
+      "block": 0,
+      "revision": "0d6f6db47aae8e2c0563baeb70cf03c000e8a647",
+      "binary": "1BF0D42C66705B4C2ED459B943770EC77923B09D26520435A4FDE53C40E43AEB",
+      "source": "907dbe8c9d2abff0eb243dfbd3a51a012adc3e3770b45921818150c985ae5251",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/SnakyTwentyOne.json",
+      "size": 77105152,
       "export": {
         "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
         "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
