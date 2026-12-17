@@ -978,12 +978,21 @@ the parent is `17db52a` and the candidate is `05b7a34`.
 | GRH | 1/1 | 1 | 1 | 1869.39 → 1872.94 | — |
 | openai/math | 27/456 | 27 | 1 | 166.24 → 166.30 | — |
 | anthropics/formal-math | 2/10 | 2 | 4 | 3.19 → 3.16 | −0.92% [−3.71, +1.95] |
+| lsernau/grh-lean | 0/2 | 0 | 0 | — | — |
+| anthropics/fermats-last-theorem | 0/1 | 0 | 0 | — | — |
+| AndrewVSutherland/alpoge-anon-claude | 0/56 | 0 | 0 | — | — |
 <!-- paired:end -->
 
-Arena counts one suite of 278 exports per pass. The [GRH profile](PERFORMANCE-PARALLEL.md#did-the-rigid-type-comparison-help-the-serial-part-of-grh) shows where parallelism falls. OpenAI currently covers the published exports. The first two Anthropic checks include 3 ISP and 63 Lattices Machine theorem bodies. Further solution exports and the three MIT collections are pending. A dash means only one complete pair is available.
+Arena counts one suite of 278 exports per pass. The [GRH profile](PERFORMANCE-PARALLEL.md#did-the-rigid-type-comparison-help-the-serial-part-of-grh)
+shows where parallelism falls. OpenAI currently covers the published exports.
+The first two Anthropic checks include 3 ISP and 63 Lattices Machine theorem
+bodies. A dash in the last column means fewer than two complete passes.
+
+Reproduce the table and check coverage against the pinned inventories.
+Omit `--coverage` to see instructions, memory and exclusions.
 
 ```sh
-python3 -B scripts/bench/zen3_pairs.py scripts/bench/evidence/rigid-zen.csv 17db52a 05b7a34
+python3 -B scripts/bench/zen3_pairs.py scripts/bench/evidence/rigid-zen.csv 17db52a 05b7a34 --coverage
 ```
 
 Use [one row per run](evidence/rigid-zen.csv) after checking the native
@@ -1014,8 +1023,16 @@ individual project directory. Upstream build logs are available for
 and [isp-hilbert-spaces](https://github.com/anthropics/formal-math/actions/runs/46938503872).
 The lattices build runs manually in upstream CI.
 
+The [ten comparator configurations](windows/formal-math.csv) cover 555
+roots. Verify the SHA-256 of each configuration, then build its solution
+module with the project's toolchain. Run the listed revision of lean4export
+under `lake env` with the module, `--`, all `theorem_names` and then any
+`definition_names` in order. Check the Lean revision in the export header
+and use a single digest of the uncompressed bytes for both builds.
+
 For the other [listed repositories](../../README.md#more-lean-proof-repositories),
-choose the **solution** export on the linked MIT page. Decompress it with
+use the [59 solution exports and hashes](windows/mit-solutions.csv).
+Alpoge has 56 solutions for 41 statements. Decompress each with
 `zstd -d` and check the SHA-256 of the uncompressed file against the published
 hash. Keep the two shorter GRH editions distinct from the timed GRH input.
 Upstream builds and published exports do not count as Kefir measurements.

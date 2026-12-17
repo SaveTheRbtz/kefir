@@ -1,6 +1,6 @@
 import unittest
 
-from zen3_pairs import pairs, summarize
+from zen3_pairs import coverage, inventory, pairs, summarize
 
 
 def example(name="first", block=1, seconds=(1, 2)):
@@ -15,6 +15,29 @@ def compare(rows):
 
 
 class ZenPairs(unittest.TestCase):
+    def test_full_denominators_even_before_first_check(self):
+        inputs = inventory()
+        self.assertEqual({name: len(v) for name, v in inputs.items()}, {
+            "arena": 1, "grh": 1, "ns": 1, "openai/math": 456, "anthropics/formal-math": 10,
+            "anthropics/fermats-last-theorem": 1, "lsernau/grh-lean": 2,
+            "AndrewVSutherland/alpoge-anon-claude": 56,
+        })
+        self.assertEqual(sum(bool(d) for d in inputs["openai/math"].values()), 27)
+        formal = "anthropics/formal-math"
+        name = next(iter(inputs[formal]))
+        rows = [r | dict(repo=formal) for r in example(name)]
+        table = coverage(pairs(rows, "a", "b"), "a", "b")
+        self.assertIn(f"| {formal} | 1/10 | 1 | 1 | 1.00 → 2.00 | — |", table)
+        self.assertIn("| openai/math | 0/456 | 0 | 0 | — | — |", table)
+
+    def test_matching_each_other_is_insufficient_for_published_files(self):
+        for repo, name in (("library", "flt"), ("openai/math", "flt"),
+                           ("anthropics/fermats-last-theorem", "flt"),
+                           ("openai/math", "ExtendedRiemannHypothesis")):
+            rows = [r | dict(repo=repo) for r in example(name)]
+            with self.subTest(repo=repo, name=name), self.assertRaises(ValueError):
+                coverage(pairs(rows, "a", "b"), "a", "b")
+
     def test_use_whole_matching_passes(self):
         rows = example() + example("second", seconds=(3, 6)) + example(block=2, seconds=(5, 8))
         _, common, first = compare(rows)

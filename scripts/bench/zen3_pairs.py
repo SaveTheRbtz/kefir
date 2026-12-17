@@ -4,21 +4,44 @@
 import argparse
 from collections import defaultdict
 import csv
+import json
 from math import fsum, isfinite
 from pathlib import Path
 import re
 from statistics import mean
 
 from variation import estimate
+from windows import math_cases
 from zen3 import GIB, check
 
 
+BENCH = Path(__file__).resolve().parent
+LABELS = {"arena": "Arena", "ns": "Navier–Stokes", "grh": "GRH"}
 METRICS = {
     "seconds": (fsum, 1, 2),
     "instructions": (sum, 10**12, 4),
     "peak_bytes": (mean, GIB, 2),
     "median_bytes": (mean, GIB, 2),
 }
+
+
+def inventory():
+    """Expected inputs, including exports that neither checker has seen yet."""
+    folder = BENCH / "windows"
+    fixed = json.loads((BENCH / "evidence/zen3.json").read_bytes())["inputs"]
+    inputs = {key: {key: fixed[key]} for key in LABELS}
+    published = json.loads((folder / "published.json").read_bytes())
+    inputs["openai/math"] = {
+        name: published.get(name, {}).get("sha256")
+        for name in math_cases.names(folder / "jobs.csv")
+    }
+    # A comparator pins the source. Its export hash is only known after building it.
+    with (folder / "formal-math.csv").open(newline="") as fp:
+        inputs["anthropics/formal-math"] = {r["case"]: None for r in csv.DictReader(fp)}
+    with (folder / "mit-solutions.csv").open(newline="") as fp:
+        for r in csv.DictReader(fp):
+            inputs.setdefault(r["repo"], {})[r["case"]] = r["sha256"]
+    return inputs
 
 
 def pairs(rows, before, after):
@@ -89,6 +112,32 @@ def summarize(group, before, after):
     return excluded, common, results
 
 
+def coverage(groups, before, after):
+    expected = inventory()
+    check(groups.keys() <= expected.keys(), "unexpected repository")
+    lines = [
+        "| Workload | Paired / total | Both passed | Passes | Parent → candidate (s) | Paired change [95% CI] |",
+        "| --- | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for repo, inputs in expected.items():
+        group = groups.get(repo, {})
+        for case, blocks in group.items():
+            check(case in inputs, f"unexpected export {repo}/{case}")
+            if inputs[case]:
+                first = next(iter(blocks.values()))
+                check(first[before]["input"] == inputs[case], f"wrong pinned input for {case}")
+        excluded, common, results = summarize(group, before, after)
+        seconds = change = "—"
+        if total := results.get("seconds"):
+            seconds = f"{total['baseline_mean']:.2f} → {total['candidate_mean']:.2f}"
+            if total["change_percent_ci95"]:
+                lo, hi = total["change_percent_ci95"]
+                change = f"{total['change_percent']:+.2f}% [{lo:+.2f}, {hi:+.2f}]".replace("-", "−")
+        lines.append(f"| {LABELS.get(repo, repo)} | {len(group)}/{len(inputs)} | "
+                     f"{len(group) - len(excluded)} | {len(common)} | {seconds} | {change} |")
+    return "\n".join(lines)
+
+
 def cell(field, results):
     if field not in results:
         return "—"
@@ -106,6 +155,8 @@ def main():
     parser.add_argument("csv", type=Path)
     parser.add_argument("before", help="full revision or unique prefix")
     parser.add_argument("after", help="full revision or unique prefix")
+    parser.add_argument("--coverage", action="store_true",
+                        help="check the pinned input inventory and show missing coverage")
     args = parser.parse_args()
     with args.csv.open(newline="") as fp:
         rows = list(csv.DictReader(fp))
@@ -118,6 +169,9 @@ def main():
 
     before, after = resolve(args.before), resolve(args.after)
     groups = pairs(rows, before, after)
+    if args.coverage:
+        print(coverage(groups, before, after))
+        return
     print(f"`{before[:7]}` → `{after[:7]}`. Paired changes show 95% intervals.\n")
     print("| Workload | Used / paired | Blocks | Total s | Total T instructions | Mean peak GiB | Mean median GiB |")
     print("| --- | ---: | ---: | ---: | ---: | ---: | ---: |")
