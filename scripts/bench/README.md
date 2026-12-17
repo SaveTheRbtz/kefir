@@ -917,6 +917,11 @@ An unpaired input waits
 for its second result. Paired declines or rejections count as exclusions and stay in the
 [run records](evidence/zen3-math.json).
 
+The `CriticalStripMass` pair at `0d6f6db` overlapped a test of setup
+recovery in a separate directory on the same host. Both builds accepted
+the proof. The table includes this pair in the total. Its single timing
+per build cannot isolate the effect of that background work.
+
 Copy `images.json`, `runs/*.json` and any `source-builds/*.json` and
 `library-builds/*.json` from the math run directory to a local directory,
 keeping the subdirectories. The README counts each compiled root once
