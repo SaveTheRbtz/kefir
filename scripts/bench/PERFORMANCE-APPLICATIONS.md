@@ -489,3 +489,14 @@ Compare the [two optimized builds](evidence/retention-builds.json) in AB then BA
 | Local 64 | 2,117 → 1,988 | 89 → 1,043 | 1,043 | **87** |
 
 The global case loses the entire graph. The local case loses one reusable check inside the proof, which fell from 1,035 to 970 steps. Only the matching intervention fixes each case. This identifies two causes on synthetic proofs. To attribute a real regression, locate the first changed decision in that proof and check whether restoring it eliminates the extra work.
+
+### Did the restoration reproduce the earlier Intel measurements?
+
+Run the same [two binaries](evidence/retention-builds.json) used for the small proofs on [Init and Std](evidence/retention-local.csv) and [all 278 Arena exports](evidence/retention-arena.csv). Here the direction is **shortcut B → restored A**. Both binaries have the regression test, synthetic PGO and fat LTO. The local order was BA, AB, AB, BA. Two more full pairs ran BA, AB. Every run matched the expected verdicts and reproduced the [original differences in work and managed memory](evidence/rigid-charges.csv) exactly.
+
+| Intel | Seconds, B → A | Time change [95% CI] | Instructions change [95% CI] | Peak RSS change [95% CI] |
+| --- | ---: | ---: | ---: | ---: |
+| Init + Std | 10.47 → 10.44 | −0.28% [−3.97%, +3.54%] | +0.575% [+0.572%, +0.578%] | −0.43% [−4.00%, +3.27%] |
+| Arena | 138.41 → 145.13 | +4.85% [−7.63%, +19.02%] | +0.369% [+0.358%, +0.380%] | −0.71% [−6.46%, +5.40%] |
+
+The instruction cost reproduced. The timing estimate remains imprecise. During the restored runs other processes used 42.25 more CPU-seconds [36.31, 48.18] per Arena pass. Total memory-controller traffic rose 4.09% [1.60%, 6.63%] across the host. Neither measurement isolates the checker’s memory traffic or tells us how quickly it would run alone.
