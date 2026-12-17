@@ -124,6 +124,8 @@ def retire(w, step, *, apply=False):
     """Group as a lifetime boundary. Return logical bytes by suffix; compare disk free separately."""
     if apply and (os.name != "nt" or w.project.drive.upper() != "D:"):
         raise ValueError("only dedicated D: workspace")
+    if apply:
+        w.compiled.difference_update(step["retire"])
     by_dir = defaultdict(dict)
     for m in step["start"]:
         p = local_path(m)

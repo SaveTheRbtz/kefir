@@ -74,6 +74,8 @@ class Workspace:
     def __init__(self, root=ROOT, full=False, toolchain=None):
         self.root = Path(root).resolve()
         self.full = full
+        # Only successful batches in this workspace can supply imports.
+        self.compiled = set()
         self.project = self.root / "m" / "lean"
         self.packages = self.project / ".lake/packages"
         self.x = self.root / "x"
@@ -296,7 +298,7 @@ class Workspace:
             self.build_module(mod, log, batch_size=batch_size)
 
     def build_module(self, mod, log=None, *, batch_size=None):
-        from math_modules import parse_graph, retire, source
+        from math_modules import parse_graph, source
 
         check(re.fullmatch(r"(?:OAI|ComparatorChallenges)(?:\.[A-Za-z0-9_]+)+", mod), mod)
         check((self.project / source(mod)).is_file(), mod)
@@ -309,19 +311,28 @@ class Workspace:
         check(self.run(self.packages / "mathlib", "git", "rev-parse", "HEAD", read=True) == MATHLIB,
               "Mathlib pin changed")
         if batch_size is None:
-            batches = [(mod,)]
+            self.build_process([*self.lake, "build", f"+{mod}:olean"], log)
         else:
             graph, _ = parse_graph(self, [mod])
-            batches = build_batches(graph, batch_size)
-        for batch in batches:
-            self.build_process([*self.lake, "build", *(f"+{m}:olean" for m in batch)], log)
-            if batch_size is not None:
-                # Lake creates setup JSON for the compiler invocation. Once
-                # it exits, dependents only need the compiled artifacts.
-                retire(self, {"start": batch, "retire": ()}, apply=True)
+            self.build_imports(mod, graph, batch_size, log)
         artifact = self.project / ".lake/build/lib/lean" / (mod.replace(".", "/") + ".olean")
         check(artifact.is_file(), f"no artifact for {mod}")
         print("Built", mod, flush=True)
+
+    def build_imports(self, root, graph, batch_size, log):
+        from math_modules import local_path, retire
+
+        # Lake still validates the entire transitive closure of each target.
+        # Always request this root, even when an earlier root imported it.
+        pending = {m: deps - self.compiled for m, deps in graph.items()
+                   if m == root or m not in self.compiled}
+        for batch in build_batches(pending, batch_size):
+            self.build_process([*self.lake, "build", *(f"+{m}:olean" for m in batch)], log)
+            for module in batch:
+                path = self.project / ".lake/build/lib/lean" / local_path(module).with_suffix(".olean")
+                check(path.is_file() and path.stat().st_size, f"no artifact for {module}")
+            self.compiled.update(batch)
+            retire(self, {"start": batch, "retire": ()}, apply=True)
 
 
 def restore_patch_bytes(patch, blob):

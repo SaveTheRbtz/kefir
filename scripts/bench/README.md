@@ -848,8 +848,10 @@ If many Lean compilers start together and the memory guard stops a build,
 resume the same queue with smaller batches. The commands below limit each
 Lake invocation to four new local modules, including subsequent solutions.
 Dependencies come first. After each successful batch the runner releases
-its compiler setup JSON. Compiled modules stay available for later imports,
-and the runner skips completed pairs. Choose the command for the original
+its compiler setup JSON. Later roots can use imports verified in the same
+queue without launching another batch for those imports. Lake still checks
+the dependencies of every requested root. Releasing a module or restarting
+the queue clears its record. Choose the command for the original
 workspace.
 
 ```powershell

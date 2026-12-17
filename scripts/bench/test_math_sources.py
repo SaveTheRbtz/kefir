@@ -260,6 +260,27 @@ class Sources(unittest.TestCase):
                 checkout_aintlib(git)
             self.assertNotIn("update-ref", [c.args[0] for c in git.call_args_list])
 
+    def test_later_roots_reuse_only_successful_batches_in_this_workspace(self):
+        with TemporaryDirectory() as tmp, patch.object(modules, "retire"):
+            work = Workspace(root=tmp)
+            self.workspace(work, Path(tmp), "A", "B", "Shared")
+            work.build_process = Mock()
+            for root in ("A", "B", "Shared"):
+                name = f"OAI.{root}"
+                graph = {"OAI.Shared": set()}
+                if root != "Shared":
+                    graph[name] = {"OAI.Shared"}
+                work.build_imports(name, graph, 1, None)
+            calls = [call.args[0][-1] for call in work.build_process.call_args_list]
+            self.assertEqual(calls, ["+OAI.Shared:olean", "+OAI.A:olean", "+OAI.B:olean",
+                                     "+OAI.Shared:olean"])
+            self.assertFalse(Workspace(root=tmp).compiled)
+
+            work.compiled.clear()
+            with self.assertRaisesRegex(ValueError, "no artifact"):
+                work.build_imports("OAI.C", {"OAI.Shared": set(), "OAI.C": {"OAI.Shared"}}, 2, None)
+            self.assertFalse(work.compiled)
+
     def test_bounded_builds_finish_imports_before_dependents(self):
         graph = {"Main": {"A", "B", "C"}, "A": {"Common"}, "B": {"Common"},
                  "C": set(), "Common": set()}
