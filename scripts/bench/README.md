@@ -976,7 +976,7 @@ the parent is `17db52a` and the candidate is `05b7a34`.
 | Arena | 1/1 | 1 | 4 | 38.52 → 38.38 | −0.36% [−1.61, +0.92] |
 | Navier–Stokes | 1/1 | 1 | 4 | 31.50 → 31.23 | −0.86% [−3.50, +1.84] |
 | GRH | 1/1 | 1 | 1 | 1869.39 → 1872.94 | — |
-| openai/math | 27/456 | 27 | 4 | 165.74 → 165.22 | −0.31% [−0.83, +0.20] |
+| openai/math | 33/456 | 33 | 1 | 173.38 → 173.50 | — |
 | anthropics/formal-math | 2/10 | 2 | 4 | 3.19 → 3.16 | −0.92% [−3.71, +1.95] |
 | lsernau/grh-lean | 2/2 | 2 | 2 | 42.58 → 59.44 | +39.58% [+36.28, +42.96] |
 | anthropics/fermats-last-theorem | 1/1 | 0 | 0 | — | — |
@@ -984,7 +984,11 @@ the parent is `17db52a` and the candidate is `05b7a34`.
 <!-- paired:end -->
 
 Arena counts one suite of 278 exports per pass. The [GRH profile](PERFORMANCE-PARALLEL.md#did-the-rigid-type-comparison-help-the-serial-part-of-grh)
-shows where parallelism falls. OpenAI currently covers the published exports.
+shows where parallelism falls. The OpenAI total includes one pass over
+the 27 published exports and six built from source. On the 27 published
+exports alone, including ERH, abc and Schanuel, four passes averaged
+165.74 → 165.22 s (−0.31%, 95% CI −0.83% to +0.20%).
+
 The first two formal-math checks include 3 ISP and 63 Lattices Machine theorem
 bodies. Both [Fermat checks](PERFORMANCE-PARALLEL.md#where-did-the-fermat-check-stop)
 declined at declaration 1,042,835. A dash in the last column means fewer
