@@ -109,6 +109,30 @@ class Workspace:
         if free < 32 << 30:
             raise HeadroomError(f"Only {free / 2**30:.2f} GiB available on D: before next step")
 
+    def recover_setups(self, *, apply=False):
+        """After the compiler exits, release its disposable setup files under the host lease."""
+        from math_cases import verify_export
+        from math_library import module_name
+        from math_modules import retire
+
+        receipt = json.loads(self.receipt.read_bytes())
+        verify_export(receipt)
+        check(receipt["full"] == self.full and receipt["project"] == str(self.project)
+              and self.project.resolve() == self.project,
+              "unexpected recovery directory")
+
+        # A stopped batch can leave too little disk for even run()'s entry
+        # check. Read only Git metadata. The pinned tree, not the contents of
+        # the build directory, determines which setup files we own.
+        def git(*args):
+            return subprocess.check_output(["git", *args], cwd=self.project.parent, env=self.env)
+
+        check(git("rev-parse", "HEAD", "HEAD:lean").decode().splitlines() == [MATH, TREE],
+              "unexpected checkout for recovery")
+        paths = git("ls-tree", "-rz", "--name-only", TREE, "--", "OAI", "ComparatorChallenges")
+        modules = (module_name(p) for p in paths.decode().split("\0") if p.endswith(".lean"))
+        return retire(self, dict(start=modules, retire=()), apply=apply)
+
     def run(self, cwd, *args, read=False, optional=False, data=None):
         self.room()
         if not read and not optional:
@@ -410,7 +434,7 @@ def build_batches(graph, batch_size, width=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["checkout", "prepare", "build"])
+    parser.add_argument("action", choices=["checkout", "prepare", "build", "recover-setups"])
     parser.add_argument("--root", type=Path, default=ROOT)
     parser.add_argument("--toolchain", type=Path)
     parser.add_argument("--full", action="store_true")
@@ -421,6 +445,10 @@ def main():
         parser.error("--batch-size requires build and a positive integer")
     run = Workspace(args.root, args.full, args.toolchain)
     check(os.name == "nt" and run.root.drive.upper() == "D:", "use a dedicated D: directory on Windows")
+    if args.action == "recover-setups":
+        print("Released setup bytes", sum(run.recover_setups(apply=True).values()))
+        run.room()
+        return
     (run.root / "tmp").mkdir(parents=True, exist_ok=True)
     if args.action == "checkout":
         run.checkout()

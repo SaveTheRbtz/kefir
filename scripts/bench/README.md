@@ -844,6 +844,15 @@ compiled modules whose last scheduled use has passed. An unfinished
 root stays pending. If stopping the compiler fails, cleanup is skipped.
 Keep `runs/`, `source-logs/` and the preparation receipts on D.
 
+An interrupted queue can leave enough temporary files to block a restart.
+If free space is below 32 GiB, hold the same benchmark lease and confirm
+that Lake, Lean and the exporter have exited. Run
+`py -3.14 -B math_prepare.py recover-setups` in the prepared workspace.
+Add `--full` for a full preparation receipt. Recovery checks the recorded
+project and pinned Git tree, releases only compiler setup files for those
+modules and checks the disk floor again. Compiled imports and build
+receipts survive. Resume the queue after the disk check passes.
+
 If many Lean compilers start together and the memory guard stops a build,
 resume the same queue with smaller batches. The commands below limit each
 Lake invocation to four new local modules, including subsequent solutions.

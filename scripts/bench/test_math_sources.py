@@ -16,7 +16,7 @@ with patch.object(sys, "path", [str(Path(__file__).parent / "windows"), *sys.pat
     import math_library
     import math_modules as modules
     import math_snapshot
-    from math_prepare import (AINTLIB, AINTLIB_TREE, HeadroomError, Workspace, build_batches, checkout_aintlib,
+    from math_prepare import (AINTLIB, AINTLIB_TREE, TREE, HeadroomError, Workspace, build_batches, checkout_aintlib,
                               restore_patch_bytes)
 
 
@@ -387,6 +387,32 @@ class Sources(unittest.TestCase):
                 path.write_bytes(b"test")
             batch = {"start": ("OAI.A",), "retire": ()}
             self.assertEqual(modules.retire(work, batch), {"setup.json": 4})
+
+    def test_low_disk_recovery_only_selects_setup_files_for_pinned_modules(self):
+        with TemporaryDirectory() as tmp, patch("math_prepare.subprocess.check_output") as git:
+            work = Workspace(root=tmp, full=True)
+            work.project.mkdir(parents=True)
+            receipt = self.workspace(work, work.project, "A")
+            receipt["project"] = str(work.project)
+            work.receipt.write_text(json.dumps(receipt))
+            ir = work.project / ".lake/build/ir"
+            for name in ("OAI/A.setup.json", "OAI/B.setup.json", "OAI/A.c", "HodgeConjecture/X.setup.json"):
+                (ir / name).parent.mkdir(parents=True, exist_ok=True)
+                (ir / name).write_bytes(b"test")
+            work.room = Mock(side_effect=HeadroomError("low disk"))
+            pins = f"{math_cases.REVISION}\n{TREE}\n".encode()
+            files = b"OAI/A.lean\0OAI/B.txt\0" + modules.source("HodgeConjecture.X").encode() + b"\0"
+            git.side_effect = [pins, files, b"other checkout"]
+            self.assertEqual(work.recover_setups(), {"setup.json": 8})
+            self.assertIn(TREE, git.call_args.args[0])
+            work.room.assert_not_called()
+            with self.assertRaisesRegex(ValueError, "unexpected checkout"):
+                work.recover_setups(apply=True)
+            receipt["project"] += "-moved"
+            work.receipt.write_text(json.dumps(receipt))
+            with self.assertRaisesRegex(ValueError, "unexpected recovery directory"):
+                work.recover_setups(apply=True)
+            self.assertEqual(len(list(ir.rglob("*.setup.json"))), 3)
 
 
 class Export(unittest.TestCase):
