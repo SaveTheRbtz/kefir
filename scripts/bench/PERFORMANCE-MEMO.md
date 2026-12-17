@@ -749,3 +749,92 @@ redistributing those probes. In this trace `source_miss` took 21.8% of
 the direct cycle samples. Its callers include inference and application.
 Measure how often they ask for the same value before changing its index
 again.
+
+## What can the checker reuse from a single expression lookup?
+
+An applied argument already has a source row by the time Kefir tries to
+reuse a successful argument check. A miss used to enter the general check,
+fetch the same row, decode its kind and fetch it again for inference.
+Applications, constants and sorts always take the inference path. Pass the
+immutable row with its own ID through those calls. Keep the depth and work
+guard, the checked-entry requirement, successful type comparison and the
+rule that only a completed check can publish a receipt. Lambda, let and
+variable rules still see their original scope.
+
+**Which repeated work matters?** In a separate [diagnostic run](evidence/evaluation-demand.csv)
+on Init and Std, the small evaluation cache resolved 31.6% of 44.53 million
+source requests. Of 30.44 million requests reaching the second cache,
+34.9% hit. Even on a miss the evaluator returned a previously allocated
+value 24.4% of the time. That last number cannot tell us how much
+construction we could skip. The evaluator may need to do work to find the
+existing value.
+
+The CSV groups thread-local observations by demand, nonzero universe
+instance and binding mask. Subtract `recipe + hit + new` from `calls` to
+count first-cache hits. `recipe` denotes a delayed hit. `old`, `empty` and
+`one` count misses returning a prior ID, allocating no values and allocating
+one value, respectively. The `nv` and `steps` columns include nested calls.
+Both instrumented reports matched their controls. Timing excludes this run.
+
+[Eight trials](evidence/inference-pilots.csv) used separate native O2 builds
+without PGO or LTO. Each compares two opposite-order pairs, summing Init
+and Std per block. The intervals below measure instruction counts. The
+short runs leave every wall-time interval spanning zero.
+
+| Trial | Change | Instructions Δ % [95% CI] |
+| --- | --- | ---: |
+| prefix | Cache one checked dependent application step | +0.59 [+0.59, +0.59] |
+| row | Pass the argument row to checked inference | −0.56 [−0.56, −0.55] |
+| carry | Also retain the argument value when used | −0.58 [−0.58, −0.57] |
+| heads | Retry conversion memoization after unfolding | −0.02 [−0.03, −0.01] |
+| range | Store consecutive arguments as one run | +1.98 [+1.83, +2.14] |
+| field | Fuse constructor application and projection | +0.27 [+0.27, +0.27] |
+| template | Cache short application templates | +1.03 [+1.03, +1.04] |
+| bypass | Skip selected second-cache probes with at least three bindings | +1.72 [+1.70, +1.73] |
+
+Carrying values changed the managed peak on Std. Passing the row alone
+preserved charges. The template increased L2 fills by 10.76% [2.59, 19.58].
+Bypassing the second cache increased instructions even for this subset
+of wider keys.
+
+**Full check.** Compare the original code at `4c91130` (A) with the row
+handoff including direct checks (B). Use the synthetic PGO build above,
+fat LTO, native O3, mimalloc and automatic proof teams on eight Intel
+logical CPUs. [Raw observations](evidence/inference-borrow.csv) cover
+four local pairs and six fresh Arena pairs. Run AB, BA, BA, AB and
+extend Arena with AB, BA after observing unequal background CPU use.
+Keep all observations. Sum local time and counters and take the larger
+peak. Intervals use 95% Student limits for means and paired log ratios.
+
+| Metric | Init + Std, A → B | Local Δ % [95% CI] | Arena, A → B | Arena Δ % [95% CI] |
+| --- | ---: | ---: | ---: | ---: |
+| Wall (s) | 10.11 ± 0.77 → 10.17 ± 0.87 | +0.63 [−4.95, +6.53] | 143.98 ± 17.64 → 143.55 ± 12.73 | −0.05 [−7.10, +7.54] |
+| CPU (s) | 48.83 ± 1.48 → 48.92 ± 1.41 | +0.17 [−1.59, +1.97] | 990.83 ± 39.26 → 989.26 ± 30.86 | −0.14 [−2.24, +2.01] |
+| Instructions (G) | 84.456 ± 0.001 → 83.988 ± 0.002 | −0.554 [−0.557, −0.552] | 1519.296 ± 0.002 → 1512.587 ± 0.147 | −0.442 [−0.451, −0.432] |
+| L2 fills (G) | 2.784 ± 0.028 → 2.752 ± 0.026 | −1.14 [−1.58, −0.70] | 53.696 ± 0.763 → 53.307 ± 0.584 | −0.72 [−1.61, +0.18] |
+| Branch misses (G) | 0.687 ± 0.002 → 0.683 ± 0.001 | −0.59 [−0.70, −0.47] | 11.784 ± 0.040 → 11.731 ± 0.029 | −0.45 [−0.62, −0.29] |
+| Peak RSS (GiB) | 2.604 ± 0.053 → 2.606 ± 0.053 | +0.11 [−2.90, +3.21] | 8.634 ± 0.279 → 8.620 ± 0.226 | −0.15 [−3.69, +3.52] |
+
+Across Arena, mean non-checker CPU time was 114.89 ± 109.61 s for A
+and 109.99 ± 76.16 s for B. Memory-controller traffic for the whole
+host changed by −0.26% [−10.77, +11.48]. Minimum event coverage was
+98%. Median RSS changed by −1.19% [−4.17, +1.88]. Four separate
+[Init top-down pairs](evidence/inference-borrow-topdown.csv) put the
+change in frontend-bound slots at +0.70 percentage points [−0.07, +1.47].
+These measurements establish fewer instructions and branch misses.
+They leave elapsed time, memory and the frontend effect unresolved.
+
+The row handoff at `dfb14df` matched verdicts, charged work and managed
+peaks on all 278 exports and 2,044 differential cases. In a separate
+129.36 s Proofiler capture of B, 9,904 of 45,775 cycle samples landed in
+`source_miss` and 6,604 in `infer_inner`. Those are sample counts.
+Perf reported 45,807 throttle events across the recording. Inlining and
+sampling gaps limit attribution.
+
+The scheduler trace recorded 966.34 CPU seconds of checker activity.
+Each of the eight logical CPUs ran checker work for 118.81–122.79 s.
+The one uncertain thread exit leaves the total unused capacity between
+68.549 and 68.555 CPU seconds. Too few runnable checker threads account
+for 52.669–52.675 CPU seconds. These are bounds in one recording.
+Even perfect distribution of the recorded CPU work would take about
+121 seconds, twice the one-minute target.
