@@ -286,6 +286,25 @@ def child_cpu_seconds():
     return usage.ru_utime + usage.ru_stime
 
 
+def host_busy_seconds():
+    """Cumulative execution time across the entire Linux host."""
+    if sys.platform != "linux":
+        return None
+    try:
+        with open("/proc/stat", "rb") as stats:
+            label, *fields = stats.readline().split()
+        if label != b"cpu":
+            return None
+        # Guest execution is already included in user and nice.
+        user, nice, system, idle, iowait, irq, softirq = map(int, fields[:7])
+        ticks = os.sysconf("SC_CLK_TCK")
+        if ticks > 0 and min(user, nice, system, irq, softirq) >= 0:
+            return (user + nice + system + irq + softirq) / ticks
+    except (OSError, ValueError):
+        pass
+    return None
+
+
 def idle_file_worker():
     # Linux scheduler policy is per thread and inherited by its child checker.
     if hasattr(os, "SCHED_IDLE") and hasattr(os, "sched_setscheduler"):
@@ -338,6 +357,7 @@ def run_files(cases, jobs, check_one):
 
 def measure(args, cases, refs, events, binary_hash, arena):
     with system_counters(args.system_events.split(",") if args.system_events else []) as system:
+        host_start = host_busy_seconds()
         cpu_start = child_cpu_seconds()
         start = monotonic()
 
@@ -347,6 +367,7 @@ def measure(args, cases, refs, events, binary_hash, arena):
         results, normal, idle = run_files(cases, args.jobs, check_one)
         elapsed = monotonic() - start
         cpu_end = child_cpu_seconds()
+        host_end = host_busy_seconds()
     counts = Counter()
     for row in results:
         counts.update(row["counts"])
@@ -361,6 +382,8 @@ def measure(args, cases, refs, events, binary_hash, arena):
                    minimum_coverage_percent={e: min(r["coverage_percent"][e] for r in results) for e in events})
     if cpu_start is not None:
         summary["child_cpu_seconds"] = cpu_end - cpu_start
+    if host_start is not None and host_end is not None and host_end >= host_start:
+        summary["host_busy_cpu_seconds"] = host_end - host_start
     if getattr(args, "trace_pids", False):
         summary["trace_pids"] = True
         summary["monotonic_start"] = start

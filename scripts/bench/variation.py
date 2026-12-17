@@ -135,6 +135,12 @@ def process_pool(run):
     if "child_cpu_seconds" in run:
         pool["child_cpu_seconds"] = run["child_cpu_seconds"]
         pool["mean_busy_cpus"] = run["child_cpu_seconds"] / elapsed
+        if "host_busy_cpu_seconds" in run:
+            # Compute within each observation before estimating paired
+            # differences. Short windows can give a negative rounding error.
+            other = run["host_busy_cpu_seconds"] - run["child_cpu_seconds"]
+            pool["other_cpu_seconds"] = other
+            pool["mean_other_busy_cpus"] = other / elapsed
         # arena.py records the inherited logical CPU IDs as comma-separated
         # integers. File-worker count and the analysis host's mask can differ.
         mask = run.get("cpus")

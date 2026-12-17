@@ -56,6 +56,16 @@ time to give `process_pool.mean_busy_cpus`. This counts busy logical processors
 across overlapping checks. `mean_active_checkers` counts live checker processes.
 Use the same wrapper settings in both arms. [Child CPU accounting](https://man7.org/linux/man-pages/man2/getrusage.2.html)
 
+On Linux the runner also reads [host CPU counters](https://man7.org/linux/man-pages/man5/proc_stat.5.html)
+before and after the timed pool. `host_busy_cpu_seconds` covers user, nice,
+system and interrupt time. In `process_pool`, `other_cpu_seconds` subtracts
+child service from this total on each run. Divide by elapsed time to get
+`mean_other_busy_cpus`. Both estimates include the runner, interrupts and
+work outside the checker's CPU mask. Tick rounding can give small negative
+values on short runs. Check these figures for differences in background
+load before attributing a speedup. Keep the measured wall time unchanged.
+The estimates are omitted if any run lacks either counter.
+
 Use `--system-events uncore_imc/data_reads/,uncore_imc/data_writes/` on
 hosts exposing these Intel memory-controller events. The runner enables
 them before starting the checker pool and disables them before verifying

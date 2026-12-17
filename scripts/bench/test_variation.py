@@ -1,3 +1,4 @@
+from io import BytesIO
 import json
 from threading import Event
 import unittest
@@ -20,6 +21,48 @@ def run(seconds, count=100, sha="build"):
 
 
 class VariationTests(unittest.TestCase):
+    def test_host_time_counts_execution_once(self):
+        def read(line, ticks=250):
+            with (patch.object(arena.sys, "platform", "linux"),
+                  patch("builtins.open", return_value=BytesIO(line)),
+                  patch.object(arena.os, "sysconf", return_value=ticks, create=True)):
+                return arena.host_busy_seconds()
+
+        # Idle, iowait, steal, guest and guest_nice must not be added.
+        self.assertEqual(read(b"cpu 100 10 95 110 320 40 5 1 30 2\ncpu0 1 2\n"), 1.0)
+        for data in [b"", b"cpu0 1 2 3 4 5 6 7", b"cpu 1", b"cpu 1 2 x 4 5 6 7"]:
+            self.assertIsNone(read(data))
+        self.assertIsNone(read(b"cpu 1 2 3 4 5 6 7", ticks=-1))
+        with patch.object(arena.sys, "platform", "linux"), patch("builtins.open", side_effect=OSError):
+            self.assertIsNone(arena.host_busy_seconds())
+
+    def test_host_measurement_survives_missing_or_reset_counters(self):
+        args = SimpleNamespace(jobs=1, single_pass=False, proof_threads=None,
+                               allocator_env=[], system_events="")
+        row = dict(outcome="accept", counts={}, resource_profile="p", accounting_changes={})
+        for host, expected in [((10, 13), 3), ((None, 13), None), ((10, None), None), ((10, 8), None)]:
+            with (patch.object(arena, "run_files", return_value=([row], 1, 0)),
+                  patch.object(arena, "host_busy_seconds", side_effect=host),
+                  patch.object(arena, "child_cpu_seconds", side_effect=[9, 11])):
+                measured = arena.measure(args, [], {}, [], "build", {"meta": {"git_revision": "rev"}})
+            self.assertEqual(measured.get("host_busy_cpu_seconds"), expected)
+            self.assertEqual(measured["child_cpu_seconds"], 2)
+
+    def test_host_load_uses_paired_residuals_and_each_runs_own_duration(self):
+        blocks = [[run(10), run(5)], [run(20), run(10)]]
+        for (a, b), service in zip(blocks, [11, 23]):
+            a.update(child_cpu_seconds=service, host_busy_cpu_seconds=service + 4)
+            b.update(child_cpu_seconds=service, host_busy_cpu_seconds=service + 2)
+        pool = summarize(blocks)["suite"]["process_pool"]
+        self.assertEqual(pool["other_cpu_seconds"]["difference_ci95"], [-2, -2])
+        self.assertEqual(pool["mean_other_busy_cpus"]["difference_ci95"], [0, 0])
+        blocks[0][0]["host_busy_cpu_seconds"] = 10.99
+        self.assertAlmostEqual(variation.process_pool(blocks[0][0])["other_cpu_seconds"], -0.01)
+        del blocks[1][1]["host_busy_cpu_seconds"]
+        legacy = summarize(blocks)["suite"]["process_pool"]
+        self.assertNotIn("other_cpu_seconds", legacy)
+        self.assertNotIn("mean_other_busy_cpus", legacy)
+
     def test_closure_machine_worker_totals(self):
         line = (b"MACHINE attempts=2 completed=1 infer=8 check=3 infer_fallback=0 "
                 b"compare=3 convert_fallback=2 apply=4 bind=3 materialize=1\n")
