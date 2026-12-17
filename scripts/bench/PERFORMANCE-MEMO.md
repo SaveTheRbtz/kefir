@@ -838,3 +838,177 @@ The one uncertain thread exit leaves the total unused capacity between
 for 52.669–52.675 CPU seconds. These are bounds in one recording.
 Even perfect distribution of the recorded CPU work would take about
 121 seconds, twice the one-minute target.
+
+## Which parts of an evaluation key pay for themselves?
+
+**Keep every binding the expression reads in the hash.** A probe can be
+correct and still be expensive. Consider two applications that read the
+same first and last variable and differ only in the middle. Hashing the
+endpoints assigns both environments to the same group. A successful
+lookup still has to check the variables in between.
+
+On Init and Std, using the endpoints increased user instructions by
+42.62% [42.62, 42.63] and L2 line fills by 139% [132, 146]. To test
+the explanation, [count probes separately](evidence/memo-collisions.csv).
+Use one diagnostic binary with worker-local counters. Switch only the
+hash, run each input once per mode and compare each report to the
+uninstrumented checker. The outcomes and charges matched.
+
+| Export | Positions hashed | Hits | Candidate rows on misses | Failed binding comparisons | Most groups in one lookup |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Init | All reads | 3,841,932 | 14,351 | 3 | 9 |
+| Init | Endpoints | 3,841,932 | 111,826,938 | 125,589,581 | 713 |
+| Std | All reads | 6,942,672 | 39,320 | 10 | 26 |
+| Std | Endpoints | 6,942,672 | 169,590,030 | 190,610,654 | 2,056 |
+
+These are counts in the general table after the small cache. Include
+insertion retries when a nested call took the original slot. Candidate
+rows passed the group filter. Failed comparisons include both hits and
+misses where the source, universe and digest matched a candidate but
+its bindings differed. Counting hits alone would miss this problem.
+
+### Does another key format still help?
+
+A request whose binding range fits in two positions already uses
+a direct key. For ordinary short masks it can store one or two selected
+values exactly. With more bindings it hashes every selected value and
+verifies the bindings at a candidate. These paths run **before** the
+older code for packing three or four bindings. Only a short mask with
+metadata and no free locals could still reach the old packing code.
+
+The `plain` change at `4bdee6b` removes that format. It keeps all 32 bits of the
+source ID in the general evaluation table. The next word holds
+a 30-bit universe instance and a two-bit tag. For a longer range with
+metadata it starts with the whole environment, including when the old
+fallback could select a suffix. The existing refinement checks
+can still prove that fewer bindings suffice. Expression references still
+occupy four bytes and expression rows occupy 16.
+The table tests exercise IDs differing only in the high bit, deliberate
+digest collisions and growth.
+
+### Separate the cost of lookup from the work it saves
+
+[Local observations](evidence/memo-routing.csv) use native O2, automatic
+teams and mimalloc, with PGO and LTO off. Each block starts a fresh
+process per input and build. Sum the instructions and CPU time on Init
+and Std and take the larger resident peak. Intervals below are 95%
+Student intervals on paired log ratios. The CSV records the control,
+order, background CPU use and resource charges for each observation.
+These screens guide the next experiment. Many comparisons and one
+compiled image per option limit how well the intervals predict another
+build. The first ten variants through `beta` use `4c91130` as
+the control. `transfer` and `plain` use `dfb14df`. The remaining variants
+start from `plain`. Each screen used three pairs, except `transfer`,
+`plain` and `leaf` with four.
+
+* `ends` and `three` use the two endpoints or include the second read too.
+  `crc32s` hashes each selected binding with a scalar CRC instruction.
+  `mask` folds groups of eight masked bindings with AVX2 before a CRC.
+  `splice` slides the parent’s cached bindings when adding a child.
+* `charge` probes before inspecting readiness while retaining the walk
+  charge. `demand` reuses even a pending result on a non-strict hit.
+  `suspend` also delays every non-strict miss on that path.
+* `picker` selects a bound Pi result directly. `beta` selects a bound
+  result or skips creating the bindings of a closed lambda body.
+  `transfer` carries the checked source row into argument evaluation.
+* `owner` gives the first expression in a slot exclusive use until the
+  attempt ends. `tandem` keeps these entries behind a replaceable front
+  cache. `spill` transfers the first entry to the general table on a
+  conflict. An entry being computed cannot supply a hit.
+  `persist` carries the first entries through graph restoration.
+  `restore` instead preserves only the ordinary replaceable cache.
+* `jump` evaluates a domain from an explicit Pi prefix without building
+  each intermediate type during comparison. `slice` supplies only the
+  suffix in scope. `term` tries ordinary term conversion in the second
+  argument pass, leaving the first pass for visibly different values.
+* `fuse` gives recursor, quotient and projection steps a common
+  continuation. Inspired by [Lean’s evaluator](https://github.com/leanprover/lean4/blob/master/src/kernel/type_checker.cpp#L437-L523),
+  `core` checks the next value’s completed weak-head result inside
+  that loop. `carry` also checks after unfolding and arithmetic.
+  `leaf` removes the separate ID limits on closed sorts and constants.
+
+| Variant | Instructions Δ % [95% CI] | CPU time Δ % [95% CI] | Peak RSS Δ % [95% CI] |
+| --- | ---: | ---: | ---: |
+| ends | +42.624 [+42.620, +42.629] | +79.44 [+73.42, +85.68] | +4.16 [+1.83, +6.55] |
+| three | +3.655 [+3.652, +3.657] | +3.64 [+0.52, +6.86] | −0.59 [−9.17, +8.79] |
+| crc32s | −0.061 [−0.066, −0.057] | −2.29 [−8.93, +4.82] | +1.24 [−0.38, +2.89] |
+| mask | −0.030 [−0.033, −0.027] | −0.22 [−4.25, +3.98] | −1.26 [−6.40, +4.16] |
+| splice | +0.344 [+0.340, +0.347] | +0.17 [−1.38, +1.74] | +0.19 [−3.49, +4.02] |
+| charge | +0.299 [+0.292, +0.305] | −0.74 [−7.13, +6.08] | −0.48 [−2.25, +1.33] |
+| demand | −0.282 [−0.284, −0.281] | −0.03 [−2.61, +2.62] | −1.35 [−6.18, +3.73] |
+| suspend | +9.887 [+9.882, +9.893] | +12.73 [+10.92, +14.57] | +27.41 [+19.90, +35.39] |
+| picker | +0.070 [+0.065, +0.074] | +0.85 [−1.64, +3.41] | +0.76 [−2.18, +3.79] |
+| beta | +0.209 [+0.209, +0.210] | +0.69 [+0.56, +0.82] | −0.81 [−10.77, +10.26] |
+| transfer | +0.079 [+0.077, +0.081] | −0.63 [−2.00, +0.75] | +0.75 [−1.79, +3.37] |
+| plain | −0.314 [−0.316, −0.312] | +0.37 [−1.22, +1.97] | +1.43 [−0.60, +3.50] |
+| owner | +7.489 [+7.485, +7.493] | +8.55 [+6.86, +10.28] | +8.34 [+0.05, +17.31] |
+| tandem | +7.869 [+7.868, +7.870] | +9.72 [+9.59, +9.85] | +8.52 [+3.04, +14.28] |
+| spill | +7.345 [+7.345, +7.345] | +9.14 [+8.51, +9.76] | +6.11 [+1.89, +10.50] |
+| jump | −0.107 [−0.113, −0.102] | +0.58 [−1.96, +3.18] | +0.02 [−3.86, +4.06] |
+| slice | −0.221 [−0.225, −0.216] | +0.35 [−1.64, +2.38] | +1.15 [−2.09, +4.51] |
+| term | +5.821 [+5.818, +5.825] | +6.76 [+6.46, +7.06] | +4.30 [−2.21, +11.24] |
+| fuse | −0.130 [−0.134, −0.126] | +0.98 [−3.57, +5.74] | +0.82 [−5.16, +7.18] |
+| core | −0.129 [−0.131, −0.127] | −0.25 [−1.18, +0.70] | +1.17 [−1.54, +3.95] |
+| carry | −0.140 [−0.143, −0.138] | −0.45 [−0.65, −0.24] | +0.86 [−0.38, +2.11] |
+| leaf | −0.004 [−0.005, −0.003] | +0.24 [−1.56, +2.07] | −0.22 [−1.99, +1.58] |
+| persist | +1.580 [+1.576, +1.584] | +0.72 [−1.89, +3.40] | −0.16 [−6.34, +6.43] |
+| restore | +0.043 [+0.040, +0.045] | −0.07 [−0.33, +0.19] | −1.81 [−6.70, +3.34] |
+
+**Why did skipping an insert cost so much?** The general table survives
+some graph restorations. Both `owner` and `tandem` left the first entry
+behind when that happened. Saving it with the graph reduced the
+instruction penalty from 7.87% (`tandem`) to 1.58% (`persist`) against the common control.
+The `restore` control adds the same 2 KiB to the graph header and keeps
+the usual nearby cache. Its instruction change was +0.043% [0.040, 0.045].
+The data support retaining successful evaluations over this boundary.
+
+Each variant matched the reference on 665 accepts, 1,299 rejects and
+80 declines in 2,044 differential cases. Matching verdicts did not imply
+the same resource costs. For instance, switching to term conversion in
+the second pass changed charged work on 1,359 cases. Delaying all
+non-strict misses on this path changed it on 1,281.
+
+### What did the optimized checker do?
+
+Compare `dfb14df` (A) with `plain` (B) on eight Intel logical CPUs.
+Both use synthetic PGO, fat LTO, native O3, mimalloc and automatic proof
+teams. [Four paired blocks](evidence/memo-width.csv) in order BA, AB,
+AB, BA cover Init and Std, then all 278 fresh exports. Sum local times
+and counters and take the larger peak. The full run samples combined
+checker RSS every 100 ms. Intervals use 95% Student limits for means
+and paired log ratios. Each build matched the reference verdicts on
+162 accepts and 116 rejects. The work charges and managed peaks also
+matched each other on every export and on all 2,044 differential cases.
+
+| Metric | Init + Std, A → B | Local Δ % [95% CI] | Arena, A → B | Arena Δ % [95% CI] |
+| --- | ---: | ---: | ---: | ---: |
+| Wall (s) | 9.28 ± 0.77 → 9.31 ± 0.39 | +0.39 [−7.22, +8.63] | 133.28 ± 6.31 → 132.12 ± 2.74 | −0.84 [−5.54, +4.09] |
+| CPU (s) | 47.97 ± 0.59 → 48.18 ± 0.78 | +0.43 [−1.05, +1.93] | 965.39 ± 5.43 → 969.00 ± 11.82 | +0.37 [−1.17, +1.94] |
+| Instructions (G) | 83.988 ± 0.002 → 83.860 ± 0.002 | −0.153 [−0.154, −0.152] | 1512.639 ± 0.014 → 1510.381 ± 0.009 | −0.149 [−0.150, −0.148] |
+| L2 fills (G) | 2.746 ± 0.014 → 2.818 ± 0.008 | +2.63 [+2.04, +3.22] | 52.769 ± 0.472 → 53.868 ± 0.377 | +2.08 [+0.55, +3.64] |
+| Branch misses (G) | 0.683 ± 0.001 → 0.689 ± <0.001 | +0.86 [+0.69, +1.03] | 11.697 ± 0.019 → 11.780 ± 0.021 | +0.71 [+0.49, +0.93] |
+| Peak RSS (GiB) | 2.602 ± 0.039 → 2.572 ± 0.064 | −1.17 [−4.27, +2.04] | 8.865 ± 0.179 → 8.705 ± 0.256 | −1.81 [−6.14, +2.71] |
+
+The simpler representation retains more source IDs and saves 95 lines.
+L2 fills and branch misses rose. All Arena counters had 100% coverage.
+Measured memory traffic on the whole host changed by −0.71%
+[−6.79, +5.75]. Median RSS changed by −1.08% [−5.04, +3.04].
+Other processes consumed 51.14 ± 50.41 CPU seconds on A and
+39.28 ± 15.12 on B. That difference alone is large enough to account
+for the apparent wall time gain. [Four separate Init pairs](evidence/memo-width-topdown.csv)
+put the frontend-bound change at +0.07 percentage points [−0.16, +0.31].
+
+A separate 135.12 s Proofiler capture of B recorded 968.21 CPU seconds
+of checker work, 116.16–128.20 s on each logical CPU. Of 112.74 unused
+CPU seconds, 54.45 had another checker thread ready. Too few runnable
+threads account for 58.29. The largest such gap was 35.58 CPU seconds
+between 4.71 and 11.39 s, with the Mathlib and CSLib readers active.
+
+For that trace, run `proofiler.py budget` with `--target 60 --factor 4
+--under source_miss infer_inner`. Evenly distributing the observed
+work still takes 121.03 s. If all sampled work under either function
+became four times faster, the projection falls to 50.44 s with perfect
+occupancy or 64.53 s with the same gaps. The two regions overlap in
+11,230 of 45,697 samples. Count the overlap once. This projection
+depends on the captured call stacks, sample coverage and fixed work
+assumption. It is a sizing estimate for changing the evaluator.
