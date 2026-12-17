@@ -327,25 +327,26 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             _ => self.source_value(e, env, li, node, false),
         }
     }
-    fn ready_function_bindings(&mut self, mut env: u32, mut reads: u32) -> R<bool> {
-        if reads != 0 {
-            self.steps_by(u64::from(u32::BITS - reads.leading_zeros()))?;
+    fn ready_function_bindings(&mut self, env: u32, mut reads: u32) -> R<bool> {
+        if reads == 0 {
+            return Ok(true);
         }
+        // Charge the original walk, including gaps. The following
+        // memo probe can reuse this immutable prefix.
+        let end = u32::BITS - reads.leading_zeros();
+        self.steps_by(u64::from(end))?;
+        let bindings = self.bindings.read(&self.envs, env, end);
         while reads != 0 {
-            if env == 0 {
-                return Ok(false);
-            }
-            let n = self.envs[env as usize];
-            if reads & 1 != 0
-                && !matches!(
-                    self.vals[n.val as usize],
+            let id = bindings[reads.trailing_zeros() as usize];
+            if id == NONE
+                || !matches!(
+                    self.vals[id as usize],
                     Val::Const { .. } | Val::Local { .. }
                 )
             {
                 return Ok(false);
             }
-            env = n.parent;
-            reads >>= 1;
+            reads &= reads - 1;
         }
         Ok(true)
     }
@@ -362,15 +363,24 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         loose: u32,
     ) -> R<MemoProbe> {
         // Zero, one and two contiguous reads already fit in a memo key.
-        // Above two, store the original scope and visit selected bindings
-        // once for a placement digest. On a suspected hit recheck them
-        // exactly against the immutable scope. Every short recipe gets
-        // just one table probe, regardless of binding width.
+        // For wider scopes the source fixes the selected positions.
+        // If the first and last selected positions cover every read,
+        // the two value IDs are an exact key, even with gaps. A single
+        // read supplies both words. NONE denotes a missing binder and
+        // must stay on the path that verifies the original environment.
         if loose <= 2 {
             let (tag, v0, v1) = self.ekey(env, loose);
             return Ok(self.memo.probe(&(e.slot(), li, tag, v0, v1)));
         }
         if let Some(bits) = node.plain_binding_mask() {
+            if bits.count_ones() <= 2 {
+                let values = self.bindings.read(&self.envs, env, loose);
+                let first = values[bits.trailing_zeros() as usize];
+                let last = values[(loose - 1) as usize];
+                if last != NONE {
+                    return Ok(self.memo.probe(&(e.slot(), li, 2, first, last)));
+                }
+            }
             let digest = self.bindings.project(&self.envs, env, bits);
             return Ok(self.memo.source_recipe(e.slot(), li, env, digest, |old| {
                 self.same_bindings(node, old, env)
@@ -1408,6 +1418,9 @@ mod tests {
         let last = k.exprs.get(last_app, k.b).unwrap();
         assert_eq!(last.plain_binding_mask(), Some(1 << 31));
         assert!(!k.same_bindings(last, left, right));
+        let reads = 1 | (1 << 31);
+        assert!(!k.ready_function_bindings(0, reads).unwrap());
+        assert!(!k.ready_function_bindings(parent, reads).unwrap());
         // Evict the direct entry on each transition. Only bit 31 is
         // selected. Different younger values must share a recipe and a
         // different value at the selected position needs its own result.
