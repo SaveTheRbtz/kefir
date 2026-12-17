@@ -428,7 +428,9 @@ Stop each private process after the marker. The marker precedes frozen proof ver
 
 ## Can we compare a type before reducing it?
 
-**Yes, when its head cannot change.** On the full Intel suite, [direct comparison](../../src/check/environment/kernel/defeq.rs) saved 5.50 billion instructions per pass. Wall time fell by 1.09 seconds, with a paired 95% interval from 3.54 seconds faster to 1.36 seconds slower.
+**Yes, when its head cannot change.** On the full Intel suite, [direct comparison in `05b7a34`](https://github.com/SaveTheRbtz/kefir/blob/05b7a346d3ebbe73789c4904ba63906504d62240/src/check/environment/kernel/defeq.rs#L133) saved 5.50 billion instructions per pass. Wall time fell by 1.09 seconds, with a paired 95% interval from 3.54 seconds faster to 1.36 seconds slower.
+
+We withdrew the change in `472c618`. In [two reversed Zen 3 pairs](README.md#paired-branch-measurements), compact GRH took 23.17 s with the parent and 39.82 s with the shortcut. Restoring the parent saved 41.82% [38.11%, 45.30%] of the time and 8.99% [8.68%, 9.29%] of the instructions. Both builds accepted the same 204,583 declarations. One pair on full GRH gave 1,869.39 s and 1,872.94 s respectively, with no interval.
 
 Distinct local variables denote distinct type heads. For a constant, first exclude recursion, quotient and unfolding rules. A fully applied inductive family denotes a type even when it occurs as an argument. In all three cases the ordinary comparison still checks the universe levels and arguments. It has to distinguish different propositions and identify interchangeable proofs of the same proposition.
 

@@ -16,9 +16,9 @@ Ryzen 9 5900X · Windows · PGO + fat LTO · Percent change from `1f97d53` in pa
 
 | Workload | Wall time (s) | Instructions (T) | Peak RAM (GiB) | Median RAM (GiB) |
 | --- | ---: | ---: | ---: | ---: |
-| Arena | **38.4** (−87%) | 1.753 (−52%) | 8.39 (+225%) | 4.93 (+235%) |
-| Navier–Stokes | **31.2** (−91%) | 1.016 (−54%) | 8.06 (+233%) | 4.01 (+203%) |
-| GRH | **1872.9** | 27.858 | 60.62 | 21.15 |
+| Arena | **38.5** (−87%) | 1.765 (−52%) | 8.65 (+235%) | 4.91 (+233%) |
+| Navier–Stokes | **31.5** (−91%) | 1.019 (−54%) | 8.06 (+233%) | 4.03 (+205%) |
+| GRH | **1869.4** | 27.827 | 60.66 | 21.13 |
 | [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) | **527.9** (−85%) | 0.074 (−49%) | 2.41 (+617%) | 0.42 (+233%) |
 
 Both builds tested 186 of 456 OpenAI exports. For the 179 both accepted, time is the total. Instructions and RAM are per-export means.
@@ -28,9 +28,9 @@ Both builds tested 186 of 456 OpenAI exports. For the 179 both accepted, time is
 
 | Workload | Build | Result | Runs | Wall time (s) | Instructions (T) | Peak RAM (GiB) | Median RAM (GiB) |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| Arena | `05b7a34` | 278/278 | 4 | 38.4 ± 0.2 | 1.753 ± 0.001 | 8.39 ± 0.33 | 4.93 ± 0.12 |
-| Navier–Stokes | `05b7a34` | accept | 4 | 31.2 ± 0.3 | 1.016 ± 0.001 | 8.06 ± 0.07 | 4.01 ± 0.13 |
-| GRH | `05b7a34` | accept | 1 | 1872.9 | 27.858 | 60.62 | 21.15 |
+| Arena | `17db52a` | 278/278 | 4 | 38.5 ± 0.5 | 1.765 ± 0.020 | 8.65 ± 0.71 | 4.91 ± 0.18 |
+| Navier–Stokes | `17db52a` | accept | 4 | 31.5 ± 0.6 | 1.019 ± 0.004 | 8.06 ± 0.06 | 4.03 ± 0.10 |
+| GRH | `17db52a` | accept | 1 | 1869.4 | 27.827 | 60.66 | 21.13 |
 | [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) | `0d6f6db` | 179/186 accepted by both | 1 | 527.9 | 0.074 | 2.41 | 0.42 |
 
 OpenAI source builds cover 158/449 solution modules and 0/512 additional library roots.
@@ -45,7 +45,8 @@ Values are means ± 95% CI. One run has no interval. Percentages compare unround
 ### More Lean proof repositories
 
 [Paired Zen 3 results](scripts/bench/README.md#paired-branch-measurements) compare
-each change with its working parent on the same exports.
+each change with its working parent on the same exports. The branch returned to
+the comparison code from `17db52a` after `05b7a34` slowed down compact GRH.
 
 | Repository | Contents | Prebuilt exports |
 |---|---|---|
