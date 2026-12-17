@@ -980,17 +980,27 @@ the parent is `17db52a` and the candidate is `05b7a34`.
 | anthropics/formal-math | 2/10 | 2 | 4 | 3.19 → 3.16 | −0.92% [−3.71, +1.95] |
 | lsernau/grh-lean | 2/2 | 2 | 2 | 42.58 → 59.44 | +39.58% [+36.28, +42.96] |
 | anthropics/fermats-last-theorem | 1/1 | 0 | 0 | — | — |
-| AndrewVSutherland/alpoge-anon-claude | 2/56 | 0 | 0 | — | — |
+| AndrewVSutherland/alpoge-anon-claude | 7/56 | 0 | 0 | — | — |
 <!-- paired:end -->
 
 Arena counts one suite of 278 exports per pass. The [GRH profile](PERFORMANCE-PARALLEL.md#did-the-rigid-type-comparison-help-the-serial-part-of-grh)
 shows where parallelism falls. OpenAI currently covers the published exports.
 The first two formal-math checks include 3 ISP and 63 Lattices Machine theorem
 bodies. Both [Fermat checks](PERFORMANCE-PARALLEL.md#where-did-the-fermat-check-stop)
-declined at declaration 1,042,835. Both builds hit the reduction path limit
-at declaration 121,132 in `01-BombieriLangConjectureProvedB` and 172,960 in
-`01-LangSilvermanConjectureProved`. A dash in the last column means fewer
+declined at declaration 1,042,835. A dash in the last column means fewer
 than two complete passes.
+
+**Alpoge, first project.** Both builds hit the reduction path limit at the
+same declaration on each of [six inputs](evidence/rigid-alpoge.csv). After
+the last interval above 1.5 busy CPUs, each process averaged 0.995–1.006
+CPUs for another 38.5–68.9 seconds. These are ranges across twelve
+recordings, one per input and build. Sample intervals were at most 1.38 s.
+The final process read count exceeded the file size plus the reported
+failure prefix by 2,267–95,950 bytes. That fits the [serial retry](../../src/run.rs#L433)
+after a parallel attempt. The read counter alone cannot identify the
+reason for retrying. For `01-BombieriLangConjectureProvedB`, the Intel
+checker also stopped at declaration 121,132 when given just the first
+1,628,828,481 bytes.
 
 Reproduce the table and check coverage against the pinned inventories.
 Omit `--coverage` to see instructions, memory and exclusions.
