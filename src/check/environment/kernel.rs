@@ -737,6 +737,36 @@ enum OriginalBodyProbe {
     Confirmed,
 }
 
+#[derive(Clone, Copy)]
+struct StackRange {
+    low: usize,
+    width: usize,
+}
+
+impl StackRange {
+    fn from_base(base: usize) -> Self {
+        if base == 0 {
+            return Self {
+                low: 0,
+                width: usize::MAX,
+            };
+        }
+        let low = base.saturating_sub(STACK_BUDGET);
+        let high = base.saturating_add(STACK_BUDGET);
+        Self {
+            low,
+            width: high - low,
+        }
+    }
+
+    #[inline]
+    fn contains(self, address: usize) -> bool {
+        // A pointer below low wraps above width, including at either
+        // endpoint of the machine address space.
+        address.wrapping_sub(self.low) <= self.width
+    }
+}
+
 pub(crate) struct Kernel<'e, 'w, 'rows> {
     #[cfg(feature = "closure-machine")]
     using_registers: bool,
@@ -849,8 +879,8 @@ pub(crate) struct Kernel<'e, 'w, 'rows> {
     scratch: Vec<Scratch>,
 
     depth: u32,
-    /// The checking thread's stack base, read once per attempt (0: unknown).
-    stack_base: usize,
+    /// Two-sided address interval of the checking stack for this attempt.
+    stack_range: StackRange,
     steps: u64,
     deadline: u64,
     checked_at_review: Option<usize>,
@@ -1026,7 +1056,7 @@ impl<'e, 'w, 'rows> Kernel<'e, 'w, 'rows> {
             nat_ctors: None,
             scratch: Vec::new(),
             depth: 0,
-            stack_base: lane.stack_base,
+            stack_range: StackRange::from_base(lane.stack_base),
             steps: 0,
             deadline: MAX_STEPS,
             checked_at_review: None,
@@ -1261,8 +1291,11 @@ impl<'e, 'w, 'rows> Kernel<'e, 'w, 'rows> {
     #[inline]
     fn enter(&mut self) -> R<()> {
         let probe = 0u8;
-        let used = self.stack_base.abs_diff(std::ptr::addr_of!(probe) as usize);
-        if self.depth >= MAX_DEPTH || (self.stack_base != 0 && used > STACK_BUDGET) {
+        if self.depth >= MAX_DEPTH
+            || !self
+                .stack_range
+                .contains(std::ptr::addr_of!(probe) as usize)
+        {
             return no();
         }
         // Count the frame only once the step is allowed, so an error here
@@ -1959,4 +1992,36 @@ crate::resource::charged::charged! {
     Option<((NonZeroU32, EnvKey), u32)> => 16,
     CInfo<'_> => 152,
     MemoSlot => 20,
+}
+
+#[cfg(test)]
+#[test]
+fn stack_range_preserves_both_sides_of_the_frame_guard() {
+    for base in [
+        0,
+        1,
+        STACK_BUDGET - 1,
+        STACK_BUDGET,
+        STACK_BUDGET + 1,
+        usize::MAX / 2,
+        usize::MAX - STACK_BUDGET,
+        usize::MAX - 1,
+        usize::MAX,
+    ] {
+        let range = StackRange::from_base(base);
+        for edge in [
+            0,
+            usize::MAX,
+            base,
+            base.saturating_sub(STACK_BUDGET),
+            base.saturating_add(STACK_BUDGET),
+        ] {
+            for address in [edge.saturating_sub(1), edge, edge.saturating_add(1)] {
+                assert_eq!(
+                    range.contains(address),
+                    base == 0 || base.abs_diff(address) <= STACK_BUDGET
+                );
+            }
+        }
+    }
 }
