@@ -176,6 +176,12 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     #[inline(always)]
     pub(super) fn infer(&mut self, e: ExprId, env: u32, li: u32, check: bool) -> R<u32> {
         let node = self.exprs.get(e, self.b)?;
+        self.infer_node(node, env, li, check)
+    }
+
+    #[inline(always)]
+    fn infer_node(&mut self, node: Expression<'w>, env: u32, li: u32, check: bool) -> R<u32> {
+        let e = node.id();
         let env_key = self.inference_scope(node, env)?;
         let key = (e.slot(), env_key, li);
         if let Some(t) = self.infer_cache.get(&key)
@@ -731,7 +737,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                         return self.push(Val::Arrow { dom: dv, cod: bt });
                     }
                 }
-                let loose = self.exprs.get(e, self.b)?.loose_range();
+                let loose = node.loose_range();
                 let c = Clo {
                     dom: d,
                     body,
@@ -824,13 +830,15 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             >> (u32::BITS - self.checked_arguments.len().ilog2())) as usize;
         let hit = self.checked_arguments[at] == Some(key);
         cache_event!(CheckedArguments, lookup(hit));
+        // Keep the outer check's stack guard and charge even on a hit.
+        self.enter()?;
         if hit {
-            // Keep the outer check's stack guard and work charge.
-            self.enter()?;
             self.leave();
             return Ok(None);
         }
-        self.check_expr(arg, expected, env)?;
+        let checked = self.check_inner(subject, expected, env);
+        self.leave();
+        checked?;
         // Publish after success. A recursive check can replace this slot.
         // Never use the expected type as the argument's value or intrinsic type.
         #[cfg(feature = "cache-stats")]
@@ -1033,12 +1041,26 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     }
     pub(super) fn check_expr(&mut self, e: ExprId, ty: u32, env: u32) -> R<()> {
         self.enter()?;
-        let r = self.check_inner(e, ty, env);
+        let r = self
+            .exprs
+            .get(e, self.b)
+            .map_err(KErr::from)
+            .and_then(|node| self.check_inner(node, ty, env));
         self.leave();
         r
     }
-    fn check_inner(&mut self, e: ExprId, ty: u32, env: u32) -> R<()> {
-        let node = self.exprs.get(e, self.b)?;
+    // Applications, sorts and constants always synthesize their type. Send
+    // the borrowed row directly to checked inference. The cache requires
+    // a checked entry and conversion still uses the actual inferred type.
+    #[inline(always)]
+    fn check_inner(&mut self, node: Expression<'w>, ty: u32, env: u32) -> R<()> {
+        if node.is_application() || node.leaf_lookups().is_some() {
+            return self.synthesize_for_check(node, ty, env);
+        }
+        self.check_other(node, ty, env)
+    }
+    fn check_other(&mut self, node: Expression<'w>, ty: u32, env: u32) -> R<()> {
+        let e = node.id();
         if let Some(index) = node.bound_index() {
             let actual = self.env_at(env, index)?.ty();
             if actual != NONE {
@@ -1051,7 +1073,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         let kind = node.kind(self.exprs, self.levels, self.b)?;
         match kind {
             ExprKind::Lambda(_, d, body, _) => {
-                let loose = self.exprs.get(e, self.b)?.loose_range();
+                let loose = node.loose_range();
                 let key = (e.slot(), if loose == 0 { 0 } else { env }, 0);
                 // A lambda already checked in this environment (DAG sharing)
                 // only needs its recorded type compared with this one.
@@ -1127,8 +1149,13 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             }
             _ => {}
         }
-        let t = self.infer(e, env, 0, true)?;
-        if self.defeq_types(t, ty)? {
+        self.synthesize_for_check(node, ty, env)
+    }
+
+    #[inline(always)]
+    fn synthesize_for_check(&mut self, node: Expression<'w>, ty: u32, env: u32) -> R<()> {
+        let t = self.infer_node(node, env, 0, true)?;
+        if t == ty || self.defeq_types(t, ty)? {
             Ok(())
         } else {
             no()

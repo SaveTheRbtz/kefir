@@ -323,6 +323,11 @@ const _: () = assert!(std::mem::size_of::<LevelId>() == 4);
 const _: () = assert!(std::mem::size_of::<[u32; 5]>() == 20);
 
 impl Expression<'_> {
+    /// The slot that supplied this immutable row in its owning expression table.
+    pub(crate) fn id(self) -> ExprId {
+        self.id
+    }
+
     // Release fusion is a code-generation hint, never a semantic mode. Forcing
     // the decoder into recursive clients without optimization inflates their
     // stack frames; assertion/debug builds retain the identical Rust body
