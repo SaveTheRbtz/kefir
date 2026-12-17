@@ -93,13 +93,25 @@ class MathResults(unittest.TestCase):
         self.add("SharpHigherABC", 0, "A", 1, "decline")
         self.add("SharpHigherABC", 0, "B", 3)
         row, note = self.zen3.math_summary(self.data)
-        self.assertIn("3/4 accepted by both | 1 | 20.0", row.details())
-        self.assertIn("**20.0** (0%)", row.summary())
+        self.assertIn("3/4 accepted by both | 1 | 60.0", row.details())
+        self.assertIn("**60.0** (0%)", row.summary())
         self.assertIn("4 of 456", note)
+        self.assertIn("time is the total", note)
+        for key in ("instructions", "peak", "median"):
+            self.assertEqual(row.runs[0][key], self.trial[key])
         self.add("HeckeArtin", 1, "B", 15)
         for arm in "AB":
             self.add("ZagierMZV", 1, arm, 15)
-        self.assertIn("3/4 accepted by both | 2 | 25.0 ±", self.zen3.math_summary(self.data)[0].details())
+        row, _ = self.zen3.math_summary(self.data)
+        self.assertEqual([r["seconds"] for r in row.runs], [60, 90])
+        self.assertIn("3/4 accepted by both | 2 | 75.0 ±", row.details())
+
+    def test_time_delta_compares_complete_pass_totals(self):
+        for name, baseline, current in (("HeckeArtin", 90, 40), ("ZagierMZV", 10, 10)):
+            self.add(name, 0, "A", baseline)
+            self.add(name, 0, "B", current)
+        row, _ = self.zen3.math_summary(self.data)
+        self.assertIn("**50.0** (−50%)", row.summary())
 
     def test_one_openai_row_in_each_table(self):
         from test_zen3 import fixture

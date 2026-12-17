@@ -850,12 +850,13 @@ current/fork order. Track the other 453 cases by configuration. The first
 24 published minor pairs and the source pilot ran current first. For
 subsequent cases, the low bit of the first SHA-256 byte of the configuration
 path chooses the first build (one selects the fork). This varies the order
-even when each proof runs once and stays stable on restart. The README
-shows the mean per export of each metric over the common accepted set,
-including each export's own OS peak and sampled median. A pass includes
-one check of every member on both builds. Extra runs of individual proofs
-stay in the evidence so each export contributes equally to the mean.
-Only repeated complete passes provide an interval. An unpaired input waits
+even when each proof runs once and stays stable on restart. For each
+complete pass, the README sums the wall times of the exports both builds
+accepted. It averages instructions, OS peak RAM and sampled median RAM
+across those same exports. Each pass includes one check of each export
+on both builds. Extra repetitions of individual proofs stay in the evidence.
+Only repeated complete passes provide a mean and 95% interval for total time.
+An unpaired input waits
 for its second result. Paired declines or rejections count as exclusions and stay in the
 [run records](evidence/zen3-math.json).
 

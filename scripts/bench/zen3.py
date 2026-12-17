@@ -6,7 +6,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime
 import json
-from math import isfinite
+from math import fsum, isfinite
 from pathlib import Path
 import re
 from statistics import mean
@@ -219,15 +219,22 @@ def math_summary(data):
         result = []
         for block in sorted(blocks):
             runs = [by_case[name, build][block] for name in common]
-            result.append({k: mean(r[k] for r in runs) if all(r[k] is not None for r in runs) else None
-                           for k, _, _ in METRICS})
+            # These are separate sequential checks. Add their elapsed times
+            # before computing intervals or comparing builds.
+            values = {}
+            for key, _, _ in METRICS:
+                samples = [r[key] for r in runs]
+                aggregate = fsum if key == "seconds" else mean
+                values[key] = aggregate(samples) if None not in samples else None
+            result.append(values)
         return result
 
     result = f"{len(common)}/{len(paired)} accepted by both" if paired else "pending"
     label = f"[openai/math](https://github.com/openai/math/tree/{math_cases.REVISION}/lean)"
     note = f"Both builds tested {len(paired)} of {len(jobs)} OpenAI exports."
     if common:
-        note += f" The row averages the {len(common)} both accepted."
+        note += (f" For the {len(common)} both accepted, time is the total."
+                 " Instructions and RAM are per-export means.")
     return Comparison(label, rev, result, passes(rev), passes(FORK)), note
 
 
