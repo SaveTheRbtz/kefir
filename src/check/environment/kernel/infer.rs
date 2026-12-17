@@ -519,25 +519,10 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         while let Some((function, argument)) =
             self.inference_operand(head, split_closed, &mut head_env)?
         {
+            // Leave the prefix at its original source ID, including its
+            // checking mode and instance. Later uses can start there.
             if len == inline.len() {
-                let mut args = self.scratch.pop().unwrap_or_default();
-                args.clear();
-                let result = (|| {
-                    self.scratch_room(&mut args, len + 1)?;
-                    args.extend_from_slice(&inline);
-                    args.push(argument.slot());
-                    head = function;
-                    while let Some((function, argument)) =
-                        self.inference_operand(head, split_closed, &mut head_env)?
-                    {
-                        self.scratch_room(&mut args, 1)?;
-                        args.push(argument.slot());
-                        head = function;
-                    }
-                    let fty = self.infer(head, head_env, li, check)?;
-                    self.infer_arguments(fty, &args, env, li, check)
-                })();
-                return self.scratch_finish(result, [args]);
+                break;
             }
             inline[len] = argument.slot();
             len += 1;
@@ -1451,6 +1436,62 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     }
 
     // ---------- definitional equality (positive) ----------
+}
+
+#[cfg(test)]
+#[test]
+fn a_long_application_cannot_promote_an_unchecked_prefix() {
+    use crate::syntax::expressions::{BinderInfo::Default as Explicit, ExprKind::*};
+    let mut b = Budget::new();
+    let names = Names::new(&mut b).unwrap();
+    let mut levels = Levels::new(&mut b).unwrap();
+    let one = levels
+        .append(LevelKind::Succ(LevelId::ZERO), &names, &mut b)
+        .unwrap();
+    let mut exprs = Expressions::default();
+    let mut push = |kind| exprs.append(kind, &levels, &names, &mut b).unwrap();
+    let prop = push(Sort(LevelId::ZERO));
+    let ty = push(Sort(one));
+    // The function returns its first argument. Two full suffixes
+    // separate that argument from the final request.
+    let mut f = push(Bound(16));
+    for _ in 0..17 {
+        f = push(Lambda(NameId::ANONYMOUS, ty, f, Explicit));
+    }
+    let prefix = push(App(f, prop));
+    let invalid = push(App(f, ty)); // Type itself does not have type Type.
+    let (mut good, mut bad) = (prefix, invalid);
+    for _ in 0..16 {
+        good = push(App(good, prop));
+        bad = push(App(bad, prop));
+    }
+    let scope = Scope {
+        formation: None,
+        parameters: &[],
+        before: 0,
+        mode: Mode::Safe,
+        expression_end: exprs.len(),
+        level_end: levels.len(),
+    };
+    let env = Environment::default();
+    let mut lane = Lane::default();
+    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+    k.init().unwrap();
+    k.infer(bad, 0, 0, false).unwrap();
+    let first = k.infer_cache.get(&(invalid.slot(), 0, 0)).unwrap();
+    assert!(!first.checked());
+    assert!(matches!(k.infer(bad, 0, 0, true), Err(KErr::Unsupported)));
+    assert_eq!(k.depth, 0);
+
+    k.infer(good, 0, 0, true).unwrap();
+    assert!(k.infer_cache.get(&(prefix.slot(), 0, 0)).unwrap().checked());
+    let p = k.eval(prop, 0, 0).unwrap();
+    assert_eq!(k.eval(good, 0, 0).unwrap(), p);
+    // Re-request the prefix after evicting the direct lookup.
+    k.nearby_thunks.fill([NONE; 4]);
+    let steps = k.steps;
+    k.eval(prefix, 0, 0).unwrap();
+    assert_eq!(k.steps, steps);
 }
 
 #[cfg(test)]

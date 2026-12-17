@@ -673,51 +673,45 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             _ => no(),
         }
     }
-    // Same source argument order, decoded head and original thunk identities.
-    // Stack-only until the ninth argument; spill owns/recycles its charged buffer.
+    // Each suffix fits one neutral sequence. A longer prefix is itself an
+    // application in the same source environment. Evaluate it through the
+    // ordinary exact memo before preparing the suffix, in argument order.
     fn small_application(&mut self, first_f: ExprId, first_a: ExprId, env: u32, li: u32) -> R<u32> {
         let mut slots = [0u32; 8];
         let mut start = slots.len() - 1;
         slots[start] = first_a.slot();
         let mut head = first_f;
-        loop {
+        let f = loop {
             let node = self.exprs.get(head, self.b)?;
-            if let Some((function, argument)) = node.application_operands(self.b) {
-                if start == 0 {
-                    // The spilled path gathers outermost arguments first.
-                    slots.reverse();
-                    return self.spilled_application(&slots, function, argument, env, li);
-                }
-                start -= 1;
-                slots[start] = argument.slot();
-                head = function;
-            } else {
-                // This row ends the source spine. A constant directly names a
-                // finished value, and a bound head must be forced before we
-                // visit the ordered operands. Keep the generic decoder for
-                // lambda, projection, let, free and unsupported heads.
-                let f = self.eval_head(head, env, li, node)?;
-                let args = &mut slots[start..];
-                #[cfg(feature = "closure-machine")]
-                if self.using_registers {
-                    return self.execute_call(f, args, env, li);
-                }
-                for slot in args.iter_mut() {
-                    *slot = self.thunk(ExprId::from_stored_original(*slot), env, li)?;
-                }
-                // Evaluation has already forced f. A neutral value cannot
-                // change while its arguments are built. Apply the whole
-                // short spine in one operation, with the same span charge
-                // and ordered result identities as apply_many.
-                self.application_span(args.len() as u64 + 1)?;
-                let (head, prev) = match self.vals[f as usize] {
-                    Val::Const { ci, li, spine, .. } => (NeutralHead::Constant(ci, li), spine),
-                    Val::Local { id, spine } => (NeutralHead::Local(id), spine),
-                    _ => return self.apply_admitted(f, args),
-                };
-                return self.append_neutral(f, head, prev, args);
+            if start == 0 {
+                break self.eval_node(head, env, li, node)?;
             }
+            let Some((function, argument)) = node.application_operands(self.b) else {
+                break self.eval_head(head, env, li, node)?;
+            };
+            start -= 1;
+            slots[start] = argument.slot();
+            head = function;
+        };
+        let args = &mut slots[start..];
+        #[cfg(feature = "closure-machine")]
+        if self.using_registers {
+            return self.execute_call(f, args, env, li);
         }
+        for slot in args.iter_mut() {
+            *slot = self.thunk(ExprId::from_stored_original(*slot), env, li)?;
+        }
+        // Evaluation has already forced f. A neutral value cannot
+        // change while its arguments are built. Apply the whole
+        // short spine in one operation, with the same span charge
+        // and ordered result identities as apply_many.
+        self.application_span(args.len() as u64 + 1)?;
+        let (head, prev) = match self.vals[f as usize] {
+            Val::Const { ci, li, spine, .. } => (NeutralHead::Constant(ci, li), spine),
+            Val::Local { id, spine } => (NeutralHead::Local(id), spine),
+            _ => return self.apply_admitted(f, args),
+        };
+        self.append_neutral(f, head, prev, args)
     }
 
     #[inline(never)]
@@ -728,40 +722,6 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         let li = self.evaluation_instance(node, li);
         let kind = node.kind(self.exprs, self.levels, self.b)?;
         self.eval_memoized(e, env, li, node, kind)
-    }
-    fn spilled_application(
-        &mut self,
-        prefix: &[u32],
-        first_f: ExprId,
-        first_a: ExprId,
-        env: u32,
-        li: u32,
-    ) -> R<u32> {
-        let mut args = self.scratch.pop().unwrap_or_default();
-        args.clear();
-        let res = (|| {
-            self.scratch_room(&mut args, prefix.len() + 1)?;
-            args.values.extend_from_slice(prefix);
-            args.push(first_a.slot());
-            let mut head = first_f;
-            let node = loop {
-                let node = self.exprs.get(head, self.b)?;
-                if let Some((function, argument)) = node.application_operands(self.b) {
-                    self.scratch_room(&mut args, 1)?;
-                    args.push(argument.slot());
-                    head = function;
-                } else {
-                    break node;
-                }
-            };
-            let f = self.eval_node(head, env, li, node)?;
-            args.reverse();
-            for slot in args.iter_mut() {
-                *slot = self.thunk(ExprId::from_stored_original(*slot), env, li)?;
-            }
-            self.apply_many(f, &args)
-        })();
-        self.scratch_finish(res, [args])
     }
     /// Expand a string literal to `String.ofList [Char.ofNat c₁, …]` under the
     /// committed String certificate, as the existing route does.
