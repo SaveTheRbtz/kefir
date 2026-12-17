@@ -18,7 +18,7 @@ Ryzen 9 5900X · Windows · PGO + fat LTO · Percent change from `1f97d53` in pa
 | --- | ---: | ---: | ---: | ---: |
 | Arena | **38.4** (−87%) | 1.753 (−52%) | 8.39 (+225%) | 4.93 (+235%) |
 | Navier–Stokes | **31.2** (−91%) | 1.016 (−54%) | 8.06 (+233%) | 4.01 (+203%) |
-| GRH | **2120.8** | 31.786 | 60.48 | 21.44 |
+| GRH | **1872.9** | 27.858 | 60.62 | 21.15 |
 | [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) | **527.9** (−85%) | 0.074 (−49%) | 2.41 (+617%) | 0.42 (+233%) |
 
 Both builds tested 186 of 456 OpenAI exports. For the 179 both accepted, time is the total. Instructions and RAM are per-export means.
@@ -30,7 +30,7 @@ Both builds tested 186 of 456 OpenAI exports. For the 179 both accepted, time is
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | Arena | `05b7a34` | 278/278 | 4 | 38.4 ± 0.2 | 1.753 ± 0.001 | 8.39 ± 0.33 | 4.93 ± 0.12 |
 | Navier–Stokes | `05b7a34` | accept | 4 | 31.2 ± 0.3 | 1.016 ± 0.001 | 8.06 ± 0.07 | 4.01 ± 0.13 |
-| GRH | `b9e24ab` | accept | 1 | 2120.8 | 31.786 | 60.48 | 21.44 |
+| GRH | `05b7a34` | accept | 1 | 1872.9 | 27.858 | 60.62 | 21.15 |
 | [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) | `0d6f6db` | 179/186 accepted by both | 1 | 527.9 | 0.074 | 2.41 | 0.42 |
 
 OpenAI source builds cover 158/449 solution modules and 0/512 additional library roots.
