@@ -1,0 +1,2 @@
+trace,wall_s,lower_gap_s,upper_gap_s,lower_shortfall_s,upper_shortfall_s,tail_bound_cpu_s,cpu_0_observed_s,cpu_1_observed_s,cpu_2_observed_s,cpu_3_observed_s,cpu_4_observed_s,cpu_5_observed_s,cpu_6_observed_s,cpu_7_observed_s,siblings_0_observed_s,siblings_1_observed_s,siblings_2_observed_s,siblings_3_observed_s
+v107-head,127.807939,74.36060327,74.427441154,60.125127722,60.191965606,0.066837884,120.710891034,117.575579799,115.897850896,115.206913019,117.051919331,120.751077227,121.634565443,119.207272417,238.286470833,231.104763915,237.802996558,240.84183786

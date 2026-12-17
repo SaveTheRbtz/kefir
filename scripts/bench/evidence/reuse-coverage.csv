@@ -1,0 +1,17 @@
+under,constraint,export,thread,delay_s,fixed_s,eligible_s,required_factor,modeled_s,unsampled_worker_cpu_s
+whnf + unfold_value,capacity lower,,,0.0,97.169677,21.33486,impossible,102.503392,0.0
+whnf + unfold_value,capacity upper,,,0.0,97.178032,21.33486,impossible,102.511747,0.0
+whnf + unfold_value,same gaps,,,9.303402,97.169677,21.33486,impossible,111.806794,0.0
+whnf + unfold_value,late teams,cedar,,7.068295,79.889013,19.376188,impossible,91.801355,0.0
+defeq_with,capacity lower,,,0.0,64.546718,53.95782,impossible,78.036172,0.0
+defeq_with,capacity upper,,,0.0,64.555072,53.95782,impossible,78.044527,0.0
+defeq_with,same gaps,,,9.303402,64.546718,53.95782,impossible,87.339574,0.0
+defeq_with,fixed lane,mathlib,552,34.120805,27.192002,30.955086,impossible,69.051579,0.0
+infer_inner + source_miss,capacity lower,,,0.0,26.607821,91.896716,2.752,49.582,0.0
+infer_inner + source_miss,capacity upper,,,0.0,26.616176,91.896716,2.7527,49.590355,0.0
+infer_inner + source_miss,same gaps,,,9.303402,26.607821,91.896716,3.8149,58.885402,0.0
+infer_inner + source_miss,fixed lane,mathlib,555,34.120805,7.647037,50.200798,2.7534,54.318042,0.0
+infer_inner + source_miss + defeq_with,capacity lower,,,0.0,17.634765,100.869772,2.381,42.852208,0.0
+infer_inner + source_miss + defeq_with,capacity upper,,,0.0,17.64312,100.869772,2.3814,42.860563,0.0
+infer_inner + source_miss + defeq_with,same gaps,,,9.303402,17.634765,100.869772,3.0509,52.15561,0.0
+infer_inner + source_miss + defeq_with,fixed lane,mathlib,552,34.120805,2.848888,55.2982,2.4011,50.794243,0.0

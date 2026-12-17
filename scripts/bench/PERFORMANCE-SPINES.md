@@ -436,3 +436,96 @@ share of worker CPU ranges from 24.7092 to 24.7099% when assigning the
 uncertain 5.99 ms entirely outside or inside that region. This treats
 the sample weights as fixed. A miss here means the direct lookup missed.
 The larger table may still return a result.
+
+### Can the last prefix lookup supply the row to inference?
+
+[Inference](../../src/check/environment/kernel/infer.rs) loads an expression
+to decide where the suffix ends. It then gets the same row again from
+the source ID. Pass that first immutable row into `infer_node` and remove
+the helper that returned only the operand IDs. Keep the closed-prefix
+test before the length test. The same expression controls both the
+lookup key and any later cache insertion.
+
+For the [local](evidence/reuse-local.csv) and
+[Arena](evidence/reuse-arena.csv) comparisons below, A is prefix reuse
+(`6f1eead`) and B also passes the head row. Repeat the four paired
+blocks with the same production recipe. Passing the row (`readhead`)
+had saved 0.341% [0.330%, 0.352%] of user instructions in
+[two O2 screening pairs](evidence/reuse-pilots.csv). The separate
+`earlyhit` probe and its combination with the row handoff (`headplus`)
+changed when a suspended value was forced. Neither enters the comparison
+below.
+
+| Metric | Init + Std, A → B | Local Δ % [95% CI] | Arena, A → B | Arena Δ % [95% CI] |
+| --- | ---: | ---: | ---: | ---: |
+| Wall (s) | 9.10 ± 0.66 → 8.87 ± 0.18 | −2.49 [−7.49, +2.78] | 128.82 ± 4.00 → 131.71 ± 7.11 | +2.21 [−3.06, +7.78] |
+| CPU (s) | 47.70 ± 0.47 → 47.27 ± 0.21 | −0.89 [−1.54, −0.24] | 947.97 ± 5.02 → 951.05 ± 9.35 | +0.32 [−0.14, +0.80] |
+| Instructions (G) | 83.371 ± 0.002 → 83.369 ± 0.002 | −0.003 [−0.006, +0.001] | 1494.087 ± 0.009 → 1494.124 ± 0.006 | +0.002 [+0.002, +0.003] |
+| L2 fills (G) | 2.866 ± 0.033 → 2.709 ± 0.006 | −5.50 [−6.61, −4.36] | 53.682 ± 0.416 → 51.582 ± 0.296 | −3.91 [−4.35, −3.47] |
+| Branch misses (G) | 0.683 ± 0.001 → 0.683 ± 0.001 | −0.00 [−0.24, +0.24] | 11.558 ± 0.033 → 11.559 ± 0.015 | +0.01 [−0.28, +0.31] |
+| Peak RSS (GiB) | 2.580 ± 0.048 → 2.639 ± 0.071 | +2.26 [−0.20, +4.78] | 8.668 ± 0.342 → 8.594 ± 0.388 | −0.87 [−7.75, +6.53] |
+
+**Keep the prefix version.** The change in [instructions by export](evidence/reuse-exports.csv)
+was small even for Mathlib (+0.003% [0.001%, 0.004%]). L2 fills fell
+3.91% [3.47%, 4.35%] across Arena. The CPU saving on Init plus Std
+did not generalize. The mean wall difference of +2.89 s [−4.02, +9.80]
+includes +2.84 s [−3.82, +9.50] of competing work divided by eight.
+The time difference remains unresolved. Whole-host memory traffic
+changed by +2.50% [−3.61%, +9.00%] and median aggregate RSS by +0.08%
+[−1.41%, +1.58%]. Counter coverage was 100%. Both variants matched on
+all 278 reports including charged work and managed peaks. The 2,044
+generated cases and 168 additional application controls also agreed.
+
+The O2 instruction saving did not carry over to the optimized build. On
+Init plus Std, the more visible difference was in L2 line fills. To
+distinguish fetching code from reading data, run Init again in
+[all six orders](evidence/reuse-fills.csv) of the three images. In
+this separate file A is the original `ca8ae07`, B uses prefixes and
+C also passes the head row.
+
+| User counter on Init | A → B, % [95% CI] | B → C, % [95% CI] | A → C, % [95% CI] |
+| --- | ---: | ---: | ---: |
+| L2 lines filled | +5.37 [4.65, 6.09] | −4.60 [−5.36, −3.83] | +0.52 [−0.17, +1.21] |
+| L2 code read misses | +13.10 [11.86, 14.35] | −13.03 [−14.59, −11.44] | −1.64 [−3.49, +0.24] |
+| L2 demand data read misses | +1.85 [1.24, 2.47] | −0.70 [−1.48, +0.09] | +1.14 [+0.60, +1.69] |
+
+Code read misses track the reversal. They averaged 317.8, 359.4
+and 312.7 million per run. The events measure different requests and
+need not sum to total line fills. Neither optimized image has a separate
+function symbol for the application walk. The
+location and size of the resulting machine code also changed. This
+experiment cannot separate instruction placement from the effect of
+reusing the row.
+
+### How many calls would have to change together?
+
+Compare the [nearest matching call](evidence/reuse-attribution.csv)
+in the two worker traces. The prefix version put 24.71% of observed
+worker time in `source_miss`. The row handoff put 25.04% there.
+[Core occupancy](evidence/reuse-cores.csv) in the latter ranged from
+90.41% to 94.22% across the four physical cores, based on both
+siblings. [Before the first proof team](evidence/reuse-phases.csv)
+the checker lacked runnable work for 36.39–36.46 CPU-seconds. Uncertain
+final switches account for the range. These are individual recordings.
+
+Use [Proofiler’s budget calculation](evidence/reuse-coverage.csv)
+on the row handoff trace with a 60 s target. Include every sample
+whose visible stack contains any selected operation. Count a sample
+once even when those operations are nested. This measures a broader
+region than the nearest matching call. Hold the remaining work and
+9.30 s of observed capacity gaps fixed.
+
+| Calls included with their descendants | Time at 4×, s | Speedup needed for 60 s |
+| --- | ---: | ---: |
+| Weak head reduction and unfolding | 111.81 | Impossible |
+| Definitional comparison | 87.34 | Impossible |
+| Inference plus evaluation misses | 58.89 | 3.81× |
+| Inference, evaluation misses and comparison | 52.16 | 3.05× |
+
+The filters are `::whnf` and `::unfold_value`, `::defeq_with`,
+`::infer_inner` and `::source_miss`, then the union of the last two
+groups. For that union, perfect occupancy would still require 2.38×
+throughout the selected region. A faster table can affect some of
+these samples. Reaching the target requires cutting the cost of entire
+recursive judgments. These calculations assume the recorded workload
+and call paths stay representative.
