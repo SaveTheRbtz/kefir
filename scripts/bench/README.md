@@ -976,7 +976,7 @@ the parent is `17db52a` and the candidate is `05b7a34`.
 | Arena | 1/1 | 1 | 4 | 38.52 → 38.38 | −0.36% [−1.61, +0.92] |
 | Navier–Stokes | 1/1 | 1 | 4 | 31.50 → 31.23 | −0.86% [−3.50, +1.84] |
 | GRH | 1/1 | 1 | 1 | 1869.39 → 1872.94 | — |
-| openai/math | 47/456 | 47 | 1 | 193.15 → 193.30 | — |
+| openai/math | 49/456 | 49 | 1 | 197.78 → 197.88 | — |
 | anthropics/formal-math | 4/10 | 4 | 4 | 7.86 → 7.77 | −1.18% [−2.78, +0.45] |
 | lsernau/grh-lean | 2/2 | 2 | 2 | 42.58 → 59.44 | +39.58% [+36.28, +42.96] |
 | anthropics/fermats-last-theorem | 1/1 | 0 | 0 | — | — |
@@ -985,7 +985,7 @@ the parent is `17db52a` and the candidate is `05b7a34`.
 
 Arena counts one suite of 278 exports per pass. The [GRH profile](PERFORMANCE-PARALLEL.md#did-the-rigid-type-comparison-help-the-serial-part-of-grh)
 shows where parallelism falls. The OpenAI total includes one pass over
-the 27 published exports and 20 built from source. On the 27 published
+the 27 published exports and 22 built from source. On the 27 published
 exports alone, including ERH, abc and Schanuel, four passes averaged
 165.74 → 165.22 s (−0.31%, 95% CI −0.83% to +0.20%).
 

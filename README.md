@@ -45,7 +45,7 @@ Values are means ± 95% CI. One run has no interval. Percentages compare unround
 ### More Lean proof repositories
 
 Zen 3 totals cover only exports both builds accepted. [Paired results and 95% intervals](scripts/bench/README.md#paired-branch-measurements)
-compare `17db52a` with `05b7a34`. Both builds passed all 47 OpenAI configurations
+compare `17db52a` with `05b7a34`. Both builds passed all 49 OpenAI configurations
 tested so far (456 total), including ERH, abc and Schanuel. We restored the
 parent’s comparison code after the candidate slowed down compact GRH.
 
