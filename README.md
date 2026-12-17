@@ -49,9 +49,9 @@ compare `17db52a` with `05b7a34`. We restored the
 parent’s comparison code after the candidate slowed down compact GRH.
 
 <!-- paired-math:start -->
-**OpenAI math** · 56 of 456 configurations tested (27 published, 29 built from source).
-Both builds accepted **56 of 56**, including ERH, abc and Schanuel.
-Total time for those checks was **208.26 → 208.44 s** (one pass).
+**OpenAI math** · 57 of 456 configurations tested (27 published, 30 built from source).
+Both builds accepted **57 of 57**, including ERH, abc and Schanuel.
+Total time for those checks was **209.79 → 209.98 s** (one pass).
 <!-- paired-math:end -->
 
 | Repository | Contents | Prebuilt exports | Paired | Parent → candidate |
