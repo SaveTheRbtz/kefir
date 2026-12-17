@@ -978,7 +978,7 @@ the parent is `17db52a` and the candidate is `05b7a34`.
 | GRH | 1/1 | 1 | 1 | 1869.39 → 1872.94 | — |
 | openai/math | 27/456 | 27 | 4 | 165.74 → 165.22 | −0.31% [−0.83, +0.20] |
 | anthropics/formal-math | 2/10 | 2 | 4 | 3.19 → 3.16 | −0.92% [−3.71, +1.95] |
-| lsernau/grh-lean | 0/2 | 0 | 0 | — | — |
+| lsernau/grh-lean | 2/2 | 2 | 2 | 42.58 → 59.44 | +39.58% [+36.28, +42.96] |
 | anthropics/fermats-last-theorem | 0/1 | 0 | 0 | — | — |
 | AndrewVSutherland/alpoge-anon-claude | 0/56 | 0 | 0 | — | — |
 <!-- paired:end -->
@@ -1018,6 +1018,22 @@ pairs gives +0.43% [−1.93%, +2.85%] for that input. Across all 27
 published solutions, total instructions changed by −0.16% [−0.57%, +0.24%]
 and summed time by −0.31% [−0.83%, +0.20%]. These 95% intervals describe
 repeats of the same set. They do not cover the other 429 solutions.
+
+**The two shorter GRH proofs separated the builds.** Both passed twice
+on both executables at 16 GiB. In each case the candidate ran first and
+then last. The [four paired checks](evidence/rigid-zen.csv) give these
+95% intervals. With two pairs per input the estimates have just one
+degree of freedom.
+
+| Solution | Declarations | Parent → candidate (s) | Paired time change | Paired instruction change |
+| --- | ---: | ---: | ---: | ---: |
+| Readable | 216,571 | 19.41 → 19.62 | +1.05% [−0.10, +2.22] | −0.28% [−0.58, +0.02] |
+| Compact | 204,583 | 23.17 → 39.82 | +71.87% [+61.57, +82.83] | +9.87% [+9.51, +10.24] |
+
+On Compact the extra 16.65 s per check outweighs the 0.52 s difference
+in the opposite direction across 27 OpenAI exports. This rules out shipping
+this version of the shortcut. The receipts alone cannot say whether it
+caused a worker to retry a proof or increased time within a single attempt.
 
 ### Additional Lean projects
 
