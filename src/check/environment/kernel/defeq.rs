@@ -294,3 +294,53 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         self.unit_like(a, c)
     }
 }
+
+#[cfg(test)]
+#[test]
+fn rigid_type_heads_still_compare_arguments_with_their_own_proof_status() {
+    let mut b = Budget::new();
+    let names = Names::new(&mut b).unwrap();
+    let mut levels = Levels::new(&mut b).unwrap();
+    let exprs = Expressions::default();
+    let scope = Scope {
+        formation: None,
+        parameters: &[],
+        before: 0,
+        mode: Mode::Safe,
+        expression_end: exprs.len(),
+        level_end: levels.len(),
+    };
+    let env = Environment::default();
+    let mut lane = Lane::default();
+    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+    k.init().unwrap();
+    let prop = k.push(Val::Sort(LevelId::ZERO)).unwrap();
+    let p = k.fresh_local(prop).unwrap();
+    let q = k.fresh_local(prop).unwrap();
+    let x = k.fresh_local(p).unwrap();
+    let y = k.fresh_local(p).unwrap();
+
+    // P and Q are different propositions. An opaque family can distinguish
+    // them. Proofs x and y of P are themselves interchangeable arguments.
+    let pred = k
+        .push(Val::Arrow {
+            dom: prop,
+            cod: prop,
+        })
+        .unwrap();
+    let f = k.fresh_local(pred).unwrap();
+    let fp = k.apply(f, p).unwrap();
+    let fq = k.apply(f, q).unwrap();
+    assert!(!k.defeq_types(fp, fq).unwrap());
+    let family = k.push(Val::Arrow { dom: p, cod: prop }).unwrap();
+    let g = k.fresh_local(family).unwrap();
+    let h = k.fresh_local(family).unwrap();
+    let gx = k.apply(g, x).unwrap();
+    let gy = k.apply(g, y).unwrap();
+    let hx = k.apply(h, x).unwrap();
+    assert!(k.defeq_types(gx, gy).unwrap());
+    assert!(!k.defeq_types(gx, hx).unwrap());
+    // Distinct local heads in term mode still need proof irrelevance.
+    assert!(k.defeq(x, y).unwrap());
+    assert_eq!(k.depth, 0);
+}
