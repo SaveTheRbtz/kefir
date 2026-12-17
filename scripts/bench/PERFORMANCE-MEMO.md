@@ -668,3 +668,84 @@ The [exploratory runs](evidence/memo-screen.csv) use hardware counters. Two imag
 For the [Std](evidence/memo-std.csv) and [Arena](evidence/memo-arena.csv) confirmation runs, A is the parent, B is `vecfill` and C is `dual`. Use the four events `instructions:u`, `l2_lines_in.all:u`, `branch-misses:u` and `mem_load_retired.l3_miss:u`. The full runs also measured memory controller reads and writes across the socket. Minimum coverage was 95% or better. These runs used four blocks on Std and two on Arena. Measure elapsed time separately in four blocks without counters. During these direct Arena runs, sum checker RSS every 100 ms and take the peak and median within each run. This can miss brief spikes and count shared resident pages more than once. The four per-export high water marks use Linux `VmHWM` observed while the process was alive. Managed peaks are per export and deterministic.
 
 The parent profile sampled a separate full run with periods of 1,700,021 user cycles and 50,021 precise user-mode retired loads missing L3. The diagnostic replays, job traces and sampled profiles do not supply timed observations.
+## Do fewer cache accesses or fewer branch misses finish the check sooner?
+
+Two independent series used the Rust sources at `6453259`. Each paired
+the same control executable with one change. In both series A is the
+control and B is the experiment. [Raw runs](evidence/node-groups.csv)
+are in execution order within each series and workload. The i5-10210U
+used all eight logical CPUs, automatic proof workers, synthetic PGO,
+native O3, fat LTO and mimalloc. Four order-balanced blocks used fresh
+checks on Init and Std separately and on all 278 Arena exports.
+Sum each block's local time and counters and take the larger peak.
+The tables give means ± 95% confidence intervals for wall time and
+95% Student intervals on paired log ratios for percentage changes.
+For Arena, sum checker RSS every 100 ms, then take the peak and median
+of those samples per run. This can miss brief spikes and overcount
+shared pages.
+
+**Recompute.** On a miss in the first evaluation cache, bypass the second evaluation
+table for a ready, constant-headed application of one atomic argument.
+Rebuild from its operands. This still checks each proof. Across Arena,
+charged work changed on 58 exports and peak managed capacity on 20.
+All builds matched 162 accepts and 116 rejects.
+
+**Groups.** Replace one-at-a-time probes of the exact node index with
+one aligned cache line per group. Compare eight 32-bit tags using AVX2,
+then check the full key in the owning arena for each match. Keep the
+three-quarter load limit, eight bytes per slot and graph lifetime.
+Reservation totals, work and every verdict matched on all 278 exports
+and 2,044 generated checks. Storing the tags together leaves the IDs
+in the other half of the line.
+
+| Workload | Change | Wall seconds, A → B | Wall Δ (%) | CPU time Δ (%) | Peak RSS Δ (%) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Init + Std | Recompute | 9.44 ± 0.13 → 9.19 ± 0.23 | −2.55 [−5.16, +0.13] | −0.71 [−3.29, +1.94] | −0.68 [−7.00, +6.06] |
+| Init + Std | Groups | 9.12 ± 0.41 → 9.04 ± 0.47 | −0.90 [−7.56, +6.24] | −0.86 [−3.38, +1.72] | −0.98 [−2.84, +0.92] |
+| Arena | Recompute | 132.50 ± 2.76 → 131.00 ± 0.50 | −1.12 [−2.82, +0.61] | −0.51 [−0.95, −0.08] | +3.07 [−2.90, +9.40] |
+| Arena | Groups | 133.22 ± 4.65 → 132.88 ± 3.06 | −0.25 [−3.35, +2.96] | −0.71 [−1.34, −0.07] | +0.35 [−6.79, +8.05] |
+
+| Workload | Change | Instructions Δ (%) | L2 fills Δ (%) | Branch misses Δ (%) | DRAM traffic Δ (%) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Init + Std | Recompute | +0.077 [+0.074, +0.079] | −1.92 [−2.86, −0.97] | +0.83 [+0.52, +1.15] | — |
+| Init + Std | Groups | +0.855 [+0.854, +0.856] | −1.74 [−2.63, −0.84] | −5.44 [−5.82, −5.06] | — |
+| Arena | Recompute | +0.332 [+0.331, +0.334] | −1.25 [−1.54, −0.95] | +0.54 [+0.45, +0.63] | −2.06 [−3.78, −0.32] |
+| Arena | Groups | +0.751 [+0.750, +0.751] | −1.31 [−1.75, −0.88] | −5.35 [−5.60, −5.09] | −4.27 [−7.85, −0.55] |
+
+The [top-down measurements](evidence/node-groups-topdown.csv) use separate
+Init runs and the [SMT slot formulas](PERFORMANCE-STUDIES.md#would-a-faster-instruction-cache-fix-a-frontend-bottleneck).
+All events ran for the full measurement. With groups, bad speculation
+fell from 15.17% to 14.48% of slots, a change of −0.70 percentage points
+[−1.12, −0.27]. The frontend change was −0.09 points [−0.43, +0.24].
+Slot intervals use paired differences. System counters cover all processes. Memory traffic sums controller reads
+and writes. L2 fills and branch misses count user events on checker runs.
+
+**Why keep recomputation experimental?** Median sampled RSS rose 7.15%
+[5.15, 9.18]. Overlap alone cannot account for the increase. Sum each
+process's RSS times the interval to the next sample, then divide by that
+process's elapsed time. Mathlib's own mean rose 6.88% [2.16, 11.80] and
+CSLib's rose 8.62% [5.90, 11.40]. In contrast, Std's managed peak fell
+2.27% in every run. Its result would have predicted the wrong direction
+for the largest exports.
+
+**Did groups save time?** They reduced L2 fills, mispredictions and
+checker CPU time. The processor also retired more instructions.
+The wall interval includes a slowdown. Other processes used
+52.041 ± 35.239 CPU seconds on control runs and
+50.450 ± 19.099 on group runs. These intervals are too wide to
+attribute the wall result to interference. Neither experiment changes
+the production checker.
+
+**How much can load balancing recover?** A separate Proofiler trace of
+groups used 7.23 CPUs on average over 132.78 seconds. Individual logical
+CPUs ran checker work for 86.2–94.1% of the trace. For about 60.3 of the
+102.53 unoccupied CPU seconds there were too few runnable checker threads
+to fill the machine. Varying the assumed exit times changes either total
+by less than 0.005 CPU seconds. These are bounds within one trace.
+Spreading the same 959.7 CPU seconds perfectly across eight logical CPUs
+would still take about 120 seconds. A 60-second check has a budget of
+480 CPU seconds. Eliminating repeated evaluator work matters more than
+redistributing those probes. In this trace `source_miss` took 21.8% of
+the direct cycle samples. Its callers include inference and application.
+Measure how often they ask for the same value before changing its index
+again.
