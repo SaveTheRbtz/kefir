@@ -5,7 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from math_cases import build_receipts, compiled_modules, library_jobs, names, verify_export
+from math_cases import REVISION, build_receipts, compiled_modules, library_jobs, names, verify_export
 from math_modules import local_path
 
 
@@ -31,14 +31,14 @@ def pending(directory, jobs):
     return missing
 
 
-def compile_root(directory, work, name, job, log, batch_size):
+def compile_root(directory, work, name, job, log, batch_size, *, revision=REVISION):
     """Record the compiled root before the module lifetime ends."""
     if job["config"] is None:
         work.build_module(job["solution_module"], log, batch_size=batch_size)
     else:
         work.build([job["config"].removeprefix("ComparatorChallenges/")], log, batch_size=batch_size)
     source = json.loads(work.receipt.read_bytes())
-    verify_export(source)
+    verify_export(source, revision=revision)
     build = {k: source[k] for k in ("math", "mathlib", "lean", "lean4export",
                                     "full", "config_sha256", "exporter_sha256")}
     module = job["solution_module"]

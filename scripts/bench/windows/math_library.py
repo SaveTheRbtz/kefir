@@ -33,7 +33,7 @@ def remaining_roots(graph, solutions):
     return sorted(roots)
 
 
-def discover(work, jobs):
+def proof_graph(work, jobs):
     work.verify_checkout()
     paths = work.run(work.project, "git", "ls-tree", "-r", "-z", "--name-only", "HEAD",
                      "--", "OAI", "ComparatorChallenges", read=True)
@@ -46,6 +46,11 @@ def discover(work, jobs):
     graph, _ = parse_graph(work, modules - statements)
     if graph.keys() != modules - statements:
         raise ValueError("Build includes sources outside the tracked proof library")
+    return graph, solutions
+
+
+def discover(work, jobs):
+    graph, solutions = proof_graph(work, jobs)
     roots = remaining_roots(graph, solutions)
     print(f"{len(graph)} sources covered by {len(solutions)} solutions and {len(roots)} library roots")
     return roots

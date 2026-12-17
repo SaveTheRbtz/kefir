@@ -824,6 +824,37 @@ every tracked source under `OAI/` and `ComparatorChallenges/` except the
 456 challenge statements. It checks that all 211,184 sources are reachable
 from the combined roots. The top-level `OAI.lean` only imports a subset.
 
+**Source updates.** The [next revision of openai/math](https://github.com/openai/math/tree/d8a83e95f2784780115951f4e26343f0de305676/lean)
+adds Beal and FermatLastTheorem. It also edits three modules used by
+EffectiveZilberPink. All 458 configurations now reach 451 distinct
+solution modules. With the same 512 additional roots the build covers
+211,843 proof sources. The timed comparison stays on `0a7d702`.
+
+Keep the first checkout, its compiler and the run directory. Reserve
+`D:\kfm-d8a8` for the second checkout. Under the same benchmark lease,
+run these commands in the original benchmark directory.
+
+```powershell
+py -3.14 -B math_update.py plan
+py -3.14 -B math_update.py prepare
+py -3.14 -B math_update.py changes
+py -3.14 -B math_update.py audit
+```
+
+`plan` checks both Git trees and asks Lean for the new import graph.
+`changes` builds the three affected solutions with Mathlib. The two new
+solutions together require 925 modules, including both roots. The union
+with EffectiveZilberPink has 14,520 modules. The runner stores these
+receipts under the new revision, separate from the timing data.
+
+`audit` requires a successful source build for every root. A previous
+build counts only if the root and all transitive local imports have the
+same Git contents and the toolchain, package pins and patches agree.
+A downloaded export alone gives no credit. If older builds are missing,
+run `py -3.14 -B math_update.py complete` to prepare the full dependency
+set and build the remaining roots on the new revision. Append
+`--single` to retry failed builds one module at a time.
+
 The pinned AINTLIB tree has an empty file named `2026-07-16T07:39:08Z`.
 Windows cannot create it. The runner verifies the tree without that file
 and leaves its deletion staged against the pinned commit. Lake rechecks

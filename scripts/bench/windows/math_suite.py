@@ -81,13 +81,20 @@ def complete(name, job, published, builds, blocks):
 
 
 def generated(jobs, builds, *, full=False, first=False, mathlib_only=False, batch_size=None,
-              batch_width=None, compile_only=()):
+              batch_width=None, compile_only=(), source_workspace=None):
     """Build one module at a time, with exports scoped to a single configuration."""
     from math_prepare import HeadroomError, Workspace
     from math_export import solution
     from math_modules import parse_graph, retire, schedule
 
-    work = Workspace(full=full, batch_width=batch_width)
+    work = source_workspace or Workspace(full=full, batch_width=batch_width)
+    directory = HERE
+    revision = REVISION
+    if source_workspace is not None:
+        require(not builds and set(compile_only) == jobs.keys(), "A source update can only compile")
+        full = work.full
+        revision = work.revision
+        directory = HERE / work.revision
     work.verify_checkout()
     require(work.receipt.exists(), "Run math_prepare.py prepare for this mode first")
     roots = {job["solution_module"] for job in jobs.values()}
@@ -97,8 +104,8 @@ def generated(jobs, builds, *, full=False, first=False, mathlib_only=False, batc
     del graph, extra
     print(now(), len(plan), "builds, expected live modules", max((t["peak_modules"] for t in plan), default=0),
           "external builds", sum(bool(t["requires"]) for t in plan), flush=True)
-    logs = HERE / "source-logs"
-    logs.mkdir(exist_ok=True)
+    logs = directory / "source-logs"
+    logs.mkdir(parents=True, exist_ok=True)
     failed = []
     for group in plan:
         pending = [n for n in group["jobs"]
@@ -111,7 +118,8 @@ def generated(jobs, builds, *, full=False, first=False, mathlib_only=False, batc
             print(now(), "building", group["module"], len(group["start"]), flush=True)
             try:
                 with (logs / (name + ".log")).open("ab") as log:
-                    math_builds.compile_root(HERE, work, name, jobs[name], log, batch_size)
+                    math_builds.compile_root(directory, work, name, jobs[name], log, batch_size,
+                                             revision=revision)
                     for name in pending:
                         with solution(name, jobs[name], work, log) as (path, sha, source):
                             check(name, jobs[name], path, sha, source, builds, 1)

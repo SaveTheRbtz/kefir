@@ -72,6 +72,10 @@ def minimal_config(project):
 
 
 class Workspace:
+    revision = MATH
+    tree = TREE
+    challenges = 456
+
     def __init__(self, root=ROOT, full=False, toolchain=None, *, batch_width=None):
         self.root = Path(root).resolve()
         self.full = full
@@ -116,7 +120,7 @@ class Workspace:
         from math_modules import retire
 
         receipt = json.loads(self.receipt.read_bytes())
-        verify_export(receipt)
+        verify_export(receipt, revision=self.revision)
         check(receipt["full"] == self.full and receipt["project"] == str(self.project)
               and self.project.resolve() == self.project,
               "unexpected recovery directory")
@@ -127,9 +131,9 @@ class Workspace:
         def git(*args):
             return subprocess.check_output(["git", *args], cwd=self.project.parent, env=self.env)
 
-        check(git("rev-parse", "HEAD", "HEAD:lean").decode().splitlines() == [MATH, TREE],
+        check(git("rev-parse", "HEAD", "HEAD:lean").decode().splitlines() == [self.revision, self.tree],
               "unexpected checkout for recovery")
-        paths = git("ls-tree", "-rz", "--name-only", TREE, "--", "OAI", "ComparatorChallenges")
+        paths = git("ls-tree", "-rz", "--name-only", self.tree, "--", "OAI", "ComparatorChallenges")
         modules = (module_name(p) for p in paths.decode().split("\0") if p.endswith(".lean"))
         return retire(self, dict(start=modules, retire=()), apply=apply)
 
@@ -177,9 +181,9 @@ class Workspace:
         check(git("rev-parse", "HEAD", read=True) == rev, f"unexpected revision at {path}")
 
     def checkout(self):
-        self.repo(self.project.parent, "https://github.com/openai/math.git", MATH, sparse=True)
+        self.repo(self.project.parent, "https://github.com/openai/math.git", self.revision, sparse=True)
         self.verify_checkout()
-        print("Verified lean/ at", MATH, flush=True)
+        print("Verified lean/ at", self.revision, flush=True)
 
     def verify_checkout(self):
         self.verify_sources()
@@ -189,12 +193,12 @@ class Workspace:
                  "diff", "--quiet", "HEAD", "--", "lean")
 
     def verify_sources(self):
-        check(self.run(self.project, "git", "rev-parse", "HEAD", read=True) == MATH, MATH)
-        check(self.run(self.project, "git", "rev-parse", "HEAD:lean", read=True) == TREE, TREE)
+        check(self.run(self.project, "git", "rev-parse", "HEAD", read=True) == self.revision, self.revision)
+        check(self.run(self.project, "git", "rev-parse", "HEAD:lean", read=True) == self.tree, self.tree)
         for name, expected in FILES.items():
             data = (self.project / name).read_bytes().replace(b"\r\n", b"\n")
             check(hashlib.sha256(data).hexdigest() == expected, f"wrong {name}")
-        check(len(list((self.project / "ComparatorChallenges").rglob("*.json"))) == 456,
+        check(len(list((self.project / "ComparatorChallenges").rglob("*.json"))) == self.challenges,
               "incomplete challenge checkout")
 
     def install(self):
@@ -260,7 +264,7 @@ class Workspace:
             check(key in deps, key)
             cwd = self.packages / key  # also the repo root for lemmata/lean
             # Lake checks the on-disk file again while loading the project.
-            data = subprocess.check_output(["git", "cat-file", "blob", f"{MATH}:lean/patches/{patch.name}"],
+            data = subprocess.check_output(["git", "cat-file", "blob", f"{self.revision}:lean/patches/{patch.name}"],
                                            cwd=self.project, env=self.env)
             restore_patch_bytes(patch, data)
             path = str(patch.resolve())
@@ -280,7 +284,7 @@ class Workspace:
         check((ml / ".lake/build/lib/lean/Mathlib.olean").is_file(), "Mathlib cache incomplete")
         self.run(ml, "git", "diff", "--quiet", "HEAD")
         self.verify_sources()
-        record = dict(math=MATH, mathlib=MATHLIB, lean=LEAN, lean4export=EXPORT,
+        record = dict(math=self.revision, mathlib=MATHLIB, lean=LEAN, lean4export=EXPORT,
                       full=self.full, project=str(self.project), lake=self.lake,
                       config_sha256=sha(self.project / ("lakefile.lean" if self.full else MINIMAL)),
                       exporter=str(self.exporter), exporter_sha256=sha(self.exporter))

@@ -37,8 +37,8 @@ def pair_order(config, block, *, major):
     return order[::-1] if fork_first else order
 
 
-def verify_export(source):
-    expected = dict(math=REVISION, mathlib=MATHLIB, lean=LEAN, lean4export=EXPORTER)
+def verify_export(source, *, revision=REVISION):
+    expected = dict(math=revision, mathlib=MATHLIB, lean=LEAN, lean4export=EXPORTER)
     if (not isinstance(source, dict) or not expected.items() <= source.items()
             or not isinstance(source.get("full"), bool)
             or not all(re.fullmatch("[0-9a-f]{64}", source.get(k, ""))
@@ -73,20 +73,20 @@ def build_receipts(directory):
     return receipts
 
 
-def compiled_modules(jobs, trials, receipts):
+def compiled_modules(jobs, trials, receipts, *, revision=REVISION):
     """A local export requires a successful Lake build. A download does not."""
     built = set()
     for row in trials:
         if "export" not in row:
             continue
         job = jobs[row["task"]]
-        if row["corpus"] != REVISION or row["config"] != job["config"]:
+        if row["corpus"] != revision or row["config"] != job["config"]:
             raise ValueError(f"Unrelated source export for {row['task']}")
-        verify_export(row["export"])
+        verify_export(row["export"], revision=revision)
         built.add(job["solution_module"])
     for name, row in receipts.items():
         job = jobs.get(name)
-        verify_export(row["build"])
+        verify_export(row["build"], revision=revision)
         if (not job or row["module"] != job["solution_module"] or row["config"] != job["config"]
                 or not re.fullmatch("[0-9a-f]{64}", row["olean_sha256"])):
             raise ValueError(f"Unrelated build receipt for {name}")

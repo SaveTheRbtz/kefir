@@ -16,6 +16,7 @@ with patch.object(sys, "path", [str(Path(__file__).parent / "windows"), *sys.pat
     import math_library
     import math_modules as modules
     import math_snapshot
+    import math_update
     from math_prepare import (AINTLIB, AINTLIB_TREE, TREE, HeadroomError, Workspace, build_batches, checkout_aintlib,
                               restore_patch_bytes)
 
@@ -189,6 +190,87 @@ class Sources(unittest.TestCase):
             math_library.remaining_roots(graph, {"solution"})
         filename = (modules.HODGE / "HodgeConjecture/Variants.lean").as_posix()
         self.assertEqual(math_library.module_name(filename), "HodgeConjecture.Variants")
+
+    def test_update_invalidates_every_transitive_user_of_an_edit(self):
+        graph = {"A": {"B", "C"}, "B": {"X"}, "C": set(), "X": set(),
+                 "D": {"C"}, "E": {"D", "X"}, "F": {"E"}}
+        self.assertEqual(math_update.affected(graph, {"X"}), {"A", "B", "X", "E", "F"})
+        self.assertEqual(math_update.affected(graph, set()), set())
+
+    def test_update_reuses_only_roots_with_unchanged_imports_and_dependencies(self):
+        jobs = {k: dict(config=f"ComparatorChallenges/{k}.json", solution_module="OAI." + k)
+                for k in ("Original", "Stable")}
+        library = {"library-001": dict(config=None, solution_module="OAI.Extra")}
+        before = {j["config"]: "cfg" for j in jobs.values()}
+        before.update({k: "old" for k in ["lakefile.lean", "OAI/Helper.lean", "OAI/Original.lean",
+                                           "OAI/Stable.lean", "OAI/Extra.lean"]})
+        after = before | {"OAI/Helper.lean": "changed"}
+        graph = {"OAI.Original": {"OAI.Helper"}, "OAI.Helper": set(), "OAI.Stable": set(),
+                 "OAI.Extra": set(), "OAI.Beal": set(), "OAI.FermatLastTheorem": {"OAI.Beal"}}
+        with (TemporaryDirectory() as tmp, patch("builtins.print"),
+              patch.object(math_update, "proof_graph", return_value=(graph, graph.keys() - {"OAI.Extra", "OAI.Helper"})),
+              patch.object(math_update, "files", side_effect=[before, after, before, after])):
+            work = Mock(project=Path(tmp), challenges=4)
+            (work.project / "ComparatorChallenges").mkdir()
+            for key in ("Beal", "FermatLastTheorem"):
+                after[f"OAI/{key}.lean"] = "new"
+                path = work.project / "ComparatorChallenges" / (key + ".json")
+                path.write_text(json.dumps({"solution_module": "OAI." + key}))
+            roots, invalid = math_update.inventory(Mock(), work, jobs, library)
+            self.assertEqual(roots.keys(), jobs.keys() | library.keys() | {"Beal", "FermatLastTheorem"})
+            self.assertEqual(invalid, {"OAI.Original", "OAI.Helper", "OAI.Beal", "OAI.FermatLastTheorem"})
+            after["lakefile.lean"] = "changed"
+            with self.assertRaisesRegex(ValueError, "Build inputs changed"):
+                math_update.inventory(Mock(), work, jobs, library)
+
+    def test_update_checks_the_receipt_revision_before_granting_coverage(self):
+        with TemporaryDirectory() as tmp:
+            folder, work = Path(tmp), Mock()
+            revision = math_update.Update.revision
+            receipt = self.workspace(work, folder, "Changed")
+            jobs = {k: dict(config=f"ComparatorChallenges/{k}.json", solution_module=f"OAI.{k}")
+                    for k in ("Changed", "Same", "Missing")}
+            invalid = {"OAI.Changed"}
+            old = {"OAI.Changed", "OAI.Same"}
+
+            def missing():
+                return set(math_update.pending(folder, jobs, invalid, old, revision))
+
+            self.assertEqual(missing(), {"Changed", "Missing"})
+            with self.assertRaises(ValueError):
+                math_builds.compile_root(folder / revision, work, "Changed", jobs["Changed"],
+                                         None, 4, revision=revision)
+            work.receipt.write_text(json.dumps(dict(receipt, math=revision)))
+            (folder / revision).mkdir()
+            math_builds.compile_root(folder / revision, work, "Changed", jobs["Changed"],
+                                     None, 4, revision=revision)
+            self.assertEqual(missing(), {"Missing"})
+            self.assertFalse(math_builds.coverage(folder, jobs))
+            with self.assertRaises(ValueError):
+                math_builds.coverage(folder / revision, jobs)
+
+    def test_update_compiles_into_a_separate_directory_without_exporting(self):
+        with (patch.dict(sys.modules, {"collect": Mock(), "math_download": Mock()}),
+              patch.object(sys, "path", [str(Path(__file__).parent / "windows"), *sys.path])):
+            import math_suite as suite
+        jobs = {"X": dict(config="ComparatorChallenges/X.json", solution_module="OAI.X")}
+        graph = {"OAI.X": set()}
+        with (TemporaryDirectory() as tmp,
+              patch.object(suite, "HERE", Path(tmp)),
+              patch.object(modules, "parse_graph", return_value=(graph, graph)),
+              patch.object(modules, "retire", return_value={}),
+              patch.object(math_export, "solution") as export,
+              patch("builtins.print")):
+            root = Path(tmp)
+            work = Mock(revision=math_update.Update.revision, full=False)
+            receipt = self.workspace(work, root, "X")
+            work.receipt.write_text(json.dumps(dict(receipt, math=work.revision)))
+            suite.generated(jobs, None, source_workspace=work, compile_only=jobs, batch_size=32)
+            work.build.assert_called_once()
+            export.assert_not_called()
+            self.assertEqual(math_update.pending(root, jobs, {"OAI.X"}, set(), work.revision), {})
+            self.assertFalse(math_builds.coverage(root, jobs))
+            self.assertFalse((root / "runs").exists())
 
     def test_library_builds_have_receipts_without_measurements(self):
         with TemporaryDirectory() as tmp, patch("builtins.print"):
