@@ -984,8 +984,8 @@ the parent is `17db52a` and the candidate is `05b7a34`.
 <!-- paired:end -->
 
 Arena counts one suite of 278 exports per pass. The [GRH profile](PERFORMANCE-PARALLEL.md#did-the-rigid-type-comparison-help-the-serial-part-of-grh)
-shows where parallelism falls. The OpenAI total includes one pass over
-the 27 published exports and 28 built from source. On the 27 published
+shows where parallelism falls. The [OpenAI progress summary](../../README.md#more-lean-proof-repositories)
+separates published and source-built exports. On the 27 published
 exports alone, including ERH, abc and Schanuel, four passes averaged
 165.74 → 165.22 s (−0.31%, 95% CI −0.83% to +0.20%).
 
@@ -1032,6 +1032,10 @@ This checks both source manifests against Git, verifies the native image
 receipts, input digests, budgets, reports and counter coverage, then orders
 each pair by timestamp. Unpaired runs appear on stderr until their matching
 block arrives. Timeouts count towards coverage only.
+After merging new pairs into the evidence CSV, add `--write` to the
+coverage command to refresh this table and the OpenAI summary in the
+main README. The historical fork comparison stays separate.
+
 Use the same uncompressed solution on each side. The Arena case is one
 complete 278-export run. Every other case represents one solution.
 Only the main GRH input gets 96 GiB. The shorter GRH editions use 16 GiB.

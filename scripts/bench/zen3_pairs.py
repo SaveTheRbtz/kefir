@@ -12,7 +12,7 @@ from statistics import mean
 
 from variation import estimate
 from windows import math_cases
-from zen3 import GIB, check
+from zen3 import GIB, ROOT, check
 
 
 BENCH = Path(__file__).resolve().parent
@@ -150,6 +150,51 @@ def cell(field, results):
     return value
 
 
+def math_progress(group, before, after):
+    """Count distinct inputs once, even when the published subset ran more often."""
+    inputs = inventory()["openai/math"]
+    if not group:
+        return f"No paired results yet for the {len(inputs)} OpenAI configurations."
+    excluded, common, results = summarize(group, before, after)
+    passed = group.keys() - excluded.keys()
+    published = sum(bool(inputs[name]) for name in group)
+    examples = {"ExtendedRiemannHypothesis", "ClassicalABC", "Schanuel"}
+    highlights = ", including ERH, abc and Schanuel" if examples <= passed else ""
+    lines = [
+        f"**OpenAI math** · {len(group)} of {len(inputs)} configurations tested "
+        f"({published} published, {len(group) - published} built from source).",
+        f"Both builds accepted **{len(passed)} of {len(group)}**{highlights}.",
+    ]
+    if passed:
+        seconds = results["seconds"]
+        runs = "one pass" if len(common) == 1 else f"mean of {len(common)} passes"
+        lines.append(f"Total time for those checks was **{seconds['baseline_mean']:.2f} → "
+                     f"{seconds['candidate_mean']:.2f} s** ({runs}).")
+    return "\n".join(lines)
+
+
+def replace_section(text, name, body):
+    start, end = f"<!-- {name}:start -->", f"<!-- {name}:end -->"
+    check(text.count(start) == text.count(end) == 1, f"expected one {name} section")
+    prefix, _, rest = text.partition(start)
+    _, marker, suffix = rest.partition(end)
+    check(marker, f"misordered {name} section")
+    return f"{prefix}{start}\n{body}\n{end}{suffix}"
+
+
+def readmes(groups, before, after):
+    """Validate the whole comparison before refreshing either document."""
+    table = coverage(groups, before, after)
+    top, detail = ROOT / "README.md", BENCH / "README.md"
+    intro, report = top.read_text(), detail.read_text()
+    check(f"compare `{before[:7]}` with `{after[:7]}`" in intro and
+          f"parent is `{before[:7]}` and the candidate is `{after[:7]}`" in report,
+          "README revisions differ from the requested comparison")
+    progress = math_progress(groups.get("openai/math", {}), before, after)
+    return {top: replace_section(intro, "paired-math", progress),
+            detail: replace_section(report, "paired", table)}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("csv", type=Path)
@@ -157,6 +202,8 @@ def main():
     parser.add_argument("after", help="full revision or unique prefix")
     parser.add_argument("--coverage", action="store_true",
                         help="check the pinned input inventory and show missing coverage")
+    parser.add_argument("--write", action="store_true",
+                        help="refresh paired coverage and OpenAI progress in both READMEs")
     args = parser.parse_args()
     with args.csv.open(newline="") as fp:
         rows = list(csv.DictReader(fp))
@@ -169,6 +216,14 @@ def main():
 
     before, after = resolve(args.before), resolve(args.after)
     groups = pairs(rows, before, after)
+    if args.write:
+        check(args.csv.resolve() == BENCH / "evidence/rigid-zen.csv",
+              "refresh the READMEs from the published pair evidence")
+        for path, content in readmes(groups, before, after).items():
+            if path.read_text() != content:
+                path.write_text(content)
+        if not args.coverage:
+            return
     if args.coverage:
         print(coverage(groups, before, after))
         return

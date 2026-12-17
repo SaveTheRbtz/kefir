@@ -1,6 +1,9 @@
+import csv
 import unittest
 
-from zen3_pairs import coverage, inventory, pairs, summarize
+from zen3_pairs import (
+    BENCH, coverage, inventory, math_progress, pairs, readmes, replace_section, summarize,
+)
 
 
 def example(name="first", block=1, seconds=(1, 2)):
@@ -15,6 +18,39 @@ def compare(rows):
 
 
 class ZenPairs(unittest.TestCase):
+    def test_published_readmes_match_verified_pairs(self):
+        with (BENCH / "evidence/rigid-zen.csv").open(newline="") as fp:
+            rows = list(csv.DictReader(fp))
+        revisions = {row["revision"][:7]: row["revision"] for row in rows}
+        a, b = revisions["17db52a"], revisions["05b7a34"]
+        groups = pairs(rows, a, b)
+        for path, expected in readmes(groups, a, b).items():
+            self.assertEqual(path.read_text(), expected, f"refresh {path.name} with zen3_pairs.py --write")
+        with self.assertRaisesRegex(ValueError, "README revisions"):
+            readmes(groups, b, a)
+
+    def test_progress_counts_declines_but_sums_only_common_successes(self):
+        source = next(k for k, v in inventory()["openai/math"].items() if not v)
+        rows = example("Schanuel") + example("Schanuel", 2, (50, 60)) + example(source, 1, (4, 6))
+        rows += example("ClassicalABC")
+        rows[-1].update(outcome="timeout", seconds="", instructions="")
+        progress = math_progress(pairs(rows, "a", "b")["library"], "a", "b")
+        self.assertIn("2 published, 1 built from source", progress)
+        self.assertIn("**2 of 3**", progress)
+        self.assertIn("**5.00 → 8.00 s** (one pass)", progress)
+        self.assertNotIn("including ERH", progress)
+        empty = math_progress(pairs(rows[-2:], "a", "b")["library"], "a", "b")
+        self.assertNotIn("Total time", empty)
+        self.assertIn("No paired results", math_progress({}, "a", "b"))
+
+    def test_refresh_is_scoped_and_requires_unambiguous_markers(self):
+        start, end = "<!-- paired:start -->", "<!-- paired:end -->"
+        text = f"before\n{start}\nold\n{end}\nafter"
+        self.assertEqual(replace_section(text, "paired", "new"), text.replace("old", "new"))
+        for invalid in [start, end + start, text + text]:
+            with self.assertRaises(ValueError):
+                replace_section(invalid, "paired", "new")
+
     def test_full_denominators_even_before_first_check(self):
         inputs = inventory()
         self.assertEqual({name: len(v) for name, v in inputs.items()}, {
