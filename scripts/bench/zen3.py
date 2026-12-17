@@ -54,7 +54,7 @@ def revisions(data):
     return current
 
 
-def groups(data, current=None):
+def groups(data, current=None, *, timeout_tasks=("grh",)):
     if current is None:
         current = revisions(data)
     trials = defaultdict(list)
@@ -82,7 +82,7 @@ def groups(data, current=None):
               and re.fullmatch(r"[A-Fa-f0-9]{64}", binary["profile_sha256"]),
               "wrong codegen, target or profile")
         if i >= len(data["trials"]):
-            check(task == "grh" and row["status"] == "timeout" and row["exit_code"] != 0
+            check(task in timeout_tasks and row["status"] == "timeout" and row["exit_code"] != 0
                   and (task, rev) not in stops, "ambiguous timeout")
             start, last, end = (datetime.fromisoformat(row[k])
                                 for k in ("started", "last_sample", "runner_exit"))

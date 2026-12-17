@@ -995,9 +995,19 @@ Omit `--coverage` to see instructions, memory and exclusions.
 python3 -B scripts/bench/zen3_pairs.py scripts/bench/evidence/rigid-zen.csv 17db52a 05b7a34 --coverage
 ```
 
-Use [one row per run](evidence/rigid-zen.csv) after checking the native
-image receipts, input digests, budget, reports and counter coverage
-with [the Windows checks](zen3.py). Record both slots of a pair together.
+To regenerate [one row per run](evidence/rigid-zen.csv), copy the Windows
+comparison directory's JSON receipts, preserving `revs.json`,
+`native-images.json`, the suite results and the `runs`, `repeats`, `formal`
+and `extra` subdirectories. With both commits available locally, run
+
+```sh
+python3 -B scripts/bench/zen3_receipts.py DIRECTORY 17db52a 05b7a34 >pairs.csv
+```
+
+This checks both source manifests against Git, verifies the native image
+receipts, input digests, budgets, reports and counter coverage, then orders
+each pair by timestamp. Unpaired runs appear on stderr until their matching
+block arrives. Timeouts count towards coverage only.
 Use the same uncompressed solution on each side. The Arena case is one
 complete 278-export run. Every other case represents one solution.
 Only the main GRH input gets 96 GiB. The shorter GRH editions use 16 GiB.
