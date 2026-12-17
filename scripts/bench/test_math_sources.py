@@ -12,6 +12,7 @@ with patch.object(sys, "path", [str(Path(__file__).parent / "windows"), *sys.pat
     import math_builds
     import math_cases
     import math_export
+    import math_library
     import math_modules as modules
     from math_prepare import (AINTLIB, AINTLIB_TREE, Workspace, build_batches, checkout_aintlib,
                               restore_patch_bytes)
@@ -119,13 +120,38 @@ class Sources(unittest.TestCase):
                     math_builds.compile_root(root, work, "A", job, None, 4)
                 self.assertFalse((root / "source-builds").exists())
 
-    def test_all_includes_the_sources_of_completed_downloads(self):
+    def test_remaining_roots_cover_sources_outside_challenges_and_umbrella(self):
+        graph = {"solution": {"common"}, "common": set(),
+                 "extra": {"common", "helper"}, "helper": set(), "standalone": set()}
+        self.assertEqual(math_library.remaining_roots(graph, {"solution"}), ["extra", "standalone"])
+        graph.update(cycle={"other"}, other={"cycle"})
+        with self.assertRaises(ValueError):
+            math_library.remaining_roots(graph, {"solution"})
+        filename = (modules.HODGE / "HodgeConjecture/Variants.lean").as_posix()
+        self.assertEqual(math_library.module_name(filename), "HodgeConjecture.Variants")
+
+    def test_library_builds_have_receipts_without_measurements(self):
+        with TemporaryDirectory() as tmp, patch("builtins.print"):
+            directory, work = Path(tmp), Mock()
+            self.workspace(work, directory, "Extra")
+            job = dict(config=None, solution_module="OAI.Extra")
+            jobs = {"library-001": job}
+            self.assertEqual(math_builds.pending(directory, jobs), jobs)
+            math_builds.compile_root(directory, work, "library-001", job, None, 4)
+            work.build_module.assert_called_once_with("OAI.Extra", None, batch_size=4)
+            self.assertEqual(math_builds.pending(directory, jobs), {})
+            self.assertFalse((directory / "runs").exists())
+
+    def test_all_includes_library_and_sources_of_completed_downloads(self):
         with (patch.dict(sys.modules, {"collect": Mock(), "math_download": Mock()}),
               patch.object(sys, "path", [str(Path(__file__).parent / "windows"), *sys.path])):
             import math_suite as suite
 
         catalog = Path(__file__).parent / "windows"
         jobs = math_cases.names(catalog / "jobs.csv")
+        library = math_library.load(catalog / "library-roots.txt")
+        self.assertEqual(len(library), 512)
+        self.assertEqual(len({j["solution_module"] for j in (jobs | library).values()}), 961)
         published = json.loads((catalog / "published.json").read_bytes())
         with (TemporaryDirectory() as tmp,
               patch.object(suite, "HERE", Path(tmp)),
@@ -133,15 +159,15 @@ class Sources(unittest.TestCase):
               patch.object(suite, "read", return_value=published),
               patch.object(suite, "images", return_value={}),
               patch.object(suite, "complete", return_value=True),
-              patch.object(math_builds, "pending", side_effect=[jobs, {}]),
+              patch.object(math_builds, "pending", side_effect=[jobs | library, {}]),
               patch.object(suite, "generated") as generate,
               patch.object(sys, "argv", ["math_suite.py", "--all", "--full"])):
             suite.main()
         generate.assert_called_once()
-        self.assertEqual(generate.call_args.args[0], jobs)
+        self.assertEqual(generate.call_args.args[0], jobs | library)
         unmeasured = generate.call_args.kwargs["compile_only"]
-        self.assertEqual(unmeasured, set(published))
-        self.assertEqual(len({jobs[n]["solution_module"] for n in unmeasured}), 23)
+        self.assertEqual(unmeasured, published.keys() | library.keys())
+        self.assertEqual(len({jobs[n]["solution_module"] for n in unmeasured if n in jobs}), 23)
 
     def test_windows_aintlib_checkout_keeps_the_pin_and_checks_the_filtered_tree(self):
         marker = "100644 blob e69de29bb2d1d6434b8b29ae775ad8c2e48c5391\t2026-07-16T07:39:08Z\0"

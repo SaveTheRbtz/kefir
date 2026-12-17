@@ -789,7 +789,7 @@ archive and measurements need to stay on D after a published pair.
 Restart in the same directory to resume. Changed inputs or builds require
 a new directory.
 
-**Building all 449 solution modules on Windows.** Use an empty
+**Building the full proof library on Windows.** Use an empty
 `D:\kfm-0a7d` reserved for this suite and keep the benchmark lease.
 From the run directory, use 64-bit Python 3.14 with Git and curl on PATH.
 
@@ -812,8 +812,17 @@ and obtains Mathlib's build cache. Full mode applies the upstream
 compatibility patches. The full pass compiles the sources of the 27
 published solutions too. Those 23 modules use the same Lake build as
 the other 426 modules. The published files remain the measured inputs,
-so compiling a module never replaces a completed pair. Supply individual configuration
-names instead of `--all` for a smaller batch.
+so compiling a module never replaces a completed pair. Supply individual
+configuration names instead of `--all` for a smaller batch.
+
+The 449 distinct solutions import 194,497 local modules including themselves.
+The full pass also builds [512 additional roots](windows/library-roots.txt)
+to cover the remaining 16,687 modules. They have no Comparator configuration
+and contribute no benchmark times. Run `py -3.14 -B math_library.py` to
+verify the list from the pinned checkout. It asks Lean for the imports of
+every tracked source under `OAI/` and `ComparatorChallenges/` except the
+456 challenge statements. It checks that all 211,184 sources are reachable
+from the combined roots. The top-level `OAI.lean` only imports a subset.
 
 The pinned AINTLIB tree has an empty file named `2026-07-16T07:39:08Z`.
 Windows cannot create it. The runner verifies the tree without that file
@@ -847,10 +856,11 @@ The batch size leaves checker parallelism and memory limits unchanged.
 It does not bound compiler threads or external dependency builds.
 
 **Check source coverage independently.** From the benchmark directory,
-run `py -3.14 -B math_builds.py .`. The command counts both modules and
-configurations, and exits unsuccessfully until every module has build
-evidence. It accepts a local export from the pinned toolchain or a
-`source-builds/` receipt with the compiled module's SHA-256. Downloading
+run `py -3.14 -B math_builds.py .`. The command counts solutions, configurations
+and additional library roots separately. It exits unsuccessfully until
+every root has build evidence. It accepts a local export from the pinned
+toolchain or a receipt in `source-builds/` or `library-builds/` with the
+compiled module's SHA-256. Downloading
 an export alone gives no build credit. Keep the receipts when releasing
 temporary artifacts.
 

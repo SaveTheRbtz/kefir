@@ -6,6 +6,7 @@ import subprocess
 import time
 
 import math_builds
+import math_library
 from math_download import fetch
 from math_export import check_roots
 from collect import GIB, HERE, arena, image, measure, now, read, require, room, save
@@ -133,8 +134,8 @@ def generated(jobs, builds, *, full=False, first=False, mathlib_only=False, batc
 def main():
     parser = ArgumentParser(description=__doc__)
     queue_mode = parser.add_mutually_exclusive_group()
-    queue_mode.add_argument("--all", action="store_true", help="compile and benchmark every solution")
-    queue_mode.add_argument("--build-only", action="store_true", help="compile missing solutions without timing")
+    queue_mode.add_argument("--all", action="store_true", help="compile the library and benchmark every solution")
+    queue_mode.add_argument("--build-only", action="store_true", help="compile all missing proofs without timing")
     queue_mode.add_argument("--first", action="store_true", help="only the next pending source build")
     queue_mode.add_argument("--mathlib", action="store_true", help="only source jobs using the minimal packages")
     parser.add_argument("--full", action="store_true", help="use all upstream dependencies")
@@ -148,12 +149,15 @@ def main():
     queued = args.all or args.first or args.mathlib or args.build_only
     require(not (args.cases and queued), "choose a queue or explicit cases")
     require(not (args.mathlib and args.full), "use the minimal workspace with --mathlib")
+    if args.all or args.build_only:
+        library = math_library.load()
+        sources = jobs | library
     if args.build_only:
-        missing = math_builds.pending(HERE, jobs)
+        missing = math_builds.pending(HERE, sources)
         if missing:
             generated(missing, None, full=args.full, mathlib_only=not args.full,
                       batch_size=args.batch_size or 4, compile_only=missing)
-        require(not math_builds.pending(HERE, jobs), "Some modules still need a full source build")
+        require(not math_builds.pending(HERE, sources), "Some modules still need a full source build")
         return
     queue = args.cases or [*MAJOR, *(k for k in published if k not in MAJOR)]
     if queued:
@@ -181,13 +185,13 @@ def main():
     # modules as well, without replacing either arm of a published pair.
     compile_only = set()
     if args.all:
-        compile_only = published.keys() & math_builds.pending(HERE, jobs).keys()
-        local.update((name, jobs[name]) for name in compile_only)
+        compile_only = (published.keys() | library.keys()) & math_builds.pending(HERE, sources).keys()
+        local.update((name, sources[name]) for name in compile_only)
     if local:
         generated(local, builds, full=args.full, first=args.first, mathlib_only=args.mathlib,
                   batch_size=args.batch_size, compile_only=compile_only)
     if args.all:
-        require(not math_builds.pending(HERE, jobs), "Missing solution builds")
+        require(not math_builds.pending(HERE, sources), "Missing proof builds")
 
 
 if __name__ == "__main__":

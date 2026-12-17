@@ -2,11 +2,13 @@
 
 from argparse import ArgumentParser
 import hashlib
+from itertools import chain
 import json
 from pathlib import Path
 import re
 
 from math_cases import REVISION, names, verify_export
+import math_library
 from math_modules import local_path
 
 
@@ -22,29 +24,42 @@ def coverage(directory, jobs):
             raise ValueError(f"Unrelated source export in {file}")
         verify_export(row["export"])
         built.add(job["solution_module"])
-    for file in (directory / "source-builds").glob("*.json"):
+    for file in chain((directory / "source-builds").glob("*.json"),
+                      (directory / "library-builds").glob("*.json")):
         row = json.loads(file.read_bytes())
         job = jobs[file.stem]
         verify_export(row["build"])
-        if (row["module"] != job["solution_module"] or row["config"] != job["config"]
+        if (file.parent != receipt_dir(directory, job)
+                or row["module"] != job["solution_module"] or row["config"] != job["config"]
                 or not re.fullmatch("[0-9a-f]{64}", row["olean_sha256"])):
             raise ValueError(f"Unrelated build receipt in {file}")
         built.add(row["module"])
     return built
 
 
+def receipt_dir(directory, job):
+    return directory / ("source-builds" if job["config"] else "library-builds")
+
+
 def pending(directory, jobs):
     built = coverage(directory, jobs)
     missing = {k: v for k, v in jobs.items() if v["solution_module"] not in built}
-    left = len({j["solution_module"] for j in missing.values()})
-    print(f"Source builds: {len(built)}/{len(built)+left} modules, "
-          f"{len(jobs)-len(missing)}/{len(jobs)} configurations", flush=True)
+    configs = [j for j in jobs.values() if j["config"]]
+    roots = {j["solution_module"] for j in configs}
+    others = {j["solution_module"] for j in jobs.values()} - roots
+    completed = sum(j["solution_module"] in built for j in configs)
+    print(f"Source builds: {len(roots & built)}/{len(roots)} solutions, "
+          f"{completed}/{len(configs)} configurations, "
+          f"{len(others & built)}/{len(others)} additional library roots", flush=True)
     return missing
 
 
 def compile_root(directory, work, name, job, log, batch_size):
     """Record the compiled root before the module lifetime ends."""
-    work.build([job["config"].removeprefix("ComparatorChallenges/")], log, batch_size=batch_size)
+    if job["config"] is None:
+        work.build_module(job["solution_module"], log, batch_size=batch_size)
+    else:
+        work.build([job["config"].removeprefix("ComparatorChallenges/")], log, batch_size=batch_size)
     source = json.loads(work.receipt.read_bytes())
     verify_export(source)
     build = {k: source[k] for k in ("math", "mathlib", "lean", "lean4export",
@@ -55,7 +70,7 @@ def compile_root(directory, work, name, job, log, batch_size):
         if not olean.stat().st_size:
             raise ValueError(f"Empty solution module {module}")
         digest = hashlib.file_digest(f, "sha256").hexdigest()
-    out = directory / "source-builds"
+    out = receipt_dir(directory, job)
     out.mkdir(exist_ok=True)
     dest = out / (name + ".json")
     receipt = dict(config=job["config"], module=module, olean_sha256=digest, build=build)
@@ -68,6 +83,6 @@ if __name__ == "__main__":
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path, help="Windows benchmark directory")
     args = parser.parse_args()
-    jobs = names(Path(__file__).with_name("jobs.csv"))
+    jobs = names(Path(__file__).with_name("jobs.csv")) | math_library.load()
     if pending(args.directory, jobs):
         raise SystemExit(1)

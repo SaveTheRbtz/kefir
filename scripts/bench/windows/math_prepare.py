@@ -279,6 +279,20 @@ class Workspace:
 
     def build(self, configs, log=None, *, batch_size=None):
         check(configs, "specify --config, no default build")
+        sources = self.project / "ComparatorChallenges"
+        modules = {}
+        for config in configs:
+            check(re.fullmatch(r"(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.json", config), config)
+            row = json.loads((sources / config).read_bytes())
+            modules[row["solution_module"]] = None
+        for mod in modules:
+            self.build_module(mod, log, batch_size=batch_size)
+
+    def build_module(self, mod, log=None, *, batch_size=None):
+        from math_modules import parse_graph, source
+
+        check(re.fullmatch(r"(?:OAI|ComparatorChallenges)(?:\.[A-Za-z0-9_]+)+", mod), mod)
+        check((self.project / source(mod)).is_file(), mod)
         self.verify_sources()
         receipt = json.loads(self.receipt.read_bytes())
         check(receipt["lake"] == self.lake and receipt["exporter_sha256"] == sha(self.exporter),
@@ -287,27 +301,16 @@ class Workspace:
               "project definition changed")
         check(self.run(self.packages / "mathlib", "git", "rev-parse", "HEAD", read=True) == MATHLIB,
               "Mathlib pin changed")
-        sources = self.project / "ComparatorChallenges"
-        modules = {}
-        for config in configs:
-            check(re.fullmatch(r"(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.json", config), config)
-            row = json.loads((sources / config).read_bytes())
-            mod = row["solution_module"]
-            check(re.fullmatch(r"(?:OAI|ComparatorChallenges)(?:\.[A-Za-z0-9_]+)+", mod), mod)
-            check((self.project / (mod.replace(".", "/") + ".lean")).is_file(), mod)
-            modules[mod] = None
-        for mod in modules:
-            if batch_size is None:
-                batches = [(mod,)]
-            else:
-                from math_modules import parse_graph
-                graph, _ = parse_graph(self, [mod])
-                batches = build_batches(graph, batch_size)
-            for batch in batches:
-                self.build_process([*self.lake, "build", *(f"+{m}:olean" for m in batch)], log)
-            artifact = self.project / ".lake/build/lib/lean" / (mod.replace(".", "/") + ".olean")
-            check(artifact.is_file(), f"no artifact for {mod}")
-            print("Built", mod, flush=True)
+        if batch_size is None:
+            batches = [(mod,)]
+        else:
+            graph, _ = parse_graph(self, [mod])
+            batches = build_batches(graph, batch_size)
+        for batch in batches:
+            self.build_process([*self.lake, "build", *(f"+{m}:olean" for m in batch)], log)
+        artifact = self.project / ".lake/build/lib/lean" / (mod.replace(".", "/") + ".olean")
+        check(artifact.is_file(), f"no artifact for {mod}")
+        print("Built", mod, flush=True)
 
 
 def restore_patch_bytes(patch, blob):
