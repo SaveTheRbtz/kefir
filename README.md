@@ -44,19 +44,22 @@ Values are means ± 95% CI. One run has no interval. Percentages compare unround
 
 ### More Lean proof repositories
 
-[Paired Zen 3 results](scripts/bench/README.md#paired-branch-measurements) compare
-each change with its working parent on the same exports. The branch returned to
-the comparison code from `17db52a` after `05b7a34` slowed down compact GRH.
+Zen 3 totals cover only exports both builds accepted. [Paired results and 95% intervals](scripts/bench/README.md#paired-branch-measurements)
+compare `17db52a` with `05b7a34`. We restored the parent’s comparison code
+after the candidate slowed down compact GRH.
 
-| Repository | Contents | Prebuilt exports |
-|---|---|---|
-| [anthropics/formal-math](https://github.com/anthropics/formal-math) | Six Lean projects with [separate builds](scripts/bench/README.md#additional-lean-projects) | — |
-| [anthropics/fermats-last-theorem](https://github.com/anthropics/fermats-last-theorem) | 13 million lines of Lean | [MIT](https://math.mit.edu/~drew/flt/) |
-| [lsernau/grh-lean](https://github.com/lsernau/grh-lean) | Shorter GRH proofs, 300k and 76k lines of code | [MIT](https://math.mit.edu/~drew/shortgrh/) |
-| [AndrewVSutherland/alpoge-anon-claude](https://github.com/AndrewVSutherland/alpoge-anon-claude) | 41 statements across 15 projects, 14.6 million original lines | [MIT](https://math.mit.edu/~drew/alpoge-anon-claude/) |
+| Repository | Contents | Prebuilt exports | Paired | Parent → candidate |
+|---|---|---|---:|---:|
+| [anthropics/formal-math](https://github.com/anthropics/formal-math) | Six Lean projects with [separate builds](scripts/bench/README.md#additional-lean-projects) | — | 2 of 10 | 3.19 → 3.16 s |
+| [anthropics/fermats-last-theorem](https://github.com/anthropics/fermats-last-theorem) | 13 million lines of Lean | [MIT](https://math.mit.edu/~drew/flt/) | 1 of 1 | Both declined |
+| [lsernau/grh-lean](https://github.com/lsernau/grh-lean) | Shorter GRH proofs, 300k and 76k lines of code | [MIT](https://math.mit.edu/~drew/shortgrh/) | 2 of 2 | 42.58 → 59.44 s |
+| [AndrewVSutherland/alpoge-anon-claude](https://github.com/AndrewVSutherland/alpoge-anon-claude) | 41 statements across 15 projects, 14.6 million original lines | [MIT](https://math.mit.edu/~drew/alpoge-anon-claude/) | 0 of 56 | Pending |
 
 <details>
 <summary>Experimental schedulers, evaluators and follow-up checks</summary>
+
+Both builds reached the 16 GiB managed storage limit at the same
+[Fermat declaration](scripts/bench/PERFORMANCE-PARALLEL.md#where-did-the-fermat-check-stop).
 
 Three [experimental builds](scripts/bench/PERFORMANCE-PARALLEL.md#can-a-compact-lookup-finish-grh-without-slowing-arena)
 accepted all 1,468,418 GRH declarations on Zen 3 in 1,563–1,887 s

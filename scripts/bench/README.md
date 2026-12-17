@@ -979,14 +979,16 @@ the parent is `17db52a` and the candidate is `05b7a34`.
 | openai/math | 27/456 | 27 | 4 | 165.74 → 165.22 | −0.31% [−0.83, +0.20] |
 | anthropics/formal-math | 2/10 | 2 | 4 | 3.19 → 3.16 | −0.92% [−3.71, +1.95] |
 | lsernau/grh-lean | 2/2 | 2 | 2 | 42.58 → 59.44 | +39.58% [+36.28, +42.96] |
-| anthropics/fermats-last-theorem | 0/1 | 0 | 0 | — | — |
+| anthropics/fermats-last-theorem | 1/1 | 0 | 0 | — | — |
 | AndrewVSutherland/alpoge-anon-claude | 0/56 | 0 | 0 | — | — |
 <!-- paired:end -->
 
 Arena counts one suite of 278 exports per pass. The [GRH profile](PERFORMANCE-PARALLEL.md#did-the-rigid-type-comparison-help-the-serial-part-of-grh)
 shows where parallelism falls. OpenAI currently covers the published exports.
-The first two Anthropic checks include 3 ISP and 63 Lattices Machine theorem
-bodies. A dash in the last column means fewer than two complete passes.
+The first two formal-math checks include 3 ISP and 63 Lattices Machine theorem
+bodies. Both [Fermat checks](PERFORMANCE-PARALLEL.md#where-did-the-fermat-check-stop)
+declined at declaration 1,042,835. A dash in the last column means fewer
+than two complete passes.
 
 Reproduce the table and check coverage against the pinned inventories.
 Omit `--coverage` to see instructions, memory and exclusions.

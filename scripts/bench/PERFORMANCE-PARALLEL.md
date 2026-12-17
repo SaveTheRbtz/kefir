@@ -1423,6 +1423,61 @@ python3 ../kefir-proofiler/proofiler.py service scripts/bench/evidence/rigid-grh
 
 Each row combines at most ten consecutive one-second intervals with the same read activity and CPU bands. A change at 1.1 CPUs or at 25%, 50%, 75% or 90% of capacity starts a new row. Replaying the rows against the original samples preserved the reported durations and the 50% shortfall within 0.2 ms. The OS peak and median in the table come from the separate 50 ms measurement.
 
+## Where did the Fermat check stop?
+
+Both [native builds](evidence/rigid-zen.csv) declined at theorem 1,042,835
+with `resource.storage` on the same 37,764,476,885-byte Fermat export. Each
+checked 1,042,834 declarations and reached record 664,430,506 at byte
+37,723,993,628. The managed high water marks were 17,051,430,211 bytes
+on `17db52a` and 17,051,430,163 on `05b7a34`. A failed reservation can
+exceed the remaining budget even when the previous peak is below 16 GiB.
+These counts alone cannot identify the request that failed.
+
+**When did the workers stop?** A one-second external observer recorded
+process CPU time, cumulative read bytes and working set on the 24-thread
+Zen 3 host. The [parent recording](evidence/rigid-flt-before.csv) starts
+at the first sample. Split it at crossings of 1.5 and 2.5 CPU seconds per
+second to distinguish the stretches near one and two busy CPUs. These are
+observed averages. They do not identify individual threads or cores.
+
+| Seconds from first sample | Mean busy CPUs | Increase in read counter (bytes) |
+| ---: | ---: | ---: |
+| 0–43.74 | 1.00 | 37,581,815,808 |
+| 43.74–207.78 | 19.75 | 40,447,957 |
+| 207.78–262.61 | 2.00 | 0 |
+| 262.61–2,241.31 | 1.00 | 37,724,028,928 |
+
+The last increase exceeds the reported input position by just 35,300 bytes.
+The working set fell from over 10 GiB to below 1 GiB during this stretch.
+That pattern fits the [serial retry after a worker failure](../../src/run.rs).
+An allocation trace at the retry boundary can distinguish worker exhaustion
+from failure while rechecking a missed declaration.
+
+The [candidate recording](evidence/rigid-flt-after.csv) covers only its last
+1,000.87 observed seconds. Align by bytes read **backwards from the last sample**.
+Both reports stopped at the same record and the last read counters differed
+by 134,684 bytes. In the candidate, 71 of 81 stretches without any increase
+in that counter match an exact byte distance in the parent’s final stretch.
+The longest candidate pause was 9,906,487,296 bytes from the last sample.
+It lasted 27.42 s against 27.41 s on the parent, both averaging 0.998 CPUs.
+This identifies a place to sample the computation. The process may still
+be working on buffered input.
+
+Each build ran once, so there is no repetition interval. The measurements
+of declined checks stay out of repository timing totals. The CSVs combine
+up to ten consecutive intervals with the same CPU band and the same read
+activity, retaining endpoints, CPU time and the highest sampled working set.
+To inspect a pause, run [Proofiler](https://github.com/SaveTheRbtz/kefir-proofiler/tree/8b09ffc5eac5d8218fef826ee6d9a19da62c3cda)
+and select a row.
+
+```sh
+for build in before after
+do
+  python3 ../kefir-proofiler/proofiler.py service "scripts/bench/evidence/rigid-flt-$build.csv" \
+    --read-pauses from-end --cpus 24 --html "flt-$build.html"
+done
+```
+
 ## What changed when partitioning was first introduced?
 
 Compare the short-spine parent with the cooperative checker on the Intel i5-10210U. Both builds used native O3, fat LTO, synthetic PGO, mimalloc and automatic parallelism on eight logical CPUs. [Std](evidence/parts-std.csv) covers four paired blocks each for timing and counters. [Arena](evidence/parts-arena.csv) covers four paired timing blocks and two reversed counter blocks. Each Arena run checks all 278 exports afresh. All twelve returned 162 accepts and 116 rejects, with identical work charges and managed peaks on every export. A denotes the parent and B the cooperative checker in the raw data. The maximum charged capacity was 5,826,528,749 bytes.
