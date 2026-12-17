@@ -4,7 +4,7 @@ from argparse import ArgumentParser
 import json
 from pathlib import Path
 
-from math_cases import FORK, REVISION
+from math_cases import FORK, REVISION, build_receipts
 
 
 def load(path):
@@ -27,6 +27,8 @@ def snapshot(directory):
         result["trials"].append(row)
     if not result["trials"]:
         raise ValueError("No completed checks")
+    if receipts := build_receipts(directory):
+        result["source_builds"] = receipts
     return result
 
 

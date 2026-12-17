@@ -2,39 +2,16 @@
 
 from argparse import ArgumentParser
 import hashlib
-from itertools import chain
 import json
 from pathlib import Path
-import re
 
-from math_cases import REVISION, names, verify_export
-import math_library
+from math_cases import build_receipts, compiled_modules, library_jobs, names, verify_export
 from math_modules import local_path
 
 
 def coverage(directory, jobs):
-    """A local export requires a successful Lake build. A download does not."""
-    built = set()
-    for file in (directory / "runs").glob("*.json"):
-        row = json.loads(file.read_bytes())
-        if "export" not in row:
-            continue
-        job = jobs[row["task"]]
-        if row["corpus"] != REVISION or row["config"] != job["config"]:
-            raise ValueError(f"Unrelated source export in {file}")
-        verify_export(row["export"])
-        built.add(job["solution_module"])
-    for file in chain((directory / "source-builds").glob("*.json"),
-                      (directory / "library-builds").glob("*.json")):
-        row = json.loads(file.read_bytes())
-        job = jobs[file.stem]
-        verify_export(row["build"])
-        if (file.parent != receipt_dir(directory, job)
-                or row["module"] != job["solution_module"] or row["config"] != job["config"]
-                or not re.fullmatch("[0-9a-f]{64}", row["olean_sha256"])):
-            raise ValueError(f"Unrelated build receipt in {file}")
-        built.add(row["module"])
-    return built
+    trials = (json.loads(file.read_bytes()) for file in (directory / "runs").glob("*.json"))
+    return compiled_modules(jobs, trials, build_receipts(directory))
 
 
 def receipt_dir(directory, job):
@@ -83,6 +60,6 @@ if __name__ == "__main__":
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path, help="Windows benchmark directory")
     args = parser.parse_args()
-    jobs = names(Path(__file__).with_name("jobs.csv")) | math_library.load()
+    jobs = names(Path(__file__).with_name("jobs.csv")) | library_jobs()
     if pending(args.directory, jobs):
         raise SystemExit(1)

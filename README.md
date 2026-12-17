@@ -33,6 +33,8 @@ Both builds tested 182 of 456 OpenAI exports. For the 175 both accepted, time is
 | GRH | `b9e24ab` | accept | 1 | 2120.8 | 31.786 | 60.48 | 21.44 |
 | [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) | `0d6f6db` | 175/182 accepted by both | 1 | 513.4 | 0.074 | 2.40 | 0.42 |
 
+OpenAI source builds cover 154/449 solution modules and 0/512 additional library roots.
+
 Values are means ± 95% CI. One run has no interval. Percentages compare unrounded means. GRH runs only on the branch with a two-hour limit and 96 GiB. Other checks use 16 GiB.
 
 [Method](scripts/bench/README.md#zen-3-comparison) · [Arena, NS and GRH](scripts/bench/evidence/zen3.json) · [OpenAI math](scripts/bench/evidence/zen3-math.json)

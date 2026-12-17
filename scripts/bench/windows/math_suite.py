@@ -6,11 +6,10 @@ import subprocess
 import time
 
 import math_builds
-import math_library
 from math_download import fetch
 from math_export import check_roots
 from collect import GIB, HERE, arena, image, measure, now, read, require, room, save
-from math_cases import FORK, LEAN, MAJOR, REVISION, names, pair_order, verify_export
+from math_cases import FORK, LEAN, MAJOR, REVISION, library_jobs, names, pair_order, verify_export
 
 
 def images():
@@ -154,7 +153,7 @@ def main():
     require(not (args.cases and queued), "choose a queue or explicit cases")
     require(not (args.mathlib and args.full), "use the minimal workspace with --mathlib")
     if args.all or args.build_only:
-        library = math_library.load()
+        library = library_jobs()
         sources = jobs | library
     if args.build_only:
         missing = math_builds.pending(HERE, sources)

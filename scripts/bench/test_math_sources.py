@@ -15,6 +15,7 @@ with patch.object(sys, "path", [str(Path(__file__).parent / "windows"), *sys.pat
     import math_export
     import math_library
     import math_modules as modules
+    import math_snapshot
     from math_prepare import (AINTLIB, AINTLIB_TREE, HeadroomError, Workspace, build_batches, checkout_aintlib,
                               restore_patch_bytes)
 
@@ -201,6 +202,23 @@ class Sources(unittest.TestCase):
             self.assertEqual(math_builds.pending(directory, jobs), {})
             self.assertFalse((directory / "runs").exists())
 
+    def test_snapshot_keeps_library_builds_out_of_checker_trials(self):
+        with TemporaryDirectory() as tmp:
+            root, work = Path(tmp), Mock()
+            self.workspace(work, root, "Extra")
+            job = dict(config=None, solution_module="OAI.Extra")
+            math_builds.compile_root(root, work, "library-001", job, None, 4)
+            (root / "images.json").write_text(json.dumps({"B": {"revision": "b" * 40}}))
+            (root / "runs").mkdir()
+            run = dict(task="A", input="1"*64, size=123, report={"outcome": "accept"})
+            (root / "runs/A.json").write_text(json.dumps(run))
+            snapshot = math_snapshot.snapshot(root)
+            self.assertEqual(snapshot["trials"], [run])
+            self.assertEqual(snapshot["source_builds"]["library-001"]["module"], "OAI.Extra")
+            (root / "library-builds").rename(root / "source-builds")
+            with self.assertRaisesRegex(ValueError, "Misplaced"):
+                math_snapshot.snapshot(root)
+
     def test_all_includes_library_and_sources_of_completed_downloads(self):
         with (patch.dict(sys.modules, {"collect": Mock(), "math_download": Mock()}),
               patch.object(sys, "path", [str(Path(__file__).parent / "windows"), *sys.path])):
@@ -208,7 +226,7 @@ class Sources(unittest.TestCase):
 
         catalog = Path(__file__).parent / "windows"
         jobs = math_cases.names(catalog / "jobs.csv")
-        library = math_library.load(catalog / "library-roots.txt")
+        library = math_cases.library_jobs(catalog / "library-roots.txt")
         self.assertEqual(len(library), 512)
         self.assertEqual(len({j["solution_module"] for j in (jobs | library).values()}), 961)
         published = json.loads((catalog / "published.json").read_bytes())

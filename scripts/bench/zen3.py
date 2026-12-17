@@ -189,6 +189,7 @@ def math_summary(data):
         check(row["size"] == data["bytes"][name] and re.fullmatch("[0-9a-f]{64}", row["input"]),
               "wrong math input")
         if name in published:
+            check("export" not in row, "published download marked as a local build")
             check(row["input"] == published[name]["sha256"], "wrong published solution")
         else:
             source = row.get("export")
@@ -238,6 +239,17 @@ def math_summary(data):
     return Comparison(label, rev, result, passes(rev), passes(FORK)), note
 
 
+def source_progress(data):
+    catalog = ROOT / "scripts/bench/windows"
+    jobs = math_cases.names(catalog / "jobs.csv")
+    library = math_cases.library_jobs(catalog / "library-roots.txt")
+    built = math_cases.compiled_modules(jobs | library, data["trials"], data.get("source_builds", {}))
+    solutions = {job["solution_module"] for job in jobs.values()}
+    extra = {job["solution_module"] for job in library.values()}
+    return (f"OpenAI source builds cover {len(built & solutions)}/{len(solutions)} solution modules "
+            f"and {len(built & extra)}/{len(extra)} additional library roots.")
+
+
 def render(data, math=None):
     current = revisions(data)
     trials, stops = groups(data, current)
@@ -278,6 +290,7 @@ def render(data, math=None):
         f"| Workload | Build | Result | Runs | {HEADINGS} |",
         "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |",
         *(c.details() for c in comparisons), "",
+        *([source_progress(math), ""] if math else []),
         "Values are means ± 95% CI. One run has no interval. Percentages compare unrounded "
         "means. GRH runs only on the branch with a two-hour limit and 96 GiB. Other checks "
         "use 16 GiB.", "",
@@ -357,6 +370,8 @@ def main():
         incoming = json.loads(args.import_math.read_bytes())
         check(incoming["trials"], "empty math snapshot")
         if math:
+            check(math.get("source_builds", {}).keys() <= incoming.get("source_builds", {}).keys(),
+                  "missing source build receipts")
             key = lambda r: (r["task"], r["revision"], r["block"])
             new = {key(r): r for r in incoming["trials"]}
             for old in math["trials"]:

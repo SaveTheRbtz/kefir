@@ -890,8 +890,11 @@ An unpaired input waits
 for its second result. Paired declines or rejections count as exclusions and stay in the
 [run records](evidence/zen3-math.json).
 
-Copy only `images.json` and `runs/*.json` from the math run directory to
-a local directory. Run `python3 scripts/bench/windows/math_snapshot.py DIRECTORY SNAPSHOT`
+Copy `images.json`, `runs/*.json` and any `source-builds/*.json` and
+`library-builds/*.json` from the math run directory to a local directory,
+keeping the subdirectories. The README counts each compiled root once
+in the expanded details. Only measured exports contribute to the table.
+Run `python3 scripts/bench/windows/math_snapshot.py DIRECTORY SNAPSHOT`
 then `python3 scripts/bench/zen3.py --write --import-math SNAPSHOT`.
 Supply the whole series as it grows. The importer checks the published
 solution hashes, refuses a changed or missing run from the same build,

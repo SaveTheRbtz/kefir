@@ -1,23 +1,9 @@
 """Find proof sources outside the OpenAI Comparator solution builds."""
-import hashlib
 import json
 from pathlib import Path
 
-from math_cases import names
+from math_cases import library_jobs, names
 from math_modules import HODGE, parse_graph, source
-
-ROOTS = "0d827dc3de25e860dc27f33cdf425f242a1fae570114e956faadee5bb607b917"
-
-
-def load(path=Path(__file__).with_name("library-roots.txt")):
-    data = path.read_bytes().replace(b"\r\n", b"\n")
-    if hashlib.sha256(data).hexdigest() != ROOTS:
-        raise ValueError("Unexpected OpenAI library root list")
-    # Keep short, stable log and receipt names on Windows. No Comparator
-    # config or export exists for these modules.
-    return {f"library-{i:03}": dict(config=None, solution_module=module)
-            for i, module in enumerate(data.decode().splitlines(), 1)}
-
 
 def module_name(filename):
     path = Path(filename)
@@ -70,6 +56,6 @@ if __name__ == "__main__":
 
     here = Path(__file__).resolve().parent
     actual = discover(Workspace(), names(here / "jobs.csv"))
-    expected = load()
+    expected = library_jobs()
     if actual != [job["solution_module"] for job in expected.values()]:
         raise SystemExit("Library roots differ from the pinned source tree")

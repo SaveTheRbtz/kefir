@@ -131,6 +131,26 @@ class MathResults(unittest.TestCase):
         self.assertIn("0 of 456", note)
         self.assertIn("| pending | —", row.summary())
 
+    def test_source_progress_counts_each_compiled_root_once(self):
+        for arm in "AB":
+            self.add("HeckeArtin", 0, arm, 10)
+        self.assertIn("0/449 solution modules", self.zen3.source_progress(self.data))
+        source = dict(math=math_cases.REVISION, mathlib=math_cases.MATHLIB,
+                      lean=math_cases.LEAN, lean4export=math_cases.EXPORTER,
+                      full=True, config_sha256="a"*64, exporter_sha256="b"*64)
+        jobs = self.jobs | math_cases.library_jobs()
+        receipts = self.data["source_builds"] = {
+            name: dict(module=jobs[name]["solution_module"], config=jobs[name]["config"],
+                       build=source, olean_sha256="e"*64)
+            for name in ("HeckeArtin", "library-001")
+        }
+        self.assertIn("1/449 solution modules and 1/512 additional library roots",
+                      self.zen3.source_progress(self.data))
+        self.assertEqual(self.zen3.math_summary(self.data)[0].runs[0]["seconds"], 10)
+        receipts["library-001"]["module"] = receipts["HeckeArtin"]["module"]
+        with self.assertRaisesRegex(ValueError, "Unrelated build"):
+            self.zen3.source_progress(self.data)
+
     def test_failed_baseline_has_no_delta(self):
         self.add("ExtendedRiemannHypothesis", 0, "A", 3, "decline")
         self.add("ExtendedRiemannHypothesis", 0, "B", 9)
@@ -165,6 +185,7 @@ class MathResults(unittest.TestCase):
             self.add(name, 0, arm, 20)
             self.data["trials"][-1]["export"] = source.copy()
         self.assertIn("1/1 accepted", self.zen3.math_summary(self.data)[0].details())
+        self.assertIn("1/449 solution modules", self.zen3.source_progress(self.data))
         for change in (None, dict(source, mathlib="c"*40), dict(source, full=1),
                        dict(source, config_sha256="a"), dict(source, exporter_sha256="d"*64)):
             self.data["trials"][-1]["export"] = change

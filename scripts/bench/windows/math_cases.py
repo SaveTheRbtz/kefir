@@ -2,6 +2,7 @@
 from csv import DictReader
 import hashlib
 import io
+import json
 from pathlib import Path
 import re
 
@@ -12,6 +13,17 @@ MATHLIB = "d13f23b723b8a846827a245b89c10fc7d3f11612"
 MAJOR = {"ExtendedRiemannHypothesis": "ERH", "ClassicalABC": "abc", "Schanuel": "Schanuel"}
 FORK = "1f97d53babb48aca46f3d17bd309da23c978d17e"
 JOBS = "940c3d0ba0e1fc03cf9cafbbea82acf00c371f5586022f010e37f2e5df0c8775"
+ROOTS = "0d827dc3de25e860dc27f33cdf425f242a1fae570114e956faadee5bb607b917"
+
+
+def library_jobs(path=Path(__file__).with_name("library-roots.txt")):
+    data = path.read_bytes().replace(b"\r\n", b"\n")
+    if hashlib.sha256(data).hexdigest() != ROOTS:
+        raise ValueError("Unexpected OpenAI library root list")
+    # Keep short, stable log and receipt names on Windows. No Comparator
+    # config or export exists for these modules.
+    return {f"library-{i:03}": dict(config=None, solution_module=module)
+            for i, module in enumerate(data.decode().splitlines(), 1)}
 
 
 def pair_order(config, block, *, major):
@@ -47,3 +59,36 @@ def names(path):
             raise ValueError(job)
         jobs[key] = job
     return jobs
+
+
+def build_receipts(directory):
+    """Read the compiled roots independently of successful checker runs."""
+    receipts = {}
+    for folder in ("source-builds", "library-builds"):
+        for file in sorted((directory / folder).glob("*.json")):
+            row = json.loads(file.read_bytes())
+            if (row["config"] is None) != (folder == "library-builds") or file.stem in receipts:
+                raise ValueError(f"Misplaced build receipt {file}")
+            receipts[file.stem] = row
+    return receipts
+
+
+def compiled_modules(jobs, trials, receipts):
+    """A local export requires a successful Lake build. A download does not."""
+    built = set()
+    for row in trials:
+        if "export" not in row:
+            continue
+        job = jobs[row["task"]]
+        if row["corpus"] != REVISION or row["config"] != job["config"]:
+            raise ValueError(f"Unrelated source export for {row['task']}")
+        verify_export(row["export"])
+        built.add(job["solution_module"])
+    for name, row in receipts.items():
+        job = jobs.get(name)
+        verify_export(row["build"])
+        if (not job or row["module"] != job["solution_module"] or row["config"] != job["config"]
+                or not re.fullmatch("[0-9a-f]{64}", row["olean_sha256"])):
+            raise ValueError(f"Unrelated build receipt for {name}")
+        built.add(row["module"])
+    return built
