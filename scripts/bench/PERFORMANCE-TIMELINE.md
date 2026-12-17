@@ -336,3 +336,42 @@ to remove work spanning application inference, deferred evaluation
 and definitional equality. Measure the cost of handing values between
 them on real proofs. The last row includes work that a change at the
 boundary may never reach.
+
+## Does starting the first proof team earlier keep workers busy?
+
+The first team can finish **before** the machine runs short of work. In a fresh Intel capture the ordinary Mathlib workers started 35.95 s after the suite began. Starting them at 1.03 s instead left a 43.19 s interval with no Mathlib proof team. Other exports could fill only part of that interval.
+
+Test two single pauses in the streaming decoder. Use the existing parallel threshold of 2,048 jobs per logical CPU as the first batch size. For a second trial use four times as many jobs, aiming to reach the end of the initial small-file work around four seconds. Partition that prefix using the usual cost and reflection rules. All workers borrow the same immutable input and join before the decoder resumes. Remember a complete successful prefix. A miss leaves the batch pending for normal verification at end of input, since repair can rewind the decoder. No partial pass supplies a final answer.
+
+| Mathlib dispatch | First team (s) | Second team (s) | Shortfall before / between (CPU-s) | Entire suite shortfall (CPU-s) | Per-core use, both siblings |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Normal | 35.95–127.67 | — | 50.03 / — | 59.89 | 88.4–90.9% |
+| 16,384 jobs | 1.03–1.92 | 45.10–144.02 | 0.12 / 67.40 | 98.37 | 84.5–86.5% |
+| 65,536 jobs | 4.98–13.75 | 48.49–143.67 | 0.21 / 53.30 | 72.19 | 82.0–87.7% |
+
+Run [Proofiler](https://github.com/SaveTheRbtz/kefir-proofiler/tree/4709f9e) on each complete 278-export trace.
+
+```sh
+python3 ../kefir-proofiler/proofiler.py waves timeline.html --export mathlib
+```
+
+The [windows](evidence/dispatch-waves.csv) group overlapping worker lifetimes for one export. Count all checker threads when computing the shortfall. Integrate the deficit below eight running **or ready** threads. Use the last column to select a window in that capture. The [physical core ranges](evidence/dispatch-cores.csv) divide observed checker time on both siblings by twice the elapsed time. At most 0.006 CPU-s per trace is uncertain at thread exits. There is only one capture per policy, with other processes active. The ranges describe different cores and cannot measure repeatability.
+
+### Did a pause improve the end-to-end result?
+
+Compare the ordinary path (A) with 16,384 jobs (B) in AB, BA, BA, AB order on the same eight logical CPUs. Both used native O3, synthetic PGO, fat LTO and mimalloc. Sum [Init and Std](evidence/dispatch-local.csv), using the larger peak. The [full runs](evidence/dispatch-arena.csv) time all 278 exports and sample aggregate resident memory at 100 ms intervals. Each change uses a paired Student interval on log ratios. All intervals are 95%.
+
+| Metric | Init + Std, A → B | Local Δ % [95% CI] | Arena, A → B | Arena Δ % [95% CI] |
+| --- | ---: | ---: | ---: | ---: |
+| Wall (s) | 12.90 ± 1.92 → 14.37 ± 3.14 | +10.91 [−7.32, +32.73] | 145.78 ± 3.04 → 147.25 ± 8.28 | +0.97 [−5.04, +7.36] |
+| CPU (s) | 54.11 ± 2.10 → 55.56 ± 3.69 | +2.64 [−2.29, +7.81] | 993.82 ± 15.67 → 1006.88 ± 36.77 | +1.30 [−0.87, +3.52] |
+| Instructions (G) | 82.893 ± 0.003 → 85.770 ± 0.002 | +3.470 [+3.466, +3.475] | 1488.593 ± 0.005 → 1503.648 ± 0.005 | +1.011 [+1.011, +1.012] |
+| L2 fills (G) | 2.830 ± 0.012 → 3.017 ± 0.068 | +6.59 [+4.21, +9.03] | 52.669 ± 0.689 → 54.628 ± 1.168 | +3.71 [+2.81, +4.63] |
+| Branch misses (G) | 0.691 ± 0.001 → 0.719 ± 0.003 | +4.07 [+3.71, +4.42] | 11.601 ± 0.009 → 11.632 ± 0.016 | +0.27 [+0.12, +0.41] |
+| Peak RSS (GiB) | 2.582 ± 0.059 → 2.402 ± 0.078 | −6.99 [−11.68, −2.05] | 8.707 ± 0.249 → 9.145 ± 0.162 | +5.04 [+1.50, +8.71] |
+
+The paired time difference was +1.47 s [−7.63, +10.58]. All eight runs matched the same 162 accepts and 116 rejects. [Work charges](evidence/dispatch-charges.csv) rose on all seven exports with a changed ledger. [Con Leche](evidence/dispatch-exports.csv) accounted for 9.12 of the 15.06 billion extra user instructions. A successful early prefix changes the assignment of the later proofs and loses private worker state at the join. An unsuccessful one can repeat work. These counters do not separate the two effects.
+
+The local peak saving reversed on the full suite. Mathlib was resident at [every combined peak](evidence/dispatch-peaks.csv). It overlapped with Con Leche or Cedar in A and with Euler or Cedar in B. [Mathlib’s own sampled peak](evidence/dispatch-resident.csv) rose by 6.77% [1.94%, 11.82%] while its maximum managed charge **fell** from 5,894,688,402 to 5,818,851,046 bytes. The aggregate median rose 12.05% [6.99%, 17.35%].
+
+Keep the existing dispatch. Starting sooner was possible, but it increased instructions, L2 fills and peak RSS. The next scheduler needs enough independent work to cover a measured interval of low demand without holding up the decoder. Measure the gap between successive teams and the time to the last team along with the time to the first.
