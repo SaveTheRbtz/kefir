@@ -19,9 +19,9 @@ Ryzen 9 5900X · Windows · PGO + fat LTO · Percent change from `1f97d53` in pa
 | Arena | **38.5** (−87%) | 1.783 (−52%) | 8.45 (+228%) | 4.95 (+236%) |
 | Navier–Stokes | **31.2** (−91%) | 1.035 (−53%) | 7.95 (+229%) | 3.96 (+199%) |
 | GRH | **2120.8** | 31.786 | 60.48 | 21.44 |
-| [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) | **523.3** (−85%) | 0.074 (−49%) | 2.41 (+615%) | 0.42 (+233%) |
+| [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) | **525.7** (−85%) | 0.074 (−49%) | 2.41 (+616%) | 0.42 (+233%) |
 
-Both builds tested 184 of 456 OpenAI exports. For the 177 both accepted, time is the total. Instructions and RAM are per-export means.
+Both builds tested 185 of 456 OpenAI exports. For the 178 both accepted, time is the total. Instructions and RAM are per-export means.
 
 <details>
 <summary>Measured builds, coverage and 95% confidence intervals</summary>
@@ -31,9 +31,9 @@ Both builds tested 184 of 456 OpenAI exports. For the 177 both accepted, time is
 | Arena | `b9e24ab` | 278/278 | 4 | 38.5 ± 0.6 | 1.783 ± 0.001 | 8.45 ± 0.35 | 4.95 ± 0.06 |
 | Navier–Stokes | `b9e24ab` | accept | 4 | 31.2 ± 0.6 | 1.035 ± 0.001 | 7.95 ± 0.01 | 3.96 ± 0.09 |
 | GRH | `b9e24ab` | accept | 1 | 2120.8 | 31.786 | 60.48 | 21.44 |
-| [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) | `0d6f6db` | 177/184 accepted by both | 1 | 523.3 | 0.074 | 2.41 | 0.42 |
+| [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) | `0d6f6db` | 178/185 accepted by both | 1 | 525.7 | 0.074 | 2.41 | 0.42 |
 
-OpenAI source builds cover 156/449 solution modules and 0/512 additional library roots.
+OpenAI source builds cover 157/449 solution modules and 0/512 additional library roots.
 
 Values are means ± 95% CI. One run has no interval. Percentages compare unrounded means. GRH runs only on the branch with a two-hour limit and 96 GiB. Other checks use 16 GiB.
 
