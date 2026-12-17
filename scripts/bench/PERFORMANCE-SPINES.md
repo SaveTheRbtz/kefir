@@ -1,5 +1,9 @@
 # Smaller application spines and the cost of keeping a graph
 
+[Reusing the prefix of a long call](#how-much-of-a-long-call-must-the-checker-repeat)
+removed two scratch buffers and saved 0.947% of instructions across Arena
+(95% CI 0.946–0.948%).
+
 **On the full Arena suite, peak resident memory fell from 13.53 to 10.18 GiB** (−24.82%, 95% CI −29.56 to −19.76). Median RSS fell from 8.88 to 7.18 GiB (−19.15%, −20.46 to −17.81). Elapsed time changed from 146.45 to 145.35 seconds (−0.75%, −2.28 to +0.80). The time interval includes a small slowdown. User instructions rose 0.509% [+0.506, +0.513].
 
 Two changes contributed. In `8fc83b3` we [packed ordinary argument cells](../../src/check/environment/kernel/spines.rs) into eight bytes. This saved instructions but also let workers keep more values between declarations. In `dd418d0` we [allowed for one table replacement](../../src/check/environment/kernel/retention.rs) when deciding whether to retain a graph. The second change delivered most of the reduction in resident memory. Both keep the mid-check reclamation paths for proofs that need them.
@@ -266,3 +270,169 @@ range but needs extra decoding and increased CPU time 0.96% [0.32, 1.60].
 Both layouts agreed on every verdict. C changed charged work on 28 Arena
 exports and D on 32. A follow-up needs a full-range encoding and matched
 host load before it can support a throughput claim.
+
+## How much of a long call must the checker repeat?
+
+An export can use both `f a b` and `f a b c`. Their shared prefix already
+has a source ID. The [old checker](https://github.com/SaveTheRbtz/kefir/blob/ca8ae0726b1af17dcc0fcc0fec268364a4a4af19/src/check/environment/kernel/eval.rs)
+walked to the head of every long application, grew a scratch buffer,
+reversed its arguments and applied the whole sequence. Inference had a
+second spill path. On a chain of *n* applications, requesting every prefix
+that way visits *n(n + 1)/2* argument positions just to gather them.
+
+Now [inference](../../src/check/environment/kernel/infer.rs) and
+[evaluation](../../src/check/environment/kernel/eval.rs) collect at most
+eight arguments, the existing inline capacity. The original prefix goes
+through the regular lookup. Its scope, universe instance and checking
+mode still matter. A successful inference without checking cannot justify
+a later checked request. Evaluation forces the prefix before preparing
+the suffix in source order.
+
+With one fixed context, successful lookups and retained entries, each
+distinct prefix needs at most eight argument visits of its own. This
+bounds gathering work. Reductions, type comparisons and fresh contexts
+can still cost more. A long cold call takes an extra nested request per
+full suffix and may retain extra results. The depth and work guards
+still apply.
+
+### Force the difference between sharing and a single request
+
+[Generate](prefix_cases.py) one function of *n* arguments and share each
+prefix by ID. Ask for them in either order, or use only the final one.
+The value variant also compares each prefix with a beta expansion in a
+dependent index. Use the same input with both optimized checkers.
+
+```sh
+python3 scripts/bench/prefix_cases.py 4096 target/forward.ndjson --demand value
+IN=target/forward.ndjson perf stat -e instructions:u target/pgo/kefir \
+  --proof-threads=1 --axiom-policy=allow-all-declared-axioms
+```
+
+[Four paired blocks at each depth](evidence/suffix-scaling.csv) measure
+user instructions. A is `ca8ae07` and B is `6f1eead`. The table shows 4,096 arguments. Managed peaks come
+from the checker’s capacity ledger. Each was identical across repetitions.
+For the four rows with multiple requests the 95% interval extends less
+than 0.001 percentage point from the estimate on each side.
+
+| Requests | Instructions, millions A → B | Change, % [95% CI] | Peak managed bytes A → B |
+| --- | ---: | ---: | ---: |
+| Types, forward | 2,416.92 → 49.49 | −97.9525 | 4,779,718 → 4,763,334 |
+| Types, reverse | 2,415.81 → 48.43 | −97.9954 | 3,903,742 → 3,887,550 |
+| Values, forward | 3,849.07 → 102.11 | −97.3471 | 12,056,442 → 12,433,306 |
+| Values, reverse | 3,806.78 → 101.20 | −97.3415 | 10,753,802 → 11,392,810 |
+| Final type only | 15.50 → 15.96 | +2.949 [2.944, 2.955] | 2,510,166 → 2,510,166 |
+| Final value only | 16.87 → 16.87 | +0.024 [0.013, 0.034] | 2,510,802 → 2,510,802 |
+
+Both builds rejected 96 additional cases with a wrong argument or
+result type. Both accepted single requests at 65,520 arguments and
+declined at 65,536 and 65,537 on native Intel. For these tests the
+surrounding expression contributes to structural depth too. A separate
+648-case check varied the chosen argument of a projection function,
+two universes, open and closed terms, lambdas and lets. It matched all
+216 accepts and 432 rejects. The broader 2,044 cases matched 665 accepts,
+1,299 rejects and 80 declines. Compare reports after excluding build
+identity, specification, charged work and managed peak.
+
+### What transfers to the fresh suite?
+
+B changes both long call paths. Use native Intel O3,
+synthetic PGO, fat LTO, mimalloc and automatic workers. Run each export
+in a fresh process. Use AB, BA, BA, AB for the [local tests](evidence/suffix-local.csv)
+and [full Arena](evidence/suffix-arena.csv). Sum Init and Std time and
+counts within a block and take the larger peak. Report means with 95%
+Student intervals and paired changes with 95% Student intervals on log
+ratios. Keep all blocks including competing work.
+
+| Metric | Init + Std, A → B | Local Δ % [95% CI] | Arena, A → B | Arena Δ % [95% CI] |
+| --- | ---: | ---: | ---: | ---: |
+| Wall (s) | 9.09 ± 0.27 → 9.08 ± 0.20 | −0.09 [−4.27, +4.26] | 133.35 ± 6.18 → 130.56 ± 5.66 | −2.10 [−5.76, +1.71] |
+| CPU (s) | 47.74 ± 0.28 → 47.88 ± 0.47 | +0.29 [−0.60, +1.20] | 965.61 ± 7.87 → 953.70 ± 6.92 | −1.23 [−2.09, −0.37] |
+| Instructions (G) | 83.697 ± 0.001 → 83.371 ± 0.001 | −0.389 [−0.390, −0.388] | 1508.364 ± 0.005 → 1494.080 ± 0.014 | −0.947 [−0.948, −0.946] |
+| L2 fills (G) | 2.741 ± 0.020 → 2.836 ± 0.042 | +3.45 [+1.27, +5.67] | 52.791 ± 0.382 → 53.234 ± 0.386 | +0.84 [−0.44, +2.13] |
+| Branch misses (G) | 0.687 ± 0.001 → 0.684 ± 0.001 | −0.50 [−0.67, −0.33] | 11.763 ± 0.017 → 11.552 ± 0.016 | −1.80 [−1.98, −1.61] |
+| Peak RSS (GiB) | 2.608 ± 0.009 → 2.560 ± 0.007 | −1.85 [−2.02, −1.68] | 8.856 ± 0.247 → 8.763 ± 0.210 | −1.04 [−5.67, +3.81] |
+
+B retired 14.28 billion fewer user instructions per suite. The
+[ten largest exports by baseline instructions](evidence/suffix-exports.csv)
+show why Init and Std understated the saving. Mathlib alone saved
+8.87 billion, down 1.180% [1.178%, 1.182%]. Reachability rose 0.257%
+[0.250%, 0.263%]. The remaining 268 together rose 0.410% [0.408%,
+0.413%]. Both builds returned 162 accepts and 116 rejects every time.
+All counters had full coverage.
+
+Elapsed time remains uncertain. Divide the difference in checker CPU
+time by eight. That accounts for −1.49 s [−2.54, −0.44] of the −2.80 s
+mean wall difference. Other work on the host accounts for −1.39 s
+[−5.97, +3.19] and idle time for +0.07 s [−0.66, +0.81]. This decomposition
+accounts for the observed time difference up to timer resolution.
+Memory traffic on the whole host changed by −2.21% [−6.06%, +1.79%].
+[Separate top-down measurements](evidence/suffix-topdown.csv) on
+Init put the frontend change at +0.27 percentage points [−0.25,
++0.80] and backend at +0.22 [−0.66, +1.10]. These host-wide counts
+include competing activity.
+
+[Ledger charges](evidence/suffix-charges.csv) changed on 40 exports.
+Mathlib’s managed peak grew by 8.25 MiB and CSLib’s fell by 100.54 MiB.
+[Aggregate RSS samples](evidence/suffix-peaks.csv) peaked while Mathlib
+ran with Con-Leche, Cedar or the Arena Euler export. The
+[per-process samples](evidence/suffix-resident.csv) put Mathlib peak RSS
+at −0.15% [−7.42%, +7.69%]. Median aggregate RSS changed by −1.75%
+[−7.22%, +4.05%]. There is no clear resident memory saving.
+
+### Which table can the checker skip?
+
+Use [separate native O2 screens](evidence/suffix-pilots.csv) with
+two Init plus Std pairs per variant, BA then AB. Compare each variant
+against its own run of A. The following are changes in user instructions
+with paired 95% intervals. These small experiments can distinguish large
+instruction costs more readily than elapsed time.
+
+* Reuse prefixes only in inference (`type8`) or evaluation (`eval8`).
+  They saved 0.249% [0.226%, 0.273%] and 0.138% [0.129%, 0.147%]
+  respectively. Both together (`fused8`) saved 0.369% [0.356%, 0.382%].
+* Split earlier when a prefix has multiple function uses (`fusedbranch`),
+  appears as an argument (`fusedarg`) or either (`fuseddag`). Even the
+  cheapest raised instructions 0.207% [0.197%, 0.218%]. Encoding shallow
+  variable indices at decode time for evaluation (`bind`), both paths
+  (`both`) or a separate loop without hints (`plain`) also raised counts.
+* Bypass sequence sharing for short neutral calls (`nomatch`), for a
+  newly created operand (`fresh`) or for a single argument (`single`).
+  The first raised instructions 9.04% [9.03%, 9.05%] and peak RSS 27.70%
+  [21.80%, 33.89%]. Even a fresh operand can participate in later reuse.
+* Postpone all non-strict calls (`lazy`), bypass the evaluation table
+  while a direct slot is empty (`newslot`), admit after seeing a source
+  hash twice (`doorkeeper`) or omit suspended entries (`late`). Each
+  raised total instructions. Omitting suspended entries alone raised
+  the count by 12.05% [12.04%, 12.06%]. Bypassing the table for neutral
+  calls without bound heads (`neutral`) saved 3.72% peak RSS [2.30%,
+  5.11%] at a cost of 7.96% more instructions [7.95%, 7.97%].
+* Probing the table before testing readiness (`after`) saved 0.2757%
+  [0.2751%, 0.2762%]. This changes when a suspension is forced. B keeps
+  the existing readiness rule.
+
+### Where was work missing?
+
+[Proofiler](https://github.com/SaveTheRbtz/kefir-proofiler/tree/cef81aa)
+recorded a separate B run, with per-CPU switches and sampled call
+stacks. [Physical core pairs](evidence/suffix-cores.csv) were occupied
+86.66–91.74% of the time on average across their two logical CPUs.
+There were 112.177–112.181 unused CPU-seconds. Too few running or
+ready checker threads account for 59.442–59.444 of them. These are
+bounds on missing exit events in one capture. They do not quantify
+run-to-run variation.
+
+[Split the timeline at observed worker dispatches](evidence/suffix-phases.csv).
+Before the first proof worker ran at 11.19 s, the shortfall was already
+35.24 CPU-seconds. From the first to the last Mathlib worker dispatch
+interval (36.06–128.03 s), only 1.52 CPU-seconds went unused for lack
+of runnable work. Another 34.69 CPU-seconds went unused while checker
+threads were ready. This includes time the OS could give to other
+programs. The trace contained 953.19 CPU-seconds of service. Dividing
+evenly across eight CPUs would still take 119.15 s at the same cost.
+
+One worker’s last switch was missing. With `account --bound-workers`,
+10,028 samples had `source_miss` as their nearest match. Its estimated
+share of worker CPU ranges from 24.7092 to 24.7099% when assigning the
+uncertain 5.99 ms entirely outside or inside that region. This treats
+the sample weights as fixed. A miss here means the direct lookup missed.
+The larger table may still return a result.
