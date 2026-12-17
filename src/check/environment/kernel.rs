@@ -127,6 +127,10 @@ where
 }
 /// Lossy table hashes select a bucket. A hit still compares the entire key.
 trait LossyKey: Copy + Eq {
+    // Indexes that recheck the graph insert only after a verified miss.
+    // Two different graph keys can have identical stored fingerprints.
+    #[cfg(feature = "cache-stats")]
+    const VERIFY_CANDIDATE: bool = false;
     type Stamp: Stamp<Self>;
     #[cfg(feature = "cache-stats")]
     fn cache<V>() -> crate::cache_stats::Cache;
@@ -694,12 +698,12 @@ struct Arena {
     envs: Vec<EnvNode>,
     locals: Vec<u32>,
     memo: Exact,
-    clo_index: Lossy<(u32, u32, u32, u32, u32, u32), u32>,
+    clo_index: Lossy<Candidate<[u32; 2]>, u32>,
     env_index: NodeIndex,
     env_lossy: Lossy<EnvKey, u32>,
     infer_cache: Map<(u32, u32, u32), Inferred>,
     eq_ok: Lossy<(u32, u32), ()>,
-    val_index: Lossy<(u32, u32, u32, u32, u32), u32>,
+    val_index: Lossy<Candidate<()>, u32>,
     cell_index: Lossy<SequenceKey, u32>,
     syn_ok: Lossy<(u32, u32, u32, u32, u32, u32), ()>,
     args_fail: Map<(u32, u32), ()>,
@@ -821,7 +825,7 @@ pub(crate) struct Kernel<'e, 'w, 'rows> {
     /// level instance); closed expressions use environment 0.
     memo: Exact,
     /// Closures interned by (form, domain, body, level instance, read key).
-    clo_index: Lossy<(u32, u32, u32, u32, u32, u32), u32>,
+    clo_index: Lossy<Candidate<[u32; 2]>, u32>,
     /// Environment nodes interned by (parent, value, type).
     /// Exact: the inference cache is keyed by environment identity.
     env_index: NodeIndex,
@@ -861,7 +865,7 @@ pub(crate) struct Kernel<'e, 'w, 'rows> {
     succ_of: Map<u32, LevelId>,
     eq_ok: Lossy<(u32, u32), ()>,
     /// Structural interning of value forms and spine cells (hash-consing).
-    val_index: Lossy<(u32, u32, u32, u32, u32), u32>,
+    val_index: Lossy<Candidate<()>, u32>,
     cell_index: Lossy<SequenceKey, u32>,
     lexical: source_judgments::Lexical,
     // Types of currently open binders, outermost first.
@@ -1983,11 +1987,11 @@ crate::resource::charged::charged! {
     Cell => 16,
     Meta => 8,
     Val => 20,
-    Option<((NonZeroU32, (u32, u32, u32, u32, u32, u32)), u32)> => 32,
+    Option<(CandidateStamp<[u32; 2]>, u32)> => 16,
     Option<((NonZeroU32, (u32, u32, u32, u32, u32, u32)), ())> => 28,
     Option<((NonZeroU32, (u32, u32, u32)), u32)> => 20,
     Option<(NonZeroU32, u32)> => 8,
-    Option<((NonZeroU32, (u32, u32, u32, u32, u32)), u32)> => 28,
+    Option<(CandidateStamp<()>, u32)> => 8,
     Option<((NonZeroU32, (u32, u32)), ())> => 12,
     Option<((NonZeroU32, EnvKey), u32)> => 16,
     CInfo<'_> => 152,

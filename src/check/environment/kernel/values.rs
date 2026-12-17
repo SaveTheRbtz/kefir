@@ -294,22 +294,34 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         if let Val::Sort(l) = v {
             v = Val::Sort(self.canon_level(l)?);
         }
-        let key = self.intern_key(&v).map(|key| {
-            let hash = Lossy::<(u32, u32, u32, u32, u32), u32>::key_hash(&key);
-            (key, hash)
-        });
-        if let Some((k, hash)) = key
-            && let Some(id) = self.val_index.probe_hashed(&k, hash)
-        {
-            return Ok(id);
-        }
+        let key = if let Some(key) = self.intern_key(&v) {
+            // Fetch the full key only for a matching fingerprint. This also
+            // ignores the cached delta of a constant, just like insertion.
+            let hint = Candidate::value(key);
+            let hash = Lossy::<_, u32>::key_hash(&hint);
+            let found = self
+                .val_index
+                .candidate_hashed(&hint, hash)
+                .copied()
+                .filter(|&id| {
+                    self.vals.get(id as usize).and_then(|v| self.intern_key(v)) == Some(key)
+                });
+            self.val_index.lookups += 1;
+            self.val_index.hits += u64::from(found.is_some());
+            cache_event!(Values, lookup(found.is_some()));
+            if let Some(id) = found {
+                return Ok(id);
+            }
+            Some((hint, hash))
+        } else {
+            None
+        };
         self.push_fresh(v, key)
     }
-    /// The caller has missed or excluded the applicable interner. A supplied
-    /// key/hash is the exact pair already probed for v; None performs no value
-    /// interning. Keep the single ID guard and optional publication before room.
+    /// The caller has excluded interning or verified a miss. Publish the
+    /// same fingerprint and bucket hash that were probed for this value.
     #[inline(always)]
-    pub(super) fn push_fresh(&mut self, v: Val, key: Option<(ValueKey, usize)>) -> R<u32> {
+    pub(super) fn push_fresh(&mut self, v: Val, key: Option<(Candidate<()>, usize)>) -> R<u32> {
         let n = self.vals.len();
         let id = n as u32;
         if id == NONE - 1 {
@@ -578,16 +590,27 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         loose: u32,
         read_key: (u32, u32, u32),
     ) -> R<u32> {
-        let (kt, k1, k2) = read_key;
-        let key = (form * 4 + kt, c.dom.slot(), c.body.slot(), c.li, k1, k2);
-        let hash = Lossy::<(u32, u32, u32, u32, u32, u32), u32>::key_hash(&key);
-        // Unlike env_lossy/val_index/cell_index, clo_index is never reviewed:
-        // its lookup/hit counts are diagnostics, not cache-policy inputs.
-        // Preserve the same full-key/generation read without production counts.
+        let key = Candidate::closure(form, c, read_key);
+        let hash = Lossy::<_, u32>::key_hash(&key);
+        // The index already matched the form and the complete binding
+        // key. Read the other three immutable fields from the graph.
+        let cached = self
+            .clo_index
+            .candidate_hashed(&key, hash)
+            .copied()
+            .filter(|&id| {
+                let old = match self.vals[id as usize] {
+                    Val::Lam(old) | Val::Pi(old) | Val::LamTy(old) => old,
+                    _ => return false,
+                };
+                (old.dom, old.body, old.li) == (c.dom, c.body, c.li)
+            });
+        cache_event!(Closures, lookup(cached.is_some()));
         #[cfg(feature = "introspection")]
-        let cached = self.clo_index.probe_hashed(&key, hash);
-        #[cfg(not(feature = "introspection"))]
-        let cached = self.clo_index.get_hashed(&key, hash).copied();
+        {
+            self.clo_index.lookups += 1;
+            self.clo_index.hits += u64::from(cached.is_some());
+        }
         if let Some(v) = cached {
             return Ok(v);
         }
@@ -1037,6 +1060,66 @@ mod sequence_tests {
         assert_eq!(index.get(&three), None);
         index.next_generation();
         assert_eq!(index.get(&two), None);
+    }
+
+    #[test]
+    fn a_matching_fingerprint_still_requires_the_original_operands() {
+        let mut budget = Budget::new();
+        let names = Names::new(&mut budget).unwrap();
+        let mut levels = Levels::new(&mut budget).unwrap();
+        let mut exprs = Expressions::default();
+        let dom = exprs
+            .append(ExprKind::Sort(LevelId::ZERO), &levels, &names, &mut budget)
+            .unwrap();
+        let body = exprs
+            .append(ExprKind::Bound(0), &levels, &names, &mut budget)
+            .unwrap();
+        let scope = Scope {
+            formation: None,
+            parameters: &[],
+            before: 0,
+            mode: Mode::Safe,
+            expression_end: exprs.len(),
+            level_end: levels.len(),
+        };
+        let env = Environment::default();
+        let mut lane = Lane::default();
+        let mut k = Kernel::new_in(
+            &env,
+            &names,
+            &exprs,
+            &mut levels,
+            &mut budget,
+            &scope,
+            &mut lane,
+        );
+        k.init().unwrap();
+        // Force a candidate with the right fingerprint and a different value.
+        let wrong = k.push(Val::Local { id: 1, spine: 0 }).unwrap();
+        let wanted = Val::Local { id: 2, spine: 0 };
+        let hint = Candidate::value(k.intern_key(&wanted).unwrap());
+        k.val_index
+            .insert(hint, wrong, k.b, &mut k.reserved)
+            .unwrap();
+        let right = k.push(wanted).unwrap();
+        assert_ne!(right, wrong);
+        assert_eq!(k.push(wanted).unwrap(), right);
+
+        let c = Clo {
+            dom,
+            body,
+            env: 0,
+            li: 0,
+        };
+        let wrong = k.push_clo(1, Clo { body: dom, ..c }, 0).unwrap();
+        let hint = Candidate::closure(1, c, (0, 0, 0));
+        k.clo_index
+            .insert(hint, wrong, k.b, &mut k.reserved)
+            .unwrap();
+        let right = k.push_clo(1, c, 0).unwrap();
+        assert_ne!(right, wrong);
+        assert_eq!(k.push_clo(1, c, 0).unwrap(), right);
+        assert_ne!(k.push_clo(0, c, 0).unwrap(), right);
     }
 
     #[test]

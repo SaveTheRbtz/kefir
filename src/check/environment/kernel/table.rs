@@ -57,6 +57,82 @@ impl<K: Copy + Eq> Stamp<K> for (NonZeroU32, K) {
         self.1
     }
 }
+// Keep every hash bit used to choose a bucket, even after the last
+// doubling. A value ID identifies the original operands. Only a closure
+// additionally needs its two binding words, since a projection of the
+// captured environment need not be recoverable from the closure alone.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct Candidate<T>(u32, T);
+
+const HASH_BITS: u32 = u32::BITS - u8::BITS;
+const CLOSURE_BITS: u32 = HASH_BITS - 4;
+const _: () = assert!(LOSSY_CAP <= 1 << CLOSURE_BITS);
+
+impl Candidate<()> {
+    #[inline]
+    pub(super) fn value(k: ValueKey) -> Self {
+        let h = Lossy::<ValueKey, u32>::key_hash(&k);
+        Self(h as u32 & ((1 << HASH_BITS) - 1), ())
+    }
+}
+
+impl Candidate<[u32; 2]> {
+    #[inline]
+    pub(super) fn closure(form: u32, c: Clo, (kind, x, y): (u32, u32, u32)) -> Self {
+        // Both the constructor and the binding-key kind are exact.
+        // They are independent of the shortened bucket fingerprint.
+        debug_assert!(kind < 4 && form < 3);
+        let tag = 4 * form + kind;
+        let full = (tag, c.dom.slot(), c.body.slot(), c.li, x, y);
+        let h = Lossy::<_, u32>::key_hash(&full) as u32;
+        Self(
+            (h & ((1 << CLOSURE_BITS) - 1)) | (tag << CLOSURE_BITS),
+            [x, y],
+        )
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct CandidateStamp<T>(NonZeroU32, T);
+
+impl<T: Copy + Eq> Stamp<Candidate<T>> for CandidateStamp<T> {
+    const MAX_EPOCH: u32 = u8::MAX as u32;
+    #[inline]
+    fn pack(epoch: NonZeroU32, k: Candidate<T>) -> Self {
+        debug_assert!(epoch.get() <= Self::MAX_EPOCH && k.0 < (1 << HASH_BITS));
+        Self(
+            NonZeroU32::new(epoch.get().rotate_left(HASH_BITS) | k.0)
+                .expect("a rotated nonzero epoch is nonzero"),
+            k.1,
+        )
+    }
+    #[inline]
+    fn key(self) -> Candidate<T> {
+        Candidate(self.0.get() & ((1 << HASH_BITS) - 1), self.1)
+    }
+    #[inline]
+    fn epoch(self) -> u32 {
+        self.0.get() >> HASH_BITS
+    }
+}
+
+impl<T: Copy + Eq> LossyKey for Candidate<T> {
+    type Stamp = CandidateStamp<T>;
+    #[cfg(feature = "cache-stats")]
+    const VERIFY_CANDIDATE: bool = true;
+    #[cfg(feature = "cache-stats")]
+    fn cache<V>() -> crate::cache_stats::Cache {
+        if std::mem::size_of::<T>() == 0 {
+            crate::cache_stats::Cache::Values
+        } else {
+            crate::cache_stats::Cache::Closures
+        }
+    }
+    #[inline]
+    fn mix(&self) -> u64 {
+        self.0.into()
+    }
+}
 // The argument sequence is rechecked in the cell arena. Its lookup
 // fingerprint leaves room for an eight-bit epoch in the same word.
 impl Stamp<SequenceKey> for NonZeroU32 {
@@ -159,6 +235,16 @@ impl<K: LossyKey, V: Copy> Default for Lossy<K, V> {
         }
     }
 }
+impl<K: LossyKey, V: Copy> Lossy<K, V> {
+    /// Reuse the same folded full-key hash, never an old
+    /// bucket index. A later growth still masks with the new logical size.
+    /// Every hit still compares the complete key in the original cache scope.
+    #[inline]
+    pub(super) fn key_hash(k: &K) -> usize {
+        let h = k.mix();
+        (h ^ (h >> 31)) as usize
+    }
+}
 impl<K: LossyKey, V: Copy> Lossy<K, V>
 where
     Option<(K::Stamp, V)>: crate::resource::charged::Charged,
@@ -200,23 +286,6 @@ where
             Some((stamp, v)) if *stamp == K::Stamp::pack(self.generation, *k) => Some(v),
             _ => None,
         }
-    }
-    /// Reuse the same folded full-key hash, never an old
-    /// bucket index. A later growth still masks with the new logical size.
-    /// Every hit still compares the complete key in the original cache scope.
-    #[inline]
-    pub(super) fn key_hash(k: &K) -> usize {
-        let h = k.mix();
-        (h ^ (h >> 31)) as usize
-    }
-    #[inline]
-    pub(super) fn probe_hashed(&mut self, k: &K, hash: usize) -> Option<V> {
-        self.lookups += 1;
-        let r = self.get_hashed(k, hash).copied();
-        if r.is_some() {
-            self.hits += 1;
-        }
-        r
     }
     /// Forget every entry and return to logical size zero, keeping capacity.
     pub(super) fn reset(&mut self) {
@@ -301,7 +370,7 @@ where
             let current = self.slots[i]
                 .as_ref()
                 .filter(|(old, _)| old.epoch() == g.get());
-            if current.is_none_or(|(stamp, _)| stamp.key() != k) {
+            if K::VERIFY_CANDIDATE || current.is_none_or(|(stamp, _)| stamp.key() != k) {
                 if current.is_some() {
                     K::cache::<V>().evict();
                 }
@@ -1325,5 +1394,87 @@ mod evaluation_tests {
         assert_eq!(reserved, (LOSSY_START * LeafTable::BYTES) as u64);
         assert_eq!(memo.leaves.probe(key(0)).1, 9);
         assert_eq!(memo.leaves.probe(key(9)).1, NONE);
+    }
+}
+
+#[cfg(test)]
+mod candidate_tests {
+    use super::*;
+
+    #[test]
+    fn value_index_relocates_rows_and_clears_on_wrap() {
+        let mut table = Lossy::<Candidate<()>, u32>::default();
+        let mut budget = Budget::new();
+        let mut reserved = 0;
+        // The first split moves these distinct buckets into the high half.
+        for i in 0..LOSSY_START as u32 {
+            let key = (9, i, u32::MAX, 0, 0);
+            let hash = Lossy::<ValueKey, u32>::key_hash(&key);
+            assert_eq!(
+                table.index(&Candidate::value(key), LOSSY_CAP),
+                hash & (LOSSY_CAP - 1)
+            );
+            let hint = Candidate(LOSSY_START as u32 + i, ());
+            table
+                .insert(hint, u32::MAX - i - 2, &mut budget, &mut reserved)
+                .unwrap();
+        }
+        assert!(table.size > LOSSY_START);
+        assert_eq!(reserved, (8 * table.size) as u64);
+        for i in 0..LOSSY_START as u32 {
+            let hint = Candidate(LOSSY_START as u32 + i, ());
+            let hash = Lossy::<_, u32>::key_hash(&hint);
+            assert_eq!(
+                table.candidate_hashed(&hint, hash),
+                Some(&(u32::MAX - i - 2))
+            );
+        }
+        for _ in 0..u8::MAX {
+            table.reset();
+        }
+        assert!(table.slots.iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn closure_index_preserves_bucket_and_binding_identity() {
+        let c = Clo {
+            dom: ExprId::from_stored_original(5),
+            body: ExprId::from_stored_original(7),
+            env: 2,
+            li: u32::MAX,
+        };
+        let mut table = Lossy::<Candidate<[u32; 2]>, u32>::default();
+        let mut budget = Budget::new();
+        let mut reserved = 0;
+        let mut seen = Vec::new();
+        for form in 0..3 {
+            for kind in 0..4 {
+                let tag = 4 * form + kind;
+                let k = Candidate::closure(form, c, (kind, u32::MAX, 8));
+                let old = (tag, c.dom.slot(), c.body.slot(), c.li, u32::MAX, 8);
+                assert_eq!(
+                    table.index(&k, LOSSY_CAP),
+                    Lossy::<_, u32>::key_hash(&old) & (LOSSY_CAP - 1)
+                );
+                assert!(!seen.contains(&k));
+                seen.push(k);
+                for g in 1..=u8::MAX {
+                    let stamp = CandidateStamp::pack(NonZeroU32::new(g.into()).unwrap(), k);
+                    assert_eq!(stamp.epoch(), u32::from(g));
+                    assert!(stamp.key() == k);
+                }
+            }
+        }
+        for i in 0..300 {
+            let k = Candidate::closure(2, c, (2, i, !i));
+            table.insert(k, i, &mut budget, &mut reserved).unwrap();
+            assert_eq!(table.get(&k), Some(&i));
+        }
+        assert!(table.size > LOSSY_START);
+        assert_eq!(reserved, (16 * table.size) as u64);
+        for _ in 0..u8::MAX {
+            table.reset();
+        }
+        assert!(table.slots.iter().all(Option::is_none));
     }
 }
