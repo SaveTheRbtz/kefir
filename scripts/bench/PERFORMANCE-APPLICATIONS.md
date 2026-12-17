@@ -4,7 +4,7 @@
 
 **One change large enough to test** would replace the evaluator for recursive Pi argument checks and all nontrivial conversions. They cover [94.83 ± 0.46% of worker CPU time](#count-the-entire-subtree-that-might-disappear). Making all that work five times faster [projects 56.9–59.4 seconds with the recorded gaps](#how-large-a-change-could-fit-with-the-current-scheduler). This is a required scale of improvement. The [nine prototypes](#which-experiments-cut-both-kinds-of-work) each affected a much smaller part of a check.
 
-The [production target](PERFORMANCE-TARGET.md) is 60 seconds for 278 fresh checks. The most recent production measurement here is **148.21 ± 3.49 seconds** at `46480df`. Each check reads the original input and starts with an empty proof environment.
+The [production target](PERFORMANCE-TARGET.md) is 60 seconds for 278 fresh checks. The most recent production measurement here is [**133.98 ± 4.36 seconds**](#can-we-compare-a-type-before-reducing-it) at `05b7a34`. Each check reads the original input and starts with an empty proof environment.
 
 ## Count each instant once
 
@@ -425,3 +425,36 @@ A different experiment used a [shared application prefix](https://github.com/tan
 [Timing the isolated Mathlib reader](evidence/reader-gate.csv) through stream cleanup gave 22.478 → 21.309 s for the wider universe sets. The change was −5.21% [−12.46%, +2.65%]. At that point charged work fell by 1.826% and managed peak increased by 512 KiB in both pairs. The support set is accepted only after an exact match. A collision or a name outside its range uses the original walk.
 
 Stop each private process after the marker. The marker precedes frozen proof verification and can even precede an error. These four observations have **no Mathlib verdict**, and the time through process termination in the CSV includes an additional 7.8–8.5 ms. This isolates one stage. Concurrent starts and the time needed to verify every job still determine the deadline.
+
+## Can we compare a type before reducing it?
+
+**Yes, when its head cannot change.** On the full Intel suite, [direct comparison](../../src/check/environment/kernel/defeq.rs) saved 5.50 billion instructions per pass. Wall time fell by 1.09 seconds, with a paired 95% interval from 3.54 seconds faster to 1.36 seconds slower.
+
+Distinct local variables denote distinct type heads. For a constant, first exclude recursion, quotient and unfolding rules. A fully applied inductive family denotes a type even when it occurs as an argument. In all three cases the ordinary comparison still checks the universe levels and arguments. It has to distinguish different propositions and identify interchangeable proofs of the same proposition.
+
+### Which judgments account for the saving?
+
+In each [control](evidence/rigid-controls.csv), generate 4,096 theorems that check a proof of `F x` against `F y`. For a local family, bind the proof as a hypothesis. For a global family, use a separate axiom for the hypothesis. Declare two proofs `x y : A` of a proposition and take `F : A → Prop`. Binding F locally reduced instructions by 0.639% [0.6388%, 0.6393%]. Declaring F as an axiom saved 0.595% [0.5948%, 0.5953%]. For a negative control, use distinct terms of an arbitrary type and define `F := fun _ => P` for a fixed proposition P. Conversion must unfold F to erase the distinct arguments. Instructions changed by +0.0072% [+0.0070%, +0.0075%].
+
+Compare A (`17db52a`) and B (`05b7a34`) in AB, BA, BA, AB order. Use native O3, synthetic PGO, fat LTO and the same allocator on eight logical CPUs. For [Init and Std](evidence/rigid-local.csv), sum costs and take the larger peak within each block. On [Arena](evidence/rigid-arena.csv), time all 278 fresh checks together and sample aggregate RSS every 100 ms. Means show 95% intervals. Percentage changes use paired log ratios. The hardware events ran for the entire counting window.
+
+| Metric | Init + Std, A → B | Local Δ % [95% CI] | Arena, A → B | Arena Δ % [95% CI] |
+| --- | ---: | ---: | ---: | ---: |
+| Wall (s) | 9.37 ± 0.28 → 9.59 ± 0.61 | +2.26 [−4.16, +9.11] | 135.07 ± 5.08 → 133.98 ± 4.36 | −0.80 [−2.60, +1.03] |
+| CPU (s) | 48.66 ± 0.90 → 48.59 ± 0.76 | −0.15 [−2.62, +2.38] | 954.93 ± 5.35 → 952.97 ± 4.93 | −0.21 [−0.62, +0.21] |
+| Instructions (G) | 83.372 ± 0.002 → 82.893 ± 0.001 | −0.574 [−0.575, −0.572] | 1494.084 ± 0.004 → 1488.586 ± 0.010 | −0.368 [−0.369, −0.367] |
+| L2 fills (G) | 2.818 ± 0.014 → 2.754 ± 0.035 | −2.30 [−3.65, −0.92] | 52.663 ± 0.481 → 51.691 ± 0.395 | −1.84 [−2.86, −0.82] |
+| Branch misses (G) | 0.685 ± 0.001 → 0.687 ± 0.002 | +0.23 [−0.08, +0.55] | 11.564 ± 0.025 → 11.565 ± 0.011 | +0.01 [−0.23, +0.26] |
+| Peak RSS (GiB) | 2.578 ± 0.068 → 2.574 ± 0.039 | −0.15 [−2.80, +2.58] | 8.685 ± 0.485 → 8.733 ± 0.208 | +0.59 [−3.00, +4.31] |
+
+All eight passes matched 162 accepts and 116 rejections. [Charges](evidence/rigid-charges.csv) repeated exactly within each build. Of 158 changes in charged work, seven were increases. Fifteen managed peaks changed, with the largest increase on con-leche (36.5 MiB). The [individual resident measurements](evidence/rigid-resident.csv) can move differently from the [sum at the busiest sample](evidence/rigid-peaks.csv). For example, the median for Init rose 9.43% [5.85%, 13.14%] while its managed peak fell 13.1 MiB. Suite median RSS changed by +2.61% [−1.79%, +7.20%]. Host memory controller traffic changed by −0.19% [−3.38%, +3.11%].
+
+[Instructions by export](evidence/rigid-exports.csv) fell 0.275% [0.273%, 0.276%] on Mathlib and 0.350% [0.348%, 0.351%] on CSLib. The 1.09 s average wall difference includes 0.58 s [−1.69, +2.85] less competing CPU time divided by eight. On [Zen 3](evidence/rigid-zen.csv), four paired blocks gave wall changes of −0.36% [−1.61%, +0.92%] on Arena and −0.86% [−3.50%, +1.84%] on Navier–Stokes. The evidence supports less work on Intel. None of those three timing intervals resolves a speedup.
+
+### Where can the next change remove work?
+
+In [two reversed screening pairs](evidence/rigid-pilots.csv) on Init and Std at native O2, storing reusable application operands increased instructions by 0.398% [0.391%, 0.406%]. [Separate counters](evidence/rigid-observers.csv) found 5.43 million hits in 19.09 million probes. Delaying record creation still cost 0.186% [0.167%, 0.204%]. On ordinary 3–8 argument calls to bare constants, workers read 7.63 million of 8.74 million newly stored argument lists. The remaining 13% is an upper bound on wholly unused lists because the counter excludes length and raw equality probes. Combining suspended evaluation with forcing saved 0.269% [0.260%, 0.279%] of instructions. A sparse reduction table added 0.384% [0.371%, 0.397%]. These screens cover the measured binaries only.
+
+A separate Proofiler capture took 132.62 s. Across [four physical cores](evidence/rigid-cores.csv), checker use summed across both siblings ranged from 88.39% to 90.92%. Of about 59.89 CPU-seconds with too few runnable checker threads, [38.32 came before the first proof worker](evidence/rigid-phases.csv). During the Mathlib team’s lifetime only 0.97 CPU-seconds fell into that category. The exit timestamp uncertainty was below 0.004 CPU-seconds. This is one trace, so it has no repetition interval.
+
+Closing the startup gap alone would free at most 4.79 s at the observed service cost. The union of stacks under `source_miss`, `infer_inner` and `defeq_with` accounts for 101.83 s of work divided by eight. With 17.50 s of other work and 13.28 s of lost capacity unchanged, that union needs a 3.49× improvement to reach 60 s. Test a different way of producing and reusing whole judgments alongside earlier dispatch.
