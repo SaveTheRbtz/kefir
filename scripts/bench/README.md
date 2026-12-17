@@ -970,6 +970,18 @@ with the candidate. This also gives GRH a working control. Keep the
 historical fork out of this series. For the [rigid type comparison](PERFORMANCE-APPLICATIONS.md#can-we-compare-a-type-before-reducing-it)
 the parent is `17db52a` and the candidate is `05b7a34`.
 
+<!-- paired:start -->
+| Workload | Paired / total | Both passed | Passes | Parent → candidate (s) | Paired change [95% CI] |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Arena | 1/1 | 1 | 4 | 38.52 → 38.38 | −0.36% [−1.61, +0.92] |
+| Navier–Stokes | 1/1 | 1 | 4 | 31.50 → 31.23 | −0.86% [−3.50, +1.84] |
+| GRH | 1/1 | 1 | 1 | 1869.39 → 1872.94 | — |
+| openai/math | 27/456 | 27 | 1 | 166.24 → 166.30 | — |
+| anthropics/formal-math | 2/10 | 2 | 4 | 3.19 → 3.16 | −0.92% [−3.71, +1.95] |
+<!-- paired:end -->
+
+Arena counts one suite of 278 exports per pass. The [GRH profile](PERFORMANCE-PARALLEL.md#did-the-rigid-type-comparison-help-the-serial-part-of-grh) shows where parallelism falls. OpenAI currently covers the published exports. The first two Anthropic checks include 3 ISP and 63 Lattices Machine theorem bodies. Further solution exports and the three MIT collections are pending. A dash means only one complete pair is available.
+
 ```sh
 python3 -B scripts/bench/zen3_pairs.py scripts/bench/evidence/rigid-zen.csv 17db52a 05b7a34
 ```

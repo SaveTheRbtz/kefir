@@ -1397,6 +1397,32 @@ Run [four fresh pairs](evidence/repair-jobs.csv) per closure in AB, BA, BA, AB o
 
 The target's managed peak increased from 4,463,205,542 to 5,959,708,470 bytes. The control had identical charges. Keep the scheduler experimental. It saved substantial elapsed time on the selected proof at a cost in memory, with little change in instructions. Neither closure tests what happens when two difficult graphs together exceed the process allowance. Test that case before enabling concurrent retries. The production run above used the ordinary retry order.
 
+### Did the rigid type comparison help the serial part of GRH?
+
+Both [working builds](evidence/rigid-zen.csv) accepted all 1,468,418 declarations of the same 61,570,595,788-byte export on Zen 3. The candidate ran first. Both used 24 logical CPUs, native PGO and fat LTO, a 96 GiB managed budget and a two-hour limit. One observation per build gives no repeatability interval.
+
+| Full GRH | Parent `17db52a` | Candidate `05b7a34` |
+| --- | ---: | ---: |
+| Wall time (s) | 1,869.39 | 1,872.94 |
+| Instructions (T) | 27.8270 | 27.8575 |
+| OS peak / sampled median (GiB) | 60.66 / 21.13 | 60.62 / 21.15 |
+| Process sample coverage (s) | 1,867.99 | 1,871.00 |
+| Average active logical CPUs | 4.84 | 4.83 |
+| At least 90% of CPU capacity (s) | 183.01 | 184.95 |
+| At most 1.1 CPUs (s) | 819.09 | 816.95 |
+| At most 1.1 CPUs with no additional reads (s) | 731.10 | 725.96 |
+
+In each recording the first busy team used over 23 CPUs for about 166 seconds. Later, around 335 seconds after the first sample, the checker used about one CPU for 184 consecutive seconds while its read count stayed fixed. This repeats the loss of parallelism across the two builds. The process counters cannot identify the declaration or distinguish a waiting worker from a worker that exited.
+
+Open the [candidate](evidence/rigid-grh-after.csv) alongside the [parent](evidence/rigid-grh-before.csv) in [Proofiler](https://github.com/SaveTheRbtz/kefir-proofiler). Select a target of 50% to locate the largest cumulative shortfall. It begins near 291 s on the candidate and 289 s on the parent and extends to the last sample.
+
+```sh
+python3 ../kefir-proofiler/proofiler.py service scripts/bench/evidence/rigid-grh-after.csv \
+  --compare scripts/bench/evidence/rigid-grh-before.csv --cpus 24 --html grh-comparison.html
+```
+
+Each row combines at most ten consecutive one-second intervals with the same read activity and CPU bands. A change at 1.1 CPUs or at 25%, 50%, 75% or 90% of capacity starts a new row. Replaying the rows against the original samples preserved the reported durations and the 50% shortfall within 0.2 ms. The OS peak and median in the table come from the separate 50 ms measurement.
+
 ## What changed when partitioning was first introduced?
 
 Compare the short-spine parent with the cooperative checker on the Intel i5-10210U. Both builds used native O3, fat LTO, synthetic PGO, mimalloc and automatic parallelism on eight logical CPUs. [Std](evidence/parts-std.csv) covers four paired blocks each for timing and counters. [Arena](evidence/parts-arena.csv) covers four paired timing blocks and two reversed counter blocks. Each Arena run checks all 278 exports afresh. All twelve returned 162 accepts and 116 rejects, with identical work charges and managed peaks on every export. A denotes the parent and B the cooperative checker in the raw data. The maximum charged capacity was 5,826,528,749 bytes.
