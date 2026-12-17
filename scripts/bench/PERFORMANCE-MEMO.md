@@ -1191,3 +1191,179 @@ both orders. The savings under compression are 8,386,560 units in
 forward order and 8,390,655 in reverse. The first difference is
 exactly 4,096 × 4,095 / 2. The second also saves entering the normalizer
 on 4,095 cached requests.
+
+A separate regression test starts with individual unfold links already
+known. It interrupts a 16-link reduction, checks that no final answers
+escaped, restores the allowance and retries. After a successful retry,
+requesting every intermediate result took 150 more steps on the original
+and zero under compression.
+
+### How many words does a value need?
+
+Compare the [local trials](evidence/memo-rows.csv) on Init and Std
+using native O2, 24 code generation units, mimalloc, automatic proof
+teams and the same graph features as above. The original graph stores
+a 20-byte value and two 4-byte weak head IDs in separate arrays.
+A third array allocates intrinsic types by page. A proof of type and
+a reduction answer are distinct facts.
+
+* `beside` combines the value and both heads into a 28-byte row.
+  `dense` removes the pages and puts all three IDs into a 32-byte row.
+  Use all six orders with the original.
+* `compact` keeps a separate 4-byte column. It shares a payload field
+  between ordinary unfolding and recursor reduction. These require
+  different kinds of constants. `joint` combines the column and payload.
+* `heads` takes advantage of idempotence. If the core head of v is c,
+  another core reduction of c gives c. Its full answer is also the
+  answer for v. `hot` keeps this one word beside the value. Each of
+  the four 24-byte designs gets four paired blocks with the original.
+* `mask` groups the proof status of the first eight argument positions
+  and the instantiated domain by type ID. It stores two bits per
+  position. `lane` also keeps the word for later arguments of the
+  same head. Both require the existing explicit binder checks before
+  publishing facts. Use three rotations with the original.
+
+Each line gives the paired percentage change and 95% interval for
+the combined inputs. These trials select a layout for full testing.
+
+| Change | Instructions | CPU time | L2 fills | Peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| beside | +0.615 [+0.614, +0.616] | −0.16 [−1.56, +1.25] | +2.13 [+1.27, +2.99] | −1.68 [−4.00, +0.70] |
+| dense | −0.176 [−0.177, −0.174] | −0.66 [−1.84, +0.53] | −2.66 [−3.42, −1.88] | +2.56 [+1.16, +3.98] |
+| compact | +0.197 [+0.197, +0.198] | +0.83 [−0.56, +2.25] | +4.20 [+2.61, +5.82] | −4.72 [−7.35, −2.01] |
+| joint | −0.119 [−0.121, −0.118] | −0.43 [−2.53, +1.72] | +0.19 [−2.19, +2.64] | −5.06 [−8.54, −1.45] |
+| heads | +0.133 [+0.132, +0.135] | +0.21 [−0.42, +0.85] | +3.87 [+2.24, +5.53] | −3.68 [−7.23, +0.01] |
+| hot | −0.194 [−0.195, −0.194] | −0.42 [−0.81, −0.04] | −0.87 [−2.32, +0.60] | −5.61 [−7.14, −4.05] |
+| mask | −0.022 [−0.025, −0.018] | +0.33 [−4.29, +5.18] | +0.18 [−3.15, +3.62] | +2.09 [+1.47, +2.71] |
+| lane | −0.048 [−0.049, −0.046] | −0.10 [−4.27, +4.26] | +1.22 [−0.96, +3.45] | +0.22 [−3.48, +4.07] |
+
+Keeping both heads beside the value increased L2 fills. Storing
+all three answers in every row reduced fills but increased resident
+memory. The two one-word reduction caches tell us why size alone is
+a poor guide. The separate column (`heads`) and combined row (`hot`)
+charge the same payload, yet the former increased instructions and L2
+fills. Select the combined row for full testing. The argument
+masks saved less than 0.05% of instructions in these local tests.
+
+### Keep one reduction answer per value
+
+The prototype uses one 24-byte row and keeps the paged types.
+A tagged word names a completed core head.
+An untagged word holds a completed full head and implies that the
+row itself is a core fixed point. For v with a different core head c,
+read the full head from c in one more access. Core reduction leaves
+c alone. No alias list or recursive lookup is necessary.
+
+The first version lost the benefit of compression on the interrupted
+chain test. The single unfold had already established a core fixed
+point, but the intermediate row had never been queried on its own.
+Requiring a previous hit before writing there led to 150 extra steps.
+The revised version fills those rows directly after the walk succeeds.
+On all 24 alias inputs it matched the work charges of compression and
+used less managed memory.
+
+Why is the high bit available? The empty environment owns a charged
+root before any graph value is allocated.
+[Growth](../../src/check/environment/kernel/table.rs) charges each
+power of two even on retained storage. Subtract the root from the byte
+budget, divide by 24 and round down to a power of two, all before
+narrowing. The largest possible row counts are 2²⁹ at 16 GiB and
+2³¹ at 96 GiB. Dividing 96 GiB by 24 alone gives 2³², which would
+wrap to zero in a 32-bit count. The highest tagged ID coincides with
+the empty marker. That case gives a miss and recomputes the answer.
+A full answer can still use that ID. The same bound keeps the checked
+bit of an inference result separate from its value ID.
+
+### What transferred to all 278 exports?
+
+Compare A (`plain` at `4bdee6b`), B (compression at `169fd70`) and C
+(compression with the combined row) in four blocks, BAC, CAB, ABC
+and CBA. Each pair runs twice in each order. Use the same native O3,
+synthetic PGO, fat LTO, mimalloc and two concurrent exports as above.
+The [local runs](evidence/memo-chain-local.csv) combine Init and Std.
+The [Arena runs](evidence/memo-chain-arena.csv) start fresh processes
+on all 278 exports. Show means ± 95% Student intervals and paired
+percentage changes with 95% Student intervals on log ratios. The
+intervals include the competing work on this Intel host. The timed
+B binary predates its test-only addition. C remained experimental.
+
+| Build | Elapsed (s) | CPU (s) | Instructions (G) | Peak RSS (GiB) | Median RSS (GiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| A | 133.42 ± 6.28 | 969.31 ± 18.78 | 1510.384 ± 0.011 | 8.584 ± 0.477 | 5.825 ± 0.159 |
+| B | 134.77 ± 3.50 | 971.48 ± 7.76 | 1508.367 ± 0.009 | 8.784 ± 0.277 | 5.893 ± 0.254 |
+| C | 132.32 ± 6.82 | 972.46 ± 19.24 | 1508.527 ± 0.004 | 8.933 ± 0.430 | 6.175 ± 0.101 |
+
+| Comparison | Input | Wall | Instructions | L2 fills | Peak RSS |
+| --- | --- | ---: | ---: | ---: | ---: |
+| A → B | Init + Std | −2.09 [−4.54, +0.43] | −0.194 [−0.196, −0.193] | −1.11 [−2.28, +0.08] | −1.07 [−3.00, +0.90] |
+| A → B | Arena | +1.03 [−3.59, +5.88] | −0.134 [−0.134, −0.133] | −0.62 [−1.63, +0.41] | +2.36 [−0.26, +5.05] |
+| B → C | Init + Std | −0.22 [−1.58, +1.15] | −0.044 [−0.048, −0.040] | −0.78 [−1.23, −0.33] | −4.94 [−7.89, −1.91] |
+| B → C | Arena | −1.84 [−4.71, +1.11] | +0.011 [+0.010, +0.011] | −0.57 [−1.76, +0.63] | +1.68 [−5.25, +9.12] |
+| A → C | Init + Std | −2.31 [−5.46, +0.96] | −0.238 [−0.242, −0.234] | −1.88 [−3.08, −0.67] | −5.96 [−7.81, −4.08] |
+| A → C | Arena | −0.83 [−5.58, +4.16] | −0.123 [−0.123, −0.122] | −1.18 [−2.57, +0.23] | +4.08 [−4.56, +13.49] |
+
+Every run gave 162 accepts and 116 rejects. All three images also
+agreed on the outcomes of 2,044 differential cases. In those cases B
+matched A's work and storage charges. C used less managed memory on 108 and
+matched every work charge. The interrupted-chain, head-tag and
+checked-inference tests also passed in a separate 96 GiB build.
+
+**Keep B.** It removes the quadratic case and saves about two billion
+instructions over Arena. The effect on time is unresolved. CPU time
+changed by +0.23% [−1.11%, +1.59%] and host memory traffic by +0.46%
+[−4.31%, +5.47%]. Other processes consumed 14.9 to 68.9 CPU-seconds
+per run across the 12 runs. Counter coverage was 100%.
+
+[Compare the charges that changed](evidence/memo-chain-charges.csv).
+Relative to A, B charged less work on 39 exports and more on one
+(Cedar, +121,140). Five managed peaks fell and five rose. The largest
+increase was 17.7 MiB on the Euler export. Relative to B, C lowered
+53 managed peaks and raised none. It saved 141.8 MiB on Mathlib and
+125.9 MiB on CSLib. The amount of work also changed. Mathlib alone
+used 14,653,989 more charged steps in C than in B.
+
+### Why did a smaller row use more RAM?
+
+[Sample the RSS of each active checker](evidence/memo-chain-resident.csv)
+every 100 ms. Keep separate observations for each export with at least
+1 GiB of managed capacity. At the [combined peak](evidence/memo-chain-peaks.csv)
+Mathlib overlapped Cedar six times, Con Leche four times and Euler
+twice. Which files overlap matters for that peak. It cannot explain
+every per-process change.
+
+Compared with A, C lowered peak RSS on Init by 8.94% [2.82%, 14.68%]
+but raised it on Mathlib by 5.63% [0.57%, 10.96%]. Median combined
+RSS rose 6.01% [3.26%, 8.83%]. Comparing just C to B isolates packing.
+CSLib's sampled peak rose from 3.799 ± 0.015 to 4.278 ± 0.031 GiB,
+a change of +12.59% [+11.40%, +13.80%].
+
+The benchmark sets `MIMALLOC_PURGE_DELAY=-1`. To test whether keeping
+freed pages contributed to the increase, [run CSLib alone](evidence/memo-cslib.csv)
+with both builds and change only the delay to zero for immediate purging.
+Use four balanced blocks with every combination in each position once.
+Use the process high-water mark from `wait4` and the same confidence
+intervals as above.
+
+| Build | Purge delay | Peak RSS (GiB) | Minor faults (M) | CPU (s) | Wall (s) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| B | −1 | 3.940 ± 0.284 | 0.005 ± <0.001 | 154.65 ± 2.00 | 26.56 ± 1.41 |
+| C | −1 | 4.283 ± 0.084 | 0.005 ± <0.001 | 154.15 ± 2.40 | 26.69 ± 1.79 |
+| B | 0 | 3.017 ± 0.011 | 1.394 ± 0.018 | 168.43 ± 2.27 | 28.51 ± 1.49 |
+| C | 0 | 2.957 ± 0.033 | 1.405 ± 0.014 | 166.46 ± 2.14 | 28.29 ± 2.18 |
+
+The effect of packing on peak RSS reversed. With purging disabled,
+C used 8.78% more [+0.70%, +17.50%] than B. With immediate purging,
+it used 1.97% less [0.86%, 3.08%]. In each block subtract the C−B
+difference at zero delay from that at −1. The average difference is
+412 MiB [88, 736]. Changing allocator retention altered the cost of
+the layout. This experiment cannot identify which freed pages or
+allocation sizes caused it.
+
+Immediate purging increased CPU time by 8.91% [8.67%, 9.15%] in B
+and 7.98% [6.21%, 9.78%] in C. Minor faults went from about five
+thousand to 1.4 million per run. No major faults occurred. Keep the
+existing layout and allocator settings. The 24-byte prototype saved
+managed capacity but raised resident memory on large files with the
+benchmark allocator. It also added 0.011% [0.010%, 0.011%] to Arena
+instructions relative to compression alone. For the remaining time
+gap see the [worker traces](PERFORMANCE-TIMELINE.md#is-head-reduction-large-enough-to-reach-a-minute).
