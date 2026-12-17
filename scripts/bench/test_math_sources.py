@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 
 # The runner is copied as flat files into the Windows benchmark directory.
 with patch.object(sys, "path", [str(Path(__file__).parent / "windows"), *sys.path]):
+    import math_builds
     import math_cases
     import math_export
     import math_modules as modules
@@ -17,6 +18,20 @@ with patch.object(sys, "path", [str(Path(__file__).parent / "windows"), *sys.pat
 
 
 class Sources(unittest.TestCase):
+    @staticmethod
+    def workspace(work, folder, *modules):
+        work.project = folder
+        work.receipt = folder / "full.json"
+        receipt = dict(math=math_cases.REVISION, lean=math_cases.LEAN, mathlib=math_cases.MATHLIB,
+                       lean4export=math_cases.EXPORTER, full=True, config_sha256="a"*64,
+                       exporter_sha256="b"*64)
+        work.receipt.write_text(json.dumps(receipt))
+        artifacts = folder / ".lake/build/lib/lean/OAI"
+        artifacts.mkdir(parents=True)
+        for module in modules:
+            (artifacts / (module + ".olean")).write_bytes(b"compiled")
+        return receipt
+
     def test_lake_and_git_read_the_same_patch_even_in_a_crlf_checkout(self):
         blob = b"GIT binary patch\nliteral 0\nHcmV?d00001\n"
         with TemporaryDirectory() as tmp:
@@ -50,12 +65,83 @@ class Sources(unittest.TestCase):
               patch.object(math_export, "solution") as export,
               patch.object(suite, "check") as check,
               patch("builtins.print")):
+            self.workspace(factory.return_value, Path(root), "A", "C")
             export.return_value.__enter__.return_value = ("path", "sha", "source")
             suite.generated(jobs, {}, mathlib_only=True, batch_size=4)
+            self.assertEqual(math_builds.coverage(Path(root), jobs), {"OAI.A", "OAI.C"})
         calls = factory.return_value.build.call_args_list
         self.assertCountEqual([c.args[0] for c in calls], [["A.json"], ["C.json"]])
         self.assertTrue(all(c.kwargs == {"batch_size": 4} for c in calls))
         self.assertEqual(check.call_count, 2)
+
+    def test_downloads_need_local_builds_and_shared_modules_compile_once(self):
+        with (patch.dict(sys.modules, {"collect": Mock(), "math_download": Mock()}),
+              patch.object(sys, "path", [str(Path(__file__).parent / "windows"), *sys.path])):
+            import math_suite as suite
+        jobs = {n: dict(config=f"ComparatorChallenges/{n}.json", solution_module=mod)
+                for n, mod in (("A", "OAI.Shared"), ("B", "OAI.Shared"), ("C", "OAI.Other"))}
+        graph = {"OAI.Shared": set()}
+        with (TemporaryDirectory() as tmp,
+              patch.object(suite, "HERE", Path(tmp)),
+              patch("math_prepare.Workspace") as factory,
+              patch.object(modules, "parse_graph", return_value=(graph, graph)),
+              patch.object(modules, "retire", return_value={}),
+              patch.object(math_export, "solution") as export,
+              patch.object(suite, "check") as check,
+              patch("builtins.print")):
+            root = Path(tmp)
+            receipt = self.workspace(factory.return_value, root, "Shared")
+            (root / "runs").mkdir()
+            (root / "runs/A.json").write_text(json.dumps(dict(task="A", input="1"*64)))
+            row = dict(task="C", config=jobs["C"]["config"], corpus=math_cases.REVISION, export=receipt)
+            (root / "runs/C.json").write_text(json.dumps(row))
+            missing = math_builds.pending(root, jobs)
+            self.assertEqual(set(missing), {"A", "B"})
+            suite.generated(missing, None, full=True, batch_size=4, compile_only=missing)
+            factory.return_value.build.assert_called_once()
+            check.assert_not_called()
+            export.assert_not_called()
+            self.assertFalse(math_builds.pending(root, jobs))
+            file, = (root / "source-builds").glob("*.json")
+            corrupt = dict(json.loads(file.read_bytes()), module="OAI.Other")
+            file.write_text(json.dumps(corrupt))
+            with self.assertRaises(ValueError):
+                math_builds.coverage(root, jobs)
+
+    def test_no_build_receipt_on_failure_or_missing_artifact(self):
+        job = dict(config="ComparatorChallenges/A.json", solution_module="OAI.A")
+        with TemporaryDirectory() as tmp:
+            root, work = Path(tmp), Mock()
+            self.workspace(work, root)
+            work.build.side_effect = [ValueError("failed"), None]
+            for exc in (ValueError, FileNotFoundError):
+                with self.assertRaises(exc):
+                    math_builds.compile_root(root, work, "A", job, None, 4)
+                self.assertFalse((root / "source-builds").exists())
+
+    def test_all_includes_the_sources_of_completed_downloads(self):
+        with (patch.dict(sys.modules, {"collect": Mock(), "math_download": Mock()}),
+              patch.object(sys, "path", [str(Path(__file__).parent / "windows"), *sys.path])):
+            import math_suite as suite
+
+        catalog = Path(__file__).parent / "windows"
+        jobs = math_cases.names(catalog / "jobs.csv")
+        published = json.loads((catalog / "published.json").read_bytes())
+        with (TemporaryDirectory() as tmp,
+              patch.object(suite, "HERE", Path(tmp)),
+              patch.object(suite, "names", return_value=jobs),
+              patch.object(suite, "read", return_value=published),
+              patch.object(suite, "images", return_value={}),
+              patch.object(suite, "complete", return_value=True),
+              patch.object(math_builds, "pending", side_effect=[jobs, {}]),
+              patch.object(suite, "generated") as generate,
+              patch.object(sys, "argv", ["math_suite.py", "--all", "--full"])):
+            suite.main()
+        generate.assert_called_once()
+        self.assertEqual(generate.call_args.args[0], jobs)
+        unmeasured = generate.call_args.kwargs["compile_only"]
+        self.assertEqual(unmeasured, set(published))
+        self.assertEqual(len({jobs[n]["solution_module"] for n in unmeasured}), 23)
 
     def test_windows_aintlib_checkout_keeps_the_pin_and_checks_the_filtered_tree(self):
         marker = "100644 blob e69de29bb2d1d6434b8b29ae775ad8c2e48c5391\t2026-07-16T07:39:08Z\0"

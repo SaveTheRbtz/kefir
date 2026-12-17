@@ -5,6 +5,7 @@ import os
 import subprocess
 import time
 
+import math_builds
 from math_download import fetch
 from math_export import check_roots
 from collect import GIB, HERE, arena, image, measure, now, read, require, room, save
@@ -79,7 +80,8 @@ def complete(name, job, published, builds, blocks):
     return True
 
 
-def generated(jobs, builds, *, full=False, first=False, mathlib_only=False, batch_size=None):
+def generated(jobs, builds, *, full=False, first=False, mathlib_only=False, batch_size=None,
+              compile_only=()):
     """Build one module at a time, with exports scoped to a single configuration."""
     from math_prepare import Workspace
     from math_export import solution
@@ -99,16 +101,17 @@ def generated(jobs, builds, *, full=False, first=False, mathlib_only=False, batc
     logs.mkdir(exist_ok=True)
     failed = []
     for group in plan:
-        pending = [n for n in group["jobs"] if not complete(n, jobs[n], {}, builds, 1)]
-        if pending:
+        pending = [n for n in group["jobs"]
+                   if n not in compile_only and not complete(n, jobs[n], {}, builds, 1)]
+        unmeasured = [n for n in group["jobs"] if n in compile_only]
+        if pending or unmeasured:
             if group["requires"] and not full:
                 raise RuntimeError("Use math_prepare.py prepare --full for remaining external packages")
-            name = pending[0]
+            name = (pending or unmeasured)[0]
             print(now(), "building", group["module"], len(group["start"]), flush=True)
             try:
                 with (logs / (name + ".log")).open("ab") as log:
-                    config = jobs[name]["config"].removeprefix("ComparatorChallenges/")
-                    work.build([config], log, batch_size=batch_size)
+                    math_builds.compile_root(HERE, work, name, jobs[name], log, batch_size)
                     for name in pending:
                         with solution(name, jobs[name], work, log) as (path, sha, source):
                             check(name, jobs[name], path, sha, source, builds, 1)
@@ -120,7 +123,7 @@ def generated(jobs, builds, *, full=False, first=False, mathlib_only=False, batc
         # All processes for this group have exited. A failed attempt
         # remains pending on restart and can rebuild its private modules.
         removed = retire(work, group, apply=True)
-        if pending:
+        if pending or unmeasured:
             print(now(), "released", sum(removed.values()), "bytes", flush=True)
             if first:
                 break
@@ -130,7 +133,8 @@ def generated(jobs, builds, *, full=False, first=False, mathlib_only=False, batc
 def main():
     parser = ArgumentParser(description=__doc__)
     queue_mode = parser.add_mutually_exclusive_group()
-    queue_mode.add_argument("--all", action="store_true", help="include solutions built from source")
+    queue_mode.add_argument("--all", action="store_true", help="compile and benchmark every solution")
+    queue_mode.add_argument("--build-only", action="store_true", help="compile missing solutions without timing")
     queue_mode.add_argument("--first", action="store_true", help="only the next pending source build")
     queue_mode.add_argument("--mathlib", action="store_true", help="only source jobs using the minimal packages")
     parser.add_argument("--full", action="store_true", help="use all upstream dependencies")
@@ -141,9 +145,16 @@ def main():
         parser.error("--batch-size requires a positive integer")
     jobs = names(HERE / "jobs.csv")
     published = read(HERE / "published.json")
-    queued = args.all or args.first or args.mathlib
+    queued = args.all or args.first or args.mathlib or args.build_only
     require(not (args.cases and queued), "choose a queue or explicit cases")
     require(not (args.mathlib and args.full), "use the minimal workspace with --mathlib")
+    if args.build_only:
+        missing = math_builds.pending(HERE, jobs)
+        if missing:
+            generated(missing, None, full=args.full, mathlib_only=not args.full,
+                      batch_size=args.batch_size or 4, compile_only=missing)
+        require(not math_builds.pending(HERE, jobs), "Some modules still need a full source build")
+        return
     queue = args.cases or [*MAJOR, *(k for k in published if k not in MAJOR)]
     if queued:
         queue = (queue if args.all else []) + [k for k in jobs if k not in published]
@@ -166,9 +177,17 @@ def main():
             check_roots(path, jobs[name]["targets"].split())
             check(name, jobs[name], path, digest, None, builds, blocks)
     local = {n: jobs[n] for n in queue if n not in published}
+    # Published downloads supply the measured inputs. Compile their source
+    # modules as well, without replacing either arm of a published pair.
+    compile_only = set()
+    if args.all:
+        compile_only = published.keys() & math_builds.pending(HERE, jobs).keys()
+        local.update((name, jobs[name]) for name in compile_only)
     if local:
         generated(local, builds, full=args.full, first=args.first, mathlib_only=args.mathlib,
-                  batch_size=args.batch_size)
+                  batch_size=args.batch_size, compile_only=compile_only)
+    if args.all:
+        require(not math_builds.pending(HERE, jobs), "Missing solution builds")
 
 
 if __name__ == "__main__":

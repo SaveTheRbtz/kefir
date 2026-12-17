@@ -789,7 +789,7 @@ archive and measurements need to stay on D after a published pair.
 Restart in the same directory to resume. Changed inputs or builds require
 a new directory.
 
-**Building the other 429 solutions on Windows.** Use an empty
+**Building all 449 solution modules on Windows.** Use an empty
 `D:\kfm-0a7d` reserved for this suite and keep the benchmark lease.
 From the run directory, use 64-bit Python 3.14 with Git and curl on PATH.
 
@@ -798,7 +798,7 @@ py -3.14 -B math_prepare.py prepare
 py -3.14 -B math_suite.py --first
 py -3.14 -B math_suite.py --mathlib
 py -3.14 -B math_prepare.py prepare --full
-py -3.14 -B math_suite.py --all --full
+py -3.14 -B math_suite.py --all --full --batch-size 4
 ```
 
 The first two commands test one pending solution using Mathlib and
@@ -809,8 +809,10 @@ To start with all 59 pinned packages, use just the last two commands.
 Preparation checks out the Lean sources, installs Lean 4.34.1 locally,
 builds [lean4export](https://github.com/leanprover/lean4export/tree/076e8e57707e813375e8f9da8bf989799ace9680)
 and obtains Mathlib's build cache. Full mode applies the upstream
-compatibility patches. The full command includes the 27 published
-solutions and skips completed pairs. Supply individual configuration
+compatibility patches. The full pass compiles the sources of the 27
+published solutions too. Those 23 modules use the same Lake build as
+the other 426 modules. The published files remain the measured inputs,
+so compiling a module never replaces a completed pair. Supply individual configuration
 names instead of `--all` for a smaller batch.
 
 The pinned AINTLIB tree has an empty file named `2026-07-16T07:39:08Z`.
@@ -843,6 +845,19 @@ py -3.14 -B math_suite.py --all --full --batch-size 4
 
 The batch size leaves checker parallelism and memory limits unchanged.
 It does not bound compiler threads or external dependency builds.
+
+**Check source coverage independently.** From the benchmark directory,
+run `py -3.14 -B math_builds.py .`. The command counts both modules and
+configurations, and exits unsuccessfully until every module has build
+evidence. It accepts a local export from the pinned toolchain or a
+`source-builds/` receipt with the compiled module's SHA-256. Downloading
+an export alone gives no build credit. Keep the receipts when releasing
+temporary artifacts.
+
+To finish an older queue or compile without benchmarking, use
+`py -3.14 -B math_suite.py --build-only --full --batch-size 4` under the
+same lease after full preparation. The command skips modules with evidence.
+Multiple configurations for one module need only one compilation.
 
 Use the same optimized fork and standard images as for NS. Across the three
 major cases, run four pairs each in current/fork, fork/current, fork/current,
