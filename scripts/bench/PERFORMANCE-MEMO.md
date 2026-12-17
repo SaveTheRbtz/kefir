@@ -1012,3 +1012,115 @@ occupancy or 64.53 s with the same gaps. The two regions overlap in
 11,230 of 45,697 samples. Count the overlap once. This projection
 depends on the captured call stacks, sample coverage and fixed work
 assumption. It is a sizing estimate for changing the evaluator.
+## Which load did the cycle sampler point at?
+
+A cycle sample can land on the consumer of a load. In the separate
+Proofiler capture of `plain`, 2,104 of 9,827 samples in `source_miss`
+landed on four vector XORs immediately following the directory loads.
+Count only the sampled instruction, with caller output disabled.
+The binary includes inlined code, and perf reported 45,751 throttles
+during this capture. It would be a mistake to charge that fraction of
+runtime to the XORs.
+
+[Sample load instructions directly](evidence/memo-loads.csv) with Intel
+PEBS on Init and Std, A then B on Init and the reverse on Std. Use the
+same binaries as the preceding full comparison and require identical
+reports. Request `cpu/mem-loads,ldlat=32/Pu`, a period of 1,009 and
+data source and weight recording. Map the offsets in each executable
+separately. Count the four directory loads, two stack reads after the
+probe, the rest of `source_miss` and everything outside that symbol.
+The weight columns describe only the sampled loads. The counts are
+from one pass per input and image and cannot estimate average access
+time or the fraction of execution stalled.
+
+* On B, 357 of 430 directory samples were attributed to RAM.
+* The two 16-byte loads copying part of the probe result on the stack
+  also appeared 667 times. Every one was attributed to L1 or a line
+  fill buffer. Their high weights could include waiting on prior stores.
+
+### Is a smaller return value enough?
+
+[Compare three changes](evidence/memo-handoff.csv) against `plain`.
+`slot` uses two 32-bit fields for the directory length and vacancy
+index, since the length cannot exceed 2³¹. `mark` combines them in
+one word. A nonempty directory has a power-of-two length above every
+index, so its top set bit can encode the length. `direct` leaves the
+representation alone, dispatching the successful lookup in place of
+extracting it with Rust’s `?` operator. All three keep the exact key
+and check for intervening growth or reuse before publishing.
+
+Use four fresh native O2 blocks per input. Each build occupies each
+position once. In four separate Init blocks, count
+`ld_blocks.store_forward`, the event for loads blocked by a preceding
+overlapping store that could not forward to them. This counts events
+throughout the process. It cannot attribute a block to a particular
+stack address.
+
+| Change | Init blocked loads Δ % | Init + Std instructions Δ % | Init + Std CPU time Δ % |
+| --- | ---: | ---: | ---: |
+| Two narrower fields | +0.70 [+0.48, +0.93] | −0.097 [−0.098, −0.095] | −0.31 [−1.00, +0.39] |
+| One combined word | −25.92 [−26.07, −25.77] | −0.045 [−0.046, −0.044] | −0.12 [−0.95, +0.71] |
+| Direct dispatch | −17.98 [−18.64, −17.31] | −0.283 [−0.285, −0.281] | −0.15 [−0.70, +0.40] |
+
+The one-word variant cut the most blocked loads. Direct dispatch
+saved more instructions with a smaller code change. Neither established
+a CPU time improvement. Intervals use paired log ratios and 95% Student
+limits. All three matched verdicts and charges on the differential
+suite and on both local exports.
+
+### What if the evaluator finishes the reduction earlier?
+
+Another use of a completed result is to stop inside a reduction. The
+[Lean kernel](https://github.com/leanprover/lean4/blob/master/src/kernel/type_checker.cpp#L437-L523)
+distinguishes a reduction without ordinary definition unfolding from a
+full weak head. Kefir already kept a separate answer for each. The outer
+caller checked its cache on entry. A loop could still pass through a
+value that another request had already reduced.
+
+Change all three continuing cases in `whnf_core` to force their successor
+at one point and query its exact core answer. In `whnf`, look for a
+completed full answer after unfolding, arithmetic or projection. A hit
+can end that loop. No result crosses workers or checks. The two kinds of
+answer still have different meanings and neither supplies a typing
+judgment. Call this version `carry`.
+
+[Run the full comparison](evidence/memo-reductions.csv) in three
+blocks, ABC, BCA and CAB. A is the 32-bit source key at `4bdee6b`, B
+is `carry` and C is `direct` on A. Use native O3, synthetic PGO, fat LTO,
+one code generation unit, mimalloc, both graph features, automatic
+proof teams and two concurrent exports. Time fresh checker processes
+on the Intel i5-10210U. Each version runs first, second and third once.
+Keep other host work in the intervals. The local comparisons use four
+separate pairs per candidate on Init and Std. Add the two times and
+instruction counts within a pair and take the larger RSS peak. Intervals
+show 95% Student limits on means and on paired log ratios for changes.
+Treat three blocks as a small sample.
+
+| Variant | Input | Instructions Δ % | CPU Δ % | Wall Δ % | Peak RSS Δ % |
+| --- | --- | ---: | ---: | ---: | ---: |
+| carry | Init + Std | −0.247 [−0.248, −0.245] | −0.27 [−0.67, +0.14] | −0.12 [−1.07, +0.84] | −0.36 [−2.34, +1.65] |
+| carry | Arena | −0.201 [−0.203, −0.200] | −0.35 [−1.45, +0.75] | −0.31 [−5.71, +5.39] | +0.73 [−12.30, +15.70] |
+| direct | Init + Std | −0.122 [−0.124, −0.120] | −0.09 [−0.33, +0.15] | +0.46 [−0.43, +1.37] | +0.56 [−1.93, +3.11] |
+| direct | Arena | −0.121 [−0.123, −0.119] | −0.36 [−1.55, +0.85] | +0.72 [−6.47, +8.46] | +1.55 [−6.42, +10.20] |
+
+With PGO, direct dispatch reduced blocked loads on Init by 34.42%
+[34.00%, 34.84%] in four pairs. On Arena it reduced L2 fills by
+1.42% [0.38%, 2.45%] and branch misses by 1.13% [0.95%, 1.31%].
+It retired fewer instructions than A, but the extra match in this
+particular compiler build did little for overall cost. Leave the
+ordinary Rust error propagation in place.
+
+On all 278 exports, A took 134.79 ± 7.69 s, B took 134.34 ± 1.80 s
+and C took 135.73 ± 3.79 s. Host memory traffic changed by −0.71%
+[−6.51%, +5.45%] on B and +0.56% [−6.84%, +8.55%] on C. Those
+counters include other processes. Neither comparison establishes a
+wall time or bandwidth improvement. Counter coverage was 100%.
+
+All three produced the same 162 accepts and 116 rejects on every run
+and agreed on 2,044 additional differential cases. C matched A's charges.
+B reduced charged work on 39 exports and increased it on none. Five
+managed peaks rose, four fell and the rest matched. Arena's Euler
+export rose by 17.7 MiB, CSLib fell by 10.4 MiB and Mathlib, the largest,
+fell by 152,903 bytes. All counts repeated across the three blocks.
+The second lookup in B is useful only if somebody has already requested
+the successor. Test both request orders before choosing the algorithm.
