@@ -386,9 +386,10 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                 self.same_bindings(node, old, env)
             }));
         }
-        let exact = self.source_memo_key(e, node, env, loose, li);
-        let first = self.memo.probe(&exact);
-        let (_, _, kt, k1, k2) = exact;
+        // The short exact masks were handled above. For wide, free or
+        // metadata-bearing input start with the entire environment.
+        let fallback = (3, env, 0);
+        let first = self.memo.probe(&(e.slot(), li, 3, env, 0));
         if loose > MAX_EVAL_READ_RANGE
             && matches!(first, MemoProbe::Miss(Some(_)))
             && node.is_application()
@@ -396,13 +397,9 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         {
             return self.distant_probe(e, env, li, first);
         }
-        if matches!(first, MemoProbe::Miss(_))
-            && kt == 3
-            && k2 == 0
-            && (3..=MAX_EVAL_READ_RANGE).contains(&loose)
-        {
-            let refined = self.evaluation_read_key(e, env, loose, node.has_free(), (kt, k1, k2))?;
-            if refined != (kt, k1, k2) {
+        if matches!(first, MemoProbe::Miss(_)) && loose <= MAX_EVAL_READ_RANGE {
+            let refined = self.evaluation_read_key(e, env, loose, node.has_free(), fallback)?;
+            if refined != fallback {
                 return Ok(self
                     .memo
                     .probe(&(e.slot(), li, refined.0, refined.1, refined.2)));

@@ -538,14 +538,8 @@ impl Exact {
     #[inline]
     pub(super) fn pack(k: &MemoKey) -> Option<[u32; 4]> {
         let (e, li, tag, k1, k2) = *k;
-        // The top source bit separates ordinary and packed binding keys. A
-        // source that cannot be represented simply bypasses this optional memo.
-        if e >= 1 << 31 {
-            return None;
-        }
-        if tag == 4 {
-            return Some([e | (1 << 31), li, k1, k2]);
-        }
+        // Every expression now uses the same source word. Only the
+        // universe instance shares its word with the binding tag.
         (li < MEMO_LEVEL_INSTANCES && tag < 4).then_some([e, li | tag << 30, k1, k2])
     }
     /// For fixed tail words every step on the expression word is reversible:
@@ -557,7 +551,7 @@ impl Exact {
         // Source recipes put their raw environment in the third word,
         // and a digest of the bindings they read in the fourth. Ignore
         // the raw scope for placement. For a fixed tail this remains a
-        // reversible transform, including packed keys with this marker.
+        // reversible transform, including keys with this marker.
         let place = if second >= 1 << 31 { 0 } else { first };
         let salt = Self::salt(instance, place, second);
         let x = (expression ^ salt).wrapping_mul(0x9e37_79b1);
@@ -678,7 +672,7 @@ impl Exact {
 
     // Tag 3 denotes an ordinary environment. Its suffix field can hold
     // a skip below 2^31 or zero. The high marker keeps these source
-    // recipes separate. Packed keys have the opposite source high bit.
+    // recipes separate from exact and suffix environments.
     #[inline]
     pub(super) fn source_recipe(
         &self,
@@ -1140,7 +1134,7 @@ mod evaluation_tests {
     fn distinct_keys_with_one_hash_wrap_and_survive_resizing() {
         // Vary the binding and compensate in the source so even the full
         // 32-bit hash agrees. The cluster begins at the final slot and
-        // wraps to zero. The highest bit picks the corresponding key form.
+        // wraps to zero. Exercise the full range of source IDs.
         let scope = 1 << 30;
         let seed = (0..=u32::MAX)
             .find(|&x| {
@@ -1150,11 +1144,7 @@ mod evaluation_tests {
             .unwrap();
         let key = |i| {
             let e = seed ^ Exact::salt(scope, i, 0);
-            if e < 1 << 31 {
-                (e, 0, 1, i, 0)
-            } else {
-                (e & !(1 << 31), scope, 4, i, 0)
-            }
+            (e, 0, 1, i, 0)
         };
         let mut memo = Exact::default();
         let mut budget = Budget::new();
@@ -1199,7 +1189,7 @@ mod evaluation_tests {
     fn unrepresentable_keys_stay_out_of_the_table() {
         let mut memo = Exact::default();
         let mut reserved = 0;
-        let key = (1 << 31, 0, 0, 0, 0);
+        let key = (1 << 31, MEMO_LEVEL_INSTANCES, 0, 0, 0);
         let place = miss(&memo, key);
         assert!(place.is_none());
         memo.insert_probed(0, place, &mut Budget::new(), &mut reserved)
@@ -1208,7 +1198,7 @@ mod evaluation_tests {
     }
 
     #[test]
-    fn source_recipes_verify_digest_collisions_and_packed_keys() {
+    fn source_recipes_verify_digest_collisions_and_high_source_bits() {
         let mut budget = Budget::new();
         let mut reserved = 0;
         let mut memo = Exact::default();
@@ -1221,8 +1211,8 @@ mod evaluation_tests {
             memo.insert_probed(env, place, &mut budget, &mut reserved)
                 .unwrap();
         }
-        let packed = (7, NONE, 4, 16, NONE);
-        let MemoProbe::Miss(place) = memo.probe(&packed) else {
+        let high = ((1 << 31) | 7, li, 3, 16, 0);
+        let MemoProbe::Miss(place) = memo.probe(&high) else {
             panic!()
         };
         memo.insert_probed(65537, place, &mut budget, &mut reserved)
@@ -1241,7 +1231,12 @@ mod evaluation_tests {
             memo.source_recipe(7, li, 333, NONE, |old| old == 57),
             MemoProbe::Hit(57)
         ));
-        assert!(matches!(memo.probe(&packed), MemoProbe::Hit(65537)));
+        assert!(matches!(memo.probe(&high), MemoProbe::Hit(65537)));
+        assert!(matches!(memo.probe(&(7, li, 3, 16, 0)), MemoProbe::Miss(_)));
+        assert!(matches!(
+            choose(&memo, 7 | (1 << 31), 16),
+            MemoProbe::Miss(_)
+        ));
         memo.reset_table();
         assert!(matches!(choose(&memo, 7, 16), MemoProbe::Miss(_)));
     }
