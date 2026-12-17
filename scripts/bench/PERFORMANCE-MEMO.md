@@ -1124,3 +1124,70 @@ export rose by 17.7 MiB, CSLib fell by 10.4 MiB and Mathlib, the largest,
 fell by 152,903 bytes. All counts repeated across the three blocks.
 The second lookup in B is useful only if somebody has already requested
 the successor. Test both request orders before choosing the algorithm.
+
+## What if the longest reduction is requested first?
+
+[Generate a chain](alias_chain.py) with `T₀ := A → A` and
+`Tᵢ := Tᵢ₋₁`. Give each `fᵢ` the type `Tᵢ`. One definition consumes all
+the calls `fᵢ a` in a balanced tree. Reversing their order preserves the
+definitions, uses and tree depth. A flat control gives each alias a
+direct function body. A second version of every export passes
+`other : B` to the last function. All 12 valid cases must pass, all 12
+mutations must fail, and the reports must agree apart from build
+identity, work and managed capacity.
+
+```sh
+python3 scripts/bench/alias_chain.py 4096 target/reverse.ndjson --order reverse
+IN=target/reverse.ndjson target/pgo/kefir --proof-threads=1 --axiom-policy=allow-all-declared-axioms
+```
+
+Caching only the requested head saves work when a shorter chain has
+already finished. In reverse order, the first request follows every
+edge and publishes only its own result. Each later request starts
+below the last published result. Even a cached single unfold still
+takes a step. For n aliases this visits n(n + 1)/2 edges.
+
+### Use the edges already in the graph
+
+The [single unfold](../../src/check/environment/kernel/defeq/delta.rs)
+records its exact successor including core reduction. Count consecutive
+unfolds and remember where that run began. Restart the count on a
+projection or arithmetic step, since those transitions use different
+edges. On success, follow the saved links to fill the intermediate
+weak heads. Every extra write corresponds to a metered unfold on
+that walk. This requires no path allocation or recursion. When the
+chain is purely aliases, a new request can only traverse unseen edges
+until reaching a finished suffix. All requests together take linear
+work in either order.
+
+[Compare all three images](evidence/memo-chain.csv) with one proof
+thread and a fresh process each time. Every permutation occurs once
+per input. Count retired user instructions, with 95% Student intervals
+on means and on paired log ratios for changes. Work charges are
+deterministic and measure different units.
+
+A is the original `plain` build at `4bdee6b`. B is the same `carry`
+experiment as above. Here C is the compression prototype. All use
+the optimized build recipe from the Arena comparison.
+
+| Aliases | Order | Original (M) | Carry (M) | Compress (M) |
+| ---: | --- | ---: | ---: | ---: |
+| 64 | Reverse | 3.211 ± 0.002 | 3.224 ± 0.001 | 3.013 ± 0.002 |
+| 256 | Reverse | 12.642 ± 0.002 | 12.868 ± <0.001 | 9.551 ± 0.002 |
+| 1,024 | Reverse | 84.588 ± 0.002 | 88.234 ± 0.001 | 35.686 ± 0.002 |
+| 4,096 | Reverse | 921.272 ± 0.002 | 979.912 ± 0.001 | 140.500 ± 0.003 |
+| 4,096 | Forward | 921.032 ± 0.002 | 140.571 ± 0.002 | 140.502 ± 0.003 |
+| 4,096 | Flat | 169.498 ± 0.003 | 169.403 ± 0.002 | 169.284 ± 0.002 |
+
+The table covers the valid cases. At depth 4,096, compression saved
+84.749% [84.749%, 84.750%] of instructions in reverse order. The flat
+control saved 0.126% [0.123%, 0.129%]. The narrow intervals describe
+repeatability on these generated files. They cannot tell us how often
+a real checker encounters long aliases.
+
+All 432 runs matched the expected verdict and the original managed
+peak. At depth 4,096 the original charged 16,123,877 units of work in
+both orders. The savings under compression are 8,386,560 units in
+forward order and 8,390,655 in reverse. The first difference is
+exactly 4,096 × 4,095 / 2. The second also saves entering the normalizer
+on 4,095 cached requests.
