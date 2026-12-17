@@ -168,6 +168,7 @@
     "PlanarL1": "1a52387a2d59f433557cb1e73a37a0dda50e86003e658fa07df38f33a3fed15b",
     "PlanarUnitDistances": "f14afac8144f55cf4bca07f6239f60184ae670c06006b7ca2ff175223a96502f",
     "PlaneColoring": "64d3d32a7e69eb05f7264134c3bb0238bc945d526770379ed1fa1ff8e2e5296d",
+    "PosteriorReplicas": "e7ace4193f1b5957da01c44717b130e2662e8ff5d943ebfa496f691159daf52b",
     "PowerFreeValues": "e31715dbf9016f057d4115348d38a3387fda9332fef628e327bc4e0c54eb889d",
     "ProjectionCounterexample": "4699c27b744bddb0c0f4b201472269c077617372f8c0386e8fce48756ef0ec2f",
     "ProjectionVolume": "b2c114accbebdcc924ab3f40016f57aa527d87e7dc98f4f16a127f9276bfd4ec",
@@ -355,6 +356,7 @@
     "PlanarL1": 442287137,
     "PlanarUnitDistances": 650155376,
     "PlaneColoring": 81302569,
+    "PosteriorReplicas": 522671127,
     "PowerFreeValues": 698150077,
     "ProjectionCounterexample": 365046378,
     "ProjectionVolume": 386669442,
@@ -14532,6 +14534,125 @@
       "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
       "config": "ComparatorChallenges/PlaneColoring.json",
       "size": 81302569,
+      "export": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": false,
+        "config_sha256": "4acebed8c9330435c137c02e823a53b1dd62f1dc6ffa71aa67fee779802cf399",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    {
+      "utc": "2026-12-17T03:25:15.195879+00:00",
+      "seconds": 17.108486000011908,
+      "peak": 339247104,
+      "sampled_peak": 308379648,
+      "median": 124151808.0,
+      "samples": 342,
+      "period": 0.05,
+      "max_gap": 0.06403020001016557,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms"
+      ],
+      "resource_profile": "sha256:071e4734f38fcfc62fa4b35684892a3b7f0289453ea88a149c481f8409a05ecc",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "66376",
+        "accounting": {
+          "input_bytes": "522671127",
+          "records": "9717793",
+          "work_charged": "1993452647",
+          "peak_live_capacity_bytes": "470807397"
+        }
+      },
+      "mismatches": [],
+      "instructions": 123312025507,
+      "switches": 41,
+      "threads": 5,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "PosteriorReplicas",
+      "input": "e7ace4193f1b5957da01c44717b130e2662e8ff5d943ebfa496f691159daf52b",
+      "budget": 16,
+      "block": 0,
+      "revision": "1f97d53babb48aca46f3d17bd309da23c978d17e",
+      "binary": "3A9EA3C540BB965A59BE6E0AC93A06E2D9BB7041613BBBB202AC06D425817206",
+      "source": "77a893635d4a7b9486f5815debc6c8aca66f910746f710ec43af057f93eb60fb",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/PosteriorReplicas.json",
+      "size": 522671127,
+      "export": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": false,
+        "config_sha256": "4acebed8c9330435c137c02e823a53b1dd62f1dc6ffa71aa67fee779802cf399",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    {
+      "utc": "2026-12-17T03:25:12.852638+00:00",
+      "seconds": 2.2855931999802124,
+      "peak": 2681176064,
+      "sampled_peak": 2653761536,
+      "median": 355641344.0,
+      "samples": 46,
+      "period": 0.05,
+      "max_gap": 0.06568289999268018,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--single-pass"
+      ],
+      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "66376",
+        "accounting": {
+          "input_bytes": "522671127",
+          "records": "9717793",
+          "work_charged": "1455195257",
+          "peak_live_capacity_bytes": "4002963886"
+        }
+      },
+      "mismatches": [],
+      "instructions": 61208583911,
+      "switches": 8067,
+      "threads": 29,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "task": "PosteriorReplicas",
+      "input": "e7ace4193f1b5957da01c44717b130e2662e8ff5d943ebfa496f691159daf52b",
+      "budget": 16,
+      "block": 0,
+      "revision": "0d6f6db47aae8e2c0563baeb70cf03c000e8a647",
+      "binary": "1BF0D42C66705B4C2ED459B943770EC77923B09D26520435A4FDE53C40E43AEB",
+      "source": "907dbe8c9d2abff0eb243dfbd3a51a012adc3e3770b45921818150c985ae5251",
+      "corpus": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+      "config": "ComparatorChallenges/PosteriorReplicas.json",
+      "size": 522671127,
       "export": {
         "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
         "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
