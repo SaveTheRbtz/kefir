@@ -839,6 +839,9 @@ The file is temporary. The runner releases generated module artifacts
 after their last dependent build and records build failures for retry.
 A source build needs 32 GiB free disk at entry. A disk reading below
 16 GiB or available host memory below 8 GiB interrupts the build.
+After a confirmed stop the queue releases the group's setup files and
+compiled modules whose last scheduled use has passed. An unfinished
+root stays pending. If stopping the compiler fails, cleanup is skipped.
 Keep `runs/`, `source-logs/` and the preparation receipts on D.
 
 If many Lean compilers start together and the memory guard stops a build,

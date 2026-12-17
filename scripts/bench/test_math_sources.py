@@ -1,6 +1,7 @@
 """Exercise the source queue without Windows, Git, networking or external proofs."""
 import json
 from pathlib import Path
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -14,7 +15,7 @@ with patch.object(sys, "path", [str(Path(__file__).parent / "windows"), *sys.pat
     import math_export
     import math_library
     import math_modules as modules
-    from math_prepare import (AINTLIB, AINTLIB_TREE, Workspace, build_batches, checkout_aintlib,
+    from math_prepare import (AINTLIB, AINTLIB_TREE, HeadroomError, Workspace, build_batches, checkout_aintlib,
                               restore_patch_bytes)
 
 
@@ -74,6 +75,64 @@ class Sources(unittest.TestCase):
         self.assertCountEqual([c.args[0] for c in calls], [["A.json"], ["C.json"]])
         self.assertTrue(all(c.kwargs == {"batch_size": 4} for c in calls))
         self.assertEqual(check.call_count, 2)
+
+    def test_headroom_stop_retires_the_group_and_leaves_its_root_pending(self):
+        with (patch.dict(sys.modules, {"collect": Mock(), "math_download": Mock()}),
+              patch.object(sys, "path", [str(Path(__file__).parent / "windows"), *sys.path])):
+            import math_suite as suite
+
+        jobs = {key: dict(solution_module=f"OAI.{key}", config=None) for key in ("A", "B")}
+        graph = {"OAI.A": {"OAI.Shared"}, "OAI.B": {"OAI.Shared"}, "OAI.Shared": set()}
+        packages = {key: set() for key in graph}
+        with (TemporaryDirectory() as tmp,
+              patch.object(suite, "HERE", Path(tmp)),
+              patch("math_prepare.Workspace") as factory,
+              patch.object(modules, "parse_graph", return_value=(graph, packages)),
+              patch.object(modules, "retire", return_value={}) as retire,
+              patch("builtins.print")):
+            work = factory.return_value
+            self.workspace(work, Path(tmp))
+            work.build_module.side_effect = HeadroomError("stopped")
+            with self.assertRaises(HeadroomError):
+                suite.generated(jobs, None, full=True, batch_size=4, compile_only=jobs)
+            work.build_module.assert_called_once()
+            retire.assert_called_once_with(work, modules.schedule(jobs, graph, packages)[0], apply=True)
+            self.assertEqual(retire.call_args.args[1]["retire"], ["OAI.A"])
+            self.assertEqual(math_builds.pending(Path(tmp), jobs), jobs)
+
+            retire.reset_mock()
+            work.build_module.side_effect = OSError("child state unknown")
+            with self.assertRaisesRegex(OSError, "child state unknown"):
+                suite.generated(jobs, None, full=True, compile_only=jobs)
+            retire.assert_not_called()
+
+    def test_only_a_confirmed_watchdog_stop_allows_artifact_removal(self):
+        with (TemporaryDirectory() as tmp,
+              patch("math_prepare.shutil.disk_usage") as disk,
+              patch("math_prepare.ct.windll", create=True) as windows,
+              patch("math_prepare.subprocess.Popen") as popen,
+              patch("math_prepare.subprocess.run") as stop):
+            work = Workspace(root=tmp)
+            disk.return_value.free = 31 << 30
+            with self.assertRaises(HeadroomError):
+                work.build_process(["lake"])
+            popen.assert_not_called()
+
+            disk.return_value.free = 40 << 30
+            windows.kernel32.GlobalMemoryStatusEx.return_value = 0
+            child = popen.return_value.__enter__.return_value
+            child.wait.side_effect = subprocess.TimeoutExpired("lake", 2)
+            child.poll.return_value = None
+            child.pid = 123
+            stop.return_value.returncode = 0
+            with self.assertRaises(HeadroomError):
+                work.build_process(["lake"])
+            stop.assert_called_once_with(["taskkill.exe", "/T", "/F", "/PID", "123"])
+
+            stop.return_value.returncode = 1
+            with self.assertRaisesRegex(OSError, "Could not stop") as failure:
+                work.build_process(["lake"])
+            self.assertNotIsInstance(failure.exception, HeadroomError)
 
     def test_downloads_need_local_builds_and_shared_modules_compile_once(self):
         with (patch.dict(sys.modules, {"collect": Mock(), "math_download": Mock()}),

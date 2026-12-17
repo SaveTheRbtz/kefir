@@ -38,6 +38,10 @@ AINTLIB = "160e446617a2168c34c95bbe7a76c4105b392434"
 AINTLIB_TREE = "509b36fa4e4b0be1b9a46f6cfd8b4409ce42568c"
 
 
+class HeadroomError(OSError):
+    """The resource guard stopped a step and no compiler is still running."""
+
+
 def check(ok, reason):
     if not ok:
         raise ValueError(reason)
@@ -99,7 +103,7 @@ class Workspace:
     def room(self):
         free = shutil.disk_usage(self.root).free
         if free < 32 << 30:
-            raise OSError(f"Only {free / 2**30:.2f} GiB available on D: before next step")
+            raise HeadroomError(f"Only {free / 2**30:.2f} GiB available on D: before next step")
 
     def run(self, cwd, *args, read=False, optional=False, data=None):
         self.room()
@@ -274,8 +278,11 @@ class Workspace:
                             shutil.disk_usage(self.root).free >= 16 << 30):
                         continue
                     if child.poll() is None:
-                        subprocess.run(["taskkill.exe", "/T", "/F", "/PID", str(child.pid)], check=True)
-                    raise OSError("Insufficient host or disk headroom")
+                        stop = subprocess.run(["taskkill.exe", "/T", "/F", "/PID", str(child.pid)])
+                        if stop.returncode:
+                            # A failed stop is not a completed Lake invocation.
+                            raise OSError("Could not stop the compiler process tree")
+                    raise HeadroomError("Insufficient host or disk headroom")
 
     def build(self, configs, log=None, *, batch_size=None):
         check(configs, "specify --config, no default build")

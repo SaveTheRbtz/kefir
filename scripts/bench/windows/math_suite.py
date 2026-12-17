@@ -84,7 +84,7 @@ def complete(name, job, published, builds, blocks):
 def generated(jobs, builds, *, full=False, first=False, mathlib_only=False, batch_size=None,
               compile_only=()):
     """Build one module at a time, with exports scoped to a single configuration."""
-    from math_prepare import Workspace
+    from math_prepare import HeadroomError, Workspace
     from math_export import solution
     from math_modules import parse_graph, retire, schedule
 
@@ -116,8 +116,12 @@ def generated(jobs, builds, *, full=False, first=False, mathlib_only=False, batc
                     for name in pending:
                         with solution(name, jobs[name], work, log) as (path, sha, source):
                             check(name, jobs[name], path, sha, source, builds, 1)
-            except subprocess.CalledProcessError as error:
-                if first:
+            except (HeadroomError, subprocess.CalledProcessError) as error:
+                if first or isinstance(error, HeadroomError):
+                    # A stopped group can leave too little disk for even the
+                    # initial checkout check on retry. Retire only its finished
+                    # lifetimes. An arbitrary interruption is unsafe here.
+                    retire(work, group, apply=True)
                     raise
                 print(now(), "preparation failed", name, error, flush=True)
                 failed.append(name)
