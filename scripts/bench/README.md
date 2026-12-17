@@ -963,6 +963,32 @@ Supply the whole series as it grows. The importer checks the published
 solution hashes, refuses a changed or missing run from the same build,
 and keeps the existing Arena, NS and GRH results.
 
+### Paired branch measurements
+
+To test a change on every repository, compare the last working parent
+with the candidate. This also gives GRH a working control. Keep the
+historical fork out of this series. For the [rigid type comparison](PERFORMANCE-APPLICATIONS.md#can-we-compare-a-type-before-reducing-it)
+the parent is `17db52a` and the candidate is `05b7a34`.
+
+```sh
+python3 -B scripts/bench/zen3_pairs.py scripts/bench/evidence/rigid-zen.csv 17db52a 05b7a34
+```
+
+Use [one row per run](evidence/rigid-zen.csv) after checking the native
+image receipts, input digests, budget, reports and counter coverage
+with [the Windows checks](zen3.py). Record both slots of a pair together.
+Use the same uncompressed solution on each side. The Arena case is one
+complete 278-export run. Every other case represents one solution.
+Only the main GRH input gets 96 GiB. The shorter GRH editions use 16 GiB.
+
+The report sums time and instructions and averages per-export working
+sets. Only blocks covering every included case on **both** builds count
+as repetitions. Each percentage uses paired log ratios of those blocks
+with a 95% Student interval. A single block shows observations alone.
+Declines, rejections and timeouts exclude that solution from both totals.
+A missing counter suppresses the instruction total. Compare coverage
+with the input inventories below before treating a subtotal as complete.
+
 ### Additional Lean projects
 
 Each project in [Anthropic’s formal-math](https://github.com/anthropics/formal-math/tree/6bb031d7ecd6f25331359cd20e5d4333f389da9b)

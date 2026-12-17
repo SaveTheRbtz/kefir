@@ -44,6 +44,9 @@ Values are means ± 95% CI. One run has no interval. Percentages compare unround
 
 ### More Lean proof repositories
 
+[Paired Zen 3 results](scripts/bench/README.md#paired-branch-measurements) compare
+each change with its working parent on the same exports.
+
 | Repository | Contents | Prebuilt exports |
 |---|---|---|
 | [anthropics/formal-math](https://github.com/anthropics/formal-math) | Six Lean projects with [separate builds](scripts/bench/README.md#additional-lean-projects) | — |
