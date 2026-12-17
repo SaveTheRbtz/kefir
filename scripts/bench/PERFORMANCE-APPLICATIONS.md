@@ -4,7 +4,7 @@
 
 **One change large enough to test** would replace the evaluator for recursive Pi argument checks and all nontrivial conversions. They cover [94.83 ± 0.46% of worker CPU time](#count-the-entire-subtree-that-might-disappear). Making all that work five times faster [projects 56.9–59.4 seconds with the recorded gaps](#how-large-a-change-could-fit-with-the-current-scheduler). This is a required scale of improvement. The [nine prototypes](#which-experiments-cut-both-kinds-of-work) each affected a much smaller part of a check.
 
-The [production target](PERFORMANCE-TARGET.md) is 60 seconds for 278 fresh checks. The most recent production measurement here is [**133.98 ± 4.36 seconds**](#can-we-compare-a-type-before-reducing-it) at `05b7a34`. Each check reads the original input and starts with an empty proof environment.
+The [production target](PERFORMANCE-TARGET.md) is 60 seconds for 278 fresh checks. The [restored evaluator](#can-we-compare-a-type-before-reducing-it) took **135.07 ± 5.08 seconds** at `17db52a`. Each check reads the original input and starts with an empty proof environment.
 
 ## Count each instant once
 
@@ -460,3 +460,32 @@ In [two reversed screening pairs](evidence/rigid-pilots.csv) on Init and Std at 
 A separate Proofiler capture took 132.62 s. Across [four physical cores](evidence/rigid-cores.csv), checker use summed across both siblings ranged from 88.39% to 90.92%. Of about 59.89 CPU-seconds with too few runnable checker threads, [38.32 came before the first proof worker](evidence/rigid-phases.csv). During the Mathlib team’s lifetime only 0.97 CPU-seconds fell into that category. The exit timestamp uncertainty was below 0.004 CPU-seconds. This is one trace, so it has no repetition interval.
 
 Closing the startup gap alone would free at most 4.79 s at the observed service cost. The union of stacks under `source_miss`, `infer_inner` and `defeq_with` accounts for 101.83 s of work divided by eight. With 17.50 s of other work and 13.28 s of lost capacity unchanged, that union needs a 3.49× improvement to reach 60 s. Test a different way of producing and reusing whole judgments alongside earlier dispatch.
+
+### How can a cheaper proof make later proofs cost more?
+
+Kefir uses steps both to limit work and to decide what to keep. A cheaper proof can fall below the [4,096 steps needed to save the first evaluation graph](../../src/check/environment/kernel.rs) or the [1,024 steps needed to save a check under local binders](../../src/check/environment/kernel/source_judgments.rs). Subsequent proofs may then repeat the same work.
+
+Generate a theorem with a balanced tree of applications. Follow it with theorems that use the same operands with different global combiners, or the same left subtree under three local binders with a new right child. Both force comparisons of `F x` with `F y`, where `x` and `y` prove the same proposition. Use `--reject` to give them an arbitrary type instead. Both builds must reject that input.
+
+```sh
+python3 scripts/bench/retention_controls.py global 314 global.ndjson --repeats 64
+python3 scripts/bench/retention_controls.py local 64 local.ndjson --repeats 256
+IN=global.ndjson ./kefir --axiom-policy=allow-all-declared-axioms
+IN=local.ndjson ./kefir --axiom-policy=allow-all-declared-axioms
+```
+
+Compare the [two optimized builds](evidence/retention-builds.json) in AB then BA order. A used the parent, B the shortcut. Both include the same test-only addition. The [18 inputs](evidence/retention-pairs.csv) reproduced their decisions, charged work and peak managed bytes exactly on both passes. Work is the checker’s deterministic count. The percentages below measure neither CPU instructions nor elapsed time.
+
+| Tree | Later proofs | Width below | Width crossing the threshold | Width above |
+| --- | ---: | ---: | ---: | ---: |
+| Global | 64 | 313, −0.40% | **314, +6.42%** | 341, −0.01% |
+| Local | 256 | 63, −1.69% | **64, +18.51%** | 68, −0.04% |
+
+**Which decision changed?** Run a separate [diagnostic](evidence/retention-decisions.csv) with three later proofs. Restoring the two calls to `whnf_core` reproduced A's charges on all eight widths. Restoring their cache writes alone reproduced B's charges. For these local heads and axioms each missed call would record the head itself and cost one step. Count these skipped steps separately and let exactly one retention decision see them. Leave all resource charges unchanged by the counter itself.
+
+| Tree | First proof, A → B | Each later proof, A → B | Count skipped steps for graph only | Count them for open judgments only |
+| --- | ---: | ---: | ---: | ---: |
+| Global 314 | 4,097 → 3,782 | 1,023 → 3,086 | **1,023** | 3,086 |
+| Local 64 | 2,117 → 1,988 | 89 → 1,043 | 1,043 | **87** |
+
+The global case loses the entire graph. The local case loses one reusable check inside the proof, which fell from 1,035 to 970 steps. Only the matching intervention fixes each case. This identifies two causes on synthetic proofs. To attribute a real regression, locate the first changed decision in that proof and check whether restoring it eliminates the extra work.
