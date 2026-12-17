@@ -653,7 +653,7 @@
     "src/check/environment/kernel.rs": "78b6ef95364096f9e5da5752ac051eb59406a91dfc46fc2d3ee5bde609d68c8c",
     "src/check/environment/kernel/constants.rs": "0ba9243c36d60993422af107d497616ace174b3857ffd4d92188b0ac2fd11ebc",
     "src/check/environment/kernel/declaration_witness.rs": "a28bbb736a8306cd2cc9ebdbba13acbfd7b639e80c17cfd10a168a1c1b1da33c",
-    "src/check/environment/kernel/defeq.rs": "56173baaf8c931dc7338a83722d0b61a27baa3192655b12ffc344047c1809875",
+    "src/check/environment/kernel/defeq.rs": "93ba48cfc705d287060c1cefc3a1c6ad389108197fdb4ce730d1fa6dd4502946",
     "src/check/environment/kernel/defeq/arguments.rs": "262cff42b25de63d4cf4d812f8a77e1a588b7cfe817a41b303a837eee792b233",
     "src/check/environment/kernel/defeq/congruence.rs": "ab4123cb41c6ca2e18103c684effd856c2e486dad77b12381e86b246747bb83b",
     "src/check/environment/kernel/defeq/delta.rs": "8be4293ed80fb2a061f55a8b1564f35168275f51b0416dd2aa162feacaa56f2c",
