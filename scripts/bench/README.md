@@ -976,26 +976,27 @@ the parent is `17db52a` and the candidate is `05b7a34`.
 | Arena | 1/1 | 1 | 4 | 38.52 → 38.38 | −0.36% [−1.61, +0.92] |
 | Navier–Stokes | 1/1 | 1 | 4 | 31.50 → 31.23 | −0.86% [−3.50, +1.84] |
 | GRH | 1/1 | 1 | 1 | 1869.39 → 1872.94 | — |
-| openai/math | 33/456 | 33 | 1 | 173.38 → 173.50 | — |
-| anthropics/formal-math | 2/10 | 2 | 4 | 3.19 → 3.16 | −0.92% [−3.71, +1.95] |
+| openai/math | 46/456 | 46 | 1 | 191.42 → 191.53 | — |
+| anthropics/formal-math | 4/10 | 4 | 4 | 7.86 → 7.77 | −1.18% [−2.78, +0.45] |
 | lsernau/grh-lean | 2/2 | 2 | 2 | 42.58 → 59.44 | +39.58% [+36.28, +42.96] |
 | anthropics/fermats-last-theorem | 1/1 | 0 | 0 | — | — |
-| AndrewVSutherland/alpoge-anon-claude | 7/56 | 0 | 0 | — | — |
+| AndrewVSutherland/alpoge-anon-claude | 56/56 | 6 | 1 | 139.15 → 138.34 | — |
 <!-- paired:end -->
 
 Arena counts one suite of 278 exports per pass. The [GRH profile](PERFORMANCE-PARALLEL.md#did-the-rigid-type-comparison-help-the-serial-part-of-grh)
 shows where parallelism falls. The OpenAI total includes one pass over
-the 27 published exports and six built from source. On the 27 published
+the 27 published exports and 19 built from source. On the 27 published
 exports alone, including ERH, abc and Schanuel, four passes averaged
 165.74 → 165.22 s (−0.31%, 95% CI −0.83% to +0.20%).
 
-The first two formal-math checks include 3 ISP and 63 Lattices Machine theorem
-bodies. Both [Fermat checks](PERFORMANCE-PARALLEL.md#where-did-the-fermat-check-stop)
+The four formal-math checks cover 89 theorem bodies across ISP, Lattices
+Machine and the two Zeta23 configurations. Both [Fermat checks](PERFORMANCE-PARALLEL.md#where-did-the-fermat-check-stop)
 declined at declaration 1,042,835. A dash in the last column means fewer
 than two complete passes.
 
-**Alpoge, first project.** Both builds hit the reduction path limit at the
-same declaration on each of [six inputs](evidence/rigid-alpoge.csv). After
+**Alpoge.** Both builds accepted the same six exports. For each of the
+remaining 50, both hit the reduction path limit at the same declaration.
+We recorded worker activity on [six declines from the first project](evidence/rigid-alpoge.csv). After
 the last interval above 1.5 busy CPUs, each process averaged 0.995–1.006
 CPUs for another 38.5–68.9 seconds. These are ranges across twelve
 recordings, one per input and build. Sample intervals were at most 1.38 s.

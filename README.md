@@ -45,16 +45,16 @@ Values are means ± 95% CI. One run has no interval. Percentages compare unround
 ### More Lean proof repositories
 
 Zen 3 totals cover only exports both builds accepted. [Paired results and 95% intervals](scripts/bench/README.md#paired-branch-measurements)
-compare `17db52a` with `05b7a34`. Both builds passed all 33 OpenAI configurations
+compare `17db52a` with `05b7a34`. Both builds passed all 46 OpenAI configurations
 tested so far (456 total), including ERH, abc and Schanuel. We restored the
 parent’s comparison code after the candidate slowed down compact GRH.
 
 | Repository | Contents | Prebuilt exports | Paired | Parent → candidate |
 |---|---|---|---:|---:|
-| [anthropics/formal-math](https://github.com/anthropics/formal-math) | Six Lean projects with [separate builds](scripts/bench/README.md#additional-lean-projects) | — | 2 of 10 | 3.19 → 3.16 s |
+| [anthropics/formal-math](https://github.com/anthropics/formal-math) | Six Lean projects with [separate builds](scripts/bench/README.md#additional-lean-projects) | — | 4 of 10 | 7.86 → 7.77 s |
 | [anthropics/fermats-last-theorem](https://github.com/anthropics/fermats-last-theorem) | 13 million lines of Lean | [MIT](https://math.mit.edu/~drew/flt/) | 1 of 1 | Both declined |
 | [lsernau/grh-lean](https://github.com/lsernau/grh-lean) | Shorter GRH proofs, 300k and 76k lines of code | [MIT](https://math.mit.edu/~drew/shortgrh/) | 2 of 2 | 42.58 → 59.44 s |
-| [AndrewVSutherland/alpoge-anon-claude](https://github.com/AndrewVSutherland/alpoge-anon-claude) | 41 statements across 15 projects, 14.6 million original lines | [MIT](https://math.mit.edu/~drew/alpoge-anon-claude/) | 7 of 56 | Both declined |
+| [AndrewVSutherland/alpoge-anon-claude](https://github.com/AndrewVSutherland/alpoge-anon-claude) | 41 statements across 15 projects, 14.6 million original lines | [MIT](https://math.mit.edu/~drew/alpoge-anon-claude/) | 56 of 56 | 139.15 → 138.34 s (6 passed) |
 
 <details>
 <summary>Experimental schedulers, evaluators and follow-up checks</summary>
