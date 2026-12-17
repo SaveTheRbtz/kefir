@@ -130,14 +130,10 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         if self.using_registers {
             return self.compare_heads(a, c, mode);
         }
-        // Local heads never reduce. Type comparisons need no eta or
-        // proof irrelevance. A saturated inductive family denotes a type
-        // in every comparison mode, including when it occurs as an argument.
-        match (self.vals[a as usize], self.vals[c as usize]) {
-            (Val::Local { id: x, .. }, Val::Local { id: y, .. }) if mode == Compared::Types => {
-                return Ok(x == y && self.same_spines(a, c)?);
-            }
-            (
+        // A fully applied, committed inductive family has no head reduction.
+        // Its parameters and indices are checked by the usual typed spine comparison.
+        if mode == Compared::Types
+            && let (
                 Val::Const {
                     ci: x,
                     li: lx,
@@ -150,19 +146,14 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                     spine: sy,
                     ..
                 },
-            ) if x == y => {
-                let info = self.const_view(x)?;
-                let rigid = info.rec.is_none() && info.quot.is_none() && info.delta.is_none();
-                if mode == Compared::Types && rigid
-                    || info.ind.is_some_and(|ind| {
-                        Some(self.cells.get(sx).len) == ind.nparams.checked_add(ind.nidx)
-                            && self.cells.get(sy).len == self.cells.get(sx).len
-                    })
-                {
-                    return Ok(self.same_levels(lx, ly)? && self.same_spines(a, c)?);
-                }
-            }
-            _ => {}
+            ) = (self.vals[a as usize], self.vals[c as usize])
+            && let Some(ind) = self.const_view(x)?.ind
+            && Some(self.cells.get(sx).len) == ind.nparams.checked_add(ind.nidx)
+            && self.cells.get(sy).len == self.cells.get(sx).len
+            && x == y
+            && self.same_levels(lx, ly)?
+        {
+            return self.same_spines(a, c);
         }
         if self.try_recursor_congruence(a, c)? {
             return Ok(true);
