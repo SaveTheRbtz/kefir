@@ -224,3 +224,45 @@ This explains why the effect can exceed the size of the affected cells. We did n
 ## Checks
 
 Both code revisions passed 61 default and 64 all-feature tests, including growth across packing boundaries, failed reservation, the last available ID, equality at interior prefixes and fresh graph reuse. The release checks covered 354 differential cases, 310 policy cases and six command-line cases. Nine additional controls matched native and WebAssembly outcomes and non-accounting fields. Work and peak capacity can differ by target. All full runs gave 162 accepts and 116 rejects, with the same rejection locations as the reference.
+
+## Four-byte arguments in complete short applications
+
+A complete run of up to eight arguments needs three bits per position.
+Can the checker reconstruct each predecessor from that position and compare
+the whole run with its existing SIMD code? We tried two layouts on Intel
+Linux, alongside a separate change to the evaluation key.
+
+| Build | Representation | Arena time | User instructions | Peak RSS |
+| --- | --- | ---: | ---: | ---: |
+| A | `4960ad1`, eight-byte ordinary cells | 136.64 s | 1,524.70 G | 8.77 GiB |
+| B | A with [selected bindings](../../src/check/environment/kernel/eval.rs) as exact keys | −0.40% [−4.75, +4.15] | −0.355% [−0.355, −0.354] | +0.95% [−5.42, +7.76] |
+| C | Position in the high bits of the stored argument | +0.69% [−1.05, +2.46] | +1.175% [+1.175, +1.176] | −6.26% [−12.83, +0.81] |
+| D | Position in the low bits of the handle | −1.78% [−2.71, −0.83] | +0.362% [+0.361, +0.362] | −6.35% [−11.45, −0.96] |
+
+[Measurements in run order](evidence/spines-short-runs.csv) cover four blocks
+of 278 fresh checks per build, native O3, synthetic PGO, fat LTO and mimalloc.
+The CSV also includes separate Init and Std runs. Match controls within the
+same series and block. A is the arithmetic mean. Changes use paired geometric
+ratios with 95% Student intervals on the log ratios. All counters had full
+coverage. Four blocks cannot establish equivalence.
+
+**Keep B for the reduction in executed instructions.** Its readiness check
+and memo probe share an immutable prefix. The source expression determines
+which positions matter. On Init plus Std, instructions fell 0.483%
+[0.481, 0.486]. The full-suite L2 line count changed by +0.96% [−0.62, +2.57].
+All 2,044 generated controls and all Arena exports preserved reports including
+resource charges. In a separate Proofiler trace of B, 45,968 cycle samples
+put 21.25% in `source_miss` and 11.95% in `infer_inner`. The checker used
+7.25 logical CPUs on average. That trace alone gives no estimate of a speedup.
+
+**Keep D experimental.** Peak RSS on Init plus Std fell 5.21% [3.93, 6.48].
+The Arena timing advantage coincided with less competing work. Other busy
+CPU time averaged 44.30 CPU-seconds during D and 66.87 during A. Across
+eight logical CPUs, that difference is large enough to account for the
+2.42-second gap. Checker CPU time changed by +0.66% [−0.21, +1.55] and L2
+line fills grew 1.55% [0.26, 2.86]. D also reserves the high handle bit
+for explicit cells, reducing their addressable range. C preserves that
+range but needs extra decoding and increased CPU time 0.96% [0.32, 1.60].
+Both layouts agreed on every verdict. C changed charged work on 28 Arena
+exports and D on 32. A follow-up needs a full-range encoding and matched
+host load before it can support a throughput claim.
