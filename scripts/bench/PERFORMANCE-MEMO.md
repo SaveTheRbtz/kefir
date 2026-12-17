@@ -356,6 +356,103 @@ source by the SHA-256 of the release manifest, verified against
 `git show c19d32b:release-manifest.json`. Both arms use the same published
 solution hashes as the main series.
 
+## When can a product stay open?
+
+To fold multiplication into a literal, the checker needs two numerals.
+For `(x + k) * y`, where `y` is a variable, trying to
+expose `x + k` as a literal can unfold a recursor proportional to
+`k`. The checker then discovers that `y` cannot be a numeral. Multiplication’s
+ordinary definition can inspect `y` first.
+
+[Value reduction](../../src/check/environment/kernel/reduce.rs)
+now skips the literal attempt if the right operand is already a local.
+[Syntax reduction](../../src/check/environment/normalization/machine/predicate.rs)
+checks the head of the right operand, following only function links.
+An applied variable such as `g x` also stays neutral. A local with a
+definition can reduce, so it still takes the usual path. This changes
+which reduction to try. Every argument still needs a typing judgment.
+
+### Can the checker distinguish a false equation?
+
+Use the pinned Arena definitions through `Nat.mul` with the
+[generator](open_arithmetic.py). Compare a recursor on the product
+with a named copy by reflexivity. Changing only the copy's zero case
+makes the theorem false when the right operand is zero.
+
+```sh
+python3 -B scripts/bench/open_arithmetic.py "$CHECKER" \
+  target/arena-corpus/exports/perf/magma-list-pair-n7.ndjson
+```
+
+At `k = 1,000,000` both equations with a variable hit the parent's
+4,194,304-step reduction limit after **633,820,858** charged work units.
+The new checker accepts the true equation in **3,219,414** units and
+rejects the false one in **4,231,142**. Peak managed capacity falls
+from 806,777,033 to 3,081,121 bytes for each. These are deterministic
+resource charges. The [40 cases](evidence/open-products.csv) also
+cover an applied variable, a let-bound numeral and a function that ignores
+its argument. Passing an ill-typed argument still fails. The five
+declines become three accepts and two rejects. Both builds agree on
+the other 35 outcomes.
+
+### Does this resolve a real proof?
+
+Run [two complete exports](evidence/open-products-alpoge.csv) from
+the [MIT inventory](windows/mit-solutions.csv)
+on Intel with `--single-pass --axiom-policy=allow-all-declared-axioms`.
+Verify their decompressed SHA-256 digests. These are independent of the
+[Zen 3 comparison](README.md#paired-branch-measurements) between older builds.
+
+| Export | Parent stopped at declaration | New checker accepted | New managed peak (bytes) |
+| --- | ---: | ---: | ---: |
+| `01-BombieriLangConjectureProvedB` | 121,132 | 187,061 | 4,664,856,126 |
+| `02-AbcInequalityRelativeProvedB` | 104,678 | 151,542 | 4,606,549,106 |
+
+The parent exhausted the reduction path on both inputs. A partial read
+and a complete check cover different amounts of work. The other 48 Alpoge
+declines still need individual tests.
+
+### What does the guard cost on Arena?
+
+Compare the parent at `25dddf1` (A) and both guards (B). Both builds use
+native O3, synthetic PGO, fat LTO, mimalloc and automatic proof teams on
+all eight logical CPUs of the i5-10210U. Every run checked all its inputs
+afresh. The [local comparison](evidence/open-products-local.csv) sums
+Init and Std and uses the higher RSS peak of the two.
+
+We ran AB, BA, BA, AB locally and on [all 278 exports](evidence/open-products-arena.csv).
+In those four Arena pairs the wall difference was +3.93% [−2.07, +10.31].
+All four favored A and the two longest differences coincided with the
+largest increases in other CPU use. We added BA, AB for Arena. The table uses
+all six Arena pairs. The intervals describe these observations. Choosing
+to extend the run after seeing the first four pairs limits what we can
+infer from them.
+
+We sampled combined checker RSS every 100 ms on Arena and counted user
+instructions per process and memory traffic across the host. Limits are 95% Student
+intervals on the means and on paired log ratios transformed to percentages.
+
+| Metric | Init + Std, A → B | Local Δ % [95% CI] | Arena, A → B | Arena Δ % [95% CI] |
+| --- | ---: | ---: | ---: | ---: |
+| Wall (s) | 10.05 ± 0.30 → 10.05 ± 0.83 | −0.09 [−7.53, +7.94] | 136.70 ± 3.90 → 139.61 ± 7.93 | +2.04 [−2.43, +6.71] |
+| CPU (s) | 50.27 ± 0.57 → 50.01 ± 1.04 | −0.52 [−1.55, +0.52] | 968.09 ± 19.78 → 974.83 ± 29.35 | +0.68 [−0.40, +1.77] |
+| Instructions (G) | 83.371 ± 0.001 → 83.430 ± 0.002 | +0.071 [+0.068, +0.075] | 1494.086 ± 0.009 → 1494.047 ± 0.007 | −0.003 [−0.003, −0.002] |
+| L2 fills (G) | 2.809 ± 0.045 → 2.756 ± 0.036 | −1.89 [−3.38, −0.38] | 52.449 ± 0.622 → 52.243 ± 0.548 | −0.39 [−1.03, +0.26] |
+| Branch misses (G) | 0.687 ± 0.002 → 0.686 ± 0.001 | −0.23 [−0.60, +0.14] | 11.568 ± 0.010 → 11.564 ± 0.021 | −0.03 [−0.26, +0.19] |
+| Peak RSS (GiB) | 2.593 ± 0.022 → 2.601 ± 0.068 | +0.29 [−2.29, +2.95] | 8.930 ± 0.145 → 8.585 ± 0.222 | −3.88 [−6.31, −1.39] |
+
+All twelve Arena runs returned 162 accepts and 116 rejects.
+[Charges](evidence/open-products-charges.csv) changed on 28 exports.
+Work fell on 20 and rose on eight, a net reduction of 6,009,622 units.
+Peak managed bytes fell on six exports and rose on six. All 2,044
+separate differential checks agreed on outcomes, work and managed peak.
+
+Other processes used 71.94 ± 18.89 CPU-seconds during A and
+86.85 ± 31.82 during B. System memory traffic changed by
++3.70 [−3.60, +11.56]%. Median combined RSS changed by −0.77 [−4.58, +3.19]%.
+The change resolves two reduction declines. The time interval still allows
+both a speedup and a slowdown on Arena.
+
 ## Which bindings must an evaluation lookup compare?
 
 **On the Intel i5-10210U, `15f3c06` checked 278 fresh exports in 133.095 ± 3.938 s**, against 138.563 ± 3.976 s at `b90376f`. Elapsed time fell by 3.95% [95% CI 1.69%, 6.15%]. Every pass produced 162 accepts and 116 rejections. These times come from four pairs without perf wrappers.

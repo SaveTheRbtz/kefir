@@ -273,6 +273,13 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         let Some((a, c)) = self.natural_arguments(spine) else {
             return Ok(None);
         };
+        // A local stays neutral under applications and projections. No
+        // binary literal rule can use it. For example, folding t * x could
+        // force an arbitrarily expensive t before discovering x is local.
+        // Ordinary reduction can still use the checked definition.
+        if matches!(self.vals[c as usize], Val::Local { .. }) {
+            return Ok(None);
+        }
         if op == Some(Operation::Mod)
             && let Some(result) = self.reduce_modular_powers(a, c, lazy)?
         {

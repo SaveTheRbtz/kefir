@@ -1007,6 +1007,11 @@ reason for retrying. For `01-BombieriLangConjectureProvedB`, the Intel
 checker also stopped at declaration 121,132 when given just the first
 1,628,828,481 bytes.
 
+A [later Intel experiment](PERFORMANCE-MEMO.md#when-can-a-product-stay-open)
+avoided forcing an operand of an open product. That checker accepted
+the complete Bombieri–Lang export and one ABC export. The table above
+keeps the results of the two Windows builds.
+
 Reproduce the table and check coverage against the pinned inventories.
 Omit `--coverage` to see instructions, memory and exclusions.
 
