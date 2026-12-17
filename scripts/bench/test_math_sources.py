@@ -249,6 +249,18 @@ class Sources(unittest.TestCase):
             self.assertEqual(modules.retire(work, group), {"olean": 4, "olean.private.hash": 4})
             self.assertEqual(len(list(lib.iterdir())), 5)
 
+    def test_finished_batch_keeps_imports_and_other_batches(self):
+        with TemporaryDirectory() as tmp:
+            work = Workspace(root=tmp)
+            ir = work.project / ".lake/build/ir/OAI"
+            lib = work.project / ".lake/build/lib/lean/OAI"
+            ir.mkdir(parents=True)
+            lib.mkdir(parents=True)
+            for path in (ir / "A.setup.json", ir / "B.setup.json", ir / "A.c", lib / "A.olean"):
+                path.write_bytes(b"test")
+            batch = {"start": ("OAI.A",), "retire": ()}
+            self.assertEqual(modules.retire(work, batch), {"setup.json": 4})
+
 
 class Export(unittest.TestCase):
     rows = (b'{"in":1,"str":{"pre":0,"str":"OAI"}}\r\n'

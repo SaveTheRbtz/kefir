@@ -1,7 +1,8 @@
 """Plan the order of the local Lean builds and reclaim their final artifacts.
 
-Only Lean's header parser runs here. To reclaim after *all* builds, exports and
-attempts for a group have ended, call retire(w, group, apply=True).
+Only Lean's header parser runs here. A finished compiler batch may release its
+setup JSON. Reclaim compiled artifacts only after all builds, exports and
+attempts for a group have ended, with retire(w, group, apply=True).
 Reuse the same plan in order on resume. Never point at a user checkout.
 """
 from collections import Counter, defaultdict

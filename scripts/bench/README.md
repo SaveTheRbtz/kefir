@@ -844,8 +844,10 @@ Keep `runs/`, `source-logs/` and the preparation receipts on D.
 If many Lean compilers start together and the memory guard stops a build,
 resume the same queue with smaller batches. The commands below limit each
 Lake invocation to four new local modules, including subsequent solutions.
-Dependencies come first. Lake can reuse finished modules, and the runner
-skips completed pairs. Choose the command for the original workspace.
+Dependencies come first. After each successful batch the runner releases
+its compiler setup JSON. Compiled modules stay available for later imports,
+and the runner skips completed pairs. Choose the command for the original
+workspace.
 
 ```powershell
 py -3.14 -B math_suite.py --mathlib --batch-size 4

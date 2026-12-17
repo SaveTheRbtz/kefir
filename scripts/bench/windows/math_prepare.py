@@ -289,7 +289,7 @@ class Workspace:
             self.build_module(mod, log, batch_size=batch_size)
 
     def build_module(self, mod, log=None, *, batch_size=None):
-        from math_modules import parse_graph, source
+        from math_modules import parse_graph, retire, source
 
         check(re.fullmatch(r"(?:OAI|ComparatorChallenges)(?:\.[A-Za-z0-9_]+)+", mod), mod)
         check((self.project / source(mod)).is_file(), mod)
@@ -308,6 +308,10 @@ class Workspace:
             batches = build_batches(graph, batch_size)
         for batch in batches:
             self.build_process([*self.lake, "build", *(f"+{m}:olean" for m in batch)], log)
+            if batch_size is not None:
+                # Lake creates setup JSON for the compiler invocation. Once
+                # it exits, dependents only need the compiled artifacts.
+                retire(self, {"start": batch, "retire": ()}, apply=True)
         artifact = self.project / ".lake/build/lib/lean" / (mod.replace(".", "/") + ".olean")
         check(artifact.is_file(), f"no artifact for {mod}")
         print("Built", mod, flush=True)
