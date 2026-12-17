@@ -282,3 +282,57 @@ Use [the wait buttons](README.md#do-the-waits-overlap-a-shortage-of-work) to see
 Across [nine full Arena recordings](evidence/timeline-waits.csv), worker synchronization overlapped **0.452 to 7.268 CPU-ms** of unfilled slots per run, below 0.02% of the shortfall in each. Those recordings include different scheduling policies, binaries and sampling events. The range is descriptive. On the three live GRH stack recordings the total overlap across all recorded wait classes was at most 188 µs in each window. Only threads visible to the live collector enter that count.
 
 These observations give little reason to start by replacing blocking primitives in the workers. They leave open the cost of spinning, atomics, scheduling dependencies and work that was never dispatched. The CSV repeats the combined overlap and shortfall on each row of a recording. The example column identifies a single wait. Its overlap is the time that wait spent with any shortfall.
+
+## Is head reduction large enough to reach a minute?
+
+[Proofiler](https://github.com/SaveTheRbtz/kefir-proofiler/commit/891383d05cb9b03ead1e5ba92f0bd586583d7aae)
+recorded four separate checks of all 278 exports on the Intel i5-10210U.
+Use the 32-bit source keys at `4bdee6b` (plain), lookup on each successor
+(carry), [chain compression](PERFORMANCE-MEMO.md#what-if-the-longest-reduction-is-requested-first)
+at `169fd70` (compress) and an experimental 24-byte value row on top
+of compression (packed). Record scheduler switches and last branch
+records every 43,000,019 user cycles. Keep these profiles separate
+from throughput measurements.
+
+[Group the eight logical CPUs by physical core](evidence/memo-cores.csv).
+In the compression run the four pairs spent 88.2% to 90.5% of available
+time running the checker. It used 980.5 of 1,094.2 CPU-seconds.
+For 56.89 to 56.90 CPU-seconds there were too few running or ready
+threads. Eliminating that shortfall would save about 7.1 seconds at
+eight-way throughput. Other processes also competed for CPU time.
+Even eliminating the whole gap leaves about 122.6 seconds at the
+observed cost per unit of work.
+
+[Replay the sampled call stacks](evidence/memo-coverage.csv) with a
+hypothetical 4× speedup inside each scope. Keep the same total unused
+CPU time. Use the union of inclusive stacks so a nested call counts
+once. Select `::whnf` and `::unfold_value` for head reduction, including
+core normalization. For the last row use
+
+```sh
+python3 proofiler.py budget timeline.html --bound-exits --target 60 --factor 4 \
+    --under ::infer_inner ::source_miss ::defeq_with
+```
+
+| Workers at 4× inside | plain | carry | compress | packed |
+| --- | ---: | ---: | ---: | ---: |
+| Head reduction and unfolding | 118.41 s | 112.59 s | 120.31 s | 122.38 s |
+| Equality | 93.03 s | 87.21 s | 94.51 s | 96.27 s |
+| Inference and evaluation misses | 64.53 s | 58.20 s | 65.10 s | 67.05 s |
+| Inference, evaluation misses and equality | 57.65 s | 51.28 s | 58.29 s | 60.07 s |
+
+These are projections from one trace per build. The compression
+trace has at most 6.38 ms of unobserved CPU time at two non-worker
+exits. For each trace, bound the missing work by the free lanes
+during those intervals. Every additional second of fixed work
+removes a second from the gap, so the projection with unchanged
+gaps stays the same. Missing worker exits still invalidate this
+analysis. Sampling, inlining and throttling introduce other errors.
+The 60.07 s projection cannot distinguish success from failure at
+the deadline.
+
+Head reduction alone has too little scope. The next prototype needs
+to remove work spanning application inference, deferred evaluation
+and definitional equality. Measure the cost of handing values between
+them on real proofs. The last row includes work that a change at the
+boundary may never reach.
