@@ -976,7 +976,7 @@ the parent is `17db52a` and the candidate is `05b7a34`.
 | Arena | 1/1 | 1 | 4 | 38.52 → 38.38 | −0.36% [−1.61, +0.92] |
 | Navier–Stokes | 1/1 | 1 | 4 | 31.50 → 31.23 | −0.86% [−3.50, +1.84] |
 | GRH | 1/1 | 1 | 1 | 1869.39 → 1872.94 | — |
-| openai/math | 27/456 | 27 | 1 | 166.24 → 166.30 | — |
+| openai/math | 27/456 | 27 | 4 | 165.74 → 165.22 | −0.31% [−0.83, +0.20] |
 | anthropics/formal-math | 2/10 | 2 | 4 | 3.19 → 3.16 | −0.92% [−3.71, +1.95] |
 | lsernau/grh-lean | 0/2 | 0 | 0 | — | — |
 | anthropics/fermats-last-theorem | 0/1 | 0 | 0 | — | — |
@@ -1009,6 +1009,15 @@ with a 95% Student interval. A single block shows observations alone.
 Declines, rejections and timeouts exclude that solution from both totals.
 A missing counter suppresses the instruction total. Compare coverage
 with the input inventories below before treating a subtotal as complete.
+
+**Why repeat the published OpenAI set?** In the first pair the candidate
+retired 607.54 billion instructions on `EffectiveZilberPink`, versus
+591.54 billion for the parent. The other three candidate runs used
+586.12–586.29 billion. All eight checks accepted. Retaining all four
+pairs gives +0.43% [−1.93%, +2.85%] for that input. Across all 27
+published solutions, total instructions changed by −0.16% [−0.57%, +0.24%]
+and summed time by −0.31% [−0.83%, +0.20%]. These 95% intervals describe
+repeats of the same set. They do not cover the other 429 solutions.
 
 ### Additional Lean projects
 
