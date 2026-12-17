@@ -1048,40 +1048,33 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         self.enter()?;
         let mut cur = v;
         let r = (|| loop {
-            let value = self.vals[cur as usize];
-            match value {
-                Val::Const { ci, li, spine, .. } if self.const_view(ci)?.rec.is_some() => {
-                    match self.iota(ci, li, spine) {
-                        Ok(Some(next)) => match self.force(next) {
-                            Ok(n) => cur = n,
-                            Err(e) => break Err(e),
-                        },
-                        Ok(None) => break Ok(cur),
-                        Err(e) => break Err(e),
+            let next = match self.vals[cur as usize] {
+                Val::Const { ci, li, spine, .. } => {
+                    let info = self.const_view(ci)?;
+                    if info.rec.is_some() {
+                        self.iota(ci, li, spine)?
+                    } else if info.quot.is_some() {
+                        self.quot_reduce(ci, spine)?
+                    } else {
+                        None
                     }
                 }
-                Val::Const { ci, spine, .. } if self.const_view(ci)?.quot.is_some() => {
-                    match self.quot_reduce(ci, spine) {
-                        Ok(Some(next)) => match self.force(next) {
-                            Ok(n) => cur = n,
-                            Err(e) => break Err(e),
-                        },
-                        Ok(None) => break Ok(cur),
-                        Err(e) => break Err(e),
-                    }
+                Val::Proj { x, idx, sci } => {
+                    let xs = self.whnf_core(x)?;
+                    self.ctor_field(xs, idx, sci)?
                 }
-                Val::Proj { x, idx, sci } => match self.whnf_core(x) {
-                    Ok(xs) => match self.ctor_field(xs, idx, sci) {
-                        Ok(Some(f)) => match self.force(f) {
-                            Ok(n) => cur = n,
-                            Err(e) => break Err(e),
-                        },
-                        Ok(None) => break Ok(cur),
-                        Err(e) => break Err(e),
-                    },
-                    Err(e) => break Err(e),
-                },
-                _ => break Ok(cur),
+                _ => None,
+            };
+            let Some(next) = next else {
+                break Ok::<u32, KErr>(cur);
+            };
+            cur = self.force(next)?;
+            // Continue a chain at a completed core head. Only the
+            // original caller publishes a new result after success.
+            let cached = self.meta[cur as usize].core;
+            cache_event!(CoreHeads, lookup(cached != NONE));
+            if cached != NONE {
+                break Ok(cached);
             }
         })();
         self.leave();
@@ -1099,26 +1092,46 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         self.enter()?;
         let r = (|| -> R<u32> {
             let mut cur = self.whnf_core(v)?;
-            loop {
-                if let Some(next) = self.nat_reduce(cur)? {
-                    cur = self.whnf_core(next)?;
-                    continue;
-                }
-                let value = self.vals[cur as usize];
-                match value {
-                    Val::Const { ci, .. } if self.const_view(ci)?.delta.is_some() => {
-                        // Reuse only a completed reduct of this exact value.
-                        // Retains its denotation, explicit levels and
-                        // typed bindings; no incomplete exposure is published.
-                        cur = self.unfold_value(cur)?;
+            let mut first = cur;
+            let mut links = 0u64;
+            let result = loop {
+                cur = if let Some(next) = self.nat_reduce(cur)? {
+                    first = self.whnf_core(next)?;
+                    links = 0;
+                    first
+                } else {
+                    let value = self.vals[cur as usize];
+                    match value {
+                        Val::Const { ci, .. } if self.const_view(ci)?.delta.is_some() => {
+                            links += 1;
+                            self.unfold_value(cur)?
+                        }
+                        Val::Proj { x, idx, sci } => {
+                            let next = self.proj(x, idx, sci)?;
+                            first = self.whnf_core(next)?;
+                            links = 0;
+                            first
+                        }
+                        _ => break cur,
                     }
-                    Val::Proj { x, idx, sci } => {
-                        let next = self.proj(x, idx, sci)?;
-                        cur = self.whnf_core(next)?;
-                    }
-                    _ => return Ok(cur),
+                };
+                let cached = self.meta[cur as usize].whnf;
+                cache_event!(WeakHeads, lookup(cached != NONE));
+                if cached != NONE {
+                    break cached;
                 }
+            };
+            // Each successful unfold records its exact, metered successor.
+            // Replay only the final uninterrupted run after success. Numeric
+            // and projection reductions take other edges and reset the run.
+            for _ in 1..links {
+                let Val::Const { delta, .. } = self.vals[first as usize] else {
+                    return Err(ResourceError::Invariant.into());
+                };
+                first = delta;
+                self.meta[first as usize].whnf = result;
             }
+            Ok(result)
         })();
         self.leave();
         let r = r?;
@@ -1244,6 +1257,78 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
 mod tests {
     use super::*;
     use crate::syntax::expressions::{BinderInfo::Default as Explicit, ExprKind::*};
+
+    #[test]
+    fn only_a_complete_unfold_chain_can_supply_its_intermediate_heads() {
+        let mut budget = Budget::new();
+        let names = Names::new(&mut budget).unwrap();
+        let mut levels = Levels::new(&mut budget).unwrap();
+        let exprs = Expressions::default();
+        let scope = Scope {
+            formation: None,
+            parameters: &[],
+            before: 0,
+            mode: Mode::Safe,
+            expression_end: exprs.len(),
+            level_end: levels.len(),
+        };
+        let env = Environment::default();
+        let mut lane = Lane::default();
+        let mut k = Kernel::new_in(
+            &env,
+            &names,
+            &exprs,
+            &mut levels,
+            &mut budget,
+            &scope,
+            &mut lane,
+        );
+        k.init().unwrap();
+        // Model the graph left by conversion. Each single unfold is
+        // known, but nobody has yet requested the final head.
+        let head = k.push(Val::Sort(LevelId::ZERO)).unwrap();
+        let mut root = head;
+        let chain = std::array::from_fn::<_, 16, _>(|ci| {
+            let ci = ci as u32;
+            k.consts.push(CInfo {
+                name: NameId::ANONYMOUS,
+                canon: ci,
+                ty: None,
+                value: None,
+                params: &[],
+                delta: Some((2, ci + 1)),
+                rec: None,
+                ctor: None,
+                ind: None,
+                natop: 1,
+                natpred: 1,
+                selector: Selector::Other,
+                quot: None,
+            });
+            root = k
+                .push(Val::Const {
+                    ci,
+                    li: 0,
+                    spine: 0,
+                    delta: root,
+                })
+                .unwrap();
+            root
+        });
+        let saved = k.bounds;
+        k.limit_total(k.steps + 8);
+        assert!(k.whnf(root).is_err());
+        assert!(chain.iter().all(|&v| k.meta[v as usize].whnf == NONE));
+        assert_eq!(k.depth, 0);
+        k.restore_bounds(saved);
+
+        assert_eq!(k.whnf(root).unwrap(), head);
+        let steps = k.steps;
+        for v in chain.into_iter().rev() {
+            assert_eq!(k.whnf(v).unwrap(), head);
+        }
+        assert_eq!(k.steps, steps);
+    }
 
     #[test]
     fn strict_and_lazy_requests_share_a_recipe_after_nearby_eviction() {
