@@ -1065,6 +1065,11 @@ under `lake env` with the module, `--`, all `theorem_names` and then any
 `definition_names` in order. Check the Lean revision in the export header
 and use a single digest of the uncompressed bytes for both builds.
 
+The `inputs_sha256` column pins the ordered list of roots as well as the
+project tree, Lean, Mathlib and the Lake manifest. The [receipt importer](zen3_receipts.py)
+checks this digest with `formal_inputs` so a different proof set of the
+same size cannot enter a pair.
+
 For the other [listed repositories](../../README.md#more-lean-proof-repositories),
 use the [59 solution exports and hashes](windows/mit-solutions.csv).
 Alpoge has 56 solutions for 41 statements. Decompress each with

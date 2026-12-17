@@ -3,7 +3,7 @@ import csv
 import io
 import unittest
 
-from zen3_receipts import inventory, render
+from zen3_receipts import FORMAL, FORMAL_REVISION, exported, formal_inputs, inventory, render
 
 
 def run(arm, block=0, **changes):
@@ -20,6 +20,22 @@ def rows(*records):
 
 
 class Receipts(unittest.TestCase):
+    def test_equal_root_counts_cannot_hide_different_proofs(self):
+        source = dict(repo=FORMAL, commit=FORMAL_REVISION, project="example", tree="1" * 40,
+                      lean="2" * 40, mathlib="3" * 40, manifest_sha256="4" * 64,
+                      targets=["Solution.a", "Solution.b"], config="comparator.json",
+                      config_sha256="5" * 64, solution_module="Solution", lean_version="4.33.1",
+                      lean4export="6" * 40, sha256="7" * 64, size=123)
+        pinned = {"example": dict(source, inputs_sha256=formal_inputs(source), roots="2")}
+        row = dict(corpus=FORMAL_REVISION, task="example", config=source["config"],
+                   input=source["sha256"], size=123, export=source)
+        exported(row, FORMAL, {}, pinned)
+        for change in (dict(targets=["Solution.b", "Solution.a"]),
+                       dict(targets=["Solution.a", "Solution.c"]), dict(lean="8" * 40),
+                       dict(mathlib="9" * 40), dict(manifest_sha256="a" * 64)):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                exported(row | dict(export=source | change), FORMAL, {}, pinned)
+
     def test_order_comes_from_run_times(self):
         for pair in ((run("a"), run("b")), (run("b"), run("a"))):
             first, last = rows(*pair)

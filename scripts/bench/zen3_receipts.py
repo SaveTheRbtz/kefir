@@ -19,6 +19,7 @@ from windows import math_cases
 
 FORMAL = "anthropics/formal-math"
 FORMAL_REVISION = "6bb031d7ecd6f25331359cd20e5d4333f389da9b"
+FORMAL_INPUTS = ("project", "tree", "manifest_sha256", "lean", "mathlib", "targets")
 FIELDS = ("repo case input block slot revision image outcome code declarations "
           "seconds instructions peak_bytes median_bytes").split()
 
@@ -29,6 +30,12 @@ def read(path):
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def formal_inputs(receipt):
+    """Pin the build dependencies and the ordered list of requested roots."""
+    fields = {k: receipt[k] for k in FORMAL_INPUTS}
+    return digest(json.dumps(fields, sort_keys=True, separators=(",", ":")).encode())
 
 
 def git(*args):
@@ -80,7 +87,8 @@ def exported(row, repo, jobs, formal):
     elif repo == FORMAL:
         receipt, spec = row["export"], formal[name]
         check(row["corpus"] == receipt["commit"] == FORMAL_REVISION and receipt["repo"] == repo
-              and row["config"] == spec["config"] and len(set(receipt["targets"])) == int(spec["roots"])
+              and row["config"] == spec["config"] and formal_inputs(receipt) == spec["inputs_sha256"]
+              and len(receipt["targets"]) == len(set(receipt["targets"])) == int(spec["roots"])
               and receipt["sha256"] == row["input"] and receipt["size"] == row["size"]
               and all(receipt[k] == spec[k] for k in
                       ("config", "config_sha256", "solution_module", "lean_version", "lean4export")),
