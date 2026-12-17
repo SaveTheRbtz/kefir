@@ -81,13 +81,13 @@ def complete(name, job, published, builds, blocks):
 
 
 def generated(jobs, builds, *, full=False, first=False, mathlib_only=False, batch_size=None,
-              compile_only=()):
+              batch_width=None, compile_only=()):
     """Build one module at a time, with exports scoped to a single configuration."""
     from math_prepare import HeadroomError, Workspace
     from math_export import solution
     from math_modules import parse_graph, retire, schedule
 
-    work = Workspace(full=full)
+    work = Workspace(full=full, batch_width=batch_width)
     work.verify_checkout()
     require(work.receipt.exists(), "Run math_prepare.py prepare for this mode first")
     roots = {job["solution_module"] for job in jobs.values()}
@@ -143,10 +143,13 @@ def main():
     queue_mode.add_argument("--mathlib", action="store_true", help="only source jobs using the minimal packages")
     parser.add_argument("--full", action="store_true", help="use all upstream dependencies")
     parser.add_argument("--batch-size", type=int, help="limit new local modules per Lake build")
+    parser.add_argument("--batch-width", type=int, help="limit independent chains in each batch")
     parser.add_argument("cases", nargs="*", help="specific configuration names")
     args = parser.parse_args()
     if args.batch_size is not None and args.batch_size < 1:
         parser.error("--batch-size requires a positive integer")
+    if args.batch_width is not None and not 0 < args.batch_width <= (args.batch_size or 0):
+        parser.error("--batch-width must be positive and at most --batch-size")
     jobs = names(HERE / "jobs.csv")
     published = read(HERE / "published.json")
     queued = args.all or args.first or args.mathlib or args.build_only
@@ -159,7 +162,7 @@ def main():
         missing = math_builds.pending(HERE, sources)
         if missing:
             generated(missing, None, full=args.full, mathlib_only=not args.full,
-                      batch_size=args.batch_size or 4, compile_only=missing)
+                      batch_size=args.batch_size or 4, batch_width=args.batch_width, compile_only=missing)
         require(not math_builds.pending(HERE, sources), "Some modules still need a full source build")
         return
     queue = args.cases or [*MAJOR, *(k for k in published if k not in MAJOR)]
@@ -192,7 +195,7 @@ def main():
         local.update((name, sources[name]) for name in compile_only)
     if local:
         generated(local, builds, full=args.full, first=args.first, mathlib_only=args.mathlib,
-                  batch_size=args.batch_size, compile_only=compile_only)
+                  batch_size=args.batch_size, batch_width=args.batch_width, compile_only=compile_only)
     if args.all:
         require(not math_builds.pending(HERE, sources), "Missing proof builds")
 

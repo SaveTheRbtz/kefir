@@ -9,6 +9,7 @@ network-dependent preparation before timing. Nothing here invokes Kefir,
 Comparator, a challenge, a default library build or a proof export.
 """
 import argparse
+from collections import deque
 import ctypes as ct
 from graphlib import TopologicalSorter
 import hashlib
@@ -71,11 +72,12 @@ def minimal_config(project):
 
 
 class Workspace:
-    def __init__(self, root=ROOT, full=False, toolchain=None):
+    def __init__(self, root=ROOT, full=False, toolchain=None, *, batch_width=None):
         self.root = Path(root).resolve()
         self.full = full
         # Only successful batches in this workspace can supply imports.
         self.compiled = set()
+        self.batch_width = batch_width
         self.project = self.root / "m" / "lean"
         self.packages = self.project / ".lake/packages"
         self.x = self.root / "x"
@@ -326,8 +328,12 @@ class Workspace:
         # Always request this root, even when an earlier root imported it.
         pending = {m: deps - self.compiled for m, deps in graph.items()
                    if m == root or m not in self.compiled}
-        for batch in build_batches(pending, batch_size):
-            self.build_process([*self.lake, "build", *(f"+{m}:olean" for m in batch)], log)
+        for batch in build_batches(pending, batch_size, self.batch_width):
+            # Lake waits for each imported module's artifacts. Request the
+            # outermost targets and verify every intermediate output below.
+            imports = {p for m in batch for p in pending[m]} if self.batch_width else set()
+            targets = [f"+{m}:olean" for m in batch if m not in imports]
+            self.build_process([*self.lake, "build", *targets], log)
             for module in batch:
                 path = self.project / ".lake/build/lib/lean" / local_path(module).with_suffix(".olean")
                 check(path.is_file() and path.stat().st_size, f"no artifact for {module}")
@@ -365,11 +371,41 @@ def checkout_aintlib(git):
     git("update-ref", "--no-deref", "HEAD", AINTLIB, "0" * 40)
 
 
-def build_batches(graph, batch_size):
+def build_batches(graph, batch_size, width=None):
     """Keep each Lake invocation within a bounded set of new local imports."""
     check(batch_size > 0, "batch size must be positive")
-    order = TopologicalSorter({m: sorted(graph[m]) for m in sorted(graph)})
-    return batched(order.static_order(), batch_size)
+    deps = {m: sorted(graph[m]) for m in sorted(graph)}
+    order = TopologicalSorter(deps)
+    if width is None:
+        yield from batched(order.static_order(), batch_size)
+        return
+    check(0 < width <= batch_size, "invalid batch width")
+    order.prepare()
+    ready = deque(order.get_ready())
+    while ready:
+        wave = [ready.popleft() for _ in range(min(width, len(ready)))]
+        batch = []
+        while wave:
+            batch.extend(wave)
+            order.done(*wave)
+            # Each new module must extend a different chain by a direct
+            # import. Siblings of a single predecessor can run concurrently,
+            # so only one can claim that predecessor's place in this batch.
+            tips = set(wave)
+            following = []
+            for mod in order.get_ready():
+                parent = next((p for p in deps[mod] if p in tips), None)
+                if parent is None:
+                    ready.append(mod)
+                else:
+                    tips.remove(parent)
+                    following.append(mod)
+            # End the batch if other ready work could fill a wider wave.
+            if len(batch) + len(following) > batch_size or (ready and len(following) < width):
+                ready.extend(following)
+                break
+            wave = following
+        yield tuple(batch)
 
 
 def main():

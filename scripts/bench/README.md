@@ -862,6 +862,22 @@ py -3.14 -B math_suite.py --all --full --batch-size 4
 The batch size leaves checker parallelism and memory limits unchanged.
 It does not bound compiler threads or external dependency builds.
 
+**Group dependent compilations.** For the full queue on Zen 3 use
+`py -3.14 -B math_suite.py --all --full --batch-size 32 --batch-width 4`.
+This retains setup files for at most 32 newly scheduled modules per call.
+The planner starts up to four chains. Each successive module must directly
+import a different tip of the previous wave. Two siblings cannot both take
+their parent's place. End a batch early if other ready modules could fill
+an otherwise short wave.
+
+The runner requests the outermost targets because [Lake waits for imported
+artifacts](https://github.com/leanprover/lean4/blob/5045d0056413266e57c625dcd7c365b10e377c52/src/lake/Lake/Build/Module.lean#L392-L484).
+It verifies every scheduled `.olean` before releasing the setup files.
+The width bounds independent new local modules while earlier imports
+remain valid. Keep the memory and disk guards for external builds and
+compiler threads. To retry one module at a time, omit `--batch-width`
+and set `--batch-size 1`.
+
 **Check source coverage independently.** From the benchmark directory,
 run `py -3.14 -B math_builds.py .`. The command counts solutions, configurations
 and additional library roots separately. It exits unsuccessfully until

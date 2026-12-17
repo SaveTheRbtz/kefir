@@ -298,6 +298,35 @@ class Sources(unittest.TestCase):
         with self.assertRaises(ValueError):
             list(build_batches({"A": {"B"}, "B": {"A"}}, 2))
 
+    def test_batched_chains_do_not_admit_parallel_siblings(self):
+        graph = {"base": set(), **{f"child{i}": {"base"} for i in range(7)}}
+        graph["join"] = set(graph) - {"base"}
+        batches = list(build_batches(graph, 32, 2))
+        self.assertCountEqual([m for batch in batches for m in batch], graph.keys())
+        for batch in batches:
+            self.assertLessEqual(sum(m.startswith("child") for m in batch), 2)
+        for width in (0, 33):
+            with self.assertRaises(ValueError):
+                list(build_batches(graph, 32, width))
+
+    def test_lake_targets_cover_chains_and_all_artifacts_are_required(self):
+        graph = {f"OAI.C{i}": {f"OAI.C{i-1}"} if i else set() for i in range(6)}
+        self.assertEqual([len(b) for b in build_batches(graph, 4, 1)], [4, 2])
+        with TemporaryDirectory() as tmp, patch.object(modules, "retire") as retire:
+            work = Workspace(root=tmp, batch_width=1)
+            self.workspace(work, Path(tmp), *(f"C{i}" for i in range(6)))
+            work.build_process = Mock()
+            work.build_imports("OAI.C5", graph, 4, None)
+            self.assertEqual([c.args[0][len(work.lake):] for c in work.build_process.call_args_list],
+                             [["build", "+OAI.C3:olean"], ["build", "+OAI.C5:olean"]])
+            self.assertEqual(set(work.compiled), graph.keys())
+            self.assertEqual([len(c.args[1]["start"]) for c in retire.call_args_list], [4, 2])
+            work.compiled.clear()
+            (work.project / ".lake/build/lib/lean/OAI/C1.olean").unlink()
+            with self.assertRaisesRegex(ValueError, "no artifact for OAI.C1"):
+                work.build_imports("OAI.C5", graph, 4, None)
+            self.assertFalse(work.compiled)
+
     def test_transitive_lifetimes_and_external_packages(self):
         # One module has two named jobs. A second imports it through a helper.
         jobs = {n: dict(solution_module="OAI." + n[0]) for n in ("A1", "A2", "B", "C")}
