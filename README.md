@@ -33,7 +33,7 @@ Both builds tested 186 of 456 OpenAI exports. For the 179 both accepted, time is
 | GRH | `17db52a` | accept | 1 | 1869.4 | 27.827 | 60.66 | 21.13 |
 | [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) | `0d6f6db` | 179/186 accepted by both | 1 | 527.9 | 0.074 | 2.41 | 0.42 |
 
-OpenAI source builds cover 158/449 solution modules and 110/512 additional library roots.
+OpenAI source builds cover 158/449 solution modules and 111/512 additional library roots.
 
 Values are means ± 95% CI. One run has no interval. Percentages compare unrounded means. GRH runs only on the branch with a two-hour limit and 96 GiB. Other checks use 16 GiB.
 
