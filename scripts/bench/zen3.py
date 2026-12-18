@@ -13,6 +13,7 @@ from statistics import mean
 
 from variation import sample
 from windows import math_cases
+from zen3_pairs import BENCH, GIB, check, load_pairs, other_projects, readmes
 
 ROOT = Path(__file__).resolve().parents[2]
 EVIDENCE = Path("scripts/bench/evidence/zen3.json")
@@ -21,14 +22,8 @@ START = "<!-- zen3:start -->"
 END = "<!-- zen3:end -->"
 FORK = math_cases.FORK
 TASKS = {"arena": "Arena", "ns": "Navier–Stokes", "grh": "GRH"}
-GIB = 1 << 30
 METRICS = (("seconds", 1, 1), ("instructions", 1e12, 3), ("peak", GIB, 2), ("median", GIB, 2))
 HEADINGS = "Wall time (s) | Instructions (T) | Peak RAM (GiB) | Median RAM (GiB)"
-
-
-def check(condition, reason):
-    if not condition:
-        raise ValueError(reason)
 
 
 def interval(values, unit, digits):
@@ -227,6 +222,7 @@ def math_summary(data):
                 samples = [r[key] for r in runs]
                 aggregate = fsum if key == "seconds" else mean
                 values[key] = aggregate(samples) if None not in samples else None
+            values["pass_peak"] = max(r["peak"] for r in runs)
             result.append(values)
         return result
 
@@ -250,7 +246,7 @@ def source_progress(data):
             f"and {len(built & extra)}/{len(extra)} additional library roots.")
 
 
-def render(data, math=None):
+def comparisons_for(data, math):
     current = revisions(data)
     trials, stops = groups(data, current)
     comparisons = []
@@ -276,8 +272,37 @@ def render(data, math=None):
     if math:
         extra, note = math_summary(math)
         comparisons.append(extra)
+    return comparisons, note
+
+
+def overview(comparisons, other):
+    """Only completed checks belong in the headline totals."""
     lines = [
         START, "## Zen 3 benchmarks", "",
+        "Ryzen 9 5900X · Windows · PGO + fat LTO", "",
+        "| Workload | Completed | Check time (s) | vs. original | Peak RAM (GiB) |",
+        "| --- | ---: | ---: | ---: | ---: |",
+    ]
+    for row in [*comparisons, other]:
+        if not row.runs or row.result.startswith(("decline", "reject")):
+            continue
+        count = row.result.split()[0] if "/" in row.result else "1/1"
+        times = [r["seconds"] for r in row.runs]
+        delta = change(times, [r["seconds"] for r in row.base]).strip(" ()") or "—"
+        peak = mean(r.get("pass_peak", r["peak"]) for r in row.runs) / GIB
+        lines.append(f"| {row.label} | {count} | **{interval(times, 1, 1)}** | {delta} | {peak:.2f} |")
+    lines.extend(["", "Times cover completed checks only. ± gives the 95% confidence interval for repeated runs.",
+                  "[Revisions, coverage and counters](scripts/bench/README.md#zen-3-comparison)", END])
+    return "\n".join(lines)
+
+
+def render(data, math=None):
+    return detailed_table(*comparisons_for(data, math), math)
+
+
+def detailed_table(comparisons, note, math):
+    lines = [
+        START,
         f"Ryzen 9 5900X · Windows · PGO + fat LTO · Percent change from `{FORK[:7]}` in parentheses", "",
         f"| Workload | {HEADINGS} |",
         "| --- | ---: | ---: | ---: | ---: |",
@@ -294,9 +319,8 @@ def render(data, math=None):
         "Values are means ± 95% CI. One run has no interval. Percentages compare unrounded "
         "means. GRH runs only on the branch with a two-hour limit and 96 GiB. Other checks "
         "use 16 GiB.", "",
-        "[Method](scripts/bench/README.md#zen-3-comparison) · "
-        f"[Arena, NS and GRH]({EVIDENCE.as_posix()})"
-        + (f" · [OpenAI math]({MATH.as_posix()})" if math else ""),
+        "[Arena, NS and GRH](evidence/zen3.json)"
+        + (" · [OpenAI math](evidence/zen3-math.json)" if math else ""),
         "", "</details>", END,
     ])
     return "\n".join(lines)
@@ -378,15 +402,26 @@ def main():
                 if old["revision"] in (FORK, incoming["current"]):
                     check(new.get(key(old)) == old, "missing or changed math run")
         math = incoming
-    updated = update(current, render(data, math))
+    detail = BENCH / "README.md"
+    report = detail.read_text()
+    groups_by_repo, before, after = load_pairs(BENCH / "evidence/rigid-zen.csv", "17db52a", "05b7a34")
+    paired = readmes(groups_by_repo, before, after)[detail]
+    result, runs = other_projects(groups_by_repo, before, after)
+    other = Comparison("Other Lean projects", before, result, runs, [])
+    rows, note = comparisons_for(data, math)
+    updated = update(current, overview(rows, other))
+    updated_report = update(paired, detailed_table(rows, note, math))
     if args.write:
         if args.import_task:
             evidence.write_text(json.dumps(data, indent=2) + "\n")
         if args.import_math:
             (ROOT / MATH).write_text(json.dumps(math, indent=2) + "\n")
-        path.write_text(updated)
-    elif updated != current:
-        raise SystemExit("refresh README.md with scripts/bench/zen3.py --write")
+        if updated != current:
+            path.write_text(updated)
+        if updated_report != report:
+            detail.write_text(updated_report)
+    elif updated != current or updated_report != report:
+        raise SystemExit("refresh the READMEs with scripts/bench/zen3.py --write")
 
 
 if __name__ == "__main__":

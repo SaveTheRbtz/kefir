@@ -115,6 +115,17 @@ class ZenComparison(unittest.TestCase):
         self.assertIn("2 | 121.0 ± 12.7", line)
         self.assertIn("2.00 ± 12.71", line)
 
+    def test_overview_uses_one_table_and_skips_incomplete_work(self):
+        data = branch_fixture()
+        rows, _ = zen3.comparisons_for(data, None)
+        other = zen3.Comparison("Other", "a", "2/3", [dict(seconds=75, peak=5 << 30)], [])
+        result = zen3.overview(rows, other)
+        self.assertEqual(result.count("| Workload |"), 1)
+        self.assertIn("| Arena | 278/278 | **120.0** | — | 4.00 |", result)
+        self.assertIn("| Other | 2/3 | **75.0** | — | 5.00 |", result)
+        self.assertNotIn("pending", result)
+        self.assertNotIn("<details>", result)
+
     def test_one_row_compares_unrounded_means_per_metric(self):
         data = branch_fixture()
         data["images"]["base"] = fixture()["images"]["A"]

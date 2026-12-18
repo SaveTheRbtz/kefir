@@ -12,10 +12,10 @@ from statistics import mean
 
 from variation import estimate
 from windows import math_cases
-from zen3 import GIB, ROOT, check
 
 
 BENCH = Path(__file__).resolve().parent
+GIB = 1 << 30
 LABELS = {"arena": "Arena", "ns": "Navier–Stokes", "grh": "GRH"}
 METRICS = {
     "seconds": (fsum, 1, 2),
@@ -23,6 +23,11 @@ METRICS = {
     "peak_bytes": (mean, GIB, 2),
     "median_bytes": (mean, GIB, 2),
 }
+
+
+def check(condition, reason):
+    if not condition:
+        raise ValueError(reason)
 
 
 def inventory():
@@ -182,17 +187,42 @@ def replace_section(text, name, body):
     return f"{prefix}{start}\n{body}\n{end}{suffix}"
 
 
+def other_projects(groups, before, after):
+    """Pool the smaller repositories on the same complete passes of the parent."""
+    cases = {(repo, name): blocks for repo, group in groups.items()
+             if repo not in LABELS and repo != "openai/math" for name, blocks in group.items()}
+    excluded, blocks, _ = summarize(cases, before, after)
+    included = cases.keys() - excluded.keys()
+    runs = []
+    for block in blocks:
+        rows = [cases[key][block][before] for key in included]
+        runs.append(dict(seconds=fsum(float(r["seconds"]) for r in rows),
+                         peak=max(int(r["peak_bytes"]) for r in rows)))
+    return f"{len(included)}/{len(cases)}", runs
+
+
 def readmes(groups, before, after):
-    """Validate the whole comparison before refreshing either document."""
     table = coverage(groups, before, after)
-    top, detail = ROOT / "README.md", BENCH / "README.md"
-    intro, report = top.read_text(), detail.read_text()
-    check(f"compare `{before[:7]}` with `{after[:7]}`" in intro and
-          f"parent is `{before[:7]}` and the candidate is `{after[:7]}`" in report,
+    detail = BENCH / "README.md"
+    report = detail.read_text()
+    check(f"parent is `{before[:7]}` and the candidate is `{after[:7]}`" in report,
           "README revisions differ from the requested comparison")
     progress = math_progress(groups.get("openai/math", {}), before, after)
-    return {top: replace_section(intro, "paired-math", progress),
-            detail: replace_section(report, "paired", table)}
+    return {detail: replace_section(report, "paired", progress + "\n\n" + table)}
+
+
+def load_pairs(path, parent, candidate):
+    with path.open(newline="") as fp:
+        rows = list(csv.DictReader(fp))
+    revisions = {r["revision"] for r in rows}
+
+    def resolve(prefix):
+        matches = [v for v in revisions if v.startswith(prefix)]
+        check(len(matches) == 1, f"expected one revision starting with {prefix}")
+        return matches[0]
+
+    before, after = resolve(parent), resolve(candidate)
+    return pairs(rows, before, after), before, after
 
 
 def main():
@@ -203,19 +233,9 @@ def main():
     parser.add_argument("--coverage", action="store_true",
                         help="check the pinned input inventory and show missing coverage")
     parser.add_argument("--write", action="store_true",
-                        help="refresh paired coverage and OpenAI progress in both READMEs")
+                        help="refresh paired coverage and OpenAI progress in the benchmark guide")
     args = parser.parse_args()
-    with args.csv.open(newline="") as fp:
-        rows = list(csv.DictReader(fp))
-    revisions = {r["revision"] for r in rows}
-
-    def resolve(prefix):
-        matches = [v for v in revisions if v.startswith(prefix)]
-        check(len(matches) == 1, f"expected one revision starting with {prefix}")
-        return matches[0]
-
-    before, after = resolve(args.before), resolve(args.after)
-    groups = pairs(rows, before, after)
+    groups, before, after = load_pairs(args.csv, args.before, args.after)
     if args.write:
         check(args.csv.resolve() == BENCH / "evidence/rigid-zen.csv",
               "refresh the READMEs from the published pair evidence")

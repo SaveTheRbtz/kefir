@@ -12,84 +12,22 @@ and their recursors, which it re-derives rather than taking from the export.
 <!-- zen3:start -->
 ## Zen 3 benchmarks
 
-Ryzen 9 5900X · Windows · PGO + fat LTO · Percent change from `1f97d53` in parentheses
+Ryzen 9 5900X · Windows · PGO + fat LTO
 
-| Workload | Wall time (s) | Instructions (T) | Peak RAM (GiB) | Median RAM (GiB) |
+| Workload | Completed | Check time (s) | vs. original | Peak RAM (GiB) |
 | --- | ---: | ---: | ---: | ---: |
-| Arena | **38.5** (−87%) | 1.765 (−52%) | 8.65 (+235%) | 4.91 (+233%) |
-| Navier–Stokes | **31.5** (−91%) | 1.019 (−54%) | 8.06 (+233%) | 4.03 (+205%) |
-| GRH | **1869.4** | 27.827 | 60.66 | 21.13 |
-| [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) | **527.9** (−85%) | 0.074 (−49%) | 2.41 (+617%) | 0.42 (+233%) |
+| Arena | 278/278 | **38.5 ± 0.5** | −87% | 8.65 |
+| Navier–Stokes | 1/1 | **31.5 ± 0.6** | −91% | 8.06 |
+| GRH | 1/1 | **1869.4** | — | 60.66 |
+| [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) | 179/186 | **527.9** | −85% | 7.84 |
+| Other Lean projects | 12/63 | **189.8** | — | 8.37 |
 
-Both builds tested 186 of 456 OpenAI exports. For the 179 both accepted, time is the total. Instructions and RAM are per-export means.
-
-<details>
-<summary>Measured builds, coverage and 95% confidence intervals</summary>
-
-| Workload | Build | Result | Runs | Wall time (s) | Instructions (T) | Peak RAM (GiB) | Median RAM (GiB) |
-| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| Arena | `17db52a` | 278/278 | 4 | 38.5 ± 0.5 | 1.765 ± 0.020 | 8.65 ± 0.71 | 4.91 ± 0.18 |
-| Navier–Stokes | `17db52a` | accept | 4 | 31.5 ± 0.6 | 1.019 ± 0.004 | 8.06 ± 0.06 | 4.03 ± 0.10 |
-| GRH | `17db52a` | accept | 1 | 1869.4 | 27.827 | 60.66 | 21.13 |
-| [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) | `0d6f6db` | 179/186 accepted by both | 1 | 527.9 | 0.074 | 2.41 | 0.42 |
-
-OpenAI source builds cover 158/449 solution modules and 114/512 additional library roots.
-
-Values are means ± 95% CI. One run has no interval. Percentages compare unrounded means. GRH runs only on the branch with a two-hour limit and 96 GiB. Other checks use 16 GiB.
-
-[Method](scripts/bench/README.md#zen-3-comparison) · [Arena, NS and GRH](scripts/bench/evidence/zen3.json) · [OpenAI math](scripts/bench/evidence/zen3-math.json)
-
-</details>
+Times cover completed checks only. ± gives the 95% confidence interval for repeated runs.
+[Revisions, coverage and counters](scripts/bench/README.md#zen-3-comparison)
 <!-- zen3:end -->
 
-### More Lean proof repositories
-
-Zen 3 totals cover only exports both builds accepted. [Paired results and 95% intervals](scripts/bench/README.md#paired-branch-measurements)
-compare `17db52a` with `05b7a34`. We restored the
-parent’s comparison code after the candidate slowed down compact GRH.
-
-<!-- paired-math:start -->
-**OpenAI math** · 144 of 456 configurations tested (27 published, 117 built from source).
-Both builds accepted **143 of 144**, including ERH, abc and Schanuel.
-Total time for those checks was **432.30 → 432.29 s** (one pass).
-<!-- paired-math:end -->
-
-| Repository | Contents | Prebuilt exports | Paired | Parent → candidate |
-|---|---|---|---:|---:|
-| [anthropics/formal-math](https://github.com/anthropics/formal-math) | Six Lean projects with [separate builds](scripts/bench/README.md#additional-lean-projects) | — | 4 of 10 | 7.86 → 7.77 s |
-| [anthropics/fermats-last-theorem](https://github.com/anthropics/fermats-last-theorem) | 13 million lines of Lean | [MIT](https://math.mit.edu/~drew/flt/) | 1 of 1 | Both declined |
-| [lsernau/grh-lean](https://github.com/lsernau/grh-lean) | Shorter GRH proofs, 300k and 76k lines of code | [MIT](https://math.mit.edu/~drew/shortgrh/) | 2 of 2 | 42.58 → 59.44 s |
-| [AndrewVSutherland/alpoge-anon-claude](https://github.com/AndrewVSutherland/alpoge-anon-claude) | 41 statements across 15 projects, 14.6 million original lines | [MIT](https://math.mit.edu/~drew/alpoge-anon-claude/) | 56 of 56 | 139.15 → 138.34 s (6 passed) |
-
 <details>
-<summary>Experimental schedulers, evaluators and follow-up checks</summary>
-
-Both builds reached the 16 GiB managed storage limit at the same
-[Fermat declaration](scripts/bench/PERFORMANCE-PARALLEL.md#where-did-the-fermat-check-stop).
-
-Three [experimental builds](scripts/bench/PERFORMANCE-PARALLEL.md#can-a-compact-lookup-finish-grh-without-slowing-arena)
-accepted all 1,468,418 GRH declarations on Zen 3 in 1,563–1,887 s
-(one run each). The unguarded prototype took **1,562.6 s**, 32.646 T
-instructions and 59.93 GiB peak (20.66 GiB median). The compact lookup
-slowed NS by 1.16% [0.36%, 1.96%] in eight paired runs.
-
-In a [separate Zen 3 rerun](scripts/bench/PERFORMANCE-MEMO.md#did-the-arithmetic-change-transfer-to-zen-3),
-`c19d32b` accepted all four OpenAI proofs that hit the work limit on
-`0d6f6db`. Each took 6.66–6.90 s in a single pass.
-A [follow-up on Zen 3](scripts/bench/PERFORMANCE-STUDIES.md#which-calculation-exhausted-the-path)
-with `3cba826` and `9c3af26` checked all 50,662 declarations in
-`LogspaceEquality` and 53,582 in `PlanarL1` at the original reduction limit.
-
-The [experimental evaluator](scripts/bench/PERFORMANCE-CLOSURES.md#comparing-heads-in-registers)
-at `a5ab9f0` matched Arena and accepted NS. In four pairs against `0d6f6db`
-it took 45.13 ± 0.99 s on Arena and 35.73 ± 0.43 s on NS. It reduced
-NS peak memory by 4.88% (95% CI 4.01–5.74%) but ran slower on both.
-The standard worker remains the default.
-
-The [first prototype’s GRH run](scripts/bench/evidence/closure-grh.json)
-(`8eef04f`) timed out after one hour at 96 GiB.
-
-</details>
+<summary>Public Lean Kernel Arena comparison from December 2026</summary>
 
 ![Mathlib: peak memory against instructions for every checker on the Lean Kernel Arena](images/kefir-pareto-mathlib-public-20261208-0014.png)
 
@@ -103,6 +41,8 @@ execute about 5.3×, 4.8× and 3.8× fewer instructions, with 9.9×, 4.6× and 1
 kefir's peak memory. Current standings are on the Arena.
 
 ![Memory–instruction Pareto frontiers for the seven library inputs and Reachability](images/kefir-pareto-eight-inputs-public-20261208-0014.png)
+
+</details>
 
 Acceptance is relative to the axioms the report lists. It does not establish that
 a theorem states the intended claim or that its assumptions are justified.

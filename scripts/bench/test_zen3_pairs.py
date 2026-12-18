@@ -2,7 +2,7 @@ import csv
 import unittest
 
 from zen3_pairs import (
-    BENCH, coverage, inventory, math_progress, pairs, readmes, replace_section, summarize,
+    BENCH, coverage, inventory, math_progress, other_projects, pairs, readmes, replace_section, summarize,
 )
 
 
@@ -65,6 +65,18 @@ class ZenPairs(unittest.TestCase):
         table = coverage(pairs(rows, "a", "b"), "a", "b")
         self.assertIn(f"| {formal} | 1/10 | 1 | 1 | 1.00 → 2.00 | — |", table)
         self.assertIn("| openai/math | 0/456 | 0 | 0 | — | — |", table)
+
+    def test_pool_projects_over_complete_passes_only(self):
+        rows = example("first", seconds=(10, 12)) + example("first", 2, (90, 60))
+        rows += [r | dict(repo="another", peak_bytes=str(5 << 30))
+                 for r in example("second", seconds=(15, 18))]
+        rows += [r | dict(repo="openai/math") for r in example("separate")]
+        rows += [r | dict(repo="arena", outcome="matched") for r in example("arena")]
+        rows += example("failed")
+        rows[-1].update(outcome="decline")
+        count, runs = other_projects(pairs(rows, "a", "b"), "a", "b")
+        self.assertEqual(count, "2/3")
+        self.assertEqual(runs, [dict(seconds=25, peak=5 << 30)])
 
     def test_matching_each_other_is_insufficient_for_published_files(self):
         for repo, name in (("library", "flt"), ("openai/math", "flt"),
