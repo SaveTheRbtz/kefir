@@ -40,6 +40,7 @@ caches! {
     DirectBinding => "direct_environment_edges", Probes;
     Interned => "interned_graph_nodes", Bytes;
     WeakHeads => "weak_head_values", Probes;
+    CorePairs => "converted_core_pairs", Probes;
     CoreHeads => "delta_free_values", Probes;
     Views => "restored_constant_views", Probes;
     Nearby => "nearby_thunks", Direct;

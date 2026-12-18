@@ -16,6 +16,13 @@ pub(super) enum Compared {
     Types,
 }
 
+/// The weak core of this forced value is itself, and no natural-number
+/// rewrite applies in this mode. The remaining head action is delta.
+#[derive(Clone, Copy)]
+struct CoreHead {
+    priority: Option<(u8, u32)>,
+}
+
 impl<'e, 'w> Kernel<'e, 'w, '_> {
     /// Attempt-local scheduling only. Full ordered value IDs name the same
     /// operands in this graph. A hit skips an optional argument probe and
@@ -152,7 +159,71 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         }
         Ok(r)
     }
-    pub(super) fn defeq_slow(&mut self, a: u32, c: u32, mode: Compared) -> R<bool> {
+    /// Read an already available view. A retained graph may only have a
+    /// stable slot. Let the ordinary route reload it when actually demanded.
+    #[inline(always)]
+    fn core_head(&self, v: u32, mode: Compared) -> Option<CoreHead> {
+        match self.vals[v as usize] {
+            Val::Const { ci, spine, .. } => {
+                let view = if self.constant_epoch == 1 {
+                    ci
+                } else {
+                    let slot = self.constant_slots.get(ci as usize)?;
+                    cache_event!(Views, lookup(slot.epoch == self.constant_epoch));
+                    if slot.epoch != self.constant_epoch {
+                        return None;
+                    }
+                    slot.view
+                };
+                let info = self.consts.get(view as usize)?;
+                if info.rec.is_some() || info.quot.is_some() {
+                    return None;
+                }
+                if mode != Compared::Types {
+                    // Never classify an unknown natural operator by probing it
+                    // before proof irrelevance. Only prior negative facts suffice.
+                    match self.cells.get(spine).len {
+                        1 if self.nat_ctors.is_none_or(|(_, _, succ)| ci == succ) => return None,
+                        2 if info.params.is_empty() && (info.natop != 1 || info.natpred != 1) => {
+                            return None;
+                        }
+                        _ => {}
+                    }
+                }
+                Some(CoreHead {
+                    priority: info.delta,
+                })
+            }
+            Val::Local { .. }
+            | Val::Sort(_)
+            | Val::Nat(_)
+            | Val::Arrow { .. }
+            | Val::Lam(_)
+            | Val::Pi(_)
+            | Val::LamTy(_) => Some(CoreHead { priority: None }),
+            _ => None,
+        }
+    }
+
+    /// Keep both the charge and publication order of whnf_core. They affect
+    /// graph retention even when neither value takes a reduction step.
+    #[inline(always)]
+    fn visit_core_head(&mut self, v: u32) -> R<()> {
+        let known = self.meta[v as usize].core;
+        cache_event!(CoreHeads, lookup(known != NONE));
+        if known == NONE {
+            self.enter()?;
+            self.leave();
+            self.meta[v as usize].core = v;
+        } else {
+            debug_assert_eq!(known, v);
+        }
+        Ok(())
+    }
+
+    // The caller has already forced both IDs, ruled out identity and
+    // obtained no decision from quick on these exact values.
+    fn defeq_slow(&mut self, a: u32, c: u32, mode: Compared) -> R<bool> {
         #[cfg(feature = "closure-machine")]
         if self.using_registers {
             return self.compare_heads(a, c, mode);
@@ -182,20 +253,34 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         {
             return self.same_spines(a, c);
         }
-        if self.try_recursor_congruence(a, c)? {
-            return Ok(true);
-        }
-        let a = self.whnf_core(a)?;
-        let c = self.whnf_core(c)?;
-        if a == c {
-            return Ok(true);
-        }
-        if let Some(r) = self.quick(a, c)? {
-            return Ok(r);
-        }
-        if self.proj_structs(a, c)? {
-            return Ok(true);
-        }
+        // We already forced and tried quick comparison on these exact IDs.
+        // If neither side could have changed, go directly to the first delta
+        // decision after the usual check for proof irrelevance.
+        let heads = self
+            .core_head(a, mode)
+            .and_then(|left| self.core_head(c, mode).map(|right| (left, right)));
+        cache_event!(CorePairs, lookup(heads.is_some()));
+        let (a, c) = if heads.is_some() {
+            self.visit_core_head(a)?;
+            self.visit_core_head(c)?;
+            (a, c)
+        } else {
+            if self.try_recursor_congruence(a, c)? {
+                return Ok(true);
+            }
+            let a = self.whnf_core(a)?;
+            let c = self.whnf_core(c)?;
+            if a == c {
+                return Ok(true);
+            }
+            if let Some(r) = self.quick(a, c)? {
+                return Ok(r);
+            }
+            if self.proj_structs(a, c)? {
+                return Ok(true);
+            }
+            (a, c)
+        };
         // Proof irrelevance before any unfolding.
         if mode == Compared::Terms
             && let Some(ta) = self.is_proof(a)?
@@ -204,7 +289,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             return self.defeq_types(ta, tc);
         }
         let offered = (a, c);
-        let (a, c) = match self.lazy_delta(a, c, true, mode == Compared::Types)? {
+        let (a, c) = match self.lazy_delta_from(a, c, true, mode == Compared::Types, heads)? {
             Lazy::Decided(r) => return Ok(r),
             Lazy::Stuck(a, c) => (a, c),
         };
@@ -350,7 +435,24 @@ fn rigid_type_heads_still_compare_arguments_with_their_own_proof_status() {
     let f = k.fresh_local(pred).unwrap();
     let fp = k.apply(f, p).unwrap();
     let fq = k.apply(f, q).unwrap();
+    assert_eq!(k.meta[fp as usize].core, NONE);
+    assert_eq!(k.meta[fq as usize].core, NONE);
+    // Abort on the second header. The first visit must remain visible,
+    // but a failed comparison cannot justify a future equality.
+    let saved = k.bounds;
+    let start = k.steps;
+    k.limit_total(start + 2);
+    assert!(matches!(k.defeq_types(fp, fq), Err(KErr::Abort)));
+    assert_eq!(k.steps, start + 3);
+    assert_eq!(k.depth, 0);
+    assert_eq!(k.meta[fp as usize].core, fp);
+    assert_eq!(k.meta[fq as usize].core, NONE);
+    assert!(k.pair_state(fp, fq) != PairState::Confirmed);
+    k.restore_bounds(saved);
     assert!(!k.defeq_types(fp, fq).unwrap());
+    // Negative conversion still publishes the two visited core heads.
+    assert_eq!(k.meta[fp as usize].core, fp);
+    assert_eq!(k.meta[fq as usize].core, fq);
     let family = k.push(Val::Arrow { dom: p, cod: prop }).unwrap();
     let g = k.fresh_local(family).unwrap();
     let h = k.fresh_local(family).unwrap();
@@ -384,4 +486,67 @@ fn rigid_type_heads_still_compare_arguments_with_their_own_proof_status() {
     // Distinct local heads in term mode still need proof irrelevance.
     assert!(k.defeq(x, y).unwrap());
     assert_eq!(k.depth, 0);
+}
+
+#[test]
+fn conversion_requires_a_current_view_and_known_natural_behavior() {
+    let mut b = Budget::new();
+    let names = Names::new(&mut b).unwrap();
+    let mut levels = Levels::new(&mut b).unwrap();
+    let exprs = Expressions::default();
+    let scope = Scope {
+        formation: None,
+        parameters: &[],
+        before: 0,
+        mode: Mode::Safe,
+        expression_end: exprs.len(),
+        level_end: levels.len(),
+    };
+    let env = Environment::default();
+    let mut lane = Lane::default();
+    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+    k.init().unwrap();
+    let head = k.push(Val::constant(0, 0, 0)).unwrap();
+    let x = k.fresh_local(head).unwrap();
+    let first = k.apply(head, x).unwrap();
+    let second = k.apply(first, x).unwrap();
+    k.consts.push(CInfo {
+        name: NameId::ANONYMOUS,
+        canon: 0,
+        ty: None,
+        value: None,
+        params: &[],
+        delta: Some((1, 2)),
+        rec: None,
+        ctor: None,
+        ind: None,
+        natop: 0,
+        natpred: 0,
+        selector: Selector::Other,
+        quot: None,
+    });
+    // The old slot still indexes a valid but unrelated view.
+    k.constant_slots.push(ConstantSlot {
+        name: NameId::ANONYMOUS,
+        epoch: 1,
+        view: 0,
+    });
+    k.constant_epoch = 2;
+    assert!(k.core_head(head, Compared::Types).is_none());
+    k.constant_slots[0].epoch = 2;
+    assert_eq!(
+        k.core_head(head, Compared::Types).unwrap().priority,
+        Some((1, 2))
+    );
+    // Unknown successor, binary operation or predicate must take the
+    // ordinary path. Types never reduce natural operators.
+    assert!(k.core_head(first, Compared::Terms).is_none());
+    assert!(k.core_head(second, Compared::Types).is_some());
+    assert!(k.core_head(second, Compared::NonProof).is_none());
+    k.consts[0].natop = 1;
+    assert!(k.core_head(second, Compared::Terms).is_none());
+    k.consts[0].natpred = 1;
+    assert!(k.core_head(second, Compared::Terms).is_some());
+    k.consts[0].natop = 2;
+    assert!(k.core_head(second, Compared::Terms).is_none());
 }
