@@ -96,7 +96,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                     ) = (self.vals[a as usize], self.vals[c as usize])
                         && ca == cc
                         && x.0 == 1
-                        && !cache_get!(ArgsFail, self.args_fail, &(a, c)).is_some()
+                        && cache_get!(ArgsFail, self.args_fail, &(a, c)).is_none()
                     {
                         // Outside the argument allowance: computed once per head.
                         let skip = self.absent_args(ca)?;

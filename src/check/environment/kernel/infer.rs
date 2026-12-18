@@ -187,10 +187,10 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         if let Some(t) = self.infer_cache.get(&key)
             && (t.checked() || !check)
         {
-            cache_event!(InferCache, lookup(true));
+            cache_event!(Inference, lookup(true));
             return Ok(t.id());
         }
-        cache_event!(InferCache, lookup(false));
+        cache_event!(Inference, lookup(false));
         self.infer_miss(e, env, li, check, node, key)
     }
     // Construction contract: node is the unchanged source e read by infer,
@@ -430,7 +430,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                 Ok(v) => {
                     cache_event!(AlphaTypes, lookup(true));
                     cache_map_put!(
-                        InferCache,
+                        Inference,
                         self.b,
                         &mut self.reserved,
                         &mut self.infer_cache,
@@ -474,7 +474,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             )?;
         }
         cache_map_put!(
-            InferCache,
+            Inference,
             self.b,
             &mut self.reserved,
             &mut self.infer_cache,
@@ -1150,7 +1150,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                 // A lambda already checked in this environment (DAG sharing)
                 // only needs its recorded type compared with this one.
                 let seen = self.infer_cache.get(&key).is_some_and(|t| t.checked());
-                cache_event!(InferCache, lookup(seen));
+                cache_event!(Inference, lookup(seen));
                 let w = self.whnf(ty)?;
                 if !seen
                     && matches!(
@@ -1189,7 +1189,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                         li: 0,
                     }))?;
                     cache_map_put!(
-                        InferCache,
+                        Inference,
                         self.b,
                         &mut self.reserved,
                         &mut self.infer_cache,
@@ -1729,8 +1729,8 @@ fn private_applications_check_fresh_premises_and_stop_at_flattened_joins() {
     let good = k.env_push(base, p, t).unwrap();
     let bad = k.env_push(base, p, p).unwrap();
     assert_eq!(k.infer(parent, good, 0, true).unwrap(), t);
-    assert!(k.infer_cache.get(&(parent.slot(), good, 0)).is_some());
-    assert!(k.infer_cache.get(&(child.slot(), good, 0)).is_none());
+    assert!(k.infer_cache.contains_key(&(parent.slot(), good, 0)));
+    assert!(!k.infer_cache.contains_key(&(child.slot(), good, 0)));
     // A previous successful private check gives no authority to change
     // the expected type, even in the very same environment.
     let wrong = Clo {
@@ -1758,6 +1758,6 @@ fn private_applications_check_fresh_premises_and_stop_at_flattened_joins() {
         Err(KErr::Unsupported)
     ));
     assert_eq!(k.infer(left, good, 0, true).unwrap(), t);
-    assert!(k.infer_cache.get(&(distinct.slot(), good, 0)).is_some());
+    assert!(k.infer_cache.contains_key(&(distinct.slot(), good, 0)));
     assert_eq!(k.infer(right, good, 0, true).unwrap(), t);
 }

@@ -48,11 +48,11 @@ impl Machine<'_, '_, '_, '_> {
             && t.checked()
         {
             let ty = t.id();
-            cache_event!(InferCache, lookup(true));
+            cache_event!(Inference, lookup(true));
             self.require_type(ty, expected)?;
             return Ok((ty, original));
         }
-        cache_event!(InferCache, lookup(false));
+        cache_event!(Inference, lookup(false));
         self.k.b.observe(crate::resource::Event::Inferences, 1);
         let mut compare = expected;
         let ty = match node.kind(self.k.exprs, self.k.levels, self.k.b)? {
@@ -159,7 +159,7 @@ impl Machine<'_, '_, '_, '_> {
         // Only a checked intrinsic type is published, never the expected
         // type supplied to an introduction rule.
         cache_map_put!(
-            InferCache,
+            Inference,
             self.k.b,
             &mut self.k.reserved,
             &mut self.k.infer_cache,

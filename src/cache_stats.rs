@@ -66,7 +66,7 @@ caches! {
     ConstByCanon => "const_by_canon", Entries;
     ConstType => "const_type", Entries;
     FreeValues => "free_values", Entries;
-    InferCache => "infer_cache", Entries;
+    Inference => "infer_cache", Entries;
     LargeReadNodes => "large_read_nodes", Entries;
     LargeReadTypes => "large_read_types", Entries;
     LevelEq => "level_eq", Entries;
@@ -100,7 +100,6 @@ caches! {
     Evaluation => "evaluation_memo", Bytes;
     LeafValues => "evaluated_leaves", Bytes;
     Closures => "closure_index", Bytes;
-    Bindings => "binding_index", Bytes;
     PowerComparisons => "natural_power_comparisons", Probes;
     DirectEqual => "direct_equal_values", Direct;
     FreshSpine => "uncollided_equal_spine", Probes;

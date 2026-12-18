@@ -89,9 +89,6 @@ type ValueKey = (u32, u32, u32, u32, u32);
 /// attempt. Physical slots are reused when they exist.
 struct Lossy<K: LossyKey, V> {
     slots: Vec<Option<(K::Stamp, V)>>,
-    /// Empty compatibility buffer: keep the existing owner layout and charge.
-    /// In-place growth uses only `slots`; wrap and held-capacity checks cover both.
-    spare: Vec<Option<(K::Stamp, V)>>,
     /// Logical size: zero (nothing inserted yet) or a power of two.
     size: usize,
     used: usize,
@@ -135,14 +132,6 @@ trait LossyKey: Copy + Eq {
     #[cfg(feature = "cache-stats")]
     fn cache<V>() -> crate::cache_stats::Cache;
     fn mix(&self) -> u64;
-}
-// Only the untyped env_lossy branch owns this key: its omitted ty is NONE.
-// Equality therefore matches the legacy (parent, val, NONE) domain exactly.
-// The third word preserves the tuple representation used by this table.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-struct EnvKey {
-    parent: u32,
-    val: u32,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct SequenceKey(u32);
@@ -345,7 +334,7 @@ mod probe {
         name: u32,
         result: &super::R<()>,
         steps: u64,
-        tables: [(&str, u64, u64, bool); 4],
+        tables: [(&str, u64, u64, bool); 3],
     ) {
         let site = SITE.with(|c| c.take());
         let recursor = RECURSOR.with(|c| c.replace([0; 6]));
@@ -846,7 +835,6 @@ struct Arena {
     memo: Exact,
     clo_index: Lossy<Candidate<[u32; 2]>, u32>,
     env_index: NodeIndex,
-    env_lossy: Lossy<EnvKey, u32>,
     infer_cache: Map<(u32, u32, u32), Inferred>,
     eq_ok: Lossy<(u32, u32), ()>,
     val_index: Lossy<Candidate<()>, u32>,
@@ -975,7 +963,6 @@ pub(crate) struct Kernel<'e, 'w, 'rows> {
     /// Environment nodes interned by (parent, value, type).
     /// Exact: the inference cache is keyed by environment identity.
     env_index: NodeIndex,
-    env_lossy: Lossy<EnvKey, u32>,
     // Original lambda root and its exact application, valid only in this
     // eligible attempt with the supplier's ordered universe parameters.
     probing_modular_shape: bool,
@@ -1123,7 +1110,6 @@ impl<'e, 'w, 'rows> Kernel<'e, 'w, 'rows> {
         a.locals.clear();
         for l in [
             &mut a.clo_index as &mut dyn Resettable,
-            &mut a.env_lossy,
             &mut a.eq_ok,
             &mut a.val_index,
             &mut a.cell_index,
@@ -1171,7 +1157,6 @@ impl<'e, 'w, 'rows> Kernel<'e, 'w, 'rows> {
             memo: a.memo,
             clo_index: a.clo_index,
             env_index: a.env_index,
-            env_lossy: a.env_lossy,
             body_probe: OriginalBodyProbe::Inactive,
             probing_modular_shape: false,
             equation_body: None,
@@ -1429,7 +1414,6 @@ impl<'e, 'w, 'rows> Kernel<'e, 'w, 'rows> {
         self.fast_step_limit = self
             .limit
             .min(self.charged.saturating_add(CHARGE_BLOCK - 1));
-        self.env_lossy.review();
         self.val_index.review();
         self.cell_index.review();
         self.prefix.review(self.progress, self.steps)?;
@@ -1526,7 +1510,6 @@ impl<'e, 'w, 'rows> Kernel<'e, 'w, 'rows> {
             },
             clo_index: lossy(&mut self.clo_index),
             env_index: self.env_index.retire(),
-            env_lossy: lossy(&mut self.env_lossy),
             infer_cache: map(&mut self.infer_cache),
             eq_ok: lossy(&mut self.eq_ok),
             val_index: lossy(&mut self.val_index),
@@ -2046,12 +2029,6 @@ fn attempt(
                 k.cell_index.hits,
                 k.cell_index.off,
             ),
-            (
-                "envl",
-                k.env_lossy.lookups,
-                k.env_lossy.hits,
-                k.env_lossy.off,
-            ),
         ],
     );
     k.retire_into(&mut lane.arena);
@@ -2139,7 +2116,6 @@ crate::resource::charged::charged! {
     Option<(NonZeroU32, u32)> => 8,
     Option<(CandidateStamp<()>, u32)> => 8,
     Option<((NonZeroU32, (u32, u32)), ())> => 12,
-    Option<((NonZeroU32, EnvKey), u32)> => 16,
     CInfo<'_> => 152,
     MemoSlot => 20,
 }

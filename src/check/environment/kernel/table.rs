@@ -151,17 +151,6 @@ impl Stamp<SequenceKey> for NonZeroU32 {
         SequenceKey(self.get() & !(Self::MAX_EPOCH << SEQUENCE_BITS))
     }
 }
-impl LossyKey for EnvKey {
-    type Stamp = (NonZeroU32, Self);
-    #[cfg(feature = "cache-stats")]
-    fn cache<V>() -> crate::cache_stats::Cache {
-        crate::cache_stats::Cache::Bindings
-    }
-    #[inline]
-    fn mix(&self) -> u64 {
-        hash_words([self.parent, self.val, NONE])
-    }
-}
 impl LossyKey for SequenceKey {
     type Stamp = NonZeroU32;
     #[cfg(feature = "cache-stats")]
@@ -225,7 +214,6 @@ impl<K: LossyKey, V: Copy> Default for Lossy<K, V> {
     fn default() -> Self {
         Self {
             slots: Vec::new(),
-            spare: Vec::new(),
             size: 0,
             used: 0,
             lookups: 0,
@@ -307,7 +295,6 @@ where
             // Before reusing epoch one, clear every physically held bucket.
             // This is also the old generation-wrap rule; zero is never live.
             self.slots.iter_mut().for_each(|s| *s = None);
-            self.spare.iter_mut().for_each(|s| *s = None);
             self.generation = NonZeroU32::MIN;
         }
     }
@@ -414,7 +401,7 @@ where
     }
     /// Physical capacity held for reuse.
     pub(super) fn held(&self) -> usize {
-        (self.slots.capacity() + self.spare.capacity()) * Self::SLOT
+        self.slots.capacity() * Self::SLOT
     }
 }
 
