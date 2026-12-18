@@ -2542,3 +2542,77 @@ Keep the current encoding. Even the larger instruction saving in the
 release test was only 0.014% [0.011%, 0.017%]. Neither change established
 a CPU saving. C also raised branch mispredictions by 0.43% [0.29%, 0.57%].
 These local comparisons cannot establish a full-suite effect.
+
+## How much traffic comes from the lookup itself?
+
+In the [full training trace](evidence/training-cpu.csv), five cycle
+samples landed on the vector load at `source_miss+0x26d` and 1,679
+on the following xor. The xor consumes the loaded data. Optimizing
+the xor on that evidence would be premature.
+
+On the same Intel release image, sample retired loads with
+`perf record -e mem_load_retired.l3_miss:upp` on Init and Std. Repeat
+with `l2_miss`. Use two periods per event, reversing input order.
+Check the complete report each time. In the [eight recordings](evidence/lookup-loads.csv),
+divide samples at each set of instruction addresses by all user
+samples of that event. Ranges span the two periods, with no timing
+inference from these runs.
+
+| Load inside `source_miss` | Init L2 miss share | Std L2 miss share | Init L3 miss share | Std L3 miss share |
+| --- | ---: | ---: | ---: | ---: |
+| Exact memo directory | 9.06–9.09% | 8.60–8.82% | 19.79–19.87% | 18.24–18.27% |
+| Argument sequence stamp | 2.66–2.99% | 2.33% | 6.04–6.35% | 5.24–5.32% |
+
+Match the five 32-byte loads followed by xor and the tag and vacancy
+tests in [Exact::masks](../../src/check/environment/kernel/table.rs).
+The projected binding path at `+0x26d` accounts for 52.6–55.0% of
+the directory's sampled L3 misses. The scalar load at `+0xdfb` tests
+the first word of an eight-byte slot against a key packed with a
+21-bit rotation, as in the sequence index. Offsets are specific to the
+recorded image. Some misses overlap, and removing a lookup can change
+how much evaluation must be repeated.
+
+### Can we skip just the first directory access?
+
+**Keep admitting the first result.** Limiting skipped lookups to one
+per source still allows many more allocations later in the proof.
+
+In [source_miss](../../src/check/environment/kernel/eval.rs) at `8b69f5c`
+(A), mark one of 4,096 bits per attempt before descending. Use
+the same multiplicative index as the inference admission filter, with
+a separate bitset. Mark strict and suspended requests too. Collisions
+enable ordinary caching. On a previously clear bit only, try
+`MemoProbe::Miss(None)` for a ready, non-strict argument. Keep the
+nearby cache and graph index. B allows any open argument, C requires
+a plain mask with at least three selected bindings.
+
+On Std, [B reduced memo insertions](evidence/first-source-counts.csv)
+from 12.40 million to 10.45 million. The [four paired blocks](evidence/first-source.csv)
+showed more instructions and branch misses. Use native O2, tuned
+mimalloc and automatic workers. Sum Init and Std in each block and
+take the higher peak RSS. Intervals are 95% Student limits on paired
+log ratios.
+
+| Change | Wall Δ % | CPU Δ % | Instructions Δ % | L2 fills Δ % | Branch misses Δ % | Peak RSS Δ % |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| B | -4.27 [-15.52, +8.48] | -0.20 [-1.89, +1.53] | +0.424 [+0.421, +0.426] | +1.63 [-1.79, +5.17] | +3.01 [+2.46, +3.57] | +0.56 [-2.30, +3.50] |
+| C | +0.58 [-10.66, +13.23] | +1.31 [+0.38, +2.24] | +0.268 [+0.265, +0.270] | +7.36 [+5.81, +8.94] | +2.17 [+1.98, +2.37] | +3.66 [+0.64, +6.76] |
+
+Both passed 110 kernel tests and 2,044 differential cases. Check
+all 271 Arena exports smaller than 100 MB independently. All answers
+matched. The [40 inputs with changed charges](evidence/first-source-costs.csv)
+include two different [growth events](evidence/first-source-growth.csv).
+
+* On `perf/grind-field-kernel-cancel`, B skipped 8,720 lookups.
+  Graph index misses increased by 572,073, and peak memo entries
+  rose from 1,389,615 to 1,691,827. This crosses the 1,572,864
+  threshold at three-quarter load. Managed peak grew from 239.3
+  to 314.8 MiB. C stayed at 239.3 MiB.
+* On `perf/magma-list-deep-n36`, C skipped only 675 lookups.
+  The table went from 130,495 to 132,163 peak entries. At this
+  size it grows at half load, here 131,072 entries. Managed peak
+  increased by 10.0 MiB.
+
+The diagnostic counts describe a single run per image. They show
+which growth thresholds were crossed. Other structures also changed,
+so the full peak difference cannot be assigned to the memo alone.
