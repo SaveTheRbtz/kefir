@@ -529,3 +529,56 @@ throughout the selected region. A faster table can affect some of
 these samples. Reaching the target requires cutting the cost of entire
 recursive judgments. These calculations assume the recorded workload
 and call paths stay representative.
+
+## Can the first argument be its own link?
+
+**Yes, under the 16 GiB profile.** The resulting representation used
+less resident memory on Init plus Std, but the timing still allows an
+8.2% slowdown. Keep the current layout until it wins on time too.
+
+Use the checker from `ad57628` (A) and compare three ways to avoid
+building intermediate rows. Run [four paired blocks](evidence/argument-links.csv)
+with native O2, tuned mimalloc and automatic workers on the i5-10210U.
+Use ABDC, BCAD, CDBA and DACB on each export. Sum Init and Std within
+a block and take the larger RSS peak. Changes are percentages with 95%
+Student intervals on paired log ratios.
+
+| Variant | Wall | CPU | Instructions | L2 fills | Peak RSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| B · Last binding | +5.25 [−4.30, +15.76] | +0.97 [−2.05, +4.09] | −0.37 [−0.37, −0.37] | +2.60 [+1.10, +4.12] | −2.29 [−4.87, +0.35] |
+| C · Checked call | +6.68 [−3.56, +18.01] | +4.10 [+1.20, +7.08] | +0.71 [+0.71, +0.71] | +8.72 [+5.74, +11.79] | −0.02 [−2.34, +2.35] |
+| D · Inline first argument | +3.56 [−0.88, +8.20] | +0.80 [−1.93, +3.60] | +0.52 [+0.51, +0.52] | +0.55 [−0.57, +1.69] | −2.71 [−4.90, −0.47] |
+
+[Count operations separately](evidence/argument-link-counts.csv).
+The counter builds matched each timed build's charges.
+
+* **B** keeps just the last untyped substitution in the caller until
+  a body needs its own scope. This can answer a direct lookup before
+  extending the environment. On Std it avoided 2,653,642 extensions
+  and reduced misses in the graph index from 8,025,646 to 7,443,548.
+* **C** revisits an earlier checked sequence of two to eight Pi
+  binders for the same function type. Check the function again and
+  track which previous arguments changed. A domain independent of
+  those positions can reuse its value. A checked argument also
+  requires the same subject, typed context where relevant, and
+  identical expected type. On Std, 4,383,560 of 5,194,613 domains
+  survived, but just 736,077 argument checks did.
+* **D** uses IDs starting with binary `10` to hold a first argument.
+  The storage budget leaves fewer than 2³¹ ordinary cells and fewer
+  than 2³⁰ full cells once other live allocations are included.
+  A value ID fits in the remaining 30 bits. The second compact link
+  recovers the leading bit from its length. A projection or a large
+  predecessor can still use a full cell. The 96 GiB build uses the
+  two original ranges. For a short call the lookup key includes the
+  implicit predecessor, so `f a b c` and `(f a) b c` can share the same
+  result after exact verification. On Init, 4,254,737 of 4,523,041
+  new sequences omitted their first physical cell. Managed peak
+  fell from 1,712,912,116 to 1,644,878,724 bytes. On Std it fell by
+  only 5,543,240 bytes.
+
+Each variant passed the unit tests, 2,044 differential cases, 956
+focused cases and the 271 exports under 100 MB. D also passed unit
+tests with the wider profile. [Work and peak charges](evidence/argument-link-charges.csv)
+changed on 40, 92 and 65 of those exports respectively, counting
+each variant separately. None of these screens measures full Arena
+elapsed time.
