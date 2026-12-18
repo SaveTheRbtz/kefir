@@ -2742,3 +2742,106 @@ Using the [previously fitted host load adjustment](#how-much-could-competing-pro
 without refitting gives +1.02% [0.43%, 1.60%] elapsed and +1.07%
 [0.56%, 1.58%] CPU. This sensitivity estimate assumes the earlier
 relationship still holds, with no allowance for slope uncertainty.
+
+## Why did the domain cache increase code traffic?
+
+Keep the two inputs from the [domain test](#did-the-branch-saving-survive-pgo)
+and change only whether the compiler may inline
+[infer_application](../../src/check/environment/kernel/infer.rs).
+Apply `#[inline(never)]` to A to get E and to B to get F. This
+controls for the effect of the attribute on the original implementation.
+Each release passed the kernel tests and matched all 2,044 differential
+cases, including charges, against its own parent.
+
+[Compare symbol sizes and calls](evidence/inference-text.csv) with
+`nm -SC` and `objdump -dC` on the measured executables. Count direct calls
+to `infer_application` in the first two functions. These are static
+counts. An absent symbol can mean its code is in a caller.
+
+| Image | check_private (bytes) | infer_miss (bytes) | infer_application (bytes) | Calls |
+| --- | ---: | ---: | ---: | ---: |
+| A · control | 812 | 59,904 | 17,786 | 4 |
+| B · cache | 66,212 | 112,145 | 21,237 | 1 |
+| E · separate call | 812 | 59,904 | 17,786 | 4 |
+| F · both | 816 | 59,950 | 84,818 | 4 |
+
+The two callers nearly returned to their original sizes. Much of the
+code moved into the callee. In a [new four-block release test](evidence/inference-calls.csv),
+the effect of adding the cache on code-read misses fell from +18.57%
+to +7.11%. Within each block divide F/E by B/A. The paired change
+in this ratio was −9.67% [−11.77%, −7.51%]. The change in the
+instruction ratio was +0.261% [0.258%, 0.264%]. The intervention
+explains part of the traffic and gives no clear CPU saving.
+
+Each row below compares Init and Std together. Use the higher RSS
+peak. Code reads count `l2_rqsts.code_rd_miss`. Report percent changes
+and 95% Student limits on paired log ratios.
+
+| Change | Wall | CPU | Instructions | L2 fills | Code reads missing L2 | Branch misses | Peak RSS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| A → B | +3.05 [-7.49, +14.80] | +1.52 [-0.97, +4.07] | -0.011 [-0.015, -0.006] | +8.20 [+6.70, +9.72] | +18.57 [+15.53, +21.69] | +0.85 [+0.62, +1.08] | +1.81 [-2.32, +6.12] |
+| A → E | -0.82 [-3.45, +1.88] | -0.22 [-0.82, +0.38] | +0.002 [+0.000, +0.003] | +0.58 [-0.16, +1.33] | +2.46 [+0.52, +4.44] | +0.04 [-0.03, +0.11] | +0.65 [-1.12, +2.46] |
+| B → F | -1.29 [-11.91, +10.60] | -0.95 [-3.32, +1.47] | +0.263 [+0.260, +0.265] | -2.41 [-3.11, -1.70] | -7.44 [-9.38, -5.47] | -1.91 [-2.21, -1.61] | -1.59 [-7.08, +4.23] |
+| E → F | +2.56 [-3.86, +9.41] | +0.77 [-1.29, +2.88] | +0.250 [+0.246, +0.255] | +4.98 [+4.46, +5.50] | +7.11 [+6.20, +8.02] | -1.11 [-1.32, -0.91] | -0.46 [-3.44, +2.62] |
+
+### Can all three kinds of inference miss use one call?
+
+G chooses which judgment to stage before inference. Open checks
+retain the original depth, closed checks retain the parameter slice,
+and all other checks skip publication. Call `infer_miss_body` once.
+On success, use the original work thresholds and check that the open
+scope is still active before publication. H adds E's restriction on
+inlining application inference to G. I starts from A and keeps only
+`infer_miss_body` out of line. All three matched A on the 2,044
+differential cases, including charges.
+
+In [four initial pairs](evidence/inference-shared.csv) G cut
+instructions by 0.257% [0.254%, 0.260%] and increased CPU time by
+1.08% [0.36%, 1.81%]. In its machine code, application inference
+had moved into the callers. Although the source now had one common
+call, `check_private` occupied 13,356 bytes and `infer_miss` 74,428.
+H restored a separate application routine and reduced the two
+callers to 812 and 57,259 bytes.
+
+[Repeat with all three alternatives](evidence/inference-scopes.csv),
+running each once in each position. H gave up the instruction saving.
+I added both instructions and misses. Keep the current implementation.
+
+| Change | Wall | CPU | Instructions | L2 fills | Code reads missing L2 | Branch misses | Peak RSS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| A → G | +2.26 [-8.76, +14.61] | +0.67 [-2.27, +3.70] | -0.255 [-0.259, -0.250] | +2.05 [+0.28, +3.85] | +4.93 [+1.37, +8.61] | +1.41 [+1.16, +1.67] | -1.71 [-3.38, -0.01] |
+| A → H | +1.20 [-5.07, +7.89] | +0.77 [-2.62, +4.27] | +0.130 [+0.126, +0.134] | +0.68 [-0.17, +1.55] | -0.34 [-2.73, +2.11] | +0.72 [+0.64, +0.80] | -0.64 [-3.99, +2.82] |
+| A → I | +2.12 [-1.65, +6.03] | +1.75 [+0.53, +2.99] | +0.089 [+0.086, +0.093] | +6.85 [+5.24, +8.48] | +17.82 [+15.42, +20.28] | +1.75 [+1.62, +1.88] | -1.13 [-3.24, +1.02] |
+| G → H | -1.03 [-11.68, +10.90] | +0.10 [-2.85, +3.13] | +0.386 [+0.381, +0.391] | -1.34 [-2.37, -0.29] | -5.02 [-7.61, -2.36] | -0.68 [-0.99, -0.37] | +1.08 [-1.75, +4.00] |
+
+### Where did the work move in the full checker?
+
+Compare [one Proofiler recording per build](evidence/inference-workers.csv)
+using the [same attribution and exit bounds](#where-did-the-training-change-leave-the-gaps).
+Use A's earlier recording. B's is a fresh run of the release image
+with the same 278 answers and charges as its timing runs.
+
+| Worker CPU attributed to | A (s) | B (s) |
+| --- | ---: | ---: |
+| `infer_application` | 110.2 | 26.0 |
+| `infer_miss` | 24.7 | 78.8 |
+| `check_private` | 1.4 | 39.9 |
+| **Three functions together** | **136.3** | **144.7** |
+| `source_miss` | 201.7 | 202.9 |
+| All worker code | 804.4 | 811.4 |
+
+Reading the callee alone would suggest an 84-second CPU saving.
+Inline copies are charged to the caller. The three functions together
+accounted for more worker CPU time in B.
+
+Across the four physical cores, checker utilization during Mathlib's
+worker phase ranged from 88.0–93.7% in A and 96.1–98.2% in B. The gap
+with work ready fell from 77.8 to 45.3 CPU-seconds, while other
+activity on the host fell from 87.2 to 54.3 CPU-seconds. The traces
+cannot isolate a scheduling gain. The opening shortfall before the
+first worker team remained 37.9 and 37.1 CPU-seconds respectively.
+
+At A's measured mean of 894.86 CPU-seconds, eliminating all idle time
+on eight logical CPUs would still take 111.86 seconds. A minute leaves
+480 CPU-seconds. Even making the three inference functions free at
+their sampled cost would cover only about a third of that gap.
