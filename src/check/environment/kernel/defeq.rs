@@ -34,6 +34,26 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         Ok(())
     }
 
+    // Only a pair of forced values can own a direct receipt. A forced
+    // value never becomes a suspension again. Its ordinary identity and
+    // the completed yes answer survive the same graph transitions.
+    #[inline(always)]
+    fn pair_state(&self, a: u32, c: u32) -> PairState {
+        let state = self.meta[a.max(c) as usize].pair(a.min(c));
+        cache_event!(DirectEqual, lookup(state == PairState::Confirmed));
+        state
+    }
+
+    #[inline(always)]
+    fn remember_forced(&mut self, key: (u32, u32)) -> R<()> {
+        debug_assert!(key.0 < key.1);
+        if self.meta[key.1 as usize].record_pair(key.0) {
+            cache_event!(DirectEqual, admit(0, self.meta.len(), 0));
+            return Ok(());
+        }
+        self.eq_ok.insert(key, (), self.b, &mut self.reserved)
+    }
+
     pub(super) fn defeq(&mut self, a: u32, c: u32) -> R<bool> {
         self.defeq_with(a, c, Compared::Terms)
     }
@@ -82,6 +102,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                 // Keep useful forced-pair entries: early congruence may fill
                 // a vacant bucket, but must not displace an existing fact.
                 if self.eq_ok.bucket_vacant(&key) {
+                    self.meta[key.1 as usize].delayed_spill(key.0);
                     self.eq_ok.insert(key, (), self.b, &mut self.reserved)?;
                 }
                 return Ok(true);
@@ -110,18 +131,24 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             return Ok(true);
         }
         let key = if a < c { (a, c) } else { (c, a) };
-        if self.eq_ok.contains(&key) {
+        // If neither argument forwarded, neither force could have
+        // changed this owner's state. A fresh representable forced
+        // pair has never overflowed. Delayed pairs were checked above.
+        let state = self.pair_state(a, c);
+        cache_event!(FreshEqual, lookup(state == PairState::Fresh));
+        if state == PairState::Confirmed || (state == PairState::Spill && self.eq_ok.contains(&key))
+        {
             return Ok(true);
         }
         if let Some(r) = self.quick(a, c)? {
             if r {
-                self.eq_ok.insert(key, (), self.b, &mut self.reserved)?;
+                self.remember_forced(key)?;
             }
             return Ok(r);
         }
         let r = self.defeq_slow(a, c, mode)?;
         if r {
-            self.eq_ok.insert(key, (), self.b, &mut self.reserved)?;
+            self.remember_forced(key)?;
         }
         Ok(r)
     }
@@ -201,7 +228,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         // reuse them below without an extra level of conversion.
         if matches!(self.vals[a as usize], Val::Proj { .. })
             && matches!(self.vals[c as usize], Val::Proj { .. })
-            && (self.meta[a as usize].whnf == NONE || self.meta[c as usize].whnf == NONE)
+            && (self.meta[a as usize].head() == NONE || self.meta[c as usize].head() == NONE)
             && let Some(wa) = self.expose_stuck_projection(a)?
             && let Some(wc) = self.expose_stuck_projection(c)?
         {
@@ -304,6 +331,7 @@ fn rigid_type_heads_still_compare_arguments_with_their_own_proof_status() {
     let env = Environment::default();
     let mut lane = Lane::default();
     let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+    k.levels.start_graph().unwrap();
     k.init().unwrap();
     let prop = k.push(Val::Sort(LevelId::ZERO)).unwrap();
     let p = k.fresh_local(prop).unwrap();
@@ -330,6 +358,28 @@ fn rigid_type_heads_still_compare_arguments_with_their_own_proof_status() {
     let gy = k.apply(g, y).unwrap();
     let hx = k.apply(h, x).unwrap();
     assert!(k.defeq_types(gx, gy).unwrap());
+    assert!(k.pair_state(gx, gy) == PairState::Confirmed);
+
+    // The comparison belongs to the graph, even across kernel instances.
+    let mut keep = Retention::default();
+    keep.stores_for_attempt().0.capture(&mut k).unwrap();
+    drop(k);
+    levels.end_graph(&mut b).unwrap();
+    keep.publish();
+    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+    k.levels.start_graph().unwrap();
+    assert!(keep.stores_for_attempt().0.restore(&mut k).unwrap());
+    assert!(k.pair_state(gy, gx) == PairState::Confirmed);
+    assert!(k.defeq(gy, gx).unwrap());
+    assert!(!k.defeq_types(gy, hx).unwrap());
+
+    // A genuine weak head can replace the comparison stored beside gy.
+    // Only the same two values can recover the equality on the next check.
+    assert!(k.defeq_types(gy, gx).unwrap());
+    assert_eq!(k.whnf(gy).unwrap(), gy);
+    assert!(k.pair_state(gx, gy) == PairState::Spill);
+    assert!(k.defeq_types(gy, gx).unwrap());
+    assert!(!k.defeq_types(gy, hx).unwrap());
     assert!(!k.defeq_types(gx, hx).unwrap());
     // Distinct local heads in term mode still need proof irrelevance.
     assert!(k.defeq(x, y).unwrap());

@@ -234,7 +234,13 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         let mut typed = true;
         for i in positions {
             let (x, y) = (xs[i], ys[i]);
-            if self.eq_ok.contains(&(x.min(y), x.max(y))) {
+            // Representable delayed and forced spills alike mark
+            // this owner before entering the fallback table.
+            let state = self.pair_state(x, y);
+            cache_event!(FreshSpine, lookup(state == PairState::Fresh));
+            if state == PairState::Confirmed
+                || (state == PairState::Spill && self.eq_ok.contains(&(x.min(y), x.max(y))))
+            {
                 continue;
             }
             let mut not_proof = false;

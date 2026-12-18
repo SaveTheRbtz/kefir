@@ -348,7 +348,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         }
         self.vals.push(v);
         self.meta.push(Meta {
-            whnf: NONE,
+            head_or_peer: NONE,
             core: NONE,
         });
         Ok(id)

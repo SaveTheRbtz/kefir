@@ -58,7 +58,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         if !matches!(
             self.vals[w as usize],
             Val::Delayed { .. } | Val::Await { .. }
-        ) && self.meta[w as usize].whnf != NONE
+        ) && self.meta[w as usize].head() != NONE
         {
             return Ok(true);
         }
@@ -428,7 +428,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                 // Reuse an ordinary constructor before allocating eta fields;
                 // a miss requests no new normalization and proves nothing.
                 for cached in [
-                    self.meta[original as usize].whnf,
+                    self.meta[original as usize].head(),
                     self.meta[original as usize].core,
                 ] {
                     if cached != NONE {
@@ -454,7 +454,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             // Completed results for these exact graph values only: a miss
             // requests no normalization and proves nothing.
             for cached in [
-                self.meta[original as usize].whnf,
+                self.meta[original as usize].head(),
                 self.meta[original as usize].core,
             ] {
                 if ctor.is_none() && cached != NONE {

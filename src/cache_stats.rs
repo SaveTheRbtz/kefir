@@ -100,6 +100,9 @@ caches! {
     Closures => "closure_index", Bytes;
     Bindings => "binding_index", Bytes;
     PowerComparisons => "natural_power_comparisons", Probes;
+    DirectEqual => "direct_equal_values", Direct;
+    FreshSpine => "uncollided_equal_spine", Probes;
+    FreshEqual => "uncollided_equal_values", Probes;
     Equality => "value_equality", Bytes;
     Values => "value_index", Bytes;
     Cells => "cell_index", Bytes;

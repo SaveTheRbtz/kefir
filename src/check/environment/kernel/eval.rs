@@ -1044,7 +1044,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     }
     pub(super) fn whnf(&mut self, v: u32) -> R<u32> {
         let v = self.force(v)?;
-        let cached = self.meta[v as usize].whnf;
+        let cached = self.meta[v as usize].head();
         cache_event!(WeakHeads, lookup(cached != NONE));
         if cached != NONE {
             return Ok(cached);
@@ -1075,7 +1075,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                         _ => break cur,
                     }
                 };
-                let cached = self.meta[cur as usize].whnf;
+                let cached = self.meta[cur as usize].head();
                 cache_event!(WeakHeads, lookup(cached != NONE));
                 if cached != NONE {
                     break cached;
@@ -1089,13 +1089,13 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                     return Err(ResourceError::Invariant.into());
                 };
                 first = delta;
-                self.meta[first as usize].whnf = result;
+                self.meta[first as usize].publish_head(result);
             }
             Ok(result)
         })();
         self.leave();
         let r = r?;
-        self.meta[v as usize].whnf = r;
+        self.meta[v as usize].publish_head(r);
         Ok(r)
     }
     /// Applying a projection of a bound variable substitutes exactly one
@@ -1275,14 +1275,28 @@ mod tests {
                 .unwrap();
             root
         });
+        // An aborted probe must leave every cached comparison intact.
+        for v in chain {
+            assert!(k.meta[v as usize].record_pair(head));
+        }
         let saved = k.bounds;
         k.limit_total(k.steps + 8);
         assert!(k.whnf(root).is_err());
-        assert!(chain.iter().all(|&v| k.meta[v as usize].whnf == NONE));
+        assert!(chain.iter().all(|&v| k.meta[v as usize].head() == NONE));
+        assert!(
+            chain
+                .iter()
+                .all(|&v| k.meta[v as usize].pair(head) == PairState::Confirmed)
+        );
         assert_eq!(k.depth, 0);
         k.restore_bounds(saved);
 
         assert_eq!(k.whnf(root).unwrap(), head);
+        assert!(
+            chain
+                .iter()
+                .all(|&v| k.meta[v as usize].pair(head) == PairState::Spill)
+        );
         let steps = k.steps;
         for v in chain.into_iter().rev() {
             assert_eq!(k.whnf(v).unwrap(), head);
@@ -1376,7 +1390,7 @@ mod tests {
             assert_eq!(k.depth, MAX_DEPTH);
             assert!(matches!(k.vals[v as usize], Val::Delayed { .. }));
             assert_eq!(
-                (k.meta[v as usize].core, k.meta[v as usize].whnf),
+                (k.meta[v as usize].core, k.meta[v as usize].head()),
                 (NONE, NONE)
             );
 

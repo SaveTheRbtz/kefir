@@ -393,8 +393,154 @@ struct Clo {
 /// Per-value caches for weak head normal form and its delta-free form.
 #[derive(Clone, Copy)]
 struct Meta {
-    whnf: u32,
+    head_or_peer: u32,
     core: u32,
+}
+
+// Issued IDs are ordered within one value graph. For a confirmed pair
+// use the newer endpoint as the owner and store the older ID verbatim.
+// An edge only proves this pair, never an equality through a common peer.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PairState {
+    Confirmed,
+    Fresh,
+    Spill,
+}
+
+impl Meta {
+    // Each value charges Val and Meta, hence its ID is below UNTYPED.
+    // The code for peer p is !(2 * (p + 1)) before any collision,
+    // one smaller after a collision. NONE - 1 indicates a delayed
+    // spill without a forced witness. Neither sentinel names a peer.
+    // On the larger profile peers outside this range still use the hash.
+    const PEER_END: u32 = (!EnvNode::UNTYPED).saturating_sub(1) / 2;
+
+    #[inline(always)]
+    fn head(self) -> u32 {
+        if self.head_or_peer < EnvNode::UNTYPED {
+            self.head_or_peer
+        } else {
+            NONE
+        }
+    }
+
+    // A genuine normal form always wins. A replaced witness may be
+    // recomputed, just like one evicted from the pair table. The word
+    // can never become vacant again in the lifetime of this graph.
+    #[inline(always)]
+    fn publish_head(&mut self, result: u32) {
+        debug_assert!(result < EnvNode::UNTYPED);
+        #[cfg(feature = "cache-stats")]
+        if self.head_or_peer >= EnvNode::UNTYPED && self.head_or_peer < NONE - 1 {
+            crate::cache_stats::Cache::DirectEqual.evict();
+        }
+        self.head_or_peer = result;
+    }
+
+    #[inline(always)]
+    fn pair(self, older: u32) -> PairState {
+        let word = self.head_or_peer;
+        if older < Self::PEER_END && word >= EnvNode::UNTYPED {
+            if !word >> 1 == older + 1 {
+                return PairState::Confirmed;
+            }
+            if word & 1 != 0 {
+                return PairState::Fresh;
+            }
+        }
+        PairState::Spill
+    }
+
+    // Mark overflow before inserting into the pair table. A failed
+    // insert can leave the owner pessimistic, never optimistic.
+    #[inline(always)]
+    fn delayed_spill(&mut self, older: u32) {
+        if older < Self::PEER_END && self.head_or_peer >= EnvNode::UNTYPED {
+            // Collision bit follows this owner through any later
+            // publication. An unrepresentable peer always probes.
+            self.head_or_peer &= !1;
+        }
+    }
+
+    #[inline(always)]
+    fn record_pair(&mut self, older: u32) -> bool {
+        let word = self.head_or_peer;
+        if older < Self::PEER_END && word >= EnvNode::UNTYPED {
+            if word >= NONE - 1 {
+                // Retain the possible delayed spill in bit zero.
+                self.head_or_peer = word - ((older + 1) << 1);
+                return true;
+            }
+            if !word >> 1 == older + 1 {
+                return true;
+            }
+            self.head_or_peer = word & !1;
+        }
+        false
+    }
+}
+
+#[test]
+fn a_comparison_has_one_direct_peer_and_no_transitive_authority() {
+    if Meta::PEER_END < 3 {
+        return;
+    }
+    let mut m = Meta {
+        head_or_peer: NONE,
+        core: NONE,
+    };
+    assert!(m.pair(0) == PairState::Fresh);
+    assert!(m.record_pair(0));
+    assert!(m.pair(0) == PairState::Confirmed);
+    assert!(m.pair(1) == PairState::Fresh);
+    assert_eq!(m.head(), NONE);
+    assert!(!m.record_pair(1));
+    assert!(m.pair(1) == PairState::Spill);
+    assert!(m.pair(0) == PairState::Confirmed);
+    assert!(m.record_pair(0));
+    assert!(m.pair(2) == PairState::Spill);
+    let mut pending = Meta {
+        head_or_peer: NONE,
+        core: NONE,
+    };
+    pending.delayed_spill(0);
+    assert!(pending.pair(0) == PairState::Spill);
+    assert!(pending.pair(1) == PairState::Spill);
+    assert_eq!(pending.head(), NONE);
+    assert!(pending.record_pair(1));
+    assert!(pending.pair(0) == PairState::Spill);
+    assert!(pending.pair(1) == PairState::Confirmed);
+    pending.delayed_spill(2);
+    assert!(pending.pair(1) == PairState::Confirmed);
+    assert!(pending.pair(2) == PairState::Spill);
+    pending.publish_head(1);
+    pending.delayed_spill(0);
+    assert_eq!(pending.head(), 1);
+    m.publish_head(0);
+    assert_eq!(m.head(), 0);
+    assert!(!m.record_pair(0));
+    assert!(m.pair(0) == PairState::Spill);
+    m.publish_head(EnvNode::UNTYPED - 1);
+    assert_eq!(m.head(), EnvNode::UNTYPED - 1);
+    assert!(m.pair(Meta::PEER_END - 1) == PairState::Spill);
+    let top = Meta::PEER_END - 1;
+    m.head_or_peer = NONE;
+    assert!(m.record_pair(top));
+    assert_eq!(m.head(), NONE);
+    assert!(m.pair(top) == PairState::Confirmed);
+    assert!(!m.record_pair(1));
+    assert_eq!(m.head(), NONE);
+    assert!(m.pair(top) == PairState::Confirmed);
+    assert!(m.pair(Meta::PEER_END) == PairState::Spill);
+    assert!(!m.record_pair(Meta::PEER_END));
+    // Sharing one endpoint must never prove equality of a different pair.
+    let mut n = Meta {
+        head_or_peer: NONE,
+        core: NONE,
+    };
+    assert!(n.record_pair(top));
+    assert!(n.pair(1) == PairState::Fresh);
+    assert!(m.pair(1) == PairState::Spill);
 }
 
 // Completed intrinsic types indexed by exact value ID.
