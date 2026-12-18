@@ -375,3 +375,66 @@ The paired time difference was +1.47 s [−7.63, +10.58]. All eight runs matched
 The local peak saving reversed on the full suite. Mathlib was resident at [every combined peak](evidence/dispatch-peaks.csv). It overlapped with Con Leche or Cedar in A and with Euler or Cedar in B. [Mathlib’s own sampled peak](evidence/dispatch-resident.csv) rose by 6.77% [1.94%, 11.82%] while its maximum managed charge **fell** from 5,894,688,402 to 5,818,851,046 bytes. The aggregate median rose 12.05% [6.99%, 17.35%].
 
 Keep the existing dispatch. Starting sooner was possible, but it increased instructions, L2 fills and peak RSS. The next scheduler needs enough independent work to cover a measured interval of low demand without holding up the decoder. Measure the gap between successive teams and the time to the last team along with the time to the first.
+
+## What if an idle reader starts a third large export?
+
+[Proofiler](https://github.com/SaveTheRbtz/kefir-proofiler) found a
+39.75 CPU-second shortfall before the first proof team on the compact
+worker. Could another reader keep workers busy during that interval
+without holding up Mathlib?
+
+A uses [the ordinary runner](arena.py) with two foreground readers and
+six background lanes on eight logical CPUs. In B move one additional
+large export to the front of the background queue. Choose the largest
+remaining one up to a worker's share of the smaller foreground input,
+`size[1] × foreground_jobs / cpus`. This selects Std here. Only change
+the queues when there are two foreground readers and at least one
+background lane. Use the existing Linux idle scheduling policy, all
+available CPUs and the same optimized `2753175` checker in both arms.
+
+| [One trace per schedule](evidence/idle-phases.csv) | A | B |
+| --- | ---: | ---: |
+| First proof team starts (s) | 11.33 | 3.80 |
+| Mathlib proof team starts (s) | 34.73 | 38.90 |
+| Too few running or ready checker threads (CPU-s) | 66.99 | 45.13 |
+| CPU time outside the checker despite ready work (CPU-s) | 28.50 | 49.62 |
+| Other host activity (CPU-s) | 38.18 | 58.54 |
+| Elapsed (s) | 126.23 | 127.37 |
+
+These traces diagnose scheduling. Bounds on missing exits move each
+gap by less than 0.005 CPU-seconds. The two kinds of gaps partition
+time outside the checker. Other host activity overlaps those gaps.
+A shorter initial gap can coexist with a later start for Mathlib.
+In B the first team finished at 11.25 s. The next one started at 14.12 s,
+leaving a new shortfall of 17.23 CPU-seconds.
+
+[Four paired blocks](evidence/idle-reader.csv) without tracing used
+the same native O3, synthetic PGO and fat LTO build on the i5-10210U.
+Each run checked 278 fresh exports with 162 accepts, 116 rejections and
+identical work and managed peak charges per export. Per-export times
+include the effects of concurrent work. The RSS sampler targeted 100 ms between samples. The longest interval
+was 121 ms. Std uses the highest observed process high-water mark.
+Intervals use 95% Student estimates for means and paired log ratios.
+
+| Metric | Control | Experiment | Change, % [95% CI] |
+| --- | ---: | ---: | ---: |
+| Elapsed (s) | 130.384 ± 7.896 | 129.739 ± 8.081 | -0.50 [-6.68, +6.09] |
+| CPU (s) | 908.883 ± 7.725 | 920.551 ± 7.665 | +1.28 [+0.78, +1.79] |
+| Instructions (G) | 1443.064 ± 0.007 | 1443.064 ± 0.007 | 0.0000 [-0.0007, +0.0006] |
+| L2 fills (G) | 49.826 ± 0.241 | 50.070 ± 0.406 | +0.49 [-0.32, +1.31] |
+| Mispredictions (G) | 11.745 ± 0.026 | 11.759 ± 0.012 | +0.12 [-0.18, +0.42] |
+| Peak RSS (GiB) | 8.209 ± 0.249 | 8.308 ± 0.386 | +1.19 [-3.19, +5.77] |
+| Median RSS (GiB) | 5.401 ± 0.153 | 5.479 ± 0.173 | +1.46 [-2.92, +6.03] |
+| Std (s) | 10.985 ± 1.825 | 14.590 ± 3.151 | +32.51 [+11.96, +56.83] |
+| Std start (s) | 115.175 ± 7.816 | 0.002 ± 0.001 | — |
+| Std peak RSS (GiB) | 2.234 ± 0.128 | 2.144 ± 0.054 | -3.96 [-10.79, +3.38] |
+| CSLib (s) | 35.127 ± 3.025 | 38.637 ± 3.983 | +9.94 [+2.95, +17.40] |
+| Mathlib (s) | 126.021 ± 7.671 | 129.397 ± 8.070 | +2.68 [-2.74, +8.39] |
+| Other CPU (s) | 80.417 ± 60.740 | 82.644 ± 61.679 | +0.61 [-69.49, +231.81] |
+| Host memory traffic (GiB) | 1374.060 ± 104.536 | 1376.075 ± 96.290 | +0.16 [-7.48, +8.43] |
+
+Keep the current queue policy. Std started about 115 seconds earlier and
+took longer to run, as did CSLib. Aggregate checker CPU time increased
+1.28% [0.78%, 1.79%]. The wall-time interval still allows effects in both
+directions. In a scheduling trial, measure time to the **last** large
+team's completion along with the size of the initial gap.
