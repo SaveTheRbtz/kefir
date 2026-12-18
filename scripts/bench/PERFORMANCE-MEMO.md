@@ -1598,3 +1598,82 @@ rows set four of the eight highs in A and **all eight** in B. This
 identifies the allocation at the peak. The rest of the live graph also
 changed, so removing one reservation would not explain the entire
 difference. Test the same growth change under both admission policies.
+
+## Does reserving fewer rows save physical memory?
+
+**A smaller budget charge and a smaller resident set are different results.**
+In A (`ff19e6a`), doubling the first dense directory keeps 1,572,864 rows
+and immediately reserves as many more. B packs four displaced row IDs
+into a spare key during migration. Reserve 393,216 additional rows, enough
+even if every old key moves. Only replace this overflow vector when it fills.
+This defers 22.5 MiB per table. The growth limit adds eight bytes per saved graph.
+
+Keep the retention allowance for the deferred rows. This matters because
+the checker uses projected space to decide which graphs to save.
+[Six CSLib checks](evidence/memo-overflow-cslib.csv) varied admission
+(usual or skip covered children) and growth (normal, staged, staged with
+allowance). Under usual admission, staging alone **raised** the managed
+peak from 4,126,502,764 to 4,143,179,180 bytes. Including the allowance
+lowered it to 3,959,297,356. Only that version restored the original
+work count under both policies. These are deterministic charges from
+separate diagnostic builds.
+
+[Four fresh pairs](evidence/memo-overflow-arena.csv) ran AB, BA, BA, AB
+on Intel with native O3, synthetic PGO, fat LTO, automatic workers and
+mimalloc. Every pass matched 162 accepts, 116 rejects and all 278 work
+counts. [Managed peaks](evidence/memo-overflow-charges.csv) fell on ten
+exports, including 180 MiB rounded on Mathlib. They rose by 8 or 64 bytes
+on 35. Peak RSS samples the sum of processes every 100 ms on Arena and
+uses the process high-water mark on each local check. Sum the local times
+and counts and take the larger peak. Changes use 95% Student intervals
+on paired log ratios.
+
+| Change from A (%) | Wall time | User instructions | Peak RSS |
+| --- | ---: | ---: | ---: |
+| Init + Std | +0.02 [−8.90, +9.81] | +0.133 [+0.130, +0.136] | −2.26 [−5.39, +0.97] |
+| Arena | −1.25 [−7.95, +5.93] | +0.158 [+0.157, +0.159] | −0.62 [−6.51, +5.65] |
+
+Mean Arena times were 130.74 ± 6.02 and 129.09 ± 5.24 seconds.
+The reduction in managed capacity is repeatable. The observed elapsed
+and resident changes could still be noise. The extra 2.29 billion
+instructions motivate testing the SIMD scan on a full pass.
+
+[Proofiler](evidence/memo-overflow-waves.csv) recorded 66.45 and
+67.13 CPU-seconds with too few running or ready threads. The largest
+worker symbol, `source_miss`, still accounted for about 205 sampled
+CPU-seconds in each capture. These are two single traces. [Std counters](evidence/memo-overflow-slots.csv)
+also give little evidence that growth altered instruction delivery.
+The front end left 33.54 ± 0.45% and 33.71 ± 0.33% of slots unused.
+Divide undelivered micro-ops by twice the sum of thread-any cycles on
+this four-wide SMT2 processor. The 95% intervals are for the mean of four runs
+per build, using host-wide counters that include other processes.
+
+### Which code belongs in the lookup loop?
+
+[Local comparisons](evidence/memo-overflow-local.csv) use four blocks
+each. `local` and `release` use the production recipe. Other series use
+native O2 with 24 codegen units, without PGO or LTO. Each candidate
+matched 2,044 generated controls. The intervals describe repeat runs of
+each image and do not correct for selecting among variants.
+
+* `prefetch` hints operand rows during flattening, before a miss, both,
+  or the next short lookup. Also try delaying neutral theorem applications
+  and packing three or four bindings into exact keys.
+* `rows` compares B with a length check instead of a saved limit,
+  packing only on the first dense split and borrowing a theorem's
+  judgment to check the preceding proposition. The last option required
+  a completed original judgment. **None** of 1,173,071 probes on Init
+  met all the conditions in a counter build. Retain the guard.
+* `stores` avoids initializing the upper directory twice by appending
+  complete groups or writing directly into spare capacity.
+* `lookup` tests AVX2 sign masks to find displaced entries, then sharing
+  probe code between exact and environment keys. Try the short cases,
+  then all initial probes, with and without testing full equality first.
+  `cold_wide` moves only the large or irregular inputs out of line.
+
+The screening build favored moving the wide cases out of line on Init
+by 0.074% [0.070%, 0.077%] in user instructions. With PGO it **added**
+0.336% [0.331%, 0.341%] on the same input. Keep them together.
+With B and the AVX2 mask, Init + Std instructions changed by
+−0.041% [−0.043%, −0.040%] and elapsed time by +2.44% [−7.00%, +12.83%].
+This does not establish a shorter check.
