@@ -1677,3 +1677,160 @@ by 0.074% [0.070%, 0.077%] in user instructions. With PGO it **added**
 With B and the AVX2 mask, Init + Std instructions changed by
 −0.041% [−0.043%, −0.040%] and elapsed time by +2.44% [−7.00%, +12.83%].
 This does not establish a shorter check.
+
+## How much space does a cached reduction need?
+
+A worker used to append a 20-byte value and two four-byte answers to
+separate vectors. One answer is the full weak head or an exact equality
+witness. The other is the result before unfolding definitions. If this
+second result is the owner, we only need a flag. A different result comes
+from a projection, recursor or quotient eliminator. A projection has a
+spare word. Recursors and quotient eliminators cannot also unfold ordinary
+definitions, so they can use that cache word with a separate tag. The
+interner still compares only the original term.
+
+At 16 GiB, even spending the entire managed budget on 24-byte rows cannot
+produce a value ID of 2³⁰ − 1. This leaves two status bits and an empty
+sentinel. Select the layout at compile time. At **24 GiB** that sentinel
+could be an ID, so use a separate word there and at 96 GiB. These profiles
+use a single 28-byte row. No saving in GRH row width follows from this
+change. Keep the old per-row allowance when deciding how much graph to
+retain. Charge the actual layout to the resource budget.
+
+### What else changes when a worker gets smaller?
+
+Dropping the unused binding table and spare vectors removes **184 bytes**
+from the worker snapshot. The binding index in use still checks every key
+against the graph. The smaller header shifts the decision at the 512 MiB
+handoff limit. On CSLib, compute the old and new decisions on the same
+sequence of original graphs. [At 38 handoffs](evidence/value-handoffs.csv)
+the new estimate would keep an index instead of discarding it. At one more,
+both would discard an index but choose different ones. These are alternative
+decisions on one trajectory. Later graphs can change after the first choice.
+
+[Run a separate control](evidence/value-header.csv) with the smaller worker
+and change only the estimate back. The extra 2,234 work units on CSLib
+disappear. The peak charge stays 1,472 bytes below the original. This
+isolates a cause on CSLib. It does not explain the change on Mathlib.
+
+### What changed on all 278 checks?
+
+Two independent comparisons use the Intel i5-10210U, automatic proof
+workers, native O3, synthetic PGO, fat LTO and mimalloc. Each has four
+order-balanced blocks. Each run checks all 278 exports in fresh processes.
+The control in each is `ff19e6a`. Sum the Init and Std times and counters
+in each block and take the larger peak. For Arena sample aggregate RSS
+every 100 ms. The peak can miss short spikes. Use the paired log ratios
+within each comparison for the 95% Student intervals, without adjustment
+for screening multiple designs.
+
+[Table experiment](evidence/value-staging.csv) B removes unused tables.
+C adds staged overflow and AVX2 migration to B. [Value experiment](evidence/value-rows.csv)
+B includes the same removal and lint cleanup. C adds the compact value
+row to that B. The B images differ. Compare the C and B in the same
+block for the incremental change. In a [direct repeat](evidence/value-repeat.csv)
+A is the cleaned worker and B has compact rows. Use all four additional
+pairs when reporting the eight-pair change. All 32 runs matched 162
+accepts and 116 rejects each. [Resource charges by export](evidence/value-charges.csv)
+are independent of the sampled working sets.
+
+| Change | Workload | Wall % | User instructions % | Peak RSS % |
+| --- | --- | ---: | ---: | ---: |
+| Remove tables, B/A | Init + Std | +2.44 [+0.18, +4.75] | -0.0471 [-0.0500, -0.0443] | +0.77 [-1.50, +3.09] |
+| Remove tables, B/A | Fresh Arena (278) | -0.43 [-6.35, +5.87] | -0.0253 [-0.0262, -0.0244] | -1.11 [-4.56, +2.46] |
+| Add staging, C/B | Init + Std | -2.38 [-9.84, +5.70] | -0.0410 [-0.0454, -0.0366] | -0.52 [-2.24, +1.24] |
+| Add staging, C/B | Fresh Arena (278) | +0.79 [-7.83, +10.23] | -0.0595 [-0.0605, -0.0585] | -0.11 [-0.84, +0.62] |
+| Cleanup, B/A | Init + Std | -2.06 [-7.84, +4.08] | -0.0457 [-0.0485, -0.0429] | +0.04 [-1.63, +1.73] |
+| Cleanup, B/A | Fresh Arena (278) | -4.10 [-13.57, +6.40] | -0.0251 [-0.0256, -0.0246] | -0.22 [-3.01, +2.66] |
+| Compact rows, C/B | Init + Std | +2.09 [-1.26, +5.56] | -0.2888 [-0.2913, -0.2863] | -3.88 [-6.12, -1.59] |
+| Compact rows, C/B | Fresh Arena (278) | +0.70 [-3.58, +5.17] | -0.3198 [-0.3203, -0.3193] | -1.37 [-5.39, +2.82] |
+| Both changes, C/A | Init + Std | -0.01 [-8.35, +9.08] | -0.3344 [-0.3356, -0.3331] | -3.85 [-4.92, -2.77] |
+| Both changes, C/A | Fresh Arena (278) | -3.43 [-9.94, +3.55] | -0.3448 [-0.3449, -0.3447] | -1.58 [-5.52, +2.52] |
+| Direct repeat, B/A | Fresh Arena (278) | +1.22 [-4.23, +6.98] | -0.320 [-0.320, -0.319] | -0.02 [-3.48, +3.58] |
+| All eight layout pairs | Fresh Arena (278) | +0.96 [-1.46, +3.44] | -0.320 [-0.320, -0.319] | -0.69 [-2.63, +1.28] |
+
+**Keep the compact row for the smaller footprint.** In eight pairs
+median RSS fell from 5.516 ± 0.039 to 5.386 ± 0.081 GiB, a change of
+−2.36% [−3.85%, −0.85%]. L2 fills fell 1.35% [0.80%, 1.89%]. Managed
+peak capacity fell for 52 exports, by up to 128 MiB. Only CSLib's work
+charge changed, by +726. Peak RSS and wall time remain uncertain.
+
+Specifically, the mean times were 125.17 ± 2.71 and 126.36 ± 2.53 s.
+The [eight paired differences](evidence/value-pressure.csv) include
+−5.51 [−11.32, +0.29] CPU-seconds in the checker processes, +16.22
+[−5.29, +37.73] in other host activity and −1.17 [−4.88, +2.54] in
+idle or I/O wait. The residual between the surrounding system samples
+and eight times the elapsed interval averaged 0.03 CPU-seconds.
+These quantities account for elapsed time. They cannot tell us how
+fast the checker would have been on an otherwise idle machine.
+
+The complete change, including the header cleanup, took
+126.83 ± 5.68 s against 131.37 ± 8.16 s in the four shared blocks.
+These measurements still allow a wall-time regression. Leave staged
+overflow and the SIMD split out. Their incremental wall-time
+effect is unresolved and they add another growth policy.
+
+### Where was there time to save?
+
+[Two Proofiler traces](evidence/value-timeline.csv) compare the original
+control with the compact worker. Each covers all 278 exports once. Between
+the two, sampled time in `source_miss` went from 205 to 202 worker CPU-seconds.
+On the compact build the checker lacked runnable threads for 66.99 CPU-seconds.
+Of these, 39.75 preceded the first proof team and 14.81 fell in the next gap
+between teams. During the main Mathlib worker interval only 1.56 of 346.20
+physical core-seconds had neither lane checking an export. The trace
+bounds missing exit times. It does not measure run-to-run variation.
+
+[Top-down counters on Init](evidence/value-slots.csv) give no clear shift
+between stages. In four paired blocks the fraction of undelivered slots
+changed by +0.76 percentage points [−1.10, +2.62]. The backend share by
+subtraction changed by −0.54 [−1.27, +0.18]. Use [the two event groups and
+SMT correction](README.md#top-down-cpu-analysis) with all CPUs included, so other host
+work can contribute to these numbers.
+
+### Can the checker avoid constructing the values instead?
+
+[Local screens](evidence/value-local.csv) use four blocks on Init, Std
+or both. Only `worker` and `release` use the production recipe. The other
+screens use native O2 with 24 codegen units and no PGO or LTO. Each candidate
+matched 2,044 generated controls. The `values` series uses the first layout
+at 16 GiB. Its width calculation would have selected the wrong layout at
+24 GiB. The corrected build above has a boundary test and passed the Rust
+unit suite at 16, 24 and 96 GiB.
+
+[Separate counters](evidence/value-probes.csv) report one diagnostic
+execution per design on Init. A hit here counts the event named in each
+row. These schedules still check every argument, even a discarded proof.
+
+* `paths/meet` follows different transparent definitions until two heads,
+  universe instances and operand lists match exactly. Only 2,944 of
+  90,588 probes met. Instructions rose 0.600% [0.597%, 0.603%].
+* `paths/spine` keeps an application suspended across comparisons. It
+  answered 373,275 of 959,140 comparisons but increased L2 fills by
+  8.67% [6.15%, 11.26%] and wall time by 4.94% [4.05%, 5.83%].
+* `learning/scan` inspects the signature to delay neutral proofs. Of
+  2,745,242 ready misses it delayed 35,482. The run recorded only 1,795
+  subsequent successful forces of these recipes. Even so, instructions
+  rose 5.227% [5.224%, 5.229%]. Keeping the scan and suppressing the delay
+  (`detect`) cost 5.236% [5.232%, 5.240%].
+* `learning/learn` reuses completed proof classifications during argument
+  checking. The Init time changed by −1.89% [−2.55%, −1.23%]. On Std the
+  change was −0.67% [−2.05%, +0.73%] while CPU time rose 0.50%
+  [0.11%, 0.89%]. Only 86 of 2,728,459 ready misses were
+  delayed on Init. The timing alone is weak evidence for saved evaluation.
+
+The remaining series vary table headers (`cost`), source bucket locality
+(`placement`), direct arguments and return substitutions (`calls`), value
+width and retention weight (`fields`), colocation (`values`), pending
+substitutions and adjacent graph rows (`check`). The `memo` series tests a
+[quotient-based key](https://link.springer.com/article/10.1007/s00453-022-00996-y)
+that recovers bits from the home bucket against a fixed-width key. Both
+retain exact overflow records. Both add over 1% instructions on Init.
+
+The `split` series grows the linear-probe node index in place. Start after
+an empty slot and visit wrapped clusters in probe order. After removing
+a row, both halves have a vacancy at its old position, so reinsertion
+cannot reach the next unvisited row. Try leaving stationary home rows
+alone (`keep_home`), then reinserting everything (`move_all`). Both lower
+the peak charge on Init by about 8 MiB but add 0.28–0.30% instructions
+and neither shows a clear RSS saving there or on Std.
