@@ -150,6 +150,43 @@ def conversions(export, rounds):
         double = app(poly("symmetric"), "A", sides[1], sides[0], reversed_proof)
         declare("thm", f"reverseTwice{i}", bind(binders, statement), bind(binders, double, lam), params=("u",))
 
+    # Give the optimizer dependent applications on both narrow and
+    # broad contexts. Prove that a binary operator preserves Related
+    # through every node of a full tree, keeping both endpoints and
+    # the proof of the relation available to each parent.
+    op = ("op", pi("s", "A", pi("t", "A", "A")))
+    lhs = app("op", "l", "r")
+    rhs = app("op", "l2", "r2")
+    arguments = [a, op, ("l", "A"), ("l2", "A"), ("r", "A"), ("r2", "A"),
+                 ("hl", related("l", "l2")), ("hr", related("r", "r2"))]
+    declare("axiom", "binary_congruence", bind(arguments, related(lhs, rhs)), params=("u",))
+    combine = poly("binary_congruence")
+    max_depth, max_width = 8, 16
+    for i in range(rounds):
+        depth = 1 + i % max_depth
+        width = 1 + (i // max_depth) % max_width
+        variables = [(f"a{j}", f"b{j}", f"h{j}") for j in range(width)]
+        binders = [a, op]
+        for left, right, proof in variables:
+            binders.extend([(left, "A"), (right, "A"), (proof, related(left, right))])
+        context = tuple(n for n, _ in reversed(binders))
+        # Change the stride on each pass through all tree shapes. The
+        # bit count varies the reuse of variables in neighboring subtrees.
+        stride = 1 + i // (max_depth * max_width)
+        layer = [variables[(j * stride + bin(j).count("1") + i) % width]
+                 for j in range(1 << depth)]
+        while len(layer) > 1:
+            parents = []
+            for (x1, y1, h1), (x2, y2, h2) in zip(layer[::2], layer[1::2]):
+                derivation = app(combine, "A", "op", x1, y1, x2, y2, h1, h2)
+                parents.append((export.lower(app("op", x1, x2), context),
+                                export.lower(app("op", y1, y2), context),
+                                export.lower(derivation, context)))
+            layer = parents
+        left, right, evidence = layer[0]
+        declare("thm", f"preserve{i}", bind(binders, related(left, right)),
+                bind(binders, evidence, lam), params=("u",))
+
 
 def finite_conversions(export, rounds):
     """Check dependent elimination and reduction for a generated two-point type."""

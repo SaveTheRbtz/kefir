@@ -2363,3 +2363,145 @@ All three passed their focused unit tests, 2,044 differential checks and
 the additional tests for forced arguments, beta reduction, dependent
 prefixes and eta expansion. Keep the existing evaluator. None of these local
 changes reached the full Arena comparison.
+
+## Does training on larger proofs transfer to a fresh check?
+
+The generated inputs caused 310,592 misses in 313,020 evaluation table
+lookups. In the diagnostic builds on Init and Std, 20,770,788 of
+31,706,831 lookups missed. With the same checker source, train the
+compiler on a broader range of dependent arguments and look for a
+change in code generation. No Arena input took part in training.
+
+For each generated round, take pairs of related variables. Apply one
+binary operation to the two left endpoints, and to the two right
+endpoints. Construct the proof that the two results are related.
+Pass both endpoints and the proof to the parent. Vary the tree depth
+from one to eight and the number of starting pairs from one to sixteen.
+Use the same synthetic training procedure on the enlarged input.
+In the separate counter build, 365,449 of 406,374 lookups missed.
+
+### What happened inside the CPU?
+
+[Four local pairs](evidence/training-local.csv) compare `2753175` with
+the same 228 build inputs trained on the new generator. Sum time and
+counts for Init and Std, and take the larger resident peak. Both
+images use native O3, synthetic PGO, fat LTO, tuned mimalloc and
+automatic workers on the eight logical CPUs of the i5-10210U. Error
+bars on means and paired log ratios use 95% Student intervals across
+blocks. The intervals describe variation for these particular binaries.
+
+| Metric | Control | Experiment | Change, % [95% CI] |
+| --- | ---: | ---: | ---: |
+| Elapsed (s) | 8.579 ± 0.126 | 8.452 ± 0.140 | -1.474 [-3.621, +0.722] |
+| CPU (s) | 44.457 ± 0.284 | 43.821 ± 0.206 | -1.432 [-2.455, -0.398] |
+| Instructions (G) | 80.167 ± 0.001 | 80.293 ± 0.002 | +0.158 [+0.155, +0.161] |
+| L2 fills (G) | 2.597 ± 0.013 | 2.442 ± 0.024 | -5.966 [-7.241, -4.674] |
+| Mispredictions (G) | 0.698 ± 0.002 | 0.688 ± <0.001 | -1.360 [-1.583, -1.136] |
+| Peak RSS (GiB) | 2.249 ± 0.057 | 2.226 ± 0.041 | -1.032 [-3.049, +1.027] |
+
+In a [second local comparison](evidence/application-cache-training.csv)
+the same binaries ran as A and C alongside the cache variants. L2
+fills fell again by 5.15% [4.71%, 5.60%]. CPU time changed by −0.70%
+[−2.71%, +1.34%] and elapsed time by +1.42% [−6.87%, +10.44%].
+
+Use the [two groups of top-down counters](evidence/training-topdown.csv)
+with the [same SMT calculation](PERFORMANCE-STUDIES.md#would-a-faster-instruction-cache-fix-a-frontend-bottleneck).
+On Init the share of slots lost at the front end fell by 1.09 percentage
+points [0.93, 1.24]. Bad speculation rose by 0.55 points [0.10, 1.00].
+The absolute number of undelivered micro-ops changed by −6.68%
+[−16.17%, +3.89%]. The measurements cover the entire host. Other work
+also differed between arms. Neither the slot shares nor the absolute
+counts isolate the cause of a change in checker time.
+
+### What happened on the whole suite?
+
+Use the larger synthetic workload for PGO. It put less pressure on L2
+in both local trials and across the suite. Branch mispredictions fell
+in all three comparisons. It cost 0.15% more instructions on Arena.
+CPU time fell in all four pairs. Leaving out one pair at a time gave
+estimates from −1.15% to −0.30%. **The raw timings do not establish
+an elapsed-time improvement.** B took longer in three pairs. Its
+16.64 s advantage in the other pair coincided with 111.29 fewer
+CPU-seconds of other host activity.
+
+A uses the original generator and B uses the additional trees. Run
+AB, BA, BA, AB. Each pass starts a fresh process for each of 278
+original exports. Verify hashes, diagnostics and the first failing
+declaration. Every pass returned 162 accepts and 116 rejects with
+identical work and managed peak charges on every export. Measure
+user events with perf and sample aggregate RSS about every 100 ms.
+Host memory traffic, including other processes, changed from
+1,371.37 ± 72.93 to 1,363.23 ± 108.84 GiB (−0.65% [−13.07%, +13.54%]).
+Use the same interval calculation as in the local pairs.
+
+| Metric | A | B | Change, % [95% CI] |
+| --- | ---: | ---: | ---: |
+| Elapsed (s) | 130.943 ± 6.880 | 128.810 ± 8.650 | -1.657 [-12.761, +10.860] |
+| CPU (s) | 906.617 ± 6.701 | 898.642 ± 10.646 | -0.881 [-2.731, +1.004] |
+| Instructions (G) | 1443.062 ± 0.016 | 1445.245 ± 0.009 | +0.151 [+0.150, +0.153] |
+| L2 fills (G) | 49.864 ± 0.448 | 47.475 ± 0.517 | -4.792 [-6.609, -2.939] |
+| Mispredictions (G) | 11.737 ± 0.018 | 11.553 ± 0.017 | -1.573 [-1.866, -1.280] |
+| Peak RSS (GiB) | 8.100 ± 0.124 | 8.198 ± 0.189 | +1.204 [-1.030, +3.488] |
+| Median RSS (GiB) | 5.410 ± 0.102 | 5.398 ± 0.147 | -0.234 [-3.276, +2.904] |
+
+[Paired passes](evidence/training-arena.csv) · [CPU samples](evidence/training-cpu.csv)
+
+### How much could competing processes change the estimate?
+
+Use 28 earlier passes with the identical control executable, the same
+schedule and the same 278 exports. Group by [value
+storage](evidence/value-rows.csv), [its repeat](evidence/value-repeat.csv),
+[ordinary reader A](evidence/idle-reader.csv), the two
+[inference trials](evidence/inference-split-arena.csv) separately,
+[bindings](evidence/binding-arena.csv) and [cache size](evidence/application-cache-arena.csv).
+Keep only the four rows in each group with A's full binary digest from
+the training comparison.
+
+For each run take `x = other_cpu_s / (8 × wall_s)` and `y = ln(metric)`.
+Subtract each group's own mean from each variable. Fit
+`b = sum(x × y) / sum(x²)` on those centered observations. For each held-out
+group, fit on the other six and measure the scatter of centered
+`y − b × x` on that group. Across the 28 held-out observations, root
+mean square deviations in log wall time fell from 2.33% to 0.30%.
+CPU time went from 0.53% to 0.32%.
+
+With all seven calibration groups the slopes are 1.1748 for wall
+time and 0.2271 for CPU time. In the four new pairs take each log
+ratio minus its slope times the difference in x. The resulting
+estimates are −1.10% [−1.57%, −0.63%] for wall and −0.77% [−1.38%,
+−0.17%] for CPU. Dropping any calibration group puts the elapsed
+estimate between −1.11% and −1.09%. At the largest CPU slope
+(0.2746), the CPU interval extends to +0.26%.
+
+This is a sensitivity check. Host activity and elapsed time share a
+measurement window, and the checker can itself displace other work.
+The intervals condition on the fitted slopes. Keep the observed
+timings as the primary result.
+
+### Where did the training change leave the gaps?
+
+Take one separate [Proofiler](https://github.com/SaveTheRbtz/kefir-proofiler)
+recording per image. The control is the same recording used in the cache
+comparison. Apportion worker CPU time by sampled instruction, counting
+inlined code at its caller. Compute the range of checker utilization
+across four physical cores during Mathlib's proof team, including both
+hardware threads per core. These are single observations. The CSV
+bounds the impact of missing thread exits.
+
+| Image | Worker CPU (s) | In `source_miss` (s) | First team (s) | Opening shortfall (CPU-s) | Total shortfall (CPU-s) | Gap with ready work (CPU-s) | Busy per core |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| A | 815.9 | 202.5 | 11.33 | 39.7 | 67.0 | 28.5 | 94.9–98.0% |
+| B | 804.4 | 201.7 | 11.61 | 37.9 | 68.0 | 77.8 | 88.0–93.7% |
+
+Other host activity rose from 38.18 to 87.25 CPU-seconds between
+recordings. That difference is similar in size to the increase in
+the ready gap. The trace alone cannot attribute the change to PGO.
+Likewise, samples in `infer_miss` fell from 73.0 to 24.7 CPU-seconds,
+but those in `infer_application` rose from 68.4 to 110.2. Compare both
+together before attributing a saving to either function.
+
+The first team still starts more than 11 seconds into the run.
+Even eliminating all scheduling gaps at unchanged CPU cost would
+leave about 112 seconds on eight logical CPUs. Reaching one minute
+requires saving at least 419 of B's 899 CPU-seconds at the observed
+mean, or finding equivalent throughput elsewhere.
