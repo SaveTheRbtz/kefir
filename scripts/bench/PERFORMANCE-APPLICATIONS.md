@@ -500,3 +500,63 @@ Run the same [two binaries](evidence/retention-builds.json) used for the small p
 | Arena | 138.41 → 145.13 | +4.85% [−7.63%, +19.02%] | +0.369% [+0.358%, +0.380%] | −0.71% [−6.46%, +5.40%] |
 
 The instruction cost reproduced. The timing estimate remains imprecise. During the restored runs other processes used 42.25 more CPU-seconds [36.31, 48.18] per Arena pass. Total memory-controller traffic rose 4.09% [1.60%, 6.63%] across the host. Neither measurement isolates the checker’s memory traffic or tells us how quickly it would run alone.
+
+## Can the checker reuse both heads after the first comparison?
+
+**The checker saved 25.726 ± 0.010 billion instructions per Arena pass.**
+The 95% intervals for wall time, CPU time and peak RSS still include zero
+change. All four builds below checked the same 278 exports.
+
+* **A** uses the production code at `97ba25c`, built before two additions
+  to its tests.
+* **B** reuses the classification of two forced operands after the first
+  comparison is inconclusive. The current metadata must exclude a recursor,
+  quotient and any applicable natural reduction. The two visits to the weak
+  head cache still occur in order with the same step charges.
+* **C** (`163f9d0`) checks short lists of simple universe arguments in a
+  four-word array. Composite parameterized levels use the original traversal.
+* **D** (`ff19e6a`) combines B and C.
+
+[Four blocks per workload](evidence/head-reuse.csv) on the i5-10210U used
+native O3, synthetic PGO, fat LTO, one codegen unit, mimalloc and automatic
+workers. Init and Std each ran in order ACDB, BDCA, CBAD, DABC.
+For the pair, sum the costs within each block and take the higher peak.
+Arena ran in order BACD, DCAB, DCAB, BACD. Each of the 16 fresh passes returned
+162 accepts and 116 rejects. Percent changes use paired log ratios with
+95% Student intervals. The peak is sampled RSS across processes at 100 ms
+intervals. Memory controller traffic includes all processes. Each
+comparison uses the two specified builds within the same block.
+
+| Arena | Wall time (%) | Instructions (%) | CPU time (%) | Peak RSS (%) |
+| --- | ---: | ---: | ---: | ---: |
+| A → B | +2.12 [-2.18, +6.61] | -1.382 [-1.383, -1.381] | -0.31 [-2.38, +1.80] | +2.39 [-0.39, +5.25] |
+| A → C | +1.20 [-2.92, +5.49] | -0.399 [-0.400, -0.398] | -0.28 [-1.22, +0.67] | -1.22 [-4.76, +2.45] |
+| B → D | -2.76 [-7.79, +2.54] | -0.369 [-0.370, -0.367] | -0.80 [-1.96, +0.37] | -2.08 [-5.77, +1.75] |
+| C → D | -1.88 [-7.45, +4.03] | -1.352 [-1.353, -1.352] | -0.84 [-2.44, +0.78] | +1.49 [-2.70, +5.87] |
+| A → D | -0.70 [-6.88, +5.89] | -1.746 [-1.746, -1.745] | -1.12 [-2.95, +0.75] | +0.26 [-1.45, +1.99] |
+
+On Init plus Std, D reduced instructions by 1.722% [1.719, 1.726] relative
+to A. Wall time changed by −0.41% [−1.43, +0.62]. On Arena the means were
+128.11 ± 2.59 s for A and 127.28 ± 7.91 s for D. During the same runs,
+other processes used 38.24 ± 6.13 and 44.86 ± 49.94 CPU-seconds.
+Keep all four pairs. The standalone B increased L2 fills by 1.99%
+[0.58, 3.42]. For D the change from A was −0.16% [−1.15, +0.84].
+
+The three largest exports by instruction count on A explain most of the
+saving. The table also includes a counterexample among the smaller files.
+Changes are paired means ± 95% Student intervals in billions of instructions.
+
+| Arena export | A | D minus A |
+| --- | ---: | ---: |
+| Mathlib | 734.691 ± 0.008 | −13.167 ± 0.004 |
+| CSLib | 246.967 ± 0.003 | −4.147 ± 0.008 |
+| `navier-stokes-euler` | 167.756 ± 0.002 | −4.204 ± 0.004 |
+| `perf/magma-list-pair-n21` | 13.0310 ± 0.0016 | +0.0110 ± 0.0014 |
+
+In separate [Proofiler](README.md#proof-timelines) recordings of A and D,
+too few running or ready threads accounted for 66.5 and 66.4 unused CPU-seconds.
+The period before the first proof worker accounted for 35.6 and
+38.5 of those seconds. Both recordings include a stretch with only
+the Mathlib and CSLib checkers running. These are single traces.
+The combined image used 920.0 CPU-seconds in its capture. A minute
+on the eight logical CPUs allows at most 480.
