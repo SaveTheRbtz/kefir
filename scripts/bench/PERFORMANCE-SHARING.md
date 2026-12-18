@@ -328,3 +328,95 @@ Direct lookup alone (R → I) reduced checker CPU by 0.66% [0.22, 1.10] and L2 f
 I took 147.45 s [144.34, 150.56] and used 92.71% [91.09, 94.34] of the available logical CPU time. These are intervals on four whole-run means. At eight logical CPUs, even with perfect scheduling, one minute allows 480 CPU seconds. Relative to measured CPU demand the reduction needed is 56.10% [55.91, 56.29]. That calculation assumes unchanged CPU cost per operation. Contention can change it.
 
 The next high-value question is why so many distinct application checks need to traverse and rebuild related terms. Trace reads of the same source under different bindings. Separate the cost of finding a binding from the cost of checking the instantiated expression. Change one at a time and check whether the last large proof finishes earlier. The [prior measurements of repeated syntax](PERFORMANCE-LIFETIMES.md#does-revisiting-syntax-mean-repeating-an-evaluation) show why counting repeated source handles alone would be misleading.
+
+## When do related declarations belong on one worker?
+
+On Init and Std, grouping jobs by namespace saved about one tenth of
+the CPU time. Across all 278 checks the same policy added CPU work.
+**Count how often the evaluator has to ask for a value as well as how
+often the cache has it.** The difference matters most on Mathlib.
+
+The release control (A) uses the Rust sources of `1260201`. Each lane
+gets two complementary ranges in source order. B keeps the weight
+function, 32 times the declaration ordinal plus the expression frontier.
+Take successive differences for job weights. Hash the first two name
+components to a bucket and sum the weights of its ordinary jobs.
+Concatenate the buckets in index order and place each job according to
+its midpoint in that order. A large bucket may span workers. Keep
+reflection jobs on their original rank rotation. Link jobs in increasing
+source order within each lane so declarations never see future proofs.
+Only the placement uses hashes. Replay failed jobs at their original
+frontiers in reverse order after all workers join.
+
+The i5-10210U ran native O3, synthetic PGO, fat LTO, tuned mimalloc and
+automatic workers. Use AB, BA, BA, AB for both [Init plus Std](evidence/namespace-local.csv)
+and [fresh Arena](evidence/namespace-arena.csv). For the two local checks
+sum elapsed time and counters and take the higher peak. Arena samples
+sum resident memory across concurrent processes. Brackets give 95%
+Student intervals for percentage changes on paired log ratios.
+
+| Metric | Init plus Std | Arena |
+| --- | ---: | ---: |
+| Wall time | −2.58 [−8.11, +3.28] | +1.71 [−6.04, +10.10] |
+| CPU time | −10.34 [−12.28, −8.35] | +1.78 [+0.61, +2.96] |
+| User instructions | −5.902 [−5.904, −5.901] | +1.021 [+1.020, +1.023] |
+| L2 fills | −6.96 [−8.63, −5.25] | +2.12 [+0.85, +3.40] |
+| Peak RSS | −9.94 [−12.56, −7.24] | +2.53 [−0.09, +5.23] |
+
+All eight suite runs accepted 162 inputs and rejected 116. [Eleven exports](evidence/namespace-charges.csv)
+changed work or managed peak. The fourth pair reversed the wall time
+comparison. Other processes used 70.2 fewer CPU-seconds during B in
+that pair. Keep all four pairs. B took more CPU time and retired more
+instructions in every pair. The change in host memory traffic was
++2.41% [−6.55%, +12.23%]. A socket counter includes competing workloads.
+
+### Which part of the miss count changed?
+
+Run both cache observers separately and check their charges against
+the corresponding release results. The [counts](evidence/namespace-cache.csv)
+come from one observation per build and export. Euler here is Arena's
+`navier-stokes-euler`.
+
+| Export | Requests (millions) | Miss rate | Misses (millions) | Graph capacity refusals |
+| --- | ---: | ---: | ---: | ---: |
+| Init | 11.78 → 11.18 | 67.14% → 65.95% | 7.91 → 7.37 | 0 → 0 |
+| Std | 19.93 → 18.56 | 64.55% → 63.01% | 12.86 → 11.70 | 2 → 3 |
+| Euler | 63.82 → 69.81 | 59.18% → 60.58% | 37.76 → 42.29 | 17 → 20 |
+| Mathlib | 280.84 → 287.73 | 65.43% → 65.89% | 183.77 → 189.59 | 103 → 106 |
+
+Multiply the additional requests by A's miss rate. That accounts for
+78% of the increase in misses on Euler and 77% on Mathlib. The remainder
+is the rate change at B's volume. This calculation cannot tell us why
+the requests increased. A graph that runs out of space can lose useful
+entries. Separating jobs that share a graph can do the same. A graph
+lookup miss also includes cheap attempts that never reach the threshold
+for saving a graph.
+
+### Which worker held up the team?
+
+In a separate full trace of each build use [Proofiler's worker
+comparison](https://github.com/SaveTheRbtz/kefir-proofiler/tree/de59144)
+to pair the [teams by export](evidence/namespace-workers.csv).
+The [CPU estimates](evidence/namespace-phases.csv) assign 201.7 and
+205.5 CPU-seconds to `source_miss`, including inlined operations. Across
+all 11 teams, workers used 804.41 and 820.75 CPU-seconds. The busiest
+thread and the last to return differed in six teams on A and three on B.
+
+| Export | Worker CPU (s) | Maximum (s) | Maximum / mean | Last worker ready and waiting (s) |
+| --- | ---: | ---: | ---: | ---: |
+| Mathlib | 428.14 → 443.45 | 54.46 → 58.10 | 1.02 → 1.05 | 36.47 → 35.04 |
+| Euler | 91.95 → 101.23 | 13.38 → 14.24 | 1.16 → 1.13 | 14.45 → 15.68 |
+| Cedar | 46.36 → 41.99 | 6.61 → 8.67 | 1.14 → 1.65 | 7.48 → 7.15 |
+| Std | 29.83 → 25.65 | 4.80 → 4.37 | 1.29 → 1.36 | 3.82 → 1.46 |
+
+Cedar saved CPU time overall while lengthening the busiest worker's
+path. Euler distributed a larger job more evenly. Follow the individual
+declarations on Cedar and test whether keeping temporal neighbors
+together when a graph would overflow helps Euler and Mathlib.
+
+The first teams started at 11.61 and 11.78 s. Before those starts, too
+few runnable threads accounted for 37.89–37.90 and 42.00–42.02 idle
+CPU-seconds respectively, even with the other readers. Over each entire
+recording that shortage cost 67.98–67.99 and 71.48–71.50 CPU-seconds.
+These ranges bound missing exit times, rounded outwards. Repeated
+timing uncertainty belongs to the untraced runs above.
