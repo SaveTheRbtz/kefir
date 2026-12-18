@@ -1503,6 +1503,50 @@ mod tests {
     }
 
     #[test]
+    fn later_let_binding_limits_folding_even_after_a_force() {
+        let mut b = Budget::new();
+        let names = Names::new(&mut b).unwrap();
+        let mut levels = Levels::new(&mut b).unwrap();
+        let mut exprs = Expressions::default();
+        let mut push = |kind| exprs.append(kind, &levels, &names, &mut b).unwrap();
+        let head = push(Bound(0));
+        let x = push(Natural(b"3"));
+        let y = push(Natural(b"4"));
+        let first = push(App(head, x));
+        let app = push(App(first, y));
+        let scope = Scope {
+            formation: None,
+            parameters: &[],
+            before: 0,
+            mode: Mode::Safe,
+            expression_end: exprs.len(),
+            level_end: levels.len(),
+        };
+        let env = Environment::default();
+        let mut lane = Lane::default();
+        let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+        k.init().unwrap();
+
+        // Prepare every operand before the suspension. Even if its row could
+        // hold the result, a later let can still refer to the original link.
+        // The guard runs before looking up the constant's definition.
+        let f = k.push(Val::constant(3, 0, 0)).unwrap();
+        let env = k.env_push(0, f, NONE).unwrap();
+        k.thunk(x, env, 0).unwrap();
+        k.thunk(y, env, 0).unwrap();
+        let original = k.thunk(app, env, 0).unwrap();
+        assert!(matches!(k.vals[original as usize], Val::Delayed { .. }));
+        let result = k.force(original).unwrap();
+        assert!(matches!(k.vals[result as usize], Val::Const { .. }));
+
+        let alias = k.thunk(app, env, 0).unwrap();
+        k.mark_let(alias).unwrap();
+        k.limit_total(k.steps);
+        assert!(!k.let_fold_allowed(alias).unwrap());
+        assert!(k.let_fold_allowed(result).unwrap());
+    }
+
+    #[test]
     fn a_suspended_identity_can_use_the_last_two_frames() {
         for full in [false, true] {
             let mut b = Budget::new();
