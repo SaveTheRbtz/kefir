@@ -183,6 +183,23 @@ def count(meter, targets):
                 gaps=sum(r[3] for r in counts))
 
 
+def verify_training(spec, receipt):
+    # Older comparisons trained every build on one shared pair. When
+    # comparing generators, pin the intended inputs independently of the
+    # build receipt so reusing an old profile cannot pass as a new trial.
+    files = {"training.ndjson": "training_sha256", "invalid.ndjson": "invalid_sha256"}
+    directory = ROOT
+    if "training" in spec:
+        pins = spec["training"]
+        require(isinstance(pins, dict) and pins.keys() == files.keys(), "Incomplete training inputs")
+        directory = HERE / "training" / spec["key"]
+        for name, field in files.items():
+            require(pins[name] == receipt[field].lower(), f"Unexpected training input: {name}")
+    for name, field in files.items():
+        path = directory / name
+        require(arena.digest(path) == receipt[field].lower(), str(path))
+
+
 def image(spec, original):
     key = spec["key"]
     directory = ROOT / ("kefir-workers-" + key)
@@ -198,8 +215,8 @@ def image(spec, original):
                     features=[] if original else ["short-graph-hash", "large-graph-cache"],
                     overflow_checks=True, allocator="Windows system")
     require(all(info[k] == v for k, v in expected.items()), info)
-    for file, field in ((exe, "sha256"), (ROOT / "training.ndjson", "training_sha256"),
-                        (ROOT / "invalid.ndjson", "invalid_sha256"),
+    verify_training(spec, info)
+    for file, field in ((exe, "sha256"),
                         (directory.with_name(directory.name + ".tar.gz"), "source_archive_sha256")):
         require(arena.digest(file) == info[field].lower(), str(file))
     require(len(info["profile_sha256"]) == 64, "Missing training profile")

@@ -15,6 +15,41 @@ class ProcessTrace(unittest.TestCase):
         with patch.object(ct, "WinDLL", create=True):
             spec.loader.exec_module(self.collect)
 
+    def test_training_inputs_follow_the_selected_build(self):
+        runner = self.collect
+        with (TemporaryDirectory() as tmp, patch.object(runner, "ROOT", Path(tmp)),
+              patch.object(runner, "HERE", Path(tmp) / "experiment")):
+            def stage(directory, data):
+                directory.mkdir(parents=True, exist_ok=True)
+                valid = directory / "training.ndjson"
+                invalid = directory / "invalid.ndjson"
+                valid.write_bytes(data)
+                invalid.write_bytes(b"invalid")
+                return dict(training_sha256=runner.arena.digest(valid).upper(),
+                            invalid_sha256=runner.arena.digest(invalid).upper())
+
+            shared = stage(runner.ROOT, b"control")
+            runner.verify_training({}, shared)
+            key = "a" * 12
+            directory = runner.HERE / "training" / key
+            changed = stage(directory, b"candidate")
+            pins = {"training.ndjson": changed["training_sha256"].lower(),
+                    "invalid.ndjson": changed["invalid_sha256"].lower()}
+            spec = dict(key=key, training=pins)
+            runner.verify_training(spec, changed)
+            with self.assertRaisesRegex(RuntimeError, "Incomplete"):
+                runner.verify_training(dict(spec, training={}), shared)
+            # A stale build and its own matching inputs must still fail.
+            stage(directory, b"control")
+            with self.assertRaisesRegex(RuntimeError, "Unexpected training"):
+                runner.verify_training(spec, shared)
+            with self.assertRaisesRegex(RuntimeError, "training.ndjson"):
+                runner.verify_training(spec, changed)
+            stage(directory, b"candidate")
+            (directory / "invalid.ndjson").unlink()
+            with self.assertRaises(FileNotFoundError):
+                runner.verify_training(spec, changed)
+
     def test_only_grh_skips_the_fork(self):
         runner = self.collect
         with self.assertRaisesRegex(RuntimeError, "GRH"):

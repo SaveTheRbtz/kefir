@@ -1213,6 +1213,16 @@ Keep the following files with that runner.
   the three executables and matching build receipts checked by
   [image](windows/collect.py).
 
+For a [comparison of PGO generators](PERFORMANCE-MEMO.md#does-training-on-larger-proofs-transfer-to-a-fresh-check),
+generate the two NDJSON files with each revision's `scripts/pgo/workload.py`
+at 2,048 rounds. Keep each pair under `training/<key>/` beside the runner.
+Before building, add a `training` object to each corresponding entry in
+`revs.json`. Map `training.ndjson` and `invalid.ndjson` to their lowercase
+SHA-256 digests. Train each binary on its own pair. The runner checks both
+files against the build receipt and the pinned digests. A missing file in
+this directory fails verification even if the parent has a copy. Omit
+`training` for the shared inputs used by the original comparison.
+
 After acquiring the host benchmark lease, run `python -B collect.py` once.
 It resumes from receipts whose source, image and input still match.
 Use `python -B snapshot.py` to collect completed runs. Review the individual
