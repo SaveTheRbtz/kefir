@@ -1986,3 +1986,61 @@ come from separate builds with thread-local counters on the same inputs.
 * **Reader** B parses one row early, C adds prefetch and D batches four
   rows. **Keys** B splits on instance zero, C also requires empty
   scope and D gives those closed terms a third table.
+
+### Can one call pass its checked arguments to the next?
+
+The [prefix and forward screens](evidence/application-transfers.csv) use
+the same Init + Std protocol as the other pilots. Each compares three
+changes with A (`2753175`) in four blocks. The release row repeats the
+shape test in a new set of four blocks with native O3, synthetic PGO,
+fat LTO and mimalloc on both sides.
+
+Each prototype passed 2,044 differential cases,
+38 forced and unused argument cases, 246 substitution cases and 672 new
+checks of shared prefixes and forwarding functions. The new cases include
+invalid arguments under ignored binders, swapped arguments, changed
+domains and distinct proofs of the same proposition. Require identical
+outcomes including declines. Work and storage charges can change.
+
+| Screen | Elapsed Δ % | CPU Δ % | Instructions Δ % | Peak RSS Δ % |
+| --- | ---: | ---: | ---: | ---: |
+| Prefix B · Resume checked prefix | +3.54 [-5.45, +13.39] | +1.93 [+0.22, +3.67] | +1.135 [+1.134, +1.137] | +1.81 [-0.46, +4.13] |
+| Prefix C · Forward checked functions | -0.28 [-2.79, +2.29] | -0.03 [-0.38, +0.32] | +0.223 [+0.221, +0.226] | +0.77 [-3.82, +5.57] |
+| Prefix D · Reuse completed operands | +0.87 [-1.19, +2.98] | -0.26 [-1.76, +1.26] | +0.548 [+0.546, +0.550] | -0.80 [-2.37, +0.79] |
+| Forward B · Test shape first | -3.63 [-10.32, +3.55] | -1.47 [-3.80, +0.92] | +0.199 [+0.196, +0.203] | +0.33 [-2.59, +3.35] |
+| Forward C · Reuse the current check | +2.54 [-10.78, +17.86] | +0.55 [-3.98, +5.29] | +0.241 [+0.241, +0.242] | -1.27 [-3.12, +0.61] |
+| Forward D · Repeat prefix C | +3.51 [-7.29, +15.57] | +0.08 [-2.38, +2.61] | +0.224 [+0.223, +0.224] | +0.26 [-1.80, +2.36] |
+| Release B · Test shape first | +0.95 [-6.59, +9.11] | +0.67 [-1.57, +2.97] | +0.291 [+0.286, +0.295] | -0.27 [-6.06, +5.88] |
+
+[Separate counters](evidence/application-transfer-events.csv) help
+distinguish a successful lookup from work removed downstream. These are
+counts from one diagnostic run per input. Both panels share the diagnostic
+runs for the control and the original forwarding experiment.
+
+* **Prefix B** resumes at the next dependent binder of a checked shared
+  prefix. The source and typed environment must match. Every argument
+  must have a real binding in the saved chain. Evaluation can also read
+  the original values from this chain. The checker reused 148,424 of
+  3,728,611 prefixes and evaluation reused 564,046 of 8,752,603.
+  Admissions to the evaluation table fell by just 7,170 out of 20,194,296.
+* **Prefix D** follows completed suspensions when constructing a new
+  application or binding its next parameter. It preserves the original
+  identities in typed scopes and let bindings. It replaced 1,800,344 of
+  60,888,596 operands and 555,783 of 12,266,859 substitutions. L2 fills
+  fell 1.48% [0.29%, 2.65%], but admissions to the evaluation
+  table rose by 19,507.
+* **Prefix C and forward D** replace a checked function like
+  `fun x y => f x y` with an existing value for `f`. Each binder must
+  be forwarded in order and absent from the captured head. **Forward B**
+  tests this shape before consulting the typing table. The number of
+  probes fell from 3,360,496 to 517,283. The two executions contracted
+  29,693 and 29,896 functions respectively. **Forward C** attempts this
+  only after checking an argument on a cache miss. That path contracted
+  20,850 of 992,097 candidates without a separate typing lookup.
+
+The fastest mean in the second screen came from testing the shape first.
+Repeating that comparison with the release recipe increased L2 fills
+2.01% [0.56%, 3.48%] and branch misses 1.79% [1.66%, 1.92%]. Each
+candidate added instructions and the timing intervals include zero.
+Keep the existing evaluator. These local screens cannot establish
+an effect on full Arena time.
