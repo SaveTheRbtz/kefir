@@ -34,12 +34,64 @@ impl Levels<'_> {
         roots: &[LevelId],
         b: &mut Budget,
     ) -> Result<(), ScopeError> {
+        // A four-word array covers the same short signatures as the
+        // kernel's direct parameter substitution. Bigger and composite
+        // shapes still use the ordered graph traversal below.
+        if parameters.len() <= 4
+            && roots.len() <= 4
+            && self.direct_scope(names, parameters, roots, b)?
+        {
+            cache_event!(DirectLevelScope, lookup(true));
+            return Ok(());
+        }
+        cache_event!(DirectLevelScope, lookup(false));
         run_scope(self, names, parameters, b, |scope| {
             for &root in roots {
                 scope.root(root)?;
             }
             Ok(())
         })
+    }
+
+    // No semantic equality or source ownership is inferred. The same
+    // immutable levels carry an exact has_param flag. A parameter root
+    // is discharged by canonical structured name equality only. Check
+    // declaration uniqueness even when the level list is empty and scan
+    // in the caller's order, preserving the first scope error.
+    fn direct_scope(
+        &self,
+        names: &impl LevelNames,
+        parameters: &[NameId],
+        roots: &[LevelId],
+        b: &mut Budget,
+    ) -> Result<bool, ScopeError> {
+        let n = parameters.len() as u64;
+        b.charge_work(4 + n + n * n.saturating_sub(1) / 2)?;
+        let mut seen = [0; 4];
+        for (i, &formal) in parameters.iter().enumerate() {
+            let key = names.summary(formal, b)?.canonical;
+            if seen[..i].contains(&key) {
+                return Err(ScopeError::DuplicateParameter(formal));
+            }
+            seen[i] = key;
+        }
+        for &root in roots {
+            b.charge_work(1)?;
+            let level = self.get(root, b)?;
+            if !level.has_param() {
+                continue;
+            }
+            let LevelKind::Param(name) = level.kind() else {
+                return Ok(false);
+            };
+            b.charge_work(1 + n)?;
+            b.observe(crate::resource::Event::MachineSteps, 1);
+            let key = names.summary(name, b)?.canonical;
+            if !seen[..parameters.len()].contains(&key) {
+                return Err(ScopeError::UnknownParameter(name));
+            }
+        }
+        Ok(true)
     }
 }
 
@@ -480,4 +532,58 @@ fn schedule(
     }
     pending.push(id);
     Ok(())
+}
+
+#[test]
+fn direct_scope_matches_the_ordered_walk() {
+    use crate::syntax::names::{Component, Names};
+    let mut b = Budget::new();
+    let mut names = Names::new(&mut b).unwrap();
+    let [u, u2, v, w, t, r] = ["u", "u", "v", "w", "t", "r"].map(|s| {
+        names
+            .append(NameId::ANONYMOUS, Component::String(s), &mut b)
+            .unwrap()
+    });
+    let mut levels = Levels::new(&mut b).unwrap();
+    let [x, alias, y] =
+        [u, u2, v].map(|n| levels.append(LevelKind::Param(n), &names, &mut b).unwrap());
+    let z = LevelId::ZERO;
+    let up = levels.append(LevelKind::Succ(y), &names, &mut b).unwrap();
+    let nested = levels
+        .append(LevelKind::Max(x, up), &names, &mut b)
+        .unwrap();
+    let declarations: [&[NameId]; 7] = [
+        &[],
+        &[u],
+        &[u2],
+        &[v],
+        &[u, u2],
+        &[u, v, w, t],
+        &[u, v, w, t, r],
+    ];
+    let lists: [&[LevelId]; 9] = [
+        &[],
+        &[z],
+        &[alias],
+        &[x, y],
+        &[y, x],
+        &[nested],
+        &[alias, up],
+        &[z, x, x, y],
+        &[z, x, y, x, y],
+    ];
+    for params in declarations {
+        for arguments in lists {
+            let original = run_scope(&levels, &names, params, &mut b, |scope| {
+                for &root in arguments {
+                    scope.root(root)?;
+                }
+                Ok(())
+            });
+            assert_eq!(
+                levels.check_scope(&names, params, arguments, &mut b),
+                original
+            );
+        }
+    }
 }

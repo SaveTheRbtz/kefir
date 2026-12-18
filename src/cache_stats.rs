@@ -72,6 +72,7 @@ caches! {
     LevelIndex => "level_index", Entries;
     LevelSubst => "level_subst", Entries;
     LinstIndex => "linst_index", Entries;
+    DirectLevelScope => "direct_level_scope", Probes;
     LocalIndex => "local_index", Entries;
     ReadEnvironments => "read_environments", Entries;
     DistantReuse => "distant_read_result", Probes;
