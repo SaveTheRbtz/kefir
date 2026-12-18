@@ -1541,3 +1541,60 @@ on Arena by 1.13% [0.82, 1.44]. Its wall and RSS intervals include zero. Keep
 the exact memo in both kinds of scope. A future bypass needs evidence about
 reuse under substitution, including when a caller reenters the same expression
 with the same arguments.
+
+## Does a parent entry make its child redundant?
+
+**A parent can capture all the same bindings as an argument and still
+fail to replace its cache entry.** When another parent uses that child,
+the evaluator may build it again. Test this separately from the
+[graph inference experiments](PERFORMANCE-APPLICATIONS.md#can-the-graph-itself-carry-the-argument-check).
+
+* A is `ff19e6a`. B skips the exact evaluation table for an argument of
+  a short application when it is ready for neutral evaluation, the
+  nonempty binding masks match and the normalized instance stays the
+  same. Preserve the nearby cache, strict lookups, suspension owners
+  and structural interning.
+* C targets a different repeat. A lambda can have the same literal
+  domain as its expected product. When both use the same environment
+  at instance zero in an ordinary proof, check that the annotation
+  really has a sort and evaluate it once. Reuse that value as the
+  expected domain and proceed to the codomain. Repeat for aligned
+  binders. Matching syntax alone cannot justify skipping the sort
+  check. Reduction can discard an ill-typed argument.
+
+[Four blocks on Intel](evidence/memo-parent.csv) used the
+[native PGO build](#how-to-read-the-comparisons), fat LTO, mimalloc and
+automatic workers. A took 130.39 ± 3.77 s and peaked at 8.32 ± 0.36 GiB
+(means with 95% intervals). All twelve fresh passes matched the 162 accepts and
+116 rejects. Both images also matched 2,044 generated outcomes.
+
+| Change from A (%) | Wall time | User instructions | Peak RSS |
+| --- | ---: | ---: | ---: |
+| B · CSLib | +0.91 [-3.59, +5.63] | -0.586 [-0.589, -0.583] | +13.85 [+11.69, +16.05] |
+| C · CSLib | +5.24 [-0.91, +11.78] | +0.471 [+0.469, +0.472] | -1.95 [-6.33, +2.63] |
+| B · Arena | -0.41 [-3.92, +3.23] | -0.179 [-0.180, -0.178] | +10.76 [+3.94, +18.03] |
+| C · Arena | +0.10 [-5.76, +6.32] | +0.485 [+0.485, +0.485] | -1.75 [-8.16, +5.11] |
+
+CSLib ran alongside other files. Sample each process's high-water mark
+and the sum of current RSS every 100 ms. The longest sampling gap was 121 ms rounded up. Use paired
+log ratios with
+95% Student intervals. These intervals cover four repetitions of the
+same images. Keep all blocks, including those with competing processes.
+
+B increased the managed peak on CSLib by 362,366,060 bytes. C reduced
+charged work on 128 of 278 exports but increased total instructions.
+Keep the original checks.
+
+### Why did CSLib need more memory?
+
+In a separate diagnostic, record the caller of each reservation that
+sets a new worker high above 96 MiB. Associate the last high with the
+job that set it. In [both runs](evidence/memo-parent-workers.csv), the
+eight worker highs plus 992,717,984 bytes reproduce the corresponding
+PGO build’s public peak exactly. The highs need not coincide in time.
+
+A 50 MiB reservation to double the evaluation directory and extend its
+rows set four of the eight highs in A and **all eight** in B. This
+identifies the allocation at the peak. The rest of the live graph also
+changed, so removing one reservation would not explain the entire
+difference. Test the same growth change under both admission policies.

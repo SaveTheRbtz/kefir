@@ -560,3 +560,71 @@ The period before the first proof worker accounted for 35.6 and
 the Mathlib and CSLib checkers running. These are single traces.
 The combined image used 920.0 CPU-seconds in its capture. A minute
 on the eight logical CPUs allows at most 480.
+
+## Can the graph itself carry the argument check?
+
+**Checking on the graph cost more than checking the original application.**
+Two prototypes moved type inference onto the evaluator’s existing value and
+spine arrays. A third compared the producer’s result with the consumer’s
+domain while both were still source expressions.
+
+The design follows the distinction between [building a call](https://github.com/Goldbach-Proofs/leck/blob/091210930832fdd5ee3df20ffb74b290037abb38/kernel/src/check.rs#L771-L924)
+and [checking the complete call](https://github.com/Goldbach-Proofs/leck/blob/091210930832fdd5ee3df20ffb74b290037abb38/kernel/src/check/infer.rs#L196-L291)
+in Leck. Only a restricted set of values can stand in for syntax. If a
+function discards its argument during reduction, the result loses the
+evidence needed to check that argument.
+
+In the `graph` panel of the [Intel measurements](evidence/argument-graphs.csv),
+A uses `ff19e6a`. B starts at a checked application inference miss. C
+starts on an argument before the checked-argument cache. Both use the
+existing bounded neutral application summary at instance zero. Check the
+original constant occurrence before interning it. A bound variable can
+represent itself only if it is a bare local with the exact declared type.
+Keep every other operand in a fresh suspension until that occurrence
+checks. Walk the resulting spine, checking each argument before extending
+the environment with its ID. A separate 256-slot table holds only
+completed intrinsic types for these graph nodes.
+
+D checks the original operands and compares source expressions for shared
+as well as private calls. A successful comparison licenses that check.
+It cannot replace an inferred type with the expected type.
+
+| Init + Std | Elapsed Δ (%) | Instructions Δ (%) | Peak RSS Δ (%) |
+| --- | ---: | ---: | ---: |
+| B · Inference misses | +22.61 [+13.44, +32.52] | +24.38 [+24.38, +24.38] | +31.63 [+27.92, +35.45] |
+| C · Before argument lookup | +49.51 [+33.74, +67.13] | +74.48 [+74.48, +74.49] | +44.90 [+38.94, +51.11] |
+| D · Source comparison | +3.50 [-3.20, +10.66] | +2.67 [+2.67, +2.67] | +0.36 [-1.33, +2.08] |
+
+All three prototypes matched 2,044 generated outcomes, including declines.
+Additional tests reused a value with a different annotation and put a bad
+argument under a function that ignores it. D saved 3.23% [3.22, 3.25] of
+instructions on `perf/grind-field-kernel-cancel` alone.
+
+### Did the argument cache explain the cost?
+
+In the `miss` panel, E builds the graph only after the existing
+checked-argument cache misses. F also checks for a cached intrinsic type
+and publishes the inferred type after the graph walk. G limits E to
+arguments with a private caller and no potential bound head. Each version uses the
+control from its own panel. The two panels ran separately.
+
+| Init | Elapsed Δ (%) | Instructions Δ (%) | Peak RSS Δ (%) |
+| --- | ---: | ---: | ---: |
+| E · After argument lookup | +37.08 [+22.05, +53.97] | +44.28 [+44.28, +44.29] | +21.27 [+16.38, +26.37] |
+| F · Also reuse intrinsic types | +27.06 [+20.02, +34.50] | +33.16 [+33.15, +33.16] | +15.37 [+11.89, +18.97] |
+| G · Private caller | +18.13 [+6.20, +31.41] | +25.53 [+25.52, +25.53] | +13.91 [+10.07, +17.88] |
+
+B through D in the second panel tested a separate first-use filter. A
+bit selected by the exact key’s hash can defer admission once. A set bit
+always takes the usual verified lookup. Double the bit array with the
+directory and copy the old marks to both halves. B covers non-strict
+ready arguments using a binding digest. C extends B to smaller open
+keys. D includes strict calls with the neutral syntax hint. All three
+increased instructions on Init and the field proof.
+
+Use native O2, 24 codegen units, both graph features, automatic workers
+and mimalloc on the i5-10210U. These are screening builds. For each pair
+of workloads sum the costs and take the higher process peak. Percentages
+use four paired log ratios and 95% Student intervals. Each panel has one
+compiled image per option and records its own order. These intervals
+cover repeated executions of those images only.
