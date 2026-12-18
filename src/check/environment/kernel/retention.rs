@@ -10,8 +10,7 @@ struct Owned {
     // fails. Restored positive caches may bypass the lookup that first set it.
     wants_quot: bool,
     const_by_canon: Map<u32, u32>,
-    vals: Vec<Val>,
-    meta: Vec<Meta>,
+    vals: Values,
     type_cache: TypePages,
     cells: Spines,
     envs: Vec<EnvNode>,
@@ -64,7 +63,6 @@ impl Owned {
             wants_quot: k.wants_quot,
             const_by_canon: std::mem::take(&mut k.const_by_canon),
             vals: std::mem::take(&mut k.vals),
-            meta: std::mem::take(&mut k.meta),
             type_cache: std::mem::take(&mut k.type_cache),
             cells: std::mem::take(&mut k.cells),
             envs: std::mem::take(&mut k.envs),
@@ -117,7 +115,6 @@ impl Owned {
         k.wants_quot |= self.wants_quot;
         k.const_by_canon = self.const_by_canon;
         k.vals = self.vals;
-        k.meta = self.meta;
         k.type_cache = self.type_cache;
         k.cells = self.cells;
         k.envs = self.envs;
@@ -474,6 +471,11 @@ impl GraphRetention {
         let replacement = replacement.max(leaf_bytes);
         let footprint = k
             .reserved
+            .saturating_add(if EXTRA_CORE == 0 && !k.vals.rows.is_empty() {
+                4 * logical(k.vals.len()) as u64
+            } else {
+                0
+            })
             .saturating_add(inference_padding(k.infer_cache.len()))
             .saturating_add(replacement)
             .saturating_add(level_bytes)
@@ -567,5 +569,5 @@ impl GraphRetention {
 
 // Charged sizes (64-bit layout) of this module's stored types.
 crate::resource::charged::charged! {
-    Snapshot => 1800,
+    Snapshot => 1776,
 }

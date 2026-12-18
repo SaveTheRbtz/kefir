@@ -46,7 +46,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     // the completed yes answer survive the same graph transitions.
     #[inline(always)]
     fn pair_state(&self, a: u32, c: u32) -> PairState {
-        let state = self.meta[a.max(c) as usize].pair(a.min(c));
+        let state = self.vals.rows[a.max(c) as usize].meta.pair(a.min(c));
         cache_event!(DirectEqual, lookup(state == PairState::Confirmed));
         state
     }
@@ -54,8 +54,8 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     #[inline(always)]
     fn remember_forced(&mut self, key: (u32, u32)) -> R<()> {
         debug_assert!(key.0 < key.1);
-        if self.meta[key.1 as usize].record_pair(key.0) {
-            cache_event!(DirectEqual, admit(0, self.meta.len(), 0));
+        if self.vals.rows[key.1 as usize].meta.record_pair(key.0) {
+            cache_event!(DirectEqual, admit(0, self.vals.len(), 0));
             return Ok(());
         }
         self.eq_ok.insert(key, (), self.b, &mut self.reserved)
@@ -109,7 +109,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                 // Keep useful forced-pair entries: early congruence may fill
                 // a vacant bucket, but must not displace an existing fact.
                 if self.eq_ok.bucket_vacant(&key) {
-                    self.meta[key.1 as usize].delayed_spill(key.0);
+                    self.vals.rows[key.1 as usize].meta.delayed_spill(key.0);
                     self.eq_ok.insert(key, (), self.b, &mut self.reserved)?;
                 }
                 return Ok(true);
@@ -209,12 +209,12 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     /// graph retention even when neither value takes a reduction step.
     #[inline(always)]
     fn visit_core_head(&mut self, v: u32) -> R<()> {
-        let known = self.meta[v as usize].core;
+        let known = self.core_result(v);
         cache_event!(CoreHeads, lookup(known != NONE));
         if known == NONE {
             self.enter()?;
             self.leave();
-            self.meta[v as usize].core = v;
+            self.publish_core(v, v)?;
         } else {
             debug_assert_eq!(known, v);
         }
@@ -313,7 +313,8 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         // reuse them below without an extra level of conversion.
         if matches!(self.vals[a as usize], Val::Proj { .. })
             && matches!(self.vals[c as usize], Val::Proj { .. })
-            && (self.meta[a as usize].head() == NONE || self.meta[c as usize].head() == NONE)
+            && (self.vals.rows[a as usize].meta.head() == NONE
+                || self.vals.rows[c as usize].meta.head() == NONE)
             && let Some(wa) = self.expose_stuck_projection(a)?
             && let Some(wc) = self.expose_stuck_projection(c)?
         {
@@ -435,8 +436,8 @@ fn rigid_type_heads_still_compare_arguments_with_their_own_proof_status() {
     let f = k.fresh_local(pred).unwrap();
     let fp = k.apply(f, p).unwrap();
     let fq = k.apply(f, q).unwrap();
-    assert_eq!(k.meta[fp as usize].core, NONE);
-    assert_eq!(k.meta[fq as usize].core, NONE);
+    assert_eq!(k.core_result(fp), NONE);
+    assert_eq!(k.core_result(fq), NONE);
     // Abort on the second header. The first visit must remain visible,
     // but a failed comparison cannot justify a future equality.
     let saved = k.bounds;
@@ -445,14 +446,14 @@ fn rigid_type_heads_still_compare_arguments_with_their_own_proof_status() {
     assert!(matches!(k.defeq_types(fp, fq), Err(KErr::Abort)));
     assert_eq!(k.steps, start + 3);
     assert_eq!(k.depth, 0);
-    assert_eq!(k.meta[fp as usize].core, fp);
-    assert_eq!(k.meta[fq as usize].core, NONE);
+    assert_eq!(k.core_result(fp), fp);
+    assert_eq!(k.core_result(fq), NONE);
     assert!(k.pair_state(fp, fq) != PairState::Confirmed);
     k.restore_bounds(saved);
     assert!(!k.defeq_types(fp, fq).unwrap());
     // Negative conversion still publishes the two visited core heads.
-    assert_eq!(k.meta[fp as usize].core, fp);
-    assert_eq!(k.meta[fq as usize].core, fq);
+    assert_eq!(k.core_result(fp), fp);
+    assert_eq!(k.core_result(fq), fq);
     let family = k.push(Val::Arrow { dom: p, cod: prop }).unwrap();
     let g = k.fresh_local(family).unwrap();
     let h = k.fresh_local(family).unwrap();

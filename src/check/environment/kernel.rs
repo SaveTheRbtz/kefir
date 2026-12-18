@@ -379,11 +379,69 @@ struct Clo {
     li: u32,
 }
 
+// A graph value and its cached results share one lifetime. Grow, move
+// and clear a single vector. The index operator exposes only the term
+// because cached reductions never participate in the term's identity.
+#[derive(Default)]
+struct Values {
+    rows: Vec<ValueRow>,
+}
+struct ValueRow {
+    value: Val,
+    meta: Meta,
+}
+impl Values {
+    #[inline(always)]
+    fn len(&self) -> usize {
+        self.rows.len()
+    }
+    #[inline(always)]
+    fn get(&self, i: usize) -> Option<&Val> {
+        self.rows.get(i).map(|row| &row.value)
+    }
+}
+impl std::ops::Index<usize> for Values {
+    type Output = Val;
+    #[inline(always)]
+    fn index(&self, i: usize) -> &Val {
+        &self.rows[i].value
+    }
+}
+impl std::ops::IndexMut<usize> for Values {
+    #[inline(always)]
+    fn index_mut(&mut self, i: usize) -> &mut Val {
+        &mut self.rows[i].value
+    }
+}
+
 /// Per-value caches for weak head normal form and its delta-free form.
 #[derive(Clone, Copy)]
 struct Meta {
     head_or_peer: u32,
-    core: u32,
+    wide: [u32; EXTRA_CORE],
+}
+// A narrow row needs two status bits and an empty sentinel above
+// every possible head. Wider profiles keep a separate full-width ID.
+const fn core_words(live_bytes: u64) -> usize {
+    let narrow = crate::resource::charged::bytes::<Val>() as u64 + 4;
+    (live_bytes.div_ceil(narrow) >= 1 << 30) as usize
+}
+const EXTRA_CORE: usize = core_words(crate::resource::profile::MANAGED_LIVE_BYTES);
+const META_BYTES: usize = 4 * (1 + EXTRA_CORE);
+const _: () = assert!(EnvNode::UNTYPED <= Meta::MASK);
+
+#[test]
+fn core_layout_reserves_the_vacant_head_at_the_exact_boundary() {
+    let last = ((1u64 << 30) - 1) * (crate::resource::charged::bytes::<Val>() as u64 + 4);
+    assert_eq!(core_words(last), 0);
+    assert_eq!(core_words(last + 1), 1);
+    assert_eq!(core_words(24 << 30), 1);
+    assert_eq!(core_words(16 << 30), 0);
+    assert_eq!(core_words(96 << 30), 1);
+    assert_eq!(Meta::EMPTY.head(), NONE);
+    let mut m = Meta::EMPTY;
+    m.publish_head(EnvNode::UNTYPED - 1);
+    assert_eq!(m.head(), EnvNode::UNTYPED - 1);
 }
 
 // Issued IDs are ordered within one value graph. For a confirmed pair
@@ -398,19 +456,32 @@ enum PairState {
 
 impl Meta {
     // Each value charges Val and Meta, hence its ID is below UNTYPED.
-    // The code for peer p is !(2 * (p + 1)) before any collision,
-    // one smaller after a collision. NONE - 1 indicates a delayed
-    // spill without a forced witness. Neither sentinel names a peer.
-    // On the larger profile peers outside this range still use the hash.
-    const PEER_END: u32 = (!EnvNode::UNTYPED).saturating_sub(1) / 2;
+    // Below MASK, a peer p occupies MASK - 2 * (p + 1), one less
+    // after a collision. MASK and MASK - 1 remain vacant, respectively
+    // without and with a previous spill. Reserve the collision bit at
+    // the last peer too. Out-of-range peers always probe the pair table.
+    const EMPTY: Self = Self {
+        head_or_peer: NONE,
+        wide: [NONE; EXTRA_CORE],
+    };
+    // Both status bits start set. Clear one on successful completion.
+    // A self result needs no payload. A different result lives in Val.
+    const SELF_CORE: u32 = 1 << 30;
+    const OTHER_CORE: u32 = 1 << 31;
+    const MASK: u32 = if EXTRA_CORE == 0 { (1 << 30) - 1 } else { NONE };
+    const PEER_END: u32 = Self::MASK
+        .saturating_sub(EnvNode::UNTYPED)
+        .saturating_sub(1)
+        / 2;
+    #[inline(always)]
+    fn moved(self) -> bool {
+        EXTRA_CORE == 0 && self.head_or_peer & Self::OTHER_CORE == 0
+    }
 
     #[inline(always)]
     fn head(self) -> u32 {
-        if self.head_or_peer < EnvNode::UNTYPED {
-            self.head_or_peer
-        } else {
-            NONE
-        }
+        let low = self.head_or_peer & Self::MASK;
+        if low < EnvNode::UNTYPED { low } else { NONE }
     }
 
     // A genuine normal form always wins. A replaced witness may be
@@ -420,17 +491,19 @@ impl Meta {
     fn publish_head(&mut self, result: u32) {
         debug_assert!(result < EnvNode::UNTYPED);
         #[cfg(feature = "cache-stats")]
-        if self.head_or_peer >= EnvNode::UNTYPED && self.head_or_peer < NONE - 1 {
+        if self.head_or_peer & Self::MASK >= EnvNode::UNTYPED
+            && self.head_or_peer & Self::MASK < Self::MASK - 1
+        {
             crate::cache_stats::Cache::DirectEqual.evict();
         }
-        self.head_or_peer = result;
+        self.head_or_peer = result | (self.head_or_peer & !Self::MASK);
     }
 
     #[inline(always)]
     fn pair(self, older: u32) -> PairState {
-        let word = self.head_or_peer;
+        let word = self.head_or_peer & Self::MASK;
         if older < Self::PEER_END && word >= EnvNode::UNTYPED {
-            if !word >> 1 == older + 1 {
+            if (Self::MASK ^ word) >> 1 == older + 1 {
                 return PairState::Confirmed;
             }
             if word & 1 != 0 {
@@ -444,7 +517,7 @@ impl Meta {
     // insert can leave the owner pessimistic, never optimistic.
     #[inline(always)]
     fn delayed_spill(&mut self, older: u32) {
-        if older < Self::PEER_END && self.head_or_peer >= EnvNode::UNTYPED {
+        if older < Self::PEER_END && self.head_or_peer & Self::MASK >= EnvNode::UNTYPED {
             // Collision bit follows this owner through any later
             // publication. An unrepresentable peer always probes.
             self.head_or_peer &= !1;
@@ -453,17 +526,17 @@ impl Meta {
 
     #[inline(always)]
     fn record_pair(&mut self, older: u32) -> bool {
-        let word = self.head_or_peer;
+        let word = self.head_or_peer & Self::MASK;
         if older < Self::PEER_END && word >= EnvNode::UNTYPED {
-            if word >= NONE - 1 {
+            if word >= Self::MASK - 1 {
                 // Retain the possible delayed spill in bit zero.
-                self.head_or_peer = word - ((older + 1) << 1);
+                self.head_or_peer -= (older + 1) << 1;
                 return true;
             }
-            if !word >> 1 == older + 1 {
+            if (Self::MASK ^ word) >> 1 == older + 1 {
                 return true;
             }
-            self.head_or_peer = word & !1;
+            self.head_or_peer &= !1;
         }
         false
     }
@@ -474,10 +547,7 @@ fn a_comparison_has_one_direct_peer_and_no_transitive_authority() {
     if Meta::PEER_END < 3 {
         return;
     }
-    let mut m = Meta {
-        head_or_peer: NONE,
-        core: NONE,
-    };
+    let mut m = Meta::EMPTY;
     assert!(m.pair(0) == PairState::Fresh);
     assert!(m.record_pair(0));
     assert!(m.pair(0) == PairState::Confirmed);
@@ -488,10 +558,7 @@ fn a_comparison_has_one_direct_peer_and_no_transitive_authority() {
     assert!(m.pair(0) == PairState::Confirmed);
     assert!(m.record_pair(0));
     assert!(m.pair(2) == PairState::Spill);
-    let mut pending = Meta {
-        head_or_peer: NONE,
-        core: NONE,
-    };
+    let mut pending = Meta::EMPTY;
     pending.delayed_spill(0);
     assert!(pending.pair(0) == PairState::Spill);
     assert!(pending.pair(1) == PairState::Spill);
@@ -520,13 +587,12 @@ fn a_comparison_has_one_direct_peer_and_no_transitive_authority() {
     assert!(!m.record_pair(1));
     assert_eq!(m.head(), NONE);
     assert!(m.pair(top) == PairState::Confirmed);
+    assert!(m.pair(0) == PairState::Spill);
+    assert!(m.head_or_peer & Meta::MASK >= EnvNode::UNTYPED);
     assert!(m.pair(Meta::PEER_END) == PairState::Spill);
     assert!(!m.record_pair(Meta::PEER_END));
     // Sharing one endpoint must never prove equality of a different pair.
-    let mut n = Meta {
-        head_or_peer: NONE,
-        core: NONE,
-    };
+    let mut n = Meta::EMPTY;
     assert!(n.record_pair(top));
     assert!(n.pair(1) == PairState::Fresh);
     assert!(m.pair(1) == PairState::Spill);
@@ -575,6 +641,7 @@ enum Val {
         x: u32,
         idx: u32,
         sci: u32,
+        core: u32,
     },
     Local {
         id: u32,
@@ -584,10 +651,10 @@ enum Val {
         ci: u32,
         li: u32,
         spine: u32,
-        // Only a constant unfolds. Use the fourth payload word already
-        // needed by Clo. This cache travels with its owning graph and
-        // never participates in interning, equality or checkedness.
-        delta: u32,
+        // Ordinary definitions can unfold. Recursors and quotient
+        // eliminators can instead reduce without unfolding. Their
+        // declaration kinds are disjoint. Never intern this cache.
+        reduction: u32,
     },
     Nat(u32),
     /// A string literal (its original expression); expanded on demand.
@@ -600,7 +667,7 @@ impl Val {
             ci,
             li,
             spine,
-            delta: NONE,
+            reduction: NONE,
         }
     }
 }
@@ -826,8 +893,7 @@ enum NatLit {
 /// only on the attempt itself; reused capacity is bounded by `RETAIN`.
 #[derive(Default)]
 struct Arena {
-    vals: Vec<Val>,
-    meta: Vec<Meta>,
+    vals: Values,
     type_cache: TypePages,
     cells: Spines,
     envs: Vec<EnvNode>,
@@ -928,8 +994,7 @@ pub(crate) struct Kernel<'e, 'w, 'rows> {
     /// quotient-schema or frozen auxiliary template levels present at query entry.
     subst_end: usize,
 
-    vals: Vec<Val>,
-    meta: Vec<Meta>,
+    vals: Values,
     type_cache: TypePages,
     cells: Spines,
     envs: Vec<EnvNode>,
@@ -1101,8 +1166,7 @@ impl<'e, 'w, 'rows> Kernel<'e, 'w, 'rows> {
     ) -> Self {
         let subst_end = levels.len();
         let mut a = lane.arena.take().unwrap_or_default();
-        a.vals.clear();
-        a.meta.clear();
+        a.vals.rows.clear();
         a.type_cache.directory.clear();
         a.type_cache.values.clear();
         a.cells.clear();
@@ -1138,7 +1202,6 @@ impl<'e, 'w, 'rows> Kernel<'e, 'w, 'rows> {
             level_end: scope.level_end,
             subst_end,
             vals: a.vals,
-            meta: a.meta,
             type_cache: a.type_cache,
             cells: a.cells,
             envs: a.envs,
@@ -1491,8 +1554,9 @@ impl<'e, 'w, 'rows> Kernel<'e, 'w, 'rows> {
         }
         *arena = None;
         *arena = Some(Arena {
-            vals: vec(&mut self.vals),
-            meta: vec(&mut self.meta),
+            vals: Values {
+                rows: vec(&mut self.vals.rows),
+            },
             type_cache: TypePages {
                 directory: vec(&mut self.type_cache.directory),
                 values: vec(&mut self.type_cache.values),
@@ -2108,8 +2172,9 @@ crate::resource::charged::charged! {
     ((u32, u32, u32), u32) => 16,
     EnvNode => 12,
     Cell => 16,
-    Meta => 8,
+    Meta => META_BYTES,
     Val => 20,
+    ValueRow => 20 + META_BYTES,
     Option<(CandidateStamp<[u32; 2]>, u32)> => 16,
     Option<((NonZeroU32, (u32, u32, u32, u32, u32, u32)), ())> => 28,
     Option<((NonZeroU32, (u32, u32, u32)), u32)> => 20,

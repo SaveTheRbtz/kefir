@@ -663,7 +663,12 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             ExprKind::Projection(s, idx, x) => {
                 let sci = self.const_info(s)?;
                 let x = self.thunk(x, env, li)?;
-                self.push(Val::Proj { x, idx, sci })
+                self.push(Val::Proj {
+                    x,
+                    idx,
+                    sci,
+                    core: NONE,
+                })
             }
             ExprKind::Natural(bytes) => {
                 let lit = parse_nat(bytes, self.b, &mut self.reserved)?;
@@ -857,7 +862,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                 }
                 // Project without unfolding the field: a certified head such
                 // as `Nat.sub` must meet its arguments before any delta.
-                Val::Proj { x, idx, sci } => {
+                Val::Proj { x, idx, sci, .. } => {
                     let w = self.proj(x, idx, sci)?;
                     let w = self.force(w)?;
                     // The field may itself be another delayed projection.
@@ -906,7 +911,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                 Val::Const { ci, li, spine, .. } => {
                     return self.extend_neutral(NeutralHead::Constant(ci, li), spine, a, 0);
                 }
-                Val::Proj { x, idx, sci } => {
+                Val::Proj { x, idx, sci, .. } => {
                     // As in apply_many, a reduced field may be another
                     // projection. Iterate rather than consuming Rust stack.
                     let w = self.proj(x, idx, sci)?;
@@ -996,11 +1001,60 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         }
     }
 
+    // The common completion is the owner itself. A changed core can
+    // only result from a projection, a recursor or quotient reduction.
+    // The latter two cannot unfold a definition. Reuse the fourth word
+    // and use a separate state to distinguish its interpretation.
+    #[inline(always)]
+    pub(super) fn core_result(&self, v: u32) -> u32 {
+        let m = self.vals.rows[v as usize].meta;
+        if let Some(&result) = m.wide.first() {
+            return result;
+        }
+        if m.moved() {
+            match self.vals[v as usize] {
+                Val::Proj { core, .. }
+                | Val::Const {
+                    reduction: core, ..
+                } => core,
+                _ => unreachable!(),
+            }
+        } else if m.head_or_peer & Meta::SELF_CORE == 0 {
+            v
+        } else {
+            NONE
+        }
+    }
+
+    #[inline]
+    pub(super) fn publish_core(&mut self, v: u32, r: u32) -> R<()> {
+        let ValueRow { value, meta: m } = &mut self.vals.rows[v as usize];
+        if let Some(old) = m.wide.first_mut() {
+            *old = r;
+        } else if v == r {
+            m.head_or_peer &= !Meta::SELF_CORE;
+        } else {
+            let slot = match value {
+                Val::Proj { core, .. }
+                | Val::Const {
+                    reduction: core, ..
+                } => core,
+                _ => return Err(ResourceError::Invariant.into()),
+            };
+            if *slot != NONE && !m.moved() {
+                return Err(ResourceError::Invariant.into());
+            }
+            *slot = r;
+            m.head_or_peer &= !Meta::OTHER_CORE;
+        }
+        Ok(())
+    }
+
     // ---------- weak head normalisation ----------
 
     pub(super) fn whnf_core(&mut self, v: u32) -> R<u32> {
         let v = self.force(v)?;
-        let cached = self.meta[v as usize].core;
+        let cached = self.core_result(v);
         cache_event!(CoreHeads, lookup(cached != NONE));
         if cached != NONE {
             return Ok(cached);
@@ -1019,7 +1073,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                         None
                     }
                 }
-                Val::Proj { x, idx, sci } => {
+                Val::Proj { x, idx, sci, .. } => {
                     let xs = self.whnf_core(x)?;
                     self.ctor_field(xs, idx, sci)?
                 }
@@ -1031,7 +1085,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             cur = self.force(next)?;
             // Continue a chain at a completed core head. Only the
             // original caller publishes a new result after success.
-            let cached = self.meta[cur as usize].core;
+            let cached = self.core_result(cur);
             cache_event!(CoreHeads, lookup(cached != NONE));
             if cached != NONE {
                 break Ok(cached);
@@ -1039,12 +1093,12 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         })();
         self.leave();
         let r = r?;
-        self.meta[v as usize].core = r;
+        self.publish_core(v, r)?;
         Ok(r)
     }
     pub(super) fn whnf(&mut self, v: u32) -> R<u32> {
         let v = self.force(v)?;
-        let cached = self.meta[v as usize].head();
+        let cached = self.vals.rows[v as usize].meta.head();
         cache_event!(WeakHeads, lookup(cached != NONE));
         if cached != NONE {
             return Ok(cached);
@@ -1066,7 +1120,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                             links += 1;
                             self.unfold_value(cur)?
                         }
-                        Val::Proj { x, idx, sci } => {
+                        Val::Proj { x, idx, sci, .. } => {
                             let next = self.proj(x, idx, sci)?;
                             first = self.whnf_core(next)?;
                             links = 0;
@@ -1075,7 +1129,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                         _ => break cur,
                     }
                 };
-                let cached = self.meta[cur as usize].head();
+                let cached = self.vals.rows[cur as usize].meta.head();
                 cache_event!(WeakHeads, lookup(cached != NONE));
                 if cached != NONE {
                     break cached;
@@ -1085,17 +1139,21 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             // Replay only the final uninterrupted run after success. Numeric
             // and projection reductions take other edges and reset the run.
             for _ in 1..links {
-                let Val::Const { delta, .. } = self.vals[first as usize] else {
+                debug_assert!(!self.vals.rows[first as usize].meta.moved());
+                let Val::Const {
+                    reduction: delta, ..
+                } = self.vals[first as usize]
+                else {
                     return Err(ResourceError::Invariant.into());
                 };
                 first = delta;
-                self.meta[first as usize].publish_head(result);
+                self.vals.rows[first as usize].meta.publish_head(result);
             }
             Ok(result)
         })();
         self.leave();
         let r = r?;
-        self.meta[v as usize].publish_head(r);
+        self.vals.rows[v as usize].meta.publish_head(r);
         Ok(r)
     }
     /// Applying a projection of a bound variable substitutes exactly one
@@ -1146,7 +1204,12 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         debug_assert_ne!(x, NONE);
         self.application_span(u64::from(arity) + u64::from(len == arity))?;
         let sci = self.const_info(name)?;
-        let field = self.push(Val::Proj { x, idx, sci })?;
+        let field = self.push(Val::Proj {
+            x,
+            idx,
+            sci,
+            core: NONE,
+        })?;
         if len == arity {
             return Ok(Some(field));
         }
@@ -1219,6 +1282,93 @@ mod tests {
     use crate::syntax::expressions::{BinderInfo::Default as Explicit, ExprKind::*};
 
     #[test]
+    fn core_completion_survives_publication_without_hiding_a_peer_collision() {
+        let mut budget = Budget::new();
+        let names = Names::new(&mut budget).unwrap();
+        let mut levels = Levels::new(&mut budget).unwrap();
+        let exprs = Expressions::default();
+        let scope = Scope {
+            formation: None,
+            parameters: &[],
+            before: 0,
+            mode: Mode::Safe,
+            expression_end: exprs.len(),
+            level_end: levels.len(),
+        };
+        let env = Environment::default();
+        let mut lane = Lane::default();
+        let mut k = Kernel::new_in(
+            &env,
+            &names,
+            &exprs,
+            &mut levels,
+            &mut budget,
+            &scope,
+            &mut lane,
+        );
+        k.init().unwrap();
+        let h = k.push(Val::Sort(LevelId::ZERO)).unwrap();
+        let p = k
+            .push(Val::Proj {
+                x: h,
+                idx: 0,
+                sci: 0,
+                core: NONE,
+            })
+            .unwrap();
+        let c = k.push(Val::constant(3, 0, 0)).unwrap();
+        let d = k.push(Val::constant(4, 0, 0)).unwrap();
+        for (id, expected) in [(c, p), (p, h), (d, d)] {
+            assert_eq!(k.core_result(id), NONE);
+            assert!(k.vals.rows[id as usize].meta.record_pair(0));
+            k.publish_core(id, expected).unwrap();
+            assert_eq!(k.core_result(id), expected);
+            assert!(k.vals.rows[id as usize].meta.pair(0) == PairState::Confirmed);
+            assert!(!k.vals.rows[id as usize].meta.record_pair(1));
+            assert!(k.vals.rows[id as usize].meta.pair(1) == PairState::Spill);
+            assert_eq!(k.core_result(id), expected);
+            k.vals.rows[id as usize].meta.publish_head(h);
+            assert_eq!(k.core_result(id), expected);
+            assert_eq!(k.vals.rows[id as usize].meta.head(), h);
+            assert!(k.vals.rows[id as usize].meta.pair(0) == PairState::Spill);
+        }
+        // A successful recursive reduction may choose a fresh value
+        // for the same term. Only the published reduction owns this slot.
+        k.publish_core(c, h).unwrap();
+        assert_eq!(k.core_result(c), h);
+        let ordinary = k
+            .push(Val::Const {
+                ci: 5,
+                li: 0,
+                spine: 0,
+                reduction: h,
+            })
+            .unwrap();
+        k.publish_core(ordinary, ordinary).unwrap();
+        assert_eq!(k.core_result(ordinary), ordinary);
+        assert_eq!(k.unfold_value(ordinary).unwrap(), h);
+        if Meta::PEER_END > 0 {
+            let top = Meta::PEER_END - 1;
+            let v = k.push(Val::constant(9, 0, 0)).unwrap();
+            k.publish_core(v, p).unwrap();
+            let meta = &mut k.vals.rows[v as usize].meta;
+            meta.delayed_spill(top);
+            assert!(meta.record_pair(top));
+            assert_eq!(meta.head(), NONE);
+            assert!(meta.pair(top) == PairState::Confirmed);
+            meta.publish_head(EnvNode::UNTYPED - 1);
+            assert_eq!(meta.head(), EnvNode::UNTYPED - 1);
+            assert_eq!(k.core_result(v), p);
+        }
+        if EXTRA_CORE == 0 {
+            assert!(matches!(
+                k.unfold_value(c),
+                Err(KErr::Resource(ResourceError::Invariant))
+            ));
+        }
+    }
+
+    #[test]
     fn only_a_complete_unfold_chain_can_supply_its_intermediate_heads() {
         let mut budget = Budget::new();
         let names = Names::new(&mut budget).unwrap();
@@ -1270,23 +1420,27 @@ mod tests {
                     ci,
                     li: 0,
                     spine: 0,
-                    delta: root,
+                    reduction: root,
                 })
                 .unwrap();
             root
         });
         // An aborted probe must leave every cached comparison intact.
         for v in chain {
-            assert!(k.meta[v as usize].record_pair(head));
+            assert!(k.vals.rows[v as usize].meta.record_pair(head));
         }
         let saved = k.bounds;
         k.limit_total(k.steps + 8);
         assert!(k.whnf(root).is_err());
-        assert!(chain.iter().all(|&v| k.meta[v as usize].head() == NONE));
         assert!(
             chain
                 .iter()
-                .all(|&v| k.meta[v as usize].pair(head) == PairState::Confirmed)
+                .all(|&v| k.vals.rows[v as usize].meta.head() == NONE)
+        );
+        assert!(
+            chain
+                .iter()
+                .all(|&v| k.vals.rows[v as usize].meta.pair(head) == PairState::Confirmed)
         );
         assert_eq!(k.depth, 0);
         k.restore_bounds(saved);
@@ -1295,7 +1449,7 @@ mod tests {
         assert!(
             chain
                 .iter()
-                .all(|&v| k.meta[v as usize].pair(head) == PairState::Spill)
+                .all(|&v| k.vals.rows[v as usize].meta.pair(head) == PairState::Spill)
         );
         let steps = k.steps;
         for v in chain.into_iter().rev() {
@@ -1390,7 +1544,7 @@ mod tests {
             assert_eq!(k.depth, MAX_DEPTH);
             assert!(matches!(k.vals[v as usize], Val::Delayed { .. }));
             assert_eq!(
-                (k.meta[v as usize].core, k.meta[v as usize].head()),
+                (k.core_result(v), k.vals.rows[v as usize].meta.head()),
                 (NONE, NONE)
             );
 

@@ -1016,6 +1016,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                 x: xv,
                 idx: skipped,
                 sci,
+                core: NONE,
             })?;
             c = Clo {
                 dom,
@@ -1093,12 +1094,17 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                 }
                 // The constructor telescope takes the preceding field itself.
                 // Its type may never demand the field's normal form.
-                let f = if self.meta[xv as usize].head() != NONE
+                let f = if self.vals.rows[xv as usize].meta.head() != NONE
                     || matches!(self.vals[xv as usize], Val::Local { .. })
                 {
                     self.proj(xv, j, sci)?
                 } else {
-                    self.push(Val::Proj { x: xv, idx: j, sci })?
+                    self.push(Val::Proj {
+                        x: xv,
+                        idx: j,
+                        sci,
+                        core: NONE,
+                    })?
                 };
                 t = self.instantiate(pw, f)?;
             }
@@ -1351,7 +1357,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                     None => return Ok(None),
                 }
             }
-            Val::Proj { x, idx, sci } => {
+            Val::Proj { x, idx, sci, .. } => {
                 let Some(xt) = self.infer_value(x)? else {
                     return Ok(None);
                 };

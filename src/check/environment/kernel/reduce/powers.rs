@@ -35,7 +35,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             }
             value = self.whnf_core(value)?;
             match self.vals[value as usize] {
-                Val::Proj { x, idx, sci } => value = self.proj(x, idx, sci)?,
+                Val::Proj { x, idx, sci, .. } => value = self.proj(x, idx, sci)?,
                 Val::Const { ci, spine, .. } => {
                     let len = self.cells.get(spine).len;
                     if len == 2

@@ -244,7 +244,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     /// Alternative exposure and abbreviation argument comparison re-enter
     /// defeq/lazy_delta, so their one-sided projection pairs use this route too.
     pub(in super::super) fn expose_stuck_projection(&mut self, v: u32) -> R<Option<u32>> {
-        let Val::Proj { x, idx, sci } = self.vals[v as usize] else {
+        let Val::Proj { x, idx, sci, .. } = self.vals[v as usize] else {
             return Ok(None);
         };
         self.step()?;
@@ -379,11 +379,14 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             ci,
             li,
             spine,
-            delta: cached,
+            reduction: cached,
         } = self.vals[v as usize]
         else {
             return no();
         };
+        if self.vals.rows[v as usize].meta.moved() {
+            return Err(ResourceError::Invariant.into());
+        }
         if cached != NONE {
             // Meter a chain of cached reductions; flushes use existing blocks.
             self.step()?;
@@ -400,7 +403,13 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             self.whnf_core(n)?
         };
         // Reduction may grow the graph. Reacquire this exact row by ID.
-        let Val::Const { delta, .. } = &mut self.vals[v as usize] else {
+        if self.vals.rows[v as usize].meta.moved() {
+            return Err(ResourceError::Invariant.into());
+        }
+        let Val::Const {
+            reduction: delta, ..
+        } = &mut self.vals[v as usize]
+        else {
             return Err(ResourceError::Invariant.into());
         };
         *delta = reduced;

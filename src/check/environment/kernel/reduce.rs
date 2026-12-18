@@ -58,7 +58,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         if !matches!(
             self.vals[w as usize],
             Val::Delayed { .. } | Val::Await { .. }
-        ) && self.meta[w as usize].head() != NONE
+        ) && self.vals.rows[w as usize].meta.head() != NONE
         {
             return Ok(true);
         }
@@ -428,8 +428,8 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                 // Reuse an ordinary constructor before allocating eta fields;
                 // a miss requests no new normalization and proves nothing.
                 for cached in [
-                    self.meta[original as usize].head(),
-                    self.meta[original as usize].core,
+                    self.vals.rows[original as usize].meta.head(),
+                    self.core_result(original),
                 ] {
                     if cached != NONE {
                         ctor = self.ctor_app(cached, rec.family)?;
@@ -454,8 +454,8 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             // Completed results for these exact graph values only: a miss
             // requests no normalization and proves nothing.
             for cached in [
-                self.meta[original as usize].head(),
-                self.meta[original as usize].core,
+                self.vals.rows[original as usize].meta.head(),
+                self.core_result(original),
             ] {
                 if ctor.is_none() && cached != NONE {
                     ctor = self.ctor_app(cached, rec.family)?;
@@ -728,6 +728,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                     x: major,
                     idx: i,
                     sci: fci,
+                    core: NONE,
                 })?;
                 self.cache_type(field, field_type)?;
                 cspine = self.cell(cspine, field, 0)?;
