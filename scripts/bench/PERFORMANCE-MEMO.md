@@ -2845,3 +2845,51 @@ At A's measured mean of 894.86 CPU-seconds, eliminating all idle time
 on eight logical CPUs would still take 111.86 seconds. A minute leaves
 480 CPU-seconds. Even making the three inference functions free at
 their sampled cost would cover only about a third of that gap.
+
+## Where does a skipped graph insertion move the work?
+
+A private substitution skipped 7.36 million binding insertions on Std.
+The checker then made 986,467 extra probes into its large evaluation
+table. It retired **1.42% more instructions** on Init plus Std.
+Check demand at both sides of a shortcut.
+
+Start from the checker at `ad57628` (A). Keep the same worker count and
+allocator, use native O2 for these [screening runs](evidence/graph-requests.csv)
+and run [cache counters](evidence/graph-request-counts.csv) separately.
+In each block add Init and Std, taking the larger RSS peak. Use ABDC,
+BCAD, CDBA and DACB on each export. Intervals below are 95% Student
+limits on the four paired log ratios.
+
+| Prototype vs A | Elapsed Δ % | CPU Δ % | Instructions Δ % | L2 fills Δ % | Branch misses Δ % | Peak RSS Δ % |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| B | +0.54 [-9.33, +11.48] | +1.28 [-1.29, +3.91] | +1.97 [+1.97, +1.97] | +5.38 [+2.47, +8.37] | +1.50 [+0.88, +2.12] | -1.73 [-4.68, +1.31] |
+| C | -1.68 [-5.16, +1.93] | -0.58 [-1.33, +0.18] | -0.15 [-0.15, -0.14] | -1.73 [-2.93, -0.52] | -0.78 [-1.07, -0.49] | -2.94 [-5.49, -0.32] |
+| D | +0.90 [-8.81, +11.64] | +1.61 [-0.96, +4.24] | +1.42 [+1.42, +1.42] | +1.66 [+0.23, +3.12] | +1.65 [+1.14, +2.17] | -2.33 [-5.79, +1.25] |
+
+* **B tries to match the expected result.** Walk an existing application
+  backwards against the original expression. Require the same operator,
+  universes, prefix and every argument, using exact bindings or evaluated
+  leaves. A missing premise returns to ordinary evaluation. The original
+  typing obligation still runs. On Std, 190,388 of 931,854 attempted
+  matches succeeded, including 25,042 nested matches. The number of
+  evaluation insertions fell from 12,404,693 to 12,350,135.
+* **C keeps a resolved constant as an operator.** In the two leaf caches
+  and a short call, store the constant and substituted instance together
+  when the profile leaves a tag bit and both IDs fit. Construct a bare
+  value on demand. Large IDs and the wide profile follow the ordinary
+  path. On Std this represented 9,404,723 of 11,739,127 calls. Only
+  296,903 new operators were packed. Most calls already had a cache hit.
+  Peak RSS fell in this screen. The CPU and elapsed intervals cross zero.
+* **D borrows up to eight bindings.** Hold an untyped substitution in
+  the call frame, following the approach of
+  [Rocq's explicit substitutions](https://github.com/rocq-prover/rocq/blob/master/kernel/esubst.ml).
+  Publish a real scope before an escaping closure, suspended term or
+  stored key can use it. On Std, graph index misses fell from 8,025,646
+  to 7,111,457. The direct thunk cache served 945,437 fewer requests.
+  Almost all extra evaluation probes hit, but they still cost work.
+
+Each prototype passed its unit tests, 2,044 differential checks, 956
+additional forced, beta, dependent and eta cases, and the 271 exports
+under 100 MB. The [small-export ledger](evidence/graph-request-charges.csv)
+shows every change to work or managed peak for B, C or D. These are
+development results. They do not establish an Arena speedup.
