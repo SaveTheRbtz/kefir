@@ -80,7 +80,8 @@ const META: u32 = 8;
 struct Descriptor {
     // Construction invariant: tag < 16, binder < 4, flags < 16 and depth
     // fits the unchanged STRUCTURE_DEPTH limit. Every publication uses new;
-    // only the debug-scope MARK bit may later change. No operand is narrowed.
+    // only the debug-scope MARK bit may change in the logical view.
+    // Edge hints belong to the stored form. No operand is narrowed.
     header: u32,
     fields: [u32; 3],
 }
@@ -88,6 +89,12 @@ struct Descriptor {
 // privately, so every view dispatch masks the logical tag.
 const TAG_MASK: u32 = 15;
 const BINDER_SHIFT: u32 = 8;
+// Applications have no binder annotation. Use its two spare physical bits
+// for a saturating edge hint. It only guides omission of memoization.
+// Never expose it through a descriptor, a fingerprint or the source grammar.
+const APP_ARGUMENT: u32 = 1 << BINDER_SHIFT;
+const APP_OPERATOR: u32 = 2 << BINDER_SHIFT;
+const APP_SHARED: u32 = APP_ARGUMENT | APP_OPERATOR;
 const FLAGS_SHIFT: u32 = 10;
 const FLAGS_MASK: u32 = 15;
 const DEPTH_SHIFT: u32 = 14;
@@ -392,7 +399,14 @@ impl Expression<'_> {
     }
     fn raw_descriptor(self, expressions: &Expressions) -> Result<Descriptor, ResourceError> {
         Ok(Descriptor {
-            header: (self.stored.header & !STORED_BITS & ((1 << DEPTH_SHIFT) - 1))
+            header: (self.stored.header
+                & !STORED_BITS
+                & ((1 << DEPTH_SHIFT) - 1)
+                & if self.is_application() {
+                    !APP_SHARED
+                } else {
+                    u32::MAX
+                })
                 | (self.stored.depth() << DEPTH_SHIFT),
             fields: [
                 self.stored.fields[0],
@@ -463,6 +477,27 @@ impl Expression<'_> {
             _ => None,
         }
     }
+    #[inline]
+    pub(crate) fn sole_operator(self) -> bool {
+        self.stored.header & (TAG_MASK | APP_SHARED) == (3 | APP_OPERATOR)
+    }
+
+    // Return the number of innermost bindings discarded by inference_scope
+    // only for an open application with one observed non-callee use.
+    #[inline]
+    pub(crate) fn private_scope_skip(self) -> Option<u32> {
+        if self.stored.header & (TAG_MASK | APP_SHARED) != (3 | APP_ARGUMENT)
+            || self.flags() & (FREE | META) != 0
+            || self.stored.loose == 0
+        {
+            return None;
+        }
+        Some(
+            self.binding_mask()
+                .map_or(0, |mask| mask.trailing_zeros().min(8)),
+        )
+    }
+
     pub(crate) fn neutral_application_reads(self) -> Option<u32> {
         if self.tag() != 3 || self.stored.header & STORED_ORDINAL_MASK == 0 {
             return None;
@@ -1335,6 +1370,26 @@ impl Expressions {
         ResourceError::Invariant
     }
 
+    // Generated, retired or failed appends can conservatively leave extra
+    // edges. An inaccurate hint incurs more checking, never less validation.
+    // Both operands may be identical, so read the current bits on each write.
+    #[inline]
+    fn note_edge(&mut self, id: ExprId, row: StoredExpression, role: u32) {
+        if row.header & TAG_MASK == 3
+            && row.loose != 0
+            && row.header & APP_SHARED != APP_SHARED
+            && self.renumber.is_none()
+        {
+            let header = &mut self.nodes[id.0 as usize].header;
+            let bits = if *header & APP_SHARED == 0 {
+                role
+            } else {
+                APP_SHARED
+            };
+            *header |= bits;
+        }
+    }
+
     #[cfg_attr(not(debug_assertions), inline(always))]
     fn append_app<const EXPORT: bool>(
         &mut self,
@@ -1345,6 +1400,8 @@ impl Expressions {
         // append or append_application charged before either child lookup. Keep
         // their order and use prepare_append whenever a reservation may be needed.
         let (x, y) = (self.summary(a, budget)?, self.summary(b, budget)?);
+        self.note_edge(a, x, APP_OPERATOR);
+        self.note_edge(b, y, APP_ARGUMENT);
         // Between directory boundaries a streaming application with room
         // in the current allocation has no side data to reserve or publish.
         // Both children and their parent must still use binding masks. The
@@ -1445,6 +1502,8 @@ impl Expressions {
                 let name_summary = names.summary(name, budget)?;
                 let (domain_node, body_node) =
                     (self.summary(domain, budget)?, self.summary(body, budget)?);
+                self.note_edge(domain, domain_node, APP_ARGUMENT);
+                self.note_edge(body, body_node, APP_ARGUMENT);
                 tag = if matches!(kind, ExprKind::Lambda(..)) {
                     4
                 } else {
@@ -1484,6 +1543,9 @@ impl Expressions {
                     self.summary(value, budget)?,
                     self.summary(body, budget)?,
                 );
+                self.note_edge(ty, t, APP_ARGUMENT);
+                self.note_edge(value, v, APP_ARGUMENT);
+                self.note_edge(body, r, APP_ARGUMENT);
                 tag = 7;
                 fields[0] =
                     u32::try_from(self.lets.len()).map_err(|_| ExpressionError::NumericRange)?;
@@ -1496,6 +1558,7 @@ impl Expressions {
             ExprKind::Projection(name, index, target) => {
                 let n = names.summary(name, budget)?;
                 let t = self.summary(target, budget)?;
+                self.note_edge(target, t, APP_ARGUMENT);
                 tag = 8;
                 fields = [name.0, index, target.0];
                 (n.depth.max(t.depth()), t.reads(), t.flags())
@@ -1530,6 +1593,7 @@ impl Expressions {
                 // byte-identical payloads rebuild to the same row, and any
                 // payload difference changes the identity level.
                 let child = self.summary(wrapped, budget)?;
+                self.note_edge(wrapped, child, APP_ARGUMENT);
                 budget.charge_work(
                     u64::try_from(payload.len()).map_err(|_| ResourceError::Counter)? + 1,
                 )?;
@@ -1652,6 +1716,7 @@ impl Expressions {
         budget.charge_work(u64::from(payload.1) + 2)?;
         span(&self.bytes, payload.0, payload.1)?;
         let child = self.summary(wrapped, budget)?;
+        self.note_edge(wrapped, child, APP_ARGUMENT);
         let depth = child.depth().checked_add(1).ok_or(ResourceError::Counter)?;
         if crate::resource::traced!("expressions.limit", (depth, STRUCTURE_DEPTH), {
             depth > STRUCTURE_DEPTH
@@ -1760,6 +1825,35 @@ mod neutral_shape_tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn edge_hints_stay_out_of_the_logical_application() {
+        use crate::syntax::names::Names;
+        let mut b = Budget::new();
+        let names = Names::new(&mut b).unwrap();
+        let levels = Levels::new(&mut b).unwrap();
+        let mut store = Expressions::default();
+        let x = store
+            .append(ExprKind::Bound(1), &levels, &names, &mut b)
+            .unwrap();
+        let child = store.append_application(x, x, &mut b).unwrap();
+        let descriptor = |s: &Expressions, b: &mut Budget| {
+            let d = s.get(child, b).unwrap().raw_descriptor(s).unwrap();
+            (d.header, d.fields)
+        };
+        let original = descriptor(&store, &mut b);
+        store.append_application(x, child, &mut b).unwrap();
+        assert_eq!(
+            store.get(child, &mut b).unwrap().private_scope_skip(),
+            Some(1)
+        );
+        assert_eq!(descriptor(&store, &mut b), original);
+        store.append_application(child, x, &mut b).unwrap();
+        let row = store.get(child, &mut b).unwrap();
+        assert_eq!(row.private_scope_skip(), None);
+        assert!(!row.sole_operator());
+        assert_eq!(descriptor(&store, &mut b), original);
     }
 
     #[test]
