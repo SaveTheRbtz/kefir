@@ -23085,6 +23085,20 @@
         "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
       }
     },
+    "library-008": {
+      "config": null,
+      "module": "OAI.Algebra.FiniteTensor.Main",
+      "olean_sha256": "a1e97305e7c3dc8212687a3a594fca6f64c55897b2004af9cdf429b6da36bb06",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
     "library-009": {
       "config": null,
       "module": "OAI.Algebra.FormalGroup.Honda.Main",
