@@ -2044,3 +2044,160 @@ Repeating that comparison with the release recipe increased L2 fills
 candidate added instructions and the timing intervals include zero.
 Keep the existing evaluator. These local screens cannot establish
 an effect on full Arena time.
+
+## When does removing a binding grow the graph?
+
+An untyped extension of the empty environment has just one input, a
+value ID. In B, encode it in the low 31 bits of the environment ID and
+set the high bit. The 16 GiB budget rules out that many physical rows
+of 12 bytes. Larger profiles that can reach the tag, including 96 GiB,
+use ordinary nodes. Typed extensions always keep their annotations.
+A singleton has no writable first-child slot, so its children use the
+ordinary graph index. Read an in-range physical row first. Testing the
+high bit on every read instead cost 2.15% [2.148%, 2.152%] more
+instructions than A on Init and Std.
+
+[One counter run per input](evidence/lookup-events.csv) counted 7,061,306
+inline bindings among 40,677,867 requests. Graph index probes fell from
+32,109,422 to 27,230,882. Downstream reuse changed too. On
+`perf/magma-list-deep-n36`, 725 fewer hits and 678 additional admissions
+pushed peak evaluation entries from 130,495 to 131,173. That exceeded
+the 131,072-entry growth threshold by 101 rows. The directory doubled
+from 262,144 to 524,288 slots. The 10 MiB replacement was charged while
+the 5 MiB table was still live.
+
+The [four-way check](evidence/lookup-pilots.csv) repeats this case and
+`reachability` with the large-table growth rule applied at every size.
+Allow six entries per eight slots on average. Four repeats gave the
+same managed byte counts in each configuration.
+
+| Managed peak (MiB) | A · Original | B · Denser table | C · Both | D · Compact bindings |
+| --- | ---: | ---: | ---: | ---: |
+| Magma, depth 36 | 30.32 | 30.32 | 30.32 | 40.31 |
+| Reachability | 767.46 | 769.28 | 792.31 | 790.29 |
+
+The denser evaluation table avoided the first spike. On the second
+input the index of interned graph nodes grew from 16 to 32 MiB.
+Changing the evaluation table's growth rule could not prevent it.
+
+### Did compact bindings improve the complete check?
+
+Compare A (`2753175`) with compact bindings alone on the i5-10210U.
+[Local](evidence/lookup-pilots.csv) and [Arena](evidence/binding-arena.csv)
+use native O3, synthetic PGO, fat LTO, tuned mimalloc and automatic
+workers. Each full pass checked all 278 original exports in fresh
+processes, with 162 accepts and 116 rejects. Report means ± 95% Student
+intervals and paired changes with 95% Student intervals on log ratios.
+Each block includes both builds. Sum Init and Std and take the higher
+of the two process peaks. For Arena, sample combined checker RSS.
+
+**Init and Std, four pairs**
+
+| Metric | A | B | Change, % [95% CI] |
+| --- | ---: | ---: | ---: |
+| Elapsed (s) | 9.152 ± 0.687 | 9.299 ± 0.364 | +1.666 [-9.193, +13.825] |
+| CPU (s) | 45.138 ± 0.781 | 45.707 ± 0.407 | +1.264 [-1.239, +3.830] |
+| Instructions (G) | 80.167 ± 0.001 | 79.996 ± 0.003 | -0.212 [-0.217, -0.208] |
+| L2 fills (G) | 2.618 ± 0.028 | 2.574 ± 0.020 | -1.668 [-2.939, -0.381] |
+| Mispredictions (G) | 0.697 ± 0.001 | 0.716 ± 0.002 | +2.640 [+2.314, +2.968] |
+| Peak RSS (GiB) | 2.231 ± 0.064 | 2.242 ± 0.065 | +0.473 [-5.088, +6.359] |
+
+**Full Arena, four pairs**
+
+| Metric | A | B | Change, % [95% CI] |
+| --- | ---: | ---: | ---: |
+| Elapsed (s) | 127.449 ± 3.666 | 127.085 ± 1.463 | -0.275 [-2.848, +2.366] |
+| CPU (s) | 907.385 ± 5.987 | 909.343 ± 7.068 | +0.216 [-0.748, +1.188] |
+| Instructions (G) | 1443.059 ± 0.009 | 1442.717 ± 0.006 | -0.024 [-0.025, -0.023] |
+| L2 fills (G) | 49.603 ± 0.114 | 49.545 ± 0.135 | -0.116 [-0.449, +0.219] |
+| Mispredictions (G) | 11.738 ± 0.009 | 12.031 ± 0.017 | +2.493 [+2.371, +2.615] |
+| Peak RSS (GiB) | 8.241 ± 0.339 | 8.102 ± 0.259 | -1.681 [-4.839, +1.581] |
+| Median RSS (GiB) | 5.439 ± 0.142 | 5.486 ± 0.190 | +0.858 [-4.409, +6.415] |
+
+[Managed peak](evidence/binding-charges.csv) fell on 27 exports,
+rose on eight and was unchanged on 243. Charged work fell on 37
+and rose on 20. These are per-export accounting changes. The RSS
+measurements include physical pages in use by simultaneous processes.
+Host memory controllers recorded 1325.066 ± 44.986 → 1307.868 ± 21.700 GiB including other processes,
+a change of −1.29% [−4.17%, +1.69%].
+
+Keep the physical node. The compact encoding retired 0.024% fewer
+instructions but added 2.49% [2.37%, 2.62%] branch misses. The complete
+checks did not resolve a gain in elapsed time, CPU time or peak RSS.
+
+To identify the controls in the pilot file, `bindings` tests compact
+IDs, an explicit tag test and bypassing only the first child of the
+empty environment. `density` and `boundary` use the four configurations
+in the memory table. `production_binding` compares the original and
+compact encoding in release builds. Read each group's arms alphabetically,
+starting with the original in A.
+
+### Could a different evaluator avoid the lookup?
+
+The [control trace](evidence/inference-split-service.csv) attributed
+202.46 of 815.86 worker CPU-seconds to `source_miss`, including inlined
+code. These prototypes targeted work on either side of that call.
+They ran the ordinary checker with the following changes.
+
+* **Compare** checks a substituted result against an existing type
+  before building the result. **Edge** gives an argument a one-byte
+  link to a nearby application and verifies the full application on reuse.
+* **Substitute** transfers a checked argument from a function applied to
+  fresh assumptions in order. Require a matching operator and subject
+  after capture-avoiding substitution, with every preceding argument
+  independently checked. The shortcut applied to 1,682 of 7,369,682
+  requests. In 120 generated cases the control and prototype both
+  accepted 27, rejected 63 and returned 30 semantic declines. Six
+  accepted cases used the shortcut. A check at two identical arguments
+  never licensed a proof for two arbitrary arguments.
+* **Tree** executes ready applications on an explicit stack, reusing
+  the parent's proof of readiness. It handled 3,403,386 nested application
+  misses this way, preserving publication order and the measured charges
+  on both inputs. **Closed** places an evaluation and an independent
+  inference result in a shared, directly addressed cell. Full source
+  identity is required and collisions use the ordinary tables.
+* **Operators** compares the types and values of two partially applied
+  functions before checking repeated calls with equal argument tails.
+  The two diagnostics recorded 3,381 hits on previously proved pairs.
+
+| Compared with A | Elapsed Δ % | CPU Δ % | Instructions Δ % | L2 fills Δ % | Peak RSS Δ % |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Compare | +8.65 [+2.84, +14.78] | +7.65 [+4.36, +11.04] | +8.885 [+8.882, +8.888] | +2.67 [+1.35, +4.01] | -1.92 [-5.80, +2.12] |
+| Edge | -1.63 [-6.14, +3.09] | -0.36 [-1.93, +1.24] | -0.015 [-0.017, -0.012] | +0.48 [-1.01, +1.99] | -0.27 [-3.07, +2.62] |
+| Substitute | +0.55 [-2.66, +3.85] | +2.35 [+1.49, +3.22] | +2.273 [+2.271, +2.275] | +4.22 [+2.81, +5.66] | +1.12 [-1.37, +3.68] |
+| Tree | +1.05 [-1.21, +3.37] | +2.88 [+2.03, +3.74] | +0.628 [+0.627, +0.630] | +4.50 [+3.83, +5.18] | +0.76 [-4.44, +6.25] |
+| Closed | +0.56 [-3.56, +4.86] | +1.19 [+0.35, +2.03] | +0.837 [+0.836, +0.837] | -0.55 [-1.09, +0.00] | +1.62 [-0.69, +3.98] |
+| Operators | +1.16 [+0.02, +2.30] | +1.31 [+0.81, +1.81] | +0.914 [+0.913, +0.915] | +4.16 [+1.89, +6.48] | +1.70 [-0.61, +4.07] |
+
+For [these local screens](evidence/lookup-pilots.csv), A is the
+same source built with native O2, 24 codegen units and no LTO or PGO.
+Each row compares against its own A. The `consumers` group tests
+compare and edge in order, `substitution` starts with substitute,
+`evaluation` tests tree and closed, and `operators` tests operators.
+Use four paired blocks for groups with two to four builds and five
+blocks for groups of five. Measurements cover complete Init and Std
+checks. The [event counts](evidence/lookup-events.csv) come from
+separate diagnostic binaries. Each prototype also passed 2,044
+differential cases. These screens do not establish full-suite timing.
+
+### What did the optimizer change?
+
+Both direct caches test an expression slot and a universe instance.
+Store these next to each other and compare them as a two-word array.
+In the release build, one hot leaf lookup used a 64-bit comparison in
+place of two loads and two XORs. It also gained a separate branch
+for an empty slot. Keep both validity checks.
+
+| Compared with A | Elapsed Δ % | CPU Δ % | Instructions Δ % | L2 fills Δ % | Peak RSS Δ % |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Leaf | -0.28 [-2.20, +1.67] | +0.00 [-0.58, +0.59] | -0.590 [-0.591, -0.588] | -0.99 [-2.10, +0.14] | -0.62 [-1.35, +0.10] |
+| Backing | +0.86 [-3.41, +5.31] | -0.38 [-1.11, +0.36] | -0.030 [-0.032, -0.029] | -2.61 [-3.95, -1.25] | +0.33 [-1.01, +1.69] |
+| Both | +2.26 [-3.22, +8.05] | +0.24 [-0.39, +0.86] | -0.620 [-0.623, -0.618] | +1.33 [-0.15, +2.83] | +0.50 [-0.58, +1.59] |
+| Leaf · release | +2.44 [-3.42, +8.65] | +0.42 [-0.49, +1.33] | +0.116 [+0.111, +0.121] | +2.64 [+1.54, +3.75] | +1.09 [-0.57, +2.78] |
+| Joint · release | -0.75 [-6.66, +5.53] | -0.10 [-2.57, +2.43] | +0.128 [+0.127, +0.130] | -1.47 [-2.74, -0.19] | +1.49 [-3.73, +6.99] |
+
+The last three arms of `substitution` change the direct leaf cache, its
+backing table, then both. `production_keys` B repeats the direct leaf
+change under O3, PGO and fat LTO. `production_joint` changes the two
+direct caches, leaving their backing tables unchanged. The pilot instruction saving
+for direct leaf lookups did not carry over to the release build.
