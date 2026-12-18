@@ -1834,3 +1834,155 @@ cannot reach the next unvisited row. Try leaving stationary home rows
 alone (`keep_home`), then reinserting everything (`move_all`). Both lower
 the peak charge on Init by about 8 MiB but add 0.28–0.30% instructions
 and neither shows a clear RSS saving there or on Std.
+
+## Which part of an inference key needs storage?
+
+A checked term depends on its source, its typed scope and its universe
+instance. The prototype gives instance zero its own map, so the key
+can omit that word. Other instances use all three. Both tables store the
+actual result and its checked flag. Together they own one proof history.
+No eviction or extra query is required. Each map pays its own growth and
+overlap charge, so a split can cost space when both are near a resize.
+
+**Measure the resulting high-water marks on every input.** With the
+16 GiB profile a zero-instance entry needs 12 payload bytes instead of
+16. On [52 of 278 exports](evidence/inference-split-charges.csv) the
+managed peak fell. The others stayed level. Cedar saved 127 MiB,
+con-leche 113 MiB and Mathlib 41 MiB. This is capacity charged during
+checking. The concurrent resident set is a separate measurement.
+
+**Why did the work charge change on CSLib?** For graph retention
+the prototype estimates the cost of a single full-key table, as before.
+The snapshot itself grew by 32 bytes. At CSLib declaration
+368,886 the estimate went from 536,870,908 to 536,870,940 bytes, crossing
+the 512 MiB threshold. The worker discarded the 128-byte cell index.
+We subtracted 32 bytes from the estimate alone in a replay. This
+restored the original work charge of 7,237,663,255 instead of 7,237,662,529.
+Both replays still charged the new peak of 3,928,412,172 bytes. All
+other exports had identical work.
+
+### Does it help the full check?
+
+Use the i5-10210U, eight logical CPUs, automatic workers, native O3,
+synthetic PGO, fat LTO and mimalloc. Start a new checker for each
+export. Use external perf counters. Sum Init and Std, taking the
+larger RSS. On Arena sample the sum of resident sizes every 100 ms.
+Every full pass matched 162 accepts and 116 rejects. Times below
+are arithmetic means ± 95% Student intervals over four blocks per
+comparison. Changes use paired 95% Student intervals on log ratios,
+converted back to percentages. The intervals describe repeat runs of these
+binaries on a shared host.
+
+[Local runs](evidence/inference-split-local.csv) ·
+[Full Arena runs](evidence/inference-split-arena.csv) ·
+[Thread samples](evidence/inference-split-teams.csv)
+
+Compare each variant with A (`2753175`). In the first full experiment
+B reads one record ahead and C splits the keys. In the confirmation B
+splits the keys with combined cache statistics and simplified retention
+accounting. The two implementations have identical work and managed
+peaks on all 278 exports. They are different optimized binaries. In
+the local file each variant has its own control.
+
+| Variant | Arena time (s) | Time Δ % | CPU Δ % | Instructions Δ % | Peak RSS Δ % | Median RSS Δ % |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Reader | 127.015 ± 4.195 → 131.023 ± 9.022 | +3.10 [-5.42, +12.38] | +0.26 [-1.03, +1.57] | +0.414 [+0.413, +0.415] | -0.61 [-3.04, +1.89] | -1.25 [-2.46, -0.02] |
+| Keys | 127.015 ± 4.195 → 132.069 ± 3.756 | +3.98 [-1.92, +10.24] | +0.94 [-0.65, +2.56] | -0.038 [-0.039, -0.036] | -1.15 [-4.69, +2.51] | -2.59 [-8.31, +3.49] |
+| Clean keys | 122.855 ± 3.623 → 127.844 ± 1.199 | +4.07 [+1.25, +6.98] | +0.82 [+0.30, +1.34] | -0.043 [-0.044, -0.042] | -1.70 [-6.83, +3.72] | -1.55 [-4.69, +1.69] |
+
+The clean version added 4.99 s [1.57, 8.40] per Arena run with perf.
+Divide the change in CPU-seconds by eight. Checker service increased
+0.92 s [0.34, 1.50], other host activity increased 4.22 s [1.63, 6.81]
+and idle time changed by −0.16 s [−1.12, +0.80]. The terms use slightly
+different time boundaries. Longer runs also expose the checker to more
+outside activity. Subtracting the difference would not identify the
+cause. Compare [four additional full pairs](evidence/inference-split-direct.csv)
+in the reverse order without perf. Use the same two binaries, allocator
+and memory sampling. Keep these pairs consecutive, with no overlapping
+local builds.
+
+Without perf, Arena took 127.035 ± 6.478 s on A and
+125.070 ± 4.546 s with the split. The time change was
+−1.53% [−7.67%, +5.02%] and the CPU change was −0.15% [−1.38%, +1.08%].
+Peak RSS changed by −1.88% [−7.95%, +4.59%] and median RSS by
+−1.44% [−5.11%, +2.38%]. These runs leave both a speedup and
+a slowdown plausible. Keep the single table. The managed savings
+are real, but there is no clear drop in peak RSS to offset the timing risk.
+
+**How far can scheduling take us?** A used 895.795 ± 12.034 CPU-s.
+At that service cost, dividing by eight gives 111.97 s [110.47, 113.48] even
+with perfect occupancy. The minute allows 480 CPU-s, so checking needs
+at least 46.4% [45.7%, 47.1%] less CPU time. This bound assumes the measured
+cost per operation stays fixed. Changes to instruction count, cache
+behavior or frequency can change that cost.
+
+### Can overlapping reads start the proof team sooner?
+
+During application decoding, parse the next application early, then
+prefetch only its already stored children. Validate it in input order.
+Test the mechanism on two streams of 2²⁰ applications after a sort.
+Generate two 32-bit words per row with the recurrence
+`x = 1664525 * x + 1013904223` modulo 2³², starting at 231.
+For row i, wide uses the upper 32 bits of each x × i. Near uses row zero
+when i modulo 256 is at most 32 and otherwise uses
+`i - 1 - x % 32`. Both streams have zero declarations. Across eight
+blocks the wide stream took 37.00% less time [35.25%, 38.71%] with
+lookahead and prefetch. On near the change was −0.08% [−1.79%, +1.65%].
+
+On Arena the reader saved 1.53% of L2 fills [0.43%, 2.61%], while
+instructions rose 0.414% [0.413%, 0.415%]. Mathlib first reached eight
+threads at 36.53 ± 2.00 s in A and 37.18 ± 3.24 s in B, a paired
+change of +1.71% [−9.28%, +14.02%]. Use the midpoint of the interval
+between the last observation below eight threads and the first at or
+above eight. This approximates team creation. It cannot say which
+threads were running. Leave the reader unchanged.
+
+Use [Proofiler](https://github.com/SaveTheRbtz/kefir-proofiler/tree/44f6c1e)
+to check actual dispatches. In one separate trace each of A, the reader
+and the cleaned keys, [gaps with too few runnable threads](evidence/inference-split-service.csv)
+were 66.99, 66.92 and 67.52 CPU-s. The intervals in the file bound
+missing exits. They do not measure repeatability. The gap with work
+ready varied more, from 21.24 to 50.33 CPU-s. With the cleaned keys
+the [first 10.97 s](evidence/inference-split-waves.csv) accounted for
+38.71 CPU-s of shortfall. While the Mathlib team was alive, the checker
+used 90.2–95.9% of both siblings' combined time on each
+[physical core](evidence/inference-split-cores.csv). Even perfect
+occupancy at the measured CPU cost would miss the target. The worker
+samples still assign about 200 CPU-s to `source_miss`, including
+inlined lookups and application construction.
+
+### What happened inside the evaluator?
+
+Use the [pilot runs](evidence/inference-split-pilots.csv) to assess the
+mechanisms separately. These use native O2 with 24 codegen units and no
+PGO or LTO. A is the same source in every trial. Four blocks per
+comparison cover Init and Std, five for the pipeline. Each image passed
+2,044 differential checks. [Event counts](evidence/inference-split-events.csv)
+come from separate builds with thread-local counters on the same inputs.
+
+* **Frames** B flattens nested application misses into a loop. It handled
+  12,274,963 of 30,679,569 misses in the nearby cache but added 2.23%
+  CPU time [1.10%, 3.38%]. C carries pending domains through chains of
+  private argument checks. It inlined 848,297 of 2,513,414 transitions,
+  while L2 fills rose 5.29% [4.11%, 6.48%]. D retains the original
+  suspension in a forwarding row and compares substitutions before
+  forcing its peer. The original suspension resolved 16,873 of 286,356
+  probes. Wall time rose 3.97% [0.42%, 7.65%].
+* **Pipeline** B prepares exact short keys and prefetches independent
+  sibling lookups. C removes only the hint, D looks ahead one operand
+  and E issues direct probes before the readiness test. Following
+  [asynchronous memory access chaining](https://www.vldb.org/pvldb/vol9/p252-kocberber.pdf),
+  B keeps just the immutable key between stages. Processing a sibling
+  can invalidate a pointer or fill a vacancy. Here prefetching
+  alone (B versus C) saved 1.76% of L2 fills [0.73%, 2.77%]. Including
+  preparation (B versus A), instructions rose 5.238% [5.237%, 5.239%]
+  and CPU time rose 3.61% [2.62%, 4.60%].
+* **Operand** B gathers bare arguments directly from the binding mask,
+  C reuses a previous call's structure with fresh bindings and D
+  dispatches through the constant slot. **Coverage** B recognizes the
+  direct gather and C performs it with the full memo. **Binding** B
+  scans the telescope first, C selects a returned argument by index
+  and D skips unread substitutions.
+* **Reader** B parses one row early, C adds prefetch and D batches four
+  rows. **Keys** B splits on instance zero, C also requires empty
+  scope and D gives those closed terms a third table.
