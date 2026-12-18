@@ -961,7 +961,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             Err(e) => return Err(e),
         };
         let info = *self.const_view(ci)?;
-        let (Some(ind), Some(mut ty)) = (info.ind, info.ty) else {
+        let (Some(ind), Some(mut ty)) = (info.ind(), info.ty) else {
             return Ok(false);
         };
         if info.params.len() != universes || ind.nparams.checked_add(ind.nidx) != Some(arity) {
@@ -1048,12 +1048,15 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         if ci != sci {
             return no();
         }
-        let Some(ind) = self.const_view(ci)?.ind else {
+        let Some(ind) = self.const_view(ci)?.ind() else {
             return no();
         };
         // Lean types a projection of any one-constructor family without
         // indices, recursive or not; only eta-like rules need `structure_like`.
-        if !ind.permissions.has_projections() || ind.nidx != 0 || idx >= ind.ctors[0].num_fields {
+        if !ind.permissions.has_projections()
+            || ind.nidx != 0
+            || idx >= ind.ctors.rule_slice(self.env)?[0].num_fields
+        {
             return no();
         }
         // A structure whose sort does not reduce to a Sort is left to the
@@ -1071,7 +1074,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             return no();
         }
         let res = (|| {
-            let cci = self.const_info(ind.ctors[0].constructor)?;
+            let cci = self.const_info(ind.ctors.rule_slice(self.env)?[0].constructor)?;
             let cli = self.rebind_instance(cci, li)?;
             let mut t = self.const_type(cci, cli)?;
             for &p in params.iter() {

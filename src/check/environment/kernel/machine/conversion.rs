@@ -35,10 +35,10 @@ impl Kernel<'_, '_, '_> {
             Val::Const { ci, spine, .. } => {
                 let delta = {
                     let info = self.const_view(ci)?;
-                    if info.rec.is_some() || info.quot.is_some() {
+                    if info.rec().is_some() || info.quot().is_some() {
                         return Ok(Head::Eliminate);
                     }
-                    info.delta
+                    info.delta()
                 };
                 // Only a unary or binary constant can enter literal
                 // evaluation. A type cannot be a natural number.

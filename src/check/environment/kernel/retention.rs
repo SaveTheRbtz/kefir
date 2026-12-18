@@ -4,7 +4,7 @@
 use super::*;
 
 struct Owned {
-    constant_slots: Vec<ConstantSlot>,
+    consts: Vec<CInfo>,
     constant_epoch: u32,
     // This hint only schedules a fresh isolated retry after ordinary checking
     // fails. Restored positive caches may bypass the lookup that first set it.
@@ -58,7 +58,7 @@ struct Owned {
 impl Owned {
     fn take(k: &mut Kernel<'_, '_, '_>) -> Self {
         Self {
-            constant_slots: std::mem::take(&mut k.constant_slots),
+            consts: std::mem::take(&mut k.consts),
             constant_epoch: k.constant_epoch,
             wants_quot: k.wants_quot,
             const_by_canon: std::mem::take(&mut k.const_by_canon),
@@ -109,7 +109,7 @@ impl Owned {
         }
     }
     fn install(self, k: &mut Kernel<'_, '_, '_>) {
-        k.constant_slots = self.constant_slots;
+        k.consts = self.consts;
         // start checks overflow before ownership transfer; old view stamps are stale.
         k.constant_epoch = self.constant_epoch + 1;
         k.wants_quot |= self.wants_quot;
@@ -168,6 +168,7 @@ struct Snapshot {
     state: Owned,
     levels: Vec<crate::syntax::levels::Level>,
     source_level_end: usize,
+    source_expression_end: usize,
     before: usize,
     // Payload only. The persistent one-slot allocation belongs to Retention.
     reserved: u64,
@@ -429,7 +430,8 @@ impl GraphRetention {
             cache_event!(Graph, lookup(false));
             return Ok(false);
         };
-        if snapshot.source_level_end > k.level_end
+        if snapshot.source_expression_end > k.expression_end
+            || snapshot.source_level_end > k.level_end
             || snapshot.raw_imax_rebuild != k.levels.has_raw_imax_rebuild()
             || snapshot.before > k.before
             || snapshot.state.constant_epoch == u32::MAX
@@ -443,6 +445,7 @@ impl GraphRetention {
             state,
             levels,
             source_level_end: _,
+            source_expression_end: _,
             before: _,
             raw_imax_rebuild: _,
             reserved,
@@ -475,9 +478,7 @@ impl GraphRetention {
         }
 
         let level_bytes = k.levels.graph_bytes();
-        // Borrowed metadata and speculative/failed-route receipts never escape.
-        let views = std::mem::take(&mut k.consts);
-        drop_vec(k, views)?;
+        // Each cached declaration span indexes the immutable committed prefix.
         if !k.distant.is_empty() {
             let links = std::mem::take(&mut k.distant);
             drop_vec(k, links)?;
@@ -564,6 +565,7 @@ impl GraphRetention {
             state,
             levels,
             source_level_end: k.level_end,
+            source_expression_end: k.expression_end,
             before: k.before,
             reserved,
         });
@@ -600,5 +602,5 @@ impl GraphRetention {
 
 // Charged sizes (64-bit layout) of this module's stored types.
 crate::resource::charged::charged! {
-    Snapshot => 1776,
+    Snapshot => 1784,
 }

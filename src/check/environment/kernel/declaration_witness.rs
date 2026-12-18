@@ -143,7 +143,7 @@ impl Kernel<'_, '_, '_> {
             return Ok(false);
         };
         let info = *self.const_view(family)?;
-        let Some(ind) = info.ind else {
+        let Some(ind) = info.ind() else {
             return Ok(false);
         };
         if let Some(fresh) = schedule.symbolic {
@@ -213,7 +213,7 @@ impl Kernel<'_, '_, '_> {
         let (a, b) = (self.witness_application(a)?, self.witness_application(b)?);
         for side in [a, b] {
             let c = *self.const_view(side.ci)?;
-            let Some((fam, index)) = c.ctor else {
+            let Some((fam, index)) = c.ctor() else {
                 return Ok(false);
             };
             if fam != info.canon {
@@ -221,6 +221,7 @@ impl Kernel<'_, '_, '_> {
             }
             let rule = ind
                 .ctors
+                .rule_slice(self.env)?
                 .get(index as usize)
                 .ok_or(ResourceError::Invariant)?;
             if side.len != ind.nparams as usize + rule.num_fields as usize {
@@ -314,7 +315,7 @@ impl Kernel<'_, '_, '_> {
                 (Val::Const { .. }, Val::Const { .. })
             ) {
                 let (a, b) = (self.witness_application(a)?, self.witness_application(b)?);
-                let Some(ind) = self.const_view(a.ci)?.ind else {
+                let Some(ind) = self.const_view(a.ci)?.ind() else {
                     return Ok(false);
                 };
                 if a.len != ind.nparams as usize + ind.nidx as usize {

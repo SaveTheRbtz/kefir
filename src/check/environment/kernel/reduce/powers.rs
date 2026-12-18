@@ -55,7 +55,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                         };
                         value = arg;
                         successor = true;
-                    } else if self.const_view(ci)?.delta.is_some() {
+                    } else if self.const_view(ci)?.delta().is_some() {
                         value = self.unfold_value(value)?;
                     } else {
                         return Ok(None);

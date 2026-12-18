@@ -349,7 +349,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     }
     /// `Quot.lift f h (Quot.mk r a) ↦ f a` and `Quot.ind h (Quot.mk r a) ↦ h a`.
     pub(super) fn quot_reduce(&mut self, ci: u32, spine: u32) -> R<Option<u32>> {
-        let (major_at, f_at) = match self.const_view(ci)?.quot {
+        let (major_at, f_at) = match self.const_view(ci)?.quot() {
             Some(QuotientRole::Lift) => (5usize, 3usize),
             Some(QuotientRole::Induction) => (4, 3),
             _ => return Ok(None),
@@ -368,7 +368,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             else {
                 return Ok(None);
             };
-            if self.const_view(mk)?.quot != Some(QuotientRole::Constructor)
+            if self.const_view(mk)?.quot() != Some(QuotientRole::Constructor)
                 || self.cells.get(ms).len != 3
             {
                 return Ok(None);
@@ -389,7 +389,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         self.scratch_finish(res, [args])
     }
     pub(super) fn iota(&mut self, ci: u32, li: u32, spine: u32) -> R<Option<u32>> {
-        let Some(rec) = self.const_view(ci)?.rec else {
+        let Some(rec) = self.const_view(ci)?.rec() else {
             return Ok(None);
         };
         let major_at = (rec.common + rec.nidx) as usize;
@@ -413,7 +413,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         ci: u32,
         li: u32,
         spine: u32,
-        rec: Rec<'e>,
+        rec: Rec,
         args: &[u32],
         major_at: usize,
     ) -> R<Option<u32>> {
@@ -498,7 +498,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         };
         let ccanon = self.const_view(cci)?.canon;
         let mut found = None;
-        for (i, rule) in rec.rules.iter().enumerate() {
+        for (i, rule) in rec.rules.rule_slice(self.env)?.iter().enumerate() {
             if self.canon(rule.constructor)? == ccanon {
                 found = Some((i as u32, *rule));
                 break;
@@ -586,7 +586,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     }
     fn ctor_app(&mut self, v: u32, family: u32) -> R<Option<(u32, u32)>> {
         if let Val::Const { ci, spine, .. } = self.vals[v as usize]
-            && let Some((fam, _)) = self.const_view(ci)?.ctor
+            && let Some((fam, _)) = self.const_view(ci)?.ctor()
             && fam == family
         {
             return Ok(Some((ci, spine)));
@@ -594,8 +594,8 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         Ok(None)
     }
     /// K: a major of the right type is replaced by the unique field-free constructor.
-    fn k_ctor(&mut self, major: u32, rec: Rec<'e>, _li: u32) -> R<Option<(u32, u32)>> {
-        let Some(rule) = rec.rules.first().copied() else {
+    fn k_ctor(&mut self, major: u32, rec: Rec, _li: u32) -> R<Option<(u32, u32)>> {
+        let Some(rule) = rec.rules.rule_slice(self.env)?.first().copied() else {
             return Ok(None);
         };
         if rule.num_fields != 0 {
@@ -614,7 +614,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         else {
             return Ok(None);
         };
-        let Some(info) = self.const_view(ind)?.ind else {
+        let Some(info) = self.const_view(ind)?.ind() else {
             return Ok(None);
         };
         if self.const_view(ind)?.canon != rec.family {
@@ -663,7 +663,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         if let Some(&fci) = cache_get!(ConstByCanon, self.const_by_canon, &family)
             && !self
                 .const_view(fci)?
-                .ind
+                .ind()
                 .is_some_and(|info| info.permissions.has_eta())
         {
             return Ok(None);
@@ -687,7 +687,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         if self.const_view(fci)?.canon != family {
             return Ok(None);
         }
-        let Some(info) = self.const_view(fci)?.ind else {
+        let Some(info) = self.const_view(fci)?.ind() else {
             return Ok(None);
         };
         if !info.permissions.has_eta() {
@@ -704,7 +704,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             return Ok(None);
         }
         let result = (|| {
-            let rule = info.ctors[0];
+            let rule = info.ctors.rule_slice(self.env)?[0];
             let cci = self.const_info(rule.constructor)?;
             let cli = self.rebind_instance(cci, ind_li)?;
             let mut telescope = self.const_type(cci, cli)?;

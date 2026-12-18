@@ -951,9 +951,9 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     /// Field `idx` of `xs` when it is already a constructor application of `sci`.
     pub(super) fn ctor_field(&mut self, xs: u32, idx: u32, sci: u32) -> R<Option<u32>> {
         if let Val::Const { ci, spine, .. } = self.vals[xs as usize]
-            && let Some((family, _)) = self.const_view(ci)?.ctor
+            && let Some((family, _)) = self.const_view(ci)?.ctor()
             && family == self.const_view(sci)?.canon
-            && let Some(ind) = self.const_view(sci)?.ind
+            && let Some(ind) = self.const_view(sci)?.ind()
         {
             let at = ind.nparams + idx;
             let len = self.cells.get(spine).len;
@@ -976,10 +976,10 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             w = self.whnf(x)?;
         }
         if let Val::Const { ci, spine, .. } = self.vals[w as usize]
-            && let Some((family, _)) = self.const_view(ci)?.ctor
+            && let Some((family, _)) = self.const_view(ci)?.ctor()
             && family == self.const_view(sci)?.canon
         {
-            let Some(ind) = self.const_view(sci)?.ind else {
+            let Some(ind) = self.const_view(sci)?.ind() else {
                 return no();
             };
             // Preserve the full projection-free-spine check. Admit its known
@@ -1065,9 +1065,9 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             let next = match self.vals[cur as usize] {
                 Val::Const { ci, li, spine, .. } => {
                     let info = self.const_view(ci)?;
-                    if info.rec.is_some() {
+                    if info.rec().is_some() {
                         self.iota(ci, li, spine)?
-                    } else if info.quot.is_some() {
+                    } else if info.quot().is_some() {
                         self.quot_reduce(ci, spine)?
                     } else {
                         None
@@ -1116,7 +1116,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                 } else {
                     let value = self.vals[cur as usize];
                     match value {
-                        Val::Const { ci, .. } if self.const_view(ci)?.delta.is_some() => {
+                        Val::Const { ci, .. } if self.const_view(ci)?.delta().is_some() => {
                             links += 1;
                             self.unfold_value(cur)?
                         }
@@ -1404,16 +1404,15 @@ mod tests {
                 name: NameId::ANONYMOUS,
                 canon: ci,
                 ty: None,
-                value: None,
-                params: &[],
-                delta: Some((2, ci + 1)),
-                rec: None,
-                ctor: None,
-                ind: None,
+                params: Default::default(),
+                epoch: 1,
                 natop: 1,
                 natpred: 1,
-                selector: Selector::Other,
-                quot: None,
+                body: Body::Plain {
+                    value: None,
+                    delta: Some((2, ci + 1)),
+                    selector: Selector::Other,
+                },
             });
             root = k
                 .push(Val::Const {

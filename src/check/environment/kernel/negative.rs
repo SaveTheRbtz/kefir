@@ -67,7 +67,7 @@ impl Kernel<'_, '_, '_> {
             return Ok(false);
         };
         let bci = self.const_info(name)?;
-        if !matches!(self.const_view(bci)?.ctor, Some((f, _)) if f == family) {
+        if !matches!(self.const_view(bci)?.ctor(), Some((f, _)) if f == family) {
             return Ok(false);
         }
         let (a, b) = (self.whnf(a)?, self.whnf(b)?);
@@ -81,7 +81,7 @@ impl Kernel<'_, '_, '_> {
             else {
                 continue;
             };
-            if matches!(self.const_view(ci)?.ctor,Some((f,_)) if f==family) {
+            if matches!(self.const_view(ci)?.ctor(),Some((f,_)) if f==family) {
                 return self.rigid_blocker(neutral, 0, BlockerRoot::Fresh(fresh));
             }
         }
@@ -97,7 +97,7 @@ impl Kernel<'_, '_, '_> {
             return Ok(false);
         };
         let bci = self.const_info(boolean)?;
-        let Some((boolean, _)) = self.const_view(bci)?.ctor else {
+        let Some((boolean, _)) = self.const_view(bci)?.ctor() else {
             return Ok(false);
         };
         let links = match root {
@@ -120,15 +120,15 @@ impl Kernel<'_, '_, '_> {
             else {
                 return Ok(false);
             };
-            let Some(rec) = self.const_view(ci)?.rec else {
+            let Some(rec) = self.const_view(ci)?.rec() else {
                 return Ok(false);
             };
             if rec.k
                 || rec.eta
                 || rec.rules.len() != 2
                 || (rec.family != nat && rec.family != boolean)
-                || self.const_view(ci)?.delta.is_some()
-                || self.const_view(ci)?.quot.is_some()
+                || self.const_view(ci)?.delta().is_some()
+                || self.const_view(ci)?.quot().is_some()
             {
                 return Ok(false);
             }
@@ -160,7 +160,7 @@ impl Kernel<'_, '_, '_> {
                     // A projection is stuck only on a rigid structure. Validate
                     // its actual prefix and field in this typed local context.
                     let st = *self.const_view(p.item)?;
-                    if !st.ind.is_some_and(|i| i.structure_like()) {
+                    if !st.ind().is_some_and(|i| i.structure_like()) {
                         return Ok(false);
                     }
                     let prefix = self.push(Val::constant(ci, li, p.prev))?;
@@ -218,13 +218,13 @@ impl Kernel<'_, '_, '_> {
         if p.tag == 0 {
             return Ok(None);
         }
-        let Some(ind) = self.const_view(p.item)?.ind else {
+        let Some(ind) = self.const_view(p.item)?.ind() else {
             return Ok(None);
         };
         if !ind.nonrecursive
             || ind.nidx != 0
             || ind.ctors.len() != 1
-            || p.tag > ind.ctors[0].num_fields
+            || p.tag > ind.ctors.rule_slice(self.env)?[0].num_fields
         {
             return Ok(None);
         }

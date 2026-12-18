@@ -773,7 +773,7 @@ fn inference_status_is_independent_of_the_entire_value_range() {
 }
 
 #[derive(Clone, Copy)]
-struct Rec<'e> {
+struct Rec {
     family: u32,
     k: bool,
     /// Validated nonrecursive, zero-index, single-constructor family.
@@ -781,17 +781,17 @@ struct Rec<'e> {
     common: u32,
     cparams: u32,
     nidx: u32,
-    rules: &'e [NullaryRule],
+    rules: super::Span,
 }
 #[derive(Clone, Copy)]
-struct Ind<'e> {
+struct Ind {
     nparams: u32,
     nidx: u32,
     nonrecursive: bool,
     permissions: super::InductivePermissions,
-    ctors: &'e [NullaryRule],
+    ctors: super::Span,
 }
-impl Ind<'_> {
+impl Ind {
     /// Shape premise for the conservative rigid-projection witness.
     /// Eta reads the permission published with the family.
     fn structure_like(&self) -> bool {
@@ -799,11 +799,16 @@ impl Ind<'_> {
     }
 }
 
-#[derive(Clone, Copy)]
-struct ConstantSlot {
-    name: NameId,
-    epoch: u32,
-    view: u32,
+impl super::Span {
+    fn len(self) -> usize {
+        self.len as usize
+    }
+    fn is_empty(self) -> bool {
+        self.len == 0
+    }
+    fn rule_slice<'e>(self, env: &'e Environment<'_>) -> R<&'e [NullaryRule]> {
+        Ok(super::view(&env.rules, self)?)
+    }
 }
 
 /// A syntactic lambda prefix and the original body following it.
@@ -823,25 +828,92 @@ enum Selector {
     },
 }
 
+/// One row per canonical name, addressed directly by a constant value.
+/// Spans survive allocation moves. Only committed prefixes can accompany
+/// a graph to its next declaration. The epoch guards context-dependent facts.
 #[derive(Clone, Copy)]
-struct CInfo<'e> {
+struct CInfo {
     name: NameId,
     canon: u32,
     ty: Option<ExprId>,
-    value: Option<ExprId>,
-    params: &'e [NameId],
-    /// Unfolding priority (class, height) for definitions and theorems.
-    delta: Option<(u8, u32)>,
-    rec: Option<Rec<'e>>,
-    ctor: Option<(u32, u32)>,
-    ind: Option<Ind<'e>>,
-    /// 0 unknown, 1 none, 2 + operation index.
+    params: super::Span,
+    epoch: u32,
     natop: u8,
-    /// 0 unknown, 1 none, 2 equality (`Nat.beq`), 3 less-or-equal (`Nat.ble`).
     natpred: u8,
-    selector: Selector,
-    /// Validated quotient primitive role.
-    quot: Option<QuotientRole>,
+    body: Body,
+}
+
+/// The declaration kind selects exactly one source of computation rules.
+#[derive(Clone, Copy)]
+enum Body {
+    Plain {
+        value: Option<ExprId>,
+        delta: Option<(u8, u32)>,
+        selector: Selector,
+    },
+    Rec(Rec),
+    Ind(Ind),
+    Ctor((u32, u32)),
+    Quot(QuotientRole),
+}
+
+impl CInfo {
+    #[inline]
+    fn ind(&self) -> Option<Ind> {
+        if let Body::Ind(i) = self.body {
+            Some(i)
+        } else {
+            None
+        }
+    }
+    #[inline]
+    fn ctor(&self) -> Option<(u32, u32)> {
+        if let Body::Ctor(i) = self.body {
+            Some(i)
+        } else {
+            None
+        }
+    }
+    #[inline]
+    fn rec(&self) -> Option<Rec> {
+        if let Body::Rec(i) = self.body {
+            Some(i)
+        } else {
+            None
+        }
+    }
+    #[inline]
+    fn quot(&self) -> Option<QuotientRole> {
+        if let Body::Quot(i) = self.body {
+            Some(i)
+        } else {
+            None
+        }
+    }
+    #[inline]
+    fn value(&self) -> Option<ExprId> {
+        if let Body::Plain { value, .. } = self.body {
+            value
+        } else {
+            None
+        }
+    }
+    #[inline]
+    fn delta(&self) -> Option<(u8, u32)> {
+        if let Body::Plain { delta, .. } = self.body {
+            delta
+        } else {
+            None
+        }
+    }
+    #[inline]
+    fn selector(&self) -> Selector {
+        if let Body::Plain { selector, .. } = self.body {
+            selector
+        } else {
+            Selector::Other
+        }
+    }
 }
 
 enum Lazy {
@@ -999,8 +1071,7 @@ pub(crate) struct Kernel<'e, 'w, 'rows> {
     cells: Spines,
     envs: Vec<EnvNode>,
     locals: Vec<u32>,
-    consts: Vec<CInfo<'e>>,
-    constant_slots: Vec<ConstantSlot>,
+    consts: Vec<CInfo>,
     constant_epoch: u32,
     const_by_canon: Map<u32, u32>,
     linsts: Vec<LInst>,
@@ -1207,7 +1278,6 @@ impl<'e, 'w, 'rows> Kernel<'e, 'w, 'rows> {
             envs: a.envs,
             locals: a.locals,
             consts: Vec::new(),
-            constant_slots: Vec::new(),
             constant_epoch: 1,
             const_by_canon: Map::default(),
             linsts: Vec::new(),
@@ -2151,7 +2221,6 @@ mod read_wide;
 
 // Charged sizes (64-bit layout) of this module's stored types.
 crate::resource::charged::charged! {
-    ConstantSlot => 12,
     NatLit => 24,
     LInst => 20,
     ((u32, u32, u32, [u32; 8], [u32; 8]), (u32, [u32; 8])) => 112,
@@ -2181,7 +2250,7 @@ crate::resource::charged::charged! {
     Option<(NonZeroU32, u32)> => 8,
     Option<(CandidateStamp<()>, u32)> => 8,
     Option<((NonZeroU32, (u32, u32)), ())> => 12,
-    CInfo<'_> => 152,
+    CInfo => 64,
     MemoSlot => 20,
 }
 

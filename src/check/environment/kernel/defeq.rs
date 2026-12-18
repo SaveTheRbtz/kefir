@@ -159,24 +159,21 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         }
         Ok(r)
     }
-    /// Read an already available view. A retained graph may only have a
-    /// stable slot. Let the ordinary route reload it when actually demanded.
+    /// Conversion may only use facts confirmed in this attempt. Let the
+    /// ordinary route refresh a retained row when actually demanded.
     #[inline(always)]
     fn core_head(&self, v: u32, mode: Compared) -> Option<CoreHead> {
         match self.vals[v as usize] {
             Val::Const { ci, spine, .. } => {
-                let view = if self.constant_epoch == 1 {
-                    ci
-                } else {
-                    let slot = self.constant_slots.get(ci as usize)?;
-                    cache_event!(Views, lookup(slot.epoch == self.constant_epoch));
-                    if slot.epoch != self.constant_epoch {
-                        return None;
-                    }
-                    slot.view
-                };
-                let info = self.consts.get(view as usize)?;
-                if info.rec.is_some() || info.quot.is_some() {
+                let info = self.consts.get(ci as usize)?;
+                #[cfg(feature = "cache-stats")]
+                if self.constant_epoch != 1 {
+                    cache_event!(Views, lookup(info.epoch == self.constant_epoch));
+                }
+                if info.epoch != self.constant_epoch {
+                    return None;
+                }
+                if info.rec().is_some() || info.quot().is_some() {
                     return None;
                 }
                 if mode != Compared::Types {
@@ -191,7 +188,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                     }
                 }
                 Some(CoreHead {
-                    priority: info.delta,
+                    priority: info.delta(),
                 })
             }
             Val::Local { .. }
@@ -245,7 +242,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                     ..
                 },
             ) = (self.vals[a as usize], self.vals[c as usize])
-            && let Some(ind) = self.const_view(x)?.ind
+            && let Some(ind) = self.const_view(x)?.ind()
             && Some(self.cells.get(sx).len) == ind.nparams.checked_add(ind.nidx)
             && self.cells.get(sy).len == self.cells.get(sx).len
             && x == y
@@ -364,14 +361,14 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                     // field: structure eta would compare the same fields
                     // and unit-like equality needs none, so no later rule
                     // can succeed.
-                    None if self.const_view(x)?.ctor.is_some() => return Ok(false),
+                    None if self.const_view(x)?.ctor().is_some() => return Ok(false),
                     // Arguments of one constructor compared without success
                     // structure eta in either direction would
                     // project back to these same field arguments and compare
                     // them again, with the same parameter pairs in its type
                     // premise, so skip it. This only removes an optional
                     // positive route; nothing negative is concluded.
-                    Some(false) if self.const_view(x)?.ctor.is_some() => {
+                    Some(false) if self.const_view(x)?.ctor().is_some() => {
                         same_constructor_failed = true;
                     }
                     _ => {}
@@ -515,26 +512,19 @@ fn conversion_requires_a_current_view_and_known_natural_behavior() {
         name: NameId::ANONYMOUS,
         canon: 0,
         ty: None,
-        value: None,
-        params: &[],
-        delta: Some((1, 2)),
-        rec: None,
-        ctor: None,
-        ind: None,
+        params: Default::default(),
+        epoch: 1,
         natop: 0,
         natpred: 0,
-        selector: Selector::Other,
-        quot: None,
-    });
-    // The old slot still indexes a valid but unrelated view.
-    k.constant_slots.push(ConstantSlot {
-        name: NameId::ANONYMOUS,
-        epoch: 1,
-        view: 0,
+        body: Body::Plain {
+            value: None,
+            delta: Some((1, 2)),
+            selector: Selector::Other,
+        },
     });
     k.constant_epoch = 2;
     assert!(k.core_head(head, Compared::Types).is_none());
-    k.constant_slots[0].epoch = 2;
+    k.consts[0].epoch = 2;
     assert_eq!(
         k.core_head(head, Compared::Types).unwrap().priority,
         Some((1, 2))

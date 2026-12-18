@@ -28,7 +28,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             {
                 count += 1;
                 n = argument;
-            } else if self.const_view(ci)?.delta.is_some() {
+            } else if self.const_view(ci)?.delta().is_some() {
                 n = self.unfold_value(n)?;
             } else {
                 break;
@@ -154,7 +154,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                     }
                     return Ok(self.spines(left, right, 0)? == Some(true));
                 }
-                if self.const_view(x)?.delta.is_none() {
+                if self.const_view(x)?.delta().is_none() {
                     break;
                 }
                 self.steps_by(u64::from(self.cells.get(sx).len) + 1)?;

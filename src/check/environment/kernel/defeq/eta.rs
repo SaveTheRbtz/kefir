@@ -44,7 +44,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         let Val::Const { ci, li, spine, .. } = self.vals[ctor as usize] else {
             return Ok(false);
         };
-        let Some((family, _)) = self.const_view(ci)?.ctor else {
+        let Some((family, _)) = self.const_view(ci)?.ctor() else {
             return Ok(false);
         };
         let fci = match cache_get!(ConstByCanon, self.const_by_canon, &family) {
@@ -67,13 +67,13 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                 fci
             }
         };
-        let Some(ind) = self.const_view(fci)?.ind else {
+        let Some(ind) = self.const_view(fci)?.ind() else {
             return Ok(false);
         };
         if !ind.permissions.has_eta() {
             return Ok(false);
         }
-        let nf = ind.ctors[0].num_fields;
+        let nf = ind.ctors.rule_slice(self.env)?[0].num_fields;
         if self.cells.get(spine).len != ind.nparams + nf {
             return Ok(false);
         }
@@ -137,10 +137,10 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         let Val::Const { ci, .. } = self.vals[w as usize] else {
             return Ok(false);
         };
-        let Some(ind) = self.const_view(ci)?.ind else {
+        let Some(ind) = self.const_view(ci)?.ind() else {
             return Ok(false);
         };
-        if !ind.permissions.has_eta() || ind.ctors[0].num_fields != 0 {
+        if !ind.permissions.has_eta() || ind.ctors.rule_slice(self.env)?[0].num_fields != 0 {
             return Ok(false);
         }
         let Some(tc) = self.infer_value(c)? else {

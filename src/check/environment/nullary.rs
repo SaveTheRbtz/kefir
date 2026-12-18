@@ -37,6 +37,8 @@ pub(crate) struct ConstructorView {
     pub index: u32,
 }
 pub(crate) struct RecursorView<'a> {
+    /// Validated range in the committed rule table for graph-local handles.
+    pub(super) rule_span: Span,
     pub family: NameId,
     pub k: bool,
     /// Block parameters, all motives and all minors, excluding indices/major.
@@ -48,6 +50,8 @@ pub(crate) struct RecursorView<'a> {
 }
 /// Borrowed committed family metadata; no additional retained field plan.
 pub(crate) struct InductiveView<'a> {
+    /// Validated range in the committed rule table for graph-local handles.
+    pub(super) rule_span: Span,
     pub nonrecursive: bool,
     pub permissions: InductivePermissions,
     pub num_params: u32,
@@ -55,9 +59,9 @@ pub(crate) struct InductiveView<'a> {
     pub constructors: &'a [NullaryRule],
 }
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(size_of::<RecursorView<'_>>() == 40);
+const _: () = assert!(size_of::<RecursorView<'_>>() == 48);
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(size_of::<InductiveView<'_>>() == 32);
+const _: () = assert!(size_of::<InductiveView<'_>>() == 40);
 
 #[derive(Clone, Copy)]
 pub(super) struct RecursorRecord {
@@ -431,6 +435,7 @@ impl<'source> Environment<'source> {
             return Err(ResourceError::Invariant);
         }
         Ok(Some(InductiveView {
+            rule_span: record.rules,
             nonrecursive: record.nonrecursive,
             permissions: record.permissions,
             num_params: record.num_params,
@@ -464,6 +469,7 @@ impl<'source> Environment<'source> {
             return Err(ResourceError::Invariant);
         }
         Ok(Some(RecursorView {
+            rule_span: record.rules,
             family: record.family,
             k: record.permissions.k(),
             common_prefix: record.common_prefix,

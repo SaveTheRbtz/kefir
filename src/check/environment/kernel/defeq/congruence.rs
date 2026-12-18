@@ -63,7 +63,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             return Ok(false);
         };
         if ca != cc
-            || self.const_view(ca)?.rec.is_none()
+            || self.const_view(ca)?.rec().is_none()
             || self.cells.get(sa).len != self.cells.get(sc).len
             // Identity already runs before this optional route. A shared
             // nonempty spine could contain projection tags; skip rather than
@@ -147,7 +147,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             return Ok(false);
         };
         if ca != cc
-            || !matches!(self.const_view(ca)?.delta, Some((2, _)))
+            || !matches!(self.const_view(ca)?.delta(), Some((2, _)))
             || cache_get!(ArgsFail, self.args_fail, &(a, c)).is_some()
         {
             return Ok(false);
