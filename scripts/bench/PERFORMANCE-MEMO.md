@@ -2201,3 +2201,113 @@ backing table, then both. `production_keys` B repeats the direct leaf
 change under O3, PGO and fat LTO. `production_joint` changes the two
 direct caches, leaving their backing tables unchanged. The pilot instruction saving
 for direct leaf lookups did not carry over to the release build.
+
+## How many recent application results should a worker keep?
+
+On the [original lookup stream](evidence/lookup-events.csv), keep a
+separate direct table for each power of two from 32 to 16,384 entries.
+Probe them all before the real lookup returns. Replay each actual
+publication in each table, matching source, level instance and all
+bindings read by the source. Use a separate generation per attempt.
+Check the 128-entry answer on every request. Both inputs reproduced
+every hit and miss. Larger tables can change the future request stream,
+so use this replay only to choose experiments.
+
+| Direct entries | 32 | 64 | 128 | 256 | 512 | 1,024 | 2,048 | 4,096 | 8,192 | 16,384 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Init hit rate (%) | 17.4 | 24.1 | 31.3 | 34.7 | 37.0 | 38.7 | 39.6 | 40.2 | 40.5 | 40.6 |
+| Std hit rate (%) | 17.8 | 24.4 | 31.9 | 35.4 | 37.9 | 39.5 | 40.5 | 41.1 | 41.4 | 41.5 |
+
+In real checks, doubling from 128 to 256 cut misses from 30,679,569 to
+29,005,613. Splitting the same 4 KiB between a primary table and a
+second hash for displaced entries cut misses to 27,947,018 but increased
+CPU time. That design needs another probe and moves entries on displacement. Doubling the single table again raised L2 fills.
+
+| Compared with A | Elapsed Δ % | CPU Δ % | Instructions Δ % | L2 fills Δ % | Peak RSS Δ % |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 256 | -0.08 [-2.70, +2.62] | -0.92 [-1.55, -0.29] | -0.554 [-0.555, -0.553] | -1.12 [-2.73, +0.52] | -0.60 [-1.77, +0.59] |
+| 2 × 64 | +0.84 [-2.17, +3.94] | +1.65 [+0.81, +2.48] | +1.580 [+1.580, +1.581] | +1.92 [+0.52, +3.34] | +1.11 [-1.12, +3.39] |
+| 2 × 128 | +4.15 [-2.86, +11.67] | +3.07 [+1.27, +4.90] | +1.607 [+1.606, +1.607] | +5.40 [+2.90, +7.97] | +1.19 [-0.59, +3.01] |
+| 2 × 128 · second hash | +4.17 [-1.09, +9.70] | +2.79 [+1.26, +4.34] | +1.305 [+1.304, +1.306] | +3.10 [+1.68, +4.53] | -0.31 [-2.51, +1.93] |
+| 512 | -1.51 [-4.29, +1.35] | -0.22 [-0.71, +0.27] | -0.645 [-0.647, -0.644] | +5.27 [+3.41, +7.18] | +1.88 [-2.93, +6.91] |
+| 1,024 | +3.79 [-2.81, +10.84] | +1.18 [+0.31, +2.05] | -0.715 [-0.716, -0.715] | +8.15 [+5.89, +10.46] | +0.64 [-4.30, +5.84] |
+| 1,024 · paired key | +1.28 [-6.46, +9.66] | +1.20 [-0.24, +2.66] | -1.439 [-1.439, -1.438] | +10.96 [+9.00, +12.95] | +1.07 [-0.71, +2.88] |
+| 256 · release | +0.45 [-0.74, +1.65] | -0.44 [-0.97, +0.10] | -0.532 [-0.537, -0.527] | -0.31 [-1.44, +0.83] | -0.76 [-2.56, +1.08] |
+
+Use five balanced blocks for the first four rows, then four per
+comparison. The releases use native O3, synthetic PGO and fat LTO.
+The other local trials use native O2. Intervals are paired 95%
+Student limits on log ratios.
+
+The [local trials](evidence/lookup-pilots.csv) compare with 128 entries.
+`associativity` B uses a single bank, C uses two banks of 64, D uses
+two of 128 and E uses a different hash in the second bank. Both banks
+use the source for placement. A hit still requires the same universe
+instance and binding values. `capacity` B and C double the table again
+in successive steps. D also compares the key words together.
+`production_keys` C repeats 256 entries with synthetic PGO and fat LTO.
+
+### Does the extra 2 KiB help the whole proof?
+
+Keep 128 entries. The extra space saved instructions in all four
+pairs. The CPU-time estimate changed sign when omitting one pair at
+a time (−0.51% to +0.04%). We could not establish a time saving.
+
+Repeat the local test as a [four-way comparison](evidence/application-cache-training.csv)
+on Init and Std. A and B use the original synthetic training mix.
+C and D also train on binary trees of dependent arguments. A and C
+use 128 entries, B and D use 256. With the broader training mix, D
+versus C saved 0.62% of instructions [0.62%, 0.63%] but added 1.99%
+L2 fills [0.97%, 3.02%]. CPU time changed by +0.13% [−2.78%, +3.13%].
+
+A uses 128 entries at `2753175`. B uses 256 entries with exactly the
+same key and lookup policy. Use native O3 with synthetic PGO, fat LTO,
+tuned mimalloc and automatic workers on all eight logical CPUs of
+the i5-10210U. Each pass starts a new process for each of the original
+278 inputs. Order the pairs BA, AB, AB, BA. Check 162 accepts and
+116 rejects, including diagnostics and the first failing declaration.
+The image and input hashes must agree on repeat. Errors on means and
+paired log ratios use 95% Student intervals across the four blocks.
+
+Charged work fell on 31 exports and rose on five. Managed peak fell
+on four and rose on nine. The largest increase was 16,928,488 bytes
+on CSLib (+0.424%). Total host traffic changed by −2.03% [−11.49%,
++8.43%], including other processes. In the first block the host spent
+70.07 fewer CPU-seconds outside the checker during B. In the last it
+spent 42.54 more. Keep all four blocks.
+
+| Metric | A | B | Change, % [95% CI] |
+| --- | ---: | ---: | ---: |
+| Elapsed (s) | 132.470 ± 7.197 | 129.795 ± 6.304 | -2.010 [-9.457, +6.051] |
+| CPU (s) | 909.686 ± 8.460 | 908.187 ± 5.130 | -0.164 [-1.316, +1.001] |
+| Instructions (G) | 1443.063 ± 0.012 | 1438.387 ± 0.014 | -0.324 [-0.325, -0.323] |
+| L2 fills (G) | 49.707 ± 0.244 | 49.938 ± 0.408 | +0.464 [-0.767, +1.712] |
+| Mispredictions (G) | 11.745 ± 0.019 | 11.775 ± 0.025 | +0.257 [-0.059, +0.574] |
+| Peak RSS (GiB) | 8.228 ± 0.173 | 8.256 ± 0.436 | +0.298 [-3.901, +4.680] |
+| Median RSS (GiB) | 5.402 ± 0.087 | 5.524 ± 0.229 | +2.237 [-2.351, +7.041] |
+
+[Full passes](evidence/application-cache-arena.csv) · [Managed charges](evidence/application-cache-charges.csv) · [CPU timelines](evidence/application-cache-cpu.csv)
+
+### Where did the cores go idle?
+
+Use a separate [Proofiler](https://github.com/SaveTheRbtz/kefir-proofiler)
+run per image. Check its resource charges against that image's timed
+pass. Each capture used context switches and user cycle samples with
+branch histories. Distribute each worker's CPU time across its samples
+and count only the sampled instruction, including inlined code. The
+per-core range below covers both hardware threads of each physical core
+while Mathlib's proof workers ran. Count every checker process in that
+window. These are single observations. Bounds for missing exits in the
+CSV describe incomplete scheduling records, without measuring run-to-run
+variation.
+
+| Image | Worker CPU (s) | In `source_miss` (s) | Shortfall before first team (CPU-s) | Whole-run shortfall (CPU-s) | Gap with ready work (CPU-s) | Busy per core |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| A | 815.9 | 202.5 | 39.75 | 67.0 | 28.5 | 94.9–98.0% |
+| Compact bindings | 821.3 | 204.8 | 40.4 | 72.6 | 87.2 | 88.8–93.0% |
+| B | 825.9 | 200.9 | 40.5 | 66.7 | 56.7 | 92.7–95.4% |
+
+In B the first 11.46 seconds accounted for 61% of time lost to a shortage
+of runnable work. The extra cache did little to move that boundary.
+Even with all eight logical CPUs busy, B would need to give up about
+428 of its 908 CPU-seconds in the timing runs to fit in a minute.
