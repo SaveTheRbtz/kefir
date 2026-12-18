@@ -2616,3 +2616,129 @@ include two different [growth events](evidence/first-source-growth.csv).
 The diagnostic counts describe a single run per image. They show
 which growth thresholds were crossed. Other structures also changed,
 so the full peak difference cannot be assigned to the memo alone.
+
+## Which application results survive long enough to reuse?
+
+[Lean.jl](https://github.com/tani/Lean.jl/tree/3b04e6eb00129ae84e9868561b979ae11b3081d8/src)
+combines several ways to avoid evaluating a term twice. Test the
+ideas separately on Kefir at `8b69f5c` (A). Count what each avoids in
+[separate diagnostic builds](evidence/application-reads.csv).
+
+* **B caches the domain of a dependent function type (Pi).** Instead of
+  [evaluating every domain at construction](https://github.com/tani/Lean.jl/blob/3b04e6eb00129ae84e9868561b979ae11b3081d8/src/evaluate.jl#L288-L292),
+  store the first successful result next to the tag of a materialized Pi
+  in its existing 20-byte value. Store ID + 1 in three bytes when it
+  fits. Keep the original closure for identity and force a cached
+  binding on strict use. Pending binders have no row. On Std, only
+  33.1% of checked application domains had a row. Across all domain
+  requests with a row, 77.2% hit.
+* **C remembers a [second use](https://github.com/tani/Lean.jl/blob/3b04e6eb00129ae84e9868561b979ae11b3081d8/src/infer.jl#L83-L151).**
+  Use a 128-slot direct table per attempt keyed by the full Pi and
+  argument IDs. Walk the remaining binders together on a cold edge.
+  On a repeat, materialize the next Pi so later applications can
+  start from that result. Always check the source argument first,
+  including when reduction erases an ill-typed argument. On Std,
+  27.0% of inference probes and 26.0% of value probes hit.
+* **D embeds [operand instructions](https://github.com/tani/Lean.jl/blob/3b04e6eb00129ae84e9868561b979ae11b3081d8/src/evaluate.jl#L483-L536).**
+  Children precede parents. Encode the exact argument ID and a
+  six-bit instruction only when the word exceeds the parent ID and
+  fits in 32 bits. Otherwise keep the ordinary edge. Preserve source
+  order, recover the original edge during compaction and keep each
+  expression at 16 bytes. Bound variables, cached leaves and
+  applications in the same scope saved 15,077,625 of 22,942,892
+  operand reads on Init and 24,852,091 of 37,745,791 on Std.
+
+[Native O2 trials](evidence/application-pilots.csv) sum Init and Std
+per block, taking the higher peak RSS. Run BDCA, CADB, ABCD and DCBA with
+automatic workers and tuned mimalloc. All trials below use 95%
+Student intervals on paired log ratios. Each build passed its kernel
+tests, 2,044 differential cases and additional forced, dependent,
+beta and eta checks.
+
+| Change | Wall Δ % | CPU Δ % | Instructions Δ % | L2 fills Δ % | Branch misses Δ % | Peak RSS Δ % |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| B | -1.63 [-7.70, +4.84] | -0.31 [-2.11, +1.53] | +0.149 [+0.149, +0.150] | +0.67 [+0.19, +1.14] | -1.33 [-1.44, -1.22] | -0.10 [-2.57, +2.42] |
+| C | +0.96 [-6.80, +9.37] | +0.94 [-1.68, +3.63] | +0.879 [+0.877, +0.880] | +1.50 [+0.42, +2.59] | +1.43 [+1.32, +1.55] | 0.00 [-2.59, +2.65] |
+| D | +5.43 [-1.76, +13.14] | +2.02 [+0.42, +3.63] | +1.768 [+1.766, +1.771] | +2.37 [+1.40, +3.35] | +0.09 [-0.33, +0.52] | +0.77 [-1.39, +2.97] |
+
+D left work and managed peak unchanged on both proofs but increased
+CPU cost. Skipping an expression read did not eliminate the work of
+encoding, decoding and dispatch. C reduced graph index misses on Std
+by 58,667, yet raised both instructions and branch misses. B reduced
+branch misses on both inputs combined, with higher L2 traffic. Test
+B again with the production optimizer.
+
+### Did the branch saving survive PGO?
+
+On [the same 271 small exports](evidence/application-costs.csv),
+A through D agreed on every verdict. Resource charges changed on
+109 distinct inputs. D matched both charges throughout. The largest
+managed increases were [on different proofs](evidence/application-growth.csv).
+B used another 25.49 MiB on `perf/grind-field-kernel-cancel`. C
+crossed two index growth thresholds on `perf/loop-unfolded-once-bad`.
+
+Rebuild B with native O3, synthetic PGO and fat LTO. Compare with
+the release control from [the training run](evidence/training-cpu.csv).
+Across [four new Init and Std pairs](evidence/application-release.csv),
+branch misses **rose** 0.96% [0.62%, 1.30%]. Instructions changed by
+−0.012% [−0.015%, −0.009%], elapsed by −0.73% [−9.74%, +9.19%],
+CPU by +1.35% [−1.45%, +4.23%] and peak RSS by +1.06% [−3.39%, +5.71%].
+L2 fills rose by 8.38% [6.38%, 10.42%].
+
+Repeat in [reverse order](evidence/application-l2.csv) with separate
+counters for L2 misses on code, demand data and requests for ownership.
+All counters had full coverage. Treat these events independently.
+Requests and fills need not correspond one to one.
+
+| Event, millions | A | B | Change, % [95% CI] |
+| --- | ---: | ---: | ---: |
+| L2 fills | 2454.86 ± 34.15 | 2652.28 ± 22.16 | +8.04 [6.25, 9.87] |
+| Code reads missing L2 | 797.43 ± 14.59 | 941.00 ± 22.39 | +18.00 [15.40, 20.66] |
+| Demand data reads missing L2 | 412.80 ± 4.51 | 426.17 ± 2.46 | +3.24 [1.62, 4.88] |
+| Ownership requests missing L2 | 113.28 ± 1.18 | 117.18 ± 1.10 | +3.45 [1.65, 5.27] |
+
+The larger change was on the code side. The release binary's
+`check_private` grew from 812 to 66,212 bytes, losing its direct call to
+`infer_application`. The shared miss handler `infer_miss` grew from
+59,904 to 112,145 bytes. This gives a specific way to test whether
+duplicated code explains the extra reads.
+
+### How did the domain cache perform across all 278 checks?
+
+**Leave it out.** The unadjusted elapsed interval is too wide to
+resolve a small change. The cache increased CPU time, L2 fills and
+branch misses in every pair. It also raised managed peak by 10.65%
+on the field proof.
+
+[Four paired blocks](evidence/pi-domain-arena.csv) compared A and B
+in AB, BA, BA, AB order on the Intel i5-10210U. Rebuilds for the next
+experiment ran between blocks two and three and between three and
+four. All eight passes freshly checked all 278 exports, returning 162
+accepts and 116 rejections each. Use the stock worker count and
+tuned mimalloc, native O3, synthetic PGO and fat LTO. No cache
+diagnostics were compiled into the measured releases. Limits on
+means use 95% Student intervals. Limits on changes use paired log
+ratios. Memory controller traffic covers the host.
+
+| Metric | A | B | Change, % [95% CI] |
+| --- | ---: | ---: | ---: |
+| Elapsed (s) | 126.59 ± 6.51 | 128.47 ± 6.91 | +1.49 [−5.19, +8.63] |
+| CPU (s) | 894.86 ± 9.46 | 905.22 ± 9.17 | +1.16 [−0.51, +2.85] |
+| User instructions (G) | 1445.247 ± 0.013 | 1445.207 ± 0.012 | −0.00279 [−0.00290, −0.00268] |
+| L2 fills (G) | 47.406 ± 0.263 | 50.629 ± 0.370 | +6.80 [+5.95, +7.65] |
+| Branch misses (G) | 11.538 ± 0.007 | 11.721 ± 0.012 | +1.58 [+1.45, +1.71] |
+| DRAM (GiB) | 1333.82 ± 77.64 | 1356.13 ± 82.85 | +1.67 [−5.28, +9.12] |
+| Peak RSS (GiB) | 8.24 ± 0.34 | 8.20 ± 0.21 | −0.41 [−3.57, +2.86] |
+| Median RSS (GiB) | 5.47 ± 0.11 | 5.50 ± 0.14 | +0.64 [−0.14, +1.43] |
+
+The [work charge](evidence/pi-domain-charges.csv) decreased on 103
+inputs and increased on five. Instruction changes varied by proof. Mathlib
+added 0.498 billion instructions (+0.069% [0.068%, 0.070%]), while
+Con-Leche saved 0.578 billion (−0.669% [−0.672%, −0.666%]). Among
+inputs over 100 million instructions, the field proof had the largest
+relative increase (+2.43% [2.42%, 2.45%]).
+
+Using the [previously fitted host load adjustment](#how-much-could-competing-processes-change-the-estimate)
+without refitting gives +1.02% [0.43%, 1.60%] elapsed and +1.07%
+[0.56%, 1.58%] CPU. This sensitivity estimate assumes the earlier
+relationship still holds, with no allowance for slope uncertainty.
