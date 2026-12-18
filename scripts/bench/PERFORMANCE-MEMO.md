@@ -2505,3 +2505,40 @@ Even eliminating all scheduling gaps at unchanged CPU cost would
 leave about 112 seconds on eight logical CPUs. Reaching one minute
 requires saving at least 419 of B's 899 CPU-seconds at the observed
 mean, or finding equivalent throughput elsewhere.
+
+## Can the CPU prepare the lookup before it knows the bindings?
+
+In the [new training trace](evidence/training-cpu.csv) a quarter of
+worker samples by CPU time still fall in `source_miss`. The
+[evaluation table](../../src/check/environment/kernel/table.rs) mixes
+the expression ID with a salt from its universe and binding key, then
+multiplies by an odd number and folds the upper half into the lower
+half. The salt can depend on several loads.
+
+Try doing the multiply and fold on the source ID independently of the
+salt, then combine the two with xor (B). Also try rotating the product
+by 16 bits in place of the fold (C). For a fixed tail all three
+encodings are reversible. The collision test uses each inverse to
+put 100 unequal keys at the same full hash through repeated resizes.
+The 110 kernel tests and 2,044 differential cases passed per change.
+Init, Std and the generated cases retained identical work and managed
+peak charges.
+
+[Paired trials](evidence/lookup-mix.csv) sum Init and Std in each block
+and take the higher RSS peak. Compare with the existing order (A).
+Use four blocks with native O2 and six blocks with native O3, the
+new synthetic training set and fat LTO. Each of the six orders ran
+once in the release test. Intervals are 95% Student limits on paired
+log ratios.
+
+| Compared with A | Elapsed Δ % | CPU Δ % | Instructions Δ % | L2 fills Δ % | Peak RSS Δ % |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| pilot B | -1.40 [-9.05, +6.89] | +0.24 [-3.35, +3.96] | 0.000 [-0.004, +0.003] | +0.34 [-2.15, +2.90] | +1.54 [-0.40, +3.52] |
+| pilot C | +0.14 [-6.93, +7.76] | +0.84 [-2.48, +4.27] | -0.061 [-0.063, -0.059] | -0.39 [-2.76, +2.04] | +0.51 [-5.85, +7.29] |
+| release B | +0.70 [-3.45, +5.02] | +0.26 [-1.06, +1.61] | -0.012 [-0.014, -0.010] | +0.48 [-0.61, +1.58] | -0.13 [-2.11, +1.89] |
+| release C | +2.40 [-4.62, +9.93] | +0.23 [-1.02, +1.49] | -0.014 [-0.017, -0.011] | +0.51 [-0.34, +1.37] | -0.17 [-2.72, +2.44] |
+
+Keep the current encoding. Even the larger instruction saving in the
+release test was only 0.014% [0.011%, 0.017%]. Neither change established
+a CPU saving. C also raised branch mispredictions by 0.43% [0.29%, 0.57%].
+These local comparisons cannot establish a full-suite effect.
