@@ -303,7 +303,38 @@ fn inference_retention_weight_tracks_capacity_across_profiles() {
     }
 }
 
+// Estimate the size of one graph per worker when grouping jobs. Price
+// one value, binding, cell, index entry, inference and evaluation per
+// input expression, assuming half-full arrays. Include the next evaluation
+// table and pad narrow rows just as capture does. This is a scheduling
+// hint. The real allocations and retention checks are unchanged.
+const BYTES_PER_SOURCE: u64 = {
+    use crate::resource::charged::bytes;
+    let value = bytes::<ValueRow>() + if EXTRA_CORE == 0 { bytes::<u32>() } else { 0 };
+    let graph = value + bytes::<EnvNode>() + bytes::<Cell>() + 2 * bytes::<u32>();
+    let inference = bytes::<((u32, u32, u32), (u32, bool))>() + 1;
+    2 * (graph + inference + 3 * Exact::SLOT) as u64
+};
+
+#[test]
+fn scheduling_estimate_respects_graph_quota_and_remaining_storage() {
+    let mut b = Budget::new();
+    let n = 3;
+    let rows = (n as u64 * QUOTA / BYTES_PER_SOURCE) as u32;
+    assert!(Retention::fits_source(rows, n, &b));
+    assert!(!Retention::fits_source(rows + 1, n, &b));
+    let available = crate::resource::profile::MANAGED_LIVE_BYTES - b.snapshot().live_capacity_bytes;
+    b.reserve(available - BYTES_PER_SOURCE).unwrap();
+    assert!(Retention::fits_source(1, n, &b));
+    assert!(!Retention::fits_source(2, n, &b));
+}
+
 impl Retention {
+    pub(in crate::check::environment) fn fits_source(rows: u32, lanes: usize, b: &Budget) -> bool {
+        let total = u64::from(rows) * BYTES_PER_SOURCE;
+        total.div_ceil(lanes as u64) <= QUOTA && b.has_storage_headroom(total)
+    }
+
     pub(in crate::check::environment) fn has_published_graph(&self) -> bool {
         self.graph.published
     }

@@ -1,6 +1,11 @@
 //! Proof workers read monotone prefixes of the immutable original export.
 //! Submission is provisional. All jobs must either check at their captured
 //! frontiers or be replayed through the ordinary declaration checker.
+//!
+//! Each worker retains its own evaluation graph. Group related names while
+//! the graph is likely to fit. For larger exports, keep neighbors together
+//! in source order so they can reuse entries before the graph is retired.
+//! Placement never changes which declarations a job can see.
 use super::*;
 use crate::check::environment::normalization::{Mode, Scope};
 use crate::decode::primitive_decode::Decoder;
@@ -106,7 +111,7 @@ pub(super) struct Pending {
     #[cfg(feature = "cache-stats")]
     occupied_statements: usize,
     jobs: Vec<Job>,
-    reflections: Vec<u32>,
+    reflections: u32,
     authorities: Vec<Authorities>,
     universes: Vec<OriginalUniverseScope>,
 }
@@ -165,36 +170,198 @@ fn reflection(
     )
 }
 
-// Merge the lane's contiguous ranges with a sparse, strided list in
-// source order. This keeps every worker's declaration frontier monotone.
-fn assigned(
-    ranges: [std::ops::Range<usize>; 2],
-    reflections: &[u32],
-    lane: usize,
-    workers: usize,
-    is_reflection: impl Fn(usize) -> bool,
-) -> impl Iterator<Item = usize> {
-    let mut regular = ranges
-        .into_iter()
-        .flatten()
-        .filter(move |&i| !is_reflection(i))
-        .peekable();
-    let mut extra = reflections
-        .iter()
-        .skip(lane)
-        .step_by(workers)
-        .map(|&i| i as usize)
-        .peekable();
-    std::iter::from_fn(move || {
-        if extra
-            .peek()
-            .is_some_and(|&i| regular.peek().is_none_or(|&j| i < j))
-        {
-            extra.next()
-        } else {
-            regular.next()
+// The ordering hint is independent of the proof frontier. For ordinary names,
+// use the first two components. For very deep names, use a nearer ancestor
+// so even a shared path of maximum depth costs at most 32 lookups per job.
+fn family(mut name: NameId, names: &Names, b: &mut Budget) -> Option<NameId> {
+    let mut key = name;
+    for _ in 0..32 {
+        b.charge_work(1).ok()?;
+        let parent = names.prefix(name, b).ok()?;
+        let Some(parent) = parent.filter(|&p| p != NameId::ANONYMOUS) else {
+            break;
+        };
+        key = name;
+        name = parent;
+    }
+    Some(key)
+}
+
+const END: u32 = u32::MAX;
+
+#[derive(Default)]
+struct Lanes {
+    heads: Vec<u32>,
+    // One slot per job. Bucket numbers during planning, then forward links.
+    next: Vec<u32>,
+}
+
+impl Lanes {
+    fn build(
+        ends: &mut [u64],
+        mut next: Vec<u32>,
+        n: usize,
+        mut job: impl FnMut(usize) -> Option<(u64, Option<std::num::NonZeroU32>)>,
+    ) -> Option<Self> {
+        let mut heads = Vec::new();
+        heads.try_reserve_exact(n).ok()?;
+        heads.resize(n, END);
+        let mut total = 0u64;
+        for end in &mut *ends {
+            total = total.checked_add(*end)?;
+            *end = total;
         }
-    })
+        // Remove jobs from the right end of each bucket. The midpoint selects
+        // the lane, so a large family can span lanes. Prepending in reverse
+        // source order keeps each worker's declaration frontier monotone.
+        for (i, slot) in next.iter_mut().enumerate().rev() {
+            let (weight, reflection) = job(i)?;
+            let lane = if let Some(rank) = reflection {
+                (rank.get() as usize - 1) % n
+            } else {
+                let end = &mut ends[*slot as usize];
+                *end = end.checked_sub(weight)?;
+                let mid = *end + weight / 2;
+                (u128::from(mid) * n as u128 / u128::from(total)) as usize
+            };
+            *slot = std::mem::replace(heads.get_mut(lane)?, i as u32);
+        }
+        Some(Self { heads, next })
+    }
+    fn assigned(&self, lane: usize, jobs: usize) -> impl Iterator<Item = usize> + '_ {
+        let mut i = self.heads.get(lane).copied().unwrap_or(END);
+        let sequential = if self.heads.is_empty() { jobs } else { 0 };
+        (0..sequential).chain(std::iter::from_fn(move || {
+            if i == END {
+                return None;
+            }
+            let j = i as usize;
+            i = self.next[j];
+            Some(j)
+        }))
+    }
+    // After every worker has joined the links are dead. Reuse them to
+    // identify the owner of each miss during reverse sequential replay.
+    fn into_owners(mut self, workers: &[WorkerResult]) -> Option<Vec<u32>> {
+        if !self.heads.is_empty() {
+            self.next.fill(0);
+            for (lane, (_, misses)) in workers.iter().enumerate() {
+                for miss in misses {
+                    *self.next.get_mut(miss.index as usize)? = lane as u32;
+                }
+            }
+        }
+        Some(self.next)
+    }
+}
+
+impl Pending {
+    fn lanes(&self, threads: usize) -> usize {
+        if self.jobs.len() < 2048 {
+            1
+        } else {
+            threads.min(self.jobs.len())
+        }
+    }
+
+    fn plan(&self, names: &Names, n: usize, b: &mut Budget) -> Option<Lanes> {
+        match n {
+            0 => return None,
+            1 => return Some(Lanes::default()),
+            _ => {}
+        }
+        let scratch = self
+            .jobs
+            .len()
+            .checked_next_power_of_two()?
+            .checked_mul(bytes::<u64>())? as u64;
+        if !b.has_storage_headroom(scratch)
+            || !kernel::Retention::fits_source(self.jobs.last()?.expr_end, n, b)
+        {
+            return self.by_range(n, b);
+        }
+        b.reserve(scratch).ok()?;
+        let plan = self.by_namespace(names, n, b);
+        b.release(scratch).ok()?;
+        plan
+    }
+
+    // Keep temporal neighbors together when the per-lane working set
+    // outlives its graph. Use the same complementary ranges as the source
+    // schedule and keep decision lemmas strided by their original rank.
+    fn by_range(&self, n: usize, b: &mut Budget) -> Option<Lanes> {
+        let jobs = self.jobs.len();
+        if jobs > END as usize {
+            return None;
+        }
+        b.charge_work(jobs as u64 * 2 + n as u64 * 2).ok()?;
+        let mut heads = Vec::new();
+        heads.try_reserve_exact(n).ok()?;
+        heads.resize(n, END);
+        let mut next = Vec::new();
+        next.try_reserve_exact(jobs).ok()?;
+        next.resize(jobs, END);
+        let cost = |j: &Job| u128::from(j.expr_end) + u128::from(j.ordinal) * 32;
+        let total = cost(self.jobs.last()?);
+        let parts = n.checked_mul(2)?;
+        let mut part = parts - 1;
+        let threshold = |i: usize| total * i as u128 / parts as u128;
+        let mut start = threshold(part);
+        for (i, j) in self.jobs.iter().enumerate().rev() {
+            while cost(j) < start {
+                part -= 1;
+                start = threshold(part);
+            }
+            let lane = match j.reflection {
+                Some(rank) => (rank.get() as usize - 1) % n,
+                None => part.min(parts - 1 - part),
+            };
+            next[i] = std::mem::replace(&mut heads[lane], i as u32);
+        }
+        Some(Lanes { heads, next })
+    }
+
+    fn by_namespace(&self, names: &Names, n: usize, b: &mut Budget) -> Option<Lanes> {
+        let len = self.jobs.len();
+        let buckets = len.checked_next_power_of_two()?;
+        if len > END as usize {
+            return None;
+        }
+        b.charge_work(len as u64 * 8 + buckets as u64).ok()?;
+        let mut weights = Vec::new();
+        weights.try_reserve_exact(buckets).ok()?;
+        weights.resize(buckets, 0u64);
+        let mut keys = Vec::new();
+        keys.try_reserve_exact(len).ok()?;
+        let cost = |j: &Job| {
+            j.ordinal
+                .checked_mul(32)?
+                .checked_add(u64::from(j.expr_end))
+        };
+        let weight = |i: usize| {
+            let prior = if i == 0 { 0 } else { cost(&self.jobs[i - 1])? };
+            cost(&self.jobs[i])?.checked_sub(prior)
+        };
+        for (i, j) in self.jobs.iter().enumerate() {
+            if j.reflection.is_some() {
+                keys.push(0);
+                continue;
+            }
+            let amount = weight(i)?;
+            if amount == 0 {
+                return None;
+            }
+            // A hash collision only changes which worker checks the proof.
+            let key = family(j.name, names, b)?;
+            let bucket = (u64::from(key.0.wrapping_mul(0x9e37_79b9)) * buckets as u64) >> 32;
+            keys.push(bucket as u32);
+            let sum = &mut weights[bucket as usize];
+            *sum = sum.checked_add(amount)?;
+        }
+        Lanes::build(&mut weights, keys, n, |i| {
+            Some((weight(i)?, self.jobs[i].reflection))
+        })
+    }
 }
 
 impl Pending {
@@ -283,8 +450,11 @@ impl Pending {
         cache_event!(Donors, lookup(formed_by.is_some()));
         b.charge_work((bytes::<Authorities>() + bytes::<OriginalUniverseScope>()) as u64)?;
         let reflection = if reflection(request, names, levels, work.expressions, b)? {
-            append(&mut self.reflections, u32len(self.jobs.len())?, b)?;
-            std::num::NonZeroU32::new(u32len(self.reflections.len())?)
+            self.reflections = self
+                .reflections
+                .checked_add(1)
+                .ok_or(ResourceError::Counter)?;
+            std::num::NonZeroU32::new(self.reflections)
         } else {
             None
         };
@@ -345,7 +515,6 @@ impl Pending {
         b: &mut Budget,
     ) -> bool {
         let allocation = self.statements.capacity() as u64 * bytes::<u32>() as u64
-            + self.reflections.capacity() as u64 * bytes::<u32>() as u64
             + self.jobs.capacity() as u64 * bytes::<Job>() as u64
             + self.authorities.capacity() as u64 * bytes::<Authorities>() as u64
             + self.universes.capacity() as u64 * bytes::<OriginalUniverseScope>() as u64;
@@ -364,16 +533,14 @@ impl Pending {
         if self.jobs.is_empty() {
             return Some(true);
         }
-        let n = if self.jobs.len() < 2048 {
-            1
+        let n = self.lanes(threads);
+        let links = if n == 1 {
+            0
         } else {
-            threads.min(self.jobs.len())
+            self.jobs.len().checked_add(n)?
         };
-        let parts = n.checked_mul(2)?;
-        // Each worker has two boundary entries, one result and one join handle.
-        // Reserve the control tables before splitting the remaining worker budgets.
-        let control = (parts + 1)
-            .checked_mul(bytes::<usize>())?
+        let control = links
+            .checked_mul(bytes::<u32>())?
             .checked_add(n.checked_mul(bytes::<WorkerResult>() + bytes::<WorkerHandle<'_>>())?)?;
         let control = u64::try_from(control).ok()?;
         b.reserve(control).ok()?;
@@ -391,27 +558,11 @@ impl Pending {
         threads: usize,
         b: &mut Budget,
     ) -> Option<bool> {
-        // Adjacent declarations share source subterms and often access the
-        // same library entries. Partition contiguous ranges using both the
-        // original expression frontier and the declaration ordinal.
-        // Give each lane an early range and a late range. Each lane still
-        // advances its declaration frontier monotonically in source order.
-        let parts = n.checked_mul(2)?;
-        let mut boundaries = Vec::new();
-        boundaries.try_reserve_exact(parts + 1).ok()?;
-        boundaries.resize(parts + 1, 0);
-        let last = self.jobs.last()?;
-        let cost = |j: &Job| u128::from(j.expr_end) + u128::from(j.ordinal) * 32;
-        let total = cost(last);
-        for (id, boundary) in boundaries[1..parts].iter_mut().enumerate() {
-            let target = total * (id + 1) as u128 / parts as u128;
-            *boundary = self.jobs.partition_point(|j| cost(j) < target);
-        }
-        boundaries[parts] = self.jobs.len();
+        let order = self.plan(decoder.syntax().0, n, b)?;
         let mut workers = Vec::<WorkerResult>::new();
         workers.try_reserve_exact(n).ok()?;
         let syntax = decoder.syntax();
-        let boundaries = boundaries.as_slice();
+        let lanes = &order;
         std::thread::scope(|scope| {
             let mut handles = Vec::new();
             handles.try_reserve_exact(n).ok()?;
@@ -426,22 +577,7 @@ impl Pending {
                     .spawn_scoped(scope, move || {
                         #[cfg(feature = "cache-stats")]
                         let _flush = crate::cache_stats::Worker;
-                        let late = parts - 1 - id;
-                        self.worker(
-                            assigned(
-                                [
-                                    boundaries[id]..boundaries[id + 1],
-                                    boundaries[late]..boundaries[late + 1],
-                                ],
-                                &self.reflections,
-                                id,
-                                n,
-                                |i| self.jobs[i].reflection.is_some(),
-                            ),
-                            env,
-                            syntax,
-                            budget,
-                        )
+                        self.worker(lanes.assigned(id, self.jobs.len()), env, syntax, budget)
                     })
                     .ok();
                 if let Some(handle) = handle {
@@ -475,9 +611,13 @@ impl Pending {
         let capacity = workers.iter().try_fold(0u64, |sum, (_, v)| {
             sum.checked_add(v.capacity() as u64 * bytes::<Miss>() as u64)
         })?;
+        if n > 1 {
+            b.charge_work(self.jobs.len() as u64 + missed as u64).ok()?;
+        }
+        let owners = order.into_owners(&workers)?;
         b.reserve(capacity).ok()?;
         let checked = b.progress().checked_declarations;
-        let completed = self.repair(&mut workers, boundaries, env, decoder, policy, threads, b);
+        let completed = self.repair(&mut workers, &owners, env, decoder, policy, threads, b);
         b.checked_declarations(checked);
         b.release(capacity).ok()?;
         completed
@@ -486,7 +626,7 @@ impl Pending {
     fn repair(
         &self,
         workers: &mut [WorkerResult],
-        boundaries: &[usize],
+        owners: &[u32],
         source: &Environment,
         decoder: &mut Decoder,
         policy: crate::AxiomPolicy,
@@ -494,16 +634,12 @@ impl Pending {
         b: &mut Budget,
     ) -> Option<bool> {
         let mut env = Environment::default();
-        let last_part = boundaries.len() - 2;
-        let mut part = last_part;
         for (index, job) in self.jobs.iter().enumerate().rev() {
-            while part > 0 && index < boundaries[part] {
-                part -= 1;
-            }
-            let owner = job.reflection.map_or_else(
-                || part.min(last_part - part),
-                |slot| (slot.get() as usize - 1) % workers.len(),
-            );
+            let owner = if workers.len() == 1 {
+                0
+            } else {
+                owners[index] as usize
+            };
             let last = &mut workers[owner].1;
             if last.last().map(|m| m.index) != Some(u32::try_from(index).ok()?) {
                 continue;
@@ -713,32 +849,134 @@ mod tests {
     use crate::syntax::names::Component;
 
     #[test]
-    fn sparse_merge_preserves_frontiers_and_retry_ownership() {
+    fn pressure_restores_complementary_ranges_even_on_boundary_ties() {
+        let mut b = Budget::new();
+        let mut names = Names::new(&mut b).unwrap();
+        let name = names
+            .append(NameId::ANONYMOUS, Component::String("a"), &mut b)
+            .unwrap();
+        let mark = Expressions::default().watermark();
+        let mut pending = Pending::default();
+        for i in 0..2048 {
+            if i == 2047 {
+                assert_eq!(pending.lanes(4), 1);
+            }
+            pending.jobs.push(Job {
+                reflection: None,
+                formed_by: None,
+                ordinal: i + 1,
+                mark,
+                before: 0,
+                expr_end: if i < 1024 { 1 } else { 2 },
+                level_end: 0,
+                name_end: 0,
+                index_end: 0,
+                labels: 0,
+                hints: 0,
+                authority: 0,
+                universes: 0,
+                name,
+                ty: ExprId::from_stored_original(0),
+                body: ExprId::from_stored_original(0),
+            });
+        }
+        assert_eq!(pending.lanes(4), 4);
+        let normal = pending.plan(&names, 4, &mut b).unwrap();
+        assert!(normal.assigned(0, 2048).eq(0..512));
+        // Even a batch with two expressions can require a large
+        // histogram. Deny just the temporary storage for that histogram.
+        let available =
+            crate::resource::profile::MANAGED_LIVE_BYTES - b.snapshot().live_capacity_bytes;
+        b.reserve(available - (2048 * 8 - 1)).unwrap();
+        let tight = pending.plan(&names, 4, &mut b).unwrap();
+        let cost = |j: &Job| u128::from(j.expr_end) + 32 * u128::from(j.ordinal);
+        let total = cost(pending.jobs.last().unwrap());
+        assert_eq!(cost(&pending.jobs[1023]), total / 2);
+        let boundary = |i: usize| {
+            if i == 8 {
+                pending.jobs.len()
+            } else {
+                pending
+                    .jobs
+                    .partition_point(|j| cost(j) < total * i as u128 / 8)
+            }
+        };
+        for i in 0..4 {
+            let expected = (boundary(i)..boundary(i + 1)).chain(boundary(7 - i)..boundary(8 - i));
+            assert!(tight.assigned(i, 2048).eq(expected));
+        }
+    }
+
+    #[test]
+    fn namespace_hints_bound_work_on_shared_deep_paths() {
+        let mut b = Budget::new();
+        let mut names = Names::new(&mut b).unwrap();
+        let mut name = NameId::ANONYMOUS;
+        assert_eq!(family(name, &names, &mut b), Some(name));
+        let mut path = Vec::new();
+        for _ in 0..100 {
+            name = names.append(name, Component::String("A"), &mut b).unwrap();
+            path.push(name);
+        }
+        for (i, expected) in [(0, 0), (1, 1), (2, 1), (31, 1), (99, 68)] {
+            let before = b.snapshot().work_charged;
+            assert_eq!(family(path[i], &names, &mut b), Some(path[expected]));
+            assert!(b.snapshot().work_charged - before <= 32);
+        }
+        let single = Lanes::default();
+        assert!(single.assigned(0, 100).eq(0..100));
+    }
+
+    #[test]
+    fn namespace_partition_preserves_frontiers_and_retry_ownership() {
         const JOBS: usize = 9;
         for n in [1, 2, 3, 4, 8, JOBS] {
-            let boundary = |i| i * JOBS / (2 * n);
             for mask in 0..(1usize << JOBS) {
-                let marked = |i: usize| mask & (1 << i) != 0;
-                let indices: Vec<u32> =
-                    (0..JOBS).filter(|&i| marked(i)).map(|i| i as u32).collect();
+                let mut weights = [0; 4];
+                let mut rank = 0;
+                let mut jobs = Vec::new();
+                let mut keys = Vec::new();
+                for i in 0..JOBS {
+                    let slot = i % 4;
+                    let w = (i + 1) as u64;
+                    let special = if mask & (1 << i) != 0 {
+                        rank += 1;
+                        std::num::NonZeroU32::new(rank)
+                    } else {
+                        weights[slot] += w;
+                        None
+                    };
+                    keys.push(slot as u32);
+                    jobs.push((w, special));
+                }
+                let order = Lanes::build(&mut weights, keys, n, |i| Some(jobs[i])).unwrap();
                 let mut owners = [None; JOBS];
+                let mut workers = Vec::new();
                 for lane in 0..n {
-                    let late = 2 * n - 1 - lane;
-                    let piece = |i| boundary(i)..boundary(i + 1);
                     let mut last = None;
-                    for index in assigned([piece(lane), piece(late)], &indices, lane, n, marked) {
+                    let mut misses = Vec::new();
+                    for index in order.assigned(lane, JOBS) {
+                        if index % 2 == 0 {
+                            misses.push(Miss {
+                                index: index as u32,
+                                expensive: false,
+                            });
+                        }
                         assert!(last < Some(index));
                         last = Some(index);
                         assert!(owners[index].replace(lane).is_none());
                     }
+                    workers.push((Budget::new().snapshot(), misses));
                 }
+                let repair = order.into_owners(&workers).unwrap();
                 for (i, owner) in owners.into_iter().enumerate() {
-                    let part = (0..2 * n).rfind(|&k| boundary(k) <= i).unwrap();
-                    let expected = indices
-                        .iter()
-                        .position(|&x| x as usize == i)
-                        .map_or_else(|| part.min(2 * n - 1 - part), |rank| rank % n);
-                    assert_eq!(owner, Some(expected));
+                    assert!(owner.is_some());
+                    if i % 2 == 0 {
+                        assert_eq!(owner, Some(repair[i] as usize));
+                    }
+                    if let Some(r) = jobs[i].1 {
+                        assert_eq!(owner, Some((r.get() as usize - 1) % n));
+                    }
                 }
             }
         }
