@@ -2311,3 +2311,55 @@ In B the first 11.46 seconds accounted for 61% of time lost to a shortage
 of runnable work. The extra cache did little to move that boundary.
 Even with all eight logical CPUs busy, B would need to give up about
 428 of its 908 CPU-seconds in the timing runs to fit in a minute.
+
+## Which parts of a proof can stay unevaluated?
+
+Test three changes in isolation on Init and Std. Each prototype checks
+the original input and calls the ordinary evaluator on unsupported
+cases. A is `2753175`. The [paired measurements](evidence/worker-pilots.csv)
+use native O2 with 24 codegen units for screening and native O3 with
+synthetic PGO and fat LTO for release. Sum wall and CPU time, instructions
+and L2 fills within each block. Take the higher of the two process peaks.
+Intervals use four blocks and paired 95% Student limits on log
+ratios. The [counters](evidence/worker-events.csv) come from separate
+diagnostic checks. In `first_use`, B delays arguments and C reuses
+sorts in products. The `product_pgo` and `stacks` series compare B
+with A. The `binary` counters describe the separate training trial.
+
+| Compared with A | Elapsed Δ % | CPU Δ % | Instructions Δ % | L2 fills Δ % | Peak RSS Δ % |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Delay | +4.80 [-2.86, +13.06] | +3.86 [+2.24, +5.50] | +2.809 [+2.805, +2.813] | +2.37 [-1.28, +6.15] | +2.27 [-1.53, +6.22] |
+| Products | +1.38 [-1.70, +4.55] | +0.16 [-0.98, +1.31] | -0.568 [-0.570, -0.567] | -1.93 [-3.25, -0.59] | +0.53 [-5.02, +6.40] |
+| Products · release | -0.60 [-8.58, +8.07] | +0.48 [-0.39, +1.36] | -0.345 [-0.347, -0.342] | +4.98 [+3.00, +7.00] | +0.38 [-1.63, +2.43] |
+| Stacks | +3.16 [-4.28, +11.19] | +7.32 [+5.69, +8.97] | +7.379 [+7.376, +7.381] | +10.48 [+7.15, +13.91] | -1.24 [-6.74, +4.57] |
+
+* **Delay** defers a private argument even when its parent is ready.
+  On demand the argument checks the exact evaluation table again to
+  recover a result published in the meantime. Of 1,393,576 deferrals,
+  the two inputs made 1,172,347 attempts to retrieve the argument.
+  Only 3,787 found another publication. Evaluation misses fell by
+  142,138, but graph construction misses rose by 111,198. On
+  `perf/magma-list-deep-n36` the peak went from 130,495 to 131,205
+  evaluation entries, crossing the [same growth threshold](#when-does-removing-a-binding-grow-the-graph)
+  by 133 entries. Managed peak grew from 31,793,044 to 42,270,644 bytes.
+* **Products** reuses a checked sort across dependent function types,
+  while still checking each domain and each body. A body whose complete
+  read mask excludes the new binder can keep its position without
+  constructing a local for it. The two inputs skipped 266,950 locals.
+  The L2 saving in the pilot reversed in the release build.
+* **Stacks** carries two computations through conversion with separate
+  stacks of pending eliminations. When a substitution computes a value
+  for the first time, it excludes applications introduced by the caller.
+  Only a complete positive comparison can return early. This trial starts
+  on a definition that needs unfolding and has no cached result.
+  On the two inputs 93,315 of 520,301 completed attempts succeeded.
+  Of the source applications visited inside those attempts, 1,080,647
+  belonged to successes and 12,651,282 to failures. The existing evaluator
+  received the original operands after a failure. CPU time rose by 7.32% [5.69%, 8.97%].
+
+The stack trial draws on Rocq’s [shared updates](https://github.com/rocq-prover/rocq/blob/5455910027ac039f3f3d90a413da37a8a27aa576/kernel/cClosure.ml#L661-L683)
+and [paired comparison](https://github.com/rocq-prover/rocq/blob/5455910027ac039f3f3d90a413da37a8a27aa576/kernel/conversion.ml#L432-L444).
+All three passed their focused unit tests, 2,044 differential checks and
+the additional tests for forced arguments, beta reduction, dependent
+prefixes and eta expansion. Keep the existing evaluator. None of these local
+changes reached the full Arena comparison.
