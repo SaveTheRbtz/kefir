@@ -1464,3 +1464,80 @@ managed capacity but raised resident memory on large files with the
 benchmark allocator. It also added 0.011% [0.010%, 0.011%] to Arena
 instructions relative to compression alone. For the remaining time
 gap see the [worker traces](PERFORMANCE-TIMELINE.md#is-head-reduction-large-enough-to-reach-a-minute).
+
+## Does a single use in the source mean a single evaluation?
+
+**Keep the evaluation memo for repeated substitutions.** In
+`perf/grind-field-kernel-cancel`, bypassing it on arguments with just one
+observed source use more than doubled elapsed time. Even a large regression
+here can hide behind a drop in total Arena instructions.
+
+Start with `97ba25c` (A). In
+[source_miss](../../src/check/environment/kernel/eval.rs) try B (the `broad`
+series) after a miss in the nearby cache. On a non-strict request ready for
+eager evaluation, substitute `MemoProbe::Miss(None)` for the exact lookup if
+[private_scope_skip](../../src/syntax/expressions.rs) succeeds. This selects
+an open application with one observed argument edge and no free locals or
+metadata. Preserve strict lookups, suspension owners, the nearby cache and
+structural interning. C (the `typed` series) also requires the innermost
+binding to carry a type.
+
+### When does bypassing the table cost more?
+
+[Count lookups in one diagnostic build](evidence/memo-private-counters.csv)
+with each bypass selected separately. On the same field proof, applying B only
+to untyped bindings reproduces almost all the extra work. Applying it only to
+typed bindings removes that increase.
+
+| Bypass on the field proof | Bypasses | Graph index misses | Charged work | Managed peak (MiB) |
+| --- | ---: | ---: | ---: | ---: |
+| None | 0 | 877,045 | 31,376,158 | 255.3 |
+| All eligible | 848,360 | 3,586,213 | 60,567,060 | 536.8 |
+| Typed only | 1,528 | 876,146 | 31,338,988 | 255.3 |
+| Untyped only | 833,006 | 3,575,201 | 60,033,866 | 536.8 |
+| One argument only | 11,074 | 877,045 | 31,394,089 | 255.3 |
+| Several arguments only | 740,100 | 3,573,700 | 60,579,458 | 482.8 |
+
+The `eligible` column in the CSV counts actual bypasses. Each row is a new
+run. Bypassing a lookup can change which requests occur later, so the counts
+do not add. Splitting by application arity also isolates the increase. These
+two tests cannot identify a unique cause. In particular, the same source edge
+can be traversed repeatedly when instantiating a function. Counting incoming
+edges alone misses that reuse.
+
+### What does the checker pay?
+
+[Paired changes, % with 95% intervals](evidence/memo-private-edges.csv) on the
+Intel i5-10210U. Each row compares with its own A runs. Use the [native
+synthetic PGO recipe](#how-to-read-the-comparisons), fat LTO, mimalloc and
+automatic workers. Hardware counters ran on the optimized images without
+diagnostic instrumentation. Sum Init and Std within each of six blocks and
+take the larger peak. Use four blocks for each other row. Sample aggregate RSS
+every 100 ms on Arena. All 278 outcomes matched in every pass (162 accepts and
+116 rejects). Compute Student intervals on paired log ratios. The field export
+was selected after its charges rose.
+
+| Bypass vs A | Wall time | User instructions | Peak RSS |
+| --- | ---: | ---: | ---: |
+| B, Init + Std | +1.07 [-2.89, +5.20] | -0.376 [-0.378, -0.375] | -0.68 [-2.84, +1.53] |
+| B, Field proof | +153.01 [+141.24, +165.35] | +148.031 [+147.993, +148.070] | +84.75 [+83.80, +85.70] |
+| B, Reachability | -1.09 [-9.32, +7.88] | +0.759 [+0.749, +0.770] | -2.40 [-8.99, +4.66] |
+| B, Arena | +7.55 [-6.60, +23.85] | -0.689 [-0.690, -0.688] | +11.46 [+5.91, +17.29] |
+| C, Init + Std | +0.26 [-4.46, +5.21] | -0.187 [-0.189, -0.186] | +0.90 [-1.51, +3.37] |
+| C, Field proof | -2.73 [-14.18, +10.26] | +0.005 [-0.005, +0.015] | +0.01 [-0.02, +0.04] |
+| C, Reachability | +7.62 [-13.78, +34.35] | +0.075 [+0.063, +0.086] | -2.50 [-6.17, +1.31] |
+| C, Arena | +0.09 [-5.15, +5.62] | -0.049 [-0.050, -0.048] | +0.82 [-3.43, +5.26] |
+
+Negative changes indicate a smaller cost. The two Arena comparisons use
+different blocks, so their elapsed times do not directly compare B with C.
+
+Other processes used 269.8 CPU-seconds in the slowest B run and 45.5–68.5 in
+the four A runs paired with B. Keep all four pairs. B raised peak RSS in all
+four Arena pairs. The time interval for Arena includes zero. The field proof
+alone was slower in all four pairs.
+
+C avoided the extra work on the field proof. It raised branch mispredictions
+on Arena by 1.13% [0.82, 1.44]. Its wall and RSS intervals include zero. Keep
+the exact memo in both kinds of scope. A future bypass needs evidence about
+reuse under substitution, including when a caller reenters the same expression
+with the same arguments.
