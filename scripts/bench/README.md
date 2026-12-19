@@ -123,8 +123,11 @@ and merges the counters once per worker, including on unwind.
 Use `scripts/bench/arena.py --cache-stats` to keep per-export counters and
 whole-corpus totals. The variation report weights each probe equally and
 reports a hit-rate interval when every repetition in that arm observed
-requests. A counter introduced in a newer build gets an estimate for that
-build alone.
+requests. Compare `hits_plus_misses` alongside `hit_percent`. Repeating a
+cheap lookup can raise the hit rate while doing more work. The sum keeps
+the original units, including steps or nanoseconds for evaluator counters
+that split work by success and fallback. A counter introduced in a newer
+build gets an estimate for that build alone.
 
 ## Timing variation
 

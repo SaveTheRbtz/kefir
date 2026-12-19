@@ -28,6 +28,7 @@ least **218.55 ± 3.47 CPU-seconds** to reach a minute.
 · [How one proof can reverse a result](#can-one-proof-reverse-the-conclusion)
 · [Which changes could close a meaningful part of the gap](#was-the-gain-large-enough)
 · [Which early signals repeated](#which-early-signals-deserve-a-closer-look)
+· [When fewer misses meant more work](#did-avoiding-a-value-avoid-the-work)
 · [Reusing whole application trees](#did-sharing-a-whole-application-tree-pay)
 · [Starting proof workers earlier](#does-starting-earlier-explain-the-reduction-in-memory)
 · [Priorities](#next-experiments-in-order)
@@ -812,7 +813,7 @@ Check CPU service and the number of fills as well as the new percentage.
 ## What happened when we tried the next designs?
 
 These follow-ups tested three ways to reduce work and one way to
-release work earlier. The [last seven pilot groups](evidence/retrospective-followup.csv)
+release work earlier. The [seven pilot groups for these designs](evidence/retrospective-followup.csv)
 contain 22 candidate comparisons against control 1118, each with two
 mirrored blocks. The groups include repeat appearances of a candidate.
 
@@ -882,6 +883,43 @@ checked that all cached results had a recorded access. Work charges
 matched the optimized control on each input. The bookkeeping vector
 headers added 192 managed bytes at peak. The separate diagnostic
 payload and scans exclude these runs from speed and memory comparisons.
+
+### Did avoiding a value avoid the work?
+
+**Checking applications directly increased total work on both proofs.**
+When a caller needed only a typing judgment, we tried checking the
+application without storing the result. The checker could also
+check a private argument this way if an exact binding mask showed that
+the remaining function type ignored that argument. Every original
+operand still had to pass. Variant 1290 extended this to checked lambda
+bodies. A missing mask or a dependent argument kept the ordinary path.
+
+| One diagnostic check each | Applications checked directly | Source hits | Source misses | Evaluator steps, including failed attempts |
+| --- | ---: | ---: | ---: | ---: |
+| Std control | — | 37,039,014 | 18,705,968 | 439,597,695 |
+| Std 1290 | 1,232,204 | 38,718,057 | 17,852,870 | 446,128,784 |
+| CSLib control | — | 135,228,580 | 107,555,432 | 2,198,612,681 |
+| CSLib 1290 | 4,303,428 | 140,828,844 | 104,402,302 | 2,221,261,267 |
+
+Some ordinary lookups would have found an existing value. On CSLib
+the source hit rate rose from 55.70%
+to 57.43%. The checker made **2,447,134 additional requests**. It tried
+the graph on the same 365,385 declarations and fell back one fewer time.
+Extra fallbacks cannot explain the additional steps. The managed peak
+fell 119.4 MiB on Std and rose 11.1 MiB on CSLib. Both diagnostic builds
+matched the accounting and verdicts of their respective timed builds.
+
+In [two mirrored native O2 blocks](evidence/retrospective-followup.csv)
+per input, 1290 added **1.868% [1.852%, 1.883%]** instructions on Std
+and **1.988% [1.987%, 1.988%]** on CSLib. On Std, even the new traversal
+that still stored the application (1287) added 0.856% [0.834%, 0.878%].
+Omitting that result (1288) added a further 0.263% [0.246%, 0.280%].
+Extending omission to unused arguments (1289) recovered 0.127%
+[0.115%, 0.139%] relative to 1288. The wall intervals for 1290 against
+control spanned −34.83% to +74.85% and −20.68% to +25.17%. These are
+discovery runs in groups `omit1287` and `omitbig1289`. Keep the current
+checker. Test the next design against the number of complete requests
+removed, including those that previously hit, before refining storage.
 
 ### What did the next implementation attempts teach us?
 

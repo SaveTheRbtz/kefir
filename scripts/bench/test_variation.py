@@ -339,10 +339,21 @@ class VariationTests(unittest.TestCase):
         summary = summarize([[first], [second]], repeated=True)["suite"]["cache_efficiency"]
         self.assertAlmostEqual(summary["active"]["hit_percent"]["mean"], 100 * 99 / 101)
         self.assertEqual(summary["active"]["hits"]["mean_ci95"], [99, 99])
+        self.assertEqual(summary["active"]["hits_plus_misses"]["mean_ci95"], [101, 101])
+        self.assertEqual(summary["unused"]["hits_plus_misses"]["mean"], 0)
         self.assertNotIn("hit_percent", summary["unused"])
         del second["cache_stats"]["unused"]
         with self.assertRaises(ValueError):
             summarize([[first], [second]], repeated=True)
+
+    def test_hit_rate_and_request_count_can_rise_together(self):
+        def observed(hits, misses):
+            return dict(run(10), cache_stats={"table": dict(hits=hits, misses=misses)})
+        pairs = [(observed(4, 6), observed(8, 4)), (observed(7, 3), observed(10, 2))]
+        table = summarize(pairs)["suite"]["cache_efficiency"]["table"]
+        self.assertGreater(table["hit_percent"]["difference"], 0)
+        self.assertLess(table["misses"]["difference"], 0)
+        self.assertEqual(table["hits_plus_misses"]["difference_ci95"], [2, 2])
 
     def test_comparing_a_new_cache_does_not_invent_old_probes(self):
         old, new = run(10), run(9)
@@ -352,6 +363,8 @@ class VariationTests(unittest.TestCase):
         metrics = summarize([(old, new)])["suite"]["cache_efficiency"]
         self.assertEqual(metrics["stable"]["hit_percent"]["difference"], -25)
         self.assertNotIn("baseline_mean", metrics["added"]["hits"])
+        self.assertNotIn("baseline_mean", metrics["added"]["hits_plus_misses"])
+        self.assertEqual(metrics["added"]["hits_plus_misses"]["candidate_mean"], 3)
         self.assertEqual(metrics["added"]["hits"]["candidate_mean"], 1)
         del old["cache_stats"]
         metrics = summarize([(old, new)])["suite"]["cache_efficiency"]

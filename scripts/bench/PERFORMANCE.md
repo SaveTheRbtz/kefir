@@ -40,7 +40,10 @@ the proposed mechanism works. Use the suite to decide what to ship.
    most of one apparent saving](PERFORMANCE-RETROSPECTIVE.md#what-changed-between-the-quick-build-and-deployment).
    Then keep the optimized images fixed and change the proof. Choose one
    that crosses the relevant graph, scheduling or memory boundary. Check
-   admissions and retries separately from verdicts. For a lifetime change,
+   admissions and retries separately from verdicts. At fixed proof coverage
+   compare total requests (`hits_plus_misses`) before interpreting hit rates.
+   [Avoiding a graph value raised both the hit rate and the amount of work](PERFORMANCE-RETROSPECTIVE.md#did-avoiding-a-value-avoid-the-work).
+   For a lifetime change,
    [check a live entry across a retry](PERFORMANCE-RETROSPECTIVE.md#can-a-correct-report-hide-a-lifetime-bug)
    before spending time on full runs. Reconcile its charge at the point of
    release. A proof can finish with the expected verdict, total work and

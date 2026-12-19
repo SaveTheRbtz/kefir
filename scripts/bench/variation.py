@@ -131,10 +131,12 @@ def cache_efficiency(blocks, statistic):
             rows = [tables[name] for tables in caches]
             for key in fields:
                 metrics[name, key] = [r[key] for r in rows]
-            if all(r["hits"] + r["misses"] for r in rows):
-                metrics[name, "hit_percent"] = [
-                    100 * r["hits"] / (r["hits"] + r["misses"]) for r in rows
-                ]
+            # Sum within each run. A change in when callers ask can move
+            # hits and misses in opposite directions, even at fixed volume.
+            totals = [r["hits"] + r["misses"] for r in rows]
+            metrics[name, "hits_plus_misses"] = totals
+            if all(totals):
+                metrics[name, "hit_percent"] = [100 * r["hits"] / t for r, t in zip(rows, totals)]
         samples.append(metrics)
 
     report = {}
