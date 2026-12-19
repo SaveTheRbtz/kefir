@@ -43,11 +43,26 @@ with all eight CPUs from team launch was **85.93 ± 1.77 s**. Compare
 this change with its own three-reader control (97.41 ± 3.59 s).
 The paired elapsed difference of −2.58 ± 5.40 s remains uncertain.
 
-Test a consumer that can leave an entire substitution unevaluated.
-Count the misses and downstream checks that disappear, including retries.
-In parallel, move independent validation off the ordered input path
-and check when the next batch becomes ready. The [two-day review](PERFORMANCE-RETROSPECTIVE.md#next-experiments-in-order)
-explains how to test both changes.
+**Faster workers also need earlier work.** In a separate 95.56 s
+Proofiler trace of that three-reader executable, Mathlib released its
+team at 48.75 s. Consider halving all worker service with a visible frame
+in construction, type derivation or comparison, counting each sample
+once. That puts the service floor at 54.99 s. Keeping the observed gaps
+puts elapsed time at 63.35 s. Even with all eight CPUs after launch,
+Mathlib alone would finish at **70.34 s** if launched at the same time.
+
+The team had 313.84 CPU-s of work, including an estimated 282.21 CPU-s
+in that union. At half cost for the eligible work, it needs at least
+`(313.84 − 282.21 / 2) / 8 = 21.59` s. To finish by 60 s it would
+have to start by **38.41 s**, 10.34 s earlier. The launch and service
+constraints overlap. These are scenarios from one trace, assuming fixed
+cost elsewhere and perfect sharing after launch. Remeasure both after
+changing the worker or the reader.
+
+Test whether an application can be checked in its source environment
+without constructing the entire substituted graph. In parallel, remove
+work from the input path that releases Mathlib. The [two-day review](PERFORMANCE-RETROSPECTIVE.md#next-experiments-in-order)
+explains the controls for both changes.
 
 ## Which changes helped?
 

@@ -17,15 +17,15 @@ policy that hid regressions on Mathlib and Euler. I spent too much time
 refining small measurements and too little checking whether the large
 proofs exercised the same mechanism.
 
-**What I will change.** I will start with applications that produce an
-[existing value through a different key](#what-can-a-larger-lookup-table-recover).
-Test whether the consumer can skip construction before paying to read
-every operand. In parallel, shorten the reader's own work. Both attempts
-to [give the largest proof a head start](#did-an-earlier-start-bring-the-last-finish-forward)
-moved the start forward without a clear improvement at the finish.
-For each design, name the requests that should disappear, the proof most
-likely to get worse and the result that would change the decision. Use
-that proof alongside the small case before tuning the implementation.
+**What changed in the search.** I now compare complete evaluators early
+and use smaller tests to explain where the work went. In the latest
+[test of the revised strategy](#what-did-the-new-matches-displace), an
+apparently successful match rule recovered only part of the damage done
+by moving the entries. Count the requests a consumer eliminates across
+the whole proof. Keep its ordinary lookup working. In parallel, shorten
+the reader's own work. Both attempts to [give the largest proof a head
+start](#did-an-earlier-start-bring-the-last-finish-forward) moved the
+start forward without a clear improvement at the finish.
 
 | Question | Where to look |
 | --- | --- |
@@ -1870,6 +1870,82 @@ charged 15.34 million more units than B. Restoring the lifetimes did
 not restore all lookup behavior. Use this replay to explain the peak.
 It uses hindsight and carries no timing estimate.
 
+### What did the new matches displace?
+
+**Moving the entries cost more misses than matching could recover.**
+After the 500-run review I tried recognizing applications that yield
+the same result under different bindings. One approach assigned a common
+ID to syntax with the same pattern of bound variables. A separate pass
+computed the pattern and the worker gathered up to four live values.
+On [Std](evidence/consumer-demand-std.csv) doing this without consuming
+the match (1404) added 8.16% [8.14%, 8.18%] instructions. Using the
+result (1405) saved 4.21% [4.18%, 4.23%] relative to 1404, leaving
+3.62% [3.61%, 3.62%] more than the unchanged graph. These are paired
+log ratios on two mirrored native O2 blocks. The intervals cover very
+little run variation.
+
+The alternative selected a candidate by tree depth, number of live
+bindings, nearest live value and universe instance once the table was
+full size. It compared the open edges and actual bindings on demand.
+I then repeated just the placement change with the old equality test.
+
+| [One Std diagnostic per version](evidence/consumer-demand-counts.csv) | Source misses after both tables | Direct evictions | Replayed declarations |
+| --- | ---: | ---: | ---: |
+| Original placement, 1397 | 18,705,968 | 14,074,367 | 945 |
+| Change placement alone, 1416 | 24,077,356 | 18,885,530 | 945 |
+| Also compare bindings, 1409 | 20,692,168 | 15,250,471 | 945 |
+
+The new comparison succeeded 4,049,904 times. It saved 3,385,188
+misses relative to placement alone. Relative to the original it added
+1,986,200. The number of queries changed too. In two fresh mirrored
+Std blocks, placement alone added 13.08% [13.06%, 13.11%] instructions.
+The comparisons recovered some misses but added another 14.83%
+[14.82%, 14.84%] instructions relative to placement alone. Both costs
+matter. On CSLib the matcher added 11,502,373 misses and 48 replays.
+We did not isolate placement there. Preserve primary placement before
+trying a different way to compare bindings.
+
+### Did skipping typed operands cut whole-proof work?
+
+**Keep the current graph.** Variant 1410 checked which arguments a
+typed lambda body reads before substituting them. When reduction needed
+only the head of a definition, it could skip the intermediate application.
+It kept this reduced result out of the raw syntax table. Every original
+operand still required verification. The optimized build was 1415.
+
+The [separate counter build](evidence/consumer-demand-counts.csv)
+omitted 168,024 out of 1,856,412 operand reads in the affected calls
+on Std and 537,359 out of 4,348,885 on CSLib. Total source misses rose
+23,777 on Std and fell 57,094 on CSLib. Both kept the control's replay
+counts. A skipped operand could have been a cheap lookup. Avoiding a
+raw entry can also lead to a later miss. The counts alone cannot tell
+how much each contributed.
+
+| [Intel Arena, two fresh pairs](evidence/consumer-demand-arena.csv) | Current | Demand | Paired change, 95% CI |
+| --- | ---: | ---: | ---: |
+| Elapsed (s) | 96.08 | 98.71 | +2.63 ± 2.30 |
+| CPU (s) | 695.10 | 704.68 | +9.58 ± 47.30 |
+| Instructions (billions) | 1,165.105 | 1,174.603 | +9.498 ± 0.099 |
+| L2 fills (billions) | 27.152 | 27.791 | +0.639 ± 0.055 |
+| Peak RSS (GiB) | 9.33 | 9.70 | +0.37 ± 2.65 |
+| Median RSS (GiB) | 6.09 | 6.23 | +0.14 ± 2.37 |
+
+Mathlib, CSLib and Arena Euler added 8.620 ± 0.083 billion instructions
+between them. Cedar saved 0.136 ± 0.017 billion. Mathlib finished last
+in all four runs. Both elapsed differences were positive (+2.45 and
++2.81 s), with 12.27 ± 32.37 CPU-s more other host work. Two pairs
+give a fragile time estimate. The predicted reduction in total work
+also failed to appear. Peak and median RSS remain unresolved.
+
+These checks follow the 500-run review. AB then BA used three foreground
+and five idle jobs. Both executables used native O3, synthetic PGO and
+fat LTO without internal counters. Each passed 2,044 differential cases.
+Every run returned 162 acceptances and 116 rejections with full event
+coverage. The [Std comparisons](evidence/consumer-demand-std.csv) include
+four optimized pairs and two mirrored O2 blocks per earlier prototype.
+The counter runs used separate binaries. Blank fields indicate an absent
+probe. Their Std charges matched the corresponding timed builds.
+
 ## Next experiments, in order
 
 **Choose an idea large enough to matter.** Use the [latest direct
@@ -1917,40 +1993,34 @@ callers. Shared stacks locate related work. They cannot establish how
 much is redundant. Test a change that eliminates complete traversals
 and measure the ordered work in parallel.
 
-1. **Identify the work before constructing the value.** Start with the
-   [application misses](#what-can-a-larger-lookup-table-recover) on
-   Mathlib and CSLib. Test which matches can be recognized from the head
-   and existing bindings alone. Compare three paths. Keep today's graph,
-   detect candidates without reusing them, then enable exact reuse. Charge
-   recognition on every miss and include failed attempts. Measure whole
-   subtrees and subsequent type or equality checks removed. Even removing
-   all 189.39 CPU-s exclusive to `eval_new` would leave more than the
-   480 CPU-s available in a minute.
-2. **Make construction conditional on the consumer.** Start with typed
-   substitutions. Try leaving an argument as a source expression in
-   its existing environment until the consumer asks for a value. This
-   avoids allocating a delayed node for every eligible operand as in 1133.
-   Preserve the exact lookup and share the first materialization.
-   Count force requests, lost sharing, untouched arguments and work on
-   retries. Keep checking every original premise. Test a discarded
-   ill-typed argument, a shared open term, a dependent result and a
-   failed equation. Verify that the path ran without serial replay.
+1. **Keep sharing when a consumer needs only a judgment.** Test an
+   evaluator that can remember the result of checking an application
+   under its existing source key even when no graph value is needed.
+   [Bypassing the lookup](#did-avoiding-a-value-avoid-the-work) lost
+   sharing. Start with the ordinary key and placement. Separate a
+   verified intrinsic type from a provisional type and a materialized
+   term. Never let a template authorize an original operand. Measure how
+   often the consumer later demands the value and how many additional
+   requests this causes. Check an ill-typed discarded operand, a shared
+   open term, a dependent result and a failed comparison. Exercise the
+   full path through inference, comparison and replay on a large proof.
+2. **Start the reader experiment alongside the evaluator.** In the
+   [latest trace](PERFORMANCE-TARGET.md#what-still-stands-between-us-and-a-minute)
+   the four physical cores supplied 171.60–177.35 CPU-s each across
+   their two hardware threads. The shortage of ready work totaled
+   34.29 CPU-s, including 10.81 before the first proof team and 11.62
+   between teams. The Mathlib coordinator alone used 37.62 CPU-s.
+   Separate its running time from delays while ready. Remove one
+   redundant traversal from decoding or scope validation and check the
+   team's release time, the gap to the next team and the final tail.
+   Keep concurrency fixed. Preserve record order, positions and charges.
 3. **Test memory at the first divergent growth.** Run Std and a large
    export early. Use CSLib for fast iteration, then Mathlib and Arena
    Euler for placement and peak. Compare current admission, a replay of
    old admission and the proposed layout under identical logical growth.
    A useful memory change reduces simultaneous live storage without
    introducing a later replay. Check the peak during overlap in Arena.
-4. **Shorten the ordered work that releases Mathlib.** A single early
-   batch can leave a [long gap before the remaining proofs](#does-starting-earlier-explain-the-reduction-in-memory).
-   Track when each dependent batch becomes available. Attribute the
-   checker's own running time to decoding, validation, indexing and
-   publication. Move one independent operation off its path and remove
-   that work from the consumer. Keep the reader and buffer count fixed
-   as a control. Preserve record order, error positions and charges.
-   Check the first proof team, the gap before the next team, Mathlib's
-   finish and the final tail. More busy threads can hide duplicated work.
-5. **Decide on fresh checks.** Give each promising architecture a complete
+4. **Decide on fresh checks.** Give each promising architecture a complete
    run early, even if a small input loses. Reprofile the new bottleneck.
    Confirm the integrated optimized binary against a fixed control with
    separately trained synthetic PGO and fat LTO. Run independent Zen 3
