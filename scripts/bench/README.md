@@ -36,7 +36,8 @@ By default the runner uses the CPUs available to the process. Up to two
 large exports (8 MiB or larger) start at foreground priority. When small
 exports are available, remaining slots check them at background priority.
 Foreground slots also take small files once all large files have started.
-For comparisons with a fixed process count, use `--jobs N`.
+Use `--foreground-jobs N` to change the large-file limit while keeping
+the background queue. `--jobs N` instead fixes the total process count.
 
 Omit `--case` for the entire suite. `--events` uses Linux `perf stat` on each
 checker and its threads. Choose events available on the host. The JSON includes
@@ -167,10 +168,17 @@ its gain, so confirm a selected change in a fresh comparison with its parent.
 An extra build inherits the host environment and can take its own
 allocator settings after the executable path, as `KEY=VALUE` arguments.
 
-To compare scheduling on one executable, use it for both arms. For
-example, `--jobs 2 --proof-threads 8 --concurrency candidate 4 8`
-compares two and four checker processes with eight workers each.
-The same option accepts the name of any `--also` arm.
+To compare scheduling on one executable, pass it as both `--baseline`
+and `--checker`. Pick the scheduling question first.
+
+* `--baseline-foreground-jobs 2 --foreground-jobs 3` compares [two and
+  three large files at a time](PERFORMANCE-RETROSPECTIVE.md#what-did-a-third-reader-change)
+  with the same automatic proof workers. By default `--foreground-jobs`
+  applies to all arms.
+* `--jobs 2 --proof-threads 8 --concurrency candidate 4 8` compares two and
+  four checker processes with eight workers each. `--concurrency` also
+  accepts the name of any `--also` arm. Fixed process counts and
+  foreground limits are mutually exclusive for a given arm.
 
 Omit `--case` to measure the whole suite. Its wall-time interval uses
 independent repetitions of the entire concurrent pool. Per-export intervals

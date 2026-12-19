@@ -15,13 +15,21 @@ policy that hid regressions on Mathlib and Euler. I spent too much time
 refining small measurements and too little checking whether the large
 proofs exercised the same mechanism.
 
+**What I will change.** Spend the next implementation cycle on two
+questions. Can the consumer of a substitution avoid a whole traversal
+while preserving structural sharing? Can the largest input reach its
+proof workers earlier without increasing total CPU service? For each,
+name the requests that should disappear, the proof most likely to get
+worse and the result that would change the decision. Use that proof
+alongside the small case before tuning the implementation.
+
 | Question | Where to look |
 | --- | --- |
 | What should we build next? | [Work and release time](PERFORMANCE-TARGET.md) · [Priorities](#next-experiments-in-order) · [How to run the experiment](PERFORMANCE.md#choose-the-next-experiment) |
 | Which changes worked? | [Nine independent choices](#separate-the-decisions-before-changing-the-code) · [Successes and failures](#what-succeeded-what-failed-and-why) · [Combined result](#did-the-four-changes-work-together) |
 | How did we pick the wrong explanation? | [Proof mix](#can-one-proof-reverse-the-conclusion) · [Memory lifetime](#did-the-smaller-table-cause-the-higher-peak) · [Interactions](#do-independent-choices-save-independent-amounts-of-work) · [Overlap](#does-starting-earlier-explain-the-reduction-in-memory) · [Cache hits](#which-lookups-did-the-compiler-remove) |
 | Where can we shorten testing? | [Meaningful gains](#was-the-gain-large-enough) · [Repeat priorities](#which-comparisons-deserved-more-time) · [Saved controls](#which-measurements-can-we-reuse) |
-| Where are the numbers? | [First 48 hours](evidence/retrospective-effects.csv) · [Subsequent trials](evidence/retrospective-later.csv) · [All measurements and exclusions](#audit-trail) |
+| Where are the numbers? | [First 48 hours](evidence/retrospective-effects.csv) · [Subsequent trials](evidence/retrospective-later.csv) · [New predictions](#which-early-signals-transferred-to-cslib) · [All measurements and exclusions](#audit-trail) |
 
 ## What changed over the two days?
 
@@ -31,6 +39,11 @@ test decisions from that review through 16:09 UTC. Together they cover
 **468 distinct full runs and 74 comparisons**. The runs occupied 16 h
 30 min, excluding builds, small tests and profiling. Keep the later 14
 comparisons separate from the original 60 when evaluating a prediction.
+
+The [new tests of that strategy](#which-early-signals-transferred-to-cslib)
+add 16 fresh runs in three comparisons, bringing the total to **484 runs
+and 77 comparisons**. They separate [work inside a reader](#what-survived-the-optimized-build)
+from [competition between readers](#what-did-a-third-reader-change).
 
 | Intel Arena, four runs each | Elapsed (s) | Checker CPU (s) | Instructions (billions) | Peak RSS (GiB) | Other CPU (s) |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -1534,6 +1547,129 @@ elapsed gap was −11.70 ± 9.51 s. The evidence favors spending the next
 iteration on a broader change. A program that replaces a few cheap
 reads while leaving almost every miss in place has limited reach.
 
+### Which early signals transferred to CSLib?
+
+I tested [20 new designs and an unchanged rebuild](evidence/retrospective-recheck.csv)
+after the review. Each quick build passed the 2,044 differential checks.
+On Std only one design lowered instructions. **All four designs that
+lowered the checker’s work charge raised instructions.** The charge bounds
+resource use. Operations with the same charge can have different costs.
+
+I picked the best change by L2 fills and the best by instructions for
+two more mirrored blocks on CSLib. Both kept their instruction direction.
+Neither resolved the direction of elapsed time on either input.
+
+| Native O2, paired changes | Std L2 fills | Std instructions | CSLib L2 fills | CSLib instructions |
+| --- | ---: | ---: | ---: | ---: |
+| Index a parent through its first child, 1367 | −2.99% [−4.28, −1.67] | +2.07% [2.05, 2.09] | −1.48% [−3.01, 0.07] | +2.59% [2.59, 2.60] |
+| Read consecutive binders together, 1371 | +0.18% [−7.21, 8.16] | −0.95% [−0.96, −0.95] | +1.57% [−3.49, 6.89] | −0.81% [−0.81, −0.81] |
+
+Each interval is a nominal 95% Student interval on paired log ratios.
+Rows in the same group share a control. Build 1369 reproduced the
+control’s `.text` section byte for byte. Its elapsed estimate relative
+to the control was −0.95% [−34.50%, +49.79%]. Choose a second workload
+to test a specific failure mode. Two selected cases cannot establish a
+general ranking.
+
+### Does bypassing the structural index save lookups?
+
+**It increased total probes.** In 1373 an original application kept its
+source lookup and skipped the second lookup by structural value. Different
+sources could then build separate copies of the same application. In one
+diagnostic check of Std per build, the new path handled 7,511,167 calls.
+Yet the structural index received **14,072,666 more probes** overall.
+
+| Counter on Std | Control | Bypass |
+| --- | ---: | ---: |
+| Structural index hits | 25,384,033 | 31,358,078 |
+| Structural index misses | 19,239,936 | 27,338,557 |
+| Source misses | 18,705,968 | 26,228,408 |
+| Ordinary retries | 945 | 946 |
+
+The index includes bindings. These counts describe the whole check,
+including retries. They cannot assign the increase to one caller.
+In two separate timed blocks the change added 43.5% [41.1%, 45.9%] CPU
+and 74.4% [71.4%, 77.4%] peak RSS. Even limiting the shortcut to original
+arguments with a single incoming syntax edge (1374) added 8.46%
+[8.43%, 8.48%] instructions. A single use in the input can still share
+a result with other expressions after substitution.
+
+### What survived the optimized build?
+
+**A smaller instruction saving.** Reading consecutive binders together
+saved 0.95% on Std in the quick build. With native O3, synthetic PGO
+and fat LTO (1377), the saving fell to 0.553% [0.550%, 0.556%] in
+four Std pairs and 0.297% [0.290%, 0.305%] in two fresh Arena pairs.
+Across Arena, branch misses rose 0.57% [0.34%, 0.79%]. Those counts
+alone cannot tell us how much time the misses cost.
+
+The [full runs](evidence/retrospective-recheck-arena.csv) took 99.36 s
+with the graph and 102.32 s with the new reader. The paired difference
+was +2.96 ± 7.17 s. A small gain remains possible. The [within-pair
+margin](#was-the-gain-large-enough) against closing a quarter of the gap
+to a minute was −12.80 s [−23.30, −2.31]. Keep the simpler reader.
+Look for an entire pass the consumer can omit.
+
+### What did a third reader change?
+
+I ran the same optimized graph with two and three foreground file slots
+(1365). The remaining six or five slots took small inputs at idle
+priority. Both schedules used all eight logical CPUs and the default
+proof worker count.
+
+**The suite finished sooner even though Mathlib's team started later.**
+All four [fresh pairs](evidence/retrospective-recheck-arena.csv) favored
+three slots. I added two pairs after seeing the first two. The first
+two saved 4.22 ± 33.65 s and the next two saved 7.50 ± 23.31 s. The
+pooled intervals below describe these observations, including selection.
+
+| Intel Arena, AB BA BA AB | Two slots | Three slots | Paired difference, 95% CI |
+| --- | ---: | ---: | ---: |
+| Elapsed (s) | 101.34 | 95.48 | −5.86 ± 5.16 |
+| Checker CPU (s) | 691.40 | 700.12 | +8.72 ± 6.12 |
+| Other host CPU (s) | 50.19 | 35.21 | −14.98 ± 33.89 |
+| Unused capacity (CPU-s) | 69.11 | 28.49 | −40.62 ± 6.81 |
+| Peak RSS (GiB) | 9.55 | 9.53 | −0.02 ± 0.26 |
+| Mathlib reached eight threads (s) | 32.93 | 47.08 | +14.15 ± 3.83 |
+| Mathlib finished (s) | 96.98 | 95.48 | −1.50 ± 6.54 |
+| Time left after Mathlib (s) | 4.36 | <0.01 | −4.36 ± 1.72 |
+
+Read the table two ways. First, split eight times elapsed into child
+CPU, other busy time from `/proc/stat` and the remainder. Idle and I/O
+wait ticks measured separately fell by 40.30 ± 6.81 CPU-s. Other host
+load varied, and the observation window itself got shorter. Subtracting
+other CPU from elapsed would not give an uncontended benchmark. Second,
+split elapsed at Mathlib's exit. The last finisher switched from
+`perf/grind-ring-5` to Mathlib every time. The tail consistently shrank.
+The change in Mathlib's own finish is uncertain.
+
+In one separate Proofiler capture per schedule, Euler's first worker
+started at 31.97 s with two slots and 8.98 s with three. Time with too
+few running or runnable threads fell from 77.67 to 36.33 CPU-s.
+Mathlib's workers started at 31.32 and 47.01 s. Its checker spent
+**8.46 s more running and 7.23 s more runnable** before that start.
+The waiting parent process was joining the checker. Its sleep time
+overlapped the checker's work. Neither trace showed the checker blocked
+on a lock or input during this interval. The traces cannot distinguish
+changes in clock speed, cache pressure or other costs while running.
+
+**Did it repeat?** I ran two new pairs in reverse order (BA, AB) through
+[`arena.py`](README.md#timing-variation), using the same executable for
+both arms and `--baseline-foreground-jobs 2 --foreground-jobs 3`. With
+the memory and thread sampler off, the means were 99.02 and 91.38 s.
+Three slots saved 9.53 and 5.75 s. That gives **7.64 ± 24.00 s**, too
+uncertain to pin down the time saving. The change in unused capacity
+repeated at −43.82 ± 6.07 CPU-s. The tail shrank by 4.08 ± 0.90 s.
+Keep three slots available for Intel experiments and two as the default.
+We have no estimate of the effect on other machines.
+
+**Next test.** Let another large export start reading immediately and
+control when it can launch a whole proof team. Measure the delay
+to Mathlib, Euler's finish and the total. At the observed release and
+service costs, giving Mathlib all eight CPUs from release would put its
+finish at 73.25 ± 0.73 s with two slots and 86.48 ± 3.04 s with three.
+A schedule that helps today can leave less room for the next evaluator.
+
 ## Next experiments, in order
 
 **Choose an idea large enough to matter.** Use the [latest direct
@@ -1641,6 +1777,23 @@ workers, native O3, synthetic PGO and fat LTO. Inputs belong to Arena
 `0dd088221d2a36ce0479ee4652ca35a09a16cb97`. These checks allow no
 precomputed input-specific proof results.
 
+* **[New Arena runs](evidence/retrospective-recheck-arena.csv).** A uses
+  the graph through `3388f6c`. Only 1365B and 1379B use three foreground
+  slots. Only 1377B changes the checker. All runs use automatic proof
+  workers. Each of the 16 runs returned the same 162 acceptances,
+  116 rejections and per-export resource charges as the optimized graph
+  control. All events reported 100% coverage.
+  `mathlib_start_s` estimates when the process reached eight
+  threads, as [above](#what-would-a-minute-require). The longest bracket
+  was 107 ms rounded up. Other start times mark process launches. The
+  separate command-line replication (1379) omits the 100 ms memory and
+  thread sampler. Missing values are blank.
+* **[New checks on Std and CSLib](evidence/retrospective-recheck.csv).**
+  Each row compares one arm with A in its own group. The order lists
+  all arms. Both arms use native O2 except in 1377, where both use
+  native O3, synthetic PGO and fat LTO. The peak percentage uses the
+  process high-water mark (`ru_maxrss`). The last two columns measure
+  changes in the checker's work charge and peak managed bytes.
 * **[Follow-up comparisons](evidence/retrospective-later.csv).** Starting
   with the completed 1065 group adds 70 distinct runs in 13 groups and
   14 comparisons, including one shared control in 1162. The five pending

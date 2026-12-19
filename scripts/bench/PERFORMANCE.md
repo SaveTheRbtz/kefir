@@ -44,6 +44,9 @@ only when it can change the budget for one of those two experiments.
    admissions and retries separately from verdicts. At fixed proof coverage
    compare total requests (`hits_plus_misses`) before interpreting hit rates.
    [Avoiding a graph value raised both the hit rate and the amount of work](PERFORMANCE-RETROSPECTIVE.md#did-avoiding-a-value-avoid-the-work).
+   For a bypass, count activations separately from total traffic at the
+   bypassed table. Check distinct results and downstream misses. [Skipping
+   7.5 million calls increased total probes by 14.1 million](PERFORMANCE-RETROSPECTIVE.md#does-bypassing-the-structural-index-save-lookups).
    For a lifetime change,
    [check a live entry across a retry](PERFORMANCE-RETROSPECTIVE.md#can-a-correct-report-hide-a-lifetime-bug)
    before spending time on full runs. Reconcile its charge at the point of
@@ -84,11 +87,13 @@ only when it can change the budget for one of those two experiments.
    Record `task-clock` with the hardware events. Compare the proofs that
    motivated the design with the remaining exports using `variation.py
    --case`. For a scheduling change, use `timeline_seconds` to distinguish
-   earlier starts, changes in overlap and a longer tail. In [four pairs
-   for the compact inference directory](evidence/retrospective-overlap.csv),
-   Init and Std occupied 2.46 ± 1.14 fewer seconds counting overlap once.
-   The first of them started 2.11 ± 1.52 seconds later. Suite time
-   changed by +0.23 ± 0.75 seconds.
+   earlier starts, [changes in overlap](evidence/retrospective-overlap.csv)
+   and a longer tail. When the pool spans the host, divide the available
+   CPU-seconds into checker service, other host work and unused capacity
+   within each run. Check when the last large proof got its workers.
+   [Fewer idle CPUs can coincide with a later start](PERFORMANCE-RETROSPECTIVE.md#what-did-a-third-reader-change).
+   Keep the measured elapsed time. Other processes may get more work
+   done because a run is longer.
    Check `suite.case_reversals` before calling the gain broad.
    [A single proof changed the direction in seven comparisons](PERFORMANCE-RETROSPECTIVE.md#can-one-proof-reverse-the-conclusion).
    Trace both sides of a reversal. Look for the first difference in
