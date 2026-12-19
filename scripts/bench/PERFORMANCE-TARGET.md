@@ -1,6 +1,18 @@
 # What would get Intel Arena under one minute?
 
-**The integrated value graph took 100.73 ± 5.62 seconds on Intel Arena.**
+**The latest control took 93.82 ± 2.04 seconds** on all 278 Intel Arena
+exports with the optional graph. The [four fresh checks](evidence/lookup-arena.csv)
+leave **183.54 ± 2.25 CPU-seconds** to remove at perfect utilization.
+The earlier [substitution compiler comparison](PERFORMANCE-RETROSPECTIVE.md#what-reached-the-full-suite)
+measured 90.76 ± 3.47 s with its own build and controls.
+In that experiment's trace, even halving worker time in construction,
+inference and comparison requires starting Mathlib's team about nine
+seconds earlier. The [current plan](PERFORMANCE-RETROSPECTIVE.md#next-experiments-in-order)
+targets both limits.
+
+## How much did replacing the ordinary worker save?
+
+The first integrated value graph took 100.73 ± 5.62 seconds.
 In [four fresh pairs](evidence/value-graph-integrated.csv) it cut elapsed
 time by **16.5% [9.5%, 22.9%]** relative to the ordinary worker.
 Peak resident memory rose 19.1% [12.2%, 26.5%]. Keep the graph opt-in while
@@ -64,10 +76,9 @@ tested sharing long binding paths in the graph. That saved 21.603 ±
 0.004 billion instructions. The elapsed difference was −0.92 ± 4.12 s.
 In a [second trace](PERFORMANCE-RETROSPECTIVE.md#would-balancing-the-workers-be-enough)
 with that change, the same scenario required a start by 38.43 s.
-Next, try sharing one checked application across construction, inference
-and comparison, and releasing the first batch while decoding the rest.
-The [two-day review](PERFORMANCE-RETROSPECTIVE.md#next-experiments-in-order)
-explains the controls for both changes.
+The [reader pipeline](PERFORMANCE-RETROSPECTIVE.md#why-did-lower-memory-on-std-turn-into-a-higher-arena-peak)
+and the [compiler](PERFORMANCE-RETROSPECTIVE.md#what-would-an-instruction-cutoff-have-missed)
+then tested these two constraints separately.
 
 ## Which changes helped?
 

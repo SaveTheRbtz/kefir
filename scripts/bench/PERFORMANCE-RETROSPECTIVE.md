@@ -11,6 +11,14 @@ reduced the optional graph's time from 95.35 ± 2.99 s to
 its control's remaining CPU gap. Reaching 60 s still requires
 **182.85 ± 2.82 fewer CPU-seconds** even with all eight CPUs busy.
 
+The [latest four control runs](evidence/lookup-arena.csv) took
+**93.82 ± 2.04 s** and 663.54 ± 2.25 CPU-s. The two campaigns used
+different binaries and were not interleaved. The CPU estimates agree
+closely. Other host activity averaged 59.11 ± 14.61 CPU-s in these
+controls and 35.84 ± 25.73 in the earlier compiler runs. Compare each
+candidate within its own pairs. The difference between these campaign
+means cannot establish a slowdown or identify a cause.
+
 I gave two small proofs too much influence over which designs survived.
 **Init and Std predicted less memory for the graph. All four original
 Arena pairs used more.** Both small inputs also favored a scheduling
@@ -34,6 +42,7 @@ raised the full-suite memory peak after reducing it on Std.
 | Question | Where to look |
 | --- | --- |
 | What should we build next? | [Work and release time](PERFORMANCE-TARGET.md) · [Priorities](#next-experiments-in-order) · [How to run the experiment](PERFORMANCE.md#choose-the-next-experiment) |
+| Have we tried it before? | [Find a mechanism and its controls](#how-to-find-an-earlier-attempt) · [Where the instruction estimate failed](#what-would-an-instruction-cutoff-have-missed) |
 | Which changes worked? | [Nine independent choices](#separate-the-decisions-before-changing-the-code) · [Successes and failures](#what-succeeded-what-failed-and-why) · [Combined result](#did-the-four-changes-work-together) |
 | How did we pick the wrong explanation? | [Proof mix](#can-one-proof-reverse-the-conclusion) · [Memory lifetime](#did-the-smaller-table-cause-the-higher-peak) · [Interactions](#do-independent-choices-save-independent-amounts-of-work) · [Overlap](#does-starting-earlier-explain-the-reduction-in-memory) · [Cache hits](#which-lookups-did-the-compiler-remove) |
 | Where can we shorten testing? | [Meaningful gains](#was-the-gain-large-enough) · [Repeat priorities](#which-comparisons-deserved-more-time) · [Saved controls](#which-measurements-can-we-reuse) |
@@ -2314,16 +2323,141 @@ These are conditional estimates from one trace. A shared stack is
 evidence of related work. It does not say which operations can disappear.
 The 62.04 s scenario would require moving some work earlier to be feasible.
 
+## What would an instruction cutoff have missed?
+
+**It would have dropped the substitution compiler.** After the original
+500 runs I tested nine more changes in 40 full checks. Keep these
+[follow-ups](retrospective.py) separate. They include the experiments
+that prompted this question. The 10% threshold measures progress toward
+the deadline. It is demanding enough to distinguish the two explanations
+below. It would be a poor admission rule.
+
+Six changes clearly cut instructions. Two cut CPU time and two cut
+elapsed time. Only the compiler with nested binders did all three.
+No follow-up clearly cut peak RSS. These are nominal paired 95%
+intervals and overlapping comparisons, so the counts describe these
+experiments only.
+
+* At the control's CPU time per instruction, the compiler (1487E) would
+  save **15.70 ± 0.05 CPU-s**. That falls short of 10% of its control's
+  gap to 480 CPU-s. The measured saving was **26.61 ± 2.90 CPU-s**,
+  clearing that threshold. The four pairs include two confirmation pairs.
+* Could the average cost have fallen just because less work went to
+  expensive proofs? I [split each pair by export](evidence/lookup-contributions.csv)
+  before estimating the intervals. Redistribution accounted for just
+  **0.14 ± 0.02 s** of the task-clock saving.
+
+| Compiler minus control, task-clock seconds | Instruction count | Shift across proofs | Cost within proofs | Total |
+| --- | ---: | ---: | ---: | ---: |
+| Mathlib | −7.85 ± 0.04 | +1.290 ± 0.004 | −7.53 ± 3.20 | −14.09 ± 3.22 |
+| Other 277 | −7.68 ± 0.04 | −1.43 ± 0.02 | −3.77 ± 5.64 | −12.88 ± 5.63 |
+| All 278 | −15.54 ± 0.05 | −0.14 ± 0.02 | −11.30 ± 2.88 | −26.98 ± 2.84 |
+
+The first estimate uses all child CPU time and the control's rate.
+The table uses the [symmetric split](README.md#timing-variation) on
+per-process perf task clocks. Both rows keep the suite denominator.
+Intervals on sums use the original pairs. The other 277 clearly saved
+time even though their rate contribution alone remains unresolved.
+
+**Fewer cache fills would be the wrong explanation to assume.** Total
+L2 fills fell by 531 ± 249 million. In the same symmetric split, the
+contribution from changes in fills per instruction within proofs was
+**+102 ± 250 million**. The same calculation gave **−68.7 ± 4.6 million**
+branch misses. These counters suggest where to look. They cannot price
+branch stalls or exclude frequency, contention and scheduling effects.
+Use the same proofs to test which operations disappeared.
+
+### How to find an earlier attempt
+
+Run `python3 -B scripts/bench/retrospective.py --find universe coverage`
+or substitute `prefetch`, `signature std`, `arena reuse` or a trial number.
+All terms must match. Bare numbers select experiments. The output shows
+the change from the named control and nominal 95% intervals. Negative
+numbers mean less time, work or memory. Run without arguments for the
+original 500 runs, or with `--followups` for the next 40.
+
+The search covers 89 full comparisons and 299 smaller comparisons.
+Look at the **control** before interpreting the decision. In 1446,
+comparing AVX2 with the old table changes layout. Comparing it with the
+scalar scan of the same table isolates matching. A timing interval
+spanning zero leaves both explanations open.
+
+For the initial review, 43 comparisons have explicit links to smaller
+tests. Matching the screen number and both image identifiers gives 84
+distinct comparisons. For example, Arena 122B used arm C of Init screen
+126. Trials 857B and 903B shared two screens, each shown once. The
+remaining early [pilot records](evidence/retrospective-pilots.csv) lack
+that link or a usable pair. Keep them in the audit without guessing
+their names. Later tests include the 88 comparisons from
+[270 individual checks](evidence/retrospective-followup.csv) and 127
+published summaries. The [index](evidence/retrospective-index.csv) supplies
+missing descriptions, sometimes at the level of a whole family. These
+counts describe available comparisons, including repeats and shared controls.
+
+### Which lookups are worth removing?
+
+**A match may save just the final lookup.** The compiled signature already
+has a head and arguments. If they exactly match the expected application
+or a verified argument's intrinsic type, the worker can use that node
+directly (1491). A diagnostic build saw 1,162,635 matches in 2,922,087
+attempts on Std and 4,767,938 in 10,679,489 on CSLib. It still had to
+produce and compare the operands and check every domain.
+
+Over two [reversed Arena pairs](evidence/lookup-arena.csv) the shortcut
+saved **3.161 ± 0.066 billion instructions**. At the old rate, even that
+many instructions represent under two CPU-seconds. The observed changes
+were −1.67 ± 9.81 CPU-s and −2.31 ± 9.02 s elapsed. Competing host work
+changed by −17.13 ± 55.89 CPU-s. The interval on elapsed time covers a
+regression. Keep the simpler compiler. The test supports the small
+instruction saving and leaves latency unresolved.
+
+The [smaller experiments](evidence/lookup-screens.csv) also tested
+prefix reuse, open signatures, temporary registers and direct entry
+to a signature's result. Each saved less than half a percent of Std
+instructions at O2. Two attempts to store exact small keys directly
+in index tags increased instructions. More entries per line, fewer
+probes and cheaper lookups are three different hypotheses. A smaller
+test can expose repeated work without measuring its cost on Arena.
+
+### Did removing the coverage pass help the reader?
+
+**It reduced typical resident memory but delayed Mathlib's workers.**
+Reusing universe coverage across declarations (1116B) saved 4.74%
+[4.74%, 4.75%] of Arena instructions. I then tried storing the coverage
+bits directly in each expression row. This removes a separate vector
+and its scan. It also makes reading the binding information more
+expensive. Two implementations (1242 and 1493) increased Std instructions
+at O2 by 2.45% [2.44%, 2.46%] and 1.25% [1.25%, 1.25%] against their
+respective controls. The newer version also added 1.28% [1.28%, 1.28%]
+on CSLib. These are separate tests on different revisions.
+
+| Candidate 1493 minus control, two Arena pairs | Difference with nominal 95% CI |
+| --- | ---: |
+| Instructions (billions) | +14.795 ± 0.055 |
+| Mathlib CPU time before the team started (s) | +1.51 ± 0.03 |
+| Time to Mathlib's team (s) | +2.75 ± 0.65 |
+| All checker CPU time (s) | +4.36 ± 35.03 |
+| Elapsed time (s) | −0.85 ± 10.19 |
+| Median RSS (GiB) | −0.309 ± 0.078 |
+| Peak RSS (GiB) | +0.10 ± 2.97 |
+
+Keep the separate column. The instruction cost survived optimization,
+the typical memory saving did not establish peak relief, and there is
+no clear improvement at the finish. To distinguish the cost of packing
+from a change in lookup behavior, hold the layout fixed and count
+coverage queries that still need a full walk. Test a cheaper sequential
+pass before adding a decoding step to every worker.
+
 ## Next experiments, in order
 
-1. **Consume a checked application without reconstructing it.** The
-   [substitution compiler](#which-substitutions-can-disappear) can build
-   domains directly. It still constructs results that conversion may
-   immediately take apart. Prototype a path that returns a checked head,
-   arguments and delayed result to the comparison. Start with a complete
-   function type program whose result is an application. If the head
-   and all arguments exactly match the expected value, the intrinsic
-   result already exists. Otherwise build it once from those operands.
+1. **Change what the consumer asks the evaluator to produce.** Test a
+   comparison that can inspect a suspended application's head and demand
+   its operands directly. Start before [the final lookup](#which-lookups-are-worth-removing).
+   Count entire subtrees that stay unbuilt after conversion, including
+   any later request for an intrinsic type. Compare with the same path
+   forced to materialize at the boundary. This separates eliminating
+   work from moving it and isolates the price of the suspension.
+   Check every original argument even under a discarded redex.
    A successful conversion alone cannot replace the intrinsic type.
    Include later demand for that result. The [earlier attempt](#could-we-remember-a-judgment-without-building-the-value)
    saved memory but repeated work. Compare whole requests, separating
@@ -2335,10 +2469,10 @@ The 62.04 s scenario would require moving some work earlier to be feasible.
    [overlap experiment](#why-did-lower-memory-on-std-turn-into-a-higher-arena-peak)
    kept private state and launched workers earlier. It also kept the
    decoder waiting. Split time to the last large team into CPU service,
-   ready time and blocking. Target repeated walks in the first component.
-   Check whether the same record is classified, validated and indexed
-   on separate passes. Give a combined pass the same order, positions,
-   charges and failure semantics. For a change to overlap, hold batch
+   ready time and blocking. For repeated walks, try consuming the compact
+   rows in order while preserving the worker's layout. Compare the same
+   stream with and without decoding each descriptor a second time.
+   Preserve order, positions, charges and failure semantics. Hold batch
    boundaries fixed and measure the last exit of low-priority files too.
    Measure the combined reader and evaluator before optimizing queues.
 3. **Test memory at the first divergent growth.** Run Std and a large
@@ -2363,6 +2497,24 @@ largest proof sooner. Keep measurement and independent validation
 running in the background.
 
 ## Audit trail
+
+* **[Later comparisons](evidence/lookup-arena.csv).** Fresh control
+  1489 at `afebb91`, with the optional graph, native O3, synthetic PGO,
+  fat LTO, automatic proof threads, three foreground files and five at
+  idle priority. Each build passed 2,044 differential cases. The orders
+  were BA then AB for 1491 and AB then BA for 1493, with separate control
+  runs. Every run matched all 162 acceptances and 116 rejections. Both
+  candidates stayed experimental. The [short tests](evidence/lookup-screens.csv)
+  include earlier placement and prefetch trials against 1170. The 1491
+  diagnostic had the same source digest as its timed image and separate
+  counters. No diagnostic timings entered the comparisons.
+* **[Proof contributions](evidence/lookup-contributions.csv).** All
+  40 follow-up runs, including the three-arm blocks. For each comparison
+  pass `--case mathlib` to `variation.py` with the complete pairs.
+  Each row records the two instruction counts, both event totals and
+  the three signed contributions for that part of the suite. Task clock
+  is in ms. The other event units are individual counts. Sum contributions
+  within each block before computing nominal 95% Student intervals.
 
 * **[Substitution and reader tests](evidence/substitution-screens.csv).**
   68 Std and CSLib checks give 22 contrasts. The two optimized groups

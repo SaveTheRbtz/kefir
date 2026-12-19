@@ -4,6 +4,14 @@ Kefir's target is **under 60 seconds from starting fresh checks of all 278 Arena
 
 ## Choose the next experiment
 
+Search for previous attempts by operation, including experiments that
+never shipped. For example, run
+`python3 -B scripts/bench/retrospective.py --find universe coverage`.
+Read the control and proof before comparing numbers. Write down what
+changed since the earlier attempt and one prediction that distinguishes
+the new explanation. When the only difference is the experiment's name,
+reuse the earlier evidence.
+
 Start from the [remaining work on Intel](PERFORMANCE-TARGET.md).
 In the [review of 500 checks](PERFORMANCE-RETROSPECTIVE.md#how-did-each-decision-fare),
 only the integrated evaluator clearly removed a tenth of both the elapsed
@@ -25,6 +33,15 @@ instructions at that rate. For locality, predict CPU time per visit at
 equal request counts. For overlap, predict the last exit of
 **every file that could finish last**, including idle-priority work.
 Recompute these budgets after integration.
+
+**Keep two predictions for a change in representation.** How much time
+would fewer instructions save at the old rate? What would have to get
+cheaper within each proof to close the rest of the gap? Keep a whole-path
+experiment when it tests both, even if instruction count alone rules out
+the desired saving. The [substitution compiler](PERFORMANCE-RETROSPECTIVE.md#what-would-an-instruction-cutoff-have-missed)
+crossed that threshold. Use [paired event changes](README.md#timing-variation)
+on the largest proof and the rest before blaming memory stalls or a shift
+in work. Check host activity and the finish independently.
 
 For a pipeline, compare three versions. Keep the current reader, split
 its work into batches with an explicit wait, then overlap those same
