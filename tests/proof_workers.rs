@@ -375,3 +375,58 @@ fn a_decision_lemma_name_only_schedules_the_proof() {
         }
     }
 }
+
+#[cfg(feature = "value-dag")]
+#[test]
+fn a_later_proof_still_needs_the_universes_of_its_discarded_let() {
+    let mut data = theorem_chain(false, 4096);
+    let mut file = fixture_file("proof-covered-let");
+    // P is slot 1, and slot 2 is p : P. The same proof appears twice,
+    // using u only in the discarded let. v is unrelated.
+    for row in [
+        json!({"in":2055,"str":{"pre":0,"str":"u"}}),
+        json!({"in":2056,"str":{"pre":0,"str":"v"}}),
+        json!({"in":2057,"str":{"pre":0,"str":"first"}}),
+        json!({"in":2058,"str":{"pre":0,"str":"second"}}),
+        json!({"il":1,"param":2055}),
+        json!({"il":2,"succ":1}),
+        json!({"ie":2054,"sort":1}),
+        json!({"ie":2055,"sort":2}),
+        json!({"ie":2056,"letE":{"body":2,"name":0,"nondep":false,"type":2055,"value":2054}}),
+        json!({"thm":{"all":[2057],"name":2057,"levelParams":[2055],"type":1,"value":2056}}),
+    ] {
+        writeln!(data, "{row}").unwrap();
+    }
+    let end = data.len();
+    for (params, verdict) in [
+        (vec![2056, 2055], Outcome::Accept),
+        (vec![2056], Outcome::Reject),
+    ] {
+        data.truncate(end);
+        writeln!(
+            data,
+            "{}",
+            json!({"thm":{"all":[2058],"name":2058,"levelParams":params,"type":1,"value":2056}})
+        )
+        .unwrap();
+        let mut output = Vec::new();
+        assert_eq!(
+            Run::new(false).check(&mut Cursor::new(&data), &mut output),
+            verdict
+        );
+        let serial: Value = serde_json::from_slice(&output).unwrap();
+        file.rewind().unwrap();
+        file.set_len(0).unwrap();
+        file.write_all(&data).unwrap();
+        file.rewind().unwrap();
+        output.clear();
+        assert_eq!(
+            Run::new(false).check_file_parallel(&mut file, &mut output, 4),
+            verdict
+        );
+        let parallel: Value = serde_json::from_slice(&output).unwrap();
+        for key in ["code", "location", "checked_declarations", "assumed_axioms"] {
+            assert_eq!(serial[key], parallel[key]);
+        }
+    }
+}

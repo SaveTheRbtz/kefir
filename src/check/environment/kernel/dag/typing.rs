@@ -40,9 +40,8 @@ impl Dag<'_, '_, '_, '_> {
                 return no();
             }
         }
-        // The two roots have the same source context, including the
-        // universe marker. Only a literal pair of binders can share a frame.
-        if let Some(sort) = self.joint(request.ty, value, self.source_root, formed)? {
+        // Only a literal pair of binders can share a frame.
+        if let Some(sort) = self.joint(request.ty, value, 0, formed)? {
             if !formed && request.kind == Kind::Theorem && !self.k.is_zero(sort)? {
                 return no();
             }
@@ -391,13 +390,9 @@ impl Dag<'_, '_, '_, '_> {
                 let row = self.k.exprs.get(s.body, self.k.b)?;
                 if let Some((dom, body)) = row.pi_operands(self.k.exprs, self.k.b)? {
                     let env = if row.loose_range() == 0 {
-                        if s.li == NONE && row.has_param() {
-                            self.source_root
-                        } else {
-                            0
-                        }
+                        0
                     } else {
-                        self.extend_for_body(s.env, arg, row, s.li)?
+                        self.extend_for_body(s.env, arg, row)?
                     };
                     let domain = if VERIFY {
                         self.eval(dom, env, s.li)?

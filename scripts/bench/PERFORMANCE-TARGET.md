@@ -1,13 +1,24 @@
 # What would get Intel Arena under one minute?
 
-**Intel Arena took 109.43 ± 8.34 seconds with the optional value graph.**
-[Four pairs at `2f9699f`](evidence/value-bindings-arena.csv) tested a smaller
-binding directory against the original graph. CPU time fell 4.42%
-[3.01%, 5.81%] and peak RSS fell 5.58% [1.73%, 9.28%]. Wall time changed
-−3.07% [−6.96%, +0.98%]. It remains inconclusive. The checker used
-742.41 ± 34.67 CPU-seconds. Even at full occupancy it needs to save
-**262 ± 35 CPU-seconds**. The [experiment review](PERFORMANCE-RETROSPECTIVE.md)
-also measures how soon the largest proof could finish.
+**Intel Arena took 102.49 ± 3.56 seconds with the optional value graph.**
+The coordinator checks which universe parameters occur in both original
+roots. Reusing this evidence saved **30.65 ± 14.77 CPU-seconds** in
+[four pairs of 278 fresh checks](evidence/value-scope-arena.csv) against
+the [smaller binding directory](evidence/value-bindings-arena.csv) at
+`2f9699f`. CPU time fell 4.16% [2.17%, 6.11%] and instructions fell
+4.744% [4.743%, 4.745%]. Wall time changed −3.67% [−9.87%, +2.97%]
+and peak RSS −1.73% [−4.60%, +1.22%]. Both remain unresolved.
+
+* **Work budget.** At 706.56 ± 9.07 CPU-seconds even eight fully occupied
+  logical CPUs need a further **226.56 ± 9.07 CPU-seconds** of savings.
+  Mathlib and CSLib accounted for 48.40 ± 0.01 billion of the 58.80 billion
+  saved instructions. [Init and Std](evidence/value-scope-small.csv)
+  accounted for 3.04 billion.
+* **Release time.** Using the [sampled thread transition](PERFORMANCE-RETROSPECTIVE.md#what-would-a-minute-require),
+  Mathlib dispatched at 32.40 ± 2.13 s. Giving it all eight lanes then
+  at fixed service cost would put its finish at 73.62 ± 2.26 s. The
+  suite ran another 3.74 ± 0.64 s after its actual exit. These constraints
+  overlap. Reduce graph construction and advance dispatch independently.
 
 **The first value graph took 113.883 ± 13.117 seconds.**
 [Four paired checks of all 278 exports](evidence/value-dag-arena.csv) compare

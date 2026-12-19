@@ -10,8 +10,10 @@ use super::*;
 use crate::check::environment::normalization::{Mode, Scope};
 use crate::decode::primitive_decode::Decoder;
 use crate::decode::primitive_decode::declarations::{Hint, Kind, Request};
+use crate::decode::primitive_decode::ordinary_session::{Stop, Working};
 use crate::resource::charged::{bytes, charged};
 use crate::syntax::expressions::Expressions;
+use crate::syntax::levels::OriginalScopeSummary;
 use crate::syntax::levels::{Levels, OriginalUniverseScope};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -41,6 +43,49 @@ impl Authorities {
         }
     }
 }
+/// Only successful coverage of these exact original roots under the
+/// declaration's parameters permits a job. It grants no typing judgment,
+/// constant visibility or authority to use the declaration being checked.
+#[derive(Clone, Copy)]
+pub(super) struct ScopedRequest<'a, 'r>(&'a Request<'r>);
+
+impl<'a, 'r> ScopedRequest<'a, 'r> {
+    pub(super) fn check(
+        work: &mut Working<'_>,
+        request: &'a Request<'r>,
+        summary: Option<&mut OriginalScopeSummary>,
+    ) -> Result<Self, Stop> {
+        let originals = [request.ty, request.value.unwrap_or(request.ty)];
+        work.check_input_scope_with_summary(request.parameters, &originals, summary)?;
+        Ok(Self(request))
+    }
+
+    pub(super) fn request(self) -> &'a Request<'r> {
+        self.0
+    }
+
+    #[cfg(all(test, feature = "value-dag", not(target_family = "wasm")))]
+    pub(super) fn for_test(
+        request: &'a Request<'r>,
+        names: &Names,
+        levels: &Levels,
+        exprs: &Expressions,
+        b: &mut Budget,
+    ) -> Self {
+        exprs
+            .check_original_coverage(
+                levels,
+                names,
+                request.parameters,
+                &[request.ty, request.value.unwrap()],
+                b,
+                None,
+            )
+            .unwrap();
+        Self(request)
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Job {
     reflection: Option<std::num::NonZeroU32>,
@@ -400,11 +445,12 @@ impl Pending {
     pub(super) fn submit(
         &mut self,
         env: &Environment,
-        work: &mut crate::decode::primitive_decode::ordinary_session::Working<'_>,
+        work: &mut Working<'_>,
         expr_end: usize,
         ordinal: u64,
-        request: &Request<'_>,
+        scoped: ScopedRequest<'_, '_>,
     ) -> Result<(), ResourceError> {
+        let request = scoped.request();
         let names = &*work.names;
         let levels = &*work.levels;
         let mark = work.expressions.watermark();
@@ -763,9 +809,11 @@ impl Pending {
             let mut retry_cold = retention.has_published_graph();
             let start = b.snapshot().work_charged;
             let checked = loop {
+                // Job::request recovered both exact roots and the original
+                // parameter slice from the job's own committed entry.
                 match kernel::frozen_declaration(
                     &env,
-                    &request,
+                    ScopedRequest(&request),
                     &scope,
                     &names,
                     syntax.2,

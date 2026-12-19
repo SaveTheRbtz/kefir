@@ -1,9 +1,11 @@
 //! Check a frozen declaration as a graph of immutable values.
 //!
-//! An input occurrence must pass source lookup under its own ordered
-//! universe parameters. Equal values can then share a completed derivation.
-//! A substituted template comes from an already formed declaration. Its
-//! inferred type alone never certifies a new input.
+//! Before submission the coordinator checked both original roots, including
+//! the arguments of discarded redexes and the bodies of delayed binders.
+//! Universe parameters in an original are names, not ordinal positions.
+//! With coverage established for each job, unrelated formals need not
+//! distinguish the same source under the same local bindings. Templates
+//! retain their exact substitution and never authorize original syntax.
 //!
 //! Workers keep IDs private. Each graph travels with the constant and
 //! universe stores those IDs address. A stopped search leaves the whole
@@ -122,7 +124,7 @@ pub(super) struct Stored {
     reserved: u64,
     next_local: u32,
 }
-crate::resource::charged::charged! { Stored => 408 }
+crate::resource::charged::charged! { Stored => 376 }
 
 // A direct context entry is the entire input triple and a graph handle.
 // The upper/lower halves of pair never truncate a source or capture. In
@@ -234,7 +236,6 @@ struct Dag<'k, 'e, 'w, 'r> {
     h: heap::Heap,
     reserved: u64,
     next_local: u32,
-    source_root: u32,
     conflict_work: u64,
     // An unfinished congruence can justify one more attempt at the
     // equation that would otherwise restart an entire declaration.
@@ -244,7 +245,12 @@ struct Dag<'k, 'e, 'w, 'r> {
     misses: Map<(Id, Id), u32>,
     scratch_bytes: u64,
 }
-pub(super) fn run(k: &mut Kernel<'_, '_, '_>, req: &Request<'_>, formed: bool) -> R<bool> {
+pub(super) fn run(
+    k: &mut Kernel<'_, '_, '_>,
+    scoped: super::super::frozen::ScopedRequest<'_, '_>,
+    formed: bool,
+) -> R<bool> {
+    let req = scoped.request();
     let depth = k.depth;
     let mut dag = Dag::new(k);
     let result = dag.resume().and_then(|()| {
@@ -266,7 +272,6 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
             h: heap::Heap::default(),
             reserved: 0,
             next_local: 0,
-            source_root: 0,
             conflict_work: 0,
             uncertain: false,
             finishing: false,
@@ -288,16 +293,6 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
         self.reserved = state.reserved;
         self.next_local = state.next_local;
         self.conflict_work = 0;
-        let params = self.k.params;
-        // Even level-free occurrences can otherwise bypass the usual
-        // check_scope obligation that formals are canonically distinct.
-        if !params.is_empty() {
-            self.k
-                .levels
-                .check_scope(self.k.names, params, &[], self.k.b)
-                .map_err(UseError::from)?;
-        }
-        self.source_root = self.parameter_root(params)?;
         Ok(())
     }
 
@@ -312,7 +307,6 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
             reserved: std::mem::take(&mut self.reserved),
             next_local: std::mem::take(&mut self.next_local),
         };
-        self.source_root = 0;
         // Even a stopped attempt can own completed subderivations. They
         // can be retained only after the ordinary evaluator proves the
         // entire declaration. No in-progress obligation is ever published.
@@ -372,24 +366,19 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
         } else {
             li
         };
-        let root = if li == NONE && n.has_param() {
-            self.source_root
-        } else {
-            0
-        };
         let parents = match n.plain_binding_mask() {
             Some(mask) => mask >> 1,
             None => return Ok(Scope { body, env, li }),
         };
         let env = if parents == 0 {
-            root
+            0
         } else {
-            self.project_scope(env, root, parents)?
+            self.project_scope(env, parents)?
         };
         Ok(Scope { body, env, li })
     }
 
-    fn project_scope(&mut self, mut env: u32, root: u32, mut bits: u32) -> R<u32> {
+    fn project_scope(&mut self, mut env: u32, mut bits: u32) -> R<u32> {
         let mut stack = [0; 31];
         let mut k = 0;
         let mut rebuild = 0;
@@ -402,9 +391,6 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
                 return no();
             }
             let (parent, x) = self.h.envs[(env - 1) as usize];
-            if x == NONE {
-                return no();
-            }
             let used = if bits & 1 == 0 { 0 } else { x };
             stack[k] = used;
             k += 1;
@@ -415,9 +401,9 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
             env = parent;
             bits >>= 1;
         }
-        if env != root {
+        if env != 0 {
             rebuild = k;
-            tail = root
+            tail = 0
         }
         if rebuild == 0 {
             return Ok(old);
@@ -428,13 +414,9 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
         Ok(tail)
     }
     #[inline]
-    fn extend_for_body(&mut self, env: u32, x: Id, n: Expression<'w>, li: u32) -> R<u32> {
+    fn extend_for_body(&mut self, env: u32, x: Id, n: Expression<'w>) -> R<u32> {
         match n.plain_binding_mask() {
-            Some(0) => Ok(if li == NONE && n.has_param() {
-                self.source_root
-            } else {
-                0
-            }),
+            Some(0) => Ok(0),
             Some(mask) if mask & 1 == 0 => {
                 cache_event!(DagAbsent, lookup(true));
                 self.push(env, 0)
@@ -458,7 +440,7 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
                 self.slot(s.env, i - 1)
             };
         }
-        let env = self.extend_for_body(s.env, arg, row, s.li)?;
+        let env = self.extend_for_body(s.env, arg, row)?;
         self.eval(s.body, env, s.li)
     }
     #[inline]
@@ -506,27 +488,15 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
         if let Some(i) = n.bound_index() {
             return self.slot(env, i);
         }
-        // Closed originals may still mention universe parameters, including
-        // under delayed binders. Their lexical base identifies the exact
-        // parameter list. Open descendants carry that base through push.
-        // has_param covers all subexpressions, including discarded operands.
-        let env = if n.loose_range() != 0 {
-            env
-        } else if li == NONE && n.has_param() {
-            self.source_root
-        } else {
-            0
-        };
+        let env = if n.loose_range() != 0 { env } else { 0 };
         let li = if li != NONE && !n.has_param() && !n.has_free() {
             0
         } else {
             li
         };
         let capture = match n.plain_binding_mask() {
-            Some(mask) if mask.is_power_of_two() && (li != NONE || !n.has_param()) => {
-                self.slot(env, mask.trailing_zeros())?
-            }
-            Some(mask) if mask != 0 && mask & 1 == 0 && (li != NONE || !n.has_param()) => {
+            Some(mask) if mask.is_power_of_two() => self.slot(env, mask.trailing_zeros())?,
+            Some(mask) if mask != 0 && mask & 1 == 0 => {
                 let skip = mask.trailing_zeros();
                 self.k.steps_by(u64::from(skip))?;
                 let mut c = env;
@@ -663,7 +633,7 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
         while used < args.len() {
             self.k.application_span(1)?;
             let n = self.k.exprs.get(s.body, self.k.b)?;
-            s.env = self.extend_for_body(s.env, args[used], n, s.li)?;
+            s.env = self.extend_for_body(s.env, args[used], n)?;
             used += 1;
             if used == args.len() {
                 break;
@@ -713,20 +683,17 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
                 return self.apps(fun, &ids[i..]);
             }
             ExprKind::Sort(l) => {
-                if src {
-                    if l.slot() as usize >= self.k.level_end {
-                        return no();
-                    }
-                    self.k
-                        .levels
-                        .check_scope(self.k.names, self.k.params, &[l], self.k.b)
-                        .map_err(UseError::from)?;
+                if src && l.slot() as usize >= self.k.level_end {
+                    return no();
                 }
                 let l = self.k.subst_level(l, inst)?;
                 Node::Sort(self.k.canon_level(l)?)
             }
             ExprKind::Constant(name, levels) => {
-                let (ci, cli) = self.k.inference_instance(name, levels, inst, src)?;
+                // Source coverage has already visited this level list.
+                // inference_instance still resolves a visible safe constant
+                // and checks exact arity before interning its actual levels.
+                let (ci, cli) = self.k.inference_instance(name, levels, inst, false)?;
                 if cli == NONE {
                     return no();
                 }
@@ -871,9 +838,55 @@ fn restored_judgments_respect_captured_universe_parameters() {
     let value = push(Lambda(name, sort_one, lambda, bi));
     let pi = push(Pi(name, bound, previous, bi));
     let expected = push(Pi(name, sort_one, pi, bi));
+    let bad_call = push(App(lam, prop));
+    let ignore = push(Lambda(name, sort_one, prop, bi));
+    let erased = push(App(ignore, body));
+    let occurrence = push(Constant(name, &[a]));
     let old_params = [u];
-    let other_params = [v];
-    let duplicate = [u, alias];
+    let more_params = [v, alias];
+    // The input gate must cover even a hidden universe whose syntax
+    // reduction would discard. Check the set summary and the full walk.
+    use crate::syntax::levels::{OriginalScopeSummary, ScopeError};
+    let mut summary = OriginalScopeSummary::default();
+    for cached in [false, true] {
+        for root in [lam, value, bad_call, erased, occurrence] {
+            for params in [&old_params[..], &more_params[..]] {
+                exprs
+                    .check_original_coverage(
+                        &levels,
+                        &names,
+                        params,
+                        &[expected, root],
+                        &mut b,
+                        cached.then_some(&mut summary),
+                    )
+                    .unwrap();
+            }
+            assert!(matches!(
+                exprs.check_original_coverage(
+                    &levels,
+                    &names,
+                    &[v],
+                    &[expected, root],
+                    &mut b,
+                    cached.then_some(&mut summary)
+                ),
+                Err(ScopeError::UnknownParameter(_))
+            ));
+        }
+        assert!(matches!(
+            exprs.check_original_coverage(
+                &levels,
+                &names,
+                &[u, alias],
+                &[prop],
+                &mut b,
+                cached.then_some(&mut summary)
+            ),
+            Err(ScopeError::DuplicateParameter(_))
+        ));
+    }
+    summary.retire(&mut b).unwrap();
     let scope = super::Scope {
         formation: None,
         parameters: &old_params,
@@ -890,11 +903,7 @@ fn restored_judgments_respect_captured_universe_parameters() {
     k.init().unwrap();
     let mut d = Dag::new(&mut k);
     d.resume().unwrap();
-    assert!(
-        d.joint(expected, value, d.source_root, false)
-            .unwrap()
-            .is_some()
-    );
+    assert!(d.joint(expected, value, 0, false).unwrap().is_some());
     let original = d.eval(lam, 0, NONE).unwrap();
     let t = d.infer(original).unwrap();
     let p = d.eval(prop, 0, NONE).unwrap();
@@ -909,6 +918,9 @@ fn restored_judgments_respect_captured_universe_parameters() {
     owner.publish();
     assert!(owner.has_published_graph());
 
+    // Reuse even when an unrelated parameter precedes the covered one.
+    // Its actual name is unchanged, spelled here by a distinct alias.
+    d.k.params = &more_params;
     d.k.levels.start_graph().unwrap();
     assert!(owner.stores_for_attempt().0.restore(d.k).unwrap());
     d.resume().unwrap();
@@ -919,37 +931,32 @@ fn restored_judgments_respect_captured_universe_parameters() {
     assert_ne!(d.fresh(p).unwrap(), first);
     assert!(d.finish(Ok(()), 0).unwrap());
 
-    // The body contains u, while the domain and the outer node do not.
-    // An inherited proof of the lambda would wrongly hide the missing u.
-    d.k.params = &other_params;
+    // The restored lambda ignores its operand. The already checked
+    // universe scope of the application cannot authorize a bad argument.
     d.resume().unwrap();
     assert_eq!(d.eval(prop, 0, NONE).unwrap(), p);
-    let save = d.next_local;
-    d.next_local = 0;
-    assert!(d.joint(expected, value, d.source_root, false).is_err());
-    d.next_local = save;
-    let other = d.eval(lam, 0, NONE).unwrap();
+    let other = d.eval(bad_call, 0, NONE).unwrap();
     assert_ne!(other, original);
     assert_eq!(d.info(other).ty(), NONE);
     let failed = d.infer(other).map(|_| ());
     assert!(matches!(failed, Err(KErr::Unsupported)));
-    let before = d.k.b.snapshot().live_capacity_bytes;
+    // The failed type comparison owns a temporary miss map.
+    // Only the graph survives while the ordinary evaluator retries.
+    assert!(d.scratch_bytes > 0);
+    let parked = d.k.b.snapshot().live_capacity_bytes - d.scratch_bytes;
     let discarded = d.reserved;
     assert!(!d.finish(failed, 0).unwrap());
-    // The graph is parked during fallback but no failed proof is published.
-    assert_eq!(d.k.b.snapshot().live_capacity_bytes, before);
+    assert_eq!(d.scratch_bytes, 0);
+    assert!(d.misses.is_empty());
+    assert_eq!(d.k.b.snapshot().live_capacity_bytes, parked);
     assert_eq!(d.k.dag_graph.reserved, discarded);
     assert!(!owner.has_published_graph());
     d.resume().unwrap();
     assert_eq!(d.info(other).ty(), NONE);
     assert!(matches!(d.infer(other), Err(KErr::Unsupported)));
     assert!(matches!(d.finish(Err(KErr::Abort), 0), Err(KErr::Abort)));
-    assert_eq!(d.k.b.snapshot().live_capacity_bytes, before - discarded);
+    assert_eq!(d.k.b.snapshot().live_capacity_bytes, parked - discarded);
     assert_eq!(d.k.dag_graph.reserved, 0);
-    d.k.params = &duplicate;
-    let failed = d.resume();
-    assert!(matches!(failed, Err(KErr::Unsupported)));
-    assert!(!d.finish(failed, 0).unwrap());
     owner.retire(d.k.b).unwrap();
     d.k.levels.end_graph(d.k.b).unwrap();
 }
@@ -1070,4 +1077,77 @@ fn repeated_conflicts_promote_uncovered_source_work_to_exact_storage() {
     assert_eq!(d.conflict_work, 0);
     assert_eq!(d.eval(prop, 0, NONE).unwrap(), t);
     assert!(matches!(d.finish(Err(KErr::Abort), 0), Err(KErr::Abort)));
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+#[test]
+fn restored_formals_can_move_but_constant_actuals_cannot() {
+    use crate::check::environment::frozen::ScopedRequest;
+    use crate::check::environment::validation::stream::with_theorem_fixture;
+
+    // Expression 1 is both the original goal P.{u,v} and the type template
+    // of p. Reusing the original as the instantiated type would let
+    // p.{v,u} pass even though its type is P.{v,u}.
+    const INPUT: &str = r#"{"meta":{"exporter":{"name":"test","version":"1"},"format":{"version":"3.1.0"},"lean":{"version":"test","githash":"0000000000000000000000000000000000000000"}}}
+{"in":1,"str":{"pre":0,"str":"u"}}
+{"in":2,"str":{"pre":0,"str":"v"}}
+{"in":3,"str":{"pre":0,"str":"P"}}
+{"in":4,"str":{"pre":0,"str":"p"}}
+{"in":5,"str":{"pre":0,"str":"first"}}
+{"in":6,"str":{"pre":0,"str":"u"}}
+{"in":7,"str":{"pre":0,"str":"second"}}
+{"il":1,"param":1}
+{"il":2,"param":2}
+{"il":3,"param":6}
+{"ie":0,"sort":0}
+{"axiom":{"isUnsafe":false,"levelParams":[1,2],"name":3,"type":0}}
+{"ie":1,"const":{"name":3,"us":[1,2]}}
+{"axiom":{"isUnsafe":false,"levelParams":[1,2],"name":4,"type":1}}
+{"ie":2,"const":{"name":4,"us":[1,2]}}
+{"ie":3,"const":{"name":4,"us":[3,2]}}
+{"ie":4,"const":{"name":4,"us":[2,1]}}
+{"ie":5,"const":{"name":4,"us":[1]}}
+{"thm":{"all":[5],"levelParams":[1,2],"name":5,"type":1,"value":2}}
+"#;
+    for (slot, expected) in [(2, true), (3, true), (4, false), (5, false)] {
+        with_theorem_fixture(INPUT, |env, req, scope, decoder, b| {
+            let (names, source, exprs) = decoder.syntax();
+            let parameters = [2, 6].map(|i| names.resolve_slot(i, b).unwrap());
+            let name = names.resolve_slot(7, b).unwrap();
+            let next = Request {
+                name,
+                parameters: &parameters,
+                all: &[name],
+                value: Some(exprs.resolve_slot(slot, b).unwrap()),
+                ..*req
+            };
+            let first = ScopedRequest::for_test(req, names, source, exprs, b);
+            let second = ScopedRequest::for_test(&next, names, source, exprs, b);
+            let universes = source.original_scope();
+            let mut levels = Levels::worker();
+            levels
+                .advance_original(scope.level_end, source, Some(&universes))
+                .unwrap();
+            let mut owner = Retention::default();
+            let mut lane = Lane::default();
+            let mut k = Kernel::new_in(env, names, exprs, &mut levels, b, scope, &mut lane);
+            k.levels.start_graph().unwrap();
+            k.init().unwrap();
+            assert!(run(&mut k, first, false).unwrap());
+            owner.stores_for_attempt().0.capture(&mut k).unwrap();
+            k.levels.end_graph(k.b).unwrap();
+            owner.publish();
+            k.params = next.parameters;
+            k.levels.start_graph().unwrap();
+            assert!(owner.stores_for_attempt().0.restore(&mut k).unwrap());
+            assert_eq!(run(&mut k, second, false).unwrap(), expected, "row {slot}");
+            assert_eq!(k.depth, 0);
+            assert!(!owner.has_published_graph());
+            let bytes = k.reserved;
+            drop(k);
+            b.release(bytes).unwrap();
+            levels.end_graph(b).unwrap();
+            owner.retire(b).unwrap();
+        });
+    }
 }

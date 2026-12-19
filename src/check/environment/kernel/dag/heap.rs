@@ -31,7 +31,6 @@ pub(super) struct Heap {
     index: NodeIndex,
     pub(super) contexts: Contexts,
     pub(super) source: Exact,
-    roots: Map<(u32, u32), u32>,
     pub(super) equal_pairs: [Map<(Id, Id), ()>; 3],
 }
 
@@ -42,9 +41,6 @@ impl Stored {
         let h = &self.h;
         let mut bytes =
             (2 * h.source.slots.len() as u64 * Exact::SLOT as u64).max(h.contexts.replacement());
-        if !h.roots.is_empty() {
-            bytes = bytes.max(2 * map_bytes::<(u32, u32), u32>(logical(h.roots.len())) as u64);
-        }
         for pairs in &h.equal_pairs {
             if !pairs.is_empty() {
                 bytes = bytes.max(2 * map_bytes::<(u32, u32), ()>(logical(pairs.len())) as u64);
@@ -257,33 +253,6 @@ impl Dag<'_, '_, '_, '_> {
         self.publish(at, hash, Node::App(head, span))
     }
 
-    // A prefix trie over exact, ordered NameIds. Each prefix owns a unique
-    // empty environment, outside the ordinary extension index. Even if the
-    // caller supplied a bogus loose index it cannot read a marker as a term.
-    pub(super) fn parameter_root(&mut self, params: &[NameId]) -> R<u32> {
-        if params.is_empty() {
-            return Ok(0);
-        }
-        self.k.steps_by(params.len() as u64)?;
-        let mut root = 0;
-        for name in params {
-            let key = (root, name.0);
-            if let Some(&id) = self.h.roots.get(&key) {
-                root = id;
-                continue;
-            }
-            if self.h.envs.len() >= (NONE - 1) as usize {
-                return no();
-            }
-            let id = self.h.envs.len() as u32 + 1;
-            room(self.k.b, &mut self.reserved, &mut self.h.envs, 1)?;
-            map_put(self.k.b, &mut self.reserved, &mut self.h.roots, key, id)?;
-            self.h.envs.push((0, NONE));
-            root = id;
-        }
-        Ok(root)
-    }
-
     /// Each environment is an interned (parent, value) pair. The empty
     /// environment takes no row, and node zero is an ordinary binding.
     #[inline]
@@ -293,8 +262,7 @@ impl Dag<'_, '_, '_, '_> {
         // An extension can never precede its parent. A new edge
         // from the last row is unique and the next row is its slot.
         if let Some(&pair) = self.h.envs.get(env as usize) {
-            // Check both fields. Another branch or a parameter marker
-            // could already occupy this position.
+            // A different branch may already occupy this position.
             if pair == (env, x) {
                 return Ok(env + 1);
             }
@@ -344,10 +312,7 @@ impl Dag<'_, '_, '_, '_> {
                 return no();
             }
         }
-        match self.h.envs[(env - 1) as usize].1 {
-            NONE => no(),
-            x => Ok(x),
-        }
+        Ok(self.h.envs[(env - 1) as usize].1)
     }
 
     #[cfg(test)]
@@ -484,21 +449,14 @@ mod tests {
     }
 
     #[test]
-    fn parameter_markers_are_never_local_bindings() {
+    fn the_empty_environment_cannot_supply_a_binding() {
         with_empty(|d| {
-            let a = NameId(1);
-            let b = NameId(2);
             let t = d.mk(Node::Sort(LevelId::ZERO)).unwrap();
-            let u = d.parameter_root(&[a, b]).unwrap();
-            assert_eq!(d.parameter_root(&[]).unwrap(), 0);
-            assert_eq!(d.parameter_root(&[a, b]).unwrap(), u);
-            assert_ne!(d.parameter_root(&[b, a]).unwrap(), u);
-            assert_ne!(d.parameter_root(&[a]).unwrap(), u);
-            let env = d.push(u, t).unwrap();
+            let env = d.push(0, t).unwrap();
             assert_eq!(d.slot(env, 0).unwrap(), t);
             assert!(matches!(d.slot(env, 1), Err(KErr::Unsupported)));
             assert!(matches!(d.slot(env, 2), Err(KErr::Unsupported)));
-            assert!(matches!(d.slot(u, 0), Err(KErr::Unsupported)));
+            assert!(matches!(d.slot(0, 0), Err(KErr::Unsupported)));
         });
     }
 

@@ -174,7 +174,7 @@ impl Dag<'_, '_, '_, '_> {
         loop {
             self.k.application_span(1)?;
             let n = self.k.exprs.get(s.body, self.k.b)?;
-            s.env = self.extend_for_body(s.env, self.arg(args, used), n, s.li)?;
+            s.env = self.extend_for_body(s.env, self.arg(args, used), n)?;
             used += 1;
             if used == args.len {
                 break;
@@ -653,7 +653,10 @@ fn nat_rec_preserves_function_valued_ih_and_extra_argument() {
                 let mut lane = Lane::default();
                 let mut k = Kernel::new_in(env, names, exprs, &mut levels, b, scope, &mut lane);
                 k.init().unwrap();
-                let result = super::run(&mut k, req, false).unwrap();
+                let checked = crate::check::environment::frozen::ScopedRequest::for_test(
+                    req, k.names, k.levels, k.exprs, k.b,
+                );
+                let result = super::run(&mut k, checked, false).unwrap();
                 assert_eq!(k.depth, 0);
                 result
             });

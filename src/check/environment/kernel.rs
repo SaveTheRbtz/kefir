@@ -1713,7 +1713,6 @@ fn check_inner(
 ) -> Result<bool, super::normalization::HeadError> {
     let (ok, wants_quot) = attempt(
         environment,
-        request,
         scope,
         names,
         exprs,
@@ -1722,7 +1721,7 @@ fn check_inner(
         None,
         retention,
         lane,
-        Trial::Serial,
+        Trial::Serial(request),
     )?;
     if ok || !wants_quot {
         return Ok(ok);
@@ -1768,7 +1767,6 @@ fn check_inner(
     }
     let result = attempt(
         environment,
-        request,
         scope,
         names,
         exprs,
@@ -1777,7 +1775,7 @@ fn check_inner(
         Some(types),
         None, // private quotient-schema retry never sees the ordinary cache
         lane,
-        Trial::Serial,
+        Trial::Serial(request),
     );
     // Nothing built for the attempt survives it; the existing checker, if it
     // runs next, sees the session exactly as before.
@@ -1914,7 +1912,7 @@ pub(crate) fn formation_check(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn frozen_declaration(
     environment: &Environment,
-    request: &Request<'_>,
+    scoped: super::frozen::ScopedRequest<'_, '_>,
     scope: &Scope<'_>,
     names: &Names,
     exprs: &Expressions,
@@ -1924,6 +1922,7 @@ pub(super) fn frozen_declaration(
     lane: &mut Lane,
     formation_proven: bool,
 ) -> Result<bool, super::normalization::HeadError> {
+    let request = scoped.request();
     if !eligible(request, scope)
         || !matches!(request.kind, Kind::Theorem | Kind::Definition)
         || levels.has_raw_imax_rebuild()
@@ -1933,7 +1932,6 @@ pub(super) fn frozen_declaration(
     environment.check_scope(scope.before, None, scope.expression_end, scope.level_end)?;
     let (ok, _) = attempt(
         environment,
-        request,
         scope,
         names,
         exprs,
@@ -1942,21 +1940,26 @@ pub(super) fn frozen_declaration(
         None,
         Some(retention),
         lane,
-        Trial::Frozen { formation_proven },
+        Trial::Frozen {
+            formation_proven,
+            scoped,
+        },
     )?;
     Ok(ok)
 }
 
 #[derive(Clone, Copy)]
-enum Trial {
-    Serial,
-    Frozen { formation_proven: bool },
+enum Trial<'a, 'r> {
+    Serial(&'a Request<'r>),
+    Frozen {
+        formation_proven: bool,
+        scoped: super::frozen::ScopedRequest<'a, 'r>,
+    },
 }
 
 #[allow(clippy::too_many_arguments)]
 fn attempt(
     environment: &Environment,
-    request: &Request<'_>,
     scope: &Scope<'_>,
     names: &Names,
     exprs: &Expressions,
@@ -1965,17 +1968,18 @@ fn attempt(
     quot_types: Option<[ExprId; 4]>,
     mut retention: Option<&mut Retention>,
     lane: &mut Lane,
-    trial: Trial,
+    trial: Trial<'_, '_>,
 ) -> Result<(bool, bool), super::normalization::HeadError> {
     let mut k = Kernel::new_in(environment, names, exprs, levels, budget, scope, lane);
     #[cfg(feature = "introspection")]
     let begin = markers::start();
-    let formation_proven = matches!(
-        trial,
+    let (request, formation_proven) = match trial {
+        Trial::Serial(request) => (request, false),
         Trial::Frozen {
-            formation_proven: true
-        }
-    );
+            formation_proven,
+            scoped,
+        } => (scoped.request(), formation_proven),
+    };
     k.quot_types = quot_types;
     let retain = retention.is_some() && Retention::eligible(&k, request, quot_types.is_some());
     // Borrow the disjoint State-owned stores. Even a panic leaves their
@@ -2020,10 +2024,10 @@ fn attempt(
             return machine::run(&mut k, request, formation_proven);
         }
         #[cfg(feature = "value-dag")]
-        if retain && matches!(trial, Trial::Frozen { .. }) {
+        if retain && let Trial::Frozen { scoped, .. } = trial {
             #[cfg(feature = "cache-stats")]
             let start = (k.steps, std::time::Instant::now());
-            let verified = dag::run(&mut k, request, formation_proven)?;
+            let verified = dag::run(&mut k, scoped, formation_proven)?;
             // A miss falls through to the full ordinary check. Both attempts
             // pay for their work, and use the same publication boundary.
             cache_event!(DagSteps, score(verified, k.steps - start.0));
@@ -2039,7 +2043,7 @@ fn attempt(
                 replay = Some((verified, k.steps, std::time::Instant::now()));
             }
         }
-        if matches!(trial, Trial::Serial) && retain {
+        if matches!(trial, Trial::Serial(_)) && retain {
             // Entries inherited from a previous declaration cannot earn time.
             k.checked_at_review = Some(k.infer_cache.len());
         }
@@ -2174,7 +2178,7 @@ fn attempt(
     #[cfg(feature = "introspection")]
     markers::finish(
         begin,
-        if matches!(trial, Trial::Serial) {
+        if matches!(trial, Trial::Serial(_)) {
             "Serial"
         } else {
             "Frozen"

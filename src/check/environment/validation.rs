@@ -401,10 +401,9 @@ impl Ordinary<'_> {
                     producer_key = None;
                     return Ok(());
                 }
-                let originals = [request.ty, request.value.unwrap_or(request.ty)];
-                work.check_input_scope_with_summary(
-                    request.parameters,
-                    &originals,
+                let scoped = super::frozen::ScopedRequest::check(
+                    work,
+                    request,
                     self.scope_summary.as_mut().filter(|_| {
                         pending.is_some() || expression_end >= SERIAL_SCOPE_MIN_EXPRESSIONS
                     }),
@@ -431,7 +430,7 @@ impl Ordinary<'_> {
                         && request.all == [request.name]
                         && request.value.is_some()
                     {
-                        jobs.submit(self.environment, work, expression_end, ordinal, request)
+                        jobs.submit(self.environment, work, expression_end, ordinal, scoped)
                             .map_err(Stop::Resource)?;
                         producer_key = None;
                         return Ok(());
