@@ -10,6 +10,12 @@ only the integrated evaluator clearly removed a tenth of both the elapsed
 and CPU gaps. Give the first full comparison to a working path through a
 whole proof. Include construction, type checking, comparison and fallback.
 In parallel, find ordered work the reader can skip or hand off once.
+Track the larger of two times on every build. Divide total checker
+CPU time by the available logical CPUs. For the last large proof, add
+its team start time to the team's remaining CPU time divided by the same
+CPU count. These bounds overlap. A [recent trace](PERFORMANCE-RETROSPECTIVE.md#would-balancing-the-workers-be-enough)
+shows why both matter. Halving three overlapping worker costs would
+put the first estimate below 60 seconds while the second still exceeds 69.
 
 Before the next build, name the quantity that should move. For work
 elimination, price the removable instructions at the current CPU rate.
@@ -34,6 +40,8 @@ Before changing a cache or a queue, decide which problem you have.
 | The same input key misses again | Count work under the outermost repeat in each graph, including lookup in any secondary table. | Most of the repeated work reaches an old value through a different key. A better eviction policy cannot recognize those requests. |
 | A new key returns an existing value | Test whether enough information to recognize it exists **before** traversing its children. Measure the recognition cost on misses too. | The discriminator costs as much as construction, or a hit loses a required premise. |
 | A new match rule finds many hits | Keep the new bucket selection with the old equality test. Then enable the match rule. Count ordinary misses, protected lookups and replayed jobs in each run. | Moving the entries alone creates more work than the additional matches save. |
+| An earlier derivation appears to cover a new argument | [Block the direct comparison](PERFORMANCE-RETROSPECTIVE.md#how-much-of-an-earlier-application-can-we-trust) while allowing both comparisons through the old type. | The shortcut succeeds by changing the required goal. Recheck the new argument against the actual domain. |
+| The graph completes more proofs on its first attempt | [Add the work of successful attempts, failed attempts and replay](PERFORMANCE-RETROSPECTIVE.md#did-fewer-fallbacks-save-work) for the same declarations. | The new rule moves similar work into the first attempt or removes only cheap retries. |
 | A smaller structure raises peak memory | Replay the original graph discard points with the new layout. Check component peaks and work on each worker. | If growth persists, look inside the same job. If it disappears, price the additional work of earlier release. |
 | The first team starts sooner | Split the paired change into time to the team and time from there to the final exit. Check the last finisher on each run. | A [longer second interval](PERFORMANCE-RETROSPECTIVE.md#did-an-earlier-start-bring-the-last-finish-forward) consumes the gain. Trace where runnable time moved. |
 
@@ -61,8 +69,12 @@ Before changing a cache or a queue, decide which problem you have.
    in a diagnostic run. Keep charges active and check the unaffected
    workers. Choose the deployment policy using only information available
    at the time of the decision.
-3. **Separate build effects from proof effects.** Use the quick build to
-   locate the first changed request. Before refining the design, rerun that
+3. **Separate build effects from proof effects.** Give copied Rust source
+   trees separate Cargo targets or force a rebuild of the local crate.
+   Check that the variant's own tests ran. Preserved timestamps can leave
+   a shared target with another variant's test executable.
+   Use the quick build to locate the first changed request.
+   Before refining the design, rerun that
    input on the optimized control and candidate. Match source, features
    and accounting for each across builds. [Changing the build alone erased
    most of one apparent saving](PERFORMANCE-RETROSPECTIVE.md#what-changed-between-the-quick-build-and-deployment).

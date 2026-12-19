@@ -5,8 +5,8 @@ work.** In a [fresh comparison of the two evaluators](PERFORMANCE-TARGET.md),
 the integrated graph cut CPU time by 19.9% [18.3%, 21.4%] and elapsed
 time by 16.5% [9.5%, 22.9%]. Peak RSS rose 19.1% [12.2%, 26.5%]. That graph
 needed **208.45 ± 11.73 fewer CPU-seconds** to reach a minute even at
-full occupancy. The [latest three-reader experiment](#does-a-smaller-equality-table-keep-the-same-graphs-alive)
-still needs **213.65 ± 4.41 fewer CPU-seconds** under its own schedule.
+full occupancy. The [latest three-reader experiment](#which-savings-reached-arena)
+still needs **215.04 ± 13.56 fewer CPU-seconds** under its own schedule.
 Focus on cutting complete traversals and the work that delays the
 largest proof.
 
@@ -21,14 +21,13 @@ proofs exercised the same mechanism.
 and use smaller tests to explain where the work went. Of 47 changes
 that clearly cut instructions, [43 saved too little work](#were-the-instruction-savings-large-enough)
 to close even 5% of their CPU gap at unchanged cost per instruction.
-In the latest
-[test of the revised strategy](#what-did-the-new-matches-displace), an
-apparently successful match rule recovered only part of the damage done
-by moving the entries. Count the requests a consumer eliminates across
-the whole proof. Keep its ordinary lookup working. In parallel, shorten
-the reader's own work. Both attempts to [give the largest proof a head
-start](#did-an-earlier-start-bring-the-last-finish-forward) moved the
-start forward without a clear improvement at the finish.
+The [latest tests](#testing-the-revised-strategy) explain why. Reusing
+binding paths saved 21.6 billion instructions but still left the change
+in elapsed time uncertain. Reusing a checked type sometimes bypassed
+a comparison. Count work through the last consumer and test which
+premises had to hold. In parallel, shorten the reader's own work. Both
+attempts to [give the largest proof a head start](#did-an-earlier-start-bring-the-last-finish-forward)
+moved the start forward without a clear improvement at the finish.
 
 | Question | Where to look |
 | --- | --- |
@@ -51,6 +50,10 @@ The [new tests of that strategy](#which-early-signals-transferred-to-cslib)
 add 32 fresh runs in six comparisons, bringing the total to **500 runs
 and 80 comparisons**. They separate [work inside a reader](#what-survived-the-optimized-build)
 from [competition between readers](#what-did-a-third-reader-change).
+Keep the next 16 runs separate to evaluate the revised approach.
+They test [typed operands](#did-skipping-typed-operands-cut-whole-proof-work),
+[the reader and binding paths](#which-savings-reached-arena). A separate
+[trace](#would-balancing-the-workers-be-enough) tests what remains.
 
 | Intel Arena, four runs each | Elapsed (s) | Checker CPU (s) | Instructions (billions) | Peak RSS (GiB) | Other CPU (s) |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -1997,6 +2000,172 @@ four optimized pairs and two mirrored O2 blocks per earlier prototype.
 The counter runs used separate binaries. Blank fields indicate an absent
 probe. Their Std charges matched the corresponding timed builds.
 
+## Testing the revised strategy
+
+These follow-ups use the graph with inline equality (1397) as a fixed
+control. They are outside the 500-run review. The [small tests](evidence/decision-screens.csv)
+report paired changes with nominal 95% intervals. The [diagnostic counts](evidence/decision-counts.csv)
+come from separate instrumented runs, one per input and version.
+
+### Could we remember a judgment without building the value?
+
+Yes, but on Std the next consumer often wanted the value. I kept the
+source key, placement and checks of every original argument. When an
+application passed, the entry could store its verified type alone.
+Only a request to check that application could use the entry. A request
+for its value still had to build it.
+
+The checker computed the type 1,582,849 times. Later requests reused a
+saved judgment 115,249 times and requested a value at a judgment entry
+456,553 times. These counts include repeat visits to the same entry.
+Probes of the direct table rose from 55.74 to 58.79 million. Instructions
+rose **2.463% [2.462%, 2.465%]** in two mirrored Std pairs (1420), despite
+113.4 MiB less peak managed capacity. Restricting the shortcut to private
+applications still cost 1.21% [1.20%, 1.23%] (1421). Disabling publication
+cost 4.67% [4.66%, 4.67%] (1422). The last version also counted all bypass
+work toward conflict protection, so it cannot isolate publication cost.
+
+### Did fewer fallbacks save work?
+
+For a large natural number, a branch that ignores its induction hypothesis
+can proceed directly with the predecessor. I tested that rule when the two
+binders and the unused variable were immediately visible (1449). The graph
+then completed 252 more declarations on Std and 259 more on CSLib. Adding
+the steps of successful and failed attempts to ordinary replay told a
+different story.
+
+| One diagnostic each | Replays before → after | Extra graph steps | Replay steps saved | Net steps saved |
+| --- | ---: | ---: | ---: | ---: |
+| Std | 945 → 693 | 1,929,091 | 3,091,476 | 1,162,385 (0.237%) |
+| CSLib | 2,857 → 2,598 | 3,177,636 | 3,420,571 | 242,935 (0.011%) |
+
+Reducing the branch to look for a hidden opportunity (1450) found none
+in 246 more attempts on Std and 2,111 on CSLib. Count the work of each
+route. These logical steps have different costs. They cannot establish
+a time saving.
+
+### Did SIMD pay for the new table?
+
+On Std, matching eight full hashes with AVX2 instead of scanning the same
+group sequentially cut branch misses 14.05% [5.90%, 21.50%] and instructions
+0.78% [0.75%, 0.80%]. Against the original table the vector version still
+added **2.10% [2.06%, 2.14%]** instructions. The three comparisons share
+two mirrored blocks. CPU time remained uncertain. Compare the lookup
+primitive inside a fixed layout and the resulting table against the one
+it would replace.
+
+### How much of an earlier application can we trust?
+
+The first prototype (1453) indexed argument sequences by the first
+position where they differed. It let the previous argument's intrinsic
+type serve as the goal for its replacement. All 2,044 differential cases
+passed. A new [regression test](../../src/check/environment/kernel/dag/typing.rs)
+found a different outcome. Block the direct conversion from the new
+argument's type to its required domain, leaving the two conversions via
+the previous type available. The prototype still returned success. The
+test forces an incomplete search. It demonstrates a bypass of the
+ordinary fallback, without establishing that a false theorem was accepted.
+
+I excluded 1453 from timing. Version 1459 shares only verified premises
+with unchanged operands and unaffected domains. It checks each changed
+argument against the actual domain. It passed the new test. On Std, the
+index and replay together added 4.07% [4.05%, 4.08%] instructions and
+8.43% [6.84%, 10.05%] CPU time in two pairs. We cannot attribute that
+cost to either part alone. Keep the regression. Before sharing a new
+judgment, block the comparison the checker would otherwise have made
+and verify that the proposed shortcut has an independent justification.
+
+Two other designs preserved the primary lookup and used a second table
+to recognize applications with the same actual bindings. On Std, a link
+back to the primary entry (1454) cost 11.114% [11.111%, 11.118%] more
+instructions. Keeping the complete entry (1455) cost 11.303% [11.301%,
+11.305%] more. Avoiding the [placement penalty](#what-did-the-new-matches-displace)
+alone was insufficient. Both still traversed the source to check a match.
+
+### What did processing rows as they arrived save?
+
+I computed the set of universe parameters for eligible rows as the reader
+published them. On CSLib this appeared to remove 1.70% [1.69%, 1.71%]
+of instructions. The prototype also doubled the width of the summary
+from 16 to 32 bits. Wider sets alone saved 1.23% [1.23%, 1.23%].
+With the width held fixed, processing during decoding saved **0.481%
+[0.474%, 0.487%]** and increased branch misses 5.76% [4.24%, 7.30%].
+CPU changed +0.03% [−1.89%, +1.99%]. The two mirrored blocks compared
+the original, a wide column (1433) and the streaming version (1452).
+They give little reason to add the extra decoder paths. Check where
+the reader spends time after the summary before expanding this design.
+
+### Which savings reached Arena?
+
+I measured the [two optimized candidates](evidence/decision-arena.csv)
+against the same three-reader graph in separate blocks. Each input was
+checked afresh. The control and both candidates passed the same 2,044
+differential cases. Each run reproduced 162 acceptances, 116 rejections
+and the control's per-export work and peak capacity charges. These runs
+use native O3, synthetic PGO, fat LTO and external counters at full coverage.
+
+| Paired change, nominal 95% CI | AVX2 reader, two pairs | Reused binding paths, four pairs |
+| --- | ---: | ---: |
+| Instructions (billions) | −2.490 ± 0.013 | −21.603 ± 0.004 |
+| Checker CPU (s) | −0.50 ± 24.10 | −9.79 ± 17.81 |
+| Elapsed (s) | −1.81 ± 0.71 | −0.92 ± 4.12 |
+| Peak RSS (GiB) | +0.37 ± 5.05 | −0.12 ± 0.32 |
+
+**Leave the reader unchanged.** In AB then BA, both faster AVX2 runs
+had less competing work. Other host activity changed by −12.19 ± 30.48
+CPU-s. Mathlib reached its worker phase 1.10 ± 11.48 s later. Two
+similar elapsed differences can produce a narrow interval even when
+the proposed explanation has little support. The instruction saving
+is real and small. Test removal of an entire pass next.
+
+**Keep binding reuse in the optional graph.** A worker remembers up to
+64 environment IDs from the last long walk. Immutable edges allow it
+to reuse the common part of a path after a push, pop or change of sibling.
+An aborted graph can reuse a numeric ID for a shorter path, so the
+worker forgets the path before resuming. Logical charges stay unchanged.
+Mathlib, CSLib and Arena Euler accounted for **18.242 ± 0.006 billion**
+of the saved instructions. L2 fills rose 1.36% [0.02%, 2.71%].
+
+BA and AB saved 21.603 ± 0.032 billion instructions. Two further pairs
+in the opposite order saved 21.603 ± 0.019 billion. Checker CPU fell
+in all four pairs, by 0.66, 26.11, 5.73 and 6.67 s. Retain the full
+variation when judging time. At the control's CPU cost per instruction
+this change would close **5.83 ± 0.52%** of the CPU gap. The candidate
+averaged 98.46 ± 9.03 s against 99.38 ± 12.99 s. Its 695.04 ± 13.56
+CPU-s imply **86.88 ± 1.70 s** at full occupancy. Mathlib finished
+last in all twelve runs. Neither change resolves the larger bottleneck.
+
+### Would balancing the workers be enough?
+
+**No.** With binding reuse, the checker occupied 88.41 ± 6.11% of
+the eight logical CPUs. It still needs to remove **30.93 ± 1.33%**
+of its CPU time even if all eight stay busy. Mathlib reached its team
+at 49.55 ± 6.70 s. At the same launch time and cost, giving that team
+all eight CPUs immediately would put its finish at **88.62 ± 7.28 s**.
+These are two limits on the same four runs. Use both when judging an idea.
+
+I traced a separate 98.66 s run of the same optimized image. The
+[phase breakdown](evidence/decision-phases.csv) shows 96.58 CPU-s
+outside the checker. For 36.32 of those CPU-s there were too few
+running or ready threads. The rest includes time when the checker
+could have run. Treating it all as a shortage of jobs overstates what
+a new queue could fix. Across the two hardware threads of each physical
+core, the checker used 162.95, 180.02, 174.39 and 175.31 CPU-s.
+Mathlib's eight workers used 37.8–40.0 CPU-s each. They also spent a
+combined 85.53 thread-seconds ready to run. Those waits can overlap
+each other and other useful work.
+
+In this trace Mathlib started its team at **47.70 s**. Halve the worker
+time under construction, type derivation or comparison, counting each
+sample once. The [resulting budget](evidence/decision-budget.csv)
+gives 54.61 s of total work spread perfectly over eight CPUs, or 66.69 s
+with the observed gaps. But Mathlib alone would still take
+`(313.06 − 281.02 / 2) / 8 = 21.57` s after launch. Its earliest finish
+would be **69.27 s** at that launch time. Even with this hypothetical
+speedup, the team would have to start by **38.43 s**. This is a
+scenario from one trace. It shows why reducing service and advancing
+the last team's release belong in the same experiment.
+
 ## Next experiments, in order
 
 **Choose an idea large enough to matter.** Use the [latest direct
@@ -2044,27 +2213,30 @@ callers. Shared stacks locate related work. They cannot establish how
 much is redundant. Test a change that eliminates complete traversals
 and measure the ordered work in parallel.
 
-1. **Keep sharing when a consumer needs only a judgment.** Test an
-   evaluator that can remember the result of checking an application
-   under its existing source key even when no graph value is needed.
-   [Bypassing the lookup](#did-avoiding-a-value-avoid-the-work) lost
-   sharing. Start with the ordinary key and placement. Separate a
-   verified intrinsic type from a provisional type and a materialized
-   term. Never let a template authorize an original operand. Measure how
-   often the consumer later demands the value and how many additional
-   requests this causes. Check an ill-typed discarded operand, a shared
-   open term, a dependent result and a failed comparison. Exercise the
-   full path through inference, comparison and replay on a large proof.
+1. **Share one result across construction, inference and comparison.**
+   The [judgment experiment](#could-we-remember-a-judgment-without-building-the-value)
+   saved memory on Std but forced later work. Give a checked application
+   a usable value as well as its intrinsic type. Test whether retaining
+   its already checked operands lets conversion consume the same result
+   without visiting the source again. Start from IDs the structural
+   lookup already returned. The [second index](#how-much-of-an-earlier-application-can-we-trust)
+   increased work overall. Keep the ordinary
+   lookup before any [repeated argument checks](#why-did-checking-an-application-while-building-it-do-more-work).
+   Compare identical requests through the last consumer on CSLib, then
+   measure the complete evaluator early on Arena. Check an ill-typed
+   discarded argument, an open term under two binders, a dependent result
+   and a failed comparison. No template may authorize an original operand.
 2. **Start the reader experiment alongside the evaluator.** In the
-   [latest trace](PERFORMANCE-TARGET.md#what-still-stands-between-us-and-a-minute)
-   the four physical cores supplied 171.60–177.35 CPU-s each across
-   their two hardware threads. The shortage of ready work totaled
-   34.29 CPU-s, including 10.81 before the first proof team and 11.62
-   between teams. The Mathlib coordinator alone used 37.62 CPU-s.
-   Separate its running time from delays while ready. Remove one
-   redundant traversal from decoding or scope validation and check the
-   team's release time, the gap to the next team and the final tail.
-   Keep concurrency fixed. Preserve record order, positions and charges.
+   [latest trace](#would-balancing-the-workers-be-enough) the shortage
+   of ready work included 12.06 CPU-s before the first team and 10.72
+   between teams. Mathlib's coordinator used 37.07 CPU-s. Separate its
+   running time from delays while ready. Try releasing an immutable
+   prefix to workers while decoding the rest. The [previous trial](#4-release-useful-work-early-enough)
+   paused decoding and lost private worker state. Keep that state across
+   batches. Compare the same partition with overlap disabled. Measure
+   coordinator cost, team release time, the next gap and the last exit.
+   Invalidate speculative work on rewind. Preserve record order, positions
+   and charges. Then combine with the evaluator and measure the interaction.
 3. **Test memory at the first divergent growth.** Run Std and a large
    export early. Use CSLib for fast iteration, then Mathlib and Arena
    Euler for placement and peak. Compare current admission, a replay of
@@ -2081,7 +2253,7 @@ and measure the ordered work in parallel.
 Stop selecting cache sizes from aggregate hit rates, selecting a schedule
 from first-team utilization or selecting a compiler from one elapsed run.
 Use cheap isolated improvements when they enable a larger design or remove
-verified costs with little complexity. At 699 CPU-s a 1% service reduction
+verified costs with little complexity. At 695 CPU-s a 1% service reduction
 buys about 0.87 s at full occupancy. It cannot carry the next iteration
 alone. Allocate the main implementation effort to removing whole classes
 of evaluator work and the parallel investigation to releasing the largest
@@ -2089,6 +2261,33 @@ proof sooner. Keep measurement and independent validation running in the
 background.
 
 ## Audit trail
+
+* **[Follow-up screens](evidence/decision-screens.csv).** 96 fresh small
+  checks in 12 groups, with 31 distinct candidate images. The 34
+  comparisons include direct contrasts within the same group. The two
+  optimized candidates 1431 and 1438 have four Std pairs each. The rest
+  use two mirrored native O2 blocks. Peak is process high-water RSS.
+  In three scratch builds Cargo reused a test executable. I rebuilt
+  each crate explicitly, checked the source path and individual tests,
+  and verified the timed images against their separate build records.
+  Each image passed 2,044 differential controls. The earlier 1453
+  failed the new targeted test and has no speed estimate.
+* **[Follow-up Arena checks](evidence/decision-arena.csv).** Three
+  foreground and five idle jobs on eight logical CPUs, automatic proof
+  workers, no internal counters. A is the optional graph at `59b2f06`.
+  B changes the reader in 1431 and binding lookup in 1438. Each row
+  identifies the timed executable by SHA-256. Memory is the sampled
+  combined RSS of concurrent files. Mathlib's launch estimate uses the
+  [thread transition](#what-would-a-minute-require) as before.
+* **[Trace phases](evidence/decision-phases.csv) and [time budget](evidence/decision-budget.csv).**
+  A separate Linux perf capture of 1438B matched all 278 verdicts and
+  charges of 1397. One incomplete exit leaves at most 0.00156 CPU-s
+  unobserved. The two selections partition the same trace by all worker
+  teams or by Mathlib's team alone. Gap measures CPU time outside the
+  checker, shortfall the part with too few runnable threads. The budget
+  keeps the suite and Mathlib rows from Proofiler with the
+  [same union of stacks](#next-experiments-in-order). Suite and team
+  service columns are divided by eight. Individual rows use thread time.
 
 The inventory uses saved report completion times in the stated UTC window
 and the branch history ending at `2744617`. The Intel runner used eight

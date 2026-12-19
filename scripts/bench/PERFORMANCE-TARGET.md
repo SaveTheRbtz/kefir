@@ -59,9 +59,14 @@ constraints overlap. These are scenarios from one trace, assuming fixed
 cost elsewhere and perfect sharing after launch. Remeasure both after
 changing the worker or the reader.
 
-Test whether an application can be checked in its source environment
-without constructing the entire substituted graph. In parallel, remove
-work from the input path that releases Mathlib. The [two-day review](PERFORMANCE-RETROSPECTIVE.md#next-experiments-in-order)
+The [next four pairs](PERFORMANCE-RETROSPECTIVE.md#which-savings-reached-arena)
+tested sharing long binding paths in the graph. That saved 21.603 ±
+0.004 billion instructions. The elapsed difference was −0.92 ± 4.12 s.
+In a [second trace](PERFORMANCE-RETROSPECTIVE.md#would-balancing-the-workers-be-enough)
+with that change, the same scenario required a start by 38.43 s.
+Next, try sharing one checked application across construction, inference
+and comparison, and releasing the first batch while decoding the rest.
+The [two-day review](PERFORMANCE-RETROSPECTIVE.md#next-experiments-in-order)
 explains the controls for both changes.
 
 ## Which changes helped?
