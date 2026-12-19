@@ -155,16 +155,26 @@ impl Contexts {
     #[inline(always)]
     fn address(pair: u64, li: u32) -> usize {
         let folded = (pair.wrapping_mul(0xd6e8_feb8_6659_fd93) >> 32) as u32;
-        (folded ^ li.wrapping_mul(0x85eb_ca6b)) as usize
+        let instance = if li == NONE { 0 } else { li };
+        (folded ^ instance.wrapping_mul(0x85eb_ca6b)) as usize
     }
 
     #[inline(always)]
     fn find(&self, pair: u64, li: u32, address: usize) -> Id {
+        self.probe::<false>(pair, li, address)
+    }
+
+    // A checked template may observe the original syntax of an identity
+    // substitution. Only originals preserve every premise of an application.
+    // The reverse direction would lose arguments discarded by beta or zeta.
+    #[inline(always)]
+    fn probe<const TEMPLATE: bool>(&self, pair: u64, li: u32, address: usize) -> Id {
         if self.rows.is_empty() {
             return NONE;
         }
         let row = self.rows[address & (self.rows.len() - 1)];
-        if row.pair == pair && row.instance == li {
+        if row.pair == pair && (row.instance == li || (TEMPLATE && li == 0 && row.instance == NONE))
+        {
             row.result
         } else {
             NONE
@@ -512,7 +522,11 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
         };
         let pair = u64::from(e.slot()) | (u64::from(capture) << 32);
         let address = Contexts::address(pair, li);
-        let id = self.h.contexts.find(pair, li, address);
+        let id = if SRC {
+            self.h.contexts.find(pair, li, address)
+        } else {
+            self.h.contexts.probe::<true>(pair, li, address)
+        };
         cache_event!(DagContexts, lookup(id != NONE));
         if id != NONE {
             cache_event!(DagSources, lookup(true));
@@ -1015,6 +1029,19 @@ fn context_rows_keep_full_keys_and_handle_zero_across_doubling() {
         assert_eq!(c.find(pair ^ 1, NONE, addr), NONE);
         assert_eq!(c.find(pair ^ (1 << 63), NONE, addr), NONE);
         assert_eq!(c.find(pair, 0, addr), NONE);
+        assert_eq!(Contexts::address(pair, 0), addr);
+        assert_eq!(c.probe::<true>(pair, 0, addr), i as Id);
+        assert_eq!(c.probe::<true>(pair, 1, addr), NONE);
+        assert_eq!(c.probe::<true>(pair ^ 1, 0, addr), NONE);
+        // A substitution can displace an original, never authorize it.
+        let template = ContextRow {
+            pair,
+            instance: 0,
+            result: i as Id,
+        };
+        assert!(c.publish(template, addr, &mut b, &mut reserved).unwrap());
+        assert_eq!(c.find(pair, NONE, addr), NONE);
+        assert_eq!(c.probe::<true>(pair, 0, addr), i as Id);
     }
     drop(c);
     b.release(reserved).unwrap();

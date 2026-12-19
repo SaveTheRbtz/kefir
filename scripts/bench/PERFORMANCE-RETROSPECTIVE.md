@@ -16,10 +16,10 @@ exercised the same mechanism.
 This review covers the 48 hours ending **2026-12-19 09:28 UTC**, through
 `2744617`. The [layout change](#did-the-new-layout-help) and
 [scope reuse](#did-the-first-prediction-hold) were tested separately.
-Together with the graph they averaged **102.49 ± 3.56 s** on Intel.
-At the same CPU cost, perfect occupancy would still take **88.32 ±
-1.13 s**. The next design must remove at least **226.56 ± 9.07
-CPU-seconds** to reach a minute.
+With [one-way sharing](#did-one-way-sharing-repeat), the graph averaged
+**100.50 ± 1.97 s** on Intel. At the same CPU cost, perfect occupancy
+would still take **87.32 ± 0.43 s**. The next design must remove at
+least **218.55 ± 3.47 CPU-seconds** to reach a minute.
 
 [How to run the next experiment](PERFORMANCE.md#choose-the-next-experiment)
 · [Nine independent design decisions](#separate-the-decisions-before-changing-the-code)
@@ -822,7 +822,7 @@ wall +0.50% [−2.64%, +3.75%]. These intervals describe one proof.
 
 ### Which findings survived a full run?
 
-Each [optimized comparison](evidence/value-graph-trials.csv) uses two
+Each [exploratory comparison](evidence/value-graph-trials.csv) uses two
 mirrored blocks. Each included run freshly checked all 278 exports
 and returned 162 acceptances and 116 rejections. These are exploratory
 paired changes with 95% intervals. A is the graph with scope reuse.
@@ -843,25 +843,74 @@ and on the full suite 0.204% [0.201%, 0.208%]. Changing the build and
 then the workload each reduced the effect. The short pilot overstated
 the full instruction saving by a factor of ten.
 
-One-way sharing is the strongest follow-up. Its instruction saving
+One-way sharing was the strongest follow-up. Its instruction saving
 held up across Arena at 1.076% [1.073%, 1.080%]. CPU time fell 1.78%
-[1.16%, 2.39%]. Elapsed time and resident memory are unresolved. Keep
-it for a fresh confirmation against a fixed control. None of these
-three trials changed the shipped evaluator.
+[1.16%, 2.39%]. Elapsed time and resident memory were unresolved.
+I selected this change for a fresh comparison against the same control.
 
 Sharing reduced charged work on all eleven affected exports.
 Peak managed bytes fell on nine and rose on Con Leche by 44,685,812
 bytes (1.48%) and Init by 5,969,556 bytes (0.52%). Charges were
 identical across repeats of each image. They describe allocated capacity
 under the checker budget. The table measures sampled resident memory
-across overlapping processes. Check which allocation grew first before
-predicting the memory effect on a larger proof.
+across overlapping processes.
 
 One attempt at 1170's second block stopped on `tutorial/133_dup_ind_def`.
 The checker reported the expected rejection but `perf stat` exited 0.
 Five direct checks per image all returned the expected code 1. I excluded
 the incomplete attempt and repeated the interrupted block with identical
 validation. The cause of the exit discrepancy is unknown.
+
+### Did one-way sharing repeat?
+
+**Yes for work and CPU service.** [Group 1181](evidence/value-graph-trials.csv)
+repeated the two optimized images from group 1170 in four fresh blocks
+ordered AB, BA, BA, AB. Each run checked all 278 exports with the expected
+162 acceptances and 116 rejections. The intervals below use only the four
+new pairs. Both images also passed the 2,044-case differential suite.
+
+| Intel Arena | Control | Sharing | Paired difference, 95% CI |
+| --- | ---: | ---: | ---: |
+| Elapsed (s) | 103.64 | 100.50 | −3.14 ± 5.07 |
+| CPU (s) | 710.67 | 698.55 | −12.12 ± 8.19 |
+| Instructions (billions) | 1,180.685 | 1,167.980 | −12.705 ± 0.022 |
+| L2 fills (billions) | 28.543 | 27.507 | −1.035 ± 0.254 |
+| Peak RSS (GiB) | 9.53 | 9.39 | −0.14 ± 0.54 |
+
+The instruction saving reached Mathlib (1.046% [1.043%, 1.048%]) and
+CSLib (1.095% [1.093%, 1.098%]). Elapsed time and resident memory are
+still unresolved. Keep the optimization in the optional value graph.
+Only a template with the identity substitution can reuse original syntax.
+Tests exercise both lookup orders, collisions, changed bindings and an
+ill-typed argument discarded inside a lambda.
+
+### How can fewer entries cost more memory?
+
+On Con Leche one worker accounted for a **48,046,204-byte increase** in
+the managed peak. The other seven workers offset part of it. I traced
+the same 3,389 jobs on worker 6 in both builds. The separate diagnostic
+runs matched the optimized builds' work and peak charges.
+
+| Worker 6 | Control | Share original values |
+| --- | ---: | ---: |
+| Graph bytes entering job 31543 | 262,210,608 | 262,210,608 |
+| Graph bytes leaving job 31543 | 295,765,040 | 262,210,608 |
+| Spill entries entering job 31580 | 0 | 1,551,960 |
+| New entries in job 31580 | 479,592 | 465,192 |
+| Spill entries added over all jobs | 2,052,076 | 2,017,152 |
+
+The control grew its node index by 32 MiB. It discarded the graph
+before the next job. Sharing avoided that growth and kept the graph
+for 18 more jobs. In job 31580 the 20,905th new entry took the retained
+spill table past its 1,572,864-entry threshold. Doubling to 4,194,304
+slots added 40 MiB. The worker then discarded the graph.
+
+Only 3,365 of the sharing build's 2,017,152 spill entries received a
+hit from a later job. This table protects a single check from repeated
+collisions. Test ending its lifetime at each declaration while keeping
+the reusable values. Measure how much extra work the lost hits cost.
+For memory regressions, compare the two executions at the **first
+different retention decision** as well as at their respective peaks.
 
 ### Which side of the reader was waiting?
 
@@ -890,15 +939,23 @@ Both retained captures matched a full run of their own executable.
 
 ## Next experiments, in order
 
-**Choose an idea large enough to matter.** The [four current graph
-runs](evidence/value-scope-arena.csv) imply a required service reduction
-of **32.1 ± 0.9%** at full occupancy, or **41.4 ± 2.1%** if each run
+**Choose an idea large enough to matter.** The [four sharing runs in
+1181B](evidence/value-graph-trials.csv) imply a required service reduction
+of **31.3 ± 0.3%** at full occupancy, or **40.3 ± 1.2%** if each run
 keeps its observed occupancy. Mathlib and CSLib consumed an estimated
-478.5 ± 4.4 CPU-s. If a design helps only those two proofs, it must cut
-their combined CPU time by **47.3 ± 1.6%** even at full occupancy.
+472.7 ± 2.9 CPU-s. If a design helps only those two proofs, it must cut
+their combined CPU time by **46.2 ± 0.5%** even at full occupancy.
 Compute each ratio per run. These are alternative scenarios using the
 same work. Faster cores, a change in SMT efficiency or a different last
 finisher require a new estimate.
+
+One separate Proofiler capture of the sharing build found 77.67 CPU-s
+with too few ready threads. Of these, 37.90 came before the first worker
+and 25.17 between CSLib's team and Mathlib's first worker at 31.32 s.
+The four physical cores supplied 172.00–174.38 CPU-s each across their
+two logical CPUs. Two uncertain exits left at most 0.0021 CPU-s unobserved.
+Check the ordered input path before changing worker placement. Repeat
+this attribution after a major change to the graph or input pipeline.
 
 1. **Identify the work before constructing the value.** On Mathlib and
    CSLib, count distinct source, capture and substitution combinations
@@ -938,8 +995,8 @@ finisher require a new estimate.
 Stop selecting cache sizes from aggregate hit rates, selecting a schedule
 from first-team utilization or selecting a compiler from one elapsed run.
 Use cheap isolated improvements when they enable a larger design or remove
-verified costs with little complexity. At 707 CPU-s a 1% service reduction
-buys about 0.88 s at full occupancy. It cannot carry the next iteration
+verified costs with little complexity. At 699 CPU-s a 1% service reduction
+buys about 0.87 s at full occupancy. It cannot carry the next iteration
 alone. Allocate the main implementation effort to removing whole classes
 of evaluator work and the parallel investigation to releasing the largest
 proof sooner. Keep measurement and independent validation running in the

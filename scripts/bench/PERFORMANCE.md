@@ -20,7 +20,9 @@ the proposed mechanism works. Use the suite to decide what to ship.
    and isolate the contributions afterwards. When two edits affect the
    same requests or memory, measure neither, each alone and both together.
    [Estimate their interaction within each block](PERFORMANCE-RETROSPECTIVE.md#do-independent-choices-save-independent-amounts-of-work)
-   before crediting both savings.
+   before crediting both savings. For a peak increase, align the same
+   worker's jobs and compare what each job inherited with what it added.
+   [Saving an allocation can keep a graph alive until a larger one](PERFORMANCE-RETROSPECTIVE.md#how-can-fewer-entries-cost-more-memory).
 3. **Separate build effects from proof effects.** Use the quick build to
    locate the first changed request. Before refining the design, rerun that
    input on the optimized control and candidate. Match source, features

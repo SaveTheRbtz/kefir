@@ -503,6 +503,8 @@ fn original_judgments_require_every_operand_even_with_cached_results() {
     let bad_app = push(App(ignore, ty));
     let bad_let = push(Let(n, ty, ty, prop, false));
     let bad_lam = push(Lambda(n, ty, bad_let, Explicit));
+    let under_lambda = push(App(bad_lam, prop));
+    let spilled = push(App(ignore, ty));
     let good_let = push(Let(n, ty, prop, var, false));
     // In a context with h : Prop, let p : ((fun _ : Type => Prop) Prop)
     // := h; p. The annotation reduces to Prop but is a distinct term.
@@ -530,6 +532,15 @@ fn original_judgments_require_every_operand_even_with_cached_results() {
         let h = d.fresh(p).unwrap();
         let env = d.push(0, h).unwrap();
         let exact = d.eval(alias, 0, NONE).unwrap();
+        // The identity instance may receive an unreduced original.
+        assert_eq!(d.eval(alias, 0, 0).unwrap(), exact);
+        assert_eq!(d.whnf(exact).unwrap(), p);
+        let first = d.eval(annotated, env, NONE).unwrap();
+        assert_eq!(d.eval(annotated, env, 0).unwrap(), first);
+        let other = d.fresh(p).unwrap();
+        let outer = d.push(0, other).unwrap();
+        let changed = d.eval(annotated, outer, 0).unwrap();
+        assert_eq!(d.whnf(changed).unwrap(), other);
         let t = d.eval(annotated, env, NONE).unwrap();
         assert_ne!(exact, p);
         assert_eq!(d.known(t).unwrap(), exact);
@@ -549,6 +560,7 @@ fn original_judgments_require_every_operand_even_with_cached_results() {
     assert_eq!(mark, d.next_local);
     assert_eq!(d.k.depth, 0);
     let pi = d.eval(family, 0, NONE).unwrap();
+    assert_eq!(d.eval(family, 0, 0).unwrap(), pi);
     let lam = d.eval(term, 0, NONE).unwrap();
     d.infer(pi).unwrap();
     let intrinsic = d.known(lam).unwrap();
@@ -580,6 +592,22 @@ fn original_judgments_require_every_operand_even_with_cached_results() {
         assert_eq!(d.eval(e, 0, 0).unwrap(), p);
         assert_ne!(d.eval(e, 0, NONE).unwrap(), p);
     }
+    let original = d.eval(bad_lam, 0, NONE).unwrap();
+    assert_eq!(d.eval(bad_lam, 0, 0).unwrap(), original);
+    let through_template = d.eval(under_lambda, 0, 0).unwrap();
+    assert!(matches!(d.node(through_template), Node::Let(..)));
+    let bad = d.eval(under_lambda, 0, NONE).unwrap();
+    for _ in 0..2 {
+        assert!(matches!(d.infer(bad), Err(KErr::Unsupported)));
+        assert_eq!(d.info(bad).ty(), NONE);
+    }
+    let conflicts = d.conflict_work;
+    d.conflict_work = CONTEXTS as u64;
+    assert_eq!(d.eval(spilled, 0, 0).unwrap(), p);
+    let unverified = d.eval(spilled, 0, NONE).unwrap();
+    assert_ne!(unverified, p);
+    assert!(matches!(d.infer(unverified), Err(KErr::Unsupported)));
+    d.conflict_work = conflicts;
     let mark = d.next_local;
     for e in [bad_app, bad_let, bad_lam] {
         let bad = d.eval(e, 0, NONE).unwrap();
