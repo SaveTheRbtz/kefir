@@ -668,6 +668,12 @@ fn only_incomplete_search_can_retry_a_missed_type_equation() {
             map_put(d.k.b, &mut d.scratch_bytes, &mut d.misses, (prop, proxy), 1).unwrap();
         };
         let depth = (d.k.depth, d.next_local);
+        // A recursive lookup can still need this entry after an equation
+        // retry. Clearing misses must leave its storage charged.
+        let key = ExprId::from_stored_original(1);
+        d.save(key, 0, NONE, prop).unwrap();
+        let live = d.k.b.snapshot().live_capacity_bytes;
+        let graph = d.reserved;
         seed(d);
         let start = d.k.steps;
         assert!(matches!(
@@ -690,12 +696,19 @@ fn only_incomplete_search_can_retry_a_missed_type_equation() {
         assert!(!d.finishing);
         assert!(d.h.equal_pairs[0].is_empty());
         assert_eq!(d.scratch_bytes, 0);
+        assert_eq!(d.k.b.snapshot().live_capacity_bytes, live);
+        assert_eq!(d.cached(key, 0, NONE), Some(prop));
 
         seed(d);
         d.require_type_equal(prop, proxy).unwrap();
         assert_eq!(d.scratch_bytes, 0);
         assert!(d.misses.is_empty());
         assert!(d.h.equal_pairs[0].contains_key(&(prop, proxy)));
+        assert_eq!(
+            d.k.b.snapshot().live_capacity_bytes,
+            live + (d.reserved - graph)
+        );
+        assert_eq!(d.cached(key, 0, NONE), Some(prop));
         assert_eq!(d.info(proxy).ty(), NONE);
         assert!(matches!(
             d.require_type_equal(prop, ty),

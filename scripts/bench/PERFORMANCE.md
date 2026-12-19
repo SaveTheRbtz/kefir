@@ -23,6 +23,10 @@ the proposed mechanism works. Use the suite to decide what to ship.
    before crediting both savings. For a peak increase, align the same
    worker's jobs and compare what each job inherited with what it added.
    [Saving an allocation can keep a graph alive until a larger one](PERFORMANCE-RETROSPECTIVE.md#how-can-fewer-entries-cost-more-memory).
+   Test this by [restoring just the earlier discard decisions](PERFORMANCE-RETROSPECTIVE.md#did-the-smaller-table-cause-the-higher-peak)
+   in a diagnostic run. Keep charges active and check the unaffected
+   workers. Choose the deployment policy using only information available
+   at the time of the decision.
 3. **Separate build effects from proof effects.** Use the quick build to
    locate the first changed request. Before refining the design, rerun that
    input on the optimized control and candidate. Match source, features
@@ -30,7 +34,11 @@ the proposed mechanism works. Use the suite to decide what to ship.
    most of one apparent saving](PERFORMANCE-RETROSPECTIVE.md#what-changed-between-the-quick-build-and-deployment).
    Then keep the optimized images fixed and change the proof. Choose one
    that crosses the relevant graph, scheduling or memory boundary. Check
-   admissions and retries separately from verdicts.
+   admissions and retries separately from verdicts. For a lifetime change,
+   [check a live entry across a retry](PERFORMANCE-RETROSPECTIVE.md#can-a-correct-report-hide-a-lifetime-bug)
+   before spending time on full runs. Reconcile its charge at the point of
+   release. A proof can finish with the expected verdict, total work and
+   peak even if the checker temporarily stopped charging live memory.
 4. **Compare the exact deployment builds.** Keep profiling out of timing.
    [Separate selection from confirmation](PERFORMANCE-RETROSPECTIVE.md#how-much-depends-on-choosing-the-best-result-after-the-search).
    Freeze the candidate, control, primary metric and repeat count. Use

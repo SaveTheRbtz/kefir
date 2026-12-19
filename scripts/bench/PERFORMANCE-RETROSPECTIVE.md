@@ -24,6 +24,7 @@ least **218.55 ± 3.47 CPU-seconds** to reach a minute.
 [How to run the next experiment](PERFORMANCE.md#choose-the-next-experiment)
 · [Nine independent design decisions](#separate-the-decisions-before-changing-the-code)
 · [Follow-up experiments](#what-happened-when-we-tried-the-next-designs)
+· [A controlled replay of a memory regression](#did-the-smaller-table-cause-the-higher-peak)
 · [Priorities](#next-experiments-in-order)
 · [All full-suite comparisons](evidence/retrospective-effects.csv)
 · [Run data](evidence/retrospective-runs.csv)
@@ -771,6 +772,31 @@ matched the optimized control on each input. The bookkeeping vector
 headers added 192 managed bytes at peak. The separate diagnostic
 payload and scans exclude these runs from speed and memory comparisons.
 
+### What did the next implementation attempts teach us?
+
+I tried 21 more [quick comparisons](evidence/retrospective-followup.csv)
+in two mirrored blocks each. These use the incremental O2 build. Read
+the intervals as repeat variation on these inputs. The hypotheses have
+different failure modes.
+
+* **Demand.** Delaying typed application operands in new, uninterned rows
+  (1192) added 13.60% CPU time [10.15%, 17.16%] on Std. Restricting the
+  delay to nonneutral applications (1193) still added 2.70% L2 fills
+  [2.01%, 3.40%]. Delaying a whole nonneutral call (1209) saved 1.25%
+  instructions [1.25%, 1.26%], with CPU unresolved. Skipping unused
+  bindings (1190–91) and keeping arguments in a span (1205–06) saved
+  at most 0.06% instructions on Std. Before allocating a suspension,
+  test whether its consumer can keep using the original source range.
+* **Reuse.** Remembering how to construct a template application (1195)
+  saved 2.64% instructions [2.58%, 2.70%] on Std. On CSLib it added
+  0.27% instructions [0.26%, 0.27%] and 2.41% CPU time [0.43%, 4.42%].
+  Check the same mechanism on the second input before tuning admission.
+* **Layout.** The five-byte index with a word-parallel lookup (1185)
+  saved 8.36% L2 fills [0.58%, 15.53%] on Std at a cost of 7.81% more
+  instructions [7.80%, 7.82%]. CPU changed +5.63% [−6.71%, +19.60%].
+  The extra unpacking work is measurable. Lower traffic alone cannot
+  justify it.
+
 ### What changed between the quick build and deployment?
 
 One proposed shortcut (1160) remembered a successful application of a
@@ -794,6 +820,22 @@ Instruction savings shrank from **2.114% [2.110%, 2.118%] to
 on the very same proof. The comparison cannot identify which compiler
 option mattered. CPU and elapsed effects remain unresolved. Repeat this
 check before tuning the representation of a promising shortcut.
+
+**It can also reverse the decision.** A second experiment used the
+source expression number to look up a closed result or a bound variable's
+index before reading the syntax row. Each graph with a full context table
+needed another 2 MiB. The two builds of each arm had matching sources and
+checker reports, including charges. These are separate paired estimates
+from [groups column1203 and local1211](evidence/retrospective-followup.csv).
+
+| Change in instructions | Quick build, two pairs | Optimized build, four pairs |
+| --- | ---: | ---: |
+| Std | −3.222% [−3.236, −3.209] | −0.357% [−0.358, −0.356] |
+| CSLib | −2.794% [−2.800, −2.787] | +0.538% [0.538, 0.539] |
+
+On optimized CSLib, CPU changed −0.26% [−1.58%, +1.09%] and elapsed
+time −1.75% [−9.13%, +6.23%]. The instruction reversal is clear.
+The timing effect remains unresolved. I left the extra table out.
 
 ### Can templates and original expressions share a result?
 
@@ -907,10 +949,86 @@ slots added 40 MiB. The worker then discarded the graph.
 
 Only 3,365 of the sharing build's 2,017,152 spill entries received a
 hit from a later job. This table protects a single check from repeated
-collisions. Test ending its lifetime at each declaration while keeping
-the reusable values. Measure how much extra work the lost hits cost.
-For memory regressions, compare the two executions at the **first
-different retention decision** as well as at their respective peaks.
+collisions. I tried ending its lifetime at each declaration while keeping
+the reusable values. That exposed two separate problems.
+
+### Can a correct report hide a lifetime bug?
+
+**Yes.** The first prototype charged the table to the same owner as
+failed equations. On retry it emptied the equation cache and released
+both charges. The still-live table could continue to grow. A diagnostic
+assertion failed inside a worker. [The join](../../src/check/environment/frozen.rs)
+and [serial retry](../../src/run.rs) recovered the expected acceptance.
+The missing worker reports and different resource totals exposed the
+change in execution. I discarded that recording and stopped timing
+the prototype.
+
+An observer that logged the releases without interrupting the worker
+found 113 premature releases in 73 CSLib declarations, with up to 20 MiB
+unaccounted for in a single worker. Giving the table its own charge
+fixed this. Both versions still reported exactly 7,283,352,180 work
+units and 4,553,116,252 peak managed bytes. Neither total tests the
+budget between peaks.
+
+The [regression test](../../src/check/environment/kernel/dag/typing.rs)
+keeps a spill entry live across an interrupted retry and a successful one.
+It caught a 320-byte shortfall on the broken prototype and passed on
+the corrected version and the branch. For changes to storage ownership,
+test the charge **at the boundary where one owner finishes**. Require
+every diagnostic worker to report a result and check its executable's
+own reference totals before interpreting the profile.
+
+### Did the smaller table cause the higher peak?
+
+**Keeping two graphs longer did.** On CSLib the corrected experiment
+saved 80 MiB of spill storage at the eight workers' respective peaks.
+Yet workers 0 and 2 each grew a node array from 128 to 256 MiB. Their
+graphs held 4,194,603 and 4,194,544 rows when discarded, just 299 and
+240 past the doubling boundary. The other six worker peaks fell.
+
+I replayed the experiment with a single intervention. Workers 0 and 2
+discarded their graphs after the same jobs as the control, 342798 and
+284814. All actual allocations still counted against the same budget.
+No proof result was reused between runs.
+
+| [CSLib diagnostics](evidence/value-graph-retention.csv) | Managed peak (bytes) | Change from A (MiB) | Charged work |
+| --- | ---: | ---: | ---: |
+| A. Retain the spill table with the graph | 4,424,214,820 | — | 7,289,464,362 |
+| B. Drop the table after each declaration | 4,553,116,252 | +122.93 | 7,283,352,180 |
+| C. B with two earlier graph discards | 4,297,437,808 | −120.90 | 7,281,823,236 |
+
+Both doublings disappeared. Work fell by 4,160,689 units on worker 0
+and rose by 2,631,745 on worker 2. The other six workers matched B in
+every recorded field specific to the worker. These are exact counts
+from one check per condition. The coordinator charge plus the sum of
+the individual worker peaks reconciles to the managed peak in each
+case. The peaks can occur at different times. This diagnostic measures
+neither simultaneous RSS nor speed.
+
+Why did B keep the graphs? At the original discard points the estimated
+footprints in A exceeded the 512 MiB retention quota by 21.82 and
+21.14 MiB. Removing the spill table brought those excesses down to
+1.82 and 1.14 MiB. The [retention policy](../../src/check/environment/kernel/retention.rs)
+could now meet the quota by discarding construction indexes alone.
+The row counts at those jobs were identical in A and C.
+
+The two jobs were chosen after observing the regression. Keep the
+replay as a causal test. A deployable policy has to decide from the
+state **before** the next job. Compare how much useful work the retained
+graph can save with the next allocation it can trigger, then test on
+different proofs. A smaller allocation alone can move a worker closer
+to a much larger one.
+
+**Decision.** Keep A. With optimized builds, B reduced Con Leche's
+peak RSS by 8.04% [4.80%, 11.16%] in [four local pairs](evidence/retrospective-followup.csv)
+(local1214). One control overlapped an input hash check and remains
+in the sample. In [two full Arena pairs](evidence/value-graph-trials.csv)
+(1214, AB then BA), managed peaks fell on 39 inputs but rose on Mathlib
+(4.18%), CSLib (2.91%) and Arena Euler (1.69%). These charges repeated
+exactly. Total instructions fell 0.235% [0.232%, 0.238%]. The intervals
+for elapsed time (+2.89% [−11.72%, +19.91%]) and peak RSS (+4.56%
+[−10.79%, +22.55%]) include improvements and regressions. Resolve the
+known growth on large proofs before spending more time on confirmation.
 
 ### Which side of the reader was waiting?
 
@@ -957,12 +1075,38 @@ two logical CPUs. Two uncertain exits left at most 0.0021 CPU-s unobserved.
 Check the ordered input path before changing worker placement. Repeat
 this attribution after a major change to the graph or input pipeline.
 
+**How broad must a rewrite be?** In that 99.26 s capture, Proofiler
+recorded 603.21 worker CPU-s. Weight each worker's service by its own
+sample fractions. In `eval_new` itself I found 189.39 CPU-s, rising to
+351.36 CPU-s with its callees. Even halving the latter leaves **64.66 s**
+at full occupancy. Adding the inclusive costs of construction, type
+derivation and equality would give 1,040.91 CPU-s, well beyond all
+worker time. The same checks often visit all three on one stack.
+
+| Worker CPU-s with a visible caller or current instruction | Before sharing | With sharing |
+| --- | ---: | ---: |
+| Construction, `::eval_new` | 366.08 | 351.36 |
+| Type derivation, `::derive_miss` | 452.60 | 441.70 |
+| Comparison, `::equal` | 252.83 | 247.85 |
+| At least two of the three | 414.91 | 402.40 |
+| Any of the three, counted once | 542.25 | 527.79 |
+
+Halving the union leaves **53.64 s** at full occupancy or **66.27 s**
+with the sharing run's gaps. The [Proofiler budget calculation](https://github.com/SaveTheRbtz/kefir-proofiler/blob/de59144/budget.py)
+uses `--bound-exits --target 60 --factor 2 --under ::eval_new ::derive_miss ::equal`.
+This assumes fixed cost elsewhere and no new overhead. The 43,419 and
+42,462 worker samples come from one run per build and depend on visible
+callers. Shared stacks locate related work. They cannot establish how
+much is redundant. Test a change that eliminates complete traversals
+and measure the ordered work in parallel.
+
 1. **Identify the work before constructing the value.** On Mathlib and
    CSLib, count distinct source, capture and substitution combinations
    per verified result. Separate hits that avoid the entire subtree from
    those that avoid only its root. Measure how many visits have no later
-   consumer. Keep failed attempts and local retries in the cost. Saving
-   every cycle attributed to `eval_new` alone would miss the target.
+   consumer. Keep failed attempts and local retries in the cost. Removing
+   even all 189.39 CPU-s exclusive to `eval_new` in the trace would
+   leave more than the 480 CPU-s available in a minute.
 2. **Make construction conditional on the consumer.** Start with typed
    substitutions. Try leaving an argument as a source expression in
    its existing environment until the consumer asks for a value. This
