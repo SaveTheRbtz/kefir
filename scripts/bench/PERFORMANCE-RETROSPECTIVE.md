@@ -25,6 +25,8 @@ least **218.55 ± 3.47 CPU-seconds** to reach a minute.
 · [Nine independent design decisions](#separate-the-decisions-before-changing-the-code)
 · [Follow-up experiments](#what-happened-when-we-tried-the-next-designs)
 · [A controlled replay of a memory regression](#did-the-smaller-table-cause-the-higher-peak)
+· [How one proof can reverse a result](#can-one-proof-reverse-the-conclusion)
+· [Reusing whole application trees](#did-sharing-a-whole-application-tree-pay)
 · [Priorities](#next-experiments-in-order)
 · [All full-suite comparisons](evidence/retrospective-effects.csv)
 · [Run data](evidence/retrospective-runs.csv)
@@ -416,6 +418,36 @@ the reversal. Keep the results separate. Also keep a targeted test for
 outliers. On 928B Con Leche alone added 134.50 ± 0.01 billion instructions,
 almost as much as Mathlib's 143.59 billion. Neither input size nor a low
 median prediction error protects against every regression.
+
+### Can one proof reverse the conclusion?
+
+**Yes, in 7 of 57 comparisons.** Five instruction savings became increases
+when one export was omitted. Two increases became savings. Con Leche could
+reverse five results, including one where Mathlib, CSLib, Euler and Std
+all favored the change. Choosing tests by size alone missed this risk.
+
+| Change | All 278 | One export | Other 277 |
+| --- | ---: | ---: | ---: |
+| Contiguous arguments, 752B | +5.06 ± 0.02 | Con Leche +7.147 ± 0.004 | −2.09 ± 0.02 |
+| Bypass evaluation on typed bindings, 196C | −0.72 ± 0.02 | Con Leche −0.891 ± 0.002 | +0.17 ± 0.02 |
+| Conditional placement, 504B | −15.39 ± 0.01 | Cedar −6.371 ± 0.002 | −9.02 ± 0.01 |
+| Whole-proof graph, 1041B | −142.93 ± 0.01 | Mathlib −68.490 ± 0.007 | −74.44 ± 0.01 |
+
+Changes are billions of user instructions, candidate minus control, with
+nominal paired 95% intervals. For each comparison sum the changes inside
+each block, then recompute after omitting each export in turn. Count
+strict sign reversals of the mean. The [results](evidence/retrospective-influence.csv)
+include the largest absolute contribution and every reversal. There were
+16 reversals because several exports could independently change the same
+conclusion. These are overlapping views of existing runs. The intervals
+describe repeat variation and omit the effect of searching across proofs.
+
+Keep every proof in the timed result. Use a reversal to pick the next
+trace. For 752B, start with Con Leche and a proof that saved work. For
+1041B, even the largest contributor left a substantial saving elsewhere.
+Use the same check on CPU service before explaining a wall-time change.
+
+### How should we run the next comparison?
 
 **Fix trial order before adding repetitions.** The short four-build script
 used `ABDC / CDAB` in 124 reports. B always followed A. All 372 candidate
@@ -1054,6 +1086,54 @@ For C, identify the separate reader by spawn order on files of at least
 service and exclude it from the first proof team. A first capture failed
 a comparison against an older build's accounting and was discarded.
 Both retained captures matched a full run of their own executable.
+
+### Did sharing a whole application tree pay?
+
+Different source expressions can produce the same nested application
+after substitution. Experiment 1240 compiled small typed applications
+into at most 13 words of constants, variable reads and calls. Each worker
+could reuse a result when every resolved argument, head and call boundary
+matched. Original proof terms still required every premise. Two tables
+of 4,096 entries each cost 512 KiB per graph once activated.
+
+| [One diagnostic run](evidence/tree-reuse-counts.csv) | Nested lookups | Hits | Hits with different source or bindings |
+| --- | ---: | ---: | ---: |
+| Std | 1,117,294 | 124,009 (11.1%) | 122,372 |
+| CSLib | 7,007,085 | 2,021,902 (28.9%) | 1,992,108 |
+
+Nearly every hit crossed a source or environment ID. This establishes
+reuse. It leaves out the cost of compiling the tree, gathering inputs
+and looking up misses. It also counts a repeated subtree even if the
+ordinary evaluator could already reuse an inner application.
+
+**Keep the existing evaluator.** Against the graph at `3388f6c`, the
+prototype added 4.718% [4.715%, 4.721%] instructions in [four standalone
+Std pairs](evidence/tree-reuse-std.csv). In [two complete Arena pairs](evidence/tree-reuse-arena.csv)
+it added work both on the proofs used to investigate sharing and outside
+that pair. Mathlib alone added 55.38 ± 0.02 billion instructions.
+
+| Within each full run | Extra instructions (billions) | Extra checker CPU (s) |
+| --- | ---: | ---: |
+| Std and CSLib | +19.974 ± 0.012 | +9.27 ± 7.70 |
+| Other 276 | +68.719 ± 0.010 | +28.94 ± 9.70 |
+| All 278 | +88.694 ± 0.022 | +38.21 ± 2.00 |
+
+Each run returned 162 acceptances and 116 rejections. Both optimized
+builds passed 2,044 controls. Use A for the control and B for the
+prototype, in orders AB then BA. The timed builds used native O3,
+separate synthetic PGO and fat LTO without internal observers.
+`task-clock` sums CPU time across checker threads. Child CPU includes
+the profiler wrappers. The remaining group excludes Std and CSLib.
+The intervals use paired differences. With two pairs, they measure very
+little of the possible variation. The elapsed change from 103.55 to
+108.28 seconds was **+4.73 ± 21.62 s**. Peak RSS changed from 9.37 to
+9.71 GiB, **+3.7% [−4.0%, +11.9%]**. Both effects remain uncertain.
+
+The trial changes compilation, input gathering and reuse together. It
+cannot tell which part cost the most. Before building another compiled
+representation, count the ordinary subtrees a hit would actually skip
+after existing lookups. Include compilation work on rejected shapes.
+Give priority to removing the demand for an entire argument.
 
 ## Next experiments, in order
 

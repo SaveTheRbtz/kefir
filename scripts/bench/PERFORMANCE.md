@@ -52,8 +52,13 @@ the proposed mechanism works. Use the suite to decide what to ship.
    limits throughout.
 5. **Reconcile the seconds.** Use [paired accounting](README.md#timing-variation)
    and Proofiler to separate work, service cost and time outside the CPU floor.
-   Retest a surprising sign on the affected workload. Start the next design
-   from the new distribution of costs.
+   Record `task-clock` with the hardware events. Compare the proofs that
+   motivated the design with the remaining exports using `variation.py
+   --case`. Check `suite.case_reversals` before calling the gain broad.
+   [A single proof changed the direction in seven comparisons](PERFORMANCE-RETROSPECTIVE.md#can-one-proof-reverse-the-conclusion).
+   Trace both sides of a reversal. Look for the first difference in
+   requests, graph growth or retries. Keep the full result as the decision
+   metric and test the explanation on a fresh workload.
 
 ## Run one investigation
 
