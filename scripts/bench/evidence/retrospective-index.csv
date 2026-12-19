@@ -111,3 +111,14 @@ experiment,axis,change
 1502,demand,Enter a signature at its result for provisional type requests
 1505,layout,Store small environment keys exactly in index tags
 1506,layout,Store small variable sort and constant keys exactly in index tags
+1511,layout,Read compact expression rows in order to compute universe coverage
+1512,layout,Scan in order and cover up to 31 universe names in the same 16 bits
+1514,reuse,Bypass source lookups for private argument applications
+1517,demand,Evaluate private nested arguments in the parent operand buffer
+1518,primitive,Reuse loaded expression descriptors in construction and reduction
+1520,demand,Compare a pending domain before constructing its application
+1521,demand,Force domain construction after checking for an exact match
+1523,reuse,Reset the stack at each argument check and admit longer substitution programs
+1524,reuse,Share repeated calls inside a substitution with local registers
+1529,combined,Combine descriptor reuse and per-domain stack reuse
+1531,codegen,Inline operand reads and application construction in the wider compiler

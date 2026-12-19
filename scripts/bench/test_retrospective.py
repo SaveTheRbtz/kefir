@@ -1,9 +1,20 @@
 import unittest
 
-from retrospective import at_control_rate, build_transfer, experiments, followup_pairs, followups, matches, review
+from retrospective import (at_control_rate, build_transfer, complete_review, deadline, experiments,
+                           followup_pairs, followups, matches, review)
 
 
 class RetrospectiveTests(unittest.TestCase):
+    def test_speeding_up_the_last_phase_relaxes_both_bounds_once(self):
+        # Removing 160 CPU-s leaves 20 CPU-s to find elsewhere. At second
+        # 48 there also isn't time to run the remaining 160 CPU-s on 8 CPUs.
+        self.assertEqual(deadline(660, 48, 320, 2), (20, 8, 68))
+        self.assertEqual(deadline(660, 32, 320, 2), (20, -8, 62.5))
+        self.assertEqual(deadline(660, 48, 320, 1), (180, 28, 88))
+        for factor in (0, float("inf"), float("nan")):
+            with self.assertRaises(ValueError):
+                deadline(660, 48, 320, factor)
+
     def test_build_transfer_requires_the_same_proof_sources_and_report(self):
         def trial(group, recipe, value):
             return [dict(group=group, recipe=recipe, contrast="AB", order=order, block=i,
@@ -37,6 +48,10 @@ class RetrospectiveTests(unittest.TestCase):
         rows = list(matches(["1195", "application"]))
         self.assertEqual({row[3].split()[0] for row in rows if row[0] == "1195"}, {"std", "cslib"})
         self.assertEqual([(r[0], r[4]) for r in matches(["arena", "1487E"])], [("1487E", 4)])
+        # Comparing the same executable with its extended compiler isolates
+        # code generation. Comparing with the control also changes the algorithm.
+        self.assertEqual({(r[1], r[3].split()[-1]) for r in matches(["1531", "cslib"])},
+                         {("combined", "1489→1531"), ("codegen", "1523→1531")})
         self.assertEqual(list(matches(["unknown probe"])), [])
 
     def test_early_screens_follow_images_instead_of_arm_letters(self):
@@ -61,12 +76,16 @@ class RetrospectiveTests(unittest.TestCase):
     def test_followups_are_separate_from_the_original_review(self):
         axes, pairs = followups()
         keys = [x["key"] for blocks in pairs.values() for pair in blocks for x in pair]
-        self.assertEqual((len(pairs), len(keys), len(set(keys))), (9, 44, 40))
+        self.assertEqual((len(pairs), len(keys), len(set(keys))), (12, 56, 50))
         self.assertEqual(len(pairs["1487E"]), 4)
         self.assertTrue(set(experiments()[1]).isdisjoint(pairs))
         results = {row["name"]: row for row in review(axes, pairs)}
         self.assertEqual(results["1487E"]["fixed"][0.1], "short")
         self.assertEqual(results["1487E"]["cpu_margin"], "clear")
+        all_axes, all_pairs = complete_review()
+        self.assertEqual(len(all_axes), len(all_pairs))
+        runs = {x["key"] for blocks in all_pairs.values() for pair in blocks for x in pair}
+        self.assertEqual(len(runs), 500 + len(set(keys)))
 
     def test_price_instructions_within_each_pair(self):
         # Both runs save 100 CPU-s at their own control rate, even

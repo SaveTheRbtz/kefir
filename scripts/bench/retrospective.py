@@ -4,14 +4,14 @@
 import argparse
 from collections import Counter, defaultdict
 import csv
-from math import fsum, isclose
+from math import fsum, isclose, isfinite
 from pathlib import Path
 
-from variation import estimate, summarize_change, target_margin
+from variation import estimate, sample, summarize_change, target_margin
 
 SHARES = (0.01, 0.05, 0.1)
 SCREENS = ("retrospective-recheck", "consumer-demand-std", "decision-screens",
-           "substitution-screens", "lookup-screens")
+           "substitution-screens", "lookup-screens", "operand-screens")
 
 
 def evidence(name):
@@ -110,7 +110,8 @@ def followup_pairs(rows):
 
 def followups():
     def rows():
-        for source in ("consumer-demand-arena", "decision-arena", "substitution-arena", "lookup-arena"):
+        for source in ("consumer-demand-arena", "decision-arena", "substitution-arena",
+                       "lookup-arena", "operand-arena"):
             for row in evidence(source):
                 if source == "consumer-demand-arena":
                     row["experiment"] = "1415"
@@ -119,6 +120,46 @@ def followups():
     pairs = followup_pairs(rows())
     labels = descriptions()
     return {name: label(labels, name)[0] for name in pairs}, pairs
+
+
+def complete_review():
+    """Count the whole search without pooling effects across experiments."""
+    axes, pairs = experiments()
+    later_axes, later = followups()
+    if pairs.keys() & later.keys():
+        raise ValueError("a comparison occurs in both review periods")
+    return axes | later_axes, pairs | later
+
+
+def deadline(cpu, start, post, factor, *, lanes=8, target=60):
+    """Speed up only Mathlib after team launch, keeping all other costs fixed."""
+    if not (all(map(isfinite, (cpu, start, post, factor, lanes, target)))
+            and factor >= 1 and 0 < post <= cpu and start >= 0 and lanes > 0 and target > 0):
+        raise ValueError("invalid workload or speedup")
+    remaining = post / factor
+    work = cpu - post + remaining
+    finish = start + remaining / lanes
+    # One second spent after launch also counts toward total work.
+    # The larger lower bound applies to this run, before averaging runs.
+    return work - lanes * target, finish - target, max(work / lanes, finish)
+
+
+def show_deadlines(factor):
+    print(f"Mathlib after launch at {factor:g}×, Intel 8 CPUs, target 60 s")
+    print("Archive | Trial | Runs | Excess CPU-s | Launch too late (s) | Lower bound (s)")
+    # Only these archives measured the same transition to ten process threads.
+    for source in ("substitution-arena", "lookup-arena", "operand-arena"):
+        trials = defaultdict(list)
+        for row in evidence(source):
+            trials[row["experiment"], row["build"]].append(deadline(
+                float(row["cpu_s"]), float(row["mathlib_pre_s"]),
+                float(row["mathlib_post_s"]), factor))
+        for (trial, image), observations in trials.items():
+            cells = []
+            for values in zip(*observations):
+                mean, _, ci = sample(values)
+                cells.append(f"{mean:.2f} ± {ci[1] - mean:.2f}" if ci else f"{mean:.2f}")
+            print(source, f"{trial} ({image[:8]})", len(observations), *cells, sep=" | ")
 
 
 def measured_comparisons():
@@ -305,10 +346,18 @@ def review(axes, pairs):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--all", action="store_true", help="account for both review periods together")
     mode.add_argument("--followups", action="store_true", help="review the Arena trials after the first 500")
     mode.add_argument("--builds", action="store_true", help="compare quick and optimized builds on matched proofs")
+    mode.add_argument("--budget", type=float, metavar="SPEEDUP",
+                      help="test a Mathlib speedup against CPU and launch constraints")
     mode.add_argument("--find", nargs="+", help="match all terms in named Arena comparisons and smaller tests")
     args = parser.parse_args()
+    if args.budget is not None:
+        if not isfinite(args.budget) or args.budget < 1:
+            parser.error("--budget needs a finite speedup of at least one")
+        show_deadlines(args.budget)
+        return
     if args.builds:
         print("Metric | Quick build | Optimized lower | Higher | Uncertain")
         for metric in ("ins", "cpu", "wall", "peak_kib"):
@@ -321,7 +370,10 @@ def main():
         for row in matches(args.find):
             print(*row, sep=" | ")
         return
-    axes, pairs = followups() if args.followups else experiments()
+    if args.all:
+        axes, pairs = complete_review()
+    else:
+        axes, pairs = followups() if args.followups else experiments()
     results = list(review(axes, pairs))
     times = {x["key"]: x["wall"] for blocks in pairs.values() for pair in blocks for x in pair}
     assert isclose(fsum(times.values()), fsum(r["seconds"] for r in results))
@@ -334,6 +386,8 @@ def main():
             c = Counter(r[metric] for r in rows)
             counts.append(f"{c['lower']} / {c['higher']}")
         print(axis, len(rows), round(fsum(r["seconds"] for r in rows) / 60, 1), *counts, sep=" | ")
+    for outcome in ("lower", "higher"):
+        print("Elapsed", outcome, *(r["name"] for r in results if r["wall"] == outcome))
     for metric in ("cpu_margin", "wall_margin"):
         for outcome in ("clear", "short", "uncertain"):
             rows = [r for r in results if r[metric] == outcome]
