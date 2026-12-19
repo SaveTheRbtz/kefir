@@ -1,0 +1,686 @@
+//! Bidirectional checking of immutable applications. A node's intrinsic type
+//! can be discovered in two ways. Only a completed derivation of the original
+//! term can fill `ty`. Conversion may synthesize a type under an independent
+//! typing premise, but can fill only `known`.
+
+use super::*;
+
+#[derive(Clone, Copy)]
+enum Codomain {
+    Source(Scope),
+    // A synthetic Pi over a lambda body. Instantiation returns the body's
+    // type under substitution, never the body itself.
+    Inferred(Id),
+}
+
+impl Dag<'_, '_, '_, '_> {
+    pub(super) fn declaration(&mut self, request: &Request<'_>, formed: bool) -> R<()> {
+        if self.k.mode != Mode::Safe
+            || self.k.formation.is_some()
+            || self.k.checked_context.is_some()
+            || self.k.quot_types.is_some()
+            || request.safety != Safety::Safe
+            || !matches!(request.kind, Kind::Definition | Kind::Theorem)
+        {
+            return no();
+        }
+        let Some(value) = request.value else {
+            return no();
+        };
+        self.k.steps_by(3 + request.parameters.len() as u64)?;
+        if self.k.params != request.parameters {
+            return no();
+        }
+        for e in [request.ty, value] {
+            if e.slot() as usize >= self.k.expression_end {
+                return no();
+            }
+            let row = self.k.exprs.get(e, self.k.b)?;
+            if row.has_free() || row.loose_range() != 0 {
+                return no();
+            }
+        }
+        // The two roots have the same source context, including the
+        // universe marker. Only a literal pair of binders can share a frame.
+        if let Some(sort) = self.joint(request.ty, value, self.source_root, formed)? {
+            if !formed && request.kind == Kind::Theorem && !self.k.is_zero(sort)? {
+                return no();
+            }
+            return Ok(());
+        }
+        let ty = self.eval(request.ty, 0, NONE)?;
+        // A formation donor in the same all-or-nothing batch has the very
+        // same statement, parameter list and declaration kind. Its premise
+        // includes the theorem's Prop restriction. It says nothing about RHS.
+        if !formed {
+            let tt = self.infer(ty)?;
+            let u = self.sort_of(tt)?;
+            if request.kind == Kind::Theorem && !self.k.is_zero(u)? {
+                return no();
+            }
+        }
+        let rhs = self.eval(value, 0, NONE)?;
+        self.check(rhs, ty)
+    }
+
+    pub(super) fn joint(
+        &mut self,
+        t: ExprId,
+        v: ExprId,
+        env: u32,
+        formed: bool,
+    ) -> R<Option<LevelId>> {
+        let ty = self.k.exprs.get(t, self.k.b)?;
+        let Some((dom, cod)) = ty.pi_operands(self.k.exprs, self.k.b)? else {
+            return Ok(None);
+        };
+        let value = self.k.exprs.get(v, self.k.b)?;
+        let Some((other, body)) = value.lambda_operands(self.k.exprs, self.k.b)? else {
+            return Ok(None);
+        };
+        cache_event!(DagSharedPrefix, lookup(dom == other));
+        if dom != other {
+            return Ok(None);
+        }
+        self.k.enter()?;
+        let mark = self.next_local;
+        let result = (|| {
+            let d = self.eval(dom, env, NONE)?;
+            let u = if formed {
+                LevelId::ZERO
+            } else {
+                let dt = self.infer(d)?;
+                self.sort_of(dt)?
+            };
+            let x = self.fresh(d)?;
+            let inner = self.push(env, x)?;
+            let c = match self.joint(cod, body, inner, formed)? {
+                Some(level) => level,
+                None => {
+                    let expected = self.eval(cod, inner, NONE)?;
+                    let w = if formed {
+                        LevelId::ZERO
+                    } else {
+                        let wt = self.infer(expected)?;
+                        self.sort_of(wt)?
+                    };
+                    let value = self.eval(body, inner, NONE)?;
+                    self.check(value, expected)?;
+                    w
+                }
+            };
+            if formed {
+                Ok(Some(LevelId::ZERO))
+            } else {
+                self.k.imax(u, c).map(Some)
+            }
+        })();
+        self.next_local = mark;
+        self.k.leave();
+        result
+    }
+
+    #[inline]
+    pub(super) fn sort_of(&mut self, ty: Id) -> R<LevelId> {
+        if let Node::Sort(level) = self.node(ty) {
+            return Ok(level);
+        }
+        let w = self.whnf(ty)?;
+        match self.node(w) {
+            Node::Sort(level) => Ok(level),
+            _ => no(),
+        }
+    }
+
+    #[inline]
+    pub(super) fn infer(&mut self, t: Id) -> R<Id> {
+        self.derive::<true>(t, NONE)
+    }
+
+    #[inline]
+    pub(super) fn known(&mut self, t: Id) -> R<Id> {
+        self.derive::<false>(t, NONE)
+    }
+
+    /// The expected type must already be formed, either independently or
+    /// as the domain of a well-typed function applied to a checked prefix.
+    #[inline]
+    pub(super) fn check(&mut self, t: Id, expected: Id) -> R<()> {
+        if expected == NONE {
+            return no();
+        }
+        self.derive::<true>(t, expected).map(|_| ())
+    }
+
+    /// Return the intrinsic type even in checking mode. Expected types never
+    /// populate the type memo. The verified path ignores every known-only hit.
+    #[inline]
+    fn derive<const VERIFY: bool>(&mut self, t: Id, expected: Id) -> R<Id> {
+        debug_assert!(VERIFY || expected == NONE);
+        let info = self.info(t);
+        let ty = if VERIFY { info.ty() } else { info.known() };
+        if ty != NONE {
+            if VERIFY && expected != NONE && ty != expected {
+                self.require_type_equal(ty, expected)?;
+            }
+            return Ok(ty);
+        }
+        self.k.enter()?;
+        let mark = self.next_local;
+        let result = self.derive_miss::<VERIFY>(t, expected);
+        self.next_local = mark;
+        self.k.leave();
+        let ty = result?;
+        if VERIFY {
+            self.info_mut(t).verify(ty);
+        } else {
+            self.info_mut(t).remember(ty);
+        }
+        Ok(ty)
+    }
+
+    #[inline]
+    fn require_type_equal(&mut self, actual: Id, expected: Id) -> R<()> {
+        if actual == expected || self.equal(actual, expected, Compared::Types)? {
+            return Ok(());
+        }
+        // An earlier congruence probe ran out of speculative work.
+        // Retry only the equation that would otherwise replay the declaration.
+        if self.uncertain && !self.finishing {
+            self.finishing = true;
+            drop(std::mem::take(&mut self.misses));
+            self.k.b.release(std::mem::take(&mut self.scratch_bytes))?;
+            let r = self.equal(actual, expected, Compared::Types);
+            self.finishing = false;
+            if r? {
+                return Ok(());
+            }
+        }
+        no()
+    }
+
+    fn derive_miss<const VERIFY: bool>(&mut self, t: Id, expected: Id) -> R<Id> {
+        self.k.b.observe(crate::resource::Event::Inferences, 1);
+        let ty = match self.node(t) {
+            Node::Var(_, domain) => domain,
+            Node::Sort(level) => {
+                let succ = self.k.succ(level)?;
+                self.inferred_sort(succ)?
+            }
+            Node::Const(ci, li) => self.signature_type(ci, li)?,
+            Node::Small(..) => {
+                let Some((nat, _, _)) = self.k.nat_ctors()? else {
+                    return no();
+                };
+                self.mk(Node::Const(nat, 0))?
+            }
+            Node::Lit(e) => self.literal_type(e)?,
+            Node::App(f, args) => self.applied_type::<VERIFY>(f, args)?,
+            Node::Pi(domain, scope) => {
+                let dt = self.derive::<VERIFY>(domain, NONE)?;
+                let u = self.sort_of(dt)?;
+                let x = self.fresh(domain)?;
+                let body = self.body(scope, x)?;
+                let bt = self.derive::<VERIFY>(body, NONE)?;
+                let v = self.sort_of(bt)?;
+                let level = self.k.imax(u, v)?;
+                self.inferred_sort(level)?
+            }
+            Node::Lam(domain, scope) => {
+                if VERIFY {
+                    let dt = self.infer(domain)?;
+                    self.sort_of(dt)?;
+                    if expected != NONE {
+                        let (other, range) = self.function_type(expected)?;
+                        self.require_type_equal(domain, other)?;
+                        let x = self.fresh(domain)?;
+                        let codomain = self.open_codomain(range, x)?;
+                        let body = self.body(scope, x)?;
+                        self.check(body, codomain)?;
+                        // The common fresh variable proves the whole binder
+                        // comparison. Keep the lambda's own type for reuse.
+                        return self.mk(Node::Fun(domain, scope));
+                    }
+                    let x = self.fresh(domain)?;
+                    let body = self.body(scope, x)?;
+                    self.infer(body)?;
+                }
+                self.mk(Node::Fun(domain, scope))?
+            }
+            Node::Fun(domain, _) if !VERIFY => {
+                // Sort of Π x : domain, typeof(body[x]).
+                let dt = self.known(domain)?;
+                let u = self.sort_of(dt)?;
+                let x = self.fresh(domain)?;
+                let codomain = self.inst(t, x)?;
+                let ct = self.known(codomain)?;
+                let v = self.sort_of(ct)?;
+                let level = self.k.imax(u, v)?;
+                self.inferred_sort(level)?
+            }
+            // A synthetic function type is never an original proof term.
+            Node::Fun(..) => return no(),
+            Node::Ascribed(annotation, x) => {
+                // No value constructed under a known-only premise may
+                // authorize an unchecked argument in a source occurrence.
+                if VERIFY {
+                    let dt = self.infer(annotation)?;
+                    self.sort_of(dt)?;
+                    self.check(x, annotation)?;
+                }
+                annotation
+            }
+            Node::Let(annotation, scope) => {
+                if VERIFY {
+                    let value = self.slot(scope.env, 0)?;
+                    let dt = self.infer(annotation)?;
+                    self.sort_of(dt)?;
+                    self.check(value, annotation)?;
+                }
+                // The annotation and RHS remain mandatory even if the body
+                // does not read the binding. Use the substituted term only
+                // after they pass, or under known's independent premise.
+                // The declared type can be convertible but distinct from
+                // the RHS type. Keep it for inference. Reduction can
+                // expose the original value without changing that fact.
+                let value = self.slot(scope.env, 0)?;
+                let env = if self.info(value).known() == annotation {
+                    scope.env
+                } else {
+                    let x = self.mk(Node::Ascribed(annotation, value))?;
+                    self.push(self.outer(scope.env), x)?
+                };
+                let body = self.eval(scope.body, env, scope.li)?;
+                return self.derive::<VERIFY>(body, expected);
+            }
+            Node::Proj(sci, index, x) => self.projected_type::<VERIFY>(sci, index, x)?,
+        };
+        if VERIFY && expected != NONE && expected != ty {
+            self.require_type_equal(ty, expected)?;
+        }
+        Ok(ty)
+    }
+
+    fn inferred_sort(&mut self, level: LevelId) -> R<Id> {
+        let level = self.k.canon_level(level)?;
+        self.mk(Node::Sort(level))
+    }
+
+    fn signature_type(&mut self, ci: u32, li: u32) -> R<Id> {
+        // Caller carries the same approved constant and instance as eval.
+        // Rebinding constructor universes must preserve their full arity.
+        if li == NONE || li as usize >= self.k.linsts.len() {
+            return no();
+        }
+        let arity = self.k.li_levels(li).len();
+        let info = self.k.const_view(ci)?;
+        if info.params.len() != arity {
+            return no();
+        }
+        let Some(ty) = info.ty else { return no() };
+        self.eval(ty, 0, li)
+    }
+
+    fn literal_type(&mut self, e: ExprId) -> R<Id> {
+        let row = self.k.exprs.get(e, self.k.b)?;
+        match row.kind(self.k.exprs, self.k.levels, self.k.b)? {
+            ExprKind::Natural(_) => {
+                let Some((nat, _, _)) = self.k.nat_ctors()? else {
+                    return no();
+                };
+                self.mk(Node::Const(nat, 0))
+            }
+            ExprKind::String(_) => {
+                let Some(ty) = self.k.env.string_type(
+                    self.k.before,
+                    self.k.formation,
+                    self.k.expression_end,
+                    self.k.exprs,
+                    self.k.levels,
+                    self.k.b,
+                )?
+                else {
+                    return no();
+                };
+                self.eval(ty, 0, 0)
+            }
+            _ => no(),
+        }
+    }
+
+    #[inline]
+    fn function_type(&mut self, ty: Id) -> R<(Id, Codomain)> {
+        let binder = match self.node(ty) {
+            Node::Pi(..) | Node::Fun(..) => ty,
+            _ => self.whnf(ty)?,
+        };
+        match self.node(binder) {
+            Node::Pi(d, scope) => Ok((d, Codomain::Source(scope))),
+            Node::Fun(d, _) => Ok((d, Codomain::Inferred(binder))),
+            _ => no(),
+        }
+    }
+
+    #[inline]
+    fn open_codomain(&mut self, range: Codomain, arg: Id) -> R<Id> {
+        match range {
+            Codomain::Source(scope) => self.body(scope, arg),
+            Codomain::Inferred(binder) => self.inst(binder, arg),
+        }
+    }
+
+    fn applied_type<const VERIFY: bool>(&mut self, head: Id, args: Args) -> R<Id> {
+        self.k.steps_by(1 + u64::from(args.len))?;
+        let mut ty = self.derive::<VERIFY>(head, NONE)?;
+        let mut pending = None;
+        for i in 0..args.len {
+            let (domain, range) = match pending.take() {
+                Some(pi) => pi,
+                None => self.function_type(ty)?,
+            };
+            let arg = self.arg(args, i);
+            if VERIFY {
+                self.check(arg, domain)?;
+            }
+            // Carry the next literal Pi through the loop without allocating
+            // its intermediate node. A synthetic Fun instead computes the
+            // intrinsic type of the body and cannot take this shortcut.
+            if i + 1 < args.len
+                && let Codomain::Source(s) = range
+            {
+                let row = self.k.exprs.get(s.body, self.k.b)?;
+                if let Some((dom, body)) = row.pi_operands(self.k.exprs, self.k.b)? {
+                    let env = if row.loose_range() == 0 {
+                        if s.li == NONE && row.has_param() {
+                            self.source_root
+                        } else {
+                            0
+                        }
+                    } else {
+                        self.extend_for_body(s.env, arg, row, s.li)?
+                    };
+                    let domain = if VERIFY {
+                        self.eval(dom, env, s.li)?
+                    } else {
+                        NONE
+                    };
+                    pending = Some((
+                        domain,
+                        Codomain::Source(Scope {
+                            body,
+                            env,
+                            li: s.li,
+                        }),
+                    ));
+                    continue;
+                }
+            }
+            ty = self.open_codomain(range, arg)?;
+        }
+        debug_assert!(pending.is_none());
+        Ok(ty)
+    }
+
+    fn projected_type<const VERIFY: bool>(&mut self, sci: u32, index: u32, x: Id) -> R<Id> {
+        let xt = self.derive::<VERIFY>(x, NONE)?;
+        let record = self.whnf(xt)?;
+        let (head, args) = self.parts(record);
+        let Node::Const(ci, li) = self.node(head) else {
+            return no();
+        };
+        if ci != sci {
+            return no();
+        }
+        let Some(ind) = self.k.const_view(ci)?.ind() else {
+            return no();
+        };
+        if !ind.permissions.has_projections() || ind.nidx != 0 || args.len != ind.nparams {
+            return no();
+        }
+        let [rule] = ind.ctors.rule_slice(self.k.env)? else {
+            return no();
+        };
+        if index >= rule.num_fields {
+            return no();
+        }
+        let ctor = rule.constructor;
+        self.k
+            .steps_by(1 + u64::from(args.len) + u64::from(index))?;
+        let from_prop = VERIFY && self.known_prop_sort(record)?;
+        let cci = self.k.const_info(ctor)?;
+        let cli = self.k.rebind_instance(cci, li)?;
+        let mut ty = self.signature_type(cci, cli)?;
+        for i in 0..args.len {
+            let (_, range) = self.function_type(ty)?;
+            ty = self.open_codomain(range, self.arg(args, i))?;
+        }
+        for j in 0..=index {
+            let (domain, range) = self.function_type(ty)?;
+            // Require every preceding projection we instantiate, and the
+            // requested one, to be a proof when eliminating from Prop.
+            if from_prop && !self.known_prop_sort(domain)? {
+                return no();
+            }
+            if j == index {
+                return Ok(domain);
+            }
+            let field = self.mk(Node::Proj(sci, j, x))?;
+            ty = self.open_codomain(range, field)?;
+        }
+        no()
+    }
+
+    fn known_prop_sort(&mut self, ty: Id) -> R<bool> {
+        let tt = self.known(ty)?;
+        let level = self.sort_of(tt)?;
+        self.k.is_zero(level)
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn original_judgments_require_every_operand_even_with_cached_results() {
+    use crate::syntax::expressions::{BinderInfo::Default as Explicit, ExprKind::*};
+    let mut b = Budget::new();
+    let names = Names::new(&mut b).unwrap();
+    let mut levels = Levels::new(&mut b).unwrap();
+    let l = levels
+        .append(LevelKind::Succ(LevelId::ZERO), &names, &mut b)
+        .unwrap();
+    let mut exprs = Expressions::default();
+    let mut push = |kind| exprs.append(kind, &levels, &names, &mut b).unwrap();
+    let n = NameId::ANONYMOUS;
+    let prop = push(Sort(LevelId::ZERO));
+    let ty = push(Sort(l));
+    let var = push(Bound(0));
+    let prev = push(Bound(1));
+    let bad_domain = push(App(var, prop));
+    let wrong_value = push(Lambda(n, ty, ty, Explicit));
+    let prop_family = push(Pi(n, ty, ty, Explicit));
+    let ok_lambda = push(Lambda(n, ty, prop, Explicit));
+    let unchecked = push(Lambda(n, bad_domain, prop, Explicit));
+    let broken = push(Pi(n, bad_domain, ty, Explicit));
+    let arrow = push(Pi(n, var, prev, Explicit));
+    let family = push(Pi(n, ty, arrow, Explicit));
+    let id = push(Lambda(n, var, var, Explicit));
+    let term = push(Lambda(n, ty, id, Explicit));
+    let ignore = push(Lambda(n, ty, prop, Explicit));
+    let bad_app = push(App(ignore, ty));
+    let bad_let = push(Let(n, ty, ty, prop, false));
+    let bad_lam = push(Lambda(n, ty, bad_let, Explicit));
+    let good_let = push(Let(n, ty, prop, var, false));
+    // In a context with h : Prop, let p : ((fun _ : Type => Prop) Prop)
+    // := h; p. The annotation reduces to Prop but is a distinct term.
+    let alias = push(App(ok_lambda, prop));
+    let annotated = push(Let(n, alias, var, var, false));
+    let original = push(Lambda(n, alias, var, Explicit));
+    let invocation = push(App(original, var));
+    let scope = super::super::Scope {
+        formation: None,
+        parameters: &[],
+        before: 0,
+        mode: Mode::Safe,
+        expression_end: exprs.len(),
+        level_end: levels.len(),
+    };
+    let env = Environment::default();
+    let mut lane = Lane::default();
+    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+    k.init().unwrap();
+    let mut d = Dag::new(&mut k);
+    let p = d.eval(prop, 0, NONE).unwrap();
+    let t = d.eval(ty, 0, NONE).unwrap();
+    let mark = d.next_local;
+    {
+        let h = d.fresh(p).unwrap();
+        let env = d.push(0, h).unwrap();
+        let exact = d.eval(alias, 0, NONE).unwrap();
+        let t = d.eval(annotated, env, NONE).unwrap();
+        assert_ne!(exact, p);
+        assert_eq!(d.known(t).unwrap(), exact);
+        assert_eq!(d.info(t).ty(), NONE);
+        assert_eq!(d.infer(t).unwrap(), exact);
+        assert_eq!(d.whnf(t).unwrap(), h);
+        assert_eq!(d.infer(h).unwrap(), p);
+        let app = d.eval(invocation, env, NONE).unwrap();
+        assert_eq!(d.infer(app).unwrap(), exact);
+        assert_eq!(d.whnf(app).unwrap(), h);
+        d.next_local = mark;
+    }
+    assert!(d.joint(prop_family, ok_lambda, 0, false).unwrap().is_some());
+    assert!(d.joint(prop_family, wrong_value, 0, false).is_err());
+    assert!(d.joint(prop_family, wrong_value, 0, true).is_err());
+    assert!(d.joint(broken, unchecked, 0, false).is_err());
+    assert_eq!(mark, d.next_local);
+    assert_eq!(d.k.depth, 0);
+    let pi = d.eval(family, 0, NONE).unwrap();
+    let lam = d.eval(term, 0, NONE).unwrap();
+    d.infer(pi).unwrap();
+    let intrinsic = d.known(lam).unwrap();
+    assert_eq!(d.info(lam).ty(), NONE);
+    d.check(lam, pi).unwrap();
+    assert_eq!(d.info(lam).ty(), intrinsic);
+    assert_ne!(intrinsic, pi);
+    assert!(matches!(d.node(intrinsic), Node::Fun(..)));
+
+    // The same dependent telescope is consumed either from two literal
+    // Pis or from a synthetic function type, including the second domain.
+    let f = d.fresh(pi).unwrap();
+    let a = d.fresh(p).unwrap();
+    for head in [f, lam] {
+        let call = d.apps(head, &[p, a]).unwrap();
+        let wrong = d.apps(head, &[p, p]).unwrap();
+        assert_eq!(d.known(call).unwrap(), p);
+        assert_eq!(d.info(call).ty(), NONE);
+        assert_eq!(d.infer(call).unwrap(), p);
+        assert!(matches!(d.infer(wrong), Err(KErr::Unsupported)));
+        assert_eq!(d.info(wrong).ty(), NONE);
+    }
+    let good = d.eval(good_let, 0, NONE).unwrap();
+    d.check(good, t).unwrap();
+    assert_eq!(d.info(good).ty(), d.infer(p).unwrap());
+    // Prime both templates with the identity universe substitution. They
+    // discard the bad operands, but each original still has to check them.
+    for e in [bad_app, bad_let] {
+        assert_eq!(d.eval(e, 0, 0).unwrap(), p);
+        assert_ne!(d.eval(e, 0, NONE).unwrap(), p);
+    }
+    let mark = d.next_local;
+    for e in [bad_app, bad_let, bad_lam] {
+        let bad = d.eval(e, 0, NONE).unwrap();
+        // Simulate misleading conversion facts without performing conversion
+        // on an ill-typed source. Both bad operands would be discarded.
+        d.info_mut(bad).remember(t);
+        d.info_mut(bad).whnf = p;
+        d.info_mut(bad).reduction = p;
+        assert!(matches!(d.check(bad, t), Err(KErr::Unsupported)));
+        assert_eq!(d.info(bad).ty(), NONE);
+        assert!(matches!(d.infer(bad), Err(KErr::Unsupported)));
+        assert_eq!(d.next_local, mark);
+        assert_eq!(d.k.depth, 0);
+    }
+
+    let mut request = Request {
+        kind: Kind::Definition,
+        name: n,
+        parameters: &[],
+        ty,
+        value: Some(prop),
+        all: &[],
+        safety: Safety::Safe,
+        hint: None,
+    };
+    d.declaration(&request, false).unwrap();
+    request.value = Some(bad_let);
+    assert!(matches!(
+        d.declaration(&request, true),
+        Err(KErr::Unsupported)
+    ));
+    request.value = Some(prop);
+    request.kind = Kind::Theorem;
+    assert!(matches!(
+        d.declaration(&request, false),
+        Err(KErr::Unsupported)
+    ));
+    let guarded = d.fresh(p).unwrap();
+    assert_eq!(d.info(guarded).ty(), NONE);
+    d.k.depth = MAX_DEPTH;
+    assert!(matches!(d.infer(guarded), Err(KErr::Unsupported)));
+    assert_eq!(d.k.depth, MAX_DEPTH);
+    assert_eq!(d.info(guarded).ty(), NONE);
+    d.k.depth = 0;
+    let bytes = d.reserved;
+    drop(d);
+    k.b.release(bytes).unwrap();
+}
+
+#[cfg(test)]
+#[test]
+fn only_incomplete_search_can_retry_a_missed_type_equation() {
+    with_empty(|d| {
+        let prop = d.mk(Node::Sort(LevelId::ZERO)).unwrap();
+        let ty = d.infer(prop).unwrap();
+        let proxy = d.mk(Node::Ascribed(ty, prop)).unwrap();
+        let seed = |d: &mut Dag<'_, '_, '_, '_>| {
+            map_put(d.k.b, &mut d.scratch_bytes, &mut d.misses, (prop, proxy), 1).unwrap();
+        };
+        let depth = (d.k.depth, d.next_local);
+        seed(d);
+        let start = d.k.steps;
+        assert!(matches!(
+            d.require_type_equal(prop, proxy),
+            Err(KErr::Unsupported)
+        ));
+        assert!(d.scratch_bytes > 0);
+        assert!(d.h.equal_pairs[0].is_empty());
+
+        // Pay for the previous lookup. A retry cannot extend the
+        // enclosing allowance or publish the interrupted comparison.
+        d.uncertain = true;
+        let saved = d.k.bounds;
+        d.k.limit_total(d.k.steps + (d.k.steps - start));
+        assert!(matches!(
+            d.require_type_equal(prop, proxy),
+            Err(KErr::Abort)
+        ));
+        d.k.restore_bounds(saved);
+        assert!(!d.finishing);
+        assert!(d.h.equal_pairs[0].is_empty());
+        assert_eq!(d.scratch_bytes, 0);
+
+        seed(d);
+        d.require_type_equal(prop, proxy).unwrap();
+        assert_eq!(d.scratch_bytes, 0);
+        assert!(d.misses.is_empty());
+        assert!(d.h.equal_pairs[0].contains_key(&(prop, proxy)));
+        assert_eq!(d.info(proxy).ty(), NONE);
+        assert!(matches!(
+            d.require_type_equal(prop, ty),
+            Err(KErr::Unsupported)
+        ));
+        assert_eq!((d.k.depth, d.next_local), depth);
+        assert!(!d.finishing);
+        drop(std::mem::take(&mut d.misses));
+        d.k.b.release(std::mem::take(&mut d.scratch_bytes)).unwrap();
+    });
+}

@@ -1,0 +1,487 @@
+//! Graph-local structural identities. Only the immutable part of a row
+//! participates in interning. A source hit recovers a node, never a judgment.
+
+use super::*;
+
+struct Row {
+    node: Node,
+    info: Info,
+}
+
+crate::resource::charged::charged! {
+    Node => 20,
+    Info => 12,
+    Row => 32,
+}
+
+const EMPTY: Info = Info {
+    inferred: NONE,
+    reduction: NONE,
+    whnf: NONE,
+};
+
+#[derive(Default)]
+pub(super) struct Heap {
+    rows: Vec<Row>,
+    edges: Vec<Id>,
+    pub(super) envs: Vec<(u32, Id)>,
+    // Only entries strictly below next_local are active. Reuse the
+    // high-water allocation across derive/equal returns and graph handoffs.
+    pub(super) domains: Vec<Id>,
+    index: NodeIndex,
+    pub(super) contexts: Contexts,
+    pub(super) source: Exact,
+    roots: Map<(u32, u32), u32>,
+    pub(super) equal_pairs: [Map<(Id, Id), ()>; 3],
+}
+
+impl Stored {
+    // Headroom for the next doubled directory when considering retention.
+    // The actual growth remains independently charged by NodeIndex / map_put.
+    pub(in super::super) fn replacement(&self) -> u64 {
+        let h = &self.h;
+        let mut bytes =
+            (2 * h.source.slots.len() as u64 * Exact::SLOT as u64).max(h.contexts.replacement());
+        if !h.roots.is_empty() {
+            bytes = bytes.max(2 * map_bytes::<(u32, u32), u32>(logical(h.roots.len())) as u64);
+        }
+        for pairs in &h.equal_pairs {
+            if !pairs.is_empty() {
+                bytes = bytes.max(2 * map_bytes::<(u32, u32), ()>(logical(pairs.len())) as u64);
+            }
+        }
+        let words = h.rows.len() as u64 + (h.envs.len() - h.roots.len()) as u64;
+        if words != 0 {
+            let slots = (4 * words).div_ceil(3).next_power_of_two().max(16);
+            bytes = bytes.max(2 * slots * 8);
+        }
+        bytes
+    }
+}
+
+// A single directory serves both stores. NodeIndex tests the whole hash
+// before calling the candidate predicate. The high bit identifies the store.
+// Both use one-based entries because zero denotes a vacant bucket.
+const ENV: u32 = 1 << 31;
+
+#[derive(Clone, Copy)]
+enum Tail<'a> {
+    Input(&'a [Id]),
+    Span(Args),
+}
+
+#[inline]
+fn range(a: Args) -> std::ops::Range<usize> {
+    // Every stored span ends within the append-only edge array.
+    a.start as usize..a.start as usize + a.len as usize
+}
+
+// Full application collisions cost a second edge scan. Use the same
+// placement on every target so even that extra work is deterministic.
+#[inline]
+fn fingerprint<const N: usize>(keys: [u32; N]) -> u32 {
+    let mut h = 0x243f_6a88u32;
+    for x in keys {
+        h = (h ^ x).wrapping_mul(0x9e37_79b1).rotate_left(11);
+    }
+    (h ^ (h >> 16)) & !ENV
+}
+
+#[inline]
+fn call_hash(head: Id, prefix: &[Id], tail: &[Id]) -> u32 {
+    // The fold is independent of where the caller split the application.
+    let mut h = head;
+    for &x in prefix.iter().chain(tail) {
+        h = h.rotate_left(7).wrapping_mul(0x9e37_79b1) ^ x;
+    }
+    fingerprint([9, h, (prefix.len() + tail.len()) as u32])
+}
+
+impl Dag<'_, '_, '_, '_> {
+    #[inline]
+    pub(super) fn node(&self, x: Id) -> Node {
+        self.h.rows[x as usize].node
+    }
+
+    #[inline]
+    pub(super) fn info(&self, x: Id) -> Info {
+        self.h.rows[x as usize].info
+    }
+
+    #[inline]
+    pub(super) fn info_mut(&mut self, x: Id) -> &mut Info {
+        &mut self.h.rows[x as usize].info
+    }
+
+    #[inline]
+    fn publish(&mut self, at: usize, hash: u32, node: Node) -> R<Id> {
+        if self.h.rows.len() >= (TYPED_BIT - 1) as usize {
+            return no();
+        }
+        let id = self.h.rows.len() as Id;
+        room(self.k.b, &mut self.reserved, &mut self.h.rows, 1)?;
+        self.h
+            .index
+            .insert(at, hash, id + 1, self.k.b, &mut self.reserved)?;
+        self.h.rows.push(Row { node, info: EMPTY });
+        Ok(id)
+    }
+
+    #[inline]
+    pub(super) fn mk(&mut self, n: Node) -> R<Id> {
+        let hash = match n {
+            Node::Var(rank, ty) => fingerprint([0, rank, ty]),
+            Node::Sort(l) => fingerprint([1, l.slot()]),
+            Node::Const(ci, li) => fingerprint([2, ci, li]),
+            Node::Lam(d, s) => fingerprint([3, d, s.body.slot(), s.env, s.li]),
+            Node::Pi(d, s) => fingerprint([4, d, s.body.slot(), s.env, s.li]),
+            Node::Fun(d, s) => fingerprint([5, d, s.body.slot(), s.env, s.li]),
+            Node::Let(t, s) => fingerprint([6, t, s.body.slot(), s.env, s.li]),
+            Node::Proj(ci, i, x) => fingerprint([7, ci, i, x]),
+            Node::Lit(e) => fingerprint([8, e.slot()]),
+            Node::Small(a, b) => fingerprint([11, a, b]),
+            Node::Ascribed(ty, x) => fingerprint([12, ty, x]),
+            // Applications must compare the actual edges, never their offsets.
+            Node::App(..) => return no(),
+        };
+        match self.h.index.probe(hash, |word| self.node(word - 1) == n) {
+            Probe::Found(word) => Ok(word - 1),
+            Probe::Vacant(at) => self.publish(at, hash, n),
+        }
+    }
+
+    #[inline]
+    pub(super) fn parts(&self, t: Id) -> (Id, Args) {
+        match self.node(t) {
+            Node::App(head, span) => (head, span),
+            _ => (t, Args::default()),
+        }
+    }
+
+    #[inline]
+    pub(super) fn slice(&self, a: Args) -> &[Id] {
+        &self.h.edges[range(a)]
+    }
+
+    #[inline]
+    pub(super) fn arg(&self, a: Args, i: u32) -> Id {
+        self.slice(a)[i as usize]
+    }
+
+    #[inline]
+    pub(super) fn apps(&mut self, f: Id, args: &[Id]) -> R<Id> {
+        self.join(f, Tail::Input(args))
+    }
+
+    #[inline]
+    pub(super) fn apps_from(&mut self, f: Id, tail: Args) -> R<Id> {
+        self.join(f, Tail::Span(tail))
+    }
+
+    fn join(&mut self, f: Id, tail: Tail<'_>) -> R<Id> {
+        let suffix = match tail {
+            Tail::Input(args) => args,
+            Tail::Span(span) => &self.h.edges[range(span)],
+        };
+        if suffix.is_empty() {
+            return Ok(f);
+        }
+        let (head, before) = self.parts(f);
+        if suffix.len() > (NONE - before.len) as usize {
+            return no();
+        }
+        let len = before.len + suffix.len() as u32;
+        self.k.steps_by(u64::from(len) + 1)?;
+        let prefix = self.slice(before);
+        let hash = call_hash(head, prefix, suffix);
+        let extra = std::cell::Cell::new(0u64);
+        let probe = self.h.index.probe(hash, |word| {
+            let Node::App(g, span) = self.node(word - 1) else {
+                return false;
+            };
+            if g != head || span.len != len {
+                return false;
+            }
+            let (left, right) = self.slice(span).split_at(prefix.len());
+            if left == prefix && right == suffix {
+                return true;
+            }
+            // Charge an additional full scan for a colliding candidate.
+            extra.set(extra.get() + u64::from(len));
+            false
+        });
+        if extra.get() != 0 {
+            self.k.steps_by(extra.get())?;
+        }
+        let at = match probe {
+            Probe::Found(word) => return Ok(word - 1),
+            Probe::Vacant(at) => at,
+        };
+        let span = match tail {
+            // Existing spans are immutable. A bare head can directly adopt
+            // the span, and physically adjacent spans need no repacking.
+            Tail::Span(a) if before.len == 0 => a,
+            Tail::Span(a) if before.start + before.len == a.start => Args {
+                start: before.start,
+                len,
+            },
+            _ => {
+                let edges = &mut self.h.edges;
+                // A prefix already ending at the append point stays in
+                // place. Its old length is fixed in its own node.
+                let reuse = before.len != 0 && range(before).end == edges.len();
+                let extra = if reuse { len - before.len } else { len };
+                if edges.len() > (NONE - extra) as usize {
+                    return no();
+                }
+                let start = if reuse {
+                    before.start
+                } else {
+                    edges.len() as u32
+                };
+                let end = edges.len() + extra as usize;
+                if end > edges.capacity() || end > logical(edges.len()) {
+                    if end > isize::MAX as usize / std::mem::size_of::<Id>() {
+                        return no();
+                    }
+                    room(self.k.b, &mut self.reserved, edges, extra as usize)?;
+                }
+                if !reuse && before.len != 0 {
+                    edges.extend_from_within(range(before));
+                }
+                match tail {
+                    Tail::Span(a) => edges.extend_from_within(range(a)),
+                    Tail::Input(xs) => edges.extend_from_slice(xs),
+                }
+                Args { start, len }
+            }
+        };
+        self.publish(at, hash, Node::App(head, span))
+    }
+
+    // A prefix trie over exact, ordered NameIds. Each prefix owns a unique
+    // empty environment, outside the ordinary extension index. Even if the
+    // caller supplied a bogus loose index it cannot read a marker as a term.
+    pub(super) fn parameter_root(&mut self, params: &[NameId]) -> R<u32> {
+        if params.is_empty() {
+            return Ok(0);
+        }
+        self.k.steps_by(params.len() as u64)?;
+        let mut root = 0;
+        for name in params {
+            let key = (root, name.0);
+            if let Some(&id) = self.h.roots.get(&key) {
+                root = id;
+                continue;
+            }
+            if self.h.envs.len() >= (NONE - 1) as usize {
+                return no();
+            }
+            let id = self.h.envs.len() as u32 + 1;
+            room(self.k.b, &mut self.reserved, &mut self.h.envs, 1)?;
+            map_put(self.k.b, &mut self.reserved, &mut self.h.roots, key, id)?;
+            self.h.envs.push((0, NONE));
+            root = id;
+        }
+        Ok(root)
+    }
+
+    /// Each environment is an interned (parent, value) pair. The empty
+    /// environment takes no row, and node zero is an ordinary binding.
+    #[inline]
+    pub(super) fn push(&mut self, env: u32, x: Id) -> R<u32> {
+        let hash = fingerprint([10, env, x]) | ENV;
+        let at = match self
+            .h
+            .index
+            .probe(hash, |id| self.h.envs[(id - 1) as usize] == (env, x))
+        {
+            Probe::Found(id) => return Ok(id),
+            Probe::Vacant(at) => at,
+        };
+        if self.h.envs.len() >= (NONE - 1) as usize {
+            return no();
+        }
+        let id = self.h.envs.len() as u32 + 1;
+        room(self.k.b, &mut self.reserved, &mut self.h.envs, 1)?;
+        self.h
+            .index
+            .insert(at, hash, id, self.k.b, &mut self.reserved)?;
+        self.h.envs.push((env, x));
+        Ok(id)
+    }
+
+    #[inline]
+    pub(super) fn outer(&self, env: u32) -> u32 {
+        self.h.envs[(env - 1) as usize].0
+    }
+    #[inline]
+    pub(super) fn slot(&mut self, mut env: u32, i: u32) -> R<Id> {
+        if i >= env {
+            return no();
+        }
+        self.k.steps_by(u64::from(i) + 1)?;
+        for _ in 0..i {
+            env = self.h.envs[(env - 1) as usize].0;
+            if env == 0 {
+                return no();
+            }
+        }
+        match self.h.envs[(env - 1) as usize].1 {
+            NONE => no(),
+            x => Ok(x),
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn cached(&self, e: ExprId, env: u32, li: u32) -> Option<Id> {
+        match self.h.source.dag_source(e.slot(), env, li) {
+            MemoProbe::Hit(id) => Some(id),
+            _ => None,
+        }
+    }
+    #[cfg(test)]
+    pub(super) fn save(&mut self, e: ExprId, env: u32, li: u32, x: Id) -> R<()> {
+        let MemoProbe::Miss(v) = self.h.source.dag_source(e.slot(), env, li) else {
+            return no();
+        };
+        self.h
+            .source
+            .insert_probed(x, v, self.k.b, &mut self.reserved)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn application_identity_uses_all_edges_even_on_a_hash_collision() {
+        with_empty(|d| {
+            let t = d.mk(Node::Sort(LevelId::ZERO)).unwrap();
+            assert_eq!(t, 0);
+            let f = d.fresh(t).unwrap();
+            let x = d.fresh(t).unwrap();
+            let y = d.fresh(t).unwrap();
+            let fx = d.apps(f, &[x]).unwrap();
+            let fxy = d.apps(fx, &[y]).unwrap();
+            let pair = d.parts(fxy).1;
+            assert_eq!(d.slice(d.parts(fx).1), &[x]);
+            assert_eq!(d.slice(pair), &[x, y]);
+            assert_eq!(d.apps(f, &[x, y]).unwrap(), fxy);
+            assert_eq!(d.apps(fxy, &[]).unwrap(), fxy);
+            assert_eq!(
+                d.apps_from(
+                    fx,
+                    Args {
+                        start: pair.start + 1,
+                        len: 1
+                    }
+                )
+                .unwrap(),
+                fxy
+            );
+
+            // Plant a second directory entry for the wrong permutation under
+            // the exact fingerprint sought by the next lookup.
+            let hash = call_hash(f, &[], &[y, x]);
+            let Probe::Vacant(at) = d.h.index.probe(hash, |_| false) else {
+                unreachable!()
+            };
+            d.h.index
+                .insert(at, hash, fxy + 1, d.k.b, &mut d.reserved)
+                .unwrap();
+            let fyx = d.apps(f, &[y, x]).unwrap();
+            assert_ne!(fyx, fxy);
+            d.info_mut(fxy).remember(t);
+            assert_eq!(d.info(fxy).ty(), NONE);
+            assert_eq!(d.info(fyx).known(), NONE);
+
+            let g = d.fresh(t).unwrap();
+            let gxy = d.apps_from(g, pair).unwrap();
+            assert!(d.parts(gxy).1 == pair);
+            let wide = d.apps_from(fyx, pair).unwrap();
+            for _ in 0..100 {
+                let h = d.fresh(t).unwrap();
+                d.apps(h, &[x, h, y]).unwrap();
+            }
+            assert_eq!(d.slice(d.parts(wide).1), &[y, x, x, y]);
+            assert_eq!(d.apps(f, &[y, x]).unwrap(), fyx);
+            assert_eq!(d.apps(g, &[x, y]).unwrap(), gxy);
+            assert_eq!(d.slice(pair), &[x, y]);
+        });
+    }
+
+    #[test]
+    fn exhausted_span_charge_cannot_publish_a_partial_call() {
+        with_empty(|d| {
+            let t = d.mk(Node::Sort(LevelId::ZERO)).unwrap();
+            let f = d.fresh(t).unwrap();
+            let saved = d.k.bounds;
+            let reserved = d.reserved;
+            let owner = d.k.reserved;
+            d.k.limit_total(d.k.steps);
+            assert!(matches!(d.apps(f, &[t, f]), Err(KErr::Abort)));
+            d.k.restore_bounds(saved);
+            assert!(d.h.edges.is_empty());
+            assert_eq!(d.reserved, reserved);
+            let app = d.apps(f, &[t, f]).unwrap();
+            assert_eq!(d.slice(d.parts(app).1), &[t, f]);
+            assert!(d.reserved > reserved);
+            assert_eq!(d.k.reserved, owner);
+        });
+    }
+
+    #[test]
+    fn parameter_markers_are_never_local_bindings() {
+        with_empty(|d| {
+            let a = NameId(1);
+            let b = NameId(2);
+            let t = d.mk(Node::Sort(LevelId::ZERO)).unwrap();
+            let u = d.parameter_root(&[a, b]).unwrap();
+            assert_eq!(d.parameter_root(&[]).unwrap(), 0);
+            assert_eq!(d.parameter_root(&[a, b]).unwrap(), u);
+            assert_ne!(d.parameter_root(&[b, a]).unwrap(), u);
+            assert_ne!(d.parameter_root(&[a]).unwrap(), u);
+            let env = d.push(u, t).unwrap();
+            assert_eq!(d.slot(env, 0).unwrap(), t);
+            assert!(matches!(d.slot(env, 1), Err(KErr::Unsupported)));
+            assert!(matches!(d.slot(env, 2), Err(KErr::Unsupported)));
+            assert!(matches!(d.slot(u, 0), Err(KErr::Unsupported)));
+        });
+    }
+
+    #[test]
+    fn source_and_closures_keep_exact_bindings_and_origin() {
+        with_empty(|d| {
+            let t = d.mk(Node::Sort(LevelId::ZERO)).unwrap();
+            let a = d.fresh(t).unwrap();
+            let b = d.fresh(t).unwrap();
+            let outer = d.push(0, t).unwrap();
+            let left = d.push(outer, a).unwrap();
+            let right = d.push(outer, b).unwrap();
+            assert_eq!(d.push(outer, a).unwrap(), left);
+            assert_eq!(d.slot(left, 1).unwrap(), t);
+            assert_eq!(d.slot(right, 0).unwrap(), b);
+            assert!(matches!(d.slot(right, 2), Err(KErr::Unsupported)));
+            assert!(matches!(d.slot(0, 0), Err(KErr::Unsupported)));
+
+            // Opaque source key. This test never evaluates the body.
+            let body = ExprId::from_stored_original(1);
+            let s = Scope {
+                body,
+                env: left,
+                li: NONE,
+            };
+            let lam = d.mk(Node::Lam(t, s)).unwrap();
+            assert_ne!(lam, d.mk(Node::Lam(t, Scope { env: right, ..s })).unwrap());
+            assert_ne!(lam, d.mk(Node::Lam(t, Scope { li: 0, ..s })).unwrap());
+            assert_ne!(lam, d.mk(Node::Pi(t, s)).unwrap());
+            d.save(body, left, NONE, a).unwrap();
+            d.save(body, right, NONE, b).unwrap();
+            assert_eq!(d.cached(body, left, 0), None);
+            assert_eq!(d.cached(body, left, NONE), Some(a));
+            assert_eq!(d.cached(body, right, NONE), Some(b));
+        });
+    }
+}

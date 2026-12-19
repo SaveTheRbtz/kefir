@@ -23,6 +23,7 @@ introspection = []
 cache-stats = []
 short-graph-hash = []
 large-graph-cache = []
+value-dag = []
 closure-machine = []
 closure-machine-stats = ["closure-machine"]
 

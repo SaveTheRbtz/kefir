@@ -271,6 +271,10 @@ fn cache_statistics_follow_joined_workers_and_preserve_the_verdict() {
         assert!(probes("completed_theorems") + probes("proof_statement_donors") > 0);
         if threads == 2 && std::thread::available_parallelism().is_ok_and(|n| n.get() >= 2) {
             assert!(probes("proof_statement_donors") > 2000);
+            // A matching verdict alone cannot tell whether the worker
+            // actually completed any proofs in the alternate evaluator.
+            #[cfg(all(feature = "value-dag", not(feature = "closure-machine")))]
+            assert!(rows["independent_attempt"]["hits"].as_u64().unwrap() > 0);
         }
     }
 }

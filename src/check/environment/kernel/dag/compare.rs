@@ -1,0 +1,603 @@
+//! Positive conversion for independently well-typed terms in one immutable DAG.
+//! No comparison writes a verified type. Failure leaves the whole declaration
+//! to the ordinary checker, including every check of an original argument.
+
+use super::*;
+
+impl<'w> Dag<'_, '_, 'w, '_> {
+    #[inline]
+    pub(super) fn equal(&mut self, a: Id, b: Id, mode: Compared) -> R<bool> {
+        if a == b {
+            return Ok(true);
+        }
+        self.k.enter()?;
+        // The owning Dag fixes the declaration frontier, universe instances
+        // and immutable closures. Eigenvariables have fresh ranks and their
+        // intrinsic types. A receipt proves exactly one symmetric equation
+        // under the original comparison premise, never input checkedness.
+        let class = match mode {
+            Compared::Types => 0,
+            Compared::NonProof => 1,
+            Compared::Terms => 2,
+        };
+        let key = (a.min(b), a.max(b));
+        if self.h.equal_pairs[class].contains_key(&key) {
+            self.k.leave();
+            return Ok(true);
+        }
+        // Failed search is a scheduling hint in precisely one declaration.
+        // A completed positive receipt always wins. Reusing a failure can
+        // only send this obligation to the ordinary complete evaluator.
+        let blocked = (
+            a | ((class as u32 & 1) << 31),
+            b | (((class as u32 >> 1) & 1) << 31),
+        );
+        if !self.misses.is_empty()
+            && let Some(&kind) = self.misses.get(&blocked)
+        {
+            self.k.leave();
+            self.k.step()?;
+            cache_event!(DagFailureHint, lookup(true));
+            return if kind == 1 { Ok(false) } else { no() };
+        }
+        let mark = self.next_local;
+        let result = self.conv_inner(a, b, mode);
+        self.next_local = mark;
+        self.k.leave();
+        // No in-progress or failed entry. A completed child equation remains
+        // valid even when a later sibling exhausts its optional allowance.
+        if matches!(result, Ok(true)) {
+            map_put(
+                self.k.b,
+                &mut self.reserved,
+                &mut self.h.equal_pairs[class],
+                key,
+                (),
+            )?;
+        }
+        if matches!(result, Ok(false) | Err(KErr::Unsupported)) {
+            cache_event!(DagFailureHint, lookup(false));
+            let kind = if result.is_ok() { 1 } else { 2 };
+            map_put(
+                self.k.b,
+                &mut self.scratch_bytes,
+                &mut self.misses,
+                blocked,
+                kind,
+            )?;
+        }
+        result
+    }
+
+    fn conv_inner(&mut self, mut a: Id, mut b: Id, mode: Compared) -> R<bool> {
+        let mut proofs = mode == Compared::Terms;
+        loop {
+            if a == b {
+                return Ok(true);
+            }
+            match (self.node(a), self.node(b)) {
+                (Node::Sort(x), Node::Sort(y)) => return self.k.level_eq(x, y),
+                (Node::Small(..), Node::Small(..)) => return Ok(false),
+                (Node::Lit(x), Node::Lit(y)) => {
+                    let (nat, xs) = self.conv_literal(x)?;
+                    let (other, ys) = self.conv_literal(y)?;
+                    if nat != other || xs.len() != ys.len() {
+                        return Ok(false);
+                    }
+                    self.k.steps_by(xs.len() as u64)?;
+                    return Ok(xs == ys);
+                }
+                (Node::Lam(d, _), Node::Lam(e, _))
+                | (Node::Pi(d, _) | Node::Fun(d, _), Node::Pi(e, _) | Node::Fun(e, _)) => {
+                    if !self.equal(d, e, Compared::Types)? {
+                        return Ok(false);
+                    }
+                    // A Fun body denotes typeof(body), a Pi body denotes body.
+                    // inst preserves this distinction even for identical scopes.
+                    let x = self.fresh(d)?;
+                    let ax = self.inst(a, x)?;
+                    let bx = self.inst(b, x)?;
+                    let body_mode = if matches!(self.node(a), Node::Lam(..)) {
+                        Compared::Terms
+                    } else {
+                        Compared::Types
+                    };
+                    return self.equal(ax, bx, body_mode);
+                }
+                _ => {}
+            }
+
+            // Meet on the raw head before exposing either eliminator's major
+            // or entering a definition. A failed probe is never inequality.
+            if self.conv_aligned(a, b, proofs)? {
+                return Ok(true);
+            }
+            if proofs {
+                proofs = false;
+                if !matches!(
+                    self.node(a),
+                    Node::Sort(_) | Node::Lit(_) | Node::Small(..) | Node::Pi(..) | Node::Fun(..)
+                ) {
+                    let ty = self.known(a)?;
+                    if self.conv_prop(ty)? {
+                        let other = self.known(b)?;
+                        return self.equal(ty, other, Compared::Types);
+                    }
+                }
+            }
+
+            let (x, y) = (self.core(a)?, self.core(b)?);
+            if a != x || b != y {
+                a = x;
+                b = y;
+            } else {
+                let (p, q) = (self.conv_priority(a)?, self.conv_priority(b)?);
+                if p.is_none() && q.is_none() {
+                    break;
+                }
+                // Prefer the higher-priority head. Even on a tie the first
+                // reduct may be exactly the other, still unopened term.
+                if p >= q {
+                    let Some(next) = self.delta(a)? else {
+                        return no();
+                    };
+                    a = next;
+                    if a == b {
+                        return Ok(true);
+                    }
+                }
+                if q >= p {
+                    let Some(next) = self.delta(b)? else {
+                        return no();
+                    };
+                    b = next;
+                }
+            }
+            self.k.step()?;
+        }
+        if mode == Compared::Types {
+            return Ok(false);
+        }
+        match (self.node(a), self.node(b)) {
+            (Node::Lam(d, _), _) => self.conv_eta(a, d, b),
+            (_, Node::Lam(d, _)) => self.conv_eta(b, d, a),
+            (Node::Small(x, y), _) => self.conv_small(x, y, b),
+            (_, Node::Small(x, y)) => self.conv_small(x, y, a),
+            (Node::Lit(e), _) => self.conv_natural(e, b),
+            (_, Node::Lit(e)) => self.conv_natural(e, a),
+            _ => self.conv_structure(a, b),
+        }
+    }
+
+    #[inline]
+    fn conv_priority(&mut self, t: Id) -> R<Option<(u8, u32)>> {
+        let (f, _) = self.parts(t);
+        match self.node(f) {
+            Node::Const(ci, _) => Ok(self.k.const_view(ci)?.delta()),
+            _ => Ok(None),
+        }
+    }
+
+    /// A proposition has sort zero. A term whose *type* is Sort 0 is
+    /// itself a proposition. Its proofs inhabit that term. Stuck sorts propagate.
+    #[inline]
+    fn conv_prop(&mut self, ty: Id) -> R<bool> {
+        if matches!(self.node(ty), Node::Sort(_)) {
+            return Ok(false);
+        }
+        let tt = self.known(ty)?;
+        let u = self.sort_of(tt)?;
+        self.k.is_zero(u)
+    }
+
+    fn conv_aligned(&mut self, a: Id, b: Id, proofs: bool) -> R<bool> {
+        let (f, xs) = self.parts(a);
+        let (g, ys) = self.parts(b);
+        if xs.len != ys.len {
+            return Ok(false);
+        }
+        let mut projections = None;
+        if f != g {
+            match (self.node(f), self.node(g)) {
+                (Node::Const(i, l), Node::Const(j, m)) if i == j && self.k.same_levels(l, m)? => {}
+                (Node::Proj(i, u, x), Node::Proj(j, v, y)) if i == j && u == v => {
+                    projections = Some((x, y));
+                }
+                _ => return Ok(false),
+            }
+        }
+        if projections.is_none() && xs.len == 0 {
+            return Ok(true);
+        }
+        if !proofs {
+            let rigid = match self.node(f) {
+                Node::Var(..) => true,
+                Node::Const(ci, _) => {
+                    let view = self.k.const_view(ci)?;
+                    view.rec().is_none() && view.quot().is_none() && view.delta().is_none()
+                }
+                _ => false,
+            };
+            if rigid {
+                return self.conv_span(xs, ys);
+            }
+        }
+
+        // Beta, iota, delta, projection or proof irrelevance can discard
+        // arbitrarily expensive arguments. Bound the entire positive probe,
+        // sharing its deadline with every nested comparison.
+        let saved = self.k.bounds;
+        let extra = if self.finishing {
+            ARGS_BUDGET * 8
+        } else {
+            ARGS_BUDGET
+        };
+        self.k.limit_total(self.k.steps.saturating_add(extra));
+        let result = (|| {
+            if let Some((x, y)) = projections
+                && !self.equal(x, y, Compared::Terms)?
+            {
+                return Ok(false);
+            }
+            self.conv_span(xs, ys)
+        })();
+        self.k.restore_bounds(saved);
+        match result {
+            Err(
+                e @ (KErr::Resource(_)
+                | KErr::LiteralArithmetic
+                | KErr::StepLimit
+                | KErr::FailedPremise),
+            ) => Err(e),
+            Err(KErr::Abort) if self.k.steps > self.k.limit => Err(KErr::Abort),
+            _ if self.k.exhausted()? => step_limit(),
+            Err(KErr::Abort) => {
+                self.uncertain = true;
+                Ok(false)
+            }
+            Err(KErr::Unsupported) => Ok(false),
+            r => r,
+        }
+    }
+
+    /// The head equation and independent typing of both applications
+    /// supply congruence in prefix order. Compare each differing pair
+    /// directly, without rebuilding the head's dependent Pi telescope.
+    /// Proof erasure here requires identical *verified* intrinsic types.
+    /// General conversion checks the actual proposition types itself.
+    fn conv_span(&mut self, xs: Args, ys: Args) -> R<bool> {
+        if xs == ys {
+            return Ok(true);
+        }
+        debug_assert_eq!(xs.len, ys.len);
+        self.k.steps_by(u64::from(xs.len))?;
+        for i in 0..xs.len {
+            // Conversion can grow the edge array. Retain only immutable IDs.
+            let (x, y) = (self.arg(xs, i), self.arg(ys, i));
+            if x == y {
+                continue;
+            }
+            let tx = self.info(x).ty();
+            let mode = if tx == NONE || self.info(y).ty() != tx {
+                Compared::Terms
+            } else if matches!(self.node(tx), Node::Sort(_)) {
+                Compared::Types
+            } else if self.conv_prop(tx)? {
+                continue;
+            } else {
+                Compared::NonProof
+            };
+            if !self.equal(x, y, mode)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn conv_eta(&mut self, lam: Id, domain: Id, other: Id) -> R<bool> {
+        let ty = self.known(other)?;
+        let pi = self.whnf(ty)?;
+        let (Node::Pi(d, _) | Node::Fun(d, _)) = self.node(pi) else {
+            return Ok(false);
+        };
+        if !self.equal(domain, d, Compared::Types)? {
+            return Ok(false);
+        }
+        let x = self.fresh(domain)?;
+        let body = self.inst(lam, x)?;
+        let applied = self.apps(other, &[x])?;
+        self.equal(body, applied, Compared::Terms)
+    }
+
+    fn conv_structure(&mut self, a: Id, b: Id) -> R<bool> {
+        let ta = self.known(a)?;
+        let record = self.whnf(ta)?;
+        let (head, params) = self.parts(record);
+        let Node::Const(ci, _) = self.node(head) else {
+            return Ok(false);
+        };
+        let view = self.k.const_view(ci)?;
+        let family = view.canon;
+        let Some(ind) = view.ind() else {
+            return Ok(false);
+        };
+        if !ind.permissions.has_eta() || ind.nidx != 0 || params.len != ind.nparams {
+            return Ok(false);
+        }
+        let [rule] = ind.ctors.rule_slice(self.k.env)? else {
+            return no();
+        };
+        let count = rule.num_fields;
+        let tb = self.known(b)?;
+        if !self.equal(record, tb, Compared::Types)? {
+            return Ok(false);
+        }
+        if count == 0 {
+            // Even two neutrals at this same field-free structure type.
+            return Ok(true);
+        }
+        if !ind.permissions.has_projections() || self.conv_prop(record)? {
+            return Ok(false);
+        }
+        let ctor = |this: &mut Self, t| -> R<Option<Args>> {
+            let (h, args) = this.parts(t);
+            if ind.nparams.checked_add(count) == Some(args.len)
+                && let Node::Const(c, _) = this.node(h)
+                && matches!(this.k.const_view(c)?.ctor(), Some((parent,_)) if parent == family)
+            {
+                return Ok(Some(args));
+            }
+            Ok(None)
+        };
+        // If both are constructors of this family then the aligned-head
+        // comparison already tried the same field equations.
+        let (fields, x) = match (ctor(self, a)?, ctor(self, b)?) {
+            (Some(fields), None) => (fields, b),
+            (None, Some(fields)) => (fields, a),
+            _ => return Ok(false),
+        };
+        self.k.steps_by(u64::from(count))?;
+        for i in 0..count {
+            let value = self.arg(fields, ind.nparams + i);
+            let projected = self.mk(Node::Proj(ci, i, x))?;
+            if !self.equal(value, projected, Compared::Terms)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn conv_small(&mut self, lo: u32, hi: u32, mut other: Id) -> R<bool> {
+        let mut x = lo as u64 | ((hi as u64) << 32);
+        let Some((_, zero, succ)) = self.k.nat_ctors()? else {
+            return no();
+        };
+        loop {
+            self.k.step()?;
+            let (h, args) = self.parts(other);
+            match self.node(h) {
+                Node::Small(a, b) if args.len == 0 => {
+                    return Ok((a as u64 | ((b as u64) << 32)) == x);
+                }
+                Node::Const(ci, 0) if ci == zero && args.len == 0 => return Ok(x == 0),
+                Node::Const(ci, 0) if ci == succ && args.len == 1 && x > 0 => {
+                    x -= 1;
+                    other = self.whnf(self.arg(args, 0))?;
+                }
+                _ => return Ok(false),
+            }
+        }
+    }
+    fn conv_literal(&mut self, e: ExprId) -> R<(bool, &'w [u8])> {
+        let exprs = self.k.exprs;
+        match exprs
+            .get(e, self.k.b)?
+            .kind(exprs, self.k.levels, self.k.b)?
+        {
+            ExprKind::String(bytes) => Ok((false, bytes)),
+            ExprKind::Natural(bytes) => Ok((true, bytes)),
+            _ => no(),
+        }
+    }
+
+    /// Decimal literal against the validated zero/successor constructors.
+    /// No arithmetic reduction or unbounded number allocation.
+    fn conv_natural(&mut self, e: ExprId, mut other: Id) -> R<bool> {
+        let small = |this: &mut Self, lit| -> R<Option<u64>> {
+            let (nat, bytes) = this.conv_literal(lit)?;
+            if !nat || bytes.len() > (u64::MAX.ilog10() + 1) as usize {
+                return Ok(None);
+            }
+            this.k.steps_by(bytes.len() as u64)?;
+            Ok(bytes.iter().try_fold(0u64, |n, &d| {
+                n.checked_mul(10)?.checked_add(u64::from(d - b'0'))
+            }))
+        };
+        let Some(mut n) = small(self, e)? else {
+            return Ok(false);
+        };
+        let Some((_, zero, succ)) = self.k.nat_ctors()? else {
+            return Ok(false);
+        };
+        loop {
+            self.k.step()?;
+            let (h, args) = self.parts(other);
+            match self.node(h) {
+                Node::Lit(lit) if args.len == 0 => return Ok(small(self, lit)? == Some(n)),
+                Node::Const(ci, 0) if ci == zero && args.len == 0 => return Ok(n == 0),
+                Node::Const(ci, 0) if ci == succ && args.len == 1 && n > 0 => {
+                    n -= 1;
+                    other = self.whnf(self.arg(args, 0))?;
+                }
+                _ => return Ok(false),
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn dependent_congruence_transports_only_equal_prefixes() {
+    use crate::syntax::expressions::{BinderInfo::Default as Explicit, ExprKind::*};
+    let mut b = Budget::new();
+    let names = Names::new(&mut b).unwrap();
+    let mut levels = Levels::new(&mut b).unwrap();
+    let mut exprs = Expressions::default();
+    let mut push = |kind| exprs.append(kind, &levels, &names, &mut b).unwrap();
+    let n = NameId::ANONYMOUS;
+    let prop = push(Sort(LevelId::ZERO));
+    let x = push(Bound(0));
+    let f = push(Bound(1));
+    let proof_domain = push(Pi(n, x, prop, Explicit));
+    let family = push(Pi(n, prop, proof_domain, Explicit));
+    let endo = push(Pi(n, prop, prop, Explicit));
+    let binary = push(Pi(n, prop, endo, Explicit));
+    let ident = push(Lambda(n, prop, x, Explicit));
+    let constant = push(Lambda(n, prop, f, Explicit));
+    let different = push(Pi(n, prop, x, Explicit));
+    let applied = push(App(f, x));
+    let expanded = push(Lambda(n, prop, applied, Explicit));
+    let scope = super::super::Scope {
+        formation: None,
+        parameters: &[],
+        before: 0,
+        mode: Mode::Safe,
+        expression_end: exprs.len(),
+        level_end: levels.len(),
+    };
+    let env = Environment::default();
+    let mut lane = Lane::default();
+    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+    k.init().unwrap();
+    let mut d = Dag::new(&mut k);
+
+    let sort = d.eval(prop, 0, NONE).unwrap();
+    let p = d.fresh(sort).unwrap();
+    let q = d.fresh(sort).unwrap();
+    let x = d.fresh(p).unwrap();
+    let y = d.fresh(p).unwrap();
+    let z = d.fresh(q).unwrap();
+    assert!(d.equal(x, y, Compared::Terms).unwrap());
+    assert!(!d.equal(x, z, Compared::Terms).unwrap());
+    assert!(!d.equal(p, q, Compared::Terms).unwrap());
+    assert_eq!(d.info(x).ty(), NONE);
+
+    // F : (P : Prop) -> P -> Prop. The second operands are proofs,
+    // but transporting them requires the first operands to agree.
+    let ty = d.eval(family, 0, NONE).unwrap();
+    d.infer(ty).unwrap();
+    // Conversion can also be called under the independent premise that
+    // both applications are well typed. The fresh variables give that
+    // premise by construction. No child has a checked-type entry yet.
+    let bare = d.fresh(ty).unwrap();
+    let u = d.fresh(p).unwrap();
+    let v = d.fresh(p).unwrap();
+    let bu = d.apps(bare, &[p, u]).unwrap();
+    let bv = d.apps(bare, &[p, v]).unwrap();
+    let bz = d.apps(bare, &[q, z]).unwrap();
+    assert!(d.equal(bu, bv, Compared::Types).unwrap());
+    assert!(!d.equal(bu, bz, Compared::Types).unwrap());
+    assert_eq!(d.info(bare).known(), NONE);
+    assert_eq!(d.info(bu).ty(), NONE);
+    assert_eq!(d.info(v).ty(), NONE);
+    // An independently required argument check must still fail.
+    let wrong = d.apps(bare, &[p, z]).unwrap();
+    assert!(matches!(d.check(wrong, sort), Err(KErr::Unsupported)));
+    assert_eq!(d.info(wrong).ty(), NONE);
+    let f = d.fresh(ty).unwrap();
+    let a = d.apps(f, &[p, x]).unwrap();
+    let b = d.apps(f, &[p, y]).unwrap();
+    let c = d.apps(f, &[q, z]).unwrap();
+    for t in [a, b, c] {
+        d.check(t, sort).unwrap();
+    }
+    let saved = d.k.bounds;
+    d.k.limit_total(d.k.steps + 1);
+    assert!(matches!(d.equal(a, b, Compared::Terms), Err(KErr::Abort)));
+    assert_eq!(d.k.depth, 0);
+    d.k.restore_bounds(saved);
+    // A failed or aborted derivation cannot supply a hit in one step.
+    d.k.limit_total(d.k.steps + 1);
+    assert!(matches!(d.equal(b, a, Compared::Terms), Err(KErr::Abort)));
+    d.k.restore_bounds(saved);
+    assert!(d.equal(a, b, Compared::Types).unwrap());
+    assert!(!d.equal(a, c, Compared::Types).unwrap());
+    for (lhs, rhs, mode, hit) in [
+        (b, a, Compared::Types, true),
+        (b, a, Compared::Terms, false),
+        (a, b, Compared::NonProof, false),
+        (a, c, Compared::Types, false),
+    ] {
+        d.k.limit_total(d.k.steps + 1);
+        let outcome = d.equal(lhs, rhs, mode);
+        d.k.restore_bounds(saved);
+        if hit {
+            assert!(matches!(outcome, Ok(true)));
+        } else {
+            assert!(matches!(outcome, Err(KErr::Abort)));
+        }
+        assert_eq!(d.k.depth, 0);
+    }
+
+    // An equivalent diamond with 2^24 occurrences and a linear allowance.
+    // Each branch repeats the preceding nonidentical equation. A different
+    // fresh local of exactly the same type must stay distinguishable.
+    let shape = d.eval(binary, 0, NONE).unwrap();
+    d.infer(shape).unwrap();
+    let join = d.fresh(shape).unwrap();
+    let alt = d.fresh(shape).unwrap();
+    let (mut lhs, mut rhs) = (a, b);
+    const HEIGHT: u64 = 24;
+    for _ in 0..HEIGHT {
+        lhs = d.apps(join, &[lhs, lhs]).unwrap();
+        rhs = d.apps(join, &[rhs, rhs]).unwrap();
+    }
+    d.check(lhs, sort).unwrap();
+    d.check(rhs, sort).unwrap();
+    d.k.limit_total(d.k.steps + 32 * HEIGHT);
+    assert!(d.equal(lhs, rhs, Compared::Types).unwrap());
+    d.k.restore_bounds(saved);
+    let (_, args) = d.parts(rhs);
+    let different_local = d.apps_from(alt, args).unwrap();
+    d.check(different_local, sort).unwrap();
+    assert!(!d.equal(lhs, different_local, Compared::Types).unwrap());
+
+    // The identical body under Fun and Pi has different meanings.
+    let id = d.eval(ident, 0, NONE).unwrap();
+    let fun = d.infer(id).unwrap();
+    let pi = d.eval(endo, 0, NONE).unwrap();
+    let other = d.eval(different, 0, NONE).unwrap();
+    d.infer(pi).unwrap();
+    d.infer(other).unwrap();
+    assert!(d.equal(fun, pi, Compared::Types).unwrap());
+    assert!(!d.equal(fun, other, Compared::Types).unwrap());
+
+    // Under p : Prop, (fun q : Prop => p) differs from the identity.
+    // The common local must avoid p even after intervening domains.
+    let captured = d.push(0, p).unwrap();
+    let fixed = d.eval(constant, captured, NONE).unwrap();
+    let mark = d.next_local;
+    d.check(fixed, pi).unwrap();
+    assert_eq!(d.next_local, mark);
+    d.k.limit_total(d.k.steps + 1);
+    assert!(matches!(
+        d.equal(fixed, id, Compared::Terms),
+        Err(KErr::Abort)
+    ));
+    d.k.restore_bounds(saved);
+    assert_eq!(d.next_local, mark);
+    assert!(!d.equal(fixed, id, Compared::Terms).unwrap());
+    assert_eq!(d.next_local, mark);
+
+    let g = d.fresh(pi).unwrap();
+    let h = d.fresh(pi).unwrap();
+    let e = d.push(0, g).unwrap();
+    let lam = d.eval(expanded, e, NONE).unwrap();
+    d.check(lam, pi).unwrap();
+    assert!(d.equal(g, lam, Compared::Terms).unwrap());
+    assert!(!d.equal(h, lam, Compared::Terms).unwrap());
+    assert_eq!(d.k.depth, 0);
+    let bytes = d.reserved;
+    drop(d);
+    k.b.release(bytes).unwrap();
+}

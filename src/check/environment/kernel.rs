@@ -49,6 +49,8 @@ mod markers;
 pub(super) use markers::repair_span;
 mod parallel;
 pub(super) use parallel::check_parts;
+#[cfg(feature = "value-dag")]
+mod dag;
 mod declaration_witness;
 mod defeq;
 mod derived;
@@ -1065,6 +1067,8 @@ pub(crate) struct Kernel<'e, 'w, 'rows> {
     /// Source bound for universe substitution: original levels plus any
     /// quotient-schema or frozen auxiliary template levels present at query entry.
     subst_end: usize,
+    #[cfg(feature = "value-dag")]
+    dag_graph: dag::Stored,
 
     vals: Values,
     type_cache: TypePages,
@@ -1272,6 +1276,8 @@ impl<'e, 'w, 'rows> Kernel<'e, 'w, 'rows> {
             expression_end: scope.expression_end,
             level_end: scope.level_end,
             subst_end,
+            #[cfg(feature = "value-dag")]
+            dag_graph: dag::Stored::default(),
             vals: a.vals,
             type_cache: a.type_cache,
             cells: a.cells,
@@ -1988,6 +1994,9 @@ fn attempt(
 
     let mut graph_started = false;
     let mut restored_graph = false;
+
+    #[cfg(all(feature = "cache-stats", feature = "value-dag"))]
+    let mut replay = None;
     let mut checked_original_judgment = false;
     let result = (|| -> R<()> {
         let restored = if retain {
@@ -2009,6 +2018,26 @@ fn attempt(
             // Closed and lexical source judgments remain owned by this
             // retention. They are published only after successful cleanup.
             return machine::run(&mut k, request, formation_proven);
+        }
+        #[cfg(feature = "value-dag")]
+        if retain && matches!(trial, Trial::Frozen { .. }) {
+            #[cfg(feature = "cache-stats")]
+            let start = (k.steps, std::time::Instant::now());
+            let verified = dag::run(&mut k, request, formation_proven)?;
+            // A miss falls through to the full ordinary check. Both attempts
+            // pay for their work, and use the same publication boundary.
+            cache_event!(DagSteps, score(verified, k.steps - start.0));
+            cache_event!(
+                DagTime,
+                score(verified, start.1.elapsed().as_nanos() as u64)
+            );
+            if verified {
+                return Ok(());
+            }
+            #[cfg(feature = "cache-stats")]
+            {
+                replay = Some((verified, k.steps, std::time::Instant::now()));
+            }
         }
         if matches!(trial, Trial::Serial) && retain {
             // Entries inherited from a previous declaration cannot earn time.
@@ -2110,16 +2139,33 @@ fn attempt(
         }
         Ok(())
     })();
+    #[cfg(all(feature = "cache-stats", feature = "value-dag"))]
+    if let Some((verified, before, when)) = replay {
+        cache_event!(ReplaySteps, score(verified, k.steps - before));
+        cache_event!(
+            ReplayTime,
+            score(verified, when.elapsed().as_nanos() as u64)
+        );
+        cache_event!(ReplayOutcome, lookup(result.is_ok()));
+    }
     // Only a completed attempt may stage a snapshot. Publication belongs to
     // State, after all attempt/session cleanup and declaration installation.
     let result = match result {
-        // Only completed cold checking can earn initial admission.
-        // An already earned graph may survive a
-        // cheap consumer. A failed restore leaves restored_graph false.
-        Ok(()) if retain && (restored_graph || k.steps >= CHARGE_BLOCK) => graph
-            .ok_or(ResourceError::Invariant)
-            .map_err(KErr::from)
-            .and_then(|owner| owner.capture(&mut k)),
+        // The value DAG also retains cheap initial declarations. With
+        // both experiments enabled the closure machine ran instead, and
+        // must keep its own admission threshold for lexical judgments.
+        Ok(())
+            if retain
+                && (restored_graph
+                    || k.steps >= CHARGE_BLOCK
+                    || (cfg!(all(feature = "value-dag", not(feature = "closure-machine")))
+                        && matches!(trial, Trial::Frozen { .. }))) =>
+        {
+            graph
+                .ok_or(ResourceError::Invariant)
+                .map_err(KErr::from)
+                .and_then(|owner| owner.capture(&mut k))
+        }
         other => other,
     };
     let wants_quot = k.wants_quot && quot_types.is_none();

@@ -39,6 +39,18 @@ caches! {
     NoRule => "negative_recursor_rules", Probes;
     Ancestors => "environment_ancestors", Direct;
     DirectBinding => "direct_environment_edges", Probes;
+    DagAttempt => "independent_attempt", Probes;
+    DagSteps => "independent_steps", Probes;
+    ReplaySteps => "ordinary_after_independent_steps", Probes;
+    DagTime => "independent_ns", Probes;
+    ReplayOutcome => "ordinary_replay_completed", Probes;
+    ReplayTime => "ordinary_after_independent_ns", Probes;
+    DagSources => "independent_sources", Probes;
+    DagAbsent => "independent_absent", Probes;
+    DagFailureHint => "independent_failure_hint", Probes;
+    DagSharedPrefix => "independent_joint_prefix", Probes;
+    DagContexts => "independent_context_rows", Bytes;
+    DagSpill => "independent_protected_sources", Probes;
     Interned => "interned_graph_nodes", Bytes;
     WeakHeads => "weak_head_values", Probes;
     CorePairs => "converted_core_pairs", Probes;
@@ -168,6 +180,10 @@ impl Cache {
         });
     }
 
+    #[inline(always)]
+    pub(crate) fn score(self, hit: bool, n: u64) {
+        self.change(|c| if hit { c.hits += n } else { c.misses += n });
+    }
     #[inline(always)]
     pub(crate) fn lookup(self, hit: bool) {
         self.change(|counts| {

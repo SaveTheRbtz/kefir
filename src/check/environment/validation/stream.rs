@@ -370,8 +370,6 @@ pub(crate) fn check_with_axiom_policy<R: Read>(
 #[test]
 fn split_lambdas_keep_the_annotation_during_conversion() {
     use crate::check::environment::kernel::check_parts;
-    use crate::check::environment::normalization::{Mode, Scope};
-    use std::io::Cursor;
 
     // In this fixture A (41) compares with B (43) and B compares with
     // C (1), but comparing A with C gets stuck. In (fun x : A => x)
@@ -403,57 +401,78 @@ fn split_lambdas_keep_the_annotation_during_conversion() {
 {{"thm":{{"all":[11],"levelParams":[],"name":11,"type":{ty},"value":{value}}}}}
 "#
             );
-            let mut reader = Cursor::new(input);
-            let mut b = Budget::new();
-            let mut decoder = Decoder::new(&mut b).unwrap();
-            let mut state = State::new(&mut b).unwrap();
-            let mut stream = Stream::<_, FailureReport>::new(&mut reader, &mut decoder, &mut b)
-                .ok()
-                .unwrap();
-            let mut ordinal = 0;
-            let mut verdict = None;
-            while verdict.is_none() {
-                let next = stream.next_ignoring_syntax(&mut b, |item, decoder, b| {
-                    if matches!(item, Item::Syntax(_)) {
-                        return Ok(());
-                    }
-                    ordinal += 1;
-                    let admission = match item {
-                        Item::Declaration(r) if r.kind == Kind::Theorem => {
-                            let syntax = decoder.syntax();
-                            let scope = Scope {
-                                formation: None,
-                                parameters: r.parameters,
-                                before: state.environment.len(),
-                                mode: Mode::Safe,
-                                expression_end: syntax.2.len(),
-                                level_end: syntax.1.len(),
-                            };
-                            verdict =
-                                Some(check_parts(&state.environment, &r, &scope, syntax, 0, 2, b));
-                            return Ok(());
-                        }
-                        Item::Declaration(r) => state.check_with_axiom_policy(
-                            &r,
-                            ordinal,
-                            decoder,
-                            b,
-                            crate::AxiomPolicy::ExcludeNativeMarked,
-                            None,
-                        )?,
-                        Item::Inductive(r) => state.check_inductive(&r, ordinal, decoder, b)?,
-                        _ => unreachable!(),
-                    };
-                    assert!(admission == Admission::Installed);
-                    Ok(())
-                });
-                assert!(matches!(next, Ok(Next::Header | Next::Item(()))));
-            }
+            let verdict = with_theorem_fixture(&input, |env, r, scope, decoder, b| {
+                check_parts(env, r, scope, decoder.syntax(), 0, 2, b)
+            });
             assert_eq!(
                 verdict,
-                Some(Some(expected)),
+                Some(expected),
                 "{annotation} -> {result}, row {value}"
             );
         }
     }
+}
+
+// Admit the original declarations through the final theorem's prefix.
+// A consumer must explicitly choose which proof checker to exercise.
+#[cfg(all(test, not(target_family = "wasm")))]
+pub(in crate::check::environment) fn with_theorem_fixture<T>(
+    input: &str,
+    check: impl Fn(
+        &super::Environment<'_>,
+        &super::Request<'_>,
+        &super::Scope<'_>,
+        &Decoder,
+        &mut Budget,
+    ) -> T,
+) -> T {
+    use crate::check::environment::normalization::{Mode, Scope};
+    use std::io::Cursor;
+
+    let mut reader = Cursor::new(input);
+    let mut b = Budget::new();
+    let mut decoder = Decoder::new(&mut b).unwrap();
+    let mut state = State::new(&mut b).unwrap();
+    let mut stream = Stream::<_, FailureReport>::new(&mut reader, &mut decoder, &mut b)
+        .ok()
+        .unwrap();
+    let mut ordinal = 0;
+    let mut verdict = None;
+    while verdict.is_none() {
+        let next = stream.next_ignoring_syntax(&mut b, |item, decoder, b| {
+            if matches!(item, Item::Syntax(_)) {
+                return Ok(());
+            }
+            ordinal += 1;
+            let admission = match item {
+                Item::Declaration(r) if r.kind == Kind::Theorem => {
+                    let syntax = decoder.syntax();
+                    let scope = Scope {
+                        formation: None,
+                        parameters: r.parameters,
+                        before: state.environment.len(),
+                        mode: Mode::Safe,
+                        expression_end: syntax.2.len(),
+                        level_end: syntax.1.len(),
+                    };
+                    verdict = Some(check(&state.environment, &r, &scope, decoder, b));
+                    return Ok(());
+                }
+                Item::Declaration(r) => state.check_with_axiom_policy(
+                    &r,
+                    ordinal,
+                    decoder,
+                    b,
+                    crate::AxiomPolicy::ExcludeNativeMarked,
+                    None,
+                )?,
+                Item::Inductive(r) => state.check_inductive(&r, ordinal, decoder, b)?,
+                _ => unreachable!(),
+            };
+            assert!(admission == Admission::Installed);
+            Ok(())
+        });
+        assert!(matches!(next, Ok(Next::Header | Next::Item(()))));
+    }
+    verdict.unwrap()
 }

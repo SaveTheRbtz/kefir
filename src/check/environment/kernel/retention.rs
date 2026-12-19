@@ -4,6 +4,8 @@
 use super::*;
 
 struct Owned {
+    #[cfg(feature = "value-dag")]
+    dag_graph: dag::Stored,
     consts: Vec<CInfo>,
     constant_epoch: u32,
     // This hint only schedules a fresh isolated retry after ordinary checking
@@ -58,6 +60,8 @@ struct Owned {
 impl Owned {
     fn take(k: &mut Kernel<'_, '_, '_>) -> Self {
         Self {
+            #[cfg(feature = "value-dag")]
+            dag_graph: std::mem::take(&mut k.dag_graph),
             consts: std::mem::take(&mut k.consts),
             constant_epoch: k.constant_epoch,
             wants_quot: k.wants_quot,
@@ -109,6 +113,10 @@ impl Owned {
         }
     }
     fn install(self, k: &mut Kernel<'_, '_, '_>) {
+        #[cfg(feature = "value-dag")]
+        {
+            k.dag_graph = self.dag_graph;
+        }
         k.consts = self.consts;
         // start checks overflow before ownership transfer; old view stamps are stale.
         k.constant_epoch = self.constant_epoch + 1;
@@ -501,6 +509,8 @@ impl GraphRetention {
         // larger possible replacement. Each real allocation is charged in full.
         let leaf_bytes = k.memo.leaves.rows.len() as u64 * 2 * LeafTable::BYTES as u64;
         let replacement = replacement.max(leaf_bytes);
+        #[cfg(feature = "value-dag")]
+        let replacement = replacement.max(k.dag_graph.replacement());
         let footprint = k
             .reserved
             .saturating_add(if EXTRA_CORE == 0 && !k.vals.rows.is_empty() {
@@ -601,6 +611,9 @@ impl GraphRetention {
 }
 
 // Charged sizes (64-bit layout) of this module's stored types.
+#[cfg(not(feature = "value-dag"))]
+crate::resource::charged::charged! { Snapshot => 1784, }
+#[cfg(feature = "value-dag")]
 crate::resource::charged::charged! {
-    Snapshot => 1784,
+    Snapshot => 1784 + crate::resource::charged::bytes::<dag::Stored>(),
 }

@@ -1,0 +1,1073 @@
+//! Check a frozen declaration as a graph of immutable values.
+//!
+//! An input occurrence must pass source lookup under its own ordered
+//! universe parameters. Equal values can then share a completed derivation.
+//! A substituted template comes from an already formed declaration. Its
+//! inferred type alone never certifies a new input.
+//!
+//! Workers keep IDs private. Each graph travels with the constant and
+//! universe stores those IDs address. A stopped search leaves the whole
+//! declaration to the ordinary checker. Completed children can survive
+//! only if that checker succeeds and normal publication follows.
+//!
+//! See heap for structural identity, typing for the two inference modes,
+//! reduce for head reduction and compare for exact conversion receipts.
+use super::defeq::Compared;
+use super::*;
+
+mod compare;
+mod heap;
+mod reduce;
+mod typing;
+
+// Zero is a value ID. NONE is reserved throughout the kernel.
+type Id = u32;
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+struct Scope {
+    body: ExprId,
+    env: u32,
+    // NONE for an original occurrence. Otherwise a substitution index,
+    // including zero for the identity substitution.
+    li: u32,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq, Default)]
+struct Args {
+    start: u32,
+    len: u32,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Node {
+    Var(u32, Id), // Rank among variables with exactly this domain.
+    Sort(LevelId),
+    Const(u32, u32), // Constant and universe instance.
+    App(Id, Args),   // Non-application head and contiguous arguments.
+    Lam(Id, Scope),
+    Pi(Id, Scope),
+    // The Pi inferred for a lambda. Its codomain is the type of the body.
+    Fun(Id, Scope),
+    // Declared type and body closure, with the value in the innermost slot.
+    Let(Id, Scope),
+    Proj(u32, u32, Id),
+    Ascribed(Id, Id), // A substitution that preserves a declared type.
+    Small(u32, u32),  // Low and high halves of a machine natural.
+    Lit(ExprId),
+}
+
+// These annotations are separate from the immutable identity. A type
+// computed during conversion remains provisional until verification.
+#[derive(Clone, Copy)]
+struct Info {
+    inferred: Id,
+    reduction: Id,
+    whnf: Id,
+}
+
+const TYPED_BIT: u32 = 1 << 31;
+impl Info {
+    #[inline]
+    fn ty(self) -> Id {
+        if self.inferred < TYPED_BIT {
+            self.inferred
+        } else {
+            NONE
+        }
+    }
+    #[inline]
+    fn known(self) -> Id {
+        if self.inferred == NONE {
+            NONE
+        } else {
+            self.inferred & !TYPED_BIT
+        }
+    }
+    #[inline]
+    fn remember(&mut self, ty: Id) {
+        debug_assert!(ty < TYPED_BIT - 1);
+        if self.inferred == NONE {
+            self.inferred = TYPED_BIT | ty;
+        }
+    }
+    #[inline]
+    fn verify(&mut self, ty: Id) {
+        debug_assert!(ty < TYPED_BIT - 1);
+        self.inferred = ty;
+    }
+
+    // Only a previously confirmed self-core may store its delta.
+    #[inline]
+    fn core(self, id: Id) -> Id {
+        if self.reduction == NONE || self.reduction < TYPED_BIT {
+            self.reduction
+        } else {
+            id
+        }
+    }
+    #[inline]
+    fn delta(self) -> Id {
+        if self.reduction != NONE && self.reduction >= TYPED_BIT {
+            self.reduction ^ TYPED_BIT
+        } else {
+            NONE
+        }
+    }
+}
+// The arena identities, eigenvariable counter and payload charge are one
+// ownership unit. No borrowed context, lexical cursor or pending check survives.
+#[derive(Default)]
+pub(super) struct Stored {
+    h: heap::Heap,
+    reserved: u64,
+    next_local: u32,
+}
+crate::resource::charged::charged! { Stored => 408 }
+
+// A direct context entry is the entire input triple and a graph handle.
+// The upper/lower halves of pair never truncate a source or capture. In
+// particular NONE and zero are distinct instances, and graph ID zero is
+// valid. The hash only chooses a row. Use the same placement across targets
+// since replacement changes the amount of work and the resource trace.
+#[derive(Clone, Copy)]
+struct ContextRow {
+    pair: u64,
+    instance: u32,
+    result: Id,
+}
+crate::resource::charged::charged! { ContextRow => 16 }
+const VACANT: ContextRow = ContextRow {
+    pair: 0,
+    instance: 0,
+    result: NONE,
+};
+const CONTEXTS: usize = 1 << 18;
+
+#[derive(Default)]
+struct Contexts {
+    rows: Vec<ContextRow>,
+    occupied: usize,
+}
+
+impl Contexts {
+    #[inline(always)]
+    fn address(pair: u64, li: u32) -> usize {
+        let folded = (pair.wrapping_mul(0xd6e8_feb8_6659_fd93) >> 32) as u32;
+        (folded ^ li.wrapping_mul(0x85eb_ca6b)) as usize
+    }
+
+    #[inline(always)]
+    fn find(&self, pair: u64, li: u32, address: usize) -> Id {
+        if self.rows.is_empty() {
+            return NONE;
+        }
+        let row = self.rows[address & (self.rows.len() - 1)];
+        if row.pair == pair && row.instance == li {
+            row.result
+        } else {
+            NONE
+        }
+    }
+
+    // The low bits of the address stay fixed. On doubling a row can only
+    // remain in its old slot or move to its unique upper-half partner.
+    #[cold]
+    fn grow(&mut self, budget: &mut Budget, reserved: &mut u64) -> R<()> {
+        let old = self.rows.len();
+        let new = (2 * old).max(LOSSY_START);
+        room(budget, reserved, &mut self.rows, new - old)?;
+        self.rows.resize(new, VACANT);
+        for i in 0..old {
+            let row = self.rows[i];
+            if row.result != NONE && Self::address(row.pair, row.instance) & old != 0 {
+                self.rows[i + old] = row;
+                self.rows[i] = VACANT;
+            }
+        }
+        Ok(())
+    }
+
+    // Recompute the masked address after recursion. A child can grow the table or replace this very bucket.
+    #[inline]
+    fn publish(
+        &mut self,
+        row: ContextRow,
+        address: usize,
+        budget: &mut Budget,
+        reserved: &mut u64,
+    ) -> R<bool> {
+        debug_assert_ne!(row.result, NONE);
+        if self.rows.len() < CONTEXTS && self.occupied * 2 >= self.rows.len() {
+            self.grow(budget, reserved)?;
+        }
+        let size = self.rows.len();
+        let slot = &mut self.rows[address & (size - 1)];
+        let displaced = slot.result != NONE;
+        *slot = row;
+        self.occupied += usize::from(!displaced);
+        #[cfg(feature = "cache-stats")]
+        if displaced {
+            crate::cache_stats::Cache::DagContexts.evict();
+        }
+        cache_event!(
+            DagContexts,
+            admit(
+                self.occupied,
+                size,
+                (size * crate::resource::charged::bytes::<ContextRow>()) as u64
+            )
+        );
+        Ok(displaced)
+    }
+
+    fn replacement(&self) -> u64 {
+        if self.rows.len() == CONTEXTS {
+            return 0;
+        }
+        ((2 * self.rows.len()).max(LOSSY_START) * crate::resource::charged::bytes::<ContextRow>())
+            as u64
+    }
+}
+
+struct Dag<'k, 'e, 'w, 'r> {
+    k: &'k mut Kernel<'e, 'w, 'r>,
+    h: heap::Heap,
+    reserved: u64,
+    next_local: u32,
+    source_root: u32,
+    conflict_work: u64,
+    // An unfinished congruence can justify one more attempt at the
+    // equation that would otherwise restart an entire declaration.
+    uncertain: bool,
+    finishing: bool,
+
+    misses: Map<(Id, Id), u32>,
+    scratch_bytes: u64,
+}
+pub(super) fn run(k: &mut Kernel<'_, '_, '_>, req: &Request<'_>, formed: bool) -> R<bool> {
+    let depth = k.depth;
+    let mut dag = Dag::new(k);
+    let result = dag.resume().and_then(|()| {
+        let mark = dag.next_local;
+        let checked = dag.declaration(req, formed);
+        if dag.next_local != mark {
+            return Err(ResourceError::Invariant.into());
+        }
+        checked
+    });
+    cache_event!(DagAttempt, lookup(result.is_ok()));
+    dag.finish(result, depth)
+}
+
+impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
+    fn new(k: &'k mut Kernel<'e, 'w, 'r>) -> Self {
+        Self {
+            k,
+            h: heap::Heap::default(),
+            reserved: 0,
+            next_local: 0,
+            source_root: 0,
+            conflict_work: 0,
+            uncertain: false,
+            finishing: false,
+
+            misses: Map::default(),
+            scratch_bytes: 0,
+        }
+    }
+
+    // Move the payload reservation without releasing it to the allocator.
+    fn resume(&mut self) -> R<()> {
+        self.k.reserved = self
+            .k
+            .reserved
+            .checked_sub(self.k.dag_graph.reserved)
+            .ok_or(ResourceError::Invariant)?;
+        let state = std::mem::take(&mut self.k.dag_graph);
+        self.h = state.h;
+        self.reserved = state.reserved;
+        self.next_local = state.next_local;
+        self.conflict_work = 0;
+        let params = self.k.params;
+        // Even level-free occurrences can otherwise bypass the usual
+        // check_scope obligation that formals are canonically distinct.
+        if !params.is_empty() {
+            self.k
+                .levels
+                .check_scope(self.k.names, params, &[], self.k.b)
+                .map_err(UseError::from)?;
+        }
+        self.source_root = self.parameter_root(params)?;
+        Ok(())
+    }
+
+    fn finish(&mut self, mut result: R<()>, depth: u32) -> R<bool> {
+        drop(std::mem::take(&mut self.misses));
+        self.k.b.release(std::mem::take(&mut self.scratch_bytes))?;
+        if self.k.depth != depth {
+            result = Err(ResourceError::Invariant.into());
+        }
+        let state = Stored {
+            h: std::mem::take(&mut self.h),
+            reserved: std::mem::take(&mut self.reserved),
+            next_local: std::mem::take(&mut self.next_local),
+        };
+        self.source_root = 0;
+        // Even a stopped attempt can own completed subderivations. They
+        // can be retained only after the ordinary evaluator proves the
+        // entire declaration. No in-progress obligation is ever published.
+        if matches!(result, Ok(()) | Err(KErr::Unsupported)) {
+            if let Some(total) = self.k.reserved.checked_add(state.reserved) {
+                self.k.reserved = total;
+                self.k.dag_graph = state;
+                return Ok(result.is_ok());
+            }
+            result = Err(ResourceError::Counter.into());
+        }
+        // Propagate a resource or premise error after releasing the graph.
+        let bytes = state.reserved;
+        drop(state);
+        self.k.b.release(bytes)?;
+        match result {
+            Err(e) => Err(e),
+            Ok(()) => Err(ResourceError::Invariant.into()),
+        }
+    }
+
+    // next_local is the sole cursor into domains. Both derive and equal
+    // restore it on every return, including errors and failed speculation.
+    // An unrelated binder leaves this local's graph identity unchanged.
+    // At greater depths the absolute slot has a disjoint tag and needs
+    // no scan. All DAG entries exclude formation and checked contexts.
+    #[inline]
+    fn fresh(&mut self, ty: Id) -> R<Id> {
+        const DEPTH_KEY: u32 = 1 << 31;
+        let depth = self.next_local;
+        let rank = if depth <= 128 {
+            self.k.b.charge_work(u64::from(depth))?;
+            let domains = &mut self.h.domains;
+            let i = depth as usize;
+            if i == domains.len() {
+                room(self.k.b, &mut self.reserved, domains, 1)?;
+                domains.push(ty);
+            } else {
+                domains[i] = ty;
+            }
+            super::values::binder_rank(&domains[..i], ty)
+        } else if depth < DEPTH_KEY {
+            DEPTH_KEY | depth
+        } else {
+            return no();
+        };
+        let x = self.mk(Node::Var(rank, ty))?;
+        self.next_local = depth + 1;
+        Ok(x)
+    }
+
+    #[inline]
+    fn trim_scope(&mut self, body: ExprId, env: u32, li: u32) -> R<Scope> {
+        let n = self.k.exprs.get(body, self.k.b)?;
+        let li = if li != NONE && !n.has_param() && !n.has_free() {
+            0
+        } else {
+            li
+        };
+        let root = if li == NONE && n.has_param() {
+            self.source_root
+        } else {
+            0
+        };
+        let parents = match n.plain_binding_mask() {
+            Some(mask) => mask >> 1,
+            None => return Ok(Scope { body, env, li }),
+        };
+        let env = if parents == 0 {
+            root
+        } else {
+            self.project_scope(env, root, parents)?
+        };
+        Ok(Scope { body, env, li })
+    }
+
+    fn project_scope(&mut self, mut env: u32, root: u32, mut bits: u32) -> R<u32> {
+        let mut stack = [0; 31];
+        let mut k = 0;
+        let mut rebuild = 0;
+        let old = env;
+        let mut tail = env;
+        self.k
+            .steps_by(u64::from(u32::BITS - bits.leading_zeros()))?;
+        while bits != 0 {
+            if env == 0 {
+                return no();
+            }
+            let (parent, x) = self.h.envs[(env - 1) as usize];
+            if x == NONE {
+                return no();
+            }
+            let used = if bits & 1 == 0 { 0 } else { x };
+            stack[k] = used;
+            k += 1;
+            if x != used {
+                rebuild = k;
+                tail = parent;
+            }
+            env = parent;
+            bits >>= 1;
+        }
+        if env != root {
+            rebuild = k;
+            tail = root
+        }
+        if rebuild == 0 {
+            return Ok(old);
+        }
+        for &x in stack[..rebuild].iter().rev() {
+            tail = self.push(tail, x)?;
+        }
+        Ok(tail)
+    }
+    #[inline]
+    fn extend_for_body(&mut self, env: u32, x: Id, n: Expression<'w>, li: u32) -> R<u32> {
+        match n.plain_binding_mask() {
+            Some(0) => Ok(if li == NONE && n.has_param() {
+                self.source_root
+            } else {
+                0
+            }),
+            Some(mask) if mask & 1 == 0 => {
+                cache_event!(DagAbsent, lookup(true));
+                self.push(env, 0)
+            }
+            _ => {
+                cache_event!(DagAbsent, lookup(false));
+                self.push(env, x)
+            }
+        }
+    }
+    #[inline]
+    fn body(&mut self, s: Scope, arg: Id) -> R<Id> {
+        let row = self.k.exprs.get(s.body, self.k.b)?;
+        if row.loose_range() == 0 {
+            return self.eval(s.body, 0, s.li);
+        }
+        if let Some(i) = row.bound_index() {
+            return if i == 0 {
+                Ok(arg)
+            } else {
+                self.slot(s.env, i - 1)
+            };
+        }
+        let env = self.extend_for_body(s.env, arg, row, s.li)?;
+        self.eval(s.body, env, s.li)
+    }
+    #[inline]
+    fn inst(&mut self, binder: Id, arg: Id) -> R<Id> {
+        match self.node(binder) {
+            Node::Lam(_, s) | Node::Pi(_, s) => self.body(s, arg),
+            Node::Let(_, s) => self.body(
+                Scope {
+                    env: self.outer(s.env),
+                    ..s
+                },
+                arg,
+            ),
+            Node::Fun(domain, s) => {
+                let arg = if self.info(arg).known() == domain {
+                    arg
+                } else {
+                    self.mk(Node::Ascribed(domain, arg))?
+                };
+                let body = self.body(s, arg)?;
+                self.known(body)
+            }
+            _ => no(),
+        }
+    }
+    // li==NONE is reserved for original occurrences only. A typed template
+    // with no universe substitution must not satisfy a source-use check.
+    #[inline]
+    fn eval(&mut self, e: ExprId, env: u32, li: u32) -> R<Id> {
+        if li == NONE {
+            self.read::<true>(e, env, NONE)
+        } else {
+            self.read::<false>(e, env, li)
+        }
+    }
+    // Select the origin once per tree. Nested application operands share
+    // it, including operands that occur only under a discarded redex.
+    #[inline]
+    fn read<const SRC: bool>(&mut self, e: ExprId, env: u32, li: u32) -> R<Id> {
+        let li = if SRC { NONE } else { li };
+        if li == NONE && e.slot() as usize >= self.k.expression_end {
+            return no();
+        }
+        let n = self.k.exprs.get(e, self.k.b)?;
+        if let Some(i) = n.bound_index() {
+            return self.slot(env, i);
+        }
+        // Closed originals may still mention universe parameters, including
+        // under delayed binders. Their lexical base identifies the exact
+        // parameter list. Open descendants carry that base through push.
+        // has_param covers all subexpressions, including discarded operands.
+        let env = if n.loose_range() != 0 {
+            env
+        } else if li == NONE && n.has_param() {
+            self.source_root
+        } else {
+            0
+        };
+        let li = if li != NONE && !n.has_param() && !n.has_free() {
+            0
+        } else {
+            li
+        };
+        let capture = match n.plain_binding_mask() {
+            Some(mask) if mask.is_power_of_two() && (li != NONE || !n.has_param()) => {
+                self.slot(env, mask.trailing_zeros())?
+            }
+            Some(mask) if mask != 0 && mask & 1 == 0 && (li != NONE || !n.has_param()) => {
+                let skip = mask.trailing_zeros();
+                self.k.steps_by(u64::from(skip))?;
+                let mut c = env;
+                for _ in 0..skip {
+                    if c == 0 {
+                        return no();
+                    }
+                    c = self.outer(c);
+                }
+                c
+            }
+            _ => env,
+        };
+        let pair = u64::from(e.slot()) | (u64::from(capture) << 32);
+        let address = Contexts::address(pair, li);
+        let id = self.h.contexts.find(pair, li, address);
+        cache_event!(DagContexts, lookup(id != NONE));
+        if id != NONE {
+            cache_event!(DagSources, lookup(true));
+            return Ok(id);
+        }
+        self.eval_new::<SRC>(n, env, li, pair, address)
+    }
+
+    #[inline(never)]
+    fn eval_new<const SRC: bool>(
+        &mut self,
+        n: Expression<'w>,
+        env: u32,
+        li: u32,
+        pair: u64,
+        address: usize,
+    ) -> R<Id> {
+        // Repeatedly colliding parents of a shared DAG can amplify work
+        // exponentially in an unguarded direct cache. When conflicting
+        // writes cost a table's worth of steps in this attempt, resolve
+        // further misses exactly. The existing meter includes the children,
+        // so wide rows consume this allowance faster than cheap leaves.
+        if self.conflict_work >= CONTEXTS as u64 {
+            return self.eval_protected(n, env, li, (pair >> 32) as u32);
+        }
+        cache_event!(DagSources, lookup(false));
+        let before = self.k.steps;
+        let prior = self.conflict_work;
+        self.k.enter()?;
+        let result = self.build::<SRC>(n, env, li);
+        self.k.leave();
+        let id = result?;
+        let row = ContextRow {
+            pair,
+            instance: li,
+            result: id,
+        };
+        if self
+            .h
+            .contexts
+            .publish(row, address, self.k.b, &mut self.reserved)?
+        {
+            // Charge the union of conflicting subtrees to the heuristic.
+            // The parent interval already covers any displaced children.
+            // The actual step and storage ledgers are unchanged.
+            self.conflict_work = prior.saturating_add(self.k.steps - before);
+        }
+        Ok(id)
+    }
+
+    // Existing exact directory, only used to break conflict amplification.
+    // A direct insertion pending in an older frame cannot evict these rows.
+    #[cold]
+    fn eval_protected(&mut self, n: Expression<'w>, env: u32, li: u32, capture: u32) -> R<Id> {
+        let vacancy = match self.h.source.dag_source(n.id().slot(), capture, li) {
+            MemoProbe::Hit(id) => {
+                cache_event!(DagSpill, lookup(true));
+                cache_event!(DagSources, lookup(true));
+                return Ok(id);
+            }
+            MemoProbe::Miss(place) => place,
+        };
+        cache_event!(DagSpill, lookup(false));
+        cache_event!(DagSources, lookup(false));
+        let id = self.evaluate_source(n, env, li)?;
+        self.h
+            .source
+            .insert_probed(id, vacancy, self.k.b, &mut self.reserved)?;
+        Ok(id)
+    }
+
+    #[inline]
+    fn evaluate_source(&mut self, n: Expression<'w>, env: u32, li: u32) -> R<Id> {
+        self.k.enter()?;
+        let r = if li == NONE {
+            self.build::<true>(n, env, li)
+        } else {
+            self.build::<false>(n, env, li)
+        };
+        self.k.leave();
+        r
+    }
+    // Do not repeatedly flatten a growing prefix on wide input. Borrow
+    // the scratch allocator already charged to this kernel attempt.
+    #[cold]
+    fn wide(&mut self, mut head: ExprId, suffix: &[u32], env: u32, li: u32) -> R<Id> {
+        let mut args = self.k.scratch.pop().unwrap_or_default();
+        args.clear();
+        let r = (|| {
+            self.k.scratch_room(&mut args, suffix.len())?;
+            args.extend(suffix.iter().rev().copied());
+            loop {
+                let node = self.k.exprs.get(head, self.k.b)?;
+                let Some((f, a)) = node.application_operands(self.k.b) else {
+                    break;
+                };
+                self.k.step()?;
+                self.k.scratch_room(&mut args, 1)?;
+                args.push(a.slot());
+                head = f;
+            }
+            args.reverse();
+            let f = self.eval(head, env, li)?;
+            for x in args.iter_mut() {
+                *x = self.eval(ExprId::from_stored_original(*x), env, li)?;
+            }
+            self.apps(f, &args)
+        })();
+        self.k.scratch_finish(r, [args])
+    }
+
+    // Only a typed template may reduce on entry. Original
+    // applications keep an ordinary ordered node so their checker
+    // cannot lose a premise by reducing a redex.
+    #[inline(never)]
+    fn template_call(&mut self, mut s: Scope, args: &[Id]) -> R<Id> {
+        let mut used = 0;
+        while used < args.len() {
+            self.k.application_span(1)?;
+            let n = self.k.exprs.get(s.body, self.k.b)?;
+            s.env = self.extend_for_body(s.env, args[used], n, s.li)?;
+            used += 1;
+            if used == args.len() {
+                break;
+            }
+            let row = self.k.exprs.get(s.body, self.k.b)?;
+            let Some((_, body)) = row.lambda_operands(self.k.exprs, self.k.b)? else {
+                break;
+            };
+            s.body = body;
+        }
+        self.k.application_span(1)?;
+        let t = self.eval(s.body, s.env, s.li)?;
+        self.apps(t, &args[used..])
+    }
+    #[inline(always)]
+    fn build<const SRC: bool>(&mut self, n: Expression<'w>, env: u32, li: u32) -> R<Id> {
+        let src = SRC;
+        let li = if SRC { NONE } else { li };
+        let inst = if src { 0 } else { li };
+        let tag = match n.kind(self.k.exprs, self.k.levels, self.k.b)? {
+            ExprKind::App(f, a) => {
+                // Flatten only syntactic application edges. Every supplied
+                // argument remains in the final graph, including redexes.
+                let mut ids = [0u32; 16];
+                let mut i = ids.len() - 1;
+                ids[i] = a.slot();
+                let mut head = f;
+                while i != 0 {
+                    let node = self.k.exprs.get(head, self.k.b)?;
+                    let Some((fun, arg)) = node.application_operands(self.k.b) else {
+                        break;
+                    };
+                    i -= 1;
+                    ids[i] = arg.slot();
+                    head = fun;
+                }
+                if i == 0 {
+                    return self.wide(head, &ids, env, li);
+                }
+                let fun = self.read::<SRC>(head, env, li)?;
+                for x in &mut ids[i..] {
+                    *x = self.read::<SRC>(ExprId::from_stored_original(*x), env, li)?;
+                }
+                if !src && let Node::Lam(_, scope) = self.node(fun) {
+                    return self.template_call(scope, &ids[i..]);
+                }
+                return self.apps(fun, &ids[i..]);
+            }
+            ExprKind::Sort(l) => {
+                if src {
+                    if l.slot() as usize >= self.k.level_end {
+                        return no();
+                    }
+                    self.k
+                        .levels
+                        .check_scope(self.k.names, self.k.params, &[l], self.k.b)
+                        .map_err(UseError::from)?;
+                }
+                let l = self.k.subst_level(l, inst)?;
+                Node::Sort(self.k.canon_level(l)?)
+            }
+            ExprKind::Constant(name, levels) => {
+                let (ci, cli) = self.k.inference_instance(name, levels, inst, src)?;
+                if cli == NONE {
+                    return no();
+                }
+                Node::Const(ci, cli)
+            }
+            ExprKind::Lambda(_, dom, body, _) => Node::Lam(
+                self.read::<SRC>(dom, env, li)?,
+                self.trim_scope(body, env, li)?,
+            ),
+            ExprKind::Pi(_, dom, body, _) => Node::Pi(
+                self.read::<SRC>(dom, env, li)?,
+                self.trim_scope(body, env, li)?,
+            ),
+            ExprKind::Projection(name, idx, x) => {
+                let sci = self.k.const_info(name)?;
+                Node::Proj(sci, idx, self.read::<SRC>(x, env, li)?)
+            }
+            ExprKind::Let(_, _, v, body, _) if !src => {
+                let n = self.k.exprs.get(body, self.k.b)?;
+                if n.loose_range() == 0 {
+                    return self.read::<SRC>(body, 0, li);
+                }
+                let value = self.read::<SRC>(v, env, li)?;
+                let bound = self.push(env, value)?;
+                return self.read::<SRC>(body, bound, li);
+            }
+            ExprKind::Let(_, ty, v, body, _) => {
+                let ty = self.read::<SRC>(ty, env, li)?;
+                let v = self.read::<SRC>(v, env, li)?;
+                Node::Let(
+                    ty,
+                    Scope {
+                        body,
+                        env: self.push(env, v)?,
+                        li,
+                    },
+                )
+            }
+            ExprKind::Natural(bytes) => {
+                if bytes.len() <= 20 {
+                    self.k.steps_by(bytes.len() as u64)?;
+                    if let Some(x) = bytes.iter().try_fold(0u64, |n, &d| {
+                        n.checked_mul(10)?.checked_add(u64::from(d - b'0'))
+                    }) {
+                        return self.small(x);
+                    }
+                }
+                Node::Lit(n.id())
+            }
+            ExprKind::String(_) => Node::Lit(n.id()),
+            _ => return no(),
+        };
+        self.mk(tag)
+    }
+}
+
+#[cfg(test)]
+fn with_empty(check: impl FnOnce(&mut Dag<'_, '_, '_, '_>)) {
+    let mut b = Budget::new();
+    let names = Names::new(&mut b).unwrap();
+    let mut levels = Levels::new(&mut b).unwrap();
+    let exprs = Expressions::default();
+    let scope = super::Scope {
+        formation: None,
+        parameters: &[],
+        before: 0,
+        mode: Mode::Safe,
+        expression_end: exprs.len(),
+        level_end: levels.len(),
+    };
+    let env = Environment::default();
+    let mut lane = Lane::default();
+    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+    k.init().unwrap();
+    let mut dag = Dag::new(&mut k);
+    check(&mut dag);
+    let bytes = dag.reserved;
+    drop(dag);
+    k.b.release(bytes).unwrap();
+}
+
+#[cfg(test)]
+#[test]
+fn weakening_preserves_exact_domain_ranks_until_the_deep_boundary() {
+    with_empty(|d| {
+        let prop = d.mk(Node::Sort(LevelId::ZERO)).unwrap();
+        let p = d.fresh(prop).unwrap();
+        let mark = d.next_local;
+        let q = d.fresh(prop).unwrap();
+        assert_ne!(p, q);
+        d.next_local = mark;
+        let h = d.fresh(p).unwrap();
+        assert_eq!(d.fresh(prop).unwrap(), q);
+        assert_ne!(d.fresh(p).unwrap(), h);
+        while d.next_local < 128 {
+            d.fresh(p).unwrap();
+        }
+        assert!(matches!(d.node(q), Node::Var(1, _)));
+        let shallow = d.fresh(prop).unwrap();
+        let deep = d.fresh(prop).unwrap();
+        assert!(matches!(d.node(shallow), Node::Var(2, _)));
+        assert!(matches!(d.node(deep), Node::Var(rank, _) if rank == ((1 << 31) | 129)));
+        assert_ne!(d.fresh(prop).unwrap(), deep);
+        assert_eq!(d.h.domains.len(), 129);
+        d.next_local = mark;
+        assert_eq!(d.fresh(prop).unwrap(), q);
+    });
+}
+
+#[cfg(test)]
+#[test]
+fn restored_judgments_respect_captured_universe_parameters() {
+    use crate::syntax::expressions::{BinderInfo, ExprKind::*};
+    use crate::syntax::names::Component;
+    let mut b = Budget::new();
+    let mut names = Names::new(&mut b).unwrap();
+    let [u, v, alias] = ["u", "v", "u"].map(|s| {
+        names
+            .append(NameId::ANONYMOUS, Component::String(s), &mut b)
+            .unwrap()
+    });
+    let mut levels = Levels::new(&mut b).unwrap();
+    let a = levels.append(LevelKind::Param(u), &names, &mut b).unwrap();
+    let su = levels.append(LevelKind::Succ(a), &names, &mut b).unwrap();
+    let one = levels
+        .append(LevelKind::Succ(LevelId::ZERO), &names, &mut b)
+        .unwrap();
+    levels.observe_decoded_param(u, a, &names, &mut b).unwrap();
+    let mut exprs = Expressions::default();
+    let mut push = |kind| exprs.append(kind, &levels, &names, &mut b).unwrap();
+    let prop = push(Sort(LevelId::ZERO));
+    let body = push(Sort(a));
+    let lam = push(Lambda(NameId::ANONYMOUS, prop, body, BinderInfo::Default));
+    let name = NameId::ANONYMOUS;
+    let bi = BinderInfo::Default;
+    let sort_one = push(Sort(one));
+    let sort_su = push(Sort(su));
+    let bound = push(Bound(0));
+    let previous = push(Bound(1));
+    let discarded = push(Let(name, sort_su, body, previous, false));
+    let lambda = push(Lambda(name, bound, discarded, bi));
+    let value = push(Lambda(name, sort_one, lambda, bi));
+    let pi = push(Pi(name, bound, previous, bi));
+    let expected = push(Pi(name, sort_one, pi, bi));
+    let old_params = [u];
+    let other_params = [v];
+    let duplicate = [u, alias];
+    let scope = super::Scope {
+        formation: None,
+        parameters: &old_params,
+        before: 0,
+        mode: Mode::Safe,
+        expression_end: exprs.len(),
+        level_end: levels.len(),
+    };
+    let env = Environment::default();
+    let mut lane = Lane::default();
+    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+    let mut owner = Retention::default();
+    k.levels.start_graph().unwrap();
+    k.init().unwrap();
+    let mut d = Dag::new(&mut k);
+    d.resume().unwrap();
+    assert!(
+        d.joint(expected, value, d.source_root, false)
+            .unwrap()
+            .is_some()
+    );
+    let original = d.eval(lam, 0, NONE).unwrap();
+    let t = d.infer(original).unwrap();
+    let p = d.eval(prop, 0, NONE).unwrap();
+    let first = d.fresh(p).unwrap();
+    let payload = d.reserved;
+    let non_dag = d.k.reserved;
+    assert!(d.finish(Ok(()), 0).unwrap());
+    assert_eq!(d.k.reserved, non_dag + payload);
+    owner.stores_for_attempt().0.capture(d.k).unwrap();
+    d.k.levels.end_graph(d.k.b).unwrap();
+    assert_eq!(d.k.reserved, 0);
+    owner.publish();
+    assert!(owner.has_published_graph());
+
+    d.k.levels.start_graph().unwrap();
+    assert!(owner.stores_for_attempt().0.restore(d.k).unwrap());
+    d.resume().unwrap();
+    assert_eq!(d.eval(lam, 0, NONE).unwrap(), original);
+    assert_eq!(d.info(original).ty(), t);
+    assert_eq!(d.reserved, payload);
+    assert_eq!(d.k.reserved, non_dag);
+    assert_ne!(d.fresh(p).unwrap(), first);
+    assert!(d.finish(Ok(()), 0).unwrap());
+
+    // The body contains u, while the domain and the outer node do not.
+    // An inherited proof of the lambda would wrongly hide the missing u.
+    d.k.params = &other_params;
+    d.resume().unwrap();
+    assert_eq!(d.eval(prop, 0, NONE).unwrap(), p);
+    let save = d.next_local;
+    d.next_local = 0;
+    assert!(d.joint(expected, value, d.source_root, false).is_err());
+    d.next_local = save;
+    let other = d.eval(lam, 0, NONE).unwrap();
+    assert_ne!(other, original);
+    assert_eq!(d.info(other).ty(), NONE);
+    let failed = d.infer(other).map(|_| ());
+    assert!(matches!(failed, Err(KErr::Unsupported)));
+    let before = d.k.b.snapshot().live_capacity_bytes;
+    let discarded = d.reserved;
+    assert!(!d.finish(failed, 0).unwrap());
+    // The graph is parked during fallback but no failed proof is published.
+    assert_eq!(d.k.b.snapshot().live_capacity_bytes, before);
+    assert_eq!(d.k.dag_graph.reserved, discarded);
+    assert!(!owner.has_published_graph());
+    d.resume().unwrap();
+    assert_eq!(d.info(other).ty(), NONE);
+    assert!(matches!(d.infer(other), Err(KErr::Unsupported)));
+    assert!(matches!(d.finish(Err(KErr::Abort), 0), Err(KErr::Abort)));
+    assert_eq!(d.k.b.snapshot().live_capacity_bytes, before - discarded);
+    assert_eq!(d.k.dag_graph.reserved, 0);
+    d.k.params = &duplicate;
+    let failed = d.resume();
+    assert!(matches!(failed, Err(KErr::Unsupported)));
+    assert!(!d.finish(failed, 0).unwrap());
+    owner.retire(d.k.b).unwrap();
+    d.k.levels.end_graph(d.k.b).unwrap();
+}
+
+#[cfg(test)]
+#[test]
+fn shrinking_prefix_retires_the_entire_graph_and_charge() {
+    with_empty(|d| {
+        let mut owner = Retention::default();
+        let base = d.k.b.snapshot().live_capacity_bytes - d.k.reserved;
+        d.k.before = 1;
+        d.k.levels.start_graph().unwrap();
+        d.resume().unwrap();
+        let t = d.mk(Node::Sort(LevelId::ZERO)).unwrap();
+        d.infer(t).unwrap();
+        assert!(d.finish(Ok(()), 0).unwrap());
+        owner.stores_for_attempt().0.capture(d.k).unwrap();
+        d.k.levels.end_graph(d.k.b).unwrap();
+        owner.publish();
+        assert!(owner.has_published_graph());
+        d.k.before = 0;
+        d.k.levels.start_graph().unwrap();
+        assert!(!owner.stores_for_attempt().0.restore(d.k).unwrap());
+        d.k.levels.end_graph(d.k.b).unwrap();
+        owner.retire(d.k.b).unwrap();
+        assert_eq!(d.k.dag_graph.reserved, 0);
+        assert_eq!(d.k.b.snapshot().live_capacity_bytes, base);
+    });
+}
+
+#[cfg(test)]
+#[test]
+fn context_rows_keep_full_keys_and_handle_zero_across_doubling() {
+    let mut b = Budget::new();
+    let mut reserved = 0;
+    let mut c = Contexts::default();
+    // The low half is source, the high half capture. These placements
+    // are all distinct at the initial size (the multiplier is odd).
+    for i in 0..=LOSSY_START / 2 {
+        let pair = (i as u64) << 32;
+        let row = ContextRow {
+            pair,
+            instance: NONE,
+            result: i as Id,
+        };
+        let addr = Contexts::address(pair, NONE);
+        assert!(!c.publish(row, addr, &mut b, &mut reserved).unwrap());
+    }
+    assert_eq!(c.rows.len(), 2 * LOSSY_START);
+    assert_eq!(reserved, (c.rows.len() * 16) as u64);
+    for i in 0..=LOSSY_START / 2 {
+        let pair = (i as u64) << 32;
+        let addr = Contexts::address(pair, NONE);
+        assert_eq!(c.find(pair, NONE, addr), i as Id);
+        // Even a deliberately wrong caller-supplied address cannot alias.
+        assert_eq!(c.find(pair ^ 1, NONE, addr), NONE);
+        assert_eq!(c.find(pair ^ (1 << 63), NONE, addr), NONE);
+        assert_eq!(c.find(pair, 0, addr), NONE);
+    }
+    drop(c);
+    b.release(reserved).unwrap();
+}
+
+#[cfg(test)]
+#[test]
+fn repeated_conflicts_promote_uncovered_source_work_to_exact_storage() {
+    let mut b = Budget::new();
+    let names = Names::new(&mut b).unwrap();
+    let mut levels = Levels::new(&mut b).unwrap();
+    let mut exprs = Expressions::default();
+    let prop = exprs
+        .append(ExprKind::Sort(LevelId::ZERO), &levels, &names, &mut b)
+        .unwrap();
+    let other = exprs
+        .append(ExprKind::Sort(LevelId::ZERO), &levels, &names, &mut b)
+        .unwrap();
+    let scope = super::Scope {
+        formation: None,
+        parameters: &[],
+        before: 0,
+        mode: Mode::Safe,
+        expression_end: exprs.len(),
+        level_end: levels.len(),
+    };
+    let env = Environment::default();
+    let mut lane = Lane::default();
+    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+    k.init().unwrap();
+    let mut d = Dag::new(&mut k);
+    d.resume().unwrap();
+    let t = d.mk(Node::Sort(LevelId::ZERO)).unwrap();
+    let wrong = d.fresh(t).unwrap();
+    let pair = u64::from(prop.slot()) | (1 << 63);
+    let addr = Contexts::address(pair, NONE);
+    assert_eq!(
+        addr % CONTEXTS,
+        Contexts::address(u64::from(prop.slot()), NONE) % CONTEXTS
+    );
+    let row = ContextRow {
+        pair,
+        instance: NONE,
+        result: wrong,
+    };
+    d.h.contexts
+        .publish(row, addr, d.k.b, &mut d.reserved)
+        .unwrap();
+    d.conflict_work = CONTEXTS as u64 - 1;
+    assert_eq!(d.eval(prop, 0, NONE).unwrap(), t);
+    assert!(d.conflict_work >= CONTEXTS as u64);
+    assert_eq!(d.eval(other, 0, NONE).unwrap(), t);
+    assert_eq!(d.cached(other, 0, NONE), Some(t));
+    assert_eq!(d.cached(other, 0, 0), None);
+    let before = d.k.steps;
+    assert_eq!(d.eval(other, 0, NONE).unwrap(), t);
+    assert_eq!(d.k.steps, before);
+    assert!(d.finish(Ok(()), 0).unwrap());
+    d.resume().unwrap();
+    assert_eq!(d.conflict_work, 0);
+    assert_eq!(d.eval(prop, 0, NONE).unwrap(), t);
+    assert!(matches!(d.finish(Err(KErr::Abort), 0), Err(KErr::Abort)));
+}

@@ -1,11 +1,25 @@
 # What would get Intel Arena under one minute?
 
-**[The experimental evaluator now runs end to end](PERFORMANCE-CLOSURES.md).**
-In the latest three Intel blocks, the register version took 147.81 ± 1.75 s versus
-145.00 ± 5.44 s for the standard worker (95% CIs). The paired difference
-was +1.95% [−2.27, +6.34]. All 278 verdicts matched in every run.
+**Intel Arena took 113.883 ± 13.117 seconds with the optional value graph.**
+[Four paired checks of all 278 exports](evidence/value-dag-arena.csv) compare
+the standard worker at `324331b` (A) with `value-dag` (B). Wall time changed by
+-5.4% [-14.0%, +4.2%] and instructions by -10.208% [-10.209%, -10.207%].
+The timing is inconclusive. Other processes used 52 and 145 CPU-seconds
+in the final pair. All four pairs count toward the estimates.
+Peak RSS rose from 8.12 to 9.92 GiB, a change of +22.2% [+17.0%, +27.6%].
+[Init and Std alone](evidence/value-dag-small.csv) predicted a lower peak.
+Check a large export before using the small tests to select a memory change.
+All intervals are 95% Student intervals. Changes use paired log ratios.
 
-**The gap is 597 ± 6 CPU-seconds even at full occupancy.** At `46480df`, [four fresh checks of all 278 exports](PERFORMANCE-PARALLEL.md#does-this-help-the-intel-minute) on the i5-10210U took **148.21 ± 3.49 s** and **1,076.77 ± 5.66 CPU-s** (95% Student intervals). Eight logical CPUs at full occupancy allow 480 CPU-s in a minute. At the observed occupancy the allowance falls to about 436 CPU-s. The projections below use two recordings at `2c73254`. The application and sequence recurrence observers use that same source. The later [online prediction](#can-the-worker-choose-a-sequence-in-advance) and [value access](#how-long-does-a-new-value-need-its-payload) experiments use the checker source at `46480df`. Event counts agree on every export. Transferring time fractions across builds is a modeling assumption.
+To try the [experimental evaluator](../../src/check/environment/kernel/dag.rs),
+add `value-dag` to the `short-graph-hash,large-graph-cache` feature list in the
+[synthetic PGO build](../pgo/build.sh). Use the default proof worker count.
+Each worker can reuse a checked type or an exact comparison. If the search
+stops, the ordinary evaluator checks the declaration again. Enabling
+`closure-machine` selects the [earlier evaluator](PERFORMANCE-CLOSURES.md).
+
+**At full occupancy the checker still needs to save 293 ± 25 CPU-seconds.**
+The following projections use the earlier worker. At `46480df`, [four fresh checks of all 278 exports](PERFORMANCE-PARALLEL.md#does-this-help-the-intel-minute) on the i5-10210U took **148.21 ± 3.49 s** and **1,076.77 ± 5.66 CPU-s** (95% Student intervals). Eight logical CPUs at full occupancy allow 480 CPU-s in a minute. At the observed occupancy the allowance falls to about 436 CPU-s. The projections below use two recordings at `2c73254`. The application and sequence recurrence observers use that same source. The later [online prediction](#can-the-worker-choose-a-sequence-in-advance) and [value access](#how-long-does-a-new-value-need-its-payload) experiments use the checker source at `46480df`. Event counts agree on every export. Transferring time fractions across builds is a modeling assumption.
 
 **Account for how many files can start together.** The [two foreground slots](#can-two-file-slots-carry-this-work) limit which large exports can overlap. At an assumed 5× inside the new evaluator with both callbacks and direct proof classification, even the best file order needs 61.73–63.55 s at the recorded launch delays. Test faster first visits and earlier dispatch together.
 

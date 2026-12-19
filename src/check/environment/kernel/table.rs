@@ -756,6 +756,23 @@ impl Exact {
             return MemoProbe::Miss(None);
         };
         let k = Self::encode(k);
+        self.exact_encoded(k, same)
+    }
+
+    #[inline]
+    #[cfg(feature = "value-dag")]
+    pub(super) fn dag_source(&self, e: u32, env: u32, li: u32) -> MemoProbe {
+        self.exact_encoded([NodeIndex::hash_three(e, env, li), e, env, li], &|a, b| {
+            a == b
+        })
+    }
+
+    #[inline(always)]
+    fn exact_encoded(
+        &self,
+        k: [u32; 4],
+        same: &impl Fn(&[u32; 4], &[u32; 4]) -> bool,
+    ) -> MemoProbe {
         // A zero-sized table has no slot. Keep the encoded key for the
         // ordinary insert. The zero growth threshold rules out direct use.
         if self.slots.is_empty() {
