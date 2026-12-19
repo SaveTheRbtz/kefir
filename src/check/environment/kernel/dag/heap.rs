@@ -319,6 +319,15 @@ impl Dag<'_, '_, '_, '_> {
             return no();
         }
         self.k.steps_by(u64::from(i) + 1)?;
+        // Keep the short walk inline. Longer walks span at least a
+        // cache line's worth of binding records, even when adjacent.
+        if i >= 8 {
+            env = self.displayed(env, i)?;
+            if env == 0 {
+                return no();
+            }
+            return Ok(self.h.envs[(env - 1) as usize].1);
+        }
         for _ in 0..i {
             env = self.h.envs[(env - 1) as usize].0;
             if env == 0 {
@@ -326,6 +335,61 @@ impl Dag<'_, '_, '_, '_> {
             }
         }
         Ok(self.h.envs[(env - 1) as usize].1)
+    }
+
+    // Caller charges the full logical distance. The last parent may
+    // be zero when skipping a whole capture prefix. No path extends
+    // through zero, even if an abandoned sibling was longer.
+    #[inline(never)]
+    pub(super) fn displayed(&mut self, env: u32, skip: u32) -> R<u32> {
+        debug_assert!(env != 0);
+        let depth = skip.min(WINDOW as u32 - 1) as usize;
+        let mask = WINDOW - 1;
+        let d = &mut self.display;
+        if d.root != env {
+            // Immutable edges make the retained suffix exact. Popping
+            // changes only the cursor, and extending may evict one row.
+            let second = d.start.wrapping_add(1) & mask;
+            if d.root != 0 && d.depth != 0 && d.rows[second] == env {
+                d.start = second;
+                d.depth -= 1;
+            } else {
+                let parent = self.h.envs[(env - 1) as usize].0;
+                if d.root != 0 && parent == d.root {
+                    d.start = d.start.wrapping_sub(1) & mask;
+                    d.depth = (d.depth + 1).min(mask);
+                } else if d.root == 0 || d.depth == 0 || parent != d.rows[second] {
+                    d.rows[second] = parent;
+                    d.depth = 1;
+                }
+                // A sibling with the same parent keeps all older rows.
+                d.rows[d.start] = env;
+            }
+            d.root = env;
+        }
+        // If this path is deeper than any previously requested slot,
+        // gather every intermediate binding once, without heap storage.
+        if depth > d.depth {
+            let mut at = d.start.wrapping_add(d.depth) & mask;
+            let mut row = d.rows[at];
+            for _ in d.depth..depth {
+                if row == 0 {
+                    return no();
+                }
+                row = self.h.envs[(row - 1) as usize].0;
+                at = at.wrapping_add(1) & mask;
+                d.rows[at] = row;
+            }
+            d.depth = depth;
+        }
+        let mut row = d.rows[d.start.wrapping_add(depth) & mask];
+        for _ in depth as u32..skip {
+            if row == 0 {
+                return no();
+            }
+            row = self.h.envs[(row - 1) as usize].0;
+        }
+        Ok(row)
     }
 
     #[cfg(test)]

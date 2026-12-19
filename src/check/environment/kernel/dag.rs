@@ -243,12 +243,37 @@ impl Contexts {
     }
 }
 
+// A lazy lexical display. Each position stores the exact environment
+// at one de Bruijn depth. It is a stack-local view of one append-only
+// graph, never moved into Stored and never a source of proof evidence.
+// Keep two 32-position binding spans in 256 bytes of environment IDs.
+const WINDOW: usize = 2 * u32::BITS as usize;
+
+struct Display {
+    root: u32,
+    start: usize,
+    depth: usize,
+    rows: [u32; WINDOW],
+}
+
+impl Default for Display {
+    fn default() -> Self {
+        Self {
+            root: 0,
+            start: 0,
+            depth: 0,
+            rows: [0; WINDOW],
+        }
+    }
+}
+
 struct Dag<'k, 'e, 'w, 'r> {
     k: &'k mut Kernel<'e, 'w, 'r>,
     h: heap::Heap,
     reserved: u64,
     next_local: u32,
     conflict_work: u64,
+    display: Display,
     // An unfinished congruence can justify one more attempt at the
     // equation that would otherwise restart an entire declaration.
     uncertain: bool,
@@ -285,6 +310,7 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
             reserved: 0,
             next_local: 0,
             conflict_work: 0,
+            display: Display::default(),
             uncertain: false,
             finishing: false,
 
@@ -305,6 +331,7 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
         self.reserved = state.reserved;
         self.next_local = state.next_local;
         self.conflict_work = 0;
+        self.display.root = 0;
         Ok(())
     }
 
@@ -314,6 +341,7 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
         if self.k.depth != depth {
             result = Err(ResourceError::Invariant.into());
         }
+        self.display.root = 0;
         let state = Stored {
             h: std::mem::take(&mut self.h),
             reserved: std::mem::take(&mut self.reserved),
@@ -511,14 +539,21 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
             Some(mask) if mask != 0 && mask & 1 == 0 => {
                 let skip = mask.trailing_zeros();
                 self.k.steps_by(u64::from(skip))?;
-                let mut c = env;
-                for _ in 0..skip {
-                    if c == 0 {
+                if skip >= 8 {
+                    if env == 0 {
                         return no();
                     }
-                    c = self.outer(c);
+                    self.displayed(env, skip)?
+                } else {
+                    let mut c = env;
+                    for _ in 0..skip {
+                        if c == 0 {
+                            return no();
+                        }
+                        c = self.outer(c);
+                    }
+                    c
                 }
-                c
             }
             _ => env,
         };
@@ -764,6 +799,86 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
         };
         self.mk(tag)
     }
+}
+
+#[cfg(test)]
+#[test]
+fn lexical_display_follows_siblings_returns_and_unrelated_bindings() {
+    with_empty(|d| {
+        let ty = d.mk(Node::Sort(LevelId::ZERO)).unwrap();
+        let mut chain = Vec::new();
+        let mut root = 0;
+        for _ in 0..(WINDOW + 18) {
+            let x = d.fresh(ty).unwrap();
+            let y = d.fresh(ty).unwrap();
+            // Interleave two extensions to make the retained edges
+            // non-contiguous even when the display wraps.
+            let sibling = d.push(root, y).unwrap();
+            root = d.push(root, x).unwrap();
+            chain.push((root, sibling, x));
+            if chain.len() > 8 {
+                let index = (chain.len() - 1).min(WINDOW - 1);
+                let expected = chain[chain.len() - index - 1].2;
+                assert_eq!(d.slot(root, index as u32).unwrap(), expected);
+                assert_eq!(d.slot(sibling, index as u32).unwrap(), expected);
+            }
+        }
+        for j in (8..chain.len()).rev() {
+            let (env, sibling, _) = chain[j];
+            for offset in [8, j, j / 2] {
+                let before = d.k.steps;
+                assert_eq!(d.slot(env, offset as u32).unwrap(), chain[j - offset].2);
+                assert_eq!(d.k.steps - before, offset as u64 + 1);
+                assert_eq!(d.slot(sibling, offset as u32).unwrap(), chain[j - offset].2);
+            }
+            assert_eq!(d.displayed(env, (j + 1) as u32).unwrap(), 0);
+            assert!(d.slot(env, (j + 1) as u32).is_err());
+            assert!(d.slot(env, (j + 2) as u32).is_err());
+        }
+        // A high environment ID can be a short, unrelated scope.
+        let unrelated = d.push(0, ty).unwrap();
+        assert!(d.slot(unrelated, 8).is_err());
+        assert_eq!(d.slot(root, 9).unwrap(), chain[chain.len() - 10].2);
+    });
+}
+
+#[cfg(test)]
+#[test]
+fn saturated_display_wraps_and_drops_discarded_paths() {
+    with_empty(|d| {
+        let n = WINDOW as u32;
+        let zero = d.mk(Node::Sort(LevelId::ZERO)).unwrap();
+        assert_eq!(zero, 0);
+        let other = d.fresh(zero).unwrap();
+        let mut root = d.push(0, zero).unwrap();
+        for _ in 1..n {
+            root = d.push(root, other).unwrap();
+        }
+        assert_eq!(d.slot(root, n - 1).unwrap(), zero);
+        // A push onto the very same chain drops its oldest display entry.
+        let child = d.push(root, other).unwrap();
+        assert_eq!(d.slot(child, n - 2).unwrap(), other);
+        assert_eq!(d.slot(child, n - 1).unwrap(), other);
+        assert_eq!(d.slot(child, n).unwrap(), zero);
+        assert_eq!(d.slot(root, n - 1).unwrap(), zero);
+
+        assert!(matches!(d.finish(Err(KErr::Abort), 0), Err(KErr::Abort)));
+        d.resume().unwrap();
+        let zero = d.mk(Node::Sort(LevelId::ZERO)).unwrap();
+        let other = d.fresh(zero).unwrap();
+        d.push(0, zero).unwrap();
+        // Reuse the numeric root with a shorter path. Env 1 exists,
+        // but it is no longer an ancestor of this binding.
+        let mut shorter = d.push(0, other).unwrap();
+        for _ in 2..n {
+            shorter = d.push(shorter, zero).unwrap();
+        }
+        assert_eq!(shorter, root);
+        let before = d.k.steps;
+        assert!(d.slot(shorter, n - 1).is_err());
+        assert_eq!(d.k.steps - before, u64::from(n));
+        assert_eq!(d.slot(shorter, n - 2).unwrap(), other);
+    });
 }
 
 #[cfg(test)]
