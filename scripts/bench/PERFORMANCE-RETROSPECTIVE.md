@@ -127,25 +127,52 @@ replacement evaluator gets its own label until an ablation separates it.
 
 ### How did each decision fare?
 
-Each cell counts comparisons with **lower / higher** values across the
-entire 95% interval. The remaining comparisons were inconclusive. One
-layout comparison lacked counters. These are descriptions of the trials
-we selected, with shared controls and successive prototypes. They cannot
-rank the intrinsic value of the nine decisions.
+**I spent 7 h 7 min of the 17 h 22 min of full checks on reuse and
+layout.** Seven of these 32 comparisons showed lower CPU time. None
+resolved an elapsed gain individually. Several contributed to the
+[integrated evaluator](#did-the-four-changes-work-together), which saved
+19.84 ± 8.65 s. Compare the endpoints of a design early and use isolated
+tests to explain what changed.
 
-| Primary decision | Trials | Instructions | CPU time | Wall time | Peak RSS |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Demand | 5 | 4 / 1 | 1 / 0 | 0 / 0 | 1 / 0 |
-| Identity | 3 | 2 / 1 | 0 / 0 | 0 / 0 | 0 / 0 |
-| Reuse | 13 | 10 / 3 | 0 / 0 | 0 / 0 | 0 / 3 |
-| Retention | 4 | 3 / 1 | 0 / 0 | 0 / 0 | 0 / 0 |
-| Recovery | 1 | 0 / 1 | 0 / 0 | 0 / 0 | 0 / 0 |
-| Layout | 11 | 4 / 6 | 2 / 1 | 0 / 1 | 0 / 0 |
-| Primitive | 6 | 5 / 1 | 1 / 0 | 0 / 0 | 0 / 0 |
-| Code generation | 1 | 0 / 1 | 0 / 0 | 0 / 0 | 0 / 0 |
-| Schedule | 6 | 1 / 3 | 1 / 3 | 1 / 1 | 0 / 1 |
-| Combined changes | 5 | 5 / 0 | 1 / 0 | 0 / 0 | 0 / 0 |
-| Replacement evaluators | 5 | 2 / 3 | 1 / 2 | 0 / 1 | 0 / 2 |
+All 80 comparisons are included. Each metric counts **lower / higher**
+values across the entire nominal 95% interval on paired log ratios.
+The remaining comparisons were inconclusive or missing a measurement
+(instructions in 416B and peak RSS in 1379B).
+
+| Primary decision | Trials | Minutes | Instructions | CPU time | Wall time | Peak RSS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Demand | 6 | 95.2 | 4 / 2 | 1 / 0 | 0 / 0 | 1 / 0 |
+| Identity | 3 | 49.0 | 2 / 1 | 0 / 0 | 0 / 0 | 0 / 0 |
+| Reuse | 18 | 229.6 | 14 / 4 | 3 / 1 | 0 / 0 | 0 / 3 |
+| Retention | 6 | 75.8 | 5 / 1 | 1 / 0 | 0 / 0 | 0 / 0 |
+| Recovery | 1 | 9.5 | 0 / 1 | 0 / 0 | 0 / 0 | 0 / 0 |
+| Layout | 14 | 197.8 | 6 / 7 | 4 / 1 | 0 / 2 | 1 / 0 |
+| Primitive | 7 | 91.8 | 6 / 1 | 1 / 0 | 0 / 0 | 0 / 0 |
+| Code generation | 1 | 17.3 | 0 / 1 | 0 / 0 | 0 / 0 | 0 / 0 |
+| Schedule | 12 | 141.2 | 1 / 6 | 1 / 5 | 2 / 1 | 0 / 1 |
+| Combined changes | 7 | 80.4 | 7 / 0 | 2 / 0 | 1 / 0 | 0 / 1 |
+| Replacement evaluators | 5 | 54.8 | 2 / 3 | 1 / 2 | 0 / 1 | 0 / 2 |
+| **All** | **80** | **1,042.3** | **47 / 27** | **14 / 9** | **3 / 4** | **2 / 7** |
+
+Run [`python3 -B scripts/bench/retrospective.py`](retrospective.py) to
+reproduce the table. The 556 observations across comparisons represent
+500 distinct runs. Split each run's duration equally among its comparisons
+and use the full observation in each estimate. Minutes exclude builds,
+diagnostics, smaller proofs and queueing. Include the broken accounting
+trial 1210B for time spent. It accounts for the sole apparent retention
+CPU win. The trials include shared controls, repeats of the same images,
+and combinations of earlier changes. Treat counts as a record of choices.
+They cannot rank the intrinsic value of the nine decisions.
+
+**Which experiments changed the route to a minute?** Apply the
+[same paired margin](#was-the-gain-large-enough) to all 80. In 65
+comparisons accounting for 887 minutes, even the favorable end of the
+nominal interval fell short of removing a tenth of the baseline's CPU
+excess above 480 CPU-s. Thirteen were unresolved. Only the whole-proof
+graph (1041B) and the integrated comparison (1350B) cleared that mark.
+They overlap. Only 1350B also cleared a tenth of its elapsed gap.
+This retrospective threshold measures scale. A low-cost improvement or
+a test that locates a regression can justify its time on other grounds.
 
 For example, a memo keyed by expression and substitution chooses an
 **identity**. Storing a successful judgment instead of a reduced expression
@@ -158,7 +185,7 @@ the effect through retention.
 
 ### When would counting instructions have picked the wrong change?
 
-Of the 59 full comparisons with counters, 36 had an instruction interval
+In the original 60 comparisons, 59 had counters and 36 had an instruction interval
 entirely below zero. In those 36, CPU time clearly fell in six, rose in
 one and remained unresolved in 29. Wall time fell in one, rose in one
 and remained unresolved in 34. Peak RSS rose in five. These counts use

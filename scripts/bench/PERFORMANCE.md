@@ -5,11 +5,19 @@ Kefir's target is **under 60 seconds from starting fresh checks of all 278 Arena
 ## Choose the next experiment
 
 Start from the [remaining work on Intel](PERFORMANCE-TARGET.md).
-Choose one [design decision](PERFORMANCE-RETROSPECTIVE.md#separate-the-decisions-before-changing-the-code)
-and one observation that could disprove the explanation. Give most of
-the implementation time to removing whole traversals. In parallel, look
-for ordered work the reader can skip or hand off **once**. A cheap
-improvement earns a separate change if it survives the full check.
+In the [review of 500 checks](PERFORMANCE-RETROSPECTIVE.md#how-did-each-decision-fare),
+only the integrated evaluator clearly removed a tenth of both the elapsed
+and CPU gaps. Give the first full comparison to a working path through a
+whole proof. Include construction, type checking, comparison and fallback.
+In parallel, find ordered work the reader can skip or hand off once.
+
+Use the [nine decisions](PERFORMANCE-RETROSPECTIVE.md#separate-the-decisions-before-changing-the-code)
+to choose the smallest experiment that explains the outcome. Before
+building another variant, write down what changed in the previous one.
+If the expected work disappeared but the finish stayed put, locate the
+new cost in the same runs. If the work stayed, change the point where
+the consumer makes its decision. Keep cheap, independently verified
+improvements. Return to the complete path before refining another part.
 
 Before changing a cache or a queue, decide which problem you have.
 
@@ -17,6 +25,7 @@ Before changing a cache or a queue, decide which problem you have.
 | --- | --- | --- |
 | The same input key misses again | Count work under the outermost repeat in each graph, including lookup in any secondary table. | Most of the repeated work reaches an old value through a different key. A better eviction policy cannot recognize those requests. |
 | A new key returns an existing value | Test whether enough information to recognize it exists **before** traversing its children. Measure the recognition cost on misses too. | The discriminator costs as much as construction, or a hit loses a required premise. |
+| A new match rule finds many hits | Keep the new bucket selection with the old equality test. Then enable the match rule. Count ordinary misses, protected lookups and replayed jobs in each run. | Moving the entries alone creates more work than the additional matches save. |
 | A smaller structure raises peak memory | Replay the original graph discard points with the new layout. Check component peaks and work on each worker. | If growth persists, look inside the same job. If it disappears, price the additional work of earlier release. |
 | The first team starts sooner | Split the paired change into time to the team and time from there to the final exit. Check the last finisher on each run. | A [longer second interval](PERFORMANCE-RETROSPECTIVE.md#did-an-earlier-start-bring-the-last-finish-forward) consumes the gain. Trace where runnable time moved. |
 
