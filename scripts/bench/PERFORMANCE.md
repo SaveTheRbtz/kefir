@@ -94,6 +94,9 @@ only when it can change the budget for one of those two experiments.
    [Fewer idle CPUs can coincide with a later start](PERFORMANCE-RETROSPECTIVE.md#what-did-a-third-reader-change).
    Keep the measured elapsed time. Other processes may get more work
    done because a run is longer.
+   Check `suite.event_changes` before attributing a better aggregate rate
+   to locality or code generation. If the change comes from a shift in
+   instruction shares, look for the proof where a traversal disappeared.
    Check `suite.case_reversals` before calling the gain broad.
    [A single proof changed the direction in seven comparisons](PERFORMANCE-RETROSPECTIVE.md#can-one-proof-reverse-the-conclusion).
    Trace both sides of a reversal. Look for the first difference in

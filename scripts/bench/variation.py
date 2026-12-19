@@ -5,7 +5,7 @@ import argparse
 from collections import Counter
 from hashlib import sha256
 import json
-from math import expm1, isfinite, log, sqrt
+from math import expm1, fsum, isfinite, log, sqrt
 from pathlib import Path
 from statistics import fmean, stdev
 import sys
@@ -64,9 +64,7 @@ def crossed_estimate(observations):
                 interaction=effect([y - x for x, y in zip(alone, together)]))
 
 
-def instruction_rates(rows, statistic):
-    events = rows[0][0]["counts"]
-    rates = {}
+def instruction_denominators(events):
     for event in events:
         # Keep the PMU and perf modifiers of the numerator. A process can
         # measure both user and kernel events or multiple CPU PMUs.
@@ -78,8 +76,13 @@ def instruction_rates(rows, statistic):
             denominator = "instructions" + separator + modifiers
         else:
             continue
-        if denominator == event or denominator not in events:
-            continue
+        if denominator != event and denominator in events:
+            yield event, denominator
+
+
+def instruction_rates(rows, statistic):
+    rates = {}
+    for event, denominator in instruction_denominators(rows[0][0]["counts"]):
         if all(run["counts"][denominator] > 0 for block in rows for run in block):
             rates[event] = statistic([
                 [1000 * run["counts"][event] / run["counts"][denominator] for run in block]
@@ -192,6 +195,11 @@ def process_pool(run):
     return pool
 
 
+def summarize_change(values):
+    mean, _, ci = sample(values)
+    return dict(mean=mean, mean_ci95=ci)
+
+
 def elapsed_components(blocks, pools):
     """Split each pair's elapsed difference before estimating uncertainty.
 
@@ -215,13 +223,69 @@ def elapsed_components(blocks, pools):
         rate.append((y - x) * (i + j) / 2)
         gap.append(b["elapsed_minus_cpu_floor_seconds"] - a["elapsed_minus_cpu_floor_seconds"])
 
-    def summarize_seconds(values):
-        mean, _, ci = sample(values)
-        return dict(mean=mean, mean_ci95=ci)
+    return dict(event=event, instruction_count=summarize_change(work),
+                cpu_time_per_instruction=summarize_change(rate),
+                elapsed_minus_cpu_floor=summarize_change(gap))
 
-    return dict(event=event, instruction_count=summarize_seconds(work),
-                cpu_time_per_instruction=summarize_seconds(rate),
-                elapsed_minus_cpu_floor=summarize_seconds(gap))
+
+def case_counts(run, event):
+    """Return disjoint counts only when they reconcile with the measured total."""
+    def units(value):
+        # Integer nanoseconds preserve ties when subtracting clock times.
+        return round(value * 1_000_000) if event == "task-clock" else value
+
+    rows = run["results"]
+    counts = {r["name"]: units(r["counts"][event]) for r in rows if event in r["counts"]}
+    if len(counts) != len(rows) or sum(counts.values()) != units(run["counts"][event]):
+        return None
+    return counts
+
+
+def event_changes(blocks, by_case):
+    """Separate changes in work, its distribution and cost within each case.
+
+    Y = I * sum(share_i * rate_i). Apply the symmetric product
+    difference twice, first to the total, then to each weighted rate.
+    This accounts for the observed difference in each pair, in Y's units.
+    """
+    events = blocks[0][0]["counts"]
+    denominators = dict(instruction_denominators(events))
+    if "task-clock" in events:
+        # The task clock has no PMU modifier. Prefer the same instruction
+        # counter as elapsed_components when user instructions are recorded.
+        for key in ("instructions:u", "instructions"):
+            if key in events:
+                denominators["task-clock"] = key
+                break
+
+    result = {}
+    for event, counter in denominators.items():
+        if any(case_counts(run, key) is None
+               for pair in blocks for run in pair for key in (event, counter)):
+            continue
+        if any(row["counts"][counter] <= 0
+               for pairs in by_case.values() for pair in pairs for row in pair):
+            continue
+        volume, mix, within = [], [], []
+        for i, pair in enumerate(blocks):
+            a, b = (run["counts"] for run in pair)
+            x, y = a[counter], b[counter]
+            volume.append((y - x) * (a[event] / x + b[event] / y) / 2)
+            shares, rates = [], []
+            for pairs in by_case.values():
+                left, right = (row["counts"] for row in pairs[i])
+                p, q = left[counter] / x, right[counter] / y
+                r, s = left[event] / left[counter], right[event] / right[counter]
+                shares.append((q - p) * (r + s) / 2)
+                rates.append((s - r) * (p + q) / 2)
+            mix.append((x + y) * fsum(shares) / 2)
+            within.append((x + y) * fsum(rates) / 2)
+        result[event] = dict(
+            counter=counter, instruction_count=summarize_change(volume),
+            pooled_rate=summarize_change([m + w for m, w in zip(mix, within)]),
+            instruction_mix=summarize_change(mix), within_case_rate=summarize_change(within),
+        )
+    return result
 
 
 def target_margin(observations, seconds, fraction):
@@ -237,17 +301,11 @@ def target_margin(observations, seconds, fraction):
 def case_reversals(blocks):
     """Find single-export omissions that reverse a paired total's direction."""
     def changes_for(event):
-        # Integer nanoseconds preserve ties when subtracting clock times.
-        def units(value):
-            return round(value * 1_000_000) if event == "task-clock" else value
-
         changes = Counter()
         for before, after in blocks:
             for run, accumulate in ((before, changes.subtract), (after, changes.update)):
-                rows = run["results"]
-                counts = {r["name"]: units(r["counts"][event]) for r in rows if event in r["counts"]}
-                # Older reports can have totals without per-export events.
-                if len(counts) != len(rows) or sum(counts.values()) != units(run["counts"][event]):
+                counts = case_counts(run, event)
+                if counts is None:
                     return None
                 accumulate(counts)
         return changes
@@ -421,6 +479,8 @@ def summarize(blocks, *, repeated=False, crossed=False, selected_cases=(), targe
     cases = {name: measurements(rows, "seconds", statistic) for name, rows in by_case.items()}
     if width == 2 and len(cases) > 1:
         suite["case_reversals"] = case_reversals(blocks)
+        if changes := event_changes(blocks, by_case):
+            suite["event_changes"] = changes
     return dict(**design, cases=first["cases"], arena=first["arena"], suite=suite, by_case=cases)
 
 

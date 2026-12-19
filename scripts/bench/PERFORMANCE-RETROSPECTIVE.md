@@ -169,6 +169,45 @@ but saved 0.53% [0.27%, 0.78%] CPU time. For
 changes to memory access, measure the cost per visit on the same requests.
 Reserve the question of elapsed time for the whole job.
 
+### Did the graph look faster because it shifted work to cheaper exports?
+
+**Very little of the saving came from that shift.** Each run checked the
+same 278 exports, but each export's fraction of the instructions could
+change. In the four integrated graph pairs (1350B), I split the measured
+difference into the effect of changing the number of instructions,
+redistributing them across exports and changing the cost per instruction
+within each export.
+
+| Graph minus ordinary | Total difference | Instruction count | Distribution across exports | Rate within exports |
+| --- | ---: | ---: | ---: | ---: |
+| Checker task clock (CPU-s) | −172.50 ± 13.97 | −139.64 ± 1.03 | −1.81 ± 0.36 | −31.04 ± 14.68 |
+| L2 fills (billions) | −16.59 ± 0.51 | −6.38 ± 0.03 | −0.091 ± 0.007 | −10.12 ± 0.51 |
+| Branch misses (millions) | −2,424 ± 36 | −1,840 ± 2 | −69.1 ± 0.2 | −515 ± 36 |
+
+The early graph (731B) also reduced L2 fills within exports, by
+14.67 ± 1.57 billion. Extra instructions cost 14.42 ± 1.48 billion
+fills and checker CPU **rose 22.3% [9.7%, 36.4%]**. Track both visits
+and cost per visit. A lower rate alone could have selected either graph.
+
+I [replayed the first 77 comparisons](evidence/retrospective-event-changes.csv)
+with [the same split](README.md#timing-variation). Of 76 with per-export
+counters, adjusting for the distribution never reversed the estimated
+direction of the L2 or branch rate contribution. It did move **two** L2
+intervals across zero. For universe scope reuse (1116B), the pooled rate
+accounted for 511 ± 500 million fewer fills. Within exports it accounted for
+486 ± 500 million fewer. The reduction in total fills remained clear.
+Only nine comparisons included per-export task clocks. None reversed
+direction. Look for the mechanism inside the expensive exports first.
+
+Each pair weights the rate change by its mean instruction count.
+A lower rate within an export can still mean it executed different code
+or shifted work between declarations. The task clock
+uses the per-checker perf counters. The CPU totals elsewhere include
+child process accounting. In the CSV, `_m` counts millions, `task_s`
+counts CPU-seconds and `_half95` gives a paired 95% half-width.
+`pooled_rate` combines the distribution and within-export terms in
+each block. Their intervals cannot be added.
+
 ### Do independent choices save independent amounts of work?
 
 Two groups in the [run table](evidence/retrospective-runs.csv) include

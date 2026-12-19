@@ -217,6 +217,24 @@ The three means add to the paired difference in seconds. Their 95% intervals
 are correlated and cannot be added. The last term includes competing work.
 Use the [timeline](#proof-timelines) to investigate it.
 
+Did each proof get cheaper, or did the costly proofs account for less
+of the work? In paired runs, `suite.event_changes` divides each change in
+total events into three contributions, in the event's own units (ms for
+`task-clock`).
+
+* `instruction_count` measures the effect of changing the total instruction count.
+* `instruction_mix` measures the shift in each export's share of those instructions.
+* `within_case_rate` measures changes in events per instruction on the same exports.
+
+For example, if a change removes work mostly from cache-friendly proofs,
+the remaining instructions can average more cache misses even when every
+proof's miss rate stays fixed. In that case only the first two terms move.
+`pooled_rate` sums the last two contributions. Each product difference
+uses the average of one factor times the change
+in the other, in both directions. Sum within each pair before estimating
+95% intervals. Missing case counts, totals that fail to reconcile or
+zero instruction counts on an export disable the split for that event.
+
 To pool independently collected batches or reanalyze saved single runs,
 use `python3 scripts/bench/variation.py --batch target/paired-init.json`
 or pass `--pair before.json after.json` once per measured pair. Supply each

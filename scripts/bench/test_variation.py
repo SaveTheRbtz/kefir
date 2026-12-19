@@ -306,6 +306,44 @@ class VariationTests(unittest.TestCase):
             r.update(child_cpu_seconds=10, counts={"cycles": 100})
         self.assertNotIn("elapsed_change_seconds", summarize([(a, b)])["suite"])
 
+    def test_event_changes_distinguish_a_shift_between_proofs_from_a_rate_change(self):
+        def report(work, rates):
+            data = run(10)
+            for row, n, rate in zip(data["results"], work, rates):
+                row["counts"] = {"instructions:u": n, "cycles:u": rate * n, "task-clock": rate * n / 10}
+            data["counts"] = {k: sum(row["counts"][k] for row in data["results"])
+                              for k in data["results"][0]["counts"]}
+            return data
+
+        a = report([30, 10], [1, 3])
+        b = report([10, 30], [1, 3])
+        b["results"].reverse()
+        parts = summarize([(a, b)])["suite"]["event_changes"]
+        cycles = parts["cycles:u"]
+        self.assertEqual(cycles["instruction_count"]["mean"], 0)
+        self.assertEqual(cycles["instruction_mix"]["mean"], 40)
+        self.assertEqual(cycles["within_case_rate"]["mean"], 0)
+        self.assertIsNone(cycles["instruction_mix"]["mean_ci95"])
+        self.assertEqual(parts["task-clock"]["counter"], "instructions:u")
+        self.assertAlmostEqual(parts["task-clock"]["instruction_mix"]["mean"], 4)
+
+        c = report([20, 60], [2, 4])
+        blocks = [(a, b), (a, c)]
+        suite = summarize(blocks)["suite"]
+        forward = suite["event_changes"]["cycles:u"]
+        reverse = summarize([(y, x) for x, y in blocks])["suite"]["event_changes"]["cycles:u"]
+        keys = ("instruction_count", "instruction_mix", "within_case_rate")
+        for key in keys:
+            self.assertAlmostEqual(forward[key]["mean"], -reverse[key]["mean"])
+        self.assertAlmostEqual(sum(forward[k]["mean"] for k in keys), suite["counts"]["cycles:u"]["difference"])
+        self.assertEqual(forward["instruction_mix"]["mean_ci95"], variation.sample([40, 60])[2])
+        self.assertEqual(forward["pooled_rate"]["mean_ci95"], variation.sample([40, 120])[2])
+
+        b["counts"]["cycles:u"] += 1
+        self.assertEqual(set(summarize([(a, b)])["suite"]["event_changes"]), {"task-clock"})
+        self.assertNotIn("event_changes", summarize([(a, report([0, 20], [1, 3]))])["suite"])
+        self.assertNotIn("event_changes", summarize([[a]], repeated=True)["suite"])
+
     def test_cpu_slack_uses_matching_clocks_in_each_run(self):
         a, b = run(10), run(12)
         a.update(cpus="3,5", child_cpu_seconds=8)
