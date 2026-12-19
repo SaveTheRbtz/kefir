@@ -11,6 +11,14 @@ and CPU gaps. Give the first full comparison to a working path through a
 whole proof. Include construction, type checking, comparison and fallback.
 In parallel, find ordered work the reader can skip or hand off once.
 
+Before the next build, name the quantity that should move. For work
+elimination, price the removable instructions at the current CPU rate.
+On the [three-reader graph](PERFORMANCE-RETROSPECTIVE.md#were-the-instruction-savings-large-enough),
+cutting a tenth of the remaining CPU gap requires about 36 billion fewer
+instructions at that rate. For locality, predict CPU time per visit at
+equal request counts. For overlap, predict the change in the last finish
+including the work after launch. Recompute these budgets after integration.
+
 Use the [nine decisions](PERFORMANCE-RETROSPECTIVE.md#separate-the-decisions-before-changing-the-code)
 to choose the smallest experiment that explains the outcome. Before
 building another variant, write down what changed in the previous one.

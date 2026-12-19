@@ -18,7 +18,10 @@ refining small measurements and too little checking whether the large
 proofs exercised the same mechanism.
 
 **What changed in the search.** I now compare complete evaluators early
-and use smaller tests to explain where the work went. In the latest
+and use smaller tests to explain where the work went. Of 47 changes
+that clearly cut instructions, [43 saved too little work](#were-the-instruction-savings-large-enough)
+to close even 5% of their CPU gap at unchanged cost per instruction.
+In the latest
 [test of the revised strategy](#what-did-the-new-matches-displace), an
 apparently successful match rule recovered only part of the damage done
 by moving the entries. Count the requests a consumer eliminates across
@@ -182,6 +185,54 @@ Giving the first child a fixed position changes **layout**. A single
 both designs at the same admission decisions, then release that constraint
 and measure the deployment policy. This separates the direct effect from
 the effect through retention.
+
+### Were the instruction savings large enough?
+
+**I overestimated how much time small reductions could buy.** Of the 47
+comparisons with a clear instruction reduction, 43 fell short of closing
+5% of their CPU gap even at the control's cost per instruction. They
+accounted for 590 of the 643 minutes spent on these comparisons. Ten of
+the 43 did save measurable CPU time. Keep cheap gains, but test a design
+with greater reach before investing in more variants of the same change.
+
+| Share of CPU gap at the control rate | Cleared | Unresolved | Fell short | Minutes on those falling short |
+| --- | ---: | ---: | ---: | ---: |
+| 1% | 17 | 2 | 28 | 398.6 |
+| 5% | 4 | 0 | 43 | 590.2 |
+| 10% | 3 | 1 | 43 | 590.2 |
+
+For each pair, price B's instructions as `C* = CPU_A × I_B / I_A`. Test
+`CPU_A − C* − fraction × (CPU_A − 480)` against zero using a paired 95%
+Student interval. This scenario holds execution cost fixed within the pair.
+It differs from the [symmetric split of observed time](#where-the-seconds-went),
+which lets costs change in both arms. The [review script](retrospective.py)
+also tests the residual `CPU_B − C*`. The residual was clearly positive
+in **three** comparisons, negative in **seven** and unresolved in **37**.
+It includes changes in stalls, kernel work and host conditions. These
+observations give little support to a general explanation that slower
+execution consumed the savings. Excluding the [accounting failure](#can-a-correct-report-hide-a-lifetime-bug)
+leaves 42 shortfalls out of 46 reductions at 5%, with six negative residuals.
+The counts use nominal intervals on selected comparisons with shared controls.
+
+Three examples show why the next experiment depends on the mechanism.
+
+* **Fewer instructions.** At the control rate, the whole-proof graph
+  (1041B) saved 87.8 ± 0.7 CPU-s. The measured residual was +0.6 ± 21.9
+  CPU-s. Test which traversals disappeared across large proofs.
+* **Cheaper execution.** Storing the first binding beside its parent
+  (1065B) saved 11.0 ± 0.7 CPU-s at the control rate. A further
+  23.5 ± 12.7 CPU-s came from lower cost per instruction. Compare
+  memory traffic at matched lookup counts before changing placement again.
+* **Earlier completion.** The third reader (1365B) barely changed the
+  instruction count and added 8.72 ± 6.12 CPU-s. It reduced time outside
+  the CPU floor by 7.0 ± 4.6 s. Check the [last finisher](#what-did-a-third-reader-change).
+
+For the [four runs of 1397B](evidence/retrospective-recheck-arena.csv),
+closing a tenth of the remaining service gap at the same rate calls for
+**35.89 ± 0.51 billion fewer instructions**, or 3.08 ± 0.04% of the
+total. Compute `0.1 × I × (1 − 480 / CPU)` per run. Use this scale for
+choosing a project that removes work. A design that improves locality or
+overlap needs a separate prediction for service or the last finish.
 
 ### When would counting instructions have picked the wrong change?
 
