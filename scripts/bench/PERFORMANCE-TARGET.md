@@ -1,35 +1,65 @@
 # What would get Intel Arena under one minute?
 
-**Intel Arena took 102.49 ± 3.56 seconds with the optional value graph.**
-The coordinator checks which universe parameters occur in both original
-roots. Reusing this evidence saved **30.65 ± 14.77 CPU-seconds** in
-[four pairs of 278 fresh checks](evidence/value-scope-arena.csv) against
-the [smaller binding directory](evidence/value-bindings-arena.csv) at
-`2f9699f`. CPU time fell 4.16% [2.17%, 6.11%] and instructions fell
-4.744% [4.743%, 4.745%]. Wall time changed −3.67% [−9.87%, +2.97%]
-and peak RSS −1.73% [−4.60%, +1.22%]. Both remain unresolved.
+**The integrated value graph took 100.73 ± 5.62 seconds on Intel Arena.**
+In [four fresh pairs](evidence/value-graph-integrated.csv) it cut elapsed
+time by **16.5% [9.5%, 22.9%]** relative to the ordinary worker.
+Peak resident memory rose 19.1% [12.2%, 26.5%]. Keep the graph opt-in while
+reducing its live storage and checking other proof families.
 
-* **Work budget.** At 706.56 ± 9.07 CPU-seconds even eight fully occupied
-  logical CPUs need a further **226.56 ± 9.07 CPU-seconds** of savings.
-  Mathlib and CSLib accounted for 48.40 ± 0.01 billion of the 58.80 billion
-  saved instructions. [Init and Std](evidence/value-scope-small.csv)
-  accounted for 3.04 billion.
-* **Release time.** Using the [sampled thread transition](PERFORMANCE-RETROSPECTIVE.md#what-would-a-minute-require),
-  Mathlib dispatched at 32.40 ± 2.13 s. Giving it all eight lanes then
-  at fixed service cost would put its finish at 73.62 ± 2.26 s. The
-  suite ran another 3.74 ± 0.64 s after its actual exit. These constraints
-  overlap. Reduce graph construction and advance dispatch independently.
+| All 278 exports | Ordinary | Value graph | Paired change, 95% CI |
+| --- | ---: | ---: | ---: |
+| Elapsed (s) | 120.57 ± 3.86 | 100.73 ± 5.62 | −16.48% [−22.89%, −9.54%] |
+| CPU (s) | 859.16 ± 2.94 | 688.45 ± 11.73 | −19.87% [−21.40%, −18.32%] |
+| Instructions (billions) | 1,400.211 ± 0.006 | 1,167.977 ± 0.003 | −16.586% [−16.586%, −16.585%] |
+| Peak RSS (GiB) | 8.02 ± 0.23 | 9.55 ± 0.31 | +19.10% [+12.17%, +26.46%] |
+| Median RSS (GiB) | 5.32 ± 0.14 | 6.44 ± 0.07 | +20.99% [+18.20%, +23.84%] |
 
-**The first value graph took 113.883 ± 13.117 seconds.**
-[Four paired checks of all 278 exports](evidence/value-dag-arena.csv) compare
-the standard worker at `324331b` (A) with `value-dag` (B). Wall time changed by
--5.4% [-14.0%, +4.2%] and instructions by -10.208% [-10.209%, -10.207%].
-The timing is inconclusive. Other processes used 52 and 145 CPU-seconds
-in the final pair. All four pairs count toward the estimates.
-Peak RSS rose from 8.12 to 9.92 GiB, a change of +22.2% [+17.0%, +27.6%].
-[Init and Std alone](evidence/value-dag-small.csv) predicted a lower peak.
-Check a large export before using the small tests to select a memory change.
-All intervals are 95% Student intervals. Changes use paired log ratios.
+A is the ordinary worker at `324331b`. B includes the four changes below
+through `3388f6c` with `value-dag` enabled. We ran BA, AB, AB, BA on
+the i5-10210U using all eight logical CPUs, native O3, synthetic PGO and
+fat LTO. Each run returned 162 acceptances and 116 rejections. Each
+binary passed the same 2,044 differential cases. The ± figures are
+nominal 95% Student intervals on means or paired differences. Percentage
+changes use paired log ratios. These estimates describe this machine
+and workload.
+
+## What still stands between us and a minute?
+
+* **Total work.** At the current CPU cost, perfect occupancy would
+  take **86.06 ± 1.47 s**. Eight logical CPUs can supply 480 CPU-s
+  in a minute. We need to remove at least **208.45 ± 11.73 CPU-s**
+  (30.27 ± 1.18%), or 40.38 ± 3.26% if occupancy stays the same.
+* **When work can start.** Mathlib reached eight process threads at
+  32.68 ± 1.28 s. Giving it all eight CPUs from that point at
+  fixed cost would put its finish at **73.02 ± 1.98 s**.
+  Each estimate uses the midpoint of the [sampled transition](PERFORMANCE-RETROSPECTIVE.md#what-would-a-minute-require).
+  This constraint overlaps the total work requirement.
+
+Test a consumer that can leave an entire substitution unevaluated.
+Count the misses and downstream checks that disappear, including retries.
+In parallel, move independent validation off the ordered input path
+and check when the next batch becomes ready. The [two-day review](PERFORMANCE-RETROSPECTIVE.md#next-experiments-in-order)
+explains how to test both changes.
+
+## Which changes helped?
+
+These four changes form a chain. I checked the executable hashes. Each
+candidate became the next control. Each row shows the change from its
+own control in four fresh pairs of all 278 exports. Keep the comparisons
+separate because they ran under different loads.
+
+| Change to the evaluator | Elapsed (s) | CPU (s) | Instructions (billions) | Peak RSS (GiB) |
+| --- | ---: | ---: | ---: | ---: |
+| [Check a whole proof in one graph](evidence/value-dag-arena.csv) | −6.26 ± 11.17 | −87.23 ± 21.64 | −142.93 ± 0.01 | +1.80 ± 0.42 |
+| [Store the first binding beside its parent](evidence/value-bindings-arena.csv) | −3.60 ± 5.15 | −34.52 ± 13.31 | −17.79 ± 0.02 | −0.55 ± 0.37 |
+| [Reuse checks of universe parameters](evidence/value-scope-arena.csv) | −3.91 ± 6.99 | −30.65 ± 14.77 | −58.80 ± 0.01 | −0.17 ± 0.28 |
+| [Share original syntax with templates, 1181](evidence/value-graph-trials.csv) | −3.14 ± 5.07 | −12.12 ± 8.19 | −12.71 ± 0.02 | −0.14 ± 0.54 |
+
+The graph saved the most work and introduced the main memory cost.
+The binding layout saved about as much CPU time as reusing universe
+checks, despite removing far fewer instructions. A ranking by
+instructions alone would undervalue the layout. None of the four
+elapsed intervals individually resolves the direction of the change.
 
 To try the [experimental evaluator](../../src/check/environment/kernel/dag.rs),
 add `value-dag` to the `short-graph-hash,large-graph-cache` feature list in the

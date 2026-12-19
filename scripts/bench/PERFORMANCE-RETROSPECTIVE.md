@@ -1,46 +1,36 @@
 # Which experiments made fresh checks faster?
 
-**Build the next evaluator around work that disappears on large proofs.**
-Checking a whole proof in one graph of immutable values saved **87.2 ± 21.6
-CPU-seconds** on Intel Arena. The best estimate of the wall saving was
-**6.3 ± 11.2 seconds**. Peak RSS grew **22.2% [17.0%, 27.6%]**. Keep this
-path opt-in while we make it cheaper to build the graph and keep it live.
+**Changing how a proof is checked produced the largest reduction in
+work.** In a [fresh comparison of the two evaluators](PERFORMANCE-TARGET.md),
+the integrated graph cut CPU time by 19.9% [18.3%, 21.4%] and elapsed
+time by 16.5% [9.5%, 22.9%]. Peak RSS rose 19.1% [12.2%, 26.5%]. The graph
+still needs **208.45 ± 11.73 fewer CPU-seconds** to reach a minute
+even at full occupancy. Focus on cutting complete traversals and
+releasing the largest proof earlier.
 
 I gave two small proofs too much influence over which designs survived.
-**Init and Std predicted less memory for the graph. All four Arena pairs
-used more.** Both small inputs also favored a scheduling policy that
-hid regressions on Mathlib and Euler. I spent too much time refining
-small measurements and too little checking whether the large proofs
-exercised the same mechanism.
+**Init and Std predicted less memory for the graph. All four original
+Arena pairs used more.** Both small inputs also favored a scheduling
+policy that hid regressions on Mathlib and Euler. I spent too much time
+refining small measurements and too little checking whether the large
+proofs exercised the same mechanism.
 
-This review covers the 48 hours ending **2026-12-19 09:28 UTC**, through
-`2744617`. The [layout change](#did-the-new-layout-help) and
-[scope reuse](#did-the-first-prediction-hold) were tested separately.
-With [one-way sharing](#did-one-way-sharing-repeat), the graph averaged
-**100.50 ± 1.97 s** on Intel. At the same CPU cost, perfect occupancy
-would still take **87.32 ± 0.43 s**. The next design must remove at
-least **218.55 ± 3.47 CPU-seconds** to reach a minute.
-
-[How to run the next experiment](PERFORMANCE.md#choose-the-next-experiment)
-· [Nine independent design decisions](#separate-the-decisions-before-changing-the-code)
-· [Follow-up experiments](#what-happened-when-we-tried-the-next-designs)
-· [A controlled replay of a memory regression](#did-the-smaller-table-cause-the-higher-peak)
-· [How one proof can reverse a result](#can-one-proof-reverse-the-conclusion)
-· [Which changes could close a meaningful part of the gap](#was-the-gain-large-enough)
-· [Which early signals repeated](#which-early-signals-deserve-a-closer-look)
-· [How to spend less time on repeats](#which-comparisons-deserved-more-time)
-· [When a saved control helps](#which-measurements-can-we-reuse)
-· [When fewer misses meant more work](#did-avoiding-a-value-avoid-the-work)
-· [Reusing whole application trees](#did-sharing-a-whole-application-tree-pay)
-· [Starting proof workers earlier](#does-starting-earlier-explain-the-reduction-in-memory)
-· [Which lookups did the compiler remove?](#which-lookups-did-the-compiler-remove)
-· [Priorities](#next-experiments-in-order)
-· [All full-suite comparisons](evidence/retrospective-effects.csv)
-· [Run data](evidence/retrospective-runs.csv)
-· [Small tests](evidence/retrospective-pilots.csv)
-· [Large-proof samples](evidence/retrospective-graph.csv)
+| Question | Where to look |
+| --- | --- |
+| What should we build next? | [Work and release time](PERFORMANCE-TARGET.md) · [Priorities](#next-experiments-in-order) · [How to run the experiment](PERFORMANCE.md#choose-the-next-experiment) |
+| Which changes worked? | [Nine independent choices](#separate-the-decisions-before-changing-the-code) · [Successes and failures](#what-succeeded-what-failed-and-why) · [Combined result](#did-the-four-changes-work-together) |
+| How did we pick the wrong explanation? | [Proof mix](#can-one-proof-reverse-the-conclusion) · [Memory lifetime](#did-the-smaller-table-cause-the-higher-peak) · [Interactions](#do-independent-choices-save-independent-amounts-of-work) · [Overlap](#does-starting-earlier-explain-the-reduction-in-memory) · [Cache hits](#which-lookups-did-the-compiler-remove) |
+| Where can we shorten testing? | [Meaningful gains](#was-the-gain-large-enough) · [Repeat priorities](#which-comparisons-deserved-more-time) · [Saved controls](#which-measurements-can-we-reuse) |
+| Where are the numbers? | [First 48 hours](evidence/retrospective-effects.csv) · [Subsequent trials](evidence/retrospective-later.csv) · [All measurements and exclusions](#audit-trail) |
 
 ## What changed over the two days?
+
+The original review covers the 48 hours ending **2026-12-19 09:28 UTC**
+through `2744617`. The [later experiments](evidence/retrospective-later.csv)
+test decisions from that review through 16:09 UTC. Together they cover
+**468 distinct full runs and 74 comparisons**. The runs occupied 16 h
+30 min, excluding builds, small tests and profiling. Keep the later 14
+comparisons separate from the original 60 when evaluating a prediction.
 
 | Intel Arena, four runs each | Elapsed (s) | Checker CPU (s) | Instructions (billions) | Peak RSS (GiB) | Other CPU (s) |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -1169,6 +1159,57 @@ Only a template with the identity substitution can reuse original syntax.
 Tests exercise both lookup orders, collisions, changed bindings and an
 ill-typed argument discarded inside a lambda.
 
+### Did the four changes work together?
+
+**Yes, at a memory cost.** Every individual elapsed interval in the
+[four-step comparison](PERFORMANCE-TARGET.md#which-changes-helped)
+crossed zero. Comparing the two endpoints directly in [four new
+pairs](evidence/value-graph-integrated.csv) saved **19.84 ± 8.65 s**
+and **170.72 ± 13.70 CPU-s**. All four pairs finished faster. The
+paired order was BA, AB, AB, BA. The earlier runs determined which
+images to test. Only the new runs enter these intervals.
+
+Multiplying the four earlier geometric time ratios predicted a 14.3%
+saving. The new estimate was 16.5% [9.5%, 22.9%]. The corresponding
+peak RSS forecast was +11.8%, compared with +19.1% [12.2%, 26.5%].
+The forecasts were recorded before the new observations. They have
+uncertainty of their own.
+
+**Where did the time go?** The [elapsed decomposition](#where-the-seconds-went)
+attributes −17.46 ± 0.13 s to fewer instructions, −3.88 ± 1.84 s to
+lower CPU time per instruction and +1.50 ± 7.25 s to time outside
+the CPU floor. Mathlib, CSLib and Arena Euler accounted for **149.29
+± 12.04 fewer CPU-s** by task clock. The other 275 exports saved
+23.21 ± 3.15 CPU-s. Task clock excludes wrapper time, so the sum
+differs slightly from child CPU. L2 fills fell 37.7% [36.7%, 38.6%].
+The host moved more data per second, up 6.9% [6.1%, 7.8%]. That rate
+includes all processes. It cannot establish a bandwidth bottleneck.
+
+**What caused the higher peak?** The [standalone Std pairs](evidence/retrospective-followup.csv)
+in group local1350 saved 12.8% [10.2%, 15.3%] peak RSS. Even within
+Arena, Std's own maximum fell 0.42 ± 0.12 GiB. Mathlib's rose
+1.45 ± 0.29 GiB. CSLib's rose 1.50 ± 0.34 GiB but CSLib was absent
+at every suite peak. Adding process maxima would give the wrong answer.
+
+| Contribution to the observed suite peak, GiB | Ordinary | Graph | Paired change |
+| --- | ---: | ---: | ---: |
+| Mathlib's largest sampled RSS | 4.95 | 6.40 | +1.45 ± 0.29 |
+| Mathlib's RSS at suite peak minus its maximum | −0.08 | −0.40 | −0.32 ± 0.12 |
+| Other processes at suite peak | 3.15 | 3.55 | +0.40 ± 0.22 |
+| Suite peak | 8.02 | 9.55 | +1.53 ± 0.53 |
+
+Use the first sample attaining each maximum. All eight peaks included
+Mathlib. Euler was the other process in seven runs. Con Leche was the
+other process in the final ordinary run. The second row measures bytes
+below Mathlib's maximum. Its peaks with Euler were farther apart in
+time in the first pair and closer in the second. Sampling gaps reached
+119 ms. The intervals describe run variation and exclude peaks that
+fell between samples.
+
+Investigate Mathlib's live rows before changing the schedule to avoid
+overlap. Even a schedule that separates the two processes completely
+would leave the increase in Mathlib's own footprint to explain.
+
 ### How can fewer entries cost more memory?
 
 On Con Leche one worker accounted for a **48,046,204-byte increase** in
@@ -1495,8 +1536,10 @@ reads while leaving almost every miss in place has limited reach.
 
 ## Next experiments, in order
 
-**Choose an idea large enough to matter.** The [four sharing runs in
-1181B](evidence/value-graph-trials.csv) imply a required service reduction
+**Choose an idea large enough to matter.** Use the [latest direct
+comparison](PERFORMANCE-TARGET.md) to budget the next design. For
+comparison, the earlier [four runs of the same executable in
+1181B](evidence/value-graph-trials.csv) implied a required service reduction
 of **31.3 ± 0.3%** at full occupancy, or **40.3 ± 1.2%** if each run
 keeps its observed occupancy. Mathlib and CSLib consumed an estimated
 472.7 ± 2.9 CPU-s. If a design helps only those two proofs, it must cut
@@ -1544,7 +1587,10 @@ and measure the ordered work in parallel.
    those that avoid only its root. Measure how many visits have no later
    consumer. Keep failed attempts and local retries in the cost. Removing
    even all 189.39 CPU-s exclusive to `eval_new` in the trace would
-   leave more than the 480 CPU-s available in a minute.
+   leave more than the 480 CPU-s available in a minute. Start with a
+   request that misses the source cache and leads to a new type or
+   comparison. [Compiling the lookups](#which-lookups-did-the-compiler-remove)
+   mostly eliminated hits.
 2. **Make construction conditional on the consumer.** Start with typed
    substitutions. Try leaving an argument as a source expression in
    its existing environment until the consumer asks for a value. This
@@ -1595,6 +1641,16 @@ workers, native O3, synthetic PGO and fat LTO. Inputs belong to Arena
 `0dd088221d2a36ce0479ee4652ca35a09a16cb97`. These checks allow no
 precomputed input-specific proof results.
 
+* **[Follow-up comparisons](evidence/retrospective-later.csv).** Starting
+  with the completed 1065 group adds 70 distinct runs in 13 groups and
+  14 comparisons, including one shared control in 1162. The five pending
+  runs at the original cutoff count here only. The column names and
+  intervals follow the first review. Versions 1170 and 1181 test the
+  same images in separate blocks. The [broken accounting](#can-a-correct-report-hide-a-lifetime-bug)
+  in 1210 invalidates it as a shipping candidate. Only two blocks of
+  that planned four-block test ran. Keep those observations for the
+  measurement replay. Group 1350 compares the two endpoints directly.
+  It includes the effects of several earlier changes.
 * **[Full runs](evidence/retrospective-runs.csv).** Of 413 report paths,
   ten reused observations. Five of the 403 distinct runs belonged to
   the pending 1065 comparison at the cutoff. The CSV preserves all 408
