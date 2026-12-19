@@ -241,7 +241,7 @@ def case_counts(run, event):
     return counts
 
 
-def event_changes(blocks, by_case):
+def event_changes(blocks, by_case, selected_cases=()):
     """Separate changes in work, its distribution and cost within each case.
 
     Y = I * sum(share_i * rate_i). Apply the symmetric product
@@ -258,6 +258,12 @@ def event_changes(blocks, by_case):
                 denominators["task-clock"] = key
                 break
 
+    # Keep suite-wide instruction totals as denominators even when
+    # reporting only a subset. Re-normalizing inside each subset hides
+    # work moving between them and breaks additivity.
+    groups = {"suite": by_case.keys()}
+    if selected_cases and len(selected_cases) < len(by_case):
+        groups.update(selected_cases=selected_cases, other_cases=by_case.keys() - set(selected_cases))
     result = {}
     for event, counter in denominators.items():
         if any(case_counts(run, key) is None
@@ -266,25 +272,28 @@ def event_changes(blocks, by_case):
         if any(row["counts"][counter] <= 0
                for pairs in by_case.values() for pair in pairs for row in pair):
             continue
-        volume, mix, within = [], [], []
+        contributions = {key: [] for key in groups}
         for i, pair in enumerate(blocks):
             a, b = (run["counts"] for run in pair)
             x, y = a[counter], b[counter]
-            volume.append((y - x) * (a[event] / x + b[event] / y) / 2)
-            shares, rates = [], []
-            for pairs in by_case.values():
+            terms = {}
+            for name, pairs in by_case.items():
                 left, right = (row["counts"] for row in pairs[i])
                 p, q = left[counter] / x, right[counter] / y
                 r, s = left[event] / left[counter], right[event] / right[counter]
-                shares.append((q - p) * (r + s) / 2)
-                rates.append((s - r) * (p + q) / 2)
-            mix.append((x + y) * fsum(shares) / 2)
-            within.append((x + y) * fsum(rates) / 2)
-        result[event] = dict(
-            counter=counter, instruction_count=summarize_change(volume),
-            pooled_rate=summarize_change([m + w for m, w in zip(mix, within)]),
-            instruction_mix=summarize_change(mix), within_case_rate=summarize_change(within),
-        )
+                terms[name] = (left[event] / x + right[event] / y,
+                               (q - p) * (r + s), (s - r) * (p + q))
+            for key, names in groups.items():
+                volume, mix, rate = map(fsum, zip(*(terms[name] for name in names)))
+                contributions[key].append(((y - x) * volume / 2,
+                                           (x + y) * mix / 4, (x + y) * rate / 4))
+        result[event] = dict(counter=counter)
+        for key, rows in contributions.items():
+            volume, mix, rate = zip(*rows)
+            target = result[event] if key == "suite" else result[event].setdefault(key, {})
+            target.update(instruction_count=summarize_change(volume),
+                          pooled_rate=summarize_change([m + w for m, w in zip(mix, rate)]),
+                          instruction_mix=summarize_change(mix), within_case_rate=summarize_change(rate))
     return result
 
 
@@ -479,7 +488,7 @@ def summarize(blocks, *, repeated=False, crossed=False, selected_cases=(), targe
     cases = {name: measurements(rows, "seconds", statistic) for name, rows in by_case.items()}
     if width == 2 and len(cases) > 1:
         suite["case_reversals"] = case_reversals(blocks)
-        if changes := event_changes(blocks, by_case):
+        if changes := event_changes(blocks, by_case, selected_cases):
             suite["event_changes"] = changes
     return dict(**design, cases=first["cases"], arena=first["arena"], suite=suite, by_case=cases)
 

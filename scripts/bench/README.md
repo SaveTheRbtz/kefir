@@ -235,6 +235,15 @@ in the other, in both directions. Sum within each pair before estimating
 95% intervals. Missing case counts, totals that fail to reconcile or
 zero instruction counts on an export disable the split for that event.
 
+To check whether a change also helps outside Mathlib, pass `--case mathlib`
+when analyzing complete paired runs. Under each event, `selected_cases`
+and `other_cases` report how much each group contributed to those same
+three terms. Both use the whole suite's instruction count. The group means
+add to the suite means. Their confidence limits need not add. Compare
+`within_case_rate` for the two groups before attributing a faster suite
+to cheaper operations across proofs. The split requires at least one
+export in each group.
+
 To pool independently collected batches or reanalyze saved single runs,
 use `python3 scripts/bench/variation.py --batch target/paired-init.json`
 or pass `--pair before.json after.json` once per measured pair. Supply each

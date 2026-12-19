@@ -339,6 +339,22 @@ class VariationTests(unittest.TestCase):
         self.assertEqual(forward["instruction_mix"]["mean_ci95"], variation.sample([40, 60])[2])
         self.assertEqual(forward["pooled_rate"]["mean_ci95"], variation.sample([40, 120])[2])
 
+        # In block one all of the increase comes from a change in mix.
+        # For the first proof alone the cycle changes are -20 and +10.
+        # Re-normalizing each group would erase its mix contribution.
+        split = summarize(blocks, selected_cases=["first"])["suite"]["event_changes"]["cycles:u"]
+        first, rest = split["selected_cases"], split["other_cases"]
+        self.assertAlmostEqual(sum(first[k]["mean"] for k in keys), -5)
+        self.assertAlmostEqual(sum(rest[k]["mean"] for k in keys), (60 + 210) / 2)
+        for key in (*keys, "pooled_rate"):
+            self.assertEqual(split[key], forward[key])
+            self.assertAlmostEqual(first[key]["mean"] + rest[key]["mean"], forward[key]["mean"])
+        self.assertEqual(first["within_case_rate"]["mean_ci95"], variation.sample([0, 30])[2])
+        self.assertEqual(rest["within_case_rate"]["mean_ci95"], variation.sample([0, 30])[2])
+        swapped = summarize(blocks, selected_cases=["second"])["suite"]["event_changes"]["cycles:u"]
+        self.assertEqual(swapped["other_cases"], first)
+        self.assertEqual(swapped["selected_cases"], rest)
+
         b["counts"]["cycles:u"] += 1
         self.assertEqual(set(summarize([(a, b)])["suite"]["event_changes"]), {"task-clock"})
         self.assertNotIn("event_changes", summarize([(a, report([0, 20], [1, 3]))])["suite"])
