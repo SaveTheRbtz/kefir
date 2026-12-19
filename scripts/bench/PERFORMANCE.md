@@ -13,17 +13,27 @@ In parallel, find ordered work the reader can skip or hand off once.
 Track the larger of two times on every build. Divide total checker
 CPU time by the available logical CPUs. For the last large proof, add
 its team start time to the team's remaining CPU time divided by the same
-CPU count. These bounds overlap. A [recent trace](PERFORMANCE-RETROSPECTIVE.md#would-balancing-the-workers-be-enough)
+CPU count. These bounds overlap. The [substitution trace](PERFORMANCE-RETROSPECTIVE.md#how-far-can-the-new-evaluator-go)
 shows why both matter. Halving three overlapping worker costs would
-put the first estimate below 60 seconds while the second still exceeds 69.
+put the first estimate below 60 seconds while the second still exceeds 68.
 
 Before the next build, name the quantity that should move. For work
 elimination, price the removable instructions at the current CPU rate.
 On the [three-reader graph](PERFORMANCE-RETROSPECTIVE.md#were-the-instruction-savings-large-enough),
 cutting a tenth of the remaining CPU gap requires about 36 billion fewer
 instructions at that rate. For locality, predict CPU time per visit at
-equal request counts. For overlap, predict the change in the last finish
-including the work after launch. Recompute these budgets after integration.
+equal request counts. For overlap, predict the last exit of
+**every file that could finish last**, including idle-priority work.
+Recompute these budgets after integration.
+
+For a pipeline, compare three versions. Keep the current reader, split
+its work into batches with an explicit wait, then overlap those same
+batches. Measure the first and final team launches, all checking CPU
+time, time ready to run and the contribution of each live file at the
+suite peak. On [Intel](PERFORMANCE-RETROSPECTIVE.md#why-did-lower-memory-on-std-turn-into-a-higher-arena-peak),
+starting checks earlier reduced the shortage of runnable work while
+keeping background proofs alive longer. A worker can spend less time
+on CPU and still be the last to finish.
 
 Use the [nine decisions](PERFORMANCE-RETROSPECTIVE.md#separate-the-decisions-before-changing-the-code)
 to choose the smallest experiment that explains the outcome. Before
@@ -44,6 +54,14 @@ Before changing a cache or a queue, decide which problem you have.
 | The graph completes more proofs on its first attempt | [Add the work of successful attempts, failed attempts and replay](PERFORMANCE-RETROSPECTIVE.md#did-fewer-fallbacks-save-work) for the same declarations. | The new rule moves similar work into the first attempt or removes only cheap retries. |
 | A smaller structure raises peak memory | Replay the original graph discard points with the new layout. Check component peaks and work on each worker. | If growth persists, look inside the same job. If it disappears, price the additional work of earlier release. |
 | The first team starts sooner | Split the paired change into time to the team and time from there to the final exit. Check the last finisher on each run. | A [longer second interval](PERFORMANCE-RETROSPECTIVE.md#did-an-earlier-start-bring-the-last-finish-forward) consumes the gain. Trace where runnable time moved. |
+
+When compiling repeated operations, compare the number of **misses**
+and allocations removed per use alongside the hit count. Compare each
+extension with the same optimized interpreter. Then measure the whole
+interpreter against its parent in fresh blocks. A program can avoid
+work on one call and cost more on partial calls, failed compilations,
+or a later ordinary retry. Test incomplete and excessive arguments,
+two substitutions of the same body and interrupted publication.
 
 1. **Set the budget from the current executable.** Measure fresh whole-suite
    service and the last large proof's release time. Compute both limits
