@@ -26,7 +26,9 @@ least **218.55 ± 3.47 CPU-seconds** to reach a minute.
 · [Follow-up experiments](#what-happened-when-we-tried-the-next-designs)
 · [A controlled replay of a memory regression](#did-the-smaller-table-cause-the-higher-peak)
 · [How one proof can reverse a result](#can-one-proof-reverse-the-conclusion)
+· [Which early signals repeated](#which-early-signals-deserve-a-closer-look)
 · [Reusing whole application trees](#did-sharing-a-whole-application-tree-pay)
+· [Starting proof workers earlier](#does-starting-earlier-explain-the-reduction-in-memory)
 · [Priorities](#next-experiments-in-order)
 · [All full-suite comparisons](evidence/retrospective-effects.csv)
 · [Run data](evidence/retrospective-runs.csv)
@@ -562,6 +564,39 @@ present. A reversal under different host load calls for a same-image
 control with identical arguments and scheduling. The two same-image
 scheduling comparisons in this review changed policy, so neither gives
 an estimate of that null distribution.
+
+### Which early signals deserve a closer look?
+
+**Disagreement between CPU time and L2 fills is a reason to investigate.**
+In the [49 comparisons with counters](evidence/retrospective-signals.csv)
+from the balanced split above, use the **direction of the early CPU
+change** to predict each later change. Count both increases and decreases.
+
+| First two Arena pairs | Later CPU agreed | Later elapsed agreed | CPU agreed on smaller effects | CPU agreed on larger effects |
+| --- | ---: | ---: | ---: | ---: |
+| CPU and L2 fills moved together | 28/30 | 18/30 | 10/11 | 18/19 |
+| CPU and L2 fills moved apart | 10/19 | 8/19 | 7/13 | 3/6 |
+
+The changes that agreed tended to be bigger. The median absolute early
+CPU change was 1.21% versus 0.49%. Split at the overall median (about
+0.61%, included in the larger half) to check this explanation. The pattern
+remains in both halves. Removing one of the 40 experiment groups at a
+time puts CPU agreement at 92.9–96.6% versus 47.1–58.8%. These are
+sensitivity ranges on selected experiments. We chose the signals after
+examining the data. They cannot identify a cache bottleneck or predict
+the odds that a new optimization will succeed.
+
+**Reuse and retention deserve a different next test.** Together they
+accounted for nine of the eleven CPU reversals. When CPU and fills
+disagreed, just one of their eight early CPU directions repeated.
+For the other decisions, nine of eleven repeated. Inspect the first
+different admission, eviction or retry on a large proof. A smaller
+directory can leave more live data for the next job. Conversely, the
+[reverse binding edge](#when-would-counting-instructions-have-picked-the-wrong-change)
+increased fills in the first two pairs and still saved CPU in both
+halves. A veto on increased fills would have lost that improvement.
+Even among the 30 agreements, twelve later elapsed changes went the
+other way. Confirm wall time independently.
 
 ## Did the new layout help?
 
@@ -1135,6 +1170,108 @@ representation, count the ordinary subtrees a hit would actually skip
 after existing lookups. Include compilation work on rejected shapes.
 Give priority to removing the demand for an entire argument.
 
+### Does starting earlier explain the reduction in memory?
+
+**Splitting the job was enough on Std.** The earlier prefix experiment
+paused the decoder. This time I copied one immutable prefix once the
+decoder had read at least an eighth of the file and queued 8,192 jobs
+on Intel. Four workers could check that prefix
+while the decoder continued. Eight workers took the suffix. The two
+partitions had disjoint assignments. A missed proof still required repair.
+To isolate overlap I made the decoder wait for the same four workers
+without changing their assignments or returning their budget before EOF.
+
+| [Std, quick O2 build](evidence/overlap-std.csv) | Peak managed capacity (bytes) | Peak RSS vs. unsplit | Instructions vs. unsplit |
+| --- | ---: | ---: | ---: |
+| Unsplit (1170) | 2,107,003,672 | reference | reference |
+| Split, wait (1261) | 1,871,903,885 | −13.2% [−23.4%, −1.6%] | +2.39% [2.37%, 2.40%] |
+| Split, overlap (1256) | 1,871,903,885 | −13.3% [−19.9%, −6.1%] | +2.39% [2.38%, 2.39%] |
+
+Use the two mirrored blocks of `split1261`. Both split variants gave
+identical reports including the charges. Overlap versus waiting changed
+elapsed time by −5.6% [−21.8%, +14.0%]. In four separately measured
+optimized pairs (`local1260`), overlap versus unsplit reduced peak RSS
+14.3% [8.6%, 19.7%] and added 1.461% instructions [1.458%, 1.465%].
+The control isolates concurrency on Std. It leaves placement, graph
+retention and phase boundaries as possible explanations for the saving.
+
+The same file includes two mirrored blocks for each alternative. Building
+original syntax on identity misses everywhere (1247), with an empty environment
+(1248) or at leaves (1249) added 1.32%, 0.78% and 1.26% instructions on
+Std. Projecting a field directly from a constructor (1254) and exploiting
+a common dependent domain for proof arguments (1258) added 1.88% and
+1.39%. All five instruction intervals are within 0.03 percentage points
+of those estimates. These are local results. The schedule has a separate
+route to lower elapsed time through earlier dispatch on large proofs.
+
+**The Std peak saving did not carry over to the largest proof.** On
+[seven large exports](evidence/overlap-exports.csv) the split increased
+charged work and retired instructions on every one. The managed peak
+fell 16.55% on Con Leche and 11.16% on Std. On Mathlib it rose 0.06%.
+The charges repeated exactly. Over the [full suite](evidence/overlap-arena.csv)
+peak RSS changed by −0.26 ± 2.06 GiB.
+
+On optimized Intel builds the prototype finished 3.32 s earlier in AB
+and 1.55 s later in BA. Across these two exploratory pairs, elapsed
+changed by **−0.88 ± 30.91 s** and instructions by **+7.492 ± 0.026
+billion**. Distributing the elapsed change across the three terms above
+gives +0.56 ± 0.02 s from instruction count, +0.46 ± 11.25 s from
+CPU cost per instruction and −1.90 ± 19.68 s outside the CPU floor.
+Both binaries passed 2,044 controls and returned 162 acceptances and
+116 rejections in every fresh run.
+
+**Earlier dispatch left a long gap in the middle.** In the
+[Proofiler timelines](evidence/overlap-waves.csv) Mathlib's original
+team ran from 31.32 to 93.82 s. With the split, the first team ran
+from 6.60 to 14.64 s. The remaining team ran from 37.26 to 99.63 s.
+During the **22.62 s** between them, other exports made progress.
+The suite still lacked enough runnable work to use **34.83 CPU-s**
+in that interval. Across the whole recording the shortfall fell from
+77.67 to 62.22 CPU-s, while time outside the checker grew from 101.08
+to 116.68 CPU-s. Some capacity went unused by the checker even when
+it had runnable threads. Each trace describes one execution. The
+intervals in the CSV bound missing exits, separate from run variation.
+The first team includes a coordinator alongside the four workers.
+The suite and per-export rows slice the same timeline. Do not add them.
+
+Keep this implementation experimental. In addition to the copy and
+extra work, the decoder has less budget until the join. A late failure
+can trigger an unsplit attempt and then serial retry. The final ledger
+can omit the earlier attempts. Route decisive failures directly to the
+existing error path and account for abandoned work before considering
+deployment.
+
+### Can one open type replace many concrete checks?
+
+When one application produces a value of type `P x` and another needs
+an argument of type `P x`, the checker can compare the family and its
+indices before constructing both types. Prototype 1264 opened a repeated
+dependent function type with fresh variables and recorded which argument
+slots its domains and result used. It required exact agreement on every
+projected slot, checked every actual operand and deferred the producer's
+own type. A different index or an invalid discarded operand still failed.
+
+In two [quick Std pairs](evidence/overlap-std.csv), instructions rose
+0.50% [0.48%, 0.51%] and CPU rose 4.64% [0.13%, 9.36%]. The
+[separate counters](evidence/family-usage.csv) recorded 113,942 attempts
+to compile a signature on Std, 54,856 deferred results and 13,060 later
+requests to materialize one. On CSLib the counts were 859,690, 222,388
+and 36,299. Sum hits and misses for compilation. For `family_forced_created`,
+misses count newly deferred results and hits count requests to force them.
+These single checks include failed attempts. They measure how often
+the rule ran. An ordinary lookup could also have reused a type.
+
+**Was deferral worth it?** In two new Std blocks (`force1265`, ABC
+then CBA), keep the same signature preparation. A is the existing graph.
+B stores the producer's intrinsic type immediately after checking all
+its arguments. C defers that type. Against A, B added 0.48% instructions
+[0.47%, 0.50%] and C added 0.50% [0.49%, 0.50%]. The direct C versus
+B comparison gave +0.015% [0.004%, 0.026%] instructions and +3.23%
+[−0.99%, +7.62%] CPU. Most of the extra instructions were already
+present with immediate results. Deferral did not recover them. Test
+whether the caller can avoid the signature lookup itself before trying
+a larger table.
+
 ## Next experiments, in order
 
 **Choose an idea large enough to matter.** The [four sharing runs in
@@ -1202,7 +1339,9 @@ and measure the ordered work in parallel.
    old admission and the proposed layout under identical logical growth.
    A useful memory change reduces simultaneous live storage without
    introducing a later replay. Check the peak during overlap in Arena.
-4. **Shorten the ordered work that releases Mathlib.** Attribute the
+4. **Shorten the ordered work that releases Mathlib.** A single early
+   batch can leave a [long gap before the remaining proofs](#does-starting-earlier-explain-the-reduction-in-memory).
+   Track when each dependent batch becomes available. Attribute the
    checker's own running time to decoding, validation, indexing and
    publication. Move one independent operation off its path and remove
    that work from the consumer. Keep the reader and buffer count fixed

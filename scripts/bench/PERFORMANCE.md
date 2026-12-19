@@ -45,7 +45,11 @@ the proposed mechanism works. Use the suite to decide what to ship.
    fresh blocks, mirror the whole order, rotate subsequent blocks and
    retain every valid pair. While repeats run,
    use the first balanced pair of blocks to check the predicted work on
-   each large proof and start the next experiment. Reserve elapsed claims
+   each large proof and start the next experiment. If CPU time and L2
+   fills move in opposite directions, [check which work survived](PERFORMANCE-RETROSPECTIVE.md#which-early-signals-deserve-a-closer-look).
+   For a cache, replay the same admission decisions. For a schedule,
+   run the same partition sequentially before crediting overlap. Keep
+   the job assignment and budget fixed in that control. Reserve elapsed claims
    for the completed run. [Early elapsed estimates reversed in 29 of 50
    comparisons](PERFORMANCE-RETROSPECTIVE.md#would-the-first-two-arena-pairs-have-led-to-the-same-decision).
    Report failures and unresolved intervals. Check correctness and memory
