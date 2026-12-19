@@ -1,9 +1,48 @@
 import unittest
 
-from retrospective import at_control_rate, experiments, review
+from retrospective import at_control_rate, experiments, followup_pairs, followups, matches, review
 
 
 class RetrospectiveTests(unittest.TestCase):
+    def test_search_keeps_the_control_and_proof(self):
+        rows = list(matches(["1446", "std"]))
+        self.assertEqual({(row[1], row[3].split()[-1]) for row in rows},
+                         {("layout", "A→B"), ("primitive", "C→B")})
+        self.assertEqual(len(list(matches(["1446", "scalar"]))), 1)
+        rows = list(matches(["1195", "application"]))
+        self.assertEqual({row[3].split()[0] for row in rows if row[0] == "1195"}, {"std", "cslib"})
+        self.assertEqual([(r[0], r[4]) for r in matches(["arena", "1487E"])], [("1487E", 4)])
+        self.assertEqual(list(matches(["unknown probe"])), [])
+
+    def test_early_screens_follow_images_instead_of_arm_letters(self):
+        self.assertEqual([r[3] for r in matches(["122B", "init"])], ["init screen 126C"])
+        shared = list(matches(["903", "screen"]))
+        self.assertEqual(shared, list(matches(["857", "screen"])))
+        self.assertEqual(len(shared), 2)
+        self.assertIn("invalid accounting", next(matches(["1210B", "Arena"]))[2])
+
+    def test_followups_need_complete_blocks_and_matching_images(self):
+        rows = [dict(group="set", block=str(i), order=order, arm=arm, build=arm,
+                     wall_s=100, cpu_s=700, ins=1, peak_kib=2, experiment="123")
+                for i, order in enumerate(("AB", "BA")) for arm in order]
+        self.assertEqual(len(followup_pairs(rows)["123B"]), 2)
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            followup_pairs(rows + [rows[0]])
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            followup_pairs(rows[:-1])
+        with self.assertRaisesRegex(ValueError, "mixed executable"):
+            followup_pairs(rows[:-1] + [dict(rows[-1], build="C")])
+
+    def test_followups_are_separate_from_the_original_review(self):
+        axes, pairs = followups()
+        keys = [x["key"] for blocks in pairs.values() for pair in blocks for x in pair]
+        self.assertEqual((len(pairs), len(keys), len(set(keys))), (9, 44, 40))
+        self.assertEqual(len(pairs["1487E"]), 4)
+        self.assertTrue(set(experiments()[1]).isdisjoint(pairs))
+        results = {row["name"]: row for row in review(axes, pairs)}
+        self.assertEqual(results["1487E"]["fixed"][0.1], "short")
+        self.assertEqual(results["1487E"]["cpu_margin"], "clear")
+
     def test_price_instructions_within_each_pair(self):
         # Both runs save 100 CPU-s at their own control rate, even
         # though the two controls use different rates and count units.

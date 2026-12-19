@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Reproduce the Intel Arena review from the published paired observations."""
 
+import argparse
 from collections import Counter, defaultdict
 import csv
 from math import fsum, isclose
@@ -9,11 +10,33 @@ from pathlib import Path
 from variation import estimate, summarize_change, target_margin
 
 SHARES = (0.01, 0.05, 0.1)
+SCREENS = ("retrospective-recheck", "consumer-demand-std", "decision-screens",
+           "substitution-screens", "lookup-screens")
 
 
 def evidence(name):
     with (Path(__file__).parent / "evidence" / f"{name}.csv").open(newline="") as f:
         yield from csv.DictReader(f)
+
+
+def descriptions():
+    labels = {}
+    for source in ("retrospective-effects", "retrospective-later", "retrospective-index", *SCREENS):
+        for row in evidence(source):
+            if "change" in row:
+                change = row["change"]
+                if row.get("status") == "charge bug":
+                    change += " (invalid accounting)"
+                labels.setdefault(row["experiment"], (row["axis"], change))
+    return labels
+
+
+def label(labels, name):
+    # Older numbers identify a group. Later trial numbers identify the
+    # actual candidate, even when the same image ran in a second block.
+    if name not in labels and name[-1].isalpha():
+        name = name[:-1]
+    return labels[name]
 
 
 def experiments():
@@ -50,6 +73,136 @@ def experiments():
     if pairs.keys() != axes.keys():
         raise ValueError(f"unmatched labels or observations: {pairs.keys() ^ axes.keys()}")
     return axes, pairs
+
+
+def followup_pairs(rows):
+    """Keep each control with its block and pool only identical image pairs."""
+    blocks = defaultdict(dict)
+    for row in rows:
+        block = (row["group"], row["block"])
+        arm = row["arm"]
+        if arm in blocks[block]:
+            raise ValueError(f"duplicate observation in {block} {arm}")
+        blocks[block][arm] = row
+
+    pairs = defaultdict(list)
+    images = {}
+    for key, block in blocks.items():
+        if ("A" not in block or len(block) < 2 or sorted(block["A"]["order"]) != sorted(block)
+                or any(r["order"] != block["A"]["order"] for r in block.values())):
+            raise ValueError(f"incomplete block {key}")
+        control = block["A"]
+        for arm, row in block.items():
+            if arm == "A":
+                continue
+            name = row["experiment"] + arm
+            ids = control["build"], row["build"]
+            if images.setdefault(name, ids) != ids:
+                raise ValueError(f"mixed executable pairs for {name}")
+            pairs[name].append(tuple(
+                dict(key=(*key, x["arm"]), wall=float(x["wall_s"]), cpu=float(x["cpu_s"]),
+                     ins=float(x["ins"]), peak=float(x["peak_kib"]))
+                for x in (control, row)))
+    if any(len(p) < 2 for p in pairs.values()):
+        raise ValueError("a comparison needs at least two pairs")
+    return dict(pairs)
+
+
+def followups():
+    def rows():
+        for source in ("consumer-demand-arena", "decision-arena", "substitution-arena", "lookup-arena"):
+            for row in evidence(source):
+                if source == "consumer-demand-arena":
+                    row["experiment"] = "1415"
+                row.setdefault("group", row["experiment"])
+                yield row
+    pairs = followup_pairs(rows())
+    labels = descriptions()
+    return {name: label(labels, name)[0] for name in pairs}, pairs
+
+
+def measured_comparisons():
+    for _, comparisons in (experiments(), followups()):
+        for name, pairs in comparisons.items():
+            yield name, "Arena", pairs
+
+    # The earlier small tests have per-block observations. Keep repeated
+    # candidates separate when either the control or the proof changed.
+    trials = defaultdict(list)
+    for r in evidence("retrospective-followup"):
+        trials[r["case"], r["group"]].append(
+            dict(r, experiment=r["version"], build=r["image"], ins=r["instructions"]))
+    for (case, group), rows in trials.items():
+        comparisons = followup_pairs(rows)
+        base = next(r["version"] for r in rows if r["arm"] == "A")
+        for name, pairs in comparisons.items():
+            yield name[:-1], f"{case} {group} {base}→{name[:-1]}", pairs
+
+
+def linked_screens():
+    # A single screen may have several arms. The winning arm can have
+    # a different letter in Arena. Match both image IDs before naming it.
+    screens = defaultdict(list)
+    for r in evidence("retrospective-pilots"):
+        if r["status"] == "usable":
+            key = (r["screen"], r["control"], r["candidate"])
+            screens[key].append(r)
+    links = defaultdict(list)
+    for row in evidence("retrospective-effects"):
+        for number in filter(None, row["local_screen_ids"].split("/")):
+            links[number, row["control"], row["candidate"]].append(row["experiment"])
+    for key, names in links.items():
+        if len(screens[key]) != 1:
+            raise ValueError(f"missing or ambiguous screen images {key}")
+        r, = screens[key]
+        yield names, f"{r['case']} screen {r['screen']}{r['arm']}", r
+
+
+def matches(terms):
+    """Return comparable effects separately for every proof, build and control."""
+    labels = descriptions()
+
+    def selected(name, context, axis, change):
+        text = f"{name} {context} {axis} {change}".casefold()
+        numbers = [n[:-1] if n[-1].isalpha() else n for n in name.split("/")]
+        return all(t in numbers if t.isdecimal() else t.casefold() in text for t in terms)
+
+    def interval(point, lo, hi):
+        return f"{float(point):+.3f}% [{float(lo):+.3f}, {float(hi):+.3f}]"
+
+    def effect(pairs, metric):
+        if any(not x[metric] for p in pairs for x in p):
+            return "unavailable"
+        e = estimate([(float(a[metric]), float(b[metric])) for a, b in pairs])
+        return interval(e["change_percent"], *e["change_percent_ci95"])
+
+    metrics = ("wall", "cpu", "ins", "peak")
+
+    def saved(row):
+        return [interval(*(row[m + "_pct" + s] for s in ("", "_lo", "_hi"))) for m in metrics]
+
+    for name, context, pairs in measured_comparisons():
+        description = label(labels, name)
+        if selected(name, context, *description):
+            yield (name, *description, context, len(pairs), *(effect(pairs, m) for m in metrics))
+
+    for names, context, r in linked_screens():
+        name = "/".join(names)
+        description = labels[names[0]]
+        if selected(name, context, *description):
+            yield (name, *description, context, int(r["n"]), *saved(r))
+
+    for source in SCREENS:
+        for r in evidence(source):
+            name = r["experiment"]
+            # A different control can isolate a different decision even
+            # with exactly the same candidate (e.g. 1446 and 1452).
+            description = (r["axis"], r["change"]) if "change" in r else labels[name]
+            contrast = (f"{r['build']} {r['base']}→{name}" if "base" in r
+                        else f"{r.get('control_arm', 'A')}→{r['arm']}")
+            context = f"{r['case']} {r['group']} {contrast}"
+            if selected(name, context, *description):
+                yield (name, *description, context, int(r["n"]), *saved(r))
 
 
 def at_control_rate(blocks):
@@ -106,7 +259,17 @@ def review(axes, pairs):
 
 
 def main():
-    axes, pairs = experiments()
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--followups", action="store_true", help="review the Arena trials after the first 500")
+    mode.add_argument("--find", nargs="+", help="match all terms in named Arena comparisons and smaller tests")
+    args = parser.parse_args()
+    if args.find:
+        print("Trial | Decision | Change | Test | Pairs | Wall | CPU | Instructions | Peak RSS (%, 95% CI)")
+        for row in matches(args.find):
+            print(*row, sep=" | ")
+        return
+    axes, pairs = followups() if args.followups else experiments()
     results = list(review(axes, pairs))
     times = {x["key"]: x["wall"] for blocks in pairs.values() for pair in blocks for x in pair}
     assert isclose(fsum(times.values()), fsum(r["seconds"] for r in results))

@@ -1,0 +1,113 @@
+experiment,axis,change
+1088,reuse,Cache one substitution plan per repeated function type
+1095,schedule,Start speculative proof work during decoding
+1106,reuse,Remember original universe coverage across declarations
+1107,demand,Fuse checking with construction of the outer application
+1108,demand,Fuse checking with construction of nested applications
+1109,demand,Fuse checking and bypass some private application lookups
+1120,demand,Compare dependent domains before construction
+1121,demand,Compare dependent domains before construction
+1122,demand,Compare dependent domains before construction
+1123,reuse,Keep labels for universe parameter sets
+1124,primitive,Decode short constants in one pass
+1126,schedule,Stage argument probes
+1127,schedule,Stage argument probes
+1128,schedule,Stage argument probes
+1129,primitive,Probe eight grouped index entries with AVX2
+1130,primitive,Probe four grouped index entries with SSE2
+1131,primitive,Change the AVX2 grouped index probe
+1133,demand,Delay eligible template arguments
+1134,demand,Delay template arguments without a cheap neutral form
+1135,demand,Delay only private template arguments
+1137,layout,Encode argument lookups in the application row
+1138,layout,Encode argument lookups in the application row
+1139,layout,Encode argument lookups in the application row
+1143,layout,Compress context cache keys using quotients
+1150,identity,Recognize expressions across binder positions
+1151,identity,Recognize original expressions across binder positions
+1152,identity,Classify binding shapes without reusing results
+1153,reuse,Look up original syntax for a template
+1154,reuse,Look up original syntax for a template
+1155,reuse,Look up original syntax for a template
+1156,identity,Combine binding shapes with template lookup
+1160,reuse,Reuse checked arguments of closed signatures
+1161,reuse,Allow captured signatures in checked argument reuse
+1162,schedule,Prepare application records on a helper
+1163,schedule,Move reading alone to the helper
+1164,reuse,Use the first argument for signature lookup
+1165,reuse,Use sparse dependency masks for checked arguments
+1166,reuse,Change replacement for sparse signature reuse
+1167,demand,Check the outer application eagerly after structural lookup
+1168,demand,Check nested applications eagerly after structural lookup
+1169,demand,Check applications eagerly after structural lookup
+1170,reuse,Share original syntax with identity templates
+1171,combined,Share identity templates and reuse checked arguments
+1172,layout,Change template placement alone
+1184,layout,Pack the graph index into five-byte slots
+1185,layout,Probe five-byte graph index slots in parallel
+1186,layout,Split the linear probe index in place on growth
+1187,layout,Split the index after allocating a second table
+1190,demand,Skip unused bindings
+1191,demand,Skip unused bindings including literals and lets
+1192,demand,Delay typed application operands in uninterned rows
+1193,demand,Limit delayed operands to nonneutral applications
+1194,demand,Refresh delayed nonneutral operands
+1195,reuse,Remember how to construct a template application
+1196,reuse,Adapt admission of template application programs
+1197,reuse,Include originals in application programs
+1203,layout,Probe a direct source column early
+1204,layout,Probe a direct source column late
+1205,layout,Use an argument span for the binding stack
+1206,layout,Use an argument span for the binding stack
+1207,demand,Delay a whole application
+1208,demand,Delay a whole application with a fast path
+1209,demand,Delay a whole nonneutral application
+1211,retention,Bound the lifetime of the conflict directory
+1214,retention,Charge the conflict directory across retries
+1236,layout,Place adjacent source expressions together in the context cache
+1237,layout,Place consecutive environments together in the context cache
+1238,layout,Group four adjacent bindings in the context cache
+1239,primitive,Prefetch the argument context cache assuming no captures
+1241,primitive,Prefetch the argument context cache assuming the current environment
+1242,layout,Store original universe coverage in spare bits of the expression row
+1287,demand,Check an application directly but still store its result
+1288,demand,Check an application without constructing the result
+1289,demand,Also check private argument applications directly
+1290,demand,Extend direct checking to lambda bodies
+1330,retention,Protect closed entries in the context cache
+1331,retention,Give recent context cache hits a second chance
+1332,retention,Give context cache entries a second chance
+1334,demand,Compare a typed substitution with an existing application
+1335,reuse,Compile repeated Pi spines into argument checks
+1336,demand,Delay binder domains in checked templates
+1337,primitive,Fold canonicalization into universe level substitution
+1338,combined,Combine level canonicalization and identity instance tests
+1339,identity,Recognize identity instances in level substitution
+1345,reuse,Compile repeated signatures with PGO and fat LTO
+1365,schedule,Run three foreground readers
+1379,schedule,Repeat three foreground readers without periodic samples
+1380,schedule,Use four proof workers on ten competing exports
+1390,schedule,Lower the priority of ten competing exports
+1465,schedule,Pipeline checking with decoding across immutable snapshots
+1466,schedule,Wait for each batch at the same snapshot boundaries
+1469,reuse,Remember a checked domain projection from the preceding call
+1470,reuse,Limit projection reuse to the head domain or a direct argument
+1471,reuse,Compile repeated signature substitutions
+1473,reuse,Compile substitutions in named definitions
+1474,reuse,Compile nested binders in named definitions
+1478,demand,Pass the opposite value into template evaluation
+1479,identity,Omit the index entry when the newest node occurs in an application
+1480,identity,Check only the last argument for adjacent application identity
+1481,reuse,Compile both signatures and named definitions
+1486,reuse,Compile signatures and named definitions with PGO and fat LTO
+1487,reuse,Include nested binder captures in the substitution compiler
+1490,demand,Match a compiled result against the expected application
+1491,demand,Match compiled results and domains against existing applications
+1492,reuse,Reuse the last verified argument prefix of a signature
+1493,layout,Store universe parameter coverage in the expression row
+1497,reuse,Compile anonymous and captured lambda substitutions
+1498,reuse,Compile open and captured signatures
+1501,reuse,Share repeated subexpressions within a compiled call
+1502,demand,Enter a signature at its result for provisional type requests
+1505,layout,Store small environment keys exactly in index tags
+1506,layout,Store small variable sort and constant keys exactly in index tags
