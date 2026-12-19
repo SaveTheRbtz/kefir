@@ -15,13 +15,15 @@ policy that hid regressions on Mathlib and Euler. I spent too much time
 refining small measurements and too little checking whether the large
 proofs exercised the same mechanism.
 
-**What I will change.** Spend the next implementation cycle on two
-questions. Can the consumer of a substitution avoid a whole traversal
-while preserving structural sharing? Can the largest input reach its
-proof workers earlier without increasing total CPU service? For each,
-name the requests that should disappear, the proof most likely to get
-worse and the result that would change the decision. Use that proof
-alongside the small case before tuning the implementation.
+**What I will change.** I will start with applications that produce an
+[existing value through a different key](#what-can-a-larger-lookup-table-recover).
+Test whether the consumer can skip construction before paying to read
+every operand. In parallel, shorten the reader's own work. Both attempts
+to [give the largest proof a head start](#did-an-earlier-start-bring-the-last-finish-forward)
+moved the start forward without a clear improvement at the finish.
+For each design, name the requests that should disappear, the proof most
+likely to get worse and the result that would change the decision. Use
+that proof alongside the small case before tuning the implementation.
 
 | Question | Where to look |
 | --- | --- |
@@ -41,8 +43,8 @@ test decisions from that review through 16:09 UTC. Together they cover
 comparisons separate from the original 60 when evaluating a prediction.
 
 The [new tests of that strategy](#which-early-signals-transferred-to-cslib)
-add 16 fresh runs in three comparisons, bringing the total to **484 runs
-and 77 comparisons**. They separate [work inside a reader](#what-survived-the-optimized-build)
+add 24 fresh runs in five comparisons, bringing the total to **492 runs
+and 79 comparisons**. They separate [work inside a reader](#what-survived-the-optimized-build)
 from [competition between readers](#what-did-a-third-reader-change).
 
 | Intel Arena, four runs each | Elapsed (s) | Checker CPU (s) | Instructions (billions) | Peak RSS (GiB) | Other CPU (s) |
@@ -1702,12 +1704,91 @@ repeated at −43.82 ± 6.07 CPU-s. The tail shrank by 4.08 ± 0.90 s.
 Keep three slots available for Intel experiments and two as the default.
 We have no estimate of the effect on other machines.
 
-**Next test.** Let another large export start reading immediately and
-control when it can launch a whole proof team. Measure the delay
-to Mathlib, Euler's finish and the total. At the observed release and
-service costs, giving Mathlib all eight CPUs from release would put its
-finish at 73.25 ± 0.73 s with two slots and 86.48 ± 3.04 s with three.
-A schedule that helps today can leave less room for the next evaluator.
+At the observed release and service costs, giving Mathlib all eight
+CPUs from release would put its finish at 73.25 ± 0.73 s with two
+slots and 86.48 ± 3.04 s with three. A schedule that helps today can
+leave less room for the next evaluator.
+
+### Did an earlier start bring the last finish forward?
+
+**Neither policy showed a shorter run.** I kept three foreground files
+and changed the ten other exports of at least 8 MiB. Mathlib finished
+last in all eight runs. Each [two-pair comparison](evidence/retrospective-recheck-arena.csv)
+splits the change in elapsed time at Mathlib's first observation with
+eight threads. The two intervals covary.
+
+| Change to the ten processes | Time to eight threads (s) | Remaining time (s) | Total (s) |
+| --- | ---: | ---: | ---: |
+| Four proof workers each, 1380 | −5.85 ± 1.90 | +6.07 ± 16.88 | +0.22 ± 14.98 |
+| Eight workers each, nice +4, 1390 | −5.35 ± 1.90 | +7.25 ± 1.36 | +1.90 ± 3.26 |
+
+Fewer workers also changed job placement and sharing. Cedar added
+6.287 ± 0.015 billion instructions while Euler saved 1.432 ± 0.015 billion.
+The total rose 0.573% [0.570%, 0.576%]. Lowering priority for each
+whole process preserved the charges and changed instructions by
+0.005 ± 0.040 billion. L2 fills rose 1.53% [1.38%, 1.68%].
+
+In one [Proofiler](https://github.com/SaveTheRbtz/kefir-proofiler/commit/3c4ada1)
+capture per priority, time with too few runnable threads fell from
+36.33 to 27.98 CPU-s. Mathlib's checker waited **6.76 s less** for a CPU
+before launch, but ran **2.60 s longer**. After launch its eight workers
+spent 86.86 and 125.61 **thread-seconds** runnable off CPU, summed across
+workers. Their waits overlap. These traces locate a possible cost transfer
+and cannot establish its typical size. Keep automatic workers and equal
+foreground priority. Next shorten the reader's own running time and
+check whether that lowers the last finish.
+
+### What can a larger lookup table recover?
+
+**Changing the lookup key has more potential than retaining more of the
+same keys.** I followed every miss in the graph's direct source table
+until it returned or failed. A key contains a source expression, its
+captured bindings and a universe instance. Original syntax has its own
+instance marker. A second, exact table can already handle some misses.
+
+| One diagnostic check each | Steps beneath misses (millions) | Same key and result | Any earlier result | Earlier application | Application with different source and capture |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Std | 363 | 3.88% | 52.34% | 48.67% | 39.22% |
+| CSLib | 1,859 | 4.28% | 52.22% | 49.84% | 35.86% |
+| Mathlib | 6,226 | 2.64% | 55.00% | 53.66% | 39.91% |
+
+**How to read this.** Each percentage uses all metered steps inside
+outermost misses on that proof, including secondary lookups and failed
+attempts. For each question count a matching subtree once, even if every
+child also matches. The columns overlap. These are logical steps. Neither
+the steps nor the existence of an earlier result measure avoidable CPU
+time. The checker might need to read all children to establish identity.
+
+On Mathlib, 45.31 million of 328.89 million misses returned the same
+ID as the previous successful miss for that key. Yet those repeats
+covered only 164.56 million steps. **Another 20,659 misses returned a
+different ID for the same key.** A different representation need not
+mean a different mathematical value. Keep those cases separate and
+never turn equality of lookup keys into permission to skip a premise.
+
+The [request counts](evidence/source-miss-work.csv) track the last ID
+per key. The [breakdown by identity](evidence/source-miss-identity.csv)
+tracks the first completed miss returning each ID. Both histories reset
+with the graph. Require that result to have appeared **before entry** to
+the current miss. For this second breakdown, allocate the steps to the
+outermost matching result. Give an exact repeat priority, then compare
+against the first key. Column names list all fields that changed.
+Separate original versus typed origin from the universe substitution,
+treating the original as an identity substitution. `returned_to_first`
+records a return to the first key and ID after a different ID intervened.
+Sum the four `source_capture*` columns on application rows for the last
+column above. Both request and result breakdowns exclude direct hits.
+Observer runs matched the optimized verdict, work and managed peak.
+
+**What I got wrong.** I treated reuse of a key as a proxy for reuse of
+a value. The [tree compiler](#did-sharing-a-whole-application-tree-pay)
+recognized some matches too late to pay for the lookup. In the
+[recent pilot blocks](evidence/retrospective-recheck.csv), reusing application
+prefixes (1381–84), probing before reading syntax (1387–89) and preserving
+more original constructors (1394–96) each increased Std instructions.
+Grouping jobs by dependent domains (1385) added 1.85% [1.84%, 1.86%]
+on Std and 1.78% [1.78%, 1.79%] on CSLib. Test recognition **before**
+visiting the children, including the cost on unmatched expressions.
 
 ## Next experiments, in order
 
@@ -1756,16 +1837,15 @@ callers. Shared stacks locate related work. They cannot establish how
 much is redundant. Test a change that eliminates complete traversals
 and measure the ordered work in parallel.
 
-1. **Identify the work before constructing the value.** On Mathlib and
-   CSLib, count distinct source, capture and substitution combinations
-   per verified result. Separate hits that avoid the entire subtree from
-   those that avoid only its root. Measure how many visits have no later
-   consumer. Keep failed attempts and local retries in the cost. Removing
-   even all 189.39 CPU-s exclusive to `eval_new` in the trace would
-   leave more than the 480 CPU-s available in a minute. Start with a
-   request that misses the source cache and leads to a new type or
-   comparison. [Compiling the lookups](#which-lookups-did-the-compiler-remove)
-   mostly eliminated hits.
+1. **Identify the work before constructing the value.** Start with the
+   [application misses](#what-can-a-larger-lookup-table-recover) on
+   Mathlib and CSLib. Test which matches can be recognized from the head
+   and existing bindings alone. Compare three paths. Keep today's graph,
+   detect candidates without reusing them, then enable exact reuse. Charge
+   recognition on every miss and include failed attempts. Measure whole
+   subtrees and subsequent type or equality checks removed. Even removing
+   all 189.39 CPU-s exclusive to `eval_new` would leave more than the
+   480 CPU-s available in a minute.
 2. **Make construction conditional on the consumer.** Start with typed
    substitutions. Try leaving an argument as a source expression in
    its existing environment until the consumer asks for a value. This
@@ -1817,11 +1897,11 @@ workers, native O3, synthetic PGO and fat LTO. Inputs belong to Arena
 precomputed input-specific proof results.
 
 * **[New Arena runs](evidence/retrospective-recheck-arena.csv).** A uses
-  the graph through `3388f6c`. Only 1365B and 1379B use three foreground
-  slots. Only 1377B changes the checker. All runs use automatic proof
-  workers. Each of the 16 runs returned the same 162 acceptances,
-  116 rejections and per-export resource charges as the optimized graph
-  control. All events reported 100% coverage.
+  the graph through `3388f6c`. 1365B, 1379B and both arms from 1380
+  onward use three foreground slots. Only 1377B changes the checker.
+  Only 1380B changes the worker count and ten exports' charges. Each
+  run returned the same 162 acceptances and 116 rejections as the
+  optimized graph control. All events reported 100% coverage.
   `mathlib_start_s` estimates when the process reached eight
   threads, as [above](#what-would-a-minute-require). The longest bracket
   was 107 ms rounded up. Other start times mark process launches. The

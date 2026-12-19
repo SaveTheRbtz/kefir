@@ -4,11 +4,21 @@ Kefir's target is **under 60 seconds from starting fresh checks of all 278 Arena
 
 ## Choose the next experiment
 
-Start from the [remaining work on Intel](PERFORMANCE-TARGET.md). Keep
-one experiment aimed at removing a whole traversal and another at getting
-the largest proof to its workers sooner. A cheap improvement earns a
-separate change if it survives the full check. Give it more research time
-only when it can change the budget for one of those two experiments.
+Start from the [remaining work on Intel](PERFORMANCE-TARGET.md).
+Choose one [design decision](PERFORMANCE-RETROSPECTIVE.md#separate-the-decisions-before-changing-the-code)
+and one observation that could disprove the explanation. Give most of
+the implementation time to removing whole traversals. In parallel, look
+for ordered work the reader can skip or hand off **once**. A cheap
+improvement earns a separate change if it survives the full check.
+
+Before changing a cache or a queue, decide which problem you have.
+
+| Observation | Next comparison | What would disprove the idea? |
+| --- | --- | --- |
+| The same input key misses again | Count work under the outermost repeat in each graph, including lookup in any secondary table. | Most of the repeated work reaches an old value through a different key. A better eviction policy cannot recognize those requests. |
+| A new key returns an existing value | Test whether enough information to recognize it exists **before** traversing its children. Measure the recognition cost on misses too. | The discriminator costs as much as construction, or a hit loses a required premise. |
+| A smaller structure raises peak memory | Replay the original graph discard points with the new layout. Check component peaks and work on each worker. | If growth persists, look inside the same job. If it disappears, price the additional work of earlier release. |
+| The first team starts sooner | Split the paired change into time to the team and time from there to the final exit. Check the last finisher on each run. | A [longer second interval](PERFORMANCE-RETROSPECTIVE.md#did-an-earlier-start-bring-the-last-finish-forward) consumes the gain. Trace where runnable time moved. |
 
 1. **Set the budget from the current executable.** Measure fresh whole-suite
    service and the last large proof's release time. Compute both limits
