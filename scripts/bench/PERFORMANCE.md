@@ -25,6 +25,16 @@ CPU count. These bounds overlap. The [substitution trace](PERFORMANCE-RETROSPECT
 shows why both matter. Halving three overlapping worker costs would
 put the first estimate below 60 seconds while the second still exceeds 68.
 
+Use `python3 -B scripts/bench/retrospective.py --budget 2` to test
+halving **all** Mathlib CPU work after launch, leaving other work fixed.
+Replace 2 with any proposed speedup. Read the two signed margins for
+each build. A positive CPU excess needs work removed elsewhere. A
+positive launch delay means the team also needs more time or a faster
+worker path. Negative values indicate spare capacity under the stated
+assumptions. The last column takes the larger bound **within each run**.
+Even a value below 60 leaves contention and the actual last finisher to
+test. See [the measured example](PERFORMANCE-RETROSPECTIVE.md#could-mathlib-alone-get-us-to-a-minute).
+
 Before the next build, name the quantity that should move. For work
 elimination, price the removable instructions at the current CPU rate.
 On the [three-reader graph](PERFORMANCE-RETROSPECTIVE.md#were-the-instruction-savings-large-enough),
@@ -75,7 +85,10 @@ When the sign changes, check that both source trees, input, verdicts
 and charges match across recipes. Compare instruction samples across the
 whole caller and its callees. Inspect the call sites before blaming a
 function that gained samples. Test one suspected change in code generation
-while holding the algorithm fixed. The two recipes differ in several
+while holding the algorithm fixed. In [the substitution experiment](PERFORMANCE-RETROSPECTIVE.md#did-inlining-explain-the-reversal)
+the caller shrank and its callees grew. Changing the inlining decisions
+recovered the lost instructions but left the cost of reserving larger
+graphs. The two recipes differ in several
 compiler settings, so a reversal alone cannot identify the cause.
 
 Before changing a cache or a queue, decide which problem you have.
@@ -84,6 +97,7 @@ Before changing a cache or a queue, decide which problem you have.
 | --- | --- | --- |
 | The same input key misses again | Count work under the outermost repeat in each graph, including lookup in any secondary table. | Most of the repeated work reaches an old value through a different key. A better eviction policy cannot recognize those requests. |
 | A new key returns an existing value | Test whether enough information to recognize it exists **before** traversing its children. Measure the recognition cost on misses too. | The discriminator costs as much as construction, or a hit loses a required premise. |
+| A shortcut matches most requests | Run the same probe and force normal construction, then let the hit skip it. Compare both with the original. | [Most matches displace other hits](PERFORMANCE-RETROSPECTIVE.md#did-most-successful-matches-avoid-construction) or the probe costs more than it saves. |
 | A new match rule finds many hits | Keep the new bucket selection with the old equality test. Then enable the match rule. Count ordinary misses, protected lookups and replayed jobs in each run. | Moving the entries alone creates more work than the additional matches save. |
 | An earlier derivation appears to cover a new argument | [Block the direct comparison](PERFORMANCE-RETROSPECTIVE.md#how-much-of-an-earlier-application-can-we-trust) while allowing both comparisons through the old type. | The shortcut succeeds by changing the required goal. Recheck the new argument against the actual domain. |
 | The graph completes more proofs on its first attempt | [Add the work of successful attempts, failed attempts and replay](PERFORMANCE-RETROSPECTIVE.md#did-fewer-fallbacks-save-work) for the same declarations. | The new rule moves similar work into the first attempt or removes only cheap retries. |
