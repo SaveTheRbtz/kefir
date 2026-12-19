@@ -50,11 +50,9 @@ impl Stored {
                 bytes = bytes.max(2 * map_bytes::<(u32, u32), ()>(logical(pairs.len())) as u64);
             }
         }
-        let words = h.rows.len() as u64 + (h.envs.len() - h.roots.len()) as u64;
-        if words != 0 {
-            let slots = (4 * words).div_ceil(3).next_power_of_two().max(16);
-            bytes = bytes.max(2 * slots * 8);
-        }
+        // Direct extensions have no directory entry. Size the next
+        // replacement from the actual slots, not the length of the arenas.
+        bytes = bytes.max(h.index.replacement_bytes());
         bytes
     }
 }
@@ -290,6 +288,25 @@ impl Dag<'_, '_, '_, '_> {
     /// environment takes no row, and node zero is an ordinary binding.
     #[inline]
     pub(super) fn push(&mut self, env: u32, x: Id) -> R<u32> {
+        debug_assert_ne!(x, NONE);
+        // IDs are one-based. The entry at index env would have ID env+1.
+        // An extension can never precede its parent. A new edge
+        // from the last row is unique and the next row is its slot.
+        if let Some(&pair) = self.h.envs.get(env as usize) {
+            // Check both fields. Another branch or a parameter marker
+            // could already occupy this position.
+            if pair == (env, x) {
+                return Ok(env + 1);
+            }
+        } else {
+            debug_assert_eq!(env as usize, self.h.envs.len());
+            if env >= NONE - 1 {
+                return no();
+            }
+            room(self.k.b, &mut self.reserved, &mut self.h.envs, 1)?;
+            self.h.envs.push((env, x));
+            return Ok(env + 1);
+        }
         let hash = fingerprint([10, env, x]) | ENV;
         let at = match self
             .h
@@ -429,6 +446,40 @@ mod tests {
             assert_eq!(d.slice(d.parts(app).1), &[t, f]);
             assert!(d.reserved > reserved);
             assert_eq!(d.k.reserved, owner);
+        });
+    }
+
+    #[test]
+    fn direct_extensions_survive_sibling_insertions_and_growth() {
+        with_empty(|d| {
+            let t = d.mk(Node::Sort(LevelId::ZERO)).unwrap();
+            let x = d.fresh(t).unwrap();
+            let y = d.fresh(t).unwrap();
+            let before = d.h.index.replacement_bytes();
+            let mut env = 0;
+            for _ in 0..256 {
+                let parent = env;
+                env = d.push(parent, t).unwrap();
+                assert_eq!(env, parent + 1);
+            }
+            assert_eq!(d.h.index.replacement_bytes(), before);
+            let end = env;
+            for parent in 0..end {
+                let left = d.push(parent, x).unwrap();
+                let right = d.push(parent, y).unwrap();
+                assert_ne!(left, right);
+                assert_eq!(d.outer(left), parent);
+                assert_eq!(d.slot(right, 0).unwrap(), y);
+            }
+            assert!(d.h.index.replacement_bytes() > before);
+            for parent in 0..end {
+                assert_eq!(d.push(parent, t).unwrap(), parent + 1);
+                assert_eq!(d.push(parent, x).unwrap(), end + 2 * parent + 1);
+                assert_eq!(d.push(parent, y).unwrap(), end + 2 * parent + 2);
+            }
+            let next = d.push(end, t).unwrap();
+            assert_ne!(next, end + 1);
+            assert_eq!(d.push(end, t).unwrap(), next);
         });
     }
 
