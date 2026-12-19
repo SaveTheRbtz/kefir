@@ -1,4 +1,4 @@
-from io import BytesIO
+from io import BytesIO, StringIO
 import json
 from threading import Event
 import unittest
@@ -68,6 +68,53 @@ class VariationTests(unittest.TestCase):
             report = json.loads((path / "out").read_text())
         self.assertEqual(report["blocks"], 2)
         self.assertEqual(report["suite"]["elapsed_seconds"]["interaction"]["mean_ci95"], [-2, -2])
+
+    def test_perf_task_clock_preserves_hardware_count_precision(self):
+        data = ("0.55;msec;task-clock;546345;100.00;;\n"
+                "9007199254740993;;instructions:u;546345;99.50;;\n")
+        counts, coverage = arena.counters(StringIO(data), ["task-clock", "instructions:u"])
+        self.assertEqual(counts, {"task-clock": 0.55, "instructions:u": 2**53 + 1})
+        self.assertEqual(coverage, {"task-clock": 100, "instructions:u": 99.5})
+        for bad in ("1;sec", "-1;msec", "nan;msec", "inf;msec"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                arena.counters(StringIO(f"{bad};task-clock;123;100.00;;"), ["task-clock"])
+
+    def test_selected_and_other_cpu_work_keep_each_block_together(self):
+        # Different slowdowns on the selected export. Every pair saves
+        # exactly one CPU second elsewhere, even though the suite varies.
+        def timed(a, b):
+            report = run(5)
+            for row, ms in zip(report["results"], (a, b)):
+                row["counts"]["task-clock"] = ms
+            report["counts"]["task-clock"] = a + b
+            return report
+
+        pairs = [(timed(1000, 3000), timed(1500, 2000)),
+                 (timed(2000, 5000), timed(3500, 4000))]
+        report = summarize(pairs, selected_cases=["first"])
+        self.assertEqual(report["selected_cases"]["task_clock_seconds"]["difference"], 1)
+        self.assertEqual(report["other_cases"]["cases"], 1)
+        self.assertEqual(report["other_cases"]["task_clock_seconds"]["difference_ci95"], [-1, -1])
+        self.assertEqual(report["by_case"]["second"]["task_clock_seconds"]["candidate_mean"], 3)
+        self.assertEqual(report["suite"]["task_clock_seconds"]["difference"], 0)
+        self.assertEqual(report["suite"]["case_reversals"]["task-clock"], [])
+        self.assertNotIn("other_cases", summarize(pairs, selected_cases=["first", "second"]))
+        self.assertNotIn("task_clock_seconds", summarize([[run(5)]], repeated=True)["suite"])
+
+    def test_case_reversals_use_disjoint_totals_and_ignore_ties(self):
+        a, b = run(5), run(5, 110)
+        for report, times in ((a, (0.1, 0.2)), (b, (0.3, 0.2))):
+            for row, ms in zip(report["results"], times):
+                row["counts"]["task-clock"] = ms
+            report["counts"]["task-clock"] = sum(times)
+        b["results"][0]["counts"]["instructions"] = 70
+        b["results"][1]["counts"]["instructions"] = 40
+        b["results"].reverse()
+        for pair in ((a, b), (b, a)):
+            flags = summarize([pair])["suite"]["case_reversals"]
+            self.assertEqual(flags, {"instructions": ["first"], "task-clock": []})
+        b["counts"]["instructions"] += 1
+        self.assertNotIn("instructions", summarize([(a, b)])["suite"]["case_reversals"])
 
     def test_host_time_counts_execution_once(self):
         def read(line, ticks=250):

@@ -9,6 +9,7 @@ from copy import copy
 import csv
 import hashlib
 import json
+from math import isfinite
 import os
 from pathlib import Path
 import platform
@@ -59,7 +60,15 @@ def counters(stream, events):
     for row in csv.reader(data.splitlines(), delimiter=";"):
         if len(row) < 5 or row[2] not in events:
             continue
-        counts[row[2]] = int(row[0])
+        # perf stat prints task-clock in fractional milliseconds. Keep
+        # hardware counts as integers, including values above 2**53.
+        if row[2] == "task-clock":
+            ms = float(row[0])
+            if row[1] != "msec" or not isfinite(ms) or ms < 0:
+                raise ValueError(f"invalid task-clock measurement: {row}")
+            counts[row[2]] = ms
+        else:
+            counts[row[2]] = int(row[0])
         coverage[row[2]] = float(row[4])
     if counts.keys() != set(events) or min(coverage.values()) <= 0:
         raise ValueError(f"missing perf counters for {events}: {data}")
@@ -522,7 +531,7 @@ def main():
     parser.add_argument("--case", action="append", help="select a named case (default: full Arena)")
     parser.add_argument("--jobs", type=int,
                         help="fixed number of checker processes (default: use available CPUs)")
-    parser.add_argument("--events", default="", help="comma-separated perf hardware count events")
+    parser.add_argument("--events", default="", help="comma-separated perf hardware events or task-clock")
     parser.add_argument("--system-events", default="",
                         help="comma-separated system-wide perf events over the checker interval")
     parser.add_argument("--proof-threads", type=int, metavar="N",

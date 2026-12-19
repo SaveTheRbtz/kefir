@@ -2,6 +2,7 @@
 """Estimate paired changes, two-factor interactions or means from fresh Arena reports."""
 
 import argparse
+from collections import Counter
 from hashlib import sha256
 import json
 from math import expm1, log, sqrt
@@ -87,6 +88,15 @@ def instruction_rates(rows, statistic):
     return {"counts_per_1000_instructions": rates} if rates else {}
 
 
+def task_time(rows, statistic):
+    """Scale each observation before pairing or taking a factorial contrast."""
+    if "task-clock" not in rows[0][0]["counts"]:
+        return {}
+    return {"task_clock_seconds": statistic([
+        [run["counts"]["task-clock"] / 1000 for run in block] for block in rows
+    ])}
+
+
 def measurements(rows, seconds, statistic):
     def metric(fn):
         return statistic([[fn(run) for run in block] for block in rows])
@@ -95,7 +105,7 @@ def measurements(rows, seconds, statistic):
     if any(row["counts"].keys() != events for block in rows for row in block):
         raise ValueError("perf event sets differ across runs")
     report = {seconds: metric(lambda r: r[seconds]), "counts": {}, "counts_per_second": {},
-              **instruction_rates(rows, statistic)}
+              **instruction_rates(rows, statistic), **task_time(rows, statistic)}
     for event in events:
         report["counts"][event] = metric(lambda r: r["counts"][event])
         report["counts_per_second"][event] = metric(lambda r: r["counts"][event] / r[seconds])
@@ -212,6 +222,37 @@ def elapsed_components(blocks, pools):
                 elapsed_minus_cpu_floor=summarize_seconds(gap))
 
 
+def case_reversals(blocks):
+    """Find single-export omissions that reverse a paired total's direction."""
+    def changes_for(event):
+        # Integer nanoseconds preserve ties when subtracting clock times.
+        def units(value):
+            return round(value * 1_000_000) if event == "task-clock" else value
+
+        changes = Counter()
+        for before, after in blocks:
+            for run, accumulate in ((before, changes.subtract), (after, changes.update)):
+                rows = run["results"]
+                counts = {r["name"]: units(r["counts"][event]) for r in rows if event in r["counts"]}
+                # Older reports can have totals without per-export events.
+                if len(counts) != len(rows) or sum(counts.values()) != units(run["counts"][event]):
+                    return None
+                accumulate(counts)
+        return changes
+
+    result = {}
+    for event in ("instructions:u", "instructions", "task-clock"):
+        if event not in blocks[0][0]["counts"]:
+            continue
+        changes = changes_for(event)
+        if changes is None:
+            continue
+        total = sum(changes.values())
+        result[event] = sorted(name for name, change in changes.items()
+                               if total * (total - change) < 0)
+    return result
+
+
 def selected_work(blocks, by_case, names, statistic):
     if len(set(names)) != len(names) or set(names) - by_case.keys():
         raise ValueError("unknown or duplicate case in selection")
@@ -229,9 +270,10 @@ def selected_work(blocks, by_case, names, statistic):
     def metric(read):
         return statistic([[read(run) for run in block] for block in observations])
 
-    return dict(names=list(names), summed_checker_seconds=metric(lambda r: r["checker_seconds"]),
+    return dict(cases=len(names), summed_checker_seconds=metric(lambda r: r["checker_seconds"]),
                 counts={e: metric(lambda r: r["counts"][e]) for e in events},
                 **instruction_rates(observations, statistic),
+                **task_time(observations, statistic),
                 suite_count_share_percent={
                     e: metric(lambda r: 100 * r["counts"][e] / r["suite_counts"][e])
                     for e in events if all(run["counts"][e] > 0 for block in blocks for run in block)
@@ -321,9 +363,17 @@ def summarize(blocks, *, repeated=False, crossed=False, selected_cases=()):
     else:
         design = dict(pairs=len(blocks), baseline=configurations[0], candidate=configurations[1])
     if selected_cases:
-        design["selected_cases"] = selected_work(blocks, by_case, selected_cases, statistic)
-    return dict(**design, cases=first["cases"], arena=first["arena"], suite=suite,
-                by_case={name: measurements(rows, "seconds", statistic) for name, rows in by_case.items()})
+        selection = selected_work(blocks, by_case, selected_cases, statistic)
+        design["selected_cases"] = dict(names=list(selected_cases), **selection)
+        # Compare the chosen workloads with disjoint work in the same
+        # runs. Subtracting the two reported intervals loses covariance.
+        other = by_case.keys() - set(selected_cases)
+        if other:
+            design["other_cases"] = selected_work(blocks, by_case, sorted(other), statistic)
+    cases = {name: measurements(rows, "seconds", statistic) for name, rows in by_case.items()}
+    if width == 2 and len(cases) > 1:
+        suite["case_reversals"] = case_reversals(blocks)
+    return dict(**design, cases=first["cases"], arena=first["arena"], suite=suite, by_case=cases)
 
 
 def main():
@@ -344,7 +394,7 @@ def main():
     parser.add_argument("--reference-arm", default="baseline", help="reference run in each saved batch")
     parser.add_argument("--arm", default="candidate", help="run to compare with the reference in each batch")
     parser.add_argument("--case", action="append", default=[], metavar="NAME",
-                        help="group these exports' checker times and counters within each saved run")
+                        help="compare these exports and the remaining cases separately within each run")
     parser.add_argument("--output", type=Path, help="include all per-case estimates in this JSON file")
     args = parser.parse_args()
     repeated = bool(args.run or args.repeat_arm)
