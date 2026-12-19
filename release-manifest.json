@@ -828,7 +828,7 @@
     "src/check/environment/kernel/dag/compare.rs": "f2740a1a340369a7147b9f0cd23a249d72ee3c865e0f705db50455fd098c56da",
     "src/check/environment/kernel/dag/heap.rs": "f071c49d270a022581766dad35b3a780403cf4a2b6ed2f97c1a3934db72cf0eb",
     "src/check/environment/kernel/dag/reduce.rs": "7b69b947fce9803934f05e538b2bee21ebc65f902cdc83cd15f6281b833d018a",
-    "src/check/environment/kernel/dag/typing.rs": "52147a30b8cd9b071185be3c4024947fe714d59d576dd3055965da83cb55f47c",
+    "src/check/environment/kernel/dag/typing.rs": "977c5c4ab31f4231efa1ff9367b04cfc952e7350f68b818fb2715b415e633628",
     "src/check/environment/kernel/declaration_witness.rs": "c5f3014aeec52adc8e10527fcebfa729b1f0aee214e48a9ba3e2b321fdcf1c29",
     "src/check/environment/kernel/defeq.rs": "65fc582d05dbc22be3478f09d9c8890bd8a6838e1c554a3e38da13e2121ba473",
     "src/check/environment/kernel/defeq/arguments.rs": "bb624faed3c0664b9f2e1a70ce712ddcbf6c3f3de1256b54aac913a57f162d09",

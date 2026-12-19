@@ -652,6 +652,24 @@ fn original_judgments_require_every_operand_even_with_cached_results() {
     assert_eq!(d.k.depth, MAX_DEPTH);
     assert_eq!(d.info(guarded).ty(), NONE);
     d.k.depth = 0;
+
+    // h : (A : Type) → A → A. A previous check of h Prop x can
+    // establish that x's type converts to Prop. When checking h Prop y,
+    // comparing y's type to x's would bypass the blocked comparison
+    // with the actual domain. Keep that failure on the ordinary path.
+    let h = d.fresh(pi).unwrap();
+    let x_type = d.mk(Node::Ascribed(t, p)).unwrap();
+    let y_type = d.mk(Node::Ascribed(t, x_type)).unwrap();
+    let x = d.fresh(x_type).unwrap();
+    let y = d.fresh(y_type).unwrap();
+    let previous = d.apps(h, &[p, x]).unwrap();
+    let next = d.apps(h, &[p, y]).unwrap();
+    assert_eq!(d.infer(previous).unwrap(), p);
+    map_put(d.k.b, &mut d.scratch_bytes, &mut d.misses, (y_type, p), 2).unwrap();
+    assert!(matches!(d.check(y, p), Err(KErr::Unsupported)));
+    assert!(matches!(d.infer(next), Err(KErr::Unsupported)));
+    assert_eq!(d.info(next).ty(), NONE);
+
     let bytes = d.reserved;
     drop(d);
     k.b.release(bytes).unwrap();
