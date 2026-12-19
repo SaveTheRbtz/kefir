@@ -67,7 +67,13 @@ the proposed mechanism works. Use the suite to decide what to ship.
    and Proofiler to separate work, service cost and time outside the CPU floor.
    Record `task-clock` with the hardware events. Compare the proofs that
    motivated the design with the remaining exports using `variation.py
-   --case`. Check `suite.case_reversals` before calling the gain broad.
+   --case`. For a scheduling change, use `timeline_seconds` to distinguish
+   earlier starts, changes in overlap and a longer tail. In [four pairs
+   for the compact inference directory](evidence/retrospective-overlap.csv),
+   Init and Std occupied 2.46 ± 1.14 fewer seconds counting overlap once.
+   The first of them started 2.11 ± 1.52 seconds later. Suite time
+   changed by +0.23 ± 0.75 seconds.
+   Check `suite.case_reversals` before calling the gain broad.
    [A single proof changed the direction in seven comparisons](PERFORMANCE-RETROSPECTIVE.md#can-one-proof-reverse-the-conclusion).
    Trace both sides of a reversal. Look for the first difference in
    requests, graph growth or retries. Keep the full result as the decision

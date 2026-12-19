@@ -57,6 +57,8 @@ class VariationTests(unittest.TestCase):
         for a, b, c, d in blocks:
             b["cache_stats"] = {"new": {"hits": 3, "misses": 2}}
             d["cache_stats"] = {"new": {"hits": 1, "misses": 4}}
+            for report in (a, b, c, d):
+                report["results"][1]["start_seconds"] = 0
         report = summarize(blocks, crossed=True, selected_cases=["second"])
         self.assertEqual(report["arms"]["both"]["checker_sha256"], "d")
         suite = report["suite"]
@@ -66,6 +68,8 @@ class VariationTests(unittest.TestCase):
         self.assertEqual(elapsed["interaction"], {"mean": 1, "mean_ci95": [1, 1]})
         self.assertEqual(suite["counts"]["instructions"]["interaction"]["mean"], 2)
         self.assertEqual(report["selected_cases"]["counts"]["instructions"]["interaction"]["mean"], 1)
+        parts = report["selected_cases"]["timeline_seconds"]
+        self.assertEqual(parts["after_last_finish"]["interaction"]["mean_ci95"], [.5, .5])
         self.assertNotIn("elapsed_change_seconds", suite)
         hits = suite["cache_efficiency"]["new"]["hit_percent"]
         self.assertEqual((hits["first_mean"], hits["both_mean"]), (60, 20))
@@ -513,6 +517,47 @@ class VariationTests(unittest.TestCase):
         for invalid in (["missing"], ["first", "first"]):
             with self.assertRaisesRegex(ValueError, "unknown or duplicate"):
                 summarize(pairs, selected_cases=invalid)
+
+    def test_selected_timeline_counts_overlapping_checks_once(self):
+        report = run(20)
+        spans = [(12, 16), (3, 6), (2, 8), (7, 9), (16, 17)]
+        report["cases"] = len(spans)
+        report["results"] = [
+            dict(name=str(i), start_seconds=a, seconds=b - a, counts={}, outcome="accept")
+            for i, (a, b) in enumerate(spans)
+        ]
+        report["counts"] = {}
+        names = ["4", "3", "2", "1", "0"]
+        group = summarize([[report]], repeated=True, selected_cases=names)["selected_cases"]
+        self.assertEqual(group["summed_checker_seconds"]["mean"], 16)
+        parts = group["timeline_seconds"]
+        self.assertEqual({k: v["mean"] for k, v in parts.items()},
+                         dict(before_first_start=2, in_flight=12, between_checks=3, after_last_finish=3))
+        self.assertIsNone(parts["in_flight"]["mean_ci95"])
+
+    def test_selected_timeline_estimates_tail_inside_each_pair(self):
+        def trial(start, duration, tail):
+            report = run(start + duration + tail)
+            report["results"][0].update(start_seconds=start, seconds=duration)
+            report["results"][1].update(start_seconds=0)
+            return report
+
+        blocks = [(trial(2, 6, 2), trial(2, 4, 4)), (trial(3, 9, 5), trial(3, 7, 7))]
+        report = summarize(blocks, selected_cases=["first"])
+        parts = report["selected_cases"]["timeline_seconds"]
+        self.assertEqual(parts["in_flight"]["difference_ci95"], [-2, -2])
+        self.assertEqual(parts["after_last_finish"]["difference_ci95"], [2, 2])
+        self.assertEqual(sum(v["difference"] for v in parts.values()),
+                         report["suite"]["elapsed_seconds"]["difference"])
+        del blocks[1][0]["results"][0]["start_seconds"]
+        mixed = summarize(blocks, selected_cases=["first"])
+        self.assertNotIn("timeline_seconds", mixed["selected_cases"])
+        self.assertIn("timeline_seconds", mixed["other_cases"])
+
+    def test_selected_timeline_rejects_invalid_intervals(self):
+        for start, seconds in [(-1, 2), (8, 3), (2, -1), (float("nan"), 1)]:
+            with self.subTest(start=start, seconds=seconds), self.assertRaisesRegex(ValueError, "interval"):
+                variation.checker_timeline([dict(start_seconds=start, seconds=seconds)], 10)
 
     def test_pool_overlap_and_final_checker_tail(self):
         base, candidate = run(10), run(10)

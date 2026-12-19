@@ -265,6 +265,22 @@ def case_reversals(blocks):
     return result
 
 
+def checker_timeline(rows, elapsed):
+    """Partition one run by the intervals of the selected checks."""
+    if any("start_seconds" not in r for r in rows):
+        return None
+    spans = sorted((r["start_seconds"], r["start_seconds"] + r["seconds"]) for r in rows)
+    first = end = spans[0][0]
+    gaps = 0.0
+    for start, stop in spans:
+        if not 0 <= start <= stop <= elapsed:
+            raise ValueError("checker interval outside suite elapsed time")
+        gaps += max(0.0, start - end)
+        end = max(end, stop)
+    return dict(before_first_start=first, in_flight=end - first - gaps,
+                between_checks=gaps, after_last_finish=elapsed - end)
+
+
 def selected_work(blocks, by_case, names, statistic):
     if len(set(names)) != len(names) or set(names) - by_case.keys():
         raise ValueError("unknown or duplicate case in selection")
@@ -276,20 +292,26 @@ def selected_work(blocks, by_case, names, statistic):
             rows = [by_case[name][i][arm] for name in names]
             counts = {event: sum(row["counts"][event] for row in rows) for event in events}
             group.append(dict(checker_seconds=sum(row["seconds"] for row in rows),
+                              timeline=checker_timeline(rows, run["elapsed_seconds"]),
                               counts=counts, suite_counts=run["counts"]))
         observations.append(group)
 
     def metric(read):
         return statistic([[read(run) for run in block] for block in observations])
 
-    return dict(cases=len(names), summed_checker_seconds=metric(lambda r: r["checker_seconds"]),
-                counts={e: metric(lambda r: r["counts"][e]) for e in events},
-                **instruction_rates(observations, statistic),
-                **task_time(observations, statistic),
-                suite_count_share_percent={
-                    e: metric(lambda r: 100 * r["counts"][e] / r["suite_counts"][e])
-                    for e in events if all(run["counts"][e] > 0 for block in blocks for run in block)
-                })
+    report = dict(cases=len(names), summed_checker_seconds=metric(lambda r: r["checker_seconds"]),
+                  counts={e: metric(lambda r: r["counts"][e]) for e in events},
+                  **instruction_rates(observations, statistic),
+                  **task_time(observations, statistic),
+                  suite_count_share_percent={
+                      e: metric(lambda r: 100 * r["counts"][e] / r["suite_counts"][e])
+                      for e in events if all(run["counts"][e] > 0 for block in blocks for run in block)
+                  })
+    if all(r["timeline"] is not None for block in observations for r in block):
+        report["timeline_seconds"] = {
+            key: metric(lambda r: r["timeline"][key]) for key in observations[0][0]["timeline"]
+        }
+    return report
 
 
 def summarize(blocks, *, repeated=False, crossed=False, selected_cases=(), target=None):

@@ -274,6 +274,13 @@ and the scheduler. Use an independent workload to check generalization.
   suite's child CPU time also includes the profiler processes.
 * `summed_checker_seconds` adds durations, including overlap between
   exports. Use `suite.elapsed_seconds` for wall time.
+* When start times are available, `timeline_seconds` splits suite wall
+  time into four parts. `before_first_start` precedes the group's first
+  check. `in_flight` counts time with one or more checks in the group
+  open, including waits. `between_checks` counts gaps and
+  `after_last_finish` measures the remaining tail. For example, two
+  10-second checks that overlap by 6 seconds occupy 14 seconds. Each
+  group partitions the same run, so read the groups separately.
 
 For paired runs, `suite.case_reversals` lists exports whose omission alone
 would reverse the sign of the mean change in instructions or CPU time.
