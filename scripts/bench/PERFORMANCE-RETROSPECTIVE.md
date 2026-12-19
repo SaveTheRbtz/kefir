@@ -1,0 +1,564 @@
+# Which experiments made fresh checks faster?
+
+**Build the next evaluator around work that disappears on large proofs.**
+Checking a whole proof in one graph of immutable values saved **87.2 ± 21.6
+CPU-seconds** on Intel Arena. The best estimate of the wall saving was
+**6.3 ± 11.2 seconds**. Peak RSS grew **22.2% [17.0%, 27.6%]**. Keep this
+path opt-in while we make it cheaper to build the graph and keep it live.
+
+I gave two small proofs too much influence over which designs survived.
+**Init and Std predicted less memory for the graph. All four Arena pairs
+used more.** Both small inputs also favored a scheduling policy that
+hid regressions on Mathlib and Euler. I spent too much time refining
+small measurements and too little checking whether the large proofs
+exercised the same mechanism.
+
+This review covers the 48 hours ending **2026-12-19 09:28 UTC**, through
+`2744617`. The [first follow-up](#did-the-new-layout-help) is separate.
+[How to run the next experiment](PERFORMANCE.md#choose-the-next-experiment)
+· [All full-suite comparisons](evidence/retrospective-effects.csv)
+· [Run data](evidence/retrospective-runs.csv)
+· [Small tests](evidence/retrospective-pilots.csv)
+· [Large-proof samples](evidence/retrospective-graph.csv)
+
+## What changed over the two days?
+
+| Intel Arena, four runs each | Elapsed (s) | Checker CPU (s) | Instructions (billions) | Peak RSS (GiB) | Other CPU (s) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Opening control, 109A (`be499dc`) | 145.78 ± 3.04 | 993.82 ± 15.68 | 1,488.593 ± 0.005 | 8.71 ± 0.25 | 150 ± 35 |
+| Ordinary worker at the end, 1041A | 120.14 ± 4.95 | 860.39 ± 6.82 | 1,400.214 ± 0.007 | 8.12 ± 0.27 | 41 ± 35 |
+| Optional graph, 1041B | 113.88 ± 13.12 | 773.17 ± 24.56 | 1,257.282 ± 0.003 | 9.92 ± 0.46 | 73 ± 83 |
+
+The first and second rows were measured at different times under different
+load. They show where we started and ended. Only the last two rows were
+interleaved. The ordinary path improved on work and the graph removed
+more work at a memory cost. The largest clear CPU saving came from the
+replacement evaluator. The clearest elapsed gain came from placing related
+declarations together only when their graphs fit. The most consequential
+reversal came from a different proof on another host.
+
+Of 16 changes to checker source or PGO in the window, 12 were performance
+changes to the checker, one changed training, one reverted a comparison
+order that slowed GRH, one recovered proof coverage and one
+added a regression test. A successful prototype remains experimental
+until its memory, correctness and portability evidence warrants a default.
+
+## What would a minute require?
+
+The [four pairs](evidence/value-dag-arena.csv) compare the ordinary worker
+at `324331b` with the optional graph. Each run freshly checked all 278
+exports, with 162 acceptances and 116 rejections. The estimates below use
+the graph runs. Intervals throughout are nominal two-sided 95% Student
+intervals across blocks. A single trace describes only that execution.
+
+* **Total work.** At 113.88 ± 13.12 s elapsed and 773.17 ± 24.56 CPU-s,
+  occupancy was 85.10 ± 6.85%. Eight logical CPUs can supply 480 CPU-s
+  in a minute. Even perfect occupancy leaves **293.17 ± 24.56 CPU-s**
+  to remove, or 37.90 ± 1.95% computed per run. At the observed mean
+  occupancy the allowance is about 408 CPU-s. SMT throughput can change
+  with occupancy, so remeasure service after changing the schedule.
+* **When work becomes available.** Mathlib reached eight process threads
+  at 34.35 ± 4.50 s with 361.37 ± 11.90 CPU-s still to execute. Even
+  granting it all eight lanes immediately puts its finish at **79.52 ±
+  5.96 s** at fixed cost. At the same launch time it needs 43.1 ± 11.6%
+  less remaining CPU service even with no competition. This is a second
+  constraint on the same work. Adding it to the total would double count.
+* **Which proofs matter.** Mathlib and CSLib alone consumed an estimated
+  523.90 ± 19.33 CPU-s. Mathlib, CSLib and Arena's Navier–Stokes Euler
+  export accounted for 125.95 of 142.93 billion saved instructions.
+  Init and Std accounted for 5.79 billion. The rest of the suite ran
+  5.58 ± 2.67 s beyond Mathlib's exit. Check the actual last finisher.
+
+These [process estimates](evidence/retrospective-graph.csv) use the last
+observed user and system ticks and the midpoint of the first transition
+to at least eight threads. The largest time bracket was 102 ms. Sampling
+misses the final partial interval. Thread presence approximates dispatch.
+Proofiler distinguishes running, runnable and blocked threads.
+
+## Separate the decisions before changing the code
+
+Use these as independent questions about a design. Each can vary while
+the others stay fixed. Their effects can interact, especially when a
+smaller allocation lets a graph survive to the next declaration.
+
+| Decision | Two choices to compare | What to hold fixed or count |
+| --- | --- | --- |
+| Demand | Construct a value now or check its premises without materializing it | Same original operands checked, new values built, forced later |
+| Identity | Key by source occurrence, substitution or exact structural value | Reuse policy fixed, distinct keys per verified result, full collision checks |
+| Reuse | Remember a value, a provisional type or a completed judgment | Same keys, count downstream checks actually avoided and new probes |
+| Retention | Discard at a scope boundary or carry across declarations | Same entries, first changed admission, evictions, live bytes and growth peaks |
+| Recovery | Retry one incomplete equation or replay the declaration | Same proof rules and limits, failed work and work repeated after fallback |
+| Layout | Place the same information together, inline or in separate arrays | Same logical capacity and traversal, bytes per row, fills and service per visit |
+| Primitive | Change one operation, for example a scalar scan to a vector scan | Same data, activation count, generated instructions and transferred bytes |
+| Code generation | Change optimization flags or training distribution | Identical source and checks, compiler, training inputs, binary hashes |
+| Schedule | Change release time, placement or which worker takes a job | Same job set, ready deficit, last join, sharing lost, concurrent peak |
+
+Proof family, size, CPU count, memory budget and competing load are **test
+conditions**. Cross them with the decisions above. Treat the proof verdict,
+resource contract and reproducible build as gates on every combination.
+The CSV labels each experiment by its main decision. A combined change or
+replacement evaluator gets its own label until an ablation separates it.
+
+### How did each decision fare?
+
+Each cell counts comparisons with **lower / higher** values across the
+entire 95% interval. The remaining comparisons were inconclusive. One
+layout comparison lacked counters. These are descriptions of the trials
+we selected, with shared controls and successive prototypes. They cannot
+rank the intrinsic value of the nine decisions.
+
+| Primary decision | Trials | Instructions | CPU time | Wall time | Peak RSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Demand | 5 | 4 / 1 | 1 / 0 | 0 / 0 | 1 / 0 |
+| Identity | 3 | 2 / 1 | 0 / 0 | 0 / 0 | 0 / 0 |
+| Reuse | 13 | 10 / 3 | 0 / 0 | 0 / 0 | 0 / 3 |
+| Retention | 4 | 3 / 1 | 0 / 0 | 0 / 0 | 0 / 0 |
+| Recovery | 1 | 0 / 1 | 0 / 0 | 0 / 0 | 0 / 0 |
+| Layout | 11 | 4 / 6 | 2 / 1 | 0 / 1 | 0 / 0 |
+| Primitive | 6 | 5 / 1 | 1 / 0 | 0 / 0 | 0 / 0 |
+| Code generation | 1 | 0 / 1 | 0 / 0 | 0 / 0 | 0 / 0 |
+| Schedule | 6 | 1 / 3 | 1 / 3 | 1 / 1 | 0 / 1 |
+| Combined changes | 5 | 5 / 0 | 1 / 0 | 0 / 0 | 0 / 0 |
+| Replacement evaluators | 5 | 2 / 3 | 1 / 2 | 0 / 1 | 0 / 2 |
+
+For example, a memo keyed by expression and substitution chooses an
+**identity**. Storing a successful judgment instead of a reduced expression
+changes **reuse**. Dropping it when a declaration ends changes **retention**.
+Giving the first child a fixed position changes **layout**. A single
+“cache improvement” can change all four. If size changes admission, compare
+both designs at the same admission decisions, then release that constraint
+and measure the deployment policy. This separates the direct effect from
+the effect through retention.
+
+## Where the seconds went
+
+For a run let `P` be the CPU grant, `C` checker CPU seconds, `I` counted
+instructions and `T` elapsed seconds. Put `r = C / (P × I)` and
+`g = T − C/P`. Within a pair, bars mean the average of its two arms.
+
+```text
+ΔT = mean(r) × ΔI  +  mean(I) × Δr  +  Δg
+```
+
+This identity splits the work and rate interaction equally. Compute each
+term per pair, then estimate its mean and uncertainty. Means add before
+rounding. The intervals are correlated. The rate includes CPU service
+outside the user instruction counter. It can move with frequency, SMT,
+kernel work and stalls. The gap includes startup, unavailable work and
+competition. Neither residual establishes a cause.
+
+| Experiment | Instruction count (s) | CPU cost per instruction (s) | Outside CPU floor (s) | Elapsed change (s) |
+| --- | ---: | ---: | ---: | ---: |
+| Stack guard, 120B | −0.74 ± 0.01 | +0.37 ± 0.31 | +1.03 ± 1.88 | +0.66 ± 2.06 |
+| Split lookup, 405B | −0.05 ± 0.01 | +0.97 ± 0.58 | +4.07 ± 3.55 | +4.99 ± 3.42 |
+| Synthetic training, 455B | +0.17 ± 0.01 | −1.17 ± 2.12 | −1.14 ± 13.39 | −2.13 ± 15.47 |
+| Conditional placement, 504B | −1.19 ± 0.01 | −0.43 ± 0.57 | −1.05 ± 1.33 | −2.68 ± 1.05 |
+| Compact constant metadata, 561B | −1.22 ± 0.01 | −1.41 ± 0.49 | −0.06 ± 2.75 | −2.69 ± 2.82 |
+| Application decoding, 835B | −0.66 ± 0.01 | +0.14 ± 0.90 | −1.61 ± 3.45 | −2.13 ± 3.85 |
+| Whole-proof graph, 1041B | −10.98 ± 0.20 | +0.08 ± 2.89 | +4.65 ± 8.54 | −6.26 ± 11.17 |
+
+All rows here have four pairs. For legibility, half-widths below 0.01 s
+are displayed as 0.01 s. [Full precision and the remaining comparisons](evidence/retrospective-effects.csv)
+are available. [The paired summary](README.md#timing-variation) now computes
+this split automatically on compatible reports.
+
+Across 60 comparisons, **one** wall interval was wholly favorable, three
+wholly unfavorable and 56 crossed zero. For CPU time the counts were 7,
+6 and 47. Of 59 comparisons with counters, 36 had clearly lower instruction
+counts. Six of those also had clearly lower CPU time, one had higher CPU
+time and 29 were unresolved. Instruction and wall estimates pointed in
+opposite directions 24 times. L2 fills and CPU estimates disagreed 20
+times. These are descriptive counts of selected, often related tests.
+They give no success probability for a new idea.
+
+## What succeeded, what failed and why
+
+### 1. Change the owner of the proof work
+
+[Adding a graph to an existing argument lookup](PERFORMANCE-APPLICATIONS.md#can-the-graph-itself-carry-the-argument-check)
+increased Init instructions by 44%. The complete evaluator went through
+several materially different designs. Their controls also changed. Compare
+each row only to its own control.
+
+| Graph experiment | Pairs | Instructions | CPU time | Peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| 731B, early graph | 2 | +38.59% | +22.33% [9.68, 36.43] | +12.01% [−7.66, 35.87] |
+| 928B, added caching | 2 | +26.68% | +24.84% [21.96, 27.80] | +17.68% [−33.71, 108.93] |
+| 986B, broader sharing | 2 | +2.60% | +0.41% [−4.26, 5.31] | +19.79% [−19.79, 78.88] |
+| 1000B, opt-in path | 2 | −4.05% | −9.04% [−47.17, 56.61] | +25.11% [12.17, 39.55] |
+| 1041B, whole proof and targeted retry | 4 | −10.21% | −10.15% [−12.64, −7.59] | +22.21% [17.04, 27.61] |
+
+Instruction intervals in these five rows are within 0.02 percentage
+points of the displayed estimates. Binary layout and workload uncertainty
+extend beyond those intervals.
+
+In [the surviving implementation](../../src/check/environment/kernel/dag.rs),
+one worker owns immutable nodes, argument spans and completed judgments
+for the proof. A known type from a trusted template cannot certify the
+original occurrence. A failed speculative comparison can retry its one
+equation before replaying the proof. Several mechanisms changed together.
+Use the aggregate gain to justify pursuing the architecture. To value
+retry alone, hold the graph fixed and count fallback CPU, including the
+part of the declaration already checked.
+
+On 1041B, L2 fills fell 28.50% [27.22%, 29.76%] and branch misses fell
+17.88% [17.66%, 18.10%]. Host-wide DRAM traffic changed by +11.42%
+[−2.99%, +27.96%]. CPU time per counted instruction barely moved in the
+point estimate. Reduced work explains most of the observed CPU saving.
+The counters cannot establish a private memory-bandwidth saving.
+
+### 2. Find the consumer that will ask again
+
+* **Cache the right fact.** On 148C (`ddd83b1`) the checked parent
+  can cover a private argument's type. CPU fell 1.26% [0.62%, 1.89%].
+  Bypassing the evaluation memo as well (185B) increased peak RSS 11.46%
+  [5.91%, 17.29%] and the [field cancellation proof](PERFORMANCE-MEMO.md#does-a-single-use-in-the-source-mean-a-single-evaluation)
+  more than doubled in time. One incoming syntax edge can be evaluated
+  under many substitutions. Count syntax uses, evaluations, distinct
+  values and completed judgments separately.
+* **Measure the saved work.** A [domain cache](PERFORMANCE-MEMO.md#which-application-results-survive-long-enough-to-reuse)
+  reported 77.2% hits where it had rows. Many calls had no eligible row.
+  In 472B the suite saved about 0.003% of instructions and paid 6.80%
+  [5.95%, 7.65%] more L2 fills. A [binding experiment](PERFORMANCE-MEMO.md#where-does-a-skipped-graph-insertion-move-the-work)
+  avoided 7.36 million insertions and induced 986,467 extra full probes.
+  Count gross savings, the extra requests that follow and their cost.
+* **Preserve exact evidence.** Storing one confirmed equality in a spare
+  word (171C, `97ba25c`) reduced instructions 0.22% with CPU −1.12%
+  [−2.32%, +0.09%]. A common peer cannot prove another pair. Check
+  collisions and prior negative witnesses even on an apparently pure
+  storage change.
+* **Give failures a cost.** The [paired stack experiment](PERFORMANCE-MEMO.md#which-parts-of-a-proof-can-stay-unevaluated)
+  visited 12.65 million applications on failed paths and 1.08 million on
+  successful ones. A high count of successes can coexist with expensive
+  rollback. Measure failed work before widening a fast path.
+
+### 3. Separate the size of a row from what survives
+
+Changing [the comparison order](PERFORMANCE-APPLICATIONS.md#how-can-a-cheaper-proof-make-later-proofs-cost-more)
+reduced a synthetic seed from 4,097 to 3,782 steps. It missed the 4,096-step
+retention threshold. Each subsequent proof cost 3,086 steps instead of
+1,023. Another seed fell from 2,117 to 1,988 steps while later work rose
+from 89 to 1,043. Replaying the original admission decision isolated each
+mechanism in the [controlled examples](evidence/retention-decisions.csv).
+These experiments do not establish which mechanism affected a real GRH
+proof. Record the first diverging admission and replay *that decision*
+before attributing a change to cache size.
+
+Compact interning hints (`b3713d4`, 123B) lowered managed peaks on 53
+exports with no increases. Whole-suite peak RSS changed −5.31%
+[−10.79%, +0.51%]. Trimming unused snapshot tables (339B, `b6c61cc`)
+and packing reduction state into value rows (339C against B and 367B,
+`2753175`) simplified storage. Across the eight layout pairs the CPU
+change was −0.61% [−1.24%, +0.03%]. The 16 GiB packing assumption does
+not carry to the 96 GiB GRH build. A [different compact key](PERFORMANCE-MEMO.md#which-part-of-an-inference-key-needs-storage)
+lost 4.07% [1.25%, 6.98%] wall in 405B. The same images without PMU
+in 416B gave −1.53% [−7.67%, +5.02%]. Host load also changed. The
+reversal alone cannot identify counter overhead.
+
+The graph's high RSS is visible at the process level. In all eight 1041
+runs the peak contained Mathlib and Euler. Sampled process high-water
+marks changed by +1.55 ± 0.32 GiB for Mathlib, +1.48 ± 0.11 for CSLib
+and +0.57 ± 0.34 for Euler. They fell by 0.23 ± 0.11 for Init and
+0.18 ± 0.17 for Std. Median aggregate RSS grew 23.94% [19.19%, 28.88%].
+Changing overlap could reduce the peak but could leave this footprint
+in each process. Separate live rows, slack, growth overlap and retained
+graphs before selecting a representation.
+
+### 4. Release useful work early enough
+
+The [prefix trial](PERFORMANCE-TIMELINE.md#does-starting-the-first-proof-team-earlier-keep-workers-busy)
+paused the reader to check an early batch. In 109B instructions grew 1.01%
+and peak RSS 5.04% [1.50%, 8.71%]. Feeding short inputs into a byte-limited
+queue (171B) increased CPU 1.33% [0.37%, 2.29%]. Starting Std in an idle
+lane (370B) increased CPU 1.28% [0.78%, 1.79%]. These last two tests
+kept the executable fixed. Earlier work can delay the reader that
+releases Mathlib. Track the gap between teams and the last finish as
+well as the first idle interval.
+
+[Placement by namespace](PERFORMANCE-SHARING.md#when-do-related-declarations-belong-on-one-worker)
+shows why the scheduler and graph must be measured together. Unconditional
+placement (493B) and the capacity gate (504B, `9b74a74`) both saved
+5.90% of Init plus Std instructions. Without the gate, Mathlib added
+14.73 ± 0.02 billion instructions and Euler added 13.12 ± 0.01 billion.
+Suite CPU rose 1.78% [0.60%, 2.96%]. With the gate CPU fell 1.45%
+[0.94%, 1.95%] and wall fell 2.13% [1.28%, 2.97%]. Other host work
+also fell in all four gated pairs. Verify the [actual policy chosen](../../src/check/environment/kernel/retention.rs)
+when changing the CPU count. The retention estimate depends on the
+number of workers and the remaining budget.
+
+### 5. Change the cost of an operation without changing its meaning
+
+The stack interval (`b931311`, 120B) cut instructions 0.63% and CPU
+0.31% [0.05%, 0.58%]. Small universe scopes (`163f9d0`, 212C) cut
+instructions 0.40%. Reusing the first head classification (`ff19e6a`,
+212D against C) cut another 1.35%. The individual wall intervals crossed
+zero. Keep these as reductions in work. Count only the incremental change
+when comparing a combined build to its immediate parent.
+
+Compact constant metadata (`cd9aecb`, 561B) cut CPU 2.37% [1.94%, 2.80%].
+It replaced a slot and temporary 152-byte view with one 64-byte row.
+Its instruction and rate contributions both helped. Prefetch
+in 384B reduced L2 fills 1.53% [0.43%, 2.61%] while increasing instructions
+0.41%. The [application batches](../../src/decode) in 835B (`324331b`)
+reduced instructions 0.61% with CPU −0.48% [−1.31%, +0.36%]. Vector
+punctuation scanning (128B) added 0.19% instructions. For a SIMD proposal,
+measure the fraction of input in contiguous eligible runs and the scalar
+work left for validation and storage.
+
+Synthetic dependent-tree PGO (`1260201`, 455B) added 0.15% instructions
+but reduced L2 fills 4.79% [2.94%, 6.61%] and branch misses 1.57%
+[1.28%, 1.87%]. Raw CPU was −0.88% [−2.73%, +1.00%]. Keep the
+[host-load model](PERFORMANCE-MEMO.md#does-training-on-larger-proofs-transfer-to-a-fresh-check)
+as a sensitivity check. Competing CPU time is calculated over the same
+interval as wall time. Subtracting it partly reconstructs checker service
+by definition. It cannot independently establish a speedup.
+
+### 6. Count newly checkable proofs and regressions
+
+The rigid-head shortcut `05b7a34` preceded this window. During the window
+we [reverted it](PERFORMANCE-APPLICATIONS.md#can-we-compare-a-type-before-reducing-it)
+in `472c618`. It saved 0.37% Intel instructions, yet on Zen 3 the compact
+short GRH proof took 71.87% longer [61.57%, 82.83%]. The readable version
+changed +1.05% [−0.10%, +2.22%] in the same two reversed pairs. Full GRH
+had one pass per build and no interval. Keep both short forms as sentinels.
+[Those Windows measurements](evidence/rigid-zen.csv) compare earlier builds.
+They provide no confirmation for the latest Intel graph.
+
+Avoiding futile searches for literal products (`124ada5`, 117B) turned
+[two Alpoge declines into acceptances](evidence/open-products-alpoge.csv)
+and reduced Arena peak RSS 3.88% [1.39%, 6.31%]. Arena wall was +2.04%
+[−2.43%, +6.71%] across six pairs. Record this as a coverage and memory
+gain. Never compare the time to decline a partial proof with the time
+to check it completely. The let-fold guard in `20e327b` is a regression
+test and has no attributable speedup.
+
+## What to change about the search
+
+**Use one small test for a mechanism and one different workload for its
+failure mode.** Of 1,534 usable small case comparisons, 1,464 were on
+Init or Std. In 43 full comparisons the same images had earlier,
+order-matched checks on both. For those small checks sum elapsed time,
+CPU and events and use the larger process peak. Comparing the signs of
+arithmetic mean differences gave 22 disagreements on wall, 19 on peak,
+12 on CPU, 11 on L2 fills and five on instructions. Using paired log
+ratios changes wall and peak to 23 and 21. This sensitivity matters near
+zero. The 43 include one repeated binary pair and are selected survivors.
+Do not extrapolate their hit rate to the discarded candidates.
+
+**Test how far a result travels.** In the 57 full comparisons with counters
+and different images, use each subset's change in instructions to predict
+the change on *all other exports*. Compute each change from arm means.
+This removes the subset from the outcome being predicted. The same runs
+still share a scheduler, so this is a retrospective check on workload mix.
+
+| Subset | Median share of control instructions | Median absolute error on the rest | Opposite direction |
+| --- | ---: | ---: | ---: |
+| Init + Std | 5.56% | 0.089 percentage points | 6 / 57 |
+| Std | 3.55% | 0.072 percentage points | 7 / 57 |
+| CSLib | 16.76% | 0.038 percentage points | 6 / 57 |
+| Mathlib | 49.83% | 0.075 percentage points | 7 / 57 |
+| Mathlib + CSLib + Euler | 77.92% | 0.147 percentage points | 11 / 57 |
+
+CSLib makes a useful early challenge. In 493B it added 0.78 ± 0.01 billion
+instructions while Std saved 3.39 billion. Combining the two would hide
+the reversal. Keep the results separate. Also keep a targeted test for
+outliers. On 928B Con Leche alone added 134.50 ± 0.01 billion instructions,
+almost as much as Mathlib's 143.59 billion. Neither input size nor a low
+median prediction error protects against every regression.
+
+**Fix trial order before adding repetitions.** The short four-build script
+used `ABDC / CDAB` in 124 reports. B always followed A. All 372 candidate
+comparisons in these reports had a later average position than A. Mirror
+the whole block as `ABDC / CDBA` and rotate the next block pair, as the
+[suite runner](arena.py) already does. Report older screens as discovery.
+For a new trial, predeclare the useful effect, number of confirmation
+blocks and memory constraint. Preserve failures and run order. Do not
+stop when an interval happens to clear zero.
+
+**Protect the final comparison from selection.** The graph's cumulative
+wall change was −6.91% [−26.64%, +18.14%] after two pairs, −7.98%
+[−14.06%, −1.47%] after three and −5.37% [−14.04%, +4.18%] after four.
+All four count. The last pair saw 52 versus 145 CPU-s of other work.
+The nominal intervals cover repeat variation for the tested images.
+They omit multiple testing, build-to-build variation and workload choice.
+For example, the measured metadata image used 1,414.051 G instructions,
+while a cleaned-up image used 1,408.782 G on one subsequent check.
+Confirm the exact image after cleanup and training. Do not add speedups
+from different controls.
+
+**Pay for information that changes a decision.** These stored experiments
+occupied about 14.47 hours of completed full checks and 9.99 hours of
+short checks, excluding builds and profiling. The median full wall
+interval spanned 11.57 percentage points versus 2.43 for CPU and 0.0016
+for instructions. The small tests spanned 20.34, 6.64 and 0.0086 points
+respectively. A narrow instruction interval is useful for debugging.
+For an unresolved wall result, test the strongest rival explanation or
+confirm a meaningful batch. Repeating every marginal change is costly.
+Of 156 commits in the window, 111 touched the root README. Keep Windows
+tracking in background batches and reserve foreground work for the checker.
+
+**Keep the noise visible.** On 928B, one candidate ran for 187 seconds
+and the other for 319. They used 1,082 and 1,084 CPU-s. Other work rose
+from 347 to 1,407 CPU-s. The graph also added 26.68% instructions against
+its control. Both a real regression and a large wall disturbance were
+present. A reversal under different host load calls for a same-image
+control with identical arguments and scheduling. The two same-image
+scheduling comparisons in this review changed policy, so neither gives
+an estimate of that null distribution.
+
+## Did the new layout help?
+
+**Yes for CPU service and memory. Wall time remains unresolved.** The
+first follow-up, 1065B (`2f9699f`), finished after the review window.
+It uses the slot after a newly created parent for its first binding.
+Checking both fields on a hit preserves identity. There is no directory
+entry for that edge. The control is the 1041B image measured again.
+The experiment was already running at the cutoff. It is separate from
+the 60 comparisons and was not a prospective test of this strategy.
+
+| Four pairs | Wall | CPU | Instructions | Peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| [Init + Std](evidence/value-bindings-small.csv) | −8.0% [−12.7, −3.1] | −6.7% [−8.9, −4.5] | −1.56% | −4.4% [−9.0, +0.4] |
+| [All 278](evidence/value-bindings-arena.csv) | −3.1% [−7.0, +1.0] | −4.4% [−5.8, −3.0] | −1.42% | −5.6% [−9.3, −1.7] |
+
+Both instruction intervals are within 0.01 percentage points of the entries.
+Across Arena the new build averaged **109.43 ± 8.34 s**. It still needs to
+save **262.41 ± 34.67 CPU-s** even at full occupancy. [Mathlib's estimated
+earliest finish](evidence/retrospective-graph.csv) was **78.46 ± 4.23 s**
+at the measured dispatch and service cost. Its sampled high-water mark
+fell 0.36 ± 0.24 GiB, Euler's fell 0.23 ± 0.18 GiB and CSLib's fell
+0.28 ± 0.11 GiB. The two processes at the suite peak stayed the same.
+
+Two separate [Proofiler recordings](README.md#proof-timelines) help target
+the next design. These are single observations without repeat intervals.
+Weight each thread's sampled leaf functions by its running time. Worker
+samples with a graph frame accounted for about 603 and 569 CPU-s in
+1041B and 1065B. Of that, `push` accounted for 50 and 31, and `eval_new`
+for 208 in each. Attribution can move with inlining. Even erasing the
+entire latter estimate in isolation would leave a gap. Aim to eliminate
+the need for callers to construct, type and compare intermediate values.
+
+In the 1065B trace, of 73.2 CPU-s of observed runnable shortfall, 37.6
+preceded the first proof team and 19.6 occurred between the first two
+waves. Only 5.8 fell in the long wave containing Mathlib. Recovering the
+first two gaps could supply at most 7.1 seconds of eight-way capacity
+at fixed service. It may also move the release of the largest proof.
+Trace both effects before spending time on queue internals.
+
+## First decisions using the new strategy
+
+I ran [three mirrored pilot comparisons](evidence/retrospective-followup.csv)
+after the cutoff. The pilots use native O2 without PGO or LTO, two blocks
+each. The Std builds use incremental compilation. Each comparison uses
+its own control with the adjacent binding layout. These are discovery
+results. They do not enter the 60 full comparisons.
+
+| Change | Proof | Instructions, % [95% CI] | CPU, % [95% CI] |
+| --- | --- | ---: | ---: |
+| Compile a plan for literal function types, 1088 | CSLib | −0.94 [−0.95, −0.93] | +0.87 [−0.52, +2.27] |
+| Check an early range during decode, 1095 | CSLib | +0.83 [+0.82, +0.83] | −1.68 [−10.41, +7.90] |
+| Reuse coverage of original scopes, 1106 | CSLib | −5.59 [−5.60, −5.58] | −3.32 [−4.98, −1.63] |
+| Fuse construction and checking at entry, 1107 | Std | +0.70 [+0.69, +0.72] | +0.32 [+0.16, +0.47] |
+| Extend fusion to binder bodies, 1108 | Std | +5.85 [+5.82, +5.87] | +4.97 [−42.92, +93.05] |
+| Also bypass private lookups, 1109 | Std | +6.26 [+6.25, +6.27] | +5.69 [−47.76, +113.82] |
+
+Scope reuse earns the first optimized comparison. Its CSLib wall interval
+still allows −6.8% to +19.4%. The three fusion attempts added instructions
+on Std. Verify that the ordinary constructor and the new traversal do not
+both visit the same children before extending the design. Early checking
+could improve the final join even when it adds work. Decide it from a
+timeline showing the release of Mathlib and the actual finish.
+
+## Next experiments, in order
+
+1. **Reuse scope evidence separately.** The coordinator already visits
+   the exact input roots under their declared parameters. Test carrying
+   that proof to the worker. Keep visibility, arity, safety and universe
+   substitution independent. Check a reused expression under both valid
+   and invalid parameter lists. Confirm against the adjacent binding
+   control with four mirrored full pairs. Require complete verdict parity.
+   Test the prediction of lower CPU work and instructions independently
+   of elapsed time. Check peak RSS and the first change to a budget charge.
+2. **Fuse verification and value construction.** On original applications
+   check each operand as it is read and carry its intrinsic type forward.
+   Keep the ordinary path for substitutions and unsupported cases. Compare
+   with the graph on the same source obligations. Count values built,
+   distinct verified applications, failed work, replay and bytes retained.
+   Test a discarded ill-typed argument, a shared open term, a dependent
+   result and a failed equation. Verify that the new rule actually ran.
+   Serial fallback can hide a dead fast path. Cross the two changes in
+   four arms if each works. Count the overlap in avoided requests.
+3. **Test memory at the first divergent growth.** Run Std and a large
+   export early. Use CSLib for fast iteration, then Mathlib and Arena
+   Euler for placement and peak. Compare current admission, a replay of
+   old admission and the proposed layout under identical logical growth.
+   A useful memory change reduces simultaneous live storage without
+   introducing a later replay. Check the peak during overlap in Arena.
+4. **Advance the release of Mathlib independently.** Test bounded work
+   ahead of the ordered reader. Preserve record order, error positions
+   and budget charges. Compare decode-only help and checking a prefix
+   against an unchanged reader. Measure time to first team, Mathlib
+   service after dispatch, runnable deficit, final tail and total CPU.
+   Reject a scheduling claim if it only relocates the gap.
+5. **Decide on fresh checks.** Give each promising architecture a complete
+   run early, even if a small input loses. Reprofile the new bottleneck.
+   Confirm the integrated optimized binary against a fixed control with
+   separately trained synthetic PGO and fat LTO. Run independent Zen 3
+   checks on the appropriate budgets. Publish a speed claim only for the
+   workload and build that support it.
+
+Stop selecting cache sizes from aggregate hit rates, selecting a schedule
+from first-team utilization or selecting a compiler from one elapsed run.
+Use cheap isolated improvements when they enable a larger design or remove
+verified costs with little complexity. At 742 CPU-s a 1% service reduction
+buys about 0.93 s at full occupancy. It cannot carry the next iteration
+alone. Allocate the main implementation effort to removing whole classes
+of evaluator work and the parallel investigation to releasing the largest
+proof sooner. Keep measurement and independent validation running in the
+background.
+
+## Audit trail
+
+The inventory uses saved report completion times in the stated UTC window
+and the branch history ending at `2744617`. The Intel runner used eight
+logical CPUs, two foreground and six background jobs, automatic proof
+workers, native O3, synthetic PGO and fat LTO. Inputs belong to Arena
+`0dd088221d2a36ce0479ee4652ca35a09a16cb97`. These checks allow no
+precomputed input-specific proof results.
+
+* **[Full runs](evidence/retrospective-runs.csv).** Of 413 report paths,
+  ten reused observations. Five of the 403 distinct runs belonged to
+  the pending 1065 comparison at the cutoff. The CSV preserves all 408
+  assignments of the 398 remaining observations to 49 completed groups.
+  Equal run numbers identify shared evidence. Count a run once for
+  elapsed effort. Eight distinct runs in 416 have no PMU. The others
+  report 100% minimum event coverage. Host traffic includes other tasks.
+* **[Effects](evidence/retrospective-effects.csv).** Compare A with every
+  other arm within the same numbered block. The 60 rows share some
+  controls. The order column projects execution order onto each pair.
+  148E has unequal order counts. 171B and 370B change scheduling on the
+  same binary. Percentages are geometric ratios of paired observations
+  minus one, multiplied by 100. Bounds use Student intervals in log space.
+  Seconds and GiB differences are arithmetic. The three accounting terms
+  come from [variation.py](variation.py). `_half95` is the half-width.
+  The final `_difference` columns use seconds, billions of events or GiB.
+* **[Screens](evidence/retrospective-pilots.csv).** Each of the 640 saved
+  PMU reports contributes one row per challenger. Three rows had one
+  block, four were cache-only. The 1,534 remaining rows cover 835 ordered
+  image pairs. The inventory keeps the actual order, image hash prefixes
+  and exceptions. Match on full hashes before shortening them for display.
+  Use the first earlier eligible report for each of Init and Std, requiring
+  matching relative order across the two. Small and full results are never
+  pooled. An absent screen says nothing about speed.
+* **[Process samples](evidence/retrospective-graph.csv).** Group 1041
+  is the graph comparison. Group 1065 is the follow-up. Separate peak
+  RSS at one instant from per-process high-water marks and the managed
+  budget. The 52 verified profiling captures comprised 31 full suites,
+  16 single inputs and five two-input recordings. They are outside the
+  paired timing data. The retained logs include seven of 1,002 pilot
+  build logs, two of 99 release logs and 17 of 509 unit test logs with
+  error or failure markers. These can include retries. The 770 pilot
+  and 51 release differential reports all use the same 2,044 inputs.
+  This checks reproducibility on a fixed set. It gives no independent
+  estimate of safety on new proofs. Compilation failures, incomplete
+  pilots and overwritten scratch work cannot be assigned a speedup.

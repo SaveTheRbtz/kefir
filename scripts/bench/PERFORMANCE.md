@@ -2,6 +2,35 @@
 
 Kefir's target is **under 60 seconds from starting fresh checks of all 278 Arena exports on Intel until the last verified report**. Every acceptance and rejection counts. Compilers, library-independent tables and synthetic training profiles may be prepared in advance. Work that depends on a measured export belongs inside the check. The original GRH and Navier–Stokes exports on Windows Zen 3 test whether an explanation travels to other proofs and another machine.
 
+## Choose the next experiment
+
+The [December 17–19 review](PERFORMANCE-RETROSPECTIVE.md) found that the
+small tests and full suite disagreed on the direction of wall time in 22
+of 43 comparisons of the same binaries. Use a quick check to decide whether
+the proposed mechanism works. Use the suite to decide what to ship.
+
+1. **Set the budget from the current executable.** Measure fresh whole-suite
+   service and the last large proof's release time. Compute both limits
+   before choosing a project. Use one exclusive cost per sample, including
+   failed attempts. Do not add savings from overlapping stacks.
+2. **Change one decision.** Specify which obligation disappears, moves or
+   becomes cheaper. Predict the next consumer's requests, the live memory
+   peak and the finish. Name a rival explanation and a control that can
+   separate them. For a replacement evaluator, test the complete path early
+   and isolate the contributions afterwards.
+3. **Test the exposure that could reverse the decision.** Pair one small
+   representative input with one that crosses the relevant graph, scheduling
+   or memory boundary. Use a second small input only for a different failure
+   mode. Check actual admissions and serial retries separately from verdicts.
+4. **Compare the exact deployment builds.** Keep profiling out of timing.
+   Mirror the entire arm order, rotate subsequent blocks, fix the confirmation
+   count before starting and retain every valid pair. Report a failed run or
+   an inconclusive interval as such. Correctness and memory limits still apply.
+5. **Reconcile the seconds.** Use [paired accounting](README.md#timing-variation)
+   and Proofiler to separate work, service cost and time outside the CPU floor.
+   Retest a surprising sign on the affected workload. Start the next design
+   from the new distribution of costs.
+
 ## Run one investigation
 
 For the one-minute target, start with the [CPU, energy and memory traffic measurements](PERFORMANCE-TARGET.md).

@@ -1,6 +1,15 @@
 # What would get Intel Arena under one minute?
 
-**Intel Arena took 113.883 ± 13.117 seconds with the optional value graph.**
+**Intel Arena took 109.43 ± 8.34 seconds with the optional value graph.**
+[Four pairs at `2f9699f`](evidence/value-bindings-arena.csv) tested a smaller
+binding directory against the original graph. CPU time fell 4.42%
+[3.01%, 5.81%] and peak RSS fell 5.58% [1.73%, 9.28%]. Wall time changed
+−3.07% [−6.96%, +0.98%]. It remains inconclusive. The checker used
+742.41 ± 34.67 CPU-seconds. Even at full occupancy it needs to save
+**262 ± 35 CPU-seconds**. The [experiment review](PERFORMANCE-RETROSPECTIVE.md)
+also measures how soon the largest proof could finish.
+
+**The first value graph took 113.883 ± 13.117 seconds.**
 [Four paired checks of all 278 exports](evidence/value-dag-arena.csv) compare
 the standard worker at `324331b` (A) with `value-dag` (B). Wall time changed by
 -5.4% [-14.0%, +4.2%] and instructions by -10.208% [-10.209%, -10.207%].
@@ -18,7 +27,7 @@ Each worker can reuse a checked type or an exact comparison. If the search
 stops, the ordinary evaluator checks the declaration again. Enabling
 `closure-machine` selects the [earlier evaluator](PERFORMANCE-CLOSURES.md).
 
-**At full occupancy the checker still needs to save 293 ± 25 CPU-seconds.**
+**Earlier projections**
 The following projections use the earlier worker. At `46480df`, [four fresh checks of all 278 exports](PERFORMANCE-PARALLEL.md#does-this-help-the-intel-minute) on the i5-10210U took **148.21 ± 3.49 s** and **1,076.77 ± 5.66 CPU-s** (95% Student intervals). Eight logical CPUs at full occupancy allow 480 CPU-s in a minute. At the observed occupancy the allowance falls to about 436 CPU-s. The projections below use two recordings at `2c73254`. The application and sequence recurrence observers use that same source. The later [online prediction](#can-the-worker-choose-a-sequence-in-advance) and [value access](#how-long-does-a-new-value-need-its-payload) experiments use the checker source at `46480df`. Event counts agree on every export. Transferring time fractions across builds is a modeling assumption.
 
 **Account for how many files can start together.** The [two foreground slots](#can-two-file-slots-carry-this-work) limit which large exports can overlap. At an assumed 5× inside the new evaluator with both callbacks and direct proof classification, even the best file order needs 61.73–63.55 s at the recorded launch delays. Test faster first visits and earlier dispatch together.
