@@ -28,9 +28,12 @@ least **218.55 ± 3.47 CPU-seconds** to reach a minute.
 · [How one proof can reverse a result](#can-one-proof-reverse-the-conclusion)
 · [Which changes could close a meaningful part of the gap](#was-the-gain-large-enough)
 · [Which early signals repeated](#which-early-signals-deserve-a-closer-look)
+· [How to spend less time on repeats](#which-comparisons-deserved-more-time)
+· [When a saved control helps](#which-measurements-can-we-reuse)
 · [When fewer misses meant more work](#did-avoiding-a-value-avoid-the-work)
 · [Reusing whole application trees](#did-sharing-a-whole-application-tree-pay)
 · [Starting proof workers earlier](#does-starting-earlier-explain-the-reduction-in-memory)
+· [Which lookups did the compiler remove?](#which-lookups-did-the-compiler-remove)
 · [Priorities](#next-experiments-in-order)
 · [All full-suite comparisons](evidence/retrospective-effects.csv)
 · [Run data](evidence/retrospective-runs.csv)
@@ -642,6 +645,97 @@ increased fills in the first two pairs and still saved CPU in both
 halves. A veto on increased fills would have lost that improvement.
 Even among the 30 agreements, twelve later elapsed changes went the
 other way. Confirm wall time independently.
+
+### Which comparisons deserved more time?
+
+The 398 distinct full checks occupied **14 h 28 min**. I replayed a
+decision I can make while a build runs. Given roughly two hours of
+repeat time, which candidates should go first?
+
+Start with the [balanced split](#would-the-first-two-arena-pairs-have-led-to-the-same-decision).
+Use only groups where **every** comparison has counters and both orders
+in each half. Exclude the five groups sharing runs with another group.
+That leaves 33 groups and 40 comparisons. Their first two blocks used
+318 minutes. The remaining blocks used 323 minutes. These are sums of
+[recorded durations](evidence/retrospective-runs.csv), excluding builds,
+queueing and profiling.
+
+I would have picked the 12 groups where at least one candidate reduced
+both CPU and L2 fills in the first two blocks. A simpler ranking did
+better in this replay. Each row selects **one candidate per group**,
+then takes the best 12 groups by the same criterion. Charge the whole
+repeat block, including controls and siblings. Score only the candidate
+selected before looking at those repeats.
+
+| Rank by largest early reduction in | Repeat minutes | Later CPU lower | Later CPU and wall lower | Last column after dropping any one group |
+| --- | ---: | ---: | ---: | ---: |
+| Wall time | 124 | 7/12 | 5/12 | 4–5 |
+| CPU time | 119 | 9/12 | 6/12 | 6–7 |
+| Instructions | 115 | 9/12 | 7/12 | 6–7 |
+| L2 fills | 115 | 11/12 | 9/12 | 8–9 |
+| Smaller of CPU and L2 reductions | 119 | 11/12 | 6/12 | 5–6 |
+
+Use the change in geometric means, in percent, within each part. For
+the joint rule minimize the larger of the two signed changes. Rerank
+after each omission. The counts use point estimates and the ranges
+show sensitivity to one group. We chose the rankings and queue length
+after seeing the data. They give no prospective success probability.
+
+**A queue needs exceptions.** Holding onto complete graphs (113B)
+initially raised CPU by 0.13% while fills fell 5.97%. Later CPU and
+wall estimates both fell. Even 269B, which raised both early counters,
+later showed lower CPU and elapsed time. Across all four pairs its
+[CPU change](evidence/retrospective-effects.csv) was −0.21%
+[−1.30%, +0.88%]. An early veto would hide the reversal. A late
+point estimate alone would overstate the gain.
+
+For the next batch, record the order suggested by elapsed time, CPU
+and L2 fills before spending repeat time. Include a case outside the
+shortlist where the mechanism predicts a different outcome. Compare
+the forecasts after the same repeat budget. Keep a separate decision
+for correctness, memory and whether the work can close the gap.
+
+### Which measurements can we reuse?
+
+**Reuse an instruction count to check a prediction about work.** Keep
+the live control for speed, traffic and memory. The first six [later
+experiments](evidence/retrospective-replay.csv) used the same optimized
+control as [1181B](evidence/value-graph-trials.csv). That gave us a
+chance to test the distinction.
+
+For each experiment, pretend we saw only its first candidate run. Divide
+its measurement by the geometric mean of the four saved 1181B runs.
+Then compare that forecast with the **separate second pair**. Each
+entry is the absolute difference between the two percentage changes.
+These are six observed errors, too few to set a general tolerance.
+
+| Metric | Median error (percentage points) | Largest error |
+| --- | ---: | ---: |
+| Instructions | 0.00025 | 0.00071 |
+| L2 fills | 0.25 | 0.80 |
+| CPU time | 1.01 | 1.32 |
+| Wall time | 1.04 | 6.30 |
+| Peak RSS | 0.38 | 2.48 |
+
+In 1210 the old control suggested CPU time rose 0.02%. The live first
+pair gave −1.02%, the second −1.08%. Requiring both CPU time and fills
+to drop against the saved build would have screened out the only one
+of the six with lower CPU **and** elapsed time in the second pair.
+
+All six ran AB then BA. A had already run before the first B. Counts
+from this replay cannot tell us how starting with B affects the
+measurement. Check the control hash, corpus, jobs, worker policy, CPU
+set, resource profile, allocator, verdicts and event coverage. For a
+scheduling change even a single executable can do different work.
+
+**A new test exceeded the previous maximum error.** Before the next
+two pairs I predicted that the instruction forecast would be within
+0.001 percentage points. In group 1345 it predicted −0.80977% and
+the second pair gave −0.81092%. The error of 0.00115 points missed
+the prediction. The magnitude still identified a small change in work
+early. CPU time was much harder to predict, with an error of 1.49
+points on a change of −0.08% in that second pair.
+Use a fresh pair when counts vary or when comparing a different host.
 
 ## Did the new layout help?
 
@@ -1353,6 +1447,51 @@ B comparison gave +0.015% [0.004%, 0.026%] instructions and +3.23%
 present with immediate results. Deferral did not recover them. Test
 whether the caller can avoid the signature lookup itself before trying
 a larger table.
+
+### Which lookups did the compiler remove?
+
+**Mostly hits.** I tried compiling the sequence of argument types a
+function expects. Every argument still needs checking. A later type can
+read a previous argument directly, reuse a closed value or evaluate a
+dependent expression. The program can skip bindings that no later
+expression will read.
+
+| [One diagnostic per build](evidence/compiled-domains.csv) | Std | CSLib |
+| --- | ---: | ---: |
+| Reuses after compilation | 2,233,646 | 7,925,636 |
+| Fewer source lookups | 2,477,493 | 7,941,962 |
+| Of those, reduction in misses | 2,641 | 107,625 |
+| Fewer graph allocations | 125,280 | 538,366 |
+| Fallbacks on either build | 945 | 2,857 |
+
+On CSLib, hits accounted for 98.6% of the net drop in lookups. A reuse
+can cover just part of a call. For example, a function takes a type
+and a value of that type. If the first compiled call supplies only the
+type, a later complete call may build the residual function type. The
+ordinary loop can consume both arguments without building it. Count how
+often a program bypasses an entire construction before extending it.
+
+In [two mirrored Std blocks](evidence/retrospective-followup.csv) with
+native O2, this prototype (1335) reduced instructions 1.15%
+[1.13%, 1.18%]. Eight alternatives in the same round added instructions.
+Protecting closed or recently used entries (1330–32) added 0.32–2.87%,
+matching a definition before substitution (1334) added 1.62%, delaying
+binder domains (1336) added 1.54% and reusing canonical universes
+(1337–39) added 0.84–0.99%. The ranges describe different designs.
+Every elapsed interval included zero. Each prototype passed the
+2,044 differential controls.
+
+**Leave the compiler out.** The optimized build (1345) saved 1.28%
+[1.276%, 1.284%] instructions in four Std pairs. In [two Arena
+pairs](evidence/retrospective-replay.csv) the saving shrank to **0.81%
+[0.80%, 0.82%]**. All 278 checks matched, with 162 acceptances and 116
+rejections. Peak RSS changed −4.1% [−17.5%, +11.5%] and CPU time changed
+−0.54% [−6.22%, +5.48%]. Elapsed time went from 100.97 to 102.43 s,
+a paired difference of **+1.46 ± 8.57 s**. The timing is inconclusive.
+The [margin](#was-the-gain-large-enough) for closing a quarter of the
+elapsed gap was −11.70 ± 9.51 s. The evidence favors spending the next
+iteration on a broader change. A program that replaces a few cheap
+reads while leaving almost every miss in place has limited reach.
 
 ## Next experiments, in order
 

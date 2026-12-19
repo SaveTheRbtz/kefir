@@ -4,10 +4,11 @@ Kefir's target is **under 60 seconds from starting fresh checks of all 278 Arena
 
 ## Choose the next experiment
 
-The [December 17–19 review](PERFORMANCE-RETROSPECTIVE.md) found that the
-small tests and full suite disagreed on the direction of wall time in 22
-of 43 comparisons of the same binaries. Use a quick check to decide whether
-the proposed mechanism works. Use the suite to decide what to ship.
+Start from the [remaining work on Intel](PERFORMANCE-TARGET.md). Keep
+one experiment aimed at removing a whole traversal and another at getting
+the largest proof to its workers sooner. A cheap improvement earns a
+separate change if it survives the full check. Give it more research time
+only when it can change the budget for one of those two experiments.
 
 1. **Set the budget from the current executable.** Measure fresh whole-suite
    service and the last large proof's release time. Compute both limits
@@ -48,7 +49,22 @@ the proposed mechanism works. Use the suite to decide what to ship.
    before spending time on full runs. Reconcile its charge at the point of
    release. A proof can finish with the expected verdict, total work and
    peak even if the checker temporarily stopped charging live memory.
-4. **Compare the exact deployment builds.** Keep profiling out of timing.
+4. **Spend repeats where they can change the decision.** Small tests and
+   Arena disagreed on elapsed direction in [22 of 43 comparisons](PERFORMANCE-RETROSPECTIVE.md#what-to-change-about-the-search).
+   For a design that should eliminate work, read the first fresh Arena
+   instruction counts against a [saved control](PERFORMANCE-RETROSPECTIVE.md#which-measurements-can-we-reuse)
+   as soon as they arrive. If the predicted work remains on the affected
+   proofs, inspect those paths before refining the implementation.
+   For a layout or schedule the payoff can come from faster execution
+   of the same work. Run the live control from the start.
+
+   Choose the next discovery run by the cost it can remove and the
+   uncertainty it resolves. [Replay of two days of runs](PERFORMANCE-RETROSPECTIVE.md#which-comparisons-deserved-more-time)
+   suggests checking changes to L2 fills alongside CPU time. Include
+   challenges to that ranking, especially when the change moves a memory
+   boundary, releases work earlier or prevents a retry. Record those
+   reasons before seeing the next pair.
+5. **Compare the exact deployment builds.** Keep profiling out of timing.
    [Separate selection from confirmation](PERFORMANCE-RETROSPECTIVE.md#how-much-depends-on-choosing-the-best-result-after-the-search).
    Freeze the candidate, control, primary metric and repeat count. Use
    fresh blocks, mirror the whole order, rotate subsequent blocks and
@@ -63,7 +79,7 @@ the proposed mechanism works. Use the suite to decide what to ship.
    comparisons](PERFORMANCE-RETROSPECTIVE.md#would-the-first-two-arena-pairs-have-led-to-the-same-decision).
    Report failures and unresolved intervals. Check correctness and memory
    limits throughout.
-5. **Reconcile the seconds.** Use [paired accounting](README.md#timing-variation)
+6. **Reconcile the seconds.** Use [paired accounting](README.md#timing-variation)
    and Proofiler to separate work, service cost and time outside the CPU floor.
    Record `task-clock` with the hardware events. Compare the proofs that
    motivated the design with the remaining exports using `variation.py
