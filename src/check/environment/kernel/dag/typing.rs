@@ -371,6 +371,13 @@ impl Dag<'_, '_, '_, '_> {
     fn applied_type<const VERIFY: bool>(&mut self, head: Id, args: Args) -> R<Id> {
         self.k.steps_by(1 + u64::from(args.len))?;
         let mut ty = self.derive::<VERIFY>(head, NONE)?;
+        if VERIFY {
+            let out = self.signature_plan(ty, args)?;
+            cache_event!(SignatureDone, lookup(out.is_some()));
+            if let Some(result) = out {
+                return Ok(result);
+            }
+        }
         let mut pending = None;
         for i in 0..args.len {
             let (domain, range) = match pending.take() {

@@ -4,7 +4,7 @@ use super::*;
 
 impl Args {
     #[inline]
-    fn after(self, n: u32) -> Self {
+    pub(super) fn after(self, n: u32) -> Self {
         debug_assert!(n <= self.len);
         Self {
             start: self.start + n,
@@ -24,7 +24,7 @@ impl Args {
 impl Dag<'_, '_, '_, '_> {
     #[inline]
     pub(super) fn whnf(&mut self, t: Id) -> R<Id> {
-        let v = self.info(t).whnf;
+        let v = self.info(t).normal();
         if v != NONE {
             return Ok(v);
         }
@@ -32,7 +32,7 @@ impl Dag<'_, '_, '_, '_> {
         let r = (|| -> R<Id> {
             let mut cur = t;
             loop {
-                let v = self.info(cur).whnf;
+                let v = self.info(cur).normal();
                 if v != NONE {
                     return Ok(v);
                 }
@@ -79,7 +79,8 @@ impl Dag<'_, '_, '_, '_> {
                 .lambda_operands(self.k.exprs, self.k.b)?
         {
             self.k.enter()?;
-            let x = self.beta(
+            let x = self.named_beta(
+                h,
                 Scope {
                     body: inner,
                     env: 0,
@@ -169,7 +170,7 @@ impl Dag<'_, '_, '_, '_> {
     }
     // Applied lambdas already have well-typed inputs. Evaluate the
     // substituted body once at the end of a syntactic lambda sequence.
-    fn beta(&mut self, mut s: Scope, args: Args) -> R<Id> {
+    pub(super) fn beta(&mut self, mut s: Scope, args: Args) -> R<Id> {
         let mut used = 0;
         loop {
             self.k.application_span(1)?;
@@ -359,7 +360,7 @@ impl Dag<'_, '_, '_, '_> {
         // completed constructor on this very major is cheapest of all.
         if rec.k || rec.eta {
             let info = self.info(original);
-            for t in [original, info.whnf, info.core(original)] {
+            for t in [original, info.normal(), info.core(original)] {
                 if t != NONE && self.major_constructor(t, rec.family)? {
                     return Ok(t);
                 }

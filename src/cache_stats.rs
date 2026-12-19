@@ -51,6 +51,12 @@ caches! {
     DagInlinePair => "independent_inline_pairs", Probes;
     DagSpilledPair => "independent_other_pairs", Probes;
     DagSharedPrefix => "independent_joint_prefix", Probes;
+    DagProgram => "named_delta_compilation", Probes;
+    DagProgramRun => "named_delta_execution", Probes;
+    SignaturePlan => "signature_compilations", Probes;
+    SignatureDone => "signature_executions", Probes;
+    SignatureLength => "signature_checked_domains", Probes;
+    DagProgramWords => "named_delta_bindings_skipped", Probes;
     DagContexts => "independent_context_rows", Bytes;
     DagSpill => "independent_protected_sources", Probes;
     Interned => "interned_graph_nodes", Bytes;

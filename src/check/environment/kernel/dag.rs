@@ -19,6 +19,7 @@ use super::*;
 
 mod compare;
 mod heap;
+mod program;
 mod reduce;
 mod typing;
 
@@ -66,11 +67,23 @@ enum Node {
 struct Info {
     inferred: Id,
     reduction: Id,
-    whnf: Id,
+    // Read through normal(). The high bit is private to program.
+    whnf: u32,
 }
 
 const TYPED_BIT: u32 = 1 << 31;
 impl Info {
+    // A definition or Pi can carry a substitution program until it has a WHNF.
+    // No program offset can be read as a term or an equation.
+    #[inline(always)]
+    fn normal(self) -> Id {
+        if self.whnf < TYPED_BIT {
+            self.whnf
+        } else {
+            NONE
+        }
+    }
+
     #[inline]
     fn ty(self) -> Id {
         if self.inferred < TYPED_BIT {
@@ -126,7 +139,7 @@ pub(super) struct Stored {
     reserved: u64,
     next_local: u32,
 }
-crate::resource::charged::charged! { Stored => 376 }
+crate::resource::charged::charged! { Stored => 400 }
 
 // A direct context entry is the entire input triple and a graph handle.
 // The upper/lower halves of pair never truncate a source or capture. In

@@ -30,6 +30,7 @@ pub(super) struct Heap {
     pub(super) domains: Vec<Id>,
     index: NodeIndex,
     pub(super) contexts: Contexts,
+    pub(super) code: Vec<u32>,
     pub(super) source: Exact,
     pub(super) equal_pairs: [Map<(Id, Id), ()>; 3],
 }
