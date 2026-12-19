@@ -415,6 +415,49 @@ class VariationTests(unittest.TestCase):
     def test_empty_schedule_starts_no_workers(self):
         self.assertEqual(arena.run_files([], None, None), ([], 0, 0))
 
+    def test_foreground_limit_preserves_idle_work_and_respects_available_cpus(self):
+        cases = [dict(size=8 << 20)] * 4 + [dict(size=1)] * 8
+
+        def check(case, idle=False):
+            if idle:
+                self.assertEqual(case["size"], 1)
+            return case
+
+        with patch.object(arena, "available_cpus", return_value=8):
+            self.assertEqual(arena.run_files(cases, None, check), (cases, 2, 6))
+            self.assertEqual(arena.run_files(cases, None, check, foreground_jobs=3), (cases, 3, 5))
+            self.assertEqual(arena.run_files(cases, None, check, foreground_jobs=10), (cases, 4, 4))
+        with patch.object(arena, "available_cpus", return_value=2):
+            self.assertEqual(arena.run_files(cases, None, check, foreground_jobs=3), (cases, 2, 0))
+
+    def test_pair_can_change_only_the_foreground_limit(self):
+        with TemporaryDirectory() as tmp:
+            checker = Path(tmp) / "checker"
+            checker.touch()
+            args = SimpleNamespace(checker=checker, baseline=checker, exports=Path(tmp), pairs=1,
+                                   allocator_env=[], baseline_allocator_env=[], candidate_first=True,
+                                   jobs=None, proof_threads=None, concurrency=[], also=[],
+                                   foreground_jobs=3, baseline_foreground_jobs=2)
+            with (patch.object(arena, "measure", side_effect=[run(9), run(10)]) as measure,
+                  patch.object(arena, "verify_inputs", return_value=0)):
+                arena.compare(args, [], {}, [], {})
+                options = [call.args[0] for call in measure.call_args_list]
+                self.assertEqual([(o.foreground_jobs, o.jobs, o.proof_threads) for o in options],
+                                 [(3, None, None), (2, None, None)])
+                args.concurrency = [["candidate", "4", "8"]]
+                with self.assertRaisesRegex(ValueError, "foreground limit"):
+                    arena.compare(args, [], {}, [], {})
+
+    def test_foreground_options_reject_invalid_or_conflicting_limits(self):
+        base = ["arena.py", "--exports", ".", "--results", ".", "--checker", "."]
+        for flags in (["--foreground-jobs", "0"], ["--baseline-foreground-jobs", "3"],
+                      ["--foreground-jobs", "2", "--jobs", "4"],
+                      ["--baseline", ".", "--baseline-foreground-jobs", "-1"]):
+            with (self.subTest(flags=flags), patch("sys.argv", base + flags),
+                  patch("sys.stderr", new_callable=StringIO) as errors, self.assertRaises(SystemExit)):
+                arena.main()
+            self.assertIn("foreground", errors.getvalue())
+
     def test_different_file_admission_cannot_be_pooled_as_repeats(self):
         fixed, auto = run(10), run(11)
         auto["file_scheduling"] = {"foreground_jobs": 1, "background_jobs": 1}

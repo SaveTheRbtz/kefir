@@ -323,15 +323,16 @@ def idle_file_worker():
             pass
 
 
-def run_files(cases, jobs, check_one):
+def run_files(cases, jobs, check_one, *, foreground_jobs=None):
     if not cases:
         return [], 0, 0
     if jobs is None:
         cpus = min(available_cpus(), len(cases))
         # A large checker can use every CPU after its serial input phase.
-        # Two readers can overlap. Smaller exports stay eligible on idle CPUs.
+        # Limit concurrent readers. Smaller exports stay eligible on idle CPUs.
         large = sum(case["size"] >= 8 << 20 for case in cases)
-        normal_jobs = min(2, cpus, large) if large else cpus
+        limit = 2 if foreground_jobs is None else foreground_jobs
+        normal_jobs = min(limit, cpus, large) if large else cpus
         idle_jobs = min(cpus - normal_jobs, len(cases) - large)
     else:
         normal_jobs, idle_jobs = jobs, 0
@@ -373,7 +374,8 @@ def measure(args, cases, refs, events, binary_hash, arena):
         def check_one(case, background=False):
             return check(case, refs[case["name"]], args, events, start, background)
 
-        results, normal, idle = run_files(cases, args.jobs, check_one)
+        results, normal, idle = run_files(cases, args.jobs, check_one,
+                                          foreground_jobs=getattr(args, "foreground_jobs", None))
         elapsed = monotonic() - start
         cpu_end = child_cpu_seconds()
         host_end = host_busy_seconds()
@@ -441,6 +443,8 @@ def compare(args, cases, refs, events, arena):
     baseline = copy(args)
     baseline.checker = args.baseline.resolve(strict=True)
     baseline.allocator_env = args.baseline_allocator_env
+    if getattr(args, "baseline_foreground_jobs", None) is not None:
+        baseline.foreground_jobs = args.baseline_foreground_jobs
     arms = {"baseline": baseline, "candidate": copy(args)}
     for spec in args.also:
         if len(spec) < 2:
@@ -459,6 +463,8 @@ def compare(args, cases, refs, events, arena):
     for name, jobs, workers in args.concurrency:
         if name not in arms or name in configured:
             raise ValueError(f"unknown or repeated --concurrency arm: {name!r}")
+        if getattr(arms[name], "foreground_jobs", None) is not None:
+            raise ValueError(f"cannot combine a foreground limit with --concurrency for {name!r}")
         jobs, workers = int(jobs), int(workers)
         if jobs < 1 or workers < 1:
             raise ValueError("--concurrency requires positive job and proof-worker counts")
@@ -531,6 +537,10 @@ def main():
     parser.add_argument("--case", action="append", help="select a named case (default: full Arena)")
     parser.add_argument("--jobs", type=int,
                         help="fixed number of checker processes (default: use available CPUs)")
+    parser.add_argument("--foreground-jobs", type=int, metavar="N",
+                        help="limit simultaneous large files in the automatic schedule (default: 2)")
+    parser.add_argument("--baseline-foreground-jobs", type=int, metavar="N",
+                        help="override --foreground-jobs for the baseline only")
     parser.add_argument("--events", default="", help="comma-separated perf hardware events or task-clock")
     parser.add_argument("--system-events", default="",
                         help="comma-separated system-wide perf events over the checker interval")
@@ -553,6 +563,11 @@ def main():
         parser.error("--proof-threads must be positive")
     if args.jobs is not None and args.jobs < 1:
         parser.error("--jobs must be positive")
+    if args.baseline_foreground_jobs is not None and args.baseline is None:
+        parser.error("--baseline-foreground-jobs requires --baseline")
+    for limit in (args.foreground_jobs, args.baseline_foreground_jobs):
+        if limit is not None and (limit < 1 or args.jobs is not None):
+            parser.error("foreground limits must be positive and cannot be combined with --jobs")
     args.checker = args.checker.resolve(strict=True)
     events = args.events.split(",") if args.events else []
     arena = json.loads(args.results.read_bytes())
