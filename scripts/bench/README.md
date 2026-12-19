@@ -1100,16 +1100,16 @@ the parent is `17db52a` and the candidate is `05b7a34`. The parent’s
 comparison code was restored after compact GRH slowed down.
 
 <!-- paired:start -->
-**OpenAI math** · 144 of 456 configurations tested (27 published, 117 built from source).
-Both builds accepted **143 of 144**, including ERH, abc and Schanuel.
-Total time for those checks was **432.30 → 432.29 s** (one pass).
+**OpenAI math** · 169 of 456 configurations tested (27 published, 142 built from source).
+Both builds accepted **168 of 169**, including ERH, abc and Schanuel.
+Total time for those checks was **549.77 → 549.47 s** (one pass).
 
 | Workload | Paired / total | Both passed | Passes | Parent → candidate (s) | Paired change [95% CI] |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Arena | 1/1 | 1 | 4 | 38.52 → 38.38 | −0.36% [−1.61, +0.92] |
 | Navier–Stokes | 1/1 | 1 | 4 | 31.50 → 31.23 | −0.86% [−3.50, +1.84] |
 | GRH | 1/1 | 1 | 1 | 1869.39 → 1872.94 | — |
-| openai/math | 144/456 | 143 | 1 | 432.30 → 432.29 | — |
+| openai/math | 169/456 | 168 | 1 | 549.77 → 549.47 | — |
 | anthropics/formal-math | 4/10 | 4 | 4 | 7.86 → 7.77 | −1.18% [−2.78, +0.45] |
 | lsernau/grh-lean | 2/2 | 2 | 2 | 42.58 → 59.44 | +39.58% [+36.28, +42.96] |
 | anthropics/fermats-last-theorem | 1/1 | 0 | 0 | — | — |
