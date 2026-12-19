@@ -17,7 +17,10 @@ the proposed mechanism works. Use the suite to decide what to ship.
    becomes cheaper. Predict the next consumer's requests, the live memory
    peak and the finish. Name a rival explanation and a control that can
    separate them. For a replacement evaluator, test the complete path early
-   and isolate the contributions afterwards.
+   and isolate the contributions afterwards. When two edits affect the
+   same requests or memory, measure neither, each alone and both together.
+   [Estimate their interaction within each block](PERFORMANCE-RETROSPECTIVE.md#do-independent-choices-save-independent-amounts-of-work)
+   before crediting both savings.
 3. **Test the exposure that could reverse the decision.** Pair one small
    representative input with one that crosses the relevant graph, scheduling
    or memory boundary. Use a second small input only for a different failure

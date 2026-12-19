@@ -135,6 +135,47 @@ both designs at the same admission decisions, then release that constraint
 and measure the deployment policy. This separates the direct effect from
 the effect through retention.
 
+### When would counting instructions have picked the wrong change?
+
+Of the 59 full comparisons with counters, 36 had an instruction interval
+entirely below zero. In those 36, CPU time clearly fell in six, rose in
+one and remained unresolved in 29. Wall time fell in one, rose in one
+and remained unresolved in 34. Peak RSS rose in five. These counts use
+the same nominal intervals as the table above. An unresolved result
+includes useful gains and harmful regressions.
+
+An instruction-only rule would have favored splitting the inference keys
+(405B), which cut instructions by 0.043% [0.042%, 0.044%] but added
+0.82% [0.30%, 1.34%] CPU time. It would have discarded the reverse
+binding edge (148B), which added 0.140% [0.139%, 0.141%] instructions
+but saved 0.53% [0.27%, 0.78%] CPU time. For
+changes to memory access, measure the cost per visit on the same requests.
+Reserve the question of elapsed time for the whole job.
+
+### Do independent choices save independent amounts of work?
+
+Two groups in the [run table](evidence/retrospective-runs.csv) include
+all four builds needed to answer this. A has neither change, B and C have
+one each, D has both. Within each block compute **(D − C) − (B − A)**
+on the raw count. Average those four differences and form a 95% Student
+interval across blocks. This keeps the shared control in its own block.
+A positive difference means the combination used more than adding
+the two changes to A would predict.
+
+| Effect of B | Metric | Alone, B − A | With C, D − C | Interaction |
+| --- | --- | ---: | ---: | ---: |
+| Reverse binding edge with direct argument checking (148) | Instructions, billions | +2.085 ± 0.010 | +3.706 ± 0.018 | +1.620 ± 0.016 |
+| Reuse first head classification with small universe scopes (212) | Instructions, billions | −20.369 ± 0.009 | −19.850 ± 0.007 | +0.518 ± 0.010 |
+| Same builds (212) | L2 fills, billions | +1.005 ± 0.710 | −0.149 ± 0.264 | −1.154 ± 0.669 |
+
+In 148, Mathlib alone accounted for 0.928 ± 0.018 billion of the
+extra instructions. In 212, looking only at B would suggest a traffic
+penalty that the combined build did not clearly show. The interaction
+in elapsed seconds was +2.87 ± 6.82 for 148 and −5.11 ± 9.30 for 212.
+Neither resolves an elapsed effect. The measurements include compiler
+layout and separate training of each binary. Do not infer a particular
+cache conflict or redundant proof step from these differences alone.
+
 ## Where the seconds went
 
 For a run let `P` be the CPU grant, `C` checker CPU seconds, `I` counted

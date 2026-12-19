@@ -21,6 +21,54 @@ def run(seconds, count=100, sha="build"):
 
 
 class VariationTests(unittest.TestCase):
+    def test_crossed_changes_keep_the_block_covariance(self):
+        # The isolated effect varies by 18 s, the interaction is constant.
+        blocks = [[run(t, 100 + 2*t, k) for k, t in zip("abcd", times)]
+                  for times in [(12, 10, 6, 5), (24, 4, 23, 4)]]
+        for a, b, c, d in blocks:
+            b["cache_stats"] = {"new": {"hits": 3, "misses": 2}}
+            d["cache_stats"] = {"new": {"hits": 1, "misses": 4}}
+        report = summarize(blocks, crossed=True, selected_cases=["second"])
+        self.assertEqual(report["arms"]["both"]["checker_sha256"], "d")
+        suite = report["suite"]
+        elapsed = suite["elapsed_seconds"]
+        self.assertEqual(elapsed["without_second"]["mean"], -11)
+        self.assertEqual(elapsed["with_second"]["mean"], -10)
+        self.assertEqual(elapsed["interaction"], {"mean": 1, "mean_ci95": [1, 1]})
+        self.assertEqual(suite["counts"]["instructions"]["interaction"]["mean"], 2)
+        self.assertEqual(report["selected_cases"]["counts"]["instructions"]["interaction"]["mean"], 1)
+        self.assertNotIn("elapsed_change_seconds", suite)
+        hits = suite["cache_efficiency"]["new"]["hit_percent"]
+        self.assertEqual((hits["first_mean"], hits["both_mean"]), (60, 20))
+        self.assertNotIn("interaction", hits)
+
+    def test_crossed_reports_need_four_independent_runs_in_each_block(self):
+        block = [run(t) for t in (4, 5, 6, 7)]
+        elapsed = summarize([block], crossed=True)["suite"]["elapsed_seconds"]
+        self.assertIsNone(elapsed["interaction"]["mean_ci95"])
+        with self.assertRaisesRegex(ValueError, "4 run"):
+            summarize([block[:3]], crossed=True)
+        with self.assertRaisesRegex(ValueError, "appears more than once"):
+            summarize([[dict(r, run_id="same") for r in block]], crossed=True)
+        with self.assertRaisesRegex(ValueError, "changed within"):
+            summarize([block, [*block[:3], run(8, sha="other")]], crossed=True)
+
+    def test_crossed_cli_selects_treatments_by_name_and_preserves_logical_order(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            # Different execution orders, same interaction (6 - 9) - (7 - 8).
+            trial = {name: run(t, sha=name) for name, t in zip("DCBA", [6, 9, 7, 8])}
+            (path / "batch").write_text(json.dumps({"trials": [trial]}))
+            for name, row in trial.items():
+                (path / name).write_text(json.dumps(dict(row, elapsed_seconds=row["elapsed_seconds"] + 1)))
+            args = ["variation.py", "--batch", str(path / "batch"), "--cross-arms", *"ABCD",
+                    "--cross", *(str(path / k) for k in "ABCD"), "--output", str(path / "out")]
+            with patch("sys.argv", args), patch("builtins.print"):
+                variation.main()
+            report = json.loads((path / "out").read_text())
+        self.assertEqual(report["blocks"], 2)
+        self.assertEqual(report["suite"]["elapsed_seconds"]["interaction"]["mean_ci95"], [-2, -2])
+
     def test_host_time_counts_execution_once(self):
         def read(line, ticks=250):
             with (patch.object(arena.sys, "platform", "linux"),

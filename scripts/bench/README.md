@@ -234,6 +234,24 @@ before interpreting a pooled interval. Supply each independent run once.
 The 95% interval for absolute time is `suite.elapsed_seconds.mean_ci95`.
 Estimating the effect of a change still uses both builds from each matched block.
 
+To check whether two edits save the same work, include all four builds in
+each block. Vary the execution order. Pass the reports in the same logical
+order every time, with neither edit, the first alone, the second alone and
+both together.
+
+```sh
+python3 scripts/bench/variation.py --case mathlib \
+  --cross 1/base.json 1/first.json 1/second.json 1/both.json \
+  --cross 2/base.json 2/first.json 2/second.json 2/both.json
+```
+
+For a saved batch use `--batch runs.json --cross-arms baseline first second both`
+with the four actual arm names. `without_second` and `with_second` give the first edit's effect in the
+metric's original units. `interaction` subtracts the former from the latter
+within each block. For example, saving 5 seconds alone and 2 seconds with
+the second edit gives +3 seconds. The interval uses variation across
+blocks and is absent with one block. See the [Arena examples](PERFORMANCE-RETROSPECTIVE.md#do-independent-choices-save-independent-amounts-of-work).
+
 To report local work alongside the full result, choose the exports in a saved
 campaign. This command uses the existing observations.
 

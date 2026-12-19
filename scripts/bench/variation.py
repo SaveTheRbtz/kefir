@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Estimate paired changes or absolute means from fresh Arena benchmark reports."""
+"""Estimate paired changes, two-factor interactions or means from fresh Arena reports."""
 
 import argparse
 from hashlib import sha256
@@ -46,6 +46,21 @@ def estimate(observations):
 def absolute_estimate(observations):
     mean, sd, ci = sample([value for value, in observations])
     return dict(mean=mean, sd=sd, mean_ci95=ci)
+
+
+CROSS_ARMS = ("neither", "first", "second", "both")
+
+
+def crossed_estimate(observations):
+    """Keep each four-run block intact, including covariance between the effects."""
+    alone, together = zip(*((b - a, d - c) for a, b, c, d in observations))
+
+    def effect(values):
+        mean, _, interval = sample(values)
+        return dict(mean=mean, mean_ci95=interval)
+
+    return dict(without_second=effect(alone), with_second=effect(together),
+                interaction=effect([y - x for x, y in zip(alone, together)]))
 
 
 def instruction_rates(rows, statistic):
@@ -119,10 +134,12 @@ def cache_efficiency(blocks, statistic):
             result = statistic(list(zip(*values)))
         else:
             # The absent arm supplies no observations, including no artificial zeros.
-            i = next(i for i, series in enumerate(values) if series is not None)
-            mean, sd, interval = sample(values[i])
-            arm = ("baseline", "candidate")[i]
-            result = {f"{arm}_mean": mean, f"{arm}_sd": sd, f"{arm}_mean_ci95": interval}
+            names = CROSS_ARMS if len(arms) == 4 else ("baseline", "candidate")
+            result = {}
+            for arm, series in zip(names, values):
+                if series is not None:
+                    mean, sd, interval = sample(series)
+                    result.update({f"{arm}_mean": mean, f"{arm}_sd": sd, f"{arm}_mean_ci95": interval})
         report.setdefault(name, {})[key] = result
     return report
 
@@ -221,11 +238,17 @@ def selected_work(blocks, by_case, names, statistic):
                 })
 
 
-def summarize(blocks, *, repeated=False, selected_cases=()):
-    width = 1 if repeated else 2
+def summarize(blocks, *, repeated=False, crossed=False, selected_cases=()):
+    if repeated and crossed:
+        raise ValueError("choose one measurement design")
+    if repeated:
+        width, statistic = 1, absolute_estimate
+    elif crossed:
+        width, statistic = 4, crossed_estimate
+    else:
+        width, statistic = 2, estimate
     if not blocks or any(len(block) != width for block in blocks):
         raise ValueError(f"each block must contain {width} run(s)")
-    statistic = absolute_estimate if repeated else estimate
     seen = set()
     for block in blocks:
         for run in block:
@@ -242,9 +265,10 @@ def summarize(blocks, *, repeated=False, selected_cases=()):
         config = {k: blocks[0][index].get(k) for k in
                   ("checker_sha256", "jobs", "file_scheduling", "cache_stats_enabled", "trace_pids",
                    "proof_threads", "single_pass", "cpus", "environment")}
-        if repeated and not config["checker_sha256"]:
-            raise ValueError("repeated runs must identify the checker executable")
-        if repeated and any((key in block[index]) != (key in first) for block in blocks for key in config):
+        if (repeated or crossed) and not config["checker_sha256"]:
+            raise ValueError("runs must identify the checker executable")
+        if (repeated or crossed) and any((key in block[index]) != (key in blocks[0][index])
+                                         for block in blocks for key in config):
             raise ValueError("configuration fields recorded by the runs differ")
         if any(any(block[index].get(k) != v for k, v in config.items()) for block in blocks):
             raise ValueError("checker or configuration changed within one comparison arm")
@@ -269,7 +293,7 @@ def summarize(blocks, *, repeated=False, selected_cases=()):
         key: statistic([[pool[key] for pool in block] for block in pools])
         for key in pools[0][0] if all(key in pool for block in pools for pool in block)
     }
-    if not repeated and (parts := elapsed_components(blocks, pools)) is not None:
+    if width == 2 and (parts := elapsed_components(blocks, pools)) is not None:
         suite["elapsed_change_seconds"] = parts
     system = first.get("system_counters", {})
     if any(row.get("system_counters", {}).keys() != system.keys()
@@ -289,10 +313,13 @@ def summarize(blocks, *, repeated=False, selected_cases=()):
         if all("coverage_percent" in row["system_counters"][event] for block in blocks for row in block):
             suite["system_counters"][event]["minimum_coverage_percent"] = min(
                 row["system_counters"][event]["coverage_percent"] for block in blocks for row in block)
-    design = (dict(runs=len(blocks), checker=configurations[0]) if repeated
-              else dict(pairs=len(blocks), baseline=configurations[0], candidate=configurations[1]))
     if repeated:
+        design = dict(runs=len(blocks), checker=configurations[0])
         design["unrecorded_settings"] = [key for key in configurations[0] if key not in first]
+    elif crossed:
+        design = dict(blocks=len(blocks), arms=dict(zip(CROSS_ARMS, configurations)))
+    else:
+        design = dict(pairs=len(blocks), baseline=configurations[0], candidate=configurations[1])
     if selected_cases:
         design["selected_cases"] = selected_work(blocks, by_case, selected_cases, statistic)
     return dict(**design, cases=first["cases"], arena=first["arena"], suite=suite,
@@ -303,6 +330,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pair", type=Path, nargs=2, action="append", default=[], metavar=("BASE", "CAND"),
                         help="one independently measured baseline and candidate report")
+    factors = tuple(name.upper() for name in CROSS_ARMS)
+    parser.add_argument("--cross", type=Path, nargs=4, action="append", default=[], metavar=factors,
+                        help="one block of four reports in treatment order, regardless of execution order")
+    parser.add_argument("--cross-arms", nargs=4, metavar=factors,
+                        help="select the four treatments by name in each --batch trial")
     parser.add_argument("--batch", type=Path, action="append", default=[],
                         help="include all trials from a saved paired Arena run")
     parser.add_argument("--run", type=Path, action="append", default=[], metavar="REPORT",
@@ -316,15 +348,21 @@ def main():
     parser.add_argument("--output", type=Path, help="include all per-case estimates in this JSON file")
     args = parser.parse_args()
     repeated = bool(args.run or args.repeat_arm)
-    if repeated == bool(args.batch or args.pair):
-        parser.error("select paired comparisons (--pair/--batch) or repeated runs (--run/--repeat-arm)")
-    if args.reference_arm == args.arm:
-        parser.error("select two distinct runs for the comparison")
-    if not args.batch and (args.reference_arm, args.arm) != ("baseline", "candidate"):
-        parser.error("--reference-arm and --arm select runs from --batch")
-    batches = [(p, (args.reference_arm, args.arm)) for p in args.batch]
+    crossed = bool(args.cross or args.cross_arms)
+    paired = bool(args.pair or (args.batch and not args.cross_arms))
+    if sum((repeated, crossed, paired)) != 1:
+        parser.error("choose one design (--pair/--batch, --cross or --run/--repeat-arm)")
+    if args.cross_arms and not args.batch:
+        parser.error("--cross-arms requires --batch")
+    pair_names = (args.reference_arm, args.arm)
+    if (crossed or not args.batch) and pair_names != ("baseline", "candidate"):
+        parser.error("--reference-arm and --arm select a pair from --batch")
+    names = args.cross_arms or pair_names
+    if len(set(names)) != len(names):
+        parser.error("select distinct runs for the comparison")
+    batches = [(p, names) for p in args.batch]
     batches.extend((Path(p), (name,)) for name, p in args.repeat_arm)
-    reports = [[p] for p in args.run] if repeated else args.pair
+    reports = [[p] for p in args.run] if repeated else args.pair or args.cross
     paths = [p for p, _ in batches] + [p for block in reports for p in block]
     if len({p.resolve() for p in paths}) != len(paths):
         parser.error("each observation needs a separate run report")
@@ -352,7 +390,7 @@ def main():
             if key in identified_by_payload and not (identified and identified_by_payload[key]):
                 raise ValueError("a run appears more than once in this comparison")
             identified_by_payload[key] = identified
-    summary = summarize(blocks, repeated=repeated, selected_cases=args.case)
+    summary = summarize(blocks, repeated=repeated, crossed=crossed, selected_cases=args.case)
     if args.output:
         args.output.write_text(json.dumps(summary, indent=2) + "\n")
     print(json.dumps({k: v for k, v in summary.items() if k != "by_case"}, indent=2))
