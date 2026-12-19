@@ -26,11 +26,14 @@ fn address(tag: u32) -> Option<usize> {
 // One flat postfix expression per domain and result. Values below CALL
 // are literals or argument indices. CALL | n consumes a head and n > 0
 // arguments. The unused zero arity separates checked domains. PROJECT has
-// two immediate words. Bound visits independently of emission so a deep
+// two immediate words. A binder stores body, instance and capture mask.
+// Bound visits independently of emission so a deep
 // left spine cannot consume an unbounded stack before its first output.
 const WORDS: usize = u32::BITS as usize;
 const CALL: u32 = 3 << 30;
 const CHECK_DOMAIN: u32 = CALL;
+const BIND_PI: u32 = u32::MAX - 2;
+const BIND_LAMBDA: u32 = u32::MAX - 1;
 const PROJECT: u32 = u32::MAX;
 struct Program {
     words: [u32; WORDS],
@@ -126,11 +129,19 @@ impl Dag<'_, '_, '_, '_> {
                 self.check(self.arg(args, index), stack[0])?;
                 top = 0;
                 index += 1;
-            } else if op == PROJECT {
-                let ci = self.h.code[pc];
-                let field = self.h.code[pc + 1];
-                pc += 2;
-                stack[top - 1] = self.mk(Node::Proj(ci, field, stack[top - 1]))?;
+            } else if op >= BIND_PI {
+                if op == PROJECT {
+                    let ci = self.h.code[pc];
+                    let field = self.h.code[pc + 1];
+                    pc += 2;
+                    stack[top - 1] = self.mk(Node::Proj(ci, field, stack[top - 1]))?;
+                } else {
+                    // A domain can refer only to arguments checked before it.
+                    let inputs = if CHECK { index } else { header >> 8 };
+                    let d = stack[top - 1];
+                    stack[top - 1] = self.build_binder(op, pc, d, args, inputs)?;
+                    pc += 3;
+                }
             } else {
                 let n = (op ^ CALL) as usize;
                 let base = top - n - 1;
@@ -226,6 +237,35 @@ impl Dag<'_, '_, '_, '_> {
         self.save_program(&p)
     }
 
+    // Reconstruct the same projected scope as trim_scope, including a
+    // zero placeholder at each unused position below the last capture.
+    // The source body is still delayed and its own binder remains #0.
+    #[inline(never)]
+    fn build_binder(&mut self, op: u32, pc: usize, domain: Id, args: Args, inputs: u32) -> R<Id> {
+        let body = ExprId::from_stored_original(self.h.code[pc]);
+        let li = self.h.code[pc + 1];
+        let mask = self.h.code[pc + 2];
+        let width = u32::BITS - mask.leading_zeros();
+        debug_assert!(width <= inputs);
+        self.k.steps_by(u64::from(width))?;
+        let mut env = 0;
+        for i in (0..width).rev() {
+            let value = if (mask >> i) & 1 == 0 {
+                0
+            } else {
+                self.arg(args, inputs - 1 - i)
+            };
+            env = self.push(env, value)?;
+        }
+        let scope = Scope { body, env, li };
+        cache_event!(DagProgramBinder, lookup(op == BIND_LAMBDA));
+        self.mk(if op == BIND_LAMBDA {
+            Node::Lam(domain, scope)
+        } else {
+            Node::Pi(domain, scope)
+        })
+    }
+
     #[inline(never)]
     fn compile_delta(&mut self, s: Scope, supplied: u32) -> R<u32> {
         let mut e = s.body;
@@ -314,14 +354,34 @@ impl Dag<'_, '_, '_, '_> {
             }
             return Ok(p.emit(CALL | (operands.len() - base) as u32));
         }
-        if let ExprKind::Projection(name, field, x) =
-            n.kind(self.k.exprs, self.k.levels, self.k.b)?
-        {
-            let ci = self.k.const_info(name)?;
-            return Ok(self.compile_piece(p, x)? && p.emit(PROJECT) && p.emit(ci) && p.emit(field));
+        let (op, domain, body) = match n.kind(self.k.exprs, self.k.levels, self.k.b)? {
+            ExprKind::Projection(name, field, x) => {
+                let ci = self.k.const_info(name)?;
+                return Ok(self.compile_piece(p, x)?
+                    && p.emit(PROJECT)
+                    && p.emit(ci)
+                    && p.emit(field));
+            }
+            ExprKind::Lambda(_, d, b, _) => (BIND_LAMBDA, d, b),
+            ExprKind::Pi(_, d, b, _) => (BIND_PI, d, b),
+            _ => return Ok(false),
+        };
+        // Only compile the domain at this depth. A nested body can have
+        // a very different context, so retain its original syntax.
+        let row = self.k.exprs.get(body, self.k.b)?;
+        let Some(mask) = row.plain_binding_mask() else {
+            return Ok(false);
+        };
+        let parents = mask >> 1;
+        if u32::BITS - parents.leading_zeros() > p.inputs {
+            return Ok(false);
         }
-        // In particular, do not move loose references across a binder.
-        Ok(false)
+        let li = if row.has_param() { p.li } else { 0 };
+        Ok(self.compile_piece(p, domain)?
+            && p.emit(op)
+            && p.emit(body.slot())
+            && p.emit(li)
+            && p.emit(parents))
     }
 }
 

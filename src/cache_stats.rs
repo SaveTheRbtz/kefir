@@ -51,6 +51,7 @@ caches! {
     DagInlinePair => "independent_inline_pairs", Probes;
     DagSpilledPair => "independent_other_pairs", Probes;
     DagSharedPrefix => "independent_joint_prefix", Probes;
+    DagProgramBinder => "substitution_binder_is_lambda", Probes;
     DagProgram => "named_delta_compilation", Probes;
     DagProgramRun => "named_delta_execution", Probes;
     SignaturePlan => "signature_compilations", Probes;

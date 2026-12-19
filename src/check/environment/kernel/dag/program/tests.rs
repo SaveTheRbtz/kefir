@@ -315,6 +315,137 @@ fn interrupted_named_delta_never_publishes_partial_code() {
 }
 
 #[test]
+fn named_binders_keep_exact_sparse_captures_and_verify_unused_operands() {
+    let mut case = Example::new();
+    let n = NameId::ANONYMOUS;
+    let name = case.name("nested");
+    let prop = case.push(Sort(LevelId::ZERO));
+    let unary = case.push(Pi(n, prop, prop, Explicit));
+
+    // nested F A B C = (F (fun _ : Prop => A → C)) → C.
+    // B is needed only for the original application judgment.
+    let sink_ty = case.push(Pi(n, unary, prop, Explicit));
+    let two = case.push(Pi(n, prop, unary, Explicit));
+    let three = case.push(Pi(n, prop, two, Explicit));
+    let ty = case.push(Pi(n, sink_ty, three, Explicit));
+    let b1 = case.push(Bound(1));
+    let b2 = case.push(Bound(2));
+    let b3 = case.push(Bound(3));
+    let ac = case.push(Pi(n, b3, b2, Explicit));
+    let lam = case.push(Lambda(n, prop, ac, Explicit));
+    let app = case.push(App(b3, lam));
+    let result = case.push(Pi(n, app, b1, Explicit));
+    let c = case.push(Lambda(n, prop, result, Explicit));
+    let b2 = case.push(Lambda(n, prop, c, Explicit));
+    let a = case.push(Lambda(n, prop, b2, Explicit));
+    let nested = case.push(Lambda(n, sink_ty, a, Explicit));
+    case.define(name, &[], ty, nested);
+    case.run(|d| {
+        let ci = d.k.const_info(name).unwrap();
+        let h = d.mk(Node::Const(ci, 0)).unwrap();
+        let sort = d.eval(prop, 0, NONE).unwrap();
+        let domain = d.eval(unary, 0, NONE).unwrap();
+
+        let ft = d.eval(sink_ty, 0, NONE).unwrap();
+        let sink = d.fresh(ft).unwrap();
+        let p = d.fresh(sort).unwrap();
+        let q = d.fresh(sort).unwrap();
+        let g = d.fresh(domain).unwrap();
+        for (x, y, z) in [(p, p, q), (p, q, q), (q, p, p)] {
+            let call = d.apps(h, &[sink, x, y, z]).unwrap();
+            d.check(call, sort).unwrap();
+            let v = d.delta(call).unwrap().unwrap();
+            assert!(address(d.info(h).whnf).is_some());
+            let (_, args) = d.parts(call);
+            let ordinary = d
+                .beta(
+                    Scope {
+                        body: a,
+                        env: 0,
+                        li: 0,
+                    },
+                    args,
+                )
+                .unwrap();
+            assert_eq!(v, ordinary);
+            let Node::Pi(domain, s) = d.node(v) else {
+                panic!()
+            };
+            assert_eq!(d.slot(s.env, 0).unwrap(), z);
+            let (fun, xs) = d.parts(domain);
+            assert_eq!((fun, xs.len), (sink, 1));
+            let Node::Lam(_, l) = d.node(d.arg(xs, 0)) else {
+                panic!()
+            };
+            assert_eq!(d.slot(l.env, 0).unwrap(), z);
+            assert_eq!(d.slot(l.env, 1).unwrap(), 0);
+            assert_eq!(d.slot(l.env, 2).unwrap(), x);
+            assert!(d.finish(Ok(()), 0).unwrap());
+            d.resume().unwrap();
+        }
+        let invalid = d.apps(h, &[sink, p, g, q]).unwrap();
+        assert!(matches!(d.check(invalid, sort), Err(KErr::Unsupported)));
+        assert_eq!(d.info(invalid).ty(), NONE);
+    });
+}
+
+#[test]
+fn signature_binder_captures_only_the_checked_prefix() {
+    let mut case = Example::new();
+    let n = NameId::ANONYMOUS;
+    // F (A B C : Prop) (h : ∀ _ : Prop, A → C) (z : C) : A
+    let prop = case.push(Sort(LevelId::ZERO));
+    let [b1, b2, b3, b4] = [1, 2, 3, 4].map(|i| case.push(Bound(i)));
+    let ac = case.push(Pi(n, b3, b2, Explicit));
+    let h_ty = case.push(Pi(n, prop, ac, Explicit));
+    let z = case.push(Pi(n, b1, b4, Explicit));
+    let mut signature = case.push(Pi(n, h_ty, z, Explicit));
+    for _ in 0..3 {
+        signature = case.push(Pi(n, prop, signature, Explicit));
+    }
+    case.run(|d| {
+        let sort = d.eval(prop, 0, NONE).unwrap();
+        let ty = d.eval(signature, 0, 0).unwrap();
+        let f = d.fresh(ty).unwrap();
+        let [p, r, q] = [(); 3].map(|_| d.fresh(sort).unwrap());
+
+        // Both calls stop inside the telescope. Use the ordinary evaluator's
+        // residual Pi as the independent oracle for h's exact sparse scope.
+        let once = d.apps(f, &[p]).unwrap();
+        d.infer(once).unwrap();
+        let partial = d.apps(f, &[p, r, q]).unwrap();
+        let residual = d.infer(partial).unwrap();
+        assert!(d.h.code.is_empty());
+        assert!(address(d.info(ty).whnf).is_none());
+        let Node::Pi(expected, _) = d.node(residual) else {
+            panic!()
+        };
+        let Node::Pi(_, s) = d.node(expected) else {
+            panic!()
+        };
+        assert_eq!([0, 1, 2].map(|i| d.slot(s.env, i).unwrap()), [q, 0, p]);
+        let h = d.fresh(expected).unwrap();
+        let zq = d.fresh(q).unwrap();
+        let full = d.apps(f, &[p, r, q, h, zq]).unwrap();
+        assert_eq!(d.infer(full).unwrap(), p);
+        assert!(address(d.info(ty).whnf).is_some());
+
+        // Changing only B preserves the domain. Using total arity instead of
+        // the checked prefix would capture C and z in place of A and C.
+        let changed = d.apps(f, &[p, p, q, h, zq]).unwrap();
+        let (_, args) = d.parts(changed);
+        assert_eq!(d.signature_plan(ty, args).unwrap(), Some(p));
+        // Swapping A and C invalidates h. Reject before checking the new z.
+        let zp = d.fresh(p).unwrap();
+        let wrong = d.apps(f, &[q, r, p, h, zp]).unwrap();
+        assert!(matches!(d.infer(wrong), Err(KErr::Unsupported)));
+        assert_eq!(d.info(wrong).ty(), NONE);
+        assert_eq!(d.info(zp).ty(), NONE);
+        assert!(!d.finish(Err(KErr::Unsupported), 0).unwrap());
+    });
+}
+
+#[test]
 fn typed_plan_rechecks_dependent_arguments_on_every_call() {
     let mut case = Example::new();
     let n = NameId::ANONYMOUS;
