@@ -21,13 +21,19 @@ the proposed mechanism works. Use the suite to decide what to ship.
    same requests or memory, measure neither, each alone and both together.
    [Estimate their interaction within each block](PERFORMANCE-RETROSPECTIVE.md#do-independent-choices-save-independent-amounts-of-work)
    before crediting both savings.
-3. **Test the exposure that could reverse the decision.** Pair one small
-   representative input with one that crosses the relevant graph, scheduling
-   or memory boundary. Use a second small input only for a different failure
-   mode. Check actual admissions and serial retries separately from verdicts.
+3. **Separate build effects from proof effects.** Use the quick build to
+   locate the first changed request. Before refining the design, rerun that
+   input on the optimized control and candidate. Match source, features
+   and accounting for each across builds. [Changing the build alone erased
+   most of one apparent saving](PERFORMANCE-RETROSPECTIVE.md#what-changed-between-the-quick-build-and-deployment).
+   Then keep the optimized images fixed and change the proof. Choose one
+   that crosses the relevant graph, scheduling or memory boundary. Check
+   admissions and retries separately from verdicts.
 4. **Compare the exact deployment builds.** Keep profiling out of timing.
-   Mirror the entire arm order, rotate subsequent blocks, fix the confirmation
-   count before starting and retain every valid pair. While repeats run,
+   [Separate selection from confirmation](PERFORMANCE-RETROSPECTIVE.md#how-much-depends-on-choosing-the-best-result-after-the-search).
+   Freeze the candidate, control, primary metric and repeat count. Use
+   fresh blocks, mirror the whole order, rotate subsequent blocks and
+   retain every valid pair. While repeats run,
    use the first balanced pair of blocks to check the predicted work on
    each large proof and start the next experiment. Reserve elapsed claims
    for the completed run. [Early elapsed estimates reversed in 29 of 50

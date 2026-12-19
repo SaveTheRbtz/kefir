@@ -16,11 +16,15 @@ exercised the same mechanism.
 This review covers the 48 hours ending **2026-12-19 09:28 UTC**, through
 `2744617`. The [layout change](#did-the-new-layout-help) and
 [scope reuse](#did-the-first-prediction-hold) were tested separately.
-Together with the graph they now average **102.49 ± 3.56 s** on Intel.
-The next design must remove at least **226.56 ± 9.07 CPU-seconds**
-at the measured service rate to reach a minute.
+Together with the graph they averaged **102.49 ± 3.56 s** on Intel.
+At the same CPU cost, perfect occupancy would still take **88.32 ±
+1.13 s**. The next design must remove at least **226.56 ± 9.07
+CPU-seconds** to reach a minute.
 
 [How to run the next experiment](PERFORMANCE.md#choose-the-next-experiment)
+· [Nine independent design decisions](#separate-the-decisions-before-changing-the-code)
+· [Follow-up experiments](#what-happened-when-we-tried-the-next-designs)
+· [Priorities](#next-experiments-in-order)
 · [All full-suite comparisons](evidence/retrospective-effects.csv)
 · [Run data](evidence/retrospective-runs.csv)
 · [Small tests](evidence/retrospective-pilots.csv)
@@ -443,6 +447,35 @@ confirm a meaningful batch. Repeating every marginal change is costly.
 Of 156 commits in the window, 111 touched the root README. Keep Windows
 tracking in background batches and reserve foreground work for the checker.
 
+### How much depends on choosing the best result after the search?
+
+The nominal intervals answer a question about one specified comparison.
+Reporting the winner of 60 experiments changes the question. As a
+sensitivity check, widen the intervals to cover the whole set **within
+each metric** using Bonferroni. For each row of the [effects table](evidence/retrospective-effects.csv)
+take the mean and standard error of the paired log ratios from the
+[runs](evidence/retrospective-runs.csv). Use the Student quantile at
+`1 − 0.05/(2m)` with `n − 1` degrees of freedom, then transform both
+limits back to percentages. With four blocks and 60 comparisons the
+multiplier rises from 3.182 to 13.745.
+
+| Lower / higher with intervals excluding zero | One comparison | Across the search |
+| --- | ---: | ---: |
+| Wall time, 60 comparisons | 1 / 3 | 0 / 0 |
+| CPU time, 60 | 7 / 6 | 1 / 0 |
+| Peak RSS, 60 | 1 / 6 | 0 / 1 |
+| Instructions, 59 | 36 / 21 | 35 / 19 |
+
+Compact constant metadata (561B) still saved CPU [0.49%, 4.22%].
+The graph's peak RSS increase (1041B) still ranged from 1.39% to
+47.31%. Conditional placement (504B) remained the strongest elapsed
+candidate but its range widened to −5.72% through +1.60%. This
+conservative check allows shared controls. It cannot repair adaptive
+selection during development, changes in load or poor coverage of the
+paired Student model. Keep promising designs. Freeze one integrated
+candidate, comparator, endpoint and repeat count for a new confirmation
+before advertising the best elapsed result.
+
 ### Would the first two Arena pairs have led to the same decision?
 
 **Often the elapsed estimate reversed even on the same workload.** A
@@ -589,11 +622,11 @@ graph construction separately.
 
 ### What else did the new strategy catch?
 
-The [later pilot rows](evidence/retrospective-followup.csv) use a common
-control (1118), native incremental O2 and two mirrored blocks per comparison.
-All 19 instruction intervals fall within 0.03 percentage points of the
-reported estimates. CPU time was much noisier. These prototypes remain
-experiments.
+The [19 comparisons from 1120 through 1143](evidence/retrospective-followup.csv)
+use a common control (1118), native incremental O2 and two mirrored blocks
+per comparison. All 19 instruction intervals fall within 0.03 percentage
+points of the reported estimates. CPU time was much noisier. These
+prototypes remain experiments.
 
 * **Demand.** Three ways to compare dependent domains before constructing
   them (1120–22) added 1.96%, 3.02% and 3.77% instructions on Std.
@@ -664,37 +697,237 @@ Use the larger share to choose where to look next. To test a table's
 effect, change its access pattern with the same keys, replacements and capacity.
 Check CPU service and the number of fills as well as the new percentage.
 
+## What happened when we tried the next designs?
+
+These follow-ups tested three ways to reduce work and one way to
+release work earlier. The [last seven pilot groups](evidence/retrospective-followup.csv)
+contain 22 candidate comparisons against control 1118, each with two
+mirrored blocks. The groups include repeat appearances of a candidate.
+
+| Question | Versions | What the pilots changed about the plan |
+| --- | --- | --- |
+| Can expressions share a result across different binder positions? | 1150–52, 1156 | Classifying shapes alone cost 1.44% [1.44%, 1.45%] more Std instructions. Even reusing matching shapes added work. Try sharing without a new index. |
+| Can a template reuse an original? | 1153–55, 1170–72 | On a miss a second lookup saved 0.33% [0.32%, 0.35%] of Std instructions. Test reuse and hash placement separately. |
+| Can a previous argument check cover this call? | 1160–61, 1164–66, 1171 | The variants changed captured environments, lookup keys and dependency masks. Even the largest Std instruction saving, 2.20% [2.20%, 2.21%], needs a deployment check. |
+| Should the checker verify a value as soon as it creates it? | 1167–69 | All three variants increased Std instructions. Find out which values needed inspection. |
+| Can the reader prepare applications? | 1162–63 | On Std, reading alone saved 0.09% [0.06%, 0.12%] of instructions. Preparing records added 0.41% [0.40%, 0.43%] versus the same control. Check whether the ordered consumer finishes earlier. |
+
+### Why did checking an application while building it do more work?
+
+I expected a single traversal to save a second walk. The existing checker
+often stops at the root of that second walk. It first looks up the value
+by structure, then checks whether the value has a verified type. The
+fused checker had already checked arguments by the time it learned that
+the result was known.
+
+| One diagnostic run per input and design | Std | CSLib |
+| --- | ---: | ---: |
+| Short original applications that found a verified type, existing graph | 2,980,008 / 6,458,730 | 11,860,660 / 24,755,329 |
+| Fused checks that found a verified type after checking operands | 1,122,013 / 3,117,703 | 5,362,460 / 13,099,107 |
+| Graph steps, existing → fused (millions) | 442.36 → 452.31 | 2,205.99 → 2,248.14 |
+
+The [counters](evidence/application-traversal.csv) include work in failed
+declarations. The fused denominator counts only calls reaching the
+structural lookup. The two designs change which calls reach that point.
+These are counts of visits, with no timing estimate. Versions 1146–49
+cover the existing path, outer applications, recursive fusion and a
+variant that bypassed some private lookups. The number of declarations
+that succeeded or fell back stayed the same on each input.
+
+What if we look up the structure **first**? Three [Std experiments](evidence/retrospective-followup.csv)
+(1167–69) checked applications eagerly after lookup. They added 0.15% to
+0.33% instructions. Recursive eager checking added 3.95% CPU time
+[3.43%, 4.48%] in two blocks. An unchecked value may never need a
+derivation. Preserve that choice as well as the structural lookup.
+
+### Which application rows were read again?
+
+**Focus on applications built during substitution.** I marked each
+new application at publication and followed it until its worker released
+the graph. An application counts as uninspected if no later operation
+read its node outside interning or accessed its type or reduction
+metadata. It can still serve as an opaque ID in a comparison or as an
+argument to another application.
+
+| One check per export | Uninspected originals | Uninspected templates | Templates with no inspection or interning probe |
+| --- | ---: | ---: | ---: |
+| Std | 2.29% | 20.65% | 6.78% |
+| CSLib | 2.54% | 24.76% | 13.26% |
+| Mathlib | 2.84% | 25.91% | 15.11% |
+
+The [counts by first construction](evidence/value-graph-reads.csv)
+separate short original and template calls from all other constructors.
+Divide each column by all new application rows of that origin. On
+Mathlib, of 63,726,422 template rows, 16,508,869 went uninspected.
+Of these, 6,879,132 were still probed while interning. Replacing
+every such row with a distinct lazy closure could lose useful sharing.
+Even all 16.51 million make up only 9.81% of the 168.35 million graph
+rows created. The counts establish neither dead storage nor saved CPU.
+
+The diagnostic kept a separate byte of flags per row. It distinguished
+directory probes from node reads and metadata accesses. At disposal it
+checked that all cached results had a recorded access. Work charges
+matched the optimized control on each input. The bookkeeping vector
+headers added 192 managed bytes at peak. The separate diagnostic
+payload and scans exclude these runs from speed and memory comparisons.
+
+### What changed between the quick build and deployment?
+
+One proposed shortcut (1160) remembered a successful application of a
+closed function type to two through six arguments. It rechecked changed
+operands and the later domains or result that could depend on them.
+The quick build saved 2.11% instructions on Std and 1.35% on CSLib.
+Before attributing a smaller suite effect to large proofs, I changed
+**only the build recipe** on Std.
+
+| Effect of the shortcut on Std, four blocks | Instructions (billions) | CPU (s) | Wall (s) | Peak RSS (GiB) |
+| --- | ---: | ---: | ---: | ---: |
+| Incremental native O2, B − A | −1.2962 ± 0.0026 | −0.51 ± 0.64 | −0.18 ± 0.31 | +0.017 ± 0.038 |
+| Native O3, synthetic PGO and fat LTO, D − C | −0.1685 ± 0.0019 | +0.36 ± 0.38 | +0.11 ± 0.22 | +0.020 ± 0.033 |
+| Interaction | +1.1277 ± 0.0012 | +0.87 ± 0.95 | +0.30 ± 0.36 | +0.002 ± 0.040 |
+
+The [four orders in the build group](evidence/value-graph-std.csv) put
+every image in every position once. For each version, source digests
+and checker reports including resource charges matched across recipes.
+Instruction savings shrank from **2.114% [2.110%, 2.118%] to
+0.415% [0.411%, 0.420%]**
+on the very same proof. The comparison cannot identify which compiler
+option mattered. CPU and elapsed effects remain unresolved. Repeat this
+check before tuning the representation of a promising shortcut.
+
+### Can templates and original expressions share a result?
+
+An original expression retains every argument. A template with the
+identity substitution can ask for that original value. The reverse is
+unsafe because simplifying a template can discard a premise the original
+still needs to prove. Test both orders, including a malformed argument
+discarded under a binder. Require an exact match on the expression and
+its captured environment.
+
+This choice also changed hash placement. In the two mirrored Std blocks
+of [cross1172](evidence/retrospective-followup.csv), placing both keys
+in the same slot **without** permitting reuse (E) added 3.83% instructions
+[3.82%, 3.84%]. Allowing one-way reuse there (C) saved 1.65%
+[1.64%, 1.67%] versus the original control. Moving the keys alone would
+have given the wrong answer about sharing. Combining C with the argument
+shortcut (B) saved 2.65% [2.63%, 2.66%]. The combined build (D) executed
+0.687 ± 0.018 billion more instructions than adding the two savings
+would predict.
+
+The [optimized identity group](evidence/value-graph-std.csv) retests C
+against the control in four new Std pairs. It saved 1.061% instructions
+[1.056%, 1.067%] and 3.59% L2 fills [2.42%, 4.75%] while branch misses
+rose 0.61% [0.14%, 1.09%]. CPU changed −1.28% [−2.61%, +0.06%] and
+wall +0.50% [−2.64%, +3.75%]. These intervals describe one proof.
+
+### Which findings survived a full run?
+
+Each [optimized comparison](evidence/value-graph-trials.csv) uses two
+mirrored blocks. Each included run freshly checked all 278 exports
+and returned 162 acceptances and 116 rejections. These are exploratory
+paired changes with 95% intervals. A is the graph with scope reuse.
+In group 1162, B reuses argument checks and C tries a separate reader.
+They share A. Group 1170 uses new control runs and tests one-way
+sharing in B. All builds used native O3, synthetic PGO and fat LTO.
+
+| Change | Instructions (billions) | CPU (s) | Wall (s) | Peak RSS (GiB) |
+| --- | ---: | ---: | ---: | ---: |
+| Reuse argument checks | −2.41 ± 0.04 | −4.10 ± 21.81 | −2.40 ± 2.61 | +0.10 ± 1.90 |
+| Read and parse ahead | +17.59 ± 0.02 | +6.20 ± 1.61 | −0.03 ± 7.15 | −0.04 ± 2.91 |
+| Share original syntax with templates | −12.71 ± 0.04 | −12.49 ± 5.38 | −1.84 ± 6.58 | −0.13 ± 0.60 |
+
+Argument reuse saved 0.412% [0.401%, 0.424%] of Std instructions
+**inside** Arena, consistent with optimized Std alone. On Mathlib the
+saving was 0.092% [0.091%, 0.093%], on CSLib 0.020% [0.017%, 0.023%]
+and on the full suite 0.204% [0.201%, 0.208%]. Changing the build and
+then the workload each reduced the effect. The short pilot overstated
+the full instruction saving by a factor of ten.
+
+One-way sharing is the strongest follow-up. Its instruction saving
+held up across Arena at 1.076% [1.073%, 1.080%]. CPU time fell 1.78%
+[1.16%, 2.39%]. Elapsed time and resident memory are unresolved. Keep
+it for a fresh confirmation against a fixed control. None of these
+three trials changed the shipped evaluator.
+
+Sharing reduced charged work on all eleven affected exports.
+Peak managed bytes fell on nine and rose on Con Leche by 44,685,812
+bytes (1.48%) and Init by 5,969,556 bytes (0.52%). Charges were
+identical across repeats of each image. They describe allocated capacity
+under the checker budget. The table measures sampled resident memory
+across overlapping processes. Check which allocation grew first before
+predicting the memory effect on a larger proof.
+
+One attempt at 1170's second block stopped on `tutorial/133_dup_ind_def`.
+The checker reported the expected rejection but `perf stat` exited 0.
+Five direct checks per image all returned the expected code 1. I excluded
+the incomplete attempt and repeated the interrupted block with identical
+validation. The cause of the exit discrepancy is unknown.
+
+### Which side of the reader was waiting?
+
+The helper read ahead with three 64 KiB buffers and prepared canonical
+application records. The ordered checker consumed these hints and kept
+responsibility for validation. After accounting for the extra thread,
+the sampled start of Mathlib's proof team moved by **+0.05 ± 4.46 s**.
+This does not resolve a start-time improvement. Across both blocks the
+helper added instructions on all seven large inputs in the run table.
+
+On [one Proofiler capture per design](evidence/reader-waits.csv) the
+control checker ran for 30.01 s before Mathlib's first proof worker ran.
+With the helper it ran for 27.08 s, waited on synchronization for 2.09 s
+and spent 5.90 s runnable. The helper ran for 6.70 s and spent 28.32 s
+in synchronization waits. Across all eleven eligible files the ordered
+threads used 5.53 fewer CPU-s while the helpers used 13.34 CPU-s.
+These observations include other host activity. They cannot attribute
+every wait to a particular channel or establish a throughput limit.
+
+Proofiler initially labeled the first child of the checker as a worker.
+For C, identify the separate reader by spawn order on files of at least
+8 MiB. Check that it runs before all eight proof workers. Count its
+service and exclude it from the first proof team. A first capture failed
+a comparison against an older build's accounting and was discarded.
+Both retained captures matched a full run of their own executable.
+
 ## Next experiments, in order
 
-1. **Find the first redundant traversal.** The successful
-   scope change removed duplicate checks. Try the same ownership rule
-   inside a worker. On the three fusion pilots, count visits by source
-   expression, substitution and checking mode. Find the first operand
-   whose original value is rebuilt or whose type is derived again. If
-   most work is already unique, focus instead on which intermediate
-   results can disappear entirely. Saving every cycle in the latest
-   estimate for `eval_new` alone would still miss the target.
-2. **Fuse verification and value construction.** On original applications
-   check each operand as it is read and carry its intrinsic type forward.
-   Keep the ordinary path for substitutions and unsupported cases. Compare
-   with the graph on the same source obligations. Count values built,
-   distinct verified applications, failed work, replay and bytes retained.
-   Test a discarded ill-typed argument, a shared open term, a dependent
-   result and a failed equation. Verify that the new rule actually ran.
-   Serial fallback can hide a dead fast path. Hold scope reuse fixed while
-   comparing the two traversals. Count the overlap in avoided requests.
+**Choose an idea large enough to matter.** The [four current graph
+runs](evidence/value-scope-arena.csv) imply a required service reduction
+of **32.1 ± 0.9%** at full occupancy, or **41.4 ± 2.1%** if each run
+keeps its observed occupancy. Mathlib and CSLib consumed an estimated
+478.5 ± 4.4 CPU-s. If a design helps only those two proofs, it must cut
+their combined CPU time by **47.3 ± 1.6%** even at full occupancy.
+Compute each ratio per run. These are alternative scenarios using the
+same work. Faster cores, a change in SMT efficiency or a different last
+finisher require a new estimate.
+
+1. **Identify the work before constructing the value.** On Mathlib and
+   CSLib, count distinct source, capture and substitution combinations
+   per verified result. Separate hits that avoid the entire subtree from
+   those that avoid only its root. Measure how many visits have no later
+   consumer. Keep failed attempts and local retries in the cost. Saving
+   every cycle attributed to `eval_new` alone would miss the target.
+2. **Make construction conditional on the consumer.** Start with typed
+   substitutions. Try leaving an argument as a source expression in
+   its existing environment until the consumer asks for a value. This
+   avoids allocating a delayed node for every eligible operand as in 1133.
+   Preserve the exact lookup and share the first materialization.
+   Count force requests, lost sharing, untouched arguments and work on
+   retries. Keep checking every original premise. Test a discarded
+   ill-typed argument, a shared open term, a dependent result and a
+   failed equation. Verify that the path ran without serial replay.
 3. **Test memory at the first divergent growth.** Run Std and a large
    export early. Use CSLib for fast iteration, then Mathlib and Arena
    Euler for placement and peak. Compare current admission, a replay of
    old admission and the proposed layout under identical logical growth.
    A useful memory change reduces simultaneous live storage without
    introducing a later replay. Check the peak during overlap in Arena.
-4. **Advance the release of Mathlib independently.** Test bounded work
-   ahead of the ordered reader. Preserve record order, error positions
-   and budget charges. Compare decode-only help and checking a prefix
-   against an unchanged reader. Measure time to first team, Mathlib
-   service after dispatch, runnable deficit, final tail and total CPU.
-   Reject a scheduling claim if it only relocates the gap.
+4. **Shorten the ordered work that releases Mathlib.** Attribute the
+   checker's own running time to decoding, validation, indexing and
+   publication. Move one independent operation off its path and remove
+   that work from the consumer. Keep the reader and buffer count fixed
+   as a control. Preserve record order, error positions and charges.
+   Check the first proof team, the gap before the next team, Mathlib's
+   finish and the final tail. More busy threads can hide duplicated work.
 5. **Decide on fresh checks.** Give each promising architecture a complete
    run early, even if a small input loses. Reprofile the new bottleneck.
    Confirm the integrated optimized binary against a fixed control with
