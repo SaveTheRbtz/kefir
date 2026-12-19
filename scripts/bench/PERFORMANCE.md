@@ -24,8 +24,13 @@ the proposed mechanism works. Use the suite to decide what to ship.
    mode. Check actual admissions and serial retries separately from verdicts.
 4. **Compare the exact deployment builds.** Keep profiling out of timing.
    Mirror the entire arm order, rotate subsequent blocks, fix the confirmation
-   count before starting and retain every valid pair. Report a failed run or
-   an inconclusive interval as such. Correctness and memory limits still apply.
+   count before starting and retain every valid pair. While repeats run,
+   use the first balanced pair of blocks to check the predicted work on
+   each large proof and start the next experiment. Reserve elapsed claims
+   for the completed run. [Early elapsed estimates reversed in 29 of 50
+   comparisons](PERFORMANCE-RETROSPECTIVE.md#would-the-first-two-arena-pairs-have-led-to-the-same-decision).
+   Report failures and unresolved intervals. Check correctness and memory
+   limits throughout.
 5. **Reconcile the seconds.** Use [paired accounting](README.md#timing-variation)
    and Proofiler to separate work, service cost and time outside the CPU floor.
    Retest a surprising sign on the affected workload. Start the next design

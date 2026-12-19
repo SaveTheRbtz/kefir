@@ -397,6 +397,51 @@ confirm a meaningful batch. Repeating every marginal change is costly.
 Of 156 commits in the window, 111 touched the root README. Keep Windows
 tracking in background batches and reserve foreground work for the checker.
 
+### Would the first two Arena pairs have led to the same decision?
+
+**Often the elapsed estimate reversed even on the same workload.** A
+disagreement between a small test and Arena can come from the workload,
+from timing variation or from both. To separate them, hold the inputs,
+images and policy in each arm fixed. Predict the remaining pairs from the
+first two. Keep only comparisons with both orders equally represented
+in **each** part. This leaves 50 comparisons from 41 groups, 49 with
+hardware events. The later pairs are a replication, with their own noise.
+
+| Metric | Direction reversed | Median absolute difference | 90th percentile |
+| --- | ---: | ---: | ---: |
+| Wall time | 29 / 50 | 2.31 pp | 6.50 pp |
+| CPU time | 12 / 50 | 0.42 pp | 1.43 pp |
+| Instructions | 2 / 49 | 0.00026 pp | 0.00103 pp |
+| L2 fills | 3 / 49 | 0.42 pp | 0.93 pp |
+| Peak RSS | 23 / 50 | 2.37 pp | 4.16 pp |
+
+Use the [order column](evidence/retrospective-effects.csv) to split the
+[paired runs](evidence/retrospective-runs.csv) after block two. This
+excludes eight two-pair comparisons and two with an unbalanced split.
+Compute the geometric mean of candidate/control within each part. Report
+absolute differences in percentage points (pp), using nearest rank for
+the 90th percentile. Dropping any one group leaves the wall reversal
+fraction between 56% and 61%. These describe the saved comparisons.
+They are neither confidence limits nor a minimum effect for a new build.
+
+* **Why wait?** In six cases the first two pairs gave a nominal 95%
+  elapsed interval entirely on one side of zero. Five subsequent point
+  estimates flipped. For example, prefetch (384B) went from +6.94%
+  to −0.60%. All eight early CPU intervals excluding zero kept their
+  direction, including the graph (1041B, −10.49% then −9.81%). Selecting
+  on a narrow early interval rewards two unusually similar observations.
+* **What moved?** Compare the two parts' mean paired differences in
+  seconds. In 27 of the 29 wall reversals the change in time outside the
+  CPU floor exceeded the change in CPU time divided by eight in absolute
+  value. Check runnable threads, other work and the last join before
+  changing the algorithm to explain a wall reversal.
+* **When does the workload matter?** Both instruction reversals changed
+  scheduling on the same image. In the 39 comparisons with earlier
+  matching small tests, the first Arena pairs and the later pairs agreed
+  on the direction of instructions in all 39. Init plus Std disagreed
+  with the later pairs in five. Workload selection deserves scrutiny
+  even where repeat noise is small.
+
 **Keep the noise visible.** On 928B, one candidate ran for 187 seconds
 and the other for 319. They used 1,082 and 1,084 CPU-s. Other work rose
 from 347 to 1,407 CPU-s. The graph also added 26.68% instructions against
