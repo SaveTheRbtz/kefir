@@ -14,7 +14,12 @@ small measurements and too little checking whether the large proofs
 exercised the same mechanism.
 
 This review covers the 48 hours ending **2026-12-19 09:28 UTC**, through
-`2744617`. The [first follow-up](#did-the-new-layout-help) is separate.
+`2744617`. The [layout change](#did-the-new-layout-help) and
+[scope reuse](#did-the-first-prediction-hold) were tested separately.
+Together with the graph they now average **102.49 ± 3.56 s** on Intel.
+The next design must remove at least **226.56 ± 9.07 CPU-seconds**
+at the measured service rate to reach a minute.
+
 [How to run the next experiment](PERFORMANCE.md#choose-the-next-experiment)
 · [All full-suite comparisons](evidence/retrospective-effects.csv)
 · [Run data](evidence/retrospective-runs.csv)
@@ -514,16 +519,120 @@ both visit the same children before extending the design. Early checking
 could improve the final join even when it adds work. Decide it from a
 timeline showing the release of Mathlib and the actual finish.
 
+## Did the first prediction hold?
+
+**Yes for work and CPU time.** The scope pilot forecast a 5.59%
+instruction reduction on CSLib from carrying universe scope evidence.
+With the optimized graph, [four new full pairs](evidence/value-scope-arena.csv)
+at `e1680b1` against `2f9699f` saved 5.284% [5.282%, 5.286%] there
+and 4.744% [4.743%, 4.745%] across Arena. The coordinator verifies the set
+of parameters for each original root. The graph still checks
+visibility, safety, arity and the order of actual universe arguments.
+Tests include a discarded ill-scoped operand and a restored graph where
+swapping two parameters would give the wrong theorem.
+
+Arena CPU time fell **30.65 ± 14.77 s**. The paired elapsed difference
+combines −4.38 ± 0.01 s from instructions, +0.55 ± 1.86 s from their
+service cost and −0.08 ± 5.19 s outside the CPU floor. At **102.49 ±
+3.56 s** wall time, the [updated budget](PERFORMANCE-TARGET.md) requires
+another **226.56 ± 9.07 CPU-s** of savings even at full occupancy.
+
+One separate recording of this build assigned 552 of 711 sampled CPU-s
+to worker stacks involving the graph, with 199 attributed to `eval_new`
+including inlined operations. The first two gaps before Mathlib's team
+used 62.53 of the 85.67 CPU-s of runnable shortfall. During Mathlib's
+worker phase, the four physical cores together spent 2.94 core-seconds
+with neither sibling checking. These gaps alone cannot cover the service
+deficit. Test earlier availability of work and elimination of repeated
+graph construction separately.
+
+### What else did the new strategy catch?
+
+The [later pilot rows](evidence/retrospective-followup.csv) use a common
+control (1118), native incremental O2 and two mirrored blocks per comparison.
+All 19 instruction intervals fall within 0.03 percentage points of the
+reported estimates. CPU time was much noisier. These prototypes remain
+experiments.
+
+* **Demand.** Three ways to compare dependent domains before constructing
+  them (1120–22) added 1.96%, 3.02% and 3.77% instructions on Std.
+  Deferring all eligible template arguments (1133) added 7.64%.
+  Restricting it to private uses (1135) added 2.96%. The selective
+  version (1134) delayed only arguments without a cheap neutral form.
+  It saved 0.88% instructions on Std and 0.24% on CSLib. Neither CPU
+  interval excluded zero.
+* **Startup.** Keeping parameter set labels (1123) and decoding short
+  constants in one pass (1124) saved 0.18% and 0.25% instructions on
+  CSLib. Neither resolved the effect on CPU time. Check the change in
+  dispatch before crediting a startup saving.
+* **Memory traffic.** Staging argument lookups (1126–28) added 0.83%
+  to 6.09% instructions. Grouped AVX2 and SSE2 index probes (1129–31)
+  added 0.57% to 0.86%. The last AVX2 variant cut L2 fills 7.33%
+  [5.24%, 9.37%] with CPU time −0.30% [−13.06%, +14.34%]. Indexing
+  operands directly in unused bits of the parent row (1137–39) saved
+  0.54% to 1.37% instructions with no clear CPU improvement.
+
+### Why did a compact key look more promising on Std?
+
+For a fixed expression and universe instance the context table's address
+is an odd multiple of the capture plus a constant, followed by XOR with
+the instance salt. With a power-of-two table the slot therefore determines
+the low capture bits. The prototype (1143) kept 26 bits for the source,
+three remaining capture bits, 13 for the incremented instance modulo 2³²,
+21 for the result and one format bit. A wide key kept every field in
+two words. Both formats used the original capacity and replacement order.
+The experiment kept the second word reserved to isolate the access cost.
+
+[Two diagnostic runs](evidence/value-context-width.csv) showed why
+hit rate alone gives the wrong impression. The small form covered
+99.66% of hits and 97.73% of writes on Std, versus **84.46% of hits
+and 59.90% of writes** on CSLib. The overflow columns use a hexadecimal
+mask of fields exceeding the widths above, least significant bit first.
+On CSLib, 98.57% of writes fit a *sum* of 63 bits if each field uses
+its own bit length. That ignores the cost of describing those lengths.
+
+On Std the compact access path cut L2 fills **6.07% [3.65%, 8.43%]**
+and added **3.34% [3.33%, 3.35%]** instructions. CPU changed +3.17%
+[−8.11%, +15.84%]. It matched the full representation on 2,044
+differential tests and a 524,288-insertion reference test with growth,
+collisions and wide keys. Before testing new widths, find a way to
+remove the extra key construction on each hit.
+
+### Did backend stalls get worse in the graph?
+
+**Their share rose. The absolute change is unresolved.** Compare the
+ordinary worker at `324331b` with the graph including the smaller binding
+directory and scope reuse. Four mirrored blocks on Std used the
+[two event groups](PERFORMANCE-STUDIES.md#would-a-faster-instruction-cache-fix-a-frontend-bottleneck)
+with 100% event coverage. These [host-wide counts](evidence/value-graph-topdown.csv)
+include competing work. The comparison covers the whole design change.
+
+| Estimated pipeline slots | Ordinary (billions) | Graph (billions) | Paired change, 95% CI |
+| --- | ---: | ---: | ---: |
+| All | 152.48 | 125.74 | −17.5% [−25.3, −8.8] |
+| Retiring | 47.63 | 38.18 | −19.7% [−29.8, −8.2] |
+| Frontend bound | 47.56 | 35.02 | −26.3% [−32.6, −19.4] |
+| Bad speculation | 24.53 | 20.57 | −16.1% [−22.1, −9.6] |
+| Backend bound | 32.75 | 31.96 | −2.3% [−11.0, +7.1] |
+
+The backend share rose by 3.94 percentage points [3.48, 4.40] while
+the total shrank. Multiply each arm's fractions by that arm's average
+slot count across its two groups before forming paired ratios. The
+backend estimate is the residual after the other three categories.
+Use the larger share to choose where to look next. To test a table's
+effect, change its access pattern with the same keys, replacements and capacity.
+Check CPU service and the number of fills as well as the new percentage.
+
 ## Next experiments, in order
 
-1. **Reuse scope evidence separately.** The coordinator already visits
-   the exact input roots under their declared parameters. Test carrying
-   that proof to the worker. Keep visibility, arity, safety and universe
-   substitution independent. Check a reused expression under both valid
-   and invalid parameter lists. Confirm against the adjacent binding
-   control with four mirrored full pairs. Require complete verdict parity.
-   Test the prediction of lower CPU work and instructions independently
-   of elapsed time. Check peak RSS and the first change to a budget charge.
+1. **Find the first redundant traversal.** The successful
+   scope change removed duplicate checks. Try the same ownership rule
+   inside a worker. On the three fusion pilots, count visits by source
+   expression, substitution and checking mode. Find the first operand
+   whose original value is rebuilt or whose type is derived again. If
+   most work is already unique, focus instead on which intermediate
+   results can disappear entirely. Saving every cycle in the latest
+   estimate for `eval_new` alone would still miss the target.
 2. **Fuse verification and value construction.** On original applications
    check each operand as it is read and carry its intrinsic type forward.
    Keep the ordinary path for substitutions and unsupported cases. Compare
@@ -531,8 +640,8 @@ timeline showing the release of Mathlib and the actual finish.
    distinct verified applications, failed work, replay and bytes retained.
    Test a discarded ill-typed argument, a shared open term, a dependent
    result and a failed equation. Verify that the new rule actually ran.
-   Serial fallback can hide a dead fast path. Cross the two changes in
-   four arms if each works. Count the overlap in avoided requests.
+   Serial fallback can hide a dead fast path. Hold scope reuse fixed while
+   comparing the two traversals. Count the overlap in avoided requests.
 3. **Test memory at the first divergent growth.** Run Std and a large
    export early. Use CSLib for fast iteration, then Mathlib and Arena
    Euler for placement and peak. Compare current admission, a replay of
@@ -555,8 +664,8 @@ timeline showing the release of Mathlib and the actual finish.
 Stop selecting cache sizes from aggregate hit rates, selecting a schedule
 from first-team utilization or selecting a compiler from one elapsed run.
 Use cheap isolated improvements when they enable a larger design or remove
-verified costs with little complexity. At 742 CPU-s a 1% service reduction
-buys about 0.93 s at full occupancy. It cannot carry the next iteration
+verified costs with little complexity. At 707 CPU-s a 1% service reduction
+buys about 0.88 s at full occupancy. It cannot carry the next iteration
 alone. Allocate the main implementation effort to removing whole classes
 of evaluator work and the parallel investigation to releasing the largest
 proof sooner. Keep measurement and independent validation running in the
