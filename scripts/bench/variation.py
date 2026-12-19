@@ -163,6 +163,38 @@ def process_pool(run):
     return pool
 
 
+def elapsed_components(blocks, pools):
+    """Split each pair's elapsed difference before estimating uncertainty.
+
+    CPU service per lane is I * r. The symmetric product difference
+    mean(r) * delta(I) + mean(I) * delta(r) is exact in either order.
+    The remainder includes host interference as well as unavailable work.
+    """
+    first = blocks[0][0]
+    event = next((e for e in ("instructions:u", "instructions") if e in first["counts"]), None)
+    if event is None or any(
+        run.get("cpus") != first.get("cpus") or "cpu_service_floor_seconds" not in pool
+        or run["counts"][event] <= 0
+        for pair, pair_pools in zip(blocks, pools) for run, pool in zip(pair, pair_pools)
+    ):
+        return None
+    work, rate, gap = [], [], []
+    for pair, (a, b) in zip(blocks, pools):
+        i, j = (run["counts"][event] for run in pair)
+        x, y = a["cpu_service_floor_seconds"] / i, b["cpu_service_floor_seconds"] / j
+        work.append((j - i) * (x + y) / 2)
+        rate.append((y - x) * (i + j) / 2)
+        gap.append(b["elapsed_minus_cpu_floor_seconds"] - a["elapsed_minus_cpu_floor_seconds"])
+
+    def summarize_seconds(values):
+        mean, _, ci = sample(values)
+        return dict(mean=mean, mean_ci95=ci)
+
+    return dict(event=event, instruction_count=summarize_seconds(work),
+                cpu_time_per_instruction=summarize_seconds(rate),
+                elapsed_minus_cpu_floor=summarize_seconds(gap))
+
+
 def selected_work(blocks, by_case, names, statistic):
     if len(set(names)) != len(names) or set(names) - by_case.keys():
         raise ValueError("unknown or duplicate case in selection")
@@ -237,6 +269,8 @@ def summarize(blocks, *, repeated=False, selected_cases=()):
         key: statistic([[pool[key] for pool in block] for block in pools])
         for key in pools[0][0] if all(key in pool for block in pools for pool in block)
     }
+    if not repeated and (parts := elapsed_components(blocks, pools)) is not None:
+        suite["elapsed_change_seconds"] = parts
     system = first.get("system_counters", {})
     if any(row.get("system_counters", {}).keys() != system.keys()
            for block in blocks for row in block):

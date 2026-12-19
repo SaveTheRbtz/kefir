@@ -143,6 +143,41 @@ class VariationTests(unittest.TestCase):
         self.assertNotIn("mean_busy_cpus", older)
         self.assertNotIn("child_cpu_seconds", older)
 
+    def test_elapsed_components_add_up_with_different_work_and_service_rates(self):
+        def report(seconds, instructions, cpu):
+            return dict(run(seconds, instructions), cpus="3,5", child_cpu_seconds=cpu)
+        blocks = [(report(10, 100, 8), report(8, 60, 6)),
+                  (report(9, 200, 16), report(8, 100, 8))]
+        suite = summarize(blocks)["suite"]
+        parts = suite["elapsed_change_seconds"]
+        self.assertEqual(parts["event"], "instructions")
+        reverse = summarize([(b, a) for a, b in blocks])["suite"]["elapsed_change_seconds"]
+        expected = dict(instruction_count=-2.9, cpu_time_per_instruction=0.4,
+                        elapsed_minus_cpu_floor=1.0)
+        for key, value in expected.items():
+            self.assertAlmostEqual(parts[key]["mean"], value)
+            self.assertAlmostEqual(reverse[key]["mean"], -value)
+        self.assertAlmostEqual(sum(parts[k]["mean"] for k in expected),
+                               suite["elapsed_seconds"]["difference"])
+        self.assertEqual(parts["elapsed_minus_cpu_floor"]["mean_ci95"],
+                         variation.sample([-1, 3])[2])
+
+    def test_elapsed_components_require_a_common_clock_and_instruction_count(self):
+        a, b = run(10), run(8)
+        for r in (a, b):
+            r.update(cpus="0,1", child_cpu_seconds=10, counts={"instructions:u": 100})
+        parts = summarize([(a, b)])["suite"]["elapsed_change_seconds"]
+        self.assertEqual(parts["event"], "instructions:u")
+        self.assertIsNone(parts["instruction_count"]["mean_ci95"])
+        self.assertNotIn("elapsed_change_seconds", summarize([[a]], repeated=True)["suite"])
+        for change in (dict(cpus="1,2"), dict(cpus=None), dict(counts={"instructions:u": 0})):
+            self.assertNotIn("elapsed_change_seconds", summarize([(a, dict(b, **change))])["suite"])
+        del b["child_cpu_seconds"]
+        self.assertNotIn("elapsed_change_seconds", summarize([(a, b)])["suite"])
+        for r in (a, b):
+            r.update(child_cpu_seconds=10, counts={"cycles": 100})
+        self.assertNotIn("elapsed_change_seconds", summarize([(a, b)])["suite"])
+
     def test_cpu_slack_uses_matching_clocks_in_each_run(self):
         a, b = run(10), run(12)
         a.update(cpus="3,5", child_cpu_seconds=8)

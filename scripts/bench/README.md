@@ -198,6 +198,14 @@ points to a clock, service-population or CPU-grant mismatch to investigate.
 Each block uses its own clocks before the runner estimates uncertainty.
 These calculations also work on saved runs.
 
+For paired runs with the same CPU mask and positive `instructions:u` or
+`instructions` totals, `suite.elapsed_change_seconds` splits the mean wall
+change into seconds from instruction count, CPU time per counted instruction
+and elapsed time outside the CPU service floor. Negative values save time.
+The three means add to the paired difference in seconds. Their 95% intervals
+are correlated and cannot be added. The last term includes competing work.
+Use the [timeline](#proof-timelines) to investigate it.
+
 To pool independently collected batches or reanalyze saved single runs,
 use `python3 scripts/bench/variation.py --batch target/paired-init.json`
 or pass `--pair before.json after.json` once per measured pair. Supply each
