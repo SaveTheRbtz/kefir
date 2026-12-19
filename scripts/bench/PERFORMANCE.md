@@ -60,6 +60,24 @@ new cost in the same runs. If the work stayed, change the point where
 the consumer makes its decision. Keep cheap, independently verified
 improvements. Return to the complete path before refining another part.
 
+**Check the build before expanding the search.** Use the incremental
+build for correctness and for counting the operations a design can
+remove. For a candidate that changes a hot loop, run the same proof on
+both optimized executables as soon as they are ready. Keep the first
+complete Arena pair ahead of extra screens and builds in the measurement
+queue. Record queue time separately. Between the two halves of a pair,
+use the interval for analysis or source edits and keep the machine free
+for the second measurement.
+
+Run `python3 -B scripts/bench/retrospective.py --builds` to see
+[which results transferred](PERFORMANCE-RETROSPECTIVE.md#does-the-build-change-the-answer).
+When the sign changes, check that both source trees, input, verdicts
+and charges match across recipes. Compare instruction samples across the
+whole caller and its callees. Inspect the call sites before blaming a
+function that gained samples. Test one suspected change in code generation
+while holding the algorithm fixed. The two recipes differ in several
+compiler settings, so a reversal alone cannot identify the cause.
+
 Before changing a cache or a queue, decide which problem you have.
 
 | Observation | Next comparison | What would disprove the idea? |

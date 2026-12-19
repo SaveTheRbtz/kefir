@@ -41,7 +41,7 @@ raised the full-suite memory peak after reducing it on Std.
 
 | Question | Where to look |
 | --- | --- |
-| What should we build next? | [Work and release time](PERFORMANCE-TARGET.md) · [Priorities](#next-experiments-in-order) · [How to run the experiment](PERFORMANCE.md#choose-the-next-experiment) |
+| What should we build next? | [Work and release time](PERFORMANCE-TARGET.md) · [Priorities](#next-experiments-in-order) · [Build effects](#does-the-build-change-the-answer) · [How to run the experiment](PERFORMANCE.md#choose-the-next-experiment) |
 | Have we tried it before? | [Find a mechanism and its controls](#how-to-find-an-earlier-attempt) · [Where the instruction estimate failed](#what-would-an-instruction-cutoff-have-missed) |
 | Which changes worked? | [Nine independent choices](#separate-the-decisions-before-changing-the-code) · [Successes and failures](#what-succeeded-what-failed-and-why) · [Combined result](#did-the-four-changes-work-together) |
 | How did we pick the wrong explanation? | [Proof mix](#can-one-proof-reverse-the-conclusion) · [Memory lifetime](#did-the-smaller-table-cause-the-higher-peak) · [Interactions](#do-independent-choices-save-independent-amounts-of-work) · [Overlap](#does-starting-earlier-explain-the-reduction-in-memory) · [Cache hits](#which-lookups-did-the-compiler-remove) |
@@ -2447,6 +2447,39 @@ no clear improvement at the finish. To distinguish the cost of packing
 from a change in lookup behavior, hold the layout fixed and count
 coverage queries that still need a full walk. Test a cheaper sequential
 pass before adding a decoding step to every worker.
+
+### Does the build change the answer?
+
+**Yes, even on exactly the same proof.** Compare instruction counts
+within each build recipe. A smaller test changes the workload. A quick
+build can also change which code runs inside the hottest loops.
+
+| Candidate and proof | Quick build, two pairs | Optimized build, four pairs |
+| --- | ---: | ---: |
+| Direct source column, CSLib | −2.794% [−2.800, −2.787] | +0.538% [+0.538, +0.539] |
+| Reuse the execution stack, Std | −1.574% [−1.578, −1.570] | +0.534% [+0.530, +0.539] |
+
+Run `python3 -B scripts/bench/retrospective.py --builds` over the
+[matched observations](evidence/retrospective-builds.csv). Match the
+input hash and **both** source digests. Confirm identical checker
+reports, including charges, across recipes for each source. Require
+both execution orders. Within each screen use the paired log ratios
+and their 95% Student intervals. Count each proof and source pair once.
+A direction counts only if every repeat in that recipe supports it.
+Some comparisons share a control. The archive includes every matched
+screen from the saved quick reports and build manifests through the
+Std register test (1524). All counters reported full coverage.
+
+In this review, 17 proof and source combinations covered 114 paired
+observations. Of 11 clear instruction reductions in the quick builds,
+nine survived optimization and two reversed direction. The four clear
+CPU changes in the quick builds all became uncertain. None of the 17
+comparisons resolved the direction of the elapsed change in the optimized
+build. These are selected
+experiments. Their frequencies describe this archive. They cannot
+estimate how often a new optimization will win. The builds change
+optimization level, code generation units, LTO and synthetic PGO
+together. A reversal calls for a controlled test of generated code.
 
 ## Next experiments, in order
 

@@ -205,6 +205,50 @@ def matches(terms):
                 yield (name, *description, context, int(r["n"]), *saved(r))
 
 
+def build_transfer(rows, metric):
+    """Give each proof and ordered pair of source trees one vote per recipe."""
+    blocks = defaultdict(dict)
+    reports = {}
+    images = {}
+    for r in rows:
+        key = (r["proof"], r["base_source"], r["source"])
+        for prefix in ("base_", ""):
+            source = r[prefix + "source"]
+            report = r[prefix + "report"]
+            if reports.setdefault((key[0], source), report) != report:
+                raise ValueError("different verdict or resource accounting")
+        trial = (r["group"], r["case"], r["contrast"])
+        if len(r["contrast"]) != 2 or sorted(r["order"]) != sorted(r["contrast"]):
+            raise ValueError(f"invalid order in {trial}")
+        identity = (key, r["recipe"], r["base_image"], r["image"])
+        if images.setdefault(trial, identity) != identity:
+            raise ValueError(f"mixed builds in {trial}")
+        if r["block"] in blocks[trial]:
+            raise ValueError(f"duplicate observation in {trial}")
+        blocks[trial][r["block"]] = r
+
+    directions = defaultdict(lambda: defaultdict(set))
+    for trial, group in blocks.items():
+        key, recipe, _, _ = images[trial]
+        if len({r["order"] for r in group.values()}) != 2:
+            raise ValueError(f"missing reverse order in {trial}")
+        pairs = [(float(r["base_" + metric]), float(r[metric])) for r in group.values()]
+        lo, hi = estimate(pairs)["change_percent_ci95"]
+        directions[key][recipe].add("lower" if hi < 0 else "higher" if lo > 0 else "uncertain")
+
+    def verdict(signs):
+        # Repeated screens share images and sometimes controls. Require
+        # agreement across screens instead of pooling the measurements.
+        return next(iter(signs)) if len(signs) == 1 else "uncertain"
+
+    counts = Counter()
+    for key, builds in directions.items():
+        if set(builds) != {"O2", "PGO"}:
+            raise ValueError(f"unmatched recipes for {key}")
+        counts[verdict(builds["O2"]), verdict(builds["PGO"])] += 1
+    return counts
+
+
 def at_control_rate(blocks):
     """Price each candidate's instructions at its own control's CPU cost.
 
@@ -262,8 +306,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--followups", action="store_true", help="review the Arena trials after the first 500")
+    mode.add_argument("--builds", action="store_true", help="compare quick and optimized builds on matched proofs")
     mode.add_argument("--find", nargs="+", help="match all terms in named Arena comparisons and smaller tests")
     args = parser.parse_args()
+    if args.builds:
+        print("Metric | Quick build | Optimized lower | Higher | Uncertain")
+        for metric in ("ins", "cpu", "wall", "peak_kib"):
+            counts = build_transfer(evidence("retrospective-builds"), metric)
+            for quick in ("lower", "higher", "uncertain"):
+                print(metric, quick, *(counts[quick, p] for p in ("lower", "higher", "uncertain")), sep=" | ")
+        return
     if args.find:
         print("Trial | Decision | Change | Test | Pairs | Wall | CPU | Instructions | Peak RSS (%, 95% CI)")
         for row in matches(args.find):

@@ -1,9 +1,34 @@
 import unittest
 
-from retrospective import at_control_rate, experiments, followup_pairs, followups, matches, review
+from retrospective import at_control_rate, build_transfer, experiments, followup_pairs, followups, matches, review
 
 
 class RetrospectiveTests(unittest.TestCase):
+    def test_build_transfer_requires_the_same_proof_sources_and_report(self):
+        def trial(group, recipe, value):
+            return [dict(group=group, recipe=recipe, contrast="AB", order=order, block=i,
+                         case="std", proof="proof", base_source="old", source="new",
+                         base_image=recipe + "1", image=recipe + "2", base_report="x",
+                         report="y", base_ins=100, ins=value) for i, order in enumerate(("AB", "BA"))]
+
+        quick = trial("first", "O2", 95)
+        optimized = trial("release", "PGO", 104)
+        rows = quick + optimized
+        self.assertEqual(build_transfer(rows + trial("repeat", "O2", 95), "ins"),
+                         {("lower", "higher"): 1})
+        self.assertEqual(build_transfer(rows + trial("repeat", "O2", 101), "ins"),
+                         {("uncertain", "higher"): 1})
+        for key in ("proof", "source", "base_source"):
+            with self.assertRaisesRegex(ValueError, "unmatched"):
+                build_transfer(quick + [dict(r, **{key: "other"}) for r in optimized], "ins")
+        for key in ("base_report", "report", "base_image", "image", "order"):
+            with self.assertRaises(ValueError):
+                build_transfer(rows[:-1] + [dict(rows[-1], **{key: "changed"})], "ins")
+        with self.assertRaisesRegex(ValueError, "reverse order"):
+            build_transfer(rows[:-1], "ins")
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            build_transfer(rows + quick, "ins")
+
     def test_search_keeps_the_control_and_proof(self):
         rows = list(matches(["1446", "std"]))
         self.assertEqual({(row[1], row[3].split()[-1]) for row in rows},
