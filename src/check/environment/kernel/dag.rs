@@ -45,7 +45,9 @@ enum Node {
     Var(u32, Id), // Rank among variables with exactly this domain.
     Sort(LevelId),
     Const(u32, u32), // Constant and universe instance.
-    App(Id, Args),   // Non-application head and contiguous arguments.
+    // Head and operands are immutable. Only the unused fourth
+    // payload word may change, independently of structural identity.
+    App(Id, Args, u32),
     Lam(Id, Scope),
     Pi(Id, Scope),
     // The Pi inferred for a lambda. Its codomain is the type of the body.

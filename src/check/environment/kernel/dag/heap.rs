@@ -107,6 +107,19 @@ impl Dag<'_, '_, '_, '_> {
         &mut self.h.rows[x as usize].info
     }
 
+    // No in-progress marker. A nested proof can occupy this position
+    // while we compare. Preserve that equation and spill the next one.
+    #[inline]
+    pub(super) fn record_first(&mut self, hi: Id, receipt: u32) -> bool {
+        if let Node::App(_, _, first) = &mut self.h.rows[hi as usize].node
+            && (*first == NONE || *first == receipt)
+        {
+            *first = receipt;
+            return true;
+        }
+        false
+    }
+
     #[inline]
     fn publish(&mut self, at: usize, hash: u32, node: Node) -> R<Id> {
         if self.h.rows.len() >= (TYPED_BIT - 1) as usize {
@@ -147,7 +160,7 @@ impl Dag<'_, '_, '_, '_> {
     #[inline]
     pub(super) fn parts(&self, t: Id) -> (Id, Args) {
         match self.node(t) {
-            Node::App(head, span) => (head, span),
+            Node::App(head, span, _) => (head, span),
             _ => (t, Args::default()),
         }
     }
@@ -190,7 +203,7 @@ impl Dag<'_, '_, '_, '_> {
         let hash = call_hash(head, prefix, suffix);
         let extra = std::cell::Cell::new(0u64);
         let probe = self.h.index.probe(hash, |word| {
-            let Node::App(g, span) = self.node(word - 1) else {
+            let Node::App(g, span, _) = self.node(word - 1) else {
                 return false;
             };
             if g != head || span.len != len {
@@ -250,7 +263,7 @@ impl Dag<'_, '_, '_, '_> {
                 Args { start, len }
             }
         };
-        self.publish(at, hash, Node::App(head, span))
+        self.publish(at, hash, Node::App(head, span, NONE))
     }
 
     /// Each environment is an interned (parent, value) pair. The empty

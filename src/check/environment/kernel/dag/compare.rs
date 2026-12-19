@@ -5,6 +5,41 @@
 use super::*;
 
 impl<'w> Dag<'_, '_, 'w, '_> {
+    // The larger ID owns the first successful comparison. An application
+    // has one spare word, enough for a smaller ID and two premise bits.
+    // Class three is unused, so no encoded pair equals NONE. Use the
+    // owner's range for both lookup and insertion. An empty eligible
+    // slot then rules out *all* entries in the table for that owner.
+    #[inline]
+    fn confirmed(&self, key: (Id, Id), class: usize) -> bool {
+        if key.1 < (1 << 30)
+            && let Node::App(_, _, first) = self.node(key.1)
+        {
+            let hit = first == (key.0 << 2 | class as u32);
+            cache_event!(DagInlinePair, lookup(hit));
+            if first == NONE || hit {
+                return hit;
+            }
+        }
+        let hit = self.h.equal_pairs[class].contains_key(&key);
+        cache_event!(DagSpilledPair, lookup(hit));
+        hit
+    }
+
+    #[inline]
+    fn confirm(&mut self, key: (Id, Id), class: usize) -> R<()> {
+        if key.1 < (1 << 30) && self.record_first(key.1, key.0 << 2 | class as u32) {
+            return Ok(());
+        }
+        map_put(
+            self.k.b,
+            &mut self.reserved,
+            &mut self.h.equal_pairs[class],
+            key,
+            (),
+        )
+    }
+
     #[inline]
     pub(super) fn equal(&mut self, a: Id, b: Id, mode: Compared) -> R<bool> {
         if a == b {
@@ -21,7 +56,7 @@ impl<'w> Dag<'_, '_, 'w, '_> {
             Compared::Terms => 2,
         };
         let key = (a.min(b), a.max(b));
-        if self.h.equal_pairs[class].contains_key(&key) {
+        if self.confirmed(key, class) {
             self.k.leave();
             return Ok(true);
         }
@@ -47,13 +82,7 @@ impl<'w> Dag<'_, '_, 'w, '_> {
         // No in-progress or failed entry. A completed child equation remains
         // valid even when a later sibling exhausts its optional allowance.
         if matches!(result, Ok(true)) {
-            map_put(
-                self.k.b,
-                &mut self.reserved,
-                &mut self.h.equal_pairs[class],
-                key,
-                (),
-            )?;
+            self.confirm(key, class)?;
         }
         if matches!(result, Ok(false) | Err(KErr::Unsupported)) {
             cache_event!(DagFailureHint, lookup(false));
@@ -537,6 +566,27 @@ fn dependent_congruence_transports_only_equal_prefixes() {
             assert!(matches!(outcome, Err(KErr::Abort)));
         }
         assert_eq!(d.k.depth, 0);
+    }
+
+    // A second premise must coexist with the first, even after a graph
+    // handoff. Neither annotation changes the application's identity.
+    assert!(a < b);
+    assert!(!d.h.equal_pairs[0].contains_key(&(a, b)));
+    assert!(d.equal(a, b, Compared::NonProof).unwrap());
+    assert!(d.h.equal_pairs[1].contains_key(&(a, b)));
+    assert_eq!(d.whnf(b).unwrap(), b);
+    assert!(d.finish(Ok(()), 0).unwrap());
+    d.resume().unwrap();
+    assert_eq!(d.apps(f, &[p, y]).unwrap(), b);
+    for mode in [Compared::Types, Compared::NonProof, Compared::Terms] {
+        d.k.limit_total(d.k.steps + 1);
+        let result = d.equal(b, a, mode);
+        d.k.restore_bounds(saved);
+        if mode == Compared::Terms {
+            assert!(matches!(result, Err(KErr::Abort)));
+        } else {
+            assert!(result.unwrap());
+        }
     }
 
     // An equivalent diamond with 2^24 occurrences and a linear allowance.

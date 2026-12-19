@@ -214,7 +214,7 @@ impl Dag<'_, '_, '_, '_> {
                 self.mk(Node::Const(nat, 0))?
             }
             Node::Lit(e) => self.literal_type(e)?,
-            Node::App(f, args) => self.applied_type::<VERIFY>(f, args)?,
+            Node::App(f, args, _) => self.applied_type::<VERIFY>(f, args)?,
             Node::Pi(domain, scope) => {
                 let dt = self.derive::<VERIFY>(domain, NONE)?;
                 let u = self.sort_of(dt)?;

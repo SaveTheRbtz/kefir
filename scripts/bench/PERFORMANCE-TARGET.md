@@ -25,7 +25,7 @@ and workload.
 
 ## What still stands between us and a minute?
 
-* **Total work.** At the current CPU cost, perfect occupancy would
+* **Total work.** With the two foreground readers above, perfect occupancy would
   take **86.06 ± 1.47 s**. Eight logical CPUs can supply 480 CPU-s
   in a minute. We need to remove at least **208.45 ± 11.73 CPU-s**
   (30.27 ± 1.18%), or 40.38 ± 3.26% if occupancy stays the same.
@@ -34,6 +34,14 @@ and workload.
   fixed cost would put its finish at **73.02 ± 1.98 s**.
   Each estimate uses the midpoint of the [sampled transition](PERFORMANCE-RETROSPECTIVE.md#what-would-a-minute-require).
   This constraint overlaps the total work requirement.
+
+With three foreground readers and [inline equality](PERFORMANCE-RETROSPECTIVE.md#does-a-smaller-equality-table-keep-the-same-graphs-alive),
+the graph took **94.83 ± 3.33 s**. At that run's mean CPU cost, full
+occupancy would take **86.71 ± 0.55 s**. Reaching a minute requires
+**30.80 ± 0.44%** less CPU work even then. Mathlib's estimated finish
+with all eight CPUs from team launch was **85.93 ± 1.77 s**. Compare
+this change with its own three-reader control (97.41 ± 3.59 s).
+The paired elapsed difference of −2.58 ± 5.40 s remains uncertain.
 
 Test a consumer that can leave an entire substitution unevaluated.
 Count the misses and downstream checks that disappear, including retries.

@@ -3,10 +3,12 @@
 **Changing how a proof is checked produced the largest reduction in
 work.** In a [fresh comparison of the two evaluators](PERFORMANCE-TARGET.md),
 the integrated graph cut CPU time by 19.9% [18.3%, 21.4%] and elapsed
-time by 16.5% [9.5%, 22.9%]. Peak RSS rose 19.1% [12.2%, 26.5%]. The graph
-still needs **208.45 ± 11.73 fewer CPU-seconds** to reach a minute
-even at full occupancy. Focus on cutting complete traversals and
-releasing the largest proof earlier.
+time by 16.5% [9.5%, 22.9%]. Peak RSS rose 19.1% [12.2%, 26.5%]. That graph
+needed **208.45 ± 11.73 fewer CPU-seconds** to reach a minute even at
+full occupancy. The [latest three-reader experiment](#does-a-smaller-equality-table-keep-the-same-graphs-alive)
+still needs **213.65 ± 4.41 fewer CPU-seconds** under its own schedule.
+Focus on cutting complete traversals and the work that delays the
+largest proof.
 
 I gave two small proofs too much influence over which designs survived.
 **Init and Std predicted less memory for the graph. All four original
@@ -43,8 +45,8 @@ test decisions from that review through 16:09 UTC. Together they cover
 comparisons separate from the original 60 when evaluating a prediction.
 
 The [new tests of that strategy](#which-early-signals-transferred-to-cslib)
-add 24 fresh runs in five comparisons, bringing the total to **492 runs
-and 79 comparisons**. They separate [work inside a reader](#what-survived-the-optimized-build)
+add 32 fresh runs in six comparisons, bringing the total to **500 runs
+and 80 comparisons**. They separate [work inside a reader](#what-survived-the-optimized-build)
 from [competition between readers](#what-did-a-third-reader-change).
 
 | Intel Arena, four runs each | Elapsed (s) | Checker CPU (s) | Instructions (billions) | Peak RSS (GiB) | Other CPU (s) |
@@ -1790,6 +1792,57 @@ Grouping jobs by dependent domains (1385) added 1.85% [1.84%, 1.86%]
 on Std and 1.78% [1.78%, 1.79%] on CSLib. Test recognition **before**
 visiting the children, including the cost on unmatched expressions.
 
+### Does a smaller equality table keep the same graphs alive?
+
+**It changed which declarations shared a graph.** Variant 1397 stores
+the first successful equality of an application in an unused word of
+its 32-byte row. The larger ID owns the entry. It records the smaller
+ID and the comparison premise. Other pairs use the ordinary table. The
+checker still verifies every original argument. A separate counter build
+found 847,842 of 2,179,097 successful pair lookups inline on Std (38.91%)
+and 4,843,147 of 10,063,250 on CSLib (48.13%). A request can probe both
+locations. Only one can hit.
+
+The initial O2 comparison (1391) added 0.04% [0.03%, 0.05%] instructions
+on Std but reduced L2 fills by 1.74% [0.94%, 2.53%]. With native O3,
+synthetic PGO and fat LTO, four [fresh Std pairs](evidence/retrospective-recheck.csv)
+saved 0.065% [0.063%, 0.066%] instructions and 2.99% [0.93%, 5.01%]
+L2 fills. Elapsed time changed −5.78% [−12.78%, +1.79%].
+
+**Keep the change in the optional graph.** In four
+[full Arena pairs](evidence/retrospective-recheck-arena.csv) instructions
+fell 0.246% [0.245%, 0.247%] and L2 fills fell 2.54% [1.60%, 3.46%].
+Every pair used less CPU. CPU time fell **9.44 ± 3.96 s**. The task
+clock decomposition attributed 1.72 ± 0.01 CPU-s to fewer instructions
+and 7.84 ± 4.31 CPU-s to lower cost per instruction within exports.
+This leaves the cause of the lower cost open.
+
+Elapsed time went from 97.41 to 94.83 s, **−2.58 ± 5.40 s**. Peak RSS
+changed −0.07 ± 0.62 GiB. Neither effect is clear. I added BA, AB after
+seeing AB, BA. The first two differences were +0.06 and −7.10 s, the
+next two +0.01 and −3.29 s. Other host work changed −13.27 ± 37.22
+CPU-s. Diagnostics ran between the two measurements in pair three,
+leaving an eleven-minute gap. Omitting it as a sensitivity check gives
+−10.23 ± 5.88 CPU-s and −3.44 ± 8.89 s elapsed. Keep both observations
+in the primary estimate and run long diagnostics between complete pairs.
+
+**Why Mathlib differed.** Managed peaks fell on ten exports, rose on
+Mathlib and held on the other 267. The [worker replay](evidence/value-graph-inline-retention.csv)
+reconciles Mathlib's managed peak with the coordinator and eight worker
+peaks. Between A and B, equality maps at those peaks shrank by 102.66 MiB.
+Workers 0 and 1 crossed 4,194,304 rows before releasing their graphs.
+Each doubled its node allocation from 128 to 256 MiB. Including all
+components, Mathlib added **172.24 MiB**.
+
+C kept B's layout and replayed A's twelve graph discards on just those
+two workers. Six required an override. Both doublings disappeared,
+bringing the peak **34.78 MiB below A**. The other six workers matched B.
+The two replayed workers matched A's row counts at every discard but
+charged 143,612 fewer work units between them. Across all workers, C
+charged 15.34 million more units than B. Restoring the lifetimes did
+not restore all lookup behavior. Use this replay to explain the peak.
+It uses hindsight and carries no timing estimate.
+
 ## Next experiments, in order
 
 **Choose an idea large enough to matter.** Use the [latest direct
@@ -1898,9 +1951,10 @@ precomputed input-specific proof results.
 
 * **[New Arena runs](evidence/retrospective-recheck-arena.csv).** A uses
   the graph through `3388f6c`. 1365B, 1379B and both arms from 1380
-  onward use three foreground slots. Only 1377B changes the checker.
-  Only 1380B changes the worker count and ten exports' charges. Each
-  run returned the same 162 acceptances and 116 rejections as the
+  onward use three foreground slots. 1377B and 1397B change the checker.
+  1380B changes the worker count on ten exports, affecting their charges.
+  1397B changes eleven managed peaks and four work totals. Each run
+  returned the same 162 acceptances and 116 rejections as the
   optimized graph control. All events reported 100% coverage.
   `mathlib_start_s` estimates when the process reached eight
   threads, as [above](#what-would-a-minute-require). The longest bracket
@@ -1909,7 +1963,7 @@ precomputed input-specific proof results.
   thread sampler. Missing values are blank.
 * **[New checks on Std and CSLib](evidence/retrospective-recheck.csv).**
   Each row compares one arm with A in its own group. The order lists
-  all arms. Both arms use native O2 except in 1377, where both use
+  all arms. Builds use native O2 except in 1377 and 1397, which use
   native O3, synthetic PGO and fat LTO. The peak percentage uses the
   process high-water mark (`ru_maxrss`). The last two columns measure
   changes in the checker's work charge and peak managed bytes.
