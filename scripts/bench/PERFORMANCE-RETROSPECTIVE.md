@@ -191,6 +191,46 @@ These intervals describe a search with shared controls, many tests and
 [selection effects](#how-much-depends-on-choosing-the-best-result-after-the-search).
 Confirm a result selected this way on fresh blocks.
 
+### Which part of an elapsed change came from the checker?
+
+Two schedules filled more of the machine. One finished later. Across
+the first 92 comparisons the largest absolute term in the mean change
+was checker CPU in 30, other busy CPU in 57 and the remaining capacity
+in five. Only **six** changes in average other busy CPUs had a nominal
+95% interval excluding zero. This ranking describes the observations.
+It cannot establish that other programs caused 57 results.
+
+| Trial, four pairs each | Elapsed | Checker | Other | Remaining | Other busy CPUs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 171B, fill idle slots | +3.08 ± 2.11 | +1.55 ± 1.11 | +4.22 ± 2.22 | −2.68 ± 1.20 | +0.25 ± 0.13 |
+| 1365B, third reader | −5.86 ± 5.16 | +1.09 ± 0.77 | −1.87 ± 4.24 | −5.08 ± 0.85 | −0.13 ± 0.33 |
+| 1350B, integrated evaluator | −19.84 ± 8.65 | −21.34 ± 1.71 | +0.31 ± 7.43 | +1.19 ± 0.45 | +0.10 ± 0.50 |
+
+Run `python3 -B scripts/bench/retrospective.py --balance` for every
+trial. The first four numbers are seconds, candidate minus control.
+Divide checker CPU and other busy CPU by eight. Subtract both from
+elapsed **within each run** to get the remaining capacity. Take paired
+differences before estimating Student intervals. The means add up to
+rounding. The interval widths need not add. The final column divides
+other CPU by each run's elapsed time before differencing.
+
+Both schedules consumed more checker CPU. For 1365B the fall in
+remaining capacity outweighed that cost, consistent with the
+[separate idle ticks](#what-did-a-third-reader-change). For 171B other
+busy CPU alone exceeded the slowdown by point estimate. For 1350B the
+checker saved more time than the final elapsed gain despite leaving
+more capacity unused. Use the CPU result to choose between reducing
+proof work and finding ready tasks. Use a timeline to distinguish
+competition from waiting for a dependency. Never subtract other busy
+time to predict an uncontended result.
+
+The archives use Linux host CPU ticks bracketing each check, less
+child CPU time. The outside sampling window can include small amounts
+of runner activity. The [28 replay observations](evidence/retrospective-replay.csv)
+recover that field from the original reports matched by image, block,
+arm, elapsed time, CPU time and instructions. The four overlapping
+1214 observations agree with the earlier archive and count once.
+
 ### How did each decision fare?
 
 **I spent 7 h 7 min of the 17 h 22 min of full checks on reuse and

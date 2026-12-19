@@ -39,6 +39,15 @@ def label(labels, name):
     return labels[name]
 
 
+def other_cpu(row):
+    # Archives use different /proc/stat brackets around checker rusage.
+    # Keep both sides of a contrast on the same measurement convention.
+    for field in ("other_cpu_s", "other_busy_s", "other_s"):
+        if row.get(field) not in (None, ""):
+            return float(row[field])
+    return None
+
+
 def experiments():
     axes = {row["experiment"]: row["axis"]
             for source in ("retrospective-effects", "retrospective-later")
@@ -57,7 +66,8 @@ def experiments():
             # across groups. The two later tables both include group 1214.
             key = row.get("run") or (group, block, arm)
             # Instructions and RSS are used only as ratios within a group.
-            observation = dict(key=key, wall=float(row["wall_s"]), cpu=float(row["cpu_s"]),
+            observation = dict(key=key, other=other_cpu(row),
+                               wall=float(row["wall_s"]), cpu=float(row["cpu_s"]),
                                ins=row.get("ins_g", row.get("instructions", row.get("ins"))),
                                peak=row.get("peak_gib", row.get("peak_rss_kib", row.get("peak_kib"))))
             if groups[group][block].setdefault(arm, observation) != observation:
@@ -100,7 +110,8 @@ def followup_pairs(rows):
             if images.setdefault(name, ids) != ids:
                 raise ValueError(f"mixed executable pairs for {name}")
             pairs[name].append(tuple(
-                dict(key=(*key, x["arm"]), wall=float(x["wall_s"]), cpu=float(x["cpu_s"]),
+                dict(key=(*key, x["arm"]), other=other_cpu(x),
+                     wall=float(x["wall_s"]), cpu=float(x["cpu_s"]),
                      ins=float(x["ins"]), peak=float(x["peak_kib"]))
                 for x in (control, row)))
     if any(len(p) < 2 for p in pairs.values()):
@@ -343,16 +354,61 @@ def review(axes, pairs):
         yield result
 
 
+def balance(blocks):
+    """Account for the eight CPUs in this archive, retaining within-pair covariance."""
+    def parts(run):
+        wall = run["wall"]
+        work, other = run["cpu"], run["other"]
+        if other is None or not all(map(isfinite, (wall, work, other))) or wall <= 0:
+            raise ValueError("missing or invalid host measurement")
+        # A shorter observation alone can reduce other busy seconds.
+        # Report the average number of other busy CPUs separately.
+        return wall, work / 8, other / 8, wall - (work + other) / 8, other / wall
+
+    def changes(before, after):
+        return [y - x for x, y in zip(parts(before), parts(after))]
+
+    columns = zip(*(changes(a, b) for a, b in blocks))
+    return {name: summarize_change(values) for name, values in
+            zip(("wall", "checker", "other", "remaining", "other_cpus"), columns, strict=True)}
+
+
+def show_balance():
+    axes, pairs = complete_review()
+    print("Candidate minus control, paired means ± 95% CI on eight Intel CPUs")
+    print("Trial | Decision | Pairs | Wall s | Checker s | Other s | Remaining s | Other busy CPUs")
+    largest = Counter()
+    load_changes = 0
+    for name, blocks in pairs.items():
+        parts = balance(blocks)
+        terms = ("checker", "other", "remaining")
+        largest[max(terms, key=lambda k: abs(parts[k]["mean"]))] += 1
+        lo, hi = parts["other_cpus"]["mean_ci95"]
+        load_changes += lo > 0 or hi < 0
+        cells = []
+        for v in parts.values():
+            mean = v["mean"]
+            cells.append(f"{mean:+.3f} ± {v['mean_ci95'][1] - mean:.3f}")
+        print(name, axes[name], len(blocks), *cells, sep=" | ")
+    print("Largest absolute contribution by point estimate", dict(largest))
+    print("Other busy CPUs changed with a 95% interval excluding zero", load_changes, "of", len(pairs))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--all", action="store_true", help="account for both review periods together")
     mode.add_argument("--followups", action="store_true", help="review the Arena trials after the first 500")
     mode.add_argument("--builds", action="store_true", help="compare quick and optimized builds on matched proofs")
+    mode.add_argument("--balance", action="store_true",
+                      help="split elapsed changes into checker CPU, other CPU and remaining capacity")
     mode.add_argument("--budget", type=float, metavar="SPEEDUP",
                       help="test a Mathlib speedup against CPU and launch constraints")
     mode.add_argument("--find", nargs="+", help="match all terms in named Arena comparisons and smaller tests")
     args = parser.parse_args()
+    if args.balance:
+        show_balance()
+        return
     if args.budget is not None:
         if not isfinite(args.budget) or args.budget < 1:
             parser.error("--budget needs a finite speedup of at least one")

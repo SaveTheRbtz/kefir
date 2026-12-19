@@ -35,6 +35,15 @@ assumptions. The last column takes the larger bound **within each run**.
 Even a value below 60 leaves contention and the actual last finisher to
 test. See [the measured example](PERFORMANCE-RETROSPECTIVE.md#could-mathlib-alone-get-us-to-a-minute).
 
+Check a suspected scheduling win with
+`python3 -B scripts/bench/retrospective.py --balance`. Compare checker
+CPU, other busy CPU and remaining capacity in the same pairs. A faster
+finish can reduce other busy seconds simply by shortening the window.
+Check the other busy **CPUs** column too. If the elapsed result rests
+on a shift in host activity, keep the pair and repeat in reverse order.
+Before changing the queue, locate the missing runnable work in Proofiler.
+See [two scheduling changes with opposite results](PERFORMANCE-RETROSPECTIVE.md#which-part-of-an-elapsed-change-came-from-the-checker).
+
 Before the next build, name the quantity that should move. For work
 elimination, price the removable instructions at the current CPU rate.
 On the [three-reader graph](PERFORMANCE-RETROSPECTIVE.md#were-the-instruction-savings-large-enough),

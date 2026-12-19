@@ -1,10 +1,32 @@
 import unittest
 
-from retrospective import (at_control_rate, build_transfer, complete_review, deadline, experiments,
+from retrospective import (at_control_rate, balance, build_transfer, complete_review, deadline, experiments,
                            followup_pairs, followups, matches, review)
 
 
 class RetrospectiveTests(unittest.TestCase):
+    def test_shorter_checks_can_observe_less_other_work_at_the_same_load(self):
+        a = dict(wall=10, cpu=60, other=10)
+        b = dict(wall=8, cpu=52, other=8)
+        parts = balance([(a, b), (a, b)])
+        self.assertEqual(parts["wall"]["mean"], -2)
+        self.assertEqual(parts["checker"]["mean"], -1)
+        self.assertEqual(parts["other"]["mean"], -0.25)
+        self.assertEqual(parts["remaining"]["mean"], -0.75)
+        self.assertEqual(parts["other_cpus"]["mean_ci95"], [0, 0])
+        with self.assertRaisesRegex(ValueError, "host measurement"):
+            balance([(a, dict(b, other=None))])
+
+    def test_unused_capacity_is_computed_within_each_run(self):
+        a = dict(wall=10, cpu=60, other=10)
+        parts = balance([(a, dict(a, cpu=64, other=6)), (a, dict(a, cpu=56, other=14))])
+        self.assertGreater(parts["checker"]["mean_ci95"][1], 0)
+        self.assertEqual(parts["remaining"]["mean_ci95"], [0, 0])
+        for blocks in complete_review()[1].values():
+            result = balance(blocks)
+            self.assertAlmostEqual(result["wall"]["mean"], sum(
+                result[k]["mean"] for k in ("checker", "other", "remaining")))
+
     def test_speeding_up_the_last_phase_relaxes_both_bounds_once(self):
         # Removing 160 CPU-s leaves 20 CPU-s to find elsewhere. At second
         # 48 there also isn't time to run the remaining 160 CPU-s on 8 CPUs.
