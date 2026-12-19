@@ -12,7 +12,13 @@ the proposed mechanism works. Use the suite to decide what to ship.
 1. **Set the budget from the current executable.** Measure fresh whole-suite
    service and the last large proof's release time. Compute both limits
    before choosing a project. Use one exclusive cost per sample, including
-   failed attempts. Do not add savings from overlapping stacks.
+   failed attempts. Do not add savings from overlapping stacks. State how
+   much of the gap this project must close to justify its cost. Use
+   [`variation.py --target`](README.md#timing-variation) to compare the
+   saving with that requirement inside each pair. An interval can cross
+   zero improvement and still [rule out a large enough saving](PERFORMANCE-RETROSPECTIVE.md#was-the-gain-large-enough).
+   If it does, keep cheap wins and stop refining that mechanism as the
+   main route to a minute. Revisit it if a new design changes its reach.
 2. **Change one decision.** Specify which obligation disappears, moves or
    becomes cheaper. Predict the next consumer's requests, the live memory
    peak and the finish. Name a rival explanation and a control that can

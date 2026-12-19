@@ -5,7 +5,7 @@ import argparse
 from collections import Counter
 from hashlib import sha256
 import json
-from math import expm1, log, sqrt
+from math import expm1, isfinite, log, sqrt
 from pathlib import Path
 from statistics import fmean, stdev
 import sys
@@ -222,6 +222,16 @@ def elapsed_components(blocks, pools):
                 elapsed_minus_cpu_floor=summarize_seconds(gap))
 
 
+def target_margin(observations, seconds, fraction):
+    """Seconds saved beyond a requested share of the baseline's gap.
+
+    Both the saving and the required improvement contain the same baseline.
+    Form their difference per block. At fraction one the baseline cancels.
+    """
+    return absolute_estimate([((1 - fraction) * a + fraction * seconds - b,)
+                              for a, b in observations])
+
+
 def case_reversals(blocks):
     """Find single-export omissions that reverse a paired total's direction."""
     def changes_for(event):
@@ -280,7 +290,7 @@ def selected_work(blocks, by_case, names, statistic):
                 })
 
 
-def summarize(blocks, *, repeated=False, crossed=False, selected_cases=()):
+def summarize(blocks, *, repeated=False, crossed=False, selected_cases=(), target=None):
     if repeated and crossed:
         raise ValueError("choose one measurement design")
     if repeated:
@@ -291,6 +301,12 @@ def summarize(blocks, *, repeated=False, crossed=False, selected_cases=()):
         width, statistic = 2, estimate
     if not blocks or any(len(block) != width for block in blocks):
         raise ValueError(f"each block must contain {width} run(s)")
+    if target is not None:
+        if width != 2:
+            raise ValueError("a target margin requires paired runs")
+        seconds, fraction = target
+        if not (isfinite(seconds) and seconds > 0 and 0 < fraction <= 1):
+            raise ValueError("use a positive finite target in seconds and a gap share in (0, 1]")
     seen = set()
     for block in blocks:
         for run in block:
@@ -337,6 +353,14 @@ def summarize(blocks, *, repeated=False, crossed=False, selected_cases=()):
     }
     if width == 2 and (parts := elapsed_components(blocks, pools)) is not None:
         suite["elapsed_change_seconds"] = parts
+    if target is not None:
+        margin = dict(target_seconds=seconds, gap_share=fraction)
+        margin["elapsed_seconds"] = target_margin(
+            [(a["elapsed_seconds"], b["elapsed_seconds"]) for a, b in blocks], seconds, fraction)
+        floor = "cpu_service_floor_seconds"
+        if floor in suite["process_pool"] and configurations[0]["cpus"] == configurations[1]["cpus"]:
+            margin[floor] = target_margin([(a[floor], b[floor]) for a, b in pools], seconds, fraction)
+        suite["target_margin"] = margin
     system = first.get("system_counters", {})
     if any(row.get("system_counters", {}).keys() != system.keys()
            for block in blocks for row in block):
@@ -395,6 +419,8 @@ def main():
     parser.add_argument("--arm", default="candidate", help="run to compare with the reference in each batch")
     parser.add_argument("--case", action="append", default=[], metavar="NAME",
                         help="compare these exports and the remaining cases separately within each run")
+    parser.add_argument("--target", nargs=2, type=float, metavar=("SECONDS", "GAP_SHARE"),
+                        help="paired seconds saved beyond this fraction of the gap to the target")
     parser.add_argument("--output", type=Path, help="include all per-case estimates in this JSON file")
     args = parser.parse_args()
     repeated = bool(args.run or args.repeat_arm)
@@ -440,7 +466,8 @@ def main():
             if key in identified_by_payload and not (identified and identified_by_payload[key]):
                 raise ValueError("a run appears more than once in this comparison")
             identified_by_payload[key] = identified
-    summary = summarize(blocks, repeated=repeated, crossed=crossed, selected_cases=args.case)
+    summary = summarize(blocks, repeated=repeated, crossed=crossed, selected_cases=args.case,
+                        target=args.target)
     if args.output:
         args.output.write_text(json.dumps(summary, indent=2) + "\n")
     print(json.dumps({k: v for k, v in summary.items() if k != "by_case"}, indent=2))

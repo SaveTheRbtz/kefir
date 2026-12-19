@@ -278,6 +278,22 @@ An empty list means no reversal. A missing event means the per-export
 counts could not be reconciled with the suite. This is a sensitivity check.
 Keep all exports in the result and use `--case` to inspect both intervals.
 
+To test whether a change closes a meaningful part of the gap, choose the
+target and fraction **before** measuring. For example, to ask for a quarter
+of the distance from the baseline to 60 seconds, run
+
+```sh
+python3 scripts/bench/variation.py --batch target/paired.json --target 60 0.25
+```
+
+`suite.target_margin` reports seconds ahead of that mark. At 100 s baseline
+the mark is 90 s, so 88 s gives +2 s. A wholly negative interval means the
+candidate fell short, even if it got faster. The mark interpolates between
+the two times, so use a fraction of 1 to check the absolute target when
+the baseline already meets it. With the same recorded CPU mask and child
+CPU time in both arms, the report also tests the CPU service floor at
+full occupancy. The elapsed result determines whether the goal was met.
+
 Three full runs of the same eight-worker PGO checker at `5b3eac3`
 used two concurrent processes on CPUs 0–7 with tuned mimalloc. The
 following values are means ± sample standard deviations across those runs.

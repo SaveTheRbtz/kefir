@@ -21,6 +21,35 @@ def run(seconds, count=100, sha="build"):
 
 
 class VariationTests(unittest.TestCase):
+    def test_target_margin_keeps_the_baseline_in_its_block(self):
+        # Each pair beats the halfway point by 2 s despite variable load.
+        blocks = [[dict(run(t), cpus="0,2", child_cpu_seconds=2 * (t - 5)) for t in times]
+                  for times in [(100, 78), (120, 88), (110, 83)]]
+        margin = summarize(blocks, target=(60, .5))["suite"]["target_margin"]
+        self.assertEqual(margin["elapsed_seconds"]["mean_ci95"], [2, 2])
+        self.assertEqual(margin["cpu_service_floor_seconds"]["mean_ci95"], [4.5, 4.5])
+        # Different CPU grants have no common service floor.
+        for a, b in blocks:
+            b["cpus"] = "0,1,2"
+        margin = summarize(blocks, target=(60, 1))["suite"]["target_margin"]
+        self.assertNotIn("cpu_service_floor_seconds", margin)
+        self.assertEqual(margin["elapsed_seconds"]["mean"], -23)
+
+    def test_target_margin_needs_valid_inputs_and_repeats_for_an_interval(self):
+        blocks = [[run(50), run(60)]]
+        self.assertNotIn("target_margin", summarize(blocks)["suite"])
+        margin = summarize(blocks, target=(60, .5))["suite"]["target_margin"]
+        self.assertEqual(margin["elapsed_seconds"]["mean"], -5)
+        self.assertIsNone(margin["elapsed_seconds"]["mean_ci95"])
+        self.assertNotIn("cpu_service_floor_seconds", margin)
+        for target in [(0, .5), (float("inf"), .5), (60, 0), (60, 2), (60, float("nan"))]:
+            with self.subTest(target=target), self.assertRaisesRegex(ValueError, "positive finite"):
+                summarize(blocks, target=target)
+        with self.assertRaisesRegex(ValueError, "paired"):
+            summarize([[run(50)]], repeated=True, target=(60, 1))
+        with self.assertRaisesRegex(ValueError, "paired"):
+            summarize([blocks[0] * 2], crossed=True, target=(60, 1))
+
     def test_crossed_changes_keep_the_block_covariance(self):
         # The isolated effect varies by 18 s, the interaction is constant.
         blocks = [[run(t, 100 + 2*t, k) for k, t in zip("abcd", times)]

@@ -26,6 +26,7 @@ least **218.55 ± 3.47 CPU-seconds** to reach a minute.
 · [Follow-up experiments](#what-happened-when-we-tried-the-next-designs)
 · [A controlled replay of a memory regression](#did-the-smaller-table-cause-the-higher-peak)
 · [How one proof can reverse a result](#can-one-proof-reverse-the-conclusion)
+· [Which changes could close a meaningful part of the gap](#was-the-gain-large-enough)
 · [Which early signals repeated](#which-early-signals-deserve-a-closer-look)
 · [Reusing whole application trees](#did-sharing-a-whole-application-tree-pay)
 · [Starting proof workers earlier](#does-starting-earlier-explain-the-reduction-in-memory)
@@ -481,6 +482,49 @@ For an unresolved wall result, test the strongest rival explanation or
 confirm a meaningful batch. Repeating every marginal change is costly.
 Of 156 commits in the window, 111 touched the root README. Keep Windows
 tracking in background batches and reserve foreground work for the checker.
+
+### Was the gain large enough?
+
+**Of the 56 elapsed comparisons whose intervals crossed zero, 50 still
+fell short of closing a quarter of the gap to a minute.** A noisy estimate
+can settle a design decision. The converse matters too. The only clear
+elapsed win, conditional placement (504B), saved 2.68 ± 1.05 s but fell
+3.91 ± 1.22 s short of closing even a tenth of its baseline gap.
+
+I tested two scales on [all 60 comparisons](evidence/retrospective-runs.csv).
+These are retrospective examples. Choose the required fraction for a new
+project from its cost and the work it can reach before seeing results.
+
+| Required share of each baseline's gap | Cleared | Uncertain | Fell short | Fell short after adjustment |
+| --- | ---: | ---: | ---: | ---: |
+| Elapsed, 10% | 0 | 26 | 34 | 1 |
+| Elapsed, 25% | 0 | 6 | 54 | 7 |
+| CPU service floor, 10% | 1 | 6 | 53 | 13 |
+| CPU service floor, 25% | 0 | 3 | 57 | 41 |
+
+In each block use elapsed time or checker CPU seconds divided by eight.
+For baseline A, candidate B and fraction f, the margin in seconds is
+`(1 − f) × A + f × 60 − B`. Estimate the mean and 95% Student interval
+across blocks. A positive margin beats the requirement. Computing it per
+pair preserves the shared baseline in the saving and the required gain.
+The first three columns use nominal intervals. The final column widens
+them using Bonferroni across all 240 comparisons in this table. No change
+cleared its requirement after that adjustment. The trials share controls
+and were selected during development. These counts describe this search.
+
+Only the whole-proof graph (1041B) cleared the 10% service requirement
+on its own, by **49.19 ± 21.86 CPU-s**. At 25% the service margin was
+**−7.87 ± 22.21 CPU-s**. Among the 52 comparisons with at least four
+pairs, it was the only one whose nominal intervals still allowed a
+quarter of the gap on both measures. It also raised peak memory. That
+combination justifies a new evaluator experiment with a memory control.
+It gives no reason to switch defaults yet.
+
+For the later one-way sharing change (1181B), the [four fresh pairs](evidence/value-graph-trials.csv)
+showed a useful 12.12 ± 8.19 CPU-s saving. Its elapsed margin for a
+quarter of the gap was **−7.77 ± 4.17 s**. Keep the simple change and
+move the main search to eliminating whole traversals. Avoid spending
+more full runs on small variants solely to resolve their elapsed sign.
 
 ### How much depends on choosing the best result after the search?
 
