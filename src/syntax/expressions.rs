@@ -1390,6 +1390,83 @@ impl Expressions {
         }
     }
 
+    /// Fast streaming admission for canonical consecutive application rows.
+    /// Physical slots are checked here as well as the decoder's ID frontier.
+    /// A refusal leaves syntax and work charges untouched. This path never
+    /// allocates, so a single scratch reservation may span several rows.
+    #[inline(always)]
+    pub(crate) fn append_resident_app(
+        &mut self,
+        slot: u32,
+        function: u32,
+        argument: u32,
+        budget: &mut Budget,
+    ) -> bool {
+        let index = slot as usize;
+        if self.renumber.is_some()
+            || index != self.nodes.len()
+            || function >= slot
+            || argument >= slot
+            || slot == u32::MAX
+            || !nodes::has_room(&self.nodes, index + 1)
+            || !budget.has_work_headroom(1)
+        {
+            return false;
+        }
+        // Refill prepaid a bounded recognition pass, including the child
+        // probes for eligibility. Require the full append allowance before
+        // either probe. Failed eligibility performs no mutation.
+        let x = self.nodes[function as usize];
+        let y = self.nodes[argument as usize];
+        let depth = x.stored_depth().max(y.stored_depth());
+        let first = index.is_multiple_of(OPERAND_BLOCK);
+        if depth >= RANGE_ONLY_DEPTH - 1
+            || (first
+                && (self.extra_bases.len() == self.extra_bases.capacity()
+                    || self.extra_operands.len() > u32::MAX as usize))
+        {
+            return false;
+        }
+        // No other charge can intervene before the append. If the allowance
+        // was insufficient, ordinary publication owns the precise failure.
+        if budget.charge_work(1).is_err() {
+            return false;
+        }
+        let (a, b) = (ExprId(function), ExprId(argument));
+        self.note_edge(a, x, APP_OPERATOR);
+        self.note_edge(b, y, APP_ARGUMENT);
+        if first {
+            self.extra_bases.push(self.extra_operands.len() as u32);
+        }
+        self.push_masked_app(a, b, x, y, depth);
+        true
+    }
+
+    // Both callers have charged this row, established capacity, published
+    // any directory entry, and excluded range or overflowing depth codes.
+    #[inline(always)]
+    fn push_masked_app(
+        &mut self,
+        a: ExprId,
+        b: ExprId,
+        x: StoredExpression,
+        y: StoredExpression,
+        depth: u32,
+    ) {
+        let descriptor = Descriptor::new(
+            3,
+            BinderInfo::Default,
+            depth + 1,
+            x.flags() | y.flags(),
+            [a.0, b.0, 0],
+        );
+        self.nodes.push(StoredExpression {
+            header: descriptor.header | x.neutral_application_bits(y),
+            fields: [a.0, b.0],
+            loose: x.loose | y.loose,
+        });
+    }
+
     #[cfg_attr(not(debug_assertions), inline(always))]
     fn append_app<const EXPORT: bool>(
         &mut self,
@@ -1414,18 +1491,7 @@ impl Expressions {
             && slot < u32::MAX as usize
             && nodes::has_room(&self.nodes, slot + 1)
         {
-            let descriptor = Descriptor::new(
-                3,
-                BinderInfo::Default,
-                depth + 1,
-                x.flags() | y.flags(),
-                [a.0, b.0, 0],
-            );
-            self.nodes.push(StoredExpression {
-                header: descriptor.header | x.neutral_application_bits(y),
-                fields: [a.0, b.0],
-                loose: x.loose | y.loose,
-            });
+            self.push_masked_app(a, b, x, y, depth);
             return Ok(ExprId(slot as u32));
         }
         let depth = x

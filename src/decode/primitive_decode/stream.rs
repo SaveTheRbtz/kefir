@@ -138,6 +138,33 @@ impl<'r, 'd, R: Read, E: Copy> Stream<'r, 'd, R, E> {
         loop {
             let window = self.framer.window();
             let published = if let Some((take, app)) = self.decoder.dense_app(window) {
+                let (bytes, count) = self
+                    .decoder
+                    .publish_resident_apps(
+                        window,
+                        self.framer.resident_line_bytes(),
+                        (take, app),
+                        &mut self.body_scratch,
+                        b,
+                    )
+                    .map_err(|failure| {
+                        self.decoder.failure = Some(failure);
+                        Failure::Record {
+                            failure,
+                            repeated_metadata: false,
+                        }
+                    })?;
+                if count != 0 {
+                    self.framer.admit_run(bytes, b).map_err(Failure::Framing)?;
+                    self.decoded_records =
+                        self.decoded_records
+                            .checked_add(count)
+                            .ok_or(Failure::Framing(FrameError::Resource(
+                                ResourceError::Counter,
+                            )))?;
+                    b.decoded_records(self.decoded_records);
+                    continue;
+                }
                 let line = self.framer.admit_line(take, b).map_err(Failure::Framing)?;
                 self.decoder
                     .publish_dense_app(app, line, &mut self.body_scratch, b)
@@ -241,5 +268,180 @@ impl<'r, 'd, R: Read, E: Copy> Stream<'r, 'd, R, E> {
         let d = self.body_scratch.retire(b);
         let e = self.header.map_or(Ok(()), |header| header.retire(b));
         a.and(c).and(d).and(e)
+    }
+}
+
+#[cfg(test)]
+mod run_tests {
+    use super::*;
+    use crate::resource::{Progress, Snapshot, profile};
+    use std::fmt::Write;
+
+    const PREFIX: &str = concat!(
+        r#"{"meta":{"exporter":{"name":"lean4export","version":"3.1.0"},"format":{"version":"3.1.0"},"lean":{"githash":"0000000000000000000000000000000000000000","version":"4.36.0"}}}"#,
+        "\n",
+        r#"{"bvar":0,"ie":0}"#,
+        "\n"
+    );
+
+    fn generate(last: usize) -> String {
+        let mut input = PREFIX.to_owned();
+        for i in 1..=last {
+            // The previous expression can be both operands. A physical
+            // publication, not just advancing the dense ID, is required.
+            writeln!(
+                input,
+                r#"{{"app":{{"arg":{},"fn":{}}},"ie":{i}}}"#,
+                i - 1,
+                i - 1
+            )
+            .unwrap();
+        }
+        input
+    }
+
+    #[cfg(not(feature = "introspection"))]
+    #[test]
+    fn resident_runs_stop_before_growth_and_a_forward_reference() {
+        let mut b = Budget::new();
+        let mut d = Decoder::new(&mut b).unwrap();
+        let mut input = generate(10);
+        input.push_str("{\"app\":{\"arg\":11,\"fn\":9},\"ie\":11}\n");
+        let mut reader = input.as_bytes();
+        let mut s = Stream::<_, ()>::new(&mut reader, &mut d, &mut b).unwrap();
+        assert_eq!(s.next(&mut b, |_, _, _| Ok(())), Ok(Next::Header));
+        assert_eq!(s.next(&mut b, |_, _, _| Ok(())), Ok(Next::Item(())));
+        let bytes = s.framer.window();
+        let first = s.decoder.dense_app(bytes).unwrap();
+        let (used, count) = s
+            .decoder
+            .publish_resident_apps(
+                bytes,
+                s.framer.resident_line_bytes(),
+                first,
+                &mut s.body_scratch,
+                &mut b,
+            )
+            .unwrap();
+        // A first append reserves eight small rows. Row 8 needs growth.
+        assert_eq!((used, count), (generate(7).len() - PREFIX.len(), 7));
+        assert!(s.decoder.expression_ids.next_dense(8));
+        assert_eq!(s.decoder.expressions.len(), 8);
+        s.framer.admit_run(used, &mut b).unwrap();
+        let (take, row) = s.decoder.dense_app(s.framer.window()).unwrap();
+        let line = s.framer.admit_line(take, &mut b).unwrap();
+        s.decoder
+            .publish_dense_app(row, line, &mut s.body_scratch, &mut b)
+            .unwrap();
+
+        // A syntactically valid line with a forward reference must be
+        // left for the precise record parser, including its failure code.
+        let bytes = s.framer.window();
+        let first = s.decoder.dense_app(bytes).unwrap();
+        let (used, count) = s
+            .decoder
+            .publish_resident_apps(
+                bytes,
+                s.framer.resident_line_bytes(),
+                first,
+                &mut s.body_scratch,
+                &mut b,
+            )
+            .unwrap();
+        assert_eq!((used, count), (generate(10).len() - generate(8).len(), 2));
+        assert!(s.decoder.expression_ids.next_dense(11));
+    }
+
+    #[derive(Clone, Copy)]
+    enum Limit {
+        None,
+        Work,
+        Storage,
+        Scratch,
+    }
+
+    fn decode(
+        input: &str,
+        limit: Limit,
+        runs: bool,
+    ) -> (Progress, Snapshot, usize, Option<Failure<()>>) {
+        let mut reader = input.as_bytes();
+        let mut b = Budget::new();
+        let mut d = Decoder::new(&mut b).unwrap();
+        let mut s = Stream::<_, ()>::new(&mut reader, &mut d, &mut b).unwrap();
+        assert_eq!(s.next(&mut b, |_, _, _| Ok(())), Ok(Next::Header));
+        assert_eq!(s.next(&mut b, |_, _, _| Ok(())), Ok(Next::Item(())));
+        if matches!(limit, Limit::Scratch) {
+            // Grow at row 8. Row 9 fits but row 10 needs another digit,
+            // so scratch must fail within a run, before any new node growth.
+            for _ in 1..=8 {
+                assert_eq!(s.next(&mut b, |_, _, _| Ok(())), Ok(Next::Item(())));
+            }
+        }
+        let used = b.snapshot();
+        match limit {
+            Limit::None => (),
+            Limit::Work => b
+                .charge_work(profile::WORK_CHARGED - used.work_charged - 3)
+                .unwrap(),
+            Limit::Storage | Limit::Scratch => {
+                let n = generate(1).len() - PREFIX.len() - 1;
+                b.reserve(profile::MANAGED_LIVE_BYTES - used.live_capacity_bytes - 256 * n as u64)
+                    .unwrap();
+            }
+        }
+        let failure = loop {
+            let next = if runs {
+                s.next_ignoring_syntax(&mut b, |_, _, _| Ok(()))
+            } else {
+                s.next(&mut b, |_, _, _| Ok(()))
+            };
+            match next {
+                Ok(Next::End) => break None,
+                Err(error) => break Some(error),
+                _ => (),
+            }
+        };
+        assert_eq!(s.decoded_records(), b.progress().records);
+        assert_eq!(s.admitted_bytes(), b.progress().input_bytes);
+        (
+            b.progress(),
+            b.snapshot(),
+            s.decoder.expressions.len(),
+            failure,
+        )
+    }
+
+    #[test]
+    fn resident_and_scalar_readers_agree_on_progress_charges_and_failures() {
+        let input = generate(2200); // crosses a physical read boundary
+        for limit in [Limit::None, Limit::Work, Limit::Storage, Limit::Scratch] {
+            let expected = decode(&input, limit, false);
+            if matches!(limit, Limit::Scratch) {
+                assert_eq!(expected.2, 10);
+            }
+            assert_eq!(decode(&input, limit, true), expected);
+            assert_eq!(expected.3.is_some(), !matches!(limit, Limit::None));
+        }
+        for suffix in [
+            r#"{"app":{"arg":5,"fn":6},"ie":6}"#,
+            r#"{"app":{"arg":0,"fn":5},"ie":5}"#,
+            r#"{"app":{"arg":5,"fn":05},"ie":6}"#,
+            r#"{"app":{"arg":5,"fn":5},"ie":8}"#,
+            r#"{"app":{"arg":5,"fn":5},"ie":6}"#,
+        ] {
+            for end in [
+                "",
+                "\n",
+                "\r\n",
+                "\n{\"app\":{\"arg\":6,\"fn\":6},\"ie\":7}\n",
+            ] {
+                let input = generate(5) + suffix + end;
+                assert_eq!(
+                    decode(&input, Limit::None, true),
+                    decode(&input, Limit::None, false)
+                );
+            }
+        }
     }
 }

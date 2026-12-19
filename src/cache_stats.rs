@@ -19,6 +19,7 @@ macro_rules! caches {
     };
 }
 caches! {
+    DenseAppRuns => "resident_app_continuations", Probes;
     SourceProofs => "original_proof_frontiers", Probes;
     Normalized => "full_normalization", Limited;
     Templates => "ordinary_instantiations", Bytes;
