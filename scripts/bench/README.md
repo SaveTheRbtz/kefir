@@ -94,6 +94,11 @@ A miss means the attempt stopped. Both serial and parallel checks use the
 graph. A failed batch can add a serial replay for diagnostics.
 Use a separate build without `cache-stats` for timing.
 
+Look up `committed_producers` for repeated declaration checks. Since
+`9d396ee` this counter includes the judgments previously recorded in
+`completed_theorems`. The [index comparison](PERFORMANCE-TARGET.md#which-repeated-checks-could-we-delete)
+explains why the lookup count changed.
+
 Each named cache reports hits and misses. Compute its hit rate as
 `hits / (hits + misses)` when the denominator is positive. A zero denominator
 means this input made no eligible probes. Full-key caches count a hit only

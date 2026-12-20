@@ -1,6 +1,15 @@
 # What would get Intel Arena under one minute?
 
-**Intel Arena took 83.32 ± 0.70 s** after the compact proof fix (`2da6d19`).
+**Intel Arena took 85.28 ± 1.86 s** in six fresh checks after the
+[dead code audit](#which-repeated-checks-could-we-delete) (`9d396ee`).
+The same experiment measured 85.50 ± 2.64 s before the cleanup.
+We saved 672 million instructions per suite without a clear change
+in elapsed time.
+
+## How much work remains after the evaluator replacement?
+
+In the original comparison, Arena took 83.32 ± 0.70 s after the compact
+proof fix (`2da6d19`).
 At the measured CPU cost, even perfect scheduling on eight logical
 CPUs needs 78.55 ± 0.40 s. A minute requires saving at least
 **148.43 ± 3.20 CPU-s** (23.62 ± 0.39%) at that service rate.
@@ -244,6 +253,113 @@ supports targets without the native address reservation. The
 [emergency report buffer](../../src/report/report_storage.rs) can still
 publish a failure if preparation fails before any bytes escape. A
 partial write must never trigger a second report.
+
+### Which repeated checks could we delete?
+
+We found a second search for a definition body after inference. At
+the checked occurrence we already have the expression and its entire
+binder chain. Comparing them there removes the second search. The rule
+still checks every domain, including unused ones. In a one-thread Std
+diagnostic this raised successful body reuses from two to three.
+Removing reuse entirely raised Arena L2 fills by 1.10% [0.41, 1.78]
+and one-thread Std peak RSS by 3.95% [1.78, 6.16].
+
+The graph now takes the scoped request itself. It still verifies
+visibility and the worker's universe parameters. A constructor
+comparison has one caller that propagates every error. It can borrow
+the same normal forms directly and return whether equality needed
+normalization. A zero reduction height alone cannot answer that
+question.
+
+The second theorem index saw **zero hits in 1,104,405 lookups** on
+Arena. To test rare reuse, we appended 927 singleton theorems under
+fresh names to [five cases](evidence/root-checks-replay.csv) and ran
+each with one proof thread. The old index then supplied 25 hits.
+One index of committed declarations preserved all 875 combined hits
+on the extended inputs. The originals had 68. The replay compares
+`131f402` (A) with `9d396ee` (D). Only a successful installation
+makes an entry visible. A hash match still requires the
+same policy, declaration kind, expression roots and ordered parameters,
+and a singleton group for definitions.
+A [regression test](../../tests/proof_workers.rs) warms the index with a
+valid definition, then checks an invalid theorem with the same roots.
+
+In [two reference passes and one new pass](evidence/root-checks-cache.csv),
+all 278 exports kept the same 304 hits per suite, matched by input.
+The two old indexes missed 3,153,962 times between them. The single
+index missed 1,594,820 times, in part because one probe now replaces
+two. The producer index used to allocate 2 MiB each on Std, Mathlib
+and Cedar. Growing on the first full bucket took 32, 128 and 512
+bytes for 7, 16 and 54 entries, respectively. None of those three
+managed peaks changed. Across Arena, 25 fell by 163,808 to 425,856
+bytes and 253 were unchanged. Relative to `2da6d19`, charged work
+fell on 121 inputs and rose on three by at most 0.085%. Relative
+to the body change alone, it fell on 120 and rose on the same three.
+The counters come from separate diagnostic builds. The cache file
+compares `2da6d19` with `9d396ee`. Its middle work and memory columns
+record the body change.
+
+Zero hits can have other causes. The [negative checker](../../src/check/environment/kernel/negative.rs)
+also searches free values in reverse. The [comparison set](../../src/decode/primitive_decode/ordinary_session/inference/driver/head_cache/key.rs)
+bounds repeated visits to shared subterms. Arena never probed the
+ancestor table, yet the [deep Windows check](PERFORMANCE-PARALLEL.md#does-either-change-shorten-a-check)
+took 39.30 ± 1.16 s with it and 179.78 ± 1.71 s without it.
+
+We reran the dependency audit across the 232 remaining Rust files and
+the five build configurations above. Every file appeared in a compiler
+dependency list. Each retained change passed 2,044 differential checks.
+[Full Arena](evidence/root-checks-arena.csv) and [local controls](evidence/root-checks-local.csv)
+used four blocks per comparison with the Intel build settings above.
+The remove and body runs used AB, BA, BA, AB. Both started at `2da6d19`.
+The index run used ABDC, BCAD, CDBA, DACB. A is `131f402`. B, C
+and D add each subsequent edit in order. The table compares
+successive builds. All 32 suite runs matched 162 accepts and 116
+rejections. Intervals measure variation within each experiment.
+
+| Experiment and change | Seconds | Time change | Instruction change | Peak RSS change |
+| --- | ---: | ---: | ---: | ---: |
+| Remove reuse (rejected) | 87.46 ± 3.60 | +0.14% [−5.34, +5.93] | +0.0017% [+0.0013, +0.0022] | +0.65% [−8.21, +10.36] |
+| Check body in place (`131f402`) | 86.50 ± 5.13 | +0.80% [−4.86, +6.79] | +0.0028% [+0.0024, +0.0033] | +0.94% [−4.77, +7.00] |
+| Reuse scope (`699197a`) | 85.27 ± 3.41 | +1.44% [−2.07, +5.08] | −0.0037% [−0.0047, −0.0027] | +0.97% [−3.19, +5.31] |
+| Compare directly (`7a16a86`) | 85.45 ± 4.21 | +0.20% [−7.00, +7.95] | −0.0005% [−0.0017, +0.0006] | −1.10% [−4.83, +2.78] |
+| Merge indexes (`9d396ee`) | 84.92 ± 1.51 | −0.59% [−5.90, +5.01] | −0.0586% [−0.0599, −0.0574] | −0.56% [−4.73, +3.78] |
+
+The last three changes together cost 1.04% [0.09, 2.00] in elapsed
+time relative to the body change in these four blocks. Instructions
+fell 0.0629% [0.0618, 0.0639] and L2 fills rose 1.00% [0.32, 1.68].
+We [repeated the comparison](evidence/root-checks-repeat.csv) with
+`2da6d19` (A), `131f402` (B) and `9d396ee` (C) in all six orders.
+All 18 runs matched all 278 verdicts. The earlier slowdown did
+not reproduce. Relative to B, elapsed time changed by −0.75%
+[−4.39, +3.04] and L2 fills by +0.36% [−0.24, +0.96].
+
+| Full Arena, six blocks | Before (A) | After (C) | Paired change [95% CI] |
+| --- | ---: | ---: | ---: |
+| Wall time (s) | 85.50 ± 2.64 | 85.28 ± 1.86 | −0.24% [−5.13, +4.91] |
+| CPU time (s) | 633.79 ± 7.98 | 635.74 ± 6.64 | +0.31% [−1.81, +2.47] |
+| Instructions (billions) | 1120.2545 ± 0.0056 | 1119.5820 ± 0.0045 | −0.0600% [−0.0607, −0.0593] |
+| L2 fills (billions) | 24.96 ± 0.17 | 25.05 ± 0.04 | +0.38% [−0.42, +1.18] |
+| Peak RSS (GiB) | 9.07 ± 0.19 | 8.90 ± 0.17 | −1.97% [−4.54, +0.68] |
+| Median RSS (GiB) | 5.82 ± 0.12 | 5.84 ± 0.15 | +0.46% [−2.46, +3.47] |
+
+**Which cache misses increased?** The constructor comparison
+change alone raised L2 fills by 2.04% [1.12, 2.97] on Arena. In
+[separate runs](evidence/root-checks-misses.csv) with the same four
+builds and orders, L2 code read misses rose 10.92% [5.87, 16.20] on
+Std and 7.56% [6.42, 8.70] on `navier-stokes-euler`. The corresponding
+demand data miss changes were +1.00% [−0.19, +2.21] and +0.05%
+[−0.51, +0.62]. These counters cannot attribute the misses to a
+specific function. We discarded a multiplexed pass with 66% coverage
+and collected three events at 100% coverage.
+
+We then tried [sharing machine code](evidence/root-checks-code.csv)
+between original expressions and substitution templates. A is the
+final index build. B shares non-applications. C shares the builder,
+keeping a separate loop per argument origin. D shares both. Across
+the same four orders, D reduced `eval_new` from two symbols totaling
+54,295 bytes to one of 35,826 bytes. On Euler, L2 fills fell 3.44%
+[2.52, 4.35], but branch misses rose 4.08% [3.83, 4.34] and time
+rose 0.67% [0.09, 1.24]. We kept the specialized loops.
 
 ## What changed when the value graph became the default?
 
