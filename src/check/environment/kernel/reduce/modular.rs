@@ -1,32 +1,7 @@
+use super::powers::{Factor, PowerShape};
 use super::*;
 
-type Factor = (u32, u32);
-type Factors = (Factor, Option<Factor>);
-
 impl<'e, 'w> Kernel<'e, 'w, '_> {
-    fn modular_shape(&mut self, numerator: u32, lazy: bool) -> R<Option<Factors>> {
-        let Some((op, a, b, _)) = self.arithmetic_application(numerator, false, lazy)? else {
-            return Ok(None);
-        };
-        match op {
-            Operation::Pow => Ok(Some(((a, b), None))),
-            Operation::Mul => {
-                let Some((Operation::Pow, base, exponent, _)) =
-                    self.arithmetic_application(a, false, lazy)?
-                else {
-                    return Ok(None);
-                };
-                let Some((Operation::Pow, other, power, _)) =
-                    self.arithmetic_application(b, false, lazy)?
-                else {
-                    return Ok(None);
-                };
-                Ok(Some(((base, exponent), Some((other, power)))))
-            }
-            _ => Ok(None),
-        }
-    }
-
     // Values already carried by the literal store can come from an evictable
     // recipe. The ordinary path materializes those; here we borrow immutable
     // decimal literals or stack-format a machine word after all graph queries.
@@ -60,11 +35,11 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         // Its ordinary reduction supplies the head we need. Starting a fresh
         // optional search at every nested remainder repeats that ancestry.
         self.probing_modular_shape = true;
-        let shapes = self.modular_shape(numerator, lazy);
+        let shapes = self.power_shape(numerator, false, lazy);
         self.probing_modular_shape = false;
         self.restore_bounds(saved);
         self.binders.truncate(depth);
-        let (first, second) = match shapes {
+        let PowerShape { first, second, .. } = match shapes {
             Ok(Some(pair)) => pair,
             Ok(None) | Err(KErr::Unsupported | KErr::LiteralArithmetic) => return Ok(None),
             Err(KErr::Abort) if self.steps <= self.limit => return Ok(None),
