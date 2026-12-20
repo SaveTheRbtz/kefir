@@ -32,7 +32,7 @@ pub(crate) struct State {
     scope_summary: Option<OriginalScopeSummary>,
     environment: Environment<'static>,
     retention: super::kernel::Retention,
-    theorem_judgments: theorem_judgments::RootCaches,
+    theorem_judgments: theorem_judgments::RootJudgments,
     axioms: Axioms,
     checked: u64,
     failure: Option<FailureReport>,
@@ -40,7 +40,7 @@ pub(crate) struct State {
 // Declaration entries remain unchanged.
 #[cfg(target_pointer_width = "64")]
 const _: [(); 1088
-    + size_of::<theorem_judgments::RootCaches>()
+    + size_of::<theorem_judgments::RootJudgments>()
     + size_of::<Option<OriginalScopeSummary>>()] = [(); size_of::<State>()];
 fn unsupported() -> FailureReport {
     FailureReport {
@@ -205,7 +205,7 @@ struct Ordinary<'a> {
     repair: bool,
     environment: &'a Environment<'a>,
     retention: &'a mut super::kernel::Retention,
-    theorem_judgments: &'a mut theorem_judgments::RootCaches,
+    theorem_judgments: &'a mut theorem_judgments::RootJudgments,
     scope_summary: &'a mut Option<OriginalScopeSummary>,
 }
 
@@ -239,12 +239,7 @@ impl Ordinary<'_> {
         // Original decoded roots only. This State is paired with the stream's
         // single Decoder throughout; generated/staged requests never enter here.
         let raw_imax_rebuild = levels.has_raw_imax_rebuild();
-        let root_key = if raw_imax_rebuild {
-            None
-        } else {
-            self.theorem_judgments.key(request, axiom_policy)
-        };
-        let mut producer_key = root_key;
+        let mut producer_key = None;
         let root_work_before = budget.snapshot().work_charged;
         let witness = |work: &mut Working<'_>, bound_naturals| {
             if raw_imax_rebuild {
@@ -387,37 +382,24 @@ impl Ordinary<'_> {
                 // copies or evaluates them.
                 let kernel_scope = scope();
                 let eligible = !raw_imax_rebuild && super::kernel::eligible(request, &kernel_scope);
-                if eligible
-                    && self
-                        .theorem_judgments
-                        .completed_definition_scope(root_key, self.environment, work.budget)
-                        .map_err(Stop::Resource)?
-                {
-                    producer_key = None;
+                let theorem_judgments::Obligation::Check(scoped, key) =
+                    self.theorem_judgments.obligation(
+                        request,
+                        // Reverse repair has no producer to consult or future reader.
+                        (eligible && !self.repair).then_some(axiom_policy),
+                        self.environment,
+                        work,
+                        self.scope_summary.as_mut().filter(|_| {
+                            pending.is_some() || expression_end >= SERIAL_SCOPE_MIN_EXPRESSIONS
+                        }),
+                    )?
+                else {
+                    // Reusing the typing premise still requires session cleanup,
+                    // certificate preparation and publication of this declaration.
                     return Ok(());
-                }
-                let scoped = super::frozen::ScopedRequest::check(
-                    work,
-                    request,
-                    self.scope_summary.as_mut().filter(|_| {
-                        pending.is_some() || expression_end >= SERIAL_SCOPE_MIN_EXPRESSIONS
-                    }),
-                )?;
-                // A completed graph check proves this obligation. Unresolved
-                // cases still need ordinary checking. Resource errors are terminal.
+                };
+                producer_key = key;
                 if eligible {
-                    if self
-                        .theorem_judgments
-                        .lookup(root_key, self.environment, work.budget)
-                        .map_err(Stop::Resource)?
-                    {
-                        producer_key = None; // a reused judgment is never a new producer
-                        // Only the repeated typing obligations of this same kind are discharged.
-                        // Session cleanup and all publication checks below
-                        // remain mandatory. Admitted axioms are monotonic
-                        // in this State, collected at every axiom install.
-                        return Ok(());
-                    }
                     if let Some(jobs) = pending.as_deref_mut()
                         && matches!(request.kind, Kind::Theorem | Kind::Definition)
                         && request.safety == Safety::Safe
@@ -503,7 +485,7 @@ impl State {
             scope_summary: None,
             environment: Environment::default(),
             retention: super::kernel::Retention::default(),
-            theorem_judgments: theorem_judgments::RootCaches::new(),
+            theorem_judgments: theorem_judgments::RootJudgments::default(),
             axioms: Axioms::default(),
             checked: 0,
             failure: None,

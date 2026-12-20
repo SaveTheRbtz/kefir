@@ -3,34 +3,14 @@
 //! only that T is a type and v : T. It grants no declaration installation, name,
 //! policy, metadata or whole-input verdict. Original syntax and committed names
 //! cannot be recycled/rebound in this owner; extension preserves these judgments.
+use crate::check::environment::{Environment, StoredKind, frozen::ScopedRequest, view};
 use crate::decode::primitive_decode::declarations::{Kind, Request, Safety};
+use crate::decode::primitive_decode::ordinary_session::{Stop, Working};
 use crate::resource::{Budget, ResourceError};
-#[cfg(target_pointer_width = "64")]
-use std::mem::size_of;
-use std::mem::take;
+use crate::syntax::levels::OriginalScopeSummary;
 
-const SLOTS: usize = 4096;
-mod committed_slots;
-use committed_slots::CommittedSlots;
-const BUCKETS: usize = SLOTS;
-const ADMISSION: u64 = 1 << 18;
-const MODERATE_ADMISSION: u64 = 4096;
-const HIT_REFRESH_WORK: u64 = 24;
-const PUBLICATION_WORK: u64 = 128;
+const ADMISSION: u64 = 4096;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) struct Key {
-    kind: Kind,
-    ty: u32,
-    value: u32,
-    parameters: [u32; 4],
-    count: u8,
-    policy: u8,
-}
-#[cfg(target_pointer_width = "64")]
-const _: () = assert!(size_of::<Key>() == 28);
-#[cfg(target_pointer_width = "64")]
-const _: () = assert!(size_of::<Option<Key>>() == 28);
 /// Borrowed for one ordinary declaration transaction. The committed index
 /// stores only a producer slot; it verifies this whole list against the
 /// immutable producer before granting any typing premise.
@@ -63,503 +43,371 @@ impl<'a> RequestKey<'a> {
             },
         })
     }
-    fn clock_key(self) -> Option<Key> {
-        if self.kind != Kind::Theorem || self.parameters.len() > 4 {
-            return None;
-        }
-        let mut parameters = [0; 4];
-        for (out, name) in parameters.iter_mut().zip(self.parameters) {
-            *out = name.0;
-        }
-        Some(Key {
-            kind: self.kind,
-            ty: self.ty,
-            value: self.value,
-            policy: self.policy,
-            count: self.parameters.len() as u8,
-            parameters,
-        })
-    }
-}
-impl Key {
-    fn bucket(self) -> usize {
-        let mut h = 0x243f_6a88u64;
-        for x in [
-            self.ty,
-            self.value,
-            u32::from(self.count),
-            u32::from(self.policy),
-        ]
-        .into_iter()
-        .chain(self.parameters[..usize::from(self.count)].iter().copied())
-        {
-            h = (h ^ u64::from(x))
-                .wrapping_mul(0x9e37_79b9_7f4a_7c15)
-                .rotate_left(29);
-        }
-        h as usize & (BUCKETS - 1)
-    }
 }
 
-// Owned dense ring; full key remains the only positive authority. The visited
-// bit is replacement metadata, never evidence of typing or inequality.
-#[derive(Clone, Copy)]
-struct Entry {
-    key: Key,
-    hash_previous: u16,
-    hash_next: u16,
-    visited: bool,
+pub(super) enum Obligation<'a, 'r> {
+    Reused,
+    Check(ScopedRequest<'a, 'r>, Option<RequestKey<'r>>),
 }
-#[derive(Clone, Copy, Default)]
-struct Bucket {
-    head: u16,
-    len: u16,
-}
-#[cfg(target_pointer_width = "64")]
-const _: () = assert!(size_of::<Entry>() == 36);
-#[cfg(target_pointer_width = "64")]
-const _: () = assert!(size_of::<Bucket>() == 4);
-// POISON is never an entry index. It fences any accidental standalone retry
-// after spending scan credits without successful publication; retire accepts it.
-const POISON: u16 = u16::MAX;
 
-pub(super) type Judgments = ClockJudgments<SLOTS>;
+const WAYS: usize = 8;
+const MAX_WORDS: usize = 1 << 19;
 
 #[derive(Default)]
-pub(super) struct ClockJudgments<const CAPACITY: usize> {
-    entries: Vec<Entry>,
-    buckets: Vec<Bucket>,
-    pending: Option<Key>,
-    hand: u16,
-    pending_skip: u16,
-    pending_old_bucket: u16,
-    pending_new_bucket: u16,
-}
-#[cfg(target_pointer_width = "64")]
-const _: () = assert!(size_of::<Judgments>() == 88);
-
-/// CLOCK holds only theorems. Committed slots also admit safe singleton
-/// definitions and recheck the producer kind before granting a hit.
-/// State poisons before entry, prepares at most one fresh producer per installed
-/// declaration, and calls finish before any further lookup or preparation.
-pub(super) struct RootCaches {
-    expensive: Judgments,
-    moderate: CommittedSlots,
+pub(super) struct RootJudgments {
+    poisoned: bool,
+    words: Vec<u32>,
+    #[cfg(feature = "cache-stats")]
+    occupied: usize,
+    pending: Option<(usize, u32)>,
 }
 
-impl RootCaches {
-    pub(super) fn new() -> Self {
-        Self {
-            expensive: Judgments::new(),
-            moderate: CommittedSlots::default(),
-        }
+impl RootJudgments {
+    fn start(key: RequestKey<'_>, words: usize) -> usize {
+        Self::bucket(key.ty, key.value, words)
     }
 
-    pub(super) fn key<'a>(
-        &self,
-        request: &Request<'a>,
-        policy: crate::AxiomPolicy,
-    ) -> Option<RequestKey<'a>> {
-        RequestKey::original(request, policy)
+    fn bucket(ty: u32, value: u32, words: usize) -> usize {
+        let mut hash = value ^ ty.wrapping_mul(0x9e37_79b9);
+        hash ^= hash >> 16;
+        hash = hash.wrapping_mul(0x85eb_ca6b);
+        ((hash ^ (hash >> 13)) as usize & (words / WAYS - 1)) * WAYS
     }
 
-    // Both indexes participate in one publication transaction. An unexpected
-    // second operation must fence either pending producer before examining a key.
-    fn require_ready(&mut self) -> Result<(), ResourceError> {
-        if self.moderate.ready()
-            && self.expensive.pending.is_none()
-            && self.expensive.hand != POISON
-        {
-            return Ok(());
-        }
-        self.finish(false);
-        Err(ResourceError::Invariant)
-    }
-
-    pub(super) fn completed_definition_scope(
+    /// Resolve the typing obligation without granting permission to publish.
+    /// Only an installed definition with the same original roots, parameters
+    /// and policy can also discharge the scope check.
+    pub(super) fn obligation<'a, 'r>(
         &mut self,
-        key: Option<RequestKey<'_>>,
-        environment: &super::super::Environment,
-        budget: &mut Budget,
-    ) -> Result<bool, ResourceError> {
-        let Some(key) = key.filter(|k| k.kind == Kind::Definition) else {
-            return Ok(false);
+        request: &'a Request<'r>,
+        policy: Option<crate::AxiomPolicy>,
+        environment: &Environment,
+        work: &mut Working<'_>,
+        summary: Option<&mut OriginalScopeSummary>,
+    ) -> Result<Obligation<'a, 'r>, Stop> {
+        if self.poisoned || self.pending.is_some() {
+            self.finish(false);
+            return Err(Stop::Resource(ResourceError::Invariant));
+        }
+        let key = policy.and_then(|p| RequestKey::original(request, p));
+        let Some(key) = key else {
+            return Ok(Obligation::Check(
+                ScopedRequest::check(work, request, summary)?,
+                None,
+            ));
         };
-        if !self.moderate.ready()
-            || self.expensive.pending.is_some()
-            || self.expensive.hand == POISON
-        {
-            return Ok(false);
+        if self.words.is_empty() {
+            let scoped = ScopedRequest::check(work, request, summary)?;
+            cache_event!(Producers, lookup(false));
+            return Ok(Obligation::Check(scoped, Some(key)));
         }
-        self.moderate
-            .completed_definition_scope(key, environment, budget)
-    }
 
-    pub(super) fn lookup(
-        &mut self,
-        key: Option<RequestKey<'_>>,
-        environment: &super::super::Environment,
-        budget: &mut Budget,
-    ) -> Result<bool, ResourceError> {
-        self.require_ready()?;
-        if self
-            .expensive
-            .lookup(key.and_then(RequestKey::clock_key), budget)?
-        {
-            return Ok(true);
+        // No committed row or cache entry can change during scope checking.
+        // On an early miss, defer both its charge and any error until scope
+        // succeeds. Only the bounded definition probe may run speculatively.
+        let charge = Self::lookup_work(key)?;
+        let early = (key.kind == Kind::Definition
+            && key.parameters.len() <= 4
+            && work.budget.has_work_headroom(charge))
+        .then(|| self.find(key, environment));
+        if let Some(Ok(Some(found))) = early {
+            work.budget.charge_work(charge)?;
+            self.refresh(found);
+            return Ok(Obligation::Reused);
         }
-        self.moderate.lookup(key, environment, budget)
-    }
-
-    pub(super) fn prepare(
-        &mut self,
-        key: Option<RequestKey<'_>>,
-        work: u64,
-        environment: &super::super::Environment,
-        budget: &mut Budget,
-    ) -> Result<(), ResourceError> {
-        self.require_ready()?;
-        if work >= self.expensive.floor()
-            && let Some(compact) = key.and_then(RequestKey::clock_key)
-        {
-            self.expensive.prepare(Some(compact), work, budget)
-        } else {
-            self.moderate.prepare(key, work, environment, budget)
+        let scoped = ScopedRequest::check(work, request, summary)?;
+        work.budget.charge_work(charge)?;
+        if let Some(found) = early.unwrap_or_else(|| self.find(key, environment))? {
+            self.refresh(found);
+            return Ok(Obligation::Reused);
         }
+        Ok(Obligation::Check(scoped, Some(key)))
     }
 
-    pub(super) fn finish(&mut self, installed: bool) {
-        self.expensive.finish(installed);
-        self.moderate.finish(installed);
+    fn lookup_work(key: RequestKey<'_>) -> Result<u64, ResourceError> {
+        // Bound every full slice comparison before inspecting the bucket.
+        let names =
+            u64::try_from(key.parameters.len().max(4)).map_err(|_| ResourceError::Counter)?;
+        names
+            .checked_add(1 + u64::from(key.kind == Kind::Definition))
+            .and_then(|work| work.checked_mul(WAYS as u64))
+            .and_then(|work| work.checked_add(1))
+            .ok_or(ResourceError::Counter)
     }
 
-    pub(super) fn retire(&mut self, budget: &mut Budget) -> Result<(), ResourceError> {
-        let expensive = self.expensive.retire(budget);
-        let moderate = self.moderate.retire(budget);
-        super::super::kernel::select_cleanup([expensive, moderate])
+    fn refresh(&mut self, (start, way): (usize, usize)) {
+        self.words[start..=start + way].rotate_right(1);
     }
-}
 
-impl<const CAPACITY: usize> ClockJudgments<CAPACITY> {
-    pub(super) fn new() -> Self {
-        const { assert!(CAPACITY.is_power_of_two() && CAPACITY < u16::MAX as usize) };
-        Self { ..Self::default() }
-    }
-    // Construction: entries is a dense occupied prefix, and every live entry
-    // occurs once in its full-key hash chain. Encoded links are index+1, zero null.
-    // The same logical input Budget/Decoder remains paired with this State;
-    // credits never cross input owners or argument-probe allowances.
-    fn entry(&self, link: u16) -> Result<Entry, ResourceError> {
-        let index = usize::from(link)
-            .checked_sub(1)
+    fn find(
+        &self,
+        key: RequestKey<'_>,
+        environment: &Environment,
+    ) -> Result<Option<(usize, usize)>, ResourceError> {
+        let start = Self::start(key, self.words.len());
+        let set = self
+            .words
+            .get(start..start + WAYS)
             .ok_or(ResourceError::Invariant)?;
-        self.entries
-            .get(index)
-            .copied()
-            .ok_or(ResourceError::Invariant)
-    }
-    fn bucket(&self, index: usize) -> Result<Bucket, ResourceError> {
-        let bucket = self
-            .buckets
-            .get(index)
-            .copied()
-            .ok_or(ResourceError::Invariant)?;
-        let live = self.entries.len();
-        if live > CAPACITY
-            || usize::from(bucket.len) > live
-            || (bucket.head == 0) != (bucket.len == 0)
-            || usize::from(bucket.head) > live
-        {
-            return Err(ResourceError::Invariant);
-        }
-        Ok(bucket)
-    }
-    // Pure membership, including preparation's independent duplicate probe.
-    // The fixed base pays bounded hashing/header access. Prepay the complete
-    // known chain before reading entries; there are no per-iteration charges.
-    fn find(&self, key: Key, budget: &mut Budget) -> Result<(u16, u16), ResourceError> {
-        budget.charge_work(1)?;
-        if self.pending.is_some() || usize::from(self.hand) >= CAPACITY {
-            return Err(ResourceError::Invariant);
-        }
-        let index = key.bucket();
-        if self.buckets.is_empty() {
-            if !self.entries.is_empty() || self.hand != 0 {
+        for (i, &word) in set.iter().enumerate() {
+            if word == 0 {
+                break;
+            }
+            let slot = ((word >> 1) as usize)
+                .checked_sub(1)
+                .ok_or(ResourceError::Invariant)?;
+            if slot >= environment.len() {
                 return Err(ResourceError::Invariant);
             }
-            return Ok((0, index as u16));
-        }
-        if self.buckets.len() != BUCKETS {
-            return Err(ResourceError::Invariant);
-        }
-        let bucket = self.bucket(index)?;
-        budget.charge_work(u64::from(bucket.len))?;
-        let (mut link, mut previous) = (bucket.head, 0);
-        for offset in 0..bucket.len {
-            let entry = self.entry(link)?;
-            if entry.hash_previous != previous
-                || entry.hash_next == link
-                || usize::from(entry.hash_next) > self.entries.len()
-                || (offset + 1 == bucket.len) != (entry.hash_next == 0)
+            if word & 1 != u32::from(key.policy) {
+                continue;
+            }
+            let entry = environment
+                .entries
+                .get(slot)
+                .ok_or(ResourceError::Invariant)?;
+            if !matches!(
+                entry.kind,
+                StoredKind::Ordinary(Kind::Theorem | Kind::Definition)
+            ) || entry.safety != Safety::Safe
             {
                 return Err(ResourceError::Invariant);
             }
-            if entry.key == key {
-                return Ok((link, index as u16));
+            // Definition producers are ordinary safe singletons at preparation.
+            // Re-read their committed group before using the saved typing premise.
+            if entry.kind == StoredKind::Ordinary(key.kind)
+                && entry.type_slot == key.ty
+                && entry.value.is_some_and(|v| v.slot() == key.value)
+                && view(&environment.names, entry.parameters)? == key.parameters
+                && (key.kind != Kind::Definition
+                    || view(&environment.names, entry.all)? == [entry.name])
+            {
+                cache_event!(Producers, lookup(true));
+                return Ok(Some((start, i)));
             }
-            previous = link;
-            link = entry.hash_next;
         }
-        if link != 0 {
-            return Err(ResourceError::Invariant);
-        }
-        Ok((0, index as u16))
+        cache_event!(Producers, lookup(false));
+        Ok(None)
     }
-    fn validate_hash(&self, link: u16, index: usize) -> Result<(), ResourceError> {
-        let bucket = self.bucket(index)?;
-        let entry = self.entry(link)?;
-        if bucket.len == 0
-            || (entry.hash_previous == 0) != (bucket.head == link)
-            || (bucket.len == 1) != (entry.hash_previous == 0 && entry.hash_next == 0)
-            || entry.hash_previous == link
-            || entry.hash_next == link
-            || (entry.hash_previous != 0 && entry.hash_previous == entry.hash_next)
-        {
-            return Err(ResourceError::Invariant);
-        }
-        if self.entry(bucket.head)?.hash_previous != 0 {
-            return Err(ResourceError::Invariant);
-        }
-        if entry.hash_previous != 0 && self.entry(entry.hash_previous)?.hash_next != link {
-            return Err(ResourceError::Invariant);
-        }
-        if entry.hash_next != 0 && self.entry(entry.hash_next)?.hash_previous != link {
-            return Err(ResourceError::Invariant);
+
+    fn relocate(&mut self, width: usize, environment: &Environment) -> Result<(), ResourceError> {
+        let committed = environment
+            .entries
+            .get(..environment.len())
+            .ok_or(ResourceError::Invariant)?;
+        for old in (0..width).step_by(WAYS) {
+            let mut previous = [0; WAYS];
+            previous.copy_from_slice(&self.words[old..old + WAYS]);
+            self.words[old..old + WAYS].fill(0);
+            let mut occupied = [0; 2];
+            for word in previous {
+                if word == 0 {
+                    break;
+                }
+                let slot = ((word >> 1) as usize)
+                    .checked_sub(1)
+                    .ok_or(ResourceError::Invariant)?;
+                let entry = committed.get(slot).ok_or(ResourceError::Invariant)?;
+                let value = entry.value.ok_or(ResourceError::Invariant)?;
+                let new = Self::bucket(entry.type_slot, value.slot(), self.words.len());
+                // Enlarging the mask preserves the old low bits. Each old
+                // set owns these destinations exclusively, including itself.
+                if new & (width - 1) != old {
+                    return Err(ResourceError::Invariant);
+                }
+                let count = &mut occupied[usize::from(new >= width)];
+                self.words[new + *count] = word;
+                *count += 1;
+            }
         }
         Ok(())
     }
-    // Fixed headers/neighbours only. No flag read or credit consumption occurs
-    // before all no-op eligibility/floor/duplicate checks have completed.
-    fn prevalidate_headers(&self, new_bucket: u16) -> Result<Bucket, ResourceError> {
-        if self.entries.capacity() != CAPACITY
-            || self.buckets.capacity() != BUCKETS
-            || self.buckets.len() != BUCKETS
-            || self.entries.len() > CAPACITY
-            || usize::from(self.hand) >= CAPACITY
-            || (self.entries.len() < CAPACITY && self.hand != 0)
-        {
-            return Err(ResourceError::Invariant);
-        }
-        let next = self.bucket(usize::from(new_bucket))?;
-        if next.head != 0 && self.entry(next.head)?.hash_previous != 0 {
-            return Err(ResourceError::Invariant);
-        }
-        Ok(next)
-    }
-    // Scan one immutable turn at most. A true bit witnesses one previously paid
-    // false->true HIT credit: at most eight prepare operations per true bit.
-    // The final cold probe (or bounded all-true terminal) uses PUBLICATION_WORK.
-    // Caller has set POISON, so any later error cannot reuse an uncleared span.
-    fn skipped(&self, hand: usize) -> usize {
-        let mut skip = 0;
-        while skip < CAPACITY && self.entries[(hand + skip) & (CAPACITY - 1)].visited {
-            skip += 1;
-        }
-        skip
-    }
-    fn unlink_hash(&mut self, bucket: usize, entry: Entry) {
-        if entry.hash_previous == 0 {
-            self.buckets[bucket].head = entry.hash_next;
-        } else {
-            self.entries[usize::from(entry.hash_previous) - 1].hash_next = entry.hash_next;
-        }
-        if entry.hash_next != 0 {
-            self.entries[usize::from(entry.hash_next) - 1].hash_previous = entry.hash_previous;
-        }
-        self.buckets[bucket].len -= 1;
-    }
-    // Only prevalidated, prepaid fixed writes; no fallible query or allocation.
-    fn attach(&mut self, link: u16, bucket: usize) {
-        let head = self.buckets[bucket].head;
-        let entry = &mut self.entries[usize::from(link) - 1];
-        entry.hash_previous = 0;
-        entry.hash_next = head;
-        if head != 0 {
-            self.entries[usize::from(head) - 1].hash_previous = link;
-        }
-        self.buckets[bucket].head = link;
-        self.buckets[bucket].len += 1;
-    }
-    // Call after current root-scope validation in safe ordinary empty context.
-    // Never call between prepare and finish; find rejects an outstanding pending
-    // key or poison sentinel before any HIT can manufacture a new credit.
-    pub(super) fn lookup(
-        &mut self,
-        key: Option<Key>,
-        budget: &mut Budget,
-    ) -> Result<bool, ResourceError> {
-        let Some(key) = key else { return Ok(false) };
-        let (link, _) = self.find(key, budget)?;
-        cache_event!(Theorems, lookup(link != 0));
-        if link == 0 {
-            return Ok(false);
-        }
-        budget.charge_work(HIT_REFRESH_WORK)?;
-        // At most eight local checked operations; true->true overpayment is
-        // conservative and creates no second stored credit. Charge before write.
-        self.entries[usize::from(link) - 1].visited = true;
-        Ok(true)
-    }
+
     pub(super) fn prepare(
         &mut self,
-        key: Option<Key>,
+        key: Option<RequestKey<'_>>,
         work: u64,
+        environment: &Environment,
         budget: &mut Budget,
     ) -> Result<(), ResourceError> {
-        self.prepare_at(key, work, self.floor(), budget)
-    }
-    fn floor(&self) -> u64 {
-        ADMISSION
-    }
-    fn prepare_at(
-        &mut self,
-        key: Option<Key>,
-        work: u64,
-        admission: u64,
-        budget: &mut Budget,
-    ) -> Result<(), ResourceError> {
-        // Never silently replace an already funded outstanding span. The outer
-        // State poisons every failed route before this owner can be called again.
-        if self.pending.is_some() || usize::from(self.hand) >= CAPACITY {
-            self.pending = None;
-            self.pending_skip = 0;
-            self.pending_old_bucket = 0;
-            self.pending_new_bucket = 0;
-            self.hand = POISON;
+        if self.poisoned || self.pending.is_some() {
+            self.finish(false);
             return Err(ResourceError::Invariant);
         }
-        // Construction: pending=None on a healthy entry also means skip and
-        // bucket fields are zero (new/finish/retire/error reset them together).
-        // Thus every no-op retains all-zero pending metadata without hot stores.
         let Some(key) = key else { return Ok(()) };
-        if work < admission {
+        let slot = environment.len();
+        let Some(address) = u32::try_from(slot)
+            .ok()
+            .and_then(|n| n.checked_add(1))
+            .and_then(|n| n.checked_mul(2))
+        else {
             return Ok(());
-        }
-        let (found, new_bucket) = self.find(key, budget)?;
-        if found != 0 {
-            return Ok(());
-        }
-        if self.buckets.is_empty() {
-            budget.grow_vec(&mut self.entries, CAPACITY)?;
-            budget.grow_vec(&mut self.buckets, BUCKETS)?;
-            budget.charge_work((BUCKETS + 2) as u64)?;
-            self.buckets.resize(BUCKETS, Bucket::default());
-        }
-        budget.charge_work(PUBLICATION_WORK)?;
-        let next = self.prevalidate_headers(new_bucket)?;
-        let saved_hand = self.hand;
-        let (skip, old_bucket) = if self.entries.len() == CAPACITY {
-            // From this moment exactly one finish(true), or terminal poison and
-            // flat retirement, must follow. No-op returns and retry are forbidden.
-            self.hand = POISON;
-            let skip = self.skipped(usize::from(saved_hand));
-            let victim = (usize::from(saved_hand) + skip) & (CAPACITY - 1);
-            let link = (victim + 1) as u16;
-            let old_bucket = self.entries[victim].key.bucket();
-            self.validate_hash(link, old_bucket)?;
-            // Header was already checked before the immutable scan; only hand
-            // changed meanwhile. Reuse the copied header, not another validation.
-            if old_bucket != usize::from(new_bucket) && usize::from(next.len) >= CAPACITY {
-                return Err(ResourceError::Invariant);
-            }
-            (skip as u16, old_bucket as u16)
-        } else {
-            (0, 0)
         };
-        self.hand = saved_hand;
-        self.pending_skip = skip;
-        self.pending_old_bucket = old_bucket;
-        self.pending_new_bucket = new_bucket;
-        self.pending = Some(key);
+        if self.words.is_empty()
+            && (key.kind != Kind::Theorem || key.parameters.len() > 4 || work < ADMISSION)
+        {
+            return Ok(());
+        }
+        // The declaration count includes deferred proofs that never
+        // enter this index. Only a full bucket needs more space. Split
+        // once per insertion even if all the producers still collide.
+        let width = self.words.len();
+        let grow = if width == 0 {
+            true
+        } else {
+            budget.charge_work(1)?;
+            width < MAX_WORDS && self.words[Self::start(key, width) + WAYS - 1] != 0
+        };
+        if grow {
+            let words = (2 * width).max(WAYS);
+            budget.charge_work((words - width + 5 * width) as u64)?;
+            budget.grow_vec(&mut self.words, words)?;
+            self.words.resize(words, 0);
+            if width != 0
+                && let Err(error) = self.relocate(width, environment)
+            {
+                self.poisoned = true;
+                return Err(error);
+            }
+        }
+        budget.charge_work(WAYS as u64)?;
+        self.pending = Some((
+            Self::start(key, self.words.len()),
+            address | u32::from(key.policy),
+        ));
         Ok(())
     }
-    // Called once after final Installed+cleanup. No mutation/query interleaves
-    // after preparation; every skipped true flag and touched hash link was
-    // prevalidated. Finish has no allocation, hash, scan search, query or charge.
-    // Its bounded clearing pass uses the HIT-funded future-finish credits.
+
     pub(super) fn finish(&mut self, installed: bool) {
-        let pending = self.pending.take();
-        let skip = usize::from(take(&mut self.pending_skip));
-        let old_bucket = usize::from(take(&mut self.pending_old_bucket));
-        let new_bucket = usize::from(take(&mut self.pending_new_bucket));
-        let Some(key) = pending else { return };
-        if !installed {
-            self.hand = POISON;
-            return;
-        }
-        let link = if self.entries.len() == CAPACITY {
-            cache_event!(Theorems, evict());
-            let hand = usize::from(self.hand);
-            for offset in 0..skip {
-                self.entries[(hand + offset) & (CAPACITY - 1)].visited = false;
+        self.poisoned |= !installed && self.pending.is_some();
+        if let Some((start, word)) = self.pending.take()
+            && installed
+        {
+            #[cfg(feature = "cache-stats")]
+            {
+                if self.words[start + WAYS - 1] == 0 {
+                    self.occupied += 1;
+                } else {
+                    crate::cache_stats::Cache::Producers.evict();
+                }
+                crate::cache_stats::Cache::Producers.admit(
+                    self.occupied,
+                    self.words.len(),
+                    self.words.capacity() as u64 * 4,
+                );
             }
-            let victim = (hand + skip) & (CAPACITY - 1);
-            let link = (victim + 1) as u16;
-            let entry = self.entries[victim];
-            self.unlink_hash(old_bucket, entry);
-            self.entries[victim] = Entry {
-                key,
-                hash_previous: 0,
-                hash_next: 0,
-                visited: false,
-            };
-            self.hand = ((victim + 1) & (CAPACITY - 1)) as u16;
-            link
-        } else {
-            self.entries.push(Entry {
-                key,
-                hash_previous: 0,
-                hash_next: 0,
-                visited: false,
-            });
-            self.entries.len() as u16
-        };
-        self.attach(link, new_bucket);
-        cache_event!(
-            Theorems,
-            admit(
-                self.entries.len(),
-                CAPACITY,
-                (self.entries.capacity() * crate::resource::charged::bytes::<Entry>()
-                    + self.buckets.capacity() * crate::resource::charged::bytes::<Bucket>())
-                    as u64
-            )
-        );
-    }
-    pub(super) fn retire(&mut self, budget: &mut Budget) -> Result<(), ResourceError> {
-        // Accept poisoned hand: flat cleanup must not promote a Work/Storage
-        // decline to INTERNAL merely because its credit owner was invalidated.
-        self.pending = None;
-        self.pending_skip = 0;
-        self.pending_old_bucket = 0;
-        self.pending_new_bucket = 0;
-        self.hand = 0;
-        let entries = take(&mut self.entries);
-        let buckets = take(&mut self.buckets);
-        let bytes = entries.capacity() * crate::resource::charged::bytes::<Entry>()
-            + buckets.capacity() * crate::resource::charged::bytes::<Bucket>();
-        drop(entries);
-        drop(buckets);
-        if bytes == 0 {
-            Ok(())
-        } else {
-            budget.release(bytes as u64)
+            let set = &mut self.words[start..start + WAYS];
+            // Slot zero holds the most recently confirmed producer. Seed an
+            // empty set with its first installation to keep all eight slots
+            // usable and the occupied prefix dense before the first hit.
+            let at = usize::from(set[0] != 0);
+            set[at..].rotate_right(1);
+            set[at] = word;
         }
+    }
+
+    pub(super) fn retire(&mut self, budget: &mut Budget) -> Result<(), ResourceError> {
+        #[cfg(feature = "cache-stats")]
+        {
+            self.occupied = 0;
+        }
+        self.poisoned = false;
+        self.pending = None;
+        let words = std::mem::take(&mut self.words);
+        let bytes = words.capacity() as u64 * 4;
+        drop(words);
+        if bytes > 0 {
+            budget.release(bytes)?
+        }
+        Ok(())
     }
 }
 
-// Charged sizes (64-bit layout) of this module's stored types.
-crate::resource::charged::charged! {
-    Entry => 36,
-    Bucket => 4,
+#[test]
+fn costly_theorems_use_the_exact_committed_producer() {
+    use crate::syntax::{
+        expressions::ExprId,
+        levels::NameId,
+        names::{Component, Names},
+    };
+
+    // Storage test. Identical roots select the same set regardless of
+    // policy, declaration kind and parameter order. None may be ignored.
+    let mut budget = Budget::new();
+    let mut names = Names::new(&mut budget).unwrap();
+    let [name, u, v] = ["producer", "u", "v"].map(|s| {
+        names
+            .append(NameId::ANONYMOUS, Component::String(s), &mut budget)
+            .unwrap()
+    });
+    let req = Request {
+        kind: Kind::Theorem,
+        name,
+        parameters: &[u, v],
+        ty: ExprId::from_stored_original(1),
+        value: Some(ExprId::from_stored_original(2)),
+        all: &[name],
+        safety: Safety::Safe,
+        hint: None,
+    };
+    let key = RequestKey::original(&req, crate::AxiomPolicy::ExcludeNativeMarked).unwrap();
+    let mut cache = RootJudgments::default();
+    let mut env = Environment::default();
+    cache
+        .prepare(Some(key), 1 << 20, &env, &mut budget)
+        .unwrap();
+    env.publish_validated(&req, &names, &mut budget).unwrap();
+    assert_eq!(cache.find(key, &env), Ok(None));
+    cache.finish(true);
+    assert!(cache.find(key, &env).unwrap().is_some());
+    for other in [
+        RequestKey {
+            parameters: &[v, u],
+            ..key
+        },
+        RequestKey {
+            kind: Kind::Definition,
+            ..key
+        },
+        RequestKey {
+            policy: key.policy ^ 1,
+            ..key
+        },
+    ] {
+        assert_eq!(cache.find(other, &env), Ok(None));
+    }
+    // The ninth producer splits the first eight entries between two
+    // sets. Relocation can expose only previously committed producers.
+    for i in 1..=WAYS {
+        let label = format!("thm{i}");
+        let name = names
+            .append(NameId::ANONYMOUS, Component::String(&label), &mut budget)
+            .unwrap();
+        let value = key.value + i as u32;
+        let next = RequestKey { value, ..key };
+        let request = Request {
+            name,
+            all: &[name],
+            value: Some(ExprId::from_stored_original(value)),
+            hint: None,
+            ..req
+        };
+        cache
+            .prepare(Some(next), 1 << 20, &env, &mut budget)
+            .unwrap();
+        env.publish_validated(&request, &names, &mut budget)
+            .unwrap();
+        assert_eq!(cache.find(next, &env), Ok(None));
+        cache.finish(true);
+    }
+    assert_eq!(cache.words.len(), 2 * WAYS);
+    for value in key.value..=key.value + WAYS as u32 {
+        assert!(
+            cache
+                .find(RequestKey { value, ..key }, &env)
+                .unwrap()
+                .is_some()
+        );
+    }
+    cache.retire(&mut budget).unwrap();
 }

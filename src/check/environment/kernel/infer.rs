@@ -1592,6 +1592,70 @@ fn a_long_application_cannot_promote_an_unchecked_prefix() {
 
 #[cfg(test)]
 #[test]
+fn only_the_checked_lambda_can_certify_its_expensive_body() {
+    use crate::syntax::expressions::{BinderInfo::Default as Explicit, ExprKind::*};
+    let mut b = Budget::new();
+    let names = Names::new(&mut b).unwrap();
+    let mut levels = Levels::new(&mut b).unwrap();
+    let one = levels
+        .append(LevelKind::Succ(LevelId::ZERO), &names, &mut b)
+        .unwrap();
+    let mut exprs = Expressions::default();
+    let mut push = |kind| exprs.append(kind, &levels, &names, &mut b).unwrap();
+    let prop = push(Sort(LevelId::ZERO));
+    let ty = push(Sort(one));
+    let var = push(Bound(0));
+    // A balanced tree keeps native recursion shallow while making this
+    // application eligible for the open judgment cache.
+    let name = NameId::ANONYMOUS;
+    let first = push(Bound(1));
+    let inner = push(Lambda(name, ty, first, Explicit));
+    let choose = push(Lambda(name, ty, inner, Explicit));
+    let mut row = vec![var; 256];
+    while row.len() > 1 {
+        row = row
+            .chunks_exact(2)
+            .map(|pair| {
+                let left = push(App(choose, pair[0]));
+                push(App(left, pair[1]))
+            })
+            .collect();
+    }
+    let root = push(Lambda(name, ty, row[0], Explicit));
+    let other = push(Lambda(name, prop, row[0], Explicit));
+    let pi = push(Pi(name, ty, ty, Explicit));
+    for donor in [root, other] {
+        let mut judgments = SourceJudgments::default();
+        let scope = Scope {
+            formation: None,
+            parameters: &[],
+            before: 0,
+            mode: Mode::Safe,
+            expression_end: exprs.len(),
+            level_end: levels.len(),
+        };
+        let env = Environment::default();
+        let mut lane = Lane::default();
+        let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+        k.init().unwrap();
+        k.source_judgments = Some(&mut judgments);
+        k.lexical.enable();
+        k.body_probe = OriginalBodyProbe::Seeking {
+            root: donor,
+            subject: root,
+        };
+        let expected = k.eval(pi, 0, 0).unwrap();
+        k.check_expr(root, expected, 0).unwrap();
+        assert!(k.steps > source_judgments::OPEN_MIN_WORK);
+        assert_eq!(
+            matches!(k.body_probe, OriginalBodyProbe::Confirmed),
+            donor == root
+        );
+    }
+}
+
+#[cfg(test)]
+#[test]
 fn a_checked_argument_needs_both_its_type_and_its_typing_environment() {
     use crate::syntax::expressions::{BinderInfo::Default as Explicit, ExprKind::*};
     let mut b = Budget::new();

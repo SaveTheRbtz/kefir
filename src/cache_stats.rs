@@ -77,7 +77,6 @@ caches! {
     UniverseWalk => "universe_walk", Bytes;
     HeadPairs => "compared_head_keys", Bytes;
     Readback => "derived_readback", Entries;
-    Theorems => "completed_theorems", Bytes;
     Absent => "absent", Entries;
     AlphaTypes => "alpha_types", Entries;
     ArgProofStatus => "arg_proof_status", Entries;

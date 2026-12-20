@@ -239,7 +239,6 @@ fn cache_statistics_follow_joined_workers_and_preserve_the_verdict() {
         assert_eq!(report["cache_stats_version"], 1);
         let rows = report["caches"].as_object().unwrap();
         for required in [
-            "completed_theorems",
             "committed_producers",
             "computed_naturals",
             "retained_graph",
@@ -268,7 +267,7 @@ fn cache_statistics_follow_joined_workers_and_preserve_the_verdict() {
         }
         let probes =
             |k: &str| rows[k]["hits"].as_u64().unwrap() + rows[k]["misses"].as_u64().unwrap();
-        assert!(probes("completed_theorems") + probes("proof_statement_donors") > 0);
+        assert!(probes("committed_producers") + probes("proof_statement_donors") > 0);
         if threads == 1 {
             // Scope has been established even when there are no workers.
             assert!(rows["independent_attempt"]["hits"].as_u64().unwrap() > 0);
