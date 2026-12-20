@@ -24638,6 +24638,2148 @@
         "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
         "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
       }
+    },
+    "AmplitudeDamping": {
+      "config": "ComparatorChallenges/AmplitudeDamping.json",
+      "module": "OAI.InformationTheory.AmplitudeDamping.Main",
+      "olean_sha256": "c5ba6d6ed9b35e619c76dc589965e0303efbc6118dff30feab75498ace56fbfb",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "ArnoldCounterexample": {
+      "config": "ComparatorChallenges/ArnoldCounterexample.json",
+      "module": "OAI.Geometry.Arnold.Main",
+      "olean_sha256": "704a84a9ba217226d7f9c76e0d3b6d0d907f3dc4726b7abf91e7c0c25be20f5b",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "ArtinCAT0": {
+      "config": "ComparatorChallenges/ArtinCAT0.json",
+      "module": "OAI.GroupTheory.ArtinCAT0.Main",
+      "olean_sha256": "0496983d50e62e1ab51d7d35b400369c5471221d3fd404aae058d5dbccd7197f",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "BackwardIntertwiners": {
+      "config": "ComparatorChallenges/BackwardIntertwiners.json",
+      "module": "OAI.Analysis.BackwardIntertwiners.AlgebraCorollary",
+      "olean_sha256": "294e17bd00af122c3e80b35854ff2d0427a55a2096d8bdaa5bef5c79fda8e4fb",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "BalancedThreeStack": {
+      "config": "ComparatorChallenges/BalancedThreeStack.json",
+      "module": "OAI.MathematicalPhysics.NavierStokes.BalancedTransport.MainResult",
+      "olean_sha256": "a49b3d913f86cd1e47a113eeebd61d1460612c5c842f1de957a1a41ef7b6c5c1",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "BarnetteHamiltonian": {
+      "config": "ComparatorChallenges/BarnetteHamiltonian.json",
+      "module": "OAI.Combinatorics.Hamiltonian.Main",
+      "olean_sha256": "6f2ef142f6e16ce62a49ced9b9e9f39e6831699a6a81b6d1df41fbf256cbb0cc",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "BernoulliNonflatInSeven": {
+      "config": "ComparatorChallenges/BernoulliNonflatInSeven.json",
+      "module": "OAI.Analysis.BernoulliCone.Main",
+      "olean_sha256": "40d642c9b1a68b21106e0f89661fa8d5e6c0f963772d551406ecf33023d1cfc4",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "BinarySweep": {
+      "config": "ComparatorChallenges/BinarySweep.json",
+      "module": "OAI.Probability.BinarySweep.Main",
+      "olean_sha256": "0a6f5421bc611f7a13478bc7178992a3e58d42bb5c82def38d5f5fe6904ce1f7",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "BogomolovPopInjectivity": {
+      "config": "ComparatorChallenges/BogomolovPopInjectivity.json",
+      "module": "OAI.Algebra.BogomolovPop.Injectivity",
+      "olean_sha256": "5a620bbfac2a4ab67cc228da19394392a7c4a88aad7ffe5a1b6ede56277912e7",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "BorsukNine": {
+      "config": "ComparatorChallenges/BorsukNine.json",
+      "module": "OAI.Geometry.Borsuk.Main",
+      "olean_sha256": "ed969612f4917d038d7f06c65c31de20d7a5a3cfb9bbf66ec67c5e4eaf49a493",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "BoundedTreePotentials": {
+      "config": "ComparatorChallenges/BoundedTreePotentials.json",
+      "module": "OAI.Analysis.TreePotential.Main",
+      "olean_sha256": "70a6bfeaf0d546c2db4c9ecee69514d71362c7834f1b482a8c79632416684f4a",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "BoundedTreewidthL1": {
+      "config": "ComparatorChallenges/BoundedTreewidthL1.json",
+      "module": "OAI.Combinatorics.TreewidthL1.Main",
+      "olean_sha256": "a4a8b6eccef2bad752825e1c6d83f3161ffb04467014f980a12adc42ebde9515",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "Brenier": {
+      "config": "ComparatorChallenges/Brenier.json",
+      "module": "OAI.Analysis.Brenier.Stability",
+      "olean_sha256": "0b38e9d3d6702c6eb4e4f4a382b63b389bb9754739e156688e0cc643a028ccd6",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "BufferedIsing": {
+      "config": "ComparatorChallenges/BufferedIsing.json",
+      "module": "OAI.Probability.Ising.Main",
+      "olean_sha256": "252639f7baa1186ab93d44f91d297fa0263aae08f5a87235ae2a82946f274551",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "C0Absorption": {
+      "config": "ComparatorChallenges/C0Absorption.json",
+      "module": "OAI.Analysis.C0Absorption.Main",
+      "olean_sha256": "3a74fa816caad7d60bf5a14b934c4ac815cdd7444037c60a7c2dbaa87f678df7",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "CHObstruction": {
+      "config": "ComparatorChallenges/CHObstruction.json",
+      "module": "OAI.ModelTheory.Categoricity.Main",
+      "olean_sha256": "4d5e8c36b857f9588262f50d77a4038c0d7fff1a089d9a367f21d1d7bce24e5c",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "CKSBondiPenrose": {
+      "config": "ComparatorChallenges/CKSBondiPenrose.json",
+      "module": "OAI.Geometry.Relativity.CKS.ComparatorMain",
+      "olean_sha256": "ab093c6307705b80fe21a7d59e5a96548d1ba370c928e71216e5848a1e6a8d31",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "ChoicelessPolynomialTime": {
+      "config": "ComparatorChallenges/ChoicelessPolynomialTime.json",
+      "module": "OAI.ModelTheory.Choiceless.Separation",
+      "olean_sha256": "580bbc7c68419bce4ffefa07ad59ed219cf40db2a0c315ef2d9ec70f10a272d6",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "ClassicalON": {
+      "config": "ComparatorChallenges/ClassicalON.json",
+      "module": "OAI.Probability.ClassicalON.Main",
+      "olean_sha256": "ae73c963c7e0456b57047e7d6cfd119a7deee7d5c619fe5570ac2a6ad3618647",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "CliqueFreeLog": {
+      "config": "ComparatorChallenges/CliqueFreeLog.json",
+      "module": "OAI.Combinatorics.CliqueFree.Main",
+      "olean_sha256": "5ea8627f875a0aa344358a2a549dd04d14ed221e37c493619cb624b8ccb2aeb5",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "CoboundaryExpanders": {
+      "config": "ComparatorChallenges/CoboundaryExpanders.json",
+      "module": "OAI.Combinatorics.Coboundary.Main",
+      "olean_sha256": "769710664d02697f7bf06a9011e356f198281b3609e36d4757629b3b262d73f7",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "ComplexCancellation": {
+      "config": "ComparatorChallenges/ComplexCancellation.json",
+      "module": "OAI.Algebra.AffineCancellation.Main",
+      "olean_sha256": "2fb2ccf5fc95dbec0865128a98886dc9db38577745894bdbc2867848f645dc06",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "ConjugatePoints": {
+      "config": "ComparatorChallenges/ConjugatePoints.json",
+      "module": "OAI.Geometry.ConjugatePoints.ThreeManifold",
+      "olean_sha256": "09e2339a982b498a16df614de28480f11d4b1b750f33b3a24e1b23700e95acc5",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "ContinuousCircleWeight": {
+      "config": "ComparatorChallenges/ContinuousCircleWeight.json",
+      "module": "OAI.Analysis.RotationWeights.Main",
+      "olean_sha256": "ea2f0253d4f10ef5944338b16f4c719980fa5ff767b64162200f64c9f71af47b",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "ContinuumTransition": {
+      "config": "ComparatorChallenges/ContinuumTransition.json",
+      "module": "OAI.Probability.ContinuumTransition.Main",
+      "olean_sha256": "3d68091d9de87dc9286b5221c8c47983fc66f05c1a04835762c61d3cc81bef95",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "CoordinateSweeps": {
+      "config": "ComparatorChallenges/CoordinateSweeps.json",
+      "module": "OAI.Probability.CoordinateSweeps.Main",
+      "olean_sha256": "bc85ed6d0979d0702bc4f23f7e52017e837bd90ed5abb83421c9eebea3874d67",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "Cotype": {
+      "config": "ComparatorChallenges/Cotype.json",
+      "module": "OAI.Analysis.Cotype.Main",
+      "olean_sha256": "8c4a3111e283ecfb86dfb720e133df5980f0dda1da6212403eb0a184e4ef3172",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "CoulombCounterexample": {
+      "config": "ComparatorChallenges/CoulombCounterexample.json",
+      "module": "OAI.Analysis.CoulombTransport.Main",
+      "olean_sha256": "d8ccbb8c209e3d9b37244f3b69ad99f9f378a0e11e18e18380c7464d3fdb627d",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "CriticalStripMass": {
+      "config": "ComparatorChallenges/CriticalStripMass.json",
+      "module": "OAI.Combinatorics.StripMass.Main",
+      "olean_sha256": "379110c54481396d8fa5f00c85192631b5b3b3d6b9cee3dd8f97edda6d5d62a7",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "CriticalZ3": {
+      "config": "ComparatorChallenges/CriticalZ3.json",
+      "module": "OAI.Probability.CriticalZ3.Main",
+      "olean_sha256": "b37fa1c45d99611869db3b08f60cacd2b72e2afcba28604890f09954f93add4d",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "CrouzeixHilbert": {
+      "config": "ComparatorChallenges/CrouzeixHilbert.json",
+      "module": "OAI.Analysis.Crouzeix.Main",
+      "olean_sha256": "902b34dd4635b1f59c2dbd6acbd0c8dc079ac147a5cb2c6eeb69792237ebd09f",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "CubicTorus": {
+      "config": "ComparatorChallenges/CubicTorus.json",
+      "module": "OAI.Geometry.CubicTorus.Main",
+      "olean_sha256": "6cb4b3713877aad99cf3a8edd6fc05d6cf5b40a112046683f1c23929b231d0d5",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "CycleDecomposition": {
+      "config": "ComparatorChallenges/CycleDecomposition.json",
+      "module": "OAI.Combinatorics.CycleDecomposition.Main",
+      "olean_sha256": "516f7b54ce874e5b2f1ecc07fbf6c475fc727b657564667af9742a9444cf15c6",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "DaugavetModuli": {
+      "config": "ComparatorChallenges/DaugavetModuli.json",
+      "module": "OAI.Analysis.Daugavet.Main",
+      "olean_sha256": "29127a6beee22e0b8fccdf47294be83da8a5b931516c305e15b4762862c6ce68",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "DeligneDrinfeld": {
+      "config": "ComparatorChallenges/DeligneDrinfeld.json",
+      "module": "OAI.Algebra.Drinfeld.Completion",
+      "olean_sha256": "7ebce65a0cb405b8fb7ff98c5d42bc32b348719dfa5cca80725b35fdd071be57",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "DirectCrouzeix": {
+      "config": "ComparatorChallenges/DirectCrouzeix.json",
+      "module": "OAI.Analysis.DirectCrouzeix.Main",
+      "olean_sha256": "80badcbfb123527e90ee3f9abdf440346832578bfd17ee4b8d8936c1b6433390",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "DirectedFeedback": {
+      "config": "ComparatorChallenges/DirectedFeedback.json",
+      "module": "OAI.Computability.DirectedFeedback.Main",
+      "olean_sha256": "9b11dacf9ecd8fcfb6cab28f66c46fecb33cb19a7993c8bd512c6b594af1a60b",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "DuttaDomain": {
+      "config": "ComparatorChallenges/DuttaDomain.json",
+      "module": "OAI.RingTheory.Multiplicity.Main",
+      "olean_sha256": "a8ef62b2e54db7231baf4757c9583ca4aa050802bb6d2eb304cc27512b32d2d4",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "DyadicAvoidance": {
+      "config": "ComparatorChallenges/DyadicAvoidance.json",
+      "module": "OAI.MeasureTheory.DyadicAvoidance.Main",
+      "olean_sha256": "388e9d0b25b5c0f3a9dba2ed6fc3233ff70126a19386d53c7b9f6d65a055c28c",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "EilenbergGanea": {
+      "config": "ComparatorChallenges/EilenbergGanea.json",
+      "module": "OAI.Topology.EilenbergGanea.Main",
+      "olean_sha256": "703e458d437836b58b87e888d26a2307de7159dbc5cfeef3a1dda35a9092a4d9",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "ElasticityUniqueness": {
+      "config": "ComparatorChallenges/ElasticityUniqueness.json",
+      "module": "OAI.MathematicalPhysics.Elasticity.Uniqueness",
+      "olean_sha256": "2d7da66206b9ca0344d59a4bafff9cdb0b415edccca898face5d070686aa6c5b",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "EntangledGames": {
+      "config": "ComparatorChallenges/EntangledGames.json",
+      "module": "OAI.Probability.EntangledGames.Main",
+      "olean_sha256": "7da1b42047e3aa9628f380809b8dae02960d426e42ad069347607cb70a7786cf",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "EntropyPhotonNumber": {
+      "config": "ComparatorChallenges/EntropyPhotonNumber.json",
+      "module": "OAI.InformationTheory.PhotonNumber.Inequality",
+      "olean_sha256": "50f5320a9cf7dc3c154f289cc9f70ac4a511f6a9b636de89834ab9c70a82448f",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "EuclideanFiveColor": {
+      "config": "ComparatorChallenges/EuclideanFiveColor.json",
+      "module": "OAI.Geometry.PlaneColoring.Five",
+      "olean_sha256": "507538e1b8d9eeeab650b426f1c20426eb31808cf4cd249a3588f627bd6cc68b",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "FKCRT": {
+      "config": "ComparatorChallenges/FKCRT.json",
+      "module": "OAI.Probability.FKMaps.Convergence",
+      "olean_sha256": "41fc12c04162a11d367f8e31be4895b953ef906f0a1f7c891265480057611cf9",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "FiniteCircle": {
+      "config": "ComparatorChallenges/FiniteCircle.json",
+      "module": "OAI.Combinatorics.FiniteCircle.Main",
+      "olean_sha256": "5efa6a5b1a221d83f6b2040c23429f8108d1f5d99d158440fa5b3bd0dcd2e663",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "FiniteEntropySeparation": {
+      "config": "ComparatorChallenges/FiniteEntropySeparation.json",
+      "module": "OAI.Analysis.FreeEntropy.Main",
+      "olean_sha256": "38af0c2b523537733cb44c88533606a7b453f726b67c9d1823a42779a92686cc",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "ForestSpace": {
+      "config": "ComparatorChallenges/ForestSpace.json",
+      "module": "OAI.Analysis.ForestSpace.Main",
+      "olean_sha256": "7b8b938b3a8b87160976b4b577b64de1cc02394b208555bd31a2e46aeff79267",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "FourRowPermanent": {
+      "config": "ComparatorChallenges/FourRowPermanent.json",
+      "module": "OAI.Combinatorics.Permanent.Main",
+      "olean_sha256": "6cf5957a9c0ba6765ca30b1f0956fffff65d925aaa17703563f725bc9ea7dd09",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "FourierLLogL": {
+      "config": "ComparatorChallenges/FourierLLogL.json",
+      "module": "OAI.Analysis.FourierLLogL.PaperMain",
+      "olean_sha256": "7b10b634c27ab8e6eb06b859e433cbcaabc8365056da281362e8549e3df6a463",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "GaussianMoat": {
+      "config": "ComparatorChallenges/GaussianMoat.json",
+      "module": "OAI.NumberTheory.GaussianMoat.Main",
+      "olean_sha256": "f8dadaf4f48b05607fb4e21092c5151ef0e55742bde0c9af6a1e5598c1a25eb4",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "GaussianPropeller": {
+      "config": "ComparatorChallenges/GaussianPropeller.json",
+      "module": "OAI.Probability.GaussianPropeller.Main",
+      "olean_sha256": "a9e792fc5b0cacdd39d777fbd361e5fc09acf0e033d123f9b77880b94191be69",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "GaussianReplacement": {
+      "config": "ComparatorChallenges/GaussianReplacement.json",
+      "module": "OAI.Probability.GaussianReplacement.FiberEquality",
+      "olean_sha256": "2e7b7968576667eab13ad06f295543ddbca738f162fb9bc3cce11af92bd929d1",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "GeneralizedStarHeight": {
+      "config": "ComparatorChallenges/GeneralizedStarHeight.json",
+      "module": "OAI.Computability.StarHeight.Main",
+      "olean_sha256": "820a4c4d0592a2352b47efeb7d1be9158446cbd1f22088ad5e718fa09bd6a47a",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "GrothendieckElementaryExpansion": {
+      "config": "ComparatorChallenges/GrothendieckElementaryExpansion.json",
+      "module": "OAI.CategoryTheory.Globular.Main",
+      "olean_sha256": "ad361860dd2e2f87c625d4392fbada5d1138b5964dc982f797bedcce0e635818",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "HalvingLines": {
+      "config": "ComparatorChallenges/HalvingLines.json",
+      "module": "OAI.Combinatorics.HalvingLines.Main",
+      "olean_sha256": "7e9e2f3b2f9a6ced32ea8ddfe1a95b3d51a9c7b44011875dc9c3e8e6b34f36e4",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "HarmonicGrowth": {
+      "config": "ComparatorChallenges/HarmonicGrowth.json",
+      "module": "OAI.Geometry.HarmonicGrowth.Main",
+      "olean_sha256": "bfdfb30f9c187b0ed0752f53f8fe7ba8cff5de6a01ddaf0bf31211426b85b010",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "Heisenberg": {
+      "config": "ComparatorChallenges/Heisenberg.json",
+      "module": "OAI.MathematicalPhysics.Heisenberg.Main",
+      "olean_sha256": "5654e37e77e4d92b4dbb8042a3f45c25b24eaf4d9b123ffde8755a4b99d97eb3",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "HenonEmden": {
+      "config": "ComparatorChallenges/HenonEmden.json",
+      "module": "OAI.Analysis.HenonEmden.Main",
+      "olean_sha256": "3bfe2e97106569a822203e848e6b258b095a2c5320e8bb44a74b259728dfca9f",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "HilbertCrouzeix": {
+      "config": "ComparatorChallenges/HilbertCrouzeix.json",
+      "module": "OAI.Analysis.HilbertCrouzeix.Main",
+      "olean_sha256": "91808b9e5d79665a8a8f86e32ede7d23d2d1625ce4fa64645d1cb29c6b994b05",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "Hirsch": {
+      "config": "ComparatorChallenges/Hirsch.json",
+      "module": "OAI.Geometry.Hirsch.Main",
+      "olean_sha256": "79678091e67c02a91fb8bd5e41a1c579916a7d52f22d0235d91da976909b96ea",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "HoneycombFreeEnergy": {
+      "config": "ComparatorChallenges/HoneycombFreeEnergy.json",
+      "module": "OAI.Probability.Honeycomb.FreeEnergy",
+      "olean_sha256": "964ef889884c902ffa5c586e6d23acc6df2cd6475d16b9e3f50c0f3a990eed00",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "HotSpots": {
+      "config": "ComparatorChallenges/HotSpots.json",
+      "module": "OAI.Analysis.HotSpots.Main",
+      "olean_sha256": "71459d3a5527bafe57df539b26e6177b1ef417278fe22673adc14c04218b1848",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "IndependentProducts": {
+      "config": "ComparatorChallenges/IndependentProducts.json",
+      "module": "OAI.Analysis.ProductSpaces.Main",
+      "olean_sha256": "180a5a65ad7e48bb81b6acb01e080c1e906ff3ac6fb84db5edd61a33c421b359",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "IrrationalTriangleBilliard": {
+      "config": "ComparatorChallenges/IrrationalTriangleBilliard.json",
+      "module": "OAI.Dynamics.TriangleBilliards.Main",
+      "olean_sha256": "4f7028cf9e50cff3c3f1fad2265d106e73a2b2acd8ca8b74646f57f22394e974",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "KLInvariance": {
+      "config": "ComparatorChallenges/KLInvariance.json",
+      "module": "OAI.RepresentationTheory.KazhdanLusztig.Invariance",
+      "olean_sha256": "eaa2bf2ef2f82ad356172f3b439bbe411d476e57d73537fb972c9009179cd1c3",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "KServer": {
+      "config": "ComparatorChallenges/KServer.json",
+      "module": "OAI.Combinatorics.KServer.Main",
+      "olean_sha256": "9d1093a599facce6abfbfe14afa3d370ea6c5cc2339de3e1eb3bf0fbbf7483ca",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "KahlerSplitting": {
+      "config": "ComparatorChallenges/KahlerSplitting.json",
+      "module": "OAI.Geometry.KahlerSplitting.Main",
+      "olean_sha256": "b96eb37ee647b9f373b77f005826fa78a9ff1b04ef459a5ea2c76d2e2ddbf07d",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "Kervaire": {
+      "config": "ComparatorChallenges/Kervaire.json",
+      "module": "OAI.GroupTheory.Kervaire.Main",
+      "olean_sha256": "8f8b5bb27a4cd28dfbe451771dc9f2246327745ecc7b954aa9936d726f06dc0b",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "LipschitzEquivalence": {
+      "config": "ComparatorChallenges/LipschitzEquivalence.json",
+      "module": "OAI.Analysis.LipschitzEquivalence.Main",
+      "olean_sha256": "7ee415eecbfdda8d9b478db9336bce6547b34f8cfa330ce80760ffc1e5496b9a",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "LogBrunnMinkowski": {
+      "config": "ComparatorChallenges/LogBrunnMinkowski.json",
+      "module": "OAI.Geometry.LogVolume.BrunnMinkowski",
+      "olean_sha256": "74e84db6af6abc7dc102562f4038bfd0c8ccd31d2ccde4bf5b0c6e48e241e743",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "LogConcaveQuery": {
+      "config": "ComparatorChallenges/LogConcaveQuery.json",
+      "module": "OAI.Probability.LogConcave.Main",
+      "olean_sha256": "14148e3ea32ba09397c2d49ae0c5f30cdc5efec190d35af482ae8cab44605197",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "LogspaceEquality": {
+      "config": "ComparatorChallenges/LogspaceEquality.json",
+      "module": "OAI.Computability.Logspace.Equality",
+      "olean_sha256": "abc74ed9ee80b094dca756645fede91024d088cda379d3c90c9ea6d3a3482ead",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "MassAction": {
+      "config": "ComparatorChallenges/MassAction.json",
+      "module": "OAI.Analysis.MassAction.Main",
+      "olean_sha256": "2a0a1e425e5d872a3a2f7084d89b71d9cf8cf8ee0ce3ca3fb6afd803590b633c",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "MatrixFields": {
+      "config": "ComparatorChallenges/MatrixFields.json",
+      "module": "OAI.LinearAlgebra.MatrixFields.Main",
+      "olean_sha256": "d4e7232521d9bba0d0cbd4f4ca456449759eeff066b9f85dbbbe27fdc850c497",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "MatrixRemoval": {
+      "config": "ComparatorChallenges/MatrixRemoval.json",
+      "module": "OAI.Combinatorics.MatrixRemoval.Main",
+      "olean_sha256": "ac96abdb88a52434fa2dd16760943dec3b240b8d55bc1efbc851fde3b8a649a3",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "MaximalSeshadriConstants": {
+      "config": "ComparatorChallenges/MaximalSeshadriConstants.json",
+      "module": "OAI.AlgebraicGeometry.Seshadri.Main",
+      "olean_sha256": "21cf2305ced01833c9fa4f5b9dbd02532c30eac8759c71ab069ed4e7b70437d2",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "MetricEntropyDuality": {
+      "config": "ComparatorChallenges/MetricEntropyDuality.json",
+      "module": "OAI.Analysis.MetricEntropy.Main",
+      "olean_sha256": "c0e4ee45b2632e05ff1a7ca9fd68fbc016198d3a4e3441bdc0b012b96659f404",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "Nagata": {
+      "config": "ComparatorChallenges/Nagata.json",
+      "module": "OAI.AlgebraicGeometry.PlaneCurves.Nagata",
+      "olean_sha256": "9fe45dddbd11d8bca1bc2992f5515e0e8ec36bf175ddc002f5368fd03378425c",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "NavierStokesVelocity": {
+      "config": "ComparatorChallenges/NavierStokesVelocity.json",
+      "module": "OAI.MathematicalPhysics.NavierStokes.VelocityDetection.Main",
+      "olean_sha256": "7464d25724a9428e66074e96ed1c13c40b018b895c992b404b589b1a68c11a06",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "NodalLength": {
+      "config": "ComparatorChallenges/NodalLength.json",
+      "module": "OAI.Analysis.NodalLength.Main",
+      "olean_sha256": "2481f502412d7cfe98c70bb5583bd574bace486305349e5143a60e613c8f23a8",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "OneTapeSpace": {
+      "config": "ComparatorChallenges/OneTapeSpace.json",
+      "module": "OAI.Computability.SpaceSimulation.Main",
+      "olean_sha256": "20775718328009e4ccc9a0dd5e5283fbbc972972b6cf13ea5fc2df95867f4d32",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "OptimalMaxCut": {
+      "config": "ComparatorChallenges/OptimalMaxCut.json",
+      "module": "OAI.Computability.MaxCut.Main",
+      "olean_sha256": "41bb5aa92f2128d6c0c71710da45694c1adefe8752d2cdee8b573785efc7efd2",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "PartialPermutation": {
+      "config": "ComparatorChallenges/PartialPermutation.json",
+      "module": "OAI.RepresentationTheory.PartialPermutation.Main",
+      "olean_sha256": "6e9fb6972a57f6bc2ba86b29eb35c44b096a88dd0f462372bd414a1c0de36794",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "PartitionConsistency": {
+      "config": "ComparatorChallenges/PartitionConsistency.json",
+      "module": "OAI.SetTheory.PartitionConsistency.Main",
+      "olean_sha256": "3876914537ac51479675957bde438d3987883c2d1d2ce037ddf08e8a5e9ec833",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "PeriodicGroup": {
+      "config": "ComparatorChallenges/PeriodicGroup.json",
+      "module": "OAI.GroupTheory.PeriodicGroups.Main",
+      "olean_sha256": "a172fb0c214e9f0c89a81326a213e25d6d5f779798479b210305eac3a1eca908",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "PeriodicTilingThree": {
+      "config": "ComparatorChallenges/PeriodicTilingThree.json",
+      "module": "OAI.Geometry.PeriodicTiling.Main",
+      "olean_sha256": "e23a2c75879e712cc95ba90e25d1c4bb32ac41039f46755b5ba7b35cf0cfea0d",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "PettyProjectionVolume": {
+      "config": "ComparatorChallenges/PettyProjectionVolume.json",
+      "module": "OAI.Geometry.ProjectionBodies.Main",
+      "olean_sha256": "a941688a4c5d94ed424ffd48293dae077a2b7665aace2af1f5ad0325df0ff1fe",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "PlanarAndersonSpectrum": {
+      "config": "ComparatorChallenges/PlanarAndersonSpectrum.json",
+      "module": "OAI.MathematicalPhysics.PlanarAnderson.Spectrum",
+      "olean_sha256": "b01ef34d31e1611c6b19bc567b6d7f9f39c80303a2cfe99b99bf9e144660d820",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "PlanarL1": {
+      "config": "ComparatorChallenges/PlanarL1.json",
+      "module": "OAI.Combinatorics.PlanarL1.Embedding",
+      "olean_sha256": "a397a9103ef4e1d2613c92ce1f3cba5f7ac365d88df3674d99a14d50de704a4d",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "PlanarUnitDistances": {
+      "config": "ComparatorChallenges/PlanarUnitDistances.json",
+      "module": "OAI.Geometry.UnitDistances.Main",
+      "olean_sha256": "849db35caffa090be0f7a71a78e765507773358f33ffe1751b19eccf99f37b0d",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "PlaneColoring": {
+      "config": "ComparatorChallenges/PlaneColoring.json",
+      "module": "OAI.Geometry.PlaneColoring.Main",
+      "olean_sha256": "0abfa4ccb89c98b11e3b5b3cfe42ea11b6210bce47eec87e6d5ad0fec7cda97a",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "PosteriorReplicas": {
+      "config": "ComparatorChallenges/PosteriorReplicas.json",
+      "module": "OAI.Probability.PosteriorReplicas.Main",
+      "olean_sha256": "46a1340c979c6ec8fc225d0160029a6acf063da2216b0dbf8a2479a9cb0fe5e3",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "PowerFreeValues": {
+      "config": "ComparatorChallenges/PowerFreeValues.json",
+      "module": "OAI.NumberTheory.PowerFree.Main",
+      "olean_sha256": "6c34d7af2c2452c0ed9c84df7479865ab1c39f11c34ce4ed13d87223a160fc4d",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "QuadricBundles": {
+      "config": "ComparatorChallenges/QuadricBundles.json",
+      "module": "OAI.Geometry.QuadricBundles.Main",
+      "olean_sha256": "484c6451336b0d194d46d2e035aca6fa4856576287a1e080bfa4d0af501b82d2",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "QuinticLienard": {
+      "config": "ComparatorChallenges/QuinticLienard.json",
+      "module": "OAI.Analysis.LienardCycles.Main",
+      "olean_sha256": "624844be8af1b19eb14aef001552b6609534936eb5cd30c9a7169bf74d4a0074",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "RandomizedMeanPayoff": {
+      "config": "ComparatorChallenges/RandomizedMeanPayoff.json",
+      "module": "OAI.Computability.RandomMean.Main",
+      "olean_sha256": "6cd8cae25132270e234c1ac79b0665e2a785d67be29a7d4e934a19541cb503f1",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "RecursivePotentials": {
+      "config": "ComparatorChallenges/RecursivePotentials.json",
+      "module": "OAI.Analysis.RecursivePotentials.Challenge",
+      "olean_sha256": "622c71cdc83b6011a4e56edef945e0ea1bac4047d742b55588debccbba33ec26",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "Rokhlin": {
+      "config": "ComparatorChallenges/Rokhlin.json",
+      "module": "OAI.Dynamics.MultipleMixing.Main",
+      "olean_sha256": "087935d6dc6f3a0d3e6df7ce748783a17f0951458fec91ef96e9fe855c6726f7",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "SKFullSupport": {
+      "config": "ComparatorChallenges/SKFullSupport.json",
+      "module": "OAI.Probability.SKSupport.Main",
+      "olean_sha256": "f5a1f9a046ab975fcb89877becb89d2fc731a5bd6083ff4eca9b51c7e3b003ca",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "SKRatio": {
+      "config": "ComparatorChallenges/SKRatio.json",
+      "module": "OAI.Probability.SKRatio.Main",
+      "olean_sha256": "4b2deb7487db83bf3dfde4d4ad3515b77708bdecbb9d4db7c49de8e2a01714a6",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "SKValue": {
+      "config": "ComparatorChallenges/SKValue.json",
+      "module": "OAI.Probability.SKValue.Main",
+      "olean_sha256": "279f3121a2ef1fc18324e47ce04ff41ffb30c04063c78db0e9eba09d95388835",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "SecondKahnKalai": {
+      "config": "ComparatorChallenges/SecondKahnKalai.json",
+      "module": "OAI.Combinatorics.GraphThreshold.Main",
+      "olean_sha256": "55d6815157e972b18995feb89f47c33da2e445d23ef3d4d87d14a6a3bc3b3ece",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "SeymourSecondNeighborhood": {
+      "config": "ComparatorChallenges/SeymourSecondNeighborhood.json",
+      "module": "OAI.Combinatorics.SecondNeighborhood.Main",
+      "olean_sha256": "20132e3501191a9c9e0dd0b6d2dfda5e62cfc67d57756b23ca94e71dfa0a57d5",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "SharpCAT0Filling": {
+      "config": "ComparatorChallenges/SharpCAT0Filling.json",
+      "module": "OAI.Geometry.CAT0Fillings.Main",
+      "olean_sha256": "b1436cf0343dd50ef3b4ea80eb46250268133fc0482bf86e9e54ad9862dc5062",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "SharpThreshold": {
+      "config": "ComparatorChallenges/SharpThreshold.json",
+      "module": "OAI.Combinatorics.SharpThreshold.Main",
+      "olean_sha256": "1dd8a82c9b882f851384c9e9089be4e086ee712accf5874f8ddfec3840d99763",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "ShortEgyptianFractions": {
+      "config": "ComparatorChallenges/ShortEgyptianFractions.json",
+      "module": "OAI.NumberTheory.ShortEgyptian.Main",
+      "olean_sha256": "aef485d85738b092991136d662b846f34a989fa0bb5a991d29bd7373f32bde08",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "SidorenkoCounterexample": {
+      "config": "ComparatorChallenges/SidorenkoCounterexample.json",
+      "module": "OAI.Combinatorics.Sidorenko.RandomHost",
+      "olean_sha256": "1e6f9c4b05a8e7a59d9cd5889bd090f0d8b4bb27947b0e714fa71f3951696b49",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "SignedFiniteBand": {
+      "config": "ComparatorChallenges/SignedFiniteBand.json",
+      "module": "OAI.Analysis.SignedDisk.Main",
+      "olean_sha256": "16426b8eb8fb29fbda3e168aebd68a757b26822e6c75a4758fb104b15f419f8d",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "SignedSweepMoment": {
+      "config": "ComparatorChallenges/SignedSweepMoment.json",
+      "module": "OAI.Probability.SignedSweeps.Main",
+      "olean_sha256": "3416debd603c313fb968a05a602784feb6743aa7c405c5b33dd48e6aab6ef2f7",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "SingleFold": {
+      "config": "ComparatorChallenges/SingleFold.json",
+      "module": "OAI.NumberTheory.SingleFold.Main",
+      "olean_sha256": "e87bc9d81149307bc60862445add31ac976d05a94aa3842ec9174e60561fce0a",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "SmoothObstruction": {
+      "config": "ComparatorChallenges/SmoothObstruction.json",
+      "module": "OAI.Dynamics.SmoothObstruction.Main",
+      "olean_sha256": "91e62391635d6ed00c0f4f27404cc5ff6d6b0ad21c3f6c8f657e6e10924b0ba3",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "SmoothYau": {
+      "config": "ComparatorChallenges/SmoothYau.json",
+      "module": "OAI.Geometry.SmoothYau.Main",
+      "olean_sha256": "c0b3c7b14f0e0635e360fc9e95065a3a8dd686dfce68b210eb8130465be728ff",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "SnakyCertificate": {
+      "config": "ComparatorChallenges/SnakyCertificate.json",
+      "module": "OAI.Combinatorics.SnakyCertificate.Main",
+      "olean_sha256": "19655ad252f3ba58d638fe5db4a6d723ab481d2fea3e23ac04635930e14e8c39",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "SnakyConditional": {
+      "config": "ComparatorChallenges/SnakyConditional.json",
+      "module": "OAI.GameTheory.SnakyConditional.Main",
+      "olean_sha256": "598bbc9a5cdb3f84e937b583d003fa8cb07263969099c9a65abb5ad7f7edce1a",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "SnakyTwentyOne": {
+      "config": "ComparatorChallenges/SnakyTwentyOne.json",
+      "module": "OAI.GameTheory.SnakyTwentyOne.Main",
+      "olean_sha256": "b19a6afecfa27ed137004ce098761e15f3361a8f1a5d62b695d6ba1b20f8f894",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "SphericalField": {
+      "config": "ComparatorChallenges/SphericalField.json",
+      "module": "OAI.Probability.SphericalField.Main",
+      "olean_sha256": "7068b83c0f901ff3a96e1a89cbf397b962e29756485d5d0a8c98c9ab51e37d40",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "SpinAngle": {
+      "config": "ComparatorChallenges/SpinAngle.json",
+      "module": "OAI.RepresentationTheory.SpinAngle.TypeAngle",
+      "olean_sha256": "5641fa6005ad1d75389622da63e06b220a1ed58fefe39851659e7ab956c072bb",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "SquareDifference": {
+      "config": "ComparatorChallenges/SquareDifference.json",
+      "module": "OAI.Combinatorics.SquareDifference.Main",
+      "olean_sha256": "9dec8927de30f65add9b5011071bf50cec559f03584f2a4baba94e3bd9f9afd2",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "SquareRootDegree": {
+      "config": "ComparatorChallenges/SquareRootDegree.json",
+      "module": "OAI.Combinatorics.BooleanFunctions.Main",
+      "olean_sha256": "d601b982cf1407f698f546a92f142f821e6c397f97bcc7f75ea38e74c67bd463",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "SteinitzBergstrom": {
+      "config": "ComparatorChallenges/SteinitzBergstrom.json",
+      "module": "OAI.Analysis.Steinitz.Main",
+      "olean_sha256": "abbbda89d489a10b2ebf9800bf382fac524cf55b4584e4dea3da36213320edf5",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "StrictMeans": {
+      "config": "ComparatorChallenges/StrictMeans.json",
+      "module": "OAI.Analysis.StrictMeans.Main",
+      "olean_sha256": "75d42de3e96922bae0225d8f3d4373f34fe5f0feb393a60af51d6aacfe2f868f",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "SubsphereCurrent": {
+      "config": "ComparatorChallenges/SubsphereCurrent.json",
+      "module": "OAI.Probability.Subsphere.Main",
+      "olean_sha256": "27b5c25a5967b6058e11311dac4bbab106ca44e3fced54019d9ea8ea0d3bdfd7",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "Superstring": {
+      "config": "ComparatorChallenges/Superstring.json",
+      "module": "OAI.Computability.Superstring.Main",
+      "olean_sha256": "6b284a106d9aa9f8665a04d5d8429e24bfec287e2d487e58426b6966923ab6ad",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "SymmetricPolar": {
+      "config": "ComparatorChallenges/SymmetricPolar.json",
+      "module": "OAI.Geometry.PolarProducts.Main",
+      "olean_sha256": "9e06c9235c05dbc9d6c4a5dd063159533dcea6aa609a5103f8f8ba0332aaac19",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "Tachikawa": {
+      "config": "ComparatorChallenges/Tachikawa.json",
+      "module": "OAI.RingTheory.Tachikawa.Counterexample",
+      "olean_sha256": "d57f3dd42fe9170eebda24518c35360b57644f903bdb5cde3410836976a6afc7",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "TalagrandDiscreteConvexity": {
+      "config": "ComparatorChallenges/TalagrandDiscreteConvexity.json",
+      "module": "OAI.Combinatorics.DiscreteConvexity.Main",
+      "olean_sha256": "27d5d340b6d9756781a2cc58036bb17660c10c5ca1d92abc98498dd5dcae0305",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "TalagrandExpectationThreshold": {
+      "config": "ComparatorChallenges/TalagrandExpectationThreshold.json",
+      "module": "OAI.Combinatorics.ExpectationThreshold.Main",
+      "olean_sha256": "9d96cc0bbae79b83e2b9f21f00ddc85296be526208715e886e403e648d272514",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "ThorpWeightedCompatibility": {
+      "config": "ComparatorChallenges/ThorpWeightedCompatibility.json",
+      "module": "OAI.Probability.ThorpCompatibility.Main",
+      "olean_sha256": "f631cb3412fa80c4c2bb536747ade9bf27abb94830f80fd997ee0c42468b2997",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "ThreeMachine": {
+      "config": "ComparatorChallenges/ThreeMachine.json",
+      "module": "OAI.Computability.Scheduling.Main",
+      "olean_sha256": "d093dbdeeed8179f423c0bc77dda861d773e779a3a66eb5b7738e7ae8487f01a",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "ThreeStateSupercritical": {
+      "config": "ComparatorChallenges/ThreeStateSupercritical.json",
+      "module": "OAI.Probability.ThreeState.Main",
+      "olean_sha256": "709aa95a922d4b11a2118223c5a53ba57abd84bb5da6b22b4d218d1e20b74748",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "ThreeStateTreeClauses": {
+      "config": "ComparatorChallenges/ThreeStateTreeClauses.json",
+      "module": "OAI.Probability.ThreeStateClauses.Main",
+      "olean_sha256": "2cf2152a92bdefb67a1db1b1a84ad31c3192261b78a0b46ed555963c4c899093",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "ThreeTorus": {
+      "config": "ComparatorChallenges/ThreeTorus.json",
+      "module": "OAI.Dynamics.ThreeTorus.Main",
+      "olean_sha256": "a5e779e28752d365718cf6a29fd13b9c4e02ae1096b8d371b96bd8500232084c",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "TingleySphereIsometry": {
+      "config": "ComparatorChallenges/TingleySphereIsometry.json",
+      "module": "OAI.Analysis.SphereIsometry.Main",
+      "olean_sha256": "af83b60350897c8f6789caa19888bf0c523444d0459ec0e5b6f7ea1db08ebd4d",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "TorsionFreeHyperbolic": {
+      "config": "ComparatorChallenges/TorsionFreeHyperbolic.json",
+      "module": "OAI.GroupTheory.Hyperbolic.Main",
+      "olean_sha256": "75e9f9c106b7fbf19eab2356e8acf72979881e4cad5b470378cbc9dab0b074bc",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "TriangleRemoval": {
+      "config": "ComparatorChallenges/TriangleRemoval.json",
+      "module": "OAI.Combinatorics.TriangleRemoval.Main",
+      "olean_sha256": "6e1fa524784d1a0d4e33f13de6c4ad82330206e4fe20a5e861e8f325e5fe8760",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "TriangularHilbert": {
+      "config": "ComparatorChallenges/TriangularHilbert.json",
+      "module": "OAI.Analysis.TriangularHilbert.Main",
+      "olean_sha256": "574d14c959f21fa17816b7cc12d2c1e34e7d93755945935c41b05183b94ffe3d",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "TruffetCounterexample": {
+      "config": "ComparatorChallenges/TruffetCounterexample.json",
+      "module": "OAI.Optimization.Tropical.TruffetCounterexample",
+      "olean_sha256": "fa4d19393b420d2a9ef8aa28b80af26fbc0d3d839d7892c0baf890476896ad26",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "TypeSystemNormalization": {
+      "config": "ComparatorChallenges/TypeSystemNormalization.json",
+      "module": "OAI.Computability.TypeSystem.Normalization",
+      "olean_sha256": "3db9450e9f17d93730438753077bdd7560a830fd1cabc7b9d8d39bcd574ccee5",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "UniformKServer": {
+      "config": "ComparatorChallenges/UniformKServer.json",
+      "module": "OAI.Combinatorics.UniformKServer.Main",
+      "olean_sha256": "b37b15209fcff4671bd2b6f3344c213cb0fdbb0cbd4e02af439f37595c6bbde3",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "UniformSparsestCut": {
+      "config": "ComparatorChallenges/UniformSparsestCut.json",
+      "module": "OAI.Combinatorics.SparsestCut.Main",
+      "olean_sha256": "78e81f590704caa19f7ff51e768958f196db1d5ea02f03f576e98466990ce528",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "UniversalFInfinity": {
+      "config": "ComparatorChallenges/UniversalFInfinity.json",
+      "module": "OAI.GroupTheory.UniversalGroup.Main",
+      "olean_sha256": "7e020377fb10bd916d4056dad4f16460a68c92695566afaf9604b39e5067d1d0",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "VlasovMaxwell": {
+      "config": "ComparatorChallenges/VlasovMaxwell.json",
+      "module": "OAI.Analysis.VlasovMaxwell.Main",
+      "olean_sha256": "ac8242dc1c36d53a80c2e7b8d42b7ff56e4207332e2e34029986b5eb7302ec94",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "WLIdentification": {
+      "config": "ComparatorChallenges/WLIdentification.json",
+      "module": "OAI.Computability.WLIdentification.Main",
+      "olean_sha256": "050e3b3f3fdd9fc778f772ad536d357e288a8c258a768b8154ad6e456fd1c4a9",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "WeakMTWGlobalSupport": {
+      "config": "ComparatorChallenges/WeakMTWGlobalSupport.json",
+      "module": "OAI.Geometry.WeakMTW.Main",
+      "olean_sha256": "c163d523898317cb409d56bd600f76d8f157730d6d6fac581eb5464945937884",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "WeisfeilerLeman": {
+      "config": "ComparatorChallenges/WeisfeilerLeman.json",
+      "module": "OAI.Computability.WeisfeilerLeman.Main",
+      "olean_sha256": "3257727a9ea3726cd28c13cb17cc509b8c3cf78dfb803ac913b7f23ce4571e54",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "WitnessedChoice": {
+      "config": "ComparatorChallenges/WitnessedChoice.json",
+      "module": "OAI.Computability.WitnessedChoice.Main",
+      "olean_sha256": "2ca1bcd6c81add7fa24ff7cc176c3347da3558c81798ea4e30781621f5b3cbb5",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "library-001": {
+      "config": null,
+      "module": "ComparatorChallenges.HodgeConjectureCMAbelianVarieties.CM",
+      "olean_sha256": "f591205b55182d38c307c948ba3431cdca96432e1e859807c04f73564407c3d7",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "library-048": {
+      "config": null,
+      "module": "OAI.Analysis.AncientFlat.Main",
+      "olean_sha256": "c92430ca5954c382c50becd9d4c84a8666539ebf5d9511e787ab37f592e7060b",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "library-056": {
+      "config": null,
+      "module": "OAI.Analysis.FreeWords.Main",
+      "olean_sha256": "65e896c54fb187f6419ece4811faca5c52f586ec3d74aefda7d9bf5e79dea1a5",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "library-264": {
+      "config": null,
+      "module": "OAI.Combinatorics.SumProduct.Alignment.Main",
+      "olean_sha256": "f847bdc6bee357b10c163e4dfb82c2e34aecd11f8a2458597e378b863d5ff9fb",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "library-305": {
+      "config": null,
+      "module": "OAI.Geometry.Perimeter.Regularity.Main",
+      "olean_sha256": "f4668b689f6b303346bf766591f4a366e6bed1f77ec279e9774eb2e5805c92f7",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
+    },
+    "library-468": {
+      "config": null,
+      "module": "OAI.Probability.SKFluctuations.ComparisonMinimumRealOverlapConclusion",
+      "olean_sha256": "6d5956ddf5da565c4d7ddd89ed6a3189230970c9e7f0562d9afc619bc6ea2abe",
+      "build": {
+        "math": "0a7d702ba75db81ba09de7600adeefcd637588c1",
+        "mathlib": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+        "lean": "5045d0056413266e57c625dcd7c365b10e377c52",
+        "lean4export": "076e8e57707e813375e8f9da8bf989799ace9680",
+        "full": true,
+        "config_sha256": "1074d766ff6492443baf8e52078651b45b5d98a41068411bea23cca4a02f9d7f",
+        "exporter_sha256": "fe5db0bad64256627282b69b5e42ffa1d06967878c966aa0ff3f742c96cece28"
+      }
     }
   }
 }

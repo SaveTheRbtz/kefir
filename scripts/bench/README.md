@@ -851,7 +851,7 @@ Both builds tested 186 of 456 OpenAI exports. For the 179 both accepted, time is
 | GRH | `17db52a` | accept | 1 | 1869.4 | 27.827 | 60.66 | 21.13 |
 | [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) | `0d6f6db` | 179/186 accepted by both | 1 | 527.9 | 0.074 | 2.41 | 0.42 |
 
-OpenAI source builds cover 158/449 solution modules and 114/512 additional library roots.
+OpenAI source builds cover 185/449 solution modules and 120/512 additional library roots.
 
 Values are means ± 95% CI. One run has no interval. Percentages compare unrounded means. GRH runs only on the branch with a two-hour limit and 96 GiB. Other checks use 16 GiB.
 
@@ -1106,16 +1106,16 @@ the parent is `17db52a` and the candidate is `05b7a34`. The parent’s
 comparison code was restored after compact GRH slowed down.
 
 <!-- paired:start -->
-**OpenAI math** · 169 of 456 configurations tested (27 published, 142 built from source).
-Both builds accepted **168 of 169**, including ERH, abc and Schanuel.
-Total time for those checks was **549.77 → 549.47 s** (one pass).
+**OpenAI math** · 175 of 456 configurations tested (27 published, 148 built from source).
+Both builds accepted **174 of 175**, including ERH, abc and Schanuel.
+Total time for those checks was **587.19 → 586.12 s** (one pass).
 
 | Workload | Paired / total | Both passed | Passes | Parent → candidate (s) | Paired change [95% CI] |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Arena | 1/1 | 1 | 4 | 38.52 → 38.38 | −0.36% [−1.61, +0.92] |
 | Navier–Stokes | 1/1 | 1 | 4 | 31.50 → 31.23 | −0.86% [−3.50, +1.84] |
 | GRH | 1/1 | 1 | 1 | 1869.39 → 1872.94 | — |
-| openai/math | 169/456 | 168 | 1 | 549.77 → 549.47 | — |
+| openai/math | 175/456 | 174 | 1 | 587.19 → 586.12 | — |
 | anthropics/formal-math | 4/10 | 4 | 4 | 7.86 → 7.77 | −1.18% [−2.78, +0.45] |
 | lsernau/grh-lean | 2/2 | 2 | 2 | 42.58 → 59.44 | +39.58% [+36.28, +42.96] |
 | anthropics/fermats-last-theorem | 1/1 | 0 | 0 | — | — |
