@@ -48,8 +48,8 @@ impl Stored {
                 bytes = bytes.max(2 * map_bytes::<(u32, u32), ()>(logical(pairs.len())) as u64);
             }
         }
-        // Direct extensions have no directory entry. Size the next
-        // replacement from the actual slots, not the length of the arenas.
+        // Adjacent applications and bindings have no directory entry.
+        // Size the next replacement from the actual slots.
         bytes = bytes.max(h.index.replacement_bytes());
         bytes
     }
@@ -83,14 +83,19 @@ fn fingerprint<const N: usize>(keys: [u32; N]) -> u32 {
     (h ^ (h >> 16)) & !ENV
 }
 
+// Every edge of a new application points backwards. The largest
+// operand (including the head) can own its immediate successor.
+// Compute the owner with the same fold as the fingerprint so splitting
+// the application differently never changes where we look for it.
 #[inline]
-fn call_hash(head: Id, prefix: &[Id], tail: &[Id]) -> u32 {
-    // The fold is independent of where the caller split the application.
+fn call_key(head: Id, prefix: &[Id], tail: &[Id]) -> (Id, u32) {
+    let mut newest = head;
     let mut h = head;
     for &x in prefix.iter().chain(tail) {
         h = h.rotate_left(7).wrapping_mul(0x9e37_79b1) ^ x;
+        newest = newest.max(x);
     }
-    fingerprint([9, h, (prefix.len() + tail.len()) as u32])
+    (newest + 1, h)
 }
 
 impl Dag<'_, '_, '_, '_> {
@@ -123,15 +128,17 @@ impl Dag<'_, '_, '_, '_> {
     }
 
     #[inline]
-    fn publish(&mut self, at: usize, hash: u32, node: Node) -> R<Id> {
+    fn publish(&mut self, entry: Option<(usize, u32)>, node: Node) -> R<Id> {
         if self.h.rows.len() >= (TYPED_BIT - 1) as usize {
             return no();
         }
         let id = self.h.rows.len() as Id;
         room(self.k.b, &mut self.reserved, &mut self.h.rows, 1)?;
-        self.h
-            .index
-            .insert(at, hash, id + 1, self.k.b, &mut self.reserved)?;
+        if let Some((at, hash)) = entry {
+            self.h
+                .index
+                .insert(at, hash, id + 1, self.k.b, &mut self.reserved)?;
+        }
         self.h.rows.push(Row { node, info: EMPTY });
         Ok(id)
     }
@@ -155,7 +162,7 @@ impl Dag<'_, '_, '_, '_> {
         };
         match self.h.index.probe(hash, |word| self.node(word - 1) == n) {
             Probe::Found(word) => Ok(word - 1),
-            Probe::Vacant(at) => self.publish(at, hash, n),
+            Probe::Vacant(at) => self.publish(Some((at, hash)), n),
         }
     }
 
@@ -202,29 +209,54 @@ impl Dag<'_, '_, '_, '_> {
         let len = before.len + suffix.len() as u32;
         self.k.steps_by(u64::from(len) + 1)?;
         let prefix = self.slice(before);
-        let hash = call_hash(head, prefix, suffix);
-        let extra = std::cell::Cell::new(0u64);
-        let probe = self.h.index.probe(hash, |word| {
-            let Node::App(g, span, _) = self.node(word - 1) else {
-                return false;
+        let next = self.h.rows.len() as Id;
+        // A freshly constructed final operand proves absence immediately.
+        // No application containing it can have been published already.
+        let (adjacent, fold) = if suffix[suffix.len() - 1] + 1 == next {
+            (next, 0)
+        } else {
+            call_key(head, prefix, suffix)
+        };
+        let entry = if adjacent == next {
+            cache_event!(DagAdjacent, lookup(false));
+            None
+        } else {
+            let extra = std::cell::Cell::new(0u64);
+            let same = |id| {
+                let Node::App(g, span, _) = self.node(id) else {
+                    return false;
+                };
+                if g != head || span.len != len {
+                    return false;
+                }
+                let edges = self.slice(span);
+                let equal = if prefix.is_empty() {
+                    edges == suffix
+                } else {
+                    let (left, right) = edges.split_at(prefix.len());
+                    left == prefix && right == suffix
+                };
+                if !equal {
+                    // Meter every additional edge scan, including a
+                    // conflicting successor with the same head and arity.
+                    extra.set(extra.get() + u64::from(len));
+                }
+                equal
             };
-            if g != head || span.len != len {
-                return false;
+            if same(adjacent) {
+                cache_event!(DagAdjacent, lookup(true));
+                return Ok(adjacent);
             }
-            let (left, right) = self.slice(span).split_at(prefix.len());
-            if left == prefix && right == suffix {
-                return true;
+            cache_event!(DagAdjacent, lookup(false));
+            let hash = fingerprint([9, fold, len]);
+            let probe = self.h.index.probe(hash, |word| same(word - 1));
+            if extra.get() != 0 {
+                self.k.steps_by(extra.get())?;
             }
-            // Charge an additional full scan for a colliding candidate.
-            extra.set(extra.get() + u64::from(len));
-            false
-        });
-        if extra.get() != 0 {
-            self.k.steps_by(extra.get())?;
-        }
-        let at = match probe {
-            Probe::Found(word) => return Ok(word - 1),
-            Probe::Vacant(at) => at,
+            match probe {
+                Probe::Found(word) => return Ok(word - 1),
+                Probe::Vacant(at) => Some((at, hash)),
+            }
         };
         let span = match tail {
             // Existing spans are immutable. A bare head can directly adopt
@@ -265,7 +297,7 @@ impl Dag<'_, '_, '_, '_> {
                 Args { start, len }
             }
         };
-        self.publish(at, hash, Node::App(head, span, NONE))
+        self.publish(entry, Node::App(head, span, NONE))
     }
 
     /// Each environment is an interned (parent, value) pair. The empty
@@ -445,7 +477,7 @@ mod tests {
 
             // Plant a second directory entry for the wrong permutation under
             // the exact fingerprint sought by the next lookup.
-            let hash = call_hash(f, &[], &[y, x]);
+            let hash = fingerprint([9, call_key(f, &[], &[y, x]).1, 2]);
             let Probe::Vacant(at) = d.h.index.probe(hash, |_| false) else {
                 unreachable!()
             };
@@ -470,6 +502,43 @@ mod tests {
             assert_eq!(d.apps(f, &[y, x]).unwrap(), fyx);
             assert_eq!(d.apps(g, &[x, y]).unwrap(), gxy);
             assert_eq!(d.slice(pair), &[x, y]);
+        });
+    }
+
+    #[test]
+    fn an_adjacent_owner_survives_reassociation_and_growing_the_directory() {
+        with_empty(|d| {
+            let t = d.mk(Node::Sort(LevelId::ZERO)).unwrap();
+            let f = d.fresh(t).unwrap();
+            let x = d.fresh(t).unwrap();
+            let fx = d.apps(f, &[x]).unwrap();
+            assert_eq!(fx, x + 1);
+            let y = d.fresh(t).unwrap();
+            // The largest child occurs in the middle. Only one call
+            // can own its successor. Another permutation must be indexed.
+            let a = d.apps(fx, &[y, x]).unwrap();
+            assert_eq!(a, y + 1);
+            let b = d.apps(f, &[x, x, y]).unwrap();
+            let c = d.apps(f, &[x, y, y]).unwrap();
+            assert_ne!(a, b);
+            assert_ne!(a, c);
+            assert_ne!(b, c);
+            let args = d.parts(a).1;
+            let g = d.fresh(t).unwrap();
+            let ga = d.apps_from(g, args).unwrap();
+            assert_eq!(ga, g + 1);
+            let before = d.h.index.replacement_bytes();
+            for i in 1..=512 {
+                let val = d.mk(Node::Small(i, 0)).unwrap();
+                d.apps(f, &[val, x]).unwrap();
+            }
+            assert!(d.h.index.replacement_bytes() > before);
+            assert_eq!(d.apps(f, &[x, y, x]).unwrap(), a);
+            assert_eq!(d.apps_from(fx, args.after(1)).unwrap(), a);
+            assert_eq!(d.apps_from(f, args).unwrap(), a);
+            assert_eq!(d.apps(fx, &[x, y]).unwrap(), b);
+            assert_eq!(d.apps(fx, &[y, y]).unwrap(), c);
+            assert_eq!(d.apps(g, &[x, y, x]).unwrap(), ga);
         });
     }
 
