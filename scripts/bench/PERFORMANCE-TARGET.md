@@ -1,9 +1,146 @@
 # What would get Intel Arena under one minute?
 
-**The optional value graph took 90.46 ± 5.32 s** in four fresh Intel runs.
-Even perfect use of all eight logical CPUs would take 80.32 ± 1.45 s
-at the measured CPU cost. Reaching a minute requires removing at least
-**162.53 ± 11.59 CPU-s** of work.
+**The optional graph checked all 278 exports in 87.85 ± 1.74 seconds**
+on Intel. The [binder loop](#what-did-the-binder-loop-buy) helps deeply
+nested binders. Its full-suite time change remains uncertain. At 636.73 ± 5.28
+CPU-s, even perfect use of eight logical CPUs takes 79.59 ± 0.66 s.
+Reaching one minute requires cutting at least **156.73 ± 5.28 CPU-s**,
+or **24.61% ± 0.62 percentage points**, at this service rate.
+
+## What did the binder loop buy?
+
+When a statement and its proof start with the same binders, the
+[loop](../../src/check/environment/kernel/dag/typing.rs) checks each
+shared domain once unless formation is already established. Each pair
+counts toward the depth limit until the body check returns.
+A theorem's statement must have sort Prop. Since
+`imax(u, v) = 0` exactly when `v = 0`, the last sort answers that question.
+Ordinary type inference still constructs the exact product universe.
+
+**The gain depends on depth.** A is the eight-lane control. B removes
+the unused universe construction. C also removes the recursive call per
+binder. The optimized images used native O3, fat LTO, synthetic PGO, mimalloc
+and automatic teams. Intervals are nominal 95% Student intervals
+on the run means and paired differences. Percentages use paired log ratios.
+
+| [32,768 binders](evidence/binders-deep.csv), six blocks | Elapsed | Instructions | Process peak RSS |
+| --- | ---: | ---: | ---: |
+| B versus A | −5.57% [−9.36, −1.62] | −1.6869% [−1.6870, −1.6868] | −20.01% [−20.50, −19.53] |
+| C versus A | −12.45% [−16.40, −8.31] | −2.049% [−2.050, −2.049] | −32.86% [−33.41, −32.32] |
+| C versus B | −7.29% [−8.94, −5.60] | −0.368% [−0.369, −0.368] | −16.06% [−16.68, −15.45] |
+
+Generate the input with `python3 -B scripts/bench/paired_binders.py 32768 input.ndjson`
+and run `IN=input.ndjson ./kefir --axiom-policy=allow-all-declared-axioms`.
+Unreferenced rows after the theorem bring the file to the
+8 MiB worker threshold. All six orders ran once each. Direct timing
+and peak RSS came from a small parent using `wait4`. Separate counter
+runs used identical files and binaries. All three charged 6,096,128
+bytes at peak. A Python parent's inherited high-water mark had hidden
+the process RSS difference in a preliminary run.
+
+**Where can an outcome change?** [All three builds](evidence/binders-checks.csv)
+accepted the valid chain at four depths. Neither a wrong body nor a
+theorem at an arbitrary universe passed. Try `--case wrong` and
+`--case universe`. With `--deep-name`, depth controls the number of
+components in a universe parameter's name. At 65,533 only B and C
+accepted a valid definition. A hit the structure limit while forming
+an unused universe. All three accepted at 65,532 and declined at
+65,534. No limit changed.
+
+**How far did it travel?** [Two Std pairs](evidence/binders-screens.csv)
+in the quick O2 build saved 0.676% [0.674%, 0.677%] of instructions for
+C. Elapsed time was unresolved. A general scheme for deferring product
+universes saved just 0.057% [0.042%, 0.072%] beyond B in a separate
+comparison. A prototype that batched writes to expression storage
+saved 0.293% [0.292%, 0.293%]. Neither showed a clear CPU gain.
+
+Across [all 278 exports](evidence/binders-arena.csv) C cut instructions
+by 0.321% [0.319%, 0.322%] and L2 fills by 1.34% [0.88%, 1.79%].
+The elapsed change was −0.10 ± 11.02 s in ACB and BCA, then
+−1.93 ± 5.86 s with the same images in CA and AC. Show the stages
+with `python3 -B scripts/bench/retrospective.py --find 1623C arena`.
+
+| Four paired blocks | A | C | C − A |
+| --- | ---: | ---: | ---: |
+| Elapsed (s) | 88.87 ± 3.48 | 87.85 ± 1.74 | −1.01 ± 2.12 |
+| CPU (s) | 640.33 ± 2.72 | 636.73 ± 5.28 | −3.60 ± 5.66 |
+| Instructions (billions) | 1,118.811 ± 0.008 | 1,115.224 ± 0.010 | −3.586 ± 0.013 |
+| Peak RSS (GiB) | 8.983 ± 0.151 | 8.888 ± 0.352 | −0.094 ± 0.502 |
+| Median RSS (GiB) | 5.977 ± 0.241 | 5.759 ± 0.136 | −0.218 ± 0.233 |
+
+Mathlib finished last every time. Its task clock fell 2.84 ± 2.36 CPU-s.
+The other 277 together changed by −0.80 ± 5.24 CPU-s. Other processes
+used 5.76 ± 16.61 fewer CPU-s and whole-host memory traffic changed by
+−12.57 ± 21.49 GiB. The data leave both elapsed and RSS effects open.
+Each build passed 2,044 differential tests. All ten runs matched 162
+acceptances and 116 rejections. B and C had identical work and managed
+peak charges. Eleven exports used less work than A. Nine had lower
+managed peaks and two had higher ones.
+
+### Why did less work need more managed memory?
+
+One Mathlib worker crossed a growth boundary by **179 rows**. Worker 3
+discarded its first graph at job 135,911 with A, holding 4,084,709 rows.
+C kept it until job 137,492, with 4,194,483 rows. Its row array doubled
+from 128 to 256 MiB. Its total peak grew 85.38 MiB. Comparing the
+[worker allocations](evidence/binders-retention.csv) separately accounts
+for the difference.
+
+I replayed the old discard jobs with C on workers 2, 3 and 5 for Mathlib
+and worker 1 for Arena Euler. Only one discard per affected worker needed
+an override. In the CSV, R represents this replay. All eight workers
+completed. The coordinator charge plus their individual peaks matched
+each managed peak to the byte.
+
+| Managed peak change from A | C | C with old discard jobs |
+| --- | ---: | ---: |
+| Mathlib | +94.68 MiB | −12.35 MiB |
+| Arena Euler | +6.03 MiB | −2.43 MiB |
+
+The diagnostic observers matched the optimized versions' work and peak
+charges before replay. The intervention used hindsight. It establishes
+that the longer lifetimes mattered. It supplies no timing estimate and
+doesn't predict where to discard an unseen graph.
+
+Two more [Std experiments](evidence/binders-screens.csv) tested growth
+policies with C as control. Reserving rows in groups of six, doubling
+the group count like the index (1630), saved 48.14 MiB of managed peak
+capacity. Process peak RSS **rose** 8.57% [7.73%, 9.42%]. Growing by
+2 MiB pages beyond the first page (1631) saved 209.58 MiB of managed
+capacity but added 3.08% [3.07%, 3.09%] instructions. The RSS change
+was −8.98% [−20.92%, +4.76%]. Both tests used two O2 pairs.
+
+[One capacity check per input and layout](evidence/binders-storage.csv)
+found that 1630 saved 70.37 MiB on Mathlib but added 157.33 MiB on
+Arena Euler. Pages saved 384.02 and 123.14 MiB respectively. They added
+7,019,928 work units on Mathlib and saved 3,030,596 on Euler. The
+checks ran concurrently with the normal graph retention policy. Use
+them for charges and verdicts only. Keep both layouts experimental.
+The next memory test
+should separate the cost of page lookup from changes in graph lifetime
+by replaying the same discard jobs wherever capacity permits.
+
+### What could close the remaining gap?
+
+Mathlib reached ten threads at an estimated 47.00 ± 0.81 s for C,
+using the midpoint between samples at most 109 ms apart. Even halving
+its remaining CPU cost and sharing it perfectly gives a finish at
+64.79 ± 0.86 s. The whole suite would still need 14.40 ± 5.29 CPU-s
+removed elsewhere. Reproduce both bounds with
+`python3 -B scripts/bench/retrospective.py --budget 2`, row 1623.
+
+In the [Proofiler traces](evidence/cross-trace.csv), samples in
+`eval_new` represented 151.80 CPU-s in A and 150.25 CPU-s in a
+separate reader and cache prototype. I sampled [retired loads on
+control A](evidence/binders-loads.csv) with `perf record`, user mode,
+precise L2 and L3 miss events every 30,011 occurrences. In one check
+per proof, `eval_new` accounted for 630 of 2,087 L3 miss samples on
+Std and 4,283 of 11,749 on CSLib. The samples include inlined context
+and structural lookups. A sample count cannot measure stall time.
+Follow a substitution through its consumer and test whether one compiled
+operation can remove visits to **both** tables. Compare against the same
+operation constructing each intermediate. Keep the reader's release time
+and the last finish in view.
 
 ## Can more instructions make checking cheaper?
 

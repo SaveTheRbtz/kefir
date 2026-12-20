@@ -1,0 +1,5 @@
+proof,event,period,total,eval_new,derive_miss,read,inference_instance,push,mk,join,equal,other
+std,l2_miss,30011,4226,1023,365,268,101,286,174,181,161,1667
+std,l3_miss,30011,2087,630,155,208,53,149,120,96,63,613
+cslib,l2_miss,30011,23667,6556,1952,1015,2701,986,1299,513,720,7925
+cslib,l3_miss,30011,11749,4283,842,698,1045,491,849,352,282,2907

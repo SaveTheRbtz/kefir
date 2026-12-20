@@ -14,7 +14,7 @@ SHARES = (0.01, 0.05, 0.1)
 PROOFS = ("std", "cslib", "mathlib", "euler", "leche", "cedar")
 SCREENS = ("retrospective-recheck", "consumer-demand-std", "decision-screens", "substitution-screens",
            "lookup-screens", "operand-screens", "graph-carry-screens", "replication-screens",
-           "lanes-screens", "cross-screens")
+           "lanes-screens", "cross-screens", "binders-screens")
 # These suites all measured the same transition to ten Mathlib process threads.
 TEAM_RUNS = ("substitution-arena", "lookup-arena", "operand-arena", "graph-carry-arena")
 
@@ -304,7 +304,7 @@ def show_deadlines(factor):
     print("Archive | Trial | Runs | Excess CPU-s | Launch too late (s) | Lower bound (s)")
     # Later replications use the same team boundary. Keep them out of
     # the original review when evaluating its predictions.
-    for source in (*TEAM_RUNS, "lanes-arena", "cross-arena"):
+    for source in (*TEAM_RUNS, "lanes-arena", "cross-arena", "binders-arena"):
         trials = defaultdict(list)
         for row in evidence(source):
             trials[row["experiment"], row["build"]].append(deadline(
@@ -324,7 +324,8 @@ def measured_comparisons():
             yield name, "Arena", pairs
 
     # Check that both stages used the same binaries before splitting.
-    fresh = (r for source in ("replication-arena", "lanes-arena", "cross-arena") for r in evidence(source))
+    fresh = (r for source in ("replication-arena", "lanes-arena", "cross-arena", "binders-arena")
+             for r in evidence(source))
     for name, pairs in followup_pairs(fresh).items():
         stages = defaultdict(list)
         for a, b in pairs:

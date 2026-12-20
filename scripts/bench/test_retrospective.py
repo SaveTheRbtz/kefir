@@ -131,6 +131,8 @@ class RetrospectiveTests(unittest.TestCase):
             build_transfer(rows + quick, "ins")
 
     def test_search_keeps_the_control_and_proof(self):
+        self.assertEqual([(r[3], r[4]) for r in matches(["1623C", "arena"])],
+                         [("Arena binders1623", 2), ("Arena confirm1623", 2)])
         self.assertEqual([(r[3], r[4]) for r in matches(["1610D", "arena"])],
                          [("Arena independent1610", 2)])
         self.assertEqual([(r[3], r[4]) for r in matches(["1567B", "arena"])],
