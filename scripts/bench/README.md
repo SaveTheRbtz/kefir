@@ -839,8 +839,8 @@ Ryzen 9 5900X · Windows · PGO + fat LTO · Percent change from `1f97d53` in pa
 
 | Workload | Wall time (s) | Instructions (T) | Peak RAM (GiB) | Median RAM (GiB) |
 | --- | ---: | ---: | ---: | ---: |
-| Arena | **28.3** (−91%) | 1.292 (−65%) | 8.35 (+224%) | 3.03 (+106%) |
-| Navier–Stokes | **24.6** (−93%) | 0.736 (−67%) | 8.60 (+255%) | 2.40 (+81%) |
+| Arena | **28.6** (−91%) | 1.284 (−65%) | 8.36 (+224%) | 2.92 (+99%) |
+| Navier–Stokes | **24.5** (−93%) | 0.728 (−67%) | 8.75 (+262%) | 2.37 (+79%) |
 | GRH | **1869.4** | 27.827 | 60.66 | 21.13 |
 | [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) | **527.9** (−85%) | 0.074 (−49%) | 2.41 (+617%) | 0.42 (+233%) |
 
@@ -851,8 +851,8 @@ Both builds tested 186 of 456 OpenAI exports. For the 179 both accepted, time is
 
 | Workload | Build | Result | Runs | Wall time (s) | Instructions (T) | Peak RAM (GiB) | Median RAM (GiB) |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| Arena | `d3663fd` | 278/278 | 4 | 28.3 ± 0.2 | 1.292 ± <0.001 | 8.35 ± 0.40 | 3.03 ± 0.15 |
-| Navier–Stokes | `d3663fd` | accept | 4 | 24.6 ± 0.2 | 0.736 ± <0.001 | 8.60 ± 0.08 | 2.40 ± 0.03 |
+| Arena | `9527903` | 278/278 | 4 | 28.6 ± 0.3 | 1.284 ± <0.001 | 8.36 ± 0.21 | 2.92 ± 0.11 |
+| Navier–Stokes | `9527903` | accept | 4 | 24.5 ± 0.2 | 0.728 ± <0.001 | 8.75 ± 0.07 | 2.37 ± 0.01 |
 | GRH | `17db52a` | accept | 1 | 1869.4 | 27.827 | 60.66 | 21.13 |
 | [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) | `0d6f6db` | 179/186 accepted by both | 1 | 527.9 | 0.074 | 2.41 | 0.42 |
 
@@ -1123,6 +1123,26 @@ Both shorter GRH proofs passed twice per build. Their combined time fell
 from 43.12 to 39.53 s (−8.34% [−10.19, −6.45], two pairs). Both builds
 also passed all 27 published OpenAI exports, totaling 164.52 and 132.35 s.
 One complete pass gives no interval for that total.
+
+#### What the short proofs caught
+
+The [next comparison](evidence/cleanup-zen-9527903.csv) used the same
+parent, `17db52a`, with `9527903`. Both shorter GRH proofs passed. Their
+**combined time rose from 43.04 to 56.56 s** despite 4.70% fewer
+instructions [4.64, 4.76]. Splitting the two paired passes by input
+explains why we investigated the compact proof.
+
+| Workload | Pairs | Seconds | Time change [95% CI] | Instruction change [95% CI] |
+| --- | ---: | ---: | ---: | ---: |
+| Compact GRH | 2 | 23.33 → 39.82 | +70.67% [+52.98, +90.40] | +8.08% [+7.98, +8.18] |
+| Readable GRH | 2 | 19.71 → 16.74 | −15.07% [−17.88, −12.17] | −20.71% [−20.97, −20.44] |
+| Arena | 4 | 37.83 → 28.60 | −24.38% [−25.21, −23.53] | −26.76% [−26.77, −26.76] |
+| Navier–Stokes | 4 | 30.90 → 24.51 | −20.68% [−21.12, −20.24] | −28.29% [−28.32, −28.25] |
+
+Navier–Stokes peak RAM rose 8.78% [7.48, 10.10] to 8.75 GiB while
+median RAM fell 39.51% [38.52, 40.48]. All 27 published OpenAI exports
+passed in one complete pass, totaling 165.57 → 132.60 s. Lattices
+papers 2–4 passed four times on `9527903` in 26.92 ± 0.08 s.
 
 ### Paired branch measurements
 

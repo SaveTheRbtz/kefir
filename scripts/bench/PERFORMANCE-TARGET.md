@@ -13,6 +13,43 @@ closure machine and the separate evaluator for closed types. Graph failure
 can still mean an unfinished proof. The ordinary rules discharge those
 obligations and supply evidence for rejections.
 
+### Would eliminating all retries get us under a minute?
+
+The [four Proofiler traces](evidence/cleanup-timeline.csv) of
+`9527903` suggest we also need to reduce work **inside** the graph.
+The checker occupied 93.26 ± 0.96% of the eight logical CPUs. The four
+physical cores averaged 157.0, 155.5, 154.8 and 156.5 scheduled seconds
+per check across both siblings. Too few runnable threads accounted for
+34.1 ± 4.1 CPU-s. Even perfect occupancy would need 77.5 ± 2.1 s at
+the measured rate. This calculation uses child CPU time. An interrupt
+can consume scheduled time without charging a child.
+
+Workers used 525.4 ± 7.0 scheduled seconds. We attributed 408.5 ± 5.1
+to samples landing in graph code. As an optimistic test, remove every
+remaining worker sample and all unsampled worker time, including useful
+library work. The estimate still exceeds the 480 CPU-s budget by
+23.2 ± 15.3 CPU-s. This screen assumes the same rate and no change
+in later graph work. Only a rerun can measure those effects.
+
+The estimate weights each thread's leaf samples by its scheduled time.
+We alternated periods of 43,000,019 and 31,000,013 cycles in ABBA order.
+Across the four runs, 30,252 to 41,555 throttling events per trace
+and inlining limit attribution. The 95% intervals measure run variation.
+They exclude systematic sampling error. Uncertain exits accounted for
+at most 11 ms of CPU time per capture. All 278 verdicts and charges
+matched the untraced build.
+
+In [eight separate full checks](evidence/cleanup-topdown.csv), the
+front end accounted for 29.36 ± 0.08% of slots, bad speculation for
+14.38 ± 0.06%, retiring for 36.72 ± 0.51% and the back end for
+19.55 ± 0.39%. Four blocks alternated the supply and recovery groups
+in ABBA order. Each group covered its entire run. On this four-wide
+Intel CPU with two hardware threads per core, use twice the sum of
+`thread_any` cycles as the slot count. The two retiring estimates
+differed by −0.01 ± 0.10 percentage points. These counters include
+other host work (14.9 ± 7.8 CPU-s per run). They cannot tell us how
+much a code change will save.
+
 ### What was live?
 
 On six [large Arena inputs](evidence/graph-coverage.csv), 1,367,158
