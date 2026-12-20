@@ -1164,10 +1164,22 @@ Total time for those checks was **164.89 → 132.87 s** (one pass).
 | openai/math | 27/456 | 27 | 1 | 164.89 → 132.87 | — |
 | anthropics/formal-math | 10/10 | 9 | 4 | 195.84 → 47.11 | −75.94% [−76.58, −75.29] |
 | lsernau/grh-lean | 2/2 | 2 | 2 | 43.04 → 39.85 | −7.41% [−16.53, +2.71] |
+| anthropics/fermats-last-theorem | 1/1 | 0 | 0 | — | — |
+| AndrewVSutherland/alpoge-anon-claude | 10/56 | 0 | 0 | — | — |
 
 **Changed outcomes**
 
 - anthropics/formal-math / formal-lattices-papers2to4 (decline → accept)
+- AndrewVSutherland/alpoge-anon-claude / 01-BombieriLangConjectureProvedB (decline → accept)
+- AndrewVSutherland/alpoge-anon-claude / 01-LangSilvermanConjectureProved (decline → accept)
+- AndrewVSutherland/alpoge-anon-claude / 01-ShafarevichVarietiesProvedA (decline → accept)
+- AndrewVSutherland/alpoge-anon-claude / 01-ShafarevichVarietiesProvedB (decline → accept)
+- AndrewVSutherland/alpoge-anon-claude / 01-SzpiroConjectureSharpProvedF (decline → accept)
+- AndrewVSutherland/alpoge-anon-claude / 01-TorsionConjectureProved (decline → accept)
+- AndrewVSutherland/alpoge-anon-claude / 02-AbcInequalityRelativeProvedB (decline → accept)
+- AndrewVSutherland/alpoge-anon-claude / 02-BogomolovMiyaokaYauProved (decline → accept)
+- AndrewVSutherland/alpoge-anon-claude / 02-EffectiveFaltingsProved (decline → accept)
+- AndrewVSutherland/alpoge-anon-claude / 02-EffectiveShafarevichProved (decline → accept)
 <!-- paired:end -->
 
 All eight Arena passes matched 162 accepts and 116 rejections. The table
@@ -1183,6 +1195,11 @@ rose from 8.05 to 8.58 GiB. After [removing the shortcut](PERFORMANCE-TARGET.md#
 that pushed compact GRH to 39.82 s, the corrected build took 22.70 s
 against the parent's 23.33 s (−2.73% [−8.03, +2.88]). Each short GRH
 interval uses two pairs.
+
+The first ten [Alpoge exports](evidence/graph-zen.csv) all passed on
+`2da6d19` in 113.89 s total (one pass). The parent reached its reduction
+limit on each, so they contribute to the overview only. Both Fermat
+runs reached the 16 GiB managed limit after 1,042,834 declarations.
 
 **All ten formal-math exports passed on `2da6d19`.** The speed comparison
 uses the nine both revisions accepted. The overview includes Lattices
