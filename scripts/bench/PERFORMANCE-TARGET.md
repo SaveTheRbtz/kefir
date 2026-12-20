@@ -1,10 +1,75 @@
 # What would get Intel Arena under one minute?
 
-**Intel Arena took 85.28 ± 1.86 s** in six fresh checks after the
-[dead code audit](#which-repeated-checks-could-we-delete) (`9d396ee`).
-The same experiment measured 85.50 ± 2.64 s before the cleanup.
-We saved 672 million instructions per suite without a clear change
-in elapsed time.
+**Intel Arena took 84.66 ± 2.75 s** on `23abf38` after
+[compiling more signatures and skipping directory lookups](#which-graph-operations-can-we-skip).
+The [four paired runs](evidence/graph-plans-arena.csv) for the second
+change show lower memory traffic. The time difference remains uncertain.
+
+At 624.55 ± 8.67 CPU-s per suite, even perfect scheduling on eight
+logical CPUs would take 78.07 ± 1.08 s at the measured service rate.
+Reaching a minute would require saving at least **144.55 ± 8.67 CPU-s**.
+The ± values are 95% Student intervals on the mean.
+
+## Which graph operations can we skip?
+
+The first change removes the domain separator opcode. Each set bit
+of a [signature header](../../src/check/environment/kernel/dag/program.rs)
+marks the last word of an expression, including the result. Counting
+the set bits gives the arity. The first domain is already evaluated.
+The checker still checks every argument before using it in later types.
+Regression tests exercise both ends of the range, including a bad last
+argument in a 32-argument call.
+
+On Std the bitmap saved 1 MiB of managed peak at the old compilation
+cutoff. Letting the compiler use all 32 words for expressions raised that
+peak by 10 MiB relative to the original. This enabled 100,177 more
+signature executions and avoided 1,439,235 context probes. The
+[probe counts](evidence/graph-plans-probes.csv) are separate diagnostic
+runs. The two-word design and an additional reuse check had no clear
+time advantage over the single word in the same four blocks.
+
+For the second change, an [application](../../src/check/environment/kernel/dag/heap.rs)
+must be newer than its head and all its arguments. The next row after
+the newest of these is an exact location to try, independent of how
+the arguments were grouped. If that row does not exist, no matching
+call exists. If a different call already owns it, the directory still
+resolves every other key. We compare all edges for a hit and charge
+the extra scans for conflicting candidates. On Arena's Euler export,
+14,458,531 calls hit that first row. Total directory probes for
+nodes and bindings went from 101.92 million to 76.38 million.
+
+We used four blocks per comparison on the i5-10210U with native O3,
+synthetic PGO, fat LTO and mimalloc. Each [full run](evidence/graph-plans-arena.csv)
+checked 278 fresh exports with 162 accepts and 116 rejections. In
+the domain comparison A is `d3ec4e1`, B is two words, C adds reuse
+and D is `12236c7`. The [individual exports](evidence/graph-plans-local.csv)
+omit the reuse arm and use C for the bitmap. The application comparison
+uses a fresh `12236c7` as A and `23abf38` as B in both files.
+Brackets give 95% intervals on paired log ratios.
+
+| Intel Arena | Time change | CPU time | Instructions | L2 fills | Peak RSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Signature bitmap | −0.32% [−3.16, +2.61] | −0.02% [−1.69, +1.67] | −0.590% [−0.591, −0.589] | +0.91% [+0.39, +1.44] | −1.80% [−6.01, +2.60] |
+| Direct application lookup | −2.53% [−7.33, +2.52] | −1.71% [−4.23, +0.88] | −0.474% [−0.4744, −0.4733] | −1.34% [−2.17, −0.50] | −0.68% [−6.07, +5.02] |
+
+For the second change, median RSS fell 4.20% [0.43, 7.82].
+Host reads fell 6.14% [1.68, 10.40] and writes 5.99% [3.82, 8.11].
+These include traffic from other processes. Branch misses rose 4.50%
+[4.40, 4.59]. The work meter includes extra comparisons of matching
+heads and arities. Charges rose by at most 0.52% on 121 exports and
+fell on two.
+
+Direct lookup reduced the managed peak on 15 exports and raised
+it on five. Cedar saved 172 MiB and Mathlib needed 123 MiB more.
+The checker charges allocations across all workers. The probe counts
+alone cannot explain where the peaks moved. The [Proofiler traces](evidence/graph-plans-timeline.csv)
+give one observation per build. On the final build, Mathlib's
+eight workers ran for 34.06 to 35.91 CPU-s each. The four physical
+cores accumulated 154.63 to 158.26 scheduled seconds per core across
+both siblings over the full suite. There were too few runnable threads
+for 38.21 CPU-s. Worker samples in `eval_new` still accounted for
+about 184 CPU-s, including inlined operations. These are single-trace
+observations, subject to sampling error and throttling.
 
 ## How much work remains after the evaluator replacement?
 

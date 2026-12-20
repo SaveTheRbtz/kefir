@@ -99,6 +99,13 @@ Look up `committed_producers` for repeated declaration checks. Since
 `completed_theorems`. The [index comparison](PERFORMANCE-TARGET.md#which-repeated-checks-could-we-delete)
 explains why the lookup count changed.
 
+For applications, `adjacent_applications` counts a hit when the row
+after the newest child matches the entire call. A miss includes a new
+row that needs no index entry. `interned_graph_nodes` counts only
+directory probes, including those for other nodes and bindings.
+The [graph comparison](PERFORMANCE-TARGET.md#which-graph-operations-can-we-skip)
+separates these counts from timing.
+
 Each named cache reports hits and misses. Compute its hit rate as
 `hits / (hits + misses)` when the denominator is positive. A zero denominator
 means this input made no eligible probes. Full-key caches count a hit only
