@@ -71,6 +71,28 @@ for 38.21 CPU-s. Worker samples in `eval_new` still accounted for
 about 184 CPU-s, including inlined operations. These are single-trace
 observations, subject to sampling error and throttling.
 
+### Do these changes transfer to Zen 3?
+
+On the Ryzen 9 5900X, `23abf38` retired fewer instructions on all
+three workloads than `2da6d19`. The intervals for Arena and
+Navier–Stokes still include a small slowdown. Navier–Stokes used
+more memory at its peak. Its managed capacity rose from 12.40 to
+13.16 GiB in every pair, within the 16 GiB budget. The RAM column
+measures the Windows working set separately.
+
+| Zen 3 | Pairs | Seconds | Time change | Instructions | Peak RAM |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Arena | 4 | 28.63 → 28.10 | −1.87% [−5.04, +1.41] | −1.25% [−1.40, −1.11] | −2.14% [−8.19, +4.31] |
+| Navier–Stokes | 4 | 24.72 → 24.18 | −2.15% [−4.52, +0.29] | −1.12% [−1.16, −1.08] | +3.62% [+1.98, +5.30] |
+| Both short GRH proofs | 2 | 39.18 → 38.10 | −2.77% [−2.93, −2.60] | −1.74% [−1.89, −1.58] | −0.96% [−7.99, +6.60] |
+
+The [paired runs](evidence/graph-plans-zen.csv) use Windows builds with
+synthetic PGO and fat LTO. Both builds matched all 278 Arena verdicts
+and accepted the other three proofs each time. For the two short GRH
+proofs we sum times and instructions and take the larger peak per
+pass. Brackets are 95% Student intervals on paired log ratios. With
+only two pairs, the short GRH interval is sensitive to either run.
+
 ## How much work remains after the evaluator replacement?
 
 In the original comparison, Arena took 83.32 ± 0.70 s after the compact

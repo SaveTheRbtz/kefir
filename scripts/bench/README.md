@@ -836,7 +836,9 @@ These Arena totals come from one trace. Recheck the gap on a second execution be
 
 The [overview](../../README.md#zen-3-benchmarks) counts completed checks
 out of those tested. Arena counts matching verdicts, including expected
-rejections. For OpenAI math, Anthropic formal-math and the [other projects](#additional-lean-projects)
+rejections. See the [latest paired results](PERFORMANCE-TARGET.md#do-these-changes-transfer-to-zen-3)
+for Arena, Navier–Stokes and both short GRH proofs.
+For OpenAI math, Anthropic formal-math and the [other projects](#additional-lean-projects)
 the overview uses the [paired checks](#paired-branch-measurements)
 on `2da6d19`. We sum the checking times for proofs the candidate accepted
 and take the largest working set in each complete pass. The denominators
@@ -851,8 +853,8 @@ Ryzen 9 5900X · Windows · PGO + fat LTO · Percent change from `1f97d53` in pa
 
 | Workload | Wall time (s) | Instructions (T) | Peak RAM (GiB) | Median RAM (GiB) |
 | --- | ---: | ---: | ---: | ---: |
-| Arena | **28.4** (−91%) | 1.292 (−65%) | 8.14 (+215%) | 2.96 (+101%) |
-| Navier–Stokes | **24.6** (−93%) | 0.736 (−67%) | 8.58 (+255%) | 2.37 (+79%) |
+| Arena | **28.1** (−91%) | 1.276 (−65%) | 8.23 (+219%) | 2.72 (+85%) |
+| Navier–Stokes | **24.2** (−93%) | 0.727 (−67%) | 8.93 (+269%) | 2.33 (+77%) |
 | GRH | **1869.4** | 27.827 | 60.66 | 21.13 |
 | [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) | **527.9** (−85%) | 0.074 (−49%) | 2.41 (+617%) | 0.42 (+233%) |
 
@@ -863,8 +865,8 @@ Both builds tested 186 of 456 OpenAI exports. For the 179 both accepted, time is
 
 | Workload | Build | Result | Runs | Wall time (s) | Instructions (T) | Peak RAM (GiB) | Median RAM (GiB) |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| Arena | `2da6d19` | 278/278 | 4 | 28.4 ± 0.2 | 1.292 ± <0.001 | 8.14 ± 0.33 | 2.96 ± 0.12 |
-| Navier–Stokes | `2da6d19` | accept | 4 | 24.6 ± 0.3 | 0.736 ± <0.001 | 8.58 ± 0.05 | 2.37 ± 0.03 |
+| Arena | `23abf38` | 278/278 | 4 | 28.1 ± 1.1 | 1.276 ± <0.001 | 8.23 ± 0.24 | 2.72 ± 0.13 |
+| Navier–Stokes | `23abf38` | accept | 4 | 24.2 ± 0.1 | 0.727 ± <0.001 | 8.93 ± 0.19 | 2.33 ± 0.01 |
 | GRH | `17db52a` | accept | 1 | 1869.4 | 27.827 | 60.66 | 21.13 |
 | [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) | `0d6f6db` | 179/186 accepted by both | 1 | 527.9 | 0.074 | 2.41 | 0.42 |
 
@@ -1165,15 +1167,15 @@ the [comparison with the original revision](#zen-3-comparison).
 Rows appear as pairs finish. Each pass sums the checks both builds completed.
 
 <!-- paired:start -->
-**OpenAI math** · 36 of 456 configurations tested (27 published, 9 built from source).
-Both builds accepted **36 of 36**, including ERH, abc and Schanuel.
-Total time for those checks was **174.23 → 140.64 s** (one pass).
+**OpenAI math** · 48 of 456 configurations tested (27 published, 21 built from source).
+Both builds accepted **48 of 48**, including ERH, abc and Schanuel.
+Total time for those checks was **194.17 → 158.41 s** (one pass).
 
 | Workload | Paired / total | Both passed | Passes | Parent → candidate (s) | Paired change [95% CI] |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Arena | 1/1 | 1 | 4 | 37.87 → 28.42 | −24.96% [−25.81, −24.09] |
 | Navier–Stokes | 1/1 | 1 | 4 | 31.09 → 24.58 | −20.95% [−21.89, −20.00] |
-| openai/math | 36/456 | 36 | 1 | 174.23 → 140.64 | — |
+| openai/math | 48/456 | 48 | 1 | 194.17 → 158.41 | — |
 | anthropics/formal-math | 10/10 | 9 | 4 | 195.84 → 47.11 | −75.94% [−76.58, −75.29] |
 | lsernau/grh-lean | 2/2 | 2 | 2 | 43.04 → 39.85 | −7.41% [−16.53, +2.71] |
 | anthropics/fermats-last-theorem | 1/1 | 0 | 0 | — | — |
