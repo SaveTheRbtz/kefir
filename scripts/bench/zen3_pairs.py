@@ -16,7 +16,7 @@ from windows import math_cases
 
 BENCH = Path(__file__).resolve().parent
 CURRENT = BENCH / "evidence/graph-zen.csv"
-PARENT, CANDIDATE = "17db52a", "e392267"
+PARENT, CANDIDATE = "17db52a", "2da6d19"
 FORMAL = "anthropics/formal-math"
 FORMAL_REVISION = "6bb031d7ecd6f25331359cd20e5d4333f389da9b"
 GIB = 1 << 30

@@ -825,8 +825,8 @@ These Arena totals come from one trace. Recheck the gap on a second execution be
 The [overview](../../README.md#zen-3-benchmarks) counts completed checks
 out of those tested. Arena counts matching verdicts, including expected
 rejections. For OpenAI math, Anthropic formal-math and the [other projects](#additional-lean-projects)
-the overview uses the previous [paired checks](#paired-branch-measurements)
-on `e392267`. We sum the checking times for proofs the candidate accepted
+the overview uses the [paired checks](#paired-branch-measurements)
+on `2da6d19`. We sum the checking times for proofs the candidate accepted
 and take the largest working set in each complete pass. The denominators
 grow as checks finish. Lean compilation and export time are excluded.
 
@@ -839,8 +839,8 @@ Ryzen 9 5900X · Windows · PGO + fat LTO · Percent change from `1f97d53` in pa
 
 | Workload | Wall time (s) | Instructions (T) | Peak RAM (GiB) | Median RAM (GiB) |
 | --- | ---: | ---: | ---: | ---: |
-| Arena | **28.6** (−91%) | 1.284 (−65%) | 8.36 (+224%) | 2.92 (+99%) |
-| Navier–Stokes | **24.5** (−93%) | 0.728 (−67%) | 8.75 (+262%) | 2.37 (+79%) |
+| Arena | **28.4** (−91%) | 1.292 (−65%) | 8.14 (+215%) | 2.96 (+101%) |
+| Navier–Stokes | **24.6** (−93%) | 0.736 (−67%) | 8.58 (+255%) | 2.37 (+79%) |
 | GRH | **1869.4** | 27.827 | 60.66 | 21.13 |
 | [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) | **527.9** (−85%) | 0.074 (−49%) | 2.41 (+617%) | 0.42 (+233%) |
 
@@ -851,8 +851,8 @@ Both builds tested 186 of 456 OpenAI exports. For the 179 both accepted, time is
 
 | Workload | Build | Result | Runs | Wall time (s) | Instructions (T) | Peak RAM (GiB) | Median RAM (GiB) |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| Arena | `9527903` | 278/278 | 4 | 28.6 ± 0.3 | 1.284 ± <0.001 | 8.36 ± 0.21 | 2.92 ± 0.11 |
-| Navier–Stokes | `9527903` | accept | 4 | 24.5 ± 0.2 | 0.728 ± <0.001 | 8.75 ± 0.07 | 2.37 ± 0.01 |
+| Arena | `2da6d19` | 278/278 | 4 | 28.4 ± 0.2 | 1.292 ± <0.001 | 8.14 ± 0.33 | 2.96 ± 0.12 |
+| Navier–Stokes | `2da6d19` | accept | 4 | 24.6 ± 0.3 | 0.736 ± <0.001 | 8.58 ± 0.05 | 2.37 ± 0.03 |
 | GRH | `17db52a` | accept | 1 | 1869.4 | 27.827 | 60.66 | 21.13 |
 | [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) | `0d6f6db` | 179/186 accepted by both | 1 | 527.9 | 0.074 | 2.41 | 0.42 |
 
@@ -1146,7 +1146,7 @@ papers 2–4 passed four times on `9527903` in 26.92 ± 0.08 s.
 
 ### Paired branch measurements
 
-For the [value graph](evidence/graph-zen.csv), the parent is `17db52a` and the candidate is `e392267`.
+For the [value graph](evidence/graph-zen.csv), the parent is `17db52a` and the candidate is `2da6d19`.
 These are fresh pairs on Windows with a 16 GiB budget. The run includes
 both shorter GRH proofs. The main GRH benchmark was skipped. Its earlier result stays in
 the [comparison with the original revision](#zen-3-comparison).
@@ -1155,17 +1155,50 @@ Rows appear as pairs finish. Each pass sums the checks both builds completed.
 <!-- paired:start -->
 **OpenAI math** · 27 of 456 configurations tested (27 published, 0 built from source).
 Both builds accepted **27 of 27**, including ERH, abc and Schanuel.
-Total time for those checks was **165.17 → 133.36 s** (one pass).
+Total time for those checks was **164.89 → 132.87 s** (one pass).
 
 | Workload | Paired / total | Both passed | Passes | Parent → candidate (s) | Paired change [95% CI] |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Arena | 1/1 | 1 | 4 | 38.03 → 28.34 | −25.49% [−26.16, −24.81] |
-| Navier–Stokes | 1/1 | 1 | 4 | 31.54 → 24.67 | −21.77% [−24.49, −18.94] |
-| openai/math | 27/456 | 27 | 1 | 165.17 → 133.36 | — |
-| anthropics/formal-math | 10/10 | 9 | 4 | 193.78 → 47.01 | −75.74% [−75.81, −75.67] |
-| lsernau/grh-lean | 2/2 | 2 | 2 | 43.44 → 39.97 | −7.99% [−18.20, +3.49] |
-| anthropics/fermats-last-theorem | 1/1 | 0 | 0 | — | — |
+| Arena | 1/1 | 1 | 4 | 37.87 → 28.42 | −24.96% [−25.81, −24.09] |
+| Navier–Stokes | 1/1 | 1 | 4 | 31.09 → 24.58 | −20.95% [−21.89, −20.00] |
+| openai/math | 27/456 | 27 | 1 | 164.89 → 132.87 | — |
+| anthropics/formal-math | 10/10 | 9 | 4 | 195.84 → 47.11 | −75.94% [−76.58, −75.29] |
+| lsernau/grh-lean | 2/2 | 2 | 2 | 43.04 → 39.85 | −7.41% [−16.53, +2.71] |
+
+**Changed outcomes**
+
+- anthropics/formal-math / formal-lattices-papers2to4 (decline → accept)
 <!-- paired:end -->
+
+All eight Arena passes matched 162 accepts and 116 rejections. The table
+below reports paired changes for the same builds with 95% intervals.
+
+| Workload | Instructions | Peak RAM | Median RAM |
+| --- | ---: | ---: | ---: |
+| Arena | −26.31% [−26.35, −26.28] | −1.85% [−9.93, +6.94] | −39.39% [−42.89, −35.67] |
+| Navier–Stokes | −27.44% [−27.50, −27.39] | +6.64% [+5.31, +7.99] | −39.91% [−40.36, −39.45] |
+
+On Navier–Stokes median RAM fell from 3.94 to 2.37 GiB and peak RAM
+rose from 8.05 to 8.58 GiB. After [removing the shortcut](PERFORMANCE-TARGET.md#why-did-fewer-graph-misses-make-a-later-proof-slower)
+that pushed compact GRH to 39.82 s, the corrected build took 22.70 s
+against the parent's 23.33 s (−2.73% [−8.03, +2.88]). Each short GRH
+interval uses two pairs.
+
+**All ten formal-math exports passed on `2da6d19`.** The speed comparison
+uses the nine both revisions accepted. The overview includes Lattices
+papers 2–4 as well. All four runs checked 192,870 declarations, averaging
+26.84 ± 0.26 s with peak RAM of 4.97 ± 0.09 GiB.
+
+Lattices paper 1 accounts for most of the time saved, falling from
+177.06 to 29.78 s (−83.18% [−83.65, −82.69]). Its peak RAM increased
+4.22% [1.23, 7.30]. The 3SUM end statement slowed from 2.81 to 3.21 s
+(+14.57% [12.09, 17.11]). The [Intel traces](PERFORMANCE-TARGET.md#how-can-a-proof-take-longer-with-less-cpu-work)
+show one worker finishing well after the others.
+
+<details>
+<summary>Previous graph build at <code>e392267</code></summary>
+
+[Earlier paired checks](evidence/graph-zen-e392267.csv) compared `17db52a` with `e392267`.
 
 Arena matched all 278 reports on every pass. The graph cut instructions
 by 26.38% [26.35, 26.41] on Arena and 27.73% [26.92, 28.53] on Navier–Stokes.
@@ -1194,6 +1227,8 @@ On the 3SUM end statement, elapsed
 time rose 9.02% [5.99, 12.14] despite a 7.47% [7.41, 7.53] reduction
 in instructions. All four pairs agreed on the checked declarations
 and assumed axioms.
+
+</details>
 
 <details>
 <summary>Earlier rigid type comparison on the same parent</summary>
@@ -1253,7 +1288,7 @@ Omit `--coverage` to see instructions, memory and exclusions. Run
 update the overview and both comparisons together.
 
 ```sh
-python3 -B scripts/bench/zen3_pairs.py scripts/bench/evidence/graph-zen.csv 17db52a e392267 --coverage
+python3 -B scripts/bench/zen3_pairs.py scripts/bench/evidence/graph-zen.csv 17db52a 2da6d19 --coverage
 ```
 
 To regenerate [one row per run](evidence/graph-zen.csv), copy the Windows
@@ -1262,7 +1297,7 @@ comparison directory's JSON receipts, preserving `revs.json`,
 and `extra` subdirectories. With both commits available locally, run
 
 ```sh
-python3 -B scripts/bench/zen3_receipts.py DIRECTORY 17db52a e392267 >pairs.csv
+python3 -B scripts/bench/zen3_receipts.py DIRECTORY 17db52a 2da6d19 >pairs.csv
 ```
 
 This checks both source manifests against Git, verifies the native image

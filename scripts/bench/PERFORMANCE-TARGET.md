@@ -1,10 +1,27 @@
 # What would get Intel Arena under one minute?
 
-**Intel Arena took 86.23 ± 8.70 s** after the evaluator cleanup (`9527903`).
+**Intel Arena took 83.32 ± 0.70 s** after the compact proof fix (`2da6d19`).
 At the measured CPU cost, even perfect scheduling on eight logical
-CPUs needs 78.89 ± 2.63 s. A minute requires saving at least
-**151.11 ± 21.01 CPU-s** at that service rate. Intervals
-are nominal 95% Student intervals across four fresh runs.
+CPUs needs 78.55 ± 0.40 s. A minute requires saving at least
+**148.43 ± 3.20 CPU-s** (23.62 ± 0.39%) at that service rate.
+
+We used the [same pair of revisions as on Zen 3](README.md#paired-branch-measurements).
+Each of [eight fresh runs](evidence/compact-parent-arena.csv) checked
+all 278 exports on the i5-10210U with native O3, synthetic PGO, fat LTO
+and mimalloc. All matched 162 accepts and 116 rejections. The order
+was AB, BA, BA, AB. The ± values give 95% Student intervals on means.
+Brackets give 95% intervals on paired log changes. This comparison
+includes all intervening changes. The [separate shortcut test](evidence/compact-recovery-arena.csv)
+isolates the last code change.
+
+| Intel Arena | `17db52a` (A) | `2da6d19` (B) | Paired change |
+| --- | ---: | ---: | ---: |
+| Wall time (s) | 123.27 ± 2.13 | 83.32 ± 0.70 | −32.41% [−33.98, −30.81] |
+| CPU time (s) | 947.07 ± 9.62 | 628.43 ± 3.20 | −33.64% [−34.44, −32.84] |
+| Instructions (billions) | 1494.090 ± 0.007 | 1120.255 ± 0.005 | −25.021% [−25.022, −25.020] |
+| L2 fills (billions) | 52.13 ± 0.20 | 24.86 ± 0.13 | −52.30% [−52.47, −52.14] |
+| Peak RSS (GiB) | 10.31 ± 0.36 | 9.13 ± 0.29 | −11.36% [−14.88, −7.70] |
+| Median RSS (GiB) | 5.21 ± 0.23 | 5.85 ± 0.12 | +12.44% [+6.16, +19.10] |
 
 ## Which checking paths can we remove?
 
@@ -15,40 +32,79 @@ obligations and supply evidence for rejections.
 
 ### Would eliminating all retries get us under a minute?
 
-The [four Proofiler traces](evidence/cleanup-timeline.csv) of
-`9527903` suggest we also need to reduce work **inside** the graph.
-The checker occupied 93.26 ± 0.96% of the eight logical CPUs. The four
-physical cores averaged 157.0, 155.5, 154.8 and 156.5 scheduled seconds
+The [four Proofiler traces](evidence/compact-timeline.csv) of
+`2da6d19` suggest we also need to reduce work **inside** the graph.
+The checker occupied 93.99 ± 1.10% of the eight logical CPUs. The four
+physical cores averaged 156.9, 158.5, 156.5 and 158.2 scheduled seconds
 per check across both siblings. Too few runnable threads accounted for
-34.1 ± 4.1 CPU-s. Even perfect occupancy would need 77.5 ± 2.1 s at
-the measured rate. This calculation uses child CPU time. An interrupt
-can consume scheduled time without charging a child.
+34.4 ± 3.4 CPU-s. Even perfect occupancy would need 78.30 ± 0.15 s at
+the measured rate in these traces. This calculation uses child CPU time.
+An interrupt can consume scheduled time without charging a child.
 
-Workers used 525.4 ± 7.0 scheduled seconds. We attributed 408.5 ± 5.1
+Workers used 526.8 ± 0.8 scheduled seconds. We attributed 404.7 ± 3.1
 to samples landing in graph code. As an optimistic test, remove every
 remaining worker sample and all unsampled worker time, including useful
 library work. The estimate still exceeds the 480 CPU-s budget by
-23.2 ± 15.3 CPU-s. This screen assumes the same rate and no change
-in later graph work. Only a rerun can measure those effects.
+24.2 ± 3.5 CPU-s. The [previous build](evidence/cleanup-timeline.csv)
+also exceeded the budget in this test. It assumes a constant service
+rate and unchanged graph work.
+
+[`eval_new`](../../src/check/environment/kernel/dag.rs) handles a missed
+context lookup. It accounted for 192.3 ± 2.0 scheduled seconds, including
+inlined operations. A miss can be a first visit or a rebuild.
 
 The estimate weights each thread's leaf samples by its scheduled time.
 We alternated periods of 43,000,019 and 31,000,013 cycles in ABBA order.
-Across the four runs, 30,252 to 41,555 throttling events per trace
+Across the four runs, 30,476 to 41,585 throttling events per trace
 and inlining limit attribution. The 95% intervals measure run variation.
 They exclude systematic sampling error. Uncertain exits accounted for
-at most 11 ms of CPU time per capture. All 278 verdicts and charges
+at most 12 ms of CPU time per capture. All 278 verdicts and charges
 matched the untraced build.
 
-In [eight separate full checks](evidence/cleanup-topdown.csv), the
-front end accounted for 29.36 ± 0.08% of slots, bad speculation for
-14.38 ± 0.06%, retiring for 36.72 ± 0.51% and the back end for
-19.55 ± 0.39%. Four blocks alternated the supply and recovery groups
+In [eight separate full checks](evidence/compact-topdown.csv), the
+front end accounted for 29.38 ± 0.14% of slots, bad speculation for
+14.38 ± 0.04%, retiring for 36.61 ± 0.08% and the back end for
+19.62 ± 0.22%. The [earlier measurements](evidence/cleanup-topdown.csv)
+gave a similar breakdown. Four blocks alternated the supply and recovery groups
 in ABBA order. Each group covered its entire run. On this four-wide
 Intel CPU with two hardware threads per core, use twice the sum of
 `thread_any` cycles as the slot count. The two retiring estimates
-differed by −0.01 ± 0.10 percentage points. These counters include
-other host work (14.9 ± 7.8 CPU-s per run). They cannot tell us how
+differed by −0.01 ± 0.13 percentage points. These counters include
+other host work (10.9 ± 2.9 CPU-s per run). They cannot tell us how
 much a code change will save.
+
+### Would retaining every context row help?
+
+Across all 278 exports, [the direct cache](evidence/compact-context.csv)
+evicted 396.8 million entries. Counting evictions alone overstates the
+opportunity. Of 428.2 million direct build attempts, 387.0 million
+had no earlier usable publication in the same table. Only **9.63%**
+had one. Those repeats covered **3.51% of the logical steps** inside
+direct builds. These fractions describe the observed lookup sequence.
+Retaining more entries could change later lookups and their cost.
+
+We recorded every successful publication in a separate set owned by
+the same graph. At each direct miss we looked up the expression slot,
+captured binding and universe instance before descending. We also
+counted an original available to an identity template. The converse
+would skip premises of the original. Each outermost repeated build
+owns its whole step interval, so nested repeats count once. A failed
+attempt adds no entry. The diagnostic never returned a value from
+the extra set.
+
+The [protected lookup](../../src/check/environment/kernel/dag.rs) is
+live. After expensive collisions it recovered 28.9 million values in
+76.8 million queries (37.65%). We counted these separately from direct
+builds. The next experiment should reduce the cost of constructing a
+value on its first visit. Expanding the direct cache only targets
+repeated work.
+
+Two independent diagnostic passes gave identical counts on every
+export. The totals include 2,845 nonempty graphs across 239 inputs.
+Hits, misses and admissions agreed with the existing cache counters.
+All 278 verdicts, work charges and managed peaks matched the release
+build. The additional sets consume real memory outside that ledger.
+We excluded these runs from all timing and RAM comparisons.
 
 ### What was live?
 
@@ -70,12 +126,60 @@ Counts describe attempts, so a retry can appear twice.
 | Allow a step when the recursive result is unused | 9,735 | 9,735 | 0 |
 
 The unguarded run spent over 3.59 billion steps in the 18 unfinished
-attempts. The final rule reads the existing binder mask. If a literal
-successor branch cannot read its induction hypothesis, the graph can
-apply it even to `u64::MAX`. Both original arguments still get checked.
-Unknown use retains the guard. The last recorded bailout site in a
-diagnostic is a clue and can follow an earlier failed probe. We tested
-the proposed cause by changing only that guard on `b959724`.
+attempts. The third policy used the binder mask to skip recursion when
+the successor branch ignored its induction hypothesis. On these inputs
+that avoided 833 misses. We withdrew the change after checking a proof
+outside Arena.
+
+### Why did fewer graph misses make a later proof slower?
+
+On Zen 3, [two balanced pairs](evidence/compact-retry.csv) isolated
+the shortcut on the compact proof from lsernau/grh-lean. Removing it
+(`9527903` → `d63e066`) cut time from 39.59 to 22.64 s, a change of
+−42.83% [−45.31, −40.23]. Instructions fell 10.56% [10.48, 10.64].
+Both builds checked 204,583 declarations each time. These are PGO and
+fat LTO builds with 95% intervals on paired log ratios. The small
+sample makes the time interval sensitive to individual runs.
+
+We then logged worker attempts in [21 diagnostic runs](evidence/compact-diagnostic.csv).
+Each policy ran once with counters and without PGO. Durations in that
+file locate delays within a run. They do not enter the speed comparison.
+
+| Change from the earlier evaluator | Worker steps at declaration 138,928 | Storage failures | Serial recovery | Parallel recovery at 153,061 |
+| --- | ---: | ---: | ---: | ---: |
+| Neither change | 2,374,077 | 0 | — | — |
+| Rigid normalization only | 2,374,077 | 0 | — | — |
+| Large natural cases only | 33,937,454 | 2 | 15.96 s | 0.66 s |
+| Both changes | 33,937,454 | 2 | 15.97 s | 0.67 s |
+
+Declaration 138,928 never used the shortcut. Its first attempt exhausted
+worker storage and the cold retry failed again after 47,740,548 steps.
+Enabling the shortcut only for earlier symbol 891328 reproduced both
+storage failures. Excluding that symbol also reproduced them. Earlier
+work on the same lane can change later costs. These tests do not
+identify a particular displaced cache entry. Declaration 153,061 hit
+the worker step limit and needed a separate parallel check.
+
+The other runs restricted which branches could use the rule or capped
+their continuation using the existing 16,384-step argument budget.
+The stricter test for two unused bindings restored the original work
+charge here by admitting zero cases. We removed the shortcut in
+`2da6d19`. A regression test checks the graph decision at 63, 64 and
+`u64::MAX` separately from the final verdict on valid and invalid proofs.
+
+On Intel, [four fresh pairs](evidence/compact-recovery-arena.csv) compared
+`9527903` (A) with `2da6d19` (B) in AB, BA, BA, AB order. All eight
+runs matched 162 accepts and 116 rejections. The extra instructions
+are measurable. The time and RSS differences remain uncertain.
+
+| Full Arena | A | B | Paired change [95% CI] |
+| --- | ---: | ---: | ---: |
+| Wall time (s) | 84.13 ± 2.96 | 83.62 ± 0.84 | −0.59% [−3.86, +2.80] |
+| CPU time (s) | 627.74 ± 5.59 | 627.88 ± 2.01 | +0.02% [−0.92, +0.97] |
+| Instructions (billions) | 1114.681 ± 0.002 | 1120.259 ± 0.005 | +0.5005% [+0.4999, +0.5010] |
+| L2 fills (billions) | 25.02 ± 0.05 | 24.93 ± 0.07 | −0.37% [−0.62, −0.11] |
+| Peak RSS (GiB) | 9.00 ± 0.55 | 8.79 ± 0.26 | −2.35% [−7.83, +3.46] |
+| Median RSS (GiB) | 5.81 ± 0.19 | 5.73 ± 0.08 | −1.37% [−5.55, +3.00] |
 
 ### What did cleanup cost?
 
@@ -132,6 +236,14 @@ Regression tests cover ill-typed arguments, malformed and duplicate
 metadata, and terminal writes that fail after emitting one byte. The
 release differential set matched 665 accepts, 1,299 rejections and
 80 declines for each build.
+
+Three other paths have distinct jobs. The [record parser](../../src/decode/primitive_decode/typed.rs)
+handles valid layouts outside the canonical byte patterns. The
+[chunked expression store](../../src/syntax/expressions/nodes.rs)
+supports targets without the native address reservation. The
+[emergency report buffer](../../src/report/report_storage.rs) can still
+publish a failure if preparation fails before any bytes escape. A
+partial write must never trigger a second report.
 
 ## What changed when the value graph became the default?
 
@@ -195,6 +307,33 @@ for a CPU. Samples attributed about 197 CPU-s across all workers to
 It cannot predict the gain from removing a lookup.
 
 ### How can a proof take longer with less CPU work?
+
+We checked the 3SUM end statement on the same two revisions as the
+[Windows comparison](README.md#paired-branch-measurements). On Intel,
+[four pairs](evidence/compact-3sum.csv) in single-pass mode reproduced
+the slowdown. `17db52a` (A) took 7.70 s and `2da6d19` (B) took 8.54 s,
+up 10.78% [6.18, 15.58]. CPU time fell 27.61% [26.03, 29.15],
+instructions fell 4.731% [4.728, 4.735] and peak RSS fell 10.35%
+[6.92, 13.65].
+
+In [four separate pairs of Proofiler traces](evidence/compact-3sum-trace.csv),
+the seventh worker finished earlier while the last worker needed more CPU
+time. Start and finish times are relative to the trace start. The ±
+values give 95% Student intervals across blocks.
+
+| Intel 3SUM | A | B | Paired difference |
+| --- | ---: | ---: | ---: |
+| Start of worker activity (s) | 1.13 ± 0.07 | 1.23 ± 0.07 | +0.09 ± 0.14 |
+| Seventh worker finished (s) | 7.54 ± 0.17 | 6.79 ± 0.13 | −0.76 ± 0.27 |
+| Last worker finished (s) | 7.83 ± 0.20 | 8.41 ± 0.11 | +0.58 ± 0.31 |
+| Time with one worker left (s) | 0.29 ± 0.06 | 1.63 ± 0.08 | +1.34 ± 0.06 |
+| Last worker on CPU (s) | 6.67 ± 0.21 | 7.17 ± 0.10 | +0.50 ± 0.31 |
+
+Total observed worker synchronization time averaged under a millisecond
+per run on both builds. The traces identify an imbalance. They do not
+show which checks on the last worker could run independently.
+
+#### Earlier graph comparison
 
 On Anthropic's 3SUM end statement the Windows checker ran slower despite
 retiring fewer instructions. We replayed the same export on Intel in

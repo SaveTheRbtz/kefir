@@ -16,12 +16,12 @@ Ryzen 9 5900X · Windows · PGO + fat LTO
 
 | Workload | Completed / tested | Check time (s) | vs. original | Peak RAM (GiB) |
 | --- | ---: | ---: | ---: | ---: |
-| Arena (`9527903`) | 278/278 | **28.6 ± 0.3** | −91% | 8.36 |
-| Navier–Stokes (`9527903`) | 1/1 | **24.5 ± 0.2** | −93% | 8.75 |
+| Arena | 278/278 | **28.4 ± 0.2** | −91% | 8.14 |
+| Navier–Stokes | 1/1 | **24.6 ± 0.3** | −93% | 8.58 |
 | GRH (`17db52a`) | 1/1 | **1869.4** | — | 60.66 |
-| [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) | 27/27 | **133.4** | — | 7.91 |
-| [anthropics/formal-math](https://github.com/anthropics/formal-math/tree/6bb031d7ecd6f25331359cd20e5d4333f389da9b) | 9/10 | **47.0 ± 0.1** | — | 6.34 |
-| Other Lean projects | 2/3 | **40.0 ± 6.3** | — | 7.22 |
+| [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) | 27/27 | **132.9** | — | 8.09 |
+| [anthropics/formal-math](https://github.com/anthropics/formal-math/tree/6bb031d7ecd6f25331359cd20e5d4333f389da9b) | 10/10 | **73.9 ± 0.4** | — | 6.32 |
+| Other Lean projects | 2/2 | **39.8 ± 2.2** | — | 7.11 |
 
 Times sum completed checks. ± gives the 95% confidence interval.
 [Revisions, coverage and counters](scripts/bench/README.md#zen-3-comparison)
