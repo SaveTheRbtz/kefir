@@ -18,11 +18,12 @@ Ryzen 9 5900X · Windows · PGO + fat LTO
 | --- | ---: | ---: | ---: | ---: |
 | Arena | 278/278 | **28.3 ± 0.3** | −91% | 8.24 |
 | Navier–Stokes | 1/1 | **24.7 ± 0.1** | −93% | 8.60 |
-| GRH | 1/1 | **1869.4** | — | 60.66 |
+| GRH (`17db52a`) | 1/1 | **1869.4** | — | 60.66 |
 | [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) | 27/27 | **133.4** | — | 7.91 |
-| Other Lean projects | 7/7 | **51.4 ± 6.6** | — | 7.22 |
+| [anthropics/formal-math](https://github.com/anthropics/formal-math/tree/6bb031d7ecd6f25331359cd20e5d4333f389da9b) | 9/10 | **47.0 ± 0.1** | — | 6.34 |
+| Other Lean projects | 2/2 | **40.0 ± 6.3** | — | 7.22 |
 
-Builds vary by row. Times cover completed checks only. ± gives the 95% confidence interval.
+Times sum completed checks. ± gives the 95% confidence interval.
 [Revisions, coverage and counters](scripts/bench/README.md#zen-3-comparison)
 <!-- zen3:end -->
 

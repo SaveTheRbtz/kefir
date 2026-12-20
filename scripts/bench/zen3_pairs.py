@@ -17,6 +17,8 @@ from windows import math_cases
 BENCH = Path(__file__).resolve().parent
 CURRENT = BENCH / "evidence/graph-zen.csv"
 PARENT, CANDIDATE = "17db52a", "e392267"
+FORMAL = "anthropics/formal-math"
+FORMAL_REVISION = "6bb031d7ecd6f25331359cd20e5d4333f389da9b"
 GIB = 1 << 30
 LABELS = {"arena": "Arena", "ns": "Navier–Stokes", "grh": "GRH"}
 METRICS = {
@@ -44,7 +46,7 @@ def inventory():
     }
     # A comparator pins the source. Its export hash is only known after building it.
     with (folder / "formal-math.csv").open(newline="") as fp:
-        inputs["anthropics/formal-math"] = {r["case"]: None for r in csv.DictReader(fp)}
+        inputs[FORMAL] = {r["case"]: None for r in csv.DictReader(fp)}
     with (folder / "mit-solutions.csv").open(newline="") as fp:
         for r in csv.DictReader(fp):
             inputs.setdefault(r["repo"], {})[r["case"]] = r["sha256"]
@@ -205,11 +207,9 @@ def replace_section(text, name, body):
     return f"{prefix}{start}\n{body}\n{end}{suffix}"
 
 
-def project_totals(groups, revision, *, openai):
+def project_totals(groups, revision):
     """Sum complete candidate passes, including proofs newly accepted on this build."""
-    cases = [blocks for repo, group in groups.items()
-             if repo not in LABELS and (repo == "openai/math") == openai
-             for blocks in group.values()]
+    cases = [blocks for group in groups for blocks in group.values()]
     included = [blocks for blocks in cases
                 if all(pair[revision]["outcome"] == "accept" for pair in blocks.values())]
     runs = []

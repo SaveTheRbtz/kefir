@@ -126,6 +126,21 @@ class ZenComparison(unittest.TestCase):
         self.assertNotIn("pending", result)
         self.assertNotIn("<details>", result)
 
+    def test_overview_separates_large_suites_and_marks_older_results(self):
+        def case(seconds):
+            return {1: {"new": dict(seconds=seconds, peak_bytes=2 << 30, outcome="accept")}}
+
+        projects = {"arena": {"arena": case(120)},
+                    "anthropics/formal-math": {"one": case(20), "two": case(11)},
+                    "openai/math": {"small": case(30)}, "another": {"other": case(4)}}
+        rows = list(zen3.project_rows(projects, "new"))
+        self.assertEqual([(row.label, row.result, row.runs[0]["seconds"]) for row in rows],
+                         [(zen3.FORMAL_LINK, "2/2", 31), ("Other Lean projects", "2/2", 34)])
+        old = zen3.Comparison("GRH", "12345678", "accept", [dict(seconds=90, peak=1 << 30)], [])
+        text = zen3.overview([old, *rows], "new")
+        self.assertIn("| GRH (`1234567`) | 1/1 |", text)
+        self.assertNotIn("(`new`)", text)
+
     def test_one_row_compares_unrounded_means_per_metric(self):
         data = branch_fixture()
         data["images"]["base"] = fixture()["images"]["A"]

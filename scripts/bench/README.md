@@ -824,7 +824,7 @@ These Arena totals come from one trace. Recheck the gap on a second execution be
 
 The [overview](../../README.md#zen-3-benchmarks) counts completed checks
 out of those tested. Arena counts matching verdicts, including expected
-rejections. For OpenAI math and the [other projects](#additional-lean-projects)
+rejections. For OpenAI math, Anthropic formal-math and the [other projects](#additional-lean-projects)
 the overview uses the latest [paired checks](#paired-branch-measurements)
 on `e392267`. We sum the checking times for proofs the candidate accepted
 and take the largest working set in each complete pass. The denominators
@@ -1120,7 +1120,7 @@ Total time for those checks was **165.17 → 133.36 s** (one pass).
 | Arena | 1/1 | 1 | 4 | 38.03 → 28.34 | −25.49% [−26.16, −24.81] |
 | Navier–Stokes | 1/1 | 1 | 4 | 31.54 → 24.67 | −21.77% [−24.49, −18.94] |
 | openai/math | 27/456 | 27 | 1 | 165.17 → 133.36 | — |
-| anthropics/formal-math | 5/10 | 5 | 4 | 11.85 → 11.45 | −3.37% [−4.11, −2.63] |
+| anthropics/formal-math | 10/10 | 9 | 4 | 193.78 → 47.01 | −75.74% [−75.81, −75.67] |
 | lsernau/grh-lean | 2/2 | 2 | 2 | 43.44 → 39.97 | −7.99% [−18.20, +3.49] |
 <!-- paired:end -->
 
@@ -1137,7 +1137,14 @@ The other 429 configurations require source exports. The two shorter
 GRH proofs passed twice per build. The timing interval for their sum
 includes both a speedup and a slowdown.
 
-An aggregate can hide a slower proof. On the 3SUM end statement, elapsed
+Both builds accepted nine of ten Anthropic formal-math exports.
+Lattices paper 1 accounted for 145 of the 147 seconds saved per pass.
+It fell from 174.87 to 29.73 s (−83.00% [−83.07, −82.94]).
+Its peak working set rose from 6.07 to 6.34 GiB (+4.52% [2.65, 6.42]).
+Both builds declined Lattices papers 2–4 at declaration 101,436 with
+`resource.counter` in all four pairs. Its time is excluded.
+
+On the 3SUM end statement, elapsed
 time rose 9.02% [5.99, 12.14] despite a 7.47% [7.41, 7.53] reduction
 in instructions. All four pairs agreed on the checked declarations
 and assumed axioms.

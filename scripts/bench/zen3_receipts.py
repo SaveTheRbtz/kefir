@@ -13,12 +13,10 @@ from pathlib import Path
 
 import zen3
 from zen3 import check
-from zen3_pairs import BENCH, coverage, inventory, pairs
+from zen3_pairs import BENCH, FORMAL, FORMAL_REVISION, coverage, inventory, pairs
 from windows import math_cases
 
 
-FORMAL = "anthropics/formal-math"
-FORMAL_REVISION = "6bb031d7ecd6f25331359cd20e5d4333f389da9b"
 FORMAL_INPUTS = ("project", "tree", "manifest_sha256", "lean", "mathlib", "targets")
 FIELDS = ("repo case input block slot revision image outcome code declarations "
           "seconds instructions peak_bytes median_bytes").split()

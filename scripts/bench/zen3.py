@@ -13,7 +13,8 @@ from statistics import mean
 
 from variation import sample
 from windows import math_cases
-from zen3_pairs import BENCH, CANDIDATE, CURRENT, GIB, PARENT, check, load_pairs, project_totals, readmes
+from zen3_pairs import (BENCH, CANDIDATE, CURRENT, FORMAL, FORMAL_REVISION, GIB, PARENT,
+                        check, load_pairs, project_totals, readmes)
 
 ROOT = Path(__file__).resolve().parents[2]
 EVIDENCE = Path("scripts/bench/evidence/zen3.json")
@@ -22,6 +23,7 @@ START = "<!-- zen3:start -->"
 END = "<!-- zen3:end -->"
 FORK = math_cases.FORK
 OPENAI = f"[openai/math](https://github.com/openai/math/tree/{math_cases.REVISION}/lean)"
+FORMAL_LINK = f"[{FORMAL}](https://github.com/{FORMAL}/tree/{FORMAL_REVISION})"
 TASKS = {"arena": "Arena", "ns": "Navier–Stokes", "grh": "GRH"}
 METRICS = (("seconds", 1, 1), ("instructions", 1e12, 3), ("peak", GIB, 2), ("median", GIB, 2))
 HEADINGS = "Wall time (s) | Instructions (T) | Peak RAM (GiB) | Median RAM (GiB)"
@@ -275,7 +277,21 @@ def comparisons_for(data, math):
     return comparisons, note
 
 
-def overview(comparisons):
+def project_rows(groups, revision):
+    """Give the larger suites their own intervals once a complete pass exceeds 30 s."""
+    remaining = {name: group for name, group in groups.items() if name not in TASKS}
+    for name, label in (("openai/math", OPENAI), (FORMAL, FORMAL_LINK)):
+        if name in remaining:
+            result, runs = project_totals([remaining[name]], revision)
+            if runs and mean(r["seconds"] for r in runs) > 30:
+                yield Comparison(label, revision, result, runs, [])
+                del remaining[name]
+    if remaining:
+        result, runs = project_totals(remaining.values(), revision)
+        yield Comparison("Other Lean projects", revision, result, runs, [])
+
+
+def overview(comparisons, current=None):
     """Only completed checks belong in the headline totals."""
     lines = [
         START, "## Zen 3 benchmarks", "",
@@ -290,8 +306,11 @@ def overview(comparisons):
         times = [r["seconds"] for r in row.runs]
         delta = change(times, [r["seconds"] for r in row.base]).strip(" ()") or "—"
         peak = mean(r.get("pass_peak", r["peak"]) for r in row.runs) / GIB
-        lines.append(f"| {row.label} | {count} | **{interval(times, 1, 1)}** | {delta} | {peak:.2f} |")
-    lines.extend(["", "Builds vary by row. Times cover completed checks only. ± gives the 95% confidence interval.",
+        label = row.label
+        if current and row.revision != current:
+            label += f" (`{row.revision[:7]}`)"
+        lines.append(f"| {label} | {count} | **{interval(times, 1, 1)}** | {delta} | {peak:.2f} |")
+    lines.extend(["", "Times sum completed checks. ± gives the 95% confidence interval.",
                   "[Revisions, coverage and counters](scripts/bench/README.md#zen-3-comparison)", END])
     return "\n".join(lines)
 
@@ -409,11 +428,8 @@ def main():
     rows, note = comparisons_for(data, math)
     # The original fork did not complete the current sets of proofs. Keep
     # its smaller matched cohort in the guide and omit an unmatched delta.
-    headline = rows[:len(TASKS)]
-    for openai, label in ((True, OPENAI), (False, "Other Lean projects")):
-        result, runs = project_totals(groups_by_repo, after, openai=openai)
-        headline.append(Comparison(label, after, result, runs, []))
-    updated = update(current, overview(headline))
+    headline = [*rows[:len(TASKS)], *project_rows(groups_by_repo, after)]
+    updated = update(current, overview(headline, after))
     updated_report = update(paired, detailed_table(rows, note, math))
     if args.write:
         if args.import_task:
