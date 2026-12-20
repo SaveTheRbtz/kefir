@@ -56,6 +56,35 @@ fn exported_rule_still_has_to_match_the_generated_field_order() {
 }
 
 #[test]
+fn constructor_domains_may_need_universe_conversion_at_zero_height() {
+    // PolyFrame takes A : Sort (v+1). Give its stop constructor a
+    // syntactically different level with the same meaning. Comparing those
+    // domains needs full conversion even though neither expression reduces.
+    let mut input = String::new();
+    for line in include_str!("recursor_universes.ndjson").lines() {
+        let mut row: Value = serde_json::from_str(line).unwrap();
+        if row["inductive"]["ctors"][0]["name"] == 16 {
+            input.push_str(
+                r#"{"il":6,"max":[5,0]}
+{"ie":93,"sort":6}
+{"ie":94,"forallE":{"binderInfo":"default","body":41,"name":18,"type":93}}
+"#,
+            );
+            row["inductive"]["ctors"][0]["type"] = 94.into();
+            input.push_str(&row.to_string());
+            input.push('\n');
+            assert_eq!(outcome(&input), Outcome::Accept);
+            let unequal = input.replace(r#""max":[5,0]"#, r#""succ":5"#);
+            assert_eq!(outcome(&unequal), Outcome::Reject);
+            return;
+        }
+        input.push_str(line);
+        input.push('\n');
+    }
+    panic!("missing PolyFrame in fixture");
+}
+
+#[test]
 fn a_recursive_field_keeps_its_original_universes_and_parameter() {
     const POLY: &str = include_str!("recursor_universes.ndjson");
     assert_eq!(outcome(POLY), Outcome::Accept);

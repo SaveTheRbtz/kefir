@@ -249,34 +249,6 @@ impl Machine {
         locals: &LocalContext,
         b: &mut Budget,
     ) -> Result<Option<Head>, HeadError> {
-        self.advance_with_cache(
-            scope,
-            environment,
-            expressions,
-            levels,
-            names,
-            locals,
-            None,
-            b,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    #[inline(always)]
-    pub(crate) fn advance_with_cache(
-        &mut self,
-        scope: &Scope<'_>,
-        environment: &Environment,
-        expressions: &mut Expressions,
-        levels: &mut Levels,
-        names: &Names,
-        locals: &LocalContext,
-        cache: Option<(
-            &mut super::super::instantiation::Cache,
-            &mut crate::resource::SessionCacheBudget,
-        )>,
-        b: &mut Budget,
-    ) -> Result<Option<Head>, HeadError> {
         self.advance_with_plans(
             scope,
             environment,
@@ -284,7 +256,7 @@ impl Machine {
             levels,
             names,
             locals,
-            cache,
+            None,
             None,
             b,
         )

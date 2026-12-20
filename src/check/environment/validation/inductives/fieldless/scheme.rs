@@ -1,6 +1,7 @@
 //! Checked functional-recursive specialization. All handles are owner-local.
 use super::*;
 use crate::check::environment::CheckednessMint;
+use crate::check::environment::normalization::full::ParameterEquality;
 use crate::check::environment::nullary::RuleInputs;
 use crate::syntax::expressions::binding::{Abstraction, Binding};
 use crate::syntax::levels::{LevelId, LevelZero};
@@ -504,16 +505,19 @@ impl Scratch {
                     generated_domain(work, environment, domain)?;
                     // Both domains have been checked before positive comparison.
                     let incoming = domain_path.maximum(parameter.path);
-                    let height = work.with_normalization(scope, environment, |session| {
-                        if session.structurally_identical(domain, parameter.ty)? {
-                            Ok(0)
-                        } else {
+                    let height = match work.compare_parameter_domains(
+                        domain,
+                        parameter.ty,
+                        incoming,
+                        scope,
+                        environment,
+                    )? {
+                        ParameterEquality::Identical => 0,
+                        ParameterEquality::Normalized(height) => {
                             identical_parameters = false;
-                            session
-                                .compare(domain, incoming, parameter.ty, incoming)
-                                .map(|(a, b)| a.height.max(b.height))
+                            height
                         }
-                    })?;
+                    };
                     path = incoming.after_height(height)?;
                     current = substitute(work, body, parameter.expression)?;
                 }

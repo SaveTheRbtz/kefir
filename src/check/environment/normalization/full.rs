@@ -114,10 +114,16 @@ fn binder(
     }
 }
 
-/// Borrowed fixed-origin cache owner. Fields stay private: callers cannot change
-/// permissions, replace stores or retire locals while a cache is live. Raw IDs
-/// remain unbranded; checkedness and no-origin-forgery remain caller invariants.
-pub(crate) struct Session<'a> {
+/// Only original alpha identity permits reusing the constructor's field
+/// formation evidence. Equal normal forms can also have zero height.
+pub(crate) enum ParameterEquality {
+    Identical,
+    Normalized(u32),
+}
+
+/// Both traversals borrow the same checked context and share the completed
+/// normal forms. No generated expression leaves the comparison.
+struct Domains<'a> {
     scope: Scope<'a>,
     environment: &'a Environment<'a>,
     expressions: &'a mut Expressions,
@@ -127,19 +133,13 @@ pub(crate) struct Session<'a> {
     ledger: &'a mut SessionCacheBudget,
     budget: &'a mut Budget,
     cache: cache::Cache,
-    failure: Option<HeadError>,
-    poisoned: bool,
 }
-impl Session<'_> {
+impl Domains<'_> {
     /// Checked syntax in this fixed scope only. Every child inherits the
     /// exposed head's path. Sibling paths combine by maximum. Fresh locals
     /// use original checked domains, never their normalized forms.
     /// Failure leaves opened locals and syntax for declaration retirement.
-    fn normalize_traversal(
-        &mut self,
-        root: ExprId,
-        path: ReductionPath,
-    ) -> Result<Normal, HeadError> {
+    fn normalize(&mut self, root: ExprId, path: ReductionPath) -> Result<Normal, HeadError> {
         let mut machine = machine::Machine::new(root, path, self.locals.depth(), self.budget)?;
         let result = (|| loop {
             let demand = machine.advance(
@@ -173,24 +173,6 @@ impl Session<'_> {
             Some(error) => Err(error),
             None => result,
         }
-    }
-
-    fn normalize(&mut self, root: ExprId, path: ReductionPath) -> Result<Normal, HeadError> {
-        if let Some(error) = self.failure {
-            return Err(error);
-        }
-        if self.poisoned {
-            return Err(ResourceError::Invariant.into());
-        }
-        // Poison precedes debug assertions and all fallible work; an ignored
-        // error or caught panic cannot make the enclosing callback successful.
-        self.poisoned = true;
-        let result = self.normalize_traversal(root, path);
-        self.poisoned = false;
-        if let Err(error) = result {
-            self.failure = Some(error);
-        }
-        result
     }
 }
 pub(crate) fn select_failure<const N: usize>(errors: [Option<HeadError>; N]) -> Option<HeadError> {
@@ -227,15 +209,15 @@ pub(crate) fn select_failure<const N: usize>(errors: [Option<HeadError>; N]) -> 
 }
 
 impl Scope<'_> {
-    /// One ordinary declaration/permission class, with a ledger shared by all
-    /// its optional tables. The callback may normalize checked roots only. It
-    /// must not export generated handles beyond the declaration's working region
-    /// or install generated templates. This method retires the table before
-    /// releasing syntax/context borrows, on success or ordinary failure. Panic
-    /// unwinding requires whole-run/ledger discard; no session may be resumed.
+    /// Compare a checked constructor domain with its checked family parameter.
+    /// The declaration owner fixes the scope and validates both frontiers
+    /// before entry. It remains poisoned until the result and cleanup return.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn with_cache<T>(
+    pub(crate) fn compare_parameter_domains(
         self,
+        left: ExprId,
+        right: ExprId,
+        incoming: ReductionPath,
         environment: &Environment,
         expressions: &mut Expressions,
         levels: &mut Levels<'static>,
@@ -243,11 +225,22 @@ impl Scope<'_> {
         locals: &mut LocalContext,
         ledger: &mut SessionCacheBudget,
         budget: &mut Budget,
-        work: impl FnOnce(&mut Session<'_>) -> Result<T, HeadError>,
-    ) -> Result<T, HeadError> {
-        self.validate_formation(environment)?;
+    ) -> Result<ParameterEquality, HeadError> {
         budget.charge_work(1)?;
-        let mut session = Session {
+        match positive::compare_structure(
+            left,
+            right,
+            positive::LevelRule::Identity(levels),
+            expressions,
+            names,
+            budget,
+            None,
+        ) {
+            Ok(()) => return Ok(ParameterEquality::Identical),
+            Err(HeadError::Unsupported) => {}
+            Err(error) => return Err(error),
+        }
+        let mut domains = Domains {
             scope: self,
             environment,
             expressions,
@@ -257,21 +250,26 @@ impl Scope<'_> {
             ledger,
             budget,
             cache: cache::Cache::default(),
-            failure: None,
-            poisoned: false,
         };
-        let result = work(&mut session);
-        let cleanup = session.cache.retire(session.ledger, session.budget);
-        // Retain every observed cause until selection. An internal failure must
-        // never be downgraded by an earlier decline. Equal-severity ties use
-        // callback, operation, panic poison, cleanup order, not claimed chronology.
-        let errors = [
+        let result = (|| {
+            let left = domains.normalize(left, incoming)?;
+            let right = domains.normalize(right, incoming)?;
+            positive::compare_structure(
+                left.expression,
+                right.expression,
+                positive::LevelRule::Universe(domains.levels, None),
+                domains.expressions,
+                domains.names,
+                domains.budget,
+                None,
+            )?;
+            Ok(ParameterEquality::Normalized(left.height.max(right.height)))
+        })();
+        let cleanup = domains.cache.retire(domains.ledger, domains.budget);
+        match select_failure([
             result.as_ref().err().copied(),
-            session.failure,
-            session.poisoned.then(|| ResourceError::Invariant.into()),
             cleanup.err().map(HeadError::from),
-        ];
-        match select_failure(errors) {
+        ]) {
             Some(error) => Err(error),
             None => result,
         }

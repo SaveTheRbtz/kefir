@@ -7,10 +7,10 @@ mod inference;
 pub(crate) use self::inference::CheckednessMint;
 use crate::check::environment::{
     Environment,
-    normalization::{HeadError, Scope, full::Session},
+    normalization::{HeadError, Scope, full::ParameterEquality},
 };
 use crate::resource::failure::{FailureOutcome, FailureReport};
-use crate::resource::{Budget, ResourceError, SessionCacheBudget};
+use crate::resource::{Budget, ReductionPath, ResourceError, SessionCacheBudget};
 use crate::syntax::expressions::{ExprId, ExprKind, ExpressionError, Expressions};
 use crate::syntax::levels::{LevelId, Levels, NameId, ScopeError};
 use crate::syntax::local_context::LocalContext;
@@ -440,22 +440,19 @@ impl Working<'_> {
             other => other,
         }
     }
-    /// Own one fixed-permission normalization region inside this declaration.
-    /// The caller still supplies checked roots and validated environment entries;
-    /// scope frontiers must equal this owner's original decoded frontiers.
-    /// Generated results may be used only before the enclosing ordinary session
-    /// retires. Every optional table must share `caches`; never reset its ledger.
-    pub(crate) fn with_normalization<T>(
+    /// Both domains have been checked in this context. Keep the declaration
+    /// poisoned through validation, comparison and cache retirement.
+    pub(crate) fn compare_parameter_domains(
         &mut self,
+        left: ExprId,
+        right: ExprId,
+        incoming: ReductionPath,
         scope: Scope<'_>,
         environment: &Environment,
-        work: impl FnOnce(&mut Session<'_>) -> Result<T, HeadError>,
-    ) -> Result<T, Stop> {
+    ) -> Result<ParameterEquality, Stop> {
         if let Some(error) = self.owned_failure {
             return Err(error);
         }
-        // Poison before callback entry: even an externally caught unwind cannot
-        // make this declaration complete or resume another owned operation.
         self.owned_failure = Some(Stop::Resource(ResourceError::Invariant));
         let result = if scope.expression_end != self.original_expressions
             || scope.level_end != self.original_levels
@@ -471,7 +468,10 @@ impl Working<'_> {
             Err(Stop::Resource(ResourceError::Invariant))
         } else {
             scope
-                .with_cache(
+                .compare_parameter_domains(
+                    left,
+                    right,
+                    incoming,
                     environment,
                     self.expressions,
                     self.levels,
@@ -479,7 +479,6 @@ impl Working<'_> {
                     self.context,
                     &mut self.session.caches,
                     self.budget,
-                    work,
                 )
                 .map_err(Stop::Normalization)
         };
