@@ -191,28 +191,6 @@ class VariationTests(unittest.TestCase):
         self.assertNotIn("other_cpu_seconds", legacy)
         self.assertNotIn("mean_other_busy_cpus", legacy)
 
-    def test_closure_machine_worker_totals(self):
-        line = (b"MACHINE attempts=2 completed=1 infer=8 check=3 infer_fallback=0 "
-                b"compare=3 convert_fallback=2 apply=4 bind=3 materialize=1\n")
-        self.assertEqual(arena.closure_report(b"")["attempts"], 0)
-        total = arena.closure_report(line + b"PROOF_SPAN other\n" + line)
-        self.assertEqual(total["attempts"], 4)
-        self.assertEqual(total["completed"], 2)
-        self.assertEqual(total["convert_fallback"], 4)
-        full = (line.rstrip() + b" type_heads=4 term_heads=6 fixed_pairs=3 "
-                b"single_delta=11 shared_delta=4 definitions=2\n")
-        total = arena.closure_report(full + full)
-        self.assertEqual(total["single_delta"], 22)
-        self.assertEqual(total["term_heads"], 12)
-        for bad in (full + line, line + full, full.replace(b"shared_delta=4", b"shared_delta=8"),
-                    full.replace(b"definitions=2", b"definitions=4"), full.split(b" definitions")[0]):
-            with self.assertRaises(ValueError):
-                arena.closure_report(bad)
-        for bad in (line[:-5], line.replace(b"=1 ", b"=3 "), line.replace(b"check=", b"infer="),
-                    line.replace(b"bind=3", b"bind=-3")):
-            with self.assertRaises(ValueError):
-                arena.closure_report(bad)
-
     def test_unexpected_exit_preserves_the_checker_verdict_and_fails_the_trial(self):
         args = SimpleNamespace(exports=Path("."), checker="kefir", single_pass=False,
                                proof_threads=None, allow_accounting_changes=True)

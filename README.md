@@ -93,12 +93,11 @@ answers mean, and how it computes.
 
 ### How it computes
 
-- **An evaluator does most of the work.** Instead of substituting arguments
-  into terms, kefir evaluates a term together with an environment of values,
-  unfolds a definition only when its value is needed, and reuses the result of
-  evaluating the same term in the same environment. This evaluator only ever
-  confirms; when it cannot finish, the declaration is re-checked by a separate
-  substitution-based checker, which can also reject.
+- **Proof workers share repeated calculations within a graph.** Each worker
+  stores a term together with its environment of values, unfolds definitions
+  on demand and reuses checked types and comparisons. If the graph cannot
+  finish a declaration, kefir retries the original proof. Only a completed
+  check can authorize a declaration.
 - **Variables under binders are reused.** In a shallow ordinary scope, the
   evaluator names a new variable by its type and the number of open binders
   of that same type. Adding a binder of another type preserves the identities

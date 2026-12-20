@@ -221,10 +221,6 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     // The caller has already forced both IDs, ruled out identity and
     // obtained no decision from quick on these exact values.
     fn defeq_slow(&mut self, a: u32, c: u32, mode: Compared) -> R<bool> {
-        #[cfg(feature = "closure-machine")]
-        if self.using_registers {
-            return self.compare_heads(a, c, mode);
-        }
         // A fully applied, committed inductive family has no head reduction.
         // Its parameters and indices are checked by the usual typed spine comparison.
         if mode == Compared::Types

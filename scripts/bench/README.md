@@ -75,14 +75,6 @@ perf unit and coverage percentage. For a total in MiB, divide by 1,024
 and by `elapsed_seconds` to obtain GiB/s. Memory-controller totals include
 traffic from every process on the monitored host.
 
-## Experimental proof worker
-
-The [closure evaluator](PERFORMANCE-CLOSURES.md) checks complete worker
-declarations on a shared value graph. Use `--closure-stats` with
-a `closure-machine-stats` build to record worker attempts, completions and
-calls back into the standard evaluator. A serial file has zero attempts.
-Use the plain `closure-machine` feature for timing.
-
 ## Cache efficiency
 
 Build with the `cache-stats` Cargo feature and pass `--cache-stats` when running
@@ -95,6 +87,11 @@ verdict, diagnostics, and resource ledger.
 cargo build --release --features short-graph-hash,large-graph-cache,cache-stats
 IN=export.ndjson target/release/kefir --single-pass --cache-stats 2> cache.json
 ```
+
+To see how many declarations the value graph checked, look up
+`independent_attempt`. A hit means the graph completed the check.
+A miss means the attempt stopped. A serial run has zero attempts.
+Use a separate build without `cache-stats` for timing.
 
 Each named cache reports hits and misses. Compute its hit rate as
 `hits / (hits + misses)` when the denominator is positive. A zero denominator
@@ -1242,11 +1239,10 @@ A [follow-up on Zen 3](PERFORMANCE-STUDIES.md#which-calculation-exhausted-the-pa
 with `3cba826` and `9c3af26` checked all 50,662 declarations in
 `LogspaceEquality` and 53,582 in `PlanarL1` at the original reduction limit.
 
-The [experimental evaluator](PERFORMANCE-CLOSURES.md#comparing-heads-in-registers)
+The [retired closure evaluator](PERFORMANCE-CLOSURES.md#comparing-heads-in-registers)
 at `a5ab9f0` matched Arena and accepted NS. In four pairs against `0d6f6db`
 it took 45.13 ± 0.99 s on Arena and 35.73 ± 0.43 s on NS. It reduced
 NS peak memory by 4.88% (95% CI 4.01–5.74%) but ran slower on both.
-The standard worker remains the default.
 
 The [first prototype’s GRH run](evidence/closure-grh.json)
 (`8eef04f`) timed out after one hour at 96 GiB.

@@ -272,8 +272,7 @@ fn cache_statistics_follow_joined_workers_and_preserve_the_verdict() {
         if threads == 2 && std::thread::available_parallelism().is_ok_and(|n| n.get() >= 2) {
             assert!(probes("proof_statement_donors") > 2000);
             // A matching verdict alone cannot tell whether the worker
-            // actually completed any proofs in the alternate evaluator.
-            #[cfg(all(feature = "value-dag", not(feature = "closure-machine")))]
+            // actually completed any proofs in the value graph.
             assert!(rows["independent_attempt"]["hits"].as_u64().unwrap() > 0);
         }
     }
@@ -376,7 +375,6 @@ fn a_decision_lemma_name_only_schedules_the_proof() {
     }
 }
 
-#[cfg(feature = "value-dag")]
 #[test]
 fn a_later_proof_still_needs_the_universes_of_its_discarded_let() {
     let mut data = theorem_chain(false, 4096);

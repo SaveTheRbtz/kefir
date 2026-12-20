@@ -131,37 +131,6 @@ def system_counters(events):
             raise ValueError(f"missing system counters for {events}: {data}")
 
 
-def closure_report(stderr):
-    """Add complete per-thread records. Serial checks have no worker rows."""
-    base = ("attempts", "completed", "infer", "check", "infer_fallback",
-            "compare", "convert_fallback", "apply", "bind", "materialize")
-    heads = ("type_heads", "term_heads", "fixed_pairs", "single_delta",
-             "shared_delta", "definitions")
-    total = Counter(dict.fromkeys(base, 0))
-    fields = None
-    for line in stderr.splitlines():
-        if not line.startswith(b"MACHINE "):
-            continue
-        pairs = [item.partition("=") for item in line.decode("ascii").split()[1:]]
-        if fields is None:
-            # Accept the previous worker format, but never mix versions
-            # or silently fill in missing counters on just one thread.
-            fields = base if len(pairs) == len(base) else base + heads
-        if (len(pairs) != len(fields) or {k for k, _, _ in pairs} != set(fields)
-                or not all(value.isdecimal() for _, _, value in pairs)):
-            raise ValueError("malformed closure machine counters")
-        row = {k: int(v) for k, _, v in pairs}
-        if (row["completed"] > row["attempts"] or row["convert_fallback"] > row["compare"]
-                or row["materialize"] > row["bind"]):
-            raise ValueError("inconsistent closure machine counters")
-        if "type_heads" in row and (
-                row["fixed_pairs"] + row["shared_delta"] > row["type_heads"] + row["term_heads"]
-                or row["definitions"] > row["bind"]):
-            raise ValueError("inconsistent conversion counters")
-        total.update(row)
-    return total
-
-
 def cache_report(stderr):
     prefix = b'{"cache_stats_version":'
     lines = [line for line in stderr.splitlines() if line.startswith(prefix)]
@@ -218,8 +187,6 @@ def check(case, reference, args, events, pool_start, background=False):
         command.append(f"--proof-threads={args.proof_threads}")
     env = {**os.environ, **dict(getattr(args, "allocator_env", ())),
            "IN": str(args.exports / (name + ".ndjson")), "LC_ALL": "C"}
-    if getattr(args, "closure_stats", False):
-        env["KEFIR_MACHINE_STATS"] = "1"
     with (tempfile.TemporaryFile(mode="w+") if events else nullcontext()) as stat:
         perf_fds = ()
         if events:
@@ -274,8 +241,6 @@ def check(case, reference, args, events, pool_start, background=False):
                                if line.startswith(b"PROOF_SPAN ")]
     if getattr(args, "cache_stats", False):
         row["cache_stats"] = cache_report(run.stderr)
-    if getattr(args, "closure_stats", False):
-        row["closure_stats"] = closure_report(run.stderr)
     return row
 
 
@@ -412,11 +377,6 @@ def measure(args, cases, refs, events, binary_hash, arena):
     if getattr(args, "cache_stats", False):
         summary["cache_stats_enabled"] = True
         summary["cache_stats"] = aggregate_caches(results)
-    if getattr(args, "closure_stats", False):
-        totals = Counter()
-        for row in results:
-            totals.update(row["closure_stats"])
-        summary["closure_stats"] = totals
     return {**summary, "results": results}
 
 
@@ -549,8 +509,6 @@ def main():
     parser.add_argument("--single-pass", action="store_true", help="pass --single-pass to the checker")
     parser.add_argument("--trace-pids", action="store_true",
                         help="include checker PIDs and monotonic timestamps for timeline.py")
-    parser.add_argument("--closure-stats", action="store_true",
-                        help="collect per-export and total worker counts from a closure-machine-stats build")
     parser.add_argument("--cache-stats", action="store_true",
                         help="include per-export cache counts and suite totals from a cache-stats build")
     parser.add_argument("--allow-accounting-changes", action="store_true",

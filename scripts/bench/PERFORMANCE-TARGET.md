@@ -1,6 +1,6 @@
 # What would get Intel Arena under one minute?
 
-**The optional graph checked all 278 exports in 87.85 ± 1.74 seconds**
+**The value graph checked all 278 exports in 87.85 ± 1.74 seconds**
 on Intel. The [binder loop](#what-did-the-binder-loop-buy) helps deeply
 nested binders. Its full-suite time change remains uncertain. At 636.73 ± 5.28
 CPU-s, even perfect use of eight logical CPUs takes 79.59 ± 0.66 s.
@@ -194,10 +194,9 @@ or use `1581B` for the prototype.
 
 Each run matched 162 acceptances, 116 rejections and the control's
 per-export work and managed memory charges. All three images passed
-2,044 differential tests. Keep the graph opt-in. Growing the index may
+2,044 differential tests. Growing the index may
 reorder full hash collisions. A different number of unsuccessful edge
-comparisons can change the work charge near a limit. Zen 3 has yet to
-test this index.
+comparisons can change the work charge near a limit.
 
 ## What must move to reach a minute?
 
@@ -325,8 +324,8 @@ targets both limits.
 The first integrated value graph took 100.73 ± 5.62 seconds.
 In [four fresh pairs](evidence/value-graph-integrated.csv) it cut elapsed
 time by **16.5% [9.5%, 22.9%]** relative to the ordinary worker.
-Peak resident memory rose 19.1% [12.2%, 26.5%]. Keep the graph opt-in while
-reducing its live storage and checking other proof families.
+Peak resident memory rose 19.1% [12.2%, 26.5%]. The graph remained optional
+during the subsequent work on live storage and other proof families.
 
 | All 278 exports | Ordinary | Value graph | Paired change, 95% CI |
 | --- | ---: | ---: | ---: |
@@ -410,12 +409,10 @@ checks, despite removing far fewer instructions. A ranking by
 instructions alone would undervalue the layout. None of the four
 elapsed intervals individually resolves the direction of the change.
 
-To try the [experimental evaluator](../../src/check/environment/kernel/dag.rs),
-add `value-dag` to the `short-graph-hash,large-graph-cache` feature list in the
-[synthetic PGO build](../pgo/build.sh). Use the default proof worker count.
-Each worker can reuse a checked type or an exact comparison. If the search
-stops, the ordinary evaluator checks the declaration again. Enabling
-`closure-machine` selects the [earlier evaluator](PERFORMANCE-CLOSURES.md).
+The [value graph](../../src/check/environment/kernel/dag.rs) now runs
+by default on proof workers. The feature names in the experiments above
+apply to their pinned revisions. See the [closure evaluator archive](PERFORMANCE-CLOSURES.md)
+for the retired prototype.
 
 **Earlier projections**
 The following projections use the earlier worker. At `46480df`, [four fresh checks of all 278 exports](PERFORMANCE-PARALLEL.md#does-this-help-the-intel-minute) on the i5-10210U took **148.21 ± 3.49 s** and **1,076.77 ± 5.66 CPU-s** (95% Student intervals). Eight logical CPUs at full occupancy allow 480 CPU-s in a minute. At the observed occupancy the allowance falls to about 436 CPU-s. The projections below use two recordings at `2c73254`. The application and sequence recurrence observers use that same source. The later [online prediction](#can-the-worker-choose-a-sequence-in-advance) and [value access](#how-long-does-a-new-value-need-its-payload) experiments use the checker source at `46480df`. Event counts agree on every export. Transferring time fractions across builds is a modeling assumption.

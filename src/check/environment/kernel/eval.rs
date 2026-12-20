@@ -699,10 +699,6 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             head = function;
         };
         let args = &mut slots[start..];
-        #[cfg(feature = "closure-machine")]
-        if self.using_registers {
-            return self.execute_call(f, args, env, li);
-        }
         for slot in args.iter_mut() {
             *slot = self.thunk(ExprId::from_stored_original(*slot), env, li)?;
         }
@@ -1219,16 +1215,6 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     pub(super) fn unfold(&mut self, ci: u32, li: u32, spine: u32) -> R<u32> {
         let len = self.cells.get(spine).len;
         let shape = self.selector(ci, len)?;
-        #[cfg(feature = "closure-machine")]
-        if self.using_registers
-            && let Selector::Function { arity, body } = shape
-            && arity <= len
-        {
-            let mut slots = [0; SMALL_SPINE];
-            if let Some(args) = self.cells.short_arguments(spine, 0, &mut slots) {
-                return self.execute_definition(body, li, arity as usize, args);
-            }
-        }
         if let Some(value) = self.select_field(shape, spine)? {
             return Ok(value);
         }

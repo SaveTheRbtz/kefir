@@ -274,8 +274,6 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     fn initial_selector(&self, delta: Option<(u8, u32)>) -> Selector {
         match delta {
             Some((2, _)) => Selector::Unknown,
-            #[cfg(feature = "closure-machine")]
-            Some(_) if self.using_registers => Selector::Unknown,
             _ => Selector::Other,
         }
     }
@@ -485,10 +483,6 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                 }
                 ExprKind::Projection(..) if abbreviation => {
                     break Selector::Projection { arity, body };
-                }
-                #[cfg(feature = "closure-machine")]
-                _ if self.using_registers && (1..=SMALL_SPINE as u32).contains(&arity) => {
-                    break Selector::Function { arity, body };
                 }
                 _ => break Selector::Other,
             }

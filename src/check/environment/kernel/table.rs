@@ -760,7 +760,6 @@ impl Exact {
     }
 
     #[inline]
-    #[cfg(feature = "value-dag")]
     pub(super) fn dag_source(&self, e: u32, env: u32, li: u32) -> MemoProbe {
         self.exact_encoded([NodeIndex::hash_three(e, env, li), e, env, li], &|a, b| {
             a == b

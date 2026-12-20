@@ -4,7 +4,6 @@
 use super::*;
 
 struct Owned {
-    #[cfg(feature = "value-dag")]
     dag_graph: dag::Stored,
     consts: Vec<CInfo>,
     constant_epoch: u32,
@@ -60,7 +59,6 @@ struct Owned {
 impl Owned {
     fn take(k: &mut Kernel<'_, '_, '_>) -> Self {
         Self {
-            #[cfg(feature = "value-dag")]
             dag_graph: std::mem::take(&mut k.dag_graph),
             consts: std::mem::take(&mut k.consts),
             constant_epoch: k.constant_epoch,
@@ -113,7 +111,6 @@ impl Owned {
         }
     }
     fn install(self, k: &mut Kernel<'_, '_, '_>) {
-        #[cfg(feature = "value-dag")]
         {
             k.dag_graph = self.dag_graph;
         }
@@ -505,12 +502,10 @@ impl GraphRetention {
         // This estimate affects retention only. The real reservation
         // still happens at growth, including within a single declaration.
         let replacement = k.memo.slots.len() as u64 * 2 * Exact::SLOT as u64;
-        // The two tables grow independently. Reserve space here for the
+        // The tables grow independently. Reserve space here for the
         // larger possible replacement. Each real allocation is charged in full.
         let leaf_bytes = k.memo.leaves.rows.len() as u64 * 2 * LeafTable::BYTES as u64;
-        let replacement = replacement.max(leaf_bytes);
-        #[cfg(feature = "value-dag")]
-        let replacement = replacement.max(k.dag_graph.replacement());
+        let replacement = replacement.max(leaf_bytes).max(k.dag_graph.replacement());
         let footprint = k
             .reserved
             .saturating_add(if EXTRA_CORE == 0 && !k.vals.rows.is_empty() {
@@ -611,9 +606,6 @@ impl GraphRetention {
 }
 
 // Charged sizes (64-bit layout) of this module's stored types.
-#[cfg(not(feature = "value-dag"))]
-crate::resource::charged::charged! { Snapshot => 1784, }
-#[cfg(feature = "value-dag")]
 crate::resource::charged::charged! {
     Snapshot => 1784 + crate::resource::charged::bytes::<dag::Stored>(),
 }

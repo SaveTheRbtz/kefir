@@ -1,4 +1,4 @@
-#![cfg(all(unix, feature = "closure-machine-stats"))]
+#![cfg(unix)]
 
 use serde_json::Value;
 use std::fs::{File, remove_file};
@@ -8,29 +8,30 @@ use std::process::Command;
 
 const META: &str = r#"{"meta":{"exporter":{"name":"test","version":"1"},"format":{"version":"3.1.0"},"lean":{"version":"test","githash":"0000000000000000000000000000000000000000"}}}"#;
 
-fn check(input: &str, valid: bool) -> String {
-    check_jobs(input, valid, 1)
+fn check(input: &str, valid: bool) {
+    check_jobs(input, valid, 1);
 }
 
-fn check_jobs(input: &str, valid: bool, jobs: usize) -> String {
+fn check_jobs(input: &str, valid: bool, jobs: usize) -> Value {
     let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
-        "kefir-closure-{}-{:?}",
+        "kefir-graph-{}-{:?}",
         std::process::id(),
         std::thread::current().id()
     ));
     let mut file = File::create_new(&path).unwrap();
     remove_file(path).unwrap();
-    // Cross the regular-file worker threshold without adding a second proof.
+    // Cross the regular-file worker threshold without changing the input records.
     let padding = " ".repeat((8usize << 20).div_ceil(input.lines().count() + 1));
     for line in std::iter::once(META).chain(input.lines()) {
         writeln!(file, "{line}{padding}").unwrap();
     }
     let mut run = |threads| {
         file.rewind().unwrap();
-        Command::new(env!("CARGO_BIN_EXE_kefir"))
-            .stdin(file.try_clone().unwrap())
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_kefir"));
+        #[cfg(feature = "cache-stats")]
+        cmd.arg("--cache-stats");
+        cmd.stdin(file.try_clone().unwrap())
             .env("IN", "/dev/stdin")
-            .env("KEFIR_MACHINE_STATS", "1")
             .arg(format!("--proof-threads={threads}"))
             .output()
             .unwrap()
@@ -43,24 +44,29 @@ fn check_jobs(input: &str, valid: bool, jobs: usize) -> String {
         "{report}"
     );
     assert_eq!(report["outcome"], if valid { "accept" } else { "reject" });
-    let stats = String::from_utf8(result.stderr).unwrap();
-    if std::thread::available_parallelism().is_ok_and(|n| n.get() > 1) {
-        // A serial restart could otherwise hide a missing dispatch or a
-        // machine that gives up on every valid theorem.
-        let completed = format!("completed={}", jobs - usize::from(!valid));
-        let attempts = format!("attempts={jobs}");
-        assert_eq!(stats.lines().count(), 1, "{stats}");
-        assert_eq!(
-            stats.split_whitespace().take(3).collect::<Vec<_>>(),
-            ["MACHINE", &attempts, &completed]
-        );
+    // A serial retry can mask a worker which never completes any proof.
+    if cfg!(feature = "cache-stats")
+        && std::thread::available_parallelism().is_ok_and(|n| n.get() > 1)
+    {
+        let stats: Value = serde_json::from_slice(&result.stderr).unwrap();
+        let attempts = &stats["caches"]["independent_attempt"];
+        assert_eq!(attempts["hits"], jobs - usize::from(!valid), "{attempts}");
+        assert_eq!(attempts["misses"], usize::from(!valid), "{attempts}");
+        if jobs > 128 {
+            assert!(
+                stats["caches"]["proof_statement_donors"]["hits"]
+                    .as_u64()
+                    .unwrap()
+                    > 0
+            );
+        }
     }
     if !valid {
         assert_eq!(report["code"], "checking.failed");
         assert_eq!(report["declaration_kind"], "thm");
         assert_eq!(result.stdout, run(1).stdout);
     }
-    stats
+    report
 }
 
 #[test]
@@ -106,7 +112,7 @@ fn substitution_preserves_the_capture_and_checks_the_discarded_argument() {
 }
 
 #[test]
-fn repeated_closed_let_finishes_in_the_machine() {
+fn repeated_closed_let_checks_shared_proof() {
     use std::fmt::Write;
     let mut input = String::from(
         r#"{"in":1,"str":{"pre":0,"str":"P"}}
@@ -181,14 +187,8 @@ fn shared_lambda_retains_exactly_its_result_dependencies() {
             .replace("LITERAL", literal)
             .replace("SECOND", second)
     };
-    // A closed result needs no re-inference on either application.
-    let stats = check(&case("2", "0", "9"), true);
-    if !stats.is_empty() {
-        assert!(
-            stats.split_whitespace().any(|s| s == "infer_fallback=0"),
-            "{stats}"
-        );
-    }
+    // Both applications have the same closed result.
+    check(&case("2", "0", "9"), true);
     // Type itself is too large for this binder even if f discards it.
     check(&case("2", "1", "9"), false);
     // A dependent result must specialize again at the second call.
@@ -248,8 +248,7 @@ fn a_formation_donor_does_not_justify_a_different_let_value() {
             next += 1;
         }
 
-        // Each nested idX application visits both the application and
-        // its head. This puts the enclosing open check above OPEN_MIN_WORK.
+        // Stress sharing of a deep application under different let bindings.
         let mut proof = 4;
         for _ in 0..520 {
             emit(json!({"ie":next,"app":{"fn":11,"arg":proof}}));
@@ -267,17 +266,7 @@ fn a_formation_donor_does_not_justify_a_different_let_value() {
             );
             emit(json!({"thm":{"all":[name],"levelParams":[],"name":name,"type":3,"value":next}}));
         }
-        let stats = check_jobs(&input, valid, WARMUP + 2);
-        if !stats.is_empty() {
-            // No lambda or previously confirmed closed application can
-            // trigger infer-only here. Only a matching open check can.
-            let reused = stats
-                .split_whitespace()
-                .find_map(|s| s.strip_prefix("infer_fallback="))
-                .unwrap()
-                != "0";
-            assert_eq!(reused, valid, "{stats}");
-        }
+        check_jobs(&input, valid, WARMUP + 2);
     }
 }
 
@@ -383,18 +372,100 @@ fn unfolding_a_short_definition_keeps_the_remaining_arguments() {
 {"ie":13,"const":{"name":6,"us":[]}}
 {"thm":{"all":[7],"levelParams":[],"name":7,"type":12,"value":13}}"#;
     for (first, last, valid) in [("10", "7", true), ("10", "10", false), ("0", "7", false)] {
-        let stats = check_jobs(
+        check_jobs(
             &input.replace("FIRST", first).replace("LAST", last),
             valid,
             2,
         );
-        if valid && !stats.is_empty() {
-            for key in ["type_heads=", "single_delta=", "definitions="] {
-                let count = stats
-                    .split_whitespace()
-                    .find_map(|s| s.strip_prefix(key))
-                    .unwrap();
-                assert_ne!(count, "0", "{stats}");
+    }
+}
+
+#[test]
+fn a_formed_statement_still_requires_every_argument_of_the_new_proof() {
+    use serde_json::json;
+    use std::fmt::Write;
+
+    fn fixture(case: &str, valid: bool) -> String {
+        let mut data = String::new();
+        let mut emit = |row: Value| writeln!(data, "{row}").unwrap();
+        for n in 1..=133 {
+            emit(json!({"in":n,"str":{"pre":0,"str":format!("c{n}")}}));
+        }
+        emit(json!({"ie":0,"sort":0}));
+        for n in 1..=2 {
+            emit(json!({"axiom":{"isUnsafe":false,"levelParams":[],"name":n,"type":n-1}}));
+            emit(json!({"ie":n,"const":{"name":n,"us":[]}}));
+        }
+        // P : Prop and p : P. Submit 128 distinct proofs to activate
+        // statement sharing while all jobs still use one worker graph.
+        let (prop, goal, proof) = (0, 1, 2);
+        for n in 3..=130 {
+            emit(json!({"thm":{"all":[n],"levelParams":[],"name":n,"type":goal,"value":n-1}}));
+            emit(json!({"ie":n,"const":{"name":n,"us":[]}}));
+        }
+        let mut next = 131;
+        let mut term = |mut row: Value| {
+            let id = next;
+            next += 1;
+            row["ie"] = json!(id);
+            emit(row);
+            id
+        };
+        let binder = |tag: &str, ty, body| json!({tag:{"name":1,"type":ty,"body":body,"binderInfo":"default"}});
+        let app = |f, x| json!({"app":{"fn":f,"arg":x}});
+        let [x0, x1, x2, x3] = [0, 1, 2, 3].map(|i| term(json!({"bvar":i})));
+
+        // K (A : Prop) (_ : A) : P := p.
+        let inner = term(binder("forallE", x0, goal));
+        let signature = term(binder("forallE", prop, inner));
+        let inner = term(binder("lam", x0, proof));
+        let constant = term(binder("lam", prop, inner));
+        let k = term(json!({"const":{"name":131,"us":[]}}));
+
+        // Inside (A B : Prop) (a : A) (b : B), the donor returns K A a.
+        // Each negative control substitutes b for a, or binds b at A.
+        let (b, a, ty_b, ty_a) = (x0, x1, x2, x3);
+        let ka = term(app(k, ty_a));
+        let known = term(app(ka, a));
+        let arg = if valid { a } else { b };
+        let body = match case {
+            "dependent" => {
+                let head = if valid { term(app(k, ty_b)) } else { ka };
+                term(app(head, b))
+            }
+            "beta" => {
+                let discard = term(binder("lam", ty_a, proof));
+                term(app(discard, arg))
+            }
+            "zeta" => {
+                term(json!({"letE":{"name":1,"type":ty_a,"value":arg,"body":proof,"nondep":false}}))
+            }
+            "domain" => proof,
+            _ => unreachable!(),
+        };
+        let mut close = |tag, body, last| {
+            [last, x1, prop, prop]
+                .into_iter()
+                .fold(body, |tail, ty| term(binder(tag, ty, tail)))
+        };
+        let statement = close("forallE", goal, x1);
+        let donor = close("lam", known, x1);
+        let last = if case == "domain" && !valid { x2 } else { x1 };
+        let value = close("lam", body, last);
+        emit(
+            json!({"def":{"all":[131],"levelParams":[],"name":131,"type":signature,"value":constant,"hints":"abbrev","safety":"safe"}}),
+        );
+        for (n, rhs) in [(132, donor), (133, value)] {
+            emit(json!({"thm":{"all":[n],"levelParams":[],"name":n,"type":statement,"value":rhs}}));
+        }
+        data
+    }
+
+    for case in ["dependent", "beta", "zeta", "domain"] {
+        for valid in [true, false] {
+            let report = check_jobs(&fixture(case, valid), valid, 131);
+            if !valid {
+                assert_eq!(report["location"]["declaration"], "133", "{case}");
             }
         }
     }

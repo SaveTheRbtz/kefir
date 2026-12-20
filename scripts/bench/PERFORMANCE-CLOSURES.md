@@ -1,19 +1,19 @@
-# Experimental closure evaluator
+# Historical results for the closure evaluator
 
-The `closure-machine` feature replaces the typing loop for
-ordinary theorem and definition jobs dispatched to proof workers. A successful
-job checks the declared type and value in the new loop. Small exports and the
-serial repair path still run through the standard checker. The feature is off
-by default.
+Kefir has retired the `closure-machine` prototype and its diagnostic
+counters. The [reproduction instructions](#run-it) use the checker and
+benchmark runner from the measured revisions. For current worker
+measurements, see [Cache efficiency](README.md#cache-efficiency).
 
-**The latest prototype still takes over two minutes on Intel.** Replacing
-part of conversion reduced instructions against the previous register
-evaluator. The standard worker remains the default. The new code ran
-more instructions and used more peak memory than standard on Intel.
+The prototype used a new typing loop to check the declared type and
+value of ordinary theorems and definitions on proof workers. Small exports
+and serial retries used the standard checker. The final prototype still
+took over two minutes on Intel and used more instructions and peak memory
+than the standard worker.
 
 ## Comparing heads in registers
 
-With `closure-machine` at `a5ab9f0`, [conversion](../../src/check/environment/kernel/machine/conversion.rs)
+With `closure-machine` at `a5ab9f0`, [conversion](https://github.com/SaveTheRbtz/kefir/blob/a5ab9f03f655346f789b68b22315de256f65f0ad/src/check/environment/kernel/machine/conversion.rs)
 retains a fixed operand while unfolding the other. It consults the
 existing reduction policy when either head needs arithmetic or both
 sides can move. Recursive term comparisons retain proof irrelevance.
@@ -191,7 +191,7 @@ includes both a gain and a loss.
 
 ## Register evaluator
 
-The [typing loop](../../src/check/environment/kernel/machine/typing.rs)
+The [typing loop](https://github.com/SaveTheRbtz/kefir/blob/0d6f6db47aae8e2c0563baeb70cf03c000e8a647/src/check/environment/kernel/machine/typing.rs)
 checks an application once, returning its intrinsic type and a reference
 to the argument. It checks even those arguments the function discards.
 There are two changes from the [initial shared graph](#shared-graph).
@@ -202,7 +202,7 @@ There are two changes from the [initial shared graph](#shared-graph).
   compare the actual result with its own expected type. A lambda whose
   result type is independent of its argument keeps that result directly.
 * **Registers** hold up to eight arguments in source order. These are slots
-  in a [stack array](../../src/check/environment/kernel/machine/typing/window.rs).
+  in a [stack array](https://github.com/SaveTheRbtz/kefir/blob/0d6f6db47aae8e2c0563baeb70cf03c000e8a647/src/check/environment/kernel/machine/typing/window.rs).
   A bound variable can select a slot directly. A compound expression can
   export the pending prefix into the graph. Reduction uses the same
   representation for short beta applications. Longer calls use additional
@@ -239,7 +239,7 @@ The [measurement details](#conditions-and-uncertainty) also apply here.
 | Arena | Peak (GiB) | 10.13 ± 0.36 | 10.74 ± 0.41 | 10.42 ± 0.32 | +6.05% [-1.22, +13.86] | +2.91% [+0.55, +5.32] |
 | Arena | Median (GiB) | 7.05 ± 0.17 | 7.42 ± 0.64 | 7.53 ± 0.28 | +5.19% [-1.46, +12.28] | +6.86% [+1.29, +12.73] |
 
-The [regression tests](../../tests/closure_machine.rs) include a shared
+The [regression tests](https://github.com/SaveTheRbtz/kefir/blob/0d6f6db47aae8e2c0563baeb70cf03c000e8a647/tests/closure_machine.rs) include a shared
 lambda with a dependent result, a pair of proofs that differ only in one
 let binding and applications at the eight-slot boundary. Serial replay
 must reproduce the complete rejection, including accounting. Separate
@@ -429,10 +429,10 @@ over time. Samples within a run do not count as independent trials.
 
 ## Run it
 
-The feature selects the experimental worker in the checked-out revision.
-Use [`f99290c`](https://github.com/SaveTheRbtz/kefir/tree/f99290c) to
-reproduce the first version with its matching runner. For a release
-comparison, start in a clean checkout and build both programs
+Use a clean checkout of [`a5ab9f0`](https://github.com/SaveTheRbtz/kefir/tree/a5ab9f03f655346f789b68b22315de256f65f0ad)
+for the final prototype or [`f99290c`](https://github.com/SaveTheRbtz/kefir/tree/f99290ce87b7e045f2957104b10001a4cc64ef7b)
+for the first version. Run the commands below from that checkout so
+the runner and checker use the same counter format. Build both programs
 with the same Rust toolchain. The control below uses the regular worker on the
 same source tree. The recorded comparisons used the preceding checker from
 `ca94eea` as the control. Train separately on the generated inputs.
@@ -456,7 +456,7 @@ python3 scripts/bench/arena.py --baseline target/control/pgo/kefir \
 
 Use the [allocator options](README.md#native-baseline)
 on both sides to match the Intel measurements. The L2 event is specific to
-the test CPU. Run the [worker regression tests](../../tests/closure_machine.rs)
+the test CPU. Run the [worker regression tests](https://github.com/SaveTheRbtz/kefir/blob/a5ab9f03f655346f789b68b22315de256f65f0ad/tests/closure_machine.rs)
 and collect coverage with a separate diagnostic build.
 
 ```sh

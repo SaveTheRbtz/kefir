@@ -41,15 +41,12 @@ use std::mem::size_of;
 use std::num::NonZeroU32;
 
 mod constants;
-#[cfg(feature = "closure-machine")]
-mod machine;
 #[cfg(feature = "introspection")]
 mod markers;
 #[cfg(feature = "introspection")]
 pub(super) use markers::repair_span;
 mod parallel;
 pub(super) use parallel::check_parts;
-#[cfg(feature = "value-dag")]
 mod dag;
 mod declaration_witness;
 mod defeq;
@@ -819,15 +816,7 @@ impl super::Span {
 enum Selector {
     Unknown,
     Other,
-    Projection {
-        arity: u32,
-        body: ExprId,
-    },
-    #[cfg(feature = "closure-machine")]
-    Function {
-        arity: u32,
-        body: ExprId,
-    },
+    Projection { arity: u32, body: ExprId },
 }
 
 /// One row per canonical name, addressed directly by a constant value.
@@ -1046,8 +1035,6 @@ impl StackRange {
 }
 
 pub(crate) struct Kernel<'e, 'w, 'rows> {
-    #[cfg(feature = "closure-machine")]
-    using_registers: bool,
     body_probe: OriginalBodyProbe,
     env: &'e Environment<'e>,
     names: &'w Names<'w>,
@@ -1067,7 +1054,6 @@ pub(crate) struct Kernel<'e, 'w, 'rows> {
     /// Source bound for universe substitution: original levels plus any
     /// quotient-schema or frozen auxiliary template levels present at query entry.
     subst_end: usize,
-    #[cfg(feature = "value-dag")]
     dag_graph: dag::Stored,
 
     vals: Values,
@@ -1276,7 +1262,6 @@ impl<'e, 'w, 'rows> Kernel<'e, 'w, 'rows> {
             expression_end: scope.expression_end,
             level_end: scope.level_end,
             subst_end,
-            #[cfg(feature = "value-dag")]
             dag_graph: dag::Stored::default(),
             vals: a.vals,
             type_cache: a.type_cache,
@@ -1300,8 +1285,6 @@ impl<'e, 'w, 'rows> Kernel<'e, 'w, 'rows> {
             probing_modular_shape: false,
             equation_body: None,
             equation_carrier: None,
-            #[cfg(feature = "closure-machine")]
-            using_registers: false,
             source_judgments: None,
             infer_cache: a.infer_cache,
             const_type: Map::default(),
@@ -1999,7 +1982,7 @@ fn attempt(
     let mut graph_started = false;
     let mut restored_graph = false;
 
-    #[cfg(all(feature = "cache-stats", feature = "value-dag"))]
+    #[cfg(feature = "cache-stats")]
     let mut replay = None;
     let mut checked_original_judgment = false;
     let result = (|| -> R<()> {
@@ -2017,13 +2000,6 @@ fn attempt(
         if !restored {
             k.init()?;
         }
-        #[cfg(feature = "closure-machine")]
-        if matches!(trial, Trial::Frozen { .. }) {
-            // Closed and lexical source judgments remain owned by this
-            // retention. They are published only after successful cleanup.
-            return machine::run(&mut k, request, formation_proven);
-        }
-        #[cfg(feature = "value-dag")]
         if retain && let Trial::Frozen { scoped, .. } = trial {
             #[cfg(feature = "cache-stats")]
             let start = (k.steps, std::time::Instant::now());
@@ -2143,7 +2119,7 @@ fn attempt(
         }
         Ok(())
     })();
-    #[cfg(all(feature = "cache-stats", feature = "value-dag"))]
+    #[cfg(feature = "cache-stats")]
     if let Some((verified, before, when)) = replay {
         cache_event!(ReplaySteps, score(verified, k.steps - before));
         cache_event!(
@@ -2155,15 +2131,11 @@ fn attempt(
     // Only a completed attempt may stage a snapshot. Publication belongs to
     // State, after all attempt/session cleanup and declaration installation.
     let result = match result {
-        // The value DAG also retains cheap initial declarations. With
-        // both experiments enabled the closure machine ran instead, and
-        // must keep its own admission threshold for lexical judgments.
         Ok(())
             if retain
                 && (restored_graph
                     || k.steps >= CHARGE_BLOCK
-                    || (cfg!(all(feature = "value-dag", not(feature = "closure-machine")))
-                        && matches!(trial, Trial::Frozen { .. }))) =>
+                    || matches!(trial, Trial::Frozen { .. })) =>
         {
             graph
                 .ok_or(ResourceError::Invariant)
