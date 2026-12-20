@@ -1,11 +1,100 @@
 # What would get Intel Arena under one minute?
 
-**The current evaluator averaged 92.64 ± 2.57 s** across eight fresh runs
-of all 278 exports, four in the serial comparison and four as the
-control in the scheduling experiment below.
-At this service rate even perfect scheduling on eight logical CPUs needs
-81.57 ± 0.69 s. The checker would have to save at least
-**172.57 ± 5.52 CPU-s** to finish in a minute.
+**Intel Arena took 86.23 ± 8.70 s** after the evaluator cleanup (`9527903`).
+At the measured CPU cost, even perfect scheduling on eight logical
+CPUs needs 78.89 ± 2.63 s. A minute requires saving at least
+**151.11 ± 21.01 CPU-s** at that service rate. Intervals
+are nominal 95% Student intervals across four fresh runs.
+
+## Which checking paths can we remove?
+
+Kefir now uses the value graph by default. We removed both the old
+closure machine and the separate evaluator for closed types. Graph failure
+can still mean an unfinished proof. The ordinary rules discharge those
+obligations and supply evidence for rejections.
+
+### What was live?
+
+On six [large Arena inputs](evidence/graph-coverage.csv), 1,367,158
+worker attempts succeeded on the graph. All 13,154 misses succeeded
+on the next path. Deleting that path would discard real work. The
+separate closed-type evaluator completed just 34 equalities on those
+same inputs. Those now use ordinary conversion.
+
+The largest cause of replay was expanding a compact natural number into
+successive predecessor calls. We compared three policies on Std, Cslib
+and Mathlib. Each row is one diagnostic pass over the three files.
+Counts describe attempts, so a retry can appear twice.
+
+| Policy | Graph misses | Resolved on worker | Unfinished on worker |
+| --- | ---: | ---: | ---: |
+| Stop at 64 | 10,568 | 10,568 | 0 |
+| Remove the guard | 2,262 | 2,244 | 18 |
+| Allow a step when the recursive result is unused | 9,735 | 9,735 | 0 |
+
+The unguarded run spent over 3.59 billion steps in the 18 unfinished
+attempts. The final rule reads the existing binder mask. If a literal
+successor branch cannot read its induction hypothesis, the graph can
+apply it even to `u64::MAX`. Both original arguments still get checked.
+Unknown use retains the guard. The last recorded bailout site in a
+diagnostic is a clue and can follow an earlier failed probe. We tested
+the proposed cause by changing only that guard on `b959724`.
+
+### What did cleanup cost?
+
+We ran two [four-block experiments](evidence/cleanup-arena.csv) on the
+i5-10210U with native O3, synthetic PGO, fat LTO and mimalloc. Each
+invocation checked all 278 exports and matched 162 accepts and 116
+rejections. Compare within each block. The first series starts from
+`e9d2c3b` and the second remeasures `d3663fd`. Each change below is
+relative to its immediate code predecessor, except the combined row
+which compares the last three edits together against the fresh control.
+Brackets give 95% intervals on paired log ratios.
+
+| Change | Seconds | Time change | Instruction change | Peak RSS change |
+| --- | ---: | ---: | ---: | ---: |
+| Remove unused modes and copies (`b959724`) | 88.23 ± 1.46 | +1.01% [−4.08, +6.37] | −0.1049% [−0.1053, −0.1045] | −1.92% [−7.09, +3.54] |
+| Remove closed-value evaluation (`d3663fd`) | 87.34 ± 5.42 | −1.07% [−5.58, +3.66] | +0.0002% [−0.0011, +0.0016] | −1.96% [−8.34, +4.87] |
+| Simplify report failures and pre-scan (`5a994b2`) | 89.10 ± 11.56 | +1.60% [−7.07, +11.07] | +0.0001% [−0.0004, +0.0006] | −0.49% [−7.24, +6.76] |
+| Normalize against rigid heads (`d63e066`) | 88.95 ± 10.53 | −0.13% [−17.31, +20.63] | +0.0001% [−0.0008, +0.0010] | +1.71% [−3.49, +7.19] |
+| Skip replay for unused induction results (`9527903`) | 86.23 ± 8.70 | −3.00% [−16.86, +13.16] | −0.4976% [−0.4984, −0.4968] | −2.59% [−9.93, +5.36] |
+| Combined follow-up (`9527903`) | 86.23 ± 8.70 | −1.58% [−6.93, +4.07] | −0.4974% [−0.4982, −0.4966] | −1.41% [−4.06, +1.32] |
+
+A [single-thread control](evidence/cleanup-identities.csv) applied a
+monomorphic type identity 2,048 times. A raw `imax` selected ordinary
+checking. Removing closed evaluation raised instructions from 15.73 M to
+28.11 M. Continuing the existing head machine when only one side can
+unfold brought that to 18.05 M. Against the removed evaluator, the
+remaining cost was +14.76% [14.76, 14.77] in instructions and −1.93%
+[−3.88, +0.06] in elapsed time including process and perf startup.
+All eight pairs had the same managed peak of 1,581,542 bytes.
+Gruszka agreed on 24 valid and 36 invalid projections, including
+ill-typed discarded arguments and both operand orders.
+
+### How was dead code checked?
+
+The union of rustc dependency files covered all 233 Rust files, including
+the build script and five integration suites. We forced `dead_code`,
+`unused` and `unreachable_pub` warnings on the default, benchmark and
+all-feature libraries, plus all-feature WASI and Windows GNU builds.
+The warnings covered build identity inputs, linker settings, Linux-only
+storage and public constants inside private generated modules. We kept
+the generated certificates and their values intact. The build script
+also retains error payloads that only appear in debug messages.
+
+We checked imports and references across 50 Python scripts and ran all
+149 benchmark tests. We checked both shell scripts and the WASM runner,
+reviewed the PowerShell collector and compiled both ETW modes and the
+live collector with unused-code warnings enabled. To decide whether
+to remove a recovery path we also traced attempts and ran the checker
+without the path. Compiling a file alone cannot show which inputs need it.
+
+The cleanup removed unused cache modes, duplicate argument handling,
+header copies, diagnostic wrappers and the unused report error payloads.
+Regression tests cover ill-typed arguments, malformed and duplicate
+metadata, and terminal writes that fail after emitting one byte. The
+release differential set matched 665 accepts, 1,299 rejections and
+80 declines for each build.
 
 ## What changed when the value graph became the default?
 

@@ -1104,10 +1104,10 @@ and keeps the existing Arena, NS and GRH results.
 
 ### Evaluator cleanup on Zen 3
 
-[Four paired checks](evidence/cleanup-zen.csv) compare `17db52a` with
+[These checks](evidence/cleanup-zen.csv) compare `17db52a` with
 `d3663fd` on the same 16 GiB profile. The new build includes the large-power
-fixes. Both builds matched all 278 Arena reports and accepted Navier–Stokes.
-Brackets give paired 95% confidence intervals.
+fixes. Both builds matched all 278 Arena reports and accepted Navier–Stokes
+in four paired passes. Brackets give paired 95% confidence intervals.
 
 | Workload | Seconds | Time change | Instructions | Peak RAM | Median RAM |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -1117,8 +1117,12 @@ Brackets give paired 95% confidence intervals.
 **The export for Lattices papers 2–4 now passes.** All four runs checked
 192,870 declarations in 26.79 ± 0.22 s with peak RAM of 4.94 ± 0.08 GiB
 (95% confidence). The control declined at declaration 101,436 every
-time. We exclude this proof from speed comparisons. The broader project
-totals below retain the previous cohort until the new runs finish.
+time. We exclude this proof from speed comparisons.
+
+Both shorter GRH proofs passed twice per build. Their combined time fell
+from 43.12 to 39.53 s (−8.34% [−10.19, −6.45], two pairs). Both builds
+also passed all 27 published OpenAI exports, totaling 164.52 and 132.35 s.
+One complete pass gives no interval for that total.
 
 ### Paired branch measurements
 
