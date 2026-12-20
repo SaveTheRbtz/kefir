@@ -1,51 +1,40 @@
 # Which experiments made fresh checks faster?
 
 **Changing how a proof is checked produced the largest reduction in
-work.** In a [fresh comparison of the two evaluators](PERFORMANCE-TARGET.md),
-the integrated graph cut CPU time by 19.9% [18.3%, 21.4%] and elapsed
-time by 16.5% [9.5%, 22.9%]. Peak RSS rose 19.1% [12.2%, 26.5%]. That graph
-needed **208.45 ± 11.73 fewer CPU-seconds** to reach a minute even at
-full occupancy. The [new substitution compiler](#what-reached-the-full-suite)
-reduced the optional graph's time from 95.35 ± 2.99 s to
-**90.76 ± 3.47 s** on four Intel pairs. It closed 12.70 ± 1.34% of
-its control's remaining CPU gap. Reaching 60 s still requires
-**182.85 ± 2.82 fewer CPU-seconds** even with all eight CPUs busy.
+work.** In [four fresh Intel pairs](PERFORMANCE-TARGET.md), the
+integrated graph cut CPU time by 19.9% [18.3%, 21.4%] and elapsed time
+by 16.5% [9.5%, 22.9%]. Peak RSS rose 19.1% [12.2%, 26.5%].
+The [substitution compiler](#what-reached-the-full-suite) then cut the
+optional graph's time from 95.35 ± 2.99 s to **90.76 ± 3.47 s** in a
+separate four-pair comparison.
 
-The [latest four Intel controls](evidence/operand-arena.csv) took
-**92.35 ± 4.76 s** and **663.42 ± 7.15 CPU-s**. Even at perfect
-occupancy we need to remove **27.64 ± 0.77%** of that CPU work.
-[Doubling Mathlib's speed after launch](#could-mathlib-alone-get-us-to-a-minute)
-would leave other work to cut. The [previous four controls](evidence/lookup-arena.csv)
-used the same executable and took 93.82 ± 2.04 s and 663.54 ± 2.25
-CPU-s. Other host activity averaged 47.61 ± 35.44 and 59.11 ± 14.61
-CPU-s respectively. Compare each candidate within its own pairs.
+The [latest eight controls](evidence/graph-carry-arena.csv) took
+**92.03 ± 2.24 s** and **661.88 ± 3.63 CPU-s**. Reaching one minute
+on eight logical CPUs requires eliminating **27.48 ± 0.40%** of checker
+CPU work even at perfect occupancy. [Halving Mathlib's work after launch](#could-mathlib-alone-get-us-to-a-minute)
+still leaves work to cut on other proofs.
 
-I gave two small proofs too much influence over which designs survived.
-**Init and Std predicted less memory for the graph. All four original
-Arena pairs used more.** Both small inputs also favored a scheduling
-policy that hid regressions on Mathlib and Euler. I spent too much time
-refining small measurements and too little checking whether the large
-proofs exercised the same mechanism.
+**Where I went wrong.** I gave two small proofs too much influence.
+Init and Std predicted lower peak memory for the graph. All four
+original Arena pairs used more. I also overvalued lower instruction
+counts. Of [57 reductions](#which-results-changed-the-decision),
+50 were too small to cover even 5% of the CPU gap at unchanged
+cost per instruction. Faster code sometimes came from cheaper accesses
+or earlier starts instead.
 
-**What changed in the search.** I now compare complete evaluators early
-and use smaller tests to explain where the work went. In the first 500
-runs, [43 of 47 instruction reductions](#were-the-instruction-savings-large-enough)
-fell short of closing 5% of the CPU gap at unchanged cost per instruction.
-Across [all 550 runs](#which-results-changed-the-decision) that became 48 of 54.
-The [follow-up tests](#testing-the-revised-strategy) explain why. Reusing
-binding paths saved 21.6 billion instructions but still left the change
-in elapsed time uncertain. Reusing a checked type sometimes bypassed
-a comparison. Count work through the last consumer and test which
-premises had to hold. In parallel, shorten the reader's own work.
-Giving the largest proof a [head start](#did-an-earlier-start-bring-the-last-finish-forward)
-had no clear benefit at the finish. One [pipelined reader](#why-did-lower-memory-on-std-turn-into-a-higher-arena-peak)
-raised the full-suite memory peak after reducing it on Std.
+**What changes now.** Compare a working evaluator on all 278 exports
+early. Test demand through the last consumer, measure which live state
+an allocation displaces and locate the last worker to finish. Use
+smaller proofs to distinguish competing explanations. In the [new
+tests](#which-changes-survived-the-larger-proofs) the same reader saved
+instructions on Std and CSLib, but added work on the other 276 exports
+combined. Counting failed batches identified the next change to test.
 
 | Question | Where to look |
 | --- | --- |
 | What should we build next? | [Work and release time](PERFORMANCE-TARGET.md) · [Priorities](#next-experiments-in-order) · [Build effects](#does-the-build-change-the-answer) · [How to run the experiment](PERFORMANCE.md#choose-the-next-experiment) |
 | Have we tried it before? | [Find a mechanism and its controls](#how-to-find-an-earlier-attempt) · [Where the instruction estimate failed](#what-would-an-instruction-cutoff-have-missed) |
-| Which changes worked? | [Nine independent choices](#separate-the-decisions-before-changing-the-code) · [Successes and failures](#what-succeeded-what-failed-and-why) · [Combined result](#did-the-four-changes-work-together) · [Latest tests](#did-reusing-a-loaded-row-make-arena-faster) |
+| Which changes worked? | [Nine independent choices](#separate-the-decisions-before-changing-the-code) · [Successes and failures](#what-succeeded-what-failed-and-why) · [Combined result](#did-the-four-changes-work-together) · [Latest tests](#which-changes-survived-the-larger-proofs) |
 | How did we pick the wrong explanation? | [Proof mix](#can-one-proof-reverse-the-conclusion) · [Memory lifetime](#did-the-smaller-table-cause-the-higher-peak) · [Interactions](#do-independent-choices-save-independent-amounts-of-work) · [Overlap](#does-starting-earlier-explain-the-reduction-in-memory) · [Cache hits](#which-lookups-did-the-compiler-remove) |
 | Where can we shorten testing? | [Meaningful gains](#was-the-gain-large-enough) · [Repeat priorities](#which-comparisons-deserved-more-time) · [Saved controls](#which-measurements-can-we-reuse) |
 | Where are the numbers? | [First 48 hours](evidence/retrospective-effects.csv) · [Subsequent trials](evidence/retrospective-later.csv) · [New predictions](#which-early-signals-transferred-to-cslib) · [All measurements and exclusions](#audit-trail) |
@@ -64,16 +53,15 @@ add 32 fresh runs in six comparisons, bringing the total to **500 runs
 and 80 comparisons**. They separate [work inside a reader](#what-survived-the-optimized-build)
 from [competition between readers](#what-did-a-third-reader-change).
 
-Keep two further sets separate from those 500 checks to test the
-strategy. The first 16 runs cover [typed operands](#did-skipping-typed-operands-cut-whole-proof-work),
+The first 16 follow-up runs cover [typed operands](#did-skipping-typed-operands-cut-whole-proof-work),
 [the reader and binding paths](#which-savings-reached-arena). The next
 16 cover [substitution and overlap](#what-reached-the-full-suite).
 The [substitution trace](#how-far-can-the-new-evaluator-go) tests what
 remains. Eight [lookup runs](evidence/lookup-arena.csv) and ten
-[operand runs](evidence/operand-arena.csv) bring the total to **550
-distinct checks in 92 comparisons**. The last 50 are follow-ups to
-the first review and its initial tests. They let us check the revised
-strategy without rewriting the original predictions.
+[operand runs](evidence/operand-arena.csv) brought the count to
+550 checks. The latest [sixteen checks](evidence/graph-carry-arena.csv)
+bring it to **566 distinct full checks in 96 comparisons**. Keep the
+66 follow-up runs separate from the first 500 when testing predictions.
 
 | Intel Arena, four runs each | Elapsed (s) | Checker CPU (s) | Instructions (billions) | Peak RSS (GiB) | Other CPU (s) |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -153,8 +141,8 @@ replacement evaluator gets its own label until an ablation separates it.
 
 ### Which results changed the decision?
 
-**Five of 92 comparisons resolved an elapsed gain. Five resolved a
-slowdown.** The other 82 leave the sign open. Below are all ten,
+**Five of 96 comparisons resolved an elapsed gain. Five resolved a
+slowdown.** The other 86 leave the sign open. Below are all ten,
 relative to each experiment's own control. Percentages use paired
 log ratios with nominal 95% intervals. Effects from overlapping
 designs cannot be added.
@@ -180,12 +168,12 @@ work removed, what it costs to run the rest and when that work can
 start. Test all three on the integrated binary.
 
 Run `python3 -B scripts/bench/retrospective.py --all` to include the
-follow-ups. Of 1,121 minutes of fresh checks, 909 went to 69 comparisons
-whose intervals fell short of removing a tenth of the CPU gap. Twenty
-were unresolved. Three cleared it, the two overlapping graph evaluations
+follow-ups. Of 1,146 minutes of fresh checks, 909 went to 69 comparisons
+whose intervals fell short of removing a tenth of the CPU gap. Another
+24 were unresolved. Three cleared it, the two overlapping graph evaluations
 and the substitution compiler. Only 1350B cleared a tenth of **both**
-gaps. The 54 instruction reductions include the invalid accounting
-experiment 1210B. Excluding it leaves 47 of 53 below the 5% threshold
+gaps. The 57 instruction reductions include the invalid accounting
+experiment 1210B. Excluding it leaves 49 of 56 below the 5% threshold
 at unchanged cost per instruction. The elapsed table is unchanged.
 These intervals describe a search with shared controls, many tests and
 [selection effects](#how-much-depends-on-choosing-the-best-result-after-the-search).
@@ -194,11 +182,11 @@ Confirm a result selected this way on fresh blocks.
 ### Which part of an elapsed change came from the checker?
 
 Two schedules filled more of the machine. One finished later. Across
-the first 92 comparisons the largest absolute term in the mean change
-was checker CPU in 30, other busy CPU in 57 and the remaining capacity
+the 96 comparisons the largest absolute term in the mean change
+was checker CPU in 31, other busy CPU in 60 and the remaining capacity
 in five. Only **six** changes in average other busy CPUs had a nominal
 95% interval excluding zero. This ranking describes the observations.
-It cannot establish that other programs caused 57 results.
+It cannot establish that other programs caused 60 results.
 
 | Trial, four pairs each | Elapsed | Checker | Other | Remaining | Other busy CPUs |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -233,36 +221,36 @@ arm, elapsed time, CPU time and instructions. The four overlapping
 
 ### How did each decision fare?
 
-**I spent 7 h 7 min of the 17 h 22 min of full checks on reuse and
-layout.** Seven of these 32 comparisons showed lower CPU time. None
+**I spent 7 h 53 min of the 19 h 6 min of full checks on reuse and
+layout.** Nine of these 38 comparisons showed lower CPU time. One
 resolved an elapsed gain individually. Several contributed to the
 [integrated evaluator](#did-the-four-changes-work-together), which saved
 19.84 ± 8.65 s. Compare the endpoints of a design early and use isolated
 tests to explain what changed.
 
-All 80 comparisons are included. Each metric counts **lower / higher**
+All 96 comparisons are included. Each metric counts **lower / higher**
 values across the entire nominal 95% interval on paired log ratios.
 The remaining comparisons were inconclusive or missing a measurement
 (instructions in 416B and peak RSS in 1379B).
 
 | Primary decision | Trials | Minutes | Instructions | CPU time | Wall time | Peak RSS |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Demand | 6 | 95.2 | 4 / 2 | 1 / 0 | 0 / 0 | 1 / 0 |
+| Demand | 9 | 114.0 | 5 / 4 | 1 / 0 | 0 / 1 | 1 / 0 |
 | Identity | 3 | 49.0 | 2 / 1 | 0 / 0 | 0 / 0 | 0 / 0 |
-| Reuse | 18 | 229.6 | 14 / 4 | 3 / 1 | 0 / 0 | 0 / 3 |
-| Retention | 6 | 75.8 | 5 / 1 | 1 / 0 | 0 / 0 | 0 / 0 |
+| Reuse | 23 | 269.1 | 18 / 5 | 5 / 1 | 1 / 0 | 0 / 3 |
+| Retention | 7 | 81.6 | 6 / 1 | 1 / 0 | 0 / 0 | 0 / 0 |
 | Recovery | 1 | 9.5 | 0 / 1 | 0 / 0 | 0 / 0 | 0 / 0 |
-| Layout | 14 | 197.8 | 6 / 7 | 4 / 1 | 0 / 2 | 1 / 0 |
-| Primitive | 7 | 91.8 | 6 / 1 | 1 / 0 | 0 / 0 | 0 / 0 |
+| Layout | 15 | 204.0 | 6 / 8 | 4 / 1 | 0 / 2 | 1 / 0 |
+| Primitive | 11 | 115.2 | 10 / 1 | 1 / 0 | 1 / 0 | 0 / 0 |
 | Code generation | 1 | 17.3 | 0 / 1 | 0 / 0 | 0 / 0 | 0 / 0 |
-| Schedule | 12 | 141.2 | 1 / 6 | 1 / 5 | 2 / 1 | 0 / 1 |
-| Combined changes | 7 | 80.4 | 7 / 0 | 2 / 0 | 1 / 0 | 0 / 1 |
+| Schedule | 13 | 146.1 | 1 / 7 | 1 / 5 | 2 / 1 | 0 / 2 |
+| Combined changes | 8 | 85.1 | 7 / 1 | 2 / 0 | 1 / 0 | 0 / 1 |
 | Replacement evaluators | 5 | 54.8 | 2 / 3 | 1 / 2 | 0 / 1 | 0 / 2 |
-| **All** | **80** | **1,042.3** | **47 / 27** | **14 / 9** | **3 / 4** | **2 / 7** |
+| **All** | **96** | **1,145.7** | **57 / 33** | **16 / 9** | **5 / 5** | **2 / 8** |
 
-Run [`python3 -B scripts/bench/retrospective.py`](retrospective.py) to
-reproduce the table. The 556 observations across comparisons represent
-500 distinct runs. Split each run's duration equally among its comparisons
+Run [`python3 -B scripts/bench/retrospective.py --all`](retrospective.py) to
+reproduce the table. The 628 observations across comparisons represent
+566 distinct runs. Split each run's duration equally among its comparisons
 and use the full observation in each estimate. Minutes exclude builds,
 diagnostics, smaller proofs and queueing. Include the broken accounting
 trial 1210B for time spent. It accounts for the sole apparent retention
@@ -270,15 +258,11 @@ CPU win. The trials include shared controls, repeats of the same images,
 and combinations of earlier changes. Treat counts as a record of choices.
 They cannot rank the intrinsic value of the nine decisions.
 
-**Which experiments changed the route to a minute?** Apply the
-[same paired margin](#was-the-gain-large-enough) to all 80. In 65
-comparisons accounting for 887 minutes, even the favorable end of the
-nominal interval fell short of removing a tenth of the baseline's CPU
-excess above 480 CPU-s. Thirteen were unresolved. Only the whole-proof
-graph (1041B) and the integrated comparison (1350B) cleared that mark.
-They overlap. Only 1350B also cleared a tenth of its elapsed gap.
-This retrospective threshold measures scale. A low-cost improvement or
-a test that locates a regression can justify its time on other grounds.
+Compare the first 500 runs with the [follow-ups](#testing-the-revised-strategy)
+by omitting `--all` or passing `--followups`. The
+[paired margin](#was-the-gain-large-enough) measures scale. A small
+improvement can still justify its cost if it enables a larger design
+or simplifies a hot path.
 
 For example, a memo keyed by expression and substitution chooses an
 **identity**. Storing a successful judgment instead of a reduced expression
@@ -2461,10 +2445,10 @@ or substitute `prefetch`, `signature std`, `arena reuse` or a trial number.
 All terms must match. Bare numbers select experiments. The output shows
 the change from the named control and nominal 95% intervals. Negative
 numbers mean less time, work or memory. Run without arguments for the
-original 500 runs. Use `--followups` for the next 50 or `--all` to
+original 500 runs. Use `--followups` for the next 66 or `--all` to
 account for the entire search without pooling different image pairs.
 
-The search covers 92 full comparisons and 325 smaller comparisons.
+The search covers 96 full comparisons and 346 smaller comparisons.
 Look at the **control** before interpreting the decision. In 1446,
 comparing AVX2 with the old table changes layout. Comparing it with the
 scalar scan of the same table isolates matching. A timing interval
@@ -2477,7 +2461,7 @@ distinct comparisons. For example, Arena 122B used arm C of Init screen
 remaining early [pilot records](evidence/retrospective-pilots.csv) lack
 that link or a usable pair. Keep them in the audit without guessing
 their names. Later tests include the 88 comparisons from
-[270 individual checks](evidence/retrospective-followup.csv) and 153
+[270 individual checks](evidence/retrospective-followup.csv) and 174
 published summaries. The [index](evidence/retrospective-index.csv) supplies
 missing descriptions, sometimes at the level of a whole family. These
 counts describe available comparisons, including repeats and shared controls.
@@ -2732,15 +2716,16 @@ to itself, the team would have to start **7.55 ± 1.41 s earlier**.
 Finishing earlier work can also bring the launch forward. The two
 requirements overlap.
 
-The [four new controls](evidence/operand-arena.csv) put those requirements
+The [next four controls](evidence/operand-arena.csv) put those requirements
 at 34.54 ± 5.43 CPU-s and 7.64 ± 4.61 s. Mathlib finished last in all
-ten new checks. The wider timing interval makes a precise target for
-the reader premature.
+ten checks. In the [next eight controls](evidence/graph-carry-arena.csv)
+the corresponding requirements were 32.80 ± 3.18 CPU-s and
+6.46 ± 1.81 s. Mathlib finished last in all sixteen runs of that set.
 
 Reproduce this example with
 `python3 -B scripts/bench/retrospective.py --budget 2`. The archive
 and image identify each group. A factor of one reproduces the observed
-work with perfect occupancy. For a factor of three the same controls
+work with perfect occupancy. For a factor of three the four operand controls
 have 16.15 ± 2.35 CPU-s to spare, yet the launch margin is still
 uncertain at 1.31 ± 1.44 s late. The limiting factor can change as the
 worker gets faster.
@@ -2750,48 +2735,182 @@ Subtract the saved time from total child CPU and divide by eight.
 Separately, add the reduced Mathlib time divided by eight to the
 observed team start. Take the maximum **before** averaging. Use the
 midpoint of the first transition to at least ten Mathlib process
-threads. The widest bracket in these four runs was 107 ms rounded up.
+threads. The widest bracket among the latest eight controls was 110 ms rounded up.
 These are conditional lower bounds at fixed cost elsewhere. A changed
 launch, other last finisher or different SMT throughput calls for a
 new measurement. The [earlier trace](#how-far-can-the-new-evaluator-go)
 instead speeds up selected operations on every proof.
 
+### Which changes survived the larger proofs?
+
+[Four more tests](evidence/graph-carry-arena.csv) separate work at a
+call boundary, publication of input rows and the lifetime of a graph.
+Each row compares an optimized image with 1489 in two reversed blocks.
+The intervals below are nominal 95% Student intervals on paired
+differences. Two pairs give little precision on elapsed time.
+
+| All 278 exports | Instructions (billions) | CPU (s) | Elapsed (s) | Peak RSS (GiB) |
+| --- | ---: | ---: | ---: | ---: |
+| Defer a checked result, 1547 | +5.476 ± 0.001 | +2.52 ± 24.91 | −0.87 ± 39.74 | +0.09 ± 0.37 |
+| Read applications, binders and constants together, 1542 | −1.024 ± 0.024 | −2.72 ± 64.48 | −0.53 ± 25.80 | +0.21 ± 2.26 |
+| Keep the graph within worker headroom, 1549 | −36.433 ± 0.073 | −17.34 ± 62.31 | −4.85 ± 16.29 | +2.31 ± 7.73 |
+| [Admit wider variable ranges](#why-did-so-many-application-batches-end-early), 1561 | −4.028 ± 0.085 | +1.37 ± 129.23 | −2.05 ± 55.54 | +0.93 ± 5.00 |
+
+**Demand.** When a checked call produces the type its consumer needs,
+can we leave its concrete result unbuilt? On Std the O2 prototype
+saved 0.795% [0.786%, 0.804%] of instructions. A control recognized
+the same calls and immediately constructed their results. Deferral
+itself saved only 0.021% [0.009%, 0.033%] against that control. With
+PGO and fat LTO the complete change **added** 0.986% [0.977%, 0.995%]
+on Std. We changed the build recipe as a whole. This leaves the role
+of any single flag open.
+
+The [CSLib observer](evidence/graph-carry-counts.csv) recorded 907,314
+markers and 136,014 requests to force a delayed result. Node index misses
+fell by 492,356 out of 74,749,125. A marker can replace a hit, and
+forcing can do fresh work. Subtracting forces from markers gives no
+count of nodes saved. Two earlier versions failed review before timing.
+One could bypass a blocked comparison with a lambda head. The other
+could reconstruct a result from a different source. Keep the original
+verified operands and test both failure paths before counting savings.
+
+**Reader coverage.** Run
+`python3 -B scripts/bench/retrospective.py --transfer std cslib`. In
+1542 these proofs together used **0.491 ± 0.005% fewer instructions**.
+The other 276 used **0.009 ± 0.004% more**. Choosing Mathlib and CSLib
+instead gave −0.257 ± 0.006% on those two and +0.241 ± 0.005% on the
+rest. For each block, sum the selected counts in each arm and subtract
+them from that arm's total. Calculate the two percentage changes from
+their own controls and subtract them within the block. The intervals
+use arithmetic means. The groups share the run and scheduler.
+
+On [Std and Con Leche](evidence/graph-carry-records.csv), 91% and 90%
+of application records followed another application. Yet only 64% of
+Con Leche's application records joined a batch compared with 94% on
+Std. The new reader recognized 3,670,229 applications at the start of
+a block on Con Leche that it could not publish there. It parsed those
+rows again for scalar publication. [Instruction samples](evidence/graph-carry-sites.csv)
+in the enclosing reader rose from 10,480 to 12,549. That symbol contains
+multiple inlined operations. To isolate the cause, keep the existing
+reader and vary which variable ranges it admits.
+
+In one separate [Proofiler capture](evidence/graph-carry-trace.csv),
+30.75 of 38.46 CPU-s of runnable shortfall came before Mathlib's team
+started. Each physical core supplied 162.65–166.68 CPU-s across its
+logical CPUs. The busiest Mathlib worker ran for 38.04 s against a
+37.26 s team average. The eight spent 48.34 s ready for a CPU and
+0.028 s in other off-CPU states. Their waits overlap. Even perfect
+redistribution of all 657.47 CPU-s in this trace would take 82.18 s.
+
+**Retention.** On CSLib, allowing graphs to survive while their projected
+growth fit each worker's existing budget avoided nine capacity refusals.
+The [observer](evidence/graph-carry-counts.csv) counted 5,426,584 fewer
+node index misses. The optimized build saved 4.147% [4.147%, 4.148%]
+of instructions. Peak RSS rose 37.7% [18.9%, 59.6%]. Managed peak capacity
+increased from 4.32 to 6.97 GB. Each allocation still had to fit. We
+changed which data survived to the next declaration.
+
+Two [O2 controls](evidence/graph-carry-screens.csv) tested whether space
+for the replacement index explained those savings. Keeping the live
+quota and checking growth separately **added** 0.018% [0.018%, 0.019%]
+of instructions. Growing eight index partitions separately added 1.405%
+[1.398%, 1.411%]. The latter lowered peak RSS by 4.1% [1.3%, 6.8%]
+while raising managed peak capacity to 5.41 GB. The budget combines
+individual worker peaks. Process RSS measures simultaneous residency. Neither
+control recovered the benefit of keeping more live state.
+
+**What set the Mathlib peak?** Keeping the graphs reduced the number
+of graph starts from 51 to 17. The [allocation breakdown](evidence/graph-carry-capacity.csv)
+reconciles to the byte for each build. The coordinator charge stayed
+at 2,377,048,380 bytes. Summing the eight worker peaks added 7.477 GiB,
+including 2.750 GiB of row capacity and 2.438 GiB of node index storage.
+
+All eight new peaks occurred as a worker replaced a 128 MiB index
+with a 256 MiB one. The eight old tables contributed 1 GiB, up from
+64 MiB at the control's peaks. The overlap difference explains only
+0.938 GiB of the increase. Each [index](../../src/check/environment/kernel/node_index.rs)
+grows at three quarters occupancy. At that point it has 12,582,912
+entries. Each [graph row](../../src/check/environment/kernel/dag/heap.rs)
+requires an entry before publication, and some bindings also take
+entries. At 32 bytes per row, at most 384 MiB of each 512 MiB row
+allocation was occupied. So at least 1 GiB of the 4 GiB row capacity
+was spare. These bounds apply to the sum of individual peaks. Occupied
+slots can still hold dead values.
+
+On CSLib, seven of eight new worker peaks also occurred during index
+growth. Here the replacement was 128 MiB. Row and index capacity
+together rose by 1,952 MiB across the worker peaks.
+
+Longer retention saved **36.43 ± 0.07 billion instructions** on Arena.
+Mathlib and CSLib accounted for 27.46 ± 0.01 and 7.76 ± 0.02 billion,
+respectively. The two candidate runs averaged 85.63 ± 7.69 s. Other
+host activity was lower by 24.21 ± 73.66 CPU-s. The larger managed
+peak repeated exactly. Keep the existing policy while testing which
+parts of the graph justify their cost.
+
+### Why did so many application batches end early?
+
+The existing reader stops a batch when either child needs a wider
+representation of the free variables it reads. A 32-bit mask represents
+a subset of the first 32 variables. A range can represent deeper reads.
+Its depth field also records which representation to use. Comparing
+the encoded fields as if they were depths can give the wrong parent.
+In 1561 I kept the mask operation for two ordinary children. Otherwise
+I decoded the depths, checked the structural limit and combined the two
+read summaries using the same rule as scalar append.
+
+The [two observer runs per proof](evidence/graph-carry-ranges.csv) show
+what that changed. On Con Leche only 7,584 out of 10,157,525 application
+rows remained outside a batch, down from 3,677,796. On Std 5,912 out of
+8,090,565 remained, down from 465,304. These counts use the existing
+application reader in both arms. They isolate the effect on admission.
+They cannot assign the entire cost of 1542 to wide ranges.
+
+On Con Leche, process peak RSS rose 6.77% [4.68%, 8.91%] in the first
+two pairs. I ran four new pairs to test that warning. They gave +3.10%
+[−3.95%, +10.68%] for peak RSS, −1.07% [−1.07%, −1.06%] for instructions
+and −1.45% [−5.59%, +2.88%] for elapsed time. The memory risk remains
+uncertain. Neither set changed managed storage or charged work.
+
+On Arena the change reduced instructions on all six named proofs.
+Elapsed time changed direction between blocks. All verdicts and
+charges matched. At the control's cost per
+instruction the saving would close 1.34 ± 0.28% of the CPU gap.
+Keep the original reader. Reuse this test when a larger change
+removes a pass or releases work earlier.
+
 ## Next experiments, in order
 
-1. **Compile the proof obligations that follow a call.** Start with
-   repeated pairs of a producer and a consumer, such as a function
-   returning `P x` and another taking `P x`. Compile their domain checks,
-   substitution and result comparison together. Reuse the code across
-   **different** bindings. A larger table of [identical requests](#what-can-a-larger-lookup-table-recover)
-   covers just 2.64% of steps under Mathlib's source misses. Use the
-   existing signature lookup. A [second lookup](#can-one-open-type-replace-many-concrete-checks)
-   was already expensive before any result escaped.
-   Run only on demand after the ordinary verified-result lookup.
-   Check every original argument against its actual domain. A template
-   or a conversion cannot certify it. Fall back at the unsupported
-   call. Test changed indices, bad discarded arguments, sparse captures,
-   scope frontiers and a deliberately blocked comparison. Compare the
-   whole evaluator with the current one, then force construction between
-   producer and consumer. Count entire subtrees still absent after later
-   type requests, including fallback. Stop if hits mainly [displace
-   existing hits](#did-most-successful-matches-avoid-construction).
+1. **Extend the evaluator through a complete reduction.** The
+   [substitution compiler](#which-substitutions-can-disappear) changed
+   work across many different calls. [Deferring one checked result](#which-changes-survived-the-larger-proofs)
+   left most of it intact. Follow a demanded application from unfolding
+   through its next reduction and comparison. Compile the repeated
+   operations on different bindings after a verified-result miss.
+   Stop at a data-dependent decision or reuse of an existing value.
+   Compare with the same path materializing every intermediate. Count
+   all source visits, values built, comparisons and fallback steps through
+   the final consumer. Test discarded invalid arguments, changed universe
+   instances, sparse captures, blocked conversions and retries. The
+   program can describe a derivation. Only checking the original
+   premises can establish it.
 2. **Give the last proof time to use those savings.** The
-   [ordered scans](#which-smaller-changes-would-be-worth-combining)
-   changed only a small part of the reader. Test a split at a validated
-   block of rows. Let workers consume that immutable block while the
-   coordinator advances. Avoid a second parser and [measure the price
-   of publication](#which-side-of-the-reader-was-waiting) with a control
-   that waits after each block. Preserve order, positions, charges and
-   failures. Keep decoding time, time ready to run and time blocked
-   separate. The [earlier pipeline](#why-did-lower-memory-on-std-turn-into-a-higher-arena-peak)
-   competed with its own reader. Measure the combined evaluator and
-   reader through the last exit before tuning queues.
-3. **Test memory at the first divergent growth.** Run Std and a large
-   export early. Use CSLib for fast iteration, then Mathlib and Arena
-   Euler for placement and peak. Compare current admission, a replay of
-   old admission and the proposed layout under identical logical growth.
-   A useful memory change reduces simultaneous live storage without
-   introducing a later replay. Check the peak during overlap in Arena.
+   [wider reader](#why-did-so-many-application-batches-end-early)
+   improved coverage without a clear time saving. Use Std and Con Leche
+   to test frequent admission and frequent fallback. Split at a validated block
+   of rows. Let workers consume the immutable block while the coordinator
+   advances. Use the same publication code with a barrier after each
+   block to measure the cost of ownership separately from overlap.
+   Preserve order, positions, charges and failures. Check both time
+   to dispatch and the [actual last exit](#could-mathlib-alone-get-us-to-a-minute).
+3. **Retain the part of the graph worth rebuilding.** Compare the work
+   immediately after an actual discard with the work when the graph
+   survives. Identify the dependencies of the first expensive reused
+   judgments. Keep a closed prefix only where all referenced rows and
+   context still belong to it. Count bytes copied or kept, work saved
+   after the boundary and changes to later releases. Replay the
+   [original admission decisions](#did-the-smaller-table-cause-the-higher-peak)
+   to isolate layout effects before testing the live policy.
 4. **Decide on fresh checks.** Give each promising architecture a complete
    run early, even if a small input loses. Reprofile the new bottleneck.
    Confirm the integrated optimized binary against a fixed control with
@@ -2809,6 +2928,41 @@ running in the background.
 
 ## Audit trail
 
+* **[Four full comparisons](evidence/graph-carry-arena.csv).** Sixteen
+  fresh checks with the same 1489 executable as control, native O3,
+  synthetic PGO, fat LTO and automatic proof teams. Three foreground
+  jobs and five idle-priority jobs on eight logical CPUs. Reverse the
+  order in block two and reserve the host for both arms of a block.
+  Control and candidate were separate processes. The gaps between
+  blocks include other builds and measurements. All five binaries
+  passed 2,044 differential cases. All runs matched all 162 acceptances
+  and 116 rejections. Both reader changes matched every charge. Work
+  or peak capacity changed on eleven exports with deferred results
+  and five with longer retention. Compare only within the same block.
+* **[Smaller checks](evidence/graph-carry-screens.csv).** The 76 checks
+  give 21 contrasts.
+  Use one observation per group, input, block and arm. Contrasts can
+  share observations. RSS here is process high-water memory. Arena
+  samples aggregate RSS. The O2 and PGO controls share checker source.
+  Deferred results at O2 and release differ only in tests.
+* **[Observers](evidence/graph-carry-counts.csv).** One separate O2
+  run per case and design. For [worker capacity](evidence/graph-carry-capacity.csv),
+  A follows 1489 and B follows 1549. Count starts over each worker's
+  lifetime. At each worker's maximum charged storage, include replaced
+  tables until their charge is released. Add worker peaks to coordinator
+  bytes and take the maximum with the previous peak. Work and peak
+  matched the corresponding uninstrumented run in all four cases.
+* **[Reader diagnostics](evidence/graph-carry-records.csv).** One
+  observation per input. Count canonical prefixes separately from
+  recognized rows and successful batch publication. A failed visit
+  following a success can recur at the start of the next block.
+  [Application counts](evidence/graph-carry-ranges.csv) distinguish
+  the first row of each successful run from continuations. One
+  `instructions:upp` recording per image on Con Leche used a 500,009
+  event period. Group samples by the final function name. The
+  [separate timeline](evidence/graph-carry-trace.csv) uses the first
+  and last running Mathlib workers. Core totals include all exports.
+  None of these observer or trace checks enter the paired times.
 * **[Operand experiments](evidence/operand-arena.csv).** Ten new full
   checks, with the same optimized 1489 control as the lookup study.
   The first group compared 1523 with 1489 in BA then AB order.
@@ -2841,7 +2995,7 @@ running in the background.
   first and last running Mathlib workers. Core times include all
   concurrent exports. The [worker samples](evidence/operand-service.csv)
   follow the substitution study. A further 0.021 CPU-s of worker time
-  had no sample. The two profiling runs are outside the 550 full checks.
+  had no sample. The two profiling runs are outside the paired checks.
 * **[Later comparisons](evidence/lookup-arena.csv).** Fresh control
   1489 at `afebb91`, with the optional graph, native O3, synthetic PGO,
   fat LTO, automatic proof threads, three foreground files and five at

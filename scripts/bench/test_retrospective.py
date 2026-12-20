@@ -1,10 +1,35 @@
 import unittest
 
-from retrospective import (at_control_rate, balance, build_transfer, complete_review, deadline, experiments,
-                           followup_pairs, followups, matches, review)
+from retrospective import (PROOFS, at_control_rate, balance, build_transfer, complete_review, deadline,
+                           experiments, followup_pairs, followups, matches, review, transfer)
 
 
 class RetrospectiveTests(unittest.TestCase):
+    def test_proof_subset_is_excluded_from_the_prediction_target(self):
+        # Selecting 80 of 100 instructions hides an increase in the other 20.
+        a = dict(ins=100, proofs={"std": 20, "cslib": 60})
+        b = dict(ins=94, proofs={"std": 12, "cslib": 60})
+        c = dict(ins=104, proofs={"std": 20, "cslib": 60})
+        blocks = [(a, b), (a, c)]
+        selected, rest, error = transfer(blocks, ["std", "cslib"])
+        self.assertEqual((selected["mean"], rest["mean"]), (-5, 15))
+        # Both pairs differ by 20 pp. Subtracting confidence limits would miss this.
+        self.assertEqual(error["mean_ci95"], [-20, -20])
+        for names in ([], ["std", "std"]):
+            with self.assertRaises(ValueError):
+                transfer(blocks, names)
+        with self.assertRaisesRegex(ValueError, "subtotal"):
+            transfer([(a, dict(b, ins=72))], ["std", "cslib"])
+        for pairs in followups()[1].values():
+            self.assertEqual(len(transfer(pairs, PROOFS)), 3)
+
+    def test_mixed_reader_saves_instructions_on_two_proofs_but_loses_on_the_rest(self):
+        proofs = ["std", "cslib"]
+        selected, rest, error = transfer(followups()[1]["1542B"], proofs)
+        self.assertLess(selected["mean_ci95"][1], 0)
+        self.assertGreater(rest["mean_ci95"][0], 0)
+        self.assertAlmostEqual(error["mean"], -0.500, places=3)
+
     def test_shorter_checks_can_observe_less_other_work_at_the_same_load(self):
         a = dict(wall=10, cpu=60, other=10)
         b = dict(wall=8, cpu=52, other=8)
@@ -98,7 +123,7 @@ class RetrospectiveTests(unittest.TestCase):
     def test_followups_are_separate_from_the_original_review(self):
         axes, pairs = followups()
         keys = [x["key"] for blocks in pairs.values() for pair in blocks for x in pair]
-        self.assertEqual((len(pairs), len(keys), len(set(keys))), (12, 56, 50))
+        self.assertEqual((len(pairs), len(keys), len(set(keys))), (16, 72, 66))
         self.assertEqual(len(pairs["1487E"]), 4)
         self.assertTrue(set(experiments()[1]).isdisjoint(pairs))
         results = {row["name"]: row for row in review(axes, pairs)}

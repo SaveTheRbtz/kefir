@@ -13,7 +13,7 @@ the new explanation. When the only difference is the experiment's name,
 reuse the earlier evidence.
 
 Start from the [remaining work on Intel](PERFORMANCE-TARGET.md).
-In the [review of 500 checks](PERFORMANCE-RETROSPECTIVE.md#how-did-each-decision-fare),
+In the [review of 566 checks](PERFORMANCE-RETROSPECTIVE.md#how-did-each-decision-fare),
 only the integrated evaluator clearly removed a tenth of both the elapsed
 and CPU gaps. Give the first full comparison to a working path through a
 whole proof. Include construction, type checking, comparison and fallback.
@@ -43,6 +43,15 @@ Check the other busy **CPUs** column too. If the elapsed result rests
 on a shift in host activity, keep the pair and repeat in reverse order.
 Before changing the queue, locate the missing runnable work in Proofiler.
 See [two scheduling changes with opposite results](PERFORMANCE-RETROSPECTIVE.md#which-part-of-an-elapsed-change-came-from-the-checker).
+
+**Check how far an improvement travels.** Run
+`python3 -B scripts/bench/retrospective.py --transfer std cslib` to
+compare instruction changes on those two proofs with the remaining
+276 exports. Try them individually too. A fast case can hide a slower
+one in the sum. Compare the largest loss with the largest saving
+before choosing the inputs for the next iteration. Use the optimized
+images from the same Arena blocks to isolate the effect of changing
+proofs. Separately [change the build on the same input](PERFORMANCE-RETROSPECTIVE.md#does-the-build-change-the-answer).
 
 Before the next build, name the quantity that should move. For work
 elimination, price the removable instructions at the current CPU rate.

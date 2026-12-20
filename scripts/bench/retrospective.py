@@ -10,8 +10,11 @@ from pathlib import Path
 from variation import estimate, sample, summarize_change, target_margin
 
 SHARES = (0.01, 0.05, 0.1)
+PROOFS = ("std", "cslib", "mathlib", "euler", "leche", "cedar")
 SCREENS = ("retrospective-recheck", "consumer-demand-std", "decision-screens",
-           "substitution-screens", "lookup-screens", "operand-screens")
+           "substitution-screens", "lookup-screens", "operand-screens", "graph-carry-screens")
+# These suites all measured the same transition to ten Mathlib process threads.
+TEAM_RUNS = ("substitution-arena", "lookup-arena", "operand-arena", "graph-carry-arena")
 
 
 def evidence(name):
@@ -112,7 +115,8 @@ def followup_pairs(rows):
             pairs[name].append(tuple(
                 dict(key=(*key, x["arm"]), other=other_cpu(x),
                      wall=float(x["wall_s"]), cpu=float(x["cpu_s"]),
-                     ins=float(x["ins"]), peak=float(x["peak_kib"]))
+                     ins=float(x["ins"]), peak=float(x["peak_kib"]),
+                     proofs={p: int(x[p + "_ins"]) for p in PROOFS if p + "_ins" in x})
                 for x in (control, row)))
     if any(len(p) < 2 for p in pairs.values()):
         raise ValueError("a comparison needs at least two pairs")
@@ -121,8 +125,7 @@ def followup_pairs(rows):
 
 def followups():
     def rows():
-        for source in ("consumer-demand-arena", "decision-arena", "substitution-arena",
-                       "lookup-arena", "operand-arena"):
+        for source in ("consumer-demand-arena", "decision-arena", *TEAM_RUNS):
             for row in evidence(source):
                 if source == "consumer-demand-arena":
                     row["experiment"] = "1415"
@@ -158,8 +161,7 @@ def deadline(cpu, start, post, factor, *, lanes=8, target=60):
 def show_deadlines(factor):
     print(f"Mathlib after launch at {factor:g}×, Intel 8 CPUs, target 60 s")
     print("Archive | Trial | Runs | Excess CPU-s | Launch too late (s) | Lower bound (s)")
-    # Only these archives measured the same transition to ten process threads.
-    for source in ("substitution-arena", "lookup-arena", "operand-arena"):
+    for source in TEAM_RUNS:
         trials = defaultdict(list)
         for row in evidence(source):
             trials[row["experiment"], row["build"]].append(deadline(
@@ -394,6 +396,41 @@ def show_balance():
     print("Other busy CPUs changed with a 95% interval excluding zero", load_changes, "of", len(pairs))
 
 
+def transfer(blocks, selected):
+    """Compare a subset with its disjoint complement within each paired run."""
+    if not selected or len(set(selected)) != len(selected):
+        raise ValueError("select at least one proof, each only once")
+
+    def split(run):
+        part = sum(run["proofs"][p] for p in selected)
+        if not 0 < part < run["ins"]:
+            raise ValueError("invalid instruction subtotal")
+        return part, run["ins"] - part
+
+    def changes(a, b):
+        selected_pct, rest_pct = [100 * (y - x) / x for x, y in zip(split(a), split(b))]
+        return selected_pct, rest_pct, selected_pct - rest_pct
+
+    return [summarize_change(values) for values in zip(*(changes(a, b) for a, b in blocks))]
+
+
+def show_transfer(selected):
+    print("Retired instructions, paired mean ± 95% CI, same runs with disjoint exports")
+    print("Trial | Pairs |", " + ".join(selected), "(%) | Remaining exports (%) | Difference (pp)")
+    opposite, resolved = [], []
+    for name, blocks in followups()[1].items():
+        effects = transfer(blocks, selected)
+        a, b, _ = effects
+        if a["mean"] * b["mean"] < 0:
+            opposite.append(name)
+            if all(x["mean_ci95"][0] * x["mean_ci95"][1] > 0 for x in (a, b)):
+                resolved.append(name)
+        cells = [f'{v["mean"]:+.4f} ± {v["mean_ci95"][1] - v["mean"]:.4f}' for v in effects]
+        print(name, len(blocks), *cells, sep=" | ")
+    print("Opposite point estimates", len(opposite), *opposite)
+    print("Opposite with both intervals excluding zero", len(resolved), *resolved)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
@@ -402,12 +439,19 @@ def main():
     mode.add_argument("--builds", action="store_true", help="compare quick and optimized builds on matched proofs")
     mode.add_argument("--balance", action="store_true",
                       help="split elapsed changes into checker CPU, other CPU and remaining capacity")
+    mode.add_argument("--transfer", nargs="+", choices=PROOFS,
+                      help="compare instruction changes on selected proofs with the remaining Arena exports")
     mode.add_argument("--budget", type=float, metavar="SPEEDUP",
                       help="test a Mathlib speedup against CPU and launch constraints")
     mode.add_argument("--find", nargs="+", help="match all terms in named Arena comparisons and smaller tests")
     args = parser.parse_args()
     if args.balance:
         show_balance()
+        return
+    if args.transfer:
+        if len(set(args.transfer)) != len(args.transfer):
+            parser.error("select each proof only once")
+        show_transfer(args.transfer)
         return
     if args.budget is not None:
         if not isfinite(args.budget) or args.budget < 1:

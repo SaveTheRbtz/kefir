@@ -1,11 +1,15 @@
 # What would get Intel Arena under one minute?
 
-**The latest control took 92.35 ± 4.76 seconds** on all 278 Intel Arena
-exports with the optional graph. The [four fresh checks](evidence/operand-arena.csv)
-leave **183.42 ± 7.15 CPU-seconds** to remove at perfect utilization.
-Even [halving Mathlib's work after its team starts](PERFORMANCE-RETROSPECTIVE.md#could-mathlib-alone-get-us-to-a-minute)
-leaves 34.54 ± 5.43 CPU-s to remove elsewhere and requires starting
-that team 7.64 ± 4.61 s earlier. These constraints overlap.
+**The latest eight controls took 92.03 ± 2.24 seconds** on all 278 Intel
+Arena exports using the optional graph. These [fresh checks](evidence/graph-carry-arena.csv)
+leave **181.88 ± 3.63 CPU-seconds** to remove at perfect utilization.
+[Halving Mathlib's work after its team starts](PERFORMANCE-RETROSPECTIVE.md#could-mathlib-alone-get-us-to-a-minute)
+still leaves 32.80 ± 3.18 CPU-s to remove elsewhere and requires
+starting the team 6.46 ± 1.81 s earlier. These constraints overlap.
+[Longer graph retention](PERFORMANCE-RETROSPECTIVE.md#which-changes-survived-the-larger-proofs)
+saved 36.43 ± 0.07 billion instructions but increased Mathlib's managed
+peak from 6.18 to 14.21 GB. Keep that policy experimental.
+
 The earlier [substitution compiler comparison](PERFORMANCE-RETROSPECTIVE.md#what-reached-the-full-suite)
 measured 90.76 ± 3.47 s with its own build and controls.
 In that experiment's trace, even halving worker time in construction,
