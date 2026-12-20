@@ -191,12 +191,6 @@ impl Kernel<'_, '_, '_> {
         li: u32,
         first: MemoProbe,
     ) -> R<MemoProbe> {
-        if self.steps < EVAL_READ_MIN_STEPS
-            || self.formation.is_some()
-            || self.checked_context.is_some()
-        {
-            return Ok(first);
-        }
         let Some(ReadBounds {
             low,
             high,
@@ -251,8 +245,12 @@ impl Kernel<'_, '_, '_> {
     /// IDs preserve denotation when forced. Later LamTy inference additionally
     /// relies on the checked-entry valid-annotation/NONE premise;
     /// this key does not certify an arbitrary internal environment's types.
-    pub(super) fn wide_evaluation_read_key(&mut self, e: ExprId, env: u32) -> R<(u32, u32, u32)> {
-        let original = (3, env, 0);
+    pub(super) fn wide_evaluation_read_key(
+        &mut self,
+        node: Expression<'_>,
+        env: u32,
+    ) -> R<Option<(u32, u32, u32)>> {
+        let e = node.id();
         // None is incomplete eligibility, never equality. Every error, including
         // an inherited Abort, propagates; there is no new local allowance.
         let plan = if let Some(&plan) = cache_get!(ReadPlans, self.read_plans, &e.slot()) {
@@ -261,10 +259,7 @@ impl Kernel<'_, '_, '_> {
             // A direct beta step can expose a much smaller source. Avoid
             // recursively preparing a new plan for its lambda body first.
             // This is only a sharing refusal, never a failed equality fact.
-            let kind = self
-                .exprs
-                .get(e, self.b)?
-                .kind(self.exprs, self.levels, self.b)?;
+            let kind = node.kind(self.exprs, self.levels, self.b)?;
             if let ExprKind::App(f, _) = kind
                 && matches!(
                     self.exprs
@@ -273,16 +268,16 @@ impl Kernel<'_, '_, '_> {
                     ExprKind::Lambda(..)
                 )
             {
-                return Ok(original);
+                return Ok(None);
             }
             self.read_plan(e)?
         };
         let Some(mask) = plan else {
-            return Ok(original);
+            return Ok(None);
         };
         let reads = mask.iter().map(|word| word.count_ones()).sum::<u32>();
         if !(1..=16).contains(&reads) {
-            return Ok(original);
+            return Ok(None);
         }
         let highest = mask
             .iter()
@@ -295,12 +290,12 @@ impl Kernel<'_, '_, '_> {
         self.steps_by(u64::from(highest + reads))?;
         let bindings = self.wide_bindings.get_or_insert_default();
         let Some(values) = bindings.gather(&self.envs, env, mask, highest) else {
-            return Ok(original);
+            return Ok(None);
         };
         // Full memo-key equality checks both values, exact source and universes;
         // a hash collision never supplies an equality or checkedness fact.
         if reads <= 2 {
-            return Ok((reads, values[0], values[1]));
+            return Ok(Some((reads, values[0], values[1])));
         }
         let key = (mask, values);
         // Full Eq compares all four mask words and all sixteen value slots;
@@ -309,12 +304,12 @@ impl Kernel<'_, '_, '_> {
         if let Some(&representative) =
             cache_get!(WideReadEnvironments, self.wide_read_environments, &key)
         {
-            return Ok((3, representative, 0));
+            return Ok((representative != env).then_some((3, representative, 0)));
         }
         if self.read_environments.len() + self.wide_read_environments.len() < 131_072 {
             self.insert_wide_read_environment(key, env)?;
         }
-        Ok(original)
+        Ok(None)
     }
 
     /// Generic exact-table admission includes physical rehash overlap. Failed

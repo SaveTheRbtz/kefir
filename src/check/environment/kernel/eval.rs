@@ -183,7 +183,8 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     }
 
     #[inline]
-    fn nearby(&self, e: ExprId, env: u32, li: u32, node: Expression<'w>) -> Result<u32, usize> {
+    fn nearby(&self, node: Expression<'w>, env: u32, li: u32) -> Result<u32, usize> {
+        let e = node.id();
         let at = (e.slot().wrapping_mul(0x9e37_79b9)
             >> (u32::BITS - self.nearby_thunks.len().ilog2())) as usize;
         let [old, scope, instance, value] = self.nearby_thunks[at];
@@ -240,30 +241,24 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         }
         if let Some(lookups) = node.leaf_lookups() {
             let li = self.evaluation_instance(node, li);
-            return self.eval_leaf(e, li, node, lookups);
+            return self.eval_leaf(node, li, lookups);
         }
         if node.is_application() {
             self.b.observe(crate::resource::Event::TableLookups, 1);
-            return self.source_value(e, env, li, node, false);
+            return self.source_value(node, env, li, false);
         }
-        self.thunk_general(e, env, li, node)
+        self.thunk_general(node, env, li)
     }
 
     // Both demand modes use the same source, bindings and universe key.
     // A strict hit must still follow the stored recipe to its result.
     #[inline(always)]
-    fn source_value(
-        &mut self,
-        e: ExprId,
-        env: u32,
-        li: u32,
-        node: Expression<'w>,
-        strict: bool,
-    ) -> R<u32> {
+    fn source_value(&mut self, node: Expression<'w>, env: u32, li: u32, strict: bool) -> R<u32> {
+        let e = node.id();
         debug_assert!(!strict || node.is_application());
         let li = self.evaluation_instance(node, li);
         let env = if node.loose_range() == 0 { 0 } else { env };
-        let at = match self.nearby(e, env, li, node) {
+        let at = match self.nearby(node, env, li) {
             Ok(v) if strict => {
                 self.b.observe(crate::resource::Event::TableLookups, 1);
                 return self.force(v);
@@ -271,7 +266,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             Ok(v) => return Ok(v),
             Err(at) => at,
         };
-        let value = self.source_miss(e, env, li, node, strict)?;
+        let value = self.source_miss(node, env, li, strict)?;
         self.remember_nearby(at, e, env, li, value);
         Ok(value)
     }
@@ -280,14 +275,8 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     // Check readiness and charge the binding walk before refining a key.
     // Other requests may reuse a value or create a suspension.
     #[inline(never)]
-    fn source_miss(
-        &mut self,
-        e: ExprId,
-        env: u32,
-        li: u32,
-        node: Expression<'w>,
-        strict: bool,
-    ) -> R<u32> {
+    fn source_miss(&mut self, node: Expression<'w>, env: u32, li: u32, strict: bool) -> R<u32> {
+        let e = node.id();
         let ready = if strict {
             true
         } else {
@@ -306,7 +295,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         } else {
             None
         };
-        let probe = self.probe_source(e, env, li, node, node.loose_range())?;
+        let probe = self.probe_source(node, env, li)?;
         match operands {
             Some((f, a)) => self.eval_probed(e, env, li, ExprKind::App(f, a), probe),
             None => self.delay_probed(e, env, li, probe),
@@ -314,7 +303,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     }
 
     #[inline(never)]
-    fn thunk_general(&mut self, e: ExprId, env: u32, li: u32, node: Expression<'w>) -> R<u32> {
+    fn thunk_general(&mut self, node: Expression<'w>, env: u32, li: u32) -> R<u32> {
         let kind = node.kind(self.exprs, self.levels, self.b)?;
         match kind {
             ExprKind::Lambda(..)
@@ -322,9 +311,9 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             | ExprKind::Natural(_)
             | ExprKind::String(_) => {
                 let li = self.evaluation_instance(node, li);
-                self.eval_memoized(e, env, li, node, kind)
+                self.eval_memoized(node, env, li, kind)
             }
-            _ => self.source_value(e, env, li, node, false),
+            _ => self.source_value(node, env, li, false),
         }
     }
     fn ready_function_bindings(&mut self, env: u32, mut reads: u32) -> R<bool> {
@@ -354,14 +343,9 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     // refined read set, when different, owns the result without a second
     // entry for the full environment.
     #[inline(always)]
-    fn probe_source(
-        &mut self,
-        e: ExprId,
-        env: u32,
-        li: u32,
-        node: Expression<'w>,
-        loose: u32,
-    ) -> R<MemoProbe> {
+    fn probe_source(&mut self, node: Expression<'w>, env: u32, li: u32) -> R<MemoProbe> {
+        let e = node.id();
+        let loose = node.loose_range();
         // Zero, one and two contiguous reads already fit in a memo key.
         // For wider scopes the source fixes the selected positions.
         // If the first and last selected positions cover every read,
@@ -388,24 +372,55 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         }
         // The short exact masks were handled above. For wide, free or
         // metadata-bearing input start with the entire environment.
-        let fallback = (3, env, 0);
         let first = self.memo.probe(&(e.slot(), li, 3, env, 0));
-        if loose > MAX_EVAL_READ_RANGE
-            && matches!(first, MemoProbe::Miss(Some(_)))
-            && node.is_application()
-            && !node.has_free()
-        {
-            return self.distant_probe(e, env, li, first);
+        if matches!(first, MemoProbe::Hit(_)) {
+            return Ok(first);
         }
-        if matches!(first, MemoProbe::Miss(_)) && loose <= MAX_EVAL_READ_RANGE {
-            let refined = self.evaluation_read_key(e, env, loose, node.has_free(), fallback)?;
-            if refined != fallback {
-                return Ok(self
-                    .memo
-                    .probe(&(e.slot(), li, refined.0, refined.1, refined.2)));
+        self.refine_source(node, env, li, first)
+    }
+
+    // Only the exact environment missed. A failed refinement keeps its
+    // original vacancy. Never probe the same key twice.
+    #[inline(never)]
+    fn refine_source(
+        &mut self,
+        node: Expression<'w>,
+        env: u32,
+        li: u32,
+        first: MemoProbe,
+    ) -> R<MemoProbe> {
+        let e = node.id();
+        let loose = node.loose_range();
+        debug_assert!(loose > 2);
+        let eligible = !node.has_free()
+            && self.formation.is_none()
+            && self.checked_context.is_none()
+            && self.steps >= EVAL_READ_MIN_STEPS;
+        let key = if loose < u64::BITS {
+            let Some(&mask) = cache_get!(SourceSupport, self.source_support, &e.slot()) else {
+                return Ok(first);
+            };
+            let reads = mask.count_ones();
+            if reads <= 2 {
+                self.sparse_read_key(env, mask)
+            } else if eligible && reads <= 16 && mask >> loose == 0 {
+                self.representative_read_key(env, mask, reads)?
+            } else {
+                None
             }
-        }
-        Ok(first)
+        } else if !eligible {
+            None
+        } else if loose <= MAX_EVAL_READ_RANGE {
+            self.wide_evaluation_read_key(node, env)?
+        } else if matches!(first, MemoProbe::Miss(Some(_))) && node.is_application() {
+            return self.distant_probe(e, env, li, first);
+        } else {
+            None
+        };
+        Ok(match key {
+            Some((tag, a, b)) => self.memo.probe(&(e.slot(), li, tag, a, b)),
+            None => first,
+        })
     }
     #[inline(always)]
     fn delay_probed(&mut self, e: ExprId, env: u32, li: u32, probe: MemoProbe) -> R<u32> {
@@ -421,34 +436,27 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     }
     pub(super) fn eval(&mut self, e: ExprId, env: u32, li: u32) -> R<u32> {
         let node = self.exprs.get(e, self.b)?;
-        self.eval_node(e, env, li, node)
+        self.eval_node(node, env, li)
     }
 
-    /// The borrowed row must describe e in this immutable expression store.
     #[inline(always)]
-    pub(super) fn eval_node(
-        &mut self,
-        e: ExprId,
-        env: u32,
-        li: u32,
-        node: Expression<'w>,
-    ) -> R<u32> {
+    pub(super) fn eval_node(&mut self, node: Expression<'w>, env: u32, li: u32) -> R<u32> {
         if node.is_application() {
-            return self.source_value(e, env, li, node, true);
+            return self.source_value(node, env, li, true);
         }
-        self.eval_head(e, env, li, node)
+        self.eval_head(node, env, li)
     }
     #[inline(always)]
-    fn eval_head(&mut self, e: ExprId, env: u32, li: u32, node: Expression<'w>) -> R<u32> {
+    fn eval_head(&mut self, node: Expression<'w>, env: u32, li: u32) -> R<u32> {
         if let Some(lookups) = node.leaf_lookups() {
             let instance = self.evaluation_instance(node, li);
-            self.eval_leaf(e, instance, node, lookups)
+            self.eval_leaf(node, instance, lookups)
         } else if let Some(index) = node.bound_index() {
             self.b.observe(crate::resource::Event::TableLookups, 1);
             let v = self.bound_value(env, index)?;
             self.force(v)
         } else {
-            self.eval_other_head(e, env, li, node)
+            self.eval_other_head(node, env, li)
         }
     }
 
@@ -456,7 +464,8 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     // Neither cache can contain a suspension for them. A hit identifies
     // the same successfully decoded row and normalized universe instance.
     #[inline(always)]
-    fn eval_leaf(&mut self, e: ExprId, li: u32, node: Expression<'w>, lookups: u64) -> R<u32> {
+    fn eval_leaf(&mut self, node: Expression<'w>, li: u32, lookups: u64) -> R<u32> {
+        let e = node.id();
         debug_assert_eq!(node.loose_range(), 0);
         let at = (e.slot().wrapping_add(li.wrapping_mul(0x9e37_79b9)) as usize) & 127;
         let (source, instance, value) = self.leaf_results[at];
@@ -467,18 +476,12 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                 .observe(crate::resource::Event::TableLookups, lookups);
             return Ok(value);
         }
-        self.eval_leaf_miss(e, li, node, lookups, at)
+        self.eval_leaf_miss(node, li, lookups, at)
     }
     // Keep decoding and publication out of the inlined leaf hit path.
     #[inline(never)]
-    fn eval_leaf_miss(
-        &mut self,
-        e: ExprId,
-        li: u32,
-        node: Expression<'w>,
-        lookups: u64,
-        at: usize,
-    ) -> R<u32> {
+    fn eval_leaf_miss(&mut self, node: Expression<'w>, li: u32, lookups: u64, at: usize) -> R<u32> {
+        let e = node.id();
         let key = (e.slot(), li);
         let (place, found) = self.memo.leaves.probe(key);
         let cached = (found != NONE).then_some(found);
@@ -518,40 +521,22 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     #[inline(always)]
     fn eval_memoized(
         &mut self,
-        e: ExprId,
+        node: Expression<'w>,
         env: u32,
         li: u32,
-        node: Expression<'w>,
+
         kind: ExprKind<'w>,
     ) -> R<u32> {
+        let e = node.id();
         let loose = node.loose_range();
-        // Variables and closures need neither the memo nor a decode later.
-        match kind {
-            ExprKind::Bound(i) => {
-                let v = self.env_at(env, i)?.val;
-                return self.force(v);
-            }
-            ExprKind::Lambda(_, d, body, _) => {
-                let c = Clo {
-                    dom: d,
-                    body,
-                    env,
-                    li,
-                };
-                return self.intern_closure(0, c, loose, self.source_eval_key(node, env, loose));
-            }
-            ExprKind::Pi(_, d, body, _) => {
-                let c = Clo {
-                    dom: d,
-                    body,
-                    env,
-                    li,
-                };
-                return self.intern_closure(1, c, loose, self.source_eval_key(node, env, loose));
-            }
-            _ => {}
+        // Bound variables have already selected a binding. Closures
+        // are interned directly, never delayed or entered in the memo.
+        if let ExprKind::Lambda(_, dom, body, _) | ExprKind::Pi(_, dom, body, _) = kind {
+            let form = u32::from(matches!(kind, ExprKind::Pi(..)));
+            let c = Clo { dom, body, env, li };
+            return self.intern_closure(form, c, loose, self.source_eval_key(node, env, loose));
         }
-        let probe = self.probe_source(e, env, li, node, loose)?;
+        let probe = self.probe_source(node, env, li)?;
         let env = if loose == 0 { 0 } else { env };
         self.eval_probed(e, env, li, kind, probe)
     }
@@ -584,10 +569,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             env
         };
         self.enter()?;
-        let r = match kind {
-            ExprKind::App(f, a) => self.small_application(f, a, env, li),
-            _ => self.eval_inner(e, env, li, kind),
-        };
+        let r = self.eval_inner(e, env, li, kind);
         self.leave();
         let r = r?;
         debug_assert!(!matches!(
@@ -604,19 +586,11 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         }
         Ok(r)
     }
-    pub(super) fn eval_inner(
-        &mut self,
-        e: ExprId,
-        env: u32,
-        li: u32,
-        kind: ExprKind<'w>,
-    ) -> R<u32> {
+    // Shared by strict evaluation, forcing a suspension and leaf misses.
+    // eval_node and thunk resolve binders and closures before reaching here.
+    fn eval_inner(&mut self, e: ExprId, env: u32, li: u32, kind: ExprKind<'w>) -> R<u32> {
         match kind {
             ExprKind::Free(id) => self.checked_free(id),
-            ExprKind::Bound(i) => {
-                let v = self.env_at(env, i)?.val;
-                self.force(v)
-            }
             ExprKind::Sort(l) => {
                 let l = self.subst_level(l, li)?;
                 self.push(Val::Sort(l))
@@ -642,18 +616,6 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                 self.push(Val::constant(ci, li, 0))
             }
             ExprKind::App(first_f, first_a) => self.small_application(first_f, first_a, env, li),
-            ExprKind::Lambda(_, d, body, _) => self.push(Val::Lam(Clo {
-                dom: d,
-                body,
-                env,
-                li,
-            })),
-            ExprKind::Pi(_, d, body, _) => self.push(Val::Pi(Clo {
-                dom: d,
-                body,
-                env,
-                li,
-            })),
             ExprKind::Let(_, _, v, body, _) => {
                 let v = self.thunk(v, env, li)?;
                 self.mark_let(v)?;
@@ -689,10 +651,10 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         let f = loop {
             let node = self.exprs.get(head, self.b)?;
             if start == 0 {
-                break self.eval_node(head, env, li, node)?;
+                break self.eval_node(node, env, li)?;
             }
             let Some((function, argument)) = node.application_operands(self.b) else {
-                break self.eval_head(head, env, li, node)?;
+                break self.eval_head(node, env, li)?;
             };
             start -= 1;
             slots[start] = argument.slot();
@@ -716,13 +678,13 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     }
 
     #[inline(never)]
-    fn eval_other_head(&mut self, e: ExprId, env: u32, li: u32, node: Expression<'w>) -> R<u32> {
+    fn eval_other_head(&mut self, node: Expression<'w>, env: u32, li: u32) -> R<u32> {
         debug_assert!(
             !node.is_application() && node.bound_index().is_none() && node.leaf_lookups().is_none()
         );
         let li = self.evaluation_instance(node, li);
         let kind = node.kind(self.exprs, self.levels, self.b)?;
-        self.eval_memoized(e, env, li, node, kind)
+        self.eval_memoized(node, env, li, kind)
     }
     /// Expand a string literal to `String.ofList [Char.ofNat c₁, …]` under the
     /// committed String certificate, as the existing route does.
@@ -1457,6 +1419,7 @@ mod tests {
         let ty = push(Sort(one));
         let var = push(Bound(0));
         let id = push(Lambda(NameId::ANONYMOUS, ty, var, Explicit));
+        let pi = push(Pi(NameId::ANONYMOUS, ty, var, Explicit));
         let binding = push(Let(NameId::ANONYMOUS, ty, prop, var, false));
         let app = push(App(id, binding));
         let scope = Scope {
@@ -1476,8 +1439,19 @@ mod tests {
         for id in [inner, outer] {
             assert!(matches!(k.vals[id as usize], Val::Delayed { .. }));
         }
+        // The two entry points share closures. A lazy variable keeps
+        // its suspended binding until a strict occurrence demands it.
+        let fun = k.thunk(id, 0, 0).unwrap();
+        let arrow = k.eval(pi, 0, 0).unwrap();
+        assert_ne!(fun, arrow);
+        assert_eq!(k.eval(id, 0, 0).unwrap(), fun);
+        assert_eq!(k.thunk(pi, 0, 0).unwrap(), arrow);
+        let local = k.env_push(0, outer, NONE).unwrap();
+        assert_eq!(k.thunk(var, local, 0).unwrap(), outer);
+        assert!(matches!(k.vals[outer as usize], Val::Delayed { .. }));
         k.nearby_thunks.fill([NONE; 4]);
         let v = k.eval(app, 0, 0).unwrap();
+        assert_eq!(k.eval(var, local, 0).unwrap(), v);
         assert_eq!(v, k.eval(prop, 0, 0).unwrap());
         k.nearby_thunks.fill([NONE; 4]);
         for (source, id) in [(binding, inner), (app, outer)] {
@@ -1634,9 +1608,9 @@ mod tests {
         let v = k.thunk(app, a, 0).unwrap();
         let node = k.exprs.get(app, k.b).unwrap();
         assert!(matches!(k.vals[v as usize], Val::Delayed { .. }));
-        assert_eq!(k.nearby(app, b, 0, node), Ok(v));
-        assert!(k.nearby(app, b, 1, node).is_err());
-        assert!(k.nearby(app, c, 0, node).is_err());
+        assert_eq!(k.nearby(node, b, 0), Ok(v));
+        assert!(k.nearby(node, b, 1).is_err());
+        assert!(k.nearby(node, c, 0).is_err());
         k.depth = MAX_DEPTH;
         assert!(matches!(k.eval(app, b, 0), Err(KErr::Unsupported)));
         assert!(matches!(k.vals[v as usize], Val::Delayed { .. }));

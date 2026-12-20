@@ -452,66 +452,19 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             _ => None,
         }
     }
-    /// Dependency-sensitive extension of the existing source read key. The returned
-    /// environment is a real earlier environment whose values agree at every
-    /// position this exact source can read. Its source/universe memo identity
-    /// is unchanged. An unavailable/full table supplies no semantic fact.
-    #[inline(never)]
-    pub(super) fn evaluation_read_key(
-        &mut self,
-        e: ExprId,
-        env: u32,
-        loose: u32,
-        has_free: bool,
-        fallback: (u32, u32, u32),
-    ) -> R<(u32, u32, u32)> {
-        if loose > 2
-            && loose <= 63
-            && let Some(&mask) = cache_get!(SourceSupport, self.source_support, &e.slot())
-        {
-            if let Some(key) = self.sparse_read_key(env, mask) {
-                return Ok(key);
-            }
-            // The finite mask tracks Bound positions only; Free can contribute
-            // zero. The derived has_free flag is an independent scope premise.
-            // The sixteen-read admission bound below fits the fixed key array.
-            if !has_free
-                && self.formation.is_none()
-                && self.checked_context.is_none()
-                && self.steps >= EVAL_READ_MIN_STEPS
-            {
-                let reads = mask.count_ones();
-                if mask != u64::MAX && (3..=16).contains(&reads) && mask >> loose == 0 {
-                    return self.representative_read_key(env, mask, reads);
-                }
-            }
-        }
-        // Keep new mask preparation off the existing <=63-position path.
-        // Both callers have already missed the exact source/env/universe key.
-        if (64..=MAX_EVAL_READ_RANGE).contains(&loose)
-            && !has_free
-            && self.formation.is_none()
-            && self.checked_context.is_none()
-            && self.steps >= EVAL_READ_MIN_STEPS
-        {
-            return self.wide_evaluation_read_key(e, env);
-        }
-        Ok(fallback)
-    }
-    // Called only after the original narrow-key path is unavailable and the
-    // exact existing scope/read-mask guards hold. Keep this larger setup out
-    // of that path; its fallback for loose > 2 is exactly (3, env, 0).
+    // The source fixes the selected positions. Only a different
+    // representative can supply a new key after an exact miss.
     pub(super) fn representative_read_key(
         &mut self,
         env: u32,
         mask: u64,
         reads: u32,
-    ) -> R<(u32, u32, u32)> {
+    ) -> R<Option<(u32, u32, u32)>> {
         // Charge the complete traversal and short key construction once,
         // before touching the chain, including a miss or abandoned route.
         self.steps_by(u64::from(64 - mask.leading_zeros() + reads))?;
         if let Some(representative) = self.completed_value_keys.get(env, mask) {
-            return Ok((3, representative, 0));
+            return Ok((representative != env).then_some((3, representative, 0)));
         }
         let mut values = [0; 16];
         let mut bits = mask;
@@ -532,17 +485,17 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         let key = (mask, values);
         if let Some(&representative) = cache_get!(ReadEnvironments, self.read_environments, &key) {
             self.completed_value_keys.put(env, mask, representative);
-            return Ok((3, representative, 0));
+            return Ok((representative != env).then_some((3, representative, 0)));
         }
         if self.read_environments.len() + self.wide_read_environments.len() < 131_072 {
             self.insert_read_environment(key, env)?;
             self.completed_value_keys.put(env, mask, env);
         }
-        Ok((3, env, 0))
+        Ok(None)
     }
     /// The exact-table helper owns logical growth and physical rehash overlap.
     /// Required failures retain their successful reservations for cleanup.
-    pub(super) fn insert_read_environment(&mut self, key: (u64, [u32; 16]), env: u32) -> R<()> {
+    fn insert_read_environment(&mut self, key: (u64, [u32; 16]), env: u32) -> R<()> {
         cache_map_put!(
             ReadEnvironments,
             self.b,
