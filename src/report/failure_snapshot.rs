@@ -6,6 +6,7 @@ use crate::check::diagnostic::{self, Limits, Sources};
 use crate::syntax::expressions::ExprId;
 use crate::syntax::levels::{LevelId, NameId};
 use crate::syntax::local_context::LocalContext;
+#[cfg(target_pointer_width = "64")]
 use std::mem::size_of;
 
 const NAME_BYTES: usize = 1_024;

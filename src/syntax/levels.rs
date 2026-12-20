@@ -55,10 +55,6 @@ pub(crate) trait LevelNames {
 
 /// The exact structured-name order, implemented by the name table.
 /// It must propagate failure, never substitute handle/canonical-id ordering.
-#[allow(
-    dead_code,
-    reason = "Universe structural ordering is not yet used by semantic conversion"
-)]
 pub(crate) trait OrderedLevelNames: LevelNames {
     fn compare_names(
         &self,

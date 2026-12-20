@@ -157,8 +157,8 @@ impl Run {
             }
         };
         match result {
-            Ok(FailureOutcome::Decline) => Outcome::Decline,
-            Ok(FailureOutcome::InputError) => Outcome::InputError,
+            Some(FailureOutcome::Decline) => Outcome::Decline,
+            Some(FailureOutcome::InputError) => Outcome::InputError,
             _ => Outcome::InternalError,
         }
     }
@@ -203,9 +203,6 @@ impl Run {
         reader: &mut (impl Read + Send),
         output: &mut (impl Write + Send),
     ) -> Outcome {
-        // Unit tests check inline: they drive the run through thread-local
-        // switches and counters, and their harness threads already have large
-        // stacks. Integration tests and production take the thread.
         // wasm32-wasip1 has no threads: check on the calling thread,
         // whose linear-memory stack is sized at link time to CHECK_STACK.
         #[cfg(target_family = "wasm")]
@@ -296,16 +293,6 @@ impl Run {
     }
 
     fn check_file_here(&mut self, file: &mut std::fs::File, output: &mut impl Write) -> Outcome {
-        self.check_file_with(file, output, Self::prescan)
-    }
-
-    /// `check_file` with the pre-scan supplied, so tests can give any hint.
-    fn check_file_with(
-        &mut self,
-        file: &mut std::fs::File,
-        output: &mut impl Write,
-        prescan: impl FnOnce(&std::fs::File) -> Option<crate::syntax::expressions::Hint>,
-    ) -> Outcome {
         use std::io::{Seek, SeekFrom};
         if self.phase != Phase::Ready {
             return Outcome::InternalError;
@@ -320,7 +307,7 @@ impl Run {
         if regular && file.seek(SeekFrom::Start(0)).is_err() {
             return self.input_error(InputError::Io, output);
         }
-        let hint = if regular { prescan(file) } else { None };
+        let hint = if regular { Self::prescan(file) } else { None };
         match self.check_here(file, hint, output) {
             Ok(outcome) => outcome,
             Err(Restart) => {
@@ -519,9 +506,9 @@ impl Run {
                     &mut self.budget,
                     output,
                 ) {
-                    Ok(0) => Outcome::Accept,
-                    Ok(1) => Outcome::Reject,
-                    Ok(2) => Outcome::Decline,
+                    Some(0) => Outcome::Accept,
+                    Some(1) => Outcome::Reject,
+                    Some(2) => Outcome::Decline,
                     _ => Outcome::InternalError,
                 }
             }

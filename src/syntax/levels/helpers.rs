@@ -9,17 +9,9 @@ use std::mem::size_of;
 use std::mem::take;
 
 mod memo;
-#[allow(
-    dead_code,
-    reason = "Validated universe component awaits semantic conversion integration"
-)]
 mod order;
 pub(crate) mod substitution;
 pub(crate) use memo::{SharedMemo, SharedTable};
-#[allow(
-    dead_code,
-    reason = "Validated universe component awaits semantic conversion integration"
-)]
 mod universe;
 pub(crate) use universe::UniverseComparison;
 

@@ -497,10 +497,6 @@ impl<'a> Names<'a> {
     /// Root-to-leaf lexicographic order, never canonical-id order.
     /// No memo is created; both temporary paths are released before returning.
     /// Panics require whole-run discard, never reuse of an unwound ledger.
-    #[allow(
-        dead_code,
-        reason = "Retained for component regressions and explicit internal inspection"
-    )]
     pub(crate) fn compare(
         &self,
         a: NameId,
@@ -542,10 +538,6 @@ impl<'a> Names<'a> {
         result
     }
 
-    #[allow(
-        dead_code,
-        reason = "Name ordering component uses this path scratch; production integration is pending"
-    )]
     fn path(
         &self,
         mut id: NameId,

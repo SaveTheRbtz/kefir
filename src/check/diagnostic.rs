@@ -6,6 +6,7 @@ use crate::syntax::levels::{LevelId, LevelKind, Levels, NameId};
 use crate::syntax::local_context::LocalContext;
 use crate::syntax::names::{DiagnosticComponent, Names};
 use std::fmt::{self, Write};
+#[cfg(target_pointer_width = "64")]
 use std::mem::size_of;
 
 const MAX_OUTPUT: usize = 16_384;

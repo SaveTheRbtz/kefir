@@ -410,9 +410,8 @@ impl Ordinary<'_> {
                         pending.is_some() || expression_end >= SERIAL_SCOPE_MIN_EXPRESSIONS
                     }),
                 )?;
-                // Isolated value-kernel trial: a completed positive check
-                // replaces the ordinary route; anything else falls through
-                // to it unchanged. Mandatory resource errors stay terminal.
+                // A completed graph check proves this obligation. Unresolved
+                // cases still need ordinary checking. Resource errors are terminal.
                 if eligible {
                     if self
                         .theorem_judgments

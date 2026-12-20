@@ -416,10 +416,6 @@ impl Expression<'_> {
         })
     }
 
-    #[allow(
-        dead_code,
-        reason = "Retained for component regressions and explicit internal inspection"
-    )]
     pub(crate) fn depth(self) -> u32 {
         self.stored.depth()
     }

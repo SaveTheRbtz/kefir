@@ -22,15 +22,7 @@ pub(crate) enum Binding<'a> {
     },
     Abstract(&'a [u32]),
     AbstractDescending(DescendingIds<'a>),
-    #[allow(
-        dead_code,
-        reason = "Retained for component regressions and explicit internal inspection"
-    )]
     Lift(u32),
-    #[allow(
-        dead_code,
-        reason = "Retained for component regressions and explicit internal inspection"
-    )]
     Lower(u32),
 }
 
