@@ -238,18 +238,29 @@ impl<'w> Dag<'_, '_, 'w, '_> {
         if projections.is_none() && xs.len == 0 {
             return Ok(true);
         }
-        if !proofs {
-            let rigid = match self.node(f) {
-                Node::Var(..) => true,
-                Node::Const(ci, _) => {
-                    let view = self.k.const_view(ci)?;
+        let rigid = match self.node(f) {
+            Node::Var(..) => true,
+            Node::Const(ci, _) => {
+                let view = self.k.const_view(ci)?;
+                // A quotient in Prop can eliminate into Type. Erasing
+                // the proof-valued major before reducing Quot.lift can
+                // equate a stuck lift with one that must compute.
+                if matches!(
+                    view.quot(),
+                    Some(QuotientRole::Lift | QuotientRole::Induction)
+                ) {
+                    if self.core(a)? != a || self.core(b)? != b {
+                        return Ok(false);
+                    }
+                    false
+                } else {
                     view.rec().is_none() && view.quot().is_none() && view.delta().is_none()
                 }
-                _ => false,
-            };
-            if rigid {
-                return self.conv_span(xs, ys);
             }
+            _ => false,
+        };
+        if !proofs && rigid {
+            return self.conv_span(xs, ys);
         }
 
         // Beta, iota, delta, projection or proof irrelevance can discard

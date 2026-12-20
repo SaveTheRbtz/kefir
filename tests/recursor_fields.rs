@@ -131,6 +131,24 @@ fn field_selector_substitutes_the_right_binder_and_field() {
 }
 
 #[test]
+fn quotient_lift_reduces_before_comparing_proof_arguments() {
+    // P : Prop, f : P → Prop respects r, and a b : Quot r.
+    // Refl cannot prove lift f a = lift f (mk x) by erasing the two
+    // majors. The right side computes to f x. With b instead of mk x,
+    // both lifts are stuck and proof irrelevance applies to a and b.
+    const INPUT: &str = include_str!("quotient_major.ndjson");
+    assert_eq!(outcome(INPUT), Outcome::Decline);
+    let both_stuck = replace(INPUT, |row| {
+        if row["ie"] != 122 {
+            return false;
+        }
+        row["app"]["arg"] = 109.into();
+        true
+    });
+    assert_eq!(outcome(&both_stuck), Outcome::Accept);
+}
+
+#[test]
 fn independent_conversions_do_not_complete_a_stuck_recursor() {
     // Q is an indexed proposition, with constructor mk : P → Q P.
     // f : Q P → Prop eliminates its argument, returning P in the mk case.

@@ -93,10 +93,10 @@ answers mean, and how it computes.
 
 ### How it computes
 
-- **Proof workers share repeated calculations within a graph.** Each worker
-  stores a term together with its environment of values, unfolds definitions
-  on demand and reuses checked types and comparisons. If the graph cannot
-  finish a declaration, kefir retries the original proof. Only a completed
+- **Proofs reuse calculations in a value graph.** In both serial and parallel
+  checks, kefir stores a term with its environment, unfolds definitions on
+  demand and reuses checked types and comparisons. If the graph cannot
+  finish, the general checker checks the original proof. Only a completed
   check can authorize a declaration.
 - **Variables under binders are reused.** In a shallow ordinary scope, the
   evaluator names a new variable by its type and the number of open binders

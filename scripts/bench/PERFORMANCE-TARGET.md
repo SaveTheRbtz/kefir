@@ -410,7 +410,7 @@ instructions alone would undervalue the layout. None of the four
 elapsed intervals individually resolves the direction of the change.
 
 The [value graph](../../src/check/environment/kernel/dag.rs) now runs
-by default on proof workers. The feature names in the experiments above
+by default for eligible serial and worker checks. The feature names above
 apply to their pinned revisions. See the [closure evaluator archive](PERFORMANCE-CLOSURES.md)
 for the retired prototype.
 

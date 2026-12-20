@@ -20,6 +20,7 @@
 //! depths in a separate key range. Universe substitution creates nodes in the
 //! session's level store, which the enclosing declaration session rolls back.
 use super::constant_use::{ConstantUse, UseError};
+use super::frozen::ScopedRequest;
 use super::{
     Environment, Formation, NullaryRule, QuotientRole, SignatureKind, StoredKind, TypeSource,
 };
@@ -1656,7 +1657,8 @@ pub(crate) fn eligible(request: &Request<'_>, scope: &Scope<'_>) -> bool {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn check(
     environment: &Environment,
-    request: &Request<'_>,
+    scoped: ScopedRequest<'_, '_>,
+    repair: bool,
     scope: &Scope<'_>,
     names: &Names,
     exprs: &mut Expressions,
@@ -1665,35 +1667,10 @@ pub(super) fn check(
     retention: Option<&mut Retention>,
     lane: &mut Lane,
 ) -> Result<bool, super::normalization::HeadError> {
-    if !eligible(request, scope) {
+    if !eligible(scoped.request(), scope) {
         return Ok(false);
     }
-    let checked = check_inner(
-        environment,
-        request,
-        scope,
-        names,
-        exprs,
-        levels,
-        budget,
-        retention,
-        lane,
-    )?;
-    Ok(checked)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn check_inner(
-    environment: &Environment,
-    request: &Request<'_>,
-    scope: &Scope<'_>,
-    names: &Names,
-    exprs: &mut Expressions,
-    levels: &mut Levels,
-    budget: &mut Budget,
-    retention: Option<&mut Retention>,
-    lane: &mut Lane,
-) -> Result<bool, super::normalization::HeadError> {
+    let trial = Trial::Serial { scoped, repair };
     let (ok, wants_quot) = attempt(
         environment,
         scope,
@@ -1704,7 +1681,7 @@ fn check_inner(
         None,
         retention,
         lane,
-        Trial::Serial(request),
+        trial,
     )?;
     if ok || !wants_quot {
         return Ok(ok);
@@ -1758,7 +1735,7 @@ fn check_inner(
         Some(types),
         None, // private quotient-schema retry never sees the ordinary cache
         lane,
-        Trial::Serial(request),
+        trial,
     );
     // Nothing built for the attempt survives it; the existing checker, if it
     // runs next, sees the session exactly as before.
@@ -1895,7 +1872,7 @@ pub(crate) fn formation_check(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn frozen_declaration(
     environment: &Environment,
-    scoped: super::frozen::ScopedRequest<'_, '_>,
+    scoped: ScopedRequest<'_, '_>,
     scope: &Scope<'_>,
     names: &Names,
     exprs: &Expressions,
@@ -1933,10 +1910,13 @@ pub(super) fn frozen_declaration(
 
 #[derive(Clone, Copy)]
 enum Trial<'a, 'r> {
-    Serial(&'a Request<'r>),
+    Serial {
+        scoped: ScopedRequest<'a, 'r>,
+        repair: bool,
+    },
     Frozen {
         formation_proven: bool,
-        scoped: super::frozen::ScopedRequest<'a, 'r>,
+        scoped: ScopedRequest<'a, 'r>,
     },
 }
 
@@ -1956,13 +1936,14 @@ fn attempt(
     let mut k = Kernel::new_in(environment, names, exprs, levels, budget, scope, lane);
     #[cfg(feature = "introspection")]
     let begin = markers::start();
-    let (request, formation_proven) = match trial {
-        Trial::Serial(request) => (request, false),
+    let (scoped, formation_proven) = match trial {
+        Trial::Serial { scoped, .. } => (scoped, false),
         Trial::Frozen {
             formation_proven,
             scoped,
-        } => (scoped.request(), formation_proven),
+        } => (scoped, formation_proven),
     };
+    let request = scoped.request();
     k.quot_types = quot_types;
     let retain = retention.is_some() && Retention::eligible(&k, request, quot_types.is_some());
     // Borrow the disjoint State-owned stores. Even a panic leaves their
@@ -1978,6 +1959,14 @@ fn attempt(
         k.source_judgments = Some(judgments);
         graph = Some(snapshot);
     }
+
+    // A reverse repair already attempted these exact roots on a worker.
+    // A private quotient retry cannot retain a graph.
+    let use_dag = retain
+        && !matches!(trial, Trial::Serial { repair: true, .. })
+        && request.all == [request.name]
+        && request.value.is_some()
+        && !k.levels.has_raw_imax_rebuild();
 
     let mut graph_started = false;
     let mut restored_graph = false;
@@ -2000,10 +1989,25 @@ fn attempt(
         if !restored {
             k.init()?;
         }
-        if retain && let Trial::Frozen { scoped, .. } = trial {
+        if use_dag {
             #[cfg(feature = "cache-stats")]
             let start = (k.steps, std::time::Instant::now());
-            let verified = dag::run(&mut k, scoped, formation_proven)?;
+            // The serial reader is on the publication path. Give the
+            // graph the same speculation window as an argument probe.
+            // A stopped attempt drops its graph and pays for every step.
+            // Workers have their own independent declaration window.
+            let verified = if matches!(trial, Trial::Serial { .. }) {
+                let saved = k.bounds;
+                k.limit_total(k.steps.saturating_add(ARGS_BUDGET));
+                let result = dag::run(&mut k, scoped, formation_proven);
+                k.restore_bounds(saved);
+                match result {
+                    Err(KErr::Abort) => false,
+                    other => other?,
+                }
+            } else {
+                dag::run(&mut k, scoped, formation_proven)?
+            };
             // A miss falls through to the full ordinary check. Both attempts
             // pay for their work, and use the same publication boundary.
             cache_event!(DagSteps, score(verified, k.steps - start.0));
@@ -2019,7 +2023,7 @@ fn attempt(
                 replay = Some((verified, k.steps, std::time::Instant::now()));
             }
         }
-        if matches!(trial, Trial::Serial(_)) && retain {
+        if matches!(trial, Trial::Serial { .. }) && retain {
             // Entries inherited from a previous declaration cannot earn time.
             k.checked_at_review = Some(k.infer_cache.len());
         }
@@ -2150,7 +2154,7 @@ fn attempt(
     #[cfg(feature = "introspection")]
     markers::finish(
         begin,
-        if matches!(trial, Trial::Serial(_)) {
+        if matches!(trial, Trial::Serial { .. }) {
             "Serial"
         } else {
             "Frozen"

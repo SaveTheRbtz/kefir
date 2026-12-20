@@ -201,6 +201,8 @@ pub(crate) enum Admission {
 /// Validation has read-only access to its historical declaration prefix.
 /// Only the admitting stream can prepare certificates and publish a result.
 struct Ordinary<'a> {
+    // A reverse repair already ran the frozen proof worker.
+    repair: bool,
     environment: &'a Environment<'a>,
     retention: &'a mut super::kernel::Retention,
     theorem_judgments: &'a mut theorem_judgments::RootCaches,
@@ -437,7 +439,8 @@ impl Ordinary<'_> {
                     }
                     if super::kernel::check(
                         self.environment,
-                        request,
+                        scoped,
+                        self.repair,
                         &kernel_scope,
                         work.names,
                         work.expressions,
@@ -538,6 +541,7 @@ impl State {
         let _span = super::kernel::repair_span(ordinal, req.name, decoder.syntax().0);
         budget.begin_declaration(ordinal, req.name, decoder.syntax().0);
         let result = Ordinary {
+            repair: true,
             environment: env,
             retention: &mut state.retention,
             theorem_judgments: &mut state.theorem_judgments,
@@ -658,6 +662,7 @@ impl State {
             return self.check_unsafe_candidate(request, next, decoder, budget);
         }
         let judgment = Ordinary {
+            repair: false,
             environment: &self.environment,
             retention: &mut self.retention,
             theorem_judgments: &mut self.theorem_judgments,

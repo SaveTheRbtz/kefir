@@ -1,9 +1,9 @@
-//! Check a frozen declaration as a graph of immutable values.
+//! Check a scoped declaration as a graph of immutable values.
 //!
-//! Before submission the coordinator checked both original roots, including
+//! Before entry the caller checked both original roots, including
 //! the arguments of discarded redexes and the bodies of delayed binders.
 //! Universe parameters in an original are names, not ordinal positions.
-//! With coverage established for each job, unrelated formals need not
+//! With coverage established for each declaration, unrelated formals need not
 //! distinguish the same source under the same local bindings. Templates
 //! retain their exact substitution and never authorize original syntax.
 //!

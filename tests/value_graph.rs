@@ -44,15 +44,25 @@ fn check_jobs(input: &str, valid: bool, jobs: usize) -> Value {
         "{report}"
     );
     assert_eq!(report["outcome"], if valid { "accept" } else { "reject" });
-    // A serial retry can mask a worker which never completes any proof.
-    if cfg!(feature = "cache-stats")
-        && std::thread::available_parallelism().is_ok_and(|n| n.get() > 1)
-    {
+    let worker = std::thread::available_parallelism().is_ok_and(|n| n.get() > 1);
+    if !valid {
+        assert_eq!(report["code"], "checking.failed");
+        assert_eq!(report["declaration_kind"], "thm");
+        assert_eq!(result.stdout, run(1).stdout);
+    }
+    // A failed batch restarts serially for diagnostics. The intermediate
+    // reverse repair must never make a third attempt on the same graph.
+    if cfg!(feature = "cache-stats") {
         let stats: Value = serde_json::from_slice(&result.stderr).unwrap();
         let attempts = &stats["caches"]["independent_attempt"];
-        assert_eq!(attempts["hits"], jobs - usize::from(!valid), "{attempts}");
-        assert_eq!(attempts["misses"], usize::from(!valid), "{attempts}");
-        if jobs > 128 {
+        let runs = 1 + usize::from(worker && !valid);
+        assert_eq!(
+            attempts["hits"],
+            runs * (jobs - usize::from(!valid)),
+            "{attempts}"
+        );
+        assert_eq!(attempts["misses"], runs * usize::from(!valid), "{attempts}");
+        if worker && jobs > 128 {
             assert!(
                 stats["caches"]["proof_statement_donors"]["hits"]
                     .as_u64()
@@ -60,11 +70,6 @@ fn check_jobs(input: &str, valid: bool, jobs: usize) -> Value {
                     > 0
             );
         }
-    }
-    if !valid {
-        assert_eq!(report["code"], "checking.failed");
-        assert_eq!(report["declaration_kind"], "thm");
-        assert_eq!(result.stdout, run(1).stdout);
     }
     report
 }

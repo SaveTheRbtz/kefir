@@ -269,6 +269,10 @@ fn cache_statistics_follow_joined_workers_and_preserve_the_verdict() {
         let probes =
             |k: &str| rows[k]["hits"].as_u64().unwrap() + rows[k]["misses"].as_u64().unwrap();
         assert!(probes("completed_theorems") + probes("proof_statement_donors") > 0);
+        if threads == 1 {
+            // Scope has been established even when there are no workers.
+            assert!(rows["independent_attempt"]["hits"].as_u64().unwrap() > 0);
+        }
         if threads == 2 && std::thread::available_parallelism().is_ok_and(|n| n.get() >= 2) {
             assert!(probes("proof_statement_donors") > 2000);
             // A matching verdict alone cannot tell whether the worker

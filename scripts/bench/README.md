@@ -90,7 +90,8 @@ IN=export.ndjson target/release/kefir --single-pass --cache-stats 2> cache.json
 
 To see how many declarations the value graph checked, look up
 `independent_attempt`. A hit means the graph completed the check.
-A miss means the attempt stopped. A serial run has zero attempts.
+A miss means the attempt stopped. Both serial and parallel checks use the
+graph. A failed batch can add a serial replay for diagnostics.
 Use a separate build without `cache-stats` for timing.
 
 Each named cache reports hits and misses. Compute its hit rate as
