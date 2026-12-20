@@ -825,7 +825,7 @@ These Arena totals come from one trace. Recheck the gap on a second execution be
 The [overview](../../README.md#zen-3-benchmarks) counts completed checks
 out of those tested. Arena counts matching verdicts, including expected
 rejections. For OpenAI math, Anthropic formal-math and the [other projects](#additional-lean-projects)
-the overview uses the latest [paired checks](#paired-branch-measurements)
+the overview uses the previous [paired checks](#paired-branch-measurements)
 on `e392267`. We sum the checking times for proofs the candidate accepted
 and take the largest working set in each complete pass. The denominators
 grow as checks finish. Lean compilation and export time are excluded.
@@ -839,8 +839,8 @@ Ryzen 9 5900X · Windows · PGO + fat LTO · Percent change from `1f97d53` in pa
 
 | Workload | Wall time (s) | Instructions (T) | Peak RAM (GiB) | Median RAM (GiB) |
 | --- | ---: | ---: | ---: | ---: |
-| Arena | **28.3** (−91%) | 1.296 (−65%) | 8.24 (+219%) | 3.03 (+106%) |
-| Navier–Stokes | **24.7** (−93%) | 0.738 (−66%) | 8.60 (+255%) | 2.41 (+83%) |
+| Arena | **28.3** (−91%) | 1.292 (−65%) | 8.35 (+224%) | 3.03 (+106%) |
+| Navier–Stokes | **24.6** (−93%) | 0.736 (−67%) | 8.60 (+255%) | 2.40 (+81%) |
 | GRH | **1869.4** | 27.827 | 60.66 | 21.13 |
 | [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) | **527.9** (−85%) | 0.074 (−49%) | 2.41 (+617%) | 0.42 (+233%) |
 
@@ -851,8 +851,8 @@ Both builds tested 186 of 456 OpenAI exports. For the 179 both accepted, time is
 
 | Workload | Build | Result | Runs | Wall time (s) | Instructions (T) | Peak RAM (GiB) | Median RAM (GiB) |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| Arena | `e392267` | 278/278 | 4 | 28.3 ± 0.3 | 1.296 ± 0.001 | 8.24 ± 0.23 | 3.03 ± 0.08 |
-| Navier–Stokes | `e392267` | accept | 4 | 24.7 ± 0.1 | 0.738 ± 0.001 | 8.60 ± 0.08 | 2.41 ± 0.01 |
+| Arena | `d3663fd` | 278/278 | 4 | 28.3 ± 0.2 | 1.292 ± <0.001 | 8.35 ± 0.40 | 3.03 ± 0.15 |
+| Navier–Stokes | `d3663fd` | accept | 4 | 24.6 ± 0.2 | 0.736 ± <0.001 | 8.60 ± 0.08 | 2.40 ± 0.03 |
 | GRH | `17db52a` | accept | 1 | 1869.4 | 27.827 | 60.66 | 21.13 |
 | [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) | `0d6f6db` | 179/186 accepted by both | 1 | 527.9 | 0.074 | 2.41 | 0.42 |
 
@@ -1102,6 +1102,24 @@ Supply the whole series as it grows. The importer checks the published
 solution hashes, refuses a changed or missing run from the same build,
 and keeps the existing Arena, NS and GRH results.
 
+### Evaluator cleanup on Zen 3
+
+[Four paired checks](evidence/cleanup-zen.csv) compare `17db52a` with
+`d3663fd` on the same 16 GiB profile. The new build includes the large-power
+fixes. Both builds matched all 278 Arena reports and accepted Navier–Stokes.
+Brackets give paired 95% confidence intervals.
+
+| Workload | Seconds | Time change | Instructions | Peak RAM | Median RAM |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Arena | 37.79 → 28.29 | −25.1% [−25.5, −24.8] | −26.30% [−26.31, −26.28] | −0.5% [−10.2, +10.1] | −38.1% [−42.0, −34.1] |
+| Navier–Stokes | 30.83 → 24.56 | −20.3% [−21.7, −18.9] | −27.45% [−27.48, −27.42] | +6.6% [+5.4, +7.9] | −39.2% [−39.6, −38.8] |
+
+**The export for Lattices papers 2–4 now passes.** All four runs checked
+192,870 declarations in 26.79 ± 0.22 s with peak RAM of 4.94 ± 0.08 GiB
+(95% confidence). The control declined at declaration 101,436 every
+time. We exclude this proof from speed comparisons. The broader project
+totals below retain the previous cohort until the new runs finish.
+
 ### Paired branch measurements
 
 For the [value graph](evidence/graph-zen.csv), the parent is `17db52a` and the candidate is `e392267`.
@@ -1122,6 +1140,7 @@ Total time for those checks was **165.17 → 133.36 s** (one pass).
 | openai/math | 27/456 | 27 | 1 | 165.17 → 133.36 | — |
 | anthropics/formal-math | 10/10 | 9 | 4 | 193.78 → 47.01 | −75.74% [−75.81, −75.67] |
 | lsernau/grh-lean | 2/2 | 2 | 2 | 43.44 → 39.97 | −7.99% [−18.20, +3.49] |
+| anthropics/fermats-last-theorem | 1/1 | 0 | 0 | — | — |
 <!-- paired:end -->
 
 Arena matched all 278 reports on every pass. The graph cut instructions
@@ -1142,7 +1161,10 @@ Lattices paper 1 accounted for 145 of the 147 seconds saved per pass.
 It fell from 174.87 to 29.73 s (−83.00% [−83.07, −82.94]).
 Its peak working set rose from 6.07 to 6.34 GiB (+4.52% [2.65, 6.42]).
 Both builds declined Lattices papers 2–4 at declaration 101,436 with
-`resource.counter` in all four pairs. Its time is excluded.
+`resource.counter` in all four pairs. Its time is excluded. The later
+[arithmetic fix](#evaluator-cleanup-on-zen-3) resolved this decline.
+Both Fermat runs stopped at the 16 GiB managed limit after 1,042,834
+checked declarations. Neither contributes to total time.
 
 On the 3SUM end statement, elapsed
 time rose 9.02% [5.99, 12.14] despite a 7.47% [7.41, 7.53] reduction
