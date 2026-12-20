@@ -1,5 +1,9 @@
 use super::*;
 
+fn power_plan(a: &BigUint, e: &BigUint) -> Result<(Action, u64, u64), Error> {
+    operation_plan(Operation::Pow, a, e, &mut Budget::new())
+}
+
 #[test]
 fn exact_word_powers_match_both_public_arithmetic_paths() {
     for bit in [0, 1, 2, 7, 31, 32, 63] {
@@ -43,14 +47,14 @@ fn exact_word_powers_match_both_public_arithmetic_paths() {
     ] {
         let a = BigUint::from(base);
         let b = BigUint::from(exponent);
-        let (action, _, _) = operation_plan(Operation::Pow, &a, &b).unwrap();
+        let (action, _, _) = power_plan(&a, &b).unwrap();
         assert!(!matches!(action, Action::SingleBit(_)));
         assert_eq!(apply(action, &a, &b), a.pow(exponent));
     }
     let above_word = BigUint::from(1u8) << 64;
     let two = BigUint::from(2u8);
-    let (plan, _, _) = operation_plan(Operation::Pow, &above_word, &two).unwrap();
-    assert!(!matches!(plan, Action::SingleBit(_)));
+    let (plan, _, _) = power_plan(&above_word, &two).unwrap();
+    assert!(matches!(plan, Action::SingleBit(128)));
     assert_eq!(apply(plan, &above_word, &two), above_word.pow(2));
 }
 
@@ -73,7 +77,7 @@ fn power_capacity_refusal_keeps_no_binary_storage() {
     assert_eq!(budget.snapshot().live_capacity_bytes, 0);
     let exponent = BigUint::from(u32::MAX) + 1u8;
     assert!(matches!(
-        operation_plan(Operation::Pow, &BigUint::from(2u8), &exponent),
+        power_plan(&BigUint::from(2u8), &exponent),
         Err(Error::Unsupported)
     ));
 }
@@ -82,7 +86,7 @@ fn power_capacity_refusal_keeps_no_binary_storage() {
 fn wide_word_power_uses_exact_squares_and_survives_tight_work() {
     let a = BigUint::from(1155u32);
     let e = BigUint::from(256u32);
-    let (plan, _, square_work) = operation_plan(Operation::Pow, &a, &e).unwrap();
+    let (plan, _, square_work) = power_plan(&a, &e).unwrap();
     assert!(matches!(plan, Action::SquareWord(1155, 256)));
     let expected = a.pow(256);
     assert_eq!(apply(plan, &a, &e), expected);
@@ -115,8 +119,54 @@ fn arbitrary_word_powers_match_full_backend() {
     for n in [3u32, 11, 16, 17, 113, 1155, 131071, u32::MAX] {
         for e in [0u32, 1, 2, 7, 128, 255, 256, 257, 513] {
             let (a, z) = (BigUint::from(n), BigUint::from(e));
-            let (action, _, _) = operation_plan(Operation::Pow, &a, &z).unwrap();
+            let (action, _, _) = power_plan(&a, &z).unwrap();
             assert_eq!(apply(action, &a, &z), a.pow(e));
         }
+    }
+}
+
+#[test]
+fn shifted_powers_keep_every_significant_bit() {
+    // The 7-bit odd factor straddles the small-power bound at 288.
+    for zeros in [63, 64, 65, 127, 128, 129] {
+        let a = BigUint::from(125u8) << zeros;
+        for exponent in [2u32, 31, 288, 289] {
+            let e = BigUint::from(exponent);
+            let (action, _, _) = power_plan(&a, &e).unwrap();
+            assert_eq!(
+                matches!(action, Action::ShiftedPower { .. }),
+                matches!(exponent, 31 | 288)
+            );
+            assert_eq!(apply(action, &a, &e), a.pow(exponent));
+        }
+    }
+}
+
+#[test]
+fn large_binary_powers_charge_the_scan_and_release_scratch() {
+    for (odd, zeros, exponent) in [(1u32, 14_000u32, 1_000u32), (125, 14_000_004, 2)] {
+        let a = BigUint::from(odd) << zeros;
+        let scan = a.bits().div_ceil(32);
+        let base = BinaryNat(Magnitude::Big(a));
+        let e = BinaryNat::small(exponent.into());
+        let mut budget = Budget::new();
+        let mut retained = 0;
+        let result =
+            binary_arithmetic(Operation::Pow, &base, &e, &mut budget, &mut retained).unwrap();
+        let expected = BigUint::from(odd.pow(exponent)) << (zeros * exponent);
+        assert_eq!(*result.operand(), expected);
+        assert_eq!(budget.snapshot().live_capacity_bytes, retained);
+        drop(result);
+        budget.release(retained).unwrap();
+
+        let mut tight = Budget::new();
+        tight
+            .charge_work(crate::resource::profile::WORK_CHARGED - scan + 1)
+            .unwrap();
+        assert!(matches!(
+            operation_plan(Operation::Pow, &base.operand(), &e.operand(), &mut tight),
+            Err(Error::Resource(ResourceError::Work))
+        ));
+        assert_eq!(tight.snapshot().live_capacity_bytes, 0);
     }
 }
