@@ -41,8 +41,8 @@ impl Dag<'_, '_, '_, '_> {
             }
         }
         // Only a literal pair of binders can share a frame.
-        if let Some(sort) = self.joint(request.ty, value, 0, formed)? {
-            if !formed && request.kind == Kind::Theorem && !self.k.is_zero(sort)? {
+        if let Some(tail) = self.joint(request.ty, value, 0, formed)? {
+            if !formed && request.kind == Kind::Theorem && !self.k.is_zero(tail)? {
                 return no();
             }
             return Ok(());
@@ -62,60 +62,66 @@ impl Dag<'_, '_, '_, '_> {
         self.check(rhs, ty)
     }
 
+    // Only the theorem restriction consumes this result. Under a matched
+    // Pi and lambda, imax(domain, codomain) is zero exactly when the
+    // codomain sort is zero. Return the terminal sort or a placeholder
+    // for an already formed statement. Never memoize it as the Pi's sort.
     pub(super) fn joint(
         &mut self,
-        t: ExprId,
-        v: ExprId,
-        env: u32,
+        mut t: ExprId,
+        mut v: ExprId,
+        mut env: u32,
         formed: bool,
     ) -> R<Option<LevelId>> {
-        let ty = self.k.exprs.get(t, self.k.b)?;
-        let Some((dom, cod)) = ty.pi_operands(self.k.exprs, self.k.b)? else {
-            return Ok(None);
-        };
-        let value = self.k.exprs.get(v, self.k.b)?;
-        let Some((other, body)) = value.lambda_operands(self.k.exprs, self.k.b)? else {
-            return Ok(None);
-        };
-        cache_event!(DagSharedPrefix, lookup(dom == other));
-        if dom != other {
-            return Ok(None);
-        }
-        self.k.enter()?;
         let mark = self.next_local;
+        let mut entered = 0;
         let result = (|| {
-            let d = self.eval(dom, env, NONE)?;
-            let u = if formed {
+            while let Some((dom, cod)) = self
+                .k
+                .exprs
+                .get(t, self.k.b)?
+                .pi_operands(self.k.exprs, self.k.b)?
+            {
+                let value = self.k.exprs.get(v, self.k.b)?;
+                let Some((other, body)) = value.lambda_operands(self.k.exprs, self.k.b)? else {
+                    break;
+                };
+                cache_event!(DagSharedPrefix, lookup(dom == other));
+                if dom != other {
+                    break;
+                }
+                // Retain one logical frame per binder, including during
+                // the final comparison. An interrupted enter owns no frame.
+                self.k.enter()?;
+                entered += 1;
+                let d = self.eval(dom, env, NONE)?;
+                if !formed {
+                    let dt = self.infer(d)?;
+                    self.sort_of(dt)?;
+                }
+                let x = self.fresh(d)?;
+                env = self.push(env, x)?;
+                t = cod;
+                v = body;
+            }
+            if entered == 0 {
+                return Ok(None);
+            }
+            let expected = self.eval(t, env, NONE)?;
+            let tail = if formed {
                 LevelId::ZERO
             } else {
-                let dt = self.infer(d)?;
-                self.sort_of(dt)?
+                let wt = self.infer(expected)?;
+                self.sort_of(wt)?
             };
-            let x = self.fresh(d)?;
-            let inner = self.push(env, x)?;
-            let c = match self.joint(cod, body, inner, formed)? {
-                Some(level) => level,
-                None => {
-                    let expected = self.eval(cod, inner, NONE)?;
-                    let w = if formed {
-                        LevelId::ZERO
-                    } else {
-                        let wt = self.infer(expected)?;
-                        self.sort_of(wt)?
-                    };
-                    let value = self.eval(body, inner, NONE)?;
-                    self.check(value, expected)?;
-                    w
-                }
-            };
-            if formed {
-                Ok(Some(LevelId::ZERO))
-            } else {
-                self.k.imax(u, c).map(Some)
-            }
+            let value = self.eval(v, env, NONE)?;
+            self.check(value, expected)?;
+            Ok(Some(tail))
         })();
         self.next_local = mark;
-        self.k.leave();
+        for _ in 0..entered {
+            self.k.leave();
+        }
         result
     }
 

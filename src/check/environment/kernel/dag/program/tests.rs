@@ -534,3 +534,79 @@ fn first_argument_survives_the_program_arity_limit() {
         });
     }
 }
+
+#[test]
+fn joint_check_needs_only_the_terminal_sort() {
+    let mut case = Example::new();
+    let n = NameId::ANONYMOUS;
+    let one = case
+        .levels
+        .append(
+            LevelKind::Succ(LevelId::ZERO),
+            &case.names,
+            &mut case.budget,
+        )
+        .unwrap();
+    let two = case
+        .levels
+        .append(LevelKind::Succ(one), &case.names, &mut case.budget)
+        .unwrap();
+    let prop = case.push(Sort(LevelId::ZERO));
+    let data = case.push(Sort(one));
+    let x = case.push(Bound(0));
+    let y = case.push(Bound(1));
+    let statement = case.push(Pi(n, prop, x, Explicit));
+    let high = case.push(Pi(n, data, prop, Explicit));
+    let high_value = case.push(Lambda(n, data, statement, Explicit));
+    let tail = case.push(Pi(n, x, y, Explicit));
+    let theorem = case.push(Pi(n, prop, tail, Explicit));
+    let body = case.push(Lambda(n, x, x, Explicit));
+    let proof = case.push(Lambda(n, prop, body, Explicit));
+    case.run(|d| {
+        let tail_sort = d.joint(high, high_value, 0, false).unwrap().unwrap();
+        assert!(d.k.level_eq(tail_sort, one).unwrap());
+        assert!(!d.k.is_zero(tail_sort).unwrap());
+        let ty = d.eval(high, 0, NONE).unwrap();
+        let exact = d.infer(ty).unwrap();
+        let level = d.sort_of(exact).unwrap();
+        assert!(d.k.level_eq(level, two).unwrap());
+        let result = d.joint(theorem, proof, 0, false).unwrap().unwrap();
+        assert!(d.k.is_zero(result).unwrap());
+    });
+}
+
+#[test]
+fn paired_binders_preserve_the_depth_limit_and_require_prop() {
+    let mut case = Example::new();
+    let n = NameId::ANONYMOUS;
+    let u = case.name("u");
+    let level = case
+        .levels
+        .append(LevelKind::Param(u), &case.names, &mut case.budget)
+        .unwrap();
+    case.levels
+        .observe_decoded_param(u, level, &case.names, &mut case.budget)
+        .unwrap();
+    let sort = case.push(Sort(level));
+    let x = case.push(Bound(0));
+    let y = case.push(Bound(1));
+    let rest = case.push(Pi(n, x, y, Explicit));
+    let ty = case.push(Pi(n, sort, rest, Explicit));
+    let id = case.push(Lambda(n, x, x, Explicit));
+    let value = case.push(Lambda(n, sort, id, Explicit));
+    case.run(|d| {
+        // A : Sort u, x : A ⊢ x : A. Without a constraint on u this
+        // is a valid definition but cannot be classified as a theorem.
+        let tail = d.joint(ty, value, 0, false).unwrap().unwrap();
+        assert!(!d.k.is_zero(tail).unwrap());
+        d.k.depth = MAX_DEPTH - 1;
+        assert!(matches!(
+            d.joint(ty, value, 0, true),
+            Err(KErr::Unsupported)
+        ));
+        assert_eq!(d.k.depth, MAX_DEPTH - 1);
+        assert_eq!(d.next_local, 0);
+        d.k.depth = 0;
+        assert!(d.joint(ty, value, 0, true).unwrap().is_some());
+    });
+}
