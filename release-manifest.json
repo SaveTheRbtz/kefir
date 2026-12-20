@@ -1114,7 +1114,7 @@
     "src/syntax/names/diagnostic.rs": "6c794773c028bf66fc9f71cefa4af292c5b9e367cfe67eaf740f5d9709721b3b",
     "tests/conversion_order.ndjson": "2f0c18392c26c011373b20f55b3a2980cb1c03dcc62aff8aae10c235ccd2c140",
     "tests/dependent_arguments.rs": "ca665e258869e9a61e2c33288fbb26ae48f459c9778099c8d9d2057959a4cf4d",
-    "tests/proof_workers.rs": "9e1f200b6b9e60494e98b45f37e7b94643fc5b61dbdc61db8c8327b0422bbc65",
+    "tests/proof_workers.rs": "5f532a12bb437d0fa167f5cf33b7ba4c22414f63be84a82eba88f8ca18837e57",
     "tests/quotient_major.ndjson": "091507cd4feeeadf04559d6c07891ebfe85c9e568c38bf87da6059fb43bce007",
     "tests/recursor_fields.ndjson": "a9fad105637027f08aeb209bf496ae6341afe8dcaa644569bc1a47f39e18f73b",
     "tests/recursor_fields.rs": "5c27bbaf3fcd8cb8087661896564a4a40fe8ff78f95103ef8cb4ed70f0cae579",

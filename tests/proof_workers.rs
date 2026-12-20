@@ -22,7 +22,7 @@ fn theorem_chain(forward_reference: bool, padding: usize) -> Vec<u8> {
     chain_from(3, forward_reference, padding)
 }
 
-fn chain_from(first_name: u32, forward_reference: bool, padding: usize) -> Vec<u8> {
+fn proposition_and_proof() -> Vec<u8> {
     let mut data = Vec::new();
     let mut emit = |row: Value| writeln!(data, "{row}").unwrap();
     emit(
@@ -34,6 +34,12 @@ fn chain_from(first_name: u32, forward_reference: bool, padding: usize) -> Vec<u
     emit(json!({"in":2,"str":{"pre":0,"str":"p"}}));
     emit(json!({"ie":1,"const":{"name":1,"us":[]}}));
     emit(json!({"axiom":{"isUnsafe":false,"levelParams":[],"name":2,"type":1}}));
+    data
+}
+
+fn chain_from(first_name: u32, forward_reference: bool, padding: usize) -> Vec<u8> {
+    let mut data = proposition_and_proof();
+    let mut emit = |row: Value| writeln!(data, "{row}").unwrap();
     let padding = "x".repeat(padding);
     for name in 3..=2054 {
         emit(json!({"in":name,"str":{"pre":0,"str":format!("t{name}{padding}")}}));
@@ -278,6 +284,53 @@ fn cache_statistics_follow_joined_workers_and_preserve_the_verdict() {
             // actually completed any proofs in the value graph.
             assert!(rows["independent_attempt"]["hits"].as_u64().unwrap() > 0);
         }
+    }
+}
+
+#[cfg(feature = "cache-stats")]
+#[test]
+fn a_cached_definition_cannot_certify_a_theorem_with_the_same_roots() {
+    use std::process::Command;
+
+    let mut data = proposition_and_proof();
+    let mut emit = |row: Value| writeln!(data, "{row}").unwrap();
+    for name in 3..=6 {
+        emit(json!({"in":name,"str":{"pre":0,"str":format!("t{name}")}}));
+    }
+    // Check enough nested identities on p : P to activate the index.
+    emit(json!({"ie":2,"const":{"name":2,"us":[]}}));
+    emit(json!({"ie":3,"bvar":0}));
+    emit(json!({"ie":4,"lam":{"binderInfo":"default","body":3,"name":0,"type":1}}));
+    let mut proof = 2;
+    for i in 5..5 + 1024 {
+        emit(json!({"ie":i,"app":{"fn":4,"arg":proof}}));
+        proof = i;
+    }
+    emit(json!({"thm":{"all":[3],"levelParams":[],"name":3,"type":1,"value":proof}}));
+    // P : Prop is a valid definition. The second copy must hit the index.
+    for name in [4, 5] {
+        emit(
+            json!({"def":{"all":[name],"hints":"abbrev","levelParams":[],"name":name,
+                            "safety":"safe","type":0,"value":1}}),
+        );
+    }
+    // A theorem may repeat the proof of P. It cannot assert Prop itself.
+    for (ty, value, outcome, hits) in [(1, proof, "accept", 2), (0, 1, "reject", 1)] {
+        let mut file = fixture_file("producer-kind");
+        file.write_all(&data).unwrap();
+        let last = json!({"thm":{"all":[6],"levelParams":[],"name":6,"type":ty,"value":value}});
+        writeln!(file, "{last}").unwrap();
+        file.rewind().unwrap();
+        let result = Command::new(env!("CARGO_BIN_EXE_kefir"))
+            .stdin(file)
+            .env("IN", "/dev/stdin")
+            .args(["--single-pass", "--proof-threads=1", "--cache-stats"])
+            .output()
+            .unwrap();
+        let report: Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(report["outcome"], outcome, "{report}");
+        let stats: Value = serde_json::from_slice(&result.stderr).unwrap();
+        assert_eq!(stats["caches"]["committed_producers"]["hits"], hits);
     }
 }
 
