@@ -204,24 +204,6 @@ impl Dag<'_, '_, '_, '_> {
         };
         self.apps_from(result, extra)
     }
-    // Only a literal λ pred ih => body with an exact read mask can
-    // certify non-use. Keep both real arguments and the usual beta rule.
-    fn ignores_induction(&mut self, minor: Id) -> R<bool> {
-        let Node::Lam(_, first) = self.node(minor) else {
-            return Ok(false);
-        };
-        let inner = self.k.exprs.get(first.body, self.k.b)?;
-        let Some((_, body)) = inner.lambda_operands(self.k.exprs, self.k.b)? else {
-            return Ok(false);
-        };
-        Ok(self
-            .k
-            .exprs
-            .get(body, self.k.b)?
-            .plain_binding_mask()
-            .is_some_and(|reads| reads & 1 == 0))
-    }
-
     fn eliminate(&mut self, h: Id, ci: u32, li: u32, args: Args) -> R<Option<Id>> {
         if li == 0
             && args.len == 2
@@ -273,11 +255,10 @@ impl Dag<'_, '_, '_, '_> {
                         if rule.num_fields != 1 || input.self_field.map(|f| f.get()) != Some(1) {
                             return no();
                         }
-                        // The successor branch of Nat.casesOn ignores the
-                        // recursive result. In that case even a large numeral
-                        // takes one iota step. Otherwise keep speculative unary
-                        // expansion bounded by the width of the compact value.
-                        if x >= u64::BITS as u64 && !self.ignores_induction(m)? {
+                        // Keep unary expansion bounded even if this branch
+                        // ignores the recursive result. Its continuation can
+                        // still do expensive work and displace retained proofs.
+                        if x >= u64::BITS as u64 {
                             return no();
                         }
                         let pred = self.small(x - 1)?;
@@ -626,7 +607,8 @@ fn nat_rec_preserves_function_valued_ih_and_extra_argument() {
 {"thm":{"all":[43],"levelParams":[],"name":43,"type":149,"value":PROOF}}
 "#;
     // A constant successor branch ignores ih and returns the identity on
-    // Switch (137). Check it beyond the unary limit, including at u64::MAX.
+    // Switch (137). At the unary limit the graph must defer even this
+    // branch. Ordinary checking still distinguishes both answers.
     // The other branch really recurses. 9 is low and 5 is high, and proofs
     // 133 and 134 establish the property at low and high respectively.
     let ignores_ih = SUFFIX.replace(r#""body":140"#, r#""body":137"#);
@@ -635,6 +617,7 @@ fn nat_rec_preserves_function_valued_ih_and_extra_argument() {
         (1, 9, 134, SUFFIX),
         (2, 5, 134, SUFFIX),
         (3, 5, 133, SUFFIX),
+        (63, 5, 134, &ignores_ih),
         (64, 5, 134, &ignores_ih),
         (u64::MAX, 9, 133, &ignores_ih),
     ] {
@@ -656,7 +639,7 @@ fn nat_rec_preserves_function_valued_ih_and_extra_argument() {
                 "serial, major {major}, flag {flag}, proof {proof}"
             );
             // The normal entry point can replay a missed declaration.
-            // Here the positive cases must finish inside the DAG itself.
+            // Check the graph cutoff independently of the final verdict.
             let completed = with_theorem_fixture(&input, |env, req, scope, decoder, b| {
                 let (names, source, exprs) = decoder.syntax();
                 let universes = source.original_scope();
@@ -676,7 +659,8 @@ fn nat_rec_preserves_function_valued_ih_and_extra_argument() {
                 result
             });
             assert_eq!(
-                completed, expected,
+                completed,
+                expected && major < u64::BITS as u64,
                 "DAG, major {major}, flag {flag}, proof {proof}"
             );
         }
