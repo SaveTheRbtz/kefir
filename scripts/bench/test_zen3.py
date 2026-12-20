@@ -132,10 +132,13 @@ class ZenComparison(unittest.TestCase):
 
         projects = {"arena": {"arena": case(120)},
                     "anthropics/formal-math": {"one": case(20), "two": case(11)},
+                    zen3.ALPOGE: {"first": case(22), "second": case(14)},
                     "openai/math": {"small": case(30)}, "another": {"other": case(4)}}
         rows = list(zen3.project_rows(projects, "new"))
         self.assertEqual([(row.label, row.result, row.runs[0]["seconds"]) for row in rows],
-                         [(zen3.FORMAL_LINK, "2/2", 31), ("Other Lean projects", "2/2", 34)])
+                         [(zen3.FORMAL_LINK, "2/2", 31),
+                          (f"[Alpoge](https://github.com/{zen3.ALPOGE})", "2/2", 36),
+                          ("Other Lean projects", "2/2", 34)])
         old = zen3.Comparison("GRH", "12345678", "accept", [dict(seconds=90, peak=1 << 30)], [])
         text = zen3.overview([old, *rows], "new")
         self.assertIn("| GRH (`1234567`) | 1/1 |", text)

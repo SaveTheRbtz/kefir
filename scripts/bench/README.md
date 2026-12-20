@@ -1165,9 +1165,9 @@ Total time for those checks was **164.89 → 132.87 s** (one pass).
 | anthropics/formal-math | 10/10 | 9 | 4 | 195.84 → 47.11 | −75.94% [−76.58, −75.29] |
 | lsernau/grh-lean | 2/2 | 2 | 2 | 43.04 → 39.85 | −7.41% [−16.53, +2.71] |
 | anthropics/fermats-last-theorem | 1/1 | 0 | 0 | — | — |
-| AndrewVSutherland/alpoge-anon-claude | 10/56 | 0 | 0 | — | — |
+| AndrewVSutherland/alpoge-anon-claude | 56/56 | 6 | 1 | 137.90 → 122.88 | — |
 
-**Changed outcomes**
+<details><summary>Changed outcomes (51)</summary>
 
 - anthropics/formal-math / formal-lattices-papers2to4 (decline → accept)
 - AndrewVSutherland/alpoge-anon-claude / 01-BombieriLangConjectureProvedB (decline → accept)
@@ -1180,6 +1180,48 @@ Total time for those checks was **164.89 → 132.87 s** (one pass).
 - AndrewVSutherland/alpoge-anon-claude / 02-BogomolovMiyaokaYauProved (decline → accept)
 - AndrewVSutherland/alpoge-anon-claude / 02-EffectiveFaltingsProved (decline → accept)
 - AndrewVSutherland/alpoge-anon-claude / 02-EffectiveShafarevichProved (decline → accept)
+- AndrewVSutherland/alpoge-anon-claude / 02-SharpMordellConjectureProved (decline → accept)
+- AndrewVSutherland/alpoge-anon-claude / 03-EffectiveMordellProved (decline → accept)
+- AndrewVSutherland/alpoge-anon-claude / 03-EffectiveMordellSharpProvedA (decline → accept)
+- AndrewVSutherland/alpoge-anon-claude / 03-EffectiveRidoutProved (decline → accept)
+- AndrewVSutherland/alpoge-anon-claude / 03-ErdosSzemerediProved (decline → accept)
+- AndrewVSutherland/alpoge-anon-claude / 03-FueterPolyaExplicitProved (decline → accept)
+- AndrewVSutherland/alpoge-anon-claude / 03-HeightConjectureProved (decline → accept)
+- AndrewVSutherland/alpoge-anon-claude / 03-SkolemPositivityProved (decline → accept)
+- AndrewVSutherland/alpoge-anon-claude / 03-SkolemProblemProved (decline → accept)
+- AndrewVSutherland/alpoge-anon-claude / 03-UniformMordellCountSharpProvedC (decline → accept)
+- AndrewVSutherland/alpoge-anon-claude / 04-BombieriLangHeightsProvedA (decline → accept)
+- AndrewVSutherland/alpoge-anon-claude / 04-BombieriLangHypersurfaceProved (decline → accept)
+- AndrewVSutherland/alpoge-anon-claude / 04-SerreUniformityQuestionProvedWB (decline → accept)
+- AndrewVSutherland/alpoge-anon-claude / 04-UniformBombieriLangProved (decline → accept)
+- AndrewVSutherland/alpoge-anon-claude / 05-BombieriLangConjectureProvedA (decline → accept)
+- AndrewVSutherland/alpoge-anon-claude / 05-BombieriLangHeightsProvedC (decline → accept)
+- AndrewVSutherland/alpoge-anon-claude / 05-EffectiveFaltingsCosetsProved (decline → accept)
+- AndrewVSutherland/alpoge-anon-claude / 05-FueterPolyaConjectureProvedB (decline → accept)
+- AndrewVSutherland/alpoge-anon-claude / 05-SzpiroConjectureProvedA (decline → accept)
+- AndrewVSutherland/alpoge-anon-claude / 06-EffectiveMordellSharpProvedB (decline → accept)
+- AndrewVSutherland/alpoge-anon-claude / 06-SerreUniformityQuestionProvedWA (decline → accept)
+- AndrewVSutherland/alpoge-anon-claude / 06-VojtaConjectureProved (decline → accept)
+- AndrewVSutherland/alpoge-anon-claude / 07-FueterPolyaConjectureProvedA (decline → accept)
+- AndrewVSutherland/alpoge-anon-claude / 07-PolynomialValuesProvedA (decline → accept)
+- AndrewVSutherland/alpoge-anon-claude / 07-PolynomialValuesProvedB (decline → accept)
+- AndrewVSutherland/alpoge-anon-claude / 07-SerreUniformityQuestionProvedWD (decline → accept)
+- AndrewVSutherland/alpoge-anon-claude / 08-SerreUniformityQuestionProvedWC (decline → accept)
+- AndrewVSutherland/alpoge-anon-claude / 08-UniformMordellCountProved (decline → accept)
+- AndrewVSutherland/alpoge-anon-claude / 08-UniformMordellCountSharpProvedM (decline → accept)
+- AndrewVSutherland/alpoge-anon-claude / 09-BombieriLangHeightsProvedD (decline → accept)
+- AndrewVSutherland/alpoge-anon-claude / 10-SzpiroConjectureProvedB (decline → accept)
+- AndrewVSutherland/alpoge-anon-claude / 10-SzpiroConjectureSharpProvedQ (decline → accept)
+- AndrewVSutherland/alpoge-anon-claude / 11-AbcInequalityRationalsProved (decline → accept)
+- AndrewVSutherland/alpoge-anon-claude / 11-ClassGroupsAndFieldsProved (decline → accept)
+- AndrewVSutherland/alpoge-anon-claude / 11-EffectiveRothProved (decline → accept)
+- AndrewVSutherland/alpoge-anon-claude / 11-EffectiveSubspaceProved (decline → accept)
+- AndrewVSutherland/alpoge-anon-claude / 11-MordellPlaneCurvesProved (decline → accept)
+- AndrewVSutherland/alpoge-anon-claude / 12-FourTermEquationProvedA (decline → accept)
+- AndrewVSutherland/alpoge-anon-claude / 13-AbcInequalityFieldsProved (decline → accept)
+- AndrewVSutherland/alpoge-anon-claude / 13-AbcInequalityRelativeProvedA (decline → accept)
+
+</details>
 <!-- paired:end -->
 
 All eight Arena passes matched 162 accepts and 116 rejections. The table
@@ -1196,9 +1238,9 @@ that pushed compact GRH to 39.82 s, the corrected build took 22.70 s
 against the parent's 23.33 s (−2.73% [−8.03, +2.88]). Each short GRH
 interval uses two pairs.
 
-The first ten [Alpoge exports](evidence/graph-zen.csv) all passed on
-`2da6d19` in 113.89 s total (one pass). The parent reached its reduction
-limit on each, so they contribute to the overview only. Both Fermat
+**All 56 [Alpoge exports](evidence/graph-zen.csv) passed on `2da6d19`**
+in 623.59 s total (one pass). The parent reached its reduction limit on
+50 exports. The table compares the six that both finished. Both Fermat
 runs reached the 16 GiB managed limit after 1,042,834 declarations.
 
 **All ten formal-math exports passed on `2da6d19`.** The speed comparison

@@ -159,7 +159,8 @@ def coverage(groups, before, after, *, measured_only=False):
         lines.append(f"| {LABELS.get(repo, repo)} | {len(group)}/{len(inputs)} | "
                      f"{len(group) - len(excluded)} | {len(common)} | {seconds} | {change} |")
     if changes := verdict_changes(groups, before, after):
-        lines.extend(["", "**Changed outcomes**", "", *(f"- {case}" for case in changes)])
+        lines.extend(["", f"<details><summary>Changed outcomes ({len(changes)})</summary>", "",
+                      *(f"- {case}" for case in changes), "", "</details>"])
     return "\n".join(lines)
 
 

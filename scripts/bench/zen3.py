@@ -24,6 +24,7 @@ END = "<!-- zen3:end -->"
 FORK = math_cases.FORK
 OPENAI = f"[openai/math](https://github.com/openai/math/tree/{math_cases.REVISION}/lean)"
 FORMAL_LINK = f"[{FORMAL}](https://github.com/{FORMAL}/tree/{FORMAL_REVISION})"
+ALPOGE = "AndrewVSutherland/alpoge-anon-claude"
 TASKS = {"arena": "Arena", "ns": "Navier–Stokes", "grh": "GRH"}
 METRICS = (("seconds", 1, 1), ("instructions", 1e12, 3), ("peak", GIB, 2), ("median", GIB, 2))
 HEADINGS = "Wall time (s) | Instructions (T) | Peak RAM (GiB) | Median RAM (GiB)"
@@ -280,7 +281,8 @@ def comparisons_for(data, math):
 def project_rows(groups, revision):
     """Give the larger suites their own intervals once a complete pass exceeds 30 s."""
     remaining = {name: group for name, group in groups.items() if name not in TASKS}
-    for name, label in (("openai/math", OPENAI), (FORMAL, FORMAL_LINK)):
+    for name, label in (("openai/math", OPENAI), (FORMAL, FORMAL_LINK),
+                        (ALPOGE, f"[Alpoge](https://github.com/{ALPOGE})")):
         if name in remaining:
             result, runs = project_totals([remaining[name]], revision)
             if runs and mean(r["seconds"] for r in runs) > 30:
