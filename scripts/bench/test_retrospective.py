@@ -133,6 +133,10 @@ class RetrospectiveTests(unittest.TestCase):
     def test_search_keeps_the_control_and_proof(self):
         self.assertEqual([(r[3], r[4]) for r in matches(["1567B", "arena"])],
                          [("Arena thread1567", 2), ("Arena retest1567", 2)])
+        self.assertEqual([(r[3], r[4]) for r in matches(["1581B", "arena"])],
+                         [("Arena groups1581", 2), ("Arena confirm1581", 2)])
+        self.assertEqual([(r[3], r[4]) for r in matches(["1593B", "arena"])],
+                         [("Arena clean1593", 2), ("Arena hold1593", 2)])
         self.assertEqual({r[1] for r in matches(["1581", "std", "→1581"])}, {"combined", "primitive"})
         rows = list(matches(["1446", "std"]))
         self.assertEqual({(row[1], row[3].split()[-1]) for row in rows},

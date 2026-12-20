@@ -18,6 +18,7 @@ use super::defeq::Compared;
 use super::*;
 
 mod compare;
+mod directory;
 mod heap;
 mod program;
 mod reduce;

@@ -1,6 +1,99 @@
 # What would get Intel Arena under one minute?
 
-**The latest eight controls took 92.03 ± 2.24 seconds** on all 278 Intel
+**The optional value graph took 90.46 ± 5.32 s** in four fresh Intel runs.
+Even perfect use of all eight logical CPUs would take 80.32 ± 1.45 s
+at the measured CPU cost. Reaching a minute requires removing at least
+**162.53 ± 11.59 CPU-s** of work.
+
+## Can more instructions make checking cheaper?
+
+The [new directory](../../src/check/environment/kernel/dag/directory.rs)
+places eight full hashes and eight one-based IDs in one 64-byte group.
+An AVX2 build compares the hashes together. Other targets use a scalar
+loop. Each candidate still needs an exact match in the arena. Both
+layouts charge eight bytes per entry and grow at three quarters full.
+
+[Four pairs](evidence/lanes-arena.csv) compare the integrated change
+with single-slot probing in BA, AB, AB, BA order. The checker saved
+**26.14 ± 22.27 CPU-s** despite executing more instructions. Elapsed
+time changed by −2.19 ± 7.67 seconds. Wall time and memory remain
+inconclusive.
+
+| 278 exports | Control | Eight lanes | Paired change, % [95% CI] |
+| --- | ---: | ---: | ---: |
+| Elapsed (s) | 92.65 ± 9.47 | 90.46 ± 5.32 | −2.27 [−9.90, +6.00] |
+| CPU (s) | 668.68 ± 25.99 | 642.53 ± 11.59 | −3.89 [−6.99, −0.69] |
+| Instructions (billions) | 1,117.473 ± 0.004 | 1,118.807 ± 0.006 | +0.119 [+0.119, +0.120] |
+| L2 fills (billions) | 26.65 ± 0.52 | 25.70 ± 0.32 | −3.54 [−4.92, −2.15] |
+| Branch misses (billions) | 8.55 ± 0.03 | 7.39 ± 0.02 | −13.60 [−13.86, −13.33] |
+| Peak RSS (GiB) | 9.11 ± 0.18 | 9.08 ± 0.35 | −0.31 [−5.28, +4.91] |
+| Median RSS (GiB) | 5.94 ± 0.19 | 5.90 ± 0.15 | −0.67 [−2.90, +1.61] |
+
+* **Where did CPU time fall?** Task clock changed by −16.15 ± 18.82 CPU-s
+  on Mathlib and −10.49 ± 5.25 CPU-s across the other 277 exports. Subtract
+  Mathlib before taking paired differences. The table uses process CPU
+  time. Other host work changed by +10.13 ± 44.84 CPU-s and
+  total memory controller traffic by −85.01 ± 173.75 GiB.
+* **Why look past instructions?** Four [Std pairs](evidence/lanes-screens.csv)
+  used 4.57% less CPU [0.89%, 8.10%] with 0.436% more instructions
+  [0.432%, 0.439%]. The separate prototype saved 24.42 ± 6.56 CPU-s
+  across Arena in four pairs. Its elapsed change of −5.38%
+  [−10.79%, +0.36%] was inconclusive. On Std, [top-down measurements
+  of that prototype](evidence/lanes-topdown.csv) show that slots lost
+  to bad speculation fell by 3.18 ± 1.72 billion. Backend-bound slots
+  changed by +0.74 ± 3.15 billion. [Both event groups](PERFORMANCE-STUDIES.md#would-a-faster-instruction-cache-fix-a-frontend-bottleneck)
+  and memory traffic include the whole host. The experiment combines
+  grouping and vectorization. It cannot assign the savings to either
+  alone.
+
+All 16 [runs](evidence/lanes-arena.csv) used native O3, synthetic PGO,
+fat LTO, mimalloc and automatic teams on an i5-10210U. Three foreground
+slots and five background slots started a fresh checker per export. Intervals are
+nominal 95% Student intervals, with paired changes and log ratios for
+percentages. [RSS samples](evidence/lanes-memory.csv) distinguish the
+concurrent peak from each export's maximum. Search the two stages of
+each build with `python3 -B scripts/bench/retrospective.py --find arena 1593B`
+or use `1581B` for the prototype.
+
+Each run matched 162 acceptances, 116 rejections and the control's
+per-export work and managed memory charges. All three images passed
+2,044 differential tests. Keep the graph opt-in. Growing the index may
+reorder full hash collisions. A different number of unsuccessful edge
+comparisons can change the work charge near a limit. Zen 3 has yet to
+test this index.
+
+## What must move to reach a minute?
+
+Halving only Mathlib's work after its team starts would still leave
+**18.43 ± 8.93 CPU-s** to remove elsewhere and require starting the
+team **5.69 ± 2.40 s earlier**. The constraints overlap. Reproduce
+the projections from the four integrated runs with
+`python3 -B scripts/bench/retrospective.py --budget 2` and read row 1593.
+
+[Two separate Proofiler recordings](evidence/lanes-trace.csv) test a
+more generous assumption. Double the speed of **every proof worker**
+while keeping launches fixed. In the integrated trace, the suite's
+CPU requirement would fit in 46.90 s. Mathlib's team still needs at
+least 64.26 s from suite start, even with perfect balancing after
+launch. The prototype gives 46.29 s and 63.31 s. These are bounds from
+one trace per build, without error bars.
+
+Before its team started, the Mathlib reader ran for 36.11 s on the
+integrated build and was ready to run for 10.05 s. At least one proof worker
+ran during 10.02 s of that wait. Kefir occupied all eight logical
+CPUs during just 3.84 s of it. Overlap alone cannot tell us how much
+time a priority change could recover. [An earlier priority test](PERFORMANCE-RETROSPECTIVE.md#did-an-earlier-start-bring-the-last-finish-forward)
+brought dispatch forward but extended the tail.
+
+Next, follow a reduction through inference and comparison to remove
+repeat evaluation on different bindings. Independently measure repeated
+reader visits during scope checks. Compare both edits together and
+separately, keeping every source obligation. Measure the last launch
+and finish as well as total CPU time.
+
+## How far did the preceding graph have to go?
+
+The eight preceding controls took 92.03 ± 2.24 seconds on all 278 Intel
 Arena exports using the optional graph. These [fresh checks](evidence/graph-carry-arena.csv)
 leave **181.88 ± 3.63 CPU-seconds** to remove at perfect utilization.
 [Halving Mathlib's work after its team starts](PERFORMANCE-RETROSPECTIVE.md#could-mathlib-alone-get-us-to-a-minute)

@@ -18,11 +18,6 @@ pub(super) enum Probe {
 }
 
 impl NodeIndex {
-    #[cfg(feature = "value-dag")]
-    pub(super) fn replacement_bytes(&self) -> u64 {
-        2 * self.slots.len() as u64 * 8
-    }
-
     // The hash only selects probes. IDs are issued in insertion order and
     // every hit checks the complete key against its original graph node.
     #[inline]

@@ -1,6 +1,7 @@
 //! Graph-local structural identities. Only the immutable part of a row
 //! participates in interning. A source hit recovers a node, never a judgment.
 
+use super::directory::Directory;
 use super::*;
 
 struct Row {
@@ -28,7 +29,7 @@ pub(super) struct Heap {
     // Only entries strictly below next_local are active. Reuse the
     // high-water allocation across derive/equal returns and graph handoffs.
     pub(super) domains: Vec<Id>,
-    index: NodeIndex,
+    index: Directory,
     pub(super) contexts: Contexts,
     pub(super) code: Vec<u32>,
     pub(super) source: Exact,
@@ -37,7 +38,7 @@ pub(super) struct Heap {
 
 impl Stored {
     // Headroom for the next doubled directory when considering retention.
-    // The actual growth remains independently charged by NodeIndex / map_put.
+    // The actual growth remains independently charged by Directory / map_put.
     pub(in super::super) fn replacement(&self) -> u64 {
         let h = &self.h;
         let mut bytes =
@@ -54,7 +55,7 @@ impl Stored {
     }
 }
 
-// A single directory serves both stores. NodeIndex tests the whole hash
+// A single directory serves both stores. It tests the whole hash
 // before calling the candidate predicate. The high bit identifies the store.
 // Both use one-based entries because zero denotes a vacant bucket.
 const ENV: u32 = 1 << 31;
