@@ -1,9 +1,11 @@
 # What would get Intel Arena under one minute?
 
-**The current evaluator averaged 93.85 ± 3.61 s** on all 278 exports.
+**The current evaluator averaged 92.64 ± 2.57 s** across eight fresh runs
+of all 278 exports, four in the serial comparison and four as the
+control in the scheduling experiment below.
 At this service rate even perfect scheduling on eight logical CPUs needs
-81.49 ± 1.28 s. The checker would have to save at least
-**171.94 ± 10.22 CPU-s** to finish in a minute.
+81.57 ± 0.69 s. The checker would have to save at least
+**172.57 ± 5.52 CPU-s** to finish in a minute.
 
 ## What changed when the value graph became the default?
 
@@ -55,9 +57,9 @@ export with `--proof-threads=1`. The cases are `forced_controls.py 16`,
 include perf startup.
 
 **Mathlib finished last in every pass of the current build.** We estimate
-that Mathlib reached ten threads at 48.93 ± 3.29 s. Even if its
+that Mathlib reached ten threads at 48.09 ± 1.59 s. Even if its
 remaining work halved and ran perfectly across all eight threads,
-its finish would be 66.87 ± 3.21 s.
+its finish would be 66.07 ± 1.60 s.
 In a separate [Proofiler trace](evidence/evaluator-trace.csv), Mathlib
 workers used 34.9–37.2 CPU-s each. Before the team started, 29.68 of
 40.91 CPU-s of missing runnable work had already accrued across the
@@ -89,8 +91,30 @@ with the last recorded check handled 195 and 202 such checks, totaling
 4.41 and 4.64 s. The longest took 197 and 193 ms. Both runs matched
 the release verdict and resource charges. The threshold hides shorter
 checks, so finish rank refers to the last recorded check on each
-worker. These observations suggest spreading related checks across
-workers and measuring the cost in cache misses and memory.
+worker.
+
+### Does spreading a family of checks across workers help?
+
+We tried block-cyclic scheduling in the namespace planner. For `n`
+workers we split the estimated work into `n²` blocks and assigned
+block `i` to worker `i % n`. A family spanning one worker's share of
+the weight could then reach every worker. We kept source order within
+each worker and left the memory-constrained range planner alone.
+
+On the 3SUM end statement, the gap between the last two workers
+shrank from 1.55 to 0.03 s in [separate traces](evidence/stripes-trace.csv).
+In [four pairs](evidence/stripes-local.csv) elapsed time fell from
+9.23 to 7.20 s (−22.06% [−33.83, −8.19]). CPU time rose 29.48%
+[21.74, 37.72], L2 fills rose 13.15% [8.45, 18.04] and peak RSS rose
+29.66% [24.74, 34.77]. Four other formal-math controls ran two
+pairs each. All five cases used more instructions and managed memory.
+
+In [four full Arena pairs](evidence/evaluator-arena.csv) (`cyclic1660`),
+the same change took 91.43 ± 5.73 → 93.36 ± 4.53 s (+2.13% [−1.44, 5.83]).
+Instructions rose 0.665% [0.664, 0.666] and peak RSS changed by
++2.84% [−0.40, 6.18]. All 278 verdicts matched in each pass.
+We kept the existing planner. The faster 3SUM finish cost extra work
+and memory, and we measured no clear gain on the full suite.
 
 ## What did the binder loop buy?
 

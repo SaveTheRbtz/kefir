@@ -126,3 +126,4 @@ experiment,axis,change
 1610,combined,Combine exact sparse universe coverage with constant value reuse
 1652,combined,Replace optional closure evaluation with the worker value graph
 1658,combined,Check scoped serial proofs with a bounded value graph and reduce quotient eliminators first
+1660,schedule,Distribute weighted namespace blocks cyclically among lanes
