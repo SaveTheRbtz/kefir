@@ -1,11 +1,96 @@
 # What would get Intel Arena under one minute?
 
-**The value graph checked all 278 exports in 87.85 ± 1.74 seconds**
-on Intel. The [binder loop](#what-did-the-binder-loop-buy) helps deeply
-nested binders. Its full-suite time change remains uncertain. At 636.73 ± 5.28
-CPU-s, even perfect use of eight logical CPUs takes 79.59 ± 0.66 s.
-Reaching one minute requires cutting at least **156.73 ± 5.28 CPU-s**,
-or **24.61% ± 0.62 percentage points**, at this service rate.
+**The current evaluator averaged 93.85 ± 3.61 s** on all 278 exports.
+At this service rate even perfect scheduling on eight logical CPUs needs
+81.49 ± 1.28 s. The checker would have to save at least
+**171.94 ± 10.22 CPU-s** to finish in a minute.
+
+## What changed when the value graph became the default?
+
+We compared two changes separately on the same Intel host. First,
+`49e0c2a` replaced the optional closure evaluator and enabled the graph
+for proof workers. The control was the old default build at `1de722d`.
+Then `e392267` enabled bounded graph evaluation for serial proofs
+and fixed a quotient comparison. Each experiment ran four
+[paired passes](evidence/evaluator-arena.csv) in BA, AB, AB, BA order.
+A is the control and B is the candidate. Both experiments used the same
+`49e0c2a` binary.
+Background CPU load varied. Compare within each pair.
+
+| Metric | Worker graph | Paired change | Serial graph and quotient fix | Paired change |
+| --- | ---: | ---: | ---: | ---: |
+| Elapsed (s) | 125.04 ± 19.81 → 96.98 ± 20.11 | −22.63% [−29.35, −15.27] | 94.04 ± 0.64 → 93.85 ± 3.61 | −0.22% [−3.43, 3.09] |
+| CPU (s) | 882.02 ± 27.05 → 656.72 ± 41.75 | −25.58% [−28.50, −22.53] | 650.23 ± 5.36 → 651.94 ± 10.22 | 0.26% [−1.50, 2.05] |
+| Instructions (billions) | 1400.219 ± 0.008 → 1115.233 ± 0.010 | −20.353% [−20.354, −20.352] | 1115.230 ± 0.010 → 1121.424 ± 0.002 | 0.555% [0.554, 0.556] |
+| L2 fills (billions) | 45.37 ± 0.50 → 25.81 ± 0.91 | −43.13% [−44.74, −41.47] | 26.02 ± 0.10 → 26.15 ± 0.22 | 0.48% [−0.22, 1.19] |
+| Host DRAM traffic (GiB) | 1361.2 ± 290.1 → 1069.5 ± 276.8 | −21.66% [−29.16, −13.37] | 1025.1 ± 12.5 → 1018.8 ± 45.1 | −0.64% [−4.18, 3.04] |
+| Peak RSS (GiB) | 9.28 ± 0.56 → 9.34 ± 0.51 | 0.65% [−7.03, 8.97] | 8.80 ± 0.14 → 9.10 ± 0.72 | 3.30% [−5.26, 12.64] |
+| Median RSS (GiB) | 4.88 ± 0.03 → 5.95 ± 0.19 | 21.88% [18.45, 25.40] | 5.80 ± 0.09 → 5.84 ± 0.16 | 0.69% [−2.40, 3.88] |
+
+Values are means ± 95% Student intervals. Changes use paired log ratios
+with 95% intervals. These are optimized native O3 builds with synthetic
+PGO, fat LTO and mimalloc. All runs matched 162 accepts and 116 rejects.
+RSS sums the resident sizes of concurrent checkers. Memory controller
+traffic includes other processes. Find each comparison with
+`python3 -B scripts/bench/retrospective.py --find 1652B arena` or
+`--find 1658B arena`.
+
+**The worker graph accounts for the speedup.** In the first experiment,
+Std fell from 16.12 ± 1.95 to 6.74 ± 0.74 s. Its managed peak dropped
+from 2.49 to 1.80 GiB, while Mathlib's rose from 5.13 to 5.85 GiB.
+The [Windows measurements](README.md#paired-branch-measurements) compare
+the combined change with a separate working revision.
+
+**Failed speculation still costs time.** An unbounded serial attempt
+could use up the work needed to finish a valid proof. The serial reader
+now stops the attempt after the existing argument budget. A miss pays
+for that work and checks the original proof. In eight [serial control
+pairs](evidence/evaluator-serial.csv) the forced iterator at depth 16
+took 11.78% [11.77, 11.79] more instructions and had the same managed
+peak of 2,883,110 bytes.
+
+Run each script with an output path after its arguments, then check the
+export with `--proof-threads=1`. The cases are `forced_controls.py 16`,
+`unused_index.py 16` and `beta_controls.py 512 1`. Local wall times
+include perf startup.
+
+**Mathlib finished last in every pass of the current build.** We estimate
+that Mathlib reached ten threads at 48.93 ± 3.29 s. Even if its
+remaining work halved and ran perfectly across all eight threads,
+its finish would be 66.87 ± 3.21 s.
+In a separate [Proofiler trace](evidence/evaluator-trace.csv), Mathlib
+workers used 34.9–37.2 CPU-s each. Before the team started, 29.68 of
+40.91 CPU-s of missing runnable work had already accrued across the
+suite. The reader spent 38.58 s running and 7.53 s runnable but waiting
+for a CPU. Samples attributed about 197 CPU-s across all workers to
+`eval_new`, including inlined operations. This one trace locates work.
+It cannot predict the gain from removing a lookup.
+
+### How can a proof take longer with less CPU work?
+
+On Anthropic's 3SUM end statement the Windows checker ran slower despite
+retiring fewer instructions. We replayed the same export on Intel in
+single-pass mode, comparing `1de722d` with `e392267`. The Windows control
+was `17db52a`. Both Intel builds agreed with the Windows verdict,
+declarations and assumed axioms. In [four Intel pairs](evidence/evaluator-3sum.csv),
+elapsed time **rose 9.23% [2.51, 16.38]**, while CPU time **fell 11.07%
+[6.17, 15.72]**. Intel instructions rose 2.173% [2.171, 2.176] and L2 fills
+fell 26.22% [23.23, 29.10]. Process peak RSS changed by −0.33% [−7.34, 7.20].
+
+In [one separate trace per build](evidence/evaluator-3sum-trace.csv),
+the reader started eight workers after 1.29 and 1.34 s. The last
+worker used 6.79 and 7.70 CPU-s respectively. The time from the
+second-to-last worker's finish to the last rose from 0.86 to 1.54 s.
+No worker showed a synchronization wait.
+
+In [two additional diagnostic runs](evidence/evaluator-3sum-attempts.csv)
+we recorded declaration checks lasting at least 10 ms. The worker
+with the last recorded check handled 195 and 202 such checks, totaling
+4.41 and 4.64 s. The longest took 197 and 193 ms. Both runs matched
+the release verdict and resource charges. The threshold hides shorter
+checks, so finish rank refers to the last recorded check on each
+worker. These observations suggest spreading related checks across
+workers and measuring the cost in cache misses and memory.
 
 ## What did the binder loop buy?
 

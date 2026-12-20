@@ -124,3 +124,5 @@ experiment,axis,change
 1531,codegen,Inline operand reads and application construction in the wider compiler
 1567,demand,Pass registers directly between compiled reductions
 1610,combined,Combine exact sparse universe coverage with constant value reuse
+1652,combined,Replace optional closure evaluation with the worker value graph
+1658,combined,Check scoped serial proofs with a bounded value graph and reduce quotient eliminators first
