@@ -204,6 +204,24 @@ impl Dag<'_, '_, '_, '_> {
         };
         self.apps_from(result, extra)
     }
+    // Only a literal λ pred ih => body with an exact read mask can
+    // certify non-use. Keep both real arguments and the usual beta rule.
+    fn ignores_induction(&mut self, minor: Id) -> R<bool> {
+        let Node::Lam(_, first) = self.node(minor) else {
+            return Ok(false);
+        };
+        let inner = self.k.exprs.get(first.body, self.k.b)?;
+        let Some((_, body)) = inner.lambda_operands(self.k.exprs, self.k.b)? else {
+            return Ok(false);
+        };
+        Ok(self
+            .k
+            .exprs
+            .get(body, self.k.b)?
+            .plain_binding_mask()
+            .is_some_and(|reads| reads & 1 == 0))
+    }
+
     fn eliminate(&mut self, h: Id, ci: u32, li: u32, args: Args) -> R<Option<Id>> {
         if li == 0
             && args.len == 2
@@ -255,11 +273,11 @@ impl Dag<'_, '_, '_, '_> {
                         if rule.num_fields != 1 || input.self_field.map(|f| f.get()) != Some(1) {
                             return no();
                         }
-                        // Expanding a compact numeral can make a linear
-                        // number of recursive calls in its value. Keep this
-                        // speculative path within one machine word of unary
-                        // constructors. Larger cases use ordinary reduction.
-                        if x >= u64::BITS as u64 {
+                        // The successor branch of Nat.casesOn ignores the
+                        // recursive result. In that case even a large numeral
+                        // takes one iota step. Otherwise keep speculative unary
+                        // expansion bounded by the width of the compact value.
+                        if x >= u64::BITS as u64 && !self.ignores_induction(m)? {
                             return no();
                         }
                         let pred = self.small(x - 1)?;
@@ -607,11 +625,21 @@ fn nat_rec_preserves_function_valued_ih_and_extra_argument() {
 {"ie":149,"app":{"fn":26,"arg":148}}
 {"thm":{"all":[43],"levelParams":[],"name":43,"type":149,"value":PROOF}}
 "#;
-    // 9 is low and 5 is high. Proofs 133 and 134 establish the property
-    // at low and high respectively. Check both outcomes at each parity.
-    for (major, flag, answer) in [(0, 9, 133), (1, 9, 134), (2, 5, 134), (3, 5, 133)] {
+    // A constant successor branch ignores ih and returns the identity on
+    // Switch (137). Check it beyond the unary limit, including at u64::MAX.
+    // The other branch really recurses. 9 is low and 5 is high, and proofs
+    // 133 and 134 establish the property at low and high respectively.
+    let ignores_ih = SUFFIX.replace(r#""body":140"#, r#""body":137"#);
+    for (major, flag, answer, branch) in [
+        (0, 9, 133, SUFFIX),
+        (1, 9, 134, SUFFIX),
+        (2, 5, 134, SUFFIX),
+        (3, 5, 133, SUFFIX),
+        (64, 5, 134, &ignores_ih),
+        (u64::MAX, 9, 133, &ignores_ih),
+    ] {
         for proof in [133, 134] {
-            let rows = SUFFIX
+            let rows = branch
                 .replace("MAJOR", &major.to_string())
                 .replace("FLAG", &flag.to_string())
                 .replace("PROOF", &proof.to_string());
