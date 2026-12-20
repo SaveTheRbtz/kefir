@@ -111,6 +111,7 @@ Run `python3 -B scripts/bench/retrospective.py` with one option at a time.
 | Option | Question |
 | --- | --- |
 | `--find universe coverage` | [Which implementations and controls have we tried?](PERFORMANCE-RETROSPECTIVE.md#how-to-find-an-earlier-attempt) |
+| `--cross` | [Did the reader and the constant cache save work together?](PERFORMANCE-TARGET.md#did-the-reader-and-the-constant-cache-save-work-together) |
 | `--budget 2` | [Would doubling Mathlib worker speed suffice at observed launch times?](PERFORMANCE-RETROSPECTIVE.md#could-mathlib-alone-get-us-to-a-minute) |
 | `--builds` | [Which early results survived the optimized build?](PERFORMANCE-RETROSPECTIVE.md#does-the-build-change-the-answer) |
 | `--transfer std cslib` | [Did savings on these inputs reach the rest of Arena?](PERFORMANCE-RETROSPECTIVE.md#which-savings-reached-arena) |

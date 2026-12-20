@@ -85,11 +85,84 @@ CPUs during just 3.84 s of it. Overlap alone cannot tell us how much
 time a priority change could recover. [An earlier priority test](PERFORMANCE-RETROSPECTIVE.md#did-an-earlier-start-bring-the-last-finish-forward)
 brought dispatch forward but extended the tail.
 
-Next, follow a reduction through inference and comparison to remove
-repeat evaluation on different bindings. Independently measure repeated
-reader visits during scope checks. Compare both edits together and
-separately, keeping every source obligation. Measure the last launch
-and finish as well as total CPU time.
+## Did the reader and the constant cache save work together?
+
+**They saved 11.58 ± 0.07 billion instructions but finished 0.21 ± 0.11 s
+later.** Keep the current implementation. The same eight-lane control
+as above took **85.71 ± 3.44 s** and **636.17 ± 33.34 CPU-s** in two new
+runs. Even at full occupancy that leaves 156.17 ± 33.34 CPU-s to remove.
+
+The reader (B) represented sparse sets of universe parameters with a
+bounded dictionary, keeping two bytes per expression. The evaluator
+(C) reused a constant under different substitutions when its name and
+ordered actual levels matched. On CSLib this found [5,332,819 matches
+in 14,077,915 probes](evidence/cross-counts.csv). D combined both edits.
+Each change is relative to the unchanged control A in the same block.
+
+| [Full Arena](evidence/cross-arena.csv) | Instructions (billions) | CPU (s) | Elapsed (s) | Peak RSS (GiB) |
+| --- | ---: | ---: | ---: | ---: |
+| Reader | −5.861 ± 0.038 | +1.851 ± 75.388 | +2.345 ± 19.062 | −0.021 ± 0.642 |
+| Constant cache | −5.729 ± 0.015 | −2.608 ± 33.239 | +1.927 ± 1.118 | +0.125 ± 0.845 |
+| Both | −11.582 ± 0.074 | −4.416 ± 30.305 | +0.211 ± 0.114 | −0.127 ± 2.015 |
+
+**What added up?** Compute `(D − C) − (B − A)` inside each block with
+`python3 -B scripts/bench/retrospective.py --cross`. The interaction was
++0.007 ± 0.021 billion instructions and −4.06 ± 18.06 s elapsed. The
+instruction savings nearly added up. A time interaction remains uncertain.
+For both changes together, L2 fills moved by −0.011 ± 1.472 billion,
+whole-host memory traffic by +6.3 ± 30.8 GiB and other CPU work by
++6.72 ± 11.24 s. These observations cannot identify what offset the
+saved instructions.
+
+**Where did the time go?** Mathlib finished last in all eight runs.
+With both edits it reached ten process threads 1.35 ± 1.87 s earlier
+and took 1.56 ± 1.99 s longer from there to completion. The widest sampling
+bracket was 105 ms. Moving the estimated start of the team also changes
+the length of its remaining work. Measure uncertainty at the finish directly.
+
+Orders were ACDB and BDCA with the same Intel build recipe and automatic
+teams. Every image passed 2,044 differential cases and matched all 278
+verdicts. Against A the combined image changed work charges on 17 exports
+and managed peak charges on 42. The differences repeated exactly. These
+nominal 95% Student intervals have only one degree of freedom. The narrow
+elapsed interval measures agreement within this reversal. It gives
+little information about future builds or competing workloads.
+
+**Would redistributing work help?** In a separate [Proofiler recording](evidence/cross-trace.csv)
+of D, Mathlib's eight workers ran for 34.41 to 36.26 CPU-s each. They
+spent 56.72 thread-seconds ready for a CPU and 0.052 waiting for
+synchronization. The machine lacked enough runnable work for about
+36.53 CPU-s across the whole check, including 29.65 before that team
+started. The Mathlib reader itself spent 34.64 s running and 9.52 s
+ready. Moving already available jobs between workers cannot fill the
+early gap. Doubling every worker's speed at the recorded launch times
+would still put the earliest Mathlib finish at 61.99 s. This is a bound
+from one trace. One uncertain exit window spans less than 8 ms.
+
+### Did evaluating substitutions backwards help?
+
+Only against a version that paid for matching anyway. When a known result
+was available, the evaluator walked the substitution backwards against
+its ordered edges. It could skip construction on an exact match. All
+original premises still had to pass. On Std, [two O2 pairs](evidence/cross-screens.csv)
+saved 0.900% [0.897%, 0.903%] of instructions relative to matching and
+building anyway. Against the original evaluator, instructions rose
+0.186% [0.162%, 0.210%].
+
+Follow the next consumer in the [separate CSLib diagnostic](evidence/cross-counts.csv).
+The checker made 4,650,486 matches and eliminated 5,519,132 successful
+structural lookups but only 1,066 insertions. Compiling whole open expressions on repeated use
+instead removed 3,429,357 source misses but added 4,143,380 successful
+structural lookups and 11 ordinary replays. These are net changes from
+one run per version, without timing estimates. Target work that becomes
+unnecessary all the way through verification.
+
+The [50 short checks](evidence/cross-screens.csv) also tested reading
+sibling arguments early and storing the length of consecutive bindings
+in the parent link. Replacing the lexical display with those links cost
+2.03% CPU [1.16%, 2.91%] on Std. Keeping the display for long walks
+changed CPU by +0.73% [−0.68%, +2.16%]. Treat all these O2 comparisons
+as exploratory. Each uses two reversed blocks and paired log ratios.
 
 ## How far did the preceding graph have to go?
 

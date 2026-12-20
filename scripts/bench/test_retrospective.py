@@ -1,6 +1,6 @@
 import unittest
 
-from retrospective import (PROOFS, at_control_rate, balance, build_transfer, complete_review, deadline,
+from retrospective import (PROOFS, at_control_rate, balance, build_transfer, complete_review, crossed_blocks, deadline,
                            evidence, experiments, followup_pairs, followups, matches, repeat_error,
                            repeated_changes, review, transfer, within_arm_drift)
 
@@ -131,6 +131,8 @@ class RetrospectiveTests(unittest.TestCase):
             build_transfer(rows + quick, "ins")
 
     def test_search_keeps_the_control_and_proof(self):
+        self.assertEqual([(r[3], r[4]) for r in matches(["1610D", "arena"])],
+                         [("Arena independent1610", 2)])
         self.assertEqual([(r[3], r[4]) for r in matches(["1567B", "arena"])],
                          [("Arena thread1567", 2), ("Arena retest1567", 2)])
         self.assertEqual([(r[3], r[4]) for r in matches(["1581B", "arena"])],
@@ -157,6 +159,17 @@ class RetrospectiveTests(unittest.TestCase):
         self.assertEqual(shared, list(matches(["857", "screen"])))
         self.assertEqual(len(shared), 2)
         self.assertIn("invalid accounting", next(matches(["1210B", "Arena"]))[2])
+
+    def test_cross_uses_treatment_order_and_keeps_the_same_four_images(self):
+        rows = [dict(group="g", experiment=k, block=i, arm=k, order=order, build=k)
+                for i, order in enumerate(("ACDB", "BDCA")) for k in order]
+        blocks = crossed_blocks(rows)
+        self.assertEqual([[r["arm"] for r in b] for b in blocks], [list("ABCD")] * 2)
+        for bad in (rows[:4], rows[:-1], rows + [rows[0]],
+                    rows[:-1] + [dict(rows[-1], build="X")],
+                    rows[:-1] + [dict(rows[-1], build="B")]):
+            with self.assertRaises(ValueError):
+                crossed_blocks(bad)
 
     def test_followups_need_complete_blocks_and_matching_images(self):
         rows = [dict(group="set", block=str(i), order=order, arm=arm, build=arm,

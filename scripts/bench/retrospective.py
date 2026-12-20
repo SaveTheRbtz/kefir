@@ -8,13 +8,13 @@ from math import ceil, expm1, fsum, isclose, isfinite, log
 from pathlib import Path
 from statistics import fmean, median
 
-from variation import estimate, sample, summarize_change, target_margin
+from variation import crossed_estimate, estimate, sample, summarize_change, target_margin
 
 SHARES = (0.01, 0.05, 0.1)
 PROOFS = ("std", "cslib", "mathlib", "euler", "leche", "cedar")
 SCREENS = ("retrospective-recheck", "consumer-demand-std", "decision-screens", "substitution-screens",
            "lookup-screens", "operand-screens", "graph-carry-screens", "replication-screens",
-           "lanes-screens")
+           "lanes-screens", "cross-screens")
 # These suites all measured the same transition to ten Mathlib process threads.
 TEAM_RUNS = ("substitution-arena", "lookup-arena", "operand-arena", "graph-carry-arena")
 
@@ -188,8 +188,7 @@ def show_repeats():
                   f'{r["p90"]:.5f}', r["groups"], f'{r["difference"]:+.3f} ± {r["half95"]:.3f}', sep=" | ")
 
 
-def followup_pairs(rows):
-    """Keep each control with its block and pool only identical image pairs."""
+def complete_blocks(rows):
     blocks = defaultdict(dict)
     for row in rows:
         block = (row["group"], row["block"])
@@ -198,12 +197,18 @@ def followup_pairs(rows):
             raise ValueError(f"duplicate observation in {block} {arm}")
         blocks[block][arm] = row
 
-    pairs = defaultdict(list)
-    images = {}
     for key, block in blocks.items():
         if ("A" not in block or len(block) < 2 or sorted(block["A"]["order"]) != sorted(block)
                 or any(r["order"] != block["A"]["order"] for r in block.values())):
             raise ValueError(f"incomplete block {key}")
+        yield key, block
+
+
+def followup_pairs(rows):
+    """Keep each control with its block and pool only identical image pairs."""
+    pairs = defaultdict(list)
+    images = {}
+    for key, block in complete_blocks(rows):
         control = block["A"]
         for arm, row in block.items():
             if arm == "A":
@@ -221,6 +226,42 @@ def followup_pairs(rows):
     if any(len(p) < 2 for p in pairs.values()):
         raise ValueError("a comparison needs at least two pairs")
     return dict(pairs)
+
+
+def crossed_blocks(rows):
+    """A is the control, B and C the separate edits, D their combination."""
+    blocks = []
+    images = set()
+    for (group, _), block in complete_blocks(rows):
+        if sorted(block) != list("ABCD"):
+            raise ValueError("expected four arms")
+        ordered = [block[k] for k in "ABCD"]
+        if len({r["build"] for r in ordered}) != 4:
+            raise ValueError("expected four distinct images")
+        images.add((group, tuple((r["experiment"], r["build"]) for r in ordered)))
+        blocks.append(ordered)
+    if len(images) != 1 or len(blocks) < 2:
+        raise ValueError("need repeated blocks of the same four images")
+    return blocks
+
+
+def show_cross():
+    blocks = crossed_blocks(evidence("cross-arena"))
+    print(" | ".join(f'{r["arm"]} {r["experiment"]}' for r in blocks[0]))
+    print("Metric | B−A | C−A | D−A | D−B−C+A (mean ± 95% CI)")
+    for field, scale in (("wall_s", 1), ("cpu_s", 1), ("other_s", 1),
+                         ("mathlib_before_s", 1), ("mathlib_pre_s", 1), ("mathlib_finish_s", 1),
+                         ("ins", 1e9), ("fills", 1e9), ("branch_misses", 1e9),
+                         ("peak_kib", 2**20), ("median_kib", 2**20)):
+        values = [[float(r[field]) / scale for r in block] for block in blocks]
+        cells = []
+        for i in (1, 2, 3):
+            mean, _, ci = sample([row[i] - row[0] for row in values])
+            cells.append(f"{mean:+.3f} ± {ci[1] - mean:.3f}")
+        effect = crossed_estimate(values)["interaction"]
+        cells.append(f'{effect["mean"]:+.3f} ± {effect["mean_ci95"][1] - effect["mean"]:.3f}')
+        unit = " (billions)" if scale == 1e9 else ""
+        print(field.replace("_kib", " (GiB)") + unit, *cells, sep=" | ")
 
 
 def followups():
@@ -263,7 +304,7 @@ def show_deadlines(factor):
     print("Archive | Trial | Runs | Excess CPU-s | Launch too late (s) | Lower bound (s)")
     # Later replications use the same team boundary. Keep them out of
     # the original review when evaluating its predictions.
-    for source in (*TEAM_RUNS, "lanes-arena"):
+    for source in (*TEAM_RUNS, "lanes-arena", "cross-arena"):
         trials = defaultdict(list)
         for row in evidence(source):
             trials[row["experiment"], row["build"]].append(deadline(
@@ -283,7 +324,7 @@ def measured_comparisons():
             yield name, "Arena", pairs
 
     # Check that both stages used the same binaries before splitting.
-    fresh = (r for source in ("replication-arena", "lanes-arena") for r in evidence(source))
+    fresh = (r for source in ("replication-arena", "lanes-arena", "cross-arena") for r in evidence(source))
     for name, pairs in followup_pairs(fresh).items():
         stages = defaultdict(list)
         for a, b in pairs:
@@ -557,7 +598,11 @@ def main():
     mode.add_argument("--budget", type=float, metavar="SPEEDUP",
                       help="test a Mathlib speedup against CPU and launch constraints")
     mode.add_argument("--find", nargs="+", help="match all terms in named Arena comparisons and smaller tests")
+    mode.add_argument("--cross", action="store_true", help="compare the reader and constant cache alone and together")
     args = parser.parse_args()
+    if args.cross:
+        show_cross()
+        return
     if args.repeatability:
         show_repeats()
         return
