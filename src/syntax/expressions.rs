@@ -1741,9 +1741,7 @@ impl Expressions {
             fields,
             reads,
         } = facts;
-        if crate::resource::traced!("expressions.limit", (depth, STRUCTURE_DEPTH), {
-            depth > STRUCTURE_DEPTH
-        }) {
+        if depth > STRUCTURE_DEPTH {
             return Err(ResourceError::StructureDepth.into());
         }
         let slot = if EXPORT {
@@ -1752,9 +1750,7 @@ impl Expressions {
                 .ok_or(ResourceError::Invariant)?
                 .next_internal()
         } else {
-            crate::resource::traced!("expressions.slot_limit", self.nodes.len(), {
-                u32::try_from(self.nodes.len()).map_err(|_| ResourceError::Storage)
-            })?
+            u32::try_from(self.nodes.len()).map_err(|_| ResourceError::Storage)?
         };
         let plan = self.plan_node::<EXPORT>(
             RawExpression {
@@ -1784,14 +1780,10 @@ impl Expressions {
         let child = self.summary(wrapped, budget)?;
         self.note_edge(wrapped, child, APP_ARGUMENT);
         let depth = child.depth().checked_add(1).ok_or(ResourceError::Counter)?;
-        if crate::resource::traced!("expressions.limit", (depth, STRUCTURE_DEPTH), {
-            depth > STRUCTURE_DEPTH
-        }) {
+        if depth > STRUCTURE_DEPTH {
             return Err(ResourceError::StructureDepth.into());
         }
-        let slot = crate::resource::traced!("expressions.slot_limit", self.nodes.len(), {
-            u32::try_from(self.nodes.len()).map_err(|_| ResourceError::Storage)
-        })?;
+        let slot = u32::try_from(self.nodes.len()).map_err(|_| ResourceError::Storage)?;
         let plan = self.plan_node::<false>(
             RawExpression {
                 descriptor: Descriptor::new(

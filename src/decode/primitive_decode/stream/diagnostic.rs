@@ -45,13 +45,6 @@ impl InputFindings {
     pub(crate) fn contains(self, finding: InputFinding) -> bool {
         self.0 & (1 << finding as u8) != 0
     }
-    #[allow(
-        dead_code,
-        reason = "Retained for component regressions and explicit internal inspection"
-    )]
-    pub(crate) fn is_empty(self) -> bool {
-        self.0 == 0
-    }
 }
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<InputFindings>() == 1);

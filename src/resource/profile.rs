@@ -25,12 +25,6 @@ pub(crate) const TERMINAL_WORK: u64 = 16777216;
 pub(crate) const WORK_CHARGED: u64 = 281474976710656;
 pub(crate) const WORKLIST_FRAMES: usize = 1048576;
 
-// Ignored-test profile and build-time manifest inputs only. Production ENTRIES
-// and every production limit remain unchanged; no runtime selector is shipped.
-pub(crate) const BATCH_TEST_WORK: u64 = 2_000_000;
-pub(crate) const BATCH_TEST_STORAGE: u64 = 16 * 1024 * 1024;
-pub(crate) const BATCH_TEST_REDUCTION: u32 = 256;
-
 pub(crate) const ENTRIES: [(&str, u64); 23] = [
     ("cache_bytes_per_session", CACHE_BYTES_PER_SESSION),
     ("charging_revision", CHARGING_REVISION),

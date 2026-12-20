@@ -242,7 +242,7 @@ pub(crate) fn check_with_axiom_policy<R: Read>(
                 }),
                 Item::Inductive(_) => Some(DeclarationKind::Inductive),
                 Item::Quotient(_) => Some(DeclarationKind::Quotient),
-                Item::Syntax(_) => None,
+                Item::Syntax => None,
             };
             if let Some(declaration_kind) = declaration_kind {
                 attempted = attempted
@@ -264,7 +264,7 @@ pub(crate) fn check_with_axiom_policy<R: Read>(
                     Item::Quotient(request) => {
                         state.check_quotient(&request, attempted, decoder, budget)?
                     }
-                    Item::Syntax(_) => return Err(ResourceError::Invariant.failure_report()),
+                    Item::Syntax => return Err(ResourceError::Invariant.failure_report()),
                 };
                 if admission != Admission::Installed {
                     rejection = Some(Rejection {
@@ -440,7 +440,7 @@ pub(in crate::check::environment) fn with_theorem_fixture<T>(
     let mut verdict = None;
     while verdict.is_none() {
         let next = stream.next_ignoring_syntax(&mut b, |item, decoder, b| {
-            if matches!(item, Item::Syntax(_)) {
+            if matches!(item, Item::Syntax) {
                 return Ok(());
             }
             ordinal += 1;

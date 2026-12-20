@@ -210,7 +210,7 @@ impl Working<'_> {
         incoming: ReductionPath,
         scope: Scope<'_>,
         environment: &Environment,
-    ) -> Result<(LevelId, ReductionPath, ExprId), Stop> {
+    ) -> Result<(LevelId, ReductionPath), Stop> {
         if let Some(error) = self.owned_cleanup {
             return Err(error.into());
         }
@@ -219,13 +219,11 @@ impl Working<'_> {
         }
         if let Some(level) = self.try_formation_sort(root, scope, environment)? {
             // No materialized inferred type exists on this positive route.
-            return Ok((level, incoming, root));
+            return Ok((level, incoming));
         }
         let inferred = self.infer_at(root, incoming, scope, environment)?;
         self.owned_failure = Some(Stop::Resource(ResourceError::Invariant));
-        let result = self
-            .sort_level(inferred, &scope, environment)
-            .map(|(level, path)| (level, path, inferred.ty));
+        let result = self.sort_level(inferred, &scope, environment);
         self.owned_failure = result.as_ref().err().copied();
         result
     }
@@ -393,8 +391,7 @@ impl Working<'_> {
         let name_end = self.names.len();
         let local_entries = self.context.entry_count();
         let local_depth = self.context.depth();
-        let (level, path, _retirement_witness) =
-            self.checked_sort(root, incoming, scope, environment)?;
+        let (level, path) = self.checked_sort(root, incoming, scope, environment)?;
         self.owned_failure = Some(Stop::Resource(ResourceError::Invariant));
         let result = (|| {
             // Test the sort of the declared type, not the type

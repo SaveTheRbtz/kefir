@@ -35,10 +35,14 @@ impl Terminal {
             remaining: profile::TERMINAL_WORK,
         }
     }
+
+    fn charge(self, amount: u64) -> Result<(), Error> {
+        self.remaining.checked_sub(amount).ok_or(Error::Output)?;
+        Ok(())
+    }
 }
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Error {
-    IdentityMissing,
     InvalidEnvelope,
     Output,
 }
@@ -105,7 +109,7 @@ pub(crate) struct Envelope<'a> {
     pub failure: FailureReport,
     /// The owner must establish exact executable/procedure/profile association.
     /// Well-formed digest bytes alone do not establish that invariant.
-    pub identities: Option<Identities>,
+    pub identities: Identities,
     pub frozen: Frozen,
     pub detail: Detail,
     /// Required whenever a kind/policy decline identifies a declaration, even
@@ -120,20 +124,8 @@ pub(crate) struct Envelope<'a> {
 pub(crate) struct Prepared<'a> {
     bytes: &'a [u8],
     exit: u8,
-    #[allow(
-        dead_code,
-        reason = "Retained for component regressions and explicit internal inspection"
-    )]
-    terminal_charge: u64,
 }
 impl Prepared<'_> {
-    #[allow(
-        dead_code,
-        reason = "Retained for component regressions and explicit internal inspection"
-    )]
-    pub(crate) fn terminal_charge(&self) -> u64 {
-        self.terminal_charge
-    }
     /// The caller supplies a fresh stream, with no previous report or concurrent
     /// writer, and never retries or appends another report on error. Consuming
     /// this token prevents reuse through this handle, not reconstruction by an
@@ -169,41 +161,27 @@ impl Envelope<'_> {
         terminal: Terminal,
         output: &'a mut [u8],
     ) -> Result<Prepared<'a>, Error> {
-        let (bytes, terminal_charge) = self.encode(terminal, output)?;
+        let bytes = self.encode(terminal, output)?;
         Ok(Prepared {
             bytes,
             exit: self.failure.outcome.exit_code(),
-            terminal_charge,
         })
     }
 
     /// On error no completed bytes are returned; discard any partial buffer.
     /// Storage must already be reserved/charged before input by the owner.
     /// No allocator, semantic ledger, attacker text, or proof verdict is used.
-    pub(crate) fn encode<'a>(
-        &self,
-        terminal: Terminal,
-        output: &'a mut [u8],
-    ) -> Result<(&'a [u8], u64), Error> {
-        let ids = self.checked()?;
-        let remaining = crate::resource::traced!(
-            "terminal.emergency",
-            (terminal.remaining, profile::EMERGENCY_BYTES),
-            {
-                terminal
-                    .remaining
-                    .checked_sub(profile::EMERGENCY_BYTES)
-                    .ok_or(Error::Output)
-            }
-        )?;
+    fn encode<'a>(&self, terminal: Terminal, output: &'a mut [u8]) -> Result<&'a [u8], Error> {
+        self.validate()?;
+        terminal.charge(profile::EMERGENCY_BYTES)?;
         let limit = output.len().min(profile::EMERGENCY_BYTES as usize);
         let mut b = Buffer {
             bytes: &mut output[..limit],
             used: 0,
         };
-        self.write(&mut b, ids).map_err(|_| Error::Output)?;
+        self.write(&mut b).map_err(|_| Error::Output)?;
         let used = b.used;
-        Ok((&output[..used], terminal.remaining - remaining))
+        Ok(&output[..used])
     }
     /// Ordinary-decline attribution: requested complete rows
     /// rendered into the pre-reserved ordinary buffer after semantic counters
@@ -219,11 +197,10 @@ impl Envelope<'_> {
         output: &'a mut [u8],
         budget: &mut crate::resource::Budget,
     ) -> Result<Prepared<'a>, Error> {
-        let (bytes, terminal_charge) = self.encode_decline(terminal, output, budget)?;
+        let bytes = self.encode_decline(terminal, output, budget)?;
         Ok(Prepared {
             bytes,
             exit: self.failure.outcome.exit_code(),
-            terminal_charge,
         })
     }
     #[cfg(feature = "introspection")]
@@ -232,27 +209,15 @@ impl Envelope<'_> {
         terminal: Terminal,
         output: &'a mut [u8],
         budget: &mut crate::resource::Budget,
-    ) -> Result<(&'a [u8], u64), Error> {
-        let ids = self.checked()?;
-        let remaining = crate::resource::traced!(
-            // Match the closed failure encoder's terminal event in all
-            // introspection modes: optional detail cannot alter the ordered
-            // semantic/charge trace.
-            "terminal.emergency",
-            (terminal.remaining, profile::EMERGENCY_BYTES),
-            {
-                terminal
-                    .remaining
-                    .checked_sub(profile::EMERGENCY_BYTES)
-                    .ok_or(Error::Output)
-            }
-        )?;
+    ) -> Result<&'a [u8], Error> {
+        self.validate()?;
+        terminal.charge(profile::EMERGENCY_BYTES)?;
         let limit = output.len().min(profile::REPORT_BYTES as usize);
         let mut b = Buffer {
             bytes: &mut output[..limit],
             used: 0,
         };
-        self.write_prefix(&mut b, ids).map_err(|_| Error::Output)?;
+        self.write_prefix(&mut b).map_err(|_| Error::Output)?;
         const PREFIX: &[u8] = b",\"detail\":\"complete\",\"declarations\":";
         const SUFFIX: &[u8] = b"}\n";
         let checkpoint = b.used;
@@ -273,18 +238,17 @@ impl Envelope<'_> {
             b.used = start + size;
             b.write_str("}\n").map_err(|_| Error::Output)?;
             let used = b.used;
-            return Ok((&output[..used], terminal.remaining - remaining));
+            return Ok(&output[..used]);
         }
         // Rows are unavailable: the prefix bytes are scratch until publication.
         b.used = checkpoint;
         writeln!(b, ",\"detail\":\"unavailable\"}}").map_err(|_| Error::Output)?;
         let used = b.used;
-        Ok((&output[..used], terminal.remaining - remaining))
+        Ok(&output[..used])
     }
     /// Closed-code, kind and location validation shared by every variant.
-    fn checked(&self) -> Result<Identities, Error> {
+    fn validate(&self) -> Result<(), Error> {
         use crate::resource::failure::FailureOutcome;
-        let ids = self.identities.ok_or(Error::IdentityMissing)?;
         let allowed = match self.failure.outcome {
             FailureOutcome::Decline => DECLINE,
             FailureOutcome::InputError => INPUT,
@@ -301,10 +265,10 @@ impl Envelope<'_> {
         {
             return Err(Error::InvalidEnvelope);
         }
-        Ok(ids)
+        Ok(())
     }
-    fn write(&self, b: &mut Buffer<'_>, ids: Identities) -> fmt::Result {
-        self.write_prefix(b, ids)?;
+    fn write(&self, b: &mut Buffer<'_>) -> fmt::Result {
+        self.write_prefix(b)?;
         let detail = match self.detail {
             Detail::NotRequested => "not_requested",
             Detail::Unavailable => "unavailable",
@@ -313,7 +277,7 @@ impl Envelope<'_> {
     }
     /// Every mandatory field through the optional kind/location. Complete-detail
     /// variants append their own detail member and close the object instead.
-    fn write_prefix(&self, b: &mut Buffer<'_>, ids: Identities) -> fmt::Result {
+    fn write_prefix(&self, b: &mut Buffer<'_>) -> fmt::Result {
         write!(
             b,
             "{{\"protocol\":\"kefir-result-1\",\"outcome\":\"{}\",\"code\":\"{}\"",
@@ -322,7 +286,7 @@ impl Envelope<'_> {
         )?;
         for (name, digest) in ["specification", "build", "resource_profile"]
             .into_iter()
-            .zip(ids.0)
+            .zip(self.identities.0)
         {
             write!(b, ",\"{name}\":\"sha256:")?;
             let mut hex = [0u8; 64];

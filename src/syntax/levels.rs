@@ -572,15 +572,11 @@ impl<'rows> Levels<'rows> {
             }
         };
         let depth = child_depth.checked_add(1).ok_or(ResourceError::Counter)?;
-        if crate::resource::traced!("levels.limit", (depth, STRUCTURE_DEPTH), {
-            depth > STRUCTURE_DEPTH
-        }) {
+        if depth > STRUCTURE_DEPTH {
             return Err(ResourceError::StructureDepth);
         }
         let next = self.len();
-        let slot = crate::resource::traced!("levels.slot_limit", next, {
-            u32::try_from(next).map_err(|_| ResourceError::Storage)
-        })?;
+        let slot = u32::try_from(next).map_err(|_| ResourceError::Storage)?;
         let rows = match self.graph.as_mut() {
             Some(v) => v,
             None => self.nodes.owned()?,

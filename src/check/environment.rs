@@ -370,9 +370,7 @@ impl Environment<'_> {
             .len()
             .checked_add(1)
             .ok_or(ResourceError::Counter)?;
-        let encoded = crate::resource::traced!("environment.slot_limit", needed, {
-            u32::try_from(needed).map_err(|_| ResourceError::Storage)
-        })?;
+        let encoded = u32::try_from(needed).map_err(|_| ResourceError::Storage)?;
         let parameters = span(self.names.len(), request.parameters.len())?;
         let all = span(
             self.names
@@ -669,9 +667,7 @@ impl Environment<'_> {
 }
 fn span(offset: usize, len: usize) -> Result<Span, ResourceError> {
     let end = offset.checked_add(len).ok_or(ResourceError::Counter)?;
-    crate::resource::traced!("environment.slot_limit", end, {
-        u32::try_from(end).map_err(|_| ResourceError::Storage)
-    })?;
+    u32::try_from(end).map_err(|_| ResourceError::Storage)?;
     Ok(Span {
         offset: offset as u32,
         len: len as u32,

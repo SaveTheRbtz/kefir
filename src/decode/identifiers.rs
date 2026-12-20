@@ -228,9 +228,7 @@ impl IdIndex {
         let (stored_key, len) = if let Some(number) = key.number {
             (number, 0)
         } else {
-            let len = crate::resource::traced!("identifiers.slot_limit", key.digits.len(), {
-                u32::try_from(key.digits.len()).map_err(|_| ResourceError::Storage)
-            })?;
+            let len = u32::try_from(key.digits.len()).map_err(|_| ResourceError::Storage)?;
             let end = self
                 .digits
                 .len()

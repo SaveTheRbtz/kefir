@@ -170,25 +170,11 @@ impl Dag<'_, '_, '_, '_> {
     }
     // Applied lambdas already have well-typed inputs. Evaluate the
     // substituted body once at the end of a syntactic lambda sequence.
-    pub(super) fn beta(&mut self, mut s: Scope, args: Args) -> R<Id> {
-        let mut used = 0;
-        loop {
-            self.k.application_span(1)?;
-            let n = self.k.exprs.get(s.body, self.k.b)?;
-            s.env = self.extend_for_body(s.env, self.arg(args, used), n)?;
-            used += 1;
-            if used == args.len {
-                break;
-            }
-            let row = self.k.exprs.get(s.body, self.k.b)?;
-            let Some((_, body)) = row.lambda_operands(self.k.exprs, self.k.b)? else {
-                break;
-            };
-            s.body = body;
-        }
-        self.k.application_span(1)?;
-        let t = self.eval(s.body, s.env, s.li)?;
-        self.apps_from(t, args.after(used))
+    pub(super) fn beta(&mut self, s: Scope, args: Args) -> R<Id> {
+        debug_assert_ne!(args.len, 0);
+        let (value, used) =
+            self.apply_binders(s, args.len as usize, |d, i| d.arg(args, i as u32))?;
+        self.apps_from(value, args.after(used as u32))
     }
     // Only validated constructor matches or the two quotient eliminators
     // may reduce here. All other cases remain stuck, including a neutral

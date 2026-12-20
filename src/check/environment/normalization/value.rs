@@ -1121,13 +1121,11 @@ pub(crate) fn try_equal(
     ) {
         return Ok(None);
     }
-    let depth = a.depth().max(z.depth());
-    let limit_override = depth_limit_override();
-    // wasm32-wasip1 has no threads: the deep comparison runs on the
-    // single stack with the same depth limit as the spawned thread.
-    #[cfg(target_family = "wasm")]
-    if depth > 256 && limit_override.is_none() {
-        return try_equal_inner(
+    let deep = a.depth().max(z.depth()) > 256;
+    // Wasm has no threads. Use the same limit for deep comparisons on
+    // its single stack as on a native thread with an enlarged stack.
+    let mut run = move || {
+        try_equal_inner(
             left,
             right,
             incoming,
@@ -1138,62 +1136,29 @@ pub(crate) fn try_equal(
             names,
             budget,
             session_force_calls,
-            MAX_VALUE_DEPTH,
-        );
-    }
+            if deep { MAX_VALUE_DEPTH } else { 1_024 },
+        )
+    };
     #[cfg(not(target_family = "wasm"))]
-    if depth > 256 && limit_override.is_none() {
+    if deep {
         return std::thread::scope(|scope_thread| {
-            let fail_spawn = false;
-            let handle = if fail_spawn {
-                Err(std::io::Error::other("test-injected thread spawn failure"))
-            } else {
-                std::thread::Builder::new()
-                    .stack_size(64 * 1024 * 1024)
-                    .spawn_scoped(scope_thread, move || {
-                        #[cfg(feature = "cache-stats")]
-                        let _flush = crate::cache_stats::Worker;
-                        try_equal_inner(
-                            left,
-                            right,
-                            incoming,
-                            scope,
-                            declarations,
-                            expressions,
-                            levels,
-                            names,
-                            budget,
-                            session_force_calls,
-                            MAX_VALUE_DEPTH,
-                        )
-                    })
+            // Spawn and join failures remain terminal even for this
+            // optional comparison.
+            #[cfg(feature = "cache-stats")]
+            let run = move || {
+                let _flush = crate::cache_stats::Worker;
+                run()
             };
-            // Thread creation is a backend failure, not an inconclusive
-            // comparison. Only the ordinary route's own unsupported result
-            // permits a fallback judgment.
-            let handle = handle.map_err(|_| HeadError::from(ResourceError::Allocation))?;
+            let handle = std::thread::Builder::new()
+                .stack_size(64 * 1024 * 1024)
+                .spawn_scoped(scope_thread, run)
+                .map_err(|_| HeadError::from(ResourceError::Allocation))?;
             handle
                 .join()
                 .map_err(|_| HeadError::from(ResourceError::Invariant))?
         });
     }
-    try_equal_inner(
-        left,
-        right,
-        incoming,
-        scope,
-        declarations,
-        expressions,
-        levels,
-        names,
-        budget,
-        session_force_calls,
-        limit_override.unwrap_or(1_024),
-    )
-}
-
-fn depth_limit_override() -> Option<usize> {
-    None
+    run()
 }
 
 #[allow(clippy::too_many_arguments)]

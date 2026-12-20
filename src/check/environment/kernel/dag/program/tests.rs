@@ -79,6 +79,70 @@ impl Example {
 }
 
 #[test]
+fn word_boundary_is_the_same_for_originals_and_templates() {
+    let mut case = Example::new();
+    let last = case.push(Natural(b"18446744073709551615"));
+    let first = case.push(Natural(b"18446744073709551616"));
+    let same = case.push(Natural(b"18446744073709551616"));
+    let long = case.push(Natural(b"100000000000000000000"));
+    let text = case.push(String(b"18446744073709551616"));
+    case.run(|d| {
+        for li in [NONE, 0] {
+            let last = d.eval(last, 0, li).unwrap();
+            assert!(matches!(d.node(last), Node::Small(u32::MAX, u32::MAX)));
+            let [first, same, long, text] = [first, same, long, text].map(|e| {
+                let id = d.eval(e, 0, li).unwrap();
+                assert!(matches!(d.node(id), Node::Lit(x) if x == e));
+                id
+            });
+            assert!(d.equal(first, same, Compared::Terms).unwrap());
+            assert!(!d.equal(first, long, Compared::Terms).unwrap());
+            assert!(!d.equal(first, text, Compared::Terms).unwrap());
+            // A neutral supplies no constructor evidence in either order.
+            let sort = d.mk(Node::Sort(LevelId::ZERO)).unwrap();
+            let neutral = d.fresh(sort).unwrap();
+            assert!(!d.equal(first, neutral, Compared::NonProof).unwrap());
+            assert!(!d.equal(neutral, first, Compared::NonProof).unwrap());
+        }
+    });
+}
+
+#[test]
+fn graph_and_template_beta_consume_only_the_lambda_prefix() {
+    let mut case = Example::new();
+    let n = NameId::ANONYMOUS;
+    let prop = case.push(Sort(LevelId::ZERO));
+    let unary = case.push(Pi(n, prop, prop, Explicit));
+    let outer = case.push(Bound(1));
+    let body = case.push(Lambda(n, prop, outer, Explicit));
+    let value = case.push(Lambda(n, unary, body, Explicit));
+    case.run(|d| {
+        // (fun f _ => f) g x y reduces to g y. Partial calls retain g.
+        let head = d.eval(value, 0, 0).unwrap();
+        let Node::Lam(_, scope) = d.node(head) else {
+            panic!()
+        };
+        let domain = d.eval(unary, 0, 0).unwrap();
+        let sort = d.eval(prop, 0, 0).unwrap();
+        let g = d.fresh(domain).unwrap();
+        let x = d.fresh(sort).unwrap();
+        let y = d.fresh(sort).unwrap();
+        let inputs = [g, x, y];
+        for n in 1..=inputs.len() {
+            let call = d.apps(head, &inputs[..n]).unwrap();
+            let (_, args) = d.parts(call);
+            let graph = d.beta(scope, args).unwrap();
+            assert_eq!(d.template_call(scope, &inputs[..n]).unwrap(), graph);
+            match n {
+                1 => assert_eq!(d.inst(graph, x).unwrap(), g),
+                2 => assert_eq!(graph, g),
+                _ => assert_eq!(graph, d.apps(g, &[y]).unwrap()),
+            }
+        }
+    });
+}
+
+#[test]
 fn named_beta_compiles_open_calls_without_authorizing_source_arguments() {
     let mut case = Example::new();
     let n = NameId::ANONYMOUS;

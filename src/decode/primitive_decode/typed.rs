@@ -1196,7 +1196,7 @@ impl Decoder {
                 }
                 payload.check(self, b)?;
                 self.publish_syntax_plan(id, id_number, payload, s, b)
-                    .map(Parsed::Syntax)
+                    .map(|()| Parsed::Syntax)
                     .map_err(|failure| failure.cause)
             }
         }
@@ -1209,7 +1209,7 @@ impl Decoder {
         payload: SyntaxPlan<'_>,
         s: &mut Scratch,
         b: &mut Budget,
-    ) -> Result<Published, Failure> {
+    ) -> Result<(), Failure> {
         let mut p = Pending::default();
         macro_rules! r {
             ($v:expr,$t:ident) => {
@@ -1783,7 +1783,7 @@ fn group(
 pub(super) fn header(
     input: &[u8],
     b: &mut Budget,
-) -> Result<crate::decode::export_header::Header, crate::decode::export_header::Failure> {
+) -> Result<crate::check::rules::RuleProfile, crate::decode::export_header::Failure> {
     use crate::decode::export_header as h;
     let blank = Findings::default();
     if input.is_empty() || input.len() > crate::resource::RECORD_BYTES || !framed(input) {
@@ -1805,18 +1805,19 @@ pub(super) fn header(
         let Plan::Header(meta) = plan else {
             return Err(Cause::Metadata);
         };
-        let fields = [
-            meta.f_exporter.f_name.as_bytes(),
-            meta.f_exporter.f_version.as_bytes(),
-            meta.f_lean.f_githash.as_bytes(),
-            meta.f_lean.f_version.as_bytes(),
-            meta.f_format.f_version.as_bytes(),
-        ];
-        h::Header::from_values(fields, b).map_err(|e| match e {
-            h::Cause::Resource(e) => Cause::Resource(e),
-            h::Cause::UnsupportedFormat => Cause::Unsupported(Unsupported::Field),
-            _ => Cause::Metadata,
-        })
+        // Only the verified format selects the rule profile. Charge all
+        // five decoded strings while they are borrowed from this record.
+        let version = meta.f_format.f_version.as_bytes();
+        let profile = crate::check::rules::RuleProfile::from_export_version(version)
+            .ok_or(Cause::Unsupported(Unsupported::Field))?;
+        // Decoding JSON escapes cannot increase the total byte length.
+        let bytes = meta.f_exporter.f_name.len()
+            + meta.f_exporter.f_version.len()
+            + meta.f_lean.f_githash.len()
+            + meta.f_lean.f_version.len()
+            + version.len();
+        b.charge_work(bytes as u64 + 1).map_err(Cause::Resource)?;
+        Ok(profile)
     })();
     let result = match parse {
         Ok(header) => Ok(header),

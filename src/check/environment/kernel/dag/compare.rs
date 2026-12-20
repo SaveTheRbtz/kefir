@@ -192,8 +192,16 @@ impl<'w> Dag<'_, '_, 'w, '_> {
             (_, Node::Lam(d, _)) => self.conv_eta(b, d, a),
             (Node::Small(x, y), _) => self.conv_small(x, y, b),
             (_, Node::Small(x, y)) => self.conv_small(x, y, a),
-            (Node::Lit(e), _) => self.conv_natural(e, b),
-            (_, Node::Lit(e)) => self.conv_natural(e, a),
+            (Node::Lit(e), _) | (_, Node::Lit(e)) => {
+                // build stored every word-sized natural as Small. A remaining
+                // literal is a string or too wide for the constructor walk.
+                // Preserve the original comparison charge on word overflow.
+                let (nat, bytes) = self.conv_literal(e)?;
+                if nat && bytes.len() == (u64::MAX.ilog10() + 1) as usize {
+                    self.k.steps_by(bytes.len() as u64)?;
+                }
+                Ok(false)
+            }
             _ => self.conv_structure(a, b),
         }
     }
@@ -437,40 +445,6 @@ impl<'w> Dag<'_, '_, 'w, '_> {
             ExprKind::String(bytes) => Ok((false, bytes)),
             ExprKind::Natural(bytes) => Ok((true, bytes)),
             _ => no(),
-        }
-    }
-
-    /// Decimal literal against the validated zero/successor constructors.
-    /// No arithmetic reduction or unbounded number allocation.
-    fn conv_natural(&mut self, e: ExprId, mut other: Id) -> R<bool> {
-        let small = |this: &mut Self, lit| -> R<Option<u64>> {
-            let (nat, bytes) = this.conv_literal(lit)?;
-            if !nat || bytes.len() > (u64::MAX.ilog10() + 1) as usize {
-                return Ok(None);
-            }
-            this.k.steps_by(bytes.len() as u64)?;
-            Ok(bytes.iter().try_fold(0u64, |n, &d| {
-                n.checked_mul(10)?.checked_add(u64::from(d - b'0'))
-            }))
-        };
-        let Some(mut n) = small(self, e)? else {
-            return Ok(false);
-        };
-        let Some((_, zero, succ)) = self.k.nat_ctors()? else {
-            return Ok(false);
-        };
-        loop {
-            self.k.step()?;
-            let (h, args) = self.parts(other);
-            match self.node(h) {
-                Node::Lit(lit) if args.len == 0 => return Ok(small(self, lit)? == Some(n)),
-                Node::Const(ci, 0) if ci == zero && args.len == 0 => return Ok(n == 0),
-                Node::Const(ci, 0) if ci == succ && args.len == 1 && n > 0 => {
-                    n -= 1;
-                    other = self.whnf(self.arg(args, 0))?;
-                }
-                _ => return Ok(false),
-            }
         }
     }
 }

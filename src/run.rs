@@ -143,14 +143,14 @@ impl Run {
         self.phase = Phase::Finished;
         let envelope = Envelope {
             failure,
-            identities: Some(Self::identities()),
+            identities: Self::identities(),
             frozen: self.frozen(),
             detail: self.detail(),
             declaration_kind: kind,
             location,
         };
         let result = match &mut self.buffers {
-            Ok(storage) => storage.publish_failure(&envelope, Some(&mut self.budget), output),
+            Ok(storage) => storage.publish_failure(&envelope, &mut self.budget, output),
             Err(bootstrap) => {
                 report_storage::attempt(bootstrap.emergency.as_mut(), &envelope, output)
                     .map(|_| failure.outcome)
@@ -339,13 +339,9 @@ impl Run {
 
     /// Pre-scan of a regular file; None selects streaming mode.
     /// The production file-size heuristic skips scan overhead on smaller inputs.
-    /// Test builds (unit tests and the six-mode differential's trace test)
-    /// pre-scan every regular file, so renumbered mode is exercised on the
-    /// whole corpus.
     #[cfg(target_os = "linux")]
     fn prescan(file: &std::fs::File) -> Option<crate::syntax::expressions::Hint> {
-        const PRESCAN_EVERY_FILE: bool = false;
-        if !PRESCAN_EVERY_FILE && !prescan_selected(file.metadata().ok()?.len()) {
+        if !prescan_selected(file.metadata().ok()?.len()) {
             return None;
         }
         crate::decode::prescan::scan(file)
@@ -518,7 +514,7 @@ impl Run {
                 };
                 match storage.publish_acceptance(
                     complete,
-                    Some(Self::identities()),
+                    Self::identities(),
                     detail,
                     &mut self.budget,
                     output,

@@ -443,9 +443,7 @@ impl<'a> Names<'a> {
         }
         let p = self.get(prefix)?;
         let depth = p.depth.checked_add(1).ok_or(ResourceError::Counter)?;
-        if crate::resource::traced!("names.limit", (depth, STRUCTURE_DEPTH), {
-            depth > STRUCTURE_DEPTH
-        }) {
+        if depth > STRUCTURE_DEPTH {
             return Err(ResourceError::StructureDepth.into());
         }
         let len = u32::try_from(bytes.len()).map_err(|_| NameError::NumericRange)?;
@@ -454,12 +452,8 @@ impl<'a> Names<'a> {
             .len()
             .checked_add(bytes.len())
             .ok_or(ResourceError::Counter)?;
-        crate::resource::traced!("names.slot_limit", end, {
-            u32::try_from(end).map_err(|_| ResourceError::Storage)
-        })?;
-        let slot = crate::resource::traced!("names.slot_limit", self.nodes.len(), {
-            u32::try_from(self.nodes.len()).map_err(|_| ResourceError::Storage)
-        })?;
+        u32::try_from(end).map_err(|_| ResourceError::Storage)?;
+        let slot = u32::try_from(self.nodes.len()).map_err(|_| ResourceError::Storage)?;
         let hash = Self::hash(p.canonical, tag, bytes);
         let mut position = if self.entries.is_empty() {
             None

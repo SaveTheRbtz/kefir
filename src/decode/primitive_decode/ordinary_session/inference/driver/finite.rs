@@ -305,10 +305,6 @@ pub(super) fn begin(
 
 impl State {
     #[allow(clippy::too_many_arguments)]
-    #[allow(
-        clippy::let_and_return,
-        reason = "test-only observer omitted from public source"
-    )]
     pub(super) fn advance(
         &mut self,
         work: &mut Working<'_>,
@@ -323,7 +319,7 @@ impl State {
             return Err(error);
         }
         work.budget.charge_work(1)?;
-        let result = match self.phase {
+        match self.phase {
             Phase::Bound => Ok(Step::Need(Seed::Head(self.operands[1], self.incoming))),
             Phase::BindPType | Phase::BindHType => {
                 let predicate = self.phase == Phase::BindPType;
@@ -408,8 +404,7 @@ impl State {
             | Phase::InferObserver
             | Phase::InferBankType
             | Phase::InferBankValue => Err(ResourceError::Invariant.into()),
-        };
-        result
+        }
     }
     pub(super) fn resume(
         &mut self,

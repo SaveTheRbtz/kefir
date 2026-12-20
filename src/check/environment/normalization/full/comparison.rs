@@ -2005,15 +2005,14 @@ impl Machine {
                 .auxiliary
                 .as_mut()
                 .ok_or(ResourceError::Invariant)?
-                .advance::<true>(
-                    scope,
-                    environment,
+                .advance(
                     expressions,
                     levels,
                     names,
                     locals,
                     budget,
-                    Some((&mut self.cache, ledger)),
+                    &mut self.cache,
+                    ledger,
                 )?;
             match demand {
                 machine::Demand::Head { root, incoming } => {

@@ -32,10 +32,6 @@ pub(crate) struct Inputs {
     files: BTreeMap<String, [u8; 32]>,
 }
 impl Inputs {
-    #[allow(
-        dead_code,
-        reason = "Used by build.rs dependency directives; shared identity tests do not call it"
-    )]
     pub(crate) fn files(&self) -> &BTreeMap<String, [u8; 32]> {
         &self.files
     }

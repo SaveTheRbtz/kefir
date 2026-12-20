@@ -114,80 +114,6 @@ fn binder(
     }
 }
 
-impl Scope<'_> {
-    /// Baseline for the eventual cached differential. Caller supplies checked
-    /// syntax, validated locals and fixed original-template environment/scope.
-    /// Do not use this as a substitute for checking let annotations or values.
-    /// Every requested child inherits the completed head's path. Successful
-    /// sibling paths combine by maximum; neither traversal nor binding resets it.
-    /// Fresh locals use original checked domains, never their normalized forms.
-    ///
-    /// Failure leaves any opened locals/generated syntax for whole-declaration
-    /// retirement; caller MUST abort that declaration and its caches, not resume.
-    /// A panic requires run/ledger discard. Only successful abstraction AND local
-    /// leave may publish a completed binder. No partial result survives cleanup.
-    #[allow(clippy::too_many_arguments)]
-    #[allow(
-        dead_code,
-        reason = "Retained for component regressions and explicit internal inspection"
-    )]
-    pub(crate) fn normalize_uncached(
-        &self,
-        root: ExprId,
-        path: ReductionPath,
-        environment: &Environment,
-        e: &mut Expressions,
-        l: &mut Levels<'static>,
-        n: &Names,
-        locals: &mut LocalContext,
-        b: &mut Budget,
-    ) -> Result<Normal, HeadError> {
-        self.normalize_traversal::<true>(root, path, environment, e, l, n, locals, b, None)
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn normalize_traversal<const HEAD_READY: bool>(
-        &self,
-        root: ExprId,
-        path: ReductionPath,
-        environment: &Environment,
-        e: &mut Expressions,
-        l: &mut Levels<'static>,
-        n: &Names,
-        locals: &mut LocalContext,
-        b: &mut Budget,
-        mut cache: Option<(&mut cache::Cache, &mut SessionCacheBudget)>,
-    ) -> Result<Normal, HeadError> {
-        let mut machine = machine::Machine::new(root, path, locals.depth(), b)?;
-        let result = (|| loop {
-            let demand = machine.advance::<HEAD_READY>(
-                self,
-                environment,
-                e,
-                l,
-                n,
-                locals,
-                b,
-                cache
-                    .as_mut()
-                    .map(|(table, ledger)| (&mut **table, &mut **ledger)),
-            )?;
-            match demand {
-                machine::Demand::Head { root, incoming } => {
-                    let head = self.expose(root, incoming, environment, e, l, n, locals, b)?;
-                    machine.resume_head(head)?;
-                }
-                machine::Demand::Complete(normal) => return Ok(normal),
-            }
-        })();
-        let cleanup = machine.retire(b).err();
-        match select_failure([result.as_ref().err().copied(), cleanup, None, None]) {
-            Some(error) => Err(error),
-            None => result,
-        }
-    }
-}
-
 /// Borrowed fixed-origin cache owner. Fields stay private: callers cannot change
 /// permissions, replace stores or retire locals while a cache is live. Raw IDs
 /// remain unbranded; checkedness and no-origin-forgery remain caller invariants.
@@ -205,11 +131,51 @@ pub(crate) struct Session<'a> {
     poisoned: bool,
 }
 impl Session<'_> {
-    pub(crate) fn normalize(
+    /// Checked syntax in this fixed scope only. Every child inherits the
+    /// exposed head's path. Sibling paths combine by maximum. Fresh locals
+    /// use original checked domains, never their normalized forms.
+    /// Failure leaves opened locals and syntax for declaration retirement.
+    fn normalize_traversal(
         &mut self,
         root: ExprId,
         path: ReductionPath,
     ) -> Result<Normal, HeadError> {
+        let mut machine = machine::Machine::new(root, path, self.locals.depth(), self.budget)?;
+        let result = (|| loop {
+            let demand = machine.advance(
+                self.expressions,
+                self.levels,
+                self.names,
+                self.locals,
+                self.budget,
+                &mut self.cache,
+                self.ledger,
+            )?;
+            match demand {
+                machine::Demand::Head { root, incoming } => {
+                    let head = self.scope.expose(
+                        root,
+                        incoming,
+                        self.environment,
+                        self.expressions,
+                        self.levels,
+                        self.names,
+                        self.locals,
+                        self.budget,
+                    )?;
+                    machine.resume_head(head)?;
+                }
+                machine::Demand::Complete(normal) => return Ok(normal),
+            }
+        })();
+        let cleanup = machine.retire(self.budget).err();
+        match select_failure([result.as_ref().err().copied(), cleanup]) {
+            Some(error) => Err(error),
+            None => result,
+        }
+    }
+
+    fn normalize(&mut self, root: ExprId, path: ReductionPath) -> Result<Normal, HeadError> {
         if let Some(error) = self.failure {
             return Err(error);
         }
@@ -219,17 +185,7 @@ impl Session<'_> {
         // Poison precedes debug assertions and all fallible work; an ignored
         // error or caught panic cannot make the enclosing callback successful.
         self.poisoned = true;
-        let result = self.scope.normalize_traversal::<true>(
-            root,
-            path,
-            self.environment,
-            self.expressions,
-            self.levels,
-            self.names,
-            self.locals,
-            self.budget,
-            Some((&mut self.cache, self.ledger)),
-        );
+        let result = self.normalize_traversal(root, path);
         self.poisoned = false;
         if let Err(error) = result {
             self.failure = Some(error);

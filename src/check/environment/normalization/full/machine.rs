@@ -56,16 +56,15 @@ impl Machine {
     /// temporarily open locals, but must restore its incoming context on success.
     /// The suspended parent keeps its own opened binders and cache continuations.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn advance<const HEAD_READY: bool>(
+    pub(crate) fn advance(
         &mut self,
-        _scope: &Scope<'_>,
-        _environment: &Environment,
         e: &mut Expressions,
         l: &mut Levels,
         n: &Names,
         locals: &mut LocalContext,
         b: &mut Budget,
-        mut cache: Option<(&mut cache::Cache, &mut SessionCacheBudget)>,
+        cache: &mut cache::Cache,
+        ledger: &mut SessionCacheBudget,
     ) -> Result<Demand, HeadError> {
         if let Some(error) = self.failure {
             return Err(error);
@@ -79,7 +78,7 @@ impl Machine {
         let pending = &mut self.pending;
         let result = (|| {
             if let Some(head) = self.head.take() {
-                Self::children::<HEAD_READY>(head, self.incoming, scratch, pending, e, l, b)?;
+                Self::children(head, self.incoming, scratch, pending, e, l, b)?;
             }
             while let Some(frame) = scratch.pop(b)? {
                 b.charge_work(1)?;
@@ -89,18 +88,16 @@ impl Machine {
                         if pending.is_some() {
                             return Err(ResourceError::Invariant.into());
                         }
-                        if let Some((table, _)) = cache.as_mut() {
-                            #[cfg(debug_assertions)]
-                            debug_assert!(
-                                e.debug_free_scope(root, l, |id| locals.debug_is_active(id))?,
-                                "normalization query contains an inactive free local"
-                            );
-                            if let Some(normal) = table.get(root.slot(), incoming, e, b)? {
-                                *pending = Some(normal);
-                                continue;
-                            }
-                            scratch.push(Frame::CacheFinish(root), b)?;
+                        #[cfg(debug_assertions)]
+                        debug_assert!(
+                            e.debug_free_scope(root, l, |id| locals.debug_is_active(id))?,
+                            "normalization query contains an inactive free local"
+                        );
+                        if let Some(normal) = cache.get(root.slot(), incoming, e, b)? {
+                            *pending = Some(normal);
+                            continue;
                         }
+                        scratch.push(Frame::CacheFinish(root), b)?;
                         // HeadReady is derived only from a successfully exposed
                         // neutral application's function edge or a neutral
                         // projection's already exposed source. It runs immediately
@@ -115,12 +112,11 @@ impl Machine {
                             expression: root,
                             path: incoming,
                         };
-                        Self::children::<HEAD_READY>(head, incoming, scratch, pending, e, l, b)?;
+                        Self::children(head, incoming, scratch, pending, e, l, b)?;
                     }
                     Frame::CacheFinish(source) => {
                         let normal = (*pending).ok_or(ResourceError::Invariant)?;
-                        let (table, session) = cache.as_mut().ok_or(ResourceError::Invariant)?;
-                        table.insert(source.slot(), normal, session, b)?;
+                        cache.insert(source.slot(), normal, ledger, b)?;
                     }
                     Frame::AppArgument { head, path, height } => {
                         let function = take(pending)?;
@@ -292,7 +288,7 @@ impl Machine {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn children<const HEAD_READY: bool>(
+    fn children(
         head: Head,
         incoming: ReductionPath,
         scratch: &mut Scratch,
@@ -312,14 +308,7 @@ impl Machine {
                     },
                     b,
                 )?;
-                scratch.push(
-                    if HEAD_READY {
-                        Frame::HeadReady(function, head.path)
-                    } else {
-                        Frame::Visit(function, head.path)
-                    },
-                    b,
-                )?;
+                scratch.push(Frame::HeadReady(function, head.path), b)?;
             }
             ExprKind::Lambda(_, domain, _, _) | ExprKind::Pi(_, domain, _, _) => {
                 scratch.push(
@@ -340,14 +329,7 @@ impl Machine {
                     },
                     b,
                 )?;
-                scratch.push(
-                    if HEAD_READY {
-                        Frame::HeadReady(source, head.path)
-                    } else {
-                        Frame::Visit(source, head.path)
-                    },
-                    b,
-                )?;
+                scratch.push(Frame::HeadReady(source, head.path), b)?;
             }
             ExprKind::Free(_)
             | ExprKind::Sort(_)

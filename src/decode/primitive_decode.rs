@@ -18,12 +18,6 @@ mod typed;
 pub(crate) mod inductives;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Published {
-    Name(NameId),
-    Level(LevelId),
-    Expr(ExprId),
-}
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Cause {
     Resource(ResourceError),
     Framing,
@@ -172,17 +166,13 @@ pub(crate) struct Decoder {
     metadata_seen: bool,
 }
 pub(crate) enum Item<'a> {
-    #[allow(
-        dead_code,
-        reason = "Published syntax identity is retained for decoder consumers and regressions"
-    )]
-    Syntax(Published),
+    Syntax,
     Declaration(declarations::Request<'a>),
     Inductive(inductives::Request<'a>),
     Quotient(quotients::Request<'a>),
 }
 enum Parsed {
-    Syntax(Published),
+    Syntax,
     Declaration(declarations::Fields),
     Inductive,
     Quotient(quotients::Fields),
@@ -285,7 +275,7 @@ impl Decoder {
             self.expressions.declaration_decoded();
         }
         match parsed {
-            Ok(Parsed::Syntax(published)) => Ok(Item::Syntax(published)),
+            Ok(Parsed::Syntax) => Ok(Item::Syntax),
             Ok(Parsed::Quotient(fields)) => Ok(Item::Quotient(quotients::Request {
                 role: fields.role,
                 name: fields.name,
@@ -316,7 +306,7 @@ impl Decoder {
         observed: CheckedShape,
         universes: &[LevelId],
         b: &mut Budget,
-    ) -> Result<Published, Failure> {
+    ) -> Result<(), Failure> {
         let fail = |cause| Failure { observed, cause };
         if observed.shape.duplicate || observed.shape.field || observed.missing_reference {
             return Err(fail(Cause::InvalidRecord));
@@ -361,7 +351,7 @@ impl Decoder {
                 .map(|r| r.slot)
                 .ok_or_else(|| fail(Cause::Resource(ResourceError::Invariant)))
         };
-        let result = match kind {
+        match kind {
             Kind::Str | Kind::Num => {
                 let prefix = self
                     .names
@@ -386,7 +376,6 @@ impl Decoder {
                     .imported_name_ordinal(name.0)
                     .map_err(|e| fail(Cause::Resource(e)))?;
                 insert_id(&mut self.name_ids, ordinal, b).map_err(|e| fail(index_error(e)))?;
-                Published::Name(name)
             }
             Kind::Succ | Kind::Max | Kind::IMax | Kind::Param => {
                 let value = match kind {
@@ -436,7 +425,6 @@ impl Decoder {
                 }
                 insert_id(&mut self.level_ids, level.slot(), b)
                     .map_err(|e| fail(index_error(e)))?;
-                Published::Level(level)
             }
             Kind::Bvar
             | Kind::Sort
@@ -613,10 +601,9 @@ impl Decoder {
                     b,
                 )
                 .map_err(|e| fail(index_error(e)))?;
-                Published::Expr(expression)
             }
-        };
-        Ok(result)
+        }
+        Ok(())
     }
 }
 
@@ -625,16 +612,7 @@ pub(crate) mod quotients;
 
 pub(crate) mod stream;
 
-pub(super) fn decode_header(
-    input: &[u8],
-    b: &mut Budget,
-) -> Result<crate::decode::export_header::Header, crate::decode::export_header::Failure> {
-    typed::header(input, b)
-}
-
-#[cfg(target_pointer_width = "64")]
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<PendingComponent>() == 24);
-#[cfg(target_pointer_width = "64")]
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<Pending>() == 88);

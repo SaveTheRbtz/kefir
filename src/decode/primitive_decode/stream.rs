@@ -1,6 +1,6 @@
 //! One ordered input stream, not a semantic checker or verdict publisher.
 use super::{Decoder, Failure as RecordFailure, Item, Scratch};
-use crate::decode::export_header::{self, Header};
+use crate::decode::export_header;
 use crate::decode::framing::{FrameError, Framer};
 use crate::resource::{Budget, ResourceError};
 use std::io::Read;
@@ -35,8 +35,6 @@ pub(crate) enum Next<T> {
 pub(crate) struct Stream<'r, 'd, R: Read, E> {
     framer: Framer<'r, R>,
     decoder: &'d mut Decoder,
-    header: Option<Header>,
-    header_scratch: export_header::Scratch,
     body_scratch: Scratch,
     decoded_records: u64,
     ended: bool,
@@ -72,20 +70,11 @@ impl<'r, 'd, R: Read, E: Copy> Stream<'r, 'd, R, E> {
         Ok(Self {
             framer: Framer::new(reader, b)?,
             decoder,
-            header: None,
-            header_scratch: export_header::Scratch::default(),
             body_scratch: Scratch::default(),
             decoded_records: 0,
             ended: false,
             failure: None,
         })
-    }
-    #[allow(
-        dead_code,
-        reason = "Retained for component regressions and explicit internal inspection"
-    )]
-    pub(crate) fn header(&self) -> Option<&Header> {
-        self.header.as_ref()
     }
     pub(crate) fn admitted_bytes(&self) -> u64 {
         self.framer.admitted_bytes()
@@ -98,7 +87,6 @@ impl<'r, 'd, R: Read, E: Copy> Stream<'r, 'd, R, E> {
     /// Established physical record of a terminal failure, never a declaration
     /// ordinal. Successful records form a contiguous prefix: decoding errors
     /// refer to its next record, consumer errors to the just-decoded record.
-    /// Header retirement can fail after decoding; that remains record one.
     /// Framing/missing-input failures do not establish a record here. No error
     /// or ambiguous/overflowed location is replaced by a fabricated ordinal.
     pub(crate) fn failure_record(&self) -> Option<std::num::NonZeroU64> {
@@ -117,7 +105,7 @@ impl<'r, 'd, R: Read, E: Copy> Stream<'r, 'd, R, E> {
         b: &mut Budget,
         consume: impl FnOnce(Item<'_>, &mut Decoder, &mut Budget) -> Result<(), E>,
     ) -> Result<Next<()>, Failure<E>> {
-        if self.header.is_some()
+        if self.decoded_records != 0
             && self.failure.is_none()
             && self.decoder.failure.is_none()
             && !self.ended
@@ -129,7 +117,7 @@ impl<'r, 'd, R: Read, E: Copy> Stream<'r, 'd, R, E> {
             }
         }
         self.next(b, |item, decoder, budget| match item {
-            Item::Syntax(_) => Ok(()),
+            Item::Syntax => Ok(()),
             other => consume(other, decoder, budget),
         })
     }
@@ -208,31 +196,17 @@ impl<'r, 'd, R: Read, E: Copy> Stream<'r, 'd, R, E> {
         let result = (|| {
             let line = self.framer.next(b).map_err(Failure::Framing)?;
             let Some(line) = line else {
-                if self.header.is_none() {
+                if self.decoded_records == 0 {
                     return Err(Failure::MissingHeader);
                 }
                 self.ended = true;
                 return Ok(Next::End);
             };
-            if self.header.is_none() {
-                let header = export_header::decode(line, &mut self.header_scratch, b)
-                    .map_err(Failure::Header)?;
-                self.decoder.levels.set_profile(header.profile());
-                self.header = Some(header);
-                self.decoded_records = self.decoded_records.checked_add(1).ok_or(
-                    Failure::Framing(FrameError::Resource(ResourceError::Counter)),
-                )?;
-                b.decoded_records(self.decoded_records);
-                // Header parsing never recurs. Retire its scratch before body
-                // decoding; retain only the required owned provenance strings.
-                std::mem::take(&mut self.header_scratch)
-                    .retire(b)
-                    .map_err(|error| {
-                        Failure::Header(export_header::Failure {
-                            observed: Default::default(),
-                            cause: export_header::Cause::Resource(error),
-                        })
-                    })?;
+            if self.decoded_records == 0 {
+                let profile = super::typed::header(line, b).map_err(Failure::Header)?;
+                self.decoder.levels.set_profile(profile);
+                self.decoded_records = 1;
+                b.decoded_records(1);
                 return Ok(Next::Header);
             }
             // Framer owns the fixed-chunk byte charge required by item. Its
@@ -260,14 +234,10 @@ impl<'r, 'd, R: Read, E: Copy> Stream<'r, 'd, R, E> {
         }
         result
     }
-    /// Flat scratch/header buffers retire even under exhausted work. Decoder
+    /// Flat scratch buffers retire even under exhausted work. Decoder
     /// stores remain with their external owner and original ledger.
     pub(crate) fn retire(self, b: &mut Budget) -> Result<(), ResourceError> {
-        let a = self.framer.retire(b);
-        let c = self.header_scratch.retire(b);
-        let d = self.body_scratch.retire(b);
-        let e = self.header.map_or(Ok(()), |header| header.retire(b));
-        a.and(c).and(d).and(e)
+        self.framer.retire(b).and(self.body_scratch.retire(b))
     }
 }
 

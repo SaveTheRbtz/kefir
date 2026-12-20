@@ -97,17 +97,11 @@ impl Local {
     pub(crate) fn value(self) -> Option<ExprId> {
         self.has_value.then_some(self.value)
     }
-    #[allow(
-        dead_code,
-        reason = "Retained for component regressions and explicit internal inspection"
-    )]
+    #[cfg(feature = "introspection")]
     pub(crate) fn name(self) -> NameId {
         self.name
     }
-    #[allow(
-        dead_code,
-        reason = "Retained for component regressions and explicit internal inspection"
-    )]
+    #[cfg(feature = "introspection")]
     pub(crate) fn annotation(self) -> BinderInfo {
         self.annotation
     }
@@ -299,9 +293,7 @@ impl LocalContext {
         b: &mut Budget,
     ) -> Result<FreeId, ResourceError> {
         b.charge_work(1)?;
-        if crate::resource::traced!("local_context.limit", (self.active.len(), CONTEXT_DEPTH), {
-            self.active.len() >= CONTEXT_DEPTH
-        }) {
+        if self.active.len() >= CONTEXT_DEPTH {
             return Err(ResourceError::ContextDepth);
         }
         names.summary(name, b)?;
@@ -325,9 +317,7 @@ impl LocalContext {
     }
 
     fn append(&mut self, local: Local, b: &mut Budget) -> Result<FreeId, ResourceError> {
-        let slot = crate::resource::traced!("local_context.slot_limit", self.issued, {
-            u32::try_from(self.issued).map_err(|_| ResourceError::Storage)
-        })?;
+        let slot = u32::try_from(self.issued).map_err(|_| ResourceError::Storage)?;
         let count = self.issued.checked_add(1).ok_or(ResourceError::Counter)?;
         let rows = self
             .entries

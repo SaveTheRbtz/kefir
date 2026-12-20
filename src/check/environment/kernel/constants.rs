@@ -457,12 +457,8 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         let Some(mut body) = info.value() else {
             return Ok(Selector::Other);
         };
-        let abbreviation = matches!(info.delta(), Some((2, _)));
-        // Only abbreviations can use the projection shortcut on long
-        // spines. A shorter call may still fit the register window.
-        if !abbreviation && supplied > SMALL_SPINE as u32 {
-            return Ok(Selector::Unknown);
-        }
+        // Only abbreviations start with an unknown selector.
+        debug_assert!(matches!(info.delta(), Some((2, _))));
         let mut arity = 0;
         let shape = loop {
             self.step()?;
@@ -472,16 +468,13 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                 .kind(self.exprs, self.levels, self.b)?
             {
                 ExprKind::Lambda(_, _, next, _) => {
-                    if !abbreviation && arity == SMALL_SPINE as u32 {
-                        break Selector::Other;
-                    }
                     if arity == supplied {
                         return Ok(Selector::Unknown);
                     }
                     arity += 1;
                     body = next;
                 }
-                ExprKind::Projection(..) if abbreviation => {
+                ExprKind::Projection(..) => {
                     break Selector::Projection { arity, body };
                 }
                 _ => break Selector::Other,

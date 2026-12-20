@@ -129,7 +129,7 @@ impl<'a, R: Read> Framer<'a, R> {
         remaining: usize,
         b: &mut Budget,
     ) -> Result<(), FrameError> {
-        if crate::resource::traced!("framing.limit", (take, remaining), { take > remaining }) {
+        if take > remaining {
             self.advance_admitted(remaining, b)?;
             return Err(ResourceError::RecordBytes.into());
         }
@@ -196,7 +196,7 @@ impl<'a, R: Read> Framer<'a, R> {
             .input_limit
             .checked_sub(self.admitted)
             .ok_or(ResourceError::Invariant)?;
-        if crate::resource::traced!("framing.limit", (remaining, 0), { remaining == 0 }) {
+        if remaining == 0 {
             // A single raw sentinel distinguishes EOF from excess. Never scan or
             // charge it as an admitted chunk, and never request arbitrary suffix.
             let mut sentinel = [0];

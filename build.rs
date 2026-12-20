@@ -45,9 +45,6 @@ fn main() {
     let spec_digest = selection.encode(&mut spec).expect("specification manifest");
     let mut resource = Vec::new();
     let resource_digest = resource_identity::encode(&mut resource).expect("resource manifest");
-    let mut test_resource = Vec::new();
-    let test_resource_digest =
-        resource_identity::encode_batch_test(&mut test_resource).expect("test resource manifest");
     let rustc = env::var_os("RUSTC").expect("compiler path");
     let version = Command::new(rustc)
         .arg("-vV")
@@ -85,14 +82,12 @@ fn main() {
         .expect("candidate build manifest");
     fs::write(out.join("specification.manifest"), spec).expect("write specification");
     fs::write(out.join("resource-profile.manifest"), resource).expect("write resource profile");
-    fs::write(out.join("test-resource-profile.manifest"), test_resource)
-        .expect("write test resource profile");
     fs::write(out.join("build.manifest"), build).expect("write candidate build");
     // Only emit Rust after all manifests have been written successfully.
     // This source is deterministic from the identified generator and inputs; it
     // is not recursively hashed into its own build-manifest input.
     fs::write(out.join("identities.rs"), format!(
-        "pub(crate) const CANDIDATE_IDENTITIES: [[u8; 32]; 3] = [{spec_digest:?}, {build_digest:?}, {resource_digest:?}];\n#[cfg(test)]\n#[allow(dead_code, reason = \"read only by the reduced-profile batch tests\")]\npub(crate) const BATCH_TEST_RESOURCE: [u8; 32] = {test_resource_digest:?};\n"
+        "pub(crate) const CANDIDATE_IDENTITIES: [[u8; 32]; 3] = [{spec_digest:?}, {build_digest:?}, {resource_digest:?}];\n"
     )).expect("write candidate constants");
     for key in inputs.files().keys() {
         println!("cargo::rerun-if-changed={key}");

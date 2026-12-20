@@ -526,15 +526,6 @@ impl Working<'_> {
     }
 }
 impl Decoder {
-    /// Only declaration admission may consume a completed negative. On success,
-    /// all session storage has retired; no generated handle is returned.
-    pub(crate) fn declaration_session(
-        &mut self,
-        budget: &mut Budget,
-        work: impl FnOnce(&mut Working<'_>) -> Result<(), Stop>,
-    ) -> Result<Option<Negative>, Interrupted> {
-        self.ordinary_session_inner(budget, work, true)
-    }
     /// A trial may yield to the full independent algorithm only after clean
     /// retirement. The fallback must itself finish the original declaration
     /// or return a typed failure. A missed witness supplies no conclusion.
@@ -554,11 +545,13 @@ impl Decoder {
         budget.clear_trial_failure();
         self.declaration_session(budget, fallback)
     }
-    fn ordinary_session_inner(
+
+    /// Only declaration admission may consume a completed negative. On success,
+    /// all session storage has retired; no generated handle is returned.
+    pub(crate) fn declaration_session(
         &mut self,
         budget: &mut Budget,
         work: impl FnOnce(&mut Working<'_>) -> Result<(), Stop>,
-        allow_negative: bool,
     ) -> Result<Option<Negative>, Interrupted> {
         if self.failure.is_some() {
             return Err(Interrupted {
@@ -631,7 +624,7 @@ impl Decoder {
                 budget.ensure_failure_invariant(Invariant::Unavailable);
             }
         }
-        if allow_negative && let Some(negative) = interrupted.completed_negative() {
+        if let Some(negative) = interrupted.completed_negative() {
             self.failure = None; // The declaration owner must terminate; no generated handles escape.
             return Ok(Some(negative));
         }

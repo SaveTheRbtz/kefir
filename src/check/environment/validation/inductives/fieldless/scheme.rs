@@ -474,10 +474,6 @@ impl Scratch {
             .map(|f| f.indices.len)
             .ok_or(ResourceError::Invariant)
     }
-    #[allow(
-        clippy::let_and_return,
-        reason = "test-only observer omitted from public source"
-    )]
     pub(super) fn constructors<T: Templates>(
         &mut self,
         work: &mut Working<'_>,
@@ -513,10 +509,9 @@ impl Scratch {
                             Ok(0)
                         } else {
                             identical_parameters = false;
-                            let result = session
+                            session
                                 .compare(domain, incoming, parameter.ty, incoming)
-                                .map(|(a, b)| a.height.max(b.height));
-                            result
+                                .map(|(a, b)| a.height.max(b.height))
                         }
                     })?;
                     path = incoming.after_height(height)?;

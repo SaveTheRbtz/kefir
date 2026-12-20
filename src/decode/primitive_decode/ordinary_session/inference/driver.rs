@@ -462,10 +462,7 @@ fn abandon_optional_children(
         else {
             return Err(ResourceError::Invariant.into());
         };
-        let forget = false;
-        if !forget {
-            parent.retain_unestablished_head()?;
-        }
+        parent.retain_unestablished_head()?;
         head.resume_unestablished_k()?;
         return Ok(());
     }
@@ -499,10 +496,6 @@ fn observation_failure(error: Stop) -> Stop {
 /// The root job stays stack-owned; descendants occupy 240-byte vector slots.
 /// Each nested request retains the same slot/frame charges and growth overlap.
 /// A suspended parent stays in place across its child's execution.
-#[allow(
-    clippy::let_and_return,
-    reason = "test-only observer omitted from public source"
-)]
 pub(super) fn run(
     seed: Seed,
     work: &mut Working<'_>,
@@ -776,17 +769,14 @@ pub(super) fn run(
                     // its suspension frame still belongs to ancestor cleanup,
                     // exactly as after retiring an empty failed child owner.
                     active_retired = true;
-                    let decision = {
-                        let result = comparison::checked_identity(
-                            left,
-                            incoming,
-                            work.expressions,
-                            work.levels,
-                            work.names,
-                            work.budget,
-                        );
-                        result
-                    }
+                    let decision = comparison::checked_identity(
+                        left,
+                        incoming,
+                        work.expressions,
+                        work.levels,
+                        work.names,
+                        work.budget,
+                    )
                     .map_err(|error| {
                         let error = Stop::from(error);
                         if root

@@ -1,4 +1,4 @@
-//! Build-time identity generation, shared with its integration tests.
+//! Build-time identity generation.
 //! This module is not linked into the production checker.
 pub(crate) mod build;
 pub(crate) mod manifest;

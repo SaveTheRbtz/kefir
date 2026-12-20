@@ -25,17 +25,6 @@ pub(crate) enum AttemptError {
     )]
     Transport(std::io::Error),
 }
-impl AttemptError {
-    /// No failure of reporting is a proof verdict, even after complete bytes
-    /// escaped but the final flush failed. The consumer must preserve mismatch.
-    #[allow(
-        dead_code,
-        reason = "Retained for component regressions and explicit internal inspection"
-    )]
-    pub(crate) fn exit_code(&self) -> u8 {
-        3
-    }
-}
 /// Terminal emergency attempt only: the owner must have selected the cause and
 /// established identities, and no bytes may previously have escaped on output.
 /// Failure returns execution error; never call again or publish another report.
@@ -56,16 +45,6 @@ pub(crate) fn attempt(
         .map_err(AttemptError::Encoding)?;
     prepared.publish(output).map_err(AttemptError::Transport)
 }
-impl Emergency {
-    #[allow(
-        dead_code,
-        reason = "Component retirement witness; terminal run teardown drops the owner"
-    )]
-    pub(crate) fn retire(self, budget: &mut Budget) -> Result<(), ResourceError> {
-        drop(self);
-        budget.release(profile::EMERGENCY_BYTES)
-    }
-}
 pub(crate) struct Storage {
     ordinary: Vec<u8>,
     emergency: Emergency,
@@ -80,7 +59,7 @@ impl Storage {
     pub(crate) fn publish_acceptance(
         &mut self,
         complete: crate::check::environment::validation::stream::Complete,
-        identities: Option<crate::report::failure_envelope::Identities>,
+        identities: crate::report::failure_envelope::Identities,
         detail: crate::report::failure_envelope::Detail,
         budget: &mut Budget,
         output: &mut impl std::io::Write,
@@ -114,9 +93,6 @@ impl Storage {
         ) {
             Ok(prepared) => prepared.publish(output).map_err(AttemptError::Transport),
             Err(error) => {
-                if identities.is_none() {
-                    return Err(AttemptError::Acceptance(error));
-                }
                 let mut failure = FailureReport {
                     outcome: FailureOutcome::InternalError,
                     code: "internal.output",
@@ -173,7 +149,7 @@ impl Storage {
     pub(crate) fn publish_failure(
         &mut self,
         envelope: &crate::report::failure_envelope::Envelope<'_>,
-        budget: Option<&mut Budget>,
+        budget: &mut Budget,
         output: &mut impl std::io::Write,
     ) -> Result<crate::resource::failure::FailureOutcome, AttemptError> {
         use crate::report::failure_envelope::{Envelope, Error, Terminal};
@@ -186,8 +162,7 @@ impl Storage {
         // failure or row unavailability falls through below; rows never reach
         // the emergency envelope and never change the decline.
         #[cfg(feature = "introspection")]
-        if let Some(budget) = budget
-            && matches!(envelope.failure.outcome, FailureOutcome::Decline)
+        if matches!(envelope.failure.outcome, FailureOutcome::Decline)
             && matches!(
                 envelope.detail,
                 crate::report::failure_envelope::Detail::Unavailable
@@ -207,7 +182,6 @@ impl Storage {
                 .publish(output)
                 .map(|_| envelope.failure.outcome)
                 .map_err(AttemptError::Transport),
-            Err(Error::IdentityMissing) => Err(AttemptError::Encoding(Error::IdentityMissing)),
             Err(Error::InvalidEnvelope | Error::Output) => {
                 // No bytes escaped: only the completed emergency envelope may
                 // now be published. It cannot inherit invalid optional fields.
@@ -234,24 +208,6 @@ impl Storage {
             }
         }
     }
-    #[allow(
-        dead_code,
-        reason = "Retained for component regressions and explicit internal inspection"
-    )]
-    pub(crate) fn emergency(&mut self) -> &mut Emergency {
-        &mut self.emergency
-    }
-    /// The ledger must be the same one used at bootstrap. Call only after all
-    /// borrowed encoded/prepared reports have been consumed or abandoned.
-    /// Dropping without retirement leaves a conservative charge, never more fuel.
-    #[allow(
-        dead_code,
-        reason = "Component retirement witness; terminal run teardown drops the owner"
-    )]
-    pub(crate) fn retire(self, budget: &mut Budget) -> Result<(), ResourceError> {
-        drop(self);
-        budget.release(profile::REPORT_BYTES + profile::EMERGENCY_BYTES)
-    }
 }
 fn allocate(bytes: u64, budget: &mut Budget) -> Result<Vec<u8>, ResourceError> {
     // Fixed profile lengths fit usize on supported targets. Do not truncate if
@@ -267,8 +223,8 @@ fn allocate(bytes: u64, budget: &mut Budget) -> Result<Vec<u8>, ResourceError> {
     // Both fixed bootstrap buffers are nonempty semantic allocations. The
     // event follows allocator success, never budget denial or allocation failure.
     budget.observe(Event::Allocations, 1);
-    // Capacity equality establishes that resize cannot allocate, and that the
-    // eventual release matches the owned requested layout. An unusual allocator
+    // Capacity equality ensures the charged layout covers the entire buffer
+    // and that resize cannot allocate. An unusual allocator
     // exposing excess capacity cannot continue under an understated ledger.
     if result.capacity() != len {
         drop(result);

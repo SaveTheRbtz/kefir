@@ -693,26 +693,38 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
     // applications keep an ordinary ordered node so their checker
     // cannot lose a premise by reducing a redex.
     #[inline(never)]
-    fn template_call(&mut self, mut s: Scope, args: &[Id]) -> R<Id> {
+    fn template_call(&mut self, s: Scope, args: &[Id]) -> R<Id> {
+        let (value, used) = self.apply_binders(s, args.len(), |_, i| args[i])?;
+        self.apps(value, &args[used..])
+    }
+
+    // Consume the literal lambda prefix before evaluating its body. Graph
+    // arguments are read by index: evaluation can grow the edge array.
+    #[inline]
+    fn apply_binders(
+        &mut self,
+        mut s: Scope,
+        count: usize,
+        arg: impl Fn(&Self, usize) -> Id,
+    ) -> R<(Id, usize)> {
         let mut used = 0;
-        while used < args.len() {
+        while used < count {
             self.k.application_span(1)?;
-            let n = self.k.exprs.get(s.body, self.k.b)?;
-            s.env = self.extend_for_body(s.env, args[used], n)?;
+            let row = self.k.exprs.get(s.body, self.k.b)?;
+            s.env = self.extend_for_body(s.env, arg(self, used), row)?;
             used += 1;
-            if used == args.len() {
+            if used == count {
                 break;
             }
-            let row = self.k.exprs.get(s.body, self.k.b)?;
             let Some((_, body)) = row.lambda_operands(self.k.exprs, self.k.b)? else {
                 break;
             };
             s.body = body;
         }
         self.k.application_span(1)?;
-        let t = self.eval(s.body, s.env, s.li)?;
-        self.apps(t, &args[used..])
+        Ok((self.eval(s.body, s.env, s.li)?, used))
     }
+
     #[inline(always)]
     fn build<const SRC: bool>(&mut self, n: Expression<'w>, env: u32, li: u32) -> R<Id> {
         let src = SRC;

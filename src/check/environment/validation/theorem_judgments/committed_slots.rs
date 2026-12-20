@@ -199,15 +199,10 @@ impl CommittedSlots {
         else {
             return Ok(());
         };
-        if self.words.is_empty() {
-            let activate = false;
-            if !activate
-                && (key.kind != Kind::Theorem
-                    || key.parameters.len() > 4
-                    || work < MODERATE_ADMISSION)
-            {
-                return Ok(());
-            }
+        if self.words.is_empty()
+            && (key.kind != Kind::Theorem || key.parameters.len() > 4 || work < MODERATE_ADMISSION)
+        {
+            return Ok(());
         }
         let words = if slot < INITIAL_WORDS {
             INITIAL_WORDS
