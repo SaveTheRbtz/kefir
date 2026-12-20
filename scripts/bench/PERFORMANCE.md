@@ -4,239 +4,119 @@ Kefir's target is **under 60 seconds from starting fresh checks of all 278 Arena
 
 ## Choose the next experiment
 
-Search for previous attempts by operation, including experiments that
-never shipped. For example, run
-`python3 -B scripts/bench/retrospective.py --find universe coverage`.
-Read the control and proof before comparing numbers. Write down what
-changed since the earlier attempt and one prediction that distinguishes
-the new explanation. When the only difference is the experiment's name,
-reuse the earlier evidence.
+**Start with the last result to finish and the total work left to do.**
+In the [review of 566 runs](PERFORMANCE-RETROSPECTIVE.md#how-did-each-decision-fare),
+reuse and layout took nearly eight of the 19 hours of full checks. The
+[integrated evaluator](PERFORMANCE-RETROSPECTIVE.md#did-the-four-changes-work-together)
+was the only comparison to clearly close a tenth of both the elapsed
+and CPU gaps. Give the first full check to an implementation that can
+change the whole path. Use smaller experiments to explain the outcome.
 
-Start from the [remaining work on Intel](PERFORMANCE-TARGET.md).
-In the [review of 566 checks](PERFORMANCE-RETROSPECTIVE.md#how-did-each-decision-fare),
-only the integrated evaluator clearly removed a tenth of both the elapsed
-and CPU gaps. Give the first full comparison to a working path through a
-whole proof. Include construction, type checking, comparison and fallback.
-In parallel, find ordered work the reader can skip or hand off once.
-Track the larger of two times on every build. Divide total checker
-CPU time by the available logical CPUs. For the last large proof, add
-its team start time to the team's remaining CPU time divided by the same
-CPU count. These bounds overlap. The [substitution trace](PERFORMANCE-RETROSPECTIVE.md#how-far-can-the-new-evaluator-go)
-shows why both matter. Halving three overlapping worker costs would
-put the first estimate below 60 seconds while the second still exceeds 68.
+### 1. Set a budget for the change
 
-Use `python3 -B scripts/bench/retrospective.py --budget 2` to test
-halving **all** Mathlib CPU work after launch, leaving other work fixed.
-Replace 2 with any proposed speedup. Read the two signed margins for
-each build. A positive CPU excess needs work removed elsewhere. A
-positive launch delay means the team also needs more time or a faster
-worker path. Negative values indicate spare capacity under the stated
-assumptions. The last column takes the larger bound **within each run**.
-Even a value below 60 leaves contention and the actual last finisher to
-test. See [the measured example](PERFORMANCE-RETROSPECTIVE.md#could-mathlib-alone-get-us-to-a-minute).
+Take a fresh control and a separate [Proofiler recording](README.md#proof-timelines).
+Check two constraints in each run.
 
-**Check whether the early estimate predicts a repeat.** Run
-`python3 -B scripts/bench/retrospective.py --repeatability` for the
-[historical errors](PERFORMANCE-RETROSPECTIVE.md#would-it-have-been-better-to-predict-no-gain).
-Extrapolating the first two pairs beat predicting zero elapsed savings
-in just 16 of 50 comparisons. Use those pairs to locate work and check the
-proposed mechanism. Freeze the candidate and control, predict the
-next reversed blocks and report them separately before pooling.
+* **Total work.** Divide checker CPU time by the available logical CPUs.
+  Eight logical CPUs can supply 480 CPU-seconds in a minute. Include
+  failed attempts and ordinary retries. Count each sample once even
+  when several candidate functions appear on its stack.
+* **Late work.** At each release, take its timestamp and add the CPU
+  time of work that could only start then or later, divided by eight.
+  Check all files that could finish last, including background work.
+  Use [`budget --waves`](https://github.com/SaveTheRbtz/kefir-proofiler/tree/c7b77302b0d1a11e7e332eb4332463cddc4632e8#could-faster-workers-meet-a-deadline)
+  for a streaming reader. In [one trace](PERFORMANCE-RETROSPECTIVE.md#did-an-earlier-start-make-the-last-result-available-sooner)
+  the first team started at 7.72 s. The last had to wait until 71.44 s.
 
-Check a suspected scheduling win with
-`python3 -B scripts/bench/retrospective.py --balance`. Compare checker
-CPU, other busy CPU and remaining capacity in the same pairs. A faster
-finish can reduce other busy seconds simply by shortening the window.
-Check the other busy **CPUs** column too. If the elapsed result rests
-on a shift in host activity, keep the pair and repeat in reverse order.
-Before changing the queue, locate the missing runnable work in Proofiler.
-For a streaming reader, use [`budget --waves`](https://github.com/SaveTheRbtz/kefir-proofiler/tree/c7b77302b0d1a11e7e332eb4332463cddc4632e8#could-faster-workers-meet-a-deadline)
-to check the **last** release and its remaining CPU work. The first
-dispatch can be early even while the final group waits for input.
-See [two scheduling changes with opposite results](PERFORMANCE-RETROSPECTIVE.md#which-part-of-an-elapsed-change-came-from-the-checker).
+Take the **maximum** of these time bounds. They cover overlapping work.
+A change can move the releases and the cost per operation. Remeasure
+both after integration. Use [`variation.py --target`](README.md#timing-variation)
+to test the share of the gap the project is meant to close. An interval
+spanning zero can still [exclude a gain of the required size](PERFORMANCE-RETROSPECTIVE.md#was-the-gain-large-enough).
+Keep inexpensive improvements and redirect the main effort when that
+happens.
 
-**Check how far an improvement travels.** Run
-`python3 -B scripts/bench/retrospective.py --transfer std cslib` to
-compare instruction changes on those two proofs with the remaining
-276 exports. Try them individually too. A fast case can hide a slower
-one in the sum. Compare the largest loss with the largest saving
-before choosing the inputs for the next iteration. Use the optimized
-images from the same Arena blocks to isolate the effect of changing
-proofs. Separately [change the build on the same input](PERFORMANCE-RETROSPECTIVE.md#does-the-build-change-the-answer).
+### 2. Choose one decision and a competing explanation
 
-Before the next build, name the quantity that should move. For work
-elimination, price the removable instructions at the current CPU rate.
-On the [three-reader graph](PERFORMANCE-RETROSPECTIVE.md#were-the-instruction-savings-large-enough),
-cutting a tenth of the remaining CPU gap requires about 36 billion fewer
-instructions at that rate. For locality, predict CPU time per visit at
-equal request counts. For overlap, predict the last exit of
-**every file that could finish last**, including idle-priority work.
-Recompute these budgets after integration.
+Describe the change along the [nine independent decisions](PERFORMANCE-RETROSPECTIVE.md#separate-the-decisions-before-changing-the-code).
+They help design controls. Their effects can interact.
 
-**Keep two predictions for a change in representation.** How much time
-would fewer instructions save at the old rate? What would have to get
-cheaper within each proof to close the rest of the gap? Keep a whole-path
-experiment when it tests both, even if instruction count alone rules out
-the desired saving. The [substitution compiler](PERFORMANCE-RETROSPECTIVE.md#what-would-an-instruction-cutoff-have-missed)
-crossed that threshold. Use [paired event changes](README.md#timing-variation)
-on the largest proof and the rest before blaming memory stalls or a shift
-in work. Check host activity and the finish independently.
-
-For a pipeline, compare three versions. Keep the current reader, split
-its work into batches with an explicit wait, then overlap those same
-batches. Measure the first and final team launches, all checking CPU
-time, time ready to run and the contribution of each live file at the
-suite peak. On [Intel](PERFORMANCE-RETROSPECTIVE.md#why-did-lower-memory-on-std-turn-into-a-higher-arena-peak),
-starting checks earlier reduced the shortage of runnable work while
-keeping background proofs alive longer. A worker can spend less time
-on CPU and still be the last to finish.
-
-Use the [nine decisions](PERFORMANCE-RETROSPECTIVE.md#separate-the-decisions-before-changing-the-code)
-to choose the smallest experiment that explains the outcome. Before
-building another variant, write down what changed in the previous one.
-If the expected work disappeared but the finish stayed put, locate the
-new cost in the same runs. If the work stayed, change the point where
-the consumer makes its decision. Keep cheap, independently verified
-improvements. Return to the complete path before refining another part.
-
-**Check the build before expanding the search.** Use the incremental
-build for correctness and for counting the operations a design can
-remove. For a candidate that changes a hot loop, run the same proof on
-both optimized executables as soon as they are ready. Keep the first
-complete Arena pair ahead of extra screens and builds in the measurement
-queue. Record queue time separately. Between the two halves of a pair,
-use the interval for analysis or source edits and keep the machine free
-for the second measurement.
-
-Run `python3 -B scripts/bench/retrospective.py --builds` to see
-[which results transferred](PERFORMANCE-RETROSPECTIVE.md#does-the-build-change-the-answer).
-When the sign changes, check that both source trees, input, verdicts
-and charges match across recipes. Compare instruction samples across the
-whole caller and its callees. Inspect the call sites before blaming a
-function that gained samples. Test one suspected change in code generation
-while holding the algorithm fixed. In [the substitution experiment](PERFORMANCE-RETROSPECTIVE.md#did-inlining-explain-the-reversal)
-the caller shrank and its callees grew. Changing the inlining decisions
-recovered the lost instructions but left the cost of reserving larger
-graphs. The two recipes differ in several
-compiler settings, so a reversal alone cannot identify the cause.
-
-Before changing a cache or a queue, decide which problem you have.
-
-| Observation | Next comparison | What would disprove the idea? |
+| Decision | What to vary | What to hold fixed or check |
 | --- | --- | --- |
-| The same input key misses again | Count work under the outermost repeat in each graph, including lookup in any secondary table. | Most of the repeated work reaches an old value through a different key. A better eviction policy cannot recognize those requests. |
-| A new key returns an existing value | Test whether enough information to recognize it exists **before** traversing its children. Measure the recognition cost on misses too. | The discriminator costs as much as construction, or a hit loses a required premise. |
-| A shortcut matches most requests | Run the same probe and force normal construction, then let the hit skip it. Compare both with the original. | [Most matches displace other hits](PERFORMANCE-RETROSPECTIVE.md#did-most-successful-matches-avoid-construction) or the probe costs more than it saves. |
-| A new match rule finds many hits | Keep the new bucket selection with the old equality test. Then enable the match rule. Count ordinary misses, protected lookups and replayed jobs in each run. | Moving the entries alone creates more work than the additional matches save. |
-| An earlier derivation appears to cover a new argument | [Block the direct comparison](PERFORMANCE-RETROSPECTIVE.md#how-much-of-an-earlier-application-can-we-trust) while allowing both comparisons through the old type. | The shortcut succeeds by changing the required goal. Recheck the new argument against the actual domain. |
-| The graph completes more proofs on its first attempt | [Add the work of successful attempts, failed attempts and replay](PERFORMANCE-RETROSPECTIVE.md#did-fewer-fallbacks-save-work) for the same declarations. | The new rule moves similar work into the first attempt or removes only cheap retries. |
-| A smaller structure raises peak memory | Replay the original graph discard points with the new layout. Check component peaks and work on each worker. | If growth persists, look inside the same job. If it disappears, price the additional work of earlier release. |
-| The first team starts sooner | Split the paired change into time to the team and time from there to the final exit. Check the last finisher on each run. | A [longer second interval](PERFORMANCE-RETROSPECTIVE.md#did-an-earlier-start-bring-the-last-finish-forward) consumes the gain. Trace where runnable time moved. |
+| Demand | Which intermediate values get constructed | Check all premises, including [discarded arguments](PERFORMANCE-RETROSPECTIVE.md#how-much-of-an-earlier-application-can-we-trust). Follow requests through the last consumer. |
+| Identity | Which inputs denote the same object | Keep placement fixed and vary equality. Check [displaced matches](PERFORMANCE-RETROSPECTIVE.md#what-did-the-new-matches-displace) and hash collisions. |
+| Reuse | Which established result a hit can supply | Run the probe with normal construction, then allow the shortcut. Count [all requests and allocations](PERFORMANCE-RETROSPECTIVE.md#did-avoiding-a-value-avoid-the-work) per proof. |
+| Retention | How long a graph or entry remains available | Replay [the original discard decisions](PERFORMANCE-RETROSPECTIVE.md#did-the-smaller-table-cause-the-higher-peak). Count inherited bytes separately from new allocations. |
+| Recovery | Which work survives an interrupted attempt | Keep the same obligation, limits and order. Include [replay cost](PERFORMANCE-RETROSPECTIVE.md#did-fewer-fallbacks-save-work) and check [live charges at the retry](PERFORMANCE-RETROSPECTIVE.md#can-a-correct-report-hide-a-lifetime-bug). |
+| Layout | Where keys, values and edges live | Preserve capacity, keys and access order when possible. Measure service per visit and memory traffic. |
+| Primitive | How to execute one operation | Compare scalar and vector operations on the same layout, then price the layout against the original. |
+| Code generation | Compiler, flags or profile | Match source, features, proof and charges. Inspect [both callers and callees](PERFORMANCE-RETROSPECTIVE.md#did-inlining-explain-the-reversal). |
+| Scheduling | When and where jobs run | Use the same partition with and without a barrier. Measure reader wait, release times, work lost to repartitioning and last exit. |
 
-When compiling repeated operations, compare the number of **misses**
-and allocations removed per use alongside the hit count. Compare each
-extension with the same optimized interpreter. Then measure the whole
-interpreter against its parent in fresh blocks. A program can avoid
-work on one call and cost more on partial calls, failed compilations,
-or a later ordinary retry. Test incomplete and excessive arguments,
-two substitutions of the same body and interrupted publication.
+Before coding, write what each explanation predicts for the affected
+operation, CPU time, peak memory and finish. Choose the observation on
+which the explanations disagree. If two edits affect the same work,
+test the original, each edit alone and both together. [Estimate the
+interaction inside each block](PERFORMANCE-RETROSPECTIVE.md#do-independent-choices-save-independent-amounts-of-work).
 
-1. **Set the budget from the current executable.** Measure fresh whole-suite
-   service and the last large proof's release time. Compute both limits
-   before choosing a project. Use one exclusive cost per sample, including
-   failed attempts. Do not add savings from overlapping stacks. State how
-   much of the gap this project must close to justify its cost. Use
-   [`variation.py --target`](README.md#timing-variation) to compare the
-   saving with that requirement inside each pair. An interval can cross
-   zero improvement and still [rule out a large enough saving](PERFORMANCE-RETROSPECTIVE.md#was-the-gain-large-enough).
-   If it does, keep cheap wins and stop refining that mechanism as the
-   main route to a minute. Revisit it if a new design changes its reach.
-2. **Change one decision.** Specify which obligation disappears, moves or
-   becomes cheaper. Predict the next consumer's requests, the live memory
-   peak and the finish. Name a rival explanation and a control that can
-   separate them. For a replacement evaluator, test the complete path early
-   and isolate the contributions afterwards. When two edits affect the
-   same requests or memory, measure neither, each alone and both together.
-   [Estimate their interaction within each block](PERFORMANCE-RETROSPECTIVE.md#do-independent-choices-save-independent-amounts-of-work)
-   before crediting both savings. For a peak increase, align the same
-   worker's jobs and compare what each job inherited with what it added.
-   [Saving an allocation can keep a graph alive until a larger one](PERFORMANCE-RETROSPECTIVE.md#how-can-fewer-entries-cost-more-memory).
-   Test this by [restoring just the earlier discard decisions](PERFORMANCE-RETROSPECTIVE.md#did-the-smaller-table-cause-the-higher-peak)
-   in a diagnostic run. Keep charges active and check the unaffected
-   workers. Choose the deployment policy using only information available
-   at the time of the decision.
-3. **Separate build effects from proof effects.** Give copied Rust source
-   trees separate Cargo targets or force a rebuild of the local crate.
-   Check that the variant's own tests ran. Preserved timestamps can leave
-   a shared target with another variant's test executable.
-   Use the quick build to locate the first changed request.
-   Before refining the design, rerun that
-   input on the optimized control and candidate. Match source, features
-   and accounting for each across builds. [Changing the build alone erased
-   most of one apparent saving](PERFORMANCE-RETROSPECTIVE.md#what-changed-between-the-quick-build-and-deployment).
-   Then keep the optimized images fixed and change the proof. Choose one
-   that crosses the relevant graph, scheduling or memory boundary. Check
-   admissions and retries separately from verdicts. At fixed proof coverage
-   compare total requests (`hits_plus_misses`) before interpreting hit rates.
-   [Avoiding a graph value raised both the hit rate and the amount of work](PERFORMANCE-RETROSPECTIVE.md#did-avoiding-a-value-avoid-the-work).
-   For a bypass, count activations separately from total traffic at the
-   bypassed table. Check distinct results and downstream misses. [Skipping
-   7.5 million calls increased total probes by 14.1 million](PERFORMANCE-RETROSPECTIVE.md#does-bypassing-the-structural-index-save-lookups).
-   For a lifetime change,
-   [check a live entry across a retry](PERFORMANCE-RETROSPECTIVE.md#can-a-correct-report-hide-a-lifetime-bug)
-   before spending time on full runs. Reconcile its charge at the point of
-   release. A proof can finish with the expected verdict, total work and
-   peak even if the checker temporarily stopped charging live memory.
-4. **Spend repeats where they can change the decision.** Small tests and
-   Arena disagreed on elapsed direction in [22 of 43 comparisons](PERFORMANCE-RETROSPECTIVE.md#what-to-change-about-the-search).
-   For a design that should eliminate work, read the first fresh Arena
-   instruction counts against a [saved control](PERFORMANCE-RETROSPECTIVE.md#which-measurements-can-we-reuse)
-   as soon as they arrive. If the predicted work remains on the affected
-   proofs, inspect those paths before refining the implementation.
-   For a layout or schedule the payoff can come from faster execution
-   of the same work. Run the live control from the start.
+### 3. Spend the next machine minute where it can change the decision
 
-   Choose the next discovery run by the cost it can remove and the
-   uncertainty it resolves. [Replay of two days of runs](PERFORMANCE-RETROSPECTIVE.md#which-comparisons-deserved-more-time)
-   suggests checking changes to L2 fills alongside CPU time. Include
-   challenges to that ranking, especially when the change moves a memory
-   boundary, releases work earlier or prevents a retry. Record those
-   reasons before seeing the next pair.
-5. **Compare the exact deployment builds.** Keep profiling out of timing.
-   [Separate selection from confirmation](PERFORMANCE-RETROSPECTIVE.md#how-much-depends-on-choosing-the-best-result-after-the-search).
-   Freeze the candidate, control, primary metric and repeat count. Use
-   fresh blocks, mirror the whole order, rotate subsequent blocks and
-   retain every valid pair. While repeats run,
-   use the first balanced pair of blocks to check the predicted work on
-   each large proof and start the next experiment. If CPU time and L2
-   fills move in opposite directions, [check which work survived](PERFORMANCE-RETROSPECTIVE.md#which-early-signals-deserve-a-closer-look).
-   For a cache, replay the same admission decisions. For a schedule,
-   run the same partition sequentially before crediting overlap. Keep
-   the job assignment and budget fixed in that control. Reserve elapsed claims
-   for the completed run. [Early elapsed estimates reversed in 29 of 50
-   comparisons](PERFORMANCE-RETROSPECTIVE.md#would-the-first-two-arena-pairs-have-led-to-the-same-decision).
-   Report failures and unresolved intervals. Check correctness and memory
-   limits throughout.
-6. **Reconcile the seconds.** Use [paired accounting](README.md#timing-variation)
-   and Proofiler to separate work, service cost and time outside the CPU floor.
-   Record `task-clock` with the hardware events. Compare the proofs that
-   motivated the design with the remaining exports using `variation.py
-   --case`. For a scheduling change, use `timeline_seconds` to distinguish
-   earlier starts, [changes in overlap](evidence/retrospective-overlap.csv)
-   and a longer tail. When the pool spans the host, divide the available
-   CPU-seconds into checker service, other host work and unused capacity
-   within each run. Check when the last large proof got its workers.
-   [Fewer idle CPUs can coincide with a later start](PERFORMANCE-RETROSPECTIVE.md#what-did-a-third-reader-change).
-   Keep the measured elapsed time. Other processes may get more work
-   done because a run is longer.
-   Check `suite.event_changes` before attributing a better aggregate rate
-   to locality or code generation. If the change comes from a shift in
-   instruction shares, look for the proof where a traversal disappeared.
-   Check `suite.case_reversals` before calling the gain broad.
-   [A single proof changed the direction in seven comparisons](PERFORMANCE-RETROSPECTIVE.md#can-one-proof-reverse-the-conclusion).
-   Trace both sides of a reversal. Look for the first difference in
-   requests, graph growth or retries. Keep the full result as the decision
-   metric and test the explanation on a fresh workload.
+* **Find prior attempts.** Search by operation and inspect the actual
+  control. State what has changed since an earlier failure. A new proof
+  family, graph lifetime or build can change the result.
+* **Make the first comparison cheap.** Use the quick build to test
+  correctness and find the first changed request. Give copied Rust trees
+  separate Cargo targets or rebuild the local crate. Verify the test
+  executable came from the right tree. For compiled reductions, include
+  partial and excess arguments, new bindings, interrupted publication
+  and retries. Count total misses and allocations alongside activations.
+  [Skipping 7.5 million calls added 14.1 million probes](PERFORMANCE-RETROSPECTIVE.md#does-bypassing-the-structural-index-save-lookups).
+* **Separate the build from the proof.** Change the recipe on one fixed
+  input. Then freeze both optimized images and change the proof. Include
+  one that crosses the relevant memory or scheduling boundary. A [gain
+  on Std and CSLib](PERFORMANCE-RETROSPECTIVE.md#which-changes-survived-the-larger-proofs)
+  reversed on the remaining 276 exports.
+* **Give the full pair priority.** Overlap design, review and analysis
+  with timed runs. Schedule builds, tracing and CPU-intensive analysis
+  outside the reserved measurement slot. Keep a whole block together.
+  Use [saved controls](PERFORMANCE-RETROSPECTIVE.md#which-measurements-can-we-reuse)
+  for early instruction estimates and live pairs for timing. Track
+  compilation, queueing and measurement time separately.
+
+### 4. Separate discovery from confirmation
+
+In [50 balanced comparisons](PERFORMANCE-RETROSPECTIVE.md#would-it-have-been-better-to-predict-no-gain),
+extrapolating the first two pairs beat predicting no change only 16
+times for elapsed time. Instruction changes kept their direction in
+47 of 49 comparisons. Use two pairs to check the mechanism. Carry zero
+elapsed savings in the plan until a fresh repeat supports a gain.
+Freeze both images, the primary outcome and the number of repeats.
+Reverse the order and report the new blocks separately before pooling.
+
+Reconcile each paired change in seconds. Keep wall time as measured.
+Price the candidate's instructions at the control's CPU cost per
+instruction. The difference
+from observed CPU time includes changes in per-proof costs and in the
+mix of work. Check [`suite.event_changes` and `suite.case_reversals`](README.md#timing-variation)
+on the motivating proof and the rest. For a full-host run, divide the
+checker and other busy CPU times by the logical CPU count. Subtract
+both from elapsed time to find unused capacity. Inspect Proofiler
+before blaming an empty queue. A worker may be ready and competing for
+CPU. Other software can also run longer just because a check took longer.
+
+### Reproduce the decisions
+
+Run `python3 -B scripts/bench/retrospective.py` with one option at a time.
+
+| Option | Question |
+| --- | --- |
+| `--find universe coverage` | [Which implementations and controls have we tried?](PERFORMANCE-RETROSPECTIVE.md#how-to-find-an-earlier-attempt) |
+| `--budget 2` | [Would doubling Mathlib worker speed suffice at observed launch times?](PERFORMANCE-RETROSPECTIVE.md#could-mathlib-alone-get-us-to-a-minute) |
+| `--builds` | [Which early results survived the optimized build?](PERFORMANCE-RETROSPECTIVE.md#does-the-build-change-the-answer) |
+| `--transfer std cslib` | [Did savings on these inputs reach the rest of Arena?](PERFORMANCE-RETROSPECTIVE.md#which-savings-reached-arena) |
+| `--balance` | [What moved in checker CPU, competing work and unused capacity?](PERFORMANCE-RETROSPECTIVE.md#which-part-of-an-elapsed-change-came-from-the-checker) |
+| `--repeatability` | [Did the first two pairs predict later blocks?](PERFORMANCE-RETROSPECTIVE.md#would-it-have-been-better-to-predict-no-gain) |
+| `--all` | [How did each decision fare in the original search and follow-ups?](PERFORMANCE-RETROSPECTIVE.md#how-did-each-decision-fare) |
 
 ## Run one investigation
 
