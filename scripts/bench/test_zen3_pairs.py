@@ -1,8 +1,8 @@
-import csv
 import unittest
 
 from zen3_pairs import (
-    BENCH, coverage, inventory, math_progress, other_projects, pairs, readmes, replace_section, summarize,
+    CANDIDATE, CURRENT, PARENT, coverage, inventory, load_pairs, math_progress,
+    pairs, project_totals, readmes, replace_section, summarize, verdict_changes,
 )
 
 
@@ -19,11 +19,12 @@ def compare(rows):
 
 class ZenPairs(unittest.TestCase):
     def test_published_readmes_match_verified_pairs(self):
-        with (BENCH / "evidence/rigid-zen.csv").open(newline="") as fp:
-            rows = list(csv.DictReader(fp))
-        revisions = {row["revision"][:7]: row["revision"] for row in rows}
-        a, b = revisions["17db52a"], revisions["05b7a34"]
-        groups = pairs(rows, a, b)
+        groups, a, b = load_pairs(CURRENT, PARENT, CANDIDATE)
+        self.assertNotIn("grh", groups)
+        table = coverage(groups, a, b, measured_only=True)
+        self.assertNotIn("| GRH |", table)
+        self.assertIn("| Arena | 1/1 | 1 | 4 |", table)
+        self.assertIn("| Navier–Stokes | 1/1 | 1 | 4 |", table)
         for path, expected in readmes(groups, a, b).items():
             self.assertEqual(path.read_text(), expected, f"refresh {path.name} with zen3_pairs.py --write")
         with self.assertRaisesRegex(ValueError, "README revisions"):
@@ -42,6 +43,19 @@ class ZenPairs(unittest.TestCase):
         empty = math_progress(pairs(rows[-2:], "a", "b")["library"], "a", "b")
         self.assertNotIn("Total time", empty)
         self.assertIn("No paired results", math_progress({}, "a", "b"))
+
+    def test_changed_outcomes_are_visible_outside_the_timed_subset(self):
+        rows = example("first") + example("first", 2) + example("second") + example("same")
+        rows[0].update(outcome="decline")
+        rows[3].update(outcome="decline")
+        rows[4].update(outcome="timeout")
+        rows[6].update(outcome="decline")
+        rows[7].update(outcome="decline")
+        self.assertEqual(verdict_changes(pairs(rows, "a", "b"), "a", "b"), [
+            "library / first (accept → decline)",
+            "library / first (decline → accept)",
+            "library / second (timeout → accept)",
+        ])
 
     def test_refresh_is_scoped_and_requires_unambiguous_markers(self):
         start, end = "<!-- paired:start -->", "<!-- paired:end -->"
@@ -74,9 +88,12 @@ class ZenPairs(unittest.TestCase):
         rows += [r | dict(repo="arena", outcome="matched") for r in example("arena")]
         rows += example("failed")
         rows[-1].update(outcome="decline")
-        count, runs = other_projects(pairs(rows, "a", "b"), "a", "b")
+        rows[0].update(outcome="decline")
+        groups = pairs(rows, "a", "b")
+        count, runs = project_totals(groups, "b", openai=False)
         self.assertEqual(count, "2/3")
-        self.assertEqual(runs, [dict(seconds=25, peak=5 << 30)])
+        self.assertEqual(runs, [dict(seconds=30, peak=5 << 30)])
+        self.assertEqual(project_totals(groups, "b", openai=True), ("1/1", [dict(seconds=2, peak=2 << 30)]))
 
     def test_matching_each_other_is_insufficient_for_published_files(self):
         for repo, name in (("library", "flt"), ("openai/math", "flt"),

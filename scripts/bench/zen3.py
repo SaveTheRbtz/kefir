@@ -13,7 +13,7 @@ from statistics import mean
 
 from variation import sample
 from windows import math_cases
-from zen3_pairs import BENCH, GIB, check, load_pairs, other_projects, readmes
+from zen3_pairs import BENCH, CANDIDATE, CURRENT, GIB, PARENT, check, load_pairs, project_totals, readmes
 
 ROOT = Path(__file__).resolve().parents[2]
 EVIDENCE = Path("scripts/bench/evidence/zen3.json")
@@ -21,6 +21,7 @@ MATH = Path("scripts/bench/evidence/zen3-math.json")
 START = "<!-- zen3:start -->"
 END = "<!-- zen3:end -->"
 FORK = math_cases.FORK
+OPENAI = f"[openai/math](https://github.com/openai/math/tree/{math_cases.REVISION}/lean)"
 TASKS = {"arena": "Arena", "ns": "Navier–Stokes", "grh": "GRH"}
 METRICS = (("seconds", 1, 1), ("instructions", 1e12, 3), ("peak", GIB, 2), ("median", GIB, 2))
 HEADINGS = "Wall time (s) | Instructions (T) | Peak RAM (GiB) | Median RAM (GiB)"
@@ -227,12 +228,11 @@ def math_summary(data):
         return result
 
     result = f"{len(common)}/{len(paired)} accepted by both" if paired else "pending"
-    label = f"[openai/math](https://github.com/openai/math/tree/{math_cases.REVISION}/lean)"
     note = f"Both builds tested {len(paired)} of {len(jobs)} OpenAI exports."
     if common:
         note += (f" For the {len(common)} both accepted, time is the total."
                  " Instructions and RAM are per-export means.")
-    return Comparison(label, rev, result, passes(rev), passes(FORK)), note
+    return Comparison(OPENAI, rev, result, passes(rev), passes(FORK)), note
 
 
 def source_progress(data):
@@ -275,15 +275,15 @@ def comparisons_for(data, math):
     return comparisons, note
 
 
-def overview(comparisons, other):
+def overview(comparisons):
     """Only completed checks belong in the headline totals."""
     lines = [
         START, "## Zen 3 benchmarks", "",
         "Ryzen 9 5900X · Windows · PGO + fat LTO", "",
-        "| Workload | Completed | Check time (s) | vs. original | Peak RAM (GiB) |",
+        "| Workload | Completed / tested | Check time (s) | vs. original | Peak RAM (GiB) |",
         "| --- | ---: | ---: | ---: | ---: |",
     ]
-    for row in [*comparisons, other]:
+    for row in comparisons:
         if not row.runs or row.result.startswith(("decline", "reject")):
             continue
         count = row.result.split()[0] if "/" in row.result else "1/1"
@@ -291,7 +291,7 @@ def overview(comparisons, other):
         delta = change(times, [r["seconds"] for r in row.base]).strip(" ()") or "—"
         peak = mean(r.get("pass_peak", r["peak"]) for r in row.runs) / GIB
         lines.append(f"| {row.label} | {count} | **{interval(times, 1, 1)}** | {delta} | {peak:.2f} |")
-    lines.extend(["", "Times cover completed checks only. ± gives the 95% confidence interval for repeated runs.",
+    lines.extend(["", "Builds vary by row. Times cover completed checks only. ± gives the 95% confidence interval.",
                   "[Revisions, coverage and counters](scripts/bench/README.md#zen-3-comparison)", END])
     return "\n".join(lines)
 
@@ -404,12 +404,16 @@ def main():
         math = incoming
     detail = BENCH / "README.md"
     report = detail.read_text()
-    groups_by_repo, before, after = load_pairs(BENCH / "evidence/rigid-zen.csv", "17db52a", "05b7a34")
+    groups_by_repo, before, after = load_pairs(CURRENT, PARENT, CANDIDATE)
     paired = readmes(groups_by_repo, before, after)[detail]
-    result, runs = other_projects(groups_by_repo, before, after)
-    other = Comparison("Other Lean projects", before, result, runs, [])
     rows, note = comparisons_for(data, math)
-    updated = update(current, overview(rows, other))
+    # The original fork did not complete the current sets of proofs. Keep
+    # its smaller matched cohort in the guide and omit an unmatched delta.
+    headline = rows[:len(TASKS)]
+    for openai, label in ((True, OPENAI), (False, "Other Lean projects")):
+        result, runs = project_totals(groups_by_repo, after, openai=openai)
+        headline.append(Comparison(label, after, result, runs, []))
+    updated = update(current, overview(headline))
     updated_report = update(paired, detailed_table(rows, note, math))
     if args.write:
         if args.import_task:

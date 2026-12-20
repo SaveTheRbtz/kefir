@@ -15,6 +15,8 @@ from windows import math_cases
 
 
 BENCH = Path(__file__).resolve().parent
+CURRENT = BENCH / "evidence/graph-zen.csv"
+PARENT, CANDIDATE = "17db52a", "e392267"
 GIB = 1 << 30
 LABELS = {"arena": "Arena", "ns": "Navier–Stokes", "grh": "GRH"}
 METRICS = {
@@ -117,7 +119,19 @@ def summarize(group, before, after):
     return excluded, common, results
 
 
-def coverage(groups, before, after):
+def verdict_changes(groups, before, after):
+    """Make new failures visible even when that proof drops out of the timings."""
+    changes = []
+    for repo, group in groups.items():
+        for name, blocks in group.items():
+            transitions = {(p[before]["outcome"], p[after]["outcome"]) for p in blocks.values()}
+            for old, new in sorted(transitions):
+                if old != new:
+                    changes.append(f"{repo} / {name} ({old} → {new})")
+    return changes
+
+
+def coverage(groups, before, after, *, measured_only=False):
     expected = inventory()
     check(groups.keys() <= expected.keys(), "unexpected repository")
     lines = [
@@ -126,6 +140,8 @@ def coverage(groups, before, after):
     ]
     for repo, inputs in expected.items():
         group = groups.get(repo, {})
+        if measured_only and not group:
+            continue
         for case, blocks in group.items():
             check(case in inputs, f"unexpected export {repo}/{case}")
             if inputs[case]:
@@ -140,6 +156,8 @@ def coverage(groups, before, after):
                 change = f"{total['change_percent']:+.2f}% [{lo:+.2f}, {hi:+.2f}]".replace("-", "−")
         lines.append(f"| {LABELS.get(repo, repo)} | {len(group)}/{len(inputs)} | "
                      f"{len(group) - len(excluded)} | {len(common)} | {seconds} | {change} |")
+    if changes := verdict_changes(groups, before, after):
+        lines.extend(["", "**Changed outcomes**", "", *(f"- {case}" for case in changes)])
     return "\n".join(lines)
 
 
@@ -187,28 +205,31 @@ def replace_section(text, name, body):
     return f"{prefix}{start}\n{body}\n{end}{suffix}"
 
 
-def other_projects(groups, before, after):
-    """Pool the smaller repositories on the same complete passes of the parent."""
-    cases = {(repo, name): blocks for repo, group in groups.items()
-             if repo not in LABELS and repo != "openai/math" for name, blocks in group.items()}
-    excluded, blocks, _ = summarize(cases, before, after)
-    included = cases.keys() - excluded.keys()
+def project_totals(groups, revision, *, openai):
+    """Sum complete candidate passes, including proofs newly accepted on this build."""
+    cases = [blocks for repo, group in groups.items()
+             if repo not in LABELS and (repo == "openai/math") == openai
+             for blocks in group.values()]
+    included = [blocks for blocks in cases
+                if all(pair[revision]["outcome"] == "accept" for pair in blocks.values())]
     runs = []
-    for block in blocks:
-        rows = [cases[key][block][before] for key in included]
+    common = set.intersection(*(set(case) for case in included)) if included else set()
+    for block in sorted(common):
+        rows = [case[block][revision] for case in included]
         runs.append(dict(seconds=fsum(float(r["seconds"]) for r in rows),
                          peak=max(int(r["peak_bytes"]) for r in rows)))
     return f"{len(included)}/{len(cases)}", runs
 
 
 def readmes(groups, before, after):
-    table = coverage(groups, before, after)
+    table = coverage(groups, before, after, measured_only=True)
     detail = BENCH / "README.md"
     report = detail.read_text()
     check(f"parent is `{before[:7]}` and the candidate is `{after[:7]}`" in report,
           "README revisions differ from the requested comparison")
-    progress = math_progress(groups.get("openai/math", {}), before, after)
-    return {detail: replace_section(report, "paired", progress + "\n\n" + table)}
+    if "openai/math" in groups:
+        table = math_progress(groups["openai/math"], before, after) + "\n\n" + table
+    return {detail: replace_section(report, "paired", table)}
 
 
 def load_pairs(path, parent, candidate):
@@ -237,7 +258,7 @@ def main():
     args = parser.parse_args()
     groups, before, after = load_pairs(args.csv, args.before, args.after)
     if args.write:
-        check(args.csv.resolve() == BENCH / "evidence/rigid-zen.csv",
+        check(args.csv.resolve() == CURRENT,
               "refresh the READMEs from the published pair evidence")
         for path, content in readmes(groups, before, after).items():
             if path.read_text() != content:
@@ -260,6 +281,9 @@ def main():
     if skipped:
         print("\nExcluded from totals\n")
         print("\n".join(skipped))
+    if changes := verdict_changes(groups, before, after):
+        print("\nChanged outcomes\n")
+        print("\n".join(f"- {case}" for case in changes))
 
 
 if __name__ == "__main__":

@@ -42,10 +42,20 @@ def git(*args):
     return subprocess.check_output(["git", *args], cwd=BENCH)
 
 
+def image_budgets(specs, builds):
+    """Only an experiment including main GRH needs the two 96 GiB images."""
+    standard = {"before16", "after16"}
+    check(specs.keys() == builds.keys() and
+          specs.keys() in (standard, standard | {"before96", "after96"}),
+          "expected matching image pairs for each budget")
+    return (16,) if specs.keys() == standard else (16, 96)
+
+
 def images(directory, revisions):
     """Bind a pre-commit source label to Git only after reproducing both manifests."""
     specs = read(directory / "revs.json")
     builds = read(directory / "native-images.json")
+    budgets = image_budgets(specs, builds)
     result = {}
     for arm, rev in zip(("before", "after"), revisions, strict=True):
         payload = git("show", rev + ":release-manifest.json")
@@ -53,7 +63,7 @@ def images(directory, revisions):
         rust = {k: v for k, v in manifest["files"].items()
                 if k.startswith("src/") or k in ("build.rs", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml")}
         identity = digest(json.dumps(rust, sort_keys=True).encode())
-        for budget in (16, 96):
+        for budget in budgets:
             if budget == 96:
                 path = "src/resource/profile.rs"
                 profile = git("show", rev + ":" + path)
@@ -121,6 +131,7 @@ def collect(directory, revisions):
         exported(r, repo, jobs, formal)
         signature = (size, r["input"], r.get("config"), r.get("export"))
         check(seen.setdefault(name, signature) == signature, f"mixed export receipts for {name}")
+        check(r["binary"] in builds, f"unrecognized image for {name}")
         image = builds[r["binary"]]
         check(image["recorded"] == r["revision"], f"wrong build label in {path.name}")
         r["revision"] = image["revision"]
@@ -137,7 +148,18 @@ def render(records, revisions):
     """Keep a lone receipt pending. Never publish half a pair or reuse another block."""
     order = list(inventory())
     grouped = {}
+    accepted = {}
     for repo, row in records:
+        # Arena already compares every report with its reference. Other
+        # exports must agree even on the names and order of assumed axioms.
+        report = row.get("report") or {}
+        if row.get("status") != "timeout" and report.get("outcome") == "accept":
+            result = {k: v for k, v in report.items() if k not in ("build", "specification")}
+            result["accounting"] = {k: v for k, v in report.get("accounting", {}).items()
+                                    if k not in ("work_charged", "peak_live_capacity_bytes")}
+            proof = repo, row["task"]
+            check(accepted.setdefault(proof, result) == result,
+                  f"accepted reports differ for {repo}/{row['task']}")
         key = order.index(repo), row["task"], row["block"]
         block = grouped.setdefault(key, {})
         rev = row["revision"]

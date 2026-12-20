@@ -119,7 +119,7 @@ class ZenComparison(unittest.TestCase):
         data = branch_fixture()
         rows, _ = zen3.comparisons_for(data, None)
         other = zen3.Comparison("Other", "a", "2/3", [dict(seconds=75, peak=5 << 30)], [])
-        result = zen3.overview(rows, other)
+        result = zen3.overview([*rows, other])
         self.assertEqual(result.count("| Workload |"), 1)
         self.assertIn("| Arena | 278/278 | **120.0** | — | 4.00 |", result)
         self.assertIn("| Other | 2/3 | **75.0** | — | 5.00 |", result)

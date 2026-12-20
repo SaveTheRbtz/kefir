@@ -14,15 +14,15 @@ and their recursors, which it re-derives rather than taking from the export.
 
 Ryzen 9 5900X · Windows · PGO + fat LTO
 
-| Workload | Completed | Check time (s) | vs. original | Peak RAM (GiB) |
+| Workload | Completed / tested | Check time (s) | vs. original | Peak RAM (GiB) |
 | --- | ---: | ---: | ---: | ---: |
-| Arena | 278/278 | **28.1 ± 0.3** | −91% | 8.52 |
-| Navier–Stokes | 1/1 | **31.5 ± 0.6** | −91% | 8.06 |
+| Arena | 278/278 | **28.3 ± 0.3** | −91% | 8.24 |
+| Navier–Stokes | 1/1 | **24.7 ± 0.1** | −93% | 8.60 |
 | GRH | 1/1 | **1869.4** | — | 60.66 |
-| [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) | 179/186 | **527.9** | −85% | 7.84 |
-| Other Lean projects | 12/63 | **189.8** | — | 8.37 |
+| [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) | 27/27 | **133.4** | — | 7.91 |
+| Other Lean projects | 7/7 | **51.4 ± 6.6** | — | 7.22 |
 
-Times cover completed checks only. ± gives the 95% confidence interval for repeated runs.
+Builds vary by row. Times cover completed checks only. ± gives the 95% confidence interval.
 [Revisions, coverage and counters](scripts/bench/README.md#zen-3-comparison)
 <!-- zen3:end -->
 

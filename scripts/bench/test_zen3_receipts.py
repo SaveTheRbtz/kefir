@@ -3,7 +3,7 @@ import csv
 import io
 import unittest
 
-from zen3_receipts import FORMAL, FORMAL_REVISION, exported, formal_inputs, inventory, render
+from zen3_receipts import FORMAL, FORMAL_REVISION, exported, formal_inputs, image_budgets, inventory, render
 
 
 def run(arm, block=0, **changes):
@@ -20,6 +20,17 @@ def rows(*records):
 
 
 class Receipts(unittest.TestCase):
+    def test_main_grh_images_are_optional_only_as_a_pair(self):
+        standard = dict(before16={}, after16={})
+        both = dict(standard, before96={}, after96={})
+        self.assertEqual(image_budgets(standard, standard), (16,))
+        self.assertEqual(image_budgets(both, both), (16, 96))
+        for broken in ({}, dict(before16={}), dict(standard, before96={}), dict(both, after32={})):
+            with self.subTest(broken=broken), self.assertRaises(ValueError):
+                image_budgets(broken, broken)
+        with self.assertRaises(ValueError):
+            image_budgets(standard, both)
+
     def test_equal_root_counts_cannot_hide_different_proofs(self):
         source = dict(repo=FORMAL, commit=FORMAL_REVISION, project="example", tree="1" * 40,
                       lean="2" * 40, mathlib="3" * 40, manifest_sha256="4" * 64,
@@ -41,6 +52,15 @@ class Receipts(unittest.TestCase):
             first, last = rows(*pair)
             self.assertEqual((first["revision"], last["revision"]), ("b", "a"))
             self.assertEqual((first["block"], first["slot"], last["slot"]), ("1", "1", "2"))
+
+    def test_same_declaration_count_cannot_hide_changed_axioms(self):
+        a = dict(outcome="accept", checked_declarations=123, assumed_axioms=["A", "B"],
+                 accounting=dict(records=456, work_charged=7), build="a")
+        b = dict(a, accounting=dict(records=456, work_charged=9), build="b")
+        self.assertEqual(len(rows(run("a", report=a), run("b", report=b))), 2)
+        for change in (dict(assumed_axioms=["B", "A"]), dict(accounting=dict(records=450))):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "accepted reports differ"):
+                rows(run("a", report=a), run("b", report=b | change))
 
     def test_pending_runs_never_complete_a_different_block(self):
         with redirect_stderr(io.StringIO()) as err:
