@@ -1153,15 +1153,15 @@ the [comparison with the original revision](#zen-3-comparison).
 Rows appear as pairs finish. Each pass sums the checks both builds completed.
 
 <!-- paired:start -->
-**OpenAI math** · 27 of 456 configurations tested (27 published, 0 built from source).
-Both builds accepted **27 of 27**, including ERH, abc and Schanuel.
-Total time for those checks was **164.89 → 132.87 s** (one pass).
+**OpenAI math** · 36 of 456 configurations tested (27 published, 9 built from source).
+Both builds accepted **36 of 36**, including ERH, abc and Schanuel.
+Total time for those checks was **174.23 → 140.64 s** (one pass).
 
 | Workload | Paired / total | Both passed | Passes | Parent → candidate (s) | Paired change [95% CI] |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Arena | 1/1 | 1 | 4 | 37.87 → 28.42 | −24.96% [−25.81, −24.09] |
 | Navier–Stokes | 1/1 | 1 | 4 | 31.09 → 24.58 | −20.95% [−21.89, −20.00] |
-| openai/math | 27/456 | 27 | 1 | 164.89 → 132.87 | — |
+| openai/math | 36/456 | 36 | 1 | 174.23 → 140.64 | — |
 | anthropics/formal-math | 10/10 | 9 | 4 | 195.84 → 47.11 | −75.94% [−76.58, −75.29] |
 | lsernau/grh-lean | 2/2 | 2 | 2 | 43.04 → 39.85 | −7.41% [−16.53, +2.71] |
 | anthropics/fermats-last-theorem | 1/1 | 0 | 0 | — | — |
