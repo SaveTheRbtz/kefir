@@ -272,23 +272,16 @@ impl Ordinary<'_> {
                 let (value, ty) = if request.kind == Kind::Theorem {
                     let (value, ty) =
                         work.copy_theorem(request.value.ok_or(Stop::Unsupported)?, request.ty)?;
+                    #[cfg(feature = "introspection")]
+                    {
+                        captured_roots = (ty, Some(value));
+                    }
+                    // Only the copied roots need another scope check.
+                    work.check_root_scope(request.parameters, &[ty, value])?;
                     (Some(value), ty)
                 } else {
                     (request.value, request.ty)
                 };
-                #[cfg(feature = "introspection")]
-                {
-                    captured_roots = (ty, value);
-                }
-                // Non-theorem roots are the originals checked above; only a
-                // theorem's generated copy needs its own scope check.
-                if request.kind == Kind::Theorem {
-                    if let Some(value) = value {
-                        work.check_root_scope(request.parameters, &[ty, value])?;
-                    } else {
-                        work.check_root_scope(request.parameters, &[ty])?;
-                    }
-                }
                 let sensitive_theorem = raw_imax_rebuild && request.kind == Kind::Theorem;
                 let original_path = if sensitive_theorem {
                     work.check_type(

@@ -263,28 +263,28 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             let start = self.steps;
             let ty = self.infer_miss_body(e, env, li, true, node, key)?;
             let work = self.steps - start;
-            if let OriginalBodyProbe::Seeking { root, subject } = self.body_probe
-                && subject == e
-                && (source_judgments::MIN_WORK..source_judgments::OPEN_MIN_WORK).contains(&work)
-                && !node.has_free()
-                && (e.slot() as usize) < self.expression_end
-                && self.source_judgments.is_some()
-                && let Some(frames) = self.lexical.active(env, self.binders.len())
-                && node.loose_range() as usize <= frames.len()
-            {
-                self.b.charge_work(1 + frames.len() as u64)?;
-                if original_body_matches(self.exprs, self.levels, self.b, root, e, frames)? {
-                    self.body_probe = OriginalBodyProbe::Confirmed;
-                }
-            }
-            if work >= source_judgments::OPEN_MIN_WORK
+            // Certify the definition body at its checked occurrence. Its
+            // complete lexical context is still available here, independent
+            // of admission to the bounded cache of open judgments.
+            if work >= source_judgments::MIN_WORK
                 && !node.has_free()
                 && (e.slot() as usize) < self.expression_end
                 && node.loose_range() as usize <= depth
-                && let Some(frames) = self.lexical.active(env, self.binders.len())
                 && self.source_judgments.is_some()
+                && let Some(frames) = self.lexical.active(env, self.binders.len())
             {
-                if self.steps - start >= source_judgments::EXPENSIVE
+                if let OriginalBodyProbe::Seeking { root, subject } = self.body_probe
+                    && subject == e
+                {
+                    self.b.charge_work(1 + frames.len() as u64)?;
+                    if original_body_matches(self.exprs, self.levels, self.b, root, e, frames)? {
+                        self.body_probe = OriginalBodyProbe::Confirmed;
+                    }
+                }
+                if work < source_judgments::OPEN_MIN_WORK {
+                    return Ok(ty);
+                }
+                if work >= source_judgments::EXPENSIVE
                     && self
                         .source_judgments
                         .as_ref()

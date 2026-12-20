@@ -2090,36 +2090,6 @@ fn attempt(
             {
                 checked_original_judgment = true;
             }
-            if !checked_original_judgment
-                && request.kind == Kind::Definition
-                && request.all == [request.name]
-                && let Some(rows) = k.source_judgments.as_deref()
-                && rows.open.has_primary_pending()
-            {
-                let mut id = value;
-                let mut frames = [[NONE; 2]; source_judgments::DEPTH];
-                for depth in 0..=frames.len() {
-                    let node = k.exprs.get(id, k.b)?;
-                    if node.is_application() {
-                        checked_original_judgment = rows.open.pending_original_body(
-                            id.slot(),
-                            &frames[..depth],
-                            k.params,
-                            k.b,
-                        )?;
-                        break;
-                    }
-                    if depth == frames.len() {
-                        break;
-                    }
-                    let ExprKind::Lambda(_, domain, body, _) = node.kind(k.exprs, k.levels, k.b)?
-                    else {
-                        break;
-                    };
-                    frames[depth] = [domain.slot(), NONE];
-                    id = body;
-                }
-            }
         }
         Ok(())
     })();

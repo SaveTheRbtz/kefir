@@ -125,36 +125,6 @@ impl Open {
         Ok(false)
     }
 
-    pub(in super::super) fn has_primary_pending(&self) -> bool {
-        !self.pending.is_empty()
-    }
-
-    pub(in super::super) fn pending_original_body(
-        &self,
-        expr: u32,
-        frames: &[Frame],
-        params: &[NameId],
-        b: &mut Budget,
-    ) -> Result<bool, ResourceError> {
-        b.charge_work(1 + self.pending.len() as u64)?;
-        // Only the completed producer's actual pending rows can certify its
-        // original body. Compare every frame, including those unused by the
-        // expression and omitted by ordinary overflow lookups.
-        if let Some(row) = self.pending.iter().find(|row| row.expr == expr)
-            && row.matches_frames(expr, frames, params, b, true)?
-        {
-            return Ok(true);
-        }
-        if !self.pending_overflow.is_empty() {
-            b.charge_work(self.pending_overflow.len() as u64)?;
-            if let Some(row) = self.pending_overflow.iter().find(|row| row.expr == expr) {
-                let matched = row.matches_frames(expr, frames, params, b, true)?;
-                return Ok(matched);
-            }
-        }
-        Ok(false)
-    }
-
     pub(in super::super) fn can_stage_overflow(&self) -> bool {
         self.pending.len() == PENDING && self.pending_overflow.len() < EXTRA_PENDING
     }
@@ -256,17 +226,6 @@ impl Row {
         params: &[NameId],
         b: &mut Budget,
     ) -> Result<bool, ResourceError> {
-        self.matches_frames(expr, frames, params, b, false)
-    }
-
-    fn matches_frames(
-        &self,
-        expr: u32,
-        frames: &[Frame],
-        params: &[NameId],
-        b: &mut Budget,
-        all_frames: bool,
-    ) -> Result<bool, ResourceError> {
         if self.expr != expr
             || self.depth as usize != frames.len()
             || self.arity as usize != params.len()
@@ -277,7 +236,7 @@ impl Row {
         if !self.params.iter().zip(params).all(|(a, b)| *a == b.0) {
             return Ok(false);
         }
-        if all_frames || self.dependencies == u16::MAX {
+        if self.dependencies == u16::MAX {
             return Ok(self.frames[..frames.len()] == *frames);
         }
         // Bit zero denotes the newest frame. The producer included all

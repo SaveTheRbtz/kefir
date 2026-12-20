@@ -51,6 +51,30 @@ fn dependent_argument_uses_the_checked_bound_variable() {
 }
 
 #[test]
+fn equation_theorems_check_shared_bodies_under_their_own_domains() {
+    // result (x y : D) : P := combine x (elem x). Reuse the very same
+    // open application under x : Type instead. The theorem's name and
+    // the definition's checked proof cannot make x an element of D.
+    let (declarations, _) = INPUT.split_once(r#"{"thm":"#).unwrap();
+    let prefix = declarations.replace("INDEX", "5");
+    let equation = r#"{"def":{"all":[6],"hints":"abbrev","levelParams":[],"name":6,"safety":"safe","type":20,"value":18}}
+{"in":7,"str":{"pre":6,"str":"SUFFIX"}}
+{"ie":21,"lam":{"binderInfo":"default","name":0,"type":DOMAIN,"body":17}}
+{"ie":22,"forallE":{"binderInfo":"default","name":0,"type":DOMAIN,"body":19}}
+{"thm":{"all":[7],"levelParams":[],"name":7,"type":22,"value":21}}
+"#;
+    for suffix in ["eq_1", "other"] {
+        for (domain, expected) in [("2", Outcome::Accept), ("0", Outcome::Reject)] {
+            let input =
+                prefix.clone() + &equation.replace("SUFFIX", suffix).replace("DOMAIN", domain);
+            let mut report = Vec::new();
+            let outcome = Run::new(false).check(&mut Cursor::new(input), &mut report);
+            assert_eq!(outcome, expected, "{}", String::from_utf8_lossy(&report));
+        }
+    }
+}
+
+#[test]
 fn matching_indices_still_require_both_arguments_to_be_well_typed() {
     // Under x y : D, use (fun _ : D => x) y as either index of
     // combine x (elem x). Replacing y with D itself leaves the same
