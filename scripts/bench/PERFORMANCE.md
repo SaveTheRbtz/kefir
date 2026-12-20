@@ -35,6 +35,14 @@ assumptions. The last column takes the larger bound **within each run**.
 Even a value below 60 leaves contention and the actual last finisher to
 test. See [the measured example](PERFORMANCE-RETROSPECTIVE.md#could-mathlib-alone-get-us-to-a-minute).
 
+**Check whether the early estimate predicts a repeat.** Run
+`python3 -B scripts/bench/retrospective.py --repeatability` for the
+[historical errors](PERFORMANCE-RETROSPECTIVE.md#would-it-have-been-better-to-predict-no-gain).
+Extrapolating the first two pairs beat predicting zero elapsed savings
+in just 16 of 50 comparisons. Use those pairs to locate work and check the
+proposed mechanism. Freeze the candidate and control, predict the
+next reversed blocks and report them separately before pooling.
+
 Check a suspected scheduling win with
 `python3 -B scripts/bench/retrospective.py --balance`. Compare checker
 CPU, other busy CPU and remaining capacity in the same pairs. A faster
@@ -42,6 +50,9 @@ finish can reduce other busy seconds simply by shortening the window.
 Check the other busy **CPUs** column too. If the elapsed result rests
 on a shift in host activity, keep the pair and repeat in reverse order.
 Before changing the queue, locate the missing runnable work in Proofiler.
+For a streaming reader, use [`budget --waves`](https://github.com/SaveTheRbtz/kefir-proofiler/tree/c7b77302b0d1a11e7e332eb4332463cddc4632e8#could-faster-workers-meet-a-deadline)
+to check the **last** release and its remaining CPU work. The first
+dispatch can be early even while the final group waits for input.
 See [two scheduling changes with opposite results](PERFORMANCE-RETROSPECTIVE.md#which-part-of-an-elapsed-change-came-from-the-checker).
 
 **Check how far an improvement travels.** Run

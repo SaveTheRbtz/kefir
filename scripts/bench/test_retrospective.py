@@ -1,10 +1,53 @@
 import unittest
 
 from retrospective import (PROOFS, at_control_rate, balance, build_transfer, complete_review, deadline,
-                           experiments, followup_pairs, followups, matches, review, transfer)
+                           evidence, experiments, followup_pairs, followups, matches, repeat_error,
+                           repeated_changes, review, transfer, within_arm_drift)
 
 
 class RetrospectiveTests(unittest.TestCase):
+    def test_repeated_runs_count_once_even_if_reuse_bridges_groups(self):
+        # Three predictions share runs transitively. Their excess errors are
+        # -1, -1 and +2. The unrelated prediction adds 4. Weight both sets alike.
+        trials = [
+            ("a", {1}, dict(cpu=(1, 99), wall=(99, 1))),
+            ("b", {2}, dict(cpu=(-1, 99), wall=(99, -1))),
+            ("c", {1, 2}, dict(cpu=(2, 99), wall=(99, -1))),
+            ("d", {3}, dict(cpu=(-4, 99), wall=(99, 1))),
+            ("e", {1, 3}, dict(wall=(1, 1))),
+        ]
+        result = repeat_error(trials, "cpu", "wall")
+        self.assertEqual((result["n"], result["groups"], result["better"]), (4, 2, 2))
+        self.assertEqual((result["difference"], result["p90"]), (2, 5))
+        with self.assertRaisesRegex(ValueError, "disjoint"):
+            repeat_error(trials[:3], "cpu", "wall")
+
+    def test_repeatability_reproduces_balanced_archive(self):
+        drift = within_arm_drift()
+        self.assertEqual((len(drift["wall"]), len(drift["ins"])), (90, 88))
+        self.assertEqual(sum(x >= 3 for x in drift["wall"]), 25)
+        self.assertEqual(sum(x >= 3 for x in drift["cpu"]), 2)
+        trials = list(repeated_changes())
+        wall = repeat_error(trials, "wall", "wall")
+        self.assertEqual((wall["n"], wall["groups"], wall["correct"], wall["better"]), (50, 38, 21, 16))
+        self.assertAlmostEqual(wall["p90"], 6.4983, places=4)
+        self.assertAlmostEqual(wall["difference"], .939, places=3)
+        self.assertEqual(repeat_error(trials, "ins", "ins")["n"], 49)
+        self.assertEqual(repeat_error(trials, "cpu", "cpu")["correct"], 38)
+
+    def test_fresh_repeats_use_reversed_blocks_of_the_same_images(self):
+        rows = list(evidence("replication-arena"))
+        pairs = followup_pairs(rows)
+        self.assertEqual([a["key"][0] for a, _ in pairs["1567B"]],
+                         ["thread1567", "thread1567", "retest1567", "retest1567"])
+        self.assertEqual([r["order"] for r in rows if r["arm"] == "A" and r["group"] != "publish1569"],
+                         ["AB", "BA", "BA", "AB"])
+        self.assertEqual(len(pairs["1569B"]), 2)
+        for row in rows:
+            self.assertEqual(int(row["mathlib_launches"]), 4 if row["experiment"] == "1569" else 1)
+            self.assertLessEqual(float(row["mathlib_pre_s"]), float(row["mathlib_last_launch_s"]))
+            self.assertGreaterEqual(float(row["mathlib_post_s"]), float(row["mathlib_last_cpu_s"]))
+
     def test_proof_subset_is_excluded_from_the_prediction_target(self):
         # Selecting 80 of 100 instructions hides an increase in the other 20.
         a = dict(ins=100, proofs={"std": 20, "cslib": 60})
@@ -88,6 +131,9 @@ class RetrospectiveTests(unittest.TestCase):
             build_transfer(rows + quick, "ins")
 
     def test_search_keeps_the_control_and_proof(self):
+        self.assertEqual([(r[3], r[4]) for r in matches(["1567B", "arena"])],
+                         [("Arena thread1567", 2), ("Arena retest1567", 2)])
+        self.assertEqual({r[1] for r in matches(["1581", "std", "→1581"])}, {"combined", "primitive"})
         rows = list(matches(["1446", "std"]))
         self.assertEqual({(row[1], row[3].split()[-1]) for row in rows},
                          {("layout", "A→B"), ("primitive", "C→B")})

@@ -122,3 +122,4 @@ experiment,axis,change
 1524,reuse,Share repeated calls inside a substitution with local registers
 1529,combined,Combine descriptor reuse and per-domain stack reuse
 1531,codegen,Inline operand reads and application construction in the wider compiler
+1567,demand,Pass registers directly between compiled reductions

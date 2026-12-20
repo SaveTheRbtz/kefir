@@ -8,7 +8,7 @@ The [substitution compiler](#what-reached-the-full-suite) then cut the
 optional graph's time from 95.35 ± 2.99 s to **90.76 ± 3.47 s** in a
 separate four-pair comparison.
 
-The [latest eight controls](evidence/graph-carry-arena.csv) took
+The [eight graph retention controls](evidence/graph-carry-arena.csv) took
 **92.03 ± 2.24 s** and **661.88 ± 3.63 CPU-s**. Reaching one minute
 on eight logical CPUs requires eliminating **27.48 ± 0.40%** of checker
 CPU work even at perfect occupancy. [Halving Mathlib's work after launch](#could-mathlib-alone-get-us-to-a-minute)
@@ -28,7 +28,8 @@ an allocation displaces and locate the last worker to finish. Use
 smaller proofs to distinguish competing explanations. In the [new
 tests](#which-changes-survived-the-larger-proofs) the same reader saved
 instructions on Std and CSLib, but added work on the other 276 exports
-combined. Counting failed batches identified the next change to test.
+combined. [Reversing the order on fresh runs](#would-it-have-been-better-to-predict-no-gain)
+also caught an apparent 3.49% gain that failed to repeat.
 
 | Question | Where to look |
 | --- | --- |
@@ -59,9 +60,11 @@ The first 16 follow-up runs cover [typed operands](#did-skipping-typed-operands-
 The [substitution trace](#how-far-can-the-new-evaluator-go) tests what
 remains. Eight [lookup runs](evidence/lookup-arena.csv) and ten
 [operand runs](evidence/operand-arena.csv) brought the count to
-550 checks. The latest [sixteen checks](evidence/graph-carry-arena.csv)
+550 checks. Another [sixteen checks](evidence/graph-carry-arena.csv)
 bring it to **566 distinct full checks in 96 comparisons**. Keep the
 66 follow-up runs separate from the first 500 when testing predictions.
+The [replication test](evidence/replication-arena.csv) uses 12 more runs
+outside that archive, eight on compiled reductions and four on streaming.
 
 | Intel Arena, four runs each | Elapsed (s) | Checker CPU (s) | Instructions (billions) | Peak RSS (GiB) | Other CPU (s) |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -823,6 +826,84 @@ present. A reversal under different host load calls for a same-image
 control with identical arguments and scheduling. The two same-image
 scheduling comparisons in this review changed policy, so neither gives
 an estimate of that null distribution.
+
+### Would it have been better to predict no gain?
+
+**For elapsed time, yes.** First I compared each arm
+with itself across the same split. Elapsed moved by at least 3% in
+25 of 90 sequences, CPU in two and instructions in none of the 88
+with counters. Median absolute changes were 1.73% elapsed, 0.45% CPU
+and 0.00025% instructions. These are absolute percentage changes in
+geometric means, later versus early. Count identical sequences once.
+Some share individual observations. The other arm still ran between
+measurements, so this describes drift during testing. It cannot replace
+an independently randomized comparison of a binary against itself.
+
+Then I used each early percentage change as a
+forecast of the later pairs on the same binaries. I scored both that
+forecast and a prediction of zero change by absolute error. Predicting
+a 4% gain when the repeat slows by 1% misses by five percentage points.
+The zero forecast misses by one.
+
+| First two pairs → later pairs | Same direction | Closer than zero | Median error (pp) | Excess error over zero (pp, 95% CI) |
+| --- | ---: | ---: | ---: | ---: |
+| Elapsed → elapsed | 21/50 | 16/50 | 2.31 | +0.94 ± 0.78 |
+| CPU → elapsed | 26/50 | 24/50 | 1.56 | +0.07 ± 0.38 |
+| CPU → CPU | 38/50 | 27/50 | 0.42 | −0.37 ± 0.55 |
+| L2 fills → CPU | 37/49 | 20/49 | 0.82 | +0.64 ± 0.65 |
+| Instructions → instructions | 47/49 | 47/49 | 0.00026 | −0.61 ± 0.56 |
+
+Run `python3 -B scripts/bench/retrospective.py --repeatability`.
+Counts and medians use individual comparisons. For the last column,
+connect comparisons that share any measured run, including indirect
+links. Average the paired error differences within each connected set,
+then give each of the 38 sets equal weight (37 with counters). The
+nominal Student intervals describe variation across those sets. They
+cannot remove dependence on the same host, workload and search process.
+
+**Change the decision after two pairs.** Use repeatable instruction
+counts to verify that work disappeared. Use CPU, fills and the last
+worker's timeline to choose which explanation to test. Carry zero
+elapsed savings into the plan until a fresh comparison supports the
+claim. This matters in both directions. An early slowdown can also
+discard a promising design. Keep the first result visible alongside
+the repeat so that a reversal is easy to spot.
+
+**A fresh test.** Passing arguments directly between compiled reductions
+(1567) saved 3.49% [1.58%, 5.36%] in the first AB and BA pairs. I kept
+the same optimized binaries and reversed the order. The BA and AB repeat
+gave +0.55% [−7.97%, +9.86%]. Both rounds saved 0.174% of instructions
+to three decimal places. Across four pairs, elapsed changed by −1.49%
+[−5.24%, +2.41%] and CPU by −0.26% [−0.99%, +0.48%]. This small
+instruction saving survived a repeat. I would need a larger reduction
+in the cost of checking the whole application to justify the extra path.
+Run `python3 -B scripts/bench/retrospective.py --find arena 1567B`
+to see both estimates separately.
+
+### Did an earlier start make the last result available sooner?
+
+Publishing immutable prefixes in four groups (1569) advanced Mathlib's
+first dispatch by **39.85 ± 23.52 s**. The last group started **22.45
+± 33.67 s later** by point estimate. In the two [fresh Arena pairs](evidence/replication-arena.csv)
+the checker added 26.85 ± 0.05 billion instructions. Elapsed changed by
++3.24 ± 43.37 s. The small sample leaves both a gain and a loss plausible.
+
+The [timeline of a separate run](evidence/replication-waves.csv) shows
+what the first dispatch missed. Mathlib's four teams started at 7.72,
+22.16, 41.69 and 71.44 s. The last team used 174.53 CPU-s. Even granting
+it all eight logical CPUs and doubling its speed puts its finish at
+**82.34 s** if those starts stay fixed. Pooling the work at the first
+release would give 26.95 s. Test how soon the reader can finish the
+last block while the earlier workers run. Giving those workers more
+CPU can delay the very input they need next.
+
+All 12 checks used native O3, synthetic PGO and fat LTO, with the same
+three foreground and five background slots. Each checked 278 exports
+and returned 162 acceptances and 116 rejections. The CSV estimates
+launches from transitions from two to ten Mathlib threads, using the
+midpoint of each sampling bracket. The separate trace uses scheduler
+events. For the trace calculation see
+[Proofiler’s release groups](https://github.com/SaveTheRbtz/kefir-proofiler/tree/c7b77302b0d1a11e7e332eb4332463cddc4632e8#could-faster-workers-meet-a-deadline).
 
 ### Which early signals deserve a closer look?
 
@@ -2883,8 +2964,8 @@ removes a pass or releases work earlier.
 
 1. **Extend the evaluator through a complete reduction.** The
    [substitution compiler](#which-substitutions-can-disappear) changed
-   work across many different calls. [Deferring one checked result](#which-changes-survived-the-larger-proofs)
-   left most of it intact. Follow a demanded application from unfolding
+   work across many different calls. [Passing registers between calls](#would-it-have-been-better-to-predict-no-gain)
+   saved just 0.174% of instructions. Follow a demanded application from unfolding
    through its next reduction and comparison. Compile the repeated
    operations on different bindings after a verified-result miss.
    Stop at a data-dependent decision or reuse of an existing value.
@@ -2894,15 +2975,16 @@ removes a pass or releases work earlier.
    instances, sparse captures, blocked conversions and retries. The
    program can describe a derivation. Only checking the original
    premises can establish it.
-2. **Give the last proof time to use those savings.** The
-   [wider reader](#why-did-so-many-application-batches-end-early)
-   improved coverage without a clear time saving. Use Std and Con Leche
-   to test frequent admission and frequent fallback. Split at a validated block
-   of rows. Let workers consume the immutable block while the coordinator
-   advances. Use the same publication code with a barrier after each
-   block to measure the cost of ownership separately from overlap.
-   Preserve order, positions, charges and failures. Check both time
-   to dispatch and the [actual last exit](#could-mathlib-alone-get-us-to-a-minute).
+2. **Protect the last release.** [Four groups](#did-an-earlier-start-make-the-last-result-available-sooner)
+   gave workers an early start at a cost in repeated work. A [single
+   prefix](evidence/replication-screens.csv) reduced the extra
+   instructions from 8.49% [8.49%, 8.50%] to 2.60% [2.60%, 2.61%]
+   on Std. Lowering the early team's priority left the elapsed effect
+   unresolved. Measure CPU and runnable wait for the reader, the size
+   of the last group, time to its dispatch and the [actual last exit](#could-mathlib-alone-get-us-to-a-minute).
+   If a faster reader still leaves too much work for the last group,
+   change which independent jobs become available first. Preserve
+   order of commitment, error positions, charges and failures.
 3. **Retain the part of the graph worth rebuilding.** Compare the work
    immediately after an actual discard with the work when the graph
    survives. Identify the dependencies of the first expensive reused
@@ -2927,6 +3009,24 @@ largest proof sooner. Keep measurement and independent validation
 running in the background.
 
 ## Audit trail
+
+* **[Replication and streaming](evidence/replication-arena.csv).** Keep
+  these 12 runs outside the 566 used to choose the strategy. Each
+  executable passed 2,044 differential cases. Discarded one earlier
+  streaming block in full after the measurement wrapper reported zero
+  on a control rejection. The replacement blocks verified the reports,
+  process outcomes, image hashes and input hashes.
+* **[Screening tests](evidence/replication-screens.csv).** 74 checks on
+  Std and CSLib give 32 contrasts. Each estimate uses two reversed
+  blocks at O2 or four blocks at native O3 with synthetic PGO and fat
+  LTO. Contrasts within a block share controls. Search by trial and
+  control with `python3 -B scripts/bench/retrospective.py --find 1581 std`.
+  On the same groups of eight hashes, AVX2 saved 0.736% [0.733%, 0.738%]
+  instructions. Against the original layout the whole change added
+  1.55% [1.54%, 1.56%] at O2. Keep the full cost of the layout in the
+  decision. An earlier attempt to avoid constructing unused operands
+  (1576) could repeat work on shared operators. The repair (1583)
+  preserves that sharing but still added 0.64% [0.61%, 0.66%] on Std.
 
 * **[Four full comparisons](evidence/graph-carry-arena.csv).** Sixteen
   fresh checks with the same 1489 executable as control, native O3,

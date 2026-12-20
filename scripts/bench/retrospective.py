@@ -4,15 +4,16 @@
 import argparse
 from collections import Counter, defaultdict
 import csv
-from math import fsum, isclose, isfinite
+from math import ceil, expm1, fsum, isclose, isfinite, log
 from pathlib import Path
+from statistics import fmean, median
 
 from variation import estimate, sample, summarize_change, target_margin
 
 SHARES = (0.01, 0.05, 0.1)
 PROOFS = ("std", "cslib", "mathlib", "euler", "leche", "cedar")
-SCREENS = ("retrospective-recheck", "consumer-demand-std", "decision-screens",
-           "substitution-screens", "lookup-screens", "operand-screens", "graph-carry-screens")
+SCREENS = ("retrospective-recheck", "consumer-demand-std", "decision-screens", "substitution-screens",
+           "lookup-screens", "operand-screens", "graph-carry-screens", "replication-screens")
 # These suites all measured the same transition to ten Mathlib process threads.
 TEAM_RUNS = ("substitution-arena", "lookup-arena", "operand-arena", "graph-carry-arena")
 
@@ -69,8 +70,9 @@ def experiments():
             # across groups. The two later tables both include group 1214.
             key = row.get("run") or (group, block, arm)
             # Instructions and RSS are used only as ratios within a group.
-            observation = dict(key=key, other=other_cpu(row),
+            observation = dict(key=key, build=row.get("build"), other=other_cpu(row),
                                wall=float(row["wall_s"]), cpu=float(row["cpu_s"]),
+                               fills=row.get("fills_g"),
                                ins=row.get("ins_g", row.get("instructions", row.get("ins"))),
                                peak=row.get("peak_gib", row.get("peak_rss_kib", row.get("peak_kib"))))
             if groups[group][block].setdefault(arm, observation) != observation:
@@ -82,10 +84,107 @@ def experiments():
         if "A" not in arms or len(blocks) < 2 or any(x.keys() != arms for x in blocks.values()):
             raise ValueError(f"incomplete blocks in {group}")
         for arm in sorted(arms - {"A"}):
-            pairs[group + arm] = [(x["A"], x[arm]) for x in blocks.values()]
+            pairs[group + arm] = [(blocks[i]["A"], blocks[i][arm]) for i in sorted(blocks, key=int)]
     if pairs.keys() != axes.keys():
         raise ValueError(f"unmatched labels or observations: {pairs.keys() ^ axes.keys()}")
     return axes, pairs
+
+
+def balanced_repeats():
+    """Keep experiments in which the early and later blocks each balance order."""
+    _, pairs = experiments()
+    for row in evidence("retrospective-effects"):
+        name = row["experiment"]
+        order = row["order"].split("/")
+        blocks = pairs[name]
+        forward = "A" + name[-1]
+        if len(order) != len(blocks) or len(order) != int(row["n"]) or set(order) - {forward, forward[::-1]}:
+            raise ValueError(f"inconsistent order for {name}")
+        if len(blocks) < 4 or any(2 * part.count(forward) != len(part)
+                                  for part in (order[:2], order[2:])):
+            continue
+        yield name, blocks
+
+
+def repeated_changes():
+    """Predict later blocks of each original experiment from its first two."""
+    for name, blocks in balanced_repeats():
+        changes = {}
+        for k in ("wall", "cpu", "ins", "fills", "peak"):
+            if all(r[k] for block in blocks for r in block):
+                values = [(float(a[k]), float(b[k])) for a, b in blocks]
+                changes[k] = tuple(estimate(part)["change_percent"]
+                                   for part in (values[:2], values[2:]))
+        yield name, {r["key"] for block in blocks for r in block}, changes
+
+
+def within_arm_drift():
+    """Compare the same arm to itself across the split, counting shared sequences once."""
+    seen = set()
+    changes = defaultdict(list)
+    for name, blocks in balanced_repeats():
+        for rows in zip(*blocks):
+            key = tuple(r["key"] for r in rows)
+            if len({r["build"] for r in rows}) != 1 or not rows[0]["build"]:
+                raise ValueError(f"missing or mixed builds in {name}")
+            if key in seen:
+                continue
+            seen.add(key)
+            for metric in ("wall", "cpu", "ins", "fills", "peak"):
+                if all(r[metric] for r in rows):
+                    values = [log(float(r[metric])) for r in rows]
+                    changes[metric].append(abs(100 * expm1(fmean(values[2:]) - fmean(values[:2]))))
+    return changes
+
+
+def repeat_error(comparisons, predictor, outcome):
+    """Compare absolute prediction error to predicting no change, in percentage points."""
+    groups = []
+    errors = []
+    better = correct = 0
+    for _, keys, changes in comparisons:
+        if predictor not in changes or outcome not in changes:
+            continue
+        prediction, actual = changes[predictor][0], changes[outcome][1]
+        error = abs(prediction - actual)
+        errors.append(error)
+        better += error < abs(actual)
+        correct += prediction * actual > 0
+        # Both multiple arms and separate experiments can reuse a run.
+        # Merge transitively before assigning one weight per disjoint set.
+        component = set(keys)
+        differences = [error - abs(actual)]
+        separate = []
+        for runs, values in groups:
+            if runs.isdisjoint(keys):
+                separate.append((runs, values))
+            else:
+                component.update(runs)
+                differences.extend(values)
+        groups = separate + [(component, differences)]
+    if len(groups) < 2:
+        raise ValueError("need at least two disjoint sets of repeated runs")
+    mean, _, ci = sample([fmean(values) for _, values in groups])
+    return dict(n=len(errors), correct=correct, better=better, groups=len(groups),
+                median=median(errors), p90=sorted(errors)[ceil(.9 * len(errors)) - 1],
+                difference=mean, half95=ci[1] - mean)
+
+
+def show_repeats():
+    print("Absolute change within the same arm, later vs first two blocks (%)")
+    print("Metric | Sequences | Median | P90 | At least 3%")
+    for metric, v in within_arm_drift().items():
+        print(metric, len(v), f"{median(v):.5f}", f"{sorted(v)[ceil(.9 * len(v)) - 1]:.5f}",
+              sum(x >= 3 for x in v), sep=" | ")
+    trials = list(repeated_changes())
+    print("Absolute errors in percentage points, first two balanced pairs predicting later pairs")
+    print("Early | Later | N | Same sign | Beat zero | Median | P90 | Sets | Error minus zero ± 95% CI")
+    for outcome in ("wall", "cpu", "ins", "fills", "peak"):
+        predictors = ("wall", "cpu", "ins", "fills") if outcome in ("wall", "cpu") else (outcome,)
+        for predictor in predictors:
+            r = repeat_error(trials, predictor, outcome)
+            print(predictor, outcome, r["n"], r["correct"], r["better"], f'{r["median"]:.5f}',
+                  f'{r["p90"]:.5f}', r["groups"], f'{r["difference"]:+.3f} ± {r["half95"]:.3f}', sep=" | ")
 
 
 def followup_pairs(rows):
@@ -179,6 +278,14 @@ def measured_comparisons():
     for _, comparisons in (experiments(), followups()):
         for name, pairs in comparisons.items():
             yield name, "Arena", pairs
+
+    # Check that both stages used the same binaries before splitting.
+    for name, pairs in followup_pairs(evidence("replication-arena")).items():
+        stages = defaultdict(list)
+        for a, b in pairs:
+            stages[a["key"][0]].append((a, b))
+        for stage, blocks in stages.items():
+            yield name, f"Arena {stage}", blocks
 
     # The earlier small tests have per-block observations. Keep repeated
     # candidates separate when either the control or the proof changed.
@@ -435,6 +542,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--all", action="store_true", help="account for both review periods together")
+    mode.add_argument("--repeatability", action="store_true",
+                      help="compare forecasts from the first two pairs with predicting zero change")
     mode.add_argument("--followups", action="store_true", help="review the Arena trials after the first 500")
     mode.add_argument("--builds", action="store_true", help="compare quick and optimized builds on matched proofs")
     mode.add_argument("--balance", action="store_true",
@@ -445,6 +554,9 @@ def main():
                       help="test a Mathlib speedup against CPU and launch constraints")
     mode.add_argument("--find", nargs="+", help="match all terms in named Arena comparisons and smaller tests")
     args = parser.parse_args()
+    if args.repeatability:
+        show_repeats()
+        return
     if args.balance:
         show_balance()
         return
