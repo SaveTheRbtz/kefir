@@ -971,14 +971,33 @@ impl Machine {
                 };
             }
             if matches!(self.phase, Phase::PairedLeft | Phase::PairedRight) {
+                let (root, other) = if self.phase == Phase::PairedLeft {
+                    (self.left, self.right)
+                } else {
+                    (self.right, self.left)
+                };
+                let incoming = self.incoming.after_reduction()?;
+                // With a single delta step selected against a rigid head, there
+                // is no competing definition to unfold. Let the ordinary head
+                // machine run the chain, then resume the same comparison.
+                let full = matches!(self.delta_sides, 1 | 2)
+                    && scope.formation.is_none()
+                    && scope.mode == super::super::Mode::Safe
+                    && spine::rigid_certificate(
+                        other,
+                        scope,
+                        environment,
+                        expressions,
+                        levels,
+                        names,
+                        locals,
+                        budget,
+                    )?;
                 self.waiting = true;
-                return Ok(Demand::CheapHead {
-                    root: if self.phase == Phase::PairedLeft {
-                        self.left
-                    } else {
-                        self.right
-                    },
-                    incoming: self.incoming.after_reduction()?,
+                return Ok(if full {
+                    Demand::Head { root, incoming }
+                } else {
+                    Demand::CheapHead { root, incoming }
                 });
             }
             if self.phase == Phase::GeneralStructureClassify {

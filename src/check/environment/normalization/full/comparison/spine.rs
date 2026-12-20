@@ -80,7 +80,7 @@ pub(super) fn intrinsic_kind(
 /// rather than an abort: the pair keeps its other routes. Resource and invariant
 /// failures still propagate.
 #[allow(clippy::too_many_arguments)]
-fn rigid_certificate(
+pub(super) fn rigid_certificate(
     root: ExprId,
     scope: &Scope<'_>,
     environment: &Environment,

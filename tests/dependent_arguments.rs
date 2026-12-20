@@ -308,3 +308,53 @@ fn forwarding_aliases_do_not_repeat_a_failed_argument_probe_at_each_layer() {
     // Even a two-way retry at every layer would quadruple marginal work.
     assert!(c.saturating_sub(b) < 4 * b.saturating_sub(a), "{a} {b} {c}");
 }
+
+#[test]
+fn a_chain_of_type_projections_checks_both_arguments() {
+    use std::fmt::Write;
+    // D E : Type, choose : Type → Type → Type, x : D. The raw imax
+    // exercises ordinary conversion even on builds with the graph enabled.
+    let prefix = INPUT
+        .split_once(r#"{"axiom":{"isUnsafe":false,"levelParams":[],"name":5"#)
+        .unwrap()
+        .0;
+    let choose = r#"{"il":2,"param":5}
+{"il":3,"imax":[2,1]}
+{"axiom":{"isUnsafe":false,"levelParams":[],"name":2,"type":0}}
+{"ie":2,"const":{"name":1,"us":[]}}
+{"ie":3,"const":{"name":2,"us":[]}}
+{"axiom":{"isUnsafe":false,"levelParams":[],"name":3,"type":2}}
+{"ie":4,"const":{"name":3,"us":[]}}
+{"ie":5,"bvar":INDEX}
+{"ie":6,"forallE":{"binderInfo":"default","name":0,"type":0,"body":0}}
+{"ie":7,"forallE":{"binderInfo":"default","name":0,"type":0,"body":6}}
+{"ie":8,"lam":{"binderInfo":"default","name":0,"type":0,"body":5}}
+{"ie":9,"lam":{"binderInfo":"default","name":0,"type":0,"body":8}}
+{"def":{"all":[4],"name":4,"hints":"abbrev","levelParams":[],"safety":"safe","type":7,"value":9}}
+{"ie":10,"const":{"name":4,"us":[]}}
+"#;
+    for index in [0, 1] {
+        for (mut selected, other, expected) in [
+            (2, 3, Outcome::Accept),
+            (3, 2, Outcome::Reject),
+            (2, 4, Outcome::Reject), // x cannot be used as the discarded type.
+        ] {
+            let mut input = prefix.to_owned() + &choose.replace("INDEX", &index.to_string());
+            for i in (11..139).step_by(2) {
+                let (a, b) = if index == 1 {
+                    (selected, other)
+                } else {
+                    (other, selected)
+                };
+                for (id, f, x) in [(i, 10, a), (i + 1, i, b)] {
+                    writeln!(input, r#"{{"ie":{id},"app":{{"fn":{f},"arg":{x}}}}}"#).unwrap();
+                }
+                selected = i + 1;
+            }
+            writeln!(input,r#"{{"def":{{"all":[6],"name":6,"hints":"abbrev","levelParams":[],"safety":"safe","type":{selected},"value":4}}}}"#).unwrap();
+            let mut output = Vec::new();
+            let result = Run::new(false).check(&mut input.as_bytes(), &mut output);
+            assert_eq!(result, expected, "{}", String::from_utf8_lossy(&output));
+        }
+    }
+}
