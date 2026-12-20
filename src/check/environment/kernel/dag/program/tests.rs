@@ -674,3 +674,62 @@ fn paired_binders_preserve_the_depth_limit_and_require_prop() {
         assert!(d.joint(ty, value, 0, true).unwrap().is_some());
     });
 }
+
+#[test]
+fn signature_bitmap_covers_the_last_domain_at_full_arity() {
+    let mut case = Example::new();
+    let n = NameId::ANONYMOUS;
+    let prop = case.push(Sort(LevelId::ZERO));
+    let mut body = case.push(Bound(31));
+    for i in (0..31).rev() {
+        let d = case.push(Bound(i));
+        body = case.push(Pi(n, d, body, Explicit));
+    }
+    let sig = case.push(Pi(n, prop, body, Explicit));
+    case.run(|d| {
+        let ty = d.eval(sig, 0, 0).unwrap();
+        let f = d.fresh(ty).unwrap();
+        let sort = d.eval(prop, 0, 0).unwrap();
+        let p = d.fresh(sort).unwrap();
+        let x = d.fresh(p).unwrap();
+        let mut a = [x; 32];
+        a[0] = p;
+        let call = d.apps(f, &a).unwrap();
+        let (_, args) = d.parts(call);
+        assert_eq!(d.signature_plan(ty, args).unwrap(), None);
+        assert_eq!(d.signature_plan(ty, args).unwrap(), Some(p));
+        let pc = address(d.info(ty).whnf).unwrap();
+        assert_eq!(d.h.code[pc], u32::MAX);
+        a[31] = p;
+        let wrong = d.apps(f, &a).unwrap();
+        let (_, bad) = d.parts(wrong);
+        assert!(matches!(d.signature_plan(ty, bad), Err(KErr::Unsupported)));
+        assert_eq!(d.info(wrong).ty(), NONE);
+    });
+}
+
+#[test]
+fn unary_signature_checks_its_only_argument_before_returning_it() {
+    let mut case = Example::new();
+    let n = NameId::ANONYMOUS;
+    let prop = case.push(Sort(LevelId::ZERO));
+    let body = case.push(Bound(0));
+    let sig = case.push(Pi(n, prop, body, Explicit));
+    case.run(|d| {
+        let ty = d.eval(sig, 0, 0).unwrap();
+        let f = d.fresh(ty).unwrap();
+        let sort = d.eval(prop, 0, 0).unwrap();
+        let p = d.fresh(sort).unwrap();
+        let x = d.fresh(p).unwrap();
+        let call = d.apps(f, &[p]).unwrap();
+        let (_, args) = d.parts(call);
+        let _ = d.signature_plan(ty, args).unwrap();
+        assert_eq!(d.signature_plan(ty, args).unwrap(), Some(p));
+        let pc = address(d.info(ty).whnf).unwrap();
+        assert_eq!(d.h.code[pc], 1);
+        let bad = d.apps(f, &[x]).unwrap();
+        let (_, args) = d.parts(bad);
+        assert!(matches!(d.signature_plan(ty, args), Err(KErr::Unsupported)));
+        assert_eq!(d.info(bad).ty(), NONE);
+    });
+}

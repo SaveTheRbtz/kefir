@@ -25,13 +25,12 @@ fn address(tag: u32) -> Option<usize> {
 
 // One flat postfix expression per domain and result. Values below CALL
 // are literals or argument indices. CALL | n consumes a head and n > 0
-// arguments. The unused zero arity separates checked domains. PROJECT has
+// arguments. A signature bitmap delimits its domain programs. PROJECT has
 // two immediate words. A binder stores body, instance and capture mask.
 // Bound visits independently of emission so a deep
 // left spine cannot consume an unbounded stack before its first output.
 const WORDS: usize = u32::BITS as usize;
 const CALL: u32 = 3 << 30;
-const CHECK_DOMAIN: u32 = CALL;
 const BIND_PI: u32 = u32::MAX - 2;
 const BIND_LAMBDA: u32 = u32::MAX - 1;
 const PROJECT: u32 = u32::MAX;
@@ -90,45 +89,65 @@ impl Dag<'_, '_, '_, '_> {
         cache_event!(DagProgramWords, score(true, u64::from(inputs)));
         // Preserve the beta span. Charge all additional instruction reads.
         self.k.application_span(u64::from(inputs) + 1)?;
-        let value = self.run_plan::<false>(start, header, args, NONE)?;
+        let len = header & 255;
+        self.k.steps_by(u64::from(len))?;
+        let pc = start + 1;
+        let value = self.run_piece(pc, pc + len as usize, args, inputs)?;
         self.apps_from(value, args.after(inputs))
+    }
+
+    // A signature omits the already evaluated first domain. One bit
+    // marks the last word of each later domain and of the result, so
+    // the bitmap alone gives both the arity and the program length.
+    #[inline]
+    fn run_signature(&mut self, start: usize, mut ends: u32, args: Args, first: Id) -> R<Id> {
+        let len = u32::BITS - ends.leading_zeros();
+        // Charge each operand word and each domain boundary as before.
+        self.k.steps_by(u64::from(len) + u64::from(args.len - 1))?;
+        self.check(self.arg(args, 0), first)?;
+        let mut pc = start;
+        let mut checked = 1;
+        loop {
+            let end = start + ends.trailing_zeros() as usize + 1;
+            ends &= ends - 1;
+            // Only literals and argument indices can stand alone.
+            let value = if end == pc + 1 {
+                self.operand(self.h.code[pc], args)
+            } else {
+                self.run_piece(pc, end, args, checked)?
+            };
+            if ends == 0 {
+                debug_assert_eq!(checked, args.len);
+                return Ok(value);
+            }
+            self.check(self.arg(args, checked), value)?;
+            checked += 1;
+            pc = end;
+        }
+    }
+
+    #[inline]
+    fn operand(&self, op: u32, args: Args) -> Id {
+        debug_assert!(op < CALL);
+        if op < TYPED_BIT {
+            op
+        } else {
+            self.arg(args, op ^ TYPED_BIT)
+        }
     }
 
     // Read by offset. A nested call can grow the code vector and
     // invalidate a slice. Compilation emits only complete expressions,
     // each leaving exactly one value, and every push costs a word.
-    fn run_plan<const CHECK: bool>(
-        &mut self,
-        start: usize,
-        header: u32,
-        args: Args,
-        first: Id,
-    ) -> R<Id> {
-        self.k.steps_by(u64::from(header & 255))?;
-        let mut index = 0;
-        if CHECK {
-            self.check(self.arg(args, 0), first)?;
-            index = 1;
-        }
-        let mut pc = start + 1;
-        let end = pc + (header & 255) as usize;
+    fn run_piece(&mut self, mut pc: usize, end: usize, args: Args, inputs: u32) -> R<Id> {
         let mut stack = [0; WORDS];
         let mut top = 0;
         while pc < end {
             let op = self.h.code[pc];
             pc += 1;
             if op < CALL {
-                stack[top] = if op < TYPED_BIT {
-                    op
-                } else {
-                    self.arg(args, op ^ TYPED_BIT)
-                };
+                stack[top] = self.operand(op, args);
                 top += 1;
-            } else if CHECK && op == CHECK_DOMAIN {
-                debug_assert_eq!(top, 1);
-                self.check(self.arg(args, index), stack[0])?;
-                top = 0;
-                index += 1;
             } else if op >= BIND_PI {
                 if op == PROJECT {
                     let ci = self.h.code[pc];
@@ -137,7 +156,6 @@ impl Dag<'_, '_, '_, '_> {
                     stack[top - 1] = self.mk(Node::Proj(ci, field, stack[top - 1]))?;
                 } else {
                     // A domain can refer only to arguments checked before it.
-                    let inputs = if CHECK { index } else { header >> 8 };
                     let d = stack[top - 1];
                     stack[top - 1] = self.build_binder(op, pc, d, args, inputs)?;
                     pc += 3;
@@ -161,7 +179,6 @@ impl Dag<'_, '_, '_, '_> {
             }
         }
         debug_assert_eq!(top, 1);
-        debug_assert!(!CHECK || index == args.len);
         Ok(stack[0])
     }
 
@@ -196,17 +213,18 @@ impl Dag<'_, '_, '_, '_> {
         let Some(at) = address(tag) else {
             return Ok(None);
         };
-        let header = self.h.code[at];
-        if header >> 8 != args.len {
+        let ends = self.h.code[at];
+        if ends.count_ones() != args.len {
             return Ok(None);
         }
         cache_event!(SignatureLength, score(true, u64::from(args.len)));
-        self.run_plan::<true>(at, header, args, first).map(Some)
+        self.run_signature(at + 1, ends, args, first).map(Some)
     }
 
     #[inline(never)]
     fn compile_signature(&mut self, s: Scope, len: u32) -> R<u32> {
         let mut p = Program::new(1, s.li);
+        let mut ends = 0;
         let mut body = s.body;
         while p.inputs < len {
             self.k.step()?;
@@ -214,9 +232,12 @@ impl Dag<'_, '_, '_, '_> {
             let Some((dom, cod)) = row.pi_operands(self.k.exprs, self.k.b)? else {
                 return Ok(NONE);
             };
-            if !self.compile_piece(&mut p, dom)? || !p.emit(CHECK_DOMAIN) {
+            if !self.compile_piece(&mut p, dom)? {
                 return Ok(UNSUPPORTED);
             }
+            // Every successful piece emits at least one word. Even a
+            // projection or binder ends after all its immediate words.
+            ends |= 1u32 << (p.len - 1);
             p.inputs += 1;
             body = cod;
         }
@@ -234,7 +255,8 @@ impl Dag<'_, '_, '_, '_> {
         if !self.compile_piece(&mut p, body)? {
             return Ok(UNSUPPORTED);
         }
-        self.save_program(&p)
+        ends |= 1u32 << (p.len - 1);
+        self.save_program(&p, ends)
     }
 
     // Reconstruct the same projected scope as trim_scope, including a
@@ -291,18 +313,18 @@ impl Dag<'_, '_, '_, '_> {
         if !ok {
             return Ok(UNSUPPORTED);
         }
-        self.save_program(&p)
+        // A definition has a single body and no domain checks.
+        self.save_program(&p, (p.inputs << 8) | p.len as u32)
     }
 
-    fn save_program(&mut self, p: &Program) -> R<u32> {
+    fn save_program(&mut self, p: &Program, header: u32) -> R<u32> {
         let code = &mut self.h.code;
         let at = code.len();
         if at >= (SEEN_ONCE - TYPED_BIT - 1) as usize {
             return Ok(UNSUPPORTED);
         }
         room(self.k.b, &mut self.reserved, code, p.len + 1)?;
-        // The header stores arity above the low byte and word count below.
-        code.push((p.inputs << 8) | p.len as u32);
+        code.push(header);
         code.extend_from_slice(&p.words[..p.len]);
         Ok(TYPED_BIT | (at as u32 + 1))
     }
