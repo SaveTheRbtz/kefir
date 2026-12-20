@@ -1945,7 +1945,8 @@ fn attempt(
     };
     let request = scoped.request();
     k.quot_types = quot_types;
-    let retain = retention.is_some() && Retention::eligible(&k, request, quot_types.is_some());
+    let retain =
+        retention.is_some() && k.levels.len() == k.level_end && Retention::eligible(&k, request);
     // Borrow the disjoint State-owned stores. Even a panic leaves their
     // allocations reachable for retirement by the poisoned State.
     let mut graph = None;

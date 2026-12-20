@@ -14,31 +14,20 @@ enum Codomain {
 }
 
 impl Dag<'_, '_, '_, '_> {
-    pub(super) fn declaration(&mut self, request: &Request<'_>, formed: bool) -> R<()> {
-        if self.k.mode != Mode::Safe
-            || self.k.formation.is_some()
-            || self.k.checked_context.is_some()
-            || self.k.quot_types.is_some()
-            || request.safety != Safety::Safe
-            || !matches!(request.kind, Kind::Definition | Kind::Theorem)
-        {
-            return no();
-        }
+    pub(super) fn declaration(&mut self, scoped: ScopedRequest<'_, '_>, formed: bool) -> R<()> {
+        let request = scoped.request();
+        debug_assert!(Retention::eligible(self.k, request));
         let Some(value) = request.value else {
             return no();
         };
         self.k.steps_by(3 + request.parameters.len() as u64)?;
-        if self.k.params != request.parameters {
+        // ScopedRequest proves both roots closed. The worker still has
+        // to see those roots and the exact same universe parameters.
+        if self.k.params != request.parameters
+            || request.ty.slot() as usize >= self.k.expression_end
+            || value.slot() as usize >= self.k.expression_end
+        {
             return no();
-        }
-        for e in [request.ty, value] {
-            if e.slot() as usize >= self.k.expression_end {
-                return no();
-            }
-            let row = self.k.exprs.get(e, self.k.b)?;
-            if row.has_free() || row.loose_range() != 0 {
-                return no();
-            }
         }
         // Only a literal pair of binders can share a frame.
         if let Some(tail) = self.joint(request.ty, value, 0, formed)? {
@@ -646,16 +635,21 @@ fn original_judgments_require_every_operand_even_with_cached_results() {
         safety: Safety::Safe,
         hint: None,
     };
-    d.declaration(&request, false).unwrap();
+    fn check(d: &mut Dag<'_, '_, '_, '_>, request: &Request<'_>, formed: bool) -> R<()> {
+        let k = &mut d.k;
+        let scoped = ScopedRequest::for_test(request, k.names, k.levels, k.exprs, k.b);
+        d.declaration(scoped, formed)
+    }
+    check(&mut d, &request, false).unwrap();
     request.value = Some(bad_let);
     assert!(matches!(
-        d.declaration(&request, true),
+        check(&mut d, &request, true),
         Err(KErr::Unsupported)
     ));
     request.value = Some(prop);
     request.kind = Kind::Theorem;
     assert!(matches!(
-        d.declaration(&request, false),
+        check(&mut d, &request, false),
         Err(KErr::Unsupported)
     ));
     let guarded = d.fresh(p).unwrap();

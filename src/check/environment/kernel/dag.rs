@@ -298,15 +298,14 @@ struct Dag<'k, 'e, 'w, 'r> {
 }
 pub(super) fn run(
     k: &mut Kernel<'_, '_, '_>,
-    scoped: super::super::frozen::ScopedRequest<'_, '_>,
+    scoped: ScopedRequest<'_, '_>,
     formed: bool,
 ) -> R<bool> {
-    let req = scoped.request();
     let depth = k.depth;
     let mut dag = Dag::new(k);
     let result = dag.resume().and_then(|()| {
         let mark = dag.next_local;
-        let checked = dag.declaration(req, formed);
+        let checked = dag.declaration(scoped, formed);
         if dag.next_local != mark {
             return Err(ResourceError::Invariant.into());
         }
@@ -355,7 +354,6 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
         if self.k.depth != depth {
             result = Err(ResourceError::Invariant.into());
         }
-        self.display.root = 0;
         let state = Stored {
             h: std::mem::take(&mut self.h),
             reserved: std::mem::take(&mut self.reserved),
@@ -364,22 +362,21 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
         // Even a stopped attempt can own completed subderivations. They
         // can be retained only after the ordinary evaluator proves the
         // entire declaration. No in-progress obligation is ever published.
-        if matches!(result, Ok(()) | Err(KErr::Unsupported)) {
-            if let Some(total) = self.k.reserved.checked_add(state.reserved) {
-                self.k.reserved = total;
-                self.k.dag_graph = state;
-                return Ok(result.is_ok());
+        let error = match result {
+            Ok(()) | Err(KErr::Unsupported) => {
+                if let Some(total) = self.k.reserved.checked_add(state.reserved) {
+                    self.k.reserved = total;
+                    self.k.dag_graph = state;
+                    return Ok(result.is_ok());
+                }
+                ResourceError::Counter.into()
             }
-            result = Err(ResourceError::Counter.into());
-        }
-        // Propagate a resource or premise error after releasing the graph.
+            Err(error) => error,
+        };
         let bytes = state.reserved;
         drop(state);
         self.k.b.release(bytes)?;
-        match result {
-            Err(e) => Err(e),
-            Ok(()) => Err(ResourceError::Invariant.into()),
-        }
+        Err(error)
     }
 
     // next_local is the sole cursor into domains. Both derive and equal

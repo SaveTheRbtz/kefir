@@ -362,18 +362,13 @@ impl Retention {
         self.source.abandon();
     }
 
-    pub(super) fn eligible(
-        k: &Kernel<'_, '_, '_>,
-        request: &Request<'_>,
-        quotient_retry: bool,
-    ) -> bool {
-        !quotient_retry
+    pub(super) fn eligible(k: &Kernel<'_, '_, '_>, request: &Request<'_>) -> bool {
+        k.quot_types.is_none()
             && k.formation.is_none()
             && k.checked_context.is_none()
             && k.mode == Mode::Safe
             && request.safety == Safety::Safe
             && matches!(request.kind, Kind::Definition | Kind::Theorem)
-            && k.levels.len() == k.level_end
     }
 
     /// Called only after session cleanup, publication and checked-count update.

@@ -64,7 +64,7 @@ impl<'a, 'r> ScopedRequest<'a, 'r> {
         self.0
     }
 
-    #[cfg(all(test, not(target_family = "wasm")))]
+    #[cfg(test)]
     pub(super) fn for_test(
         request: &'a Request<'r>,
         names: &Names,
