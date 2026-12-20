@@ -277,9 +277,6 @@ pub(crate) struct Working<'a> {
     // Maximum charged work at the next ordinary dispatcher boundary. The
     // mandatory budget still admits and charges each complete operation.
     probe_deadline: u64,
-    // One declaration-wide admission limit for the optional closed-value
-    // comparison route. Exhaustion falls through to the established driver.
-    value_force_calls: u32,
     // Pre-staging authority: set only by `with_pre_staging_sorts`,
     // which the inductive validators call around their pre-staging family
     // typing. While set, a formation-free positive Sort query may use the
@@ -310,9 +307,6 @@ impl Working<'_> {
     }
     pub(crate) fn begin_witness_probe(&mut self) {
         self.probe_deadline = self.budget.snapshot().work_charged.saturating_add(1 << 20);
-        // The separate closed-value evaluator has its own force schedule.
-        // Leave it to the full ordinary fallback after an inconclusive probe.
-        self.value_force_calls = u32::MAX;
     }
 
     /// Only the nested validator records its owned cleanup at callback exit.
@@ -590,7 +584,6 @@ impl Decoder {
             original_levels: level_end,
             session: &mut session,
             probe_deadline: u64::MAX,
-            value_force_calls: 0,
             pre_staging_sorts: false,
             owned_failure: None,
             owned_cleanup: None,

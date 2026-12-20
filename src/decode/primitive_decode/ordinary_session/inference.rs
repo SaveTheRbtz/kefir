@@ -549,22 +549,6 @@ impl Working<'_> {
         scope: &Scope<'_>,
         environment: &Environment,
     ) -> Result<ReductionPath, Stop> {
-        if let Some(path) = crate::check::environment::normalization::value::try_equal(
-            left,
-            right,
-            incoming,
-            *scope,
-            environment,
-            self.expressions,
-            self.levels,
-            self.names,
-            self.budget,
-            &mut self.value_force_calls,
-        )
-        .map_err(Stop::Normalization)?
-        {
-            return Ok(path);
-        }
         match driver::run(
             driver::Seed::Comparison(left, right, incoming),
             self,

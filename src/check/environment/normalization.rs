@@ -2,7 +2,6 @@
 pub(crate) mod full;
 pub(crate) mod machine;
 mod string;
-pub(crate) mod value;
 use super::constant_use::{ConstantUse, DeltaStep};
 pub(crate) use super::constant_use::{Mode, UseError};
 use super::{Environment, Formation};

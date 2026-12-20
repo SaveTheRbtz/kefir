@@ -74,7 +74,6 @@ caches! {
     NeutralSourceDemand => "bounded_neutral_sources", Probes;
     Leaves => "leaf_results", Direct;
     CopiedNodes => "theorem_copy_nodes", Bytes;
-    NormalValues => "normalization_values", Bytes;
     UniverseWalk => "universe_walk", Bytes;
     HeadPairs => "compared_head_keys", Bytes;
     Readback => "derived_readback", Entries;
