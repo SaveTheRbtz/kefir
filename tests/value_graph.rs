@@ -12,7 +12,7 @@ fn check(input: &str, valid: bool) {
     check_jobs(input, valid, 1);
 }
 
-fn check_jobs(input: &str, valid: bool, jobs: usize) -> Value {
+fn check_jobs(input: &str, valid: bool, jobs: usize) -> (Value, Value) {
     let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
         "kefir-graph-{}-{:?}",
         std::process::id(),
@@ -52,8 +52,9 @@ fn check_jobs(input: &str, valid: bool, jobs: usize) -> Value {
     }
     // A failed batch restarts serially for diagnostics. The intermediate
     // reverse repair must never make a third attempt on the same graph.
+    let mut stats = Value::Null;
     if cfg!(feature = "cache-stats") {
-        let stats: Value = serde_json::from_slice(&result.stderr).unwrap();
+        stats = serde_json::from_slice(&result.stderr).unwrap();
         let attempts = &stats["caches"]["independent_attempt"];
         let runs = 1 + usize::from(worker && !valid);
         assert_eq!(
@@ -71,7 +72,7 @@ fn check_jobs(input: &str, valid: bool, jobs: usize) -> Value {
             );
         }
     }
-    report
+    (report, stats)
 }
 
 #[test]
@@ -114,6 +115,50 @@ fn substitution_preserves_the_capture_and_checks_the_discarded_argument() {
             .replace("DISCARDED", discarded);
         check(&case, valid);
     }
+}
+
+#[cfg(feature = "cache-stats")]
+#[test]
+fn shared_pi_inference_scales_with_distinct_binders() {
+    use std::fmt::Write;
+    // P₀ = Prop, Pᵢ₊₁ = ∀ _ : Pᵢ, Pᵢ. The very same row is reached
+    // through both the domain and the body. An identity function over
+    // Pₙ forces the checker to form it before checking the bound variable.
+    fn steps(depth: usize) -> u64 {
+        let mut input = String::from("{\"ie\":0,\"sort\":0}\n");
+        for i in 0..=depth {
+            writeln!(
+                input,
+                r#"{{"ie":{},"forallE":{{"binderInfo":"default","name":0,"type":{i},"body":{i}}}}}"#,
+                i + 1
+            )
+            .unwrap();
+        }
+        let statement = depth + 1;
+        let var = depth + 2;
+        let value = depth + 3;
+        writeln!(
+            input,
+            r#"{{"ie":{var},"bvar":0}}
+{{"ie":{value},"lam":{{"binderInfo":"default","name":0,"type":{depth},"body":{var}}}}}
+{{"in":1,"str":{{"pre":0,"str":"copy"}}}}
+{{"def":{{"all":[1],"hints":"abbrev","levelParams":[],"name":1,"safety":"safe","type":{statement},"value":{value}}}}}"#
+        )
+        .unwrap();
+        let (_, stats) = check_jobs(&input, true, 1);
+        stats["caches"]["independent_steps"]["hits"]
+            .as_u64()
+            .unwrap()
+    }
+
+    // Quadrupling the depth costs 4× for a single visit per row and
+    // 16× for repeated scans of the tail. Split the two on a log scale.
+    let small = steps(32);
+    let large = steps(128);
+    assert!(
+        large <= 8 * small,
+        "graph steps grew from {small} to {large}"
+    );
 }
 
 #[test]
@@ -468,7 +513,7 @@ fn a_formed_statement_still_requires_every_argument_of_the_new_proof() {
 
     for case in ["dependent", "beta", "zeta", "domain"] {
         for valid in [true, false] {
-            let report = check_jobs(&fixture(case, valid), valid, 131);
+            let (report, _) = check_jobs(&fixture(case, valid), valid, 131);
             if !valid {
                 assert_eq!(report["location"]["declaration"], "133", "{case}");
             }

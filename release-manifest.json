@@ -23,7 +23,7 @@
     "scripts/bench/PERFORMANCE-SIMD.md": "d8f172f9880a3c4e23a9dcb4bcb00f4be1a9a9ca10322cd5d04d5bcfd8a08c0b",
     "scripts/bench/PERFORMANCE-SPINES.md": "d3eecb2b2ef2bed87e9666cf2c22a1d02091d406fecbee597c81a4aef07b388d",
     "scripts/bench/PERFORMANCE-STUDIES.md": "792381caa369426c4b232d97f1ee63f34e62892988cd5cf98e5eab21fc9900b5",
-    "scripts/bench/PERFORMANCE-TARGET.md": "f4ff853daec334254b96cbf49f93dbf9f8c083e68dbe4abee589920f0065fc4d",
+    "scripts/bench/PERFORMANCE-TARGET.md": "54fca1c7d6ed76f0784e37ff4d977f5fa5bb97365e9f28663c06e41a05da8aef",
     "scripts/bench/PERFORMANCE-TIMELINE.md": "705de032c19a29b2b4bff642214367047a1ff4b25be3cf2282f49840fc9175a0",
     "scripts/bench/PERFORMANCE.md": "66d3ab1fdc8f9b7b1557c38df11e4199a3026983f89bcfed77a759fd03cb05a1",
     "scripts/bench/README.md": "b4010eb87f7ecd0bf182a4f9c77ff760d0363f40376bd6a3f3b561ce79f1e042",
@@ -165,6 +165,8 @@
     "scripts/bench/evidence/argument-links.csv": "3d3e29e98e471c86aff8f78d256ad4ec18b24dce8c652f9a42d33342cf1972f5",
     "scripts/bench/evidence/beta-probe.csv": "19f5384fea9f42d2b9944575aec3c0500c3d8429ec123e1824cbd5fd1936b1c7",
     "scripts/bench/evidence/beta-sharing.csv": "bc19d4c376d88c76b2d44c1b551118dfcb6dd527f170aa51280808d9b97b5a29",
+    "scripts/bench/evidence/binder-local.csv": "e1853b7fead9e5df85ad6855a7c61adf47b39774cabea0d5e1b584020064a53a",
+    "scripts/bench/evidence/binder-sharing.csv": "1a49e44bb61207ca9e6acbb04f4aa991f9f365672f8ef9a8b44bbed392439bab",
     "scripts/bench/evidence/binders-arena.csv": "c99f670d3b615f631947940d262af659b140496111da2e1f6c5affef8e32d0eb",
     "scripts/bench/evidence/binders-checks.csv": "5a11de779a10fef1eab67b0e83ec7666269bbd89b451335e7701748a0e16110b",
     "scripts/bench/evidence/binders-deep.csv": "9bf212add318cb9410e85e099e2b1177d6308f255829aac22e8f124f7fe62687",
@@ -1157,7 +1159,7 @@
     "tests/recursor_fields.rs": "b5c17a120516cfc3164c6b1864af9f7de8f437ee3f3a64b33f4b693326f5b63c",
     "tests/recursor_universes.ndjson": "961a796b1b6a7a5faff51e0d108acfcae808a4868212e255d379d6e09eb0dd9c",
     "tests/reporting.rs": "175c9b691a275750ce33a05b6ee01e450b2dc18a112d20070087a4fd9c753cf4",
-    "tests/value_graph.rs": "513c8d81c5f2b17dd5e99b4a75be5cce1cb37e0ff57d1b55d56ffb32072ca8d2"
+    "tests/value_graph.rs": "a68f642ab4070bc472d405f1c3a22f127bd3c9655523ce4399482dbb6a0d7517"
   },
   "license_supplied": true,
   "schema": "kefir-public-source-v1",

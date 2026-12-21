@@ -91,6 +91,73 @@ gap. The last term includes host competition. Host reads changed by
 
 </details>
 
+## When does skipping a binder repeat a proof?
+
+A loop over consecutive Pi and lambda binders avoided storing the
+inner graph nodes. On [Std](evidence/binder-local.csv) it saved
+88.75 MiB of managed peak, 0.101 ± 0.090 GiB of peak RSS and
+0.615% [0.610%, 0.620%] of user instructions. Elapsed time changed
+by −0.065 ± 0.125 s. The cost surfaced on shared
+terms. Each skipped node was a place to remember a verified judgment.
+
+The [regression test](../../tests/value_graph.rs) starts with
+`P₀ = Prop`, then uses the **same expression** as the domain and body
+of `Pᵢ₊₁ = ∀ _ : Pᵢ, Pᵢ`. Checking the identity over `Pₙ` took
+`2n + 8` graph steps on the control and `n² + n + 8` with the
+loop at the [tested depths](evidence/binder-sharing.csv). At depth
+1,024 that is 2,056 versus 1,049,608. The test compares depths 32
+and 128 using the existing step counter. It passed on the control
+and failed on the prototype.
+
+**Checking for a dependency on the newest variable is insufficient.**
+That restriction restored sharing on the first example and on an
+open tail that reads only an older binder. Different source binders
+can still give the same graph judgment. Build 512 wrappers over one
+512-binder tail, using `D(x) = (fun _ : Prop => Prop) x` as the next
+domain. The source names differ but disappear when forming the inner
+Pi. Both loops charged 13,127,339 extra work units. Processing at most
+one extra Pi before returning to ordinary memoization reduced this
+to 14,310. On Std, processing one extra Pi or lambda saved 51.1 MiB
+of managed peak and 0.458% [0.456%, 0.460%] of user instructions.
+The elapsed change was −0.123 ± 0.223 s and peak RSS changed by
++0.046 ± 0.092 GiB. These are local prototypes. Only the scaling test
+is part of the checker test suite.
+
+<details>
+<summary>How to reproduce the sharing check and read the exploratory trials</summary>
+
+```sh
+cargo test --locked --features cache-stats --test value_graph shared_pi_inference
+```
+
+The sharing cases ran on two proof threads with 8 MiB of leading
+spaces to enter the worker path. Work and capacity are from release
+binaries. The control and unbounded step counts come from separate
+counter builds with matching charges. The `fan` input captures an
+outer variable under twelve binders. The `dependent` input uses
+`C₀ = Prop`, `Cᵢ₊₁ = ∀ _ : D(#0), Cᵢ` and distinct wrappers
+`∀ x : Prop, ∀ yᵢ : D(x), Cₙ`. A balanced binary type constructor
+combines them. Invalid variants put an ill-typed argument in a
+discarded position. All variants rejected them.
+
+All three local trials used `b3ca345` as A. The `binding` trial ran
+the unbounded loop, a substitution program for binder bodies and a
+slot for a nonadjacent binding. The `graph` trial compiled local
+lambda bodies, combined hash and vacancy tests with SIMD or loaded
+a whole context row with SIMD. The `bounded` trial tried a variable
+next to its domain, then a single additional Pi and finally a
+single additional Pi or lambda. These lists give B, C and D in order.
+The dependency guard was a scaling control only.
+
+Each group ran ABDC BCAD CDBA DACB on the i5-10210U with native O3,
+synthetic PGO, fat LTO and mimalloc 3.7.1. Each passed 1,758 generated
+controls, allowing cost changes. We repeated the graph trial with two
+PMU events after five events yielded under 41% coverage. The reported
+trials have 100% coverage. Intervals are paired 95% Student intervals
+on differences or log ratios.
+
+</details>
+
 ## Can adjacent expressions share CPU cache lines?
 
 The [context cache](../../src/check/environment/kernel/dag.rs) keys each result
