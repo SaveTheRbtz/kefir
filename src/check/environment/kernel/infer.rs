@@ -489,7 +489,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         head: ExprId,
         split_closed: bool,
         head_env: &mut u32,
-    ) -> R<Option<(ExprId, ExprId, bool)>> {
+    ) -> R<Option<(ExprId, ExprId)>> {
         let node = self.exprs.get(head, self.b)?;
         let Some(pair) = node.application_operands(self.b) else {
             return Ok(None);
@@ -498,7 +498,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             *head_env = 0;
             return Ok(None);
         }
-        Ok(Some((pair.0, pair.1, node.sole_operator())))
+        Ok(Some(pair))
     }
 
     /// Gather original argument slots from the outside in. A closed prefix can
@@ -510,16 +510,12 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         li: u32,
         check: bool,
         split_closed: bool,
-        owner: Option<u32>,
     ) -> R<u32> {
         let mut inline = [0; 8];
         inline[0] = first_argument.slot();
         let mut len = 1;
         let mut head_env = env;
-        // Flattening a prefix distributes its arguments to every user.
-        // Stop the private region at the first independently shared prefix.
-        let mut private_through = usize::from(owner.is_some());
-        while let Some((function, argument, sole)) =
+        while let Some((function, argument)) =
             self.inference_operand(head, split_closed, &mut head_env)?
         {
             // Leave the prefix at its original source ID, including its
@@ -528,21 +524,11 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                 break;
             }
             inline[len] = argument.slot();
-            if sole && private_through == len {
-                private_through += 1;
-            }
             len += 1;
             head = function;
         }
         let fty = self.infer(head, head_env, li, check)?;
-        self.infer_arguments(
-            fty,
-            &inline[..len],
-            env,
-            li,
-            check,
-            (owner, private_through),
-        )
+        self.infer_arguments(fty, &inline[..len], env, li, check)
     }
 
     fn infer_arguments(
@@ -552,7 +538,6 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         env: u32,
         li: u32,
         check: bool,
-        (owner, private_through): (Option<u32>, usize),
     ) -> R<u32> {
         // Syntactic Pi telescope. `pending` is a Pi whose
         // closure was never built: it denotes exactly the Pi value
@@ -588,12 +573,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                 }
             };
             let checked_value = if check {
-                self.check_applied_argument(
-                    a,
-                    env,
-                    pi,
-                    if i < private_through { owner } else { None },
-                )?
+                self.check_applied_argument(a, env, pi)?
             } else {
                 None
             };
@@ -721,29 +701,12 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             }
             ExprKind::App(first_function, first_argument) => {
                 let split_closed = node.loose_range() != 0 && self.source_judgments.is_some();
-                // The outer checked inference will cache its own result. Even a
-                // shared root can own a private child. Carry the scope cut
-                // through private calls until we meet a join in the source.
-                let owner = if split_closed
-                    && check
-                    && li == 0
-                    && self.progress.is_none()
-                    && !matches!(self.body_probe, OriginalBodyProbe::Seeking { .. })
-                {
-                    Some(
-                        node.plain_binding_mask()
-                            .map_or(0, |mask| mask.trailing_zeros().min(8)),
-                    )
-                } else {
-                    None
-                };
                 self.infer_application(
                     (first_function, first_argument),
                     env,
                     li,
                     check,
                     split_closed,
-                    owner,
                 )
             }
             ExprKind::Lambda(_, d, body, _) => {
@@ -822,13 +785,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     /// domain already has its substitution. Exact value identity settles a
     /// common dependent application without evaluating either source again.
     #[inline(always)]
-    fn check_applied_argument(
-        &mut self,
-        arg: ExprId,
-        env: u32,
-        pi: Clo,
-        owner: Option<u32>,
-    ) -> R<Option<u32>> {
+    fn check_applied_argument(&mut self, arg: ExprId, env: u32, pi: Clo) -> R<Option<u32>> {
         let row = self.exprs.get(pi.dom, self.b)?;
         let expected = if let Some(index) = row.bound_index() {
             self.env_at(pi.env, index)?.val
@@ -851,22 +808,6 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             self.check_expr(arg, expected, env)?;
             return Ok(None);
         }
-
-        // A child that drops more bindings than the parent can recur
-        // in different parent scopes. Keep its own memo entry. A stale
-        // edge hint can only cause extra checking. Every call still
-        // discharges all premises and converts against the actual domain.
-        if let Some(parent_skip) = owner
-            && let Some(skip) = subject.private_scope_skip()
-            && skip <= parent_skip
-        {
-            cache_event!(PrivateChecks, lookup(true));
-            self.enter()?;
-            let checked = self.check_private(subject, expected, env, skip);
-            self.leave();
-            return checked.map(|()| None);
-        }
-        cache_event!(PrivateChecks, lookup(false));
 
         // check_expr checks the source at instance zero. The evaluated
         // expected type already includes the Pi's universe substitution.
@@ -904,28 +845,6 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         );
         self.checked_arguments[at] = Some(key);
         Ok(None)
-    }
-
-    // Fuse the application arm of check_inner with a checked inference
-    // miss. Keep the stack guards, typed environment and evaluation caches.
-    #[inline(never)]
-    fn check_private(&mut self, node: Expression<'w>, expected: u32, env: u32, skip: u32) -> R<()> {
-        if skip != 0 {
-            self.inference_scope(node, env)?;
-        }
-        self.enter()?;
-        self.b.observe(crate::resource::Event::Inferences, 1);
-        let inferred = match node.application_operands(self.b) {
-            Some((f, a)) => self.infer_application((f, a), env, 0, true, true, Some(skip)),
-            None => Err(KErr::Resource(ResourceError::Invariant)),
-        };
-        self.leave();
-        let t = inferred?;
-        if t == expected || self.defeq_types(t, expected)? {
-            Ok(())
-        } else {
-            no()
-        }
     }
 
     /// A checked constructor domain headed by a fully applied inductive with
@@ -1700,37 +1619,37 @@ fn a_checked_argument_needs_both_its_type_and_its_typing_environment() {
         root: arg,
         subject: arg,
     };
-    assert_eq!(k.check_applied_argument(arg, good, pi, None).unwrap(), None);
+    assert_eq!(k.check_applied_argument(arg, good, pi).unwrap(), None);
     assert!(k.checked_arguments.iter().all(Option::is_none));
     k.body_probe = OriginalBodyProbe::Inactive;
-    assert_eq!(k.check_applied_argument(arg, good, pi, None).unwrap(), None);
+    assert_eq!(k.check_applied_argument(arg, good, pi).unwrap(), None);
     assert!(k.checked_arguments.contains(&Some((arg, good, t))));
     let before = k.steps;
-    assert_eq!(k.check_applied_argument(arg, good, pi, None).unwrap(), None);
+    assert_eq!(k.check_applied_argument(arg, good, pi).unwrap(), None);
     assert_eq!(k.steps - before, 2); // Domain lookup and outer check.
 
     // Changing the expected domain to Prop or supplying a proof in place
     // of Prop must each fail, even after checking the same application.
     let wrong = Clo { env: good, ..pi };
     assert!(matches!(
-        k.check_applied_argument(arg, good, wrong, None),
+        k.check_applied_argument(arg, good, wrong),
         Err(KErr::Unsupported)
     ));
     assert!(matches!(
-        k.check_applied_argument(arg, bad, pi, None),
+        k.check_applied_argument(arg, bad, pi),
         Err(KErr::Unsupported)
     ));
     // Deliberately misannotate the same raw value. A key based on the
     // evaluated argument alone would incorrectly hit the earlier check.
     let reannotated = k.env_push(0, p, p).unwrap();
     assert!(matches!(
-        k.check_applied_argument(arg, reannotated, pi, None),
+        k.check_applied_argument(arg, reannotated, pi),
         Err(KErr::Unsupported)
     ));
     assert!(k.checked_arguments.contains(&Some((arg, good, t))));
     k.depth = MAX_DEPTH;
     assert!(matches!(
-        k.check_applied_argument(arg, good, pi, None),
+        k.check_applied_argument(arg, good, pi),
         Err(KErr::Unsupported)
     ));
     assert_eq!(k.depth, MAX_DEPTH);
@@ -1738,7 +1657,7 @@ fn a_checked_argument_needs_both_its_type_and_its_typing_environment() {
 
 #[cfg(test)]
 #[test]
-fn private_applications_check_fresh_premises_and_stop_at_flattened_joins() {
+fn cached_arguments_still_check_the_expected_type_and_environment() {
     use crate::syntax::expressions::{BinderInfo::Default as Explicit, ExprKind::*};
     let mut b = Budget::new();
     let names = Names::new(&mut b).unwrap();
@@ -1765,16 +1684,6 @@ fn private_applications_check_fresh_premises_and_stop_at_flattened_joins() {
     let right = push(App(shared, prop));
     push(Lambda(NameId::ANONYMOUS, ty, left, Explicit));
     push(Lambda(NameId::ANONYMOUS, ty, right, Explicit));
-    let dup = push(App(g, x));
-    push(App(dup, dup));
-    // An argument can be reachable from several flattened spines even when
-    // its own source row appears only once as an immediate argument.
-    assert_eq!(exprs.get(dup, &mut b).unwrap().private_scope_skip(), None);
-    assert!(!exprs.get(shared, &mut b).unwrap().sole_operator());
-    assert_eq!(
-        exprs.get(distinct, &mut b).unwrap().private_scope_skip(),
-        Some(0)
-    );
     let scope = Scope {
         formation: None,
         parameters: &[],
@@ -1803,8 +1712,8 @@ fn private_applications_check_fresh_premises_and_stop_at_flattened_joins() {
     let bad = k.env_push(base, p, p).unwrap();
     assert_eq!(k.infer(parent, good, 0, true).unwrap(), t);
     assert!(k.infer_cache.contains_key(&(parent.slot(), good, 0)));
-    assert!(!k.infer_cache.contains_key(&(child.slot(), good, 0)));
-    // A previous successful private check gives no authority to change
+    assert!(k.infer_cache.contains_key(&(child.slot(), good, 0)));
+    // A previous successful argument check gives no authority to change
     // the expected type, even in the very same environment.
     let wrong = Clo {
         dom: prop,
@@ -1813,14 +1722,14 @@ fn private_applications_check_fresh_premises_and_stop_at_flattened_joins() {
         li: 0,
     };
     assert!(matches!(
-        k.check_applied_argument(child, good, wrong, Some(0)),
+        k.check_applied_argument(child, good, wrong),
         Err(KErr::Unsupported)
     ));
     let saved = k.depth;
     k.depth = MAX_DEPTH - 1;
     let valid = Clo { dom: ty, ..wrong };
     assert!(matches!(
-        k.check_applied_argument(child, good, valid, Some(0)),
+        k.check_applied_argument(distinct, good, valid),
         Err(KErr::Unsupported)
     ));
     assert_eq!(k.depth, MAX_DEPTH - 1);

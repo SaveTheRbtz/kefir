@@ -71,7 +71,6 @@ caches! {
     WideBindingPrefix => "wide_evaluation_binding_prefix", Direct;
     BoundValue => "evaluation_bound_values", Probes;
     CheckedArguments => "checked_arguments", Direct;
-    PrivateChecks => "private_application_checks", Probes;
     NeutralSourceDemand => "bounded_neutral_sources", Probes;
     Leaves => "leaf_results", Direct;
     CopiedNodes => "theorem_copy_nodes", Bytes;
