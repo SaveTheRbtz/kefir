@@ -481,7 +481,7 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
     #[inline]
     fn body(&mut self, s: Scope, arg: Id) -> R<Id> {
         let row = self.k.exprs.get(s.body, self.k.b)?;
-        if row.loose_range() == 0 {
+        if !row.has_loose_bvars() {
             return self.eval(s.body, 0, s.li);
         }
         if let Some(i) = row.bound_index() {
@@ -539,7 +539,7 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
         if let Some(i) = n.bound_index() {
             return self.slot(env, i);
         }
-        let env = if n.loose_range() != 0 { env } else { 0 };
+        let env = if n.has_loose_bvars() { env } else { 0 };
         let li = if li != NONE && !n.has_param() && !n.has_free() {
             0
         } else {
@@ -787,7 +787,7 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
             }
             ExprKind::Let(_, _, v, body, _) if !src => {
                 let n = self.k.exprs.get(body, self.k.b)?;
-                if n.loose_range() == 0 {
+                if !n.has_loose_bvars() {
                     return self.read::<SRC>(body, 0, li);
                 }
                 let value = self.read::<SRC>(v, env, li)?;

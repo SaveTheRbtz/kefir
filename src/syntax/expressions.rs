@@ -431,6 +431,12 @@ impl Expression<'_> {
     pub(crate) fn alpha_fingerprint(self) -> u32 {
         self.stored.alpha_fingerprint()
     }
+    /// A packed binding mask and a range both encode absence as zero.
+    /// Neither needs decoding when we only ask whether to capture a scope.
+    #[inline]
+    pub(crate) fn has_loose_bvars(self) -> bool {
+        self.stored.loose != 0
+    }
     pub(crate) fn loose_range(self) -> u32 {
         self.stored.reads().range()
     }
@@ -1863,6 +1869,21 @@ mod neutral_shape_tests {
             header,
             fields: [0; 2],
             loose: 0,
+        }
+    }
+
+    #[test]
+    fn loose_presence_agrees_with_both_range_encodings() {
+        for depth in [0, RANGE_ONLY_DEPTH - 1, RANGE_ONLY_DEPTH, WIDE_DEPTH_OFFSET] {
+            for loose in [0, 1, 31, 32, 33, 1 << 31, u32::MAX] {
+                let mut stored = node(depth << DEPTH_SHIFT);
+                stored.loose = loose;
+                let row = Expression {
+                    stored: &stored,
+                    id: ExprId(0),
+                };
+                assert_eq!(row.has_loose_bvars(), row.loose_range() != 0);
+            }
         }
     }
 

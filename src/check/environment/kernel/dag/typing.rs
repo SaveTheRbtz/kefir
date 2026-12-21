@@ -391,7 +391,7 @@ impl Dag<'_, '_, '_, '_> {
             {
                 let row = self.k.exprs.get(s.body, self.k.b)?;
                 if let Some((dom, body)) = row.pi_operands(self.k.exprs, self.k.b)? {
-                    let env = if row.loose_range() == 0 {
+                    let env = if !row.has_loose_bvars() {
                         0
                     } else {
                         self.extend_for_body(s.env, arg, row)?

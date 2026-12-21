@@ -2,7 +2,109 @@
 
 ## What did the two clocks tell us?
 
-The last [application hash change](../../src/check/environment/kernel/dag/heap.rs)
+**Checking for loose variables saved 7.63 ± 0.01 billion user instructions.**
+The [expression store](../../src/syntax/expressions.rs) represents them
+with a bitmap or a range. Both encode absence as zero. Five decisions in
+the evaluator need only that test. They can skip decoding the depth and
+counting leading zeros.
+
+We compared the `8a63643` kernel (A) with the direct test (B) in
+[four full pairs](evidence/loose-arena.csv), AB BA BA AB. Every run
+checked 278 fresh exports, accepted 162 and rejected 116. Work and
+managed peaks matched for every export. The i5-10210U used native O3,
+synthetic PGO, fat LTO, mimalloc 3.7.1, three foreground files and
+automatic worker counts. All events had 100% coverage.
+
+| Seconds, mean ± 95% Student interval | A | B | Paired B − A |
+| --- | ---: | ---: | ---: |
+| Mathlib, [Arena rate](README.md#arena-virtual-time-and-elapsed-time) | 90.442 ± 0.035 | 89.702 ± 0.048 | −0.740 ± 0.021 |
+| Other 277, same rate | 93.005 ± 0.348 | 92.476 ± 0.171 | −0.529 ± 0.192 |
+| All 278, same rate | 183.447 ± 0.383 | 182.178 ± 0.217 | −1.269 ± 0.190 |
+| All 278, user-mode instructions only | 181.0745 ± 0.0020 | 179.8033 ± 0.0009 | −1.2712 ± 0.0022 |
+| All 278, elapsed | 87.09 ± 2.08 | 85.93 ± 1.66 | −1.16 ± 2.14 |
+
+The elapsed change is uncertain. Peak RSS changed by −0.03 ± 0.39 GiB
+and median RSS by +0.04 ± 0.15 GiB, sampling concurrent checkers every
+100 ms. Neither host reads nor writes changed conclusively.
+
+**What would get us below 60 seconds?** B used 628.1 ± 12.1 child CPU-s.
+Even with perfect occupancy, we need to remove 148.1 ± 12.1 CPU-s at
+that service rate. Mathlib finished last every time. Its first sample
+with workers came at 46.1 ± 2.9 s, with 277.3 ± 5.1 CPU-s left.
+Halving this remaining work and splitting it perfectly eight ways
+projects a finish at **63.3 ± 2.9 s**. That estimate takes the time
+of the preceding two-thread sample relative to first sighting and adds
+one sixteenth of the remaining task clock at the first ten-thread sample.
+The widest sample gap was 132 ms. Move dispatch earlier as well as
+reducing evaluator work.
+
+In one separate [Proofiler capture](README.md#proof-timelines), the
+eight Mathlib workers each ran for 33.8–35.7 CPU-s. Across the suite,
+32.6 of 39.2 CPU-s with too few runnable threads came **before** those
+workers started. The Mathlib checker itself spent 37.9 s running and
+11.0 s ready but waiting to run. These observations distinguish a late
+start from uneven worker loads. One trace cannot establish repeatability.
+
+<details>
+<summary>Which alternatives did we test on Std?</summary>
+
+The [individual measurements](evidence/clocks-local.csv) record the
+execution order within each of four blocks per experiment. A is the
+unchanged kernel in each block. Screen results are exploratory, with
+nominal 95% intervals on paired log ratios. The full suite above includes
+Std and uses fresh runs.
+
+* **Evaluator** tested consecutive argument spans (B), checked signature
+  prefixes (C), identity universe substitution (D), an empty context key
+  outside the key space (E), the direct binding test (F) and retaining
+  the head row after walking an application (G). F saved the most user
+  instructions, 0.640% [0.635%, 0.645%]. The full suite used this binary.
+* **Index** tested in-place growth (B), outlining growth (C) and both
+  (D). D saved 16 MiB of managed peak and used 0.677% [0.671%, 0.682%]
+  more user instructions. Its elapsed change of −11.4% [−18.7%, −3.4%]
+  was sensitive to the run set. An earlier four blocks of the same
+  binaries gave +5.0% [−4.7%, +15.6%]. We retain their times separately
+  as `index-sensitivity` and omit multiplexed counts at 66% coverage.
+* **Pilot** tested avoiding a repeated argument hash (B), delaying
+  binding until the body of a known call (C) and using the universe
+  coverage bitmap to check parameter uniqueness (D).
+* **Private** used the direct binding test as control. Skip context
+  publication for an apparently single-use application in original
+  terms (B), typed templates (C) or both (D). Charge skipped subtrees
+  to the existing conflict guard. C used 0.441% [0.440%, 0.443%] fewer
+  user instructions. D used 2.372% [2.369%, 2.375%] more.
+
+Pilot and private used native O2 builds without PGO or LTO. The other
+two experiments used the same release settings as the full comparison.
+
+</details>
+
+### How stable are the clocks under load?
+
+In [three full checks](evidence/intel-clocks.csv) of the same `8a63643`
+binary, elapsed time ranged from 135.2 to 196.8 s. Other host work
+occupied 2.56 to 4.10 logical CPUs on average. Both instruction counters
+and `task-clock` recorded 100% coverage on every export. We used the
+i5-10210U, synthetic PGO, native O3, fat LTO, mimalloc 3.7.1, three
+foreground files and automatic proof teams. The inputs were on tmpfs.
+
+| Seconds, mean ± 95% Student interval | Mathlib | All 278 |
+| --- | ---: | ---: |
+| Elapsed | 156.5 ± 79.3 | 157.7 ± 84.4 |
+| Virtual, Arena event (`instructions`) | 91.30 ± 0.89 | 188.08 ± 5.84 |
+| Virtual, user mode (`instructions:u`) | 89.8382 ± 0.0007 | 181.0760 ± 0.0013 |
+| CPU service (`task-clock`) | 355.9 ± 23.3 | 734.4 ± 66.8 |
+
+Use the user-mode count to find small changes in evaluator work. Check
+the unqualified event too. Work moved into the OS can disappear from
+the user count. The same fixed instruction cost applies to both series.
+The variation between them shows how much the choice of event matters.
+Every elapsed measurement includes process launch and the perf wrappers.
+The full-suite timer also includes comparing all reports.
+
+### Did the application hash save time?
+
+The [application hash change](../../src/check/environment/kernel/dag/heap.rs)
 reduced instructions on [all 278 exports together](evidence/hash-slices-arena.csv).
 We measured `8b77ab3` and `8a63643` in four blocks, AB BA BA AB, using
 native O3, synthetic PGO, fat LTO and mimalloc on the i5-10210U. Values

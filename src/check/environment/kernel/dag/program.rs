@@ -348,7 +348,7 @@ impl Dag<'_, '_, '_, '_> {
         if let Some(i) = n.bound_index() {
             return Ok(i < p.inputs && p.emit(TYPED_BIT | (p.inputs - 1 - i)));
         }
-        if n.loose_range() == 0 {
+        if !n.has_loose_bvars() {
             return Ok(p.emit(self.eval(e, 0, p.li)?));
         }
         if n.is_application() {
