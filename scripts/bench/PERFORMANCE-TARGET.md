@@ -1,5 +1,96 @@
 # What would get Intel Arena under one minute?
 
+## Can adjacent expressions share CPU cache lines?
+
+The [context cache](../../src/check/environment/kernel/dag.rs) keys each result
+by expression slot, captured binding and universe instance. The previous
+hash scattered neighboring slots across the table. Adding a fixed offset
+for each binding and instance keeps those slots together. Four 16-byte
+entries fit in a 64-byte line. Lookups still verify the stored key
+on every hit. Capacity, growth and substitution rules are unchanged.
+
+**Adding the offsets saved 2.33 ± 0.92 billion instructions** across
+278 fresh checks. Mathlib accounted for 0.264 ± 0.032 of the 0.388 ± 0.154
+virtual seconds saved. Elapsed time and RSS changes remain uncertain.
+
+| Mean ± 95% interval | Before | After | Paired change |
+| --- | ---: | ---: | ---: |
+| All exports, elapsed (s) | 85.31 ± 0.84 | 83.78 ± 2.67 | −1.52 ± 3.19 |
+| All exports, CPU (s) | 622.47 ± 4.84 | 613.94 ± 12.16 | −8.53 ± 14.08 |
+| Mathlib, virtual (s) | 89.663 ± 0.025 | 89.398 ± 0.015 | −0.264 ± 0.032 |
+| All exports, virtual (s) | 181.473 ± 0.131 | 181.085 ± 0.024 | −0.388 ± 0.154 |
+| Peak RSS (GiB) | 8.78 ± 0.06 | 8.90 ± 0.14 | +0.13 ± 0.19 |
+| Median RSS (GiB) | 5.75 ± 0.13 | 5.69 ± 0.15 | −0.06 ± 0.21 |
+
+**Why is the wall time still above one minute?** At the measured
+CPU cost, perfect use of eight logical CPUs would take 76.74 ± 1.52 s.
+To finish in 60 s we need to save at least 134 ± 12 CPU-s at this
+rate. In a [separate Proofiler run](evidence/context-traces.csv), the
+eight Mathlib workers each ran for 33.5–35.6 CPU-s. Of 41.5 CPU-s
+with too few runnable threads, 34.5 came before they started. Even
+halving their 276.1 CPU-s and dividing the rest evenly from the
+observed start at 44.84 s gives a 62.1 s finish. That projection
+holds the start time fixed and assumes no further waiting.
+
+<details>
+<summary>What changed in the cache and on the CPU?</summary>
+
+On Std the [context hit rate](evidence/context-counters.csv) barely
+moved, from 64.393% to 64.395%. CSLib went from 54.033% to 54.034%
+and Con Leche from 64.216% to 64.234%. We collected the counters
+separately from timings. On the same Std export,
+[L2 demand-read misses](evidence/context-l2.csv)
+fell 6.03% [5.13, 6.93] and user cycles fell 2.19% [1.72, 2.66].
+These CPU events cover the process. They cannot isolate a particular
+load. In the [instruction runs](evidence/context-std.csv), Std elapsed
+time fell 1.15% [0.25, 2.04] and user instructions fell 0.131%
+[0.128, 0.135].
+
+The full runs saved 2.653 ± 0.013 billion user instructions. Splitting
+the [elapsed change](README.md#arena-virtual-time-and-elapsed-time)
+by those instructions gives −0.190 ± 0.002 s from instruction count,
+−0.876 ± 1.761 s from CPU time per instruction and −0.458 ± 2.012 s
+from the remaining gap. Host memory reads fell by 48 ± 30 GiB and
+writes by 7.6 ± 3.8 GiB. The memory counters cover the whole machine.
+Other host CPU use changed by −7.6 ± 18.6 CPU-s.
+
+**Placement also changes which keys collide.** Combining the slot
+and offsets with XOR saved 19.53 ± 11.44 CPU-s on full Arena. Elapsed
+time changed by −2.64 ± 3.38 s. One additional declaration needed a
+retry in `bugs/rec-missing-ih`. Logical work there rose 8.11%.
+Addition preserved the original retry count and peak charge on that input.
+
+[Work or managed memory charges](evidence/context-charges.csv) changed
+on 160 exports. The largest work increase was 0.192% on
+`perf/prop-struct-projections`. The largest managed peak increase was
+2.25 MiB on CSLib. These charges affect which inputs fit a resource
+budget. RSS in the table measures concurrent processes every 100 ms.
+
+[Five rules](evidence/context-small.csv) checked the 271 smallest
+exports in a diagnostic build. The control uses the old product hash.
+XOR and addition keep the old binding and instance multipliers.
+Two further variants fold the source block number into the slot
+or the binding before mixing. A block has the initial table size.
+Addition had the fewest context misses and raised no input's work by
+more than 0.20% in that subset. The release builds reproduced the
+diagnostic work and peak charges on all 271.
+
+The [full runs](evidence/context-arena.csv) used four pairs per
+comparison in AB BA BA AB order. A is always the `2de4419` checker.
+B is either XOR or addition, as indicated by the comparison column.
+The i5-10210U ran native O3 with synthetic PGO, fat LTO, mimalloc 3.7.1,
+three foreground jobs and automatic workers. Every run checked all
+278 exports afresh, accepted 162 and rejected 116. Each build passed
+1,758 generated controls. [Arena virtual seconds](README.md#arena-virtual-time-and-elapsed-time)
+use unqualified instructions. Std instruction blocks ran ABDC BCAD
+CDBA DACB, with A–D as in the five-rule comparison. Std L2 blocks
+used all six orders for control, XOR and hashed four-row groups,
+then AB BA BA AB for control and addition.
+Counter coverage was 100%. Intervals use Student’s t on runs, paired
+differences or paired log ratios. The Std comparisons were exploratory.
+
+</details>
+
 ## What did the two clocks tell us?
 
 **Checking for loose variables saved 7.63 ± 0.01 billion user instructions.**

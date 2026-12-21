@@ -170,9 +170,14 @@ struct Contexts {
 impl Contexts {
     #[inline(always)]
     fn address(pair: u64, li: u32) -> usize {
-        let folded = (pair.wrapping_mul(0xd6e8_feb8_6659_fd93) >> 32) as u32;
+        // For fixed bindings and universes, consecutive syntax rows
+        // occupy consecutive buckets, wrapping at the table boundary.
+        // Only placement wraps. A hit still requires the full key.
+        let slot = pair as u32;
+        let capture = (pair >> 32) as u32;
         let instance = if li == NONE { 0 } else { li };
-        (folded ^ instance.wrapping_mul(0x85eb_ca6b)) as usize
+        slot.wrapping_add(capture.wrapping_mul(0x6659_fd93))
+            .wrapping_add(instance.wrapping_mul(0x85eb_ca6b)) as usize
     }
 
     #[inline(always)]
@@ -1165,6 +1170,16 @@ fn context_rows_keep_full_keys_and_handle_zero_across_doubling() {
         let pair = (i as u64) << 32;
         let addr = Contexts::address(pair, NONE);
         assert_eq!(c.find(pair, NONE, addr), i as Id);
+        // Consecutive source slots stay adjacent across wraparound.
+        // A full turn through the table must miss on the source key.
+        let mask = c.rows.len() - 1;
+        let next = Contexts::address(pair + 1, NONE);
+        assert_eq!(next & mask, addr.wrapping_add(1) & mask);
+        let alias = pair + c.rows.len() as u64;
+        let same_bucket = Contexts::address(alias, NONE);
+        assert_eq!(same_bucket & mask, addr & mask);
+        assert_eq!(c.find(alias, NONE, same_bucket), NONE);
+        assert_eq!(c.probe::<true>(alias, 0, same_bucket), NONE);
         // Even a deliberately wrong caller-supplied address cannot alias.
         assert_eq!(c.find(pair ^ 1, NONE, addr), NONE);
         assert_eq!(c.find(pair ^ (1 << 63), NONE, addr), NONE);
