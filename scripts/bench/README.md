@@ -77,11 +77,18 @@ traffic from every process on the monitored host.
 
 ## Arena virtual time and elapsed time
 
-The [Lean Kernel Arena](https://arena.lean-lang.org/) clock covers **mathlib**.
-Its [runner](https://github.com/leanprover/lean-kernel-arena/blob/0dd088221d2a36ce0479ee4652ca35a09a16cb97/lka.py#L497-L512)
-counts instructions across threads. The [report](https://github.com/leanprover/lean-kernel-arena/blob/0dd088221d2a36ce0479ee4652ca35a09a16cb97/lka.py#L2683-L2705)
-prices every six billion instructions at one virtual CPU-second. A second
-thread can halve elapsed time while leaving this number unchanged.
+The [Lean Kernel Arena](https://arena.lean-lang.org/) ranks checkers by
+[correctness, then instructions for an accepted Mathlib run](https://github.com/leanprover/lean-kernel-arena/blob/96ff7e274fc78b1f2c6947fc8475daf36b5915d4/lka.py#L2773-L2793).
+Its [runner](https://github.com/leanprover/lean-kernel-arena/blob/96ff7e274fc78b1f2c6947fc8475daf36b5915d4/lka.py#L494-L515)
+counts instructions across threads. The report converts each test at
+[six billion instructions per virtual CPU-second](https://github.com/leanprover/lean-kernel-arena/blob/96ff7e274fc78b1f2c6947fc8475daf36b5915d4/lka.py#L2732-L2754).
+With no instruction count, Arena can [display measured CPU time](https://github.com/leanprover/lean-kernel-arena/blob/96ff7e274fc78b1f2c6947fc8475daf36b5915d4/lka.py#L2360-L2366).
+Kefir leaves the virtual clock blank in that case.
+
+If two workers each retire 30 billion instructions in five seconds,
+the check takes five elapsed seconds and ten virtual seconds. We report
+both clocks for Mathlib and for the full suite. The suite includes all
+278 exports and its elapsed time determines the one-minute goal.
 
 ```sh
 python3 scripts/bench/arena.py --checker target/pgo/kefir \

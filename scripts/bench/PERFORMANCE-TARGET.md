@@ -1,5 +1,132 @@
 # What would get Intel Arena under one minute?
 
+## Can the checker reuse a universe argument directly?
+
+**Reusing universe arguments and application heads saved 5.536 ± 0.140
+billion instructions across 278 checks.** Mathlib used 0.649 ± 0.015 fewer
+virtual seconds. We could not resolve a change in elapsed time or RSS.
+The checker still needs to save about 19 seconds to reach one minute.
+
+A constant instance stores canonical universe arguments in order. When
+substitution reads a parameter, it returns that exact argument. Looking
+up its representative a second time repeats work. A successor or maximum
+can create a new level and still needs the lookup. The checker keeps
+raw substitution available to comparisons that use it. Tests cover a
+repeated successor with a distinct source ID, a compound level, reordered
+arguments, and a theorem using a 17-parameter axiom with one wrong argument.
+
+| [Intel, eight pairs](evidence/instances-arena.csv) | Before (`d1ccd79`) | After (`56d991b`) | Paired change |
+|---|---:|---:|---:|
+| Elapsed (s) | 79.93 ± 1.61 | 79.29 ± 0.65 | −0.65 ± 1.52 |
+| Task CPU (s) | 589.8 ± 7.0 | 586.2 ± 4.0 | −3.6 ± 5.9 |
+| Retired instructions (billions) | 1,063.250 ± 0.163 | 1,057.714 ± 0.040 | −5.536 ± 0.140 |
+| Mathlib, virtual (s) | 87.207 ± 0.019 | 86.557 ± 0.007 | −0.649 ± 0.015 |
+| All exports, virtual (s) | 177.208 ± 0.027 | 176.286 ± 0.007 | −0.923 ± 0.023 |
+| Peak RSS (GiB) | 5.83 ± 0.21 | 5.81 ± 0.14 | −0.01 ± 0.24 |
+| Median RSS (GiB) | 3.58 ± 0.06 | 3.56 ± 0.02 | −0.02 ± 0.05 |
+
+[By export](evidence/instances-exports.csv) · [Changed resource charges](evidence/instances-charges.csv)
+
+We ran two four-build comparisons in four balanced blocks each, followed
+by four direct pairs in order AD, DA, DA, AD. All **40 runs** used native
+O3, synthetic PGO, fat LTO and tuned mimalloc. Each checked 278 fresh
+exports with 162 accepts and 116 rejections. The table combines A and D
+from the universe comparison with the direct pairs. Each ± gives a 95%
+Student interval for the mean or the difference within pairs. The
+[Mathlib clock](README.md#arena-virtual-time-and-elapsed-time) uses Arena's
+rate of six billion instructions per second. The suite clock applies the
+same rate to the sum over all exports.
+
+<details>
+<summary>Which changes survived the full checks?</summary>
+
+A is `d1ccd79` throughout. Each row compares four pairs within a trial.
+B, C and D are specific to each trial. The direct pairs repeat the
+universe comparison with only the starting and final builds.
+
+| Trial | Change | Elapsed (s) | Mathlib virtual (s) | Suite instructions (billions) |
+|---|---|---:|---:|---:|
+| Programs | B − A | −0.95 ± 3.57 | −0.085 ± 0.029 | −1.289 ± 0.369 |
+| Programs | C − B | +0.76 ± 3.42 | +0.172 ± 0.033 | −0.045 ± 0.163 |
+| Programs | D − C | −1.46 ± 1.90 | −0.551 ± 0.025 | −4.455 ± 0.182 |
+| Universes | B − A | −0.86 ± 3.66 | −0.547 ± 0.046 | −4.423 ± 0.431 |
+| Universes | C − B | +0.90 ± 2.15 | −0.065 ± 0.016 | −1.065 ± 0.185 |
+| Universes | D − B | +0.23 ± 2.47 | −0.104 ± 0.019 | −1.135 ± 0.229 |
+| Direct | D − A | −0.67 ± 1.79 | −0.648 ± 0.017 | −5.514 ± 0.150 |
+
+* **Programs.** In [two diagnostic checks](evidence/instances-probes.csv),
+  the synthetic function type lookup hit just 21 times in 708,607
+  probes on Std and 61 in 2,495,692 on CSLib. B reused the owning
+  lambda's inference slot. It saved instructions, but Mathlib's
+  managed peak rose by 280 MiB. This repeated even in the second trial.
+  Managed capacity includes workers' separate peaks. It differs from
+  simultaneous resident memory. C widened substitution programs from
+  32 to 64 words. Peak RSS fell by 0.25 ± 0.11 GiB relative to B.
+  Mathlib needed 0.172 ± 0.033 more virtual seconds. D reused canonical
+  parameters on top of C.
+* **Universes.** B reused canonical parameters alone. C also used the
+  lambda's inference slot. D instead passed the head row already read
+  by the application spine walk to the usual variable and context
+  checks. A, B and D matched exactly on work and managed capacity for
+  every export. We kept B (`38bfaff`) and its extension D (`56d991b`).
+  Both removed work without increasing managed memory.
+
+All runs had 100% process and host counter coverage. Other processes
+used 16.4–48.4 CPU-seconds. A formatting check overlapped B in the third
+universe block. Removing that entire block changes the eight-pair result
+to −0.28 ± 1.48 s and −5.492 ± 0.113 billion instructions. The package
+reported one throttle event each during C and D in the fourth universe
+block. We kept all observations.
+
+The charges file lists exports where lambda ownership or wider
+programs changed either quantity. The two lambda variants had identical
+charges. Adding canonical substitution to the wider programs preserved
+theirs. The export file groups inputs below 1% of the first control's
+instructions per trial. Individual export times overlap.
+
+</details>
+
+<details>
+<summary>What did the smaller tests and Proofiler predict?</summary>
+
+The 141 [local checks](evidence/instances-local.csv) use fresh Std inputs,
+except for `universe` on CSLib. `native` and `handling` use the full build
+recipe. Other trials use O2 without PGO or LTO. We checked 1,758 generated
+inputs before timing each group. The two full comparisons also covered
+144 shared and discarded terms and 110 binder and universe cases.
+
+* `first` deferred Pi chains or used lambda ownership. `scopes` and
+  `native` compared wider programs with and without captured and original
+  domains. The isolated width pilot omitted the second header read
+  charge. The full comparison charges it. `identity` tested predicting
+  consecutive decimal IDs and exact small keys for nodes, environments
+  and zero bindings. `seed` initialized variable types or neutral
+  reductions early, or reused a head row. `universe` compared canonical
+  substitution with two shortcuts for single-parameter instances.
+* `application` and `handling` tested an iterative application walker,
+  reusing the head row, and separating the application path. The walker
+  avoided 5.15 million recursive calls on Std and 36.71 million on CSLib.
+  Its explicit stack and dispatch still raised Std user instructions by
+  3.7355% [3.7352%, 3.7358%] in the optimized build. Separating applications
+  saved 0.606% in the quick build and cost 0.346% in the optimized one.
+  Local comparisons pair log ratios by block. Intervals describe
+  repetition within a build and exclude uncertainty from selecting variants.
+
+[Proofiler](evidence/instances-traces.csv) measured one baseline and both
+D builds separately. In the universe trial, Mathlib's team started at
+41.74 s. Its eight workers ran for 32.43–34.13 CPU-s each. Of 33.48 CPU-s
+with too few runnable threads, 24.18 came before that team started.
+[Inlining detail](evidence/instances-inline.csv) uses another recording of
+the program trial's D source with debug line tables. Of about 159 worker
+CPU-s sampled in `eval_new`, only about 14 landed at the AVX2 mask
+extraction and 12 at application operand reads. The file groups the eight
+largest sites per selected enclosing function and combines the rest.
+Each thread's sampled time is weighted by its running time. A load can
+stall before the sampled instruction. These locations guide the next
+experiment and do not establish the cost of a single instruction.
+
+</details>
+
 ## Can the checker save memory and instructions together?
 
 **Peak RSS fell by 2.49 ± 0.45 GiB and the checker executed

@@ -1,0 +1,46 @@
+role,enclosing,site,samples,sampled_cpu_s
+Checker,check_here,StoredExpression>,128,2.8107
+Checker,check_here,digits,127,2.7602
+Checker,check_here,append_resident_app,60,1.3077
+Checker,check_here,"equal_same_length<u8, u8>",48,1.0476
+Checker,check_here,stored_depth,44,0.9615
+Checker,check_here,natural_with_value,42,0.9201
+Checker,check_here,packed_app,40,0.8668
+Checker,check_here,"spec_eq<u8, u8, 7>",36,0.7882
+Checker,check_here,other,768,16.7392
+Worker,derive_miss,run_piece,238,5.0764
+Worker,derive_miss,read_scoped<false>,210,4.4781
+Worker,derive_miss,_mm256_movemask_ps,185,3.9484
+Worker,derive_miss,derive_miss,113,2.4049
+Worker,derive_miss,ty,91,1.9468
+Worker,derive_miss,Global>,84,1.7927
+Worker,derive_miss,signature_plan,80,1.7046
+Worker,derive_miss,bound_index,70,1.4911
+Worker,derive_miss,other,1242,26.5372
+Worker,eval_new,_mm256_movemask_ps,656,14.0502
+Worker,eval_new,application_operands,553,11.7713
+Worker,eval_new,read_scoped<false>,531,11.2726
+Worker,eval_new,probe<false>,430,9.1802
+Worker,eval_new,slot,300,6.4186
+Worker,eval_new,build<false>,270,5.7831
+Worker,eval_new,eval_new,261,5.5623
+Worker,eval_new,_mm_movemask_epi8,254,5.3976
+Worker,eval_new,other,4216,89.7868
+Worker,push,_mm256_movemask_ps,256,5.4891
+Worker,push,push,113,2.403
+Worker,push,eq,71,1.5238
+Worker,push,{closure_env#0}>,61,1.3078
+Worker,push,"Global, (u32, u32)>",57,1.2179
+Worker,push,fingerprint<3>,35,0.7534
+Worker,push,"Candidate<()>, u32>",35,0.7412
+Worker,push,"eq<u32, u32>",27,0.5788
+Worker,push,other,136,2.8865
+Worker,read,probe<false>,102,2.1894
+Worker,read,read,80,1.7121
+Worker,read,read_scoped<false>,78,1.6672
+Worker,read,bound_index,53,1.1291
+Worker,read,slot,50,1.067
+Worker,read,read_scoped<true>,34,0.734
+Worker,read,probe<true>,29,0.6229
+Worker,read,get,25,0.5268
+Worker,read,other,77,1.6466
