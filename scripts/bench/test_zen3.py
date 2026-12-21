@@ -144,6 +144,25 @@ class ZenComparison(unittest.TestCase):
         self.assertIn("| GRH (`1234567`) | 1/1 |", text)
         self.assertNotIn("(`new`)", text)
 
+    def test_refresh_uses_whole_cohorts_even_for_the_combined_row(self):
+        def group(rev, **times):
+            return {name: {1: {rev: dict(seconds=t, peak_bytes=1, outcome="accept")}}
+                    for name, t in times.items()}
+
+        older = {"openai/math": group("old", a=20, b=21), zen3.ALPOGE: group("old", x=50),
+                 "p": group("old", a=1, b=2), "q": group("old", c=3)}
+        latest = {"openai/math": group("new", a=40, c=5), zen3.ALPOGE: group("new", x=41),
+                  "p": group("new", a=7), "q": group("new", c=8)}
+
+        def summary():
+            return [(r.revision, r.result, r.runs[0]["seconds"])
+                    for r in zen3.project_rows(latest, "new", previous=(older, "old"))]
+
+        self.assertEqual(summary(), [("old", "2/2", 41), ("new", "1/1", 41), ("old", "3/3", 6)])
+        latest["openai/math"].update(group("new", b=4))
+        latest["p"].update(group("new", b=9))
+        self.assertEqual(summary(), [("new", "3/3", 49), ("new", "1/1", 41), ("new", "3/3", 24)])
+
     def test_one_row_compares_unrounded_means_per_metric(self):
         data = branch_fixture()
         data["images"]["base"] = fixture()["images"]["A"]

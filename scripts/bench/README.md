@@ -898,13 +898,15 @@ These Arena totals come from one trace. Recheck the gap on a second execution be
 
 The [overview](../../README.md#zen-3-benchmarks) counts completed checks
 out of those tested. Arena counts matching verdicts, including expected
-rejections. See the [latest paired results](PERFORMANCE-TARGET.md#do-these-changes-transfer-to-zen-3)
-for Arena, Navier–Stokes and both short GRH proofs.
-For OpenAI math, Anthropic formal-math and the [other projects](#additional-lean-projects)
-the overview uses the [paired checks](#paired-branch-measurements)
-on `2da6d19`. We sum the checking times for proofs the candidate accepted
-and take the largest working set in each complete pass. The denominators
-grow as checks finish. Lean compilation and export time are excluded.
+rejections. Most rows use the [latest paired results](PERFORMANCE-TARGET.md#do-these-changes-transfer-to-zen-3)
+on `8b77ab3`. OpenAI math keeps the [broader set](#paired-branch-measurements)
+on `2da6d19` while source checks continue. Other Lean projects combines
+the two short GRH proofs and Fermat's Last Theorem. Both revisions
+declined the latter at the 16 GiB managed limit.
+
+For each pass, sum the times of completed checks and take their largest
+working set. The overview averages complete passes. Lean compilation
+and export time are excluded.
 
 The original revision could not complete the same set of proofs.
 The table below keeps its earlier OpenAI comparison on common successes.
@@ -1431,6 +1433,7 @@ update the overview and both comparisons together.
 
 ```sh
 python3 -B scripts/bench/zen3_pairs.py scripts/bench/evidence/graph-zen.csv 17db52a 2da6d19 --coverage
+python3 -B scripts/bench/zen3_pairs.py scripts/bench/evidence/graph-wrapper-zen.csv 2da6d19 8b77ab3
 ```
 
 To regenerate [one row per run](evidence/graph-zen.csv), copy the Windows

@@ -278,26 +278,41 @@ def comparisons_for(data, math):
     return comparisons, note
 
 
-def project_rows(groups, revision):
+def project_rows(groups, revision, *, previous=None):
     """Give the larger suites their own intervals once a complete pass exceeds 30 s."""
-    remaining = {name: group for name, group in groups.items() if name not in TASKS}
+    older, parent = previous or ({}, None)
+    remaining = (groups.keys() | older.keys()) - TASKS.keys()
+
+    def complete_pass(names):
+        # Source builds arrive separately. Keep a broader pass until
+        # its successor covers the same inputs. Even the combined row
+        # must use one revision for all of its projects.
+        if any(older.get(n, {}).keys() - groups.get(n, {}).keys() for n in names):
+            source, rev = older, parent
+        else:
+            source, rev = groups, revision
+        check(all(n in source for n in names), "no single revision covers these projects")
+        result, runs = project_totals([source[n] for n in names], rev)
+        return rev, result, runs
+
     for name, label in (("openai/math", OPENAI), (FORMAL, FORMAL_LINK),
                         (ALPOGE, f"[Alpoge](https://github.com/{ALPOGE})")):
         if name in remaining:
-            result, runs = project_totals([remaining[name]], revision)
+            rev, result, runs = complete_pass([name])
             if runs and mean(r["seconds"] for r in runs) > 30:
-                yield Comparison(label, revision, result, runs, [])
-                del remaining[name]
+                yield Comparison(label, rev, result, runs, [])
+                remaining.remove(name)
     if remaining:
-        result, runs = project_totals(remaining.values(), revision)
-        yield Comparison("Other Lean projects", revision, result, runs, [])
+        rev, result, runs = complete_pass(sorted(remaining))
+        yield Comparison("Other Lean projects", rev, result, runs, [])
 
 
 def overview(comparisons, current=None):
     """Only completed checks belong in the headline totals."""
+    version = f" · `{current[:7]}`" if current else ""
     lines = [
         START, "## Zen 3 benchmarks", "",
-        "Ryzen 9 5900X · Windows · PGO + fat LTO", "",
+        f"Ryzen 9 5900X · Windows · PGO + fat LTO{version}", "",
         "| Workload | Completed / tested | Check time (s) | vs. original | Peak RAM (GiB) |",
         "| --- | ---: | ---: | ---: | ---: |",
     ]
@@ -430,8 +445,10 @@ def main():
     rows, note = comparisons_for(data, math)
     # The original fork did not complete the current sets of proofs. Keep
     # its smaller matched cohort in the guide and omit an unmatched delta.
-    headline = [*rows[:len(TASKS)], *project_rows(groups_by_repo, after)]
-    updated = update(current, overview(headline, after))
+    recent, parent, latest = load_pairs(BENCH / "evidence/graph-wrapper-zen.csv", CANDIDATE, "8b77ab3")
+    check(parent == after, "mismatched Zen 3 comparison revisions")
+    projects = project_rows(recent, latest, previous=(groups_by_repo, after))
+    updated = update(current, overview([*rows[:len(TASKS)], *projects], latest))
     updated_report = update(paired, detailed_table(rows, note, math))
     if args.write:
         if args.import_task:

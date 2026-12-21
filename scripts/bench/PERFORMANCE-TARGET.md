@@ -214,8 +214,8 @@ ends at `23abf38`.
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Arena | 4 | 28.66 → 27.60 | −3.70% [−4.48, −2.92] | −1.10% [−1.14, −1.05] | −4.56% [−5.73, −3.37] |
 | Navier–Stokes | 4 | 24.82 → 24.12 | −2.80% [−3.31, −2.29] | −0.98% [−1.02, −0.94] | +4.03% [+1.71, +6.41] |
-| Both short GRH proofs | 2 | 39.66 → 38.04 | −4.09% [−5.93, −2.22] | −1.48% [−1.67, −1.28] | +0.15% [−6.00, +6.71] |
-| formal-math (10) | 4 | 73.83 → 72.43 | −1.91% [−2.19, −1.62] | −1.43% [−1.46, −1.39] | +0.16% [−1.23, +1.56] |
+| Both short GRH proofs | 2 | 39.66 → 38.04 | −4.09% [−5.93, −2.22] | −1.48% [−1.67, −1.28] | −0.56% [−7.99, +7.47] |
+| formal-math (10) | 4 | 73.83 → 72.43 | −1.91% [−2.19, −1.62] | −1.43% [−1.46, −1.39] | +5.30% [+3.60, +7.02] |
 
 Both builds used synthetic PGO and fat LTO. They matched all 278 Arena
 verdicts and accepted every other proof shown. Each pass sums time and
@@ -226,6 +226,12 @@ from 12.40 to 13.21 GiB in every pair under the 16 GiB limit.
 
 The 27 published OpenAI proofs took 133.11 → 128.67 s in one pass.
 The overview keeps the broader OpenAI comparison while source checks run.
+
+Both builds accepted all 56 Alpoge exports. A single paired pass took
+623.71 → 604.44 s, retired 17.7283 → 17.5263 trillion instructions
+and peaked at 8.40 → 8.12 GiB. One pass gives no run-to-run interval.
+Both builds declined Fermat's Last Theorem at record 664,430,506 under
+the 16 GiB managed limit. Its time is excluded.
 
 ## How much work remains after the evaluator replacement?
 

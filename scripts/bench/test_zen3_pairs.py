@@ -116,6 +116,14 @@ class ZenPairs(unittest.TestCase):
         self.assertEqual(both["seconds"]["baseline_mean"], 7)
         self.assertIsNotNone(both["seconds"]["change_percent_ci95"])
 
+    def test_peak_is_the_mean_of_complete_pass_maxima(self):
+        rows = example() + example("second") + example(block=2) + example("second", 2)
+        for row, gib in zip(rows, [1, 4, 6, 1, 2, 3, 1, 2], strict=True):
+            row["peak_bytes"] = str(gib << 30)
+        _, _, results = compare(rows)
+        self.assertEqual(results["peak_bytes"]["baseline_mean"], 4)
+        self.assertEqual(results["peak_bytes"]["candidate_mean"], 3.5)
+
     def test_mismatches_and_partial_pairs_fail(self):
         for change in (dict(image="a" * 64), dict(input="0" * 64), dict(declarations="14"),
                        dict(slot="1"), dict(seconds="nan"), dict(revision="c")):

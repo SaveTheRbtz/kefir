@@ -24,7 +24,7 @@ LABELS = {"arena": "Arena", "ns": "Navier–Stokes", "grh": "GRH"}
 METRICS = {
     "seconds": (fsum, 1, 2),
     "instructions": (sum, 10**12, 4),
-    "peak_bytes": (mean, GIB, 2),
+    "peak_bytes": (max, GIB, 2),
     "median_bytes": (mean, GIB, 2),
 }
 
@@ -270,7 +270,7 @@ def main():
         print(coverage(groups, before, after))
         return
     print(f"`{before[:7]}` → `{after[:7]}`. Paired changes show 95% intervals.\n")
-    print("| Workload | Used / paired | Blocks | Total s | Total T instructions | Mean peak GiB | Mean median GiB |")
+    print("| Workload | Used / paired | Blocks | Total s | Total T instructions | Pass peak GiB | Mean median GiB |")
     print("| --- | ---: | ---: | ---: | ---: | ---: | ---: |")
     skipped = []
     for repo, group in groups.items():
