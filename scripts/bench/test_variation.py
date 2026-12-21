@@ -76,6 +76,14 @@ class VariationTests(unittest.TestCase):
         self.assertTrue(lines[5].startswith("second Virtual ") and lines[5].endswith(" -1.000 ± 0.000"))
         self.assertNotIn("first", table)
 
+    def test_clock_table_keeps_submillisecond_variation_and_changes(self):
+        baseline = run(6, 6_000_000_000)
+        variant = run(6, 6_000_120_000)
+        repeated = summarize([[baseline], [variant]], repeated=True)
+        self.assertIn("1.00001 ± 0.00013", variation.clock_table(repeated))
+        paired = summarize([[variant, baseline]])
+        self.assertIn("-0.000020", variation.clock_table(paired))
+
     def test_clock_cli_defaults_to_mathlib_and_preserves_full_json(self):
         report = run(8, 12_000_000_000)
         report["results"][0]["name"] = "mathlib"

@@ -1,5 +1,135 @@
 # What would get Intel Arena under one minute?
 
+## Can the checker save memory and instructions together?
+
+**Peak RSS fell by 2.49 ± 0.45 GiB and the checker executed
+10.365 ± 1.777 billion fewer instructions.** The change in wall time
+remains uncertain. Counts include kernel instructions.
+Only the [Mathlib clock](README.md#arena-virtual-time-and-elapsed-time)
+uses the leaderboard workload. The suite clock applies the same rate of
+six billion instructions per second to all 278 checks.
+
+| [Intel, four blocks](evidence/clock-arena.csv), mean ± 95% interval | Before | After | Paired change |
+| --- | ---: | ---: | ---: |
+| Elapsed (s) | 81.83 ± 2.65 | 80.56 ± 3.48 | −1.27 ± 5.19 |
+| Task CPU (s) | 603.6 ± 18.7 | 589.7 ± 11.9 | −13.8 ± 28.2 |
+| Mathlib, virtual (s) | 88.033 ± 0.055 | 87.205 ± 0.009 | −0.828 ± 0.052 |
+| All exports, virtual (s) | 178.941 ± 0.294 | 177.214 ± 0.033 | −1.727 ± 0.296 |
+| Peak RSS (GiB) | 8.30 ± 0.09 | 5.81 ± 0.51 | −2.49 ± 0.45 |
+| Median RSS (GiB) | 5.58 ± 0.27 | 3.58 ± 0.06 | −2.00 ± 0.29 |
+
+Each build adds one change to its predecessor.
+
+* **A** is `02b1f41`. **B** (`2b63b5d`) lets Linux move mappings
+  when the CLI grows blocks of at least 2 MiB aligned to 4 KiB or
+  less. Workers can return them directly to the kernel.
+  With mimalloc, this saved 2.34 ± 0.63 GiB of peak RSS and
+  16.9 ± 2.0 GiB of host writes. Total instructions changed by
+  +0.43 ± 1.79 billion. With [glibc 2.44](evidence/clock-glibc.csv),
+  B saved 0.38 ± 0.27 GiB of peak RSS and 7.72 ± 0.44 billion
+  instructions. Elapsed time changed by −1.75 ± 6.36 s.
+* **C** (`a08bd91`) looks up a body by its captured value or
+  enclosing scope before creating the newest binding. A hit can
+  skip the allocation and lookup of the environment. This saved
+  5.85 ± 0.55 billion instructions.
+* **D** (`5c1e12b`) skips seven intermediate table sizes on
+  the first overflow of a sparse graph index page. The next table
+  has one slot per possible owner in that page. This saved
+  4.95 ± 0.26 billion instructions.
+
+Together the changes saved 12.782 ± 0.004 billion user-mode
+instructions. [By export](evidence/clock-exports.csv),
+Mathlib and CSLib saved 0.828 ± 0.052 and 0.336 ± 0.092 virtual
+seconds respectively. The CSV groups exports below 1% of the
+first control’s instruction count as `others`.
+All 162 accepts and 116 rejections matched. [Work or managed
+capacity](evidence/clock-changes.csv) changed on 45 inputs between
+A and D. Mathlib’s managed peak fell by 83.5 MiB, while Con Leche’s
+rose by 9.3 MiB. An input near a budget could change outcome.
+
+**The remaining gap** is larger than the idle time. At the measured
+CPU cost, dividing the work perfectly across eight logical processors
+would still take 73.72 ± 1.48 s. This estimate holds processing speed
+fixed. The last sample before Mathlib launched workers came at
+41.70 ± 1.49 s, with 261.6 ± 1.9 CPU-s of Mathlib work still to do.
+
+<details>
+<summary>What limited elapsed time?</summary>
+
+In a separate [Proofiler run per build](evidence/clock-traces.csv),
+Mathlib started eight workers at 44.32 s in A and 41.84 s in D.
+In D, the checking thread spent 33.03 s running and 8.81 s ready to
+run before that point. It recorded no I/O or synchronization waits
+there. Each worker then consumed 33.28–34.96 CPU-s. Together they
+spent 43.86 CPU-s ready to run. A ready thread may be competing
+with work on another export. Adding threads would not remove that work.
+
+[Cycle samples from A](evidence/clock-sites.csv) suggest a reason to
+test on more than Std. In the two copies of `eval_new` including
+inlined code, Std had 10,901 samples in the original-expression path
+and 6,726 in the typed-template path. CSLib reversed the order, at
+53,239 and 82,074. We distinguished the template copy by its call to
+`template_call`. These are single profiles.
+
+[Top-down counters on Std](evidence/clock-slots.csv) illustrate the
+risk of reading a percentage alone. The front-end share rose by
+0.36 ± 0.27 percentage points, while the estimated number of
+undelivered slots fell by 0.118 ± 0.114 billion. Total slots fell
+1.64 ± 0.99 billion, including 0.42 ± 0.27 billion fewer lost to bad
+speculation. These are system-wide estimates. Each of four blocks
+rotated four separate event pairs with a common cycle counter.
+Use twice the sum of `thread_any` cycles for slots on this four-wide
+CPU with two hardware threads per core. Divide each event by its own
+panel’s slots. For bad speculation take issued minus retired slots
+plus twice the recovery cycles, each normalized separately. Multiply
+each fraction by the block mean slot count for that build.
+Other processes contribute to these measurements.
+
+</details>
+
+<details>
+<summary>How were the changes selected and tested?</summary>
+
+The [Std trials](evidence/clock-local.csv) compare each prototype
+against the control in its own block. The `combined` trial starts
+with B. With delayed binding and page promotion together, total
+instructions fell 1.47% [1.45%, 1.50%] over six blocks. The elapsed
+interval ranged from −2.2% to +14.3%. A separate packed value layout
+saved 7.4% [3.3%, 11.3%] of peak RSS and cost 2.58% [2.57%, 2.59%]
+more user instructions.
+
+Two follow-ups used D as the control in six more Std blocks. A
+64-word substitution program (`wider`) saved 0.428% [0.415%, 0.441%]
+of instructions. Reusing just the compiled result when argument
+types were already known (`result`) saved 0.112% [0.085%, 0.140%].
+The elapsed changes were +0.051 ± 0.225 and +0.063 ± 0.213 s.
+Both remain local experiments.
+
+The [allocator trial](evidence/clock-allocator.csv) crossed A and B
+with tuned mimalloc and glibc. On Std the same change saved
+0.227 ± 0.034 GiB of peak RSS with mimalloc and cost 0.034 ± 0.026 GiB
+with glibc. The [earlier full pilot](evidence/clock-pilot.csv)
+used a different mapping binary and saved 1.99 ± 0.74 GiB with
+mimalloc. Its data are separate from the final comparison.
+The second glibc run of B overlapped a local formatting check and
+recorded 55.3 CPU-s of other host work. We kept the run.
+
+All full comparisons use fresh checks of the 278 exports at
+`0dd08822` on an i5-10210U with native O3, synthetic PGO, fat LTO,
+three foreground files and automatic proof teams. The four-build
+comparison used mimalloc 3.7.1 in orders ABDC, BCAD, CDBA and DACB.
+Each build occupied every position once and immediately followed
+each other build once. The separate two-build runs used AB BA BA AB.
+We sampled aggregate resident memory every 100 ms. Task CPU sums
+the checkers’ `task-clock` counters (`task_s`). The commit messages
+give child CPU (`cpu_s`), which also includes the perf wrappers.
+The instruction counters had full coverage. The intervals are
+nominal 95% Student intervals on runs, within-block differences or
+paired log ratios. They quantify run variation with these binaries.
+Local trials are exploratory.
+
+</details>
+
 ## Should the reader count application uses?
 
 Each new application used to update its two children. It recorded

@@ -5,7 +5,7 @@ import argparse
 from collections import Counter
 from hashlib import sha256
 import json
-from math import expm1, fsum, isfinite, log, sqrt
+from math import expm1, floor, fsum, isfinite, log, log10, sqrt
 from pathlib import Path
 from statistics import fmean, stdev
 import sys
@@ -521,8 +521,15 @@ def clock_table(summary):
 
     def cell(value, key="mean"):
         ci = value[key + "_ci95"]
-        uncertainty = f" ± {(ci[1] - ci[0]) / 2:.3f}" if ci else ""
-        return f"{value[key]:.3f}{uncertainty}"
+        half = (ci[1] - ci[0]) / 2 if ci else 0
+        # Keep two significant digits when a narrow interval or a small
+        # change would disappear at millisecond resolution.
+        digits = 3
+        for x in (abs(value[key]), half):
+            if 0 < x < 0.001:
+                digits = max(digits, 1 - floor(log10(x)))
+        uncertainty = f" ± {half:.{digits}f}" if ci else ""
+        return f"{value[key]:.{digits}f}{uncertainty}"
 
     def columns(metric):
         if "pairs" in summary:
