@@ -974,7 +974,7 @@
     "src/check/environment/instantiation/prefix.rs": "d32d5083b8913e88efd4a885249fdb181480661dcad7b995bb766756c6467c4f",
     "src/check/environment/kernel.rs": "c45cdb37a7ca1ce21572a33b16521cc7444b1e3c93fdb042d41f8ec1f3b380d5",
     "src/check/environment/kernel/constants.rs": "20e6a6cc41d4cb697d08824f4696dae2953e4b8a45db1b7c8b047161e9d9bce6",
-    "src/check/environment/kernel/dag.rs": "a147b55b4872f2379cf3da15882fa065521132a401e16b7b9560cde04b045e95",
+    "src/check/environment/kernel/dag.rs": "fb001b9e8ccf13ef24af5b818cc2fc2fc0616591f2782b77e024084e73d4102f",
     "src/check/environment/kernel/dag/compare.rs": "ec948093b52871a72812c36c926a16cf7315d725928658b896436b6044e11264",
     "src/check/environment/kernel/dag/directory.rs": "6e0a98be11aca3c51233214934191587584d55e69fb50458da9314ff6862e070",
     "src/check/environment/kernel/dag/heap.rs": "3bab3bfc0f6471692bef78495a9538dab3a201437cdda4685714160c2b20f628",

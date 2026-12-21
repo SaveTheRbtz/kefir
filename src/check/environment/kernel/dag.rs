@@ -549,6 +549,10 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
             return no();
         }
         let n = self.k.exprs.get(e, self.k.b)?;
+        self.read_row::<SRC>(n, env, li)
+    }
+    #[inline(always)]
+    fn read_row<const SRC: bool>(&mut self, n: Expression<'w>, env: u32, li: u32) -> R<Id> {
         if let Some(i) = n.bound_index() {
             return self.slot(env, i);
         }
@@ -806,19 +810,22 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
                 let mut i = ids.len() - 1;
                 ids[i] = a.slot();
                 let mut head = f;
-                while i != 0 {
+                let fun = loop {
+                    if i == 0 {
+                        return self.wide(head, &ids, env, li);
+                    }
                     let node = self.k.exprs.get(head, self.k.b)?;
                     let Some((fun, arg)) = node.application_operands(self.k.b) else {
-                        break;
+                        if src && head.slot() as usize >= self.k.expression_end {
+                            return no();
+                        }
+                        // The spine walk already resolved this source slot.
+                        break self.read_row::<SRC>(node, env, li)?;
                     };
                     i -= 1;
                     ids[i] = arg.slot();
                     head = fun;
-                }
-                if i == 0 {
-                    return self.wide(head, &ids, env, li);
-                }
-                let fun = self.read::<SRC>(head, env, li)?;
+                };
                 for x in &mut ids[i..] {
                     *x = self.read::<SRC>(ExprId::from_stored_original(*x), env, li)?;
                 }
