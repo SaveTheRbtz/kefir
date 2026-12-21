@@ -73,25 +73,27 @@ observations, subject to sampling error and throttling.
 
 ### Do these changes transfer to Zen 3?
 
-On the Ryzen 9 5900X, `23abf38` retired fewer instructions on all
-three workloads than `2da6d19`. The intervals for Arena and
-Navier–Stokes still include a small slowdown. Navier–Stokes used
-more memory at its peak. Its managed capacity rose from 12.40 to
-13.16 GiB in every pair, within the 16 GiB budget. The RAM column
-measures the Windows working set separately.
+The [latest Windows comparison](evidence/graph-wrapper-zen.csv) includes
+the quotient fix in `8b77ab3` and all changes since `2da6d19`. It measures
+their combined effect. The [earlier comparison](evidence/graph-plans-zen.csv)
+ends at `23abf38`.
 
 | Zen 3 | Pairs | Seconds | Time change | Instructions | Peak RAM |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Arena | 4 | 28.63 → 28.10 | −1.87% [−5.04, +1.41] | −1.25% [−1.40, −1.11] | −2.14% [−8.19, +4.31] |
-| Navier–Stokes | 4 | 24.72 → 24.18 | −2.15% [−4.52, +0.29] | −1.12% [−1.16, −1.08] | +3.62% [+1.98, +5.30] |
-| Both short GRH proofs | 2 | 39.18 → 38.10 | −2.77% [−2.93, −2.60] | −1.74% [−1.89, −1.58] | −0.96% [−7.99, +6.60] |
+| Arena | 4 | 28.66 → 27.60 | −3.70% [−4.48, −2.92] | −1.10% [−1.14, −1.05] | −4.56% [−5.73, −3.37] |
+| Navier–Stokes | 4 | 24.82 → 24.12 | −2.80% [−3.31, −2.29] | −0.98% [−1.02, −0.94] | +4.03% [+1.71, +6.41] |
+| Both short GRH proofs | 2 | 39.66 → 38.04 | −4.09% [−5.93, −2.22] | −1.48% [−1.67, −1.28] | +0.15% [−6.00, +6.71] |
+| formal-math (10) | 4 | 73.83 → 72.43 | −1.91% [−2.19, −1.62] | −1.43% [−1.46, −1.39] | +0.16% [−1.23, +1.56] |
 
-The [paired runs](evidence/graph-plans-zen.csv) use Windows builds with
-synthetic PGO and fat LTO. Both builds matched all 278 Arena verdicts
-and accepted the other three proofs each time. For the two short GRH
-proofs we sum times and instructions and take the larger peak per
-pass. Brackets are 95% Student intervals on paired log ratios. With
-only two pairs, the short GRH interval is sensitive to either run.
+Both builds used synthetic PGO and fat LTO. They matched all 278 Arena
+verdicts and accepted every other proof shown. Each pass sums time and
+instructions and takes the largest peak working set. Brackets give 95%
+Student intervals on paired log ratios. Two pairs give little information
+about variability. Navier–Stokes also used more managed capacity, rising
+from 12.40 to 13.21 GiB in every pair under the 16 GiB limit.
+
+The 27 published OpenAI proofs took 133.11 → 128.67 s in one pass.
+The overview keeps the broader OpenAI comparison while source checks run.
 
 ## How much work remains after the evaluator replacement?
 
