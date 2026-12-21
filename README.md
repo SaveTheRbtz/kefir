@@ -19,7 +19,7 @@ Ryzen 9 5900X · Windows · PGO + fat LTO
 | Arena (`23abf38`) | 278/278 | **28.1 ± 1.1** | −91% | 8.23 |
 | Navier–Stokes (`23abf38`) | 1/1 | **24.2 ± 0.1** | −93% | 8.93 |
 | GRH (`17db52a`) | 1/1 | **1869.4** | — | 60.66 |
-| [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) | 88/88 | **233.4** | — | 8.09 |
+| [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) | 105/105 | **274.1** | — | 8.09 |
 | [anthropics/formal-math](https://github.com/anthropics/formal-math/tree/6bb031d7ecd6f25331359cd20e5d4333f389da9b) | 10/10 | **73.9 ± 0.4** | — | 6.32 |
 | [Alpoge](https://github.com/AndrewVSutherland/alpoge-anon-claude) | 56/56 | **623.6** | — | 8.29 |
 | Other Lean projects | 2/3 | **39.8 ± 2.2** | — | 7.11 |
