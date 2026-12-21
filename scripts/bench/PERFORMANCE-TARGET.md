@@ -1,5 +1,262 @@
 # What would get Intel Arena under one minute?
 
+## Should the reader count application uses?
+
+Each new application used to update its two children. It recorded
+whether a nested call had only one non-operator use. The ordinary
+checker could then skip its inference memo. Most proof work now runs
+in the value graph, which never used those hints. Even that work paid
+for writing the hints during parsing.
+
+The [reader](../../src/syntax/expressions.rs) now leaves existing
+expressions alone. The [ordinary checker](../../src/check/environment/kernel/infer.rs)
+uses the regular checked argument path. It still checks a discarded
+argument and compares the inferred type with the required domain.
+
+**The change saved 7.12 ± 2.08 billion instructions over 278 fresh
+checks.** Wall time and resident memory changes remain uncertain.
+
+| [Four Intel pairs](evidence/edge-arena.csv), mean ± 95% interval | Before | After | Paired change |
+| --- | ---: | ---: | ---: |
+| Elapsed (s) | 83.01 ± 1.50 | 82.12 ± 2.20 | −0.89 ± 3.45 |
+| Checker CPU (s) | 611.19 ± 6.71 | 608.64 ± 13.56 | −2.55 ± 19.84 |
+| Mathlib, [virtual](README.md#arena-virtual-time-and-elapsed-time) (s) | 87.584 ± 0.003 | 86.889 ± 0.041 | −0.695 ± 0.041 |
+| All exports, virtual (s) | 177.580 ± 0.093 | 176.393 ± 0.272 | −1.187 ± 0.347 |
+| Peak RSS (GiB) | 9.02 ± 0.15 | 8.84 ± 0.63 | −0.18 ± 0.77 |
+| Median RSS (GiB) | 5.77 ± 0.34 | 6.01 ± 0.07 | +0.24 ± 0.40 |
+
+On Std the [first pilot](evidence/edge-local.csv) disabled the writes
+while leaving the consumer in place. It saved 0.924% [0.920%, 0.927%]
+of user instructions. Removing both saved 0.982% [0.978%, 0.986%].
+In six [separate counter pairs](evidence/edge-events.csv) the checker
+used 0.098 ± 0.049 fewer CPU-seconds before its workers appeared.
+Branch misses fell 1.92% [1.72%, 2.12%] across all threads. Retired
+loads missing L3 changed by −0.01% [−0.69%, +0.67%]. The samples that
+first drew attention to the child loads did not predict a clear
+reduction in total cache misses.
+
+**Memoizing more calls has a cost.** Con Leche needed 75.1 MiB
+more managed capacity and 584 ± 2 million more user instructions.
+The managed peak rose by 13.3 MiB for Mathlib and fell by 21.2 MiB
+for CSLib. [Work or capacity changed](evidence/edge-changes.csv)
+on 22 exports. All 162 accepts and 116 rejections matched. A proof
+close to a resource limit could still change outcome.
+
+<details>
+<summary>Where did the time go?</summary>
+
+[Proofiler](evidence/edge-traces.csv) recorded one additional full
+run per build. Mathlib’s checking thread ran for 35.21 and 33.45 s
+before launching the team. It spent 9.60 and 8.34 s ready to run.
+I/O and synchronization together took less than 1 ms in each case.
+The eight workers started at 44.80 and 41.78 s. Their aggregate
+ready time rose from 30.1 to 53.1 CPU-s. The busiest worker ran for
+34.7 s in the second trace and the least busy for 32.5 s. The earlier
+start coincided with more overlap with other teams. These two traces alone
+cannot establish the effect on elapsed time.
+
+In the reader comparison A is `5e81b8b` and B is `958de26`.
+The i5-10210U used native O3, synthetic PGO, fat LTO,
+mimalloc 3.7.1, three foreground files
+and automatic proof teams. The order was AB BA BA AB. All events
+had full coverage. We sampled aggregate RSS every 100 ms.
+The intervals use Student’s t on runs, paired differences or paired
+log ratios. Local trials are exploratory. Std worker startup uses
+the last observation before the thread count rose, sampled every
+10 ms. We excluded a separate counter run with inheritance disabled.
+It measured only the launcher thread.
+
+The full runs used 7.238 ± 0.010 billion fewer user instructions.
+Host reads changed by +9.5 ± 17.5 GiB and writes by +1.4 ± 3.3 GiB.
+The package recorded no new thermal throttle events. At this service
+rate, even perfect occupancy would take 76.08 ± 1.69 seconds.
+
+</details>
+
+## Can a faster checker score worse on Arena?
+
+**Yes. Grouping [graph lookups](../../src/check/environment/kernel/dag/directory.rs)
+by operand cut elapsed time from 82.49 ± 1.09 s to 81.31 ± 1.70 s.**
+In six Intel pairs the revised index saved 1.18 ± 0.87 s and
+0.39 ± 0.13 GiB of median RSS. Peak RSS and CPU time remain
+uncertain. We kept the revision (`4cc6e41`) for elapsed time and
+memory use. The cost is a worse [Arena clock](README.md#arena-virtual-time-and-elapsed-time)
+on Mathlib, from 86.898 ± 0.029 to 88.008 ± 0.009 virtual seconds.
+
+On the current build, even perfect use of eight logical CPUs at this
+service rate would take 74.79 ± 1.60 s. Reaching 60 s still requires
+saving 118.33 ± 12.78 CPU-s at full occupancy.
+
+| Paired change, mean ± 95% interval | [Pages](evidence/edge-pages.csv) | [Revised growth](evidence/edge-growth.csv) |
+| --- | ---: | ---: |
+| Elapsed (s) | +0.43 ± 2.78 | −1.18 ± 0.87 |
+| Checker CPU (s) | −1.91 ± 12.81 | −6.34 ± 10.89 |
+| Mathlib, virtual (s) | +0.69 ± 0.10 | +1.11 ± 0.04 |
+| All exports, virtual (s) | +1.98 ± 0.50 | +2.36 ± 0.35 |
+| User instructions (billions) | +12.618 ± 0.007 | +15.310 ± 0.004 |
+| Host reads (GiB) | −43.71 ± 25.07 | −56.03 ± 13.55 |
+| Host writes (GiB) | −12.24 ± 3.49 | −18.47 ± 1.88 |
+| Peak RSS (GiB) | −0.67 ± 0.88 | −0.74 ± 0.83 |
+| Median RSS (GiB) | −0.35 ± 0.37 | −0.39 ± 0.13 |
+
+Each column compares a different index with fresh runs of `958de26`
+using the same procedure as the reader comparison. The first index
+used four pairs. For the revision we added BA and AB after seeing
+that the control faced more competition in the first three pairs.
+All 278 verdicts matched in all 20 runs. Memory traffic
+includes other processes. The [first](evidence/edge-page-changes.csv)
+and [revised](evidence/edge-growth-changes.csv) indexes each changed
+work or managed peak on 43 exports. The case files give changes in
+work units, bytes, billions of instructions and task-clock seconds.
+The `ci95` columns give the half-width of the paired interval.
+
+The first version needed 624 MiB more managed capacity for Mathlib
+and 970 MiB more for CSLib. Allowing for the next growth of each
+array as well as the hash tables changed those differences to
+−172 MiB and +196 MiB. This is the capacity charged by the checker.
+It sums peaks that workers may reach at different times.
+
+**Which clock changed?** The [elapsed decomposition](variation.py)
+attributes +1.088 ± 0.015 s to additional user instructions,
+−1.88 ± 1.35 s to CPU cost per instruction and −0.39 ± 0.75 s to
+time above the eight-thread CPU floor. These terms add up before
+rounding. The decomposition alone cannot tell us what made an
+instruction cheaper.
+
+Across 14 runs of the same `958de26` binary, elapsed time was
+82.23 ± 0.64 s. The sample standard deviation was 1.35% of the
+mean. For Mathlib virtual time it was 0.039% (86.896 ± 0.020 s).
+These use B in the reader study and A in both index studies.
+The paired comparisons above use only their own controls.
+
+**How stable is the elapsed result?** The first four pairs gave
+−0.88 ± 1.30 s. In the fifth pair the revised build averaged
+16.43 W package power versus 15.26 W and finished 2.17 s earlier.
+Leaving that pair out gives −0.98 ± 0.92 s. We included all six.
+Other processes used 1.85 ± 7.53 fewer CPU-s during the revision.
+One package thermal event occurred during its third run. The
+intervals are nominal, given the decision to collect more data
+after inspecting the first three pairs.
+
+**Why can RSS fall while the charged peak rises?** On CSLib the
+[largest observed process high-water mark](evidence/edge-peaks.csv)
+fell 0.64 ± 0.26 GiB even as managed capacity rose. At the suite’s
+peak, CSLib contributed 0.64 ± 0.25 GiB less. Mathlib’s own high-water
+mark changed by −0.24 ± 0.29 GiB. We sampled each process’s
+`VmRSS` and `VmHWM` every 100 ms. The `at_peak` columns use
+the sample with the largest sum of resident sizes. The `high`
+columns use the highest recorded watermark per process. Summing
+those would overstate concurrent memory. For example, a fourth
+process (`perf/magma-list-pair-n21`) contributed over 0.9 GiB at
+the peak in control run three and revised runs five and six.
+
+<details>
+<summary>How did we distinguish locality, memo reuse and growth?</summary>
+
+We grouped graph keys by an operand’s ID. The hash and the full
+equality test stayed the same. An application already computes the
+largest ID over its head and arguments. Regrouping a call preserves
+that maximum. An environment extension took the larger of its parent
+and value IDs. Binders used the domain, projections used the target
+and ascriptions used the larger child. Keys without a graph operand
+used page zero. [Graph segmentation](https://arxiv.org/abs/1608.01362)
+suggested grouping nearby IDs. [Go’s map design](https://go.dev/blog/swisstable)
+illustrates growing individual tables independently.
+
+At one indexed key per ID, 4,096 IDs need 8,192 slots in a
+power-of-two table at a maximum load of three quarters. That takes
+64 KiB, a quarter of this host’s L2 cache. More keys can share a
+range. Each full page grew independently.
+
+**What changed on Std?** In six [counter pairs](evidence/edge-loads.csv)
+the first index reduced user-mode loads missing L3 by 13.18%
+[12.63%, 13.72%] and user cycles by 2.15% [1.00%, 3.29%].
+The revised index reduced them by 12.96% [12.57%, 13.34%] and
+1.61% [1.19%, 2.02%]. In four separate blocks the revised index
+added 1.947% [1.944%, 1.950%] user instructions. Elapsed time changed
+by +0.075 ± 0.444 s. We included the unusually fast first control
+run (3.48 s).
+
+The [diagnostic builds](evidence/edge-index.csv) agreed with the timed
+builds on work and managed peaks for the cases shown. The control and
+the first partitioned index made 21,852,408 successful lookups and 13,206,658 unsuccessful
+ones each on Std. The largest index grew from 32 to 34.15 MiB while
+the overall managed peak fell by 18.92 MiB. On Con Leche there were
+nine more hits out of 52 million probes. Both had 513 unsuccessful
+graph attempts. Even with the same hash, different candidates can
+change the work charge for exact collision checks.
+
+On CSLib the largest retained graph grew from 399.9 to 447.8 MB.
+Smaller replacements for each page reduced the allowance for future
+growth. A retained graph can still double a much larger array of
+nodes or edges. We tested reserving space for the largest single
+growth across the tables and arrays. Arrays charge just the increase
+in logical capacity on doubling. Tables charge the full replacement.
+This brought the largest retained graph back to 400.0 MB. The three
+builds all completed 362,528 graph attempts and stopped 2,857.
+These counters come from separate O2 runs. The third counter build
+isolated the growth rule. The timed revision also combined page
+selection with hashing and inlined insertion while keeping growth
+out of line.
+
+In the [Std samples](evidence/edge-samples.csv), 13,062 of 42,106
+sampled load misses in named checker functions landed on candidate
+index probes in `5e81b8b`, then 13,184 of 43,358 in `958de26`.
+We identified a 256-bit memory `vpcmpeqd` followed by `vmovmskps`
+with a shift by six in the preceding five instructions. This pattern
+can match unrelated code. Separate user-mode precise events sampled
+every 250,001 cycles, 1,201 L3 load misses or 3,511 mispredicted
+branches. Use these as leads only. Each event had a single run per
+build, and some records arrived out of order.
+
+In [Proofiler](evidence/edge-traces.csv), C is the first partitioned
+index and D uses the revised growth rule. In D the Mathlib team
+started at 44.3 s. Its eight workers ran for 33.4–35.2 s apiece.
+Of 31.1 CPU-s with too few runnable threads, 24.3 came before the
+team launch. Better distribution of these workers’ jobs cannot
+recover that time.
+
+</details>
+
+<details>
+<summary>What else did we try on Std?</summary>
+
+All [local trials](evidence/edge-local.csv) compare each policy with
+arm A in its own block. `control` is the original image and `no-hint`
+is the simpler checker. The trial names group these experiments.
+
+* `launch` compared independent hash products, folding universe
+  summaries over source rows, removing edge writes and combining
+  predicates on those writes. `plan` tested segmented signature
+  programs, linked application siblings and name ordering.
+* `nodes` tested giving each lambda its own synthetic Pi, placing
+  non-application nodes beside an operand, encoding zero extensions
+  directly and grouping related hashes. `simple` tested packing name
+  storage, caching variable ranks and removing the hint consumer too.
+* `work` compared two ways to partition the index, a key with two
+  captured values and checking unused arguments without materializing
+  their values. The last saved 96.3 MiB of managed capacity but used
+  5.833% [5.829%, 5.837%] more user instructions and 4.55%
+  [2.35%, 6.80%] more CPU. `replay` tried the last application at
+  each compiled call site, checking its head and every argument.
+* `aggregate` retested pages with and without lambda ownership.
+  Early page pilots failed a size assertion when diagnostic counters
+  were enabled. These builds kept the size identical across modes.
+  `fused` used the same two designs with the simpler reader.
+  `growth` isolated the retention change before the inlining changes.
+  For the [load counters](evidence/edge-loads.csv), `miss` compared
+  the two early partition schemes and `pageevents` and `growevents`
+  measured the two designs tested on Arena.
+
+Each local group matched its control on 1,758 generated inputs,
+allowing work and memory charges to change. Before each full comparison
+we also checked 144 combinations of nested, shared and discarded calls
+up to depth 512, including wrong domains and invalid discarded arguments.
+The release image hashes identify the builds. The local intervals
+describe variation within a trial, without adjusting for selection.
+
+</details>
+
 ## Can the evaluator skip decoding empty binding masks?
 
 **Yes. It saved 11.74 ± 0.73 billion instructions over 278 fresh
