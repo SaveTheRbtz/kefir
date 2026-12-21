@@ -11,6 +11,7 @@ struct Group {
     ids: [u32; 8],
 }
 crate::resource::charged::charged! { Group => 64 }
+const OWNER_BITS: u32 = 12;
 const BYTES: usize = crate::resource::charged::bytes::<Group>();
 
 #[inline(always)]
@@ -42,8 +43,20 @@ pub(super) struct Page {
 }
 
 impl Page {
+    // Start even a sparse range with just two groups. On its first
+    // overflow allocate one slot per possible owner, then double as
+    // usual. Even if every range overflows, these initial tables use
+    // at most eight bytes per owner, plus a partial final range.
+    fn next_groups(&self) -> usize {
+        match self.groups.len() {
+            0 => 2,
+            2 => (1 << OWNER_BITS) / 8,
+            n => n * 2,
+        }
+    }
+
     pub(super) fn replacement_bytes(&self) -> u64 {
-        self.groups.len() as u64 * 2 * BYTES as u64
+        self.next_groups() as u64 * BYTES as u64
     }
 
     #[inline]
@@ -116,7 +129,7 @@ impl Page {
     #[inline(never)]
     fn grow(&mut self, b: &mut Budget, reserved: &mut u64) -> R<()> {
         let old = self.groups.len();
-        let size = old.checked_mul(2).ok_or(ResourceError::Counter)?.max(2);
+        let size = self.next_groups();
         charge_bytes(
             b,
             reserved,
@@ -164,7 +177,7 @@ impl Directory {
     fn page(owner: u32) -> usize {
         // At one key per ID, a block of 4,096 typically takes 64 KiB.
         // Skew changes only the size of this particular table.
-        (owner >> 12) as usize
+        (owner >> OWNER_BITS) as usize
     }
 
     pub(super) fn replacement_bytes(&self) -> u64 {
@@ -254,7 +267,7 @@ mod tests {
         }
         let high = d.replacement_bytes();
         let before = d.pages[0].groups.len();
-        for i in 161..=1024 {
+        for i in 161..=4096 {
             let Probe::Vacant(at) = d.probe(4096, hash, |_| false) else {
                 unreachable!()
             };
@@ -310,7 +323,7 @@ mod tests {
                 let hit = index.probe(hash(key), |x| x == key);
                 assert!(matches!(hit, Probe::Found(v) if v == key));
             }
-            assert_eq!(reserved, index.replacement_bytes() / 2);
+            assert_eq!(reserved, index.groups.len() as u64 * BYTES as u64);
         }
         drop(index);
         b.release(reserved).unwrap();
@@ -332,7 +345,9 @@ mod tests {
             unreachable!()
         };
         // Leave one byte less than the replacement needs, then retry.
-        let extra = crate::resource::profile::MANAGED_LIVE_BYTES - reserved - 255;
+        let next = index.replacement_bytes();
+        assert_eq!(next, (1 << OWNER_BITS) * 8);
+        let extra = crate::resource::profile::MANAGED_LIVE_BYTES - reserved - (next - 1);
         b.reserve(extra).unwrap();
         assert!(matches!(
             index.insert(at, 0, 13, &mut b, &mut reserved),
@@ -344,7 +359,7 @@ mod tests {
         assert!(matches!(index.probe(0, |id| id == 13), Probe::Vacant(i) if i == at));
         b.release(extra).unwrap();
         index.insert(at, 0, 13, &mut b, &mut reserved).unwrap();
-        assert_eq!(reserved, 256);
+        assert_eq!(reserved, next);
         assert!(matches!(index.probe(0, |id| id == 13), Probe::Found(13)));
         drop(index);
         b.release(reserved).unwrap();
