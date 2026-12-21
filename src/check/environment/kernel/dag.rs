@@ -140,7 +140,7 @@ pub(super) struct Stored {
     reserved: u64,
     next_local: u32,
 }
-crate::resource::charged::charged! { Stored => 400 }
+crate::resource::charged::charged! { Stored => 416 }
 
 // A direct context entry is the entire input triple and a graph handle.
 // The upper/lower halves of pair never truncate a source or capture. In

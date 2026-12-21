@@ -36,12 +36,12 @@ fn find_eight(keys: &[u32; 8], target: u32) -> u32 {
 }
 
 #[derive(Default)]
-pub(super) struct Directory {
+pub(super) struct Page {
     groups: Vec<Group>,
     used: usize,
 }
 
-impl Directory {
+impl Page {
     pub(super) fn replacement_bytes(&self) -> u64 {
         self.groups.len() as u64 * 2 * BYTES as u64
     }
@@ -78,7 +78,7 @@ impl Directory {
 
     /// The caller has reserved the arena row and made no index changes
     /// since the vacant probe. Grow at the same 3/4 load as NodeIndex.
-    #[inline]
+    #[inline(always)]
     pub(super) fn insert(
         &mut self,
         mut at: usize,
@@ -97,14 +97,6 @@ impl Directory {
         g.hashes[at % 8] = hash;
         g.ids[at % 8] = id;
         self.used += 1;
-        cache_event!(
-            Interned,
-            admit(
-                self.used,
-                self.groups.len() * 8,
-                self.groups.capacity() as u64 * BYTES as u64
-            )
-        );
         Ok(())
     }
 
@@ -121,6 +113,7 @@ impl Directory {
     }
 
     #[cold]
+    #[inline(never)]
     fn grow(&mut self, b: &mut Budget, reserved: &mut u64) -> R<()> {
         let old = self.groups.len();
         let size = old.checked_mul(2).ok_or(ResourceError::Counter)?.max(2);
@@ -152,9 +145,135 @@ impl Directory {
     }
 }
 
+crate::resource::charged::charged! { Page => 32 }
+
+// Equal keys must select the same page regardless of the graph's current size.
+// Keep recent applications and environment extensions in small working sets,
+// even when a graph survives many declarations. Each page grows independently.
+#[derive(Default)]
+pub(super) struct Directory {
+    pages: Vec<Page>,
+    replacement: u64,
+    // Keep the charge identical in counter builds. Release builds never
+    // update the two diagnostic totals on the probe or insertion path.
+    #[cfg_attr(not(feature = "cache-stats"), allow(dead_code))]
+    totals: (usize, usize),
+}
+impl Directory {
+    #[inline(always)]
+    fn page(owner: u32) -> usize {
+        // At one key per ID, a block of 4,096 typically takes 64 KiB.
+        // Skew changes only the size of this particular table.
+        (owner >> 12) as usize
+    }
+
+    pub(super) fn replacement_bytes(&self) -> u64 {
+        self.replacement.max(
+            logical(self.pages.len()) as u64 * crate::resource::charged::bytes::<Page>() as u64,
+        )
+    }
+
+    #[inline]
+    pub(super) fn probe(&self, owner: u32, hash: u32, same: impl Fn(u32) -> bool) -> Probe {
+        match self.pages.get(Self::page(owner)) {
+            Some(page) => page.probe(hash, same),
+            None => {
+                cache_event!(Interned, lookup(false));
+                Probe::Vacant(0)
+            }
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn ensure_page(&mut self, i: usize, b: &mut Budget, reserved: &mut u64) -> R<()> {
+        let extra = i + 1 - self.pages.len();
+        room(b, reserved, &mut self.pages, extra)?;
+        self.pages.resize_with(i + 1, Page::default);
+        Ok(())
+    }
+
+    #[inline(always)]
+    pub(super) fn insert(
+        &mut self,
+        owner: u32,
+        at: usize,
+        hash: u32,
+        id: u32,
+        b: &mut Budget,
+        reserved: &mut u64,
+    ) -> R<()> {
+        let i = Self::page(owner);
+        if i >= self.pages.len() {
+            self.ensure_page(i, b, reserved)?;
+        }
+        let page = &mut self.pages[i];
+        let old = page.groups.len();
+        page.insert(at, hash, id, b, reserved)?;
+        if old != page.groups.len() {
+            self.replacement = self.replacement.max(page.replacement_bytes());
+        }
+        #[cfg(feature = "cache-stats")]
+        {
+            self.totals.0 += 1;
+            self.totals.1 += page.groups.len() - old;
+            cache_event!(
+                Interned,
+                admit(
+                    self.totals.0,
+                    self.totals.1 * 8,
+                    (self.totals.1 * BYTES
+                        + logical(self.pages.len()) * crate::resource::charged::bytes::<Page>())
+                        as u64
+                )
+            );
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn owner_pages_keep_full_collisions_and_have_independent_capacity() {
+        let mut d = Directory::default();
+        let mut b = Budget::new();
+        let mut reserved = 0;
+        let hash = u32::MAX;
+        for i in 1..=160 {
+            for owner in [4095, 4096, 32769] {
+                let value = owner + 100_000 * i;
+                let Probe::Vacant(at) = d.probe(owner, hash, |word| word == value) else {
+                    panic!("unexpected match")
+                };
+                d.insert(owner, at, hash, value, &mut b, &mut reserved)
+                    .unwrap();
+            }
+        }
+        let high = d.replacement_bytes();
+        let before = d.pages[0].groups.len();
+        for i in 161..=1024 {
+            let Probe::Vacant(at) = d.probe(4096, hash, |_| false) else {
+                unreachable!()
+            };
+            d.insert(4096, at, hash, i, &mut b, &mut reserved).unwrap();
+        }
+        assert_eq!(d.pages[0].groups.len(), before);
+        assert!(d.replacement_bytes() > high);
+        for i in 1..=160 {
+            for owner in [4095, 4096, 32769] {
+                let value = owner + 100_000 * i;
+                assert!(
+                    matches!(d.probe(owner,hash,|word| word==value),Probe::Found(word) if word==value)
+                );
+                assert!(matches!(d.probe(8192, hash, |_| true), Probe::Vacant(_)));
+            }
+        }
+        drop(d);
+        b.release(reserved).unwrap();
+    }
 
     #[test]
     fn comparisons_keep_lane_order_and_all_hash_bits() {
@@ -173,7 +292,7 @@ mod tests {
 
     #[test]
     fn full_hash_collisions_survive_wraparound_and_resizing() {
-        let mut index = Directory::default();
+        let mut index = Page::default();
         let mut b = Budget::new();
         let mut reserved = 0;
         let hash = |id: u32| [0, u32::MAX, 1 << 31][(id % 3) as usize];
@@ -199,7 +318,7 @@ mod tests {
 
     #[test]
     fn failed_growth_keeps_old_groups_and_charges() {
-        let mut index = Directory::default();
+        let mut index = Page::default();
         let mut b = Budget::new();
         let mut reserved = 0;
         for id in 1..=12 {
