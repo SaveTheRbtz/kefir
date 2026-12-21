@@ -377,6 +377,12 @@ def measure(args, cases, refs, events, binary_hash, arena):
     if getattr(args, "cache_stats", False):
         summary["cache_stats_enabled"] = True
         summary["cache_stats"] = aggregate_caches(results)
+    if events:
+        from variation import counter_times
+
+        # Do all conversions after stopping the pool timer.
+        for row in [summary, *results]:
+            row.update(counter_times([[row]], lambda values: values[0][0]))
     return {**summary, "results": results}
 
 

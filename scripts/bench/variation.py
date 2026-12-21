@@ -91,13 +91,28 @@ def instruction_rates(rows, statistic):
     return {"counts_per_1000_instructions": rates} if rates else {}
 
 
-def task_time(rows, statistic):
+# Lean Kernel Arena's fixed rate. Keep the event in the result so a user-only
+# series cannot silently substitute for Arena's unqualified instructions.
+ARENA_INSTRUCTIONS_PER_SECOND = 6_000_000_000
+
+
+def counter_times(rows, statistic):
     """Scale each observation before pairing or taking a factorial contrast."""
-    if "task-clock" not in rows[0][0]["counts"]:
-        return {}
-    return {"task_clock_seconds": statistic([
-        [run["counts"]["task-clock"] / 1000 for run in block] for block in rows
-    ])}
+    def seconds(event, rate):
+        return statistic([[run["counts"][event] / rate for run in block] for block in rows])
+
+    times = {}
+    events = rows[0][0]["counts"]
+    if "task-clock" in events:
+        times["task_clock_seconds"] = seconds("task-clock", 1000)
+    virtual = {
+        event: seconds(event, ARENA_INSTRUCTIONS_PER_SECOND)
+        for event in ("instructions", "instructions:u")
+        if event in events and all(run["counts"][event] > 0 for block in rows for run in block)
+    }
+    if virtual:
+        times["virtual_cpu_seconds"] = virtual
+    return times
 
 
 def measurements(rows, seconds, statistic):
@@ -108,7 +123,7 @@ def measurements(rows, seconds, statistic):
     if any(row["counts"].keys() != events for block in rows for row in block):
         raise ValueError("perf event sets differ across runs")
     report = {seconds: metric(lambda r: r[seconds]), "counts": {}, "counts_per_second": {},
-              **instruction_rates(rows, statistic), **task_time(rows, statistic)}
+              **instruction_rates(rows, statistic), **counter_times(rows, statistic)}
     for event in events:
         report["counts"][event] = metric(lambda r: r["counts"][event])
         report["counts_per_second"][event] = metric(lambda r: r["counts"][event] / r[seconds])
@@ -369,7 +384,7 @@ def selected_work(blocks, by_case, names, statistic):
     report = dict(cases=len(names), summed_checker_seconds=metric(lambda r: r["checker_seconds"]),
                   counts={e: metric(lambda r: r["counts"][e]) for e in events},
                   **instruction_rates(observations, statistic),
-                  **task_time(observations, statistic),
+                  **counter_times(observations, statistic),
                   suite_count_share_percent={
                       e: metric(lambda r: 100 * r["counts"][e] / r["suite_counts"][e])
                       for e in events if all(run["counts"][e] > 0 for block in blocks for run in block)

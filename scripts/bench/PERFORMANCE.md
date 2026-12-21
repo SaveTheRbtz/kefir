@@ -15,7 +15,10 @@ change the whole path. Use smaller experiments to explain the outcome.
 ### 1. Set a budget for the change
 
 Take a fresh control and a separate [Proofiler recording](README.md#proof-timelines).
-Check two constraints in each run.
+Track [Arena virtual time](README.md#arena-virtual-time-and-elapsed-time)
+for mathlib and the full suite alongside elapsed time. Virtual seconds
+measure instruction volume. Memory stalls can cost real time without
+adding instructions. Use the following two constraints for the deadline.
 
 * **Total work.** Divide checker CPU time by the available logical CPUs.
   Eight logical CPUs can supply 480 CPU-seconds in a minute. Include

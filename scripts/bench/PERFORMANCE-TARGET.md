@@ -1,5 +1,35 @@
 # What would get Intel Arena under one minute?
 
+## What did the two clocks tell us?
+
+The last [application hash change](../../src/check/environment/kernel/dag/heap.rs)
+reduced instructions on [all 278 exports together](evidence/hash-slices-arena.csv).
+We measured `8b77ab3` and `8a63643` in four blocks, AB BA BA AB, using
+native O3, synthetic PGO, fat LTO and mimalloc on the i5-10210U. Values
+are means ± 95% Student intervals. The change uses within-block differences.
+
+| Seconds | Before | After | Change |
+| --- | ---: | ---: | ---: |
+| Mathlib, virtual (user) | 91.8438 ± 0.0005 | 89.8374 ± 0.0008 | −2.0064 ± 0.0011 |
+| Full suite, virtual (user) | 184.8375 ± 0.0008 | 181.0747 ± 0.0013 | −3.7629 ± 0.0015 |
+| Full suite, elapsed | 140.89 ± 18.15 | 133.72 ± 7.66 | −7.17 ± 16.25 |
+
+These [virtual times](README.md#arena-virtual-time-and-elapsed-time)
+apply Arena's 6 billion instructions per second to **user-mode** counters.
+The public runner requests unqualified instructions. Mathlib accounted
+for 49.6% of the candidate's counted work. The [isolated Std and Euler
+checks](evidence/hash-slices-local.csv) also saved instructions.
+
+At the measured service rates, the [paired decomposition](README.md#timing-variation)
+assigned −1.85 ± 0.07 elapsed seconds to fewer instructions, +2.04 ± 3.19
+to CPU cost per instruction and −7.36 ± 15.65 to time outside checker
+service. Other host activity consumed 284–490 CPU-seconds per run.
+This leaves the wall-time effect unresolved. A separate Proofiler capture
+found 162.6 CPU-seconds of runnable wait among Mathlib workers. It would
+be a mistake to attribute those waits to a lack of proof work.
+
+## How much CPU time must we save?
+
 **Intel Arena took 84.66 ± 2.75 s** on `23abf38` after
 [compiling more signatures and skipping directory lookups](#which-graph-operations-can-we-skip).
 The [four paired runs](evidence/graph-plans-arena.csv) for the second

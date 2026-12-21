@@ -75,6 +75,37 @@ perf unit and coverage percentage. For a total in MiB, divide by 1,024
 and by `elapsed_seconds` to obtain GiB/s. Memory-controller totals include
 traffic from every process on the monitored host.
 
+## Arena virtual time and elapsed time
+
+The [Lean Kernel Arena](https://arena.lean-lang.org/) clock covers **mathlib**.
+Its [runner](https://github.com/leanprover/lean-kernel-arena/blob/0dd088221d2a36ce0479ee4652ca35a09a16cb97/lka.py#L497-L512)
+counts instructions across threads. The [report](https://github.com/leanprover/lean-kernel-arena/blob/0dd088221d2a36ce0479ee4652ca35a09a16cb97/lka.py#L2683-L2705)
+prices every six billion instructions at one virtual CPU-second. A second
+thread can halve elapsed time while leaving this number unchanged.
+
+```sh
+python3 scripts/bench/arena.py --checker target/pgo/kefir \
+  --exports target/arena-corpus/exports --results target/arena-corpus/results.json \
+  --allow-accounting-changes --events instructions,instructions:u,task-clock \
+  --output target/arena-clocks.json
+python3 scripts/bench/variation.py --run target/arena-clocks.json --case mathlib
+```
+
+Use `selected_cases.virtual_cpu_seconds.instructions` for the Arena convention
+and `suite.virtual_cpu_seconds.instructions` for the sum across all checked
+exports. `instructions:u` gives a separate user-mode series for comparison
+with older runs. Check counter permissions, coverage and wrapper differences
+before comparing machines. Each series requires a positive count in every
+observation. We omit missing clocks so CPU time never enters an instruction
+comparison. Add one `--run` per repeat or use `--batch` for paired intervals.
+
+Keep **`suite.elapsed_seconds`** as the completion criterion. Parallel checks
+overlap. Summing their wall times would count that overlap repeatedly. If
+virtual time falls and elapsed time rises, inspect `suite.elapsed_change_seconds`
+to separate changes in CPU time per instruction from gaps in CPU use.
+Check [Proofiler](#proof-timelines) for runnable threads waiting on other
+work, blocked tasks and late starts. A spin loop can raise both clocks.
+
 ## Cache efficiency
 
 Build with the `cache-stats` Cargo feature and pass `--cache-stats` when running

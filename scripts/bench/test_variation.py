@@ -21,6 +21,48 @@ def run(seconds, count=100, sha="build"):
 
 
 class VariationTests(unittest.TestCase):
+    def test_fresh_measurement_sums_work_across_overlapping_checks(self):
+        args = SimpleNamespace(jobs=2, single_pass=False, proof_threads=None,
+                               allocator_env=[], system_events="")
+        rows = [dict(outcome="accept", resource_profile="p", accounting_changes={},
+                     counts={"instructions": n}, coverage_percent={"instructions": 100})
+                for n in (6_000_000_000, 12_000_000_000)]
+        with (patch.object(arena, "run_files", return_value=(rows, 2, 0)),
+              patch.object(arena, "monotonic", side_effect=(10, 12))):
+            result = arena.measure(args, [], {}, ["instructions"], "build", {"meta": {"git_revision": "r"}})
+        self.assertEqual(result["elapsed_seconds"], 2)
+        self.assertEqual(result["virtual_cpu_seconds"], {"instructions": 3})
+        self.assertEqual([r["virtual_cpu_seconds"]["instructions"] for r in result["results"]], [1, 2])
+
+    def test_arena_virtual_time_tracks_work_independently_of_elapsed_and_task_time(self):
+        def observed(wall, virtual):
+            report = run(wall, virtual * 6_000_000_000)
+            for row in [report, *report["results"]]:
+                counts = row["counts"]
+                counts["instructions:u"] = counts["instructions"] // 2
+                counts["task-clock"] = wall * 1000 if row is report else wall * 500
+            return report
+
+        blocks = [(observed(4, 8), observed(5, 6)), (observed(6, 12), observed(7, 10))]
+        result = summarize(blocks, selected_cases=["first"])
+        suite = result["suite"]
+        self.assertEqual(suite["elapsed_seconds"]["difference"], 1)
+        self.assertEqual(suite["task_clock_seconds"]["difference"], 1)
+        times = suite["virtual_cpu_seconds"]
+        self.assertEqual(times["instructions"]["difference_ci95"], [-2, -2])
+        self.assertEqual(times["instructions:u"]["difference_ci95"], [-1, -1])
+        case = result["by_case"]["first"]["virtual_cpu_seconds"]
+        self.assertEqual(case, result["selected_cases"]["virtual_cpu_seconds"])
+        self.assertEqual(case["instructions"]["candidate_mean"], 4)
+
+    def test_virtual_time_never_substitutes_a_different_clock(self):
+        rows = [[{"counts": {"task-clock": 1000, "instructions": 0, "instructions:u": 6_000_000_000}}]]
+        times = variation.counter_times(rows, variation.absolute_estimate)
+        self.assertEqual(set(times["virtual_cpu_seconds"]), {"instructions:u"})
+        self.assertEqual(times["virtual_cpu_seconds"]["instructions:u"]["mean"], 1)
+        self.assertNotIn("virtual_cpu_seconds", variation.counter_times(
+            [[{"counts": {"task-clock": 1000}}]], variation.absolute_estimate))
+
     def test_target_margin_keeps_the_baseline_in_its_block(self):
         # Each pair beats the halfway point by 2 s despite variable load.
         blocks = [[dict(run(t), cpus="0,2", child_cpu_seconds=2 * (t - 5)) for t in times]
