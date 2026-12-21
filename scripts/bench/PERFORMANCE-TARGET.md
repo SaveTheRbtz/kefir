@@ -1,5 +1,96 @@
 # What would get Intel Arena under one minute?
 
+## How often can a declaration skip a universe scope walk?
+
+**A wider summary saved 6.68 ± 3.53 billion instructions across
+278 fresh checks.** Mathlib accounted for 4.42 ± 0.35 billion.
+Elapsed time changed by −0.86 ± 3.73 s. Both elapsed time and RSS
+remain uncertain.
+
+| Intel Arena, mean ± 95% interval | Before | After | Paired change |
+| --- | ---: | ---: | ---: |
+| Elapsed (s) | 84.75 ± 1.73 | 83.89 ± 2.74 | −0.86 ± 3.73 |
+| Checker CPU (s) | 618.46 ± 6.36 | 614.09 ± 17.00 | −4.37 ± 15.71 |
+| Mathlib, virtual (s) | 89.334 ± 0.054 | 88.597 ± 0.020 | −0.737 ± 0.058 |
+| All exports, virtual (s) | 180.887 ± 0.420 | 179.774 ± 0.248 | −1.113 ± 0.588 |
+| Peak RSS (GiB) | 8.87 ± 0.11 | 8.85 ± 0.40 | −0.01 ± 0.33 |
+| Median RSS (GiB) | 5.65 ± 0.23 | 5.77 ± 0.25 | +0.12 ± 0.42 |
+
+The checker already records which universe names an expression uses.
+The first 15 names fit in a two-byte mask. Previously, a single
+later name could force a walk through an entire proof. The
+[scope summary](../../src/syntax/levels/helpers/substitution/scope.rs)
+now uses the upper half of the codes to name exact sets of up to 127
+parameters. Each expression still costs two bytes for this summary.
+A hash collision cannot replace an earlier set. A missing entry or
+untracked name sends the root through the ordered check. Closedness,
+parameter uniqueness and typing remain separate obligations.
+
+A [separate counter build](evidence/widescope-roots.csv) checked
+each root against both the wider set and its original 15-bit subset.
+On Mathlib, coverage rose from 996,204 to 1,106,679 roots, on CSLib
+from 523,257 to 580,460 and on Std from 110,082 to 112,057.
+The observer matched release work and managed peak on each file.
+
+[Charged work](evidence/widescope-changes.csv) fell on seven exports
+and stayed the same on the other 271. Managed peaks matched on all
+278. A file that needs a wider mask can incur 524,272 bytes of
+additional managed capacity and 32,768 work units at initialization.
+If the budget lacks that headroom, the summary reports unknown.
+Other inputs close to their resource limit can still change outcome.
+
+Mathlib finished last in every run. Its last sample before the team
+appeared moved by −3.05 ± 6.44 s. The process had used 1.30 ± 3.08
+fewer CPU-seconds at that sample. Neither change is conclusive.
+In a [separate Proofiler trace](evidence/widescope-traces.csv), the
+candidate spent 36.19 s running, 8.59 s ready to run and 0.003 s
+waiting for I/O on the Mathlib checking thread before the team began.
+The eight workers each ran for 32.7–34.4 CPU-s. Across all exports,
+30.6 of the 38.9 CPU-s with too few runnable threads came before
+Mathlib started its workers.
+
+**A minute still requires less work.** Perfect occupancy at the
+measured CPU cost would take 76.76 ± 2.12 s. Even with no gaps we
+would have to save 134 ± 17 CPU-s on this host.
+
+<details>
+<summary>Alternatives, controls and measurement</summary>
+
+In [six local blocks](evidence/widescope-local.csv), CSLib elapsed
+time fell 3.03% [1.46%, 4.57%]. Its first worker team appeared
+0.251 ± 0.095 s earlier by the last sample before the thread count
+rose. We sampled every 10 ms. Std changed by −0.005 ± 0.071 s.
+Each block used one of the six orders of the control, the dictionary
+and an encoding with eight direct bits and four of the remaining
+eight bits per extra name. That encoding saved 0.060% [0.059%, 0.061%]
+of CSLib user instructions. A second scheme used seven direct bits and required
+every name compatible with the remaining nine bits to be in scope.
+It saved 0.031% [0.030%, 0.031%] in four pairs. The dictionary saved
+0.997% [0.996%, 0.998%].
+
+The [full runs](evidence/widescope-arena.csv) used four pairs in
+AB BA BA AB order. A is `b3ca345`, B uses the dictionary. The
+i5-10210U ran native O3 with synthetic PGO, fat LTO, mimalloc 3.7.1,
+three foreground files and automatic proof teams. Each run checked
+all 278 exports afresh with 162 accepts and 116 rejections. The
+release builds agreed on 1,758 generated controls and 41 targeted
+cases including aliases, duplicate formals, open roots, conflicting
+sets in the same slot and names beyond the mask. Comparisons allow
+changes to work and capacity charges.
+
+[Arena virtual time](README.md#arena-virtual-time-and-elapsed-time)
+divides unqualified instructions by six billion. The suite total uses
+the same conversion for comparison. Counter coverage was 100%.
+Intervals use Student’s t on runs, within-block differences or paired
+log ratios. RSS is the sum across concurrent checkers every 100 ms.
+Local comparisons are exploratory. Splitting the elapsed change by user
+instructions gives −0.448 ± 0.007 s from instruction count, −0.098 ± 1.969 s
+from CPU time per instruction and −0.311 ± 1.919 s from the remaining
+gap. The last term includes host competition. Host reads changed by
++1.8 ± 32.5 GiB and writes by +0.2 ± 7.6 GiB.
+
+</details>
+
 ## Can adjacent expressions share CPU cache lines?
 
 The [context cache](../../src/check/environment/kernel/dag.rs) keys each result
