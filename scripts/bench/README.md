@@ -1167,15 +1167,15 @@ the [comparison with the original revision](#zen-3-comparison).
 Rows appear as pairs finish. Each pass sums the checks both builds completed.
 
 <!-- paired:start -->
-**OpenAI math** · 78 of 456 configurations tested (27 published, 51 built from source).
-Both builds accepted **78 of 78**, including ERH, abc and Schanuel.
-Total time for those checks was **241.82 → 198.28 s** (one pass).
+**OpenAI math** · 88 of 456 configurations tested (27 published, 61 built from source).
+Both builds accepted **88 of 88**, including ERH, abc and Schanuel.
+Total time for those checks was **275.57 → 233.40 s** (one pass).
 
 | Workload | Paired / total | Both passed | Passes | Parent → candidate (s) | Paired change [95% CI] |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Arena | 1/1 | 1 | 4 | 37.87 → 28.42 | −24.96% [−25.81, −24.09] |
 | Navier–Stokes | 1/1 | 1 | 4 | 31.09 → 24.58 | −20.95% [−21.89, −20.00] |
-| openai/math | 78/456 | 78 | 1 | 241.82 → 198.28 | — |
+| openai/math | 88/456 | 88 | 1 | 275.57 → 233.40 | — |
 | anthropics/formal-math | 10/10 | 9 | 4 | 195.84 → 47.11 | −75.94% [−76.58, −75.29] |
 | lsernau/grh-lean | 2/2 | 2 | 2 | 43.04 → 39.85 | −7.41% [−16.53, +2.71] |
 | anthropics/fermats-last-theorem | 1/1 | 0 | 0 | — | — |
@@ -1252,9 +1252,10 @@ that pushed compact GRH to 39.82 s, the corrected build took 22.70 s
 against the parent's 23.33 s (−2.73% [−8.03, +2.88]). Each short GRH
 interval uses two pairs.
 
-On [SidorenkoCounterexample](evidence/graph-zen.csv), both builds checked
-52,263 declarations. The candidate used 18.9% more instructions and took
-3.07 s versus 2.84 s. One pair gives no timing interval.
+Both builds passed [LogspaceEquality and SidorenkoCounterexample](evidence/graph-zen.csv).
+LogspaceEquality took 17.62 → 21.99 s with 52.8% more instructions.
+SidorenkoCounterexample took 2.84 → 3.07 s with 18.9% more instructions.
+Each has one pair, so neither has a timing interval.
 
 **All 56 [Alpoge exports](evidence/graph-zen.csv) passed on `2da6d19`**
 in 623.59 s total (one pass). The parent reached its reduction limit on
