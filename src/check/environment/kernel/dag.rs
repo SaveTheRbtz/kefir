@@ -544,34 +544,40 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
         if let Some(i) = n.bound_index() {
             return self.slot(env, i);
         }
-        let env = if n.has_loose_bvars() { env } else { 0 };
+        // Both a range of zero and an empty mask ignore all bindings.
+        // No need to decode the representation or flags in this case.
+        let (env, capture) = if !n.has_loose_bvars() {
+            (0, 0)
+        } else {
+            let capture = match n.plain_binding_mask() {
+                Some(mask) if mask.is_power_of_two() => self.slot(env, mask.trailing_zeros())?,
+                Some(mask) if mask & 1 == 0 => {
+                    let skip = mask.trailing_zeros();
+                    self.k.steps_by(u64::from(skip))?;
+                    if skip >= 8 {
+                        if env == 0 {
+                            return no();
+                        }
+                        self.displayed(env, skip)?
+                    } else {
+                        let mut c = env;
+                        for _ in 0..skip {
+                            if c == 0 {
+                                return no();
+                            }
+                            c = self.outer(c);
+                        }
+                        c
+                    }
+                }
+                _ => env,
+            };
+            (env, capture)
+        };
         let li = if li != NONE && !n.has_param() && !n.has_free() {
             0
         } else {
             li
-        };
-        let capture = match n.plain_binding_mask() {
-            Some(mask) if mask.is_power_of_two() => self.slot(env, mask.trailing_zeros())?,
-            Some(mask) if mask != 0 && mask & 1 == 0 => {
-                let skip = mask.trailing_zeros();
-                self.k.steps_by(u64::from(skip))?;
-                if skip >= 8 {
-                    if env == 0 {
-                        return no();
-                    }
-                    self.displayed(env, skip)?
-                } else {
-                    let mut c = env;
-                    for _ in 0..skip {
-                        if c == 0 {
-                            return no();
-                        }
-                        c = self.outer(c);
-                    }
-                    c
-                }
-            }
-            _ => env,
         };
         let pair = u64::from(e.slot()) | (u64::from(capture) << 32);
         let address = Contexts::address(pair, li);
