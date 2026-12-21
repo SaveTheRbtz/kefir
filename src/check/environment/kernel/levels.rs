@@ -3,14 +3,37 @@
 use super::*;
 
 impl<'e, 'w> Kernel<'e, 'w, '_> {
+    #[inline]
     pub(super) fn subst_level(&mut self, l: LevelId, li: u32) -> R<LevelId> {
-        if li == 0 {
-            return Ok(l);
+        if li != 0 {
+            let node = self.levels.get(l, self.b)?;
+            if node.has_param() {
+                return self.subst_parametric(l, li, node.kind());
+            }
         }
-        let node = self.levels.get(l, self.b)?;
-        if !node.has_param() {
-            return Ok(l);
+        Ok(l)
+    }
+
+    #[inline]
+    pub(super) fn canonical_substitution(&mut self, l: LevelId, li: u32) -> R<LevelId> {
+        if li != 0 {
+            let node = self.levels.get(l, self.b)?;
+            if node.has_param() {
+                let kind = node.kind();
+                let actual = self.subst_parametric(l, li, kind)?;
+                // The instance holds canonical arguments. A parameter returns
+                // one of them verbatim. Composite substitutions can create new
+                // levels, which still need their own representative.
+                if matches!(kind, LevelKind::Param(_)) {
+                    return Ok(actual);
+                }
+                return self.canon_level(actual);
+            }
         }
+        self.canon_level(l)
+    }
+
+    fn subst_parametric(&mut self, l: LevelId, li: u32, kind: LevelKind) -> R<LevelId> {
         if let Some(&r) = cache_get!(LevelSubst, self.level_subst, &(l.slot(), li)) {
             return Ok(r);
         }
@@ -30,7 +53,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             &self.linst_levels[inst.start as usize..(inst.start + inst.owner.arity()) as usize];
         let names = self.names;
         let r = if params.len() <= 4
-            && let LevelKind::Param(name) = node.kind()
+            && let LevelKind::Param(name) = kind
         {
             // The source leaf is already decoded. Replacements can be newer
             // than the source frontier, but must exist in this same level store.
@@ -181,8 +204,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             room(self.b, &mut reserved, &mut buffer, source.len())?;
             self.steps_by(source.len() as u64)?;
             for &level in source {
-                let level = self.subst_level(level, li)?;
-                buffer.push(self.canon_level(level)?);
+                buffer.push(self.canonical_substitution(level, li)?);
             }
             self.intern_li(ci, &buffer)
         })();
@@ -298,6 +320,8 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         Ok(false)
     }
 
+    // All callers supply canonical levels, including copied arguments
+    // from other instances. A bare parameter uses that fact on substitution.
     pub(super) fn intern_li(&mut self, ci: u32, levels: &[LevelId]) -> R<u32> {
         if levels.is_empty() {
             return Ok(0);

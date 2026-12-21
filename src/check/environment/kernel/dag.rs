@@ -831,8 +831,7 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
                 if src && l.slot() as usize >= self.k.level_end {
                     return no();
                 }
-                let l = self.k.subst_level(l, inst)?;
-                Node::Sort(self.k.canon_level(l)?)
+                Node::Sort(self.k.canonical_substitution(l, inst)?)
             }
             ExprKind::Constant(name, levels) => {
                 // Source coverage has already visited this level list.

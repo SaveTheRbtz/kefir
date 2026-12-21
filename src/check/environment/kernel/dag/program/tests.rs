@@ -282,6 +282,16 @@ fn named_delta_owns_closed_operands_per_universe_instance() {
             &mut case.budget,
         )
         .unwrap();
+    // A structurally equal level may have another source slot.
+    let duplicate = case
+        .levels
+        .append(
+            LevelKind::Succ(LevelId::ZERO),
+            &case.names,
+            &mut case.budget,
+        )
+        .unwrap();
+    assert_ne!(one, duplicate);
     // onSort.{u} (f : Sort (u+1) → Prop) : Prop := f (Sort u)
     // The operand is closed with respect to binders but depends on u.
     let prop = case.push(Sort(LevelId::ZERO));
@@ -295,6 +305,23 @@ fn named_delta_owns_closed_operands_per_universe_instance() {
     case.define(name, &[u], ty, value);
     case.run(|d| {
         let sort = d.eval(prop, 0, NONE).unwrap();
+        // Prime the representative before interning the duplicate. A bare
+        // parameter copies that representative, while a composite level still
+        // needs to find it after substitution. Exercise hits on both paths.
+        let canonical = d.k.canon_level(one).unwrap();
+        let (_, hi) = d.k.inference_instance(name, &[duplicate], 0, true).unwrap();
+        let (_, lo) =
+            d.k.inference_instance(name, &[LevelId::ZERO], 0, true)
+                .unwrap();
+        for _ in 0..2 {
+            assert_eq!(d.k.canonical_substitution(l, hi).unwrap(), canonical);
+            assert_eq!(d.k.canonical_substitution(succ, lo).unwrap(), canonical);
+            assert_eq!(
+                d.k.canonical_substitution(duplicate, hi).unwrap(),
+                canonical
+            );
+            assert_eq!(d.k.canonical_substitution(l, lo).unwrap(), LevelId::ZERO);
+        }
         let [(low, low_ty, prop_id), (high, high_ty, type_id)] =
             [LevelId::ZERO, one].map(|level| {
                 let (ci, li) = d.k.inference_instance(name, &[level], 0, true).unwrap();

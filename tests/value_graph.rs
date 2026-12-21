@@ -520,3 +520,44 @@ fn a_formed_statement_still_requires_every_argument_of_the_new_proof() {
         }
     }
 }
+
+#[test]
+fn wide_universe_substitution_preserves_order_and_repeated_successors() {
+    use serde_json::json;
+    use std::fmt::Write;
+
+    // P.{u₁, …, u₁₇} : Prop and f.{u₁, …, u₁₇} : P.{u₁₇+1, u₁₆, …, u₁}.
+    // Seventeen arguments cross both the inline instance buffer and
+    // the direct parameter lookup limit.
+    let mut input = String::new();
+    let mut emit = |row: Value| writeln!(input, "{row}").unwrap();
+    let params: Vec<_> = (1..=17).collect();
+    for i in &params {
+        emit(json!({"in":i, "str":{"pre":0,"str":format!("u{i}")}}));
+        emit(json!({"il":i, "param":i}));
+    }
+    for (id, name) in [(18, "P"), (19, "f"), (20, "result")] {
+        emit(json!({"in":id, "str":{"pre":0,"str":name}}));
+    }
+    // Distinct slots 18 and 19 denote the same universe.
+    for i in [18, 19] {
+        emit(json!({"il":i,"succ":0}));
+    }
+    emit(json!({"il":20,"succ":17}));
+    emit(json!({"ie":0,"sort":0}));
+    emit(json!({"axiom":{"name":18, "type":0, "levelParams":params, "isUnsafe":false}}));
+    let mut reversed: Vec<_> = (1..=17).rev().collect();
+    reversed[0] = 20;
+    emit(json!({"ie":1,"const":{"name":18,"us":reversed}}));
+    emit(json!({"axiom":{"name":19, "type":1, "levelParams":params, "isUnsafe":false}}));
+    let mut expected = [0; 17];
+    expected[..2].fill(18);
+    emit(json!({"ie":2,"const":{"name":18,"us":expected}}));
+    for (level, valid) in [(19, true), (0, false)] {
+        let mut actual = [0; 17];
+        actual[15] = level;
+        let term = json!({"ie":3,"const":{"name":19,"us":actual}});
+        let claim = json!({"thm":{"name":20,"type":2,"value":3,"all":[20],"levelParams":[]}});
+        check(&format!("{input}{term}\n{claim}\n"), valid);
+    }
+}

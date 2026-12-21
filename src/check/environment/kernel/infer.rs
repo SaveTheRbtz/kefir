@@ -655,8 +655,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         }
         let mut buf = [LevelId::ZERO; LEVEL_ARGS];
         for (slot, &l) in buf.iter_mut().zip(ls) {
-            let l = self.subst_level(l, li)?;
-            *slot = self.canon_level(l)?;
+            *slot = self.canonical_substitution(l, li)?;
         }
         let levels = &buf[..ls.len()];
         let cli = self.intern_li(ci, levels)?;
