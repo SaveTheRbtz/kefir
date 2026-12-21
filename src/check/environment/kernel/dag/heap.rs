@@ -89,12 +89,14 @@ fn fingerprint<const N: usize>(keys: [u32; N]) -> u32 {
 // the application differently never changes where we look for it.
 #[inline]
 fn call_key(head: Id, prefix: &[Id], tail: &[Id]) -> (Id, u32) {
-    let mut newest = head;
-    let mut h = head;
-    for &x in prefix.iter().chain(tail) {
-        h = h.rotate_left(7).wrapping_mul(0x9e37_79b1) ^ x;
-        newest = newest.max(x);
-    }
+    // Run the two contiguous loops in order. Advancing a chained
+    // iterator one element at a time tests the transition on every edge.
+    let step = |(latest, hash): (Id, u32), &x: &Id| {
+        let hash = hash.rotate_left(7).wrapping_mul(0x9e37_79b1) ^ x;
+        (latest.max(x), hash)
+    };
+    let key = prefix.iter().fold((head, head), step);
+    let (newest, h) = tail.iter().fold(key, step);
     (newest + 1, h)
 }
 
