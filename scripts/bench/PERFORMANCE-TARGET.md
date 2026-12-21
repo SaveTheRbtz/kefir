@@ -79,6 +79,57 @@ two experiments used the same release settings as the full comparison.
 
 </details>
 
+### Did fewer instructions buy us time?
+
+We kept `2de4419`. The next build skipped the capture mask on closed
+expressions and simplified the arithmetic for neutral applications.
+Across [four fresh pairs](evidence/reader-arena.csv) in the same AB BA
+BA AB order, it saved **1.04 ± 0.51 virtual seconds** on the 278 exports,
+including **0.396 ± 0.048** on Mathlib. Elapsed time went from
+87.26 ± 3.94 to 88.29 ± 1.17 s. The paired change of **+1.03 ± 3.24 s**
+allows both a speedup and a material regression. The first three pairs
+alone gave +2.01 ± 1.61 s. All runs matched verdicts, charged work and
+managed peaks. The intervals are 95% Student intervals.
+
+Mathlib finished last every time. The last sample before its workers
+appeared shifted by +1.62 ± 2.62 s and the time remaining by
+−0.60 ± 2.76 s. Host memory reads rose by 14.5 ± 18.8 GiB. These data
+cannot isolate a cause. In a second Proofiler trace, this time on the
+candidate, 30.2 of 35.6 CPU-s with too few runnable threads again
+preceded the Mathlib workers.
+
+<details>
+<summary>How did the Std trials compare?</summary>
+
+The [Std measurements](evidence/reader-std.csv) retain the order and
+build digest for each of four blocks. Compare against A within a block.
+Intervals below use paired log ratios at 95% without adjusting for
+multiple comparisons. Only `probe` and `reuse` used native O2 without
+PGO or LTO. All other experiments used the full release settings.
+
+* `probe` and `application` tested reading application operands early
+  during universe checks, skipping empty captures, keeping the head
+  row from the spine walk and checking the application tag first.
+  Keeping the head saved 1.216% [1.215, 1.217] of user instructions
+  in the pilot. The release version using the row's own ID added
+  0.019% [0.015, 0.024].
+* `reader` tested the capture and neutral changes separately and
+  together. The combination (D) saved 0.853% [0.850, 0.857] of user
+  instructions. We also disabled edge hints and neutral hints separately
+  to measure the work each avoids.
+* `branches` and `lines` compared that same combination with the control.
+  Counting two events at a time gave full coverage. L2 line fills
+  increased by 2.66% [1.13, 4.21]. The changes in user cycles (+0.14%
+  [−0.76, 1.05]) and branch misses (−0.16% [−0.59, 0.27]) were
+  inconclusive. These are Std counters only.
+* `reuse` and `reuse-pgo` tried skipping covered children before
+  scheduling, comparing previously reduced terms and caching a
+  function type on its lambda. Skipping children saved 1.035%
+  [1.032, 1.038] of user instructions in the pilot but just 0.029%
+  [0.026, 0.033] in the release build.
+
+</details>
+
 ### How stable are the clocks under load?
 
 In [three full checks](evidence/intel-clocks.csv) of the same `8a63643`
