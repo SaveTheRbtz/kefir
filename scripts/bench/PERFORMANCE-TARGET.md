@@ -1,5 +1,144 @@
 # What would get Intel Arena under one minute?
 
+## Can the evaluator skip decoding empty binding masks?
+
+**Yes. It saved 11.74 ± 0.73 billion instructions over 278 fresh
+checks.** The change in wall time remains uncertain. Mathlib finished
+last in every run and accounted for about half the instruction savings.
+
+| Six Intel pairs, mean ± 95% interval | Before | After | Paired change |
+| --- | ---: | ---: | ---: |
+| Elapsed (s) | 82.71 ± 1.49 | 83.05 ± 2.87 | 0.34 ± 3.34 |
+| Checker CPU (s) | 608.93 ± 9.09 | 606.95 ± 16.35 | −1.98 ± 19.30 |
+| Mathlib, virtual (s) | 88.557 ± 0.021 | 87.566 ± 0.027 | −0.991 ± 0.038 |
+| All exports, virtual (s) | 179.482 ± 0.049 | 177.525 ± 0.102 | −1.957 ± 0.122 |
+| User instructions (billions) | 1069.924 ± 0.004 | 1058.059 ± 0.005 | −11.865 ± 0.005 |
+| Peak RSS (GiB) | 8.93 ± 0.09 | 8.82 ± 0.27 | −0.11 ± 0.27 |
+| Median RSS (GiB) | 5.81 ± 0.17 | 5.79 ± 0.13 | −0.02 ± 0.23 |
+
+A [graph lookup](../../src/check/environment/kernel/dag.rs) has to
+distinguish the bindings an expression can read. Each syntax row
+stores a mask of the first 32 binding positions or a range. Both use
+zero when no bound variable escapes. In that case the lookup now
+selects the empty environment and the zero capture immediately.
+It skips decoding the representation and counting set bits. A term
+with no loose variables can still use universe parameters. The key
+still distinguishes universe instances and original syntax from
+substituted syntax.
+
+On Std this saved 0.431 ± 0.003 billion user instructions in
+[four blocks](evidence/capture-local.csv) and 0.430 ± 0.001 billion in
+another four. In [eight further pairs](evidence/capture-branches.csv),
+user cycles changed by −0.90% [−2.21%, +0.42%] and branch misses by
++0.12% [−0.10%, +0.33%]. These counters give little support to a large
+branch penalty on Std.
+
+### How much could better scheduling recover?
+
+At the observed CPU cost, keeping eight threads busy throughout would
+give 75.87 ± 2.04 s. Even then, reaching a minute would require removing
+126.95 ± 16.35 CPU-s of service. Starting useful work earlier can close
+part of the gap. We also need to reduce the work itself or make each
+instruction cheaper.
+
+The [paired breakdown](variation.py) puts the effect of fewer user
+instructions at −0.847 ± 0.013 s, CPU time per instruction at
++0.60 ± 2.42 s and time above the eight-thread floor at +0.59 ± 1.68 s.
+These terms add up to the elapsed change before rounding. The last
+term includes competition from other processes.
+
+In a [separate Proofiler recording](evidence/capture-traces.csv), the
+four physical cores each delivered 150.3–151.9 CPU-s across their two
+hardware threads. Mathlib ran for 34.9 s and waited ready for 7.3 s
+before starting its proof team. That interval accounted for 29.5 of
+36.0 CPU-s with fewer than eight runnable checker threads. The workers
+then used 32.5–34.4 CPU-s each. These observations describe one run.
+
+### How we measured the change
+
+The [full runs](evidence/capture-arena.csv) used the i5-10210U, eight
+unpinned logical CPUs, native O3, synthetic PGO, fat LTO and mimalloc.
+In `capture`, A is `0ecda91` and B is `6275c39`. The first
+four pairs ran AB BA BA AB. Other processes used 21.5 more CPU-s
+during B in pair three. We kept all runs and added BA AB to assess
+variation. Every run checked all 278 exports afresh with 162 accepts
+and 116 rejects. Work and managed peak matched on every export.
+
+[Arena](README.md#arena-virtual-time-and-elapsed-time) prices six
+billion retired instructions at one virtual second on Mathlib.
+We also report the same calculation on all inputs. The unqualified
+counter and the separate user-mode counter had 100% coverage.
+Intervals use paired Student differences or paired log ratios for
+percentages. Each arm's own interval uses its repeated observations.
+They describe run variation for fixed images. The local comparisons
+are exploratory and intervals do not adjust for selection.
+
+<details>
+<summary>What did the other evaluator designs save?</summary>
+
+In the [full comparisons](evidence/capture-arena.csv), `scope` used
+the same control A for two candidates, in ABC CBA BAC CAB order.
+The `saved_s` column gives seconds since the first report.
+The [work and managed peak changes](evidence/capture-changes.csv)
+are repeatable for each image. Neither candidate ships.
+
+**B checked formal uniqueness with the universe summary.**
+Each parameter name contributes at most one bit. Aliases contribute
+the same bit. A population equal to the parameter count therefore
+proves uniqueness. A [counter build](evidence/capture-scopes.csv)
+skipped 700,072 of 765,706 map setups on Mathlib. Charged work fell
+on 236 exports. All managed peaks matched. Yet the release added
+0.684 ± 0.008 billion user instructions and took 0.56 ± 3.92 s longer.
+
+On CSLib alone the release added 110 ± 5 million user instructions.
+The compiler inlined a level substitution into one copy of `eval_new`,
+whose size grew from 28,950 to 35,324 bytes. To check for effects of
+recompilation, we also [ran both scope paths in one executable](evidence/capture-fixed.csv).
+We selected the path at runtime, kept both functions out of line and
+verified the work and managed peak against their respective releases.
+B **saved** 172 ± 3 million user instructions on CSLib in four pairs.
+Code generation matters enough to reverse the comparison. This test
+does not isolate the effect of a single inlining decision.
+
+**C encoded a one-variable stack in the handle.** Zero still meant
+empty. Singletons counted down from the high end of the ID space,
+and allocated rows counted up from the low end. Std saved 19.8 MiB
+of managed peak, CSLib added 219.6 MiB, and the full time changed by
++0.06 ± 4.96 s.
+
+A [separate CSLib run](evidence/capture-heaps.csv) logged graph sizes
+at retirement and large allocations, matching both releases' charges.
+Two graphs ended at 4,194,326 and 4,197,276 rows. Each had just crossed
+the 4,194,304-row boundary, adding 128 MiB of row capacity. Their binding
+tables each needed 16 MiB less. The managed total sums the workers'
+individual peaks, which can occur at different times. Thread IDs are
+local to each run. Use each thread peak once, even if it retired
+several graphs.
+
+In the local `growth` trial we added a contiguous capacity halfway
+between each pair of powers of two. On C this recovered exactly
+128 MiB, but CSLib took 0.63 ± 0.51 s longer than with C alone.
+With the original bindings it saved no managed capacity. Both versions
+used more instructions. A lower logical peak can come with extra copies.
+
+The other local trials tested carrying one argument outside the binding
+table (`overlay`), reusing verified application prefixes (`checked`),
+marking direct variable edges (`edge`), materializing a shared prefix
+(`cut`), copying it from an earlier call (`slice`) and building the
+unreduced source graph for identity templates (`source`). For example,
+`overlay` cut Std time by 2.14% [0.67%, 3.60%] in four blocks.
+On CSLib the change was −1.06% [−2.92%, +0.85%] in six blocks and
+user instructions rose 2.292% [2.291%, 2.293%].
+
+We also tested outlining the reader (`outlined`), dispatching on
+the lowest binding (`mask`, `lowbit`), examining the tag only for
+open rows (`tag`), training only on the automatic worker profile
+(`worker`) and adding argument-swapping lambdas to the generated
+congruence proofs (`higher`). All local groups included 1,758
+generated inputs before timing. Results matched apart from charges.
+
+</details>
+
 ## How often can a declaration skip a universe scope walk?
 
 **A wider summary saved 6.68 ± 3.53 billion instructions across
