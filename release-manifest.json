@@ -917,7 +917,7 @@
     "src/check/environment/kernel.rs": "c45cdb37a7ca1ce21572a33b16521cc7444b1e3c93fdb042d41f8ec1f3b380d5",
     "src/check/environment/kernel/constants.rs": "20e6a6cc41d4cb697d08824f4696dae2953e4b8a45db1b7c8b047161e9d9bce6",
     "src/check/environment/kernel/dag.rs": "1c00084db1073b387cbd66e94ce82fac5040c31f76fea845578b6389dd3e449f",
-    "src/check/environment/kernel/dag/compare.rs": "7bc05e4f1b1371c1abdb00d7e0f7dcadf921a5d701e2eae80717f9808171a62e",
+    "src/check/environment/kernel/dag/compare.rs": "ec948093b52871a72812c36c926a16cf7315d725928658b896436b6044e11264",
     "src/check/environment/kernel/dag/directory.rs": "9523de664207628b94c77e4bbe35a60b109bcd7ee05a1bd19d90824e8886c372",
     "src/check/environment/kernel/dag/heap.rs": "1c4379a8be794b9cd44a620d9be91a5d61e88442a7a72ac683ceb284801d3356",
     "src/check/environment/kernel/dag/program.rs": "e562acc54fecefd7cafa48e575de9da7083f70e0098885bf65aac0546449e059",
@@ -1129,7 +1129,7 @@
     "tests/proof_workers.rs": "5f532a12bb437d0fa167f5cf33b7ba4c22414f63be84a82eba88f8ca18837e57",
     "tests/quotient_major.ndjson": "091507cd4feeeadf04559d6c07891ebfe85c9e568c38bf87da6059fb43bce007",
     "tests/recursor_fields.ndjson": "a9fad105637027f08aeb209bf496ae6341afe8dcaa644569bc1a47f39e18f73b",
-    "tests/recursor_fields.rs": "5c27bbaf3fcd8cb8087661896564a4a40fe8ff78f95103ef8cb4ed70f0cae579",
+    "tests/recursor_fields.rs": "b5c17a120516cfc3164c6b1864af9f7de8f437ee3f3a64b33f4b693326f5b63c",
     "tests/recursor_universes.ndjson": "961a796b1b6a7a5faff51e0d108acfcae808a4868212e255d379d6e09eb0dd9c",
     "tests/reporting.rs": "175c9b691a275750ce33a05b6ee01e450b2dc18a112d20070087a4fd9c753cf4",
     "tests/value_graph.rs": "513c8d81c5f2b17dd5e99b4a75be5cce1cb37e0ff57d1b55d56ffb32072ca8d2"

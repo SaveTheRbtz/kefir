@@ -178,6 +178,56 @@ fn quotient_lift_reduces_before_comparing_proof_arguments() {
 }
 
 #[test]
+fn wrappers_cannot_erase_a_computing_quotient_major() {
+    use serde_json::json;
+    // As above, 120 is the partial lift, 108 and 109 are opaque majors,
+    // and 114 is mk x. Apply the lift through a beta or zeta redex.
+    let (setup, _) = include_str!("quotient_major.ndjson")
+        .split_once(r#"{"ie":121,"#)
+        .unwrap();
+    for lambda in [true, false] {
+        let wrapper = |n| {
+            if lambda {
+                [
+                    json!({"ie":n, "app":{"fn":120, "arg":1}}),
+                    json!({"ie":n+1, "lam":{"binderInfo":"default", "body":n, "name":0, "type":107}}),
+                ]
+            } else {
+                [
+                    json!({"ie":n, "forallE":{"binderInfo":"default", "body":3, "name":0, "type":107}}),
+                    json!({"ie":n+1, "letE":{"body":1, "name":0, "nondep":false, "type":n, "value":120}}),
+                ]
+            }
+        };
+        // Use the same head twice, then two separately written heads.
+        for head in [122, 124] {
+            for (major, expected) in [(114, Outcome::Decline), (109, Outcome::Accept)] {
+                let mut input = setup.to_owned();
+                for record in wrapper(121).into_iter().chain(wrapper(123)).chain([
+                    json!({"ie":125,"app":{"fn":122,"arg":108}}),
+                    json!({"ie":126,"app":{"fn":head,"arg":major}}),
+                    json!({"ie":127,"app":{"fn":94,"arg":125}}),
+                    json!({"ie":128,"app":{"fn":127,"arg":126}}),
+                    json!({"ie":129,"const":{"name":3,"us":[4]}}),
+                    json!({"ie":130,"app":{"fn":129,"arg":3}}),
+                    json!({"ie":131,"app":{"fn":130,"arg":125}}),
+                    json!({"in":18,"str":{"pre":0,"str":"claim"}}),
+                    json!({"thm":{"name":18,"levelParams":[],"all":[18],"type":128,"value":131}}),
+                ]) {
+                    input.push_str(&record.to_string());
+                    input.push('\n');
+                }
+                assert_eq!(
+                    outcome(&input),
+                    expected,
+                    "lambda={lambda} head={head} major={major}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn independent_conversions_do_not_complete_a_stuck_recursor() {
     // Q is an indexed proposition, with constructor mk : P → Q P.
     // f : Q P → Prop eliminates its argument, returning P in the mk case.

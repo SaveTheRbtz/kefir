@@ -247,6 +247,9 @@ impl<'w> Dag<'_, '_, 'w, '_> {
             return Ok(true);
         }
         let rigid = match self.node(f) {
+            // Even a shared wrapper can expose an eliminator. Reduce
+            // it before proof irrelevance can erase a computing major.
+            Node::Lam(..) | Node::Let(..) | Node::Ascribed(..) => return Ok(false),
             Node::Var(..) => true,
             Node::Const(ci, _) => {
                 let view = self.k.const_view(ci)?;
