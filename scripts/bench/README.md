@@ -88,8 +88,15 @@ python3 scripts/bench/arena.py --checker target/pgo/kefir \
   --exports target/arena-corpus/exports --results target/arena-corpus/results.json \
   --allow-accounting-changes --events instructions,instructions:u,task-clock \
   --output target/arena-clocks.json
-python3 scripts/bench/variation.py --run target/arena-clocks.json --case mathlib
+python3 scripts/bench/variation.py --run target/arena-clocks.json --clocks
 ```
+
+The table shows elapsed and virtual seconds for the suite and Mathlib.
+Pick other exports with repeated `--case NAME` options. `Virtual` uses all
+counted instructions. `Virtual (user)` excludes kernel instructions and
+`Task CPU` sums CPU time across threads. For paired runs the last column
+gives the change within each pair, averaged across pairs. Use `--output PATH`
+to keep the complete JSON alongside the table.
 
 Use `selected_cases.virtual_cpu_seconds.instructions` for the Arena convention
 and `suite.virtual_cpu_seconds.instructions` for the sum across all checked

@@ -510,6 +510,48 @@ def summarize(blocks, *, repeated=False, crossed=False, selected_cases=(), targe
     return dict(**design, cases=first["cases"], arena=first["arena"], suite=suite, by_case=cases)
 
 
+def clock_table(summary):
+    """Put elapsed time beside the Arena clock without summing overlapping runs."""
+    if "pairs" in summary:
+        n, headings = summary["pairs"], ("Baseline", "Candidate", "Paired change")
+    elif "blocks" in summary:
+        n, headings = summary["blocks"], ("First alone", "With second", "Interaction")
+    else:
+        n, headings = summary["runs"], ("Mean",)
+
+    def cell(value, key="mean"):
+        ci = value[key + "_ci95"]
+        uncertainty = f" ± {(ci[1] - ci[0]) / 2:.3f}" if ci else ""
+        return f"{value[key]:.3f}{uncertainty}"
+
+    def columns(metric):
+        if "pairs" in summary:
+            return [cell(metric, k) for k in ("baseline_mean", "candidate_mean", "difference")]
+        if "blocks" in summary:
+            return [cell(metric[k]) for k in ("without_second", "with_second", "interaction")]
+        return [cell(metric)]
+
+    names = summary.get("selected_cases", {}).get("names")
+    if not names:
+        names = ["mathlib"] if "mathlib" in summary["by_case"] else []
+    table = [("Workload", "Clock", *headings)]
+    for name in [None, *names]:
+        row = summary["suite"] if name is None else summary["by_case"][name]
+        virtual = row.get("virtual_cpu_seconds", {})
+        for clock, metric in (("Elapsed", row["elapsed_seconds" if name is None else "seconds"]),
+                              ("Virtual", virtual.get("instructions")),
+                              ("Virtual (user)", virtual.get("instructions:u")),
+                              ("Task CPU", row.get("task_clock_seconds"))):
+            if metric is not None:
+                table.append((name or "Suite", clock, *columns(metric)))
+    widths = [max(map(len, col)) for col in zip(*table)]
+    lines = ["Seconds" + (f" ± 95% CI (n = {n})" if n > 1 else " (n = 1, no interval)")]
+    for row in table:
+        lines.append("  ".join(v.ljust(w) if i < 2 else v.rjust(w)
+                               for i, (v, w) in enumerate(zip(row, widths))).rstrip())
+    return "\n".join(lines)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pair", type=Path, nargs=2, action="append", default=[], metavar=("BASE", "CAND"),
@@ -529,6 +571,8 @@ def main():
     parser.add_argument("--arm", default="candidate", help="run to compare with the reference in each batch")
     parser.add_argument("--case", action="append", default=[], metavar="NAME",
                         help="compare these exports and the remaining cases separately within each run")
+    parser.add_argument("--clocks", action="store_true",
+                        help="print times for the suite and each --case (default mathlib if present)")
     parser.add_argument("--target", nargs=2, type=float, metavar=("SECONDS", "GAP_SHARE"),
                         help="paired seconds saved beyond this fraction of the gap to the target")
     parser.add_argument("--output", type=Path, help="include all per-case estimates in this JSON file")
@@ -580,7 +624,10 @@ def main():
                         target=args.target)
     if args.output:
         args.output.write_text(json.dumps(summary, indent=2) + "\n")
-    print(json.dumps({k: v for k, v in summary.items() if k != "by_case"}, indent=2))
+    if args.clocks:
+        print(clock_table(summary))
+    else:
+        print(json.dumps({k: v for k, v in summary.items() if k != "by_case"}, indent=2))
 
 
 if __name__ == "__main__":

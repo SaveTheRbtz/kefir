@@ -64,6 +64,37 @@ class VariationTests(unittest.TestCase):
         self.assertNotIn("virtual_cpu_seconds", variation.counter_times(
             [[{"counts": {"task-clock": 1000}}]], variation.absolute_estimate))
 
+    def test_clock_table_preserves_paired_changes_with_opposing_clocks(self):
+        # The two builds have variable totals but the differences are constant.
+        blocks = [(run(4, 48_000_000_000), run(5, 36_000_000_000)),
+                  (run(6, 72_000_000_000), run(7, 60_000_000_000))]
+        table = variation.clock_table(summarize(blocks, selected_cases=["second"]))
+        lines = [" ".join(line.split()) for line in table.splitlines()]
+        self.assertIn("95% CI (n = 2)", lines[0])
+        self.assertTrue(lines[2].startswith("Suite Elapsed ") and lines[2].endswith(" 1.000 ± 0.000"))
+        self.assertTrue(lines[3].startswith("Suite Virtual ") and lines[3].endswith(" -2.000 ± 0.000"))
+        self.assertTrue(lines[5].startswith("second Virtual ") and lines[5].endswith(" -1.000 ± 0.000"))
+        self.assertNotIn("first", table)
+
+    def test_clock_cli_defaults_to_mathlib_and_preserves_full_json(self):
+        report = run(8, 12_000_000_000)
+        report["results"][0]["name"] = "mathlib"
+        for row in [report, *report["results"]]:
+            row["counts"] = {"instructions:u": row["counts"]["instructions"], "task-clock": 4000}
+        with TemporaryDirectory() as tmp:
+            path, out = Path(tmp) / "run.json", Path(tmp) / "summary.json"
+            path.write_text(json.dumps(report))
+            args = ["variation.py", "--run", str(path), "--clocks", "--output", str(out)]
+            with patch("sys.argv", args), patch("sys.stdout", new_callable=StringIO) as stdout:
+                variation.main()
+            table = stdout.getvalue()
+            self.assertIn("n = 1, no interval", table)
+            self.assertIn("mathlib Virtual (user) 1.000", " ".join(table.split()))
+            self.assertIn("Task CPU", table)
+            self.assertEqual(table.count("Virtual"), 2)
+            self.assertNotIn("second", table)
+            self.assertIn("second", json.loads(out.read_text())["by_case"])
+
     def test_target_margin_keeps_the_baseline_in_its_block(self):
         # Each pair beats the halfway point by 2 s despite variable load.
         blocks = [[dict(run(t), cpus="0,2", child_cpu_seconds=2 * (t - 5)) for t in times]
@@ -109,6 +140,7 @@ class VariationTests(unittest.TestCase):
         self.assertEqual(elapsed["without_second"]["mean"], -11)
         self.assertEqual(elapsed["with_second"]["mean"], -10)
         self.assertEqual(elapsed["interaction"], {"mean": 1, "mean_ci95": [1, 1]})
+        self.assertTrue(variation.clock_table(report).splitlines()[2].endswith("1.000 ± 0.000"))
         self.assertEqual(suite["counts"]["instructions"]["interaction"]["mean"], 2)
         self.assertEqual(report["selected_cases"]["counts"]["instructions"]["interaction"]["mean"], 1)
         parts = report["selected_cases"]["timeline_seconds"]
