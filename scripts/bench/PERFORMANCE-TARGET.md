@@ -46,6 +46,70 @@ workers started. The Mathlib checker itself spent 37.9 s running and
 start from uneven worker loads. One trace cannot establish repeatability.
 
 <details>
+<summary>Can we start workers earlier or make their code fit better?</summary>
+
+**Earlier work can leave a new gap.** We kept the same checker
+(`2de4419`), three foreground lanes and five background lanes. A starts
+the three largest inputs first. B reserves the first two, then chooses
+the smallest large input at least as big as the remaining bytes divided
+by six available logical CPUs. This moved Con Leche ahead of Euler.
+Both orders still checked all 278 exports and matched every decision,
+work charge and managed peak.
+
+In [one Proofiler trace per order](evidence/order-traces.csv), B
+increased mean running threads from 5.43 to 6.38 during seconds 4–8.
+During seconds 12–16 they fell from 7.81 to 3.90. The first team
+finished before the next was ready. Mathlib workers began at 48.95
+and 49.75 s. In [two separate full pairs](evidence/order-arena.csv)
+(AB, BA), elapsed time changed by +1.18 ± 8.58 s. The Mathlib virtual
+clock changed by +0.09 ± 0.19 s, all exports by +0.87 ± 3.32 s
+and the user-only total by +0.0007 ± 0.0089 s. These are 95% paired
+Student intervals. Other host work varied, including formatting during
+the first A run. Two pairs leave the timing effect unresolved.
+
+**Fewer instruction-cache misses did not establish an elapsed gain.** We
+[outlined](evidence/demand-sizes.csv) `read` and `mk` (layout B),
+`derive`, `require_type_equal`, `projected_type` and `applied_type` (C), or both (D). B reduced the combined size of
+`eval_new` and `derive_miss` from 135,711 to 98,428 bytes. Sizes sum
+the named symbols from `nm -S`. Zero means no standalone symbol.
+On Std, D reduced [instruction-cache misses](evidence/demand-fetch.csv)
+by 15.87% [14.88, 16.85] and undelivered micro-ops by 2.51%
+[2.07, 2.95]. User instructions rose 5.56% [5.55, 5.57] and CPU
+time rose 1.79% [1.22, 2.36]. We kept the existing inlining.
+
+[Std trials](evidence/demand-std.csv) used four blocks per group,
+ABDC BCAD CDBA DACB. A is the unchanged checker. Settings match the
+full comparison above. We collected `instructions` and `instructions:u`
+together, then `icache_64b.iftag_miss:u` and `idq_uops_not_delivered.core:u`
+in separate layout runs. Coverage was 100%. Intervals on percentage
+changes use paired log ratios and are exploratory. Each group also
+matched the control on 1,758 generated inputs, allowing cost changes.
+
+* **Scope** parsed constant records directly (B), used scope summaries
+  before creating a checking session (C) or delayed open template
+  arguments (D). B and C each saved less than 0.06% of user instructions.
+  D increased elapsed time by 3.66% [1.72, 5.65].
+* **Graph** reused signature checks according to argument dependencies
+  (B), checked private applications without building a result where
+  possible (C) or started two operand probes together (D). CPU time
+  rose 1.30% [0.06, 2.56], 4.20% [3.35, 5.06] and 4.48% [3.17, 5.81].
+* **Demand** reused the parent's resolved binding for short calls (B),
+  compiled signatures around individual unsupported domains (C), or
+  tried reduction before synthesizing proof types (D). C and D saved
+  0.109% [0.105, 0.113] and 0.186% [0.182, 0.189] of user instructions.
+  Neither resolved elapsed time. B added 1.96% [1.95, 1.97].
+* **Placement** classified three decimal spans with two overlapping AVX2
+  loads (B), kept consecutive expression IDs together (C) or hashed
+  four-row blocks (D). B added 0.054% [0.051, 0.057] of user instructions.
+  D took 1.90% [0.83, 2.98] longer. We took C to full Arena.
+* **Closed** probed argument contexts before reading syntax for closed
+  applications (B), included closed prefixes (C) or added prefetches
+  there (D). User instructions rose 0.123% [0.119, 0.128],
+  0.185% [0.180, 0.190] and 0.579% [0.575, 0.583].
+
+</details>
+
+<details>
 <summary>Which alternatives did we test on Std?</summary>
 
 The [individual measurements](evidence/clocks-local.csv) record the
