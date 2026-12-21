@@ -3,6 +3,7 @@ import json
 from threading import Event
 import unittest
 from pathlib import Path
+from subprocess import CompletedProcess
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -143,6 +144,74 @@ class VariationTests(unittest.TestCase):
             report = json.loads((path / "out").read_text())
         self.assertEqual(report["blocks"], 2)
         self.assertEqual(report["suite"]["elapsed_seconds"]["interaction"]["mean_ci95"], [-2, -2])
+
+    def test_interval_summary_is_not_an_extra_observation(self):
+        data = ("0.25;9007199254740993;;instructions;200;100.00;;\n"
+                "0.25;200.00;msec;task-clock;200;100.00;;\n"
+                "0.29;6;;instructions;32;98.00;;\n"
+                "0.29;32.01;msec;task-clock;32;100.00;;\n"
+                "summary;9007199254740999;;instructions;232;99.70;;\n"
+                "summary;232.00;msec;task-clock;232;100.00;;\n")
+        events = ["instructions", "task-clock"]
+        counts, coverage, samples = arena.interval_counts(StringIO(data), events)
+        self.assertEqual(counts, {"instructions": 9007199254740999, "task-clock": 232.0})
+        self.assertEqual(coverage["instructions"], 99.7)
+        self.assertEqual([row["end_seconds"] for row in samples], [0.25, 0.29])
+        self.assertEqual(samples[1]["coverage_percent"]["instructions"], 98)
+        for bad in (data.split("summary")[0], data[data.index("summary"):],
+                    data.replace("0999", "0998"), data.replace("32.01", "32.99"),
+                    data.replace("0.29;", "0.24;"), data.replace("0.29;", "nan;"),
+                    data.replace("98.00", "nan"), data.replace("0.25;", "0.29;"),
+                    data.split("\n", 1)[1], data + data):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                arena.interval_counts(StringIO(bad), events)
+
+    def test_intervals_keep_the_measured_clock_and_omit_unreliable_child_time(self):
+        args = SimpleNamespace(jobs=1, single_pass=False, proof_threads=None,
+                               allocator_env=[], system_events="", interval_ms=250)
+        counts = {"instructions": 6_000_000_000, "task-clock": 1200}
+        row = dict(outcome="accept", resource_profile="p", accounting_changes={}, counts=counts,
+                   coverage_percent=dict.fromkeys(counts, 100), intervals=[{"counts": counts}])
+        with (patch.object(arena, "run_files", return_value=([row], 1, 0)),
+              patch.object(arena, "child_cpu_seconds", side_effect=(0, 0.01))):
+            report = arena.measure(args, [], {}, list(counts), "build", {"meta": {"git_revision": "r"}})
+        self.assertEqual(report["interval_ms"], 250)
+        self.assertNotIn("child_cpu_seconds", report)
+        self.assertEqual(report["task_clock_seconds"], 1.2)
+        self.assertEqual(row["intervals"][0]["virtual_cpu_seconds"], {"instructions": 1})
+        self.assertEqual(row["intervals"][0]["task_clock_seconds"], 1.2)
+        for other in (run(1), dict(run(1), interval_ms=500)):
+            with self.assertRaisesRegex(ValueError, "interval settings"):
+                summarize([(other, dict(run(2), interval_ms=250))])
+
+    def test_interval_report_requires_the_checker_status_even_when_perf_exits_zero(self):
+        for perf, checker in ((0, 0), (0, 1), (1, 1), (0, 2), (0, 139)):
+            stderr = b"diagnostic\n" + f"\nKEFIR_EXIT={checker}\n".encode()
+            result = arena.interval_exit(CompletedProcess([], perf, b"report", stderr))
+            self.assertEqual((result.returncode, result.stdout, result.stderr),
+                             (checker, b"report", b"diagnostic\n"))
+        for code, stderr in [(0, b""), (0, b"\nKEFIR_EXIT=1"), (0, b"\nKEFIR_EXIT=256\n"),
+                             (1, b"\nKEFIR_EXIT=0\n"), (-9, b"\nKEFIR_EXIT=1\n")]:
+            with self.assertRaises(ValueError):
+                arena.interval_exit(CompletedProcess([], code, b"report", stderr))
+
+    def test_idle_interval_needs_zero_runtime_on_every_event(self):
+        active = ("0.25;4;;instructions;200;100.00;;\n"
+                  "0.25;0.20;msec;task-clock;200;100.00;;\n")
+        idle = ("0.50;<not counted>;;instructions;0;100.00;;\n"
+                "0.50;<not counted>;msec;task-clock;0;100.00;;\n")
+        total = active.replace("0.25;", "summary;")
+        events = ["instructions", "task-clock"]
+        _, _, samples = arena.interval_counts(StringIO(active + idle + total), events)
+        self.assertFalse(samples[0]["idle"])
+        self.assertTrue(samples[1]["idle"])
+        self.assertEqual(samples[1]["counts"], dict.fromkeys(events, 0))
+        for bad in (idle.replace(";0;", ";1;", 1), idle.replace("<not counted>", "7", 1),
+                    idle.replace("task-clock", "instructions"), idle.replace("100.00", "0.00")):
+            with self.assertRaises(ValueError):
+                arena.interval_counts(StringIO(active + bad + total), events)
+        with self.assertRaises(ValueError):
+            arena.interval_counts(StringIO(active + idle + total), ["instructions"])
 
     def test_perf_task_clock_preserves_hardware_count_precision(self):
         data = ("0.55;msec;task-clock;546345;100.00;;\n"

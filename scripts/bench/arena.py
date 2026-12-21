@@ -8,6 +8,7 @@ from contextlib import contextmanager, nullcontext
 from copy import copy
 import csv
 import hashlib
+from itertools import groupby
 import json
 from math import isfinite
 import os
@@ -53,11 +54,13 @@ def allocator_setting(option):
 
 
 def counters(stream, events):
-    counts = {}
-    coverage = {}
     stream.seek(0)
-    data = stream.read()
-    for row in csv.reader(data.splitlines(), delimiter=";"):
+    return parse_counts(csv.reader(stream, delimiter=";"), events)
+
+
+def parse_counts(rows, events):
+    counts, coverage = {}, {}
+    for row in rows:
         if len(row) < 5 or row[2] not in events:
             continue
         # perf stat prints task-clock in fractional milliseconds. Keep
@@ -70,9 +73,50 @@ def counters(stream, events):
         else:
             counts[row[2]] = int(row[0])
         coverage[row[2]] = float(row[4])
-    if counts.keys() != set(events) or min(coverage.values()) <= 0:
-        raise ValueError(f"missing perf counters for {events}: {data}")
+    if counts.keys() != set(events) or not all(0 < p <= 100 for p in coverage.values()):
+        raise ValueError(f"missing perf counters for {events}: {coverage}")
     return counts, coverage
+
+
+def interval_counts(stream, events):
+    """Read perf stat -I --summary. Never count the final summary as an interval."""
+    stream.seek(0)
+    rows = (row for row in csv.reader(stream, delimiter=";") if len(row) >= 6 and row[3] in events)
+    samples = []
+    totals = None
+    previous = 0.0
+    for stamp, group in groupby(rows, lambda row: row[0]):
+        if totals is not None:
+            raise ValueError("more counters after perf summary")
+        values = [row[1:] for row in group]
+        if len(values) != len(events):
+            raise ValueError(f"incomplete or duplicate perf events at {stamp}")
+        if stamp == "summary":
+            totals = parse_counts(values, events)
+            continue
+        end = float(stamp)
+        if not isfinite(end) or not previous < end:
+            raise ValueError(f"invalid perf interval end {stamp}")
+        # A process can sleep for the entire interval. Require task-clock
+        # and every requested event to report zero running time. A single
+        # missing PMU counter on a running task is still an error.
+        idle = "task-clock" in events and all(r[0] == "<not counted>" and r[3] == "0" for r in values)
+        if idle:
+            for row in values:
+                row[0] = "0"
+        counts, coverage = parse_counts(values, events)
+        samples.append(dict(end_seconds=end, counts=counts, coverage_percent=coverage, idle=idle))
+        previous = end
+    if not samples or totals is None:
+        raise ValueError("expected perf intervals and a final summary")
+    for event in events:
+        # perf prints task-clock to hundredths of a millisecond. Integer
+        # counts must reconcile exactly, including the final partial bin.
+        error = abs(sum(r["counts"][event] for r in samples) - totals[0][event])
+        tolerance = 0.005 * (len(samples) + 1) + 1e-8 if event == "task-clock" else 0
+        if error > tolerance:
+            raise ValueError(f"{event} intervals do not sum to perf summary")
+    return *totals, samples
 
 
 @contextmanager
@@ -176,8 +220,20 @@ def exit_report(stdout):
     return f"checker outcome={report.get('outcome')!r} code={report.get('code')!r}"
 
 
+def interval_exit(run):
+    """Recover the status even on versions of perf stat -I that always return zero."""
+    stderr, marker, status = run.stderr.rpartition(b"\nKEFIR_EXIT=")
+    if not marker or not status.endswith(b"\n") or not status[:-1].isdigit():
+        raise ValueError("missing checker exit status in interval mode")
+    code = int(status)
+    if code > 255 or run.returncode not in (0, code):
+        raise ValueError(f"perf interval wrapper exit {run.returncode}, checker exit {code}")
+    return subprocess.CompletedProcess(run.args, code, run.stdout, stderr)
+
+
 def check(case, reference, args, events, pool_start, background=False):
     name = case["name"]
+    interval = getattr(args, "interval_ms", None)
     command = [str(args.checker), "--axiom-policy=allow-all-declared-axioms"]
     if getattr(args, "cache_stats", False):
         command.append("--cache-stats")
@@ -191,8 +247,14 @@ def check(case, reference, args, events, pool_start, background=False):
         perf_fds = ()
         if events:
             perf_fds = (stat.fileno(),)
+            if interval:
+                # Arguments stay separate even when a path contains shell syntax.
+                script = r'"$@"; rc=$?; printf "\nKEFIR_EXIT=%d\n" "$rc" >&2; exit "$rc"'
+                command = ["sh", "-c", script, "sh", *command]
             command = ["perf", "stat", "--no-big-num", "-x", ";", "--log-fd", str(stat.fileno()),
                        "-e", ",".join(events), "--", *command]
+            if interval:
+                command[2:2] = ["-I", str(interval), "--summary"]
         start = monotonic()
         flags = getattr(subprocess, "IDLE_PRIORITY_CLASS", 0) if background else 0
         if getattr(args, "trace_pids", False):
@@ -204,10 +266,12 @@ def check(case, reference, args, events, pool_start, background=False):
         else:
             run = subprocess.run(command, env=env, capture_output=True, creationflags=flags, pass_fds=perf_fds)
         seconds = monotonic() - start
+        if interval:
+            run = interval_exit(run)
         if env.get("LD_PRELOAD") and b"cannot be preloaded" in run.stderr:
             raise ValueError(f"{name}: {run.stderr.decode(errors='replace').strip()}")
         if run.returncode != reference["exit_code"]:
-            command_name = "perf stat" if events else "checker"
+            command_name = "perf stat" if events and not interval else "checker"
             raise ValueError(f"{name}: {command_name} exit {run.returncode}, "
                              f"expected {reference['exit_code']}, {exit_report(run.stdout)}, "
                              f"stderr={run.stderr.decode(errors='replace')!r}")
@@ -230,10 +294,15 @@ def check(case, reference, args, events, pool_start, background=False):
                     expected["accounting"][field] = current
         if actual != expected:
             raise ValueError(f"{name}: report differs from Arena\nexpected {expected}\nactual {actual}")
-        counts, coverage = counters(stat, events) if events else ({}, {})
+        if interval:
+            counts, coverage, samples = interval_counts(stat, events)
+        else:
+            counts, coverage = counters(stat, events) if events else ({}, {})
     row = dict(name=name, outcome=actual["outcome"], resource_profile=profile,
                 start_seconds=start - pool_start, seconds=seconds, counts=counts,
                 coverage_percent=coverage, accounting_changes=accounting_changes)
+    if interval:
+        row["intervals"] = samples
     if getattr(args, "trace_pids", False):
         row.update(pid=child.pid, background=background)
         if "KEFIR_PROOF_SPANS" in env:
@@ -356,7 +425,11 @@ def measure(args, cases, refs, events, binary_hash, arena):
                    elapsed_seconds=elapsed, outcomes=Counter(r["outcome"] for r in results),
                    counts=counts, accounting_changed=sum(bool(r["accounting_changes"]) for r in results),
                    minimum_coverage_percent={e: min(r["coverage_percent"][e] for r in results) for e in events})
-    if cpu_start is not None:
+    if getattr(args, "interval_ms", None):
+        # With perf stat -I, RUSAGE_CHILDREN can include just perf itself.
+        # Keep task-clock separate and suppress misleading occupancy estimates.
+        summary["interval_ms"] = args.interval_ms
+    elif cpu_start is not None:
         summary["child_cpu_seconds"] = cpu_end - cpu_start
     if host_start is not None and host_end is not None and host_end >= host_start:
         summary["host_busy_cpu_seconds"] = host_end - host_start
@@ -383,6 +456,8 @@ def measure(args, cases, refs, events, binary_hash, arena):
         # Do all conversions after stopping the pool timer.
         for row in [summary, *results]:
             row.update(counter_times([[row]], lambda values: values[0][0]))
+            for sample in row.get("intervals", ()):
+                sample.update(counter_times([[sample]], lambda values: values[0][0]))
     return {**summary, "results": results}
 
 
@@ -508,6 +583,8 @@ def main():
     parser.add_argument("--baseline-foreground-jobs", type=int, metavar="N",
                         help="override --foreground-jobs for the baseline only")
     parser.add_argument("--events", default="", help="comma-separated perf hardware events or task-clock")
+    parser.add_argument("--interval-ms", type=int,
+                        help="record per-check perf intervals, defaulting to both instruction clocks and task-clock")
     parser.add_argument("--system-events", default="",
                         help="comma-separated system-wide perf events over the checker interval")
     parser.add_argument("--proof-threads", type=int, metavar="N",
@@ -521,6 +598,11 @@ def main():
                         help="record work and peak changes, including standard charging revision 17 to 18")
     parser.add_argument("--output", type=Path, help="write the summary and per-case counts as JSON")
     args = parser.parse_args()
+    if args.interval_ms is not None:
+        if args.interval_ms <= 0:
+            parser.error("--interval-ms must be positive")
+        if not args.events:
+            args.events = "instructions,instructions:u,task-clock"
     if args.trace_pids and (args.baseline or args.events or args.system_events):
         parser.error("--trace-pids requires a single run without counter wrappers")
     if args.proof_threads is not None and args.proof_threads < 1:

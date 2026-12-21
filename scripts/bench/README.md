@@ -106,6 +106,37 @@ to separate changes in CPU time per instruction from gaps in CPU use.
 Check [Proofiler](#proof-timelines) for runnable threads waiting on other
 work, blocked tasks and late starts. A spin loop can raise both clocks.
 
+### Where did the work happen?
+
+Add `--interval-ms 250` to the Arena command above for a diagnostic
+recording. It enables `instructions,instructions:u,task-clock` unless
+you choose other events. Each check has its own clock. In
+`results[].intervals`, subtract consecutive `end_seconds` (starting at
+zero) to get the duration of each window. Counts and times belong to
+that window alone. The last window can be short.
+
+Divide `task_clock_seconds` by the window length to estimate how many
+logical CPUs ran the check. Divide `virtual_cpu_seconds.instructions`
+by the same length to see its instruction rate in Arena units. When
+both are low, use [Proofiler](#proof-timelines) to distinguish serial
+work from a wait. Window boundaries are relative to perf's timer.
+Process launch and teardown make its span shorter than the outer timer.
+
+Check `coverage_percent` per window. The runner requires counts to
+reconcile with perf's final summary, allowing for task-clock rounding.
+An `idle` window means all requested events, including `task-clock`,
+reported no scheduled time. Partial counter loss fails the recording.
+Use plain `--events` for paired speed claims. On this Intel machine
+with perf 7.3.10, interval reporting left only 0.010 ± 0.001 CPU-s
+in the launcher's child accounting for a process that measured
+0.743 ± 0.024 CPU-s internally (four trials, 95% Student intervals).
+Interval reports omit `child_cpu_seconds` and the estimates derived
+from it. On the same machine, `perf stat -I` also returned zero for
+a failing command. Interval mode uses a small `sh` wrapper to capture
+and verify the checker's own exit code. The counters include this extra
+process, which can dominate tiny checks. The comparison tool checks
+that interval settings match.
+
 ## Cache efficiency
 
 Build with the `cache-stats` Cargo feature and pass `--cache-stats` when running

@@ -421,6 +421,8 @@ def summarize(blocks, *, repeated=False, crossed=False, selected_cases=(), targe
                     raise ValueError("a run appears more than once in this comparison")
                 seen.add(run["run_id"])
     first = blocks[0][0]
+    if any(run.get("interval_ms") != first.get("interval_ms") for block in blocks for run in block):
+        raise ValueError("perf interval settings differ across runs")
     by_case = {row["name"]: [] for row in first["results"]}
     if len(by_case) != first["cases"]:
         raise ValueError("case count does not match distinct case names")
@@ -428,7 +430,7 @@ def summarize(blocks, *, repeated=False, crossed=False, selected_cases=(), targe
     for index in range(width):
         config = {k: blocks[0][index].get(k) for k in
                   ("checker_sha256", "jobs", "file_scheduling", "cache_stats_enabled", "trace_pids",
-                   "proof_threads", "single_pass", "cpus", "environment")}
+                   "proof_threads", "single_pass", "cpus", "environment", "interval_ms")}
         if (repeated or crossed) and not config["checker_sha256"]:
             raise ValueError("runs must identify the checker executable")
         if (repeated or crossed) and any((key in block[index]) != (key in blocks[0][index])
