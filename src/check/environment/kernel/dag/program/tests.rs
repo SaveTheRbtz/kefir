@@ -108,6 +108,69 @@ fn word_boundary_is_the_same_for_originals_and_templates() {
 }
 
 #[test]
+fn opening_a_body_can_find_its_capture_before_extending_the_environment() {
+    let mut case = Example::new();
+    let n = NameId::ANONYMOUS;
+    let prop = case.push(Sort(LevelId::ZERO));
+    let here = case.push(Bound(0));
+    let parent = case.push(Bound(1));
+    let ancestor = case.push(Bound(3));
+    let local = case.push(Pi(n, here, prop, Explicit));
+    let outer = case.push(Pi(n, parent, prop, Explicit));
+    let pair = case.push(Pi(n, parent, ancestor, Explicit));
+    case.run(|d| {
+        let sort = d.eval(prop, 0, NONE).unwrap();
+        let x = d.fresh(sort).unwrap();
+        let y = d.fresh(sort).unwrap();
+        let short = d.push(0, y).unwrap();
+        let long = d.push(short, y).unwrap();
+        for li in [NONE, 0] {
+            // A single capture keys by value. The second call has an
+            // unrelated tail, so its full extension would be a new row.
+            for (body, first, second) in [(local, 0, short), (outer, short, long)] {
+                let a = d
+                    .body(
+                        Scope {
+                            body,
+                            env: first,
+                            li,
+                        },
+                        x,
+                    )
+                    .unwrap();
+                let before = d.h.envs.len();
+                let steps = d.k.steps;
+                let b = d
+                    .body(
+                        Scope {
+                            body,
+                            env: second,
+                            li,
+                        },
+                        x,
+                    )
+                    .unwrap();
+                assert_eq!(a, b);
+                assert_eq!(d.h.envs.len(), before);
+                assert_eq!(d.k.steps - steps, if body == local { 1 } else { 2 });
+            }
+            // A body reading both #1 and #2 needs the actual parent
+            // environment. Its key must agree with an ordinary syntax read.
+            let env = d.push(short, x).unwrap();
+            let extended = d.push(env, 0).unwrap();
+            let normal = d.eval(pair, extended, li).unwrap();
+            let scope = Scope {
+                body: pair,
+                env,
+                li,
+            };
+            assert_eq!(d.body(scope, y).unwrap(), normal);
+            assert_ne!(d.body(Scope { env: long, ..scope }, y).unwrap(), normal);
+        }
+    });
+}
+
+#[test]
 fn graph_and_template_beta_consume_only_the_lambda_prefix() {
     let mut case = Example::new();
     let n = NameId::ANONYMOUS;

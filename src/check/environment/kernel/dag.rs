@@ -486,8 +486,12 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
     #[inline]
     fn body(&mut self, s: Scope, arg: Id) -> R<Id> {
         let row = self.k.exprs.get(s.body, self.k.b)?;
-        if !row.has_loose_bvars() {
-            return self.eval(s.body, 0, s.li);
+        self.open_body(s, row, arg)
+    }
+    #[inline]
+    fn open_body(&mut self, s: Scope, row: Expression<'w>, arg: Id) -> R<Id> {
+        if s.li == NONE && s.body.slot() as usize >= self.k.expression_end {
+            return no();
         }
         if let Some(i) = row.bound_index() {
             return if i == 0 {
@@ -496,8 +500,12 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
                 self.slot(s.env, i - 1)
             };
         }
-        let env = self.extend_for_body(s.env, arg, row)?;
-        self.eval(s.body, env, s.li)
+        debug_assert_ne!(arg, NONE);
+        if s.li == NONE {
+            self.read_scoped::<true>(row, s.env, NONE, arg)
+        } else {
+            self.read_scoped::<false>(row, s.env, s.li, arg)
+        }
     }
     #[inline]
     fn inst(&mut self, binder: Id, arg: Id) -> R<Id> {
@@ -544,16 +552,59 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
         if let Some(i) = n.bound_index() {
             return self.slot(env, i);
         }
+        self.read_scoped::<SRC>(n, env, li, NONE)
+    }
+
+    // A binder can leave its newest slot pending until a context miss.
+    // The key is either one captured value, an ancestor environment, or
+    // the whole environment. Only the last case needs the extension to
+    // probe. An ordinary read has no pending slot and compiles as before.
+    #[inline(always)]
+    fn read_scoped<const SRC: bool>(
+        &mut self,
+        n: Expression<'w>,
+        mut env: u32,
+        li: u32,
+        mut pending: Id,
+    ) -> R<Id> {
+        let e = n.id();
         // Both a range of zero and an empty mask ignore all bindings.
         // No need to decode the representation or flags in this case.
-        let (env, capture) = if !n.has_loose_bvars() {
-            (0, 0)
+        let capture = if !n.has_loose_bvars() {
+            env = 0;
+            pending = NONE;
+            0
         } else {
-            let capture = match n.plain_binding_mask() {
-                Some(mask) if mask.is_power_of_two() => self.slot(env, mask.trailing_zeros())?,
+            let mask = n.plain_binding_mask();
+            if pending != NONE {
+                let absent = mask.is_some_and(|m| m & 1 == 0);
+                cache_event!(DagAbsent, lookup(absent));
+                if absent {
+                    // Keep the existing canonical placeholder on a miss.
+                    pending = 0;
+                } else if mask != Some(1) {
+                    env = self.push(env, pending)?;
+                    pending = NONE;
+                }
+            }
+            match mask {
+                Some(mask) if mask.is_power_of_two() => {
+                    let i = mask.trailing_zeros();
+                    if pending == NONE {
+                        self.slot(env, i)?
+                    } else {
+                        self.k.step()?; // logical read of the pending slot
+                        if i == 0 {
+                            pending
+                        } else {
+                            self.slot(env, i - 1)?
+                        }
+                    }
+                }
                 Some(mask) if mask & 1 == 0 => {
                     let skip = mask.trailing_zeros();
                     self.k.steps_by(u64::from(skip))?;
+                    let skip = skip - u32::from(pending != NONE);
                     if skip >= 8 {
                         if env == 0 {
                             return no();
@@ -571,8 +622,7 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
                     }
                 }
                 _ => env,
-            };
-            (env, capture)
+            }
         };
         let li = if li != NONE && !n.has_param() && !n.has_free() {
             0
@@ -590,6 +640,9 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
         if id != NONE {
             cache_event!(DagSources, lookup(true));
             return Ok(id);
+        }
+        if pending != NONE {
+            env = self.push(env, pending)?;
         }
         self.eval_new::<SRC>(n, env, li, pair, address)
     }
@@ -719,15 +772,22 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
         while used < count {
             self.k.application_span(1)?;
             let row = self.k.exprs.get(s.body, self.k.b)?;
-            s.env = self.extend_for_body(s.env, arg(self, used), row)?;
+            let value = arg(self, used);
             used += 1;
-            if used == count {
-                break;
+            if used < count
+                && let Some((_, body)) = row.lambda_operands(self.k.exprs, self.k.b)?
+            {
+                s.env = self.extend_for_body(s.env, value, row)?;
+                s.body = body;
+                continue;
             }
-            let Some((_, body)) = row.lambda_operands(self.k.exprs, self.k.b)? else {
-                break;
-            };
-            s.body = body;
+            // The last slot can stay pending through the body probe. A
+            // bare variable used to read this slot in the final eval.
+            self.k.application_span(1)?;
+            if row.bound_index().is_some() {
+                self.k.step()?;
+            }
+            return Ok((self.open_body(s, row, value)?, used));
         }
         self.k.application_span(1)?;
         Ok((self.eval(s.body, s.env, s.li)?, used))
