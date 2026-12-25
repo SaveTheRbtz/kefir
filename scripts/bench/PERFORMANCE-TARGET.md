@@ -4,11 +4,212 @@
 input contains 232,605,461 lines in 13,036,233,018 bytes. Only training
 and precomputation independent of the checked libraries are reusable.
 At full occupancy ten seconds gives us 80 CPU-seconds. Multiplying that
-by the observed user instructions per child CPU-second on `76adc1e` gives
-140.43 ± 1.56 billion instructions. That would require removing
-86.03 ± 0.16% of the current instructions at the same rate. This is a
+by the observed user instructions per child CPU-second on `c3a1ca2` gives
+141.52 ± 3.37 billion instructions. That would require removing
+85.85 ± 0.34% of the current instructions at the same rate. This is a
 planning estimate. Changes in parallelism, power and instruction cost
 can all change the rate. Earlier experiments below targeted one minute.
+
+## When can we skip building the expected type?
+
+**Two changes saved 5.11 ± 0.01 billion user instructions.** The
+elapsed change was −0.49 ± 4.41 seconds. The instruction savings
+are clear. The timing effect remains uncertain on this host.
+
+[Match a flat signature](../../src/check/environment/kernel/dag/program.rs)
+against the verified argument type, using the already checked arguments
+and the linked universe instance. This adapts the ideas in
+[rpylean](https://github.com/Julian/rpylean/blob/a2ce252/rpylean/_kernel/_pateq.py#L59-L94)
+and [Diesis](https://github.com/michaelreaton/Diesis/blob/41071dc/src/Diesis.Core/ValueChecker.Infer.cs#L1178-L1219).
+The head, arity and every operand must agree exactly. Fresh lambdas
+still use their expected type. A lambda head still beta-reduces. A
+miss goes through construction and ordinary conversion.
+
+[Three blocks](evidence/signature-blocks.csv) ran ABC, BCA and CAB with
+the same release settings and pinned 3.1 exports as the previous
+experiment. All nine checks of the suite gave 162 accepts and 116
+rejections. A is `76adc1e`, B `3f9f222` and C `c3a1ca2`. Each change includes
+the previous ones. Figures give paired changes ± 95% Student intervals.
+The [separate Std runs](evidence/signature-std.csv) used the same order.
+
+| Change | Std (million instructions) | Mathlib (billions) | All 278 (billions) | Elapsed (s) |
+| --- | ---: | ---: | ---: | ---: |
+| B · Match flat signatures | −79.78 ± 0.13 | −0.6136 ± 0.0021 | −1.2361 ± 0.0023 | −1.25 ± 4.20 |
+| C · Skip exact universe identities in signatures | −87.93 ± 0.03 | −2.1601 ± 0.0047 | −3.8765 ± 0.0057 | +0.76 ± 3.72 |
+| Combined | −167.71 ± 0.14 | −2.7737 ± 0.0049 | −5.1125 ± 0.0053 | −0.49 ± 4.41 |
+
+| All 278 exports | A | C | Paired change |
+| --- | ---: | ---: | ---: |
+| Elapsed (s) | 76.75 ± 3.86 | 76.26 ± 2.64 | −0.49 ± 4.41 |
+| Child CPU (s) | 566.69 ± 17.90 | 565.22 ± 13.41 | −1.47 ± 21.10 |
+| User instructions (billions) | 1004.9083 ± 0.0015 | 999.7957 ± 0.0059 | −5.1125 ± 0.0053 |
+| User cycles (billions) | 1170.77 ± 3.44 | 1166.50 ± 7.49 | −4.27 ± 9.01 |
+| Peak RSS (GiB) | 5.487 ± 0.254 | 5.350 ± 0.784 | −0.137 ± 0.661 |
+| Median RSS (GiB) | 3.551 ± 0.024 | 3.533 ± 0.092 | −0.018 ± 0.114 |
+| Other host work (CPU-s) | 20.3 ± 17.0 | 17.2 ± 5.8 | −3.1 ± 12.4 |
+| Mathlib prelaunch CPU (s) | 32.34 ± 2.80 | 32.19 ± 1.40 | −0.14 ± 3.04 |
+
+The combined build used 490.3692 ± 0.0053
+billion instructions on Mathlib, or 81.7282 ± 0.0009 virtual seconds
+at six billion user instructions per second. Mathlib finished last in
+all nine runs. The comparison uses the pinned Arena snapshot
+`0dd0882`. A comparison on format 3.2 would require a new Mathlib run.
+
+The [universe change](../../src/check/environment/kernel/dag/typing.rs)
+reuses the typed identity for a formed signature only when one or two
+actual parameters exactly match their formals in order. The constant
+retains its actual levels for visibility, arity, equality and reduction.
+All three builds agreed on 2,150 generated cases. On the pinned suite
+107 work or capacity reports differed between A and C. Each
+build reproduced its own reports across blocks. Managed changes were
+−7.41 MiB on Mathlib, −3.43 on CSLib, −10.60 on Euler and
+−0.39 on Std. These capacity charges are distinct from sampled RSS.
+
+<details>
+<summary>What changed on the library and stress controls?</summary>
+
+These [per-export instruction changes](evidence/signature-exports.csv)
+include the full cost through the final report. All changes are in
+millions of user instructions. Each row uses the same three blocks
+as the end-to-end estimate above.
+
+| Export | Matcher | Universe identity | Combined |
+| --- | ---: | ---: | ---: |
+| Mathlib | −613.58 ± 2.13 | −2160.11 ± 4.69 | −2773.69 ± 4.88 |
+| CSLib | −270.95 ± 0.55 | −995.41 ± 1.46 | −1266.36 ± 0.91 |
+| Arena Euler | −88.78 ± 0.19 | −336.93 ± 0.17 | −425.70 ± 0.17 |
+| Cedar | −87.95 ± 0.09 | −135.22 ± 0.17 | −223.18 ± 0.13 |
+| Std | −79.67 ± 0.36 | −88.06 ± 0.28 | −167.73 ± 0.31 |
+| Reachability | −2.82 ± 0.01 | −5.04 ± 0.02 | −7.86 ± 0.01 |
+| GF3 | +0.437 ± 0.149 | −0.486 ± 0.034 | −0.049 ± 0.122 |
+| Projection | 0.000 ± 0.004 | −0.012 ± 0.007 | −0.012 ± 0.009 |
+| Projection, invalid result | −0.002 ± 0.008 | −0.013 ± 0.008 | −0.015 ± 0.002 |
+| Projection, bad argument | 0.000 ± 0.005 | −0.012 ± 0.011 | −0.013 ± 0.008 |
+| All others | −92.74 ± 0.39 | −155.19 ± 0.12 | −247.93 ± 0.47 |
+
+</details>
+
+On Mathlib the [reference diagnostic](evidence/signature-positions.csv)
+recorded 117,436,936 graph argument checks. Of those,
+92,541,705 returned exactly the expected type,
+21,340,295 succeeded with distinct IDs,
+3,504,879 checked a fresh lambda directly and
+50,057 stopped with an error in the graph attempt.
+A stopped attempt can still be resolved elsewhere in the checker.
+These counts cover graph argument positions only. The [older comparison with nano](PERFORMANCE-DISCOVERY.md)
+used different counters.
+
+In [B's diagnostic](evidence/signature-probes.csv), the direct matcher
+discharged 7,345,426 Mathlib domains with a verified
+type already available and 4,987,461 more after inference.
+It also matched 1,339,552 result applications. Each diagnostic
+ran once and matched its release's verdict, work and managed peak.
+The optimized timings exclude instrumentation.
+
+<details>
+<summary>How much work did the checker already avoid?</summary>
+
+We compared the [same compiled plans](evidence/signature-pilots.csv)
+in four balanced blocks on seven exports with native O2. The reference
+already tested an available verified type or result hint **after**
+resolving the operands into a temporary array. The eager control
+always constructed the expected application. The first prototype
+matched the available hint directly against the program. The second
+also inferred previously unchecked non-lambdas before trying a match.
+
+| User instructions saved, millions | Direct vs reference | Infer first vs reference | Infer first vs eager |
+| --- | ---: | ---: | ---: |
+| Cedar | 132.30 ± 0.12 | 266.79 ± 0.23 | 393.94 ± 0.16 |
+| Arena Euler | 311.60 ± 0.18 | 389.85 ± 0.16 | 730.90 ± 0.14 |
+| Reachability | 3.57 ± 0.03 | 7.010 ± 0.004 | 9.03 ± 0.04 |
+
+The infer-first prototype added 0.31 ± 0.06 million instructions on
+GF3 against the reference. The positive projection test still passed,
+both negative variants still rejected and all three changes in
+instruction counts were within 0.01 million of zero on average.
+
+In a second test, three rotated blocks compared the same reference
+with two broader searches. Walking uncompiled application syntax
+added 258.08 ± 0.43 million instructions on Cedar and 2,216.11 ± 0.95
+million on Euler. Walking nested programs backwards added 98.97 ± 0.36
+and 120.81 ± 0.48 million respectively. Neither search shipped.
+
+</details>
+
+<details>
+<summary>Where did the workers spend their time?</summary>
+
+Mathlib [finished last](evidence/signature-finish.csv) in a separate
+[Proofiler recording](evidence/signature-trace.csv) of C. Its reader
+ran for 31.11 seconds and was ready for 7.65 seconds before
+the proof team started. The eight workers then used 30.15–31.64
+CPU-seconds each. The busiest exceeded the mean by 0.56
+CPU-seconds. Across the suite the physical cores each delivered
+136.8–140.9 logical CPU-seconds summed across both hardware threads.
+
+The checker left 42.19 CPU-seconds unused out of 598.70.
+For 33.26 of those CPU-seconds it had too few runnable threads.
+The exit uncertainty bound was 2.09 ms. This is one diagnostic
+run. It cannot establish a speedup.
+
+The largest group of Mathlib worker [sampled L3 misses](evidence/signature-pebs.csv)
+was in `eval_new` (1,929 of 4,636 samples). The
+[corresponding machine instructions](evidence/signature-instructions.csv)
+identify loads worth tracing. A sample count alone does not tell us
+how long those loads stalled the processor.
+
+</details>
+
+<details>
+<summary>Did following a producer save work?</summary>
+
+The [Std scheduling pilots](evidence/signature-planning.csv) used native
+O2 on `76adc1e`. The same binary handled every
+arm within a study. We followed the function of an application and
+the body of a lambda, let or metadata node. A head constant counted
+only if it resolved to a visible earlier job. This identified 66,535
+producer references across 91,157 jobs. It samples a single
+dependency per consumer. Every policy kept the proof's visibility
+frontier, the reflection schedule and source order within a worker.
+
+In four balanced blocks, discovering the dependencies and reconstructing
+the original lanes cost 73.00 ± 0.10 million user instructions. Following
+the producer moved 52,679 jobs. This saved 199.42 ± 0.17 million
+instructions and 203.89 MiB of managed capacity versus the original,
+but elapsed time rose 0.55 ± 0.20 seconds from 4.09 ± 0.18. The heaviest
+of eight lanes held 38.0% of estimated work. Limiting each lane's weight
+to the original maximum plus the largest indivisible job moved 29,788
+jobs and added 775.93 ± 0.10 million instructions.
+
+Three more rotated blocks grouped consumers before partitioning by
+weight. Grouping by the root producer’s namespace added 37.35 ± 0.10
+million instructions. Grouping by its source position added
+505.50 ± 0.14 million. Peak RSS fell 147 ± 29 and 127 ± 20 MiB respectively.
+The elapsed changes of +0.39 ± 0.70 and +0.23 ± 0.58 seconds were
+unresolved. The checker keeps the existing planner. These experiments
+leave full dependency scheduling open, including the remaining operands
+and common type dependencies.
+
+</details>
+
+<details>
+<summary>Can a known result sort simplify proof irrelevance?</summary>
+
+The [result-sort pilots](evidence/signature-sorts.csv) used four balanced
+Std blocks on native O2. A worker stored the literal Pi arity and
+distinguished a terminal zero from a successor. All other levels
+remained unknown. Only a matching, already typed application could
+use the classification in conversion or a projection premise.
+Each build agreed on 1,758 generated cases.
+
+Classifying on first use by a worker’s constant table added
+55.57 ± 0.07 million instructions. Waiting for a proposition query
+added 22.18 ± 0.10 million. Trying it only on a type cache miss added
+5.67 ± 0.10 million and changed elapsed time by −0.08 ± 0.21 seconds.
+We left the checker unchanged. Other encodings and classification
+once per declaration across workers remain untested.
+
+</details>
 
 ## What did vector decoding and smaller application keys save?
 
@@ -54,6 +255,16 @@ eight worker peaks account for the rest. The worker starting at job
 added 28.52 MiB, while all others together saved 5.02 MiB. The final
 reservation that set a new high in D was only 256 bytes. Its caller
 alone does not explain the increase.
+
+In the [CSLib heap snapshots](evidence/pipeline-heap.csv) that worker
+used a 40 MiB source table at job 121,433 in the reference
+and 20 MiB with the narrower key. At job
+211,863 the new build had 8,391,560 edges in its graph, 2,952 beyond
+the 32 MiB boundary. Edge capacity there was 64 MiB. These are
+end-of-attempt snapshots. That worker did not produce a corresponding
+reference snapshot for the second job. The worker peaks show the
+overall effect, but the snapshots alone cannot assign all of the
+difference to that one allocation.
 
 <details>
 <summary>Which repeated computations were safe to remove?</summary>
