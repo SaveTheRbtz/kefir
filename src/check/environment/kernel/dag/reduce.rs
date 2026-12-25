@@ -184,8 +184,8 @@ impl Dag<'_, '_, '_, '_> {
     #[inline(never)]
     fn head_loop(&mut self, t: Id) -> R<Id> {
         self.k.enter()?;
+        let mut cur = t;
         let r = (|| -> R<Id> {
-            let mut cur = t;
             loop {
                 let (h, args) = self.parts(cur);
                 let next = match self.node(h) {
@@ -223,6 +223,11 @@ impl Dag<'_, '_, '_, '_> {
         })();
         self.k.leave();
         let result = r?;
+        // Only after success can we memoize the last uncached head.
+        // Preserve any delta link installed by a completed nested call.
+        if cur != t && self.info(cur).reduction == NONE {
+            self.info_mut(cur).reduction = result;
+        }
         self.info_mut(t).reduction = result;
         Ok(result)
     }
@@ -753,5 +758,51 @@ fn aliases_share_a_completed_whnf_without_overwriting_code() {
         }
         assert_eq!(d.info(aliases[20]).whnf, ty);
         assert!(d.k.steps - start <= 3);
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn intermediate_cores_are_published_only_after_success() {
+    with_empty(|d| {
+        let ty = d.mk(Node::Sort(LevelId::ZERO)).unwrap();
+        let value = d.fresh(ty).unwrap();
+        let inner = d.mk(Node::Ascribed(ty, value)).unwrap();
+        let outer = d.mk(Node::Ascribed(ty, inner)).unwrap();
+        let code = TYPED_BIT | 31;
+        d.info_mut(value).whnf = code;
+        let saved = d.k.bounds;
+        d.k.limit_total(d.k.steps + 1);
+        assert!(matches!(d.core(outer), Err(KErr::Abort)));
+        d.k.restore_bounds(saved);
+        for x in [outer, inner, value] {
+            assert_eq!(d.info(x).core(x), NONE);
+        }
+        assert_eq!(d.core(outer).unwrap(), value);
+        assert_eq!(d.info(value).core(value), value);
+        assert_eq!(d.info(value).whnf, code);
+        let cached = d.k.steps;
+        assert_eq!(d.core(value).unwrap(), value);
+        assert_eq!(d.k.steps, cached);
+
+        // When a saved suffix ends the walk, the last new head is
+        // one edge earlier. Its answer is the suffix's core, not itself.
+        let end = d.fresh(ty).unwrap();
+        assert_eq!(d.core(end).unwrap(), end);
+        let pending = d.mk(Node::Ascribed(ty, end)).unwrap();
+        let start = d.mk(Node::Ascribed(ty, pending)).unwrap();
+        assert_eq!(d.core(start).unwrap(), end);
+        assert_eq!(d.info(pending).core(pending), end);
+        let cached = d.k.steps;
+        assert_eq!(d.core(pending).unwrap(), end);
+        assert_eq!(d.k.steps, cached);
+
+        // A preexisting delta has a different interpretation than a core.
+        // Visiting it through another wrapper must not replace that link.
+        let old = d.fresh(ty).unwrap();
+        d.info_mut(old).reduction = TYPED_BIT | value;
+        let wrapper = d.mk(Node::Ascribed(ty, old)).unwrap();
+        assert_eq!(d.core(wrapper).unwrap(), old);
+        assert_eq!(d.info(old).delta(), value);
     })
 }
