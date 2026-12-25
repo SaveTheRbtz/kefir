@@ -188,17 +188,50 @@ fn fingerprint<const N: usize>(keys: [u32; N]) -> u32 {
 // operand (including the head) can own its immediate successor.
 // Compute the owner with the same fold as the fingerprint so splitting
 // the application differently never changes where we look for it.
-#[inline]
-fn call_key(head: Id, prefix: &[Id], tail: &[Id]) -> (Id, u32) {
-    // Run the two contiguous loops in order. Advancing a chained
-    // iterator one element at a time tests the transition on every edge.
-    let step = |(latest, hash): (Id, u32), &x: &Id| {
-        let hash = hash.rotate_left(7).wrapping_mul(0x9e37_79b1) ^ x;
-        (latest.max(x), hash)
-    };
-    let key = prefix.iter().fold((head, head), step);
-    let (newest, h) = tail.iter().fold(key, step);
-    (newest + 1, h)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct CallKey {
+    newest: Id,
+    hash: u32,
+}
+
+impl CallKey {
+    #[inline]
+    fn new(head: Id) -> Self {
+        Self {
+            newest: head,
+            hash: head,
+        }
+    }
+
+    #[inline]
+    fn feed(&mut self, x: Id) {
+        self.newest = self.newest.max(x);
+        self.hash = self.hash.rotate_left(7).wrapping_mul(0x9e37_79b1) ^ x;
+    }
+
+    #[inline]
+    fn collect(head: Id, prefix: &[Id], tail: &[Id]) -> Self {
+        let mut key = Self::new(head);
+        for &x in prefix {
+            key.feed(x);
+        }
+        for &x in tail {
+            key.feed(x);
+        }
+        key
+    }
+
+    // The latest row has no successor yet. When it is the last argument
+    // the directory will not be consulted and the hash is immaterial.
+    #[inline]
+    fn for_join(next: Id, head: Id, prefix: &[Id], tail: &[Id]) -> Self {
+        let last = tail[tail.len() - 1];
+        if last + 1 == next {
+            Self::new(last)
+        } else {
+            Self::collect(head, prefix, tail)
+        }
+    }
 }
 
 impl Dag<'_, '_, '_, '_> {
@@ -393,25 +426,90 @@ impl Dag<'_, '_, '_, '_> {
         self.slice(a)[i as usize]
     }
 
+    // The short syntax walk already visits the arguments in order. Fold
+    // their graph IDs there, avoiding a second traversal. A substituted
+    // head may itself be an application, in which case its *operands*
+    // have to participate in the key instead of its ID.
+    #[inline(always)]
+    pub(super) fn read_call<const SRC: bool>(
+        &mut self,
+        f: Id,
+        ids: &mut [Id],
+        env: u32,
+        li: u32,
+    ) -> R<Id> {
+        debug_assert!((1..=MAX_ARITY).contains(&ids.len()));
+        let mut key = CallKey::new(f);
+        for x in ids.iter_mut() {
+            *x = self.read::<SRC>(ExprId::from_stored_original(*x), env, li)?;
+            key.feed(*x);
+        }
+        let head = self.node(f);
+        cache_event!(
+            ResolvedCall,
+            lookup(!matches!(head, Node::App(..)) && (SRC || !matches!(head, Node::Lam(..))))
+        );
+        match head {
+            Node::Lam(_, scope) if !SRC => self.template_call(scope, ids),
+            Node::App(head, before, _) => self.join(head, before, Tail::Input(ids)),
+            _ => self.flat_call(f, ids, key),
+        }
+    }
+
     #[inline]
     pub(super) fn apps(&mut self, f: Id, args: &[Id]) -> R<Id> {
-        self.join(f, Tail::Input(args))
+        if args.is_empty() {
+            return Ok(f);
+        }
+        let (head, before) = self.parts(f);
+        if before.len == 0 && args.len() <= MAX_ARITY {
+            return self.flat_call(
+                head,
+                args,
+                CallKey::for_join(self.h.rows.len, head, &[], args),
+            );
+        }
+        self.join(head, before, Tail::Input(args))
     }
 
     #[inline]
     pub(super) fn apps_from(&mut self, f: Id, tail: Args) -> R<Id> {
-        self.join(f, Tail::Span(tail))
+        if tail.len == 0 {
+            return Ok(f);
+        }
+        let (head, before) = self.parts(f);
+        self.join(head, before, Tail::Span(tail))
     }
 
-    fn join(&mut self, f: Id, tail: Tail<'_>) -> R<Id> {
+    // Keep one copy of each specialization. The flat one neither reads
+    // nor copies an old prefix and cannot borrow an existing edge span.
+    #[inline(never)]
+    fn flat_call(&mut self, head: Id, args: &[Id], key: CallKey) -> R<Id> {
+        debug_assert!(
+            key == CallKey::collect(head, &[], args)
+                || (key.newest + 1 == self.h.rows.len && args.last() == Some(&key.newest))
+        );
+        self.intern_call(head, Args::default(), Tail::Input(args), Some(key))
+    }
+
+    #[inline(never)]
+    fn join(&mut self, head: Id, before: Args, tail: Tail<'_>) -> R<Id> {
+        self.intern_call(head, before, tail, None)
+    }
+
+    #[inline(always)]
+    fn intern_call(
+        &mut self,
+        head: Id,
+        before: Args,
+        tail: Tail<'_>,
+        key: Option<CallKey>,
+    ) -> R<Id> {
         let suffix = match tail {
             Tail::Input(args) => args,
             Tail::Span(span) => &self.h.edges[range(span)],
         };
-        if suffix.is_empty() {
-            return Ok(f);
-        }
-        let (head, before) = self.parts(f);
+        debug_assert!(!suffix.is_empty());
         if suffix.len() > (NONE - before.len) as usize {
             return no();
         }
@@ -419,13 +517,9 @@ impl Dag<'_, '_, '_, '_> {
         self.k.steps_by(u64::from(len) + 1)?;
         let prefix = self.slice(before);
         let next = self.h.rows.len;
-        // A freshly constructed final operand proves absence immediately.
-        // No application containing it can have been published already.
-        let (adjacent, fold) = if suffix[suffix.len() - 1] + 1 == next {
-            (next, 0)
-        } else {
-            call_key(head, prefix, suffix)
-        };
+        cache_event!(FlatCall, lookup(key.is_some()));
+        let key = key.unwrap_or_else(|| CallKey::for_join(next, head, prefix, suffix));
+        let adjacent = key.newest + 1;
         let entry = if adjacent == next {
             cache_event!(DagAdjacent, lookup(false));
             None
@@ -457,7 +551,7 @@ impl Dag<'_, '_, '_, '_> {
                 return Ok(adjacent);
             }
             cache_event!(DagAdjacent, lookup(false));
-            let hash = fingerprint([9, fold, len]);
+            let hash = fingerprint([9, key.hash, len]);
             let probe = self
                 .h
                 .index
@@ -731,6 +825,42 @@ mod tests {
     }
 
     #[test]
+    fn short_and_wide_calls_share_every_split_and_charge_before_publication() {
+        with_empty(|d| {
+            let t = d.mk(Node::Sort(LevelId::ZERO)).unwrap();
+            let f = d.fresh(t).unwrap();
+            let x = d.fresh(t).unwrap();
+            let y = d.fresh(t).unwrap();
+            // Occupy y's successor before probing the directory.
+            let z = d.fresh(t).unwrap();
+            for n in 1..=MAX_ARITY + 1 {
+                let mut edges = [x; MAX_ARITY + 1];
+                edges[n / 2] = y;
+                let edges = &edges[..n];
+                let call = d.apps(f, edges).unwrap();
+                let span = d.parts(call).1;
+                assert_eq!(d.slice(span), edges);
+                for split in 0..=n {
+                    let prefix = d.apps(f, &edges[..split]).unwrap();
+                    let suffix = &edges[split..];
+                    assert_eq!(d.apps(prefix, suffix).unwrap(), call);
+                    assert_eq!(d.apps_from(prefix, span.after(split as u32)).unwrap(), call);
+                }
+            }
+            let entry = d.h.rows.len;
+            let edges = d.h.edges.len();
+            let bounds = d.k.bounds;
+            d.k.limit_total(d.k.steps + 3);
+            let denied = d.apps(f, &[z, y, x]);
+            d.k.restore_bounds(bounds);
+            assert!(matches!(denied, Err(KErr::Abort)));
+            assert_eq!(entry, d.h.rows.len);
+            assert_eq!(edges, d.h.edges.len());
+            assert_eq!(d.apps(f, &[z, y, x]).unwrap(), entry);
+        });
+    }
+
+    #[test]
     fn application_identity_uses_all_edges_even_on_a_hash_collision() {
         with_empty(|d| {
             let t = d.mk(Node::Sort(LevelId::ZERO)).unwrap();
@@ -759,13 +889,24 @@ mod tests {
 
             // Plant a second directory entry for the wrong permutation under
             // the exact fingerprint sought by the next lookup.
-            let hash = fingerprint([9, call_key(f, &[], &[y, x]).1, 2]);
+            let hash = fingerprint([9, CallKey::collect(f, &[], &[y, x]).hash, 2]);
             let Probe::Vacant(at) = d.h.index.probe(y, hash, |_| false) else {
                 unreachable!()
             };
             d.h.index
                 .insert(y, at, hash, fxy + 1, d.k.b, &mut d.reserved)
                 .unwrap();
+            // Allow the base scan, but not a failed comparison under
+            // the same hash. No payload may escape the interrupted call.
+            let start = d.k.steps;
+            let before = (d.h.rows.len, d.h.edges.len());
+            let bounds = d.k.bounds;
+            d.k.limit_total(start + 3);
+            let denied = d.apps(f, &[y, x]);
+            d.k.restore_bounds(bounds);
+            assert!(matches!(denied, Err(KErr::Abort)));
+            assert_eq!(d.k.steps - start, 5);
+            assert_eq!((d.h.rows.len, d.h.edges.len()), before);
             let fyx = d.apps(f, &[y, x]).unwrap();
             assert_ne!(fyx, fxy);
             d.info_mut(fxy).remember(t);

@@ -32,7 +32,6 @@ fn address(tag: u32) -> Option<usize> {
 // Bound visits independently of emission so a deep
 // left spine cannot consume an unbounded stack before its first output.
 const WORDS: usize = u32::BITS as usize;
-const MAX_ARITY: usize = 15;
 const CALL: u32 = 3 << 30;
 const BIND_PI: u32 = u32::MAX - 2;
 const BIND_LAMBDA: u32 = u32::MAX - 1;

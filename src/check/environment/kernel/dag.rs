@@ -26,6 +26,8 @@ mod typing;
 
 // Zero is a value ID. NONE is reserved throughout the kernel.
 type Id = u32;
+// The source walker and compiled substitutions use the same inline width.
+const MAX_ARITY: usize = 15;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 struct Scope {
@@ -800,7 +802,7 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
             ExprKind::App(f, a) => {
                 // Flatten only syntactic application edges. Every supplied
                 // argument remains in the final graph, including redexes.
-                let mut ids = [0u32; 16];
+                let mut ids = [0u32; MAX_ARITY + 1];
                 let mut i = ids.len() - 1;
                 ids[i] = a.slot();
                 let mut head = f;
@@ -820,13 +822,7 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
                     ids[i] = arg.slot();
                     head = fun;
                 };
-                for x in &mut ids[i..] {
-                    *x = self.read::<SRC>(ExprId::from_stored_original(*x), env, li)?;
-                }
-                if !src && let Node::Lam(_, scope) = self.node(fun) {
-                    return self.template_call(scope, &ids[i..]);
-                }
-                return self.apps(fun, &ids[i..]);
+                return self.read_call::<SRC>(fun, &mut ids[i..], env, li);
             }
             ExprKind::Sort(l) => {
                 if src && l.slot() as usize >= self.k.level_end {

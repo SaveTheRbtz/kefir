@@ -171,6 +171,45 @@ fn opening_a_body_can_find_its_capture_before_extending_the_environment() {
 }
 
 #[test]
+fn streamed_operands_recompute_the_key_of_a_substituted_application_head() {
+    let mut case = Example::new();
+    let n = NameId::ANONYMOUS;
+    let prop = case.push(Sort(LevelId::ZERO));
+    let unary = case.push(Pi(n, prop, prop, Explicit));
+    let binary = case.push(Pi(n, prop, unary, Explicit));
+    let x = case.push(Bound(0));
+    let f = case.push(Bound(1));
+    let call = case.push(App(f, x));
+    let identity = case.push(Lambda(n, prop, x, Explicit));
+    case.run(|d| {
+        let sort = d.eval(prop, 0, NONE).unwrap();
+        let ty = d.eval(binary, 0, NONE).unwrap();
+        let g = d.fresh(ty).unwrap();
+        let p = d.fresh(sort).unwrap();
+        let q = d.fresh(sort).unwrap();
+        let gp = d.apps(g, &[p]).unwrap();
+        let gq = d.apps(g, &[q]).unwrap();
+        let gpq = d.apps(g, &[p, q]).unwrap();
+        for (head, result) in [(g, gq), (gp, gpq)] {
+            let frame = d.push(0, head).unwrap();
+            let frame = d.push(frame, q).unwrap();
+            for li in [0, NONE] {
+                assert_eq!(d.eval(call, frame, li).unwrap(), result);
+            }
+        }
+        let id = d.eval(identity, 0, NONE).unwrap();
+        let frame = d.push(0, id).unwrap();
+        let frame = d.push(frame, q).unwrap();
+        // Evaluate the typed use before the original. It may reduce,
+        // but its result cannot obscure the original's application.
+        assert_eq!(d.eval(call, frame, 0).unwrap(), q);
+        let raw = d.eval(call, frame, NONE).unwrap();
+        assert_ne!(raw, q);
+        assert_eq!(raw, d.apps(id, &[q]).unwrap());
+    });
+}
+
+#[test]
 fn graph_and_template_beta_consume_only_the_lambda_prefix() {
     let mut case = Example::new();
     let n = NameId::ANONYMOUS;
@@ -1145,6 +1184,36 @@ fn a_warm_wide_application_never_walks_past_the_display() {
                 0
             };
             assert_eq!(d.k.steps - before, charge);
+        }
+    });
+}
+
+#[test]
+fn short_and_wide_walks_keep_the_last_original_operand() {
+    let mut case = Example::new();
+    let prop = case.push(Sort(LevelId::ZERO));
+    let f = case.push(Bound(0));
+    let missing = case.push(Bound(1));
+    let mut prefix = f;
+    for _ in 1..MAX_ARITY {
+        prefix = case.push(App(prefix, prop));
+    }
+    let short = case.push(App(prefix, prop));
+    let wide = case.push(App(short, prop));
+    let bad_short = case.push(App(prefix, missing));
+    let bad_wide = case.push(App(short, missing));
+    case.run(|d| {
+        let sort = d.eval(prop, 0, NONE).unwrap();
+        let g = d.fresh(sort).unwrap();
+        let env = d.push(0, g).unwrap();
+        for (a, b, n) in [
+            (short, bad_short, MAX_ARITY),
+            (wide, bad_wide, MAX_ARITY + 1),
+        ] {
+            assert!(d.eval(b, env, NONE).is_err());
+            let id = d.eval(a, env, NONE).unwrap();
+            assert_eq!(id, d.apps(g, &[sort; MAX_ARITY + 1][..n]).unwrap());
+            assert!(d.eval(b, env, NONE).is_err());
         }
     });
 }
