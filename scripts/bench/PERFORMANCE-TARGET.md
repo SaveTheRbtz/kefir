@@ -1,5 +1,244 @@
 # What would get Intel Arena under ten seconds?
 
+**All 278 fresh Arena checks took 80.40 ± 8.23 seconds on eight logical Intel CPUs.**
+The checker saved **5.5167 ± 0.0035 billion user instructions**
+(0.5728 ± 0.0004%). The paired elapsed change was +1.63 ± 11.50 seconds.
+The effects on wall time and peak RSS remain uncertain.
+
+## How far are we from ten seconds?
+
+At this processing rate, 80 CPU-seconds would cover
+135.69 ± 4.61 billion user instructions. The suite used
+957.6582 ± 0.0056 billion. At full utilization the required reduction
+would be 85.83 ± 0.48% if the processing rate stayed the same.
+Precomputation must be independent of the checked libraries.
+
+| All 278, Intel Linux | Before | After | Paired change |
+| --- | ---: | ---: | ---: |
+| User instructions (billions) | 963.1749 ± 0.0040 | 957.6582 ± 0.0056 | −5.5167 ± 0.0035 |
+| Elapsed (s) | 78.77 ± 8.95 | 80.40 ± 8.23 | +1.63 ± 11.50 |
+| Child CPU (s) | 561.86 ± 17.09 | 564.70 ± 19.05 | +2.84 ± 18.89 |
+| User cycles (billions) | 1152.56 ± 16.91 | 1152.52 ± 21.37 | −0.04 ± 23.12 |
+| Peak RSS (GiB) | 5.725 ± 0.798 | 5.822 ± 0.845 | +0.097 ± 0.304 |
+| Median RSS (GiB) | 3.696 ± 0.131 | 3.635 ± 0.096 | −0.061 ± 0.216 |
+| Mathlib instructions (billions) | 472.3753 ± 0.0037 | 469.2039 ± 0.0051 | −3.1714 ± 0.0027 |
+| Other host work (CPU-s) | 44.2 ± 63.3 | 56.6 ± 57.1 | +12.4 ± 82.0 |
+
+## Which parts of checking got cheaper?
+
+Three [rotations](evidence/residual-blocks.csv) ran ABC, BCA and CAB.
+A was `dddace9`. B added the evaluator change in `bc575c1`.
+C added the application reader in `b88713c`. The second row compares
+C to B. The [standalone Std runs](evidence/residual-std.csv)
+used the same orders. ± gives 95% Student intervals across blocks
+or paired differences for these binaries. Intel was shared.
+
+| Change | Std (M) | Mathlib (B) | All 278 (B) | Elapsed (s) | Peak RSS (GiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| B · Reuse compiled domains | −45.62 ± 0.21 | +0.0970 ± 0.0011 | −0.0836 ± 0.0013 | +0.03 ± 11.86 | −0.171 ± 1.098 |
+| C · Read applications | −184.26 ± 0.35 | −3.2683 ± 0.0023 | −5.4331 ± 0.0048 | +1.60 ± 6.12 | +0.269 ± 1.272 |
+| Combined | −229.88 ± 0.14 | −3.1714 ± 0.0027 | −5.5167 ± 0.0035 | +1.63 ± 11.50 | +0.097 ± 0.304 |
+
+Counts are millions (M) or billions (B) of user instructions.
+At six billion instructions per virtual second, the Mathlib
+change from A to C was −0.5286 ± 0.0004
+seconds. Elapsed time includes every check through the last process exit.
+
+All builds used native O3, synthetic PGO, fat LTO, tuned mimalloc
+and automatic proof teams. All nine runs of the pinned 3.1 exports
+reproduced 162 accepts and 116 rejects. The binaries agreed on
+2,150 existing generated checks and 164 additional signature cases
+with 33 accepts and 131 rejects. A separate diagnostic confirmed
+that 83 of the rejected cases exercised the new evaluation path.
+
+Each build reproduced its resource charges exactly. The evaluator
+reduced managed peak capacity on 7 exports and increased it
+on 4. It increased work charges on 27 exports and left the rest unchanged.
+The reader preserved both charges for all 278 exports.
+
+<details>
+<summary>How did the changes vary by proof?</summary>
+
+The [per-export measurements](evidence/residual-exports.csv)
+give paired changes in millions of user instructions.
+
+| Proof | Evaluator | Reader | Combined |
+| --- | ---: | ---: | ---: |
+| Mathlib | +96.988 ± 1.102 | −3268.341 ± 2.349 | −3171.353 ± 2.661 |
+| CSLib | −78.329 ± 1.629 | −793.424 ± 2.434 | −871.754 ± 0.818 |
+| Arena Euler | +73.198 ± 0.140 | −559.175 ± 0.430 | −485.978 ± 0.369 |
+| Std | −45.749 ± 0.131 | −184.219 ± 0.364 | −229.967 ± 0.365 |
+| Cedar | −42.724 ± 0.158 | −261.890 ± 0.303 | −304.615 ± 0.150 |
+| Reachability | +0.737 ± 0.054 | −6.005 ± 0.054 | −5.268 ± 0.075 |
+| GF3 | −0.201 ± 0.862 | −0.174 ± 0.041 | −0.374 ± 0.829 |
+| Applied projection | +0.003 ± 0.003 | −0.020 ± 0.004 | −0.018 ± 0.003 |
+| Bad argument | +0.001 ± 0.003 | −0.016 ± 0.012 | −0.015 ± 0.009 |
+| Bad projection | −0.001 ± 0.008 | −0.017 ± 0.003 | −0.019 ± 0.009 |
+
+</details>
+
+### How can the checker use part of a compiled signature?
+
+A call can have simple argument types even when its result contains
+a let binding or a long application. Previously, failure to encode
+the last piece discarded every compiled argument check. The
+[signature compiler](../../src/check/environment/kernel/dag/program.rs)
+can now keep the complete domains and evaluate the original result
+in the existing graph. The last four words identify the final
+argument, the operation, the result expression and its universe instance.
+
+This works within the existing 32-word limit. A call with 29 arguments
+can fit 28 single-word domains and the four result words. One more
+domain sends that call to the general path. The [boundary tests](../../src/check/environment/kernel/dag/program/tests.rs)
+also interrupt compilation, reuse a graph with different arguments
+and check a bad argument after conversion has already computed a result.
+
+In a separate Std diagnostic the new path handled 113,411 verification
+calls and 1,149 conversion-only queries. Reading the program, crossing
+domain boundaries, capturing bindings and testing flat matches cost
+4,383,260 work units. Other charges fell by 1,729,653 units in total.
+The net increase of 2,653,607 work units matters for inputs close
+to their resource limit.
+
+### How can the reader avoid computing three widths?
+
+The [AVX2 parser](../../src/decode/primitive_decode/typed/fast.rs)
+finds commas and the newline. For short records, three bits of each
+delimiter position are enough to distinguish all 512 layouts. The
+table builder inverts that mapping once. A lookup selects a candidate.
+The reader still validates the prefix, every digit, every delimiter and
+the newline before consuming the row.
+
+A nine-digit row ID puts the newline 16 bytes beyond the second comma.
+This identifies 81 more layouts without enlarging the short table.
+Each pattern occupies two cache lines. The longest record needs a
+separate check of its final newline. Other inputs keep the scalar parser.
+The [expression store](../../src/syntax/expressions.rs) borrows both
+child rows across the depth test and lets the wide case construct
+a row before appending it.
+
+[Six rotations](evidence/residual-shapes.csv) compared the extracted
+parsers in one optimized binary. Each run parsed 1,048,576 synthetic
+records with identical checksums across variants. The final parser
+saved 12.0001 ± 0.0003 user instructions per row on the 512 short
+layouts, 143.8751 ± 0.0003 with a nine-digit ID and short operands,
+178.2872 ± 0.0006 with one adjacent operand, and 211.0003 ± 0.0002
+with all three fields nine digits wide. These intervals describe repeat
+runs of that binary. The width mix in each library determines the gain.
+
+A separate scalar comparison covered all 1,000 combinations of one
+through ten digits, each truncation through 80 padding bytes, and
+each byte replacement inside the line and two subsequent positions.
+The release source matched across 12,286,500 checks including repeats.
+
+<details>
+<summary>Which alternatives went through the first screen?</summary>
+
+[Standalone trials on Std](evidence/residual-pilots.csv) compared each
+variant with the same native O2 reference. The two-arm and four-arm
+screens used four blocks. The three-arm screens used three rotations.
+These are paired changes in millions of user instructions with 95%
+Student intervals. Selection on Std limits what these estimates can
+tell us about other libraries.
+
+* Keeping the domains when the result failed to compile saved
+  70.39 ± 0.13. Extending recovery to a failure inside the domains
+  changed the total by +0.06 ± 0.21. The shorter three-word encoding
+  saved 67.08 ± 0.11.
+* Borrowing the child rows saved 40.56 ± 0.29. Reloading them on
+  the uncommon path saved 19.92 ± 0.22.
+* A 12-byte context entry recovered the universe instance from
+  the bucket and the remaining key. It saved 8 MiB of managed
+  capacity but added 511.01 ± 0.23. The same eligibility check
+  with a 16-byte entry added 25.35 ± 0.21. Skipping both the
+  lookup and publication of adjacent applications added 305.32 ± 0.07.
+  Suppressing just the write added 144.56 ± 0.10.
+* Tracking the first visit to a bucket before consulting the
+  full source table saved 49.08 MiB of managed capacity in every
+  block. Publishing that result into the direct table saved
+  58.79 ± 0.11 million instructions relative to the reference.
+  Omitting publication added 286.09 ± 0.32 million. These are
+  separate cache experiments outside the combined release.
+  In four follow-up pairs with publication, Cedar saved 65.26 ± 0.22
+  million instructions and used 4.58 MiB more managed capacity.
+  Reachability saved 0.57 ± 0.04 million and used 3.05 MiB less.
+* Recognizing identity substitution for longer lists of committed
+  universe parameters saved 36.82 ± 0.12 in signatures. Applying
+  identity substitution when unfolding definitions added 24.90 ± 0.12.
+
+In the separate parser table, A is the old parser and B extends it
+to nine-digit fields. C indexes by delimiter positions and D fits
+each C entry in two cache lines. E extends D to nine-digit fields.
+F uses a single sum to index the short entries and is the parser in
+the combined release. In the Std screen F saved 115.56 ± 0.16
+million instructions and E saved 75.17 ± 0.27 million.
+
+</details>
+
+<details>
+<summary>Did the workers finish together?</summary>
+
+In one [Proofiler trace](evidence/residual-trace.csv) of the optimized
+combined build, Mathlib launched its team at 39.66 seconds. Before
+launch the reader ran for 30.48 seconds and spent 9.17 seconds ready
+to run. Worker CPU time ranged from 29.84 to 32.44 seconds. The
+busiest worker used 1.62 seconds more than the mean.
+[Mathlib finished last](evidence/residual-finish.csv).
+
+The four physical cores delivered 132.90, 142.98, 142.23 and 143.55
+CPU-seconds across their hardware threads. The suite lacked runnable
+work for 29.43 CPU-seconds. About 20.6 of those CPU-seconds came
+before Mathlib launched its team. A further 50.18 CPU-seconds of
+available capacity coincided with checker threads ready to run.
+One incomplete thread exit leaves at most 0.59 ms of unobserved
+CPU time in this trace.
+
+Of 4,753 [last-level load miss samples](evidence/residual-pebs.csv)
+in Mathlib workers, 1,948 landed in `eval_new` or its inlined callees.
+The [sampled instructions](evidence/residual-instructions.csv) identify
+where to investigate memory access. They cannot predict savings from
+changing the evaluator.
+
+</details>
+
+<details>
+<summary>Did fewer fallbacks make a large natural number cheaper?</summary>
+
+A diagnostic on the starting evaluator recorded the last stop in each
+graph attempt and the subsequent replay. All 5,271 replays succeeded.
+The large natural number guard was the last stop in 3,308. On Cedar,
+168 of 697 such checks included normalization of `Nat.brecOn.go`.
+Those checks accounted for 65.3 million of 81.0 million graph and
+replay steps in that group. In 147 cases the recursion limit was
+one million. That argument alone tells us little about the number
+of recursive results needed.
+
+We tested a projection that could take one large step if it immediately
+exposed the requested field in a constructor carrying the recursive
+result as its last operand. Repeated projections could each trigger a
+step. On Std two declarations took 65,474 and 65,410 additional large
+steps. A second policy allowed only one such step per graph attempt.
+
+| Input | Policy | Fewer replays | Change in charged work (millions) | Change in managed peak (MiB) |
+| --- | --- | ---: | ---: | ---: |
+| Std | Per projection | 69 | +987.5 | +1465.9 |
+| Std | Once per attempt | 42 | +5.5 | +22.6 |
+| Cedar | Per projection | 121 | +965.9 | +1161.4 |
+| Cedar | Once per attempt | 93 | −23.7 | −50.3 |
+| CSLib | Per projection | 270 | +1101.6 | +1257.7 |
+| CSLib | Once per attempt | 236 | +7.2 | +3.8 |
+
+[Each row](evidence/residual-recursion.csv) compares a single diagnostic
+check against the same control. Results can outlive an attempt, so
+changes in the number of replays also include later checks. For example,
+the first policy avoided 271 CSLib replays and introduced one. Both
+policies matched the public verdicts. We kept the existing cutoff.
+These are accounting measurements. They give no timing interval.
+
+</details>
+
+## Earlier signature measurements
+
 **All 278 fresh Arena checks took 79.27 ± 11.41 seconds on eight logical Intel CPUs.**
 From `7af2c9f` to `dddace9`, the SIMD reader, cache promotion and signature
 prefix together saved **7.917 billion user instructions** (95% interval
@@ -10,7 +249,7 @@ The table below isolates the signature change from `541f507` to `dddace9`.
 It saved 1.2299 ± 0.0067 billion instructions. The paired change in elapsed
 time was −0.38 ± 12.94 seconds.
 
-## How far are we from ten seconds?
+### Intel measurements before the mixed signature and reader changes
 
 At this processing rate, 80 CPU-seconds would cover
 135.03 ± 8.76 billion user instructions. The suite used
