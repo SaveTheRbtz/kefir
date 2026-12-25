@@ -142,7 +142,7 @@ pub(super) struct Stored {
     reserved: u64,
     next_local: u32,
 }
-crate::resource::charged::charged! { Stored => 416 + Stored::SPILL_HEADER }
+crate::resource::charged::charged! { Vec<u64> => 24, Stored => 416 + Stored::SPILL_HEADER + crate::resource::charged::bytes::<Vec<u64>>() }
 
 // A direct context entry is the entire input triple and a graph handle.
 // The upper/lower halves of pair never truncate a source or capture. In
@@ -166,10 +166,62 @@ const CONTEXTS: usize = 1 << 18;
 #[derive(Default)]
 struct Contexts {
     rows: Vec<ContextRow>,
+    // One monotone bit per *maximum-size* direct bucket. Travels only
+    // with its graph, independent of direct table growth and replacement.
+    protected: Vec<u64>,
     occupied: usize,
 }
 
 impl Contexts {
+    const WORDS: usize = CONTEXTS / u64::BITS as usize;
+    const BYTES: u64 = (Self::WORDS * crate::resource::charged::bytes::<u64>()) as u64;
+
+    // This filter carries no value and grants no checking authority.
+    // Mark before descent, so at most one protected miss per bucket can
+    // bypass Exact. Interrupted evaluations and colliding keys merely
+    // force an earlier exact probe. No word is ever cleared in a graph.
+    #[inline]
+    fn first_protected(
+        &mut self,
+        address: usize,
+        budget: &mut Budget,
+        reserved: &mut u64,
+    ) -> R<bool> {
+        if self.protected.is_empty() {
+            // Exact lookup is still available when this optional filter
+            // would exceed either of the remaining budgets.
+            if !budget.has_storage_headroom(Self::BYTES)
+                || !budget.has_work_headroom(Self::WORDS as u64)
+            {
+                return Ok(false);
+            }
+            budget.charge_work(Self::WORDS as u64)?;
+            room(budget, reserved, &mut self.protected, Self::WORDS)?;
+            self.protected.resize(Self::WORDS, 0);
+        }
+        let bucket = address & (CONTEXTS - 1);
+        let word = &mut self.protected[bucket / u64::BITS as usize];
+        let bit = 1u64 << (bucket % u64::BITS as usize);
+        let old = *word;
+        *word = old | bit;
+        Ok(old & bit == 0)
+    }
+
+    #[inline]
+    fn promote(&mut self, pair: u64, instance: u32, result: Id) {
+        // The direct table may still be empty. A promotion cannot allocate.
+        if !self.needs_room() {
+            self.install(
+                ContextRow {
+                    pair,
+                    instance,
+                    result,
+                },
+                Self::address(pair, instance),
+            );
+        }
+    }
+
     #[inline(always)]
     fn address(pair: u64, li: u32) -> usize {
         // For fixed bindings and universes, consecutive syntax rows
@@ -267,11 +319,17 @@ impl Contexts {
     }
 
     fn replacement(&self) -> u64 {
-        if self.rows.len() == CONTEXTS {
-            return 0;
+        let direct = if self.rows.len() == CONTEXTS {
+            0
+        } else {
+            ((2 * self.rows.len()).max(LOSSY_START)
+                * crate::resource::charged::bytes::<ContextRow>()) as u64
+        };
+        if self.protected.is_empty() {
+            direct.max(Self::BYTES)
+        } else {
+            direct
         }
-        ((2 * self.rows.len()).max(LOSSY_START) * crate::resource::charged::bytes::<ContextRow>())
-            as u64
     }
 }
 
@@ -719,24 +777,25 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
     // A direct insertion pending in an older frame cannot evict these rows.
     #[cold]
     fn eval_protected(&mut self, n: Expression<'w>, env: u32, li: u32, capture: u32) -> R<Id> {
+        let pair = u64::from(n.id().slot()) | (u64::from(capture) << 32);
+        if n.is_application()
+            && self.h.contexts.first_protected(
+                Contexts::address(pair, li),
+                self.k.b,
+                &mut self.reserved,
+            )?
+        {
+            cache_event!(DagSources, lookup(false));
+            let id = self.evaluate_source(n, env, li)?;
+            self.h.contexts.promote(pair, li, id);
+            return Ok(id);
+        }
         let vacancy = match self.h.source.dag_source(n.id().slot(), capture, li) {
             MemoProbe::Hit(id) => {
                 cache_event!(DagSpill, lookup(true));
                 cache_event!(DagSources, lookup(true));
-                // Only a repeated request earns a direct slot. Leave the
-                // exact entry in place for collisions. A hit must not
-                // allocate, even when the direct table is still empty.
-                if !self.h.contexts.needs_room() {
-                    let pair = u64::from(n.id().slot()) | (u64::from(capture) << 32);
-                    self.h.contexts.install(
-                        ContextRow {
-                            pair,
-                            instance: li,
-                            result: id,
-                        },
-                        Contexts::address(pair, li),
-                    );
-                }
+                // Keep the exact entry as the backstop against direct collisions.
+                self.h.contexts.promote(pair, li, id);
                 return Ok(id);
             }
             MemoProbe::Miss(place) => place,

@@ -1870,3 +1870,106 @@ fn signature_identity_checks_the_entire_committed_universe_list() {
         });
     }
 }
+#[test]
+fn protected_filter_is_optional_when_either_budget_is_short() {
+    let mut c = Contexts::default();
+    let mut b = Budget::new();
+    let mut reserved = 0;
+    let block = b.remaining_storage() - Contexts::BYTES + 1;
+    b.reserve(block).unwrap();
+    let first = b.snapshot();
+    assert!(!c.first_protected(0, &mut b, &mut reserved).unwrap());
+    assert_eq!(b.snapshot().work_charged, first.work_charged);
+    assert_eq!(b.snapshot().live_capacity_bytes, first.live_capacity_bytes);
+    b.release(block).unwrap();
+    b.charge_work(b.remaining_work() - Contexts::WORDS as u64 + 1)
+        .unwrap();
+    assert!(!c.first_protected(0, &mut b, &mut reserved).unwrap());
+    assert_eq!(reserved, 0);
+    assert!(c.protected.is_empty());
+}
+
+#[test]
+fn failed_first_visit_has_no_result_and_forces_an_exact_retry() {
+    let mut case = Example::new();
+    let prop = case.push(Sort(LevelId::ZERO));
+    let x = case.push(Bound(0));
+    let f = case.push(Bound(1));
+    let app = case.push(App(f, x));
+    case.run(|d| {
+        let ty = d.eval(prop, 0, NONE).unwrap();
+        let g = d.fresh(ty).unwrap();
+        let parent = d.push(0, g).unwrap();
+        let env = d.push(parent, ty).unwrap();
+        let before = d.reserved;
+        d.conflict_work = CONTEXTS as u64;
+        let bounds = d.k.bounds;
+        d.k.limit_total(d.k.steps);
+        assert!(matches!(d.eval(app, env, NONE), Err(KErr::Abort)));
+        d.k.restore_bounds(bounds);
+        assert_eq!(d.k.depth, 0);
+        assert_eq!(d.reserved - before, Contexts::BYTES);
+        assert_eq!(d.cached(app, env, NONE), None);
+        // The mark is retained even after an unsupported graph attempt.
+        // The original evaluation still has to run to completion.
+        assert!(!d.finish(Err(KErr::Unsupported), 0).unwrap());
+        d.resume().unwrap();
+        d.conflict_work = CONTEXTS as u64;
+        let id = d.eval(app, env, NONE).unwrap();
+        assert_eq!(d.cached(app, env, NONE), Some(id));
+        assert_eq!(id, d.apps(g, &[ty]).unwrap());
+        let parked = d.reserved;
+        let live = d.k.b.snapshot().live_capacity_bytes;
+        assert!(matches!(d.finish(Err(KErr::Abort), 0), Err(KErr::Abort)));
+        assert_eq!(d.k.b.snapshot().live_capacity_bytes, live - parked);
+    });
+}
+
+#[test]
+fn protected_bits_survive_direct_growth_and_graph_ownership_transfer() {
+    with_empty(|d| {
+        d.k.levels.start_graph().unwrap();
+        d.resume().unwrap();
+        let mut owner = Retention::default();
+        let bucket = CONTEXTS - 1;
+        let before = d.k.b.snapshot();
+        assert!(
+            d.h.contexts
+                .first_protected(bucket, d.k.b, &mut d.reserved)
+                .unwrap()
+        );
+        let after = d.k.b.snapshot();
+        assert_eq!(
+            after.work_charged - before.work_charged,
+            Contexts::WORDS as u64
+        );
+        assert_eq!(
+            after.live_capacity_bytes - before.live_capacity_bytes,
+            Contexts::BYTES
+        );
+        d.h.contexts.grow(d.k.b, &mut d.reserved).unwrap();
+        d.h.contexts.grow(d.k.b, &mut d.reserved).unwrap();
+        let saved = d.reserved;
+        assert!(d.finish(Ok(()), 0).unwrap());
+        owner.stores_for_attempt().0.capture(d.k).unwrap();
+        d.k.levels.end_graph(d.k.b).unwrap();
+        owner.publish();
+        d.k.levels.start_graph().unwrap();
+        assert!(owner.stores_for_attempt().0.restore(d.k).unwrap());
+        d.resume().unwrap();
+        assert!(
+            !d.h.contexts
+                .first_protected(bucket + CONTEXTS, d.k.b, &mut d.reserved)
+                .unwrap()
+        );
+        assert!(
+            d.h.contexts
+                .first_protected(bucket - 1, d.k.b, &mut d.reserved)
+                .unwrap()
+        );
+        assert_eq!(d.reserved, saved);
+        assert!(matches!(d.finish(Err(KErr::Abort), 0), Err(KErr::Abort)));
+        owner.retire(d.k.b).unwrap();
+        d.k.levels.end_graph(d.k.b).unwrap();
+    });
+}
