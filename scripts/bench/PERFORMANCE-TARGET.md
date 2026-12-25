@@ -1,11 +1,437 @@
 # What would get Intel Arena under ten seconds?
 
+**All 278 fresh Arena checks took 74.34 ± 2.63 seconds on eight logical Intel CPUs.**
+The two changes together saved **8.4182 ± 0.0020 billion user instructions**
+(0.8594 ± 0.0002%). The paired change in elapsed time was −0.32 ± 3.31 seconds.
+The changes in wall time and peak RSS remain uncertain.
+
+## How far are we from ten seconds?
+
+At this processing rate, 80 CPU-seconds would cover
+140.51 ± 3.14 billion user instructions. The suite used
+971.0901 ± 0.0024 billion. At full utilization the required reduction
+would be 85.53 ± 0.32% if the processing rate stayed the same.
+Precomputation must be independent of the checked libraries.
+
+| All 278, Intel Linux | Before | After | Paired change |
+| --- | ---: | ---: | ---: |
+| User instructions (billions) | 979.5084 ± 0.0005 | 971.0901 ± 0.0024 | −8.4182 ± 0.0020 |
+| Elapsed (s) | 74.66 ± 1.48 | 74.34 ± 2.63 | −0.32 ± 3.31 |
+| Child CPU (s) | 558.06 ± 12.77 | 552.96 ± 12.36 | −5.10 ± 20.53 |
+| User cycles (billions) | 1157.15 ± 0.79 | 1145.49 ± 4.17 | −11.67 ± 3.83 |
+| Peak RSS (GiB) | 5.767 ± 0.422 | 5.636 ± 0.730 | −0.131 ± 0.766 |
+| Median RSS (GiB) | 3.600 ± 0.106 | 3.594 ± 0.067 | −0.006 ± 0.062 |
+| Mathlib instructions (billions) | 481.5096 ± 0.0005 | 476.0127 ± 0.0019 | −5.4969 ± 0.0016 |
+| Other host work (CPU-s) | 17.4 ± 2.6 | 18.8 ± 13.3 | +1.4 ± 13.2 |
+
+We compared `88eb937` directly with `7af2c9f` in
+[four paired blocks](evidence/transfer-blocks.csv) ordered AB, BA, BA, AB.
+Each fresh run matched 162 acceptances and 116 rejections on the pinned
+3.1 inputs. We used native O3, independent synthetic PGO, fat LTO, tuned
+mimalloc and automatic proof teams. ± gives 95% Student intervals for
+the means or paired changes. The host was shared. The intervals describe
+run-to-run variation for these binaries.
+
+The two changes reuse binding positions and the result portion of
+compiled signatures. On [standalone Std](evidence/transfer-std.csv)
+the pair changed instructions by −160.36 ± 0.12 million,
+elapsed time by +0.108 ± 0.232 seconds and peak RSS by
+−8.0 ± 16.6 MiB. [Per-export instructions](evidence/transfer-exports.csv)
+show how much each library contributed. Mathlib finished last in all
+eight runs. Its clock at six billion instructions per second changed
+by −0.9161 ± 0.0003 virtual seconds.
+
+The next two sections isolate each change in separate runs. In a
+[Proofiler trace](evidence/tail-trace.csv) with both changes, about 22.5 of
+29.25 CPU-seconds without enough runnable work occurred before Mathlib's
+team started. Its busiest worker used just 0.88 CPU-seconds more than
+the mean. Improving worker placement alone cannot close this gap.
+
+## How much did reusing the signature result save?
+
+Reusing the result of a compiled signature saved **1.9310 ± 0.0017 billion user instructions**
+(0.1985 ± 0.0002%). The paired change in elapsed time was −0.40 ± 7.59 seconds.
+
+| All 278, Intel Linux | Before | After | Paired change |
+| --- | ---: | ---: | ---: |
+| User instructions (billions) | 973.0215 ± 0.0016 | 971.0905 ± 0.0028 | −1.9310 ± 0.0017 |
+| Elapsed (s) | 75.32 ± 5.93 | 74.92 ± 2.62 | −0.40 ± 7.59 |
+| Child CPU (s) | 553.41 ± 34.39 | 552.70 ± 17.21 | −0.72 ± 46.41 |
+| User cycles (billions) | 1149.88 ± 2.48 | 1144.41 ± 10.28 | −5.46 ± 8.24 |
+| Peak RSS (GiB) | 5.504 ± 0.600 | 5.675 ± 0.286 | +0.171 ± 0.317 |
+| Median RSS (GiB) | 3.571 ± 0.037 | 3.568 ± 0.073 | −0.004 ± 0.042 |
+| Mathlib instructions (billions) | 477.2699 ± 0.0026 | 476.0127 ± 0.0020 | −1.2573 ± 0.0022 |
+| Other host work (CPU-s) | 24.7 ± 24.7 | 21.2 ± 3.4 | −3.5 ± 26.4 |
+
+In [three new rotations](evidence/tail-blocks.csv), A was `1e0fa89`,
+B was `7af2c9f` and C gathered descending arguments in one walk.
+The pinned 3.1 inputs, native O3, independent synthetic PGO, fat LTO,
+tuned mimalloc and automatic proof teams stayed fixed. Each block ran
+all three builds in a different order (ABC, BCA, CAB). All nine runs
+matched 162 acceptances and 116 rejections. All builds also agreed on
+2,150 generated controls. ± gives 95% Student intervals across blocks
+or paired changes. The host was shared during timing.
+
+Mathlib finished last in every run. Its instruction clock at six billion
+per second changed by −0.2095 ± 0.0004 virtual seconds.
+The target measures elapsed time for the whole suite.
+
+### When is the result enough?
+
+A compiled function signature contains one substitution program per
+remaining argument type and one for the result. In
+[conversion](../../src/check/environment/kernel/dag/typing.rs), the
+checker can ask for the result of an application that already has a
+typing premise. If the compiled signature is available and the arity
+matches, [read the last two boundaries](../../src/check/environment/kernel/dag/program.rs)
+and run only the result. A unary application has one boundary and
+starts at the beginning of the program.
+
+This lookup cannot certify an application. Verification still checks
+every argument. A [regression test](../../src/check/environment/kernel/dag/program/tests.rs)
+takes an application with an invalid final argument, obtains its
+provisional result, then checks that verification still fails.
+
+<details>
+<summary>How often did the two computations agree?</summary>
+
+A [separate instrumented build](evidence/tail-agreement.csv) ran the
+shortcut first and then computed the original result in the same
+graph. When IDs differed, the kernel compared the two as types. These
+are single diagnostic counts. Timing uses separate builds without the
+diagnostic or the cache counters.
+
+| Export | Replays | Same ID | Different IDs, equal types | Comparison interrupted | Original result unavailable |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Std | 83,327 | 83,053 | 274 | 0 | 0 |
+| CSLib | 668,462 | 667,993 | 457 | 0 | 12 |
+| Mathlib | 2,808,472 | 2,807,808 | 574 | 0 | 90 |
+
+A different ID can denote the same type. For example, the first
+differing pair in 272 of the 274 Std cases was an original lambda
+and one carrying a substitution. The diagnostic follows matching
+application heads, binder domains and projection subjects to find
+the first differing pair. Across these three checks, all 1,305 pairs
+with distinct IDs compared equal. The other 102 attempts returned no
+original result, so they supply no equality evidence. The diagnostic cannot establish correctness for other inputs.
+
+</details>
+
+<details>
+<summary>Which libraries gained and which costs went up?</summary>
+
+[Standalone Std](evidence/tail-std.csv) used the same three rotations.
+The changes below are relative to A.
+
+| Method | User instructions (M) | Elapsed (s) | Peak RSS (MiB) | Managed peak (MiB) |
+| --- | ---: | ---: | ---: | ---: |
+| B · Signature result | −38.62 ± 0.25 | −0.073 ± 0.085 | +2.8 ± 23.5 | +1.97 ± 0.00 |
+| C · Gather arguments | +61.33 ± 0.17 | +0.031 ± 0.186 | −0.2 ± 19.4 | +0.00 ± 0.00 |
+
+Across [all 278 exports](evidence/tail-exports.csv), C changed instructions
+by +0.4247 ± 0.0046 billion, elapsed time by +0.13 ± 4.24 seconds
+and peak RSS by −0.071 ± 0.477 GiB. It saved instructions on Mathlib
+but cost more on CSLib and Arena Euler. We kept the signature change alone.
+
+Work and managed peaks repeated exactly within each build. The signature
+change increased managed capacity on five exports and reduced it on
+six. Gathering arguments left both ledgers unchanged. The table
+rounds managed capacity differences to the nearest 0.001 MiB.
+
+| Input | Signature result (M instructions) | Gathered arguments (M instructions) | Signature work | Signature managed peak (MiB) |
+| --- | ---: | ---: | ---: | ---: |
+| Mathlib | −1257.265 ± 2.189 | −267.276 ± 4.990 | -8,464,926 | -3.884 |
+| CSLib | −305.979 ± 0.279 | +218.723 ± 0.090 | +118,115 | +8.288 |
+| Arena Euler | −189.954 ± 0.362 | +160.625 ± 0.120 | +153,184 | +6.355 |
+| Cedar | −49.052 ± 0.295 | +114.690 ± 0.387 | -41,919 | -7.938 |
+| Std | −38.622 ± 0.289 | +61.324 ± 0.277 | +34,477 | +1.970 |
+| Reachability | −0.547 ± 0.082 | −0.035 ± 0.057 | +1,229 | 0 |
+| GF3 | −0.190 ± 0.775 | +0.134 ± 0.101 | -35 | 0 |
+| Applied projection | −0.006 ± 0.001 | +0.023 ± 0.002 | -4 | 0 |
+| Invalid argument | −0.008 ± 0.008 | +0.005 ± 0.012 | -4 | 0 |
+| Invalid projection | −0.010 ± 0.007 | +0.001 ± 0.012 | -4 | 0 |
+
+</details>
+
+<details>
+<summary>Did the workers finish together?</summary>
+
+In one [Proofiler trace](evidence/tail-trace.csv) of the optimized
+signature build, Mathlib launched its team at 39.24 seconds. Before
+launch the reader ran for 30.69 seconds and spent 8.56 seconds ready
+to run. Worker CPU time ranged from 29.28 to 31.18 seconds. The
+busiest worker used 0.88 seconds more than the mean.
+[Mathlib finished last](evidence/tail-finish.csv).
+
+The four physical cores delivered 138.17, 135.94, 139.35 and 135.31
+CPU-seconds across their hardware threads. The suite lacked runnable
+work for 29.250–29.254 CPU-seconds. About 22.5 of those CPU-seconds
+came before Mathlib launched its team. The bounds account for censored
+thread exits. They describe one trace.
+
+Of 4,610 [last-level load miss samples](evidence/tail-pebs.csv)
+in Mathlib workers, 1,906 landed in `eval_new` or its inlined callees.
+The [sampled instructions](evidence/tail-instructions.csv) identify
+where to investigate memory access. They cannot predict savings from
+changing the evaluator.
+
+</details>
+
+## What did faster binding lookup save?
+
+Using positions already recorded by a previous lookup saved **6.4874 ± 0.0082 billion user instructions**
+(0.6623 ± 0.0008%). The paired change in elapsed time was −0.73 ± 2.44 seconds.
+
+| All 278, Intel Linux | Before | After | Paired change |
+| --- | ---: | ---: | ---: |
+| User instructions (billions) | 979.5090 ± 0.0033 | 973.0216 ± 0.0050 | −6.4874 ± 0.0082 |
+| Elapsed (s) | 75.34 ± 0.38 | 74.61 ± 2.64 | −0.73 ± 2.44 |
+| Child CPU (s) | 557.08 ± 6.05 | 551.41 ± 7.81 | −5.67 ± 7.91 |
+| User cycles (billions) | 1158.07 ± 4.72 | 1149.63 ± 8.21 | −8.45 ± 5.75 |
+| Peak RSS (GiB) | 5.462 ± 0.584 | 5.317 ± 1.136 | −0.145 ± 1.161 |
+| Median RSS (GiB) | 3.591 ± 0.075 | 3.583 ± 0.142 | −0.008 ± 0.201 |
+| Mathlib instructions (billions) | 481.5100 ± 0.0026 | 477.2699 ± 0.0049 | −4.2400 ± 0.0069 |
+| Other host work (CPU-s) | 22.7 ± 5.9 | 21.0 ± 17.0 | −1.7 ± 19.3 |
+
+[Full runs](evidence/spine-blocks.csv) and [instructions by export](evidence/spine-exports.csv)
+cover the pinned 3.1 exports on a shared Intel host. The comparison
+uses three rotations (ABC, BCA, CAB) with native O3, independent
+synthetic PGO, fat LTO, tuned mimalloc and automatic proof teams.
+A is `88eb937` and B is `1e0fa89`. C tested a worker-local table
+of application syntax. Its change against A was **+28.3537 ± 0.0055 billion**
+instructions and +3.18 ± 4.21 seconds. Each full run matched
+162 acceptances and 116 rejections. Both prototypes also matched all
+2,150 generated controls. The shipped change preserved all 278 work
+and managed capacity ledgers. Intervals are 95% Student intervals
+across blocks or within-block differences.
+
+Mathlib finished last in every run. Its instruction count divided by
+six billion fell by 0.7067 ± 0.0011 virtual seconds.
+The elapsed target covers all 278. The [Zen 3 comparison](README.md#zen-3-comparison)
+checks scaling and a separate Navier–Stokes export.
+
+### Which bindings can we reuse?
+
+The checker represents a local environment as a chain of immutable
+bindings. A deep lookup already saves the positions it passes in a
+64-entry ring, the [lexical display](../../src/check/environment/kernel/dag.rs).
+The [lookup](../../src/check/environment/kernel/dag/heap.rs) now checks
+that the root matches and the saved path reaches the requested position
+before walking even a short chain. A zero position can end a scope but
+cannot supply a variable. Short misses still follow the links directly.
+The checker charges the full logical distance either way.
+
+On Std, a [separate counting build](evidence/spine-uses.csv) found
+3,001,195 of 11,334,495 reads at offsets one through seven already
+covered. Walking those paths again would follow 11,137,927 links.
+On Mathlib the corresponding count was 74,931,540 of 262,314,987
+short reads, covering 319,149,419 links.
+These are event counts from the original algorithm. The display
+requires no additional storage or per-binding updates.
+
+<details>
+<summary>What happened to the other ways of reusing work?</summary>
+
+### Why did caching application syntax lose?
+
+An application consists of a head and its arguments. Across 112.84
+million short open template applications on Mathlib, a worker-local
+table of 16,384 entries found the same source 78.60 million times.
+Only 42.12 million matched both source and universe instance. We counted
+before resolving arguments and recorded only completed calls. The
+table reset when a graph was discarded. A second experiment examined
+the actual closed operands used by the cache. Of 31.68 million hits on
+the source alone, only 6.08 million had a proven match on the universe
+substitution for those operands. The 1.38 million unclassified cases
+are included in the denominator. Source identity alone cannot establish
+that an instantiated value is reusable.
+
+Two prototypes used one cache line per entry. One recorded graph
+values of closed operands and required an exact universe instance.
+The other reused just the argument positions and syntax IDs, resolving
+each operand in the current context. The [native O2 pilots](evidence/spine-pilots.csv)
+ranked both ahead of the reference on Std. In the
+[optimized reruns](evidence/spine-std.csv) both reversed direction.
+
+| Standalone Std | Native O2 Δ instructions (M) | PGO + fat LTO Δ instructions (M) | Δ managed peak on release (MiB) |
+| --- | ---: | ---: | ---: |
+| Reuse recorded binding positions | −148.26 ± 0.06 | −121.81 ± 0.20 | 0 |
+| Cache closed operands per universe instance | −174.30 ± 0.38 | +329.00 ± 0.12 | +7.72 |
+| Cache only syntax | −31.80 ± 0.10 | +480.59 ± 0.05 | +8.00 |
+
+The first O2 version repeated the lookup in two places and saved
+102.03 ± 0.16 million instructions. The version above shares a helper
+for hits but preserves separate miss paths for bindings and scope
+keys. Using one walk for both increased instructions by 0.24 ± 0.11
+million against the original. The single walk also checked short hits
+for scope keys and handled offset zero directly. The intervals
+measure run-to-run variation for fixed binaries. They exclude the
+effect of changing code layout.
+
+The [instruction samples](evidence/spine-samples.csv) locate the
+reversal on Std. With the syntax table, `eval_new` fell by an estimated
+1,120 ± 118 million instructions. Preparing the entries, executing them
+and resolving operands in `link_call`, `run_linked`, `read` and `slot`
+added 1,642 ± 74 million together. Inlining moves samples across symbols.
+For the display change, the old out-of-line lookup and its replacement
+differed by −129 ± 23 million instructions. Including `open_body` reduced
+that estimate to −53 ± 19 million. Measure through the final judgment
+before attributing a gain to a single function.
+
+### Where can early reduction change a verdict?
+
+A prototype selected a constructor branch inside a compiled definition
+before building the other alternatives. It saved 81.58 ± 0.35 million
+instructions on Std at O2 and passed the generated controls. It also
+reversed **both** outcomes in two new [indexed proposition tests](../../tests/recursor_fields.rs).
+The current checker accepts one and declines the other. Reducing during
+unfolding can remove the recursor head that comparison needs to see.
+
+Restricting selection to requests for weak-head normal form and keeping
+the selected result out of the single-step unfolding cache restored
+both outcomes. The saving on Std fell to 9.46 ± 0.09 million instructions
+over four pairs. We kept the regression test. The prototype stays out
+of the checker.
+
+### What if we delay the argument type of a lambda?
+
+Delaying the domain of a lambda in a template still requires retaining
+the universe substitution needed by the domain, even if the body is
+independent of it. We varied which domains qualified. In four Std blocks
+at native O2, open applications added 101.25 ± 0.15 million instructions,
+all applications added 97.47 ± 0.04 million and non-variable expressions
+added 132.50 ± 0.11 million. This tests the cost of deferring a lambda
+domain. It leaves open whether we can skip the construction of more
+expected types by matching the signature directly.
+
+### Does grouping arguments save work?
+
+In three Std rotations, marking applications of distinct, descending
+bound variables in a spare header bit cost 31.60 ± 0.08 million
+instructions. Using that bit to gather the arguments in one pass over
+the environment saved 97.02 ± 0.10 million overall. The decoder still
+kept each original operand. The marker had to survive relocation,
+and all bindings and charges had to agree even on an incomplete frame.
+
+Another prototype reused the final expression of an already compiled
+signature when conversion had an independent typing premise. It still
+checked every argument when asked to verify an application. It saved
+41.77 ± 0.08 million instructions on Std over four O2 pairs.
+Preparing a scope only for the result saved 10.53 ± 0.13 million.
+Together the savings were 42.61 ± 0.18 million.
+
+Extending the same idea to beta reduction added 53.90 ± 0.45 million
+instructions. Using it for both beta reduction and function types added
+37.26 ± 0.47 million. These three-block O2 measurements include the cost
+of deciding how much of each environment the result needs.
+
+Repeated on the release build with the binding optimization, the
+signature shortcut saved 38.63 ± 0.14 million instructions on Std,
+at 1.97 MiB more managed capacity. Gathering descending arguments
+added 61.30 ± 0.11 million. Both estimates use four paired blocks.
+
+### What did the large-library checks rule out?
+
+The [individual screens](evidence/spine-screens.csv) record one run per
+listed image and input. They cannot establish a speedup. The restricted
+recursor shortcut used 570.65 billion instructions on Mathlib versus
+570.56 billion for the O2 control. The cache containing closed values
+used 501.91 billion on the optimized build. The matched control in
+the full suite used about 482 billion.
+
+One scheduling prototype paired existing contiguous ranges by counting
+links to earlier declarations with identical statements. A swap had to
+increase local links without raising the estimated peak load. On Mathlib,
+the increase in charged work was exactly the planning cost of 5,877,173
+steps for 652,941 jobs and eight lanes. This experiment left the value
+of following dependencies inside proofs unresolved. A statement link
+says little about which parts of a proof two workers will reduce.
+
+### What if a proof follows the theorem it calls?
+
+In a [separate four-block Std experiment](evidence/spine-placement.csv),
+one native O2 binary exposed four policies. Each started with the current
+lane plan. Three then followed the body through lambdas, lets and the
+function side of applications. We capped the walk at one more than the
+number of new source rows for that job. A producer had to precede the
+consumer and match the exact constant name. An index collision could
+miss an opportunity. It could never establish a typing judgment.
+
+Across 91,157 jobs the extra walk visited 956,318 rows. It found an earlier
+producer by name for 48,481 jobs. Under the original plan, 33,449 of
+those links crossed lane boundaries. The table compares each policy
+with the original. The load estimate sums each lane's new expression
+rows plus 32 times its increase in declaration ordinals.
+
+| Policy | Moved jobs | Largest load estimate | Instructions (M) | Elapsed (s) | CPU (s) | Peak RSS (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Discover only | 0 | 1,645,891 | +66.39 ± 0.08 | +0.336 ± 0.644 | +0.972 ± 2.409 | −10.8 ± 25.2 |
+| Follow the current producer lane | 36,712 | 4,217,085 | +62.31 ± 0.05 | +0.739 ± 0.562 | −3.146 ± 2.509 | −346.6 ± 10.6 |
+| Move only if the destination does not exceed the old source load | 29 | 1,645,662 | +51.45 ± 0.10 | +0.215 ± 0.523 | +0.694 ± 2.163 | −4.9 ± 27.8 |
+
+Following earlier moves can create new crossings. Moving every
+eligible consumer more than doubled the largest estimated load.
+Relative to discovery alone, following producers changed instructions
+by −4.09 ± 0.09 million. Compared with the original, it saved
+106.80 MiB of managed peak in every block. Peak RSS fell too, but
+elapsed time rose by 0.739 ± 0.562 seconds. Lower simultaneous
+worker activity can reduce RSS without improving throughput.
+Neither policy paid for discovery. A producer may supply a statement
+without sharing expensive proof work. These runs only examine the
+head of the body. They leave deeper dependencies unmeasured.
+
+### Where did the instructions go?
+
+The changes below are in millions of user instructions per fresh
+check. Both candidate columns use the same baseline within each block.
+Only reuse of binding positions shipped.
+
+| Export | Reuse existing positions | Cache application syntax |
+| --- | ---: | ---: |
+| Mathlib | −4240.045 ± 6.880 | +18166.278 ± 4.678 |
+| CSLib | −1084.823 ± 1.002 | +5255.805 ± 0.322 |
+| Std | −121.705 ± 0.181 | +480.631 ± 0.214 |
+| Cedar | −94.649 ± 0.233 | +593.080 ± 0.355 |
+| Arena Euler | −833.391 ± 0.379 | +3039.258 ± 0.251 |
+| Reachability | +0.780 ± 0.042 | +16.093 ± 0.063 |
+| GF3 | +0.072 ± 1.413 | −0.174 ± 0.835 |
+| Applied projection | +0.012 ± 0.013 | +0.004 ± 0.001 |
+| Invalid argument | +0.016 ± 0.005 | +0.010 ± 0.010 |
+| Invalid projection | +0.014 ± 0.008 | +0.006 ± 0.009 |
+| Remaining exports | −113.668 ± 0.077 | +802.721 ± 0.352 |
+
+### What kept the cores busy?
+
+In one [Proofiler run](evidence/spine-trace.csv), the four physical
+cores provided 139.05, 140.26, 136.21 and 140.63 CPU-seconds across
+their paired hardware threads. The checker lacked runnable work for
+26.42–26.46 CPU-seconds. These bounds reflect censored thread exits
+in a single trace. They are separate from statistical intervals.
+
+Mathlib launched its proof team 38.75 seconds into the run. The reader
+had used 30.41 CPU-seconds and spent 8.33 seconds runnable. The eight
+workers used 29.81–31.79 CPU-seconds each. About 20.55 CPU-seconds
+of the shortage of runnable work came before launch. Even without
+scheduling delays, the reader and longest worker alone needed
+62.21 seconds of service in sequence. [Mathlib finished last](evidence/spine-finish.csv).
+
+Of 4,675 sampled last-level cache load misses in Mathlib's workers,
+[1,947 landed in `eval_new`](evidence/spine-pebs.csv), including its
+inlined callees. The [most frequent locations](evidence/spine-instructions.csv)
+included full-key comparisons against the context table. The sample
+share describes where loads missed. It cannot establish the time a
+different table would save.
+
+</details>
+
+## Earlier lambda comparison
+
 **All 278 fresh Arena checks took 75.01 ± 3.22 seconds on eight logical Intel CPUs.**
 The checker saved **2.7592 ± 0.0021 billion user instructions**
 (0.2809 ± 0.0002%). The paired change in elapsed time was +0.29 ± 6.41
 seconds. The timing and resident memory differences remain uncertain.
 
-## How far are we from ten seconds?
+### Intel measurements after deferring lambda types
 
 At this processing rate, 80 CPU-seconds would cover
 140.09 ± 4.66 billion user instructions. The suite used
