@@ -912,7 +912,8 @@ These Arena totals come from one trace. Recheck the gap on a second execution be
 
 The [overview](../../README.md#zen-3-benchmarks) counts completed checks
 out of those tested. Arena counts matching verdicts, including expected
-rejections. Most rows use the [latest paired results](PERFORMANCE-TARGET.md#do-these-changes-transfer-to-zen-3)
+rejections. Arena and Navier–Stokes use `c80b292`. The other project
+suites use the [paired results](PERFORMANCE-TARGET.md#do-these-changes-transfer-to-zen-3)
 on `8b77ab3`. OpenAI math keeps the [broader set](#paired-branch-measurements)
 on `2da6d19` while source checks continue. Other Lean projects combines
 the two short GRH proofs and Fermat's Last Theorem. Both revisions
@@ -926,13 +927,37 @@ The original revision could not complete the same set of proofs.
 The table below keeps its earlier OpenAI comparison on common successes.
 Main GRH retains its previous result on `17db52a`.
 
+<details>
+<summary>Does a larger proof team help on Zen 3?</summary>
+
+[Four balanced blocks](evidence/zen3-worker-scaling.csv) compared
+`c151a79` and `c80b292` with both automatic teams and a cap of eight
+workers per proof. The host always had 24 logical CPUs, two normal
+and 22 idle-priority file slots. Several files can run at once.
+Each run checked all 278 exports. The table below uses automatic teams.
+
+| Paired change, mean ± 95% interval | Elapsed (s) | Instructions (billions) | CPU service (s) | Peak RAM (GiB) |
+| --- | ---: | ---: | ---: | ---: |
+| New code, automatic | −0.08 ± 0.28 | −7.87 ± 0.80 | −2.2 ± 6.2 | −0.26 ± 0.61 |
+| New code, eight per proof | −0.37 ± 0.52 | −8.54 ± 0.45 | −3.7 ± 5.7 | −0.18 ± 0.30 |
+| Eight to automatic on `c80b292` | −1.74 ± 0.30 | +37.02 ± 1.13 | +107.0 ± 6.6 | +2.57 ± 0.40 |
+
+Automatic teams finished sooner and averaged 13.63 ± 0.12 busy logical
+CPUs across all checkers, up from 8.76 ± 0.07. Mathlib alone accounted
+for 57.5 ± 5.4 extra CPU-seconds. These are process CPU totals and cannot
+separate duplicate work, memory stalls and synchronization. Four
+additional Navier–Stokes pairs with automatic teams saved 0.64 ± 0.27
+billion instructions. The time change was −0.02 ± 0.39 s.
+
+</details>
+
 <!-- zen3:start -->
 Ryzen 9 5900X · Windows · PGO + fat LTO · Percent change from `1f97d53` in parentheses
 
 | Workload | Wall time (s) | Instructions (T) | Peak RAM (GiB) | Median RAM (GiB) |
 | --- | ---: | ---: | ---: | ---: |
-| Arena | **27.6** (−91%) | 1.279 (−65%) | 7.92 (+207%) | 2.87 (+95%) |
-| Navier–Stokes | **24.1** (−93%) | 0.729 (−67%) | 8.94 (+269%) | 2.33 (+76%) |
+| Arena | **25.1** (−92%) | 1.200 (−67%) | 8.39 (+225%) | 3.03 (+106%) |
+| Navier–Stokes | **22.4** (−93%) | 0.679 (−69%) | 8.64 (+257%) | 2.42 (+83%) |
 | GRH | **1869.4** | 27.827 | 60.66 | 21.13 |
 | [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) | **527.9** (−85%) | 0.074 (−49%) | 2.41 (+617%) | 0.42 (+233%) |
 
@@ -943,8 +968,8 @@ Both builds tested 186 of 456 OpenAI exports. For the 179 both accepted, time is
 
 | Workload | Build | Result | Runs | Wall time (s) | Instructions (T) | Peak RAM (GiB) | Median RAM (GiB) |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| Arena | `8b77ab3` | 278/278 | 4 | 27.6 ± 0.1 | 1.279 ± <0.001 | 7.92 ± 0.20 | 2.87 ± 0.07 |
-| Navier–Stokes | `8b77ab3` | accept | 4 | 24.1 ± 0.1 | 0.729 ± <0.001 | 8.94 ± 0.14 | 2.33 ± 0.01 |
+| Arena | `c80b292` | 278/278 | 4 | 25.1 ± 0.2 | 1.200 ± 0.001 | 8.39 ± 0.29 | 3.03 ± 0.15 |
+| Navier–Stokes | `c80b292` | accept | 4 | 22.4 ± 0.4 | 0.679 ± <0.001 | 8.64 ± 0.05 | 2.42 ± 0.04 |
 | GRH | `17db52a` | accept | 1 | 1869.4 | 27.827 | 60.66 | 21.13 |
 | [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) | `0d6f6db` | 179/186 accepted by both | 1 | 527.9 | 0.074 | 2.41 | 0.42 |
 
