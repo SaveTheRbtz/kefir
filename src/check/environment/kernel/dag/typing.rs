@@ -183,6 +183,7 @@ impl Dag<'_, '_, '_, '_> {
         if self.uncertain && !self.finishing {
             self.finishing = true;
             drop(std::mem::take(&mut self.misses));
+            drop(std::mem::take(&mut self.projection_prefix));
             self.k.b.release(std::mem::take(&mut self.scratch_bytes))?;
             let r = self.equal(actual, expected, Compared::Types);
             self.finishing = false;
@@ -440,28 +441,67 @@ impl Dag<'_, '_, '_, '_> {
         if index >= rule.num_fields {
             return no();
         }
-        let ctor = rule.constructor;
-        self.k
-            .steps_by(1 + u64::from(args.len) + u64::from(index))?;
+        // A resume point proves the prefix *before* the stored field.
+        // Every earlier domain must be a proof when eliminating from Prop.
+        // Never resume a verified elimination from a known-only one.
         let from_prop = VERIFY && self.known_prop_sort(record)?;
-        let cci = self.k.const_info(ctor)?;
-        let cli = self.k.rebind_instance(cci, li)?;
-        let mut ty = self.signature_type(cci, cli)?;
-        for i in 0..args.len {
-            let (_, range) = self.function_type(ty)?;
-            ty = self.open_codomain(range, self.arg(args, i))?;
-        }
-        for j in 0..=index {
+        let key = (x, record | if VERIFY { TYPED_BIT } else { 0 });
+        let previous = if index > 0 {
+            self.projection_prefix
+                .get(&key)
+                .copied()
+                .filter(|(j, _)| *j < index)
+        } else {
+            None
+        };
+        cache_event!(DagFieldRange, lookup(previous.is_some()));
+        let (start, mut ty) = match previous {
+            Some((j, ty)) => {
+                // Lower ordinals already have their own field judgments.
+                debug_assert!(j < index);
+                self.k.steps_by(1 + u64::from(index - j))?;
+                (j, ty)
+            }
+            None => {
+                self.k
+                    .steps_by(1 + u64::from(args.len) + u64::from(index))?;
+                let cci = self.k.const_info(rule.constructor)?;
+                let cli = self.k.rebind_instance(cci, li)?;
+                let mut ty = self.signature_type(cci, cli)?;
+                for i in 0..args.len {
+                    let (_, range) = self.function_type(ty)?;
+                    ty = self.open_codomain(range, self.arg(args, i))?;
+                }
+                (0, ty)
+            }
+        };
+        for j in start..=index {
             let (domain, range) = self.function_type(ty)?;
-            // Require every preceding projection we instantiate, and the
-            // requested one, to be a proof when eliminating from Prop.
             if from_prop && !self.known_prop_sort(domain)? {
                 return no();
             }
             if j == index {
+                if index < rule.num_fields - 1 {
+                    map_put(
+                        self.k.b,
+                        &mut self.scratch_bytes,
+                        &mut self.projection_prefix,
+                        key,
+                        (index, ty),
+                    )?;
+                }
                 return Ok(domain);
             }
             let field = self.mk(Node::Proj(sci, j, x))?;
+            // This earlier domain is already a completed projection judgment.
+            // Keep known-only premises separate from checked originals.
+            if VERIFY {
+                if self.info(field).ty() == NONE {
+                    self.info_mut(field).verify(domain);
+                }
+            } else {
+                self.info_mut(field).remember(domain);
+            }
             ty = self.open_codomain(range, field)?;
         }
         no()
@@ -743,5 +783,44 @@ fn only_incomplete_search_can_retry_a_missed_type_equation() {
         assert!(!d.finishing);
         drop(std::mem::take(&mut d.misses));
         d.k.b.release(std::mem::take(&mut d.scratch_bytes)).unwrap();
+    });
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+#[test]
+fn projection_prefixes_respect_subject_and_verification() {
+    use crate::check::environment::validation::stream::with_theorem_fixture;
+    let fixture = include_str!("../../../../../tests/recursor_fields.ndjson");
+    with_theorem_fixture(fixture, |env, _, scope, decoder, b| {
+        let (names, source, exprs) = decoder.syntax();
+        let parcel = exprs.resolve_slot(83, b).unwrap();
+        let universes = source.original_scope();
+        let mut levels = Levels::worker();
+        levels
+            .advance_original(scope.level_end, source, Some(&universes))
+            .unwrap();
+        levels.start_graph().unwrap();
+        let mut lane = Lane::default();
+        let mut k = Kernel::new_in(env, names, exprs, &mut levels, b, scope, &mut lane);
+        k.init().unwrap();
+        let mut d = Dag::new(&mut k);
+        let ty = d.eval(parcel, 0, NONE).unwrap();
+        let Node::Const(ci, _) = d.node(ty) else {
+            panic!()
+        };
+        let [x, y] = [(); 2].map(|_| d.fresh(ty).unwrap());
+        let [[x0, x1], [y0, y1]] =
+            [x, y].map(|t| [0, 1].map(|i| d.mk(Node::Proj(ci, i, t)).unwrap()));
+        let switch = d.known(x0).unwrap();
+        assert_eq!(d.info(x0).ty(), NONE);
+        assert_eq!(d.infer(y0).unwrap(), switch);
+        assert!(d.projection_prefix.contains_key(&(y, ty | TYPED_BIT)));
+        assert!(!d.projection_prefix.contains_key(&(x, ty | TYPED_BIT)));
+        assert_eq!(d.known(x1).unwrap(), switch);
+        assert_eq!(d.info(x0).ty(), NONE);
+        assert_eq!(d.infer(x1).unwrap(), switch);
+        assert_eq!(d.info(x0).ty(), switch);
+        assert_eq!(d.infer(y1).unwrap(), switch);
+        assert_eq!(d.k.depth, 0);
     });
 }

@@ -293,6 +293,9 @@ struct Dag<'k, 'e, 'w, 'r> {
     next_local: u32,
     conflict_work: u64,
     display: Display,
+    // Per subject and instantiated record (including verification mode),
+    // keep the last field index and the constructor Pi at that field.
+    projection_prefix: Map<(Id, Id), (u32, Id)>,
     // An unfinished congruence can justify one more attempt at the
     // equation that would otherwise restart an entire declaration.
     uncertain: bool,
@@ -329,6 +332,7 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
             next_local: 0,
             conflict_work: 0,
             display: Display::default(),
+            projection_prefix: Map::default(),
             uncertain: false,
             finishing: false,
 
@@ -355,6 +359,7 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
 
     fn finish(&mut self, mut result: R<()>, depth: u32) -> R<bool> {
         drop(std::mem::take(&mut self.misses));
+        drop(std::mem::take(&mut self.projection_prefix));
         self.k.b.release(std::mem::take(&mut self.scratch_bytes))?;
         if self.k.depth != depth {
             result = Err(ResourceError::Invariant.into());

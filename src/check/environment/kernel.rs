@@ -2232,6 +2232,7 @@ crate::resource::charged::charged! {
     ((u8, u32, u32), LevelId) => 16,
     ((u32, u32), LevelId) => 12,
     ((u64, [u32; 16]), u32) => 80,
+    ((u32, u32), (u32, u32)) => 16,
     ((u32, u32), u32) => 12,
     ((u32, u32, u32), (u32, bool)) => 20,
     ((u32, u32, u32), Inferred) => 12 + 4 * INFERENCE_WORDS,

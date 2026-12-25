@@ -47,6 +47,7 @@ caches! {
     ReplayOutcome => "ordinary_replay_completed", Probes;
     ReplayTime => "ordinary_after_independent_ns", Probes;
     DagSources => "independent_sources", Probes;
+    DagFieldRange => "field_ranges", Probes;
     DagAbsent => "independent_absent", Probes;
     DagFailureHint => "independent_failure_hint", Probes;
     DagInlinePair => "independent_inline_pairs", Probes;
