@@ -257,6 +257,46 @@ fn independent_conversions_do_not_complete_a_stuck_recursor() {
 }
 
 #[test]
+fn unfolding_cases_preserves_the_first_comparable_head() {
+    // Continue the indexed Q example above, just before defining f.
+    // Here A (row 37) eliminates h and B (row 39) eliminates mk p.
+    // Two regular definitions of equal priority expose either
+    //   (1) a recursor returning A on mk p, compared with B, or
+    //   (2) B compared with A.
+    // In (1) the different minors force reduction, leaving A vs P
+    // stuck. In (2) the recursors match by proof irrelevance. Selecting
+    // the branch of f while unfolding reverses both outcomes.
+    let (prefix, _) = include_str!("conversion_order.ndjson")
+        .split_once(r#"{"ie":37,"#)
+        .unwrap();
+    const WRAPPERS: &str = r#"{"ie":37,"app":{"fn":36,"arg":29}}
+{"ie":38,"app":{"fn":13,"arg":2}}
+{"ie":39,"app":{"fn":36,"arg":38}}
+{"ie":40,"lam":{"binderInfo":"default","body":37,"name":0,"type":1}}
+{"ie":41,"app":{"fn":34,"arg":40}}
+{"ie":42,"app":{"fn":41,"arg":1}}
+{"ie":43,"app":{"fn":HEAD,"arg":7}}
+{"ie":44,"lam":{"binderInfo":"default","body":43,"name":0,"type":5}}
+{"ie":45,"forallE":{"binderInfo":"default","body":0,"name":0,"type":5}}
+{"def":{"all":[8],"hints":{"regular":1},"levelParams":[],"name":8,"safety":"safe","type":45,"value":44}}
+{"ie":46,"const":{"name":8,"us":[]}}
+{"ie":47,"app":{"fn":46,"arg":38}}
+{"def":{"all":[9],"hints":{"regular":1},"levelParams":[],"name":9,"safety":"safe","type":0,"value":RHS}}
+{"ie":48,"const":{"name":9,"us":[]}}
+{"axiom":{"isUnsafe":false,"levelParams":[],"name":10,"type":47}}
+{"ie":49,"const":{"name":10,"us":[]}}
+{"thm":{"all":[11],"levelParams":[],"name":11,"type":48,"value":49}}
+"#;
+    for (head, rhs, expected) in [
+        ("42", "39", Outcome::Decline),
+        ("36", "37", Outcome::Accept),
+    ] {
+        let body = WRAPPERS.replace("HEAD", head).replace("RHS", rhs);
+        assert_eq!(outcome(&format!("{prefix}{body}")), expected, "head {head}");
+    }
+}
+
+#[test]
 fn matching_projected_fields_can_share_their_computation() {
     use std::fmt::Write as _;
 
