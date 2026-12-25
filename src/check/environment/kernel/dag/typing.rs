@@ -146,13 +146,34 @@ impl Dag<'_, '_, '_, '_> {
         self.derive::<true>(t, expected).map(|_| ())
     }
 
-    /// Return the intrinsic type even in checking mode. Expected types never
-    /// populate the type memo. The verified path ignores every known-only hit.
+    // Only a successful check against an expectation can return
+    // CHECKED_LAMBDA. check discards the result and Let resolves it
+    // before recording its own type. Neither the expectation nor the
+    // marker may serve as an intrinsic type.
+    #[inline]
+    fn checked_lambda_type(&mut self, t: Id) -> R<Id> {
+        let Node::Lam(domain, scope) = self.node(t) else {
+            return no();
+        };
+        let ty = self.mk(Node::Fun(domain, scope))?;
+        self.info_mut(t).verify(ty);
+        Ok(ty)
+    }
+
+    /// A verified lambda can postpone its intrinsic type until the
+    /// next query. No expected type ever populates the type memo.
+    /// The verified path ignores every known-only hit.
     #[inline]
     fn derive<const VERIFY: bool>(&mut self, t: Id, expected: Id) -> R<Id> {
         debug_assert!(VERIFY || expected == NONE);
         let info = self.info(t);
-        let ty = if VERIFY { info.ty() } else { info.known() };
+        let ty = if info.inferred == CHECKED_LAMBDA {
+            self.checked_lambda_type(t)?
+        } else if VERIFY {
+            info.ty()
+        } else {
+            info.known()
+        };
         if ty != NONE {
             if VERIFY && expected != NONE && ty != expected {
                 self.require_type_equal(ty, expected)?;
@@ -194,6 +215,8 @@ impl Dag<'_, '_, '_, '_> {
         no()
     }
 
+    // A memo hit should not set up the stack frame of the recursive checker.
+    #[inline(never)]
     fn derive_miss<const VERIFY: bool>(&mut self, t: Id, expected: Id) -> R<Id> {
         self.k.b.observe(crate::resource::Event::Inferences, 1);
         let ty = match self.node(t) {
@@ -232,9 +255,13 @@ impl Dag<'_, '_, '_, '_> {
                         let codomain = self.open_codomain(range, x)?;
                         let body = self.body(scope, x)?;
                         self.check(body, codomain)?;
-                        // The common fresh variable proves the whole binder
-                        // comparison. Keep the lambda's own type for reuse.
-                        return self.mk(Node::Fun(domain, scope));
+                        // A comparison can be the last use. Preserve
+                        // any previously established intrinsic identity.
+                        return if self.info(t).inferred == NONE {
+                            Ok(CHECKED_LAMBDA)
+                        } else {
+                            self.mk(Node::Fun(domain, scope))
+                        };
                     }
                     let x = self.fresh(domain)?;
                     let body = self.body(scope, x)?;
@@ -286,7 +313,12 @@ impl Dag<'_, '_, '_, '_> {
                     self.push(self.outer(scope.env), x)?
                 };
                 let body = self.eval(scope.body, env, scope.li)?;
-                return self.derive::<VERIFY>(body, expected);
+                let ty = self.derive::<VERIFY>(body, expected)?;
+                return if ty == CHECKED_LAMBDA {
+                    self.checked_lambda_type(body)
+                } else {
+                    Ok(ty)
+                };
             }
             Node::Proj(sci, index, x) => self.projected_type::<VERIFY>(sci, index, x)?,
         };
@@ -581,6 +613,13 @@ fn original_judgments_require_every_operand_even_with_cached_results() {
     let annotated = push(Let(n, alias, var, var, false));
     let original = push(Lambda(n, alias, var, Explicit));
     let invocation = push(App(original, var));
+    let prop_id = push(Lambda(n, prop, var, Explicit));
+    let const_prop = push(Lambda(n, prop, prop, Explicit));
+    let prop_arrow = push(Pi(n, prop, prop, Explicit));
+    let dependent = push(Pi(n, prop, var, Explicit));
+    let returning_type = push(Pi(n, prop, ty, Explicit));
+    let return_outer = push(Lambda(n, var, prev, Explicit));
+    let let_lambda = push(Let(n, ty, prop, return_outer, false));
     let scope = super::super::Scope {
         formation: None,
         parameters: &[],
@@ -638,6 +677,53 @@ fn original_judgments_require_every_operand_even_with_cached_results() {
     assert_eq!(d.info(lam).ty(), intrinsic);
     assert_ne!(intrinsic, pi);
     assert!(matches!(d.node(intrinsic), Node::Fun(..)));
+
+    // Check before asking for the intrinsic type. The previous judgment
+    // (p : Prop) → Prop cannot also certify (p : Prop) → p.
+    let identity = d.eval(prop_id, 0, NONE).unwrap();
+    let plain = d.eval(prop_arrow, 0, NONE).unwrap();
+    let different = d.eval(dependent, 0, NONE).unwrap();
+    d.infer(plain).unwrap();
+    d.infer(different).unwrap();
+    d.check(identity, plain).unwrap();
+    assert_eq!(d.info(identity).inferred, CHECKED_LAMBDA);
+    assert_eq!(d.info(identity).ty(), NONE);
+    assert_eq!(d.info(identity).known(), NONE);
+    assert!(d.finish(Ok(()), 0).unwrap());
+    d.resume().unwrap();
+    assert!(matches!(
+        d.check(identity, different),
+        Err(KErr::Unsupported)
+    ));
+    let own = d.known(identity).unwrap();
+    assert!(matches!(d.node(own), Node::Fun(..)));
+    assert_eq!(d.infer(identity).unwrap(), own);
+    d.check(identity, plain).unwrap();
+
+    // let A : Type := Prop; fun _ : A => A. Inference through the let
+    // must recover a usable function type with the outer A still captured.
+    let value = d.eval(let_lambda, 0, NONE).unwrap();
+    let expected = d.eval(returning_type, 0, NONE).unwrap();
+    d.infer(expected).unwrap();
+    // Creating the delayed type of an already checked lambda should
+    // need no more inference depth than reading an ordinary memo.
+    let constant = d.eval(const_prop, 0, NONE).unwrap();
+    d.check(constant, expected).unwrap();
+    assert_eq!(d.info(constant).inferred, CHECKED_LAMBDA);
+    d.k.depth = MAX_DEPTH;
+    let forced = d.infer(constant).unwrap();
+    assert_eq!(d.k.depth, MAX_DEPTH);
+    d.k.depth = 0;
+    assert!(matches!(d.node(forced), Node::Fun(..)));
+    assert_eq!(d.info(constant).ty(), forced);
+    d.check(value, expected).unwrap();
+    let own = d.infer(value).unwrap();
+    assert!(matches!(d.node(own), Node::Fun(..)));
+    assert!(matches!(d.check(value, plain), Err(KErr::Unsupported)));
+    let arg = d.fresh(p).unwrap();
+    let app = d.apps(value, &[arg]).unwrap();
+    assert_eq!(d.infer(app).unwrap(), d.infer(p).unwrap());
+    d.next_local = mark;
 
     // The same dependent telescope is consumed either from two literal
     // Pis or from a synthetic function type, including the second domain.

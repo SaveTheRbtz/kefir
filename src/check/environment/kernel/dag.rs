@@ -75,6 +75,9 @@ struct Info {
 }
 
 const TYPED_BIT: u32 = 1 << 31;
+// publish() reserves this value. It marks a lambda whose domain
+// and body are verified but whose synthetic Pi was never demanded.
+const CHECKED_LAMBDA: Id = TYPED_BIT - 1;
 impl Info {
     // A definition or Pi can carry a substitution program until it has a WHNF.
     // No program offset can be read as a term or an equation.
@@ -89,7 +92,7 @@ impl Info {
 
     #[inline]
     fn ty(self) -> Id {
-        if self.inferred < TYPED_BIT {
+        if self.inferred < CHECKED_LAMBDA {
             self.inferred
         } else {
             NONE
@@ -97,11 +100,8 @@ impl Info {
     }
     #[inline]
     fn known(self) -> Id {
-        if self.inferred == NONE {
-            NONE
-        } else {
-            self.inferred & !TYPED_BIT
-        }
+        let t = self.inferred & !TYPED_BIT;
+        if t < CHECKED_LAMBDA { t } else { NONE }
     }
     #[inline]
     fn remember(&mut self, ty: Id) {
@@ -112,7 +112,7 @@ impl Info {
     }
     #[inline]
     fn verify(&mut self, ty: Id) {
-        debug_assert!(ty < TYPED_BIT - 1);
+        debug_assert!(ty <= CHECKED_LAMBDA);
         self.inferred = ty;
     }
 
