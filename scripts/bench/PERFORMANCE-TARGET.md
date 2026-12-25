@@ -1,11 +1,153 @@
 # What would get Intel Arena under ten seconds?
 
+**All 278 fresh Arena checks took 79.27 ± 11.41 seconds on eight logical Intel CPUs.**
+From `7af2c9f` to `dddace9`, the SIMD reader, cache promotion and signature
+prefix together saved **7.917 billion user instructions** (95% interval
+7.908–7.926 billion, or 0.8143–0.8162%). The timing and peak RSS changes
+remain uncertain.
+
+The table below isolates the signature change from `541f507` to `dddace9`.
+It saved 1.2299 ± 0.0067 billion instructions. The paired change in elapsed
+time was −0.38 ± 12.94 seconds.
+
+## How far are we from ten seconds?
+
+At this processing rate, 80 CPU-seconds would cover
+135.03 ± 8.76 billion user instructions. The suite used
+963.1736 ± 0.0040 billion. At full utilization the required reduction
+would be 85.98 ± 0.91% if the processing rate stayed the same.
+Precomputation must be independent of the checked libraries.
+
+| All 278, Intel Linux | Before | After | Paired change |
+| --- | ---: | ---: | ---: |
+| User instructions (billions) | 964.4035 ± 0.0038 | 963.1736 ± 0.0040 | −1.2299 ± 0.0067 |
+| Elapsed (s) | 79.65 ± 7.43 | 79.27 ± 11.41 | −0.38 ± 12.94 |
+| Child CPU (s) | 561.90 ± 14.12 | 570.90 ± 37.17 | +9.01 ± 48.99 |
+| User cycles (billions) | 1152.19 ± 23.49 | 1149.76 ± 24.02 | −2.43 ± 8.22 |
+| Peak RSS (GiB) | 5.897 ± 0.680 | 5.585 ± 0.892 | −0.312 ± 1.539 |
+| Median RSS (GiB) | 3.656 ± 0.143 | 3.596 ± 0.112 | −0.060 ± 0.224 |
+| Mathlib instructions (billions) | 472.8713 ± 0.0034 | 472.3744 ± 0.0039 | −0.4969 ± 0.0064 |
+| Other host work (CPU-s) | 53.6 ± 72.8 | 40.1 ± 59.2 | −13.5 ± 56.2 |
+
+## What if a function takes more arguments than its signature shows?
+
+For `f : (A : Prop) → A`, the call `f (P → Q) x` supplies two
+arguments. Only the first binder appears literally in the signature.
+After checking `P → Q` against `Prop`, the [compiled prefix](../../src/check/environment/kernel/dag/program.rs)
+returns `P → Q`. The [ordinary argument loop](../../src/check/environment/kernel/dag/typing.rs)
+then checks `x` against `P`. The caller’s expectation concerns the
+final result `Q`. Applying it to the intermediate result would be wrong.
+
+The [regression test](../../src/check/environment/kernel/dag/program/tests.rs)
+changes the input and output types between calls, reuses the graph
+and gives the last argument a wrong type. Even after a conversion
+query obtained the provisional result, verification must still
+reject that argument.
+
+[Three blocks](evidence/arity-blocks.csv) ran ABC, BCA and CAB.
+Each build used native O3, independent synthetic PGO, fat LTO,
+tuned mimalloc and automatic teams. Each run checked all 278 pinned
+3.1 exports from scratch and matched 162 accepts and 116 rejects.
+The binaries also agreed on 2,150 generated controls. ± gives 95%
+Student intervals across blocks or paired changes for these builds.
+[Standalone Std](evidence/arity-std.csv) used the same rotations.
+
+Both experiments started at `541f507` (A). B is `dddace9`.
+C compiled a signature for a call with too few arguments and tried to
+extend the program once a longer call appeared. The [Std pilots](evidence/grammar-pilots.csv)
+favored both variants. Under the release settings C used more
+instructions on Std and across Arena. We kept B.
+
+| Change from A | Std (M) | Mathlib (B) | All 278 (B) | Elapsed (s) | Peak RSS (GiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| B · Check the remaining arguments | −66.55 ± 0.26 | −0.4969 ± 0.0064 | −1.2299 ± 0.0067 | −0.38 ± 12.94 | −0.312 ± 1.539 |
+| C · Compile partial calls | +2.07 ± 0.09 | +0.0645 ± 0.0019 | +0.1989 ± 0.0015 | −2.70 ± 7.15 | −0.366 ± 0.752 |
+
+Std counts millions of user instructions. Mathlib and the full
+suite count billions.
+Mathlib finished last every time. Its clock at six billion instructions
+per second changed by −0.0828 ± 0.0011 virtual seconds with B.
+
+<details>
+<summary>How did the results vary across inputs and runs?</summary>
+
+The [per-export counts](evidence/arity-exports.csv) give these
+paired changes from A in millions of user instructions.
+
+| Export | B | C |
+| --- | ---: | ---: |
+| Mathlib | −496.871 ± 6.373 | +64.493 ± 1.864 |
+| CSLib | −213.186 ± 1.045 | +44.163 ± 1.067 |
+| Arena Euler | −171.740 ± 0.591 | +59.423 ± 0.670 |
+| Cedar | −144.836 ± 0.452 | +6.743 ± 0.397 |
+| Reachability | −2.731 ± 0.003 | +0.384 ± 0.055 |
+| GF3 | −0.130 ± 0.014 | +0.026 ± 0.055 |
+| Applied projection | −0.018 ± 0.011 | −0.002 ± 0.006 |
+| Bad argument | −0.019 ± 0.013 | −0.002 ± 0.006 |
+| Bad projection | −0.020 ± 0.020 | −0.006 ± 0.009 |
+| Unfold once | −1.065 ± 0.001 | −0.379 ± 0.008 |
+| Unfold once, invalid | −1.058 ± 0.015 | +8.025 ± 0.021 |
+| Conditional, invalid | −9.127 ± 0.002 | −8.484 ± 0.007 |
+| Unroll versus evaluate | +0.007 ± 0.003 | +0.012 ± 0.004 |
+
+For B the managed peak fell on eight exports and rose on five. Changes
+included −14.30 MiB on CSLib, −7.03 MiB on Cedar and
++0.83 MiB on Mathlib. Work charges increased on eight exports and
+decreased on 30. Each build reproduced its own accounting exactly.
+
+The combined figure at the top compares two separate series, with
+three runs at each endpoint. We used A in the [reader and cache
+experiment](evidence/grammar-blocks.csv) and B in the [signature
+experiment](evidence/arity-blocks.csv). The intermediate build was
+identical in both. We took the extremes of the difference and ratio
+over two 97.5% Student intervals for the means. Bonferroni gives at
+least 95% joint coverage under the Student assumptions. This estimate
+excludes variation between builds and systematic changes in host load.
+
+Intel was shared. An archive scan overlapped the first run of A.
+Keeping that run preserves the rotation. As a sensitivity check,
+using only the last two blocks gives −1.2289 ± 0.0260 billion instructions
+and +0.67 ± 62.08 seconds for B relative to A.
+
+</details>
+
+<details>
+<summary>Did the workers finish together?</summary>
+
+In one [Proofiler trace](evidence/arity-trace.csv) of the optimized
+signature prefix build, Mathlib launched its team at 38.58 seconds. Before
+launch the reader ran for 30.14 seconds and spent 8.44 seconds ready
+to run. Worker CPU time ranged from 29.23 to 31.29 seconds. The
+busiest worker used 1.04 seconds more than the mean.
+[Mathlib finished last](evidence/arity-finish.csv).
+
+The four physical cores delivered 135.67, 136.50, 135.98 and 137.82
+CPU-seconds across their hardware threads. The suite lacked runnable
+work for 28.35 CPU-seconds. About 22.3 of those CPU-seconds
+came before Mathlib launched its team. These figures are from
+one complete recording. We discarded a previous recording when a
+process changed CPUs without a recorded switch. Neither trace
+contributes to the benchmark averages.
+
+Of 4,606 [last-level load miss samples](evidence/arity-pebs.csv)
+in Mathlib workers, 1,981 landed in `eval_new` or its inlined callees.
+Across the suite, the [sampled instructions](evidence/arity-instructions.csv)
+again include the 16-byte context probe. The branch after the key
+comparison had 411 samples and a comparison in the other version
+of `eval_new` had 260. The vector comparison in `flat_call` had
+272 samples. These counts locate memory accesses. They do not
+measure the time saved by removing a lookup.
+
+</details>
+
+## What did the reader and cache changes save?
+
 **All 278 fresh Arena checks took 78.69 ± 16.22 seconds on eight logical Intel CPUs.**
 The checker saved **6.6868 ± 0.0064 billion user instructions**
 (0.6886 ± 0.0007%). The paired change in elapsed time was +0.75 ± 5.33 seconds.
 The effects on wall time and peak RSS remain uncertain.
 
-## How far are we from ten seconds?
+### Intel measurements before the signature prefix change
 
 At this processing rate, 80 CPU-seconds would cover
 137.01 ± 9.89 billion user instructions. The suite used
