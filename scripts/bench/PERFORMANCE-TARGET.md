@@ -1,11 +1,268 @@
 # What would get Intel Arena under ten seconds?
 
+**All 278 fresh Arena checks took 83.98 ± 16.40 seconds on eight logical Intel CPUs.**
+Across three experiments from `5b4eab4` to `cda1627`, the retained
+changes saved **6.601 ± 0.016 billion user instructions**
+on the suite and **3.185 ± 0.015 billion** on Mathlib.
+The table compares `818f6ee` with `cda1627` in the final experiment.
+The paired elapsed and peak RSS intervals include zero.
+
+## How far are we from ten seconds?
+
+At this processing rate, 80 CPU-seconds would cover
+132.69 ± 6.85 billion user instructions. The suite used
+947.3937 ± 0.0026 billion. At full utilization the required reduction
+would be 85.99 ± 0.72% if the processing rate stayed the same.
+Precomputation must be independent of the checked libraries.
+
+| All 278, Intel Linux | Before | After | Paired change |
+| --- | ---: | ---: | ---: |
+| User instructions (billions) | 951.8531 ± 0.0015 | 947.3937 ± 0.0026 | −4.4594 ± 0.0018 |
+| Elapsed (s) | 85.17 ± 25.49 | 83.98 ± 16.40 | −1.19 ± 9.10 |
+| Child CPU (s) | 568.48 ± 54.15 | 571.35 ± 29.13 | +2.86 ± 46.32 |
+| User cycles (billions) | 1157.92 ± 42.28 | 1151.93 ± 12.62 | −6.00 ± 32.39 |
+| Peak RSS (GiB) | 5.743 ± 0.531 | 5.910 ± 1.025 | +0.167 ± 0.493 |
+| Median RSS (GiB) | 3.739 ± 0.033 | 3.736 ± 0.174 | −0.003 ± 0.205 |
+| Mathlib instructions (billions) | 465.7238 ± 0.0017 | 463.9196 ± 0.0015 | −1.8042 ± 0.0013 |
+| Other host work (CPU-s) | 97.1 ± 156.4 | 80.5 ± 117.9 | −16.5 ± 49.9 |
+
+## What did the three comparisons measure?
+
+Starting at `5b4eab4`, each experiment used the preceding winner
+as its A build. B added one change and C added another on top of B.
+The second row of each pair below compares C against B. The cache
+build was `0aa5fef` and the reduction build was `818f6ee`.
+The direct reader was `795f029` and the new schedule was `cda1627`.
+
+The three blocks ran ABC, BCA and CAB.
+Each run launched a fresh checker for every pinned Arena 3.1 export
+and reproduced 162 accepts and 116 rejections. The Intel releases
+used native O3, fat LTO, tuned mimalloc, automatic workers and
+library-independent synthetic PGO. ± denotes a 95% Student interval
+over the three runs or within-block differences. M and B mean
+millions and billions of retired user instructions.
+
+| Change | Std (M) | Mathlib (B) | All 278 (B) | Elapsed (s) | Peak RSS (GiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Defer the first exact lookup | −76.97 ± 0.06 | −1.0350 ± 0.0023 | −1.2998 ± 0.0050 | +0.17 ± 46.60 | +0.174 ± 0.768 |
+| Also reuse parser vectors (excluded) | +123.05 ± 0.11 | +1.2947 ± 0.0025 | +2.6891 ± 0.0036 | −8.08 ± 24.42 | −0.054 ± 0.252 |
+| Save the last uncached head | −50.80 ± 0.16 | −0.3456 ± 0.0046 | −0.8420 ± 0.0023 | −3.50 ± 10.68 | +0.123 ± 1.060 |
+| Also match domain types (excluded) | +125.82 ± 0.08 | +3.2326 ± 0.0024 | +5.4413 ± 0.0025 | +3.59 ± 18.58 | +0.207 ± 0.520 |
+| Read resident names directly | −250.68 ± 0.10 | −1.8063 ± 0.0045 | −4.1960 ± 0.0049 | −5.31 ± 15.12 | +0.164 ± 0.308 |
+| Group singleton consumers | −111.61 ± 0.09 | +0.0020 ± 0.0033 | −0.2634 ± 0.0034 | +4.12 ± 7.18 | +0.004 ± 0.666 |
+
+The [cache](evidence/guarded-blocks.csv), [reduction](evidence/expect-blocks.csv)
+and [reader](evidence/names-blocks.csv) suites each have a matching
+standalone Std comparison for the [cache](evidence/guarded-std.csv),
+[reduction](evidence/expect-std.csv) and [reader](evidence/names-std.csv).
+The cumulative instruction estimate sums the paired changes. The
+binaries at both boundaries were identical. Adding the three 98⅓%
+Student half-widths gives a conservative 95% interval without requiring
+independent batches. Host contention varied, so elapsed and RSS
+changes stay separate.
+
+## When does a protected application need an exact cache entry?
+
+A worker starts with a direct lookup. After too much work on collisions
+it consults a second, exact directory on a miss. In the
+[revised evaluator](../../src/check/environment/kernel/dag.rs) the first
+protected application in a bucket gets one chance to use only the
+direct table. The worker sets a bit before descending and publishes
+a value only after success. A collision or interruption leaves the bit
+set. Subsequent misses use the exact table. A bit never proves equality.
+
+The optional bitmap uses 32 KiB per graph. It holds one bit for each
+of the 262,144 possible direct slots, even while the table is small.
+It stays with the graph when ownership changes and cannot grow.
+When either budget is short, the existing exact lookup still works.
+
+| One counter run per build | Exact probes before | After | Extra source misses | Extra replays |
+| --- | ---: | ---: | ---: | ---: |
+| Std | 1,915,329 | 1,057,024 | +21,051 | +0 |
+| CSLib | 4,305,856 | 2,160,803 | +58,836 | +0 |
+| Mathlib | 21,685,772 | 12,916,963 | +22,964 | +0 |
+| Arena Euler | 9,019,556 | 7,315,380 | +147,805 | +0 |
+
+[Counter builds](evidence/guarded-counts.csv) reproduced the release
+work charges and managed peaks for these four inputs. Euler had the
+smallest reduction in probes and the most additional source misses.
+Its managed peak fell 71.88 MiB while Mathlib's rose 24.81 MiB.
+CSLib saved 27.15 MiB and Std saved 48.18 MiB. Across all exports,
+seven managed peaks fell and 36 rose. Work charges increased on 11. These are per-export
+managed capacities. They cannot be summed to obtain suite RSS.
+
+## Which intermediate reductions should a worker remember?
+
+In four [native O2 Std blocks](evidence/guarded-pilots.csv), recording
+the first successor saved 51.72 ± 0.24 million instructions. Remembering
+the last uncached head saved 76.60 ± 0.16 million. The checker already holds it at the
+end of the [reduction loop](../../src/check/environment/kernel/dag/reduce.rs).
+When the loop meets an existing answer, the last new head inherits
+that answer. At a terminal head the result can be the head itself.
+Interrupted walks publish neither result. Existing delta links and
+compiled programs retain their slots.
+
+We also tested a [domain match](evidence/expect-counts.csv) when a
+template application missed its source cache. The checker resolved
+the operands and compared their exact head and ordered IDs against
+the next verified argument type. An exact match avoided interning.
+Original arguments still required verification. The released build
+keeps the existing compiled match and omits this extension.
+
+| Single diagnostic run | Calls tried | Exact matches | All context lookups |
+| --- | ---: | ---: | ---: |
+| Std | 107,847 | 77,993 | 37,717,445 |
+| Cedar | 118,891 | 86,664 | 57,044,986 |
+| Reachability | 2,013 | 1,486 | 1,364,057 |
+| CSLib | 2,124,315 | 1,646,566 | 187,043,175 |
+
+On Std 72.32% of the calls matched. The number of matches was only
+0.21% of all context lookups. On CSLib those figures were 77.51% and
+0.88%. These ratios quantify reach. They do not isolate the cost of
+the new branch or changes in generated code. Every diagnostic reproduced
+the corresponding release work charge and managed peak.
+
+## How much can the reader and scheduler skip?
+
+The [reader](../../src/decode/primitive_decode/stream.rs) can pass a
+complete name component directly to the name store while its bytes
+are resident. It requires a terminating newline, spare record capacity,
+the next dense identifier and an earlier prefix. Both paths share
+[one parser](../../src/decode/primitive_decode/typed/fast.rs). Escaped
+strings, partial lines and sparse identifiers retain the full decoder.
+In 974 additional checks, the three releases agreed on the complete
+response apart from the build and specification identifiers.
+The cases included every split of two records at the 64 KiB read
+boundary, UTF-8 errors, truncated lines and invalid prefixes.
+
+The [scheduler](../../src/check/environment/frozen.rs) experiment
+only inspects body heads for jobs alone in a namespace bucket.
+An earlier job with exactly the requested name can lend its scheduling
+key to its consumer. Each job can walk at most the number of new
+expression rows plus one. The index reuses the existing histogram.
+Large inputs that already require the range plan keep it.
+
+Only eight exports changed work or managed capacity with the scheduler.
+Five used less charged work. Three used more, including both Magma
+string tests. Std and Cedar used 20.29 and 18.97 MiB more managed
+capacity, while Con-Leche saved 42.67 MiB. Mathlib, CSLib and
+Arena Euler retained the same charges and managed peaks.
+
+<details>
+<summary>Which proof families gained or lost?</summary>
+
+The [cache](evidence/guarded-exports.csv),
+[reduction](evidence/expect-exports.csv) and
+[reader and scheduler](evidence/names-exports.csv) comparisons show
+changes in **millions of user instructions**. The cache, reduction and reader columns compare B with A.
+The scheduler column compares C with B.
+
+| Input | Cache | Reduction | Reader | Scheduler |
+| --- | ---: | ---: | ---: | ---: |
+| Mathlib | −1034.953 ± 2.335 | −345.608 ± 4.633 | −1806.283 ± 4.455 | +2.041 ± 3.310 |
+| CSLib | −201.749 ± 1.600 | −162.987 ± 1.358 | −1007.755 ± 0.688 | +0.406 ± 0.091 |
+| Arena Euler | +147.794 ± 0.074 | −68.630 ± 0.300 | −278.053 ± 0.250 | +1.272 ± 0.306 |
+| Cedar | −111.919 ± 0.576 | −58.160 ± 0.286 | −450.188 ± 0.459 | −95.471 ± 0.484 |
+| Std | −76.867 ± 0.120 | −50.745 ± 0.338 | −250.693 ± 0.309 | −111.587 ± 0.170 |
+| Reachability | −2.416 ± 0.058 | −2.861 ± 0.053 | −13.381 ± 0.050 | −19.265 ± 0.089 |
+| Magma string pair | −0.396 ± 0.024 | −7.110 ± 0.010 | −8.706 ± 0.012 | +52.808 ± 0.029 |
+| Magma string | −0.490 ± 0.045 | −6.969 ± 0.066 | −8.726 ± 0.034 | +32.433 ± 0.073 |
+| GF3 | +0.000 ± 0.040 | +0.002 ± 0.006 | −1.211 ± 0.771 | +0.010 ± 0.028 |
+| Applied projection | −0.001 ± 0.001 | +0.001 ± 0.002 | −0.148 ± 0.002 | −0.000 ± 0.002 |
+| Invalid projection | −0.001 ± 0.009 | +0.012 ± 0.002 | −0.150 ± 0.003 | +0.001 ± 0.006 |
+| Invalid argument | +0.001 ± 0.006 | +0.011 ± 0.005 | −0.149 ± 0.004 | +0.001 ± 0.003 |
+
+</details>
+
+<details>
+<summary>What did the parser and evaluator controls show?</summary>
+
+The [release parser comparison](evidence/guarded-parser.csv) held all
+other code fixed. Arm A used the current parser with the deferred
+directory. B reused vectors from digit validation for conversion.
+Each pair read identical bytes with 1,048,576 generated records after
+the seed. The span gives the interval between bound-variable records.
+Across eight pairs B added 11.9879 ± 0.0008 user instructions per
+application on uninterrupted runs, 11.9217 ± 0.0008 with every twelfth
+record replaced, and 9.7669 ± 0.0020 on alternating records.
+
+[Native O2 pilots](evidence/guarded-pilots.csv) used four balanced
+blocks per comparison with the same unmodified reference. On Std,
+appending private binding frames in one reservation saved
+82.30 ± 0.13 million instructions and raised managed peak by 8.26 MiB.
+Interning each frame once saved 31.92 ± 0.14 million and cost 13.53 MiB.
+A compact name index saved 10.79 ± 0.10 million and 8 MiB. The
+parser saved 1.02 ± 0.17 million instructions here. Its direction
+reversed in the PGO build. These screens select experiments for
+the full suite. They cannot be added to the release results.
+
+</details>
+
+<details>
+<summary>Can the scheduler use a proof's dependencies without splitting families?</summary>
+
+In a [single native O2 binary on Std](evidence/guarded-pairs.csv),
+19,734 of 91,157 jobs were alone in a namespace bucket. For those jobs
+we followed the body through lambdas, lets and function positions.
+The walk visited 150,958 rows. Each job could inspect at most one
+more row than the number of newly available rows. An exact name match
+with an earlier job could change the scheduling key. The checking
+frontier and the order within each worker stayed fixed.
+
+| Policy vs original | Jobs regrouped | Instructions (M) | Elapsed (s) | Managed peak (MiB) |
+| --- | ---: | ---: | ---: | ---: |
+| Discover disjoint pairs | 0 | +17.53 ± 0.12 | −0.016 ± 0.191 | 0 |
+| Group disjoint pairs | 1,776 | −9.90 ± 0.13 | +0.032 ± 0.153 | −0.91 |
+| Follow producer chains | 8,506 | −135.77 ± 0.12 | +0.088 ± 0.435 | +21.21 |
+
+Changes are paired over four balanced blocks. Managed peaks were
+identical within each variant. The discovery control uses the same
+eligibility rule as the disjoint pairs. Following chains also allows
+multiple consumers per producer. A shared key encourages locality,
+but a heavy group may still span several lanes.
+
+</details>
+
+<details>
+<summary>Where did the suite lack runnable work?</summary>
+
+These are individual Proofiler traces of fresh checks, excluded from
+timings. Mathlib finished last in each trace. Reader and worker times
+count CPU service. Ready time measures how long the reader could run
+but lacked a CPU. The launch column uses time from the suite start.
+All times are seconds.
+
+| Trace | Launch | Reader CPU | Reader ready | Worker CPU range | Busiest above mean | Shortfall before launch | Total shortfall |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| [Cache](evidence/guarded-trace.csv) | 34.47 | 28.14 | 6.32 | 29.13–30.99 | 0.74 | 20.49 | 26.42 |
+| [Reduction](evidence/expect-trace.csv) | 46.47 | 33.36 | 13.11 | 31.50–33.44 | 0.86 | 18.48 | 30.40 |
+| [Reader and scheduler](evidence/names-trace.csv) | 40.81 | 30.89 | 9.92 | 29.62–31.29 | 0.64 | 23.67 | 35.27–35.28 |
+
+Shortfall sums the unused CPU-seconds when fewer than eight checker
+threads were running or ready. We swept the complete interval, including
+the edges before the first and after the last thread event. The bounds
+allow for unobserved thread exits. Other workloads varied between traces.
+
+| Trace | CPU-seconds by physical core, both threads | Worker load misses in `eval_new` | Details |
+| --- | --- | ---: | --- |
+| Cache | 135.6, 134.0, 133.8, 136.7 | [1,933 / 4,583](evidence/guarded-pebs.csv) | [Instructions](evidence/guarded-instructions.csv) · [Finish order](evidence/guarded-finish.csv) |
+| Reduction | 149.7, 139.7, 148.0, 157.6 | [2,088 / 4,946](evidence/expect-pebs.csv) | [Instructions](evidence/expect-instructions.csv) · [Finish order](evidence/expect-finish.csv) |
+| Reader and scheduler | 135.9, 146.4, 136.3, 142.2 | [1,937 / 4,569](evidence/names-pebs.csv) | [Instructions](evidence/names-instructions.csv) · [Finish order](evidence/names-finish.csv) |
+
+The last-level cache miss counts are samples from Mathlib workers,
+including callees inlined into the source evaluator. They identify
+sites for investigation. They do not assign elapsed time to a site.
+
+</details>
+
+## Earlier binder and universe measurements
+
 **All 278 fresh Arena checks took 83.25 ± 5.23 seconds on eight logical Intel CPUs.**
 Compared with `b88713c`, the checker saved **3.6644 ± 0.0017 billion user instructions**
 (0.3826 ± 0.0002%). The paired elapsed change was +1.16 ± 10.16 seconds.
 The effects on wall time and peak RSS remain uncertain.
 
-## How far are we from ten seconds?
+### Distance before changing the source cache
 
 At this processing rate, 80 CPU-seconds would cover
 134.17 ± 1.11 billion user instructions. The suite used
