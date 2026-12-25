@@ -125,8 +125,8 @@ impl<'r, 'd, R: Read, E: Copy> Stream<'r, 'd, R, E> {
     fn consume_dense_syntax(&mut self, b: &mut Budget) -> Result<(), Failure<E>> {
         loop {
             let window = self.framer.window();
-            let published = if let Some((take, app)) = self.decoder.dense_app(window) {
-                let (bytes, count) = self
+            let scalar = if let Some((take, app)) = self.decoder.dense_app(window) {
+                let run = self
                     .decoder
                     .publish_resident_apps(
                         window,
@@ -142,21 +142,30 @@ impl<'r, 'd, R: Read, E: Copy> Stream<'r, 'd, R, E> {
                             repeated_metadata: false,
                         }
                     })?;
-                if count != 0 {
-                    self.framer.admit_run(bytes, b).map_err(Failure::Framing)?;
+                if run.count != 0 {
+                    self.framer
+                        .admit_run(run.bytes, b)
+                        .map_err(Failure::Framing)?;
                     self.decoded_records =
                         self.decoded_records
-                            .checked_add(count)
+                            .checked_add(run.count)
                             .ok_or(Failure::Framing(FrameError::Resource(
                                 ResourceError::Counter,
                             )))?;
                     b.decoded_records(self.decoded_records);
-                    continue;
                 }
+                debug_assert!(run.refused.is_some() || run.count != 0);
+                run.refused
+            } else {
+                None
+            };
+            // The same lookahead either produced a pending application or
+            // already ruled one out at the current frontier.
+            let published = if let Some((take, app)) = scalar {
                 let line = self.framer.admit_line(take, b).map_err(Failure::Framing)?;
                 self.decoder
                     .publish_dense_app(app, line, &mut self.body_scratch, b)
-            } else if let Some((take, binder)) = self.decoder.dense_binder(window) {
+            } else if let Some((take, binder)) = self.decoder.dense_binder(self.framer.window()) {
                 let line = self.framer.admit_line(take, b).map_err(Failure::Framing)?;
                 self.decoder
                     .publish_dense_binder(binder, line, &mut self.body_scratch, b)
@@ -283,7 +292,7 @@ mod run_tests {
         assert_eq!(s.next(&mut b, |_, _, _| Ok(())), Ok(Next::Item(())));
         let bytes = s.framer.window();
         let first = s.decoder.dense_app(bytes).unwrap();
-        let (used, count) = s
+        let run = s
             .decoder
             .publish_resident_apps(
                 bytes,
@@ -294,11 +303,14 @@ mod run_tests {
             )
             .unwrap();
         // A first append reserves eight small rows. Row 8 needs growth.
-        assert_eq!((used, count), (generate(7).len() - PREFIX.len(), 7));
+        assert_eq!(
+            (run.bytes, run.count),
+            (generate(7).len() - PREFIX.len(), 7)
+        );
         assert!(s.decoder.expression_ids.next_dense(8));
         assert_eq!(s.decoder.expressions.len(), 8);
-        s.framer.admit_run(used, &mut b).unwrap();
-        let (take, row) = s.decoder.dense_app(s.framer.window()).unwrap();
+        s.framer.admit_run(run.bytes, &mut b).unwrap();
+        let (take, row) = run.refused.unwrap();
         let line = s.framer.admit_line(take, &mut b).unwrap();
         s.decoder
             .publish_dense_app(row, line, &mut s.body_scratch, &mut b)
@@ -308,7 +320,7 @@ mod run_tests {
         // left for the precise record parser, including its failure code.
         let bytes = s.framer.window();
         let first = s.decoder.dense_app(bytes).unwrap();
-        let (used, count) = s
+        let run = s
             .decoder
             .publish_resident_apps(
                 bytes,
@@ -318,8 +330,56 @@ mod run_tests {
                 &mut b,
             )
             .unwrap();
-        assert_eq!((used, count), (generate(10).len() - generate(8).len(), 2));
+        assert_eq!(
+            (run.bytes, run.count),
+            (generate(10).len() - generate(8).len(), 2)
+        );
         assert!(s.decoder.expression_ids.next_dense(11));
+        assert!(run.refused.is_none());
+    }
+
+    #[cfg(not(feature = "introspection"))]
+    #[test]
+    fn work_limited_span_charges_only_the_completed_lines() {
+        let mut b = Budget::new();
+        let mut d = Decoder::new(&mut b).unwrap();
+        let input = generate(11);
+        let mut reader = input.as_bytes();
+        let mut s = Stream::<_, ()>::new(&mut reader, &mut d, &mut b).unwrap();
+        assert_eq!(s.next(&mut b, |_, _, _| Ok(())), Ok(Next::Header));
+        for _ in 0..=8 {
+            assert_eq!(s.next(&mut b, |_, _, _| Ok(())), Ok(Next::Item(())));
+        }
+        // Rows 9 and 10 fit. Row 11 needs more scratch and must retain its
+        // parsed operands for precise scalar failure after the prefix.
+        b.charge_work(b.remaining_work() - 2).unwrap();
+        b.reserve(b.remaining_storage() - 65536).unwrap();
+        let before = b.snapshot().live_capacity_bytes;
+        let bytes = s.framer.window();
+        let first = s.decoder.dense_app(bytes).unwrap();
+        let run = s
+            .decoder
+            .publish_resident_apps(
+                bytes,
+                s.framer.resident_line_bytes(),
+                first,
+                &mut s.body_scratch,
+                &mut b,
+            )
+            .unwrap();
+        let longest = generate(10).len() - generate(9).len() - 1;
+        assert_eq!(run.count, 2);
+        assert_eq!(b.remaining_work(), 0);
+        assert_eq!(b.snapshot().live_capacity_bytes, before);
+        assert_eq!(
+            b.snapshot().peak_live_capacity_bytes,
+            before + 256 * longest as u64
+        );
+        assert!(s.decoder.expression_ids.next_dense(11));
+        assert_eq!(
+            run.refused.unwrap().0,
+            generate(11).len() - generate(10).len()
+        );
     }
 
     #[derive(Clone, Copy)]

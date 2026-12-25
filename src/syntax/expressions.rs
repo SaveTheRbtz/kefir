@@ -637,6 +637,35 @@ pub(crate) struct Expressions {
     contradicted: std::sync::atomic::AtomicBool,
 }
 
+/// A contiguous prefix of applications can only read the existing nodes
+/// and the rows it just appended. No application needs a third operand.
+pub(crate) struct AppSpan<'a> {
+    store: &'a mut Expressions,
+    end: u32,
+}
+
+impl AppSpan<'_> {
+    #[inline(always)]
+    pub(crate) fn append(&mut self, slot: u32, function: u32, argument: u32) -> bool {
+        if slot >= self.end
+            || slot as usize != self.store.nodes.len()
+            || function >= slot
+            || argument >= slot
+        {
+            return false;
+        }
+        let x = self.store.nodes[function as usize];
+        let y = self.store.nodes[argument as usize];
+        let depth = x.stored_depth().max(y.stored_depth());
+        if depth >= RANGE_ONLY_DEPTH - 1 {
+            return false;
+        }
+        self.store
+            .push_masked_app(ExprId(function), ExprId(argument), x, y, depth);
+        true
+    }
+}
+
 /// O(1) declaration-entry snapshot of node/escape and side-payload frontiers.
 /// Never exchange between stores or reuse after discarding below its frontier.
 #[derive(Clone, Copy)]
@@ -1337,58 +1366,44 @@ impl Expressions {
         ResourceError::Invariant
     }
 
-    /// Fast streaming admission for canonical consecutive application rows.
-    /// Physical slots are checked here as well as the decoder's ID frontier.
-    /// A refusal leaves syntax and work charges untouched. This path never
-    /// allocates, so a single scratch reservation may span several rows.
+    /// Lend the decoder only the span already covered by row and directory
+    /// capacity and one work unit per row. No growth or other charge can
+    /// intervene. Each push consumes a unit by advancing the private frontier.
     #[inline(always)]
-    pub(crate) fn append_resident_app(
+    pub(crate) fn append_resident_apps(
         &mut self,
-        slot: u32,
-        function: u32,
-        argument: u32,
+        start: u32,
         budget: &mut Budget,
-    ) -> bool {
-        let index = slot as usize;
+        fill: impl FnOnce(&mut AppSpan<'_>),
+    ) -> Result<u32, ResourceError> {
         if self.renumber.is_some()
-            || index != self.nodes.len()
-            || function >= slot
-            || argument >= slot
-            || slot == u32::MAX
-            || !nodes::has_room(&self.nodes, index + 1)
-            || !budget.has_work_headroom(1)
+            || self.nodes.len() != start as usize
+            || self.extra_operands.len() > u32::MAX as usize
         {
-            return false;
+            return Ok(start);
         }
-        // Refill prepaid a bounded recognition pass, including the child
-        // probes for eligibility. Require the full append allowance before
-        // either probe. Failed eligibility performs no mutation.
-        let x = self.nodes[function as usize];
-        let y = self.nodes[argument as usize];
-        let depth = x.stored_depth().max(y.stored_depth());
-        let first = index.is_multiple_of(OPERAND_BLOCK);
-        if depth >= RANGE_ONLY_DEPTH - 1
-            || (first
-                && (self.extra_bases.len() == self.extra_bases.capacity()
-                    || self.extra_operands.len() > u32::MAX as usize))
-        {
-            return false;
+        let limit = self
+            .nodes
+            .limit()
+            .min(self.extra_bases.capacity().saturating_mul(OPERAND_BLOCK))
+            .min(u32::MAX as usize);
+        let end =
+            (limit as u64).min(u64::from(start).saturating_add(budget.remaining_work())) as u32;
+        fill(&mut AppSpan { store: self, end });
+        let next = self.nodes.len() as u32;
+        budget.charge_work(u64::from(next - start))?;
+
+        // Every crossed block has the same base. Readers in the span use
+        // the child headers directly and cannot consult this directory.
+        let blocks = self.nodes.len().div_ceil(OPERAND_BLOCK);
+        if blocks > self.extra_bases.len() {
+            self.extra_bases
+                .resize(blocks, self.extra_operands.len() as u32);
         }
-        // No other charge can intervene before the append. If the allowance
-        // was insufficient, ordinary publication owns the precise failure.
-        if budget.charge_work(1).is_err() {
-            return false;
-        }
-        let (a, b) = (ExprId(function), ExprId(argument));
-        if first {
-            self.extra_bases.push(self.extra_operands.len() as u32);
-        }
-        self.push_masked_app(a, b, x, y, depth);
-        true
+        Ok(next)
     }
 
-    // Both callers have charged this row, established capacity, published
-    // any directory entry, and excluded range or overflowing depth codes.
+    // Both callers have admitted this row and excluded range or overflowing depth codes.
     #[inline(always)]
     fn push_masked_app(
         &mut self,
@@ -1855,6 +1870,49 @@ mod neutral_shape_tests {
         assert_eq!(descriptor(&store, &mut b), original);
         store.append_application(child, x, &mut b).unwrap();
         assert_eq!(descriptor(&store, &mut b), original);
+    }
+
+    #[test]
+    fn application_span_repeats_the_escape_base_across_blocks() {
+        use crate::syntax::names::Names;
+        let mut b = Budget::new();
+        let names = Names::new(&mut b).unwrap();
+        let levels = Levels::new(&mut b).unwrap();
+        let mut store = Expressions::default();
+        let x = store
+            .append(ExprKind::Bound(0), &levels, &names, &mut b)
+            .unwrap();
+        for _ in 1..=OPERAND_BLOCK {
+            store.append_application(x, x, &mut b).unwrap();
+        }
+        // A far binder body consumes a third operand before the app span.
+        let binder = ExprKind::Lambda(NameId::ANONYMOUS, x, x, BinderInfo::Default);
+        store.append(binder, &levels, &names, &mut b).unwrap();
+        assert_eq!(store.extra_operands.len(), 1);
+        nodes::grow(&mut b, &mut store.nodes, 4 * OPERAND_BLOCK).unwrap();
+        b.grow_vec(&mut store.extra_bases, 4).unwrap();
+        let start = store.len() as u32;
+        let next = store
+            .append_resident_apps(start, &mut b, |span| {
+                for i in start..51 {
+                    assert!(span.append(i, i - 1, 0));
+                }
+                assert!(!span.append(51, 51, 0));
+            })
+            .unwrap();
+        assert_eq!(next, 51);
+        assert_eq!(store.extra_bases, [0, 0, 1, 1]);
+        let id = store.append(binder, &levels, &names, &mut b).unwrap();
+        assert_eq!(
+            store
+                .raw_get(id)
+                .unwrap()
+                .raw_descriptor(&store)
+                .unwrap()
+                .fields[2],
+            x.slot()
+        );
+        assert_eq!(store.extra_operands.len(), 2);
     }
 
     #[test]

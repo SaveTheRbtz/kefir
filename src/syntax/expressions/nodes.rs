@@ -79,6 +79,10 @@ mod chunked {
 
     impl Nodes {
         #[inline(always)]
+        pub(in crate::syntax::expressions) fn limit(&self) -> usize {
+            self.logical
+        }
+        #[inline(always)]
         pub(in crate::syntax::expressions) fn len(&self) -> usize {
             self.len
         }
@@ -132,7 +136,7 @@ mod chunked {
 
     #[inline(always)]
     pub(in crate::syntax::expressions) fn has_room(nodes: &Nodes, required: usize) -> bool {
-        required <= nodes.logical
+        required <= nodes.limit()
     }
 
     pub(in crate::syntax::expressions) fn grow(

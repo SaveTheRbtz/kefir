@@ -339,6 +339,16 @@ impl Budget {
         Ok(())
     }
 
+    /// Upper bounds for a private span that cannot interleave other charges.
+    /// The span must still publish the exact charges for its completed prefix.
+    pub(crate) fn remaining_work(&self) -> u64 {
+        self.work_limit - self.snapshot.work_charged
+    }
+
+    pub(crate) fn remaining_storage(&self) -> u64 {
+        self.storage_limit - self.snapshot.live_capacity_bytes
+    }
+
     /// Test whether a complete arithmetic plan fits before selecting its algorithm.
     pub(crate) fn has_work_headroom(&self, work: u64) -> bool {
         self.snapshot

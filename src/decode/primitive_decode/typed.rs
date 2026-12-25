@@ -1360,6 +1360,14 @@ pub(super) struct DenseApp {
     id: u32,
 }
 
+pub(super) struct AppRun {
+    pub(super) bytes: usize,
+    pub(super) count: u64,
+    /// The next canonical dense row needs scalar publication. An invalid
+    /// ID or forward reference instead belongs to the full record parser.
+    pub(super) refused: Option<(usize, DenseApp)>,
+}
+
 pub(super) struct DenseBinder {
     id: u32,
     pi: bool,
@@ -1471,53 +1479,53 @@ impl Decoder {
         first: (usize, DenseApp),
         scratch: &mut Scratch,
         b: &mut Budget,
-    ) -> Result<(usize, u64), Failure> {
-        if self.expressions.is_renumbered() || cfg!(feature = "introspection") {
-            return Ok((0, 0));
+    ) -> Result<AppRun, Failure> {
+        if cfg!(feature = "introspection") {
+            return Ok(AppRun {
+                bytes: 0,
+                count: 0,
+                refused: Some(first),
+            });
         }
         let start = first.1.id;
         debug_assert!(self.expression_ids.next_dense(start));
-        let (mut take, mut app) = first;
-        let (mut used, mut next, mut reserved) = (0, start, 0_u64);
-        loop {
-            if take > line_room || app.id != next {
-                break;
-            }
-            // The scratch charge excludes the LF. No other allocation occurs here,
-            // so increasing the single reservation to the largest such length
-            // preserves the exact peak. On any refusal retry the current
-            // line alone after releasing the preceding reservation.
-            let bytes = (take - 1) as u64 * SCRATCH_FACTOR;
-            if bytes > reserved {
-                if b.reserve(bytes - reserved).is_err() {
-                    break;
+        // No allocation or other reservation can occur inside this span.
+        // One LF is excluded from each line's scratch requirement.
+        let room = (line_room as u64).min(b.remaining_storage() / SCRATCH_FACTOR + 1) as usize;
+        let mut pending = Some(first);
+        let (mut used, mut longest) = (0, 1);
+        let next = self
+            .expressions
+            .append_resident_apps(start, b, |span| {
+                while let Some((take, app)) = pending {
+                    if take > room || !span.append(app.id, app.function, app.argument) {
+                        break;
+                    }
+                    cache_event!(DenseAppRuns, lookup(app.id != start));
+                    longest = longest.max(take);
+                    used += take;
+                    pending = fast::app_line(&window[used..]);
                 }
-                reserved = bytes;
-            }
-            if !self
-                .expressions
-                .append_resident_app(next, app.function, app.argument, b)
-            {
-                break;
-            }
-            cache_event!(DenseAppRuns, lookup(next != start));
-            used += take;
-            next += 1; // append_resident_app excludes u32::MAX.
-            let Some(row) = fast::app_line(&window[used..]) else {
-                break;
-            };
-            (take, app) = row;
-        }
-        b.release(reserved).map_err(resource)?;
+            })
+            .map_err(resource)?;
         let count = u64::from(next - start);
         if count != 0 {
+            let bytes = (longest - 1) as u64 * SCRATCH_FACTOR;
+            b.reserve(bytes).map_err(resource)?;
+            b.release(bytes).map_err(resource)?;
             self.metadata_seen = false;
             scratch.universes.clear();
             self.expression_ids
                 .insert_dense_run(start, next)
                 .map_err(|_| resource(ResourceError::Invariant))?;
         }
-        Ok((used, count))
+        let refused =
+            pending.filter(|(_, row)| row.id == next && row.function < next && row.argument < next);
+        Ok(AppRun {
+            bytes: used,
+            count,
+            refused,
+        })
     }
 
     /// dense_app proved both references exist and that this ID is fresh.

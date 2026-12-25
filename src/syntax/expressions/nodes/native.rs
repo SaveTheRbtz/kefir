@@ -87,6 +87,10 @@ impl Nodes {
         self.region.as_ref()
     }
     #[inline(always)]
+    pub(in crate::syntax::expressions) fn limit(&self) -> usize {
+        self.limit
+    }
+    #[inline(always)]
     pub(in crate::syntax::expressions) fn len(&self) -> usize {
         self.len
     }
@@ -208,7 +212,7 @@ impl std::ops::IndexMut<usize> for Nodes {
 /// Whether a physical length of `required` rows fits without growing.
 #[inline(always)]
 pub(in crate::syntax::expressions) fn has_room(nodes: &Nodes, required: usize) -> bool {
-    required <= nodes.limit
+    required <= nodes.limit()
 }
 
 /// Translate the physical frontier to its streaming equivalent before charging.
