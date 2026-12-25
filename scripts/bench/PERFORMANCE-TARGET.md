@@ -1,4 +1,88 @@
-# What would get Intel Arena under one minute?
+# What would get Intel Arena under ten seconds?
+
+**The target covers all 278 fresh checks on eight logical CPUs.** The
+input contains 232,605,461 lines in 13,036,233,018 bytes. Only training
+and precomputation independent of the checked libraries are reusable.
+At full occupancy ten seconds gives us 80 CPU-seconds. Multiplying that
+by each run's observed user instructions per child CPU-second gives
+134.63 ± 11.60 billion instructions. That would require removing
+86.87 ± 1.13% of the current instructions at the same rate. This is a
+planning estimate. Changes in parallelism, power and instruction cost
+can all change the rate. Earlier experiments below targeted one minute.
+
+## What did field selection and batched application admission save?
+
+**9.3371 ± 0.0008 billion user instructions across all 278 exports.**
+Mathlib, CSLib and Arena Euler saved 5.8053 ± 0.0018, 1.6363 ± 0.0010
+and 0.7644 ± 0.0005 billion respectively. At the
+[Arena conversion rate](README.md#arena-virtual-time-and-elapsed-time),
+the Mathlib change corresponds to 0.9676 ± 0.0003 seconds in user mode.
+Kernel instructions are outside these counts.
+
+| [Four paired blocks](evidence/continuation-arena.csv) | Before (`c151a79`) | After (`c80b292`) | Paired change |
+|---|---:|---:|---:|
+| Elapsed (s) | 120.77 ± 72.78 | 141.25 ± 110.30 | +20.48 ± 54.48 |
+| Child CPU (s) | 612.31 ± 45.60 | 610.47 ± 52.52 | −1.83 ± 10.88 |
+| User instructions (billions) | 1034.4312 ± 0.0021 | 1025.0941 ± 0.0017 | −9.3371 ± 0.0008 |
+| User cycles (billions) | 1252.03 ± 50.17 | 1243.70 ± 65.72 | −8.33 ± 29.61 |
+| Peak RSS (GiB) | 5.877 ± 1.044 | 5.856 ± 0.612 | −0.021 ± 0.943 |
+| Median RSS (GiB) | 3.819 ± 0.445 | 3.671 ± 0.161 | −0.148 ± 0.290 |
+| Other host work (CPU-s) | 341.0 ± 559.9 | 506.8 ± 853.8 | +165.8 ± 429.9 |
+| Mathlib CPU before launch (s) | 35.66 ± 5.12 | 35.69 ± 4.85 | +0.03 ± 0.83 |
+
+All 16 runs matched 162 accepts and 116 rejections. Keep the elapsed
+result open. The combined build ran in 79.87 and 82.66 seconds with
+39 and 46 CPU-seconds of other host work. It ran in 204.04 and
+198.41 seconds with 992 and 950 CPU-seconds of other work. Mathlib
+finished last 11 times. A small background export finished last five
+times. Formatting overlapped the fourth combined run.
+
+<details>
+<summary>How much did each change save?</summary>
+
+A is the previous build. B (`e402a2e`) selects exposed fields in typed
+templates. C batches admission alone. D (`c80b292`) does both. We ran
+ABDC, BCAD, CDBA and DACB, using native O3, synthetic PGO, fat LTO,
+tuned mimalloc, three foreground file slots and automatic proof teams.
+Each export had 100% PMU coverage. Intervals are 95% Student intervals
+over the four block means or within-block differences. The last row of the table uses the final CPU sample before the Mathlib worker count
+rises, with a maximum 124 ms between bounding samples.
+
+* **Field selection** saved 7.5187 ± 0.0020 billion instructions
+  averaging A−B and C−D within each block. [Charged work](evidence/continuation-charges.csv)
+  fell on 44 exports and stayed fixed on 234. Managed peaks fell on ten,
+  including 44.91 MiB on Mathlib and 10.88 MiB on CSLib. Cedar rose
+  by 12.76 MiB. A regression test checks an invalid unselected field
+  in original syntax.
+* **Batched admission** saved 1.8184 ± 0.0027 billion instructions
+  averaging A−C and B−D. Work and storage charges were identical for
+  A and C, and for B and D, on every export. This includes passing
+  the first refused row to the scalar publisher. The estimated change
+  in Mathlib CPU time before worker launch was −0.398 ± 0.441 s.
+* The instruction interaction D−B−C+A was −0.0027 ± 0.0043 billion.
+  See the [standalone tests](evidence/captures-local.csv) under
+  `production` for the separate Std comparison.
+
+</details>
+
+### What ran before the last worker finished?
+
+In a [separate Proofiler recording](evidence/continuation-trace.csv)
+of D, the [last export](evidence/continuation-finish.csv) was Mathlib.
+Its serial checker ran for 33.86 seconds and spent 13.25 seconds ready
+to run before its eight workers started at 47.11 seconds. They used
+32.26–34.10 CPU-seconds each. Of 115.11 CPU-seconds outside the checker,
+77.95 overlapped ready threads and 37.16 had too few runnable threads.
+One unobserved thread exit can change these bounds by at most 1.47 ms.
+These observations describe one 89.15-second run.
+
+Intel PEBS sampled [10,371 last-level cache misses on retired loads](evidence/continuation-pebs.csv)
+at a period of 150,001. Of these, 3,704 landed in `eval_new`. The
+[two specializations](evidence/continuation-instructions.csv) show
+frequent samples on a 16-byte context entry comparison and the branch
+immediately following it. These counts identify places to test whether
+the checker can avoid constructing values. They do not measure stalled
+cycles or establish that memory bandwidth was saturated.
 
 ## What did sharing binder environments and bounding graph growth save?
 
@@ -116,7 +200,7 @@ inventory and commit checks.
   [0.65%, 6.39%]. Batched admission with single boundary reads saved
   0.2347% [0.2343%, 0.2351%] instructions. Together they saved 0.8204%
   [0.8201%, 0.8206%] with an elapsed change of +0.20 ± 0.56 s.
-  Both remain experimental.
+  The [full-suite comparison](#what-did-field-selection-and-batched-application-admission-save) above follows this screen.
 
 [Separate counters](evidence/captures-probes.csv) on Std help explain
 the difference. Typed field selection succeeded 342,214 times in
