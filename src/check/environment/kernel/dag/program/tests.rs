@@ -1634,3 +1634,180 @@ fn protected_calls_keep_colliding_shared_dags_bounded_after_interruption() {
         assert_eq!(value, sort);
     });
 }
+
+#[test]
+fn open_result_preserves_binding_order_and_ignores_the_unchecked_tail() {
+    // f : (A : Prop) → A → (B : Prop) → let C : Prop := A; C → B
+    // The result has a hole at position one. The let and arrow binders
+    // move B by two positions, so an unshifted argument index is wrong.
+    let mut case = Example::new();
+    let n = NameId::ANONYMOUS;
+    let prop = case.push(Sort(LevelId::ZERO));
+    let x0 = case.push(Bound(0));
+    let x2 = case.push(Bound(2));
+    let arrow = case.push(Pi(n, x0, x2, Explicit));
+    let result = case.push(Let(n, prop, x2, arrow, false));
+    let b = case.push(Pi(n, prop, result, Explicit));
+    let h = case.push(Pi(n, x0, b, Explicit));
+    let sig = case.push(Pi(n, prop, h, Explicit));
+    case.run(|d| {
+        let ty = d.eval(sig, 0, 0).unwrap();
+        let sort = d.eval(prop, 0, 0).unwrap();
+        let f = d.fresh(ty).unwrap();
+        let p = d.fresh(sort).unwrap();
+        let q = d.fresh(sort).unwrap();
+        let x = d.fresh(p).unwrap();
+        let y = d.fresh(q).unwrap();
+        let first = d.apps(f, &[p, x, q]).unwrap();
+        let expected = d.infer(first).unwrap();
+        assert!(matches!(d.node(expected), Node::Pi(t, _) if t == p));
+        assert_eq!(d.inst(expected, x).unwrap(), q);
+        let second = d.apps(f, &[q, y, p]).unwrap();
+        let other = d.infer(second).unwrap();
+        assert!(matches!(d.node(other), Node::Pi(t, _) if t == q));
+        assert_eq!(d.inst(other, y).unwrap(), p);
+        let at = address(d.info(ty).whnf).unwrap();
+        let end = at + 1 + (u32::BITS - d.h.code[at].leading_zeros()) as usize;
+        assert_eq!(d.h.code[end - 3], OPEN);
+        assert!(d.finish(Ok(()), 0).unwrap());
+        d.resume().unwrap();
+
+        let suffix = d.fresh(p).unwrap();
+        let bad = d.apps(f, &[p, y, q, suffix]).unwrap();
+        let (_, args) = d.parts(bad);
+        assert_eq!(d.signature_result(ty, args).unwrap(), Some(q));
+        assert!(d.check(bad, q).is_err());
+        assert_eq!(d.info(bad).ty(), NONE);
+        assert_eq!(d.info(suffix).ty(), NONE);
+        let wrong_tail = d.apps(f, &[p, x, q, y]).unwrap();
+        assert!(d.infer(wrong_tail).is_err());
+        assert_eq!(d.info(wrong_tail).ty(), NONE);
+        let full = d.apps(f, &[p, x, q, suffix]).unwrap();
+        assert_eq!(d.infer(full).unwrap(), q);
+    });
+}
+
+#[test]
+fn open_result_replaces_incomplete_code_and_charges_the_environment() {
+    // Iterate a function too many times for a single substitution program.
+    let mut case = Example::new();
+    let n = NameId::ANONYMOUS;
+    let prop = case.push(Sort(LevelId::ZERO));
+    let unary = case.push(Pi(n, prop, prop, Explicit));
+    let fvar = case.push(Bound(1));
+    let mut result = case.push(Bound(0));
+    for _ in 0..WORDS {
+        result = case.push(App(fvar, result));
+    }
+    let arg = case.push(Pi(n, prop, result, Explicit));
+    let sig = case.push(Pi(n, unary, arg, Explicit));
+    case.run(|d| {
+        let ty = d.eval(sig, 0, 0).unwrap();
+        let sort = d.eval(prop, 0, 0).unwrap();
+        let unary = d.eval(unary, 0, 0).unwrap();
+        let f = d.fresh(ty).unwrap();
+        let g = d.fresh(unary).unwrap();
+        let p = d.fresh(sort).unwrap();
+        let call = d.apps(f, &[g, p]).unwrap();
+        let (_, args) = d.parts(call);
+        let interpreted = d.infer(call).unwrap();
+        assert_eq!(d.signature_plan(ty, args, NONE).unwrap(), Some(interpreted));
+        let tag = d.info(ty).whnf;
+        let at = address(tag).unwrap();
+        // One domain word and four result words. No part of the failed
+        // nested application compilation may survive.
+        assert_eq!(d.h.code[at], 0b1_0001);
+        let saved = d.k.bounds;
+        d.k.limit_total(d.k.steps + 4);
+        let stopped = d.signature_result(ty, args);
+        d.k.restore_bounds(saved);
+        assert!(matches!(stopped, Err(KErr::Abort)));
+        assert_eq!(d.info(ty).whnf, tag);
+        assert_eq!(d.signature_result(ty, args).unwrap(), Some(interpreted));
+    });
+}
+
+#[test]
+fn interrupted_signature_compilation_cannot_publish_a_partial_result() {
+    let mut case = Example::new();
+    let n = NameId::ANONYMOUS;
+    let prop = case.push(Sort(LevelId::ZERO));
+    let unary = case.push(Pi(n, prop, prop, Explicit));
+    let fvar = case.push(Bound(1));
+    let mut result = case.push(Bound(0));
+    for _ in 0..WORDS {
+        result = case.push(App(fvar, result));
+    }
+    let inner = case.push(Pi(n, prop, result, Explicit));
+    let sig = case.push(Pi(n, unary, inner, Explicit));
+    case.run(|d| {
+        let ty = d.eval(sig, 0, 0).unwrap();
+        let sort = d.eval(prop, 0, 0).unwrap();
+        let unary = d.eval(unary, 0, 0).unwrap();
+        let f = d.fresh(ty).unwrap();
+        let g = d.fresh(unary).unwrap();
+        let p = d.fresh(sort).unwrap();
+        let call = d.apps(f, &[g, p]).unwrap();
+        let (_, args) = d.parts(call);
+        let interpreted = d.infer(call).unwrap();
+        assert_eq!(d.info(ty).whnf, SEEN_ONCE);
+        let before = d.h.code.len();
+        let saved = d.k.bounds;
+        d.k.limit_total(d.k.steps + 8);
+        let stopped = d.signature_plan(ty, args, NONE);
+        d.k.restore_bounds(saved);
+        assert!(matches!(stopped, Err(KErr::Abort)));
+        assert_eq!(d.k.depth, 0);
+        assert_eq!(d.h.code.len(), before);
+        assert_eq!(d.info(ty).whnf, SEEN_ONCE);
+        assert_eq!(d.signature_result(ty, args).unwrap(), None);
+        assert_eq!(d.signature_plan(ty, args, NONE).unwrap(), Some(interpreted));
+    });
+}
+
+#[test]
+fn open_result_must_fit_the_complete_piece_in_the_bitmap() {
+    // A 29-argument program fits 28 one-word domains plus OPEN. One
+    // further domain leaves a partial four-word result that must not run.
+    for arity in [29u32, 30] {
+        let mut case = Example::new();
+        let n = NameId::ANONYMOUS;
+        let prop = case.push(Sort(LevelId::ZERO));
+        let oldest = case.push(Bound(arity - 1));
+        let newest = case.push(Bound(0));
+        let mut sig = case.push(Let(n, prop, oldest, newest, false));
+        for _ in 0..arity {
+            sig = case.push(Pi(n, prop, sig, Explicit));
+        }
+        case.run(|d| {
+            let ty = d.eval(sig, 0, 0).unwrap();
+            let sort = d.eval(prop, 0, 0).unwrap();
+            let f = d.fresh(ty).unwrap();
+            let p = d.fresh(sort).unwrap();
+            let q = d.fresh(sort).unwrap();
+            let mut actual = vec![q; arity as usize];
+            actual[0] = p;
+            let call = d.apps(f, &actual).unwrap();
+            assert_eq!(d.infer(call).unwrap(), p);
+            let (_, args) = d.parts(call);
+            let before = d.h.code.len();
+            let compiled = d.signature_plan(ty, args, NONE).unwrap();
+            if arity == 29 {
+                assert_eq!(compiled, Some(p));
+                let at = address(d.info(ty).whnf).unwrap();
+                assert_eq!(d.h.code[at], 0x8fff_ffff);
+                assert_eq!(d.h.code.len(), before + WORDS + 1);
+            } else {
+                assert_eq!(compiled, None);
+                assert_eq!(d.info(ty).whnf, UNSUPPORTED);
+                assert_eq!(d.h.code.len(), before);
+                assert_eq!(d.signature_result(ty, args).unwrap(), None);
+            }
+            // Recover through the selected route without publishing any
+            // judgment for an unchecked suffix.
+            actual[0] = q;
+            let second = d.apps(f, &actual).unwrap();
+            assert_eq!(d.infer(second).unwrap(), q);
+        });
+    }
+}

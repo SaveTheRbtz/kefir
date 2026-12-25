@@ -33,6 +33,9 @@ fn address(tag: u32) -> Option<usize> {
 // left spine cannot consume an unbounded stack before its first output.
 const WORDS: usize = u32::BITS as usize;
 const CALL: u32 = 3 << 30;
+// A result too large for the remaining code can still use the compiled
+// domains. Its final argument precedes the opcode, source and instance.
+const OPEN: u32 = u32::MAX - 3;
 const BIND_PI: u32 = u32::MAX - 2;
 const BIND_LAMBDA: u32 = u32::MAX - 1;
 const PROJECT: u32 = u32::MAX;
@@ -245,12 +248,16 @@ impl Dag<'_, '_, '_, '_> {
             if op < CALL {
                 stack[top] = self.operand(op, args);
                 top += 1;
-            } else if op >= BIND_PI {
+            } else if op >= OPEN {
                 if op == PROJECT {
                     let ci = self.h.code[pc];
                     let field = self.h.code[pc + 1];
                     pc += 2;
                     stack[top - 1] = self.template_projection(ci, field, stack[top - 1])?;
+                } else if op == OPEN {
+                    debug_assert_eq!(top, 1);
+                    debug_assert_eq!(pc + 2, end);
+                    return self.open_result(pc, args.take(inputs), stack[0]);
                 } else {
                     // A domain can refer only to arguments checked before it.
                     let d = stack[top - 1];
@@ -268,6 +275,33 @@ impl Dag<'_, '_, '_, '_> {
         }
         debug_assert_eq!(top, 1);
         Ok(stack[0])
+    }
+
+    #[inline(never)]
+    fn open_result(&mut self, pc: usize, prefix: Args, last: Id) -> R<Id> {
+        let body = ExprId::from_stored_original(self.h.code[pc]);
+        let li = self.h.code[pc + 1];
+        let row = self.k.exprs.get(body, self.k.b)?;
+        let depth = row.loose_range();
+        if li == NONE || depth > prefix.len || row.has_free() {
+            return no();
+        }
+        cache_event!(SignatureOpen, score(true, u64::from(prefix.len)));
+        // Extend only as far as the oldest captured input. Zero in an
+        // absent position is the same placeholder used by extend_for_body.
+        // Keep the newest binding pending through the usual body probe.
+        self.k.steps_by(u64::from(depth))?;
+        let mask = row.plain_binding_mask();
+        let mut env = 0;
+        for i in (1..depth).rev() {
+            let value = if mask.is_some_and(|m| m >> i & 1 == 0) {
+                0
+            } else {
+                self.arg(prefix, prefix.len - 1 - i)
+            };
+            env = self.push(env, value)?;
+        }
+        self.open_body(Scope { body, env, li }, row, last)
     }
 
     // A conversion-only query starts with a separate typing premise.
@@ -395,8 +429,19 @@ impl Dag<'_, '_, '_, '_> {
         {
             return Ok(NONE);
         }
+        let start = p.len;
         if !self.compile_piece(&mut p, body, true)? {
-            return Ok(UNSUPPORTED);
+            // Discard only the incomplete piece. No partial domain can
+            // reach this point or supply a typing premise.
+            p.len = start;
+            if p.inputs == 1
+                || !p.emit(TYPED_BIT | (p.inputs - 1))
+                || !p.emit(OPEN)
+                || !p.emit(body.slot())
+                || !p.emit(s.li)
+            {
+                return Ok(UNSUPPORTED);
+            }
         }
         ends |= 1u32 << (p.len - 1);
         self.save_program(&p, ends)
