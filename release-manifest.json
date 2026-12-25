@@ -1192,7 +1192,7 @@
     "src/decode/primitive_decode/ordinary_session/inference/projection/absence.rs": "f5c05bac1ad6a27572cc246746d9ea5db3c8419f447c565dcb333e859b9178e8",
     "src/decode/primitive_decode/ordinary_session/inference/sort.rs": "daf26e07eb06fc50c5959a0e79af9067a2336b4f653edfd092997334d2fa85d8",
     "src/decode/primitive_decode/quotients.rs": "baeeae62459ef839e16238cf2a056fe078799de88e93ba70d574fd02b74c037a",
-    "src/decode/primitive_decode/stream.rs": "59119fe2e46f43135748896c5c179a34f5140511e790f0928f8e25c0492efbd7",
+    "src/decode/primitive_decode/stream.rs": "22eb7d1c93276e3d2d9861eb4644b3681705d1e3810e02fd5199ae2220995809",
     "src/decode/primitive_decode/stream/diagnostic.rs": "cca9dd1278936eb0b2c9b97d8f4b5746016cd01eaa7170b933a159d50e035dc9",
     "src/decode/primitive_decode/typed.rs": "6c0df593c2ca288dd6da3a626bb39d65a0d4120f14d4163eabd2de18e47a2877",
     "src/decode/primitive_decode/typed/fast.rs": "cbfef36f729a5a4667a3ef997fe51ad2fc2fb50b48994263bbace0494aaa7448",

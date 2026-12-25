@@ -470,18 +470,105 @@ mod run_tests {
             assert!(scalar.3.is_some());
             assert_eq!(decode(&data, Limit::None, true), scalar);
         }
-        // A gap of sixteen is inline. Seventeen needs an escaped operand.
-        for index in [16, 17] {
-            let mut data = generate(index - 1);
+        // Keep the binder away from node growth at slot 16.
+        for body in [4, 3] {
+            let mut data = generate(19);
             writeln!(
                 data,
-                r#"{{"ie":{index},"lam":{{"binderInfo":"default","body":0,"name":0,"type":1}}}}"#
+                r#"{{"ie":20,"lam":{{"binderInfo":"default","body":{body},"name":0,"type":1}}}}"#
             )
             .unwrap();
             assert_eq!(
                 decode(&data, Limit::None, true),
                 decode(&data, Limit::None, false)
             );
+        }
+    }
+
+    #[cfg(not(feature = "introspection"))]
+    #[test]
+    fn mixed_run_translates_binder_names_and_preserves_escaped_bodies() {
+        use crate::syntax::expressions::{BinderInfo, ExprKind};
+        let mut input = generate(32);
+        input.push_str(concat!(
+            r#"{"in":1,"str":{"pre":0,"str":"before"}}"#,
+            "\n",
+            r#"{"in":2,"str":{"pre":1,"str":"after"}}"#,
+            "\n",
+            r#"{"ie":33,"lam":{"binderInfo":"default","body":0,"name":1,"type":1}}"#,
+            "\n",
+        ));
+        for i in 34..48 {
+            writeln!(input, r#"{{"app":{{"arg":0,"fn":{}}},"ie":{i}}}"#, i - 1).unwrap();
+        }
+        // Enter the next operand block with an inline gap of 16. The
+        // gap of 17 at the end needs a second distinct escaped body.
+        input.push_str(concat!(
+            r#"{"forallE":{"binderInfo":"implicit","body":32,"name":2,"type":33},"ie":48}"#,
+            "\n",
+            r#"{"ie":49,"lam":{"binderInfo":"strictImplicit","body":48,"name":1,"type":34}}"#,
+            "\n",
+            r#"{"app":{"arg":48,"fn":49},"ie":50}"#,
+            "\n",
+        ));
+        let suffix = concat!(
+            r#"{"ie":51,"lam":{"binderInfo":"default","body":34,"name":2,"type":49}}"#,
+            "\n"
+        );
+        input.push_str(suffix);
+        let mut reader = input.as_bytes();
+        let mut b = Budget::new();
+        let mut d = Decoder::new(&mut b).unwrap();
+        let mut s = Stream::<_, ()>::new(&mut reader, &mut d, &mut b).unwrap();
+        assert_eq!(s.next(&mut b, |_, _, _| Ok(())), Ok(Next::Header));
+        // Read expressions 0..=32 and imported name 1. The seven
+        // internal names must not consume any imported ordinals.
+        for _ in 0..34 {
+            assert_eq!(s.next(&mut b, |_, _, _| Ok(())), Ok(Next::Item(())));
+        }
+        s.decoder.quotient_names(&mut b).unwrap();
+        for _ in 0..2 {
+            assert_eq!(s.next(&mut b, |_, _, _| Ok(())), Ok(Next::Item(())));
+        }
+        let bytes = s.framer.window();
+        let first = s.decoder.dense_app(bytes).unwrap();
+        let run = s
+            .decoder
+            .publish_dense_run(
+                bytes,
+                s.framer.resident_line_bytes(),
+                first,
+                &mut s.body_scratch,
+                &mut b,
+            )
+            .unwrap();
+        assert_eq!(run.count, 17);
+        assert!(s.decoder.expression_ids.next_dense(51));
+        s.framer.admit_run(run.bytes, &mut b).unwrap();
+        assert_eq!(s.framer.window(), suffix.as_bytes());
+        let (take, binder) = s.decoder.dense_binder(s.framer.window()).unwrap();
+        let line = s.framer.admit_line(take, &mut b).unwrap();
+        s.decoder
+            .publish_dense_binder(binder, line, &mut s.body_scratch, &mut b)
+            .unwrap();
+
+        let (names, levels, exprs) = s.decoder.syntax();
+        let before = names.resolve_slot(1, &mut b).unwrap();
+        let after = names.resolve_slot(9, &mut b).unwrap();
+        let [x0, x1, x32, x33, x34, x48, x49, x50, x51] = [0, 1, 32, 33, 34, 48, 49, 50, 51]
+            .map(|slot| exprs.resolve_slot(slot, &mut b).unwrap());
+        for (id, expected) in [
+            (x33, ExprKind::Lambda(before, x1, x0, BinderInfo::Default)),
+            (x48, ExprKind::Pi(after, x33, x32, BinderInfo::Implicit)),
+            (
+                x49,
+                ExprKind::Lambda(before, x34, x48, BinderInfo::StrictImplicit),
+            ),
+            (x50, ExprKind::App(x49, x48)),
+            (x51, ExprKind::Lambda(after, x49, x34, BinderInfo::Default)),
+        ] {
+            let row = exprs.get(id, &mut b).unwrap();
+            assert_eq!(row.kind(exprs, levels, &mut b).unwrap(), expected);
         }
     }
 
