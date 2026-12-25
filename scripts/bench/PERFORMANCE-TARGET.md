@@ -10,6 +10,16 @@ by the observed user instructions per child CPU-second on `c3a1ca2` gives
 planning estimate. Changes in parallelism, power and instruction cost
 can all change the rate. Earlier experiments below targeted one minute.
 
+**The latest release took 76.26 ± 2.64 seconds.** From `62c8215` to
+`c3a1ca2` the five changes saved **22.727 ± 0.011 billion user
+instructions**, including 11.277 ± 0.011 billion on Mathlib. We summed
+the paired changes in the [first four blocks](evidence/pipeline-blocks.csv)
+and [next three](evidence/signature-blocks.csv) through the common
+`76adc1e` build. Adding both 97.5% Student interval half-widths gives
+a conservative 95% interval for each sum. The paired timings leave the
+wall-clock effect uncertain. CSLib’s managed peak rose
+20.07 MiB across the two batches.
+
 ## When can we skip building the expected type?
 
 **Two changes saved 5.11 ± 0.01 billion user instructions.** The
@@ -208,6 +218,130 @@ added 22.18 ± 0.10 million. Trying it only on a type cache miss added
 5.67 ± 0.10 million and changed elapsed time by −0.08 ± 0.21 seconds.
 We left the checker unchanged. Other encodings and classification
 once per declaration across workers remain untested.
+
+</details>
+
+<details>
+<summary>How much of a page can the reader finish independently?</summary>
+
+**Only six of 3,902 later full pages** in Mathlib’s
+[consecutive application runs](evidence/signature-runs.csv) could finish
+without a child from an earlier page in the run. The reader admitted
+84,150,547 rows this way. Of these, 66,597,116 used the immediately
+preceding expression. Each page here means 256 rows of 16 bytes,
+counted from the start of each run. Incomplete pages and the first
+page in each run are excluded from the six and the 3,902. The
+`directly_ready_later` column checks just the two direct children.
+Completing a whole page requires this check to pass for every row.
+
+Allowing individual rows to finish changes the picture. We replayed
+[the real expression edges](evidence/signature-pages.csv) of all syntax
+kinds, grouping eight pages per batch. A row can finish if each child
+precedes the batch or is already finished on the same page. A blocked
+child blocks its parents too. Count only ready rows outside the first
+page of each batch, including partial pages. Percentages use **all**
+expression rows as denominator.
+
+| Export | Independent later pages in application runs | Ready rows, stop at each declaration | Ready rows, allow lookahead |
+| --- | ---: | ---: | ---: |
+| Std | 0 of 200 | 16.8% | 57.5% |
+| Cedar | 0 of 257 | 21.5% | 57.3% |
+| Arena Euler | 2 of 1,936 | 26.9% | 52.7% |
+| CSLib | 0 of 411 | 16.2% | 59.5% |
+| Mathlib | 6 of 3,902 | 21.2% | 55.5% |
+
+On Mathlib, restarting batches at each non-syntax callback leaves
+22,696,994 rows for helpers. Keeping batches aligned across callbacks
+raises that to 59,375,627. In both cases we assumed that names,
+levels and page boundaries were available. The replay excludes parsing,
+synchronization and allocation costs. It does not allow a worker to
+publish a declaration early. The design worth timing is mixed pages
+with ordered completion of blocked rows. No parallel reader shipped.
+
+</details>
+
+<details>
+<summary>Which work returns after a graph reset?</summary>
+
+The [diagnostics](evidence/signature-diagnostics.csv) ran once per listed
+export. Verdict, charged work and managed peak matched the
+uninstrumented `c3a1ca2` release each time. These counts are specific to
+the listed inputs and separate from measured instructions and timings.
+
+[Closed reductions](evidence/signature-recurrence.csv) were tracked
+within a worker. When a graph first built a value from a closed
+source with no universe parameters, we recorded its expression ID and
+whether the read was original or a typed template. For each
+completed weak-head reduction that changed the value, we compared
+the source key with its last observation on that worker. A repeat
+required a different graph. We tracked the output key when available.
+The `union_steps` column counts nested reductions once within
+a group. The `steps` columns in both reduction and compilation data
+give inclusive costs, which can overlap.
+
+Across the eight Mathlib workers, 48 attempts began with an empty graph.
+Successful uncached weak-head requests covered 1,078,900,208 logical
+steps. Reductions that changed a value with a tracked input covered
+17,623,487 steps.
+Repeated inputs covered 4,027,151 steps (0.37%). Repetitions with
+matching input and output keys covered 531,877 (0.05%). Restricting
+those pairs to prior costs of at least 1,024 steps left five requests
+and 3,352 steps. No such pair recurred on Std or CSLib. This narrow
+policy would reach little of the work on these inputs. The diagnostic
+misses generated roots without a source witness, builds through the
+overflow index, alternative names for shared values, other reduction
+paths and reuse between workers.
+
+[Compilation](evidence/signature-compiles.csv) recurred much more
+frequently. We grouped successful programs by body expression,
+program kind and input count. Of 3,034,162 Mathlib compilations,
+2,352,093 followed a compilation of that key in the same worker graph
+with a different universe instance. Another 356,794 followed one in a
+different graph on the same worker. That made it worth separating
+the syntax of the program from the graph IDs of its closed operands.
+
+We [tested that split](evidence/signature-linking.csv) in three
+rotated native O2 blocks. A was unchanged. C kept the last syntax
+plan at each of 2,048 positions per worker, probed it and compiled
+again. B used a hit after matching the body, kind and compatible
+arity. B evaluated closed source operands in compilation order under
+the current instance and filled in the binder levels. Plans containing
+a projection stayed local to their graph. All three builds agreed
+on 1,758 generated cases.
+
+The first three columns give changes in millions of user instructions.
+The last gives the change in elapsed seconds. Each ± is the paired
+95% Student interval.
+
+| Input | Keep and probe, C − A | Use on hit, B − C | Net, B − A | Time, B − A (s) |
+| --- | ---: | ---: | ---: | ---: |
+| Std | +50.55 ± 0.31 | −42.99 ± 0.23 | +7.56 ± 0.40 | −0.067 ± 0.348 |
+| Arena Euler | +167.29 ± 0.03 | −193.75 ± 0.23 | −26.46 ± 0.21 | −0.140 ± 0.718 |
+| CSLib | +561.34 ± 0.79 | −703.57 ± 0.60 | −142.23 ± 0.19 | −0.179 ± 1.557 |
+
+In a [separate diagnostic](evidence/signature-recompiled.csv) on
+Std, Euler, CSLib and Mathlib we attempted fresh compilation for
+all 1,556,081 candidate hits. All 1,556,012 completed plans matched
+the cached syntax, including operand positions and compiler step counts. The
+[remaining 69 attempts](evidence/signature-interrupts.csv) stopped
+one step past the local work allowance. These included one on Euler,
+20 on CSLib and 48 on Mathlib.
+
+**When the checker charges work matters.** B debited the entire
+syntax walk before resolving any operands. It charged five extra
+work units on Euler and 4,363 on CSLib, where managed peak also
+rose 32 KiB. In a [fourth build](evidence/signature-ordered.csv)
+we recorded the cumulative syntax steps before each closed operand
+and charged them in that order. At a budget boundary we
+charged one step at a time. A fresh check of each of the four exports then reproduced
+the release verdict, charged work and managed peak.
+
+This version remains experimental. The timed prototype saved less
+than 0.1% of instructions on each larger input and added work on Std.
+The ordered variant has no timing result. Both versions assume one
+input per process and allocate the thread-local table outside the
+managed budget. A production version would need input-scoped
+ownership, charged storage and checks at depth and work boundaries.
 
 </details>
 
