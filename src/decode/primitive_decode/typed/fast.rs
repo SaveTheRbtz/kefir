@@ -242,44 +242,72 @@ impl<'a> Cursor<'a> {
 #[inline]
 fn packed_app(input: &[u8]) -> Option<(usize, super::DenseApp)> {
     use std::arch::x86_64::{
-        _mm256_add_epi64, _mm256_extract_epi32, _mm256_madd_epi16, _mm256_maddubs_epi16,
-        _mm256_mul_epu32, _mm256_set_epi64x, _mm256_set1_epi16, _mm256_set1_epi32,
-        _mm256_srli_epi64,
+        _mm256_add_epi64, _mm256_cmpeq_epi8, _mm256_cmpeq_epi64, _mm256_extract_epi32,
+        _mm256_loadu_si256, _mm256_madd_epi16, _mm256_maddubs_epi16, _mm256_min_epu8,
+        _mm256_movemask_epi8, _mm256_mul_epu32, _mm256_set_epi64x, _mm256_set1_epi8,
+        _mm256_set1_epi16, _mm256_set1_epi32, _mm256_set1_epi64x, _mm256_setzero_si256,
+        _mm256_slli_epi64, _mm256_sllv_epi64, _mm256_srli_epi64, _mm256_sub_epi64,
+        _mm256_xor_si256,
     };
     const HEAD: &[u8] = br#"{"app":{"arg":"#;
-    let body = input.strip_prefix(HEAD)?;
-    // A bounded 40-byte suffix covers the three eight-digit tokens, separators
-    // and LF. The ordinary path handles chunk boundaries and longer u32 values.
-    let bytes: &[u8; 40] = body.get(..40)?.try_into().ok()?;
-    #[inline(always)]
-    fn digits(bytes: &[u8], at: usize) -> Option<(u64, usize)> {
-        let word = u64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?);
-        let digits = word ^ 0x3030_3030_3030_3030;
-        let nondigit =
-            (digits | digits.wrapping_add(0x0606_0606_0606_0606)) & 0xf0f0_f0f0_f0f0_f0f0;
-        let n = (nondigit.trailing_zeros() / 8) as usize;
-        if n == 0 || (n > 1 && bytes[at] == b'0') {
+    // In the shortest record the first comma is at 15, the second at
+    // 23 and LF at 31. With up to eight digits the second comma is at
+    // most at 37. Find all three boundaries before decoding any number.
+    // Longer numbers and short physical windows use the scalar grammar.
+    let bytes = input.first_chunk::<63>()?;
+    if !bytes.starts_with(HEAD) {
+        return None;
+    }
+    // AVX2 is enabled for this build. Both unaligned loads lie inside
+    // bytes (15..47 and 31..63), including across a record boundary.
+    let (commas, lf) = unsafe {
+        let a = _mm256_loadu_si256(bytes[15..].as_ptr().cast());
+        let b = _mm256_loadu_si256(bytes[31..].as_ptr().cast());
+        (
+            _mm256_movemask_epi8(_mm256_cmpeq_epi8(a, _mm256_set1_epi8(b',' as i8))) as u32,
+            _mm256_movemask_epi8(_mm256_cmpeq_epi8(b, _mm256_set1_epi8(b'\n' as i8))) as u32,
+        )
+    };
+    let x = commas.trailing_zeros() as usize;
+    let y = (commas & commas.wrapping_sub(1)).trailing_zeros() as usize;
+    let z = lf.trailing_zeros() as usize;
+    // Widths minus one. Missing delimiters give 32 and fail the same
+    // check. Noncanonical punctuation may locate but never validate a row.
+    let f = y.wrapping_sub(x + 8);
+    let i = (z + 8).wrapping_sub(y);
+    if (x | f | i) > 7 {
+        return None;
+    }
+    if (&bytes[15 + x..21 + x] != br#","fn":"#)
+        | (&bytes[14 + y..21 + y] != br#"},"ie":"#)
+        | (bytes[30 + z] != b'}')
+    {
+        return None;
+    }
+    let word = |pos: usize| {
+        Some(i64::from_le_bytes(
+            bytes.get(pos..pos + 8)?.try_into().ok()?,
+        ))
+    };
+    // Each low byte is the first character of a number. A zero there
+    // requires exactly one digit. Drop lookahead using per-lane shifts
+    // and require every remaining byte to encode an ASCII decimal digit.
+    let result = unsafe {
+        let raw = _mm256_set_epi64x(0, word(21 + y)?, word(21 + x)?, word(14)?);
+        let spans = _mm256_set_epi64x(0, i as i64, f as i64, x as i64);
+        let ascii = _mm256_xor_si256(raw, _mm256_set1_epi8(b'0' as i8));
+        let zero = _mm256_setzero_si256();
+        let leading = _mm256_movemask_epi8(_mm256_cmpeq_epi8(ascii, zero));
+        let single = _mm256_movemask_epi8(_mm256_cmpeq_epi64(spans, zero));
+        let shifts = _mm256_slli_epi64::<3>(_mm256_sub_epi64(_mm256_set1_epi64x(7), spans));
+        let digits = _mm256_sllv_epi64(ascii, shifts);
+        let bounded = _mm256_min_epu8(digits, _mm256_set1_epi8(9));
+        let valid = _mm256_movemask_epi8(_mm256_cmpeq_epi8(digits, bounded));
+        // Only the first three lanes carry numbers.
+        if ((leading & !single & 0x01_0101) | (!valid & 0xff_ffff)) != 0 {
             return None;
         }
-        Some((digits << (8 * (8 - n)), at + n))
-    }
-    let (arg, a) = digits(bytes, 0)?;
-    if bytes.get(a..a + 6)? != br#","fn":"# {
-        return None;
-    }
-    let (fun, f) = digits(bytes, a + 6)?;
-    if bytes.get(f..f + 7)? != br#"},"ie":"# {
-        return None;
-    }
-    let (id, end) = digits(bytes, f + 7)?;
-    if bytes.get(end..end + 2)? != b"}\n" {
-        return None;
-    }
-    // Adjacent decimal digits become two-digit pairs, then groups of four.
-    // This build guarantees AVX2. All input loads above are bounded.
-    let result = unsafe {
-        let x = _mm256_set_epi64x(0, id as i64, fun as i64, arg as i64);
-        let pairs = _mm256_maddubs_epi16(x, _mm256_set1_epi16(0x010a));
+        let pairs = _mm256_maddubs_epi16(digits, _mm256_set1_epi16(0x010a));
         let groups = _mm256_madd_epi16(pairs, _mm256_set1_epi32(0x0001_0064));
         let high = _mm256_mul_epu32(groups, _mm256_set1_epi32(10_000));
         let values = _mm256_add_epi64(high, _mm256_srli_epi64::<32>(groups));
@@ -289,7 +317,7 @@ fn packed_app(input: &[u8]) -> Option<(usize, super::DenseApp)> {
             id: _mm256_extract_epi32::<4>(values) as u32,
         }
     };
-    Some((HEAD.len() + end + 2, result))
+    Some((32 + z, result))
 }
 
 pub(in crate::decode::primitive_decode) fn app_line(
@@ -756,6 +784,35 @@ mod packed_tests {
     use super::*;
     fn values(result: Option<(usize, super::DenseApp)>) -> Option<(usize, [u32; 3])> {
         result.map(|(used, fields)| (used, [fields.argument, fields.function, fields.id]))
+    }
+
+    #[test]
+    fn packed_boundaries_never_borrow_a_delimiter_from_the_next_record() {
+        let next = b"{\"ie\":3,\"app\":{\"arg\":1,\"fn\":2}}\n";
+        for (a, f, id) in [
+            ("0", "1", "2"),
+            ("9", "22222222", "99999999"),
+            ("20000000", "0", "20"),
+        ] {
+            let first = format!("{{\"app\":{{\"arg\":{a},\"fn\":{f}}},\"ie\":{id}}}\n");
+            let mut input = first.as_bytes().to_vec();
+            input.extend_from_slice(next);
+            let expected = values(scalar_app_line(&input));
+            assert_eq!(values(packed_app(&input)), expected);
+            // The shortest line puts the next comma inside a vector load.
+            // Include each truncation at either side of the physical cutoff.
+            for n in first.len()..=input.len() {
+                assert_eq!(values(app_line(&input[..n])), expected);
+            }
+            for pos in 0..first.len() {
+                let old = input[pos];
+                for byte in 0..=u8::MAX {
+                    input[pos] = byte;
+                    assert_eq!(values(app_line(&input)), values(scalar_app_line(&input)));
+                }
+                input[pos] = old;
+            }
+        }
     }
 
     #[test]
