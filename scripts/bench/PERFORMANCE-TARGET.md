@@ -1,16 +1,353 @@
 # What would get Intel Arena under ten seconds?
 
-**The target covers all 278 fresh checks on eight logical CPUs.** The
-input contains 232,605,461 lines in 13,036,233,018 bytes. Only training
-and precomputation independent of the checked libraries are reusable.
-At full occupancy ten seconds gives us 80 CPU-seconds. Multiplying that
-by the observed user instructions per child CPU-second on `c3a1ca2` gives
-141.52 ± 3.37 billion instructions. That would require removing
-85.85 ± 0.34% of the current instructions at the same rate. This is a
-planning estimate. Changes in parallelism, power and instruction cost
-can all change the rate. Earlier experiments below targeted one minute.
+## How much work can the reader avoid?
 
-**The latest release took 76.26 ± 2.64 seconds.** From `62c8215` to
+**Three changes saved 15.720 ± 0.002 billion user instructions**
+across Arena (1.5724 ± 0.0002%). The resulting reader took
+**76.20 ± 0.71 seconds**. The paired change in elapsed time remains uncertain.
+The work charges and managed peaks of every export agreed across
+all 16 runs. Mathlib finished last each time.
+
+[Four balanced blocks](evidence/dense-blocks.csv) ran ABDC, BCAD,
+CDBA and DACB on the pinned 3.1 corpus (`0dd0882`). A is `c3a1ca2`,
+B `dd11c5a`, C `d60864d` and D `cf384af`. Each change includes the preceding
+ones. We used native O3, synthetic PGO, fat LTO, tuned mimalloc,
+automatic proof teams and eight file slots, three in the foreground.
+All builds agreed on 2,150 generated controls. Every fresh suite had
+162 accepts and 116 rejections.
+
+The table gives successive paired differences ± 95% Student intervals.
+[Standalone Std](evidence/dense-std.csv) used the same orders.
+
+| Change | Std (million instructions) | Mathlib (billions) | All 278 (billions) | Elapsed (s) |
+| --- | ---: | ---: | ---: | ---: |
+| B · Continue through wide captures | −124.52 ± 0.19 | −1.9406 ± 0.0019 | −4.8483 ± 0.0019 | −0.02 ± 3.76 |
+| C · Combine neutral costs and flags | −125.04 ± 0.15 | −1.3906 ± 0.0027 | −2.8679 ± 0.0019 | −0.07 ± 2.05 |
+| D · Include consecutive binders | −414.05 ± 0.15 | −3.7252 ± 0.0017 | −8.0042 ± 0.0024 | −0.22 ± 1.81 |
+| Combined | −663.61 ± 0.20 | −7.0564 ± 0.0023 | −15.7204 ± 0.0022 | −0.31 ± 3.95 |
+
+| All 278 exports | A | D | Paired change |
+| --- | ---: | ---: | ---: |
+| Elapsed (s) | 76.51 ± 3.45 | 76.20 ± 0.71 | −0.31 ± 3.95 |
+| Child CPU (s) | 563.93 ± 20.22 | 564.50 ± 1.52 | +0.57 ± 21.53 |
+| User instructions (billions) | 999.7945 ± 0.0004 | 984.0741 ± 0.0020 | −15.7204 ± 0.0022 |
+| User cycles (billions) | 1167.75 ± 4.68 | 1159.91 ± 1.22 | −7.85 ± 5.51 |
+| Peak RSS (GiB) | 5.431 ± 0.502 | 5.806 ± 0.311 | +0.374 ± 0.744 |
+| Median RSS (GiB) | 3.547 ± 0.028 | 3.588 ± 0.093 | +0.042 ± 0.082 |
+| Other host work (CPU-s) | 20.5 ± 7.8 | 19.6 ± 2.2 | −0.9 ± 8.6 |
+| Mathlib before workers (CPU-s) | 31.82 ± 2.05 | 31.00 ± 0.83 | −0.82 ± 2.87 |
+
+B alone added 0.031 ± 0.029 seconds on Std and 2.71 ± 1.70
+billion cycles across Arena. D compared with C changed suite cycles
+by −5.82 ± 6.26 billion. The combination reduced cycles relative to A.
+
+[Simultaneous RSS](evidence/dense-memory.csv) depends on which
+processes overlap. In block two, A peaked while checking CSLib, Cedar
+and Mathlib, but D peaked later with Mathlib, Con Leche and Init.
+In block three a concurrent magma test contributed about 630 MiB
+to D’s peak. The paired changes in the largest observed per-process
+high-water marks were −0.058 ± 0.083 GiB for Mathlib, −0.006 ± 0.027
+for CSLib and +0.042 ± 0.134 for Arena Euler. These intervals leave
+the memory effect unresolved. Samples about 100 ms apart can miss
+short peaks.
+
+Build D used 483.3117 ± 0.0014 billion user instructions
+on Mathlib, or 80.5519 ± 0.0002 virtual seconds at six billion per
+second. This is the archived input. It cannot establish a ranking
+on the format 3.2 export.
+
+<details>
+<summary>Which exports changed?</summary>
+
+[Per-export counts](evidence/dense-exports.csv) sum to the suite total
+in every run. Both negative projection controls still rejected.
+
+| Export | D − A (million user instructions) |
+| --- | ---: |
+| Mathlib | −7056.44 ± 2.28 |
+| CSLib | −2674.12 ± 0.55 |
+| Arena Euler | −2158.65 ± 0.24 |
+| Cedar | −1154.41 ± 0.17 |
+| Reachability | −20.67 ± 0.02 |
+| GF3 | −0.91 ± 0.03 |
+| Applied projection | −0.13 ± 0.01 |
+| Bad argument | −0.13 ± 0.00 |
+| Bad projection | −0.13 ± 0.01 |
+
+</details>
+
+<details>
+<summary>Where did Mathlib spend its time?</summary>
+
+In a separate [Proofiler trace](evidence/dense-trace.csv) of D, Mathlib
+launched its proof team at 36.85 seconds. Its main thread ran for
+30.17 seconds and spent 6.68 seconds runnable. The eight workers then
+used 30.65–32.48 CPU-seconds each. The [last other check](evidence/dense-finish.csv)
+finished about 27 seconds before Mathlib. The trace accounts for three
+censored exits with an upper bound of 9.37 ms of unobserved CPU time.
+
+Of [4,676 sampled last-level cache misses](evidence/dense-pebs.csv)
+in Mathlib workers, 2,001 landed in `eval_new`. The
+[sampled instruction addresses](evidence/dense-instructions.csv) include the probe
+for an existing value under the current bindings. This identifies a
+place to investigate. It does not show how many cycles a different
+representation would save. Trace observations come from one run.
+
+</details>
+
+<details>
+<summary>What changed in the reader?</summary>
+
+The [reader](../../src/decode/primitive_decode/typed.rs) writes
+applications into their final [rows](../../src/syntax/expressions.rs).
+The reservation can include only slots backed by existing capacity,
+scratch allowance and remaining work. Each child must precede its
+parent. The reader commits exactly the successful prefix and leaves the
+first refused record at its original line for ordinary admission.
+
+* **Wide bindings.** The high bits of a depth can encode a range of
+  bindings. Decode both depths before comparing them. A range alone
+  needs no extra operand or new reservation.
+* **Neutral costs.** The two operands already have byte codes. Leave
+  space for a carry, add the codes and look up the final flags and
+  cost in a 1 KiB table. A test checks all 512 × 512 input header pairs.
+* **Mixed records.** Continue through Pi and lambda records that store
+  their body inline. Check the name against the imported prefix and
+  account for internally generated quotient names. A body more than
+  16 slots back still needs an extra operand.
+
+These changes keep the original 16-byte layout. Admission and
+publication remain ordered on one thread. Parallel decoding into
+separate pages remains an open experiment.
+
+</details>
+
+<details>
+<summary>Why keep the metadata and process mixed records together?</summary>
+
+[Native O2 trials](evidence/dense-parsing.csv) screened alternatives
+before the full release runs. Each cell gives the paired change in
+millions of user instructions on Std ± a 95% Student interval. The CSV
+includes elapsed time, cycles, CPU service, memory, work charges and
+the binary and input hashes. Four variants ran in four balanced blocks.
+Three variants used ABC, BCA and CAB.
+
+| Trial | Change from A | Million instructions |
+| --- | --- | ---: |
+| read97 | B · Walk binary operands together for universe summaries | +10.14 ± 0.17 |
+| read97 | C · Probe adjacent masks on a collision | −2.12 ± 0.04 |
+| read97 | D · Keep wide ranges in the span | −143.27 ± 0.14 |
+| neutral98 | B · Combine costs and flags by table | −173.93 ± 0.11 |
+| neutral98 | C · Use arithmetic | −38.94 ± 0.11 |
+| neutral98 | D · Omit the metadata | +111.35 ± 0.16 |
+| mixed99 | B · Admit a run across binders | −455.25 ± 0.13 |
+| mixed99 | C · Fast individual binders | −101.18 ± 0.09 |
+
+The first two trials use the unchanged source as A. The other two
+parser trials, mixed99 and words100, use the wide reader as A. Dropping
+the metadata raised managed peak by 39.20 MiB in every block. The
+evaluator uses those bits to decide which terms to delay. Faster
+individual binder admission captured only part of the savings from
+sharing the reservation.
+
+The separator checks in words100 B saved 73.46 ± 0.26 million
+instructions but added 0.136 ± 0.104 seconds. Handling longer decimal
+fields in C saved 10.27 ± 0.27 million. These were screens on Std.
+Mathlib has more nine-digit IDs.
+
+</details>
+
+<details>
+<summary>Would placing related declarations together save work?</summary>
+
+[One native O2 executable](evidence/dense-placement.csv) compared four
+policies on Std. We used up to two child IDs each from a proof and its
+statement. Two distinct shared edges had to point to the same lane.
+This is a cheap signal of shared syntax. It does not establish a
+dependency between declarations or justify skipping a check.
+
+Across four balanced blocks, discovering possible moves without acting
+on them added 36.86 ± 0.07 million instructions over the original.
+Restricting moves to ones that narrowed the estimated load range
+moved 33 jobs and recovered 15.58 ± 0.15 million relative to discovery.
+Lifting the load restriction moved 1,136 jobs. The net cost was still
+19.16 ± 0.04 million instructions. Its elapsed change was
+−0.186 ± 0.087 seconds. A larger-library comparison would have to
+establish whether that timing gain generalizes.
+
+[Reusing an existing match](evidence/dense-evaluator.csv) between two
+job statements avoided the extra syntax walk. In project101 D, grouping
+a consumer with that earlier job reduced managed peak by 31.94 MiB in
+each block but added 58.27 ± 0.14 million instructions. The production
+planner remains unchanged.
+
+</details>
+
+<details>
+<summary>What else changed how much the evaluator did?</summary>
+
+In the [O2 evaluator comparisons](evidence/dense-evaluator.csv),
+requesting a judgment without first interning the whole application
+(eval97 C) saved 50.53 ± 0.03 million instructions on Reachability.
+It added 2,230.86 ± 0.39 million on Std and 2,793.64 ± 0.48 million
+on Cedar. Std's managed peak fell by 70.01 MiB in every block while
+Cedar's rose by 33.29 MiB. The comparison paid for any later requests
+for values initially omitted. Passing common domains into proof
+comparison (B) also cost more on all three.
+
+On Std, the check-only path with compiled calls (call98 B) kept IDs
+for arguments still needed after checking. That variant added
+1,473.17 ± 0.19 million
+instructions. Borrowing a frame in C added 246.49 ± 0.14 million.
+Remembering two formal parameter IDs per universe instance
+(param98 D and param99 C) saved 5.78 ± 0.10 million on Std and
+47.37 ± 0.65 million on CSLib, where managed peak rose by 2.08 MiB.
+
+We also compared two ways to recognize an existing universe
+substitution. One forwarded an exact list of one or two parameters.
+The other looked for an existing constant with the same owner and
+ordered canonical arguments.
+
+| Change in millions of instructions | Std (project101) | CSLib (project102) |
+| --- | ---: | ---: |
+| B · Forward matching arguments | −12.29 ± 0.09 | −92.39 ± 0.16 |
+| C · Look up the constant first | −49.11 ± 0.10 | −1,743.02 ± 0.55 |
+
+The second approach left work and managed capacity identical on
+both inputs. These screens used the evaluator before the reader
+changes. Their deltas cannot be added to the release results.
+
+</details>
+
+<details>
+<summary>When did doing less eager work cost more?</summary>
+
+We [tested three changes](evidence/dense-demand.csv) to typed
+substitutions in four balanced blocks on Std (fuse106). Original proof
+applications retained their obligatory argument checks. Each build
+agreed on 1,758 generated cases.
+
+| Cumulative change from A | Million instructions | Managed peak (MiB) |
+| --- | ---: | ---: |
+| B · Skip lambda inputs absent from the residual body | −51.35 ± 0.08 | −1.53 |
+| C · Also select a field from a literal constructor | −29.00 ± 0.10 | −1.50 |
+| D · Also execute a known selector before constructing a call | +1,420.14 ± 0.04 | +6.07 |
+
+Managed capacities were identical across repetitions of each arm.
+B's elapsed change was +0.084 ± 0.216 seconds. The additional early
+selections lost some or all of the instruction savings. D added
+0.138 ± 0.088 seconds. The trial does not distinguish probe overhead
+from loss of sharing and changes in subsequent reductions.
+
+A [read-only count](evidence/dense-shapes.csv) of short, open typed
+applications found 1,334,131 repeats in 1,864,315 flat calls on Std.
+The per-worker table had 8,192 slots keyed by the same syntax row
+and universe instance. A repeat may still have different bindings.
+In three rotated blocks (link103), replaying the template with
+fresh bindings added 36.31 ± 0.13 million instructions and 4.16 MiB
+of managed peak. Restricting replay to flat templates added
+272.23 ± 0.21 million instructions and 4.22 MiB.
+
+</details>
+
+<details>
+<summary>Which other ideas survived the first comparison?</summary>
+
+[Four focused trials](evidence/dense-additional.csv) used native O2
+on Std. The AVX2 trial used the reader with wide captures as its
+reference. The other three used the original evaluator. Values are
+paired changes in millions of user instructions ± 95% Student intervals.
+
+| Trial | Change from A | Million instructions |
+| --- | --- | ---: |
+| env104 | B · Encode consecutive parent links | +374.31 ± 0.06 |
+| env104 | C · Also skip a fully consecutive chain | +530.74 ± 0.11 |
+| env104 | D · Skip consecutive parts of a chain | +293.53 ± 0.19 |
+| vector105 | B · Check digit range and leading zeros together | −64.69 ± 0.19 |
+| vector105 | C · Also pack four-digit groups into 16-bit lanes | −80.99 ± 0.09 |
+| prefix107 | B · Reuse the longest checked argument prefix per compiled signature | −173.53 ± 0.18 |
+| prefix107 | C · Reuse only when all but the last match | +73.82 ± 0.11 |
+| prefix107 | D · Find the common prefix and still check every argument | +106.97 ± 0.28 |
+| residual108 | B · Resume an uncompiled call before its last argument | +20.32 ± 0.10 |
+| residual108 | C · Resume before its last two arguments | −4.00 ± 0.14 |
+| residual108 | D · Also index B by the first argument | +17.98 ± 0.21 |
+
+Each four-way trial used four balanced blocks. The vector trial
+used three rotations. Vector C and prefix B changed elapsed time by
+−0.036 ± 0.344 and +0.122 ± 0.397 seconds respectively. Prefix B cut
+managed peak by 1.65 MiB in every block. The separate 1,024-slot table
+for uncompiled calls had a much smaller benefit in its best variant.
+
+[Counting actual lookups](evidence/dense-distances.csv) explains a
+constraint on the parent-link idea. Just 1,145,196 of 8,570,500 walks
+of length 2–7 and 82,897 of 6,103,298 longer walks on Std could skip
+the entire chain. The final bin includes all distances of 16 or more.
+
+A [comparison diagnostic](evidence/dense-uses.csv) examined literal
+binder lists with at most 15 arguments. It identified static proofs and
+arguments absent from the body, tracing which earlier arguments their
+types still needed. This follows the dependency analysis in
+[Lean.jl](https://github.com/tani/Lean.jl/blob/189235ab9ef1a1b41e140de1042f64a6acd03eea/src/convert.jl#L518-L703).
+The union of graph steps under those comparisons covered 2.28% of Std
+and 1.56% of Cedar, counting nested work once. Excluding positions
+already known to the checker left 2.20% and 1.51%. These are coverage
+counts from one run per input. An actual implementation would still
+need to establish equality of the required types.
+
+The [follow-up on skipped lambda operands](evidence/dense-beta.csv)
+used four pairs per case. It saved 117.98 ± 0.02 million instructions
+on Reachability, 78.02 ± 0.26 million on Cedar and 34.17 ± 0.17 million
+on Arena Euler. Managed peak rose by 9.27 MiB on Cedar and 11.92 MiB
+on Euler. GF3 added 1.28 ± 0.01 million instructions. Both negative
+projection cases rejected. We left this change out.
+
+</details>
+
+<details>
+<summary>Did the universe lookup still help after release optimization?</summary>
+
+We built a lookup for a known constant with one or two universe
+arguments. It still checked visibility and arity, resolved the exact
+owner and compared all canonical levels in order. A successful lookup
+avoided interning the substitution. A miss still interned the levels
+before publishing a value. The candidate passed the 2,150 generated
+controls, including the cases run on the reader. We also tested
+distinct owners, failure and retry, and retention across epochs.
+
+The [O2 results](evidence/dense-evaluator.csv) for project101 and
+project102 above motivated the trial. We repeated it on the new
+reader, with native O3, synthetic PGO and fat LTO.
+[Standalone Std](evidence/tuple-std.csv) used **35.0 ± 0.1 million
+more** instructions. [Four pairs](evidence/tuple-blocks.csv) on
+Intel and [four blocks per workload](evidence/tuple-zen.csv) on
+Zen 3 compared the candidate with `cf384af`. Values are candidate
+minus reference, with 95% Student intervals.
+
+| Workload | Instructions (billions) | Elapsed (s) | Peak RAM (GiB) |
+| --- | ---: | ---: | ---: |
+| Intel Arena | +1.9923 ± 0.0027 | +0.717 ± 2.594 | −0.173 ± 0.691 |
+| Zen 3 Arena, automatic | +1.918 ± 0.460 | −0.043 ± 0.184 | +0.028 ± 0.544 |
+| Zen 3 Arena, eight per proof | +1.622 ± 0.279 | −0.109 ± 0.344 | −0.055 ± 0.423 |
+| Zen 3 Navier–Stokes | +0.965 ± 0.535 | −0.037 ± 0.120 | +0.019 ± 0.046 |
+
+The Intel [export totals](evidence/tuple-exports.csv) include
++1.3429 ± 0.0027 billion on Mathlib and +0.4555 ± 0.0004 billion on CSLib.
+All checks kept their verdicts and resource charges. The
+[simultaneous RSS samples](evidence/tuple-memory.csv) leave the RAM
+effect unclear. The development and release comparisons differ in
+both build settings and reader code. They do not isolate the cause
+of the reversal. We dropped the candidate. The Windows CSV identifies
+it by the digest of its build inputs.
+
+</details>
+
+## Earlier release comparisons
+
+On `c3a1ca2`, 80 CPU-seconds at the observed execution rate would
+have allowed 141.52 ± 3.37 billion instructions. Reaching ten seconds
+at that rate required removing 85.85 ± 0.34% of the instructions.
+
+**The previous release took 76.26 ± 2.64 seconds.** From `62c8215` to
 `c3a1ca2` the five changes saved **22.727 ± 0.011 billion user
 instructions**, including 11.277 ± 0.011 billion on Mathlib. We summed
 the paired changes in the [first four blocks](evidence/pipeline-blocks.csv)
