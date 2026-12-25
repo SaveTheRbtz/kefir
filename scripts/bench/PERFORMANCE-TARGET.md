@@ -4,11 +4,149 @@
 input contains 232,605,461 lines in 13,036,233,018 bytes. Only training
 and precomputation independent of the checked libraries are reusable.
 At full occupancy ten seconds gives us 80 CPU-seconds. Multiplying that
-by the observed user instructions per child CPU-second on `62c8215` gives
-136.60 ± 6.92 billion instructions. That would require removing
-86.64 ± 0.68% of the current instructions at the same rate. This is a
+by the observed user instructions per child CPU-second on `76adc1e` gives
+140.43 ± 1.56 billion instructions. That would require removing
+86.03 ± 0.16% of the current instructions at the same rate. This is a
 planning estimate. Changes in parallelism, power and instruction cost
 can all change the rate. Earlier experiments below targeted one minute.
+
+## What did vector decoding and smaller application keys save?
+
+**The combined build saved 17.6141 ± 0.0021 billion user instructions.**
+Across [four full blocks](evidence/pipeline-blocks.csv), Mathlib saved
+8.5029 ± 0.0025 billion, CSLib 2.1903 ± 0.0005 and Arena Euler
+2.9301 ± 0.0002. All 16 runs gave 162 accepts and 116 rejections.
+
+| Change from previous build | [Std](evidence/pipeline-std.csv), million saved | Suite, billion saved | Suite time change (s) |
+| --- | ---: | ---: | ---: |
+| B · Locate three decimal fields together with AVX2 | 220.23 ± 0.18 | 4.9988 ± 0.0024 | −1.24 ± 5.27 |
+| C · Skip unused bindings in wide application keys | 227.65 ± 0.08 | 8.3782 ± 0.0032 | +1.30 ± 3.12 |
+| D · Fold the key while resolving short calls | 143.11 ± 0.28 | 4.2370 ± 0.0031 | −1.49 ± 4.58 |
+
+A is `62c8215`, B `b33c2d1`, C `0f5f5ee` and D `76adc1e`. We ran ABDC, BCAD,
+CDBA and DACB on both workloads. The Intel i5-10210U ran native O3,
+synthetic PGO, fat LTO, tuned mimalloc and automatic proof teams. The
+suite used three foreground file slots. Both user-mode counters had
+100% coverage. Intervals are 95% Student intervals on means or on
+differences within blocks. They describe these binaries under the
+observed load. Each build passed 2,150 additional generated cases.
+
+| All 278 exports | A | D | Paired change |
+| --- | ---: | ---: | ---: |
+| Elapsed (s) | 80.39 ± 6.91 | 78.96 ± 2.74 | −1.42 ± 5.97 |
+| Child CPU (s) | 580.91 ± 15.55 | 572.50 ± 6.38 | −8.41 ± 12.45 |
+| User instructions (billions) | 1022.5205 ± 0.0015 | 1004.9064 ± 0.0008 | −17.6141 ± 0.0021 |
+| User cycles (billions) | 1200.19 ± 8.94 | 1174.78 ± 4.49 | −25.41 ± 10.36 |
+| Peak RSS (GiB) | 5.655 ± 0.597 | 5.691 ± 0.298 | +0.036 ± 0.671 |
+| Median RSS (GiB) | 3.591 ± 0.066 | 3.555 ± 0.032 | −0.036 ± 0.059 |
+| Other host work (CPU-s) | 36.1 ± 38.2 | 31.9 ± 11.7 | −4.2 ± 35.0 |
+| Mathlib prelaunch CPU (s) | 32.83 ± 1.36 | 32.84 ± 0.66 | +0.02 ± 1.10 |
+
+**The main memory tradeoff was in CSLib.** Managed peak fell 16.20 MiB
+in Mathlib and 14.98 MiB in Std but rose 23.50 MiB in CSLib. These
+changes repeated exactly with C. The decoder and the short call change
+left all 278 work and capacity reports unchanged.
+
+A [separate CSLib diagnostic](evidence/pipeline-peaks.csv) toggled only
+the wide key. The fixed charge was 994,177,372 bytes in each run. The
+eight worker peaks account for the rest. The worker starting at job
+5,933 peaked at job 121,433 in A and 211,863 in D. That one worker
+added 28.52 MiB, while all others together saved 5.02 MiB. The final
+reservation that set a new high in D was only 256 bytes. Its caller
+alone does not explain the increase.
+
+<details>
+<summary>Which repeated computations were safe to remove?</summary>
+
+In a [separate baseline diagnostic](evidence/pipeline-contexts.csv) on
+Mathlib, 64,882,288 of 240,280,428 completed graph builds returned a
+previously seen result for the same source expression. Only 23,384,607
+repeated both the input key and its last result. Another 28,411 used
+the same key and produced a different graph ID. The diagnostic recorded
+IDs without serving hits. A repeated ID by itself cannot justify
+reusing a judgment.
+
+The strongest clue was in original applications without a short binding
+mask. Of 3,872,926 builds, 1,751,773 repeated a result and 1,749,986
+of those changed the binding key. **Use syntax to prove which bindings
+can matter.** An application introduces no binder. Both children use
+the same coordinates, so a conservative first read is the minimum
+of their lower bounds. A child with unknown support forces that bound
+back to zero.
+
+C stores both ends when they fit in the existing 16 bytes. Within the
+64-entry lexical display it uses the single value or the ancestor past
+the unused bindings as the key. Misses still evaluate the original
+expression. Beyond the display it keeps the full environment key to
+avoid a linear walk on a warm hit. Metadata and free locals also keep
+the full key.
+
+The diagnostic covers successful direct-cache misses, excluding the
+protected table. It resets at graph retirement. Each comparison uses
+the last result at a key or the last key for a source and result. The
+binding and instance counts can overlap. Step counts exclude nested
+repeats in the same category except in `nested`, which includes all
+descendants. These are operation counts from one pass per export.
+Work and managed peaks matched the reference.
+
+</details>
+
+<details>
+<summary>How did the alternatives compare?</summary>
+
+[Exploratory Std trials](evidence/pipeline-pilots.csv) used native O2
+builds. Each experiment ran four blocks. Brackets give 95% intervals
+for relative changes from paired log ratios. Each group has its own
+control. The intervals exclude variation across builds.
+
+* On [1,048,576 consecutive application records](evidence/pipeline-apps.csv),
+  finding two commas and the line feed together saved 19.980 ± 0.001
+  user instructions per record across eight pairs. Inserting a bound
+  variable every twelfth record still saved 20.526 ± 0.001 per
+  application. The vector path checks widths, digits, punctuation and
+  leading zeroes before accepting a line.
+* Grouping context entries by expression and universe alone increased
+  instructions by 2.9633% [2.9632, 2.9635] and raised managed peak by
+  7.47 MiB. Comparing selected bindings on a miss raised instructions
+  by 4.1166% [4.1163, 4.1169] versus the original placement. Limiting
+  grouping to masks with several bindings still added 4.1945%
+  [4.1942, 4.1949]. C keeps the original address function.
+* Retaining decoded spines added 0.1574% [0.1572, 0.1577] instructions.
+  Folding the application key while resolving graph operands saved
+  1.7274% [1.7271, 1.7276]. A substituted head may itself be a call.
+  D includes its operands in the key and still compares all edges on
+  a hash match.
+* Installing a variable’s known type when creating it saved 0.0275%
+  [0.0273, 0.0278]. Also filling core reduction results for irreducible
+  rows added 0.1971% [0.1966, 0.1977] versus the control. Populating
+  weak-head results too, where the slot cannot hold a program, added
+  0.2619% [0.2616, 0.2622]. The extra work applies to values the
+  evaluator may never need to reduce.
+* Reusing the typed identity when one or two universe parameters mapped
+  to themselves saved 0.2522% [0.2520, 0.2524] for signatures. Extending
+  the same check to definitions alone added 0.1196% [0.1191, 0.1200].
+  Enabling both saved 0.2052% [0.2051, 0.2053].
+
+</details>
+
+<details>
+<summary>What did the timeline show?</summary>
+
+In [two separate Proofiler runs](evidence/pipeline-trace.csv), [Mathlib
+finished last](evidence/pipeline-finish.csv). On D the reader ran for
+31.61 seconds and was ready for 8.16 seconds before the proof workers
+started. The workers used 31.25–33.15 CPU-seconds each. About 31.20 of
+61.35 CPU-seconds outside the checker coincided with too few runnable
+threads. A missing exit limits precision to 1.47 ms. These are single
+diagnostic runs without timing error bars.
+
+The [sampled loads](evidence/pipeline-pebs.csv) and [machine instructions](evidence/pipeline-instructions.csv)
+locate frequent L3 misses in context probes. The new binary moves
+some application construction out of `eval_new` into `flat_call`.
+A lower share of samples for one function alone cannot tell us how
+much work disappeared.
+
+</details>
 
 ## Which evaluator changes saved work on real proofs?
 

@@ -1,6 +1,6 @@
 # Performance engineering for Kefir
 
-Kefir's target is **under 60 seconds from starting fresh checks of all 278 Arena exports on Intel until the last verified report**. Every acceptance and rejection counts. Compilers, library-independent tables and synthetic training profiles may be prepared in advance. Work that depends on a measured export belongs inside the check. The original GRH and Navier–Stokes exports on Windows Zen 3 test whether an explanation travels to other proofs and another machine.
+Kefir's target is **under 10 seconds from starting fresh checks of all 278 Arena exports on eight Intel logical CPUs until the last verified report**. Every acceptance and rejection counts. Compilers, library-independent tables and synthetic training profiles may be prepared in advance. Work that depends on a measured export belongs inside the check. The original GRH and Navier–Stokes exports on Windows Zen 3 test whether an explanation travels to other proofs and another machine.
 
 ## Choose the next experiment
 

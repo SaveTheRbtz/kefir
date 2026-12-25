@@ -912,7 +912,7 @@ These Arena totals come from one trace. Recheck the gap on a second execution be
 
 The [overview](../../README.md#zen-3-benchmarks) counts completed checks
 out of those tested. Arena counts matching verdicts, including expected
-rejections. Arena and Navier–Stokes use `62c8215`. The other project
+rejections. Arena and Navier–Stokes use `76adc1e`. The other project
 suites use the [paired results](PERFORMANCE-TARGET.md#do-these-changes-transfer-to-zen-3)
 on `8b77ab3`. OpenAI math keeps the [broader set](#paired-branch-measurements)
 on `2da6d19` while source checks continue. Other Lean projects combines
@@ -931,22 +931,24 @@ Main GRH retains its previous result on `17db52a`.
 <summary>Does a larger proof team help on Zen 3?</summary>
 
 [Four balanced blocks](evidence/zen3-worker-scaling.csv) compared
-`c80b292` and `62c8215` on all 278 exports. The cap limits workers
-per proof. Both configurations used 24 logical CPUs, two normal file
-slots and 22 idle-priority slots. The CSV also keeps the earlier
-`c151a79` to `c80b292` comparison.
+`62c8215` and `76adc1e` on all 278 exports. The cap limits workers per
+proof. Both configurations used 24 logical CPUs, two normal file slots
+and 22 idle-priority slots. The CSV includes both earlier comparisons.
 
 | Paired change, mean ± 95% interval | Elapsed (s) | Instructions (billions) | CPU service (s) | Peak RAM (GiB) |
 | --- | ---: | ---: | ---: | ---: |
-| New code, automatic | −0.113 ± 0.270 | −4.10 ± 0.68 | +0.6 ± 4.1 | −0.04 ± 0.23 |
-| New code, eight per proof | −0.035 ± 0.105 | −3.98 ± 0.47 | +0.9 ± 1.3 | −0.02 ± 0.26 |
-| Eight to automatic on `62c8215` | −1.905 ± 0.289 | +36.96 ± 0.72 | +105.4 ± 3.2 | +2.55 ± 0.18 |
+| New code, automatic | −0.177 ± 0.291 | −17.82 ± 0.67 | +1.9 ± 6.6 | +0.005 ± 0.561 |
+| New code, eight per proof | −0.180 ± 0.243 | −17.09 ± 0.48 | −2.4 ± 3.4 | −0.01 ± 0.39 |
+| Eight to automatic on `76adc1e` | −1.806 ± 0.419 | +36.21 ± 0.25 | +109.3 ± 5.6 | +2.55 ± 0.46 |
 
-Automatic teams finished sooner and averaged 13.64 ± 0.24 busy logical
-CPUs across all checkers, up from 8.75 ± 0.10. Mathlib alone accounted
-for 56.9 ± 3.1 extra CPU-seconds. Four Navier–Stokes pairs with automatic
-teams saved 2.53 ± 0.28 billion instructions on the new code. The time
-change was +0.021 ± 0.137 s.
+Automatic teams finished sooner and averaged 13.78 ± 0.03 busy logical
+CPUs across the suite, up from 8.77 ± 0.03. Both policies saved
+instructions with the new code. Neither resolved the change in elapsed
+time between revisions.
+
+Across four Navier–Stokes pairs the new code saved 10.77 ± 0.14 billion
+instructions. Elapsed time changed by −0.02 ± 0.42 seconds and peak
+working set by −0.04 ± 0.08 GiB.
 
 </details>
 
@@ -955,8 +957,8 @@ Ryzen 9 5900X · Windows · PGO + fat LTO · Percent change from `1f97d53` in pa
 
 | Workload | Wall time (s) | Instructions (T) | Peak RAM (GiB) | Median RAM (GiB) |
 | --- | ---: | ---: | ---: | ---: |
-| Arena | **25.0** (−92%) | 1.195 (−68%) | 8.31 (+222%) | 3.02 (+105%) |
-| Navier–Stokes | **22.4** (−93%) | 0.676 (−69%) | 8.64 (+257%) | 2.43 (+84%) |
+| Arena | **25.0** (−92%) | 1.177 (−68%) | 8.40 (+226%) | 3.06 (+108%) |
+| Navier–Stokes | **22.4** (−93%) | 0.665 (−70%) | 8.63 (+257%) | 2.47 (+87%) |
 | GRH | **1869.4** | 27.827 | 60.66 | 21.13 |
 | [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) | **527.9** (−85%) | 0.074 (−49%) | 2.41 (+617%) | 0.42 (+233%) |
 
@@ -967,8 +969,8 @@ Both builds tested 186 of 456 OpenAI exports. For the 179 both accepted, time is
 
 | Workload | Build | Result | Runs | Wall time (s) | Instructions (T) | Peak RAM (GiB) | Median RAM (GiB) |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| Arena | `62c8215` | 278/278 | 4 | 25.0 ± 0.2 | 1.195 ± 0.001 | 8.31 ± 0.19 | 3.02 ± 0.13 |
-| Navier–Stokes | `62c8215` | accept | 4 | 22.4 ± 0.1 | 0.676 ± <0.001 | 8.64 ± 0.07 | 2.43 ± 0.02 |
+| Arena | `76adc1e` | 278/278 | 4 | 25.0 ± 0.3 | 1.177 ± <0.001 | 8.40 ± 0.27 | 3.06 ± 0.19 |
+| Navier–Stokes | `76adc1e` | accept | 4 | 22.4 ± 0.4 | 0.665 ± <0.001 | 8.63 ± 0.03 | 2.47 ± 0.03 |
 | GRH | `17db52a` | accept | 1 | 1869.4 | 27.827 | 60.66 | 21.13 |
 | [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) | `0d6f6db` | 179/186 accepted by both | 1 | 527.9 | 0.074 | 2.41 | 0.42 |
 

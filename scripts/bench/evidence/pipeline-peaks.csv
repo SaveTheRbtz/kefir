@@ -1,0 +1,17 @@
+case,arm,first,job,start,peak,increment,restarts,file,line
+cslib,A,0,346659,0,415948404,256,2,src/resource/mod.rs,446
+cslib,A,1298,320299,1298,406210988,32768,2,src/check/environment/kernel/dag/directory.rs,133
+cslib,A,1865,289061,1865,405594056,848,2,src/check/environment/kernel/dag/compare.rs,90
+cslib,A,4798,263566,4798,414840008,256,2,src/resource/mod.rs,446
+cslib,A,4799,234214,4799,413074200,20971520,2,src/check/environment/kernel/table.rs,844
+cslib,A,5933,121433,5933,404081436,4194304,2,src/check/environment/kernel/dag/directory.rs,133
+cslib,A,7045,192023,7045,418227256,131072,2,src/check/environment/kernel/dag/directory.rs,133
+cslib,A,7469,170165,7469,409122972,8388608,2,src/check/environment/kernel/dag/directory.rs,133
+cslib,D,0,346656,0,417553476,256,2,src/resource/mod.rs,446
+cslib,D,1298,320299,1298,401033464,32768,2,src/check/environment/kernel/dag/directory.rs,133
+cslib,D,1865,289034,1865,398091700,192,2,src/resource/mod.rs,446
+cslib,D,4798,263577,4798,414325844,128,2,src/check/environment/kernel/dag/directory.rs,133
+cslib,D,4799,234214,4799,413008776,20971520,2,src/check/environment/kernel/table.rs,844
+cslib,D,5933,211863,5933,433989216,256,2,src/resource/mod.rs,446
+cslib,D,7045,192023,7045,422579096,256,2,src/resource/mod.rs,446
+cslib,D,7469,168226,7469,411158460,20971520,2,src/check/environment/kernel/table.rs,844
