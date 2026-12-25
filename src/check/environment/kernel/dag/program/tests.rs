@@ -776,14 +776,189 @@ fn flat_calls_match_the_entire_application_and_recheck_the_argument() {
         let left = d.eval(left, 0, NONE).unwrap();
         let raw = d.apps(left, &[p, q]).unwrap();
         assert_ne!(raw, p);
-        assert_eq!(d.program_call(left, &[p, q], raw).unwrap(), p);
+        let redex = d.apps(f, &[left, p, q, h]).unwrap();
+        let (_, redex_args) = d.parts(redex);
+        assert!(
+            !d.matches_flat(start + 2, start + 6, redex_args, raw)
+                .unwrap()
+        );
+        assert_eq!(d.run_flat(start + 2, start + 6, redex_args).unwrap(), p);
 
         // Even an exact match must charge for reading all edges.
         let saved = d.k.bounds;
         d.k.limit_total(d.k.steps + 2);
-        let stopped = d.program_call(g, &[q, p], qp);
+        let stopped = d.matches_flat(start + 6, start + 10, args, qp);
         d.k.restore_bounds(saved);
         assert!(matches!(stopped, Err(KErr::Abort)));
+    });
+}
+
+#[test]
+fn matching_an_application_rechecks_the_prefix_and_every_nested_operand() {
+    let mut case = Example::new();
+    let n = NameId::ANONYMOUS;
+    // f (G : Prop → Prop → Prop → Prop) (p q ignored : Prop)
+    //   (h : G p q p) : G p q p
+    let prop = case.push(Sort(LevelId::ZERO));
+    let unary = case.push(Pi(n, prop, prop, Explicit));
+    let binary = case.push(Pi(n, prop, unary, Explicit));
+    let ternary = case.push(Pi(n, prop, binary, Explicit));
+    let [x, y, z, a, b] = [0, 1, 2, 3, 4].map(|i| case.push(Bound(i)));
+    let mut triple = |g, p, q| {
+        let gp = case.push(App(g, p));
+        let gpq = case.push(App(gp, q));
+        case.push(App(gpq, p))
+    };
+    let domain = triple(a, z, y);
+    let result = triple(b, a, z);
+    let mut tail = case.push(Pi(n, domain, result, Explicit));
+    for _ in 0..3 {
+        tail = case.push(Pi(n, prop, tail, Explicit));
+    }
+    let sig = case.push(Pi(n, ternary, tail, Explicit));
+    let identity = case.push(Lambda(n, prop, x, Explicit));
+    case.run(|d| {
+        let sort = d.eval(prop, 0, NONE).unwrap();
+        let ty = d.eval(sig, 0, 0).unwrap();
+        let unary = d.eval(unary, 0, 0).unwrap();
+        let ternary = d.eval(ternary, 0, 0).unwrap();
+        let f = d.fresh(ty).unwrap();
+        let g = d.fresh(ternary).unwrap();
+        let k = d.fresh(unary).unwrap();
+        let [p, r] = [(); 2].map(|_| d.fresh(sort).unwrap());
+        let q = d.apps(k, &[p]).unwrap();
+        let other = d.apps(k, &[r]).unwrap();
+        let exact = d.apps(g, &[p, q, p]).unwrap();
+        let changed = d.apps(g, &[p, other, p]).unwrap();
+        let h = d.fresh(exact).unwrap();
+        d.infer(h).unwrap();
+        let call = d.apps(f, &[g, p, q, p, h]).unwrap();
+        assert_eq!(d.signature_plan(ty, d.parts(call).1, exact).unwrap(), None);
+        d.check(call, exact).unwrap();
+        assert!(address(d.info(ty).whnf).is_some());
+
+        let another = d.fresh(exact).unwrap();
+        assert_eq!(d.known(another).unwrap(), exact);
+        assert_eq!(d.info(another).ty(), NONE);
+        let valid = d.apps(f, &[g, p, q, p, another]).unwrap();
+        d.check(valid, exact).unwrap();
+        assert_eq!(d.info(another).ty(), exact);
+
+        // The head, arity and both outer operands match. A difference
+        // inside q must block reuse in both a domain and a result.
+        let bad_domain = d.apps(f, &[g, p, other, p, h]).unwrap();
+        let bad_result = d.apps(f, &[g, p, q, r, h]).unwrap();
+        let wrong = d.fresh(changed).unwrap();
+        let forged = d.mk(Node::Ascribed(exact, wrong)).unwrap();
+        d.info_mut(forged).remember(exact);
+        let bad_proof = d.apps(f, &[g, p, q, p, forged]).unwrap();
+        let id = d.eval(identity, 0, NONE).unwrap();
+        let invalid = d.apps(id, &[sort]).unwrap();
+        d.info_mut(invalid).remember(sort);
+        let bad_prefix = d.apps(f, &[g, p, q, invalid, h]).unwrap();
+        for (bad, expected) in [
+            (bad_domain, changed),
+            (bad_result, changed),
+            (bad_proof, exact),
+            (bad_prefix, exact),
+        ] {
+            assert!(matches!(d.check(bad, expected), Err(KErr::Unsupported)));
+            assert_eq!(d.info(bad).ty(), NONE);
+        }
+        assert_eq!(d.info(forged).ty(), NONE);
+        assert_eq!(d.info(invalid).ty(), NONE);
+    });
+}
+
+#[test]
+fn a_matching_raw_lambda_application_does_not_replace_the_intrinsic_result() {
+    let mut case = Example::new();
+    let n = NameId::ANONYMOUS;
+    // f (G : Prop → Prop) (p : Prop) (_ : G p) : G p
+    let prop = case.push(Sort(LevelId::ZERO));
+    let unary = case.push(Pi(n, prop, prop, Explicit));
+    let [x, y, z] = [0, 1, 2].map(|i| case.push(Bound(i)));
+    let domain = case.push(App(y, x));
+    let result = case.push(App(z, y));
+    let proof = case.push(Pi(n, domain, result, Explicit));
+    let arg = case.push(Pi(n, prop, proof, Explicit));
+    let sig = case.push(Pi(n, unary, arg, Explicit));
+    let identity = case.push(Lambda(n, prop, x, Explicit));
+    case.run(|d| {
+        let sort = d.eval(prop, 0, NONE).unwrap();
+        let ty = d.eval(sig, 0, 0).unwrap();
+        let f = d.fresh(ty).unwrap();
+        let g = d.eval(identity, 0, NONE).unwrap();
+        let p = d.fresh(sort).unwrap();
+        let redex = d.apps(g, &[p]).unwrap();
+        let h = d.fresh(redex).unwrap();
+        d.infer(h).unwrap();
+        let call = d.apps(f, &[g, p, h]).unwrap();
+        assert_eq!(d.signature_plan(ty, d.parts(call).1, redex).unwrap(), None);
+        d.check(call, redex).unwrap();
+        assert!(address(d.info(ty).whnf).is_some());
+        assert_eq!(d.infer(call).unwrap(), p);
+        assert_ne!(redex, p);
+    });
+}
+
+#[test]
+fn closed_signature_operands_distinguish_instances_of_one_constant() {
+    let mut case = Example::new();
+    let n = NameId::ANONYMOUS;
+    let u = case.name("u");
+    let name = case.name("P");
+    let l = case
+        .levels
+        .append(LevelKind::Param(u), &case.names, &mut case.budget)
+        .unwrap();
+    case.levels
+        .observe_decoded_param(u, l, &case.names, &mut case.budget)
+        .unwrap();
+    let one = case
+        .levels
+        .append(
+            LevelKind::Succ(LevelId::ZERO),
+            &case.names,
+            &mut case.budget,
+        )
+        .unwrap();
+    // P.{u} : Prop := ∀ _ : Sort u, ∀ p : Prop, p
+    // f.{u} (G : Prop → Prop) (_ : G P.{u}) : Prop
+    let prop = case.push(Sort(LevelId::ZERO));
+    let sort_u = case.push(Sort(l));
+    let x = case.push(Bound(0));
+    let bottom = case.push(Pi(n, prop, x, Explicit));
+    let value = case.push(Pi(n, sort_u, bottom, Explicit));
+    case.define(name, &[u], prop, value);
+    let unary = case.push(Pi(n, prop, prop, Explicit));
+    let operand = case.push(Constant(name, &[l]));
+    let required = case.push(App(x, operand));
+    let tail = case.push(Pi(n, required, prop, Explicit));
+    let sig = case.push(Pi(n, unary, tail, Explicit));
+    case.run(|d| {
+        let sort = d.eval(prop, 0, NONE).unwrap();
+        let unary = d.eval(unary, 0, 0).unwrap();
+        let g = d.fresh(unary).unwrap();
+        let instances = [LevelId::ZERO, one].map(|level| {
+            let (ci, li) = d.k.inference_instance(name, &[level], 0, true).unwrap();
+            let ty = d.eval(sig, 0, li).unwrap();
+            let f = d.fresh(ty).unwrap();
+            let p = d.mk(Node::Const(ci, li)).unwrap();
+            let gp = d.apps(g, &[p]).unwrap();
+            let h = d.fresh(gp).unwrap();
+            d.infer(h).unwrap();
+            (ty, f, h)
+        });
+        for (i, (ty, f, h)) in instances.into_iter().enumerate() {
+            let good = d.apps(f, &[g, h]).unwrap();
+            assert_eq!(d.signature_plan(ty, d.parts(good).1, sort).unwrap(), None);
+            d.check(good, sort).unwrap();
+            assert!(address(d.info(ty).whnf).is_some());
+            let bad = d.apps(f, &[g, instances[1 - i].2]).unwrap();
+            assert!(matches!(d.check(bad, sort), Err(KErr::Unsupported)));
+            assert_eq!(d.info(bad).ty(), NONE);
+        }
     });
 }
 
@@ -1038,6 +1213,9 @@ fn template_field_selection_preserves_original_constructor_premises() {
 {"ie":140,"app":{"fn":139,"arg":5}}
 {"ie":141,"app":{"fn":138,"arg":140}}
 {"ie":142,"app":{"fn":26,"arg":141}}
+{"ie":143,"app":{"fn":26,"arg":136}}
+{"ie":144,"forallE":{"binderInfo":"default","name":0,"type":143,"body":3}}
+{"ie":145,"forallE":{"binderInfo":"default","name":0,"type":83,"body":144}}
 {"thm":{"all":[44],"levelParams":[],"name":44,"type":142,"value":134}}
 "#
     );
@@ -1045,6 +1223,8 @@ fn template_field_selection_preserves_original_constructor_premises() {
         let (names, source, exprs) = decoder.syntax();
         let [hi, parcel, make, proj, call, subject] =
             [5, 83, 90, 136, 141, 140].map(|i| exprs.resolve_slot(i, b).unwrap());
+        let [signature, at_high, low_prop, switch] =
+            [145, 134, 27, 3].map(|i| exprs.resolve_slot(i, b).unwrap());
         let universes = source.original_scope();
         let mut levels = Levels::worker();
         levels
@@ -1103,6 +1283,31 @@ fn template_field_selection_preserves_original_constructor_premises() {
         // inference must reject even though the second field is valid.
         let ctor = d.eval(make, 0, NONE).unwrap();
         let invalid = d.apps(ctor, &[ty, high]).unwrap();
+        // f (p : Parcel) (_ : switchProperty p.2) : Switch.
+        // Matching the selected field cannot authorize the first field.
+        let sig = d.eval(signature, 0, 0).unwrap();
+        let f = d.fresh(sig).unwrap();
+        let expected = d.eval(switch, 0, NONE).unwrap();
+        let good_h = d.eval(at_high, 0, NONE).unwrap();
+        let low_ty = d.eval(low_prop, 0, NONE).unwrap();
+        let wrong_h = d.fresh(low_ty).unwrap();
+        d.infer(good_h).unwrap();
+        d.infer(wrong_h).unwrap();
+        let valid = d.apps(f, &[record, good_h]).unwrap();
+        assert_eq!(
+            d.signature_plan(sig, d.parts(valid).1, expected).unwrap(),
+            None
+        );
+        d.check(valid, expected).unwrap();
+        assert!(address(d.info(sig).whnf).is_some());
+        for args in [[record, wrong_h], [invalid, good_h]] {
+            let invalid_call = d.apps(f, &args).unwrap();
+            assert!(matches!(
+                d.check(invalid_call, expected),
+                Err(KErr::Unsupported)
+            ));
+            assert_eq!(d.info(invalid_call).ty(), NONE);
+        }
         let bad = d.body(raw, invalid).unwrap();
         assert!(matches!(d.infer(bad), Err(KErr::Unsupported)));
         assert_eq!(d.info(bad).ty(), NONE);

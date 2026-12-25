@@ -98,7 +98,7 @@ impl Dag<'_, '_, '_, '_> {
         let flat = self.h.code[pc] >= CALL;
         cache_event!(DeltaFlat, lookup(flat));
         let value = if flat {
-            self.run_flat(pc, end, args, NONE)?
+            self.run_flat(pc, end, args)?
         } else {
             self.run_piece(pc, end, args, inputs)?
         };
@@ -131,16 +131,33 @@ impl Dag<'_, '_, '_, '_> {
             let value = if end == pc + 1 {
                 self.operand(self.h.code[pc], args)
             } else if self.h.code[pc] >= CALL {
-                // The result can reuse the caller's expected application.
-                // A domain can reuse the next argument's verified type.
-                // In either case the ID is just a candidate for interning.
+                // The last piece computes the result. Only a full
+                // structural match can reuse the caller's expectation.
                 let hint = if ends == 0 {
                     expected
                 } else {
-                    self.info(self.arg(args, checked)).ty()
+                    let arg = self.arg(args, checked);
+                    // A lambda can use the domain to check its body.
+                    // For other terms, finish checking the original before
+                    // comparing its type. A conversion-only memo is insufficient.
+                    let ty = self.info(arg).ty();
+                    if ty == NONE && !matches!(self.node(arg), Node::Lam(..)) {
+                        self.infer(arg)?
+                    } else {
+                        ty
+                    }
                 };
                 cache_event!(SignatureHint, lookup(hint != NONE));
-                self.run_flat(pc, end, args, hint)?
+                if hint != NONE && self.matches_flat(pc, end, args, hint)? {
+                    if ends == 0 {
+                        return Ok(hint);
+                    }
+                    // Only a verified type can reach this point.
+                    checked += 1;
+                    pc = end;
+                    continue;
+                }
+                self.run_flat(pc, end, args)?
             } else {
                 self.run_piece(pc, end, args, checked)?
             };
@@ -164,10 +181,34 @@ impl Dag<'_, '_, '_, '_> {
         }
     }
 
+    // Compare a verified type or supplied result directly with a flat
+    // signature. A typed application with a lambda head must still beta
+    // reduce. The compiler restricts every index to the checked prefix.
+    #[inline]
+    fn matches_flat(&mut self, pc: usize, end: usize, args: Args, ty: Id) -> R<bool> {
+        let n = end - pc - 2;
+        debug_assert_eq!(self.h.code[pc], CALL | n as u32);
+        let hit = if let Node::App(head, span, _) = self.node(ty)
+            && span.len as usize == n
+            && self.operand(self.h.code[end - 1], args) == head
+            && !matches!(self.node(head), Node::Lam(..))
+        {
+            self.k.steps_by(1 + u64::from(span.len))?;
+            self.h.code[pc + 1..end - 1]
+                .iter()
+                .zip(self.slice(span))
+                .all(|(&op, &word)| self.operand(op, args) == word)
+        } else {
+            false
+        };
+        cache_event!(SignatureIdentity, lookup(hit));
+        Ok(hit)
+    }
+
     // All interior words select arguments directly. Resolve them before
     // any operation that could grow the edge or code array.
     #[inline]
-    fn run_flat(&mut self, pc: usize, end: usize, args: Args, hint: Id) -> R<Id> {
+    fn run_flat(&mut self, pc: usize, end: usize, args: Args) -> R<Id> {
         let n = end - pc - 2;
         debug_assert_eq!(self.h.code[pc], CALL | n as u32);
         let f = self.operand(self.h.code[end - 1], args);
@@ -176,11 +217,11 @@ impl Dag<'_, '_, '_, '_> {
         for (i, value) in actual.iter_mut().enumerate() {
             *value = self.operand(self.h.code[pc + 1 + i], args);
         }
-        self.program_call(f, actual, hint)
+        self.program_call(f, actual)
     }
 
     #[inline]
-    fn program_call(&mut self, f: Id, actual: &[Id], hint: Id) -> R<Id> {
+    fn program_call(&mut self, f: Id, actual: &[Id]) -> R<Id> {
         // Use exactly the typed application constructor in build(false).
         // Even a matching original lambda application must beta-reduce.
         if let Node::Lam(_, scope) = self.node(f) {
@@ -188,22 +229,6 @@ impl Dag<'_, '_, '_, '_> {
             let v = self.template_call(scope, actual);
             self.k.leave();
             return v;
-        }
-        if hint != NONE {
-            let hit = if let Node::App(g, span, _) = self.node(hint)
-                && g == f
-                && span.len as usize == actual.len()
-            {
-                // Pay for this scan even if join has to scan again.
-                self.k.steps_by(1 + u64::from(span.len))?;
-                self.slice(span) == actual
-            } else {
-                false
-            };
-            cache_event!(SignatureIdentity, lookup(hit));
-            if hit {
-                return Ok(hint);
-            }
         }
         self.apps(f, actual)
     }
@@ -237,7 +262,7 @@ impl Dag<'_, '_, '_, '_> {
                 let base = top - n - 1;
                 let f = stack[base];
                 let actual = &stack[base + 1..top];
-                stack[base] = self.program_call(f, actual, NONE)?;
+                stack[base] = self.program_call(f, actual)?;
                 top = base + 1;
             }
         }
