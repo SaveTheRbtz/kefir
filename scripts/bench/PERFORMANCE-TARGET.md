@@ -1,5 +1,173 @@
 # What would get Intel Arena under one minute?
 
+## What did sharing binder environments and bounding graph growth save?
+
+**Across 278 fresh exports, the checker executed 13.4318 ± 0.0012
+billion fewer user instructions.** Managed peaks fell by 283.31 MiB
+on Mathlib, 226.64 MiB on CSLib and 57.67 MiB on Arena Euler. Elapsed
+time and resident memory remain unresolved across all eight pairs.
+Even the quieter four confirmation pairs required 593.36 ± 13.26
+CPU-seconds on the new build. At that rate, a minute on eight CPUs
+requires removing another 113.36 ± 13.26 CPU-seconds at full occupancy.
+
+| [Intel, eight pairs](evidence/captures-arena.csv) | Before (`c672ac9`) | After (`9adb0a0`) | Paired change |
+|---|---:|---:|---:|
+| Elapsed (s) | 94.47 ± 15.34 | 96.59 ± 15.77 | +2.11 ± 11.92 |
+| Child CPU (s) | 608.43 ± 15.21 | 602.62 ± 11.56 | −5.80 ± 6.84 |
+| User instructions (billions) | 1,047.8667 ± 0.0010 | 1,034.4349 ± 0.0012 | −13.4318 ± 0.0012 |
+| User cycles (billions) | 1,245.3 ± 17.8 | 1,231.4 ± 16.8 | −13.9 ± 15.9 |
+| Peak RSS (GiB) | 5.914 ± 0.364 | 5.595 ± 0.303 | −0.319 ± 0.346 |
+| Median RSS (GiB) | 3.673 ± 0.064 | 3.643 ± 0.133 | −0.030 ± 0.143 |
+| Other host work (CPU-s) | 128.0 ± 116.9 | 151.9 ± 121.9 | +23.9 ± 93.2 |
+
+**How much did contention matter?** Elapsed time changed by
++4.25 ± 34.00 s in the first four pairs. We repeated the comparison
+in four more pairs, with the control first in pairs one and four.
+Other host work differed by +7.71 ± 17.35 CPU-seconds in the repeat.
+Elapsed time went from
+84.76 ± 13.43 to 84.74 ± 9.88 s, a change of −0.03 ± 3.88 s. The
+repeat saw 0.510 ± 0.423 GiB less peak RSS and 19.54 ± 13.40 billion
+fewer user cycles. The table includes both series.
+Mathlib finished last in 27 of the 28 release runs across all builds.
+
+<details>
+<summary>What changed in each commit?</summary>
+
+A (`c672ac9`) has the same Rust sources as `56d991b`. B adds scope
+sharing, and C adds bounded growth. We ran
+four A/B blocks, four A/B/C blocks and four direct A/C blocks.
+The table compares A and C only where both ran. Intervals are 95%
+Student intervals on means or differences within blocks. Every run
+used native O3, synthetic PGO, fat LTO, tuned mimalloc and automatic
+workers with the large graph cache. All 28 runs gave 162 accepts
+and 116 rejections. Process counters had 100% coverage in user mode
+only. At [six billion instructions per virtual second](README.md#arena-virtual-time-and-elapsed-time),
+Mathlib saved 1.1382 ± 0.0002 user-mode seconds and the suite saved
+2.2386 ± 0.0002. Kernel instructions are missing from these clocks.
+
+**B (`84b2f1b`) shares binder environments.** A body with an exact
+usage mask needs only the selected outer variables. The [graph](../../src/check/environment/kernel/dag/heap.rs)
+checks the domain, binder kind, body, origin, universe instance and
+every captured value after a hash match. It can reuse a scope even
+if unused slots differ. Compiled signatures offer only checked arguments
+and build an environment on a miss. In eight A/B pairs, B saved
+10.4147 ± 0.0009 billion instructions but raised managed peaks by
+352.87 MiB on Mathlib and 445.36 MiB on CSLib.
+
+**C (`9adb0a0`) bounds growth.** In [separate diagnostics](evidence/captures-growth.csv),
+two CSLib graphs exceeded 4,194,304 rows in A and six did in B.
+Mathlib went from four to ten. The largest overrun across these and
+Arena Euler was just 11,018 rows, about 344 KiB. Doubling had reserved
+128 MiB more. We keep a contiguous prefix as long as its storage,
+the next doubling and a header can fit the retention quota. Larger
+graphs still retire, but grow in chunks capped at 16 MiB or one prefix,
+whichever is smaller. Each of the 23 observed crossings needed just
+one 16 MiB chunk. The default cache uses an 8 MiB prefix and 8 MiB
+chunks. The first extension there saves no payload and adds a 96-byte
+directory. The live budget also counts the 32-byte header increase.
+
+In four B/C pairs, C saved 3.0174 ± 0.0021 billion instructions.
+Managed peaks fell by 636.18 MiB on Mathlib, 672.00 MiB on CSLib
+and 112.00 MiB on Arena Euler. The 40 increases were at most 256
+bytes each. Work charges matched B. [All changed charges](evidence/captures-charges.csv)
+repeated exactly per image. Relative to A, C changed work on 94
+exports. Managed peaks fell on 18 and rose on 26. The largest increase
+was 14,936,624 bytes on `perf/magma-string-pair-n9`.
+
+RSS sums simultaneous checker samples every 100 ms. The longest sampling
+gap was 0.73 s. Preparation overlapped one B run in the first series,
+and trace analysis overlapped the first A in the second series. We
+kept all observations.
+
+</details>
+
+<details>
+<summary>Which alternatives removed work?</summary>
+
+[Std and CSLib trials](evidence/captures-local.csv) used native O2
+except for `production`, which used the full release recipe on Std.
+Percentages use paired log ratios and 95% Student intervals. They
+exclude selection and build uncertainty. Some `combined` runs overlapped
+inventory and commit checks.
+
+* On Std, rebuilding a normalized scope on misses added 0.042%
+  [0.041%, 0.042%] user instructions. Reusing the existing environment
+  saved 1.9823% [1.9821%, 1.9825%] across six blocks. Segmenting all
+  graphs saved 128 MiB but added 3.4935% [3.4929%, 3.4940%] instructions.
+  On CSLib the combined changes took 5.61% [4.73%, 6.50%] longer despite
+  1.7517% [1.7500%, 1.7535%] fewer instructions. This was a two-block
+  pilot with 8.91 ± 24.98 more CPU-seconds of other work.
+* [Generated inputs](evidence/captures-apps.csv) start with a bound
+  variable and add 1,048,576 applications using children (i−1)/2 and
+  (i−1)/3 rounded down. Replace every twelfth or every second row
+  with a bound variable for shorter runs. In eight pairs, reserving
+  space once per uninterrupted run cut instructions 6.9498%
+  [6.9495%, 6.9500%] but raised cycles 3.55% [0.83%, 6.35%].
+  Repeating with a third variant that reads the boundary record once
+  reversed the cycle estimate for batching alone to −3.71% [−8.54%,
+  +1.38%]. All three agreed on 196 valid and malformed cases.
+* In four Std blocks, computing universe summaries in prepaid space
+  added 0.1300% [0.1299%, 0.1301%] instructions. Walking paired binder
+  bodies added 0.4477% [0.4473%, 0.4481%] instructions and 0.92%
+  [0.20%, 1.65%] CPU time. Neither entered the release trial.
+* In four `production` blocks over the combined checker, selecting
+  visible constructor fields in typed substitutions saved 0.5855%
+  [0.5853%, 0.5857%] instructions but increased CPU time by 3.48%
+  [0.65%, 6.39%]. Batched admission with single boundary reads saved
+  0.2347% [0.2343%, 0.2351%] instructions. Together they saved 0.8204%
+  [0.8201%, 0.8206%] with an elapsed change of +0.20 ± 0.56 s.
+  Both remain experimental.
+
+[Separate counters](evidence/captures-probes.csv) on Std help explain
+the difference. Typed field selection succeeded 342,214 times in
+500,908 attempts. Original syntax still checks every field. The paired
+walk followed at most one differing operand per rigid application for
+up to 32 edges. Only 90,114 of 592,588 probes finished directly. Of
+1,334,330 examined edges, 1,192,211 belonged to probes that returned to
+graph conversion. Source misses fell by 39,234 but total source requests
+rose by 35,270. The next comparison experiment needs to avoid reopening
+the same operands when it reaches an unresolved head.
+
+We also counted [repeated program words](evidence/captures-words.csv)
+across successful invocations on Std. Within each invocation, match
+entire postfix subexpressions including absolute argument positions
+and literals. Capturing binders also need the same checked prefix length.
+Count the union of repeated word ranges. Only 471,759 of 23,100,474
+signature words and 232,896 of 17,588,368 definition words repeated.
+These are dynamic word counts. Their execution costs can differ.
+
+</details>
+
+<details>
+<summary>Why did a small export finish after Mathlib?</summary>
+
+In a [separate Proofiler trace](evidence/captures-trace.csv) of the
+combined build, Mathlib launched its team at 72.70 s. Before launch,
+the checker spent 38.15 s running and 34.54 s ready. The eight workers
+ran for 33.45–35.91 CPU-seconds each. Across all exports, 706 of 801
+CPU-seconds outside the checker overlapped runnable work. Host counters
+attributed 804 CPU-seconds to other activity. Those quantities overlap.
+
+[Mathlib finished at 164.38 s](evidence/captures-finish.csv), but the
+suite lasted 179.10 s. The last check, `perf/ite-taken-branch-bad`, used
+4.91 CPU-seconds and spent 173.86 thread-seconds runnable. Its background
+lane inherited Linux idle priority. Thread times can overlap. User-only
+sampling cannot distinguish all causes of sleep.
+
+In [four exploratory pairs](evidence/captures-priority.csv), we kept the
+three foreground lanes unchanged. In D, the five background lanes ran
+under normal Linux scheduling with nice +10, roughly one eighth of
+the ordinary weight per lane. C uses the original idle policy. The
+actual orders were CD, DC, CD, CD with the last two C runs occurring
+before both D runs. Export sizes below 8 MiB qualify for the background
+queue. Their last finish moved from 57.48 ± 85.32 to 10.95 ± 2.45 s.
+Mathlib finished last in all eight checks. Elapsed time changed by
+−20.91 ± 29.98 s. Other host work was lower in every D run, by
+173.96 ± 222.06 CPU-seconds on average. That confounds the comparison.
+Keep the current scheduling policy pending a controlled contention test.
+
+</details>
+
 ## Can the checker reuse a universe argument directly?
 
 **Reusing universe arguments and application heads saved 5.536 ± 0.140
