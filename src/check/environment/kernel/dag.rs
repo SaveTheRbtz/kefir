@@ -825,7 +825,11 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
             }
             ExprKind::Projection(name, idx, x) => {
                 let sci = self.k.const_info(name)?;
-                Node::Proj(sci, idx, self.read::<SRC>(x, env, li)?)
+                let subject = self.read::<SRC>(x, env, li)?;
+                if !src {
+                    return self.template_projection(sci, idx, subject);
+                }
+                Node::Proj(sci, idx, subject)
             }
             ExprKind::Let(_, _, v, body, _) if !src => {
                 let n = self.k.exprs.get(body, self.k.b)?;

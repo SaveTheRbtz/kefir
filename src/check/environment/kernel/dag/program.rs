@@ -153,7 +153,7 @@ impl Dag<'_, '_, '_, '_> {
                     let ci = self.h.code[pc];
                     let field = self.h.code[pc + 1];
                     pc += 2;
-                    stack[top - 1] = self.mk(Node::Proj(ci, field, stack[top - 1]))?;
+                    stack[top - 1] = self.template_projection(ci, field, stack[top - 1])?;
                 } else {
                     // A domain can refer only to arguments checked before it.
                     let d = stack[top - 1];

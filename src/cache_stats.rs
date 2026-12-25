@@ -52,6 +52,7 @@ caches! {
     DagSpilledPair => "independent_other_pairs", Probes;
     DagSharedPrefix => "independent_joint_prefix", Probes;
     DagAdjacent => "adjacent_applications", Probes;
+    DagVisibleField => "visible_template_fields", Probes;
     DagProgramBinder => "substitution_binder_is_lambda", Probes;
     DagProgram => "named_delta_compilation", Probes;
     DagProgramRun => "named_delta_execution", Probes;

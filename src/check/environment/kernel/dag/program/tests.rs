@@ -890,3 +890,95 @@ fn unary_signature_checks_its_only_argument_before_returning_it() {
         assert_eq!(d.info(bad).ty(), NONE);
     });
 }
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn template_field_selection_preserves_original_constructor_premises() {
+    use crate::check::environment::validation::stream::with_theorem_fixture;
+    let fixture = include_str!("../../../../../../tests/recursor_fields.ndjson");
+    let (prefix, _) = fixture.split_once(r#"{"in":43,"#).unwrap();
+    // second (p : Parcel) := p.2. The theorem uses Parcel.make low high.
+    let input = format!(
+        "{prefix}{}",
+        r#"{"in":43,"str":{"pre":0,"str":"second"}}
+{"in":44,"str":{"pre":0,"str":"picked"}}
+{"ie":135,"forallE":{"binderInfo":"default","name":0,"type":83,"body":3}}
+{"ie":136,"proj":{"idx":1,"struct":8,"typeName":29}}
+{"ie":137,"lam":{"binderInfo":"default","name":0,"type":83,"body":136}}
+{"def":{"all":[43],"hints":"abbrev","levelParams":[],"name":43,"safety":"safe","type":135,"value":137}}
+{"ie":138,"const":{"name":43,"us":[]}}
+{"ie":139,"app":{"fn":90,"arg":9}}
+{"ie":140,"app":{"fn":139,"arg":5}}
+{"ie":141,"app":{"fn":138,"arg":140}}
+{"ie":142,"app":{"fn":26,"arg":141}}
+{"thm":{"all":[44],"levelParams":[],"name":44,"type":142,"value":134}}
+"#
+    );
+    with_theorem_fixture(&input, |env, _, scope, decoder, b| {
+        let (names, source, exprs) = decoder.syntax();
+        let [hi, parcel, make, proj, call, subject] =
+            [5, 83, 90, 136, 141, 140].map(|i| exprs.resolve_slot(i, b).unwrap());
+        let universes = source.original_scope();
+        let mut levels = Levels::worker();
+        levels
+            .advance_original(scope.level_end, source, Some(&universes))
+            .unwrap();
+        levels.start_graph().unwrap();
+        let mut lane = Lane::default();
+        let mut k = Kernel::new_in(env, names, exprs, &mut levels, b, scope, &mut lane);
+        k.init().unwrap();
+        let mut d = Dag::new(&mut k);
+        let high = d.eval(hi, 0, NONE).unwrap();
+        let ty = d.eval(parcel, 0, NONE).unwrap();
+        let record = d.eval(subject, 0, NONE).unwrap();
+        let app = d.eval(call, 0, NONE).unwrap();
+        d.infer(app).unwrap();
+        assert_eq!(d.delta(app).unwrap(), Some(high));
+        assert!(address(d.info(d.parts(app).0).whnf).is_some());
+        let scope = Scope {
+            body: proj,
+            env: 0,
+            li: 0,
+        };
+        assert_eq!(d.body(scope, record).unwrap(), high);
+        let raw = Scope { li: NONE, ..scope };
+        let original = d.body(raw, record).unwrap();
+        let Node::Proj(sci, 1, x) = d.node(original) else {
+            panic!()
+        };
+        assert_eq!(x, record);
+        assert_eq!(d.whnf(original).unwrap(), high);
+
+        // A neutral stays projected. An ascription neither forces the
+        // subject nor blocks a previously established normal form.
+        let neutral = d.fresh(ty).unwrap();
+        let stuck = d.template_projection(sci, 1, neutral).unwrap();
+        assert!(matches!(d.node(stuck), Node::Proj(_, 1, x) if x == neutral));
+        let alias = d.mk(Node::Ascribed(ty, record)).unwrap();
+        let delayed = d.template_projection(sci, 1, alias).unwrap();
+        assert!(matches!(d.node(delayed), Node::Proj(_, 1, x) if x == alias));
+        assert_eq!(d.info(alias).normal(), NONE);
+        assert_eq!(d.whnf(alias).unwrap(), record);
+        assert_eq!(d.template_projection(sci, 1, alias).unwrap(), high);
+        let saved = d.k.bounds;
+        d.k.limit_total(d.k.steps);
+        assert!(matches!(
+            d.template_projection(sci, 1, alias),
+            Err(KErr::Abort)
+        ));
+        d.k.restore_bounds(saved);
+        assert!(matches!(
+            d.template_projection(sci, 2, record),
+            Err(KErr::Unsupported)
+        ));
+
+        // The first field has type Type instead of Switch. Original
+        // inference must reject even though the second field is valid.
+        let ctor = d.eval(make, 0, NONE).unwrap();
+        let invalid = d.apps(ctor, &[ty, high]).unwrap();
+        let bad = d.body(raw, invalid).unwrap();
+        assert!(matches!(d.infer(bad), Err(KErr::Unsupported)));
+        assert_eq!(d.info(bad).ty(), NONE);
+        assert_eq!(d.k.depth, 0);
+    });
+}

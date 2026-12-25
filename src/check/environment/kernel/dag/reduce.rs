@@ -110,6 +110,45 @@ impl Dag<'_, '_, '_, '_> {
         }
         self.head_loop(t)
     }
+    // A field can be read from an exposed constructor without normalizing
+    // any of its arguments. Both projection paths use the same family,
+    // parameter offset and bounds checks.
+    #[inline]
+    fn constructor_field(&mut self, sci: u32, i: u32, w: Id) -> R<Option<Id>> {
+        let (ctor, fields) = self.parts(w);
+        let Node::Const(c, _) = self.node(ctor) else {
+            return Ok(None);
+        };
+        let Some((family, _)) = self.k.const_view(c)?.ctor() else {
+            return Ok(None);
+        };
+        let ty = self.k.const_view(sci)?;
+        if ty.canon != family {
+            return Ok(None);
+        }
+        let Some(ind) = ty.ind() else { return no() };
+        let field = ind.nparams.checked_add(i).ok_or(ResourceError::Counter)?;
+        if field >= fields.len {
+            return no();
+        }
+        Ok(Some(self.arg(fields, field)))
+    }
+
+    // Only a typed substitution can discard the projection. A source
+    // occurrence still needs the subject, including its unselected fields,
+    // for verification. Never force a subject just to try this shortcut.
+    #[inline(never)]
+    pub(super) fn template_projection(&mut self, sci: u32, i: u32, x: Id) -> R<Id> {
+        let w = self.info(x).normal();
+        let result = self.constructor_field(sci, i, if w == NONE { x } else { w })?;
+        cache_event!(DagVisibleField, lookup(result.is_some()));
+        if let Some(value) = result {
+            self.k.step()?;
+            return Ok(value);
+        }
+        self.mk(Node::Proj(sci, i, x))
+    }
+
     #[inline(never)]
     fn head_loop(&mut self, t: Id) -> R<Id> {
         self.k.enter()?;
@@ -126,23 +165,10 @@ impl Dag<'_, '_, '_, '_> {
                     Node::Lam(_, s) if args.len != 0 => self.beta(s, args)?,
                     Node::Proj(sci, i, x) => {
                         let w = self.whnf(x)?;
-                        let (ctor, fields) = self.parts(w);
-                        let Node::Const(c, _) = self.node(ctor) else {
+                        let Some(value) = self.constructor_field(sci, i, w)? else {
                             return Ok(cur);
                         };
-                        let Some((family, _)) = self.k.const_view(c)?.ctor() else {
-                            return Ok(cur);
-                        };
-                        let ty = self.k.const_view(sci)?;
-                        if ty.canon != family {
-                            return Ok(cur);
-                        }
-                        let Some(ind) = ty.ind() else { return no() };
-                        let field = ind.nparams.checked_add(i).ok_or(ResourceError::Counter)?;
-                        if field >= fields.len {
-                            return no();
-                        }
-                        self.apps_from(self.arg(fields, field), args)?
+                        self.apps_from(value, args)?
                     }
                     Node::Const(ci, li) if args.len != 0 => {
                         let Some(x) = self.eliminate(h, ci, li, args)? else {
