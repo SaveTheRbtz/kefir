@@ -180,7 +180,7 @@ struct Snapshot {
 }
 
 // Both configurations charge the retained allocation to the live run budget.
-const QUOTA: u64 = if cfg!(feature = "large-graph-cache") {
+pub(super) const QUOTA: u64 = if cfg!(feature = "large-graph-cache") {
     512 << 20
 } else {
     20 << 20
@@ -511,7 +511,11 @@ impl GraphRetention {
             .saturating_add(inference_padding(k.infer_cache.len()))
             .saturating_add(replacement)
             .saturating_add(level_bytes)
-            .saturating_add(crate::resource::charged::bytes::<Snapshot>() as u64);
+            // Exclude the spill directory header from the policy weight.
+            // allocate_header always charges the actual Snapshot.
+            .saturating_add(
+                (crate::resource::charged::bytes::<Snapshot>() - dag::Stored::SPILL_HEADER) as u64,
+            );
         if footprint > QUOTA {
             let need = footprint - QUOTA;
             // Construction indexes point into the owned graph. No graph edge

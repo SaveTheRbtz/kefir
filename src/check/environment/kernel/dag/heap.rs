@@ -3,6 +3,7 @@
 
 use super::directory::Directory;
 use super::*;
+use crate::resource::charged::bytes;
 
 struct Row {
     node: Node,
@@ -13,6 +14,7 @@ crate::resource::charged::charged! {
     Node => 20,
     Info => 12,
     Row => 32,
+    Vec<Row> => 24,
 }
 
 const EMPTY: Info = Info {
@@ -21,9 +23,90 @@ const EMPTY: Info = Info {
     whnf: NONE,
 };
 
+// A retained graph must fit its rows, their next doubling and a nonempty
+// header under the quota. Keep the largest eligible power of two contiguous.
+// Only graphs that must retire can enter the segmented suffix. Match the
+// source arena's 16 MiB growth unit, or one prefix for smaller quotas.
+const FIRST: usize = 1 << ((retention::QUOTA - 1) / (2 * bytes::<Row>() as u64)).ilog2();
+const CHUNK: usize = (16 << 20) / bytes::<Row>();
+const SPAN: usize = if FIRST < CHUNK { FIRST } else { CHUNK };
+
+#[derive(Default)]
+struct Rows {
+    first: Vec<Row>,
+    spill: Vec<Vec<Row>>,
+    len: Id,
+    limit: Id,
+}
+
+impl Rows {
+    #[cold]
+    #[inline(never)]
+    fn grow(&mut self, b: &mut Budget, reserved: &mut u64) -> R<()> {
+        debug_assert_eq!(self.len, self.limit);
+        if (self.len as usize) >= FIRST {
+            return self.add_chunk(b, reserved);
+        }
+        room(b, reserved, &mut self.first, 1)?;
+        self.limit = logical(self.len as usize + 1) as Id;
+        Ok(())
+    }
+
+    fn add_chunk(&mut self, b: &mut Budget, reserved: &mut u64) -> R<()> {
+        room(b, reserved, &mut self.spill, 1)?;
+        charge_bytes(b, reserved, SPAN * bytes::<Row>())?;
+        let mut next = Vec::new();
+        next.try_reserve_exact(SPAN).map_err(|_| alloc_failed())?;
+        self.spill.push(next);
+        self.limit += SPAN as Id;
+        Ok(())
+    }
+
+    #[cold]
+    fn spilled(&self, x: usize) -> &Row {
+        let i = x - self.first.len();
+        &self.spill[i / SPAN][i % SPAN]
+    }
+
+    #[cold]
+    fn spilled_mut(&mut self, x: usize) -> &mut Row {
+        let i = x - self.first.len();
+        &mut self.spill[i / SPAN][i % SPAN]
+    }
+
+    #[inline(always)]
+    fn push(&mut self, row: Row) {
+        debug_assert!(self.len < self.limit);
+        self.spill.last_mut().unwrap_or(&mut self.first).push(row);
+        self.len += 1;
+    }
+}
+
+impl std::ops::Index<usize> for Rows {
+    type Output = Row;
+    #[inline(always)]
+    fn index(&self, x: usize) -> &Row {
+        if x < self.first.len() {
+            &self.first[x]
+        } else {
+            self.spilled(x)
+        }
+    }
+}
+impl std::ops::IndexMut<usize> for Rows {
+    #[inline(always)]
+    fn index_mut(&mut self, x: usize) -> &mut Row {
+        if x < self.first.len() {
+            &mut self.first[x]
+        } else {
+            self.spilled_mut(x)
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Heap {
-    rows: Vec<Row>,
+    rows: Rows,
     edges: Vec<Id>,
     pub(super) envs: Vec<(u32, Id)>,
     // Only entries strictly below next_local are active. Reuse the
@@ -37,6 +120,8 @@ pub(super) struct Heap {
 }
 
 impl Stored {
+    pub(in super::super) const SPILL_HEADER: usize = bytes::<Vec<Row>>() + 2 * bytes::<Id>();
+
     // Leave room for the largest single growth while deciding on retention.
     // The actual growth remains independently charged by Directory / map_put.
     pub(in super::super) fn replacement(&self) -> u64 {
@@ -47,6 +132,11 @@ impl Stored {
             logical(xs.len()) as u64 * crate::resource::charged::bytes::<T>() as u64
         }
         let h = &self.h;
+        // Spilled graphs outgrew the quota under the doubling policy.
+        // Keep that decision even if the smaller actual charge now fits.
+        if !h.rows.spill.is_empty() {
+            return retention::QUOTA;
+        }
         let mut bytes =
             (2 * h.source.slots.len() as u64 * Exact::SLOT as u64).max(h.contexts.replacement());
         for pairs in &h.equal_pairs {
@@ -58,7 +148,7 @@ impl Stored {
         // Size the next replacement from the actual slots.
         bytes
             .max(h.index.replacement_bytes())
-            .max(grow(&h.rows))
+            .max(grow(&h.rows.first))
             .max(grow(&h.envs))
             .max(grow(&h.edges))
             .max(grow(&h.code))
@@ -142,11 +232,13 @@ impl Dag<'_, '_, '_, '_> {
 
     #[inline]
     fn publish(&mut self, entry: Option<(u32, usize, u32)>, node: Node) -> R<Id> {
-        if self.h.rows.len() >= (TYPED_BIT - 1) as usize {
+        let id = self.h.rows.len;
+        if id >= TYPED_BIT - 1 {
             return no();
         }
-        let id = self.h.rows.len() as Id;
-        room(self.k.b, &mut self.reserved, &mut self.h.rows, 1)?;
+        if id == self.h.rows.limit {
+            self.h.rows.grow(self.k.b, &mut self.reserved)?;
+        }
         if let Some((owner, at, hash)) = entry {
             self.h
                 .index
@@ -326,7 +418,7 @@ impl Dag<'_, '_, '_, '_> {
         let len = before.len + suffix.len() as u32;
         self.k.steps_by(u64::from(len) + 1)?;
         let prefix = self.slice(before);
-        let next = self.h.rows.len() as Id;
+        let next = self.h.rows.len;
         // A freshly constructed final operand proves absence immediately.
         // No application containing it can have been published already.
         let (adjacent, fold) = if suffix[suffix.len() - 1] + 1 == next {
@@ -569,7 +661,11 @@ mod tests {
     #[test]
     fn retention_includes_the_next_growth_of_the_row_store() {
         let mut stored = Stored::default();
+        let mut b = Budget::new();
         for i in 0..4097 {
+            if i == stored.h.rows.limit {
+                stored.h.rows.grow(&mut b, &mut stored.reserved).unwrap();
+            }
             stored.h.rows.push(Row {
                 node: Node::Small(i, 0),
                 info: EMPTY,
@@ -578,6 +674,60 @@ mod tests {
         assert_eq!(stored.replacement(), 8192 * 32);
         stored.h.edges.resize(65537, 0);
         assert_eq!(stored.replacement(), 131072 * 4);
+    }
+
+    #[test]
+    fn only_ineligible_graphs_spill_and_their_prefix_does_not_move() {
+        let prefix = FIRST as u64 * bytes::<Row>() as u64;
+        assert!(2 * prefix < retention::QUOTA);
+        assert!(4 * prefix >= retention::QUOTA);
+
+        // Exercise the spill boundary with a four-row prefix.
+        let mut stored = Stored::default();
+        let mut b = Budget::new();
+        let rows = &mut stored.h.rows;
+        let row = |i| Row {
+            node: Node::Small(i, 0),
+            info: EMPTY,
+        };
+        rows.grow(&mut b, &mut stored.reserved).unwrap();
+        for i in 0..4 {
+            rows.push(row(i));
+        }
+        let grant = (SPAN * bytes::<Row>() + 4 * bytes::<Vec<Row>>()) as u64;
+        let spare = crate::resource::profile::MANAGED_LIVE_BYTES - stored.reserved - grant + 1;
+        b.reserve(spare).unwrap();
+        assert!(matches!(
+            rows.add_chunk(&mut b, &mut stored.reserved),
+            Err(KErr::Resource(ResourceError::Storage))
+        ));
+        assert_eq!(rows.len, 4);
+        assert!(rows.spill.is_empty());
+        // Like other failed attempts, the owner holds any partial charge
+        // until cleanup. Retry on a fresh graph with the full grant.
+        let mut stored = Stored::default();
+        let mut b = Budget::new();
+        let rows = &mut stored.h.rows;
+        rows.grow(&mut b, &mut stored.reserved).unwrap();
+        for i in 0..4 {
+            rows.push(row(i));
+        }
+        let first = rows.first.as_ptr();
+        let before = stored.reserved;
+        rows.add_chunk(&mut b, &mut stored.reserved).unwrap();
+        assert_eq!(stored.reserved - before, grant);
+        for i in 0..SPAN as Id {
+            rows.push(row(i + 4));
+        }
+        rows[4].info.remember(0);
+        rows.add_chunk(&mut b, &mut stored.reserved).unwrap();
+        rows.push(row(4 + SPAN as Id));
+        assert_eq!(rows.first.as_ptr(), first);
+        assert_eq!(rows[4].info.known(), 0);
+        for i in [0, 3, 4, SPAN + 3, SPAN + 4] {
+            assert!(rows[i].node == Node::Small(i as u32, 0));
+        }
+        assert_eq!(stored.replacement(), retention::QUOTA);
     }
 
     #[test]
