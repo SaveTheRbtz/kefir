@@ -1226,7 +1226,7 @@
     "src/run/parallelism.rs": "fa28fcaa175e47aef2191dc2dda56f4156912df31144b265ff42a10b8d7a9016",
     "src/syntax/column.rs": "db8ba14c620464f8b78b4ea1989c7bf8d1ca447e1df74f06d7def862e3831f92",
     "src/syntax/compact.rs": "62ea8b111bdbed215310087302b8c5b1a26141106b2483146b7cb1757dc041da",
-    "src/syntax/expressions.rs": "6888a12bf733ff6a66a14878344e0ef02a977784919ef42ddbc439c583230714",
+    "src/syntax/expressions.rs": "366c21bf576b07098f0cdd41ef88b9a7f5c16941257c86d8a982e71c4504fb20",
     "src/syntax/expressions/binding.rs": "48920452f156f292c2eeeb1b99d45b4b496ff2f2e6fcc1feafcf8c8a7ed97421",
     "src/syntax/expressions/binding/plan.rs": "f726046a06f76bbac27d6fc22aeade180f7eb2f1a3d24c020d25b741f8c73a05",
     "src/syntax/expressions/compact.rs": "5d20133964685ffa10e09ec3848451af05b9ffb0740c2f68f9cbbae1ad58813c",

@@ -285,8 +285,10 @@ impl StoredExpression {
     // edge. A suspended child or captured binder costs one unit. The escape
     // bit records bound variables in function position within that prefix.
     const MAX_NEUTRAL_COST: u32 = STORED_ORDINAL_MASK >> STORED_ORDINAL_SHIFT;
-    const BOUND_HEAD: u32 = Self::MAX_NEUTRAL_COST + 1;
-    const UNKNOWN_HEAD: u32 = Self::BOUND_HEAD << 1;
+    // Leave a carry bit above the cost. The sum of two live operands
+    // can have zero, one or two bound heads. Three means unknown.
+    const BOUND_HEAD: u32 = 2 * (Self::MAX_NEUTRAL_COST + 1);
+    const UNKNOWN_HEAD: u32 = 3 * Self::BOUND_HEAD;
 
     const fn neutral_code(header: u32, argument: bool) -> u32 {
         let ordinal = (header & STORED_ORDINAL_MASK) >> STORED_ORDINAL_SHIFT;
@@ -323,27 +325,39 @@ impl StoredExpression {
         codes
     }
 
-    fn neutral_operand(self, argument: bool) -> u32 {
+    fn neutral_operand(self, argument: bool) -> u8 {
         const FUNCTION: [u8; 512] = StoredExpression::neutral_codes(false);
         const ARGUMENT: [u8; 512] = StoredExpression::neutral_codes(true);
         let table = if argument { &ARGUMENT } else { &FUNCTION };
-        u32::from(table[(self.header.rotate_left(1) & Self::NEUTRAL_MASK) as usize])
+        table[(self.header.rotate_left(1) & Self::NEUTRAL_MASK) as usize]
+    }
+
+    // The table includes the new application itself. A cost overflow
+    // or unknown head keeps the application lazy, with zero ordinal.
+    const fn neutral_sums() -> [u32; 256] {
+        assert!(2 * Self::UNKNOWN_HEAD <= u8::MAX as u32);
+        let mut sums = [0; 256];
+        let mut i = 0;
+        while i + 1 < Self::UNKNOWN_HEAD as usize {
+            let sum = i as u32 + 1;
+            let cost = sum & (Self::BOUND_HEAD - 1);
+            if cost <= Self::MAX_NEUTRAL_COST {
+                sums[i] = (cost << STORED_ORDINAL_SHIFT)
+                    | if sum >= Self::BOUND_HEAD {
+                        STORED_ESCAPE
+                    } else {
+                        0
+                    };
+            }
+            i += 1;
+        }
+        sums
     }
 
     fn neutral_application_bits(self, argument: Self) -> u32 {
-        let f = self.neutral_operand(false);
-        let a = argument.neutral_operand(true);
-        let cost = 1 + (f & Self::MAX_NEUTRAL_COST) + (a & Self::MAX_NEUTRAL_COST);
-        let flags = f | a;
-        if flags >= Self::UNKNOWN_HEAD || cost > Self::MAX_NEUTRAL_COST {
-            return 0;
-        }
-        (cost << STORED_ORDINAL_SHIFT)
-            | if flags & Self::BOUND_HEAD != 0 {
-                STORED_ESCAPE
-            } else {
-                0
-            }
+        const SUMS: [u32; 256] = StoredExpression::neutral_sums();
+        let index = self.neutral_operand(false) + argument.neutral_operand(true);
+        SUMS[usize::from(index)]
     }
     fn flags(&self) -> u32 {
         (self.header >> FLAGS_SHIFT) & FLAGS_MASK
@@ -1931,7 +1945,7 @@ mod neutral_shape_tests {
                 let header = index.rotate_right(1) | extra;
                 for argument in [false, true] {
                     assert_eq!(
-                        node(header).neutral_operand(argument),
+                        u32::from(node(header).neutral_operand(argument)),
                         StoredExpression::neutral_code(header, argument)
                     );
                 }
@@ -2165,6 +2179,34 @@ mod neutral_shape_tests {
                 STORED_ESCAPE | (2 << STORED_ORDINAL_SHIFT)
             );
             assert_eq!(full.neutral_application_bits(arg), 0);
+        }
+    }
+
+    #[test]
+    fn summed_neutral_costs_match_separate_child_flags() {
+        type Row = StoredExpression;
+        for i in 0..=Row::NEUTRAL_MASK {
+            let x = node(i.rotate_right(1));
+            let f = Row::neutral_code(x.header, false);
+            for j in 0..=Row::NEUTRAL_MASK {
+                let y = node(j.rotate_right(1));
+                let a = Row::neutral_code(y.header, true);
+                let cost = 1 + (f & Row::MAX_NEUTRAL_COST) + (a & Row::MAX_NEUTRAL_COST);
+                let expected = if f == Row::UNKNOWN_HEAD
+                    || a == Row::UNKNOWN_HEAD
+                    || cost > Row::MAX_NEUTRAL_COST
+                {
+                    0
+                } else {
+                    (cost << STORED_ORDINAL_SHIFT)
+                        | if (f | a) & Row::BOUND_HEAD != 0 {
+                            STORED_ESCAPE
+                        } else {
+                            0
+                        }
+                };
+                assert_eq!(x.neutral_application_bits(y), expected);
+            }
         }
     }
 
