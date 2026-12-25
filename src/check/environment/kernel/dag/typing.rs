@@ -430,7 +430,7 @@ impl Dag<'_, '_, '_, '_> {
 
     fn applied_type<const VERIFY: bool>(&mut self, head: Id, args: Args, expected: Id) -> R<Id> {
         self.k.steps_by(1 + u64::from(args.len))?;
-        let mut ty = self.derive::<VERIFY>(head, NONE)?;
+        let ty = self.derive::<VERIFY>(head, NONE)?;
         if VERIFY {
             let out = self.signature_plan(ty, args, expected)?;
             cache_event!(SignatureDone, lookup(out.is_some()));
@@ -444,6 +444,11 @@ impl Dag<'_, '_, '_, '_> {
                 return Ok(result);
             }
         }
+        self.applied_tail::<VERIFY>(ty, args)
+    }
+
+    // The whole call, including this suffix, was charged by applied_type.
+    pub(super) fn applied_tail<const VERIFY: bool>(&mut self, mut ty: Id, args: Args) -> R<Id> {
         let mut pending = None;
         for i in 0..args.len {
             let (domain, range) = match pending.take() {

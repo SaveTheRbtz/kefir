@@ -1026,6 +1026,54 @@ fn typed_plan_rechecks_dependent_arguments_on_every_call() {
 }
 
 #[test]
+fn signature_prefix_checks_the_exposed_dependent_tail() {
+    // f : (A : Prop) → A. The additional Pi in f (P → Q) x is
+    // visible only after substituting the actual first argument.
+    let mut case = Example::new();
+    let n = NameId::ANONYMOUS;
+    let prop = case.push(Sort(LevelId::ZERO));
+    let x0 = case.push(Bound(0));
+    let x2 = case.push(Bound(2));
+    let arrow = case.push(Pi(n, x0, x2, Explicit));
+    let sig = case.push(Pi(n, prop, x0, Explicit));
+    case.run(|d| {
+        let ty = d.eval(sig, 0, 0).unwrap();
+        let sort = d.eval(prop, 0, 0).unwrap();
+        let f = d.fresh(ty).unwrap();
+        let p = d.fresh(sort).unwrap();
+        let q = d.fresh(sort).unwrap();
+        let x = d.fresh(p).unwrap();
+        let y = d.fresh(q).unwrap();
+        let [pq, qp] = [(q, p), (p, q)].map(|(b, a)| {
+            let env = d.push(0, b).unwrap();
+            let env = d.push(env, a).unwrap();
+            d.eval(arrow, env, 0).unwrap()
+        });
+        let one = d.apps(f, &[pq, x]).unwrap();
+        let two = d.apps(f, &[qp, y]).unwrap();
+        assert_eq!(d.infer(one).unwrap(), q);
+        d.check(two, p).unwrap();
+        assert_eq!(d.infer(two).unwrap(), p);
+        let at = address(d.info(ty).whnf).unwrap();
+        assert_eq!(d.h.code[at].count_ones(), 1);
+        assert!(d.finish(Ok(()), 0).unwrap());
+        d.resume().unwrap();
+        let partial = d.apps(f, &[pq]).unwrap();
+        assert_eq!(d.infer(partial).unwrap(), pq);
+        let bad = d.apps(f, &[pq, y]).unwrap();
+        let (_, args) = d.parts(bad);
+        assert_eq!(d.signature_result(ty, args).unwrap(), Some(q));
+        assert!(d.check(bad, q).is_err());
+        assert_eq!(d.info(bad).ty(), NONE);
+        for args in [[p, x], [x, y]] {
+            let bad = d.apps(f, &args).unwrap();
+            assert!(d.infer(bad).is_err());
+            assert_eq!(d.info(bad).ty(), NONE);
+        }
+    });
+}
+
+#[test]
 fn first_argument_survives_the_program_arity_limit() {
     for arity in [u32::BITS, u32::BITS + 1] {
         let mut case = Example::new();

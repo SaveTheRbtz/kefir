@@ -62,6 +62,7 @@ caches! {
     DagProgram => "named_delta_compilation", Probes;
     DagProgramRun => "named_delta_execution", Probes;
     SignaturePlan => "signature_compilations", Probes;
+    SignatureTail => "signature_implicit_pi_tail", Probes;
     SignatureDone => "signature_executions", Probes;
     SignatureResult => "signature_result_reuse", Probes;
     SignatureLength => "signature_checked_domains", Probes;

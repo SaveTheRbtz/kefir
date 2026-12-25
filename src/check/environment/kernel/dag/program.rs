@@ -284,7 +284,8 @@ impl Dag<'_, '_, '_, '_> {
             return Ok(None);
         }
         let ends = self.h.code[at];
-        if ends.count_ones() != args.len {
+        let arity = ends.count_ones();
+        if arity > args.len {
             return Ok(None);
         }
         // The highest set bit ends the result. Clear it to locate the
@@ -294,14 +295,20 @@ impl Dag<'_, '_, '_, '_> {
         let pc = at + 1 + (u32::BITS - prior.leading_zeros()) as usize;
         let end = at + 1 + bits as usize;
         self.k.steps_by((end - pc) as u64)?;
+        let prefix = args.take(arity);
         let value = if pc + 1 == end {
-            self.operand(self.h.code[pc], args)
+            self.operand(self.h.code[pc], prefix)
         } else if self.h.code[pc] >= CALL {
-            self.run_flat(pc, end, args)?
+            self.run_flat(pc, end, prefix)?
         } else {
-            self.run_piece(pc, end, args, args.len)?
+            self.run_piece(pc, end, prefix, arity)?
         };
-        Ok(Some(value))
+        if arity == args.len {
+            Ok(Some(value))
+        } else {
+            self.applied_tail::<false>(value, args.after(arity))
+                .map(Some)
+        }
     }
 
     // A Pi may share an instantiated signature with several heads.
@@ -336,11 +343,22 @@ impl Dag<'_, '_, '_, '_> {
             return Ok(None);
         };
         let ends = self.h.code[at];
-        if ends.count_ones() != args.len {
+        let arity = ends.count_ones();
+        if arity > args.len {
             return Ok(None);
         }
-        cache_event!(SignatureLength, score(true, u64::from(args.len)));
-        self.run_signature(at + 1, ends, args, first, expected)
+        cache_event!(SignatureLength, score(true, u64::from(arity)));
+        cache_event!(SignatureTail, lookup(arity < args.len));
+        if arity == args.len {
+            return self
+                .run_signature(at + 1, ends, args, first, expected)
+                .map(Some);
+        }
+        // An opaque result type can expose more Pi binders. The caller's
+        // expectation concerns the last argument, never this intermediate
+        // result. Only the already checked prefix is in its scope.
+        let value = self.run_signature(at + 1, ends, args.take(arity), first, NONE)?;
+        self.applied_tail::<true>(value, args.after(arity))
             .map(Some)
     }
 
@@ -353,7 +371,9 @@ impl Dag<'_, '_, '_, '_> {
             self.k.step()?;
             let row = self.k.exprs.get(body, self.k.b)?;
             let Some((dom, cod)) = row.pi_operands(self.k.exprs, self.k.b)? else {
-                return Ok(NONE);
+                // Compile the literal part once. Continue through the
+                // actual result type only after checking this prefix.
+                break;
             };
             if !self.compile_piece(&mut p, dom, true)? {
                 return Ok(UNSUPPORTED);
