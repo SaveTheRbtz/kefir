@@ -163,18 +163,25 @@ impl Dag<'_, '_, '_, '_> {
     /// A verified lambda can postpone its intrinsic type until the
     /// next query. No expected type ever populates the type memo.
     /// The verified path ignores every known-only hit.
-    #[inline]
+    #[inline(always)]
     fn derive<const VERIFY: bool>(&mut self, t: Id, expected: Id) -> R<Id> {
         debug_assert!(VERIFY || expected == NONE);
         let info = self.info(t);
-        let ty = if info.inferred == CHECKED_LAMBDA {
-            self.checked_lambda_type(t)?
-        } else if VERIFY {
-            info.ty()
-        } else {
-            info.known()
-        };
-        if ty != NONE {
+        let ty = if VERIFY { info.ty() } else { info.known() };
+        if ty == NONE {
+            return self.derive_uncached::<VERIFY>(t, expected, info.inferred);
+        }
+        if VERIFY && expected != NONE && ty != expected {
+            self.require_type_equal(ty, expected)?;
+        }
+        Ok(ty)
+    }
+
+    // Set up the recursive checker and save the local frontier only on a miss.
+    #[inline(never)]
+    fn derive_uncached<const VERIFY: bool>(&mut self, t: Id, expected: Id, prior: Id) -> R<Id> {
+        if prior == CHECKED_LAMBDA {
+            let ty = self.checked_lambda_type(t)?;
             if VERIFY && expected != NONE && ty != expected {
                 self.require_type_equal(ty, expected)?;
             }
@@ -215,8 +222,6 @@ impl Dag<'_, '_, '_, '_> {
         no()
     }
 
-    // A memo hit should not set up the stack frame of the recursive checker.
-    #[inline(never)]
     fn derive_miss<const VERIFY: bool>(&mut self, t: Id, expected: Id) -> R<Id> {
         self.k.b.observe(crate::resource::Event::Inferences, 1);
         let ty = match self.node(t) {
