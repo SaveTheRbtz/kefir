@@ -313,7 +313,34 @@ impl Dag<'_, '_, '_, '_> {
             return no();
         }
         let Some(ty) = info.ty else { return no() };
-        self.eval(ty, 0, li)
+        let substitution = self.signature_substitution(li)?;
+        self.eval(ty, 0, substitution)
+    }
+
+    // Only a formed signature can skip an identity substitution. Its
+    // parameters are covered, and an exact name match implies the same
+    // canonical name. Keep the actual levels on the constant for arity,
+    // equality, unfolding and recursor checks. Zero here is the typed
+    // identity, never the original-syntax marker.
+    #[inline]
+    fn signature_substitution(&mut self, li: u32) -> R<u32> {
+        if li == 0 {
+            return Ok(0);
+        }
+        let inst = self.k.linsts[li as usize];
+        let formals: &[NameId] = match &inst.owner {
+            InstanceOwner::Singleton(name) => std::slice::from_ref(name),
+            InstanceOwner::Pair(names) => names,
+            _ => return Ok(li),
+        };
+        for (offset, &formal) in formals.iter().enumerate() {
+            let level = self.k.linst_levels[inst.start as usize + offset];
+            let actual = self.k.levels.get(level, self.k.b)?;
+            if !matches!(actual.kind(), LevelKind::Param(name) if name == formal) {
+                return Ok(li);
+            }
+        }
+        Ok(0)
     }
 
     fn literal_type(&mut self, e: ExprId) -> R<Id> {

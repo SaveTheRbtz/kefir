@@ -49,10 +49,13 @@ impl Example {
             )
             .unwrap();
     }
-    fn run(mut self, check: impl FnOnce(&mut Dag<'_, '_, '_, '_>)) {
+    fn run(self, check: impl FnOnce(&mut Dag<'_, '_, '_, '_>)) {
+        self.run_with(&[], check);
+    }
+    fn run_with(mut self, parameters: &[NameId], check: impl FnOnce(&mut Dag<'_, '_, '_, '_>)) {
         let scope = super::super::super::Scope {
             formation: None,
-            parameters: &[],
+            parameters,
             before: self.env.len(),
             mode: Mode::Safe,
             expression_end: self.exprs.len(),
@@ -1419,6 +1422,56 @@ fn short_and_wide_walks_keep_the_last_original_operand() {
             let id = d.eval(a, env, NONE).unwrap();
             assert_eq!(id, d.apps(g, &[sort; MAX_ARITY + 1][..n]).unwrap());
             assert!(d.eval(b, env, NONE).is_err());
+        }
+    });
+}
+
+#[test]
+fn signature_identity_preserves_the_universe_arguments_on_the_constant() {
+    let mut case = Example::new();
+    let [u, v, c] = ["u", "v", "C"].map(|x| case.name(x));
+    let [a, b] = [u, v].map(|name| {
+        let l = case
+            .levels
+            .append(LevelKind::Param(name), &case.names, &mut case.budget)
+            .unwrap();
+        case.levels
+            .observe_decoded_param(name, l, &case.names, &mut case.budget)
+            .unwrap();
+        l
+    });
+    let n = NameId::ANONYMOUS;
+    let x = case.push(Bound(0));
+    let first = case.push(Sort(a));
+    let second = case.push(Sort(b));
+    let end = case.push(Pi(n, second, first, Explicit));
+    let sig = case.push(Pi(n, first, end, Explicit));
+    let one = case.push(Bound(1));
+    let inner = case.push(Lambda(n, second, one, Explicit));
+    let term = case.push(Lambda(n, first, inner, Explicit));
+    case.define(c, &[u, v], sig, term);
+    let f = case.name("f");
+    let unary = case.push(Pi(n, first, first, Explicit));
+    let value = case.push(Lambda(n, first, x, Explicit));
+    case.define(f, &[u], unary, value);
+    case.run_with(&[u, v], |d| {
+        let identity = d.eval(sig, 0, 0).unwrap();
+        let (ci, li) = d.k.inference_instance(c, &[a, b], 0, true).unwrap();
+        assert_ne!(li, 0);
+        let id = d.mk(Node::Const(ci, li)).unwrap();
+        assert_eq!(d.infer(id).unwrap(), identity);
+        assert!(matches!(d.node(id), Node::Const(_, actual) if actual == li));
+        assert_eq!(d.k.li_levels(li), &[a, b]);
+        for swapped in [[b, a], [a, a], [a, LevelId::ZERO]] {
+            let (_, other) = d.k.inference_instance(c, &swapped, 0, true).unwrap();
+            let value = d.mk(Node::Const(ci, other)).unwrap();
+            assert_ne!(d.infer(value).unwrap(), identity);
+        }
+        let identity = d.eval(unary, 0, 0).unwrap();
+        for (actual, expected) in [(a, true), (b, false)] {
+            let (ci, li) = d.k.inference_instance(f, &[actual], 0, true).unwrap();
+            let value = d.mk(Node::Const(ci, li)).unwrap();
+            assert_eq!(d.infer(value).unwrap() == identity, expected);
         }
     });
 }
