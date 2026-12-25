@@ -1,13 +1,207 @@
 # What would get Intel Arena under ten seconds?
 
-**All 278 fresh checks took 75.46 ± 2.68 seconds on eight logical CPUs.**
+**All 278 fresh Arena checks took 75.01 ± 3.22 seconds on eight logical Intel CPUs.**
+The checker saved **2.7592 ± 0.0021 billion user instructions**
+(0.2809 ± 0.0002%). The paired change in elapsed time was +0.29 ± 6.41
+seconds. The timing and resident memory differences remain uncertain.
+
+## How far are we from ten seconds?
+
+At this processing rate, 80 CPU-seconds would cover
+140.09 ± 4.66 billion user instructions. The suite used
+979.5087 ± 0.0016 billion. At full utilization the required reduction
+would be 85.70 ± 0.48% if the processing rate stayed the same.
+Precomputation must be independent of the checked libraries.
+
+| All 278, Intel Linux | Before | After | Paired change |
+| --- | ---: | ---: | ---: |
+| User instructions (billions) | 982.2679 ± 0.0031 | 979.5087 ± 0.0016 | −2.7592 ± 0.0021 |
+| Elapsed (s) | 74.72 ± 3.26 | 75.01 ± 3.22 | +0.29 ± 6.41 |
+| Child CPU (s) | 558.99 ± 17.51 | 559.43 ± 18.55 | +0.44 ± 36.03 |
+| User cycles (billions) | 1160.51 ± 5.35 | 1155.71 ± 6.39 | −4.80 ± 10.88 |
+| Peak RSS (GiB) | 5.778 ± 0.326 | 5.802 ± 1.235 | +0.024 ± 1.551 |
+| Median RSS (GiB) | 3.635 ± 0.081 | 3.625 ± 0.075 | −0.011 ± 0.060 |
+| Mathlib instructions (billions) | 482.4549 ± 0.0024 | 481.5097 ± 0.0009 | −0.9452 ± 0.0017 |
+| Other host work (CPU-s) | 14.3 ± 7.7 | 15.2 ± 6.0 | +0.9 ± 11.8 |
+
+[Full runs](evidence/lambda-blocks.csv) and [instructions by export](evidence/lambda-exports.csv)
+use the pinned 3.1 corpus, automatic proof teams and fresh checks.
+Mathlib finished last in every run. Its instruction count divided by six
+billion fell by 0.1575 ± 0.0003 virtual seconds. The table compares
+`04aae71` with `3688f6a` in three rotations
+(ABC, BCA, CAB) of study 129. Each binary used native O3, fat LTO,
+synthetic PGO and tuned mimalloc. Each run matched 162 acceptances
+and 116 rejections. Intervals are 95% Student intervals over runs
+or within-block differences. The Intel host was shared.
+
+## When does checking a lambda need its type?
+
+After checking the domain and body against a Pi, the checker
+[records the successful check](../../src/check/environment/kernel/dag/typing.rs)
+in a reserved memo value. A later type query materializes the lambda’s
+own type from its domain and captured body. The caller’s expectation
+can never stand in for that type. A second change keeps a memo hit
+out of the recursive checker’s stack frame.
+
+| Release change | Δ instructions (billions) | Δ elapsed (s) | Δ peak RSS (GiB) |
+| --- | ---: | ---: | ---: |
+| Defer intrinsic type, `04aae71` to `f522b89` | −1.8024 ± 0.0030 | +1.63 ± 4.57 | −0.294 ± 0.204 |
+| Inline memo hit, `f522b89` to `3688f6a` | −0.9576 ± 0.0047 | +0.92 ± 2.51 | +0.067 ± 1.691 |
+
+The first row uses four direct pairs (AB, BA, BA, AB) from study 126.
+The second uses the three rotations from study 129. The overall
+comparison above uses A and C in the same blocks. The combined change
+saved 945.24 ± 1.66 million instructions on Mathlib, 781.26 ± 0.24
+million on Cedar and 368.81 ± 0.96 million on CSLib. We also tested
+both changes together on [Zen 3 running Windows](README.md#zen-3-comparison).
+
+Both candidates used the same work and capacity on every export.
+Relative to the baseline, managed peak fell by 73.82 MiB on Std,
+54.80 MiB on Arena Euler and 2.03 MiB on CSLib. It rose by 0.45 MiB on
+Mathlib and 0.37 MiB on Cedar. These are repeatable accounting values.
+Simultaneous suite RSS also depends on when processes overlap.
+
+<details>
+<summary>Which allocations and compiler decisions mattered?</summary>
+
+### Which values did checking actually use?
+
+We followed the large share of Mathlib samples in `eval_new` into
+individual graph allocations. [Five diagnostic runs](evidence/lambda-demand.csv)
+tracked structural reads, type and reduction memos, use as the head of
+a call, direct comparisons and verification. The counters excluded the
+interning lookup. Each run reproduced the release build’s work and managed
+peak for that input. A row without an observed use may still matter
+through its identity in a cache or another row.
+
+On Mathlib, 21,828,303 of 160,456,152 new rows had no recorded direct
+use. The fraction depended on what we built.
+
+| New graph rows on Mathlib | No recorded direct use | Total | Fraction |
+| --- | ---: | ---: | ---: |
+| Original arguments | 735,724 | 27,541,610 | 2.7% |
+| Arguments built from checked templates | 11,856,619 | 35,135,277 | 33.7% |
+| Synthetic function types | 3,878,899 | 5,359,030 | 72.4% |
+
+The argument counts cover newly returned values in short source
+application spines. The function-type counts cover the graph as a
+whole. Std, Cedar, Arena Euler and CSLib had the same ordering.
+
+[Delaying open operands](evidence/lambda-forcing.csv) caused 1,322,848
+first requests for 1,618,717 suspensions on Std. The number of ordinary
+replays rose from 945 to 1,180. This cost 2,472.74 ± 0.12 million extra
+instructions and 113.16 MiB more managed capacity in the
+[native O2 pilots](evidence/lambda-pilots.csv). Mathlib also requested
+over 80% of its delayed operands and needed 411 more replays.
+
+A narrower experiment finished checking each lambda’s domain and
+body against the expected Pi. It delayed the intrinsic type only. With
+a counting build using ordinary node interning,
+Std asked for 104,065 of 637,113 delayed types and Mathlib asked for
+818,819 of 4,507,686. The CSV records requests under `hits` and creations
+under `misses` for those two counters. These are event counts from
+diagnostic builds. Timing and PMU measurements use separate builds.
+
+Cedar provides a useful check on the cause. Its charged work fell by
+19,393,811 steps. The number of ordinary replays was unchanged at 1,470.
+The direct source cache missed 341,162 fewer times. Delaying allocation
+also changes which graph IDs and cache entries are encountered later.
+These observations leave the cause of the full reduction open.
+
+### Why did the release build differ from the pilot?
+
+The native O2 pilot saved 146.61 ± 0.25 million instructions on Std by
+delaying the function type. The first optimized build added 243.45 ±
+0.19 million. We had also moved the delayed query outside the inference
+depth guard to preserve the original limit. To isolate the compiler
+effect we held that correction fixed in all following release builds.
+Compared with the eager release, the two versions of `derive` grew from
+414 and 719 bytes to 33,860 and 37,862 bytes. Both included the
+recursive checker.
+
+We placed `#[inline(never)]` on `derive_miss` and rebuilt with the same
+release recipe. [Instruction samples](evidence/lambda-samples.csv) on
+Std located much of the difference in `derive`, `derive_miss` and
+`checked_lambda_type`, including inlined callees. The estimated excess
+in those symbols fell from 327 ± 133 million to 14 ± 89 million.
+The change in the node constructor `mk` was −78 ± 19 million and
+−71 ± 21 million respectively. This supports keeping the recursive
+path separate. It does not isolate a particular stack access or
+instruction.
+
+Each sampling series used three rotated blocks and different
+`instructions:upp` periods. Multiply each sample count by the period
+for an estimate. A is eager in both series. B and D defer the type
+with normal interning. C and E let the lambda own the type. D and E
+separate the recursive miss. These recordings ran alongside builds.
+The intervals measure run variation and exclude systematic sampling
+error. We used exclusive benchmark slots and `perf stat` counts for
+the release comparisons below.
+
+| Std release experiment | Δ user instructions (millions) | Δ managed (MiB) |
+| --- | ---: | ---: |
+| Defer intrinsic type | +243.45 ± 0.19 | −73.82 |
+| Also use the lambda’s memo as the only owner | +397.52 ± 0.15 | −74.79 |
+| Defer type, keep recursive miss separate | −82.92 ± 0.09 | −73.82 |
+| Single owner, keep recursive miss separate | −3.55 ± 0.11 | −74.79 |
+| Specialize the constant head and application decoder alone | +217.41 ± 0.16 | 0.00 |
+| Inline the memo lookup alone | +26.78 ± 0.24 | 0.00 |
+| Inline lookup and defer the intrinsic type | −114.29 ± 0.23 | −73.82 |
+
+[Std receipts](evidence/lambda-local.csv) include two controls.
+The constant-head shortcut still checked the exact universe instance
+and every supplied argument. The inline-only control left the work
+and memory ledgers unchanged. Study 124 used four blocks in ABDC,
+BCAD, CDBA, DACB order. Studies 120, 128 and 129 used ABC, BCA, CAB.
+The last two rows above come from study 128. Study 129 then tested
+the two surviving changes together.
+
+Across all 278 cases, the first two releases above added
+5.5056 ± 0.0033 and 8.5533 ± 0.0032 billion instructions, respectively.
+Elapsed changes of −0.25 ± 4.90 and −1.00 ± 6.19 seconds were
+inconclusive. Those are the two experimental arms of study 120.
+
+### Which other work could we skip?
+
+We tried passing the most recent argument directly to the next
+uncompiled Pi domain when the remaining body used no older bindings.
+On Std, [50,829 of 2,610,055 transitions](evidence/lambda-frame-events.csv)
+qualified. Environment extension calls fell by 43,538 but actual new
+rows fell by only 1,965. Most of the saved calls would have found an
+existing row. In this file the `trial_env_created_probes` counters
+record new rows as hits and all calls as misses. The O2 pilot added
+8.12 ± 0.13 million instructions and saved 2.03 MiB of managed capacity.
+We left the extra lookahead out.
+
+</details>
+
+### Where was the checker short of work?
+
+[Proofiler traces](evidence/lambda-traces.csv) reproduced all 278
+verdicts and charges for their respective releases. In a single
+diagnostic run of `3688f6a`, Mathlib launched its workers at 37.53 s.
+They ran for 29.8–31.4 CPU-seconds each. The four physical cores
+accumulated 134.61–137.88 CPU-seconds each across both logical threads.
+
+Of 29.48 CPU-seconds with too few runnable checker threads,
+[22.15 preceded that launch](evidence/lambda-waves.csv). A gap between
+worker groups from 30.46 to 32.15 s accounted for 8.41 CPU-seconds.
+The other candidate also showed a gap of 8.56 CPU-seconds between
+groups. Closing these gaps alone cannot account for the target.
+On Mathlib, `eval_new` and code inlined there still accounted for
+41.7% of [sampled worker loads missing L3](evidence/lambda-loads.csv).
+The sample share measures load events. It cannot establish their time cost.
+
+## Earlier reader comparison
+
+**At `04aae71`, all 278 fresh checks took 75.46 ± 2.68 seconds on eight logical CPUs.**
 Batching more records, combining metadata and vectorizing digit
 checks saved **17.5285 ± 0.0059 billion user
 instructions** (1.7532 ± 0.0006%).
 The paired difference in elapsed time was −0.77 ± 4.45 seconds.
 The time and resident memory changes remain uncertain.
 
-## How far are we from ten seconds?
+### Intel comparison before the evaluator changes
 
 The pinned Arena 3.1 corpus has 232,605,461 lines in 13,036,233,018
 bytes. Only training and precomputation independent of the checked
