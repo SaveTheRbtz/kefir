@@ -415,60 +415,25 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
     }
 
     #[inline]
-    fn trim_scope(&mut self, body: ExprId, env: u32, li: u32) -> R<Scope> {
+    fn binder(&mut self, lambda: bool, domain: Id, body: ExprId, env: u32, li: u32) -> R<Id> {
         let n = self.k.exprs.get(body, self.k.b)?;
         let li = if li != NONE && !n.has_param() && !n.has_free() {
             0
         } else {
             li
         };
-        let parents = match n.plain_binding_mask() {
-            Some(mask) => mask >> 1,
-            None => return Ok(Scope { body, env, li }),
-        };
-        let env = if parents == 0 {
-            0
-        } else {
-            self.project_scope(env, parents)?
-        };
-        Ok(Scope { body, env, li })
+        let scope = Scope { body, env, li };
+        match n.plain_binding_mask() {
+            Some(mask) => self.captured_binder(lambda, domain, scope, mask >> 1, None),
+            // A range records no gaps. Use the whole environment as before.
+            None => self.mk(if lambda {
+                Node::Lam(domain, scope)
+            } else {
+                Node::Pi(domain, scope)
+            }),
+        }
     }
 
-    fn project_scope(&mut self, mut env: u32, mut bits: u32) -> R<u32> {
-        let mut stack = [0; 31];
-        let mut k = 0;
-        let mut rebuild = 0;
-        let old = env;
-        let mut tail = env;
-        self.k
-            .steps_by(u64::from(u32::BITS - bits.leading_zeros()))?;
-        while bits != 0 {
-            if env == 0 {
-                return no();
-            }
-            let (parent, x) = self.h.envs[(env - 1) as usize];
-            let used = if bits & 1 == 0 { 0 } else { x };
-            stack[k] = used;
-            k += 1;
-            if x != used {
-                rebuild = k;
-                tail = parent;
-            }
-            env = parent;
-            bits >>= 1;
-        }
-        if env != 0 {
-            rebuild = k;
-            tail = 0
-        }
-        if rebuild == 0 {
-            return Ok(old);
-        }
-        for &x in stack[..rebuild].iter().rev() {
-            tail = self.push(tail, x)?;
-        }
-        Ok(tail)
-    }
     #[inline]
     fn extend_for_body(&mut self, env: u32, x: Id, n: Expression<'w>) -> R<u32> {
         match n.plain_binding_mask() {
@@ -850,14 +815,14 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
                 }
                 Node::Const(ci, cli)
             }
-            ExprKind::Lambda(_, dom, body, _) => Node::Lam(
-                self.read::<SRC>(dom, env, li)?,
-                self.trim_scope(body, env, li)?,
-            ),
-            ExprKind::Pi(_, dom, body, _) => Node::Pi(
-                self.read::<SRC>(dom, env, li)?,
-                self.trim_scope(body, env, li)?,
-            ),
+            ExprKind::Lambda(_, dom, body, _) => {
+                let d = self.read::<SRC>(dom, env, li)?;
+                return self.binder(true, d, body, env, li);
+            }
+            ExprKind::Pi(_, dom, body, _) => {
+                let d = self.read::<SRC>(dom, env, li)?;
+                return self.binder(false, d, body, env, li);
+            }
             ExprKind::Projection(name, idx, x) => {
                 let sci = self.k.const_info(name)?;
                 Node::Proj(sci, idx, self.read::<SRC>(x, env, li)?)

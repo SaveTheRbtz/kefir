@@ -162,6 +162,8 @@ impl Dag<'_, '_, '_, '_> {
             Node::Var(rank, ty) => (ty, fingerprint([0, rank, ty])),
             Node::Sort(l) => (0, fingerprint([1, l.slot()])),
             Node::Const(ci, li) => (0, fingerprint([2, ci, li])),
+            // Only closed and range-only binders use the whole environment.
+            // A nonempty exact mask uses captured_binder from both constructors.
             Node::Lam(d, s) => (d, fingerprint([3, d, s.body.slot(), s.env, s.li])),
             Node::Pi(d, s) => (d, fingerprint([4, d, s.body.slot(), s.env, s.li])),
             Node::Fun(d, s) => (d, fingerprint([5, d, s.body.slot(), s.env, s.li])),
@@ -181,6 +183,104 @@ impl Dag<'_, '_, '_, '_> {
             Probe::Found(word) => Ok(word - 1),
             Probe::Vacant(at) => self.publish(Some((owner, at, hash)), n),
         }
+    }
+
+    // A binder reads only its domain and the outer slots selected by
+    // its body's mask. Keep an existing environment as a witness for
+    // these slots. A compiled binder has only arguments at hand, so
+    // materialize its environment on a miss. Both paths compare every
+    // captured value, including zero, under the exact origin and instance.
+    #[inline(never)]
+    pub(super) fn captured_binder(
+        &mut self,
+        lambda: bool,
+        domain: Id,
+        mut scope: Scope,
+        mask: u32,
+        prefix: Option<Args>,
+    ) -> R<Id> {
+        let node = |s| {
+            if lambda {
+                Node::Lam(domain, s)
+            } else {
+                Node::Pi(domain, s)
+            }
+        };
+        if mask == 0 {
+            scope.env = 0;
+            return self.mk(node(scope));
+        }
+        let width = (u32::BITS - mask.leading_zeros()) as usize;
+        debug_assert!(prefix.is_none_or(|args| width <= args.len as usize));
+        self.k.steps_by(width as u64)?;
+        let mut values = [0; 31];
+        let captures = &mut values[..width];
+        let mut env = scope.env;
+        let mut fold = 0u32;
+        for (i, slot) in captures.iter_mut().enumerate() {
+            let x = if let Some(args) = prefix {
+                self.arg(args, args.len - 1 - i as u32)
+            } else {
+                if env == 0 {
+                    return no();
+                }
+                let (parent, x) = self.h.envs[(env - 1) as usize];
+                env = parent;
+                x
+            };
+            if (mask >> i) & 1 != 0 {
+                *slot = x;
+                fold = fold.rotate_left(7).wrapping_mul(0x9e37_79b1) ^ x;
+            }
+        }
+
+        let kind = if lambda { 3 } else { 4 };
+        let hash = fingerprint([kind, domain, scope.body.slot(), fold, scope.li]);
+        let extra = std::cell::Cell::new(0u64);
+        let probe = self.h.index.probe(domain, hash, |word| {
+            let other = match self.node(word - 1) {
+                Node::Lam(d, s) if lambda && d == domain => s,
+                Node::Pi(d, s) if !lambda && d == domain => s,
+                _ => return false,
+            };
+            if other.body != scope.body || other.li != scope.li {
+                return false;
+            }
+            if prefix.is_none() && scope.env == other.env {
+                return true;
+            }
+            // Charge every additional chain scan, even on a hash collision.
+            extra.set(extra.get() + width as u64);
+            let mut env = other.env;
+            for (i, &expected) in captures.iter().enumerate() {
+                if env == 0 {
+                    return false;
+                }
+                let (parent, x) = self.h.envs[(env - 1) as usize];
+                if (mask >> i) & 1 != 0 && x != expected {
+                    return false;
+                }
+                env = parent;
+            }
+            true
+        });
+        if extra.get() != 0 {
+            self.k.steps_by(extra.get())?;
+        }
+        let mut at = match probe {
+            Probe::Found(word) => return Ok(word - 1),
+            Probe::Vacant(at) => at,
+        };
+        if prefix.is_some() {
+            self.k.steps_by(width as u64)?;
+            let mut env = 0;
+            for &value in captures.iter().rev() {
+                env = self.push(env, value)?;
+            }
+            scope.env = env;
+            at = self.h.index.vacancy(domain, hash);
+        }
+        self.publish(Some((domain, at, hash)), node(scope))
     }
 
     #[inline]
@@ -637,6 +737,61 @@ mod tests {
             assert!(matches!(d.slot(env, 1), Err(KErr::Unsupported)));
             assert!(matches!(d.slot(env, 2), Err(KErr::Unsupported)));
             assert!(matches!(d.slot(0, 0), Err(KErr::Unsupported)));
+        });
+    }
+
+    #[test]
+    fn sparse_binders_compare_only_captured_values_even_across_hash_collisions() {
+        with_empty(|d| {
+            let t = d.mk(Node::Sort(LevelId::ZERO)).unwrap();
+            let x = d.fresh(t).unwrap();
+            let y = d.fresh(t).unwrap();
+            let z = d.fresh(t).unwrap();
+            let body = ExprId::from_stored_original(1);
+            // Treat the body as reading outer slots zero and two. The
+            // middle slot and extra outer frames must not affect identity.
+            let scope = |env| Scope { body, env, li: 0 };
+            let parent = d.push(0, y).unwrap();
+            let unused = d.push(parent, z).unwrap();
+            let env = d.push(unused, x).unwrap();
+            let more = d.push(parent, y).unwrap();
+            let hole = d.push(more, t).unwrap();
+            let same = d.push(hole, x).unwrap();
+            let short = d.push(0, x).unwrap();
+            let before = d.h.envs.len();
+            let a = d.captured_binder(true, t, scope(env), 5, None).unwrap();
+            assert_eq!(d.captured_binder(true, t, scope(same), 5, None).unwrap(), a);
+            assert_eq!(d.h.envs.len(), before);
+            assert!(matches!(
+                d.captured_binder(true, t, scope(short), 5, None),
+                Err(KErr::Unsupported)
+            ));
+            assert_ne!(d.captured_binder(false, t, scope(env), 5, None).unwrap(), a);
+            let original = Scope {
+                li: NONE,
+                ..scope(env)
+            };
+            assert_ne!(d.captured_binder(true, t, original, 5, None).unwrap(), a);
+            // Even when two groups of inputs have the same fingerprint,
+            // their final captured value must match before sharing.
+            let f = d.fresh(t).unwrap();
+            let full = d.apps(f, &[z, t, x]).unwrap();
+            let args = d.parts(full).1;
+            let fold = x.rotate_left(7).wrapping_mul(0x9e37_79b1) ^ z;
+            let hash = fingerprint([3, t, body.slot(), fold, 0]);
+            let at = d.h.index.vacancy(t, hash);
+            d.h.index
+                .insert(t, at, hash, a + 1, d.k.b, &mut d.reserved)
+                .unwrap();
+            let wrong = d.captured_binder(true, t, scope(0), 5, Some(args)).unwrap();
+            assert_ne!(wrong, a);
+            let other = d.push(0, z).unwrap();
+            let gap = d.push(other, y).unwrap();
+            let changed = d.push(gap, x).unwrap();
+            assert_eq!(
+                d.captured_binder(true, t, scope(changed), 5, None).unwrap(),
+                wrong
+            );
         });
     }
 

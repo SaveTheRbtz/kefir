@@ -259,33 +259,22 @@ impl Dag<'_, '_, '_, '_> {
         self.save_program(&p, ends)
     }
 
-    // Reconstruct the same projected scope as trim_scope, including a
-    // zero placeholder at each unused position below the last capture.
-    // The source body is still delayed and its own binder remains #0.
+    // A program can offer its checked prefix directly as the captures.
+    // Later arguments may still be unchecked and must stay out of scope.
     #[inline(never)]
     fn build_binder(&mut self, op: u32, pc: usize, domain: Id, args: Args, inputs: u32) -> R<Id> {
         let body = ExprId::from_stored_original(self.h.code[pc]);
         let li = self.h.code[pc + 1];
         let mask = self.h.code[pc + 2];
-        let width = u32::BITS - mask.leading_zeros();
-        debug_assert!(width <= inputs);
-        self.k.steps_by(u64::from(width))?;
-        let mut env = 0;
-        for i in (0..width).rev() {
-            let value = if (mask >> i) & 1 == 0 {
-                0
-            } else {
-                self.arg(args, inputs - 1 - i)
-            };
-            env = self.push(env, value)?;
-        }
-        let scope = Scope { body, env, li };
+        let scope = Scope { body, env: 0, li };
         cache_event!(DagProgramBinder, lookup(op == BIND_LAMBDA));
-        self.mk(if op == BIND_LAMBDA {
-            Node::Lam(domain, scope)
-        } else {
-            Node::Pi(domain, scope)
-        })
+        self.captured_binder(
+            op == BIND_LAMBDA,
+            domain,
+            scope,
+            mask,
+            Some(args.take(inputs)),
+        )
     }
 
     #[inline(never)]

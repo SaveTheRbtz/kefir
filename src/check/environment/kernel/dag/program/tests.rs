@@ -544,6 +544,73 @@ fn named_binders_keep_exact_sparse_captures_and_verify_unused_operands() {
 }
 
 #[test]
+fn retained_sparse_lambda_matches_a_compiled_domain_without_rebuilding_its_scope() {
+    let mut case = Example::new();
+    let n = NameId::ANONYMOUS;
+    // f (G : (Prop → Prop) → Prop) (A B C : Prop)
+    //   (h : G (fun _ : Prop => A → C)) : Prop
+    let prop = case.push(Sort(LevelId::ZERO));
+    let unary = case.push(Pi(n, prop, prop, Explicit));
+    let sink = case.push(Pi(n, unary, prop, Explicit));
+    let b2 = case.push(Bound(2));
+    let b3 = case.push(Bound(3));
+    let ac = case.push(Pi(n, b3, b2, Explicit));
+    let lam = case.push(Lambda(n, prop, ac, Explicit));
+    let domain = case.push(App(b3, lam));
+    let mut ty = case.push(Pi(n, domain, prop, Explicit));
+    for _ in 0..3 {
+        ty = case.push(Pi(n, prop, ty, Explicit));
+    }
+    let signature = case.push(Pi(n, sink, ty, Explicit));
+    case.run(|d| {
+        let sort = d.eval(prop, 0, 0).unwrap();
+        let ty = d.eval(signature, 0, 0).unwrap();
+        let ft = d.eval(sink, 0, 0).unwrap();
+        let f = d.fresh(ty).unwrap();
+        let g = d.fresh(ft).unwrap();
+        let [a, b, c] = [(); 3].map(|_| d.fresh(sort).unwrap());
+        let once = d.apps(f, &[g]).unwrap();
+        d.infer(once).unwrap();
+
+        // Keep the unused outer G and a nonzero hole for B in the witness.
+        let mut env = 0;
+        for x in [g, a, b, c] {
+            env = d.push(env, x).unwrap();
+        }
+        let typed = d.eval(lam, env, 0).unwrap();
+        let Node::Lam(_, s) = d.node(typed) else {
+            panic!()
+        };
+        assert_eq!(s.env, env);
+        assert_ne!(d.slot(s.env, 1).unwrap(), 0);
+        let required = d.apps(g, &[typed]).unwrap();
+        let h = d.fresh(required).unwrap();
+        assert!(d.finish(Ok(()), 0).unwrap());
+        d.resume().unwrap();
+
+        // Change B. The program must read A and C from the checked prefix,
+        // excluding h, and reuse the original environment without copying.
+        let before = d.h.envs.len();
+        let call = d.apps(f, &[g, a, a, c, h]).unwrap();
+        assert_eq!(d.infer(call).unwrap(), sort);
+        assert!(address(d.info(ty).whnf).is_some());
+        assert_eq!(d.h.envs.len(), before);
+        let arrow = d.inst(typed, b).unwrap();
+        assert!(matches!(d.node(arrow), Node::Pi(x, _) if x == a));
+        let proof = d.fresh(a).unwrap();
+        assert_eq!(d.inst(arrow, proof).unwrap(), c);
+
+        // A typed template cannot discharge an original syntax obligation.
+        let original = d.eval(lam, env, NONE).unwrap();
+        assert_ne!(original, typed);
+        assert_eq!(d.info(original).ty(), NONE);
+        let wrong = d.apps(f, &[g, c, b, a, h]).unwrap();
+        assert!(matches!(d.infer(wrong), Err(KErr::Unsupported)));
+        assert_eq!(d.info(wrong).ty(), NONE);
+    });
+}
+
+#[test]
 fn signature_binder_captures_only_the_checked_prefix() {
     let mut case = Example::new();
     let n = NameId::ANONYMOUS;
