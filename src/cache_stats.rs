@@ -39,6 +39,7 @@ caches! {
     NoRule => "negative_recursor_rules", Probes;
     Ancestors => "environment_ancestors", Direct;
     DirectBinding => "direct_environment_edges", Probes;
+    AliasPath => "completed_alias_links", Probes;
     DagAttempt => "independent_attempt", Probes;
     DagSteps => "independent_steps", Probes;
     ReplaySteps => "ordinary_after_independent_steps", Probes;

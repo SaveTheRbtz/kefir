@@ -29,6 +29,7 @@ impl Dag<'_, '_, '_, '_> {
             return Ok(v);
         }
         self.k.enter()?;
+        let mut hops = 0u64;
         let r = (|| -> R<Id> {
             let mut cur = t;
             loop {
@@ -44,14 +45,45 @@ impl Dag<'_, '_, '_, '_> {
                 if next == cur {
                     return no();
                 }
+                hops += 1;
                 cur = next;
             }
         })();
         self.k.leave();
         let result = r?;
+        if hops > 1 {
+            self.remember_path(t, result, hops)?;
+        }
+        // Only a direct request replaces the program with its WHNF.
         self.info_mut(t).whnf = result;
         Ok(result)
     }
+    // The first walk already linked reduced heads to their unfoldings.
+    // Follow only those completed links after success. A cascade of demands
+    // for suffixes of the same alias chain can now share its final answer.
+    // Never overwrite a substitution program or allocate a second worklist.
+    #[inline(never)]
+    fn remember_path(&mut self, mut t: Id, result: Id, hops: u64) -> R<()> {
+        self.k.steps_by(hops - 1)?;
+        for _ in 1..hops {
+            let core = self.info(t).core(t);
+            if core == NONE {
+                break;
+            }
+            let next = self.info(core).delta();
+            if next == NONE {
+                break;
+            }
+            let vacant = self.info(next).whnf == NONE;
+            cache_event!(AliasPath, lookup(vacant));
+            if vacant {
+                self.info_mut(next).whnf = result;
+            }
+            t = next;
+        }
+        Ok(())
+    }
+
     pub(super) fn delta(&mut self, t: Id) -> R<Option<Id>> {
         let old = self.info(t).delta();
         if old != NONE {
@@ -691,4 +723,35 @@ fn nat_rec_preserves_function_valued_ih_and_extra_argument() {
             );
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn aliases_share_a_completed_whnf_without_overwriting_code() {
+    with_empty(|d| {
+        let ty = d.mk(Node::Sort(LevelId::ZERO)).unwrap();
+        let aliases = (0..64).map(|_| d.fresh(ty).unwrap()).collect::<Vec<_>>();
+        let mut next = ty;
+        for &id in aliases.iter().rev() {
+            d.info_mut(id).reduction = TYPED_BIT | next;
+            next = id;
+        }
+        let code = TYPED_BIT | 21;
+        d.info_mut(aliases[20]).whnf = code;
+        let saved = d.k.bounds;
+        d.k.limit_total(d.k.steps + 10);
+        assert!(matches!(d.whnf(aliases[0]), Err(KErr::Abort)));
+        d.k.restore_bounds(saved);
+        for &x in &aliases {
+            assert_eq!(d.info(x).normal(), NONE);
+        }
+        assert_eq!(d.whnf(aliases[0]).unwrap(), ty);
+        assert_eq!(d.info(aliases[20]).whnf, code);
+        let start = d.k.steps;
+        for &x in &aliases {
+            assert_eq!(d.whnf(x).unwrap(), ty);
+        }
+        assert_eq!(d.info(aliases[20]).whnf, ty);
+        assert!(d.k.steps - start <= 3);
+    })
 }
