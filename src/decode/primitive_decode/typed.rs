@@ -1365,7 +1365,12 @@ pub(super) struct DenseRun {
     pub(super) count: u64,
     /// The next canonical dense row needs scalar publication. An invalid
     /// ID or forward reference instead belongs to the full record parser.
-    pub(super) refused: Option<(usize, DenseApp)>,
+    pub(super) refused: Option<(usize, DenseLine)>,
+}
+
+pub(super) enum DenseLine {
+    App(DenseApp),
+    Binder(DenseBinder),
 }
 
 pub(super) struct DenseBinder {
@@ -1384,13 +1389,16 @@ impl Decoder {
             .then_some((len, app))
     }
 
-    pub(super) fn dense_binder(&self, window: &[u8]) -> Option<(usize, DenseBinder)> {
-        let (len, binder) = fast::binder_line(window)?;
+    pub(super) fn dense_binder(&self, window: &[u8]) -> Option<(usize, DenseLine)> {
+        self.binder_candidate(fast::binder_line(window)?)
+    }
+
+    fn binder_candidate(&self, (len, binder): (usize, DenseBinder)) -> Option<(usize, DenseLine)> {
         (self.expression_ids.next_dense(binder.id)
             && self.name_ids.in_prefix(binder.name)
             && binder.ty < binder.id
             && binder.body < binder.id)
-            .then_some((len, binder))
+            .then_some((len, DenseLine::Binder(binder)))
     }
 
     pub(super) fn publish_dense_binder(
@@ -1484,7 +1492,7 @@ impl Decoder {
             return Ok(DenseRun {
                 bytes: 0,
                 count: 0,
-                refused: Some(first),
+                refused: Some((first.0, DenseLine::App(first.1))),
             });
         }
         let start = first.1.id;
@@ -1493,6 +1501,7 @@ impl Decoder {
         // One LF is excluded from each line's scratch requirement.
         let room = (line_room as u64).min(b.remaining_storage() / SCRATCH_FACTOR + 1) as usize;
         let mut pending = Some(first);
+        let mut blocked = None;
         let (mut used, mut longest) = (0, 1);
         let next = self
             .expressions
@@ -1505,8 +1514,8 @@ impl Decoder {
                     longest = longest.max(take);
                     used += take;
                     // Stay in this reservation through consecutive binders
-                    // with inline bodies. On a refusal the outer loop will
-                    // parse the binder again at its unchanged line boundary.
+                    // with inline bodies. Keep any refused binder at its
+                    // original line until the successful prefix is committed.
                     loop {
                         pending = fast::app_line(&window[used..]);
                         if pending.is_some() {
@@ -1516,9 +1525,11 @@ impl Decoder {
                             return;
                         };
                         if take > room || !self.name_ids.in_prefix(binder.name) {
+                            blocked = Some((take, binder));
                             return;
                         }
                         let Ok(slot) = Self::name_slot(self.name_gap, binder.name) else {
+                            blocked = Some((take, binder));
                             return;
                         };
                         let admitted = span.append_binder(
@@ -1531,6 +1542,7 @@ impl Decoder {
                         );
                         cache_event!(DenseBinderRuns, lookup(admitted));
                         if !admitted {
+                            blocked = Some((take, binder));
                             return;
                         }
                         longest = longest.max(take);
@@ -1550,8 +1562,13 @@ impl Decoder {
                 .insert_dense_run(start, next)
                 .map_err(|_| resource(ResourceError::Invariant))?;
         }
-        let refused =
-            pending.filter(|(_, row)| row.id == next && row.function < next && row.argument < next);
+        let refused = if let Some(binder) = blocked {
+            self.binder_candidate(binder)
+        } else {
+            pending
+                .filter(|(_, row)| row.id == next && row.function < next && row.argument < next)
+                .map(|(len, row)| (len, DenseLine::App(row)))
+        };
         Ok(DenseRun {
             bytes: used,
             count,

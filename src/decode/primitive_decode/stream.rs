@@ -1,4 +1,5 @@
 //! One ordered input stream, not a semantic checker or verdict publisher.
+use super::typed::DenseLine;
 use super::{Decoder, Failure as RecordFailure, Item, Scratch};
 use crate::decode::export_header;
 use crate::decode::framing::{FrameError, Framer};
@@ -157,20 +158,21 @@ impl<'r, 'd, R: Read, E: Copy> Stream<'r, 'd, R, E> {
                 debug_assert!(run.refused.is_some() || run.count != 0);
                 run.refused
             } else {
-                None
+                self.decoder.dense_binder(window)
             };
-            // The same lookahead either produced a pending application or
-            // already ruled one out at the current frontier.
-            let published = if let Some((take, app)) = scalar {
-                let line = self.framer.admit_line(take, b).map_err(Failure::Framing)?;
-                self.decoder
-                    .publish_dense_app(app, line, &mut self.body_scratch, b)
-            } else if let Some((take, binder)) = self.decoder.dense_binder(self.framer.window()) {
-                let line = self.framer.admit_line(take, b).map_err(Failure::Framing)?;
-                self.decoder
-                    .publish_dense_binder(binder, line, &mut self.body_scratch, b)
-            } else {
+            let Some((take, candidate)) = scalar else {
                 break;
+            };
+            let line = self.framer.admit_line(take, b).map_err(Failure::Framing)?;
+            let published = match candidate {
+                DenseLine::App(app) => {
+                    self.decoder
+                        .publish_dense_app(app, line, &mut self.body_scratch, b)
+                }
+                DenseLine::Binder(binder) => {
+                    self.decoder
+                        .publish_dense_binder(binder, line, &mut self.body_scratch, b)
+                }
             };
             if let Err(failure) = published {
                 self.decoder.failure = Some(failure);
@@ -310,7 +312,9 @@ mod run_tests {
         assert!(s.decoder.expression_ids.next_dense(8));
         assert_eq!(s.decoder.expressions.len(), 8);
         s.framer.admit_run(run.bytes, &mut b).unwrap();
-        let (take, row) = run.refused.unwrap();
+        let Some((take, DenseLine::App(row))) = run.refused else {
+            panic!("growth must preserve the parsed application")
+        };
         let line = s.framer.admit_line(take, &mut b).unwrap();
         s.decoder
             .publish_dense_app(row, line, &mut s.body_scratch, &mut b)
@@ -546,7 +550,10 @@ mod run_tests {
         assert!(s.decoder.expression_ids.next_dense(51));
         s.framer.admit_run(run.bytes, &mut b).unwrap();
         assert_eq!(s.framer.window(), suffix.as_bytes());
-        let (take, binder) = s.decoder.dense_binder(s.framer.window()).unwrap();
+        let Some((take, DenseLine::Binder(binder))) = run.refused else {
+            panic!("an escaped body must preserve its parsed binder")
+        };
+        assert_eq!(take, suffix.len());
         let line = s.framer.admit_line(take, &mut b).unwrap();
         s.decoder
             .publish_dense_binder(binder, line, &mut s.body_scratch, &mut b)
