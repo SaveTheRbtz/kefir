@@ -368,7 +368,8 @@ impl Dag<'_, '_, '_, '_> {
         let formals: &[NameId] = match &inst.owner {
             InstanceOwner::Singleton(name) => std::slice::from_ref(name),
             InstanceOwner::Pair(names) => names,
-            _ => return Ok(li),
+            InstanceOwner::Committed(span) => super::super::super::view(&self.k.env.names, *span)?,
+            InstanceOwner::Declared { .. } => return Ok(li),
         };
         for (offset, &formal) in formals.iter().enumerate() {
             let level = self.k.linst_levels[inst.start as usize + offset];

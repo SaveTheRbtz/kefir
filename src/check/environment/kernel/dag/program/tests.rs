@@ -1811,3 +1811,62 @@ fn open_result_must_fit_the_complete_piece_in_the_bitmap() {
         });
     }
 }
+
+#[test]
+fn signature_identity_checks_the_entire_committed_universe_list() {
+    for arity in 3..=5 {
+        let mut case = Example::new();
+        let names = ["u", "v", "w", "r", "s"].map(|x| case.name(x));
+        let formals = &names[..arity];
+        let levels: Vec<_> = formals
+            .iter()
+            .map(|&name| {
+                let l = case
+                    .levels
+                    .append(LevelKind::Param(name), &case.names, &mut case.budget)
+                    .unwrap();
+                case.levels
+                    .observe_decoded_param(name, l, &case.names, &mut case.budget)
+                    .unwrap();
+                l
+            })
+            .collect();
+        // f (A : Sort last) : Sort last := A
+        let f = case.name("f");
+        let n = NameId::ANONYMOUS;
+        let t = case.push(Sort(levels[arity - 1]));
+        let x = case.push(Bound(0));
+        let sig = case.push(Pi(n, t, t, Explicit));
+        let value = case.push(Lambda(n, t, x, Explicit));
+        case.define(f, formals, sig, value);
+        case.run_with(formals, |d| {
+            let identity = d.eval(sig, 0, 0).unwrap();
+            let mut exchanged = levels.clone();
+            exchanged.swap(arity - 1, arity - 2);
+            let mut repeated = levels.clone();
+            repeated[arity - 1] = levels[0];
+            let mut changed_first = levels.clone();
+            changed_first[0] = LevelId::ZERO;
+            for actual in [&levels, &exchanged, &repeated, &changed_first] {
+                let (ci, li) = d.k.inference_instance(f, actual, 0, true).unwrap();
+                assert_ne!(li, 0);
+                let h = d.mk(Node::Const(ci, li)).unwrap();
+                let ty = d.infer(h).unwrap();
+                // Only the three- and four-name committed owners qualify.
+                // Even changing an unused formal must fail the exact match.
+                let skip = arity <= 4 && actual == &levels;
+                assert_eq!(ty == identity, skip);
+                let Node::Pi(domain, scope) = d.node(ty) else {
+                    panic!()
+                };
+                assert_eq!(scope.li, if skip { 0 } else { li });
+                assert!(matches!(d.node(h), Node::Const(_, id) if id == li));
+                assert_eq!(d.k.li_levels(li), actual.as_slice());
+                let expected = d.mk(Node::Sort(actual[arity - 1])).unwrap();
+                assert_eq!(domain, expected);
+                let a = d.fresh(domain).unwrap();
+                assert_eq!(d.inst(ty, a).unwrap(), expected);
+            }
+        });
+    }
+}
