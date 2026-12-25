@@ -271,21 +271,27 @@ mod grammar {
         _mm256_testz_si256,
     };
 
-    // A canonical row contains three numbers, each 1..=8 digits. For
+    // A canonical row contains three numbers, each 1..=9 digits. For
     // every width triple precompute the admissible interval at each byte.
     // Literals have a single value, leading digits cannot be zero on a
     // multi-digit field, and bytes beyond LF permit the entire byte range.
     const WINDOW: usize = 55;
+    const PREFIX: &[u8; 8] = br#"{"app":{"#;
+    const TAIL: usize = WINDOW - PREFIX.len();
+    // Keep both range checks within a cache line. The digit mask
+    // straddles the boundary, but its two lines are already needed.
+    #[repr(C, align(64))]
     #[derive(Clone, Copy)]
     struct Pattern {
-        low: [u8; WINDOW],
-        span: [u8; WINDOW],
+        low: [u8; TAIL],
         digits: [u8; 32],
+        span: [u8; TAIL],
     }
+    const _: () = assert!(std::mem::size_of::<Pattern>() == 128);
     impl Pattern {
         const EMPTY: Self = Self {
-            low: [0; WINDOW],
-            span: [255; WINDOW],
+            low: [0; TAIL],
+            span: [255; TAIL],
             digits: [0; 32],
         };
         const fn literal(&mut self, at: usize, s: &[u8]) -> usize {
@@ -303,25 +309,50 @@ mod grammar {
                 let nonzero = (last != 0 && i == 0) as u8;
                 self.low[at + i] = b'0' + nonzero;
                 self.span[at + i] = 9 - nonzero;
-                // The number ends at the top of its 64-bit input word.
-                self.digits[8 * lane + 7 - last + i] = 15;
+                // Only the last eight digits fit in the 64-bit input word.
+                if i + 8 > last {
+                    self.digits[8 * lane + 7 + i - last] = 15;
+                }
                 i += 1;
             }
             at + last + 1
         }
+        const fn app(x: usize, f: usize, i: usize) -> Self {
+            let mut row = Self::EMPTY;
+            let at = row.literal(0, br#""arg":"#);
+            let at = row.number(0, at, x);
+            let at = row.literal(at, br#","fn":"#);
+            let at = row.number(1, at, f);
+            let at = row.literal(at, br#"},"ie":"#);
+            let at = row.number(2, at, i);
+            let at = row.literal(at, b"}");
+            // Three 9-digit fields put LF just beyond the second load.
+            if at < TAIL {
+                row.literal(at, b"\n");
+            }
+            row
+        }
     }
+    // For widths a+1, f+1, i+1 the offsets in our two loads are
+    // x = 7+a, y = a+f, z = 8+a+f+i. The lowest three bits of
+    // this sum determine a. Given a, the next three determine f,
+    // then the last three determine i. No width subtraction or
+    // individual masks are needed when reading a row.
+    #[inline(always)]
+    const fn key(x: usize, y: usize, z: usize) -> usize {
+        (x + 8 * (y + 8 * z)) & 511
+    }
+
     static PATTERNS: [Pattern; 512] = {
         let mut table = [Pattern::EMPTY; 512];
+        let mut seen = [false; 512];
         let mut i = 0;
         while i < table.len() {
-            let row = &mut table[i];
-            let at = row.literal(0, br#"{"app":{"arg":"#);
-            let at = row.number(0, at, i & 7);
-            let at = row.literal(at, br#","fn":"#);
-            let at = row.number(1, at, (i >> 3) & 7);
-            let at = row.literal(at, br#"},"ie":"#);
-            let at = row.number(2, at, i >> 6);
-            row.literal(at, b"}\n");
+            let (a, f, n) = (i & 7, (i >> 3) & 7, i >> 6);
+            let k = key(7 + a, a + f, 8 + a + f + n);
+            assert!(!seen[k]);
+            seen[k] = true;
+            table[k] = Pattern::app(a, f, n);
             i += 1;
         }
         table
@@ -330,42 +361,92 @@ mod grammar {
     #[inline]
     pub(super) fn packed_app(input: &[u8]) -> Option<(usize, DenseApp)> {
         let line = input.first_chunk::<WINDOW>()?;
-        if line[2] != b'a' {
+        if &line[..PREFIX.len()] != PREFIX {
             return None;
         }
-        // The first comma is in positions 15..=22, the second in
-        // 23..=37 and LF in 31..=52. Locate all three in two loads.
-        // SAFETY: AVX2 is enabled. The 32-byte loads at 0 and 23 lie
-        // inside each 55-byte array. The digit mask is exactly 32 bytes.
+        // The first load starts eight bytes into the row. The first
+        // comma's relative offset is also the absolute start of the
+        // eight-byte word ending with the final argument digit.
+        // SAFETY: AVX2 is enabled. Both 32-byte loads at 8 and 23
+        // fit the 55-byte input.
         unsafe {
-            let first = _mm256_loadu_si256(line.as_ptr().cast());
+            let first = _mm256_loadu_si256(line[PREFIX.len()..].as_ptr().cast());
             let last = _mm256_loadu_si256(line[23..].as_ptr().cast());
             let comma = _mm256_set1_epi8(b',' as i8);
-            let x = (_mm256_movemask_epi8(_mm256_cmpeq_epi8(first, comma)).trailing_zeros()
-                as usize)
-                .wrapping_sub(15);
+            let x = _mm256_movemask_epi8(_mm256_cmpeq_epi8(first, comma)).trailing_zeros() as usize;
             let y = _mm256_movemask_epi8(_mm256_cmpeq_epi8(last, comma)).trailing_zeros() as usize;
             let z = _mm256_movemask_epi8(_mm256_cmpeq_epi8(last, _mm256_set1_epi8(b'\n' as i8)))
                 .trailing_zeros() as usize;
-            // The positions only select a candidate. Compare every byte
-            // through LF, including all delimiters, against that grammar.
-            let f = y.wrapping_sub(x);
-            let i = z.wrapping_sub(y + 8);
-            if (x | f | i) > 7 {
-                return None;
+            // A wide operand in a dense run implies a wide ID. With
+            // nine ID digits, LF lies 16 bytes past the second comma.
+            // If the first comma is also visible to the second load,
+            // the distance from that earlier comma is greater still.
+            if z >= y + 16 {
+                return wide(input, x, z);
             }
-            let row = &PATTERNS[x | (f << 3) | (i << 6)];
+            // Invalid positions can alias a valid shape. Require every
+            // byte through LF to match, including all delimiters, before
+            // using the actual positions to load any number.
+            let row = &PATTERNS[key(x, y, z)];
+            decode(line, row, [x, y, z])
+        }
+    }
+
+    #[inline(never)]
+    fn wide(input: &[u8], x: usize, z: usize) -> Option<(usize, DenseApp)> {
+        static WIDE: [Pattern; 81] = {
+            let mut table = [Pattern::EMPTY; 81];
+            let mut i = 0;
+            while i < table.len() {
+                table[i] = Pattern::app(i % 9, i / 9, 8);
+                i += 1;
+            }
+            table
+        };
+        let y = z.checked_sub(16)?;
+        let a = x.checked_sub(7)?;
+        let f = y.checked_sub(a)?;
+        if a > 8 || f > 8 || (z == 32 && input.get(WINDOW) != Some(&b'\n')) {
+            return None;
+        }
+        let line = input.first_chunk::<WINDOW>()?;
+        let (len, mut app) = decode(line, &WIDE[a + 9 * f], [x, y, z])?;
+        // Validation includes the leading digits of each wide field.
+        // Each completed value is bounded by 999_999_999.
+        let high = |at: usize| u32::from(line[at] & 15) * 100_000_000;
+        if a == 8 {
+            app.argument += high(14);
+        }
+        if f == 8 {
+            app.function += high(21 + a);
+        }
+        app.id += high(29 + y);
+        Some((len, app))
+    }
+
+    #[inline(always)]
+    fn decode(
+        line: &[u8; WINDOW],
+        row: &Pattern,
+        [x, y, z]: [usize; 3],
+    ) -> Option<(usize, DenseApp)> {
+        // SAFETY: AVX2 is enabled. Both 32-byte loads at 8 and 23
+        // fit the 55-byte input, as do offsets 0 and 15 in each
+        // 47-byte pattern. The digit mask is exactly 32 bytes.
+        unsafe {
+            let first = _mm256_loadu_si256(line[PREFIX.len()..].as_ptr().cast());
+            let last = _mm256_loadu_si256(line[23..].as_ptr().cast());
             let excess = |v, at: usize| {
                 let low = _mm256_loadu_si256(row.low[at..].as_ptr().cast());
                 let span = _mm256_loadu_si256(row.span[at..].as_ptr().cast());
                 _mm256_subs_epu8(_mm256_sub_epi8(v, low), span)
             };
-            let errors = _mm256_or_si256(excess(first, 0), excess(last, 23));
+            let errors = _mm256_or_si256(excess(first, 0), excess(last, 15));
             if _mm256_testz_si256(errors, errors) == 0 {
                 return None;
             }
             let word = |at: usize| Some(i64::from_le_bytes(*line.get(at..)?.first_chunk()?));
-            let raw = _mm256_set_epi64x(0, word(14 + z)?, word(14 + y)?, word(7 + x)?);
+            let raw = _mm256_set_epi64x(0, word(14 + z)?, word(14 + y)?, word(x)?);
             let digits = _mm256_and_si256(raw, _mm256_loadu_si256(row.digits.as_ptr().cast()));
             let [argument, function, id, _] = super::reduce_four(digits);
             Some((
@@ -1090,12 +1171,33 @@ mod packed_tests {
     }
 
     #[test]
+    fn aliased_positions_cannot_authorize_a_different_width() {
+        for [a, f, i] in [
+            ["100000000", "2", "1"],
+            ["1", "100000000", "2"],
+            ["1", "2", "1000000000"],
+            ["1", "2", "000000001"],
+            ["1", "2", "1        "],
+        ] {
+            let mut line =
+                format!("{{\"app\":{{\"arg\":{a},\"fn\":{f}}},\"ie\":{i}}}\n").into_bytes();
+            line.resize(80, b'0');
+            assert!(packed_app(&line).is_none());
+            assert_eq!(values(app_line(&line)), values(scalar_app_line(&line)));
+        }
+    }
+
+    #[test]
     fn packed_boundaries_never_borrow_a_delimiter_from_the_next_record() {
         let next = b"{\"ie\":3,\"app\":{\"arg\":1,\"fn\":2}}\n";
         for (a, f, id) in [
             ("0", "1", "2"),
             ("9", "22222222", "99999999"),
             ("20000000", "0", "20"),
+            ("9", "7", "100000000"),
+            ("198720021", "901", "200000000"),
+            ("1", "910000000", "911911911"),
+            ("198720021", "930020103", "999999999"),
         ] {
             let first = format!("{{\"app\":{{\"arg\":{a},\"fn\":{f}}},\"ie\":{id}}}\n");
             let mut input = first.as_bytes().to_vec();
@@ -1140,7 +1242,9 @@ mod packed_tests {
                     let mut data = text.into_bytes();
                     data.extend_from_slice(&[0x80; 48]);
                     assert_eq!(values(app_line(&data)), values(scalar_app_line(&data)));
-                    if [a, f, id].iter().all(|n| n.len() <= 8) {
+                    if [a, f, id].iter().all(|n| n.len() <= 8)
+                        || (id.len() == 9 && a.len() <= 9 && f.len() <= 9)
+                    {
                         assert!(packed_app(&data).is_some());
                     }
                 }

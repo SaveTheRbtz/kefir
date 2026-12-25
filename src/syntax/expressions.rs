@@ -765,14 +765,20 @@ impl SyntaxSpan<'_> {
         {
             return false;
         }
-        let x = self.store.nodes[function as usize];
-        let y = self.store.nodes[argument as usize];
+        // Borrow both operands through the depth test. Only the range
+        // builder needs access to the complete rows across a call.
+        let x = &self.store.nodes[function as usize];
+        let y = &self.store.nodes[argument as usize];
         let depth = x.stored_depth().max(y.stored_depth());
         if depth >= RANGE_ONLY_DEPTH - 1 {
-            return self.append_range(function, argument, x, y);
+            let Some(node) = Self::range_application(function, argument, x, y) else {
+                return false;
+            };
+            self.store.nodes.push(node);
+            return true;
         }
         self.store
-            .push_masked_app(ExprId(function), ExprId(argument), x, y, depth);
+            .push_masked_app(ExprId(function), ExprId(argument), *x, *y, depth);
         true
     }
 
@@ -822,16 +828,16 @@ impl SyntaxSpan<'_> {
     // actual depths before taking their maximum. Leave a depth failure
     // to the scalar path, which charges and reports it at the exact line.
     #[inline(never)]
-    fn append_range(
-        &mut self,
+    fn range_application(
         function: u32,
         argument: u32,
-        x: StoredExpression,
-        y: StoredExpression,
-    ) -> bool {
+        x: &StoredExpression,
+        y: &StoredExpression,
+    ) -> Option<StoredExpression> {
+        let (x, y) = (*x, *y);
         let depth = x.depth().max(y.depth());
         if depth >= STRUCTURE_DEPTH {
-            return false;
+            return None;
         }
         let desc = Descriptor::new(
             3,
@@ -842,8 +848,7 @@ impl SyntaxSpan<'_> {
         );
         let mut node = StoredExpression::encode(desc, x.reads().union(y.reads()), 0, false);
         node.finish_app(x, y);
-        self.store.nodes.push(node);
-        true
+        Some(node)
     }
 }
 
