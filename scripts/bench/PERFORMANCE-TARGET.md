@@ -4,11 +4,147 @@
 input contains 232,605,461 lines in 13,036,233,018 bytes. Only training
 and precomputation independent of the checked libraries are reusable.
 At full occupancy ten seconds gives us 80 CPU-seconds. Multiplying that
-by each run's observed user instructions per child CPU-second gives
-134.63 ± 11.60 billion instructions. That would require removing
-86.87 ± 1.13% of the current instructions at the same rate. This is a
+by the observed user instructions per child CPU-second on `62c8215` gives
+136.60 ± 6.92 billion instructions. That would require removing
+86.64 ± 0.68% of the current instructions at the same rate. This is a
 planning estimate. Changes in parallelism, power and instruction cost
 can all change the rate. Earlier experiments below targeted one minute.
+
+## Which evaluator changes saved work on real proofs?
+
+**Three changes saved 2.5730 ± 0.0052 billion user instructions** in
+[four blocks of fresh checks](evidence/evaluator-blocks.csv). Mathlib
+saved 1.1089 ± 0.0051 billion, CSLib 0.4646 ± 0.0007 and Arena Euler
+0.4217 ± 0.0002. All 16 runs matched 162 accepts and 116 rejections.
+
+| Change from previous build | [Std alone](evidence/evaluator-std.csv), million instructions saved | All 278, billion saved | Mathlib managed peak, MiB change |
+| --- | ---: | ---: | ---: |
+| B · [Share completed alias reductions](../../src/check/environment/kernel/dag/reduce.rs) | 53.5 ± 0.1 | 0.5798 ± 0.0041 | +13.69 |
+| C · [Execute flat calls directly](../../src/check/environment/kernel/dag/program.rs) | 33.4 ± 0.1 | 0.5331 ± 0.0024 | 0 |
+| D · [Resume a record’s field types](../../src/check/environment/kernel/dag/typing.rs) | 68.6 ± 0.1 | 1.4601 ± 0.0043 | +7.65 |
+
+A is `c80b292`, B `3fd3ff4`, C `8e00298` and D `62c8215`. Both tests
+used ABDC, BCAD, CDBA and DACB. Each comparison uses paired differences
+with 95% Student intervals. Managed peaks repeated exactly. The Intel
+i5-10210U ran native O3, fat LTO, synthetic PGO and mimalloc, three
+foreground files and automatic proof teams. The counters cover user
+mode. Their reported running time covered 100% of each measurement.
+
+**Elapsed time remains unresolved.** D used 16.14 ± 10.92 more
+CPU-seconds than A in the primary trial. Other work on the host also
+varied, including overlapping validation. In [two additional pairs](evidence/evaluator-repeat.csv)
+run DA then AD, the changes were −2.5735 ± 0.0292 billion instructions,
+−3.15 ± 26.00 s elapsed and −11.34 ± 54.94 CPU-seconds. These repeats
+test the combined build only. Their intervals have one degree of freedom.
+
+<details>
+<summary>Timing, allocation and targeted checks</summary>
+
+| Primary Intel trial | A | D | Paired change |
+| --- | ---: | ---: | ---: |
+| Elapsed (s) | 82.09 ± 10.49 | 96.26 ± 29.96 | +14.17 ± 19.93 |
+| Child CPU (s) | 583.16 ± 21.73 | 599.30 ± 30.95 | +16.14 ± 10.92 |
+| User instructions (billions) | 1025.0940 ± 0.0016 | 1022.5209 ± 0.0039 | −2.5730 ± 0.0052 |
+| User cycles (billions) | 1207.84 ± 25.11 | 1216.95 ± 34.50 | +9.11 ± 16.48 |
+| Peak RSS (GiB) | 5.709 ± 0.309 | 5.774 ± 1.116 | +0.065 ± 1.118 |
+| Median RSS (GiB) | 3.576 ± 0.119 | 3.776 ± 0.449 | +0.201 ± 0.417 |
+| Other host work (CPU-s) | 47.8 ± 68.8 | 154.7 ± 224.2 | +107.0 ± 160.6 |
+| Mathlib CPU before launch (s) | 32.80 ± 1.46 | 35.09 ± 3.18 | +2.29 ± 2.32 |
+
+The prelaunch estimate uses the last sample before observing worker
+threads. Both Arena CSVs record the start and end of the sample gap.
+
+A [separate Mathlib diagnostic](evidence/evaluator-peaks.csv) matched
+the work and managed peaks of all four production builds. Each total
+includes 2,377,048,380 fixed bytes plus eight individual worker peaks
+that can occur at different times. Match workers by their first job.
+The last cold job is the latest entry without a retained graph at
+the time of the peak.
+
+* With alias sharing, the worker starting at job 2,523 peaked 16.66 MiB
+  higher. The peak moved from job 146,229 to a 40 MiB memo table
+  reservation at job 457,410.
+* With field reuse, the worker starting at job 7,070 peaked 8.97 MiB
+  higher. Its last cold job and peak job both changed. The sum of all
+  eight workers’ largest field maps after insertion was just 170 KiB.
+
+The largest increases coincided with a change in the peak job.
+The diagnostic ran once per build. It cannot establish what moved
+each graph boundary or predict how much physical memory was resident.
+
+With [4,096 aliases](evidence/evaluator-aliases.csv) demanded longest
+first, B saved 637.8516 ± 0.0031 million instructions and 97.6 ± 15.1 ms.
+Shortest first changed instructions by +0.0009 ± 0.0027 million. B
+walks already published links only after reduction succeeds and keeps
+compiled programs intact. C can reuse an application only after matching
+the head and all its arguments. It still checks every supplied term.
+
+With [two alternating subjects of 512 fields](evidence/evaluator-fields.csv),
+D saved 67.0457 ± 0.0029 million instructions and 8.2 ± 3.2 ms over C.
+The constructor prefix includes the record instance, subject and
+verification mode. On 16 dependent inputs C and D accepted the matching
+subjects. Swapping the last field between subjects produced the same
+semantic decline in both builds. All 15 out-of-range index tests rejected.
+
+[Generate the aliases](alias_chain.py) or [the projections](projection_chain.py)
+and give the files to the optimized checker with automatic proof workers.
+Both generators pad the input past the worker threshold.
+
+```sh
+python3 scripts/bench/alias_chain.py 4096 target/reverse.ndjson --order reverse --theorem
+python3 scripts/bench/projection_chain.py 512 target/fields.ndjson --order alternate
+python3 scripts/bench/projection_chain.py 32 target/mixed.ndjson --dependent --order mixed --invalid
+IN=target/fields.ndjson target/pgo/kefir --axiom-policy=allow-all-declared-axioms
+```
+
+</details>
+
+<details>
+<summary>What did the other experiments find?</summary>
+
+[Native O2 screens](evidence/evaluator-pilots.csv) used four paired
+Std blocks per experiment. Intervals describe run variation in these
+builds. They exclude training and build variation.
+
+* Checking original applications for their types alone, skipping values
+  unused by later domains or results, added instructions on Std in all
+  three variants. Even the compiled variant added 4.7193% [4.7189%,
+  4.7198%]. Direct execution of flat calls in C keeps the original
+  operand checks and avoids adding a separate type lookup.
+* Computing universe summaries during dense application admission
+  added 0.4271% [0.4269%, 0.4273%] user instructions. Sizing the existing
+  output column once and assigning by index saved 0.0350% [0.0348%,
+  0.0353%]. Its worker launch change was unresolved.
+* Repeating identical compiled calls is less common than repeating a
+  piece of syntax. A [diagnostic](evidence/evaluator-counts.csv) normalized
+  the operand positions and counted disjoint calls outside binders.
+  Replacing each duplicate with one word would save 319,849 of
+  23,151,219 words on Std and 820,560 of 77,001,592 on CSLib. Reusing
+  adjacent flat calls added 0.0133% [0.0129%, 0.0138%] instructions on
+  Std. A register array for earlier calls added 0.2161% [0.2159%, 0.2162%].
+* A [local-head guard](evidence/evaluator-arithmetic.csv) skipped
+  literal evaluation of `(x + k) * (g x)` for local `g`. It saved
+  109 ± 4 thousand instructions at k = 64 and 112 ± 4 thousand at
+  k = 1,000,000 in four pairs each. The [input generator](open_arithmetic.py)
+  used 8 MiB of leading whitespace to reach the worker path. All 40
+  distinct cases agreed. Savings did not grow appreciably with k.
+* The graph copied no prefix of 16 or more arguments on Std. On CSLib
+  it recopied 271,350 argument IDs from such prefixes, roughly 1 MiB
+  of payload. This counts edge copies only, excluding hashing and
+  repeated argument checks.
+* [Two standalone encoders](evidence/application-distances.csv) round-tripped
+  both child IDs of 185,147,753 canonical applications across seven exports.
+  Each page spans 16,384 expression IDs. The first format packs an adjacent
+  child and a 30-bit ID, two 15-bit distances or an index into a table of
+  wide pairs. The second encodes each child as a distance of 1–32,768 or
+  a 15-bit index into the page’s dictionary of distant IDs. A direct
+  table remembers one entry per hash bucket and appends on collision.
+  The second saved 289.35 MiB of Mathlib operand payload versus 217.58 MiB
+  for the first, including page offsets and exceptions. These figures
+  exclude encoder scratch and the separate layout required for other
+  row kinds. No kernel memory or timing saving follows yet.
+
+</details>
 
 ## What did field selection and batched application admission save?
 

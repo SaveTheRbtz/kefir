@@ -1,8 +1,8 @@
 {
   "original": "1f97d53babb48aca46f3d17bd309da23c978d17e",
   "current": {
-    "arena": "c80b29205a7d262c58f31a7424025dc57d4b7e1c",
-    "ns": "c80b29205a7d262c58f31a7424025dc57d4b7e1c",
+    "arena": "62c82157d7e517e51a3c2c44c93b0a88a29f050e",
+    "ns": "62c82157d7e517e51a3c2c44c93b0a88a29f050e",
     "grh": "17db52a8f6a88fb9c0209b120f3647e885949baa"
   },
   "inputs": {
@@ -754,6 +754,32 @@
       "revision": "c80b29205a7d262c58f31a7424025dc57d4b7e1c",
       "budget": 16,
       "recorded": "c80b29205a7d262c58f31a7424025dc57d4b7e1c"
+    },
+    "BF000D3A7D419D798AE319191CF05478B515276635F1416AA177634D9721D1A8": {
+      "source_manifest_id": "b385835ccd04",
+      "rust": "rustc 1.95.0 (59807616e 2026-04-14)\nbinary: rustc\ncommit-hash: 59807616e1fa2540724bfbac14d7976d7e4a3860\ncommit-date: 2026-04-14\nhost: x86_64-pc-windows-msvc\nrelease: 1.95.0\nLLVM version: 22.1.2",
+      "target": "x86_64-pc-windows-msvc",
+      "cpu": "znver3",
+      "opt_level": 3,
+      "lto": "fat",
+      "codegen_units": 1,
+      "overflow_checks": true,
+      "features": [
+        "short-graph-hash",
+        "large-graph-cache"
+      ],
+      "allocator": "Windows system",
+      "training_sha256": "0D80E6BC22F9A340FAD0D68DA3101B9694BC806D1F67EF15B86E6F22541F10B3",
+      "invalid_sha256": "F18502A63C3414B3866F4095CD58BBDEC1AF22E76DA4FCA9DEB473BC714F01C6",
+      "mode": "pgo",
+      "profiler_flush": "training driver",
+      "profile_sha256": "15FFEA761C9B2D1246059E1D53D8A026B5AEE55565827931213614C6F9F7F22F",
+      "source_archive_sha256": "56F79155B1607ABA3C6F3E08D780C73645AB4A75FDC17D1B5582F911950A7DE9",
+      "sha256": "BF000D3A7D419D798AE319191CF05478B515276635F1416AA177634D9721D1A8",
+      "source": "b385835ccd048771104ca25f2518764685596cec253a2283e10f9fccdfd23e3e",
+      "revision": "62c82157d7e517e51a3c2c44c93b0a88a29f050e",
+      "budget": 16,
+      "recorded": "source-sha256-8425d141141357a291484f3ce3d86bfda23a1fadee8fe1986208bed7f8df06fb"
     }
   },
   "trials": [
@@ -1350,15 +1376,15 @@
       "revision": "17db52a8f6a88fb9c0209b120f3647e885949baa"
     },
     {
-      "utc": "2026-12-25T10:58:47.637240+00:00",
-      "seconds": 24.932119999999486,
-      "peak": 8964980736,
-      "cpu_s": 339.296875,
-      "sampled_peak": 8964980736,
-      "median": 3294830592,
-      "samples": 499,
+      "utc": "2026-12-25T11:27:47.612206+00:00",
+      "seconds": 24.851002700001118,
+      "peak": 9112764416,
+      "cpu_s": 343.890625,
+      "sampled_peak": 9112764416,
+      "median": 3325333504,
+      "samples": 497,
       "period": 0.05,
-      "max_gap": 0.07139319999987492,
+      "max_gap": 0.0821830000004411,
       "jobs": [
         2,
         22
@@ -1373,31 +1399,31 @@
       },
       "report": null,
       "mismatches": [],
-      "instructions": 1199818015897,
-      "switches": 218631,
-      "threads": 1491,
+      "instructions": 1195660320859,
+      "switches": 218537,
+      "threads": 1479,
       "trace_lost": 0,
       "buffers_lost": 0,
       "matched": 278,
       "gaps": 0,
-      "source": "10c2a517c3511d26c98431aa22a992a18aef00af3995a77ef7c2681089597164",
-      "binary": "29A72C5CD5B8154D3BF090385919011B58D4F3FA332ACF22919622E43DB15C39",
+      "source": "b385835ccd048771104ca25f2518764685596cec253a2283e10f9fccdfd23e3e",
+      "binary": "BF000D3A7D419D798AE319191CF05478B515276635F1416AA177634D9721D1A8",
       "input": "a86bfb38fc24a78b6b0e1dc7f8efaebf4c87b349ab14ce5386ae343abcd8006f",
       "budget": 16,
       "task": "arena",
       "block": 0,
-      "revision": "c80b29205a7d262c58f31a7424025dc57d4b7e1c"
+      "revision": "62c82157d7e517e51a3c2c44c93b0a88a29f050e"
     },
     {
-      "utc": "2026-12-25T11:00:07.108087+00:00",
-      "seconds": 25.267264400001295,
-      "peak": 8748404736,
-      "cpu_s": 346.8125,
-      "sampled_peak": 8748404736,
-      "median": 3371436032.0,
-      "samples": 506,
+      "utc": "2026-12-25T11:29:06.407092+00:00",
+      "seconds": 24.871339600000283,
+      "peak": 8865161216,
+      "cpu_s": 339.75,
+      "sampled_peak": 8865161216,
+      "median": 3272331264,
+      "samples": 497,
       "period": 0.05,
-      "max_gap": 0.07112339999912365,
+      "max_gap": 0.08386029999928724,
       "jobs": [
         2,
         22
@@ -1412,31 +1438,31 @@
       },
       "report": null,
       "mismatches": [],
-      "instructions": 1199919040554,
-      "switches": 221253,
-      "threads": 1511,
+      "instructions": 1195288407592,
+      "switches": 224505,
+      "threads": 1471,
       "trace_lost": 0,
       "buffers_lost": 0,
       "matched": 278,
       "gaps": 0,
-      "source": "10c2a517c3511d26c98431aa22a992a18aef00af3995a77ef7c2681089597164",
-      "binary": "29A72C5CD5B8154D3BF090385919011B58D4F3FA332ACF22919622E43DB15C39",
+      "source": "b385835ccd048771104ca25f2518764685596cec253a2283e10f9fccdfd23e3e",
+      "binary": "BF000D3A7D419D798AE319191CF05478B515276635F1416AA177634D9721D1A8",
       "input": "a86bfb38fc24a78b6b0e1dc7f8efaebf4c87b349ab14ce5386ae343abcd8006f",
       "budget": 16,
       "task": "arena",
       "block": 1,
-      "revision": "c80b29205a7d262c58f31a7424025dc57d4b7e1c"
+      "revision": "62c82157d7e517e51a3c2c44c93b0a88a29f050e"
     },
     {
-      "utc": "2026-12-25T11:02:45.893321+00:00",
-      "seconds": 25.079340400001456,
-      "peak": 9194725376,
-      "cpu_s": 342.125,
-      "sampled_peak": 9194725376,
-      "median": 3170340864,
-      "samples": 485,
+      "utc": "2026-12-25T11:31:44.006921+00:00",
+      "seconds": 25.15307910000047,
+      "peak": 8879730688,
+      "cpu_s": 341.203125,
+      "sampled_peak": 8879730688,
+      "median": 3118870528,
+      "samples": 487,
       "period": 0.05,
-      "max_gap": 0.13102520000029472,
+      "max_gap": 0.12683469999865338,
       "jobs": [
         2,
         22
@@ -1451,31 +1477,31 @@
       },
       "report": null,
       "mismatches": [],
-      "instructions": 1200256833466,
-      "switches": 222548,
-      "threads": 1496,
+      "instructions": 1194790816281,
+      "switches": 222626,
+      "threads": 1498,
       "trace_lost": 0,
       "buffers_lost": 0,
       "matched": 278,
       "gaps": 0,
-      "source": "10c2a517c3511d26c98431aa22a992a18aef00af3995a77ef7c2681089597164",
-      "binary": "29A72C5CD5B8154D3BF090385919011B58D4F3FA332ACF22919622E43DB15C39",
+      "source": "b385835ccd048771104ca25f2518764685596cec253a2283e10f9fccdfd23e3e",
+      "binary": "BF000D3A7D419D798AE319191CF05478B515276635F1416AA177634D9721D1A8",
       "input": "a86bfb38fc24a78b6b0e1dc7f8efaebf4c87b349ab14ce5386ae343abcd8006f",
       "budget": 16,
       "task": "arena",
       "block": 2,
-      "revision": "c80b29205a7d262c58f31a7424025dc57d4b7e1c"
+      "revision": "62c82157d7e517e51a3c2c44c93b0a88a29f050e"
     },
     {
-      "utc": "2026-12-25T11:04:55.415530+00:00",
-      "seconds": 25.13724960000036,
-      "peak": 9112113152,
-      "cpu_s": 340.59375,
-      "sampled_peak": 9112113152,
-      "median": 3165638656,
-      "samples": 485,
+      "utc": "2026-12-25T11:33:54.118252+00:00",
+      "seconds": 25.05303460000141,
+      "peak": 8846295040,
+      "cpu_s": 338.09375,
+      "sampled_peak": 8846295040,
+      "median": 3237515264,
+      "samples": 501,
       "period": 0.05,
-      "max_gap": 0.12013970000043628,
+      "max_gap": 0.08924739999929443,
       "jobs": [
         2,
         22
@@ -1490,285 +1516,31 @@
       },
       "report": null,
       "mismatches": [],
-      "instructions": 1199447939414,
-      "switches": 219894,
-      "threads": 1482,
+      "instructions": 1195093795960,
+      "switches": 217103,
+      "threads": 1495,
       "trace_lost": 0,
       "buffers_lost": 0,
       "matched": 278,
       "gaps": 0,
-      "source": "10c2a517c3511d26c98431aa22a992a18aef00af3995a77ef7c2681089597164",
-      "binary": "29A72C5CD5B8154D3BF090385919011B58D4F3FA332ACF22919622E43DB15C39",
+      "source": "b385835ccd048771104ca25f2518764685596cec253a2283e10f9fccdfd23e3e",
+      "binary": "BF000D3A7D419D798AE319191CF05478B515276635F1416AA177634D9721D1A8",
       "input": "a86bfb38fc24a78b6b0e1dc7f8efaebf4c87b349ab14ce5386ae343abcd8006f",
       "budget": 16,
       "task": "arena",
       "block": 3,
-      "revision": "c80b29205a7d262c58f31a7424025dc57d4b7e1c"
+      "revision": "62c82157d7e517e51a3c2c44c93b0a88a29f050e"
     },
     {
-      "utc": "2026-12-25T11:05:47.360781+00:00",
-      "seconds": 22.776137600001675,
-      "peak": 9293369344,
-      "cpu_s": 195.890625,
-      "sampled_peak": 9215684608,
-      "median": 2641643520.0,
-      "samples": 456,
-      "period": 0.05,
-      "max_gap": 0.06403929999942193,
-      "jobs": [
-        1,
-        0
-      ],
-      "options": [
-        "--axiom-policy=allow-all-declared-axioms",
-        "--single-pass"
-      ],
-      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
-      "outcomes": {
-        "accept": 1
-      },
-      "report": {
-        "protocol": "kefir-result-1",
-        "outcome": "accept",
-        "code": "checked",
-        "specification": "sha256:727b7cf3c0eb2378abc41998a258d15942e78027d9aa8596ae754bb8539e053a",
-        "build": "sha256:49284b266733414452dc931a14dac35c6bfbac8758c8a1853d317af15e22f191",
-        "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
-        "checked_declarations": "747561",
-        "assumed_axioms": [
-          {
-            "declaration": "489",
-            "name": [
-              {
-                "string": "propext"
-              }
-            ]
-          },
-          {
-            "declaration": "582",
-            "name": [
-              {
-                "string": "Quot"
-              },
-              {
-                "string": "sound"
-              }
-            ]
-          },
-          {
-            "declaration": "677",
-            "name": [
-              {
-                "string": "Classical"
-              },
-              {
-                "string": "choice"
-              }
-            ]
-          },
-          {
-            "declaration": "550956",
-            "name": [
-              {
-                "string": "Lean"
-              },
-              {
-                "string": "trustCompiler"
-              }
-            ]
-          },
-          {
-            "declaration": "550958",
-            "name": [
-              {
-                "string": "Lean"
-              },
-              {
-                "string": "ofReduceBool"
-              }
-            ]
-          },
-          {
-            "declaration": "659021",
-            "name": [
-              {
-                "string": "Lean"
-              },
-              {
-                "string": "ofReduceNat"
-              }
-            ]
-          },
-          {
-            "declaration": "691975",
-            "name": [
-              {
-                "string": "sorryAx"
-              }
-            ]
-          }
-        ],
-        "accounting": {
-          "input_bytes": "7856803652",
-          "records": "139123952",
-          "work_charged": "24731757327",
-          "peak_live_capacity_bytes": "12876252191"
-        },
-        "detail": "not_requested"
-      },
-      "mismatches": [],
-      "instructions": 679007166645,
-      "switches": 125575,
-      "threads": 29,
-      "trace_lost": 0,
-      "buffers_lost": 0,
-      "matched": 1,
-      "gaps": 0,
-      "source": "10c2a517c3511d26c98431aa22a992a18aef00af3995a77ef7c2681089597164",
-      "binary": "29A72C5CD5B8154D3BF090385919011B58D4F3FA332ACF22919622E43DB15C39",
-      "input": "26f0c44e978c3069112027a76ac5bf2a9a157829a504e5b0dc62804152481877",
-      "budget": 16,
-      "task": "ns",
-      "block": 0,
-      "revision": "c80b29205a7d262c58f31a7424025dc57d4b7e1c"
-    },
-    {
-      "utc": "2026-12-25T11:06:10.190914+00:00",
-      "seconds": 22.262457700000596,
-      "peak": 9320624128,
-      "cpu_s": 189.53125,
-      "sampled_peak": 9247780864,
-      "median": 2579453952.0,
-      "samples": 446,
-      "period": 0.05,
-      "max_gap": 0.06437000000005355,
-      "jobs": [
-        1,
-        0
-      ],
-      "options": [
-        "--axiom-policy=allow-all-declared-axioms",
-        "--single-pass"
-      ],
-      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
-      "outcomes": {
-        "accept": 1
-      },
-      "report": {
-        "protocol": "kefir-result-1",
-        "outcome": "accept",
-        "code": "checked",
-        "specification": "sha256:727b7cf3c0eb2378abc41998a258d15942e78027d9aa8596ae754bb8539e053a",
-        "build": "sha256:49284b266733414452dc931a14dac35c6bfbac8758c8a1853d317af15e22f191",
-        "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
-        "checked_declarations": "747561",
-        "assumed_axioms": [
-          {
-            "declaration": "489",
-            "name": [
-              {
-                "string": "propext"
-              }
-            ]
-          },
-          {
-            "declaration": "582",
-            "name": [
-              {
-                "string": "Quot"
-              },
-              {
-                "string": "sound"
-              }
-            ]
-          },
-          {
-            "declaration": "677",
-            "name": [
-              {
-                "string": "Classical"
-              },
-              {
-                "string": "choice"
-              }
-            ]
-          },
-          {
-            "declaration": "550956",
-            "name": [
-              {
-                "string": "Lean"
-              },
-              {
-                "string": "trustCompiler"
-              }
-            ]
-          },
-          {
-            "declaration": "550958",
-            "name": [
-              {
-                "string": "Lean"
-              },
-              {
-                "string": "ofReduceBool"
-              }
-            ]
-          },
-          {
-            "declaration": "659021",
-            "name": [
-              {
-                "string": "Lean"
-              },
-              {
-                "string": "ofReduceNat"
-              }
-            ]
-          },
-          {
-            "declaration": "691975",
-            "name": [
-              {
-                "string": "sorryAx"
-              }
-            ]
-          }
-        ],
-        "accounting": {
-          "input_bytes": "7856803652",
-          "records": "139123952",
-          "work_charged": "24731757327",
-          "peak_live_capacity_bytes": "12876252191"
-        },
-        "detail": "not_requested"
-      },
-      "mismatches": [],
-      "instructions": 679007021653,
-      "switches": 121888,
-      "threads": 29,
-      "trace_lost": 0,
-      "buffers_lost": 0,
-      "matched": 1,
-      "gaps": 0,
-      "source": "10c2a517c3511d26c98431aa22a992a18aef00af3995a77ef7c2681089597164",
-      "binary": "29A72C5CD5B8154D3BF090385919011B58D4F3FA332ACF22919622E43DB15C39",
-      "input": "26f0c44e978c3069112027a76ac5bf2a9a157829a504e5b0dc62804152481877",
-      "budget": 16,
-      "task": "ns",
-      "block": 1,
-      "revision": "c80b29205a7d262c58f31a7424025dc57d4b7e1c"
-    },
-    {
-      "utc": "2026-12-25T11:06:54.976538+00:00",
-      "seconds": 22.360825899999327,
-      "peak": 9260883968,
-      "cpu_s": 191.625,
-      "sampled_peak": 9168650240,
-      "median": 2588962816,
+      "utc": "2026-12-25T11:34:45.773126+00:00",
+      "seconds": 22.339630899999975,
+      "peak": 9235591168,
+      "cpu_s": 188.203125,
+      "sampled_peak": 9198104576,
+      "median": 2605768704,
       "samples": 447,
       "period": 0.05,
-      "max_gap": 0.0641419000003225,
+      "max_gap": 0.06439549999959127,
       "jobs": [
         1,
         0
@@ -1785,8 +1557,8 @@
         "protocol": "kefir-result-1",
         "outcome": "accept",
         "code": "checked",
-        "specification": "sha256:727b7cf3c0eb2378abc41998a258d15942e78027d9aa8596ae754bb8539e053a",
-        "build": "sha256:49284b266733414452dc931a14dac35c6bfbac8758c8a1853d317af15e22f191",
+        "specification": "sha256:75b648d461a9313497eaf8040351cd738c721f05add63a5ad509ecdf41255a24",
+        "build": "sha256:60880353b3e60a2f500362f22693e7d7b683feda24e16bea7fb38eeee3ac7cb7",
         "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
         "checked_declarations": "747561",
         "assumed_axioms": [
@@ -1865,37 +1637,291 @@
         "accounting": {
           "input_bytes": "7856803652",
           "records": "139123952",
-          "work_charged": "24731757327",
-          "peak_live_capacity_bytes": "12876252191"
+          "work_charged": "24732413682",
+          "peak_live_capacity_bytes": "12941501635"
         },
         "detail": "not_requested"
       },
       "mismatches": [],
-      "instructions": 679226242899,
-      "switches": 124649,
+      "instructions": 676105514854,
+      "switches": 126174,
       "threads": 29,
       "trace_lost": 0,
       "buffers_lost": 0,
       "matched": 1,
       "gaps": 0,
-      "source": "10c2a517c3511d26c98431aa22a992a18aef00af3995a77ef7c2681089597164",
-      "binary": "29A72C5CD5B8154D3BF090385919011B58D4F3FA332ACF22919622E43DB15C39",
+      "source": "b385835ccd048771104ca25f2518764685596cec253a2283e10f9fccdfd23e3e",
+      "binary": "BF000D3A7D419D798AE319191CF05478B515276635F1416AA177634D9721D1A8",
+      "input": "26f0c44e978c3069112027a76ac5bf2a9a157829a504e5b0dc62804152481877",
+      "budget": 16,
+      "task": "ns",
+      "block": 0,
+      "revision": "62c82157d7e517e51a3c2c44c93b0a88a29f050e"
+    },
+    {
+      "utc": "2026-12-25T11:35:08.170453+00:00",
+      "seconds": 22.27862710000045,
+      "peak": 9306939392,
+      "cpu_s": 188.953125,
+      "sampled_peak": 9199419392,
+      "median": 2616033280.0,
+      "samples": 446,
+      "period": 0.05,
+      "max_gap": 0.0640253000001394,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--single-pass"
+      ],
+      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "protocol": "kefir-result-1",
+        "outcome": "accept",
+        "code": "checked",
+        "specification": "sha256:75b648d461a9313497eaf8040351cd738c721f05add63a5ad509ecdf41255a24",
+        "build": "sha256:60880353b3e60a2f500362f22693e7d7b683feda24e16bea7fb38eeee3ac7cb7",
+        "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+        "checked_declarations": "747561",
+        "assumed_axioms": [
+          {
+            "declaration": "489",
+            "name": [
+              {
+                "string": "propext"
+              }
+            ]
+          },
+          {
+            "declaration": "582",
+            "name": [
+              {
+                "string": "Quot"
+              },
+              {
+                "string": "sound"
+              }
+            ]
+          },
+          {
+            "declaration": "677",
+            "name": [
+              {
+                "string": "Classical"
+              },
+              {
+                "string": "choice"
+              }
+            ]
+          },
+          {
+            "declaration": "550956",
+            "name": [
+              {
+                "string": "Lean"
+              },
+              {
+                "string": "trustCompiler"
+              }
+            ]
+          },
+          {
+            "declaration": "550958",
+            "name": [
+              {
+                "string": "Lean"
+              },
+              {
+                "string": "ofReduceBool"
+              }
+            ]
+          },
+          {
+            "declaration": "659021",
+            "name": [
+              {
+                "string": "Lean"
+              },
+              {
+                "string": "ofReduceNat"
+              }
+            ]
+          },
+          {
+            "declaration": "691975",
+            "name": [
+              {
+                "string": "sorryAx"
+              }
+            ]
+          }
+        ],
+        "accounting": {
+          "input_bytes": "7856803652",
+          "records": "139123952",
+          "work_charged": "24732413682",
+          "peak_live_capacity_bytes": "12941501635"
+        },
+        "detail": "not_requested"
+      },
+      "mismatches": [],
+      "instructions": 676571198433,
+      "switches": 125497,
+      "threads": 29,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "source": "b385835ccd048771104ca25f2518764685596cec253a2283e10f9fccdfd23e3e",
+      "binary": "BF000D3A7D419D798AE319191CF05478B515276635F1416AA177634D9721D1A8",
+      "input": "26f0c44e978c3069112027a76ac5bf2a9a157829a504e5b0dc62804152481877",
+      "budget": 16,
+      "task": "ns",
+      "block": 1,
+      "revision": "62c82157d7e517e51a3c2c44c93b0a88a29f050e"
+    },
+    {
+      "utc": "2026-12-25T11:35:52.934003+00:00",
+      "seconds": 22.455481199998758,
+      "peak": 9242443776,
+      "cpu_s": 193.421875,
+      "sampled_peak": 9217245184,
+      "median": 2626392064.0,
+      "samples": 450,
+      "period": 0.05,
+      "max_gap": 0.06780980000075942,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--single-pass"
+      ],
+      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "protocol": "kefir-result-1",
+        "outcome": "accept",
+        "code": "checked",
+        "specification": "sha256:75b648d461a9313497eaf8040351cd738c721f05add63a5ad509ecdf41255a24",
+        "build": "sha256:60880353b3e60a2f500362f22693e7d7b683feda24e16bea7fb38eeee3ac7cb7",
+        "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+        "checked_declarations": "747561",
+        "assumed_axioms": [
+          {
+            "declaration": "489",
+            "name": [
+              {
+                "string": "propext"
+              }
+            ]
+          },
+          {
+            "declaration": "582",
+            "name": [
+              {
+                "string": "Quot"
+              },
+              {
+                "string": "sound"
+              }
+            ]
+          },
+          {
+            "declaration": "677",
+            "name": [
+              {
+                "string": "Classical"
+              },
+              {
+                "string": "choice"
+              }
+            ]
+          },
+          {
+            "declaration": "550956",
+            "name": [
+              {
+                "string": "Lean"
+              },
+              {
+                "string": "trustCompiler"
+              }
+            ]
+          },
+          {
+            "declaration": "550958",
+            "name": [
+              {
+                "string": "Lean"
+              },
+              {
+                "string": "ofReduceBool"
+              }
+            ]
+          },
+          {
+            "declaration": "659021",
+            "name": [
+              {
+                "string": "Lean"
+              },
+              {
+                "string": "ofReduceNat"
+              }
+            ]
+          },
+          {
+            "declaration": "691975",
+            "name": [
+              {
+                "string": "sorryAx"
+              }
+            ]
+          }
+        ],
+        "accounting": {
+          "input_bytes": "7856803652",
+          "records": "139123952",
+          "work_charged": "24732413682",
+          "peak_live_capacity_bytes": "12941501635"
+        },
+        "detail": "not_requested"
+      },
+      "mismatches": [],
+      "instructions": 676073473494,
+      "switches": 125959,
+      "threads": 29,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "source": "b385835ccd048771104ca25f2518764685596cec253a2283e10f9fccdfd23e3e",
+      "binary": "BF000D3A7D419D798AE319191CF05478B515276635F1416AA177634D9721D1A8",
       "input": "26f0c44e978c3069112027a76ac5bf2a9a157829a504e5b0dc62804152481877",
       "budget": 16,
       "task": "ns",
       "block": 2,
-      "revision": "c80b29205a7d262c58f31a7424025dc57d4b7e1c"
+      "revision": "62c82157d7e517e51a3c2c44c93b0a88a29f050e"
     },
     {
-      "utc": "2026-12-25T11:08:02.251972+00:00",
-      "seconds": 22.133629500000097,
-      "peak": 9251295232,
-      "cpu_s": 188.21875,
-      "sampled_peak": 9170591744,
-      "median": 2587164672,
-      "samples": 443,
+      "utc": "2026-12-25T11:37:00.287992+00:00",
+      "seconds": 22.361050199999227,
+      "peak": 9330221056,
+      "cpu_s": 187.265625,
+      "sampled_peak": 9311772672,
+      "median": 2596308992.0,
+      "samples": 448,
       "period": 0.05,
-      "max_gap": 0.06476920000022801,
+      "max_gap": 0.06905850000111968,
       "jobs": [
         1,
         0
@@ -1912,8 +1938,8 @@
         "protocol": "kefir-result-1",
         "outcome": "accept",
         "code": "checked",
-        "specification": "sha256:727b7cf3c0eb2378abc41998a258d15942e78027d9aa8596ae754bb8539e053a",
-        "build": "sha256:49284b266733414452dc931a14dac35c6bfbac8758c8a1853d317af15e22f191",
+        "specification": "sha256:75b648d461a9313497eaf8040351cd738c721f05add63a5ad509ecdf41255a24",
+        "build": "sha256:60880353b3e60a2f500362f22693e7d7b683feda24e16bea7fb38eeee3ac7cb7",
         "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
         "checked_declarations": "747561",
         "assumed_axioms": [
@@ -1992,26 +2018,26 @@
         "accounting": {
           "input_bytes": "7856803652",
           "records": "139123952",
-          "work_charged": "24731757327",
-          "peak_live_capacity_bytes": "12876252191"
+          "work_charged": "24732413682",
+          "peak_live_capacity_bytes": "12941501635"
         },
         "detail": "not_requested"
       },
       "mismatches": [],
-      "instructions": 679095295705,
-      "switches": 121653,
+      "instructions": 676108786026,
+      "switches": 124694,
       "threads": 29,
       "trace_lost": 0,
       "buffers_lost": 0,
       "matched": 1,
       "gaps": 0,
-      "source": "10c2a517c3511d26c98431aa22a992a18aef00af3995a77ef7c2681089597164",
-      "binary": "29A72C5CD5B8154D3BF090385919011B58D4F3FA332ACF22919622E43DB15C39",
+      "source": "b385835ccd048771104ca25f2518764685596cec253a2283e10f9fccdfd23e3e",
+      "binary": "BF000D3A7D419D798AE319191CF05478B515276635F1416AA177634D9721D1A8",
       "input": "26f0c44e978c3069112027a76ac5bf2a9a157829a504e5b0dc62804152481877",
       "budget": 16,
       "task": "ns",
       "block": 3,
-      "revision": "c80b29205a7d262c58f31a7424025dc57d4b7e1c"
+      "revision": "62c82157d7e517e51a3c2c44c93b0a88a29f050e"
     }
   ],
   "timeouts": []

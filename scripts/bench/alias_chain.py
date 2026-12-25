@@ -8,7 +8,7 @@ from runpy import run_path
 ORDERS = ("forward", "reverse", "flat")
 
 
-def generate(out, depth, order="forward", reject=False):
+def generate(out, depth, order="forward", reject=False, *, theorem=False):
     if depth < 1 or order not in ORDERS:
         raise ValueError("expected a positive depth and a known order")
     terms = run_path(str(Path(__file__).resolve().parents[1] / "pgo" / "workload.py"))
@@ -43,7 +43,15 @@ def generate(out, depth, order="forward", reject=False):
         if len(calls) % 2:
             layer.append(calls[-1])
         calls = layer
-    ex.declare("def", "root", "A", calls[0])
+    if theorem:
+        ex.declare("axiom", "P", ex.write_expression("sort", 0))
+        ex.declare("axiom", "end", pi("z", "A", "P"))
+        ex.declare("thm", "root", "P", app("end", calls[0]))
+        # Select the frozen worker path, keeping the same alias chain.
+        while out.tell() < 8 << 20:
+            out.write('{"ie":%d,"bvar":0}' % next(ex.expressions) + " " * 4096 + "\n")
+    else:
+        ex.declare("def", "root", "A", calls[0])
 
 
 if __name__ == "__main__":
@@ -52,8 +60,9 @@ if __name__ == "__main__":
     cli.add_argument("path", type=Path)
     cli.add_argument("--order", choices=ORDERS, default="forward")
     cli.add_argument("--reject", action="store_true", help="give the last call an argument of type B")
+    cli.add_argument("--theorem", action="store_true", help="exercise the graph on a deferred theorem")
     args = cli.parse_args()
     if args.depth < 1:
         cli.error("depth must be positive")
     with args.path.open("x", encoding="ascii", newline="\n") as out:
-        generate(out, args.depth, args.order, args.reject)
+        generate(out, args.depth, args.order, args.reject, theorem=args.theorem)
