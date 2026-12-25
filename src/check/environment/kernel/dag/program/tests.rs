@@ -771,6 +771,10 @@ fn flat_calls_match_the_entire_application_and_recheck_the_argument() {
         let bad = d.fresh(qp).unwrap();
         d.info_mut(bad).remember(pq);
         let wrong = d.apps(f, &[g, p, q, bad]).unwrap();
+        // Even a successful conversion-only replay cannot certify an
+        // application whose last argument has the wrong intrinsic type.
+        assert_eq!(d.known(wrong).unwrap(), qp);
+        assert_eq!(d.info(wrong).ty(), NONE);
         assert!(matches!(d.check(wrong, qp), Err(KErr::Unsupported)));
         assert_eq!(d.info(wrong).ty(), NONE);
 
@@ -786,6 +790,7 @@ fn flat_calls_match_the_entire_application_and_recheck_the_argument() {
                 .unwrap()
         );
         assert_eq!(d.run_flat(start + 2, start + 6, redex_args).unwrap(), p);
+        assert_eq!(d.signature_result(ty, redex_args).unwrap(), Some(q));
 
         // Even an exact match must charge for reading all edges.
         let saved = d.k.bounds;
@@ -1156,6 +1161,9 @@ fn signature_bitmap_covers_the_last_domain_at_full_arity() {
         assert_eq!(d.signature_plan(ty, args, NONE).unwrap(), Some(p));
         let pc = address(d.info(ty).whnf).unwrap();
         assert_eq!(d.h.code[pc], u32::MAX);
+        assert_eq!(d.signature_result(ty, args).unwrap(), Some(p));
+        let partial = Args { len: 31, ..args };
+        assert_eq!(d.signature_result(ty, partial).unwrap(), None);
         a[31] = p;
         let wrong = d.apps(f, &a).unwrap();
         let (_, bad) = d.parts(wrong);
@@ -1186,6 +1194,7 @@ fn unary_signature_checks_its_only_argument_before_returning_it() {
         assert_eq!(d.signature_plan(ty, args, NONE).unwrap(), Some(p));
         let pc = address(d.info(ty).whnf).unwrap();
         assert_eq!(d.h.code[pc], 1);
+        assert_eq!(d.signature_result(ty, args).unwrap(), Some(p));
         let bad = d.apps(f, &[x]).unwrap();
         let (_, args) = d.parts(bad);
         assert!(matches!(

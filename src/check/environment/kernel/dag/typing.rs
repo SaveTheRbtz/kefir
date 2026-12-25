@@ -437,6 +437,12 @@ impl Dag<'_, '_, '_, '_> {
             if let Some(result) = out {
                 return Ok(result);
             }
+        } else {
+            let out = self.signature_result(ty, args)?;
+            cache_event!(SignatureResult, lookup(out.is_some()));
+            if let Some(result) = out {
+                return Ok(result);
+            }
         }
         let mut pending = None;
         for i in 0..args.len {

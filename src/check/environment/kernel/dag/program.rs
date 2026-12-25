@@ -270,6 +270,40 @@ impl Dag<'_, '_, '_, '_> {
         Ok(stack[0])
     }
 
+    // A conversion-only query starts with a separate typing premise.
+    // An existing signature can supply just the result of substitution.
+    // This never checks an argument or verifies the application.
+    // The high bit on whnf also identifies delta programs, so check
+    // that this is a Pi before interpreting the arity bitmap.
+    #[inline]
+    pub(super) fn signature_result(&mut self, ty: Id, args: Args) -> R<Option<Id>> {
+        let Some(at) = address(self.info(ty).whnf) else {
+            return Ok(None);
+        };
+        if !matches!(self.node(ty), Node::Pi(..)) {
+            return Ok(None);
+        }
+        let ends = self.h.code[at];
+        if ends.count_ones() != args.len {
+            return Ok(None);
+        }
+        // The highest set bit ends the result. Clear it to locate the
+        // previous boundary. A unary program has no preceding domain.
+        let bits = u32::BITS - ends.leading_zeros();
+        let prior = ends ^ (1 << (bits - 1));
+        let pc = at + 1 + (u32::BITS - prior.leading_zeros()) as usize;
+        let end = at + 1 + bits as usize;
+        self.k.steps_by((end - pc) as u64)?;
+        let value = if pc + 1 == end {
+            self.operand(self.h.code[pc], args)
+        } else if self.h.code[pc] >= CALL {
+            self.run_flat(pc, end, args)?
+        } else {
+            self.run_piece(pc, end, args, args.len)?
+        };
+        Ok(Some(value))
+    }
+
     // A Pi may share an instantiated signature with several heads.
     // Compile its literal domains, never an actual argument judgment.
     // Every invocation still checks all actual operands, in original order.
