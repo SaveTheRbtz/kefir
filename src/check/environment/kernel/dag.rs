@@ -277,6 +277,21 @@ struct Display {
     rows: [u32; WINDOW],
 }
 
+impl Display {
+    // A longer walk already recorded every intermediate position,
+    // including the short ones. An empty ancestor is a valid answer
+    // for a scope key but cannot supply a variable.
+    #[inline]
+    fn cached(&self, env: u32, skip: u32) -> Option<u32> {
+        debug_assert_ne!(env, 0);
+        if self.root == env && skip as usize <= self.depth {
+            Some(self.rows[(self.start + skip as usize) & (WINDOW - 1)])
+        } else {
+            None
+        }
+    }
+}
+
 impl Default for Display {
     fn default() -> Self {
         Self {
@@ -949,6 +964,12 @@ fn saturated_display_wraps_and_drops_discarded_paths() {
             root = d.push(root, other).unwrap();
         }
         assert_eq!(d.slot(root, n - 1).unwrap(), zero);
+        for i in 0..8 {
+            assert_eq!(d.display.cached(root, i), Some(root - i));
+            let before = d.k.steps;
+            assert_eq!(d.slot(root, i).unwrap(), other);
+            assert_eq!(d.k.steps - before, u64::from(i) + 1);
+        }
         // A push onto the very same chain drops its oldest display entry.
         let child = d.push(root, other).unwrap();
         assert_eq!(d.slot(child, n - 2).unwrap(), other);
@@ -968,6 +989,8 @@ fn saturated_display_wraps_and_drops_discarded_paths() {
             shorter = d.push(shorter, zero).unwrap();
         }
         assert_eq!(shorter, root);
+        assert_eq!(d.display.cached(shorter, 1), None);
+        assert_eq!(d.slot(shorter, 1).unwrap(), zero);
         let before = d.k.steps;
         assert!(d.slot(shorter, n - 1).is_err());
         assert_eq!(d.k.steps - before, u64::from(n));

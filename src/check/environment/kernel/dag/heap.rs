@@ -657,10 +657,15 @@ impl Dag<'_, '_, '_, '_> {
             return no();
         }
         self.k.steps_by(u64::from(i) + 1)?;
-        // Keep the short walk inline. Longer walks span at least a
-        // cache line's worth of binding records, even when adjacent.
+        if let Some(owner) = self.display.cached(env, i) {
+            if owner == 0 {
+                return no();
+            }
+            return Ok(self.h.envs[(owner - 1) as usize].1);
+        }
+        // Only fill the display for walks of at least one cache line.
         if i >= 8 {
-            env = self.displayed(env, i)?;
+            env = self.resolve_ancestor(env, i)?;
             if env == 0 {
                 return no();
             }
@@ -678,8 +683,16 @@ impl Dag<'_, '_, '_, '_> {
     // Caller charges the full logical distance. The last parent may
     // be zero when skipping a whole capture prefix. No path extends
     // through zero, even if an abandoned sibling was longer.
-    #[inline(never)]
+    #[inline]
     pub(super) fn displayed(&mut self, env: u32, skip: u32) -> R<u32> {
+        if let Some(owner) = self.display.cached(env, skip) {
+            return Ok(owner);
+        }
+        self.resolve_ancestor(env, skip)
+    }
+
+    #[inline(never)]
+    fn resolve_ancestor(&mut self, env: u32, skip: u32) -> R<u32> {
         debug_assert!(env != 0);
         let depth = skip.min(WINDOW as u32 - 1) as usize;
         let mask = WINDOW - 1;
