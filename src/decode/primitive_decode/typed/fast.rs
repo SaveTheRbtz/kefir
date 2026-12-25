@@ -242,11 +242,11 @@ impl<'a> Cursor<'a> {
 #[inline]
 fn packed_app(input: &[u8]) -> Option<(usize, super::DenseApp)> {
     use std::arch::x86_64::{
-        _mm256_add_epi64, _mm256_cmpeq_epi8, _mm256_cmpeq_epi64, _mm256_extract_epi32,
-        _mm256_loadu_si256, _mm256_madd_epi16, _mm256_maddubs_epi16, _mm256_min_epu8,
-        _mm256_movemask_epi8, _mm256_mul_epu32, _mm256_set_epi64x, _mm256_set1_epi8,
-        _mm256_set1_epi16, _mm256_set1_epi32, _mm256_set1_epi64x, _mm256_setzero_si256,
-        _mm256_slli_epi64, _mm256_sllv_epi64, _mm256_srli_epi64, _mm256_sub_epi64,
+        _mm256_and_si256, _mm256_cmpeq_epi8, _mm256_extract_epi32, _mm256_loadu_si256,
+        _mm256_madd_epi16, _mm256_maddubs_epi16, _mm256_movemask_epi8, _mm256_or_si256,
+        _mm256_packs_epi32, _mm256_set_epi64x, _mm256_set1_epi8, _mm256_set1_epi16,
+        _mm256_set1_epi32, _mm256_set1_epi64x, _mm256_setzero_si256, _mm256_slli_epi64,
+        _mm256_sllv_epi64, _mm256_sub_epi64, _mm256_subs_epu8, _mm256_testz_si256,
         _mm256_xor_si256,
     };
     const HEAD: &[u8] = br#"{"app":{"arg":"#;
@@ -293,27 +293,30 @@ fn packed_app(input: &[u8]) -> Option<(usize, super::DenseApp)> {
     // requires exactly one digit. Drop lookahead using per-lane shifts
     // and require every remaining byte to encode an ASCII decimal digit.
     let result = unsafe {
-        let raw = _mm256_set_epi64x(0, word(21 + y)?, word(21 + x)?, word(14)?);
+        // Pad the unused lane with ASCII zeros so the same validation
+        // applies to the whole vector.
+        let raw = _mm256_set_epi64x(0x3030303030303030, word(21 + y)?, word(21 + x)?, word(14)?);
         let spans = _mm256_set_epi64x(0, i as i64, f as i64, x as i64);
         let ascii = _mm256_xor_si256(raw, _mm256_set1_epi8(b'0' as i8));
         let zero = _mm256_setzero_si256();
-        let leading = _mm256_movemask_epi8(_mm256_cmpeq_epi8(ascii, zero));
-        let single = _mm256_movemask_epi8(_mm256_cmpeq_epi64(spans, zero));
+        // The low byte of each lane is the first digit. A leading
+        // zero is permitted only in a single-byte field (span zero).
+        let leading = _mm256_and_si256(_mm256_cmpeq_epi8(ascii, zero), spans);
         let shifts = _mm256_slli_epi64::<3>(_mm256_sub_epi64(_mm256_set1_epi64x(7), spans));
         let digits = _mm256_sllv_epi64(ascii, shifts);
-        let bounded = _mm256_min_epu8(digits, _mm256_set1_epi8(9));
-        let valid = _mm256_movemask_epi8(_mm256_cmpeq_epi8(digits, bounded));
-        // Only the first three lanes carry numbers.
-        if ((leading & !single & 0x01_0101) | (!valid & 0xff_ffff)) != 0 {
+        let excess = _mm256_subs_epu8(digits, _mm256_set1_epi8(9));
+        let invalid = _mm256_or_si256(leading, excess);
+        if _mm256_testz_si256(invalid, invalid) == 0 {
             return None;
         }
         let pairs = _mm256_maddubs_epi16(digits, _mm256_set1_epi16(0x010a));
         let groups = _mm256_madd_epi16(pairs, _mm256_set1_epi32(0x0001_0064));
-        let high = _mm256_mul_epu32(groups, _mm256_set1_epi32(10_000));
-        let values = _mm256_add_epi64(high, _mm256_srli_epi64::<32>(groups));
+        // Each four-digit group fits exactly in a signed 16-bit lane.
+        let shorts = _mm256_packs_epi32(groups, groups);
+        let values = _mm256_madd_epi16(shorts, _mm256_set1_epi32(0x0001_2710));
         super::DenseApp {
             argument: _mm256_extract_epi32::<0>(values) as u32,
-            function: _mm256_extract_epi32::<2>(values) as u32,
+            function: _mm256_extract_epi32::<1>(values) as u32,
             id: _mm256_extract_epi32::<4>(values) as u32,
         }
     };

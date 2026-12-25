@@ -1195,7 +1195,7 @@
     "src/decode/primitive_decode/stream.rs": "59119fe2e46f43135748896c5c179a34f5140511e790f0928f8e25c0492efbd7",
     "src/decode/primitive_decode/stream/diagnostic.rs": "cca9dd1278936eb0b2c9b97d8f4b5746016cd01eaa7170b933a159d50e035dc9",
     "src/decode/primitive_decode/typed.rs": "6c0df593c2ca288dd6da3a626bb39d65a0d4120f14d4163eabd2de18e47a2877",
-    "src/decode/primitive_decode/typed/fast.rs": "f92946ac1d9f3cae451fd31b095bdeb635998199974ffa5e35764d9885cf6543",
+    "src/decode/primitive_decode/typed/fast.rs": "cbfef36f729a5a4667a3ef997fe51ad2fc2fb50b48994263bbace0494aaa7448",
     "src/decode/primitive_decode/typed/integrity.rs": "d8f0b42a301f11feb0ba6c059d9bf55bc2228773acf34f342fa3df4d0adb454e",
     "src/decode/record_references.rs": "f90d16e9a6fd94005aa0e5a3dffdf8acc6c3da5104838e02c7417f5981a8c4eb",
     "src/decode/record_schema.rs": "4c45b0fcc7aa46bd83f3e74c0570462b8244a82b0fd75fe1a9b3c37aa132ec3c",
