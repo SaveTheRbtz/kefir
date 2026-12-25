@@ -300,6 +300,22 @@ impl Decoder {
     ) -> Result<Parsed, Failure> {
         self.typed_decode(input, scratch, b)
     }
+    fn append_imported_name(
+        &mut self,
+        prefix: NameId,
+        component: Component<'_>,
+        b: &mut Budget,
+    ) -> Result<u32, Cause> {
+        let name = self
+            .names
+            .append(prefix, component, b)
+            .map_err(|e| match e {
+                NameError::Resource(e) => Cause::Resource(e),
+                NameError::NumericRange => Cause::NumericRange,
+                NameError::InvalidNumber => Cause::Resource(ResourceError::Invariant),
+            })?;
+        self.imported_name_ordinal(name.0).map_err(Cause::Resource)
+    }
     fn publish(
         &mut self,
         pending: Pending<'_>,
@@ -365,16 +381,9 @@ impl Decoder {
                     (Kind::Num, PendingComponent::Number(number)) => Component::Number(number),
                     _ => return Err(fail(Cause::Resource(ResourceError::Invariant))),
                 };
-                let name = self.names.append(prefix, component, b).map_err(|e| {
-                    fail(match e {
-                        NameError::Resource(e) => Cause::Resource(e),
-                        NameError::NumericRange => Cause::NumericRange,
-                        NameError::InvalidNumber => Cause::Resource(ResourceError::Invariant),
-                    })
-                })?;
                 let ordinal = self
-                    .imported_name_ordinal(name.0)
-                    .map_err(|e| fail(Cause::Resource(e)))?;
+                    .append_imported_name(prefix, component, b)
+                    .map_err(fail)?;
                 insert_id(&mut self.name_ids, ordinal, b).map_err(|e| fail(index_error(e)))?;
             }
             Kind::Succ | Kind::Max | Kind::IMax | Kind::Param => {

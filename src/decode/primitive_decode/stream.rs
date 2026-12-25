@@ -100,7 +100,7 @@ impl<'r, 'd, R: Read, E: Copy> Stream<'r, 'd, R, E> {
         std::num::NonZeroU64::new(record)
     }
     /// Production and decoder-bench ignore syntax callbacks. Consume only
-    /// eligible applications and binders here; every other record still reaches next().
+    /// eligible applications, binders and names here. Other records reach next().
     pub(crate) fn next_ignoring_syntax(
         &mut self,
         b: &mut Budget,
@@ -160,19 +160,37 @@ impl<'r, 'd, R: Read, E: Copy> Stream<'r, 'd, R, E> {
             } else {
                 self.decoder.dense_binder(window)
             };
-            let Some((take, candidate)) = scalar else {
-                break;
-            };
-            let line = self.framer.admit_line(take, b).map_err(Failure::Framing)?;
-            let published = match candidate {
-                DenseLine::App(app) => {
-                    self.decoder
-                        .publish_dense_app(app, line, &mut self.body_scratch, b)
+            let published = if let Some((take, candidate)) = scalar {
+                let line = self.framer.admit_line(take, b).map_err(Failure::Framing)?;
+                match candidate {
+                    DenseLine::App(app) => {
+                        self.decoder
+                            .publish_dense_app(app, line, &mut self.body_scratch, b)
+                    }
+                    DenseLine::Binder(binder) => {
+                        self.decoder
+                            .publish_dense_binder(binder, line, &mut self.body_scratch, b)
+                    }
                 }
-                DenseLine::Binder(binder) => {
-                    self.decoder
-                        .publish_dense_binder(binder, line, &mut self.body_scratch, b)
-                }
+            } else {
+                let window = self.framer.window();
+                let Some((take, row)) = self
+                    .decoder
+                    .dense_name(window, self.framer.resident_line_bytes())
+                else {
+                    break;
+                };
+                // The accepted LF and the whole component are resident.
+                // Keep the frame alive through the only payload copy and
+                // publish byte progress even if appending the name failed.
+                let result = self.decoder.publish_dense_name(
+                    row,
+                    &window[..take - 1],
+                    &mut self.body_scratch,
+                    b,
+                );
+                self.framer.admit_run(take, b).map_err(Failure::Framing)?;
+                result
             };
             if let Err(failure) = published {
                 self.decoder.failure = Some(failure);
@@ -444,6 +462,72 @@ mod run_tests {
             s.decoder.expressions.len(),
             failure,
         )
+    }
+
+    #[test]
+    fn name_candidates_need_the_entire_line_and_an_existing_prefix() {
+        let mut b = Budget::new();
+        let d = Decoder::new(&mut b).unwrap();
+        let text = concat!(r#"{"in":1,"str":{"pre":0,"str":"β"}}"#, "\n");
+        let line = text.as_bytes();
+        let n = line.len();
+        assert_eq!(d.dense_name(line, n).unwrap().0, n);
+        for i in 0..n {
+            assert!(d.dense_name(&line[..i], n).is_none());
+            assert!(d.dense_name(line, i).is_none());
+        }
+        for text in [
+            r#"{"in":1,"num":{"i":1,"pre":1}}"#,
+            r#"{"in":1,"num":{"i":1,"pre":4294967299}}"#,
+            r#"{"in":1,"str":{"pre":0,"str":"\u03b2"}}"#,
+            r#"{"in":2,"num":{"i":1,"pre":0}}"#,
+        ] {
+            assert!(
+                d.dense_name(format!("{text}\n").as_bytes(), usize::MAX)
+                    .is_none()
+            );
+        }
+    }
+
+    #[test]
+    fn resident_names_preserve_prefixes_charges_and_errors() {
+        let mut input = generate(0);
+        input.push_str(concat!(
+            r#"{"in":1,"str":{"pre":0,"str":"α"}}"#,
+            "\n",
+            r#"{"in":2,"num":{"i":4294967295,"pre":1}}"#,
+            "\n",
+            r#"{"in":3,"str":{"pre":2,"str":""}}"#,
+            "\n",
+            r#"{"in":4,"num":{"i":0,"pre":1}}"#,
+            "\n",
+            r#"{"app":{"arg":0,"fn":0},"ie":1}"#,
+            "\n",
+            r#"{"forallE":{"binderInfo":"default","body":1,"name":3,"type":0},"ie":2}"#,
+            "\n",
+        ));
+        assert!(decode(&input, Limit::None, false).3.is_none());
+        for limit in [Limit::None, Limit::Work, Limit::Storage] {
+            assert_eq!(decode(&input, limit, true), decode(&input, limit, false));
+        }
+        for suffix in [
+            r#"{"in":5,"str":{"pre":4,"str":"foo"}}"#,
+            r#"{"in":5,"str":{"pre":0,"str":"\u0000"}}"#,
+            r#"{"in":5,"num":{"i":123456789012,"pre":3}}"#,
+            r#"{"in":5,"num":{"i":1,"pre":5}}"#,
+            r#"{"in":2,"num":{"i":2,"pre":0}}"#,
+            r#"{"in":6,"num":{"i":3,"pre":0}}"#,
+            r#"{"in":5,"num":{"i":01,"pre":0}}"#,
+            r#"{"in":5,"num":{"i":1,"pre":0,"pre":0}}"#,
+            r#"{"in":5,"num":{"i":1,"pre":0}}x"#,
+        ] {
+            let data = format!("{input}{suffix}\n");
+            assert_eq!(
+                decode(&data, Limit::None, true),
+                decode(&data, Limit::None, false),
+                "{suffix}"
+            );
+        }
     }
 
     #[test]

@@ -1382,6 +1382,54 @@ pub(super) struct DenseBinder {
     info: BinderInfo,
 }
 
+pub(super) struct DenseName<'a> {
+    id: u32,
+    prefix: u32,
+    component: Component<'a>,
+}
+
+impl Decoder {
+    // Only borrow a component from the frame if admission cannot grow
+    // the record buffer. Sparse names still use the exact ID resolver.
+    pub(super) fn dense_name<'a>(
+        &self,
+        window: &'a [u8],
+        room: usize,
+    ) -> Option<(usize, DenseName<'a>)> {
+        let (take, row) = fast::name_line(window)?;
+        (take <= room && self.name_ids.next_dense(row.id) && row.prefix < row.id)
+            .then_some((take, row))
+    }
+
+    pub(super) fn publish_dense_name(
+        &mut self,
+        row: DenseName<'_>,
+        line: &[u8],
+        scratch: &mut Scratch,
+        b: &mut Budget,
+    ) -> Result<(), Failure> {
+        self.metadata_seen = false;
+        let reserved = reservation(line, b).map_err(resource)?;
+        scratch.universes.clear();
+        let result = (|| {
+            b.observe(crate::resource::Event::TableLookups, 1);
+            let slot = self
+                .imported_name_slot(row.prefix)
+                .map_err(Cause::Resource)?;
+            b.observe(crate::resource::Event::TableLookups, 1);
+            let prefix = self.names.resolve_slot(slot, b).map_err(Cause::Resource)?;
+            let ordinal = self.append_imported_name(prefix, row.component, b)?;
+            self.name_ids
+                .insert_dense(row.id, ordinal)
+                .map_err(index_error)
+        })()
+        .map_err(|cause| match cause {
+            Cause::Resource(e) => resource(e),
+            other => integrity::failure(line, Some(self), other, b),
+        });
+        b.release(reserved).map_err(resource).and(result)
+    }
+}
 impl Decoder {
     pub(super) fn dense_app(&self, window: &[u8]) -> Option<(usize, DenseApp)> {
         let (len, app) = fast::app_line(window)?;

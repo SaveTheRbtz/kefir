@@ -884,40 +884,76 @@ fn expression_id_first<'a, R>(input: &'a [u8], found: impl FnOnce(Plan<'a>) -> R
     )
 }
 
+struct NameTokens<'a> {
+    id: Nat<'a>,
+    number: u32,
+    prefix: Ref<'a>,
+    component: Component<'a>,
+}
+
+#[inline(always)]
+fn name_tokens(input: &[u8]) -> Option<(usize, NameTokens<'_>)> {
+    let mut c = Cursor::new(input);
+    c.literal(br#"{"in":"#)?;
+    let (id, number) = c.natural_with_value()?;
+    let (prefix, component) = if c.literal(br#","str":{"pre":"#).is_some() {
+        let prefix = c.reference()?;
+        c.literal(br#","str":""#)?;
+        (prefix, Component::String(c.string()?))
+    } else {
+        c.literal(br#","num":{"i":"#)?;
+        let value = c.natural()?;
+        c.literal(br#","pre":"#)?;
+        (c.reference()?, Component::Number(value.0))
+    };
+    c.literal(b"}}")?;
+    Some((
+        input.len() - c.remaining.len(),
+        NameTokens {
+            id,
+            number,
+            prefix,
+            component,
+        },
+    ))
+}
+
 #[inline(always)]
 fn name<'a, R>(input: &'a [u8], found: impl FnOnce(Plan<'a>) -> R) -> Option<R> {
-    let mut c = Cursor::new(input);
-    c.literal(b"{\"in\":")?;
-    let (id, id_number) = c.natural_with_value()?;
-    let payload = if c.literal(b",\"str\":{\"pre\":").is_some() {
-        let prefix = c.reference()?;
-        c.literal(b",\"str\":\"")?;
-        let text = c.string()?;
-        c.literal(b"}")?;
-        SyntaxPlan::NameStr(object(NameStrFields {
-            f_pre: prefix,
+    let (len, row) = name_tokens(input)?;
+    if len != input.len() {
+        return None;
+    }
+    let payload = match row.component {
+        Component::String(text) => SyntaxPlan::NameStr(object(NameStrFields {
+            f_pre: row.prefix,
             f_str: Cow::Borrowed(text),
-        }))
-    } else {
-        c.literal(b",\"num\":{\"i\":")?;
-        let component = c.natural()?;
-        c.literal(b",\"pre\":")?;
-        let prefix = c.reference()?;
-        c.literal(b"}")?;
-        SyntaxPlan::NameNum(object(NameNumFields {
-            f_pre: prefix,
-            f_i: component,
-        }))
+        })),
+        Component::Number(value) => SyntaxPlan::NameNum(object(NameNumFields {
+            f_pre: row.prefix,
+            f_i: Nat(value),
+        })),
     };
-    c.literal(b"}")?;
-    c.finish(
-        Plan::Syntax {
-            id,
-            id_number: Some(id_number),
-            payload,
+    Some(found(Plan::Syntax {
+        id: row.id,
+        id_number: Some(row.number),
+        payload,
+    }))
+}
+
+pub(super) fn name_line(input: &[u8]) -> Option<(usize, DenseName<'_>)> {
+    let (len, row) = name_tokens(input)?;
+    let RefState::Parsed(prefix) = row.prefix.slot.get() else {
+        return None;
+    };
+    (input.get(len) == Some(&b'\n')).then_some((
+        len + 1,
+        DenseName {
+            id: row.number,
+            prefix,
+            component: row.component,
         },
-        found,
-    )
+    ))
 }
 
 #[inline(always)]
