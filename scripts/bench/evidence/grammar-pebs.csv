@@ -1,0 +1,85 @@
+group,site,samples,total
+suite,eval_new,3243,9726
+suite,derive_uncached,711,9726
+suite,open_body,492,9726
+suite,captured_binder,384,9726
+suite,equal,345,9726
+suite,flat_call,337,9726
+suite,push,309,9726
+suite,eval_protected,307,9726
+suite,source_miss,240,9726
+suite,check_here,203,9726
+suite,read,198,9726
+suite,subst_parametric,184,9726
+Worker,eval_new,3242,8706
+Worker,derive_uncached,711,8706
+Worker,open_body,492,8706
+Worker,captured_binder,384,8706
+Worker,equal,345,8706
+Worker,flat_call,337,8706
+Worker,eval_protected,307,8706
+Worker,push,277,8706
+Worker,read,198,8706
+Worker,subst_parametric,184,8706
+Worker,run,144,8706
+Worker,source_miss,143,8706
+Checker,check_here,203,1020
+Checker,{{closure}},99,1020
+Checker,source_miss,97,1020
+Checker,cell,89,1020
+Checker,check_root_scope_with_summary,88,1020
+Checker,extend_neutral,71,1020
+Checker,apply_admitted,59,1020
+Checker,probe_key,46,1020
+Checker,mi_malloc,33,1020
+Checker,push,32,1020
+Checker,intern_closure,31,1020
+Checker,check,25,1020
+mathlib Worker,eval_new,1939,4678
+mathlib Worker,derive_uncached,404,4678
+mathlib Worker,open_body,233,4678
+mathlib Worker,equal,186,4678
+mathlib Worker,captured_binder,178,4678
+mathlib Worker,flat_call,161,4678
+mathlib Worker,eval_protected,127,4678
+mathlib Worker,subst_parametric,125,4678
+mathlib Worker,push,114,4678
+mathlib Worker,read,113,4678
+mathlib Worker,canon_level,89,4678
+mathlib Worker,mi_malloc,85,4678
+mathlib Checker,check_here,104,269
+mathlib Checker,check_root_scope_with_summary,49,269
+mathlib Checker,{{closure}},43,269
+mathlib Checker,mi_malloc,18,269
+mathlib Checker,check,14,269
+mathlib Checker,append_general,12,269
+mathlib Checker,eval_inner,4,269
+mathlib Checker,const_info,3,269
+mathlib Checker,inference_instance,2,269
+mathlib Checker,bind,2,269
+mathlib Checker,_mi_theap_realloc_zero,2,269
+mathlib Checker,canon_level,1,269
+cslib Worker,eval_new,699,1675
+cslib Worker,derive_uncached,134,1675
+cslib Worker,captured_binder,90,1675
+cslib Worker,open_body,83,1675
+cslib Worker,flat_call,65,1675
+cslib Worker,equal,58,1675
+cslib Worker,push,52,1675
+cslib Worker,subst_parametric,42,1675
+cslib Worker,canon_level,42,1675
+cslib Worker,mi_malloc,38,1675
+cslib Worker,run,36,1675
+cslib Worker,read,36,1675
+std Worker,eval_new,67,274
+std Worker,open_body,28,274
+std Worker,derive_uncached,22,274
+std Worker,captured_binder,20,274
+std Worker,flat_call,17,274
+std Worker,push,16,274
+std Worker,eval_protected,13,274
+std Worker,equal,11,274
+std Worker,read,7,274
+std Worker,probe_key,7,274
+std Worker,source_miss,5,274
+std Worker,run,5,274

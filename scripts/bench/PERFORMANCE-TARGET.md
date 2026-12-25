@@ -1,11 +1,231 @@
 # What would get Intel Arena under ten seconds?
 
+**All 278 fresh Arena checks took 78.69 ± 16.22 seconds on eight logical Intel CPUs.**
+The checker saved **6.6868 ± 0.0064 billion user instructions**
+(0.6886 ± 0.0007%). The paired change in elapsed time was +0.75 ± 5.33 seconds.
+The effects on wall time and peak RSS remain uncertain.
+
+## How far are we from ten seconds?
+
+At this processing rate, 80 CPU-seconds would cover
+137.01 ± 9.89 billion user instructions. The suite used
+964.4037 ± 0.0052 billion. At full utilization the required reduction
+would be 85.79 ± 1.03% if the processing rate stayed the same.
+Precomputation must be independent of the checked libraries.
+
+| All 278, Intel Linux | Before | After | Paired change |
+| --- | ---: | ---: | ---: |
+| User instructions (billions) | 971.0905 ± 0.0024 | 964.4037 ± 0.0052 | −6.6868 ± 0.0064 |
+| Elapsed (s) | 77.93 ± 15.69 | 78.69 ± 16.22 | +0.75 ± 5.33 |
+| Child CPU (s) | 557.33 ± 44.77 | 563.44 ± 40.53 | +6.11 ± 28.97 |
+| User cycles (billions) | 1154.89 ± 34.35 | 1151.87 ± 36.27 | −3.03 ± 13.96 |
+| Peak RSS (GiB) | 5.589 ± 0.882 | 5.684 ± 0.780 | +0.095 ± 1.649 |
+| Median RSS (GiB) | 3.593 ± 0.075 | 3.583 ± 0.095 | −0.010 ± 0.150 |
+| Mathlib instructions (billions) | 476.0129 ± 0.0018 | 472.8712 ± 0.0041 | −3.1417 ± 0.0055 |
+| Other host work (CPU-s) | 41.1 ± 80.4 | 42.8 ± 90.9 | +1.7 ± 12.9 |
+
+We compared `7af2c9f` (A), the AVX2 reader at `070abe2` (B)
+and that reader with repeated cache hits promoted at `541f507` (C).
+[Three blocks](evidence/grammar-blocks.csv) ran ABC, BCA and CAB.
+Every run checked all 278 pinned 3.1 exports from scratch with automatic
+teams. Each matched 162 acceptances and 116 rejections. All three
+builds also agreed on 2,150 generated controls. We used native O3,
+independent synthetic PGO, fat LTO and tuned mimalloc. ± gives 95%
+Student intervals across blocks for the mean or paired change.
+These intervals cover run variation on a shared host with fixed binaries.
+
+## Which change saved instructions?
+
+| Change | Std instructions (M) | Suite instructions (B) | Suite time (s) | Peak RSS (GiB) |
+| --- | ---: | ---: | ---: | ---: |
+| Reader | −264.69 ± 0.19 | −4.3465 ± 0.0021 | −0.32 ± 9.18 | +0.435 ± 0.759 |
+| Cache after reader | −57.77 ± 0.15 | −2.3403 ± 0.0079 | +1.08 ± 10.31 | −0.340 ± 1.195 |
+| Both | −322.47 ± 0.22 | −6.6868 ± 0.0064 | +0.75 ± 5.33 | +0.095 ± 1.649 |
+
+[Standalone Std](evidence/grammar-std.csv) used the same rotations.
+On all 278 exports the reader preserved work and managed peaks
+exactly. Promoting repeat hits lowered the managed peak on six exports.
+Mathlib was the only increase, at +0.47 MiB. Work charges rose on two
+exports and fell on eight. Each binary reproduced its own ledgers exactly.
+The RSS samples measure simultaneous residency across the suite.
+
+<details>
+<summary>Which workloads gained or lost?</summary>
+
+[Per-export results](evidence/grammar-exports.csv) give paired changes
+in millions of user instructions. Mathlib’s clock at six billion per
+second changed by −0.5236 ± 0.0009 virtual seconds on the archived input.
+Mathlib finished last in all nine runs. The ten-second target covers
+wall time for the full suite.
+
+| Input | Reader (M) | Cache (M) | Combined (M) |
+| --- | ---: | ---: | ---: |
+| Mathlib | −1700.727 ± 0.593 | −1440.958 ± 5.977 | −3141.685 ± 5.506 |
+| CSLib | −904.247 ± 0.615 | −207.955 ± 0.534 | −1112.202 ± 0.132 |
+| Arena Euler | −554.027 ± 0.642 | −267.617 ± 0.503 | −821.644 ± 0.270 |
+| Con Leche | −324.219 ± 0.123 | −233.888 ± 0.573 | −558.108 ± 0.452 |
+| Cedar | −402.194 ± 0.213 | −95.368 ± 0.359 | −497.562 ± 0.397 |
+| Std | −264.668 ± 0.238 | −57.904 ± 0.178 | −322.572 ± 0.312 |
+| Reachability | −9.001 ± 0.039 | −2.065 ± 0.039 | −11.067 ± 0.076 |
+| GF3 | −0.619 ± 0.874 | +0.192 ± 0.820 | −0.428 ± 0.055 |
+| Applied projection | −0.054 ± 0.015 | +0.000 ± 0.015 | −0.053 ± 0.014 |
+| Bad argument | −0.051 ± 0.013 | −0.003 ± 0.007 | −0.054 ± 0.008 |
+| Bad projection | −0.053 ± 0.017 | −0.000 ± 0.003 | −0.053 ± 0.015 |
+| Non-native log₂ | +0.037 ± 0.001 | −0.001 ± 0.005 | +0.036 ± 0.005 |
+| Bad non-native log₂ | +0.035 ± 0.008 | −0.001 ± 0.010 | +0.035 ± 0.003 |
+
+</details>
+
+### Where did the reader save instructions?
+
+The reader recognizes [canonical application and binder records](../../src/decode/primitive_decode/typed/fast.rs).
+For applications, two overlapping AVX2 loads locate two commas and the
+line feed. Their offsets select one of 512 digit-width combinations.
+A pair of byte vectors gives the minimum and permitted range for
+each position. A literal has range zero. A leading digit in a
+multi-digit number has minimum one. Every byte through the line
+feed must pass, including punctuation. The table occupies 71 KiB
+of read-only storage and contains no library data.
+
+Binders use the same multiply-add sequence to convert four fields
+at once. A [batch](../../src/decode/primitive_decode/typed.rs)
+can end at a binder that needs more storage. The reader commits
+the valid prefix, rechecks the binder's references against that
+prefix and [publishes it once](../../src/decode/primitive_decode/stream.rs)
+without parsing it again. Unrecognized layouts, short buffers and
+wider numbers still have a scalar path. No new worker is required.
+
+<details>
+<summary>Why stop at eight digits?</summary>
+
+In an [isolated parser experiment](evidence/grammar-widths.csv),
+each process scanned 1,048,576 synthetic records using the scalar
+parser for unsupported widths. We repeated all three parsers in
+three rotations. Entries show paired changes in user instructions
+per record against the previous AVX2 implementation.
+
+| Input | Eight-digit table | Nine-digit table |
+| --- | ---: | ---: |
+| All 512 combinations through eight digits | −18.000 ± 0.001 | +7.006 ± 0.001 |
+| Nine-digit ID, shorter operands | −2.000 ± 0.002 | −172.1193 ± 0.0003 |
+| Nine-digit ID, one adjacent operand | −2.000 ± 0.003 | −200.990 ± 0.002 |
+| All three fields nine digits | −2.000 ± 0.002 | −231.9942 ± 0.0001 |
+
+The nine-digit parser lost on short records and won on wide ones.
+A useful follow-up is to keep the short path and handle overflow
+separately. The panels deliberately change the width mix. Their
+relative frequency in a particular library cannot be inferred here.
+
+The final reader passed differential tests across all 512 application
+and 4,096 binder width combinations in each binder order. A separate
+comparison extracted the release source and checked all single-byte
+values in each record and two following positions, plus all
+truncations through 80 padding bytes. It matched scalar decoding
+on 5,895,936 application, 95,327,232 universal binder and
+91,116,544 lambda inputs. These checks include repeated inputs.
+
+</details>
+
+### Which cache entries deserve another slot?
+
+A worker has a direct table for syntax under a particular environment
+and universe substitution. After costly conflicts the worker also
+uses an exact directory so that colliding expressions cannot repeatedly
+rebuild a shared graph. On a hit in the exact directory, the
+[checker](../../src/check/environment/kernel/dag.rs) can now fill a
+direct slot without allocating. It leaves the exact entry in place.
+A later direct lookup still compares the full key. An evaluated
+template can never stand in for original syntax with unchecked arguments.
+
+In a [diagnostic on the starting revision](evidence/grammar-contexts.csv),
+Mathlib made 597,568,235 direct probes. Of 265,466,668 misses, 30,877,085
+went to the exact directory. It returned 13,022,704 values without
+another evaluation step. Of 22,410,400 successful evaluations that
+repeated a previously completed key and took positive steps, only
+242,623 occurred with protection active. The change targets the cost
+of looking up repeated results. It cannot eliminate all the rebuilds.
+The diagnostic kept a worker-local history for each graph and never
+answered a checker query. Work and managed peaks matched the starting
+release on Std, CSLib and Mathlib. These are counts from one pass each.
+
+<details>
+<summary>What did the competing designs cost?</summary>
+
+[Native O2 pilots on Std](evidence/grammar-pilots.csv) used three
+balanced rotations for three builds or four blocks for four builds.
+Each row compares with its own control. The last column gives the
+paired change in millions of user instructions with a 95% interval.
+
+| Study | Variant | Change (M) |
+| --- | --- | ---: |
+| read164 | Convert binder fields together | −162.39 ± 0.15 |
+| read164 | Also preserve a binder at the end of a run | −210.21 ± 0.03 |
+| more166 | Validate application records with the eight-digit table | −181.80 ± 0.15 |
+| ctx164 | Copy only on exact hits, allowing table growth | −54.33 ± 0.13 |
+| ctx164 | Copy both new and repeated results | +3.51 ± 0.06 |
+| ctx164 | Copy only new results | +22.74 ± 0.16 |
+| more166 | Copy only on exact hits with available room | −52.92 ± 0.07 |
+| witness165 | Place two-binding keys by their innermost value | +412.38 ± 0.10 |
+| witness165 | Also match both bindings across different environments | +335.15 ± 0.08 |
+| witness165 | Match any short mask with multiple bindings | +354.36 ± 0.19 |
+| pi164 | Compile a partial application returning a Pi | −22.97 ± 0.18 |
+| pi164 | Remember only that a call was too short | +0.27 ± 0.13 |
+| more166 | Compile the literal Pi prefix of a longer call | −37.67 ± 0.09 |
+| const166 | Defer epoch refresh on reduction and comparison rules | −56.18 ± 0.28 |
+| const166 | Extend the shortcut to signatures and universe parameters | +1,837.25 ± 0.28 |
+
+Comparing two bindings saved 77.23 ± 0.05 million instructions against
+its placement control. The extra placement cost outweighed those
+savings. The broader epoch shortcut added 73.40 MiB of managed
+capacity on every run. The [universe store](../../src/check/environment/kernel/levels.rs)
+uses a current epoch to recognize a shared substitution owner, so
+skipping refresh can prevent sharing. The narrower version and both
+partial signature designs remain candidates for release tests.
+
+</details>
+
+<details>
+<summary>Did the workers finish together?</summary>
+
+In one [Proofiler trace](evidence/grammar-trace.csv) of the optimized
+reader and cache build, Mathlib launched its team at 36.93 seconds. Before
+launch the reader ran for 29.82 seconds and spent 7.10 seconds ready
+to run. Worker CPU time ranged from 30.03 to 32.11 seconds. The
+busiest worker used 0.94 seconds more than the mean.
+[Mathlib finished last](evidence/grammar-finish.csv).
+
+The four physical cores delivered 136.83, 138.84, 139.88 and 138.93
+CPU-seconds across their hardware threads. The suite lacked runnable
+work for 31.03–31.12 CPU-seconds. About 23.1 of those CPU-seconds
+came before Mathlib launched its team. The bounds account for censored
+thread exits. They describe one trace.
+
+Of 4,678 [last-level load miss samples](evidence/grammar-pebs.csv)
+in Mathlib workers, 1,939 landed in `eval_new` or its inlined callees.
+Across all exports the [two most sampled addresses](evidence/grammar-instructions.csv)
+were in the two versions of `eval_new`. One was a branch after a
+64-bit key comparison (401 samples). The other was the comparison
+itself (283). Both sequences index 16-byte rows, then check the
+instance at offset eight and the result at offset twelve. This
+matches the [direct lookup](../../src/check/environment/kernel/dag.rs).
+A load sample can land on an adjacent instruction. These counts
+locate the probe without telling us how much time we can save.
+
+A useful control for the next experiment is a source application
+whose operands are all used once. Compare it with a tree that shares
+the same operand many times. Skipping first-use probes on either path
+must preserve protection against repeatedly evaluating a shared graph.
+
+</details>
+
+## Earlier evaluator comparison
+
 **All 278 fresh Arena checks took 74.34 ± 2.63 seconds on eight logical Intel CPUs.**
 The two changes together saved **8.4182 ± 0.0020 billion user instructions**
 (0.8594 ± 0.0002%). The paired change in elapsed time was −0.32 ± 3.31 seconds.
 The changes in wall time and peak RSS remain uncertain.
 
-## How far are we from ten seconds?
+### Intel measurements before the reader and cache changes
 
 At this processing rate, 80 CPU-seconds would cover
 140.51 ± 3.14 billion user instructions. The suite used
