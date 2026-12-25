@@ -53,6 +53,35 @@ The peak estimate still allows a substantial increase. Neither
 result establishes an RSS improvement.
 
 <details>
+<summary>Which Mathlib thread did less work?</summary>
+
+[Four standalone Mathlib pairs](evidence/span-mathlib.csv) put the
+saving on the main thread. We sampled retired user instructions
+(`instructions:upp`) at a different period in each pair, using the
+same period for `c3a1ca2` (A) and `04aae71` (B). The CSV gives counts
+of samples by thread group and selected symbols. Multiplying by the
+period estimates instructions. The intervals measure variation across
+runs and exclude systematic sampling error.
+
+| Estimated instructions (billions), mean ± 95% interval | A | B | Paired change |
+| --- | ---: | ---: | ---: |
+| Main thread | 78.322 ± 0.001 | 70.408 ± 0.001 | −7.914 ± 0.002 |
+| Eight proof workers combined | 412.01 ± 0.02 | 412.02 ± 0.01 | 0.007 ± 0.021 |
+| Worker samples in `eval_new` and inlined code | 119.22 ± 0.33 | 119.17 ± 0.63 | −0.052 ± 0.590 |
+
+In every run the last main-thread sample preceded the first worker
+sample. On B the mean interval between the first main-thread and
+first worker samples was 13.70 ± 0.27 seconds, already longer than
+the whole-suite target. The workers accounted for about 85.4% of
+Mathlib instructions on B. Within that work, 28.92 ± 0.15%
+of samples landed in [`eval_new`](../../src/check/environment/kernel/dag.rs),
+which handles misses when turning source expressions into graph values.
+A useful next measurement is the fraction of those values actually
+inspected during checking, beyond hashing and storage.
+
+</details>
+
+<details>
 <summary>How did individual libraries and stress controls respond?</summary>
 
 [Four standalone pairs per case](evidence/span-panel.csv) used the
