@@ -1484,3 +1484,105 @@ fn signature_identity_preserves_the_universe_arguments_on_the_constant() {
         }
     });
 }
+
+#[test]
+fn a_protected_hit_does_not_allocate_a_direct_table() {
+    let mut case = Example::new();
+    let prop = case.push(Sort(LevelId::ZERO));
+    case.run(|d| {
+        d.conflict_work = CONTEXTS as u64;
+        let sort = d.eval(prop, 0, NONE).unwrap();
+        let reserved = d.reserved;
+        assert_eq!(d.eval(prop, 0, NONE).unwrap(), sort);
+        assert!(d.h.contexts.rows.is_empty());
+        assert_eq!(d.reserved, reserved);
+    });
+}
+
+#[test]
+fn protected_beta_never_discharges_a_discarded_source_argument() {
+    let mut case = Example::new();
+    let prop = case.push(Sort(LevelId::ZERO));
+    let outer = case.push(Bound(1));
+    let keep = case.push(Lambda(NameId::ANONYMOUS, prop, outer, Explicit));
+    // The argument Prop has type Type, even if beta discards it.
+    let bad = case.push(App(keep, prop));
+    case.run(|d| {
+        let sort = d.eval(prop, 0, NONE).unwrap();
+        let [p, q] = [(); 2].map(|_| d.fresh(sort).unwrap());
+        for (x, protected) in [(p, true), (q, false)] {
+            let env = d.push(0, x).unwrap();
+            d.conflict_work = if protected { CONTEXTS as u64 } else { 0 };
+            // Repeat so the protected template gets a direct slot.
+            for _ in 0..2 {
+                assert_eq!(d.eval(bad, env, 0).unwrap(), x);
+            }
+            assert!(d.finish(Ok(()), 0).unwrap());
+            d.resume().unwrap();
+            for protect in [protected, !protected, protected] {
+                d.conflict_work = if protect { CONTEXTS as u64 } else { 0 };
+                let original = d.eval(bad, env, NONE).unwrap();
+                let (head, args) = d.parts(original);
+                assert!(matches!(d.node(head), Node::Lam(..)));
+                assert_eq!(d.slice(args), &[sort]);
+                assert!(matches!(d.check(original, sort), Err(KErr::Unsupported)));
+                assert_eq!(d.info(original).ty(), NONE);
+                let end = d.k.expression_end;
+                d.k.expression_end = bad.slot() as usize;
+                assert!(matches!(d.eval(bad, env, NONE), Err(KErr::Unsupported)));
+                d.k.expression_end = end;
+            }
+        }
+    });
+}
+
+#[test]
+fn protected_calls_keep_colliding_shared_dags_bounded_after_interruption() {
+    let mut case = Example::new();
+    let prop = case.push(Sort(LevelId::ZERO));
+    let x = case.push(Bound(0));
+    let f = case.push(Bound(1));
+    let pad = |case: &mut Example| {
+        while !case.exprs.len().is_multiple_of(LOSSY_START) {
+            case.push(Bound(0));
+        }
+    };
+    // Every app visited by the evaluator has the same two live bindings
+    // and the same bucket. The middle argument would evict the first
+    // just before the last one reads it. The tree has > 2^24 leaves.
+    pad(&mut case);
+    let middle = case.push(App(f, x));
+    let mut root = x;
+    for _ in 0..24 {
+        let first = case.push(App(f, root));
+        let second = case.push(App(first, middle));
+        pad(&mut case);
+        root = case.push(App(second, root));
+    }
+    case.run(|d| {
+        let sort = d.eval(prop, 0, NONE).unwrap();
+        let g = d.fresh(sort).unwrap();
+        let env = d.push(0, g).unwrap();
+        let env = d.push(env, sort).unwrap();
+        d.conflict_work = CONTEXTS as u64;
+        let saved = d.k.bounds;
+        d.k.limit_total(d.k.steps + 40);
+        let stopped = d.eval(root, env, NONE);
+        d.k.restore_bounds(saved);
+        assert!(matches!(stopped, Err(KErr::Abort)));
+        assert_eq!(d.k.depth, 0);
+        d.k.limit_total(d.k.steps + 4096);
+        let mut value = d.eval(root, env, NONE).unwrap();
+        d.k.restore_bounds(saved);
+        let child = d.apps(g, &[sort]).unwrap();
+        for _ in 0..24 {
+            let (head, args) = d.parts(value);
+            let &[left, filler, right] = d.slice(args) else {
+                panic!()
+            };
+            assert_eq!((head, filler, left), (g, child, right));
+            value = left;
+        }
+        assert_eq!(value, sort);
+    });
+}

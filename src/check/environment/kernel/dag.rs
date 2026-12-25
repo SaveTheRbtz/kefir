@@ -231,10 +231,21 @@ impl Contexts {
         budget: &mut Budget,
         reserved: &mut u64,
     ) -> R<bool> {
-        debug_assert_ne!(row.result, NONE);
-        if self.rows.len() < CONTEXTS && self.occupied * 2 >= self.rows.len() {
+        if self.needs_room() {
             self.grow(budget, reserved)?;
         }
+        Ok(self.install(row, address))
+    }
+
+    #[inline]
+    fn needs_room(&self) -> bool {
+        self.rows.len() < CONTEXTS && self.occupied * 2 >= self.rows.len()
+    }
+
+    #[inline]
+    fn install(&mut self, row: ContextRow, address: usize) -> bool {
+        debug_assert_ne!(row.result, NONE);
+        debug_assert!(!self.needs_room());
         let size = self.rows.len();
         let slot = &mut self.rows[address & (size - 1)];
         let displaced = slot.result != NONE;
@@ -252,7 +263,7 @@ impl Contexts {
                 (size * crate::resource::charged::bytes::<ContextRow>()) as u64
             )
         );
-        Ok(displaced)
+        displaced
     }
 
     fn replacement(&self) -> u64 {
@@ -712,6 +723,20 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
             MemoProbe::Hit(id) => {
                 cache_event!(DagSpill, lookup(true));
                 cache_event!(DagSources, lookup(true));
+                // Only a repeated request earns a direct slot. Leave the
+                // exact entry in place for collisions. A hit must not
+                // allocate, even when the direct table is still empty.
+                if !self.h.contexts.needs_room() {
+                    let pair = u64::from(n.id().slot()) | (u64::from(capture) << 32);
+                    self.h.contexts.install(
+                        ContextRow {
+                            pair,
+                            instance: li,
+                            result: id,
+                        },
+                        Contexts::address(pair, li),
+                    );
+                }
                 return Ok(id);
             }
             MemoProbe::Miss(place) => place,
@@ -1340,9 +1365,16 @@ fn repeated_conflicts_promote_uncovered_source_work_to_exact_storage() {
     assert_eq!(d.eval(other, 0, NONE).unwrap(), t);
     assert_eq!(d.cached(other, 0, NONE), Some(t));
     assert_eq!(d.cached(other, 0, 0), None);
-    let before = d.k.steps;
+    // The first use fills only the exact directory. A repeat can now
+    // serve the same source directly without losing collision protection.
+    let key = u64::from(other.slot());
+    let slot = Contexts::address(key, NONE);
+    assert_eq!(d.h.contexts.find(key, NONE, slot), NONE);
+    let before = (d.k.steps, d.reserved);
     assert_eq!(d.eval(other, 0, NONE).unwrap(), t);
-    assert_eq!(d.k.steps, before);
+    assert_eq!((d.k.steps, d.reserved), before);
+    assert_eq!(d.h.contexts.find(key, NONE, slot), t);
+    assert_eq!(d.cached(other, 0, NONE), Some(t));
     assert!(d.finish(Ok(()), 0).unwrap());
     d.resume().unwrap();
     assert_eq!(d.conflict_work, 0);
