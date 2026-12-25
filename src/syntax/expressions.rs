@@ -202,6 +202,38 @@ impl BoundReads {
 }
 
 impl StoredExpression {
+    #[inline]
+    fn encode(descriptor: Descriptor, reads: BoundReads, ordinal: u32, escape: bool) -> Self {
+        let depth = descriptor.header >> DEPTH_SHIFT;
+        let (depth_code, loose) = match reads {
+            BoundReads::Mask(bits) if depth < RANGE_ONLY_DEPTH => (depth, bits),
+            _ if depth < RANGE_ONLY_DEPTH => (depth + WIDE_DEPTH_OFFSET, reads.range()),
+            _ => (depth, reads.range()),
+        };
+        let header = (descriptor.header & ((1 << DEPTH_SHIFT) - 1))
+            | (depth_code << DEPTH_SHIFT)
+            | (ordinal << STORED_ORDINAL_SHIFT)
+            | if escape { STORED_ESCAPE } else { 0 };
+        Self {
+            header,
+            fields: [descriptor.fields[0], descriptor.fields[1]],
+            loose,
+        }
+    }
+
+    fn finish_app(&mut self, x: Self, y: Self) {
+        self.header |= x.neutral_application_bits(y);
+        if self.stored_depth() >= RANGE_ONLY_DEPTH && self.loose <= u16::MAX as u32 {
+            // Application introduces no binder, so both children use the
+            // same coordinates. A mask already supplies its own lower end.
+            let lo = x.first_possible_read().min(y.first_possible_read());
+            if lo != 0 && lo < self.loose {
+                self.header |= WIDE_APP_BIT;
+                self.loose = self.loose << 16 | lo;
+            }
+        }
+    }
+
     fn stored_depth(self) -> u32 {
         (self.header & !STORED_ESCAPE) >> DEPTH_SHIFT
     }
@@ -704,10 +736,38 @@ impl AppSpan<'_> {
         let y = self.store.nodes[argument as usize];
         let depth = x.stored_depth().max(y.stored_depth());
         if depth >= RANGE_ONLY_DEPTH - 1 {
-            return false;
+            return self.append_range(function, argument, x, y);
         }
         self.store
             .push_masked_app(ExprId(function), ExprId(argument), x, y, depth);
+        true
+    }
+
+    // A wide binding range still needs no third operand. Decode the
+    // actual depths before taking their maximum. Leave a depth failure
+    // to the scalar path, which charges and reports it at the exact line.
+    #[inline(never)]
+    fn append_range(
+        &mut self,
+        function: u32,
+        argument: u32,
+        x: StoredExpression,
+        y: StoredExpression,
+    ) -> bool {
+        let depth = x.depth().max(y.depth());
+        if depth >= STRUCTURE_DEPTH {
+            return false;
+        }
+        let desc = Descriptor::new(
+            3,
+            BinderInfo::Default,
+            depth + 1,
+            x.flags() | y.flags(),
+            [function, argument, 0],
+        );
+        let mut node = StoredExpression::encode(desc, x.reads().union(y.reads()), 0, false);
+        node.finish_app(x, y);
+        self.store.nodes.push(node);
         true
     }
 }
@@ -1176,16 +1236,6 @@ impl Expressions {
         } else {
             inline.ok_or(ResourceError::Invariant)?
         };
-        let depth = expression.descriptor.header >> DEPTH_SHIFT;
-        let (depth_code, loose) = match reads {
-            BoundReads::Mask(bits) if depth < RANGE_ONLY_DEPTH => (depth, bits),
-            _ if depth < RANGE_ONLY_DEPTH => (depth + WIDE_DEPTH_OFFSET, reads.range()),
-            _ => (depth, reads.range()),
-        };
-        let header = (expression.descriptor.header & ((1 << DEPTH_SHIFT) - 1))
-            | (depth_code << DEPTH_SHIFT)
-            | (ordinal << STORED_ORDINAL_SHIFT)
-            | if escape { STORED_ESCAPE } else { 0 };
         // The budget helper has no charges/events when capacity suffices.
         // Keep that predicate at the caller to avoid its growth-path frame on
         // ordinary appends; every actual growth still uses the same helper.
@@ -1209,14 +1259,7 @@ impl Expressions {
             self.grow_operands(export, budget)?;
         }
         Ok(NodePlan {
-            node: StoredExpression {
-                header,
-                fields: [
-                    expression.descriptor.fields[0],
-                    expression.descriptor.fields[1],
-                ],
-                loose,
-            },
+            node: StoredExpression::encode(expression.descriptor, reads, ordinal, escape),
             slot,
             block_base: first.then_some(base),
             extra: escape.then_some(third),
@@ -1514,16 +1557,7 @@ impl Expressions {
             },
             budget,
         )?;
-        plan.node.header |= x.neutral_application_bits(y);
-        if plan.node.stored_depth() >= RANGE_ONLY_DEPTH && plan.node.loose <= u16::MAX as u32 {
-            // Application introduces no binder, so both children use the
-            // same coordinates. A mask already supplies its own lower end.
-            let lo = x.first_possible_read().min(y.first_possible_read());
-            if lo != 0 && lo < plan.node.loose {
-                plan.node.header |= WIDE_APP_BIT;
-                plan.node.loose = plan.node.loose << 16 | lo;
-            }
-        }
+        plan.node.finish_app(x, y);
         self.publish_node::<EXPORT>(plan);
         Ok(ExprId(slot))
     }
@@ -2001,6 +2035,69 @@ mod neutral_shape_tests {
         pair(last, spread, 65535, Some((2, 65535)));
         pair(huge, spread, u32::MAX, None);
         pair(same, far, 33, Some((32, 33)));
+    }
+
+    #[test]
+    fn wide_application_spans_match_scalar_rows_and_stop_before_overflow() {
+        use crate::syntax::names::Names;
+        let mut b = Budget::new();
+        let names = Names::new(&mut b).unwrap();
+        let levels = Levels::new(&mut b).unwrap();
+        let mut store = Expressions::default();
+        let mut var = |i| {
+            store
+                .append(ExprKind::Bound(i), &levels, &names, &mut b)
+                .unwrap()
+        };
+        let (a, z, wide, far) = (var(0), var(31), var(32), var(65535));
+        nodes::grow(&mut b, &mut store.nodes, 2 * OPERAND_BLOCK).unwrap();
+        b.grow_vec(&mut store.extra_bases, 2).unwrap();
+        // Compare a packed interval, its extension, loss of its lower
+        // bound, and a range too large to pack.
+        let mut pair = |x: ExprId, y: ExprId| {
+            let i = store.len() as u32;
+            let end = store
+                .append_resident_apps(i, &mut b, |span| {
+                    assert!(span.append(i, x.slot(), y.slot()));
+                })
+                .unwrap();
+            assert_eq!(end, i + 1);
+            let j = store.append_application(x, y, &mut b).unwrap();
+            let (r, s) = (store.nodes[i as usize], store.nodes[j.slot() as usize]);
+            assert_eq!((r.header, r.fields, r.loose), (s.header, s.fields, s.loose));
+            ExprId(i)
+        };
+        let first = pair(z, wide);
+        let next = pair(wide, first);
+        pair(a, next);
+        pair(next, far);
+
+        // A shallow wide child has a larger stored code than a very deep
+        // child. The actual depth limit still applies to the latter.
+        let mut f = a;
+        for _ in 1..RANGE_ONLY_DEPTH {
+            f = store.append_application(f, z, &mut b).unwrap();
+        }
+        let i = store.len();
+        nodes::grow(&mut b, &mut store.nodes, i + 3).unwrap();
+        b.grow_vec(&mut store.extra_bases, (i + 3).div_ceil(OPERAND_BLOCK))
+            .unwrap();
+        let start = i as u32;
+        let end = store
+            .append_resident_apps(start, &mut b, |span| {
+                assert!(span.append(start, f.slot(), z.slot()));
+                assert!(span.append(start + 1, start, next.slot()));
+                assert!(!span.append(start + 2, start + 1, next.slot()));
+            })
+            .unwrap();
+        assert_eq!(end, start + 2);
+        assert_eq!(store.nodes[i].depth(), RANGE_ONLY_DEPTH);
+        assert_eq!(store.nodes[i + 1].depth(), STRUCTURE_DEPTH);
+        assert_eq!(
+            store.append_application(ExprId(end - 1), next, &mut b),
+            Err(ResourceError::StructureDepth.into())
+        );
+        assert_eq!(store.len(), i + 2);
     }
 
     #[test]
