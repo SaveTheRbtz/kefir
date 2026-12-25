@@ -1147,7 +1147,7 @@
     "src/check/environment/finite/matching.rs": "0e02281992fe54e8fa5d9fb4cc94c834f56abdcd7cfc55b45605eeea683ff2e9",
     "src/check/environment/finite/runtime.rs": "8c9340cc4635876f3d924cc85ce7cf9b98f809edd50c764d739bb3c884bd6356",
     "src/check/environment/finite/schema.rs": "db99323f502a438e4399e3496dc62bea88f669bd3e2898eac9bf741d5c90c8ca",
-    "src/check/environment/frozen.rs": "369d5c0657de3f4dae05e6a58d2b25aba220fa6a042f4e89162c677eecbc3bb5",
+    "src/check/environment/frozen.rs": "3a18e739baf34b076f85b02f93a2224dd76e0e4e805dd7c4113097e4727fa26f",
     "src/check/environment/instantiation.rs": "1326211300a5546d0290758a65905ced0779bc7d1a3d691c86915a231c14ebea",
     "src/check/environment/instantiation/prefix.rs": "d32d5083b8913e88efd4a885249fdb181480661dcad7b995bb766756c6467c4f",
     "src/check/environment/kernel.rs": "622471454e7ac97a6406d2e100079c4f30566b449578a9990e20d81ba9fbac68",

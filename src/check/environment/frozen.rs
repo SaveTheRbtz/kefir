@@ -309,7 +309,12 @@ impl Pending {
         }
     }
 
-    fn plan(&self, names: &Names, n: usize, b: &mut Budget) -> Option<Lanes> {
+    fn plan(
+        &self,
+        syntax: (&Names, &Levels, &Expressions),
+        n: usize,
+        b: &mut Budget,
+    ) -> Option<Lanes> {
         match n {
             0 => return None,
             1 => return Some(Lanes::default()),
@@ -326,7 +331,7 @@ impl Pending {
             return self.by_range(n, b);
         }
         b.reserve(scratch).ok()?;
-        let plan = self.by_namespace(names, n, b);
+        let plan = self.by_namespace(syntax, n, b);
         b.release(scratch).ok()?;
         plan
     }
@@ -366,13 +371,83 @@ impl Pending {
         Some(Lanes { heads, next })
     }
 
-    fn by_namespace(&self, names: &Names, n: usize, b: &mut Budget) -> Option<Lanes> {
+    // A name here is a scheduling hint, never a visibility decision.
+    // Charge at most one visit per new expression and one per job, even
+    // if every body starts with the same deep, shared application.
+    fn body_head(
+        mut body: ExprId,
+        limit: u32,
+        levels: &Levels,
+        xs: &Expressions,
+        b: &mut Budget,
+    ) -> Result<Option<NameId>, ResourceError> {
+        use crate::syntax::expressions::ExprKind;
+        for _ in 0..=limit {
+            b.charge_work(1)?;
+            let row = xs.get(body, b)?;
+            if let Some((f, _)) = row.application_operands(b) {
+                body = f;
+                continue;
+            }
+            if let Some((_, v)) = row.lambda_operands(xs, b)? {
+                body = v;
+                continue;
+            }
+            match row.kind(xs, levels, b)? {
+                ExprKind::Constant(name, _) => return Ok(Some(name)),
+                ExprKind::Let(_, _, _, v, _) => body = v,
+                _ => return Ok(None),
+            }
+        }
+        Ok(None)
+    }
+
+    // Each scratch word is a family size in its low half. Use the high
+    // half as a separate, direct index of earlier jobs by exact name.
+    // A collision hides a possible move. It cannot create a dependency.
+    fn group_singletons(
+        &self,
+        keys: &mut [u32],
+        scratch: &mut [u64],
+        levels: &Levels,
+        xs: &Expressions,
+        b: &mut Budget,
+    ) -> Option<()> {
+        let width = scratch.len() as u64;
+        let bucket =
+            |name: NameId| ((u64::from(name.0.wrapping_mul(0x9e37_79b9)) * width) >> 32) as usize;
+        let mut start = 0;
+        for (i, j) in self.jobs.iter().enumerate() {
+            let limit = j.expr_end.checked_sub(start)?;
+            start = j.expr_end;
+            if j.reflection.is_some() {
+                continue;
+            }
+            if scratch[keys[i] as usize] as u32 == 1
+                && let Some(name) = Self::body_head(j.body, limit, levels, xs, b).ok()?
+                && let Some(prior) = ((scratch[bucket(name)] >> 32) as usize).checked_sub(1)
+                && self.jobs[prior].name == name
+            {
+                keys[i] = keys[prior];
+            }
+            let slot = &mut scratch[bucket(j.name)];
+            *slot = (*slot & u64::from(u32::MAX)) | (((i + 1) as u64) << 32);
+        }
+        Some(())
+    }
+
+    fn by_namespace(
+        &self,
+        (names, levels, xs): (&Names, &Levels, &Expressions),
+        n: usize,
+        b: &mut Budget,
+    ) -> Option<Lanes> {
         let len = self.jobs.len();
         let buckets = len.checked_next_power_of_two()?;
         if len > END as usize {
             return None;
         }
-        b.charge_work(len as u64 * 8 + buckets as u64).ok()?;
+        b.charge_work(len as u64 * 16 + 2 * buckets as u64).ok()?;
         let mut weights = Vec::new();
         weights.try_reserve_exact(buckets).ok()?;
         weights.resize(buckets, 0u64);
@@ -387,20 +462,28 @@ impl Pending {
             let prior = if i == 0 { 0 } else { cost(&self.jobs[i - 1])? };
             cost(&self.jobs[i])?.checked_sub(prior)
         };
-        for (i, j) in self.jobs.iter().enumerate() {
+        for j in &self.jobs {
             if j.reflection.is_some() {
                 keys.push(0);
+                continue;
+            }
+            let key = family(j.name, names, b)?;
+            let bucket = (u64::from(key.0.wrapping_mul(0x9e37_79b9)) * buckets as u64) >> 32;
+            keys.push(bucket as u32);
+            // len <= END, so the count always fits the low word.
+            weights[bucket as usize] += 1;
+        }
+        self.group_singletons(&mut keys, &mut weights, levels, xs, b)?;
+        weights.fill(0);
+        for (i, &key) in keys.iter().enumerate() {
+            if self.jobs[i].reflection.is_some() {
                 continue;
             }
             let amount = weight(i)?;
             if amount == 0 {
                 return None;
             }
-            // A hash collision only changes which worker checks the proof.
-            let key = family(j.name, names, b)?;
-            let bucket = (u64::from(key.0.wrapping_mul(0x9e37_79b9)) * buckets as u64) >> 32;
-            keys.push(bucket as u32);
-            let sum = &mut weights[bucket as usize];
+            let sum = &mut weights[key as usize];
             *sum = sum.checked_add(amount)?;
         }
         Lanes::build(&mut weights, keys, n, |i| {
@@ -604,7 +687,7 @@ impl Pending {
         threads: usize,
         b: &mut Budget,
     ) -> Option<bool> {
-        let order = self.plan(decoder.syntax().0, n, b)?;
+        let order = self.plan(decoder.syntax(), n, b)?;
         let mut workers = Vec::<WorkerResult>::new();
         workers.try_reserve_exact(n).ok()?;
         let syntax = decoder.syntax();
@@ -929,14 +1012,16 @@ mod tests {
             });
         }
         assert_eq!(pending.lanes(4), 4);
-        let normal = pending.plan(&names, 4, &mut b).unwrap();
+        let levels = Levels::new(&mut b).unwrap();
+        let xs = Expressions::default();
+        let normal = pending.plan((&names, &levels, &xs), 4, &mut b).unwrap();
         assert!(normal.assigned(0, 2048).eq(0..512));
         // Even a batch with two expressions can require a large
         // histogram. Deny just the temporary storage for that histogram.
         let available =
             crate::resource::profile::MANAGED_LIVE_BYTES - b.snapshot().live_capacity_bytes;
         b.reserve(available - (2048 * 8 - 1)).unwrap();
-        let tight = pending.plan(&names, 4, &mut b).unwrap();
+        let tight = pending.plan((&names, &levels, &xs), 4, &mut b).unwrap();
         let cost = |j: &Job| u128::from(j.expr_end) + 32 * u128::from(j.ordinal);
         let total = cost(pending.jobs.last().unwrap());
         assert_eq!(cost(&pending.jobs[1023]), total / 2);
@@ -953,6 +1038,70 @@ mod tests {
             let expected = (boundary(i)..boundary(i + 1)).chain(boundary(7 - i)..boundary(8 - i));
             assert!(tight.assigned(i, 2048).eq(expected));
         }
+    }
+
+    #[test]
+    fn singleton_producers_respect_scope_and_do_not_split_families() {
+        use crate::syntax::expressions::{BinderInfo::Default as Explicit, ExprKind::*};
+        let mut b = Budget::new();
+        let mut names = Names::new(&mut b).unwrap();
+        let ids = ["a", "b", "c", "d", "e", "f", "g"].map(|s| {
+            names
+                .append(NameId::ANONYMOUS, Component::String(s), &mut b)
+                .unwrap()
+        });
+        let levels = Levels::new(&mut b).unwrap();
+        let mut xs = Expressions::default();
+        let mut push = |kind| xs.append(kind, &levels, &names, &mut b).unwrap();
+        let a = push(Constant(ids[0], &[]));
+        let later = push(Constant(ids[6], &[]));
+        let v = push(Bound(0));
+        let call = push(App(a, v));
+        let body = push(Lambda(NameId::ANONYMOUS, a, call, Explicit));
+        let c = push(Constant(ids[2], &[]));
+        let d = push(Constant(ids[3], &[]));
+        assert_eq!(
+            Pending::body_head(body, 1, &levels, &xs, &mut b).unwrap(),
+            None
+        );
+        assert_eq!(
+            Pending::body_head(body, 2, &levels, &xs, &mut b).unwrap(),
+            Some(ids[0])
+        );
+        let mut pending = Pending::default();
+        for (i, body) in [later, later, body, c, d, d, a].into_iter().enumerate() {
+            pending.jobs.push(Job {
+                reflection: if i == 4 {
+                    std::num::NonZeroU32::new(1)
+                } else {
+                    None
+                },
+                formed_by: None,
+                ordinal: i as u64 + 1,
+                mark: xs.watermark(),
+                before: 0,
+                expr_end: 8 * (i as u32 + 1),
+                level_end: 0,
+                name_end: 0,
+                index_end: 0,
+                labels: 0,
+                hints: 0,
+                authority: 0,
+                universes: 0,
+                name: ids[i],
+                ty: a,
+                body,
+            });
+        }
+        let mut bins = [0u64; 16];
+        let mut keys = [0, 1, 2, 3, 0, 5, 5];
+        bins[..6].copy_from_slice(&[1, 1, 1, 1, 0, 2]);
+        pending
+            .group_singletons(&mut keys, &mut bins, &levels, &xs, &mut b)
+            .unwrap();
+        // Two forward references cannot move. The next jobs form a
+        // chain headed by a. Reflections and multiple users keep their keys.
+        assert_eq!(keys, [0, 1, 0, 0, 0, 5, 5]);
     }
 
     #[test]
