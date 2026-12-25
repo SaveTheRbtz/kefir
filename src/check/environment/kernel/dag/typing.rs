@@ -209,7 +209,7 @@ impl Dag<'_, '_, '_, '_> {
                 self.mk(Node::Const(nat, 0))?
             }
             Node::Lit(e) => self.literal_type(e)?,
-            Node::App(f, args, _) => self.applied_type::<VERIFY>(f, args)?,
+            Node::App(f, args, _) => self.applied_type::<VERIFY>(f, args, expected)?,
             Node::Pi(domain, scope) => {
                 let dt = self.derive::<VERIFY>(domain, NONE)?;
                 let u = self.sort_of(dt)?;
@@ -363,11 +363,11 @@ impl Dag<'_, '_, '_, '_> {
         }
     }
 
-    fn applied_type<const VERIFY: bool>(&mut self, head: Id, args: Args) -> R<Id> {
+    fn applied_type<const VERIFY: bool>(&mut self, head: Id, args: Args, expected: Id) -> R<Id> {
         self.k.steps_by(1 + u64::from(args.len))?;
         let mut ty = self.derive::<VERIFY>(head, NONE)?;
         if VERIFY {
-            let out = self.signature_plan(ty, args)?;
+            let out = self.signature_plan(ty, args, expected)?;
             cache_event!(SignatureDone, lookup(out.is_some()));
             if let Some(result) = out {
                 return Ok(result);

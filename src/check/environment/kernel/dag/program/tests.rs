@@ -655,7 +655,7 @@ fn signature_binder_captures_only_the_checked_prefix() {
         // the checked prefix would capture C and z in place of A and C.
         let changed = d.apps(f, &[p, p, q, h, zq]).unwrap();
         let (_, args) = d.parts(changed);
-        assert_eq!(d.signature_plan(ty, args).unwrap(), Some(p));
+        assert_eq!(d.signature_plan(ty, args, NONE).unwrap(), Some(p));
         // Swapping A and C invalidates h. Reject before checking the new z.
         let zp = d.fresh(p).unwrap();
         let wrong = d.apps(f, &[q, r, p, h, zp]).unwrap();
@@ -663,6 +663,88 @@ fn signature_binder_captures_only_the_checked_prefix() {
         assert_eq!(d.info(wrong).ty(), NONE);
         assert_eq!(d.info(zp).ty(), NONE);
         assert!(!d.finish(Err(KErr::Unsupported), 0).unwrap());
+    });
+}
+
+#[test]
+fn flat_calls_match_the_entire_application_and_recheck_the_argument() {
+    let mut case = Example::new();
+    let n = NameId::ANONYMOUS;
+    // f (G : Prop → Prop → Prop) (p q : Prop) (_ : G p q) : G q p
+    let prop = case.push(Sort(LevelId::ZERO));
+    let unary = case.push(Pi(n, prop, prop, Explicit));
+    let binary = case.push(Pi(n, prop, unary, Explicit));
+    let [x, y, z, w] = [0, 1, 2, 3].map(|i| case.push(Bound(i)));
+    let head = case.push(App(z, y));
+    let proof = case.push(App(head, x));
+    let head = case.push(App(w, y));
+    let result = case.push(App(head, z));
+    let last = case.push(Pi(n, proof, result, Explicit));
+    let q = case.push(Pi(n, prop, last, Explicit));
+    let p = case.push(Pi(n, prop, q, Explicit));
+    let sig = case.push(Pi(n, binary, p, Explicit));
+    let inner = case.push(Lambda(n, prop, y, Explicit));
+    let left = case.push(Lambda(n, prop, inner, Explicit));
+    case.run(|d| {
+        let sort = d.eval(prop, 0, 0).unwrap();
+        let binary = d.eval(binary, 0, 0).unwrap();
+        let ty = d.eval(sig, 0, 0).unwrap();
+        let f = d.fresh(ty).unwrap();
+        let g = d.fresh(binary).unwrap();
+        let p = d.fresh(sort).unwrap();
+        let q = d.fresh(sort).unwrap();
+        let pq = d.apps(g, &[p, q]).unwrap();
+        let qp = d.apps(g, &[q, p]).unwrap();
+        let h = d.fresh(pq).unwrap();
+        d.infer(h).unwrap();
+        let call = d.apps(f, &[g, p, q, h]).unwrap();
+        let (_, args) = d.parts(call);
+        assert_eq!(d.signature_plan(ty, args, qp).unwrap(), None);
+        d.check(call, qp).unwrap();
+        let start = address(d.info(ty).whnf).unwrap() + 1;
+        assert_eq!(d.h.code[start + 2], CALL | 2);
+        assert_eq!(d.h.code[start + 6], CALL | 2);
+        assert_eq!(d.info(call).ty(), qp);
+
+        // A convertible expectation must not replace the intrinsic result.
+        let alias = d.mk(Node::Ascribed(sort, q)).unwrap();
+        let other = d.apps(g, &[alias, p]).unwrap();
+        d.infer(other).unwrap();
+        let h2 = d.fresh(pq).unwrap();
+        let next = d.apps(f, &[g, p, q, h2]).unwrap();
+        d.check(next, other).unwrap();
+        assert_eq!(d.info(next).ty(), qp);
+
+        // Neither the same head with swapped arguments nor a different
+        // head with the same arguments suffices to establish identity.
+        let j = d.fresh(binary).unwrap();
+        let jp = d.apps(j, &[q, p]).unwrap();
+        for expected in [pq, jp] {
+            let h = d.fresh(pq).unwrap();
+            let wrong = d.apps(f, &[g, p, q, h]).unwrap();
+            assert!(matches!(d.check(wrong, expected), Err(KErr::Unsupported)));
+            assert_eq!(d.info(wrong).ty(), NONE);
+        }
+        // A conversion-only type cannot certify the original proof.
+        let bad = d.fresh(qp).unwrap();
+        d.info_mut(bad).remember(pq);
+        let wrong = d.apps(f, &[g, p, q, bad]).unwrap();
+        assert!(matches!(d.check(wrong, qp), Err(KErr::Unsupported)));
+        assert_eq!(d.info(wrong).ty(), NONE);
+
+        // An original can retain a beta redex. The identity candidate
+        // cannot suppress the reduction of the typed template.
+        let left = d.eval(left, 0, NONE).unwrap();
+        let raw = d.apps(left, &[p, q]).unwrap();
+        assert_ne!(raw, p);
+        assert_eq!(d.program_call(left, &[p, q], raw).unwrap(), p);
+
+        // Even an exact match must charge for reading all edges.
+        let saved = d.k.bounds;
+        d.k.limit_total(d.k.steps + 2);
+        let stopped = d.program_call(g, &[q, p], qp);
+        d.k.restore_bounds(saved);
+        assert!(matches!(stopped, Err(KErr::Abort)));
     });
 }
 
@@ -853,14 +935,17 @@ fn signature_bitmap_covers_the_last_domain_at_full_arity() {
         a[0] = p;
         let call = d.apps(f, &a).unwrap();
         let (_, args) = d.parts(call);
-        assert_eq!(d.signature_plan(ty, args).unwrap(), None);
-        assert_eq!(d.signature_plan(ty, args).unwrap(), Some(p));
+        assert_eq!(d.signature_plan(ty, args, NONE).unwrap(), None);
+        assert_eq!(d.signature_plan(ty, args, NONE).unwrap(), Some(p));
         let pc = address(d.info(ty).whnf).unwrap();
         assert_eq!(d.h.code[pc], u32::MAX);
         a[31] = p;
         let wrong = d.apps(f, &a).unwrap();
         let (_, bad) = d.parts(wrong);
-        assert!(matches!(d.signature_plan(ty, bad), Err(KErr::Unsupported)));
+        assert!(matches!(
+            d.signature_plan(ty, bad, NONE),
+            Err(KErr::Unsupported)
+        ));
         assert_eq!(d.info(wrong).ty(), NONE);
     });
 }
@@ -880,13 +965,16 @@ fn unary_signature_checks_its_only_argument_before_returning_it() {
         let x = d.fresh(p).unwrap();
         let call = d.apps(f, &[p]).unwrap();
         let (_, args) = d.parts(call);
-        let _ = d.signature_plan(ty, args).unwrap();
-        assert_eq!(d.signature_plan(ty, args).unwrap(), Some(p));
+        let _ = d.signature_plan(ty, args, NONE).unwrap();
+        assert_eq!(d.signature_plan(ty, args, NONE).unwrap(), Some(p));
         let pc = address(d.info(ty).whnf).unwrap();
         assert_eq!(d.h.code[pc], 1);
         let bad = d.apps(f, &[x]).unwrap();
         let (_, args) = d.parts(bad);
-        assert!(matches!(d.signature_plan(ty, args), Err(KErr::Unsupported)));
+        assert!(matches!(
+            d.signature_plan(ty, args, NONE),
+            Err(KErr::Unsupported)
+        ));
         assert_eq!(d.info(bad).ty(), NONE);
     });
 }

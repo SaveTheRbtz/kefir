@@ -23,13 +23,16 @@ fn address(tag: u32) -> Option<usize> {
     }
 }
 
-// One flat postfix expression per domain and result. Values below CALL
-// are literals or argument indices. CALL | n consumes a head and n > 0
-// arguments. A signature bitmap delimits its domain programs. PROJECT has
+// One expression per domain and result. Values below CALL are literals
+// or argument indices. A postfix CALL | n consumes a head and n > 0
+// arguments. When the whole expression is one call on leaves, swap its
+// head with its opcode. The leading CALL then allows direct execution.
+// A signature bitmap delimits its domain programs. PROJECT has
 // two immediate words. A binder stores body, instance and capture mask.
 // Bound visits independently of emission so a deep
 // left spine cannot consume an unbounded stack before its first output.
 const WORDS: usize = u32::BITS as usize;
+const MAX_ARITY: usize = 15;
 const CALL: u32 = 3 << 30;
 const BIND_PI: u32 = u32::MAX - 2;
 const BIND_LAMBDA: u32 = u32::MAX - 1;
@@ -92,7 +95,14 @@ impl Dag<'_, '_, '_, '_> {
         let len = header & 255;
         self.k.steps_by(u64::from(len))?;
         let pc = start + 1;
-        let value = self.run_piece(pc, pc + len as usize, args, inputs)?;
+        let end = pc + len as usize;
+        let flat = self.h.code[pc] >= CALL;
+        cache_event!(DeltaFlat, lookup(flat));
+        let value = if flat {
+            self.run_flat(pc, end, args, NONE)?
+        } else {
+            self.run_piece(pc, end, args, inputs)?
+        };
         self.apps_from(value, args.after(inputs))
     }
 
@@ -100,7 +110,14 @@ impl Dag<'_, '_, '_, '_> {
     // marks the last word of each later domain and of the result, so
     // the bitmap alone gives both the arity and the program length.
     #[inline]
-    fn run_signature(&mut self, start: usize, mut ends: u32, args: Args, first: Id) -> R<Id> {
+    fn run_signature(
+        &mut self,
+        start: usize,
+        mut ends: u32,
+        args: Args,
+        first: Id,
+        expected: Id,
+    ) -> R<Id> {
         let len = u32::BITS - ends.leading_zeros();
         // Charge each operand word and each domain boundary as before.
         self.k.steps_by(u64::from(len) + u64::from(args.len - 1))?;
@@ -111,8 +128,20 @@ impl Dag<'_, '_, '_, '_> {
             let end = start + ends.trailing_zeros() as usize + 1;
             ends &= ends - 1;
             // Only literals and argument indices can stand alone.
+            cache_event!(SignatureFlat, lookup(self.h.code[pc] >= CALL));
             let value = if end == pc + 1 {
                 self.operand(self.h.code[pc], args)
+            } else if self.h.code[pc] >= CALL {
+                // The result can reuse the caller's expected application.
+                // A domain can reuse the next argument's verified type.
+                // In either case the ID is just a candidate for interning.
+                let hint = if ends == 0 {
+                    expected
+                } else {
+                    self.info(self.arg(args, checked)).ty()
+                };
+                cache_event!(SignatureHint, lookup(hint != NONE));
+                self.run_flat(pc, end, args, hint)?
             } else {
                 self.run_piece(pc, end, args, checked)?
             };
@@ -134,6 +163,50 @@ impl Dag<'_, '_, '_, '_> {
         } else {
             self.arg(args, op ^ TYPED_BIT)
         }
+    }
+
+    // All interior words select arguments directly. Resolve them before
+    // any operation that could grow the edge or code array.
+    #[inline]
+    fn run_flat(&mut self, pc: usize, end: usize, args: Args, hint: Id) -> R<Id> {
+        let n = end - pc - 2;
+        debug_assert_eq!(self.h.code[pc], CALL | n as u32);
+        let f = self.operand(self.h.code[end - 1], args);
+        let mut actual = [0; MAX_ARITY];
+        let actual = &mut actual[..n];
+        for (i, value) in actual.iter_mut().enumerate() {
+            *value = self.operand(self.h.code[pc + 1 + i], args);
+        }
+        self.program_call(f, actual, hint)
+    }
+
+    #[inline]
+    fn program_call(&mut self, f: Id, actual: &[Id], hint: Id) -> R<Id> {
+        // Use exactly the typed application constructor in build(false).
+        // Even a matching original lambda application must beta-reduce.
+        if let Node::Lam(_, scope) = self.node(f) {
+            self.k.enter()?;
+            let v = self.template_call(scope, actual);
+            self.k.leave();
+            return v;
+        }
+        if hint != NONE {
+            let hit = if let Node::App(g, span, _) = self.node(hint)
+                && g == f
+                && span.len as usize == actual.len()
+            {
+                // Pay for this scan even if join has to scan again.
+                self.k.steps_by(1 + u64::from(span.len))?;
+                self.slice(span) == actual
+            } else {
+                false
+            };
+            cache_event!(SignatureIdentity, lookup(hit));
+            if hit {
+                return Ok(hint);
+            }
+        }
+        self.apps(f, actual)
     }
 
     // Read by offset. A nested call can grow the code vector and
@@ -165,16 +238,7 @@ impl Dag<'_, '_, '_, '_> {
                 let base = top - n - 1;
                 let f = stack[base];
                 let actual = &stack[base + 1..top];
-                // Exactly the typed application constructor in build(false).
-                let out = if let Node::Lam(_, scope) = self.node(f) {
-                    self.k.enter()?;
-                    let v = self.template_call(scope, actual);
-                    self.k.leave();
-                    v?
-                } else {
-                    self.apps(f, actual)?
-                };
-                stack[base] = out;
+                stack[base] = self.program_call(f, actual, NONE)?;
                 top = base + 1;
             }
         }
@@ -186,7 +250,7 @@ impl Dag<'_, '_, '_, '_> {
     // Compile its literal domains, never an actual argument judgment.
     // Every invocation still checks all actual operands, in original order.
     #[inline]
-    pub(super) fn signature_plan(&mut self, ty: Id, args: Args) -> R<Option<Id>> {
+    pub(super) fn signature_plan(&mut self, ty: Id, args: Args, expected: Id) -> R<Option<Id>> {
         let Node::Pi(first, s) = self.node(ty) else {
             return Ok(None);
         };
@@ -218,7 +282,8 @@ impl Dag<'_, '_, '_, '_> {
             return Ok(None);
         }
         cache_event!(SignatureLength, score(true, u64::from(args.len)));
-        self.run_signature(at + 1, ends, args, first).map(Some)
+        self.run_signature(at + 1, ends, args, first, expected)
+            .map(Some)
     }
 
     #[inline(never)]
@@ -232,7 +297,7 @@ impl Dag<'_, '_, '_, '_> {
             let Some((dom, cod)) = row.pi_operands(self.k.exprs, self.k.b)? else {
                 return Ok(NONE);
             };
-            if !self.compile_piece(&mut p, dom)? {
+            if !self.compile_piece(&mut p, dom, true)? {
                 return Ok(UNSUPPORTED);
             }
             // Every successful piece emits at least one word. Even a
@@ -252,7 +317,7 @@ impl Dag<'_, '_, '_, '_> {
         {
             return Ok(NONE);
         }
-        if !self.compile_piece(&mut p, body)? {
+        if !self.compile_piece(&mut p, body, true)? {
             return Ok(UNSUPPORTED);
         }
         ends |= 1u32 << (p.len - 1);
@@ -297,7 +362,7 @@ impl Dag<'_, '_, '_, '_> {
             e = next;
         }
         let mut p = Program::new(inputs, s.li);
-        let ok = self.compile_piece(&mut p, e)?;
+        let ok = self.compile_piece(&mut p, e, true)?;
         cache_event!(DagProgram, lookup(ok));
         if !ok {
             return Ok(UNSUPPORTED);
@@ -318,18 +383,18 @@ impl Dag<'_, '_, '_, '_> {
         Ok(TYPED_BIT | (at as u32 + 1))
     }
 
-    fn compile_piece(&mut self, p: &mut Program, e: ExprId) -> R<bool> {
+    fn compile_piece(&mut self, p: &mut Program, e: ExprId, root: bool) -> R<bool> {
         if p.len == WORDS || p.left == 0 {
             return Ok(false);
         }
         p.left -= 1;
         self.k.enter()?;
-        let result = self.compile_node(p, e);
+        let result = self.compile_node(p, e, root);
         self.k.leave();
         result
     }
 
-    fn compile_node(&mut self, p: &mut Program, e: ExprId) -> R<bool> {
+    fn compile_node(&mut self, p: &mut Program, e: ExprId, root: bool) -> R<bool> {
         let n = self.k.exprs.get(e, self.k.b)?;
         if n.has_free() {
             return Ok(false);
@@ -343,7 +408,7 @@ impl Dag<'_, '_, '_, '_> {
         if n.is_application() {
             // Match the inline application width. Wider source spines
             // follow their usual constructor, including its beta policy.
-            let mut operands = [e; 16];
+            let mut operands = [e; MAX_ARITY + 1];
             let mut base = operands.len();
             let mut node = n;
             while let Some((f, x)) = node.application_operands(self.k.b) {
@@ -355,20 +420,29 @@ impl Dag<'_, '_, '_, '_> {
                 operands[base] = x;
                 node = self.k.exprs.get(f, self.k.b)?;
             }
-            if !self.compile_piece(p, node.id())? {
+            let start = p.len;
+            if !self.compile_piece(p, node.id(), false)? {
                 return Ok(false);
             }
             for &x in &operands[base..] {
-                if !self.compile_piece(p, x)? {
+                if !self.compile_piece(p, x, false)? {
                     return Ok(false);
                 }
             }
-            return Ok(p.emit(CALL | (operands.len() - base) as u32));
+            let arity = operands.len() - base;
+            let mut op = CALL | arity as u32;
+            // Each operand emits at least one word. Equality proves they
+            // are all leaves, without mistaking an immediate for an opcode.
+            // Nested calls retain the postfix format of their parent.
+            if root && p.len - start == arity + 1 {
+                std::mem::swap(&mut op, &mut p.words[start]);
+            }
+            return Ok(p.emit(op));
         }
         let (op, domain, body) = match n.kind(self.k.exprs, self.k.levels, self.k.b)? {
             ExprKind::Projection(name, field, x) => {
                 let ci = self.k.const_info(name)?;
-                return Ok(self.compile_piece(p, x)?
+                return Ok(self.compile_piece(p, x, false)?
                     && p.emit(PROJECT)
                     && p.emit(ci)
                     && p.emit(field));
@@ -388,7 +462,7 @@ impl Dag<'_, '_, '_, '_> {
             return Ok(false);
         }
         let li = if row.has_param() { p.li } else { 0 };
-        Ok(self.compile_piece(p, domain)?
+        Ok(self.compile_piece(p, domain, false)?
             && p.emit(op)
             && p.emit(body.slot())
             && p.emit(li)

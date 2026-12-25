@@ -60,6 +60,10 @@ caches! {
     SignaturePlan => "signature_compilations", Probes;
     SignatureDone => "signature_executions", Probes;
     SignatureLength => "signature_checked_domains", Probes;
+    DeltaFlat => "flat_delta_calls", Probes;
+    SignatureFlat => "flat_signature_calls", Probes;
+    SignatureHint => "flat_signature_has_hint", Probes;
+    SignatureIdentity => "flat_signature_match", Probes;
     DagProgramWords => "named_delta_bindings_skipped", Probes;
     DagContexts => "independent_context_rows", Bytes;
     DagSpill => "independent_protected_sources", Probes;
