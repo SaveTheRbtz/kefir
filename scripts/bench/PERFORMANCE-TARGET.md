@@ -1,11 +1,135 @@
 # What would get Intel Arena under ten seconds?
 
+**All 278 fresh Arena checks took 83.25 ± 5.23 seconds on eight logical Intel CPUs.**
+Compared with `b88713c`, the checker saved **3.6644 ± 0.0017 billion user instructions**
+(0.3826 ± 0.0002%). The paired elapsed change was +1.16 ± 10.16 seconds.
+The effects on wall time and peak RSS remain uncertain.
+
+## How far are we from ten seconds?
+
+At this processing rate, 80 CPU-seconds would cover
+134.17 ± 1.11 billion user instructions. The suite used
+953.9939 ± 0.0025 billion. At full utilization the required reduction
+would be 85.94 ± 0.12% if the processing rate stayed the same.
+Precomputation must be independent of the checked libraries.
+
+| All 278, Intel Linux | Before | After | Paired change |
+| --- | ---: | ---: | ---: |
+| User instructions (billions) | 957.6583 ± 0.0011 | 953.9939 ± 0.0025 | −3.6644 ± 0.0017 |
+| Elapsed (s) | 82.10 ± 5.78 | 83.25 ± 5.23 | +1.16 ± 10.16 |
+| Child CPU (s) | 569.98 ± 19.10 | 568.81 ± 4.70 | −1.16 ± 14.87 |
+| User cycles (billions) | 1156.59 ± 20.24 | 1157.85 ± 8.32 | +1.26 ± 14.16 |
+| Peak RSS (GiB) | 5.760 ± 0.439 | 5.931 ± 0.338 | +0.171 ± 0.607 |
+| Median RSS (GiB) | 3.692 ± 0.039 | 3.640 ± 0.072 | −0.053 ± 0.110 |
+| Mathlib instructions (billions) | 469.2038 ± 0.0011 | 467.1036 ± 0.0022 | −2.1002 ± 0.0019 |
+| Other host work (CPU-s) | 64.1 ± 32.0 | 79.9 ± 54.4 | +15.8 ± 80.5 |
+
+## What did all four changes save?
+
+The previous [reader and evaluator experiment](evidence/residual-blocks.csv)
+ended with the same binary that began the [next comparison](evidence/nested-blocks.csv).
+From `dddace9` through `5b4eab4`, the two paired savings add to
+**9.181 ± 0.008 billion instructions** across Arena and
+**5.272 ± 0.007 billion** on Mathlib. For each total, adding both
+97.5% Student half-widths gives a conservative 95% interval without
+assuming independent batches. Timing results stay separate because
+host activity varied between batches.
+
+## What can a reader or a signature checker reuse?
+
+A reader with space left in its operand array can admit a distant
+binder body in the current run. It records the array position for each
+new block before the first write. When the array fills, the scalar
+reader resumes at the unconsumed record. This preserved work charges
+and managed peak capacity across all 278 exports.
+
+A checked [signature](../../src/check/environment/kernel/dag/typing.rs)
+may use exactly the universe parameters it declares. For three or four
+parameters the names already live in the committed declaration.
+Comparing every name in order allows the evaluator to skip the
+identity substitution. The constant keeps the actual levels for
+unfolding and conversion. Across the suite this changed work charges
+on 50 exports. All 50 changes were reductions. Managed
+peak capacity fell on 6 exports and rose on 5.
+
+The [Intel runs](evidence/nested-blocks.csv) compared A (`b88713c`),
+B (A plus `c70d8db`) and C (B plus `5b4eab4`). Each row
+compares the indicated builds. The [standalone Std checks](evidence/nested-std.csv)
+and the full suite ran ABC, BCA, CAB. All builds used native O3,
+synthetic PGO, fat LTO, tuned mimalloc and automatic workers.
+± gives 95% Student intervals for three runs or paired changes.
+Counts are millions (M) and billions (B) of user instructions.
+
+| Change | Std (M) | Mathlib (B) | All 278 (B) | Elapsed (s) | Peak RSS (GiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| B vs A · Keep distant binder operands | −75.34 ± 0.04 | −0.4322 ± 0.0022 | −1.1457 ± 0.0022 | +0.02 ± 16.07 | +0.019 ± 1.117 |
+| C vs B · Skip identity universes | −33.43 ± 0.23 | −1.6679 ± 0.0022 | −2.5186 ± 0.0023 | +1.14 ± 7.72 | +0.152 ± 0.967 |
+| C vs A | −108.78 ± 0.22 | −2.1002 ± 0.0019 | −3.6644 ± 0.0017 | +1.16 ± 10.16 | +0.171 ± 0.607 |
+
+All nine suite runs returned 162 accepts and 116 rejects on the pinned
+3.1 exports. All three binaries agreed on 2,150 generated controls
+and 480 additional binder cases. The latter exercised all 16 block
+offsets with up to 257 distant bodies. They covered 160 accepts,
+160 incorrectly typed terms and 160 forward references. The reports
+matched down to the resource charges.
+
+<details>
+<summary>Where did the instruction count change?</summary>
+
+[Per-export counts](evidence/nested-exports.csv) give these paired
+changes in millions of instructions. At six billion instructions per
+virtual second, Mathlib changed by
+−0.3500 ± 0.0003 seconds for the selected build.
+
+| Input | B vs A | C vs B | C vs A |
+| --- | ---: | ---: | ---: |
+| Mathlib | −432.244 ± 2.236 | −1667.908 ± 2.179 | −2100.151 ± 1.896 |
+| CSLib | −242.001 ± 0.520 | −583.494 ± 0.699 | −825.495 ± 0.823 |
+| Arena Euler | −70.790 ± 0.346 | −169.678 ± 0.463 | −240.468 ± 0.117 |
+| Cedar | −169.315 ± 0.336 | −28.785 ± 0.261 | −198.100 ± 0.282 |
+| Std | −75.119 ± 0.432 | −33.490 ± 0.299 | −108.609 ± 0.227 |
+| Reachability | −3.930 ± 0.042 | −0.248 ± 0.003 | −4.178 ± 0.041 |
+| GF3 | −0.103 ± 0.869 | −0.208 ± 0.847 | −0.311 ± 0.078 |
+| Projection | −0.046 ± 0.002 | −0.015 ± 0.006 | −0.061 ± 0.005 |
+| Bad argument | −0.047 ± 0.015 | −0.016 ± 0.014 | −0.063 ± 0.016 |
+| Bad projection | −0.047 ± 0.002 | −0.016 ± 0.012 | −0.062 ± 0.010 |
+
+</details>
+
+<details>
+<summary>Did the workers finish together?</summary>
+
+In one [Proofiler trace](evidence/nested-trace.csv) of the optimized
+build of `5b4eab4`, Mathlib launched its team at 45.90 seconds. Before
+launch the reader ran for 31.87 seconds and spent 14.03 seconds ready
+to run. Worker CPU time ranged from 31.00 to 33.55 seconds. The
+busiest worker used 1.23 seconds more than the mean.
+[Mathlib finished last](evidence/nested-finish.csv).
+
+The four physical cores delivered 140.89, 143.97, 135.86 and 161.91
+CPU-seconds across their hardware threads. The suite lacked runnable
+work for 27.94 CPU-seconds, including 13.7 before Mathlib launched
+its team. A further 153.06 CPU-seconds of capacity coincided with
+checker threads ready to run. Other processes consumed 170.15
+CPU-seconds during this 95.45-second capture. We excluded the trace
+from the timing and instruction comparisons above.
+
+Of 4,900 [last-level load miss samples](evidence/nested-pebs.csv)
+in Mathlib workers, 2,010 landed in `eval_new` or its inlined callees.
+The [sampled instructions](evidence/nested-instructions.csv) identify
+where to investigate memory access. They cannot predict savings from
+changing the evaluator.
+
+</details>
+
+## Earlier reader and signature measurements
+
 **All 278 fresh Arena checks took 80.40 ± 8.23 seconds on eight logical Intel CPUs.**
 The checker saved **5.5167 ± 0.0035 billion user instructions**
 (0.5728 ± 0.0004%). The paired elapsed change was +1.63 ± 11.50 seconds.
 The effects on wall time and peak RSS remain uncertain.
 
-## How far are we from ten seconds?
+### Intel measurements before the binder and universe changes
 
 At this processing rate, 80 CPU-seconds would cover
 135.69 ± 4.61 billion user instructions. The suite used
