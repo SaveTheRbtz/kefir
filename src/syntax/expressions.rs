@@ -748,8 +748,8 @@ pub(crate) struct Expressions {
 }
 
 /// A dense run can read existing nodes and the rows it just appended.
-/// Neither applications nor binders with inline bodies touch the
-/// escape directory until the run commits.
+/// Fill the escape directory only when a distant body needs it or
+/// the run commits.
 pub(crate) struct SyntaxSpan<'a> {
     store: &'a mut Expressions,
     end: u32,
@@ -782,8 +782,7 @@ impl SyntaxSpan<'_> {
         true
     }
 
-    // A distant body needs a side operand and the current block base.
-    // Leave it and any invalid references to scalar admission.
+    // A distant body can stay in the run if the side operand fits too.
     #[inline]
     pub(crate) fn append_binder(
         &mut self,
@@ -794,12 +793,13 @@ impl SyntaxSpan<'_> {
         info: BinderInfo,
         names: &impl LevelNames,
     ) -> bool {
-        if slot >= self.end || slot as usize != self.store.nodes.len() || domain >= slot {
+        if slot >= self.end
+            || slot as usize != self.store.nodes.len()
+            || domain >= slot
+            || body >= slot
+        {
             return false;
         }
-        let Some(ordinal) = binder_ordinal(slot, body) else {
-            return false;
-        };
         let Ok(summary) = names.raw_summary(name) else {
             return false;
         };
@@ -818,9 +818,31 @@ impl SyntaxSpan<'_> {
             flags,
             [name.0, domain, body],
         );
+        let Some(ordinal) = binder_ordinal(slot, body) else {
+            return self.append_escaped(desc, reads);
+        };
         self.store
             .nodes
             .push(StoredExpression::encode(desc, reads, ordinal, false));
+        true
+    }
+
+    #[inline(never)]
+    fn append_escaped(&mut self, desc: Descriptor, reads: BoundReads) -> bool {
+        let store = &mut *self.store;
+        if store.extra_operands.len() == store.extra_operands.capacity() {
+            return false;
+        }
+        // The span already covers the block containing this row. Before
+        // moving the operand frontier, record it for every new block.
+        let block = store.nodes.len() / OPERAND_BLOCK;
+        store.finish_blocks(block + 1);
+        let ordinal = store.extra_operands.len() as u32 - store.extra_bases[block];
+        debug_assert!(ordinal < OPERAND_BLOCK as u32);
+        store.extra_operands.push(desc.fields[2]);
+        store
+            .nodes
+            .push(StoredExpression::encode(desc, reads, ordinal, true));
         true
     }
 
@@ -1560,14 +1582,17 @@ impl Expressions {
         let next = self.nodes.len() as u32;
         budget.charge_work(u64::from(next - start))?;
 
-        // Every crossed block has the same base. Readers in the span use
-        // the child headers directly and cannot consult this directory.
-        let blocks = self.nodes.len().div_ceil(OPERAND_BLOCK);
+        self.finish_blocks(self.nodes.len().div_ceil(OPERAND_BLOCK));
+        Ok(next)
+    }
+
+    #[inline]
+    fn finish_blocks(&mut self, blocks: usize) {
         if blocks > self.extra_bases.len() {
+            debug_assert!(blocks <= self.extra_bases.capacity());
             self.extra_bases
                 .resize(blocks, self.extra_operands.len() as u32);
         }
-        Ok(next)
     }
 
     // Both callers have admitted this row and excluded range or overflowing depth codes.

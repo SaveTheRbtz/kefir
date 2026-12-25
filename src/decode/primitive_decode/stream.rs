@@ -515,8 +515,18 @@ mod run_tests {
             r#"{"app":{"arg":48,"fn":49},"ie":50}"#,
             "\n",
         ));
+        // The first escape (row 33) reserved eight operands. Complete
+        // that group in the run, then request one more at row 58.
+        for i in 51..58 {
+            writeln!(
+                input,
+                r#"{{"ie":{i},"lam":{{"binderInfo":"default","body":{},"name":2,"type":49}}}}"#,
+                i - 17
+            )
+            .unwrap();
+        }
         let suffix = concat!(
-            r#"{"ie":51,"lam":{"binderInfo":"default","body":34,"name":2,"type":49}}"#,
+            r#"{"ie":58,"lam":{"binderInfo":"default","body":41,"name":2,"type":49}}"#,
             "\n"
         );
         input.push_str(suffix);
@@ -546,8 +556,8 @@ mod run_tests {
                 &mut b,
             )
             .unwrap();
-        assert_eq!(run.count, 17);
-        assert!(s.decoder.expression_ids.next_dense(51));
+        assert_eq!(run.count, 24);
+        assert!(s.decoder.expression_ids.next_dense(58));
         s.framer.admit_run(run.bytes, &mut b).unwrap();
         assert_eq!(s.framer.window(), suffix.as_bytes());
         let Some((take, DenseLine::Binder(binder))) = run.refused else {
@@ -576,6 +586,15 @@ mod run_tests {
         ] {
             let row = exprs.get(id, &mut b).unwrap();
             assert_eq!(row.kind(exprs, levels, &mut b).unwrap(), expected);
+        }
+        for slot in 52..=58 {
+            let id = exprs.resolve_slot(slot, &mut b).unwrap();
+            let body = exprs.resolve_slot(slot - 17, &mut b).unwrap();
+            let row = exprs.get(id, &mut b).unwrap();
+            assert_eq!(
+                row.kind(exprs, levels, &mut b).unwrap(),
+                ExprKind::Lambda(after, x49, body, BinderInfo::Default)
+            );
         }
     }
 

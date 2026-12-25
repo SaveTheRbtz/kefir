@@ -1514,7 +1514,7 @@ impl Decoder {
                     longest = longest.max(take);
                     used += take;
                     // Stay in this reservation through consecutive binders
-                    // with inline bodies. Keep any refused binder at its
+                    // that fit existing capacity. Keep any refused binder at its
                     // original line until the successful prefix is committed.
                     loop {
                         pending = fast::app_line(&window[used..]);
