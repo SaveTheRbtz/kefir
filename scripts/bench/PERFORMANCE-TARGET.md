@@ -1,5 +1,213 @@
 # What would get Intel Arena under ten seconds?
 
+**All 278 fresh checks took 75.46 ± 2.68 seconds on eight logical CPUs.**
+Batching more records, combining metadata and vectorizing digit
+checks saved **17.5285 ± 0.0059 billion user
+instructions** (1.7532 ± 0.0006%).
+The paired difference in elapsed time was −0.77 ± 4.45 seconds.
+The time and resident memory changes remain uncertain.
+
+## How far are we from ten seconds?
+
+The pinned Arena 3.1 corpus has 232,605,461 lines in 13,036,233,018
+bytes. Only training and precomputation independent of the checked
+libraries are reusable. Ten seconds would allow at most 80 CPU-seconds.
+At the measured execution rate that buys 140.78 ± 3.30 billion user
+instructions. That would require removing 85.67 ± 0.34% of the work at
+the same rate, even with all eight CPUs busy. The rate can change
+with the implementation and host load. Earlier work targeted a minute.
+
+[Four direct pairs](evidence/span-blocks.csv) compared `c3a1ca2` with
+`04aae71` in AB, BA, BA, AB order after selecting the changes.
+Both binaries used O3, synthetic PGO, fat LTO, tuned mimalloc and
+automatic proof teams. Each run matched 162 accepts, 116 rejections
+and every work and managed capacity charge. PMU coverage was 100%.
+Numbers are means and paired changes ± 95% Student intervals.
+
+| Intel Linux | Before | After | Paired change |
+| --- | ---: | ---: | ---: |
+| User instructions (billions) | 999.7959 ± 0.0046 | 982.2675 ± 0.0016 | −17.5285 ± 0.0059 |
+| Elapsed (s) | 76.23 ± 1.93 | 75.46 ± 2.68 | −0.77 ± 4.45 |
+| Child CPU (s) | 560.35 ± 17.72 | 558.27 ± 13.12 | −2.08 ± 28.75 |
+| User cycles (billions) | 1168.95 ± 6.87 | 1163.77 ± 5.18 | −5.18 ± 10.70 |
+| Peak RSS (GiB) | 5.554 ± 0.350 | 5.679 ± 0.596 | +0.125 ± 0.685 |
+| Median RSS (GiB) | 3.588 ± 0.069 | 3.653 ± 0.086 | +0.065 ± 0.081 |
+| Mean RSS (GiB) | 3.477 ± 0.084 | 3.584 ± 0.106 | +0.107 ± 0.122 |
+| Mathlib prelaunch CPU (s) | 31.52 ± 1.87 | 29.88 ± 1.60 | −1.64 ± 3.31 |
+| Other host work (CPU-s) | 22.31 ± 9.97 | 22.47 ± 11.03 | +0.16 ± 15.57 |
+
+The [per-export counts](evidence/span-exports.csv) include
+482.4550 ± 0.0017 billion instructions for Mathlib, down
+7.9145 ± 0.0050 billion. This corresponds to 80.4092 ± 0.0003
+virtual seconds at six billion instructions per second. The archived
+inputs cannot establish a ranking on Arena’s 3.2 corpus.
+
+To compare memory across builds we repeated the measurements in
+paired order after seeing a higher median in a later session.
+[Peak overlaps](evidence/span-overlap.csv) record which processes
+contributed to each peak. [Mean residency](evidence/span-residency.csv)
+includes inactive periods at zero so the columns add to the suite mean.
+We measured the suite median directly. Its change of +0.065 ± 0.081 GiB
+was smaller than the difference between separate sessions.
+The peak estimate still allows a substantial increase. Neither
+result establishes an RSS improvement.
+
+<details>
+<summary>How did individual libraries and stress controls respond?</summary>
+
+[Four standalone pairs per case](evidence/span-panel.csv) used the
+same two binaries and AB, BA, BA, AB order. Times and resident peaks
+here refer to one process at a time. All work charges and managed peaks
+matched the suite. The two negative projection controls rejected.
+The other five checks accepted.
+
+| Export | Million user instructions | Elapsed (s) | Peak RSS (MiB) |
+| --- | ---: | ---: | ---: |
+| Cedar | −1270.964 ± 0.178 | +0.009 ± 0.231 | −17.31 ± 23.79 |
+| Arena Euler | −2404.527 ± 0.276 | +0.043 ± 0.246 | −17.31 ± 34.22 |
+| Reachability | −23.196 ± 0.007 | −0.003 ± 0.130 | −1.31 ± 9.85 |
+| GF3 | −1.025 ± 0.091 | −0.074 ± 0.253 | −0.02 ± 0.14 |
+| Applied projection | −0.137 ± 0.006 | 0.000 ± 0.001 | 0.00 ± 0.00 |
+| Bad argument | −0.136 ± 0.008 | −0.007 ± 0.044 | +0.05 ± 0.17 |
+| Bad projection | −0.135 ± 0.002 | +0.001 ± 0.021 | +0.07 ± 0.10 |
+
+One attempt at the full suite was discarded and repeated. On
+`other/extra-rec` the checker reported the correct rejection and
+`perf stat` returned zero. Both binaries then rejected with status 1 in
+32 direct checks each. The repeated full run passed all exit status
+and report checks. We did not establish why the wrapper returned zero.
+
+</details>
+
+## What did combining the AVX2 digit checks save?
+
+**AVX2 saved 1.8077 ± 0.0050 billion user instructions**
+(0.1837 ± 0.0005%). This compares the last reader step with
+its immediate parent in a separate three-build experiment.
+
+The [decoder](../../src/decode/primitive_decode/typed/fast.rs)
+validates the argument, function and expression IDs together. The
+decoder flags a leading zero in a multi-digit field. It combines
+that flag with a bytewise check for values above nine, then tests
+the whole vector once. Each four-digit group then fits a signed 16-bit lane.
+A multiply-add combines adjacent groups without overflow. Tests
+compare the vector and scalar readers across field widths, truncations
+and single-byte mutations. The scalar parser remains available on every target.
+
+[Three rotations](evidence/prefix-blocks.csv) ran ABC, BCA and CAB
+with native O3, synthetic PGO, fat LTO and tuned mimalloc.
+A was `cf384af`, B was `04aae71` with revised AVX2 decoding,
+and C added a prototype that remembers the last
+checked call per compiled signature. All
+builds agreed on 2,150 generated controls. Each run accepted 162
+exports and rejected 116. All work charges and managed peaks
+agreed between A and B. Each column gives a paired change with a
+95% Student interval. [Memory samples](evidence/prefix-memory.csv)
+combine simultaneously running processes.
+
+| All 278 exports | B − A · AVX2 | C − B · Prefix reuse | C − A · Both |
+| --- | ---: | ---: | ---: |
+| User instructions (billions) | −1.8077 ± 0.0050 | +1.7208 ± 0.0066 | −0.0869 ± 0.0040 |
+| Elapsed (s) | +0.447 ± 4.949 | −1.470 ± 2.652 | −1.022 ± 2.458 |
+| Child CPU (s) | +3.05 ± 20.43 | −7.60 ± 9.25 | −4.55 ± 12.41 |
+| User cycles (billions) | +0.05 ± 13.08 | +3.31 ± 15.10 | +3.35 ± 13.27 |
+| Other host work (CPU-s) | +0.9 ± 35.8 | −4.4 ± 20.8 | −3.5 ± 15.6 |
+| Mathlib before proof workers (CPU-s) | −0.29 ± 1.92 | −0.83 ± 1.46 | −1.12 ± 1.22 |
+| Peak RSS (GiB) | +0.518 ± 0.939 | −0.269 ± 0.607 | +0.249 ± 1.323 |
+| Median RSS (GiB) | +0.109 ± 0.215 | −0.077 ± 0.101 | +0.032 ± 0.314 |
+
+<details>
+<summary>When did skipping checks cost more?</summary>
+
+On [standalone Std](evidence/prefix-std.csv), B saved
+80.92 ± 0.37 million instructions. C then added
+109.99 ± 0.34 million and lowered managed peak by
+1.65 MiB. The peak rose by 9.60 MiB on Arena Euler.
+The [export totals](evidence/prefix-exports.csv) below are paired
+changes in **millions of user instructions**. Both negative projection
+controls rejected throughout.
+
+| Export | B − A | C − B | C − A |
+| --- | ---: | ---: | ---: |
+| Mathlib | −857.613 ± 5.323 | +732.622 ± 7.057 | −124.991 ± 2.743 |
+| CSLib | −338.058 ± 0.678 | +351.326 ± 0.150 | +13.268 ± 0.778 |
+| Arena Euler | −245.877 ± 0.266 | +23.138 ± 0.356 | −222.739 ± 0.201 |
+| Cedar | −116.571 ± 0.124 | +205.446 ± 0.390 | +88.875 ± 0.273 |
+| Reachability | −2.534 ± 0.036 | +5.249 ± 0.078 | +2.716 ± 0.092 |
+| Std | −80.973 ± 0.241 | +110.061 ± 0.281 | +29.087 ± 0.041 |
+| GF3 | −0.074 ± 0.010 | +0.054 ± 0.025 | −0.019 ± 0.018 |
+| Applied projection | −0.004 ± 0.001 | +0.013 ± 0.001 | +0.009 ± 0.002 |
+| Bad argument | −0.004 ± 0.002 | +0.011 ± 0.001 | +0.007 ± 0.002 |
+| Bad projection | −0.005 ± 0.016 | +0.012 ± 0.006 | +0.007 ± 0.011 |
+
+C kept one edge offset per signature after a successful call. An exact
+match of the instantiated Pi type, arity and leading argument IDs
+justified skipping those domains. The first different argument and
+every later one still needed checking. Tests covered different heads
+of the same type, changed dependencies under an unchanged proof,
+repeated failures after a graph handoff and the full 32-argument mask.
+
+[Separate thread-local counts](evidence/prefix-uses.csv) measured
+domain positions in executed signature programs. Each diagnostic
+matched the release candidate’s work and memory charges for that
+export. The timed measurements had counters disabled.
+
+| Export | Eligible positions | Reused | Share |
+| --- | ---: | ---: | ---: |
+| Std | 8,032,935 | 1,990,762 | 24.78% |
+| Cedar | 10,922,691 | 2,596,742 | 23.77% |
+| CSLib | 28,871,337 | 7,476,630 | 25.90% |
+| Arena Euler | 18,132,536 | 6,462,940 | 35.64% |
+| Mathlib | 66,947,064 | 17,954,754 | 26.82% |
+
+The counts show which checks were avoided. They omit the lookup cost
+and say little about the cost of each skipped check. The complete
+release used more instructions with prefix reuse, reversing the Std
+development result below. We kept only the AVX2 change from this trial.
+
+</details>
+
+<details>
+<summary>Did the two builds use the machine differently?</summary>
+
+Separate Proofiler captures show where Mathlib spent its time. Each
+column represents **one run**. Scheduling and sampling variability
+limit comparisons between the two. The release timings above exclude
+these traces.
+
+| Mathlib unless indicated | [AVX2](evidence/vector-trace.csv) | [With prefix reuse](evidence/prefix-trace.csv) |
+| --- | ---: | ---: |
+| Main thread running before launch (s) | 30.39 | 30.68 |
+| Runnable before launch (s) | 8.65 | 8.05 |
+| Proof team launch (s) | 39.04 | 38.73 |
+| CPU per proof worker (s) | 30.00–31.54 | 31.35–33.86 |
+| Time after the last other export (s) | 27.50 | 27.72 |
+| CPU per physical core across Arena, both siblings (s) | 135.30–143.09 | 141.30–146.63 |
+| CPU shortfall from too few runnable threads, suite upper bound (s) | 34.51 | 25.51 |
+| Upper bound on unobserved CPU at exit (ms) | 0.00 | 1.19 |
+| LLC miss samples in `eval_new` on proof workers | 1,966 / 4,704 | 1,928 / 4,723 |
+
+In the [release timeline](evidence/vector-phases.csv), 25.28 of
+34.51 CPU-seconds with too few runnable threads occurred before the
+Mathlib team started. The [largest gap](evidence/vector-gaps.csv) ran
+from 31.55 to 34.53 seconds. The three busiest threads belonged to the
+Mathlib, Con Leche and Std checkers. From team launch until Mathlib
+was the last export, the same shortfall was under one millisecond.
+A further 9.23 CPU-seconds accumulated while Mathlib ran alone.
+These figures exclude time with runnable work waiting for a processor.
+
+In both [the release](evidence/vector-finish.csv) and [the experiment](evidence/prefix-finish.csv),
+Mathlib finished last. The initial thread used over 30 CPU-seconds
+before releasing the workers. Even
+perfect distribution of the remaining work would leave that delay.
+The [release samples](evidence/vector-pebs.csv) and [prototype samples](evidence/prefix-pebs.csv)
+point to graph construction. [Release instructions](evidence/vector-instructions.csv)
+and [prototype instructions](evidence/prefix-instructions.csv) give
+the recorded instruction addresses. Samples may land next to the
+access and cannot predict the benefit of removing a particular load.
+
+</details>
+
 ## How much work can the reader avoid?
 
 **Three changes saved 15.720 ± 0.002 billion user instructions**
