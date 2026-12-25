@@ -128,7 +128,7 @@ impl<'r, 'd, R: Read, E: Copy> Stream<'r, 'd, R, E> {
             let scalar = if let Some((take, app)) = self.decoder.dense_app(window) {
                 let run = self
                     .decoder
-                    .publish_resident_apps(
+                    .publish_dense_run(
                         window,
                         self.framer.resident_line_bytes(),
                         (take, app),
@@ -294,7 +294,7 @@ mod run_tests {
         let first = s.decoder.dense_app(bytes).unwrap();
         let run = s
             .decoder
-            .publish_resident_apps(
+            .publish_dense_run(
                 bytes,
                 s.framer.resident_line_bytes(),
                 first,
@@ -322,7 +322,7 @@ mod run_tests {
         let first = s.decoder.dense_app(bytes).unwrap();
         let run = s
             .decoder
-            .publish_resident_apps(
+            .publish_dense_run(
                 bytes,
                 s.framer.resident_line_bytes(),
                 first,
@@ -359,7 +359,7 @@ mod run_tests {
         let first = s.decoder.dense_app(bytes).unwrap();
         let run = s
             .decoder
-            .publish_resident_apps(
+            .publish_dense_run(
                 bytes,
                 s.framer.resident_line_bytes(),
                 first,
@@ -440,6 +440,49 @@ mod run_tests {
             s.decoder.expressions.len(),
             failure,
         )
+    }
+
+    #[test]
+    fn mixed_runs_preserve_work_storage_and_the_first_bad_record() {
+        let mut input = generate(1);
+        input.push_str(concat!(
+            r#"{"forallE":{"binderInfo":"implicit","body":1,"name":0,"type":0},"ie":2}"#,
+            "\n",
+            r#"{"ie":3,"lam":{"binderInfo":"strictImplicit","body":2,"name":0,"type":1}}"#,
+            "\n",
+            r#"{"app":{"arg":3,"fn":2},"ie":4}"#,
+            "\n",
+        ));
+        let expected = decode(&input, Limit::None, false);
+        assert!(expected.3.is_none());
+        assert_eq!(expected.2, 5);
+        for limit in [Limit::None, Limit::Work, Limit::Storage] {
+            assert_eq!(decode(&input, limit, true), decode(&input, limit, false));
+        }
+        for suffix in [
+            r#"{"forallE":{"binderInfo":"implicit","body":5,"name":0,"type":0},"ie":5}"#,
+            r#"{"ie":5,"lam":{"binderInfo":"default","body":0,"name":99,"type":0}}"#,
+            r#"{"ie":5,"lam":{"binderInfo":"default","body":4,"name":0,"type":5}}"#,
+            r#"{"ie":4,"lam":{"binderInfo":"default","body":3,"name":0,"type":3}}"#,
+        ] {
+            let data = format!("{input}{suffix}\n");
+            let scalar = decode(&data, Limit::None, false);
+            assert!(scalar.3.is_some());
+            assert_eq!(decode(&data, Limit::None, true), scalar);
+        }
+        // A gap of sixteen is inline. Seventeen needs an escaped operand.
+        for index in [16, 17] {
+            let mut data = generate(index - 1);
+            writeln!(
+                data,
+                r#"{{"ie":{index},"lam":{{"binderInfo":"default","body":0,"name":0,"type":1}}}}"#
+            )
+            .unwrap();
+            assert_eq!(
+                decode(&data, Limit::None, true),
+                decode(&data, Limit::None, false)
+            );
+        }
     }
 
     #[test]

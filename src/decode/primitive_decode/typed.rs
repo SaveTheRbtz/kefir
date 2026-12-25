@@ -1360,7 +1360,7 @@ pub(super) struct DenseApp {
     id: u32,
 }
 
-pub(super) struct AppRun {
+pub(super) struct DenseRun {
     pub(super) bytes: usize,
     pub(super) count: u64,
     /// The next canonical dense row needs scalar publication. An invalid
@@ -1472,16 +1472,16 @@ impl Decoder {
     /// parser and checks its three IDs against the latest published prefix.
     /// Never read across a chunk, declaration, or slow-path admission.
     #[inline]
-    pub(super) fn publish_resident_apps(
+    pub(super) fn publish_dense_run(
         &mut self,
         window: &[u8],
         line_room: usize,
         first: (usize, DenseApp),
         scratch: &mut Scratch,
         b: &mut Budget,
-    ) -> Result<AppRun, Failure> {
+    ) -> Result<DenseRun, Failure> {
         if cfg!(feature = "introspection") {
-            return Ok(AppRun {
+            return Ok(DenseRun {
                 bytes: 0,
                 count: 0,
                 refused: Some(first),
@@ -1496,7 +1496,7 @@ impl Decoder {
         let (mut used, mut longest) = (0, 1);
         let next = self
             .expressions
-            .append_resident_apps(start, b, |span| {
+            .append_resident_syntax(start, b, |span| {
                 while let Some((take, app)) = pending {
                     if take > room || !span.append(app.id, app.function, app.argument) {
                         break;
@@ -1504,7 +1504,38 @@ impl Decoder {
                     cache_event!(DenseAppRuns, lookup(app.id != start));
                     longest = longest.max(take);
                     used += take;
-                    pending = fast::app_line(&window[used..]);
+                    // Stay in this reservation through consecutive binders
+                    // with inline bodies. On a refusal the outer loop will
+                    // parse the binder again at its unchanged line boundary.
+                    loop {
+                        pending = fast::app_line(&window[used..]);
+                        if pending.is_some() {
+                            break;
+                        }
+                        let Some((take, binder)) = fast::binder_line(&window[used..]) else {
+                            return;
+                        };
+                        if take > room || !self.name_ids.in_prefix(binder.name) {
+                            return;
+                        }
+                        let Ok(slot) = Self::name_slot(self.name_gap, binder.name) else {
+                            return;
+                        };
+                        let admitted = span.append_binder(
+                            binder.id,
+                            NameId(slot),
+                            [binder.ty, binder.body],
+                            binder.pi,
+                            binder.info,
+                            &self.names,
+                        );
+                        cache_event!(DenseBinderRuns, lookup(admitted));
+                        if !admitted {
+                            return;
+                        }
+                        longest = longest.max(take);
+                        used += take;
+                    }
                 }
             })
             .map_err(resource)?;
@@ -1521,7 +1552,7 @@ impl Decoder {
         }
         let refused =
             pending.filter(|(_, row)| row.id == next && row.function < next && row.argument < next);
-        Ok(AppRun {
+        Ok(DenseRun {
             bytes: used,
             count,
             refused,

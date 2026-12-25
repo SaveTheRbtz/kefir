@@ -201,6 +201,24 @@ impl BoundReads {
     }
 }
 
+fn binder_ordinal(slot: u32, body: u32) -> Option<u32> {
+    slot.checked_sub(body)
+        .filter(|gap| (1..=16).contains(gap))
+        .map(|gap| gap - 1)
+}
+
+fn binder_summary(
+    name_depth: u32,
+    domain: StoredExpression,
+    body: StoredExpression,
+) -> (u32, BoundReads, u32) {
+    (
+        name_depth.max(domain.depth()).max(body.depth()),
+        domain.reads().union(body.reads().under_binder()),
+        domain.flags() | body.flags(),
+    )
+}
+
 impl StoredExpression {
     #[inline]
     fn encode(descriptor: Descriptor, reads: BoundReads, ordinal: u32, escape: bool) -> Self {
@@ -729,14 +747,15 @@ pub(crate) struct Expressions {
     contradicted: std::sync::atomic::AtomicBool,
 }
 
-/// A contiguous prefix of applications can only read the existing nodes
-/// and the rows it just appended. No application needs a third operand.
-pub(crate) struct AppSpan<'a> {
+/// A dense run can read existing nodes and the rows it just appended.
+/// Neither applications nor binders with inline bodies touch the
+/// escape directory until the run commits.
+pub(crate) struct SyntaxSpan<'a> {
     store: &'a mut Expressions,
     end: u32,
 }
 
-impl AppSpan<'_> {
+impl SyntaxSpan<'_> {
     #[inline(always)]
     pub(crate) fn append(&mut self, slot: u32, function: u32, argument: u32) -> bool {
         if slot >= self.end
@@ -754,6 +773,48 @@ impl AppSpan<'_> {
         }
         self.store
             .push_masked_app(ExprId(function), ExprId(argument), x, y, depth);
+        true
+    }
+
+    // A distant body needs a side operand and the current block base.
+    // Leave it and any invalid references to scalar admission.
+    #[inline]
+    pub(crate) fn append_binder(
+        &mut self,
+        slot: u32,
+        name: NameId,
+        [domain, body]: [u32; 2],
+        pi: bool,
+        info: BinderInfo,
+        names: &impl LevelNames,
+    ) -> bool {
+        if slot >= self.end || slot as usize != self.store.nodes.len() || domain >= slot {
+            return false;
+        }
+        let Some(ordinal) = binder_ordinal(slot, body) else {
+            return false;
+        };
+        let Ok(summary) = names.raw_summary(name) else {
+            return false;
+        };
+        let (depth, reads, flags) = binder_summary(
+            summary.depth,
+            self.store.nodes[domain as usize],
+            self.store.nodes[body as usize],
+        );
+        if depth >= STRUCTURE_DEPTH {
+            return false;
+        }
+        let desc = Descriptor::new(
+            if pi { 5 } else { 4 },
+            info,
+            depth + 1,
+            flags,
+            [name.0, domain, body],
+        );
+        self.store
+            .nodes
+            .push(StoredExpression::encode(desc, reads, ordinal, false));
         true
     }
 
@@ -1212,9 +1273,7 @@ impl Expressions {
         let third = expression.descriptor.fields[2];
         let first = (slot as usize).is_multiple_of(OPERAND_BLOCK);
         let inline = if matches!(expression.descriptor.header & TAG_MASK, 4 | 5) {
-            slot.checked_sub(third)
-                .filter(|gap| (1..=16).contains(gap))
-                .map(|gap| gap - 1)
+            binder_ordinal(slot, third)
         } else {
             (third <= 15).then_some(third)
         };
@@ -1473,11 +1532,11 @@ impl Expressions {
     /// capacity and one work unit per row. No growth or other charge can
     /// intervene. Each push consumes a unit by advancing the private frontier.
     #[inline(always)]
-    pub(crate) fn append_resident_apps(
+    pub(crate) fn append_resident_syntax(
         &mut self,
         start: u32,
         budget: &mut Budget,
-        fill: impl FnOnce(&mut AppSpan<'_>),
+        fill: impl FnOnce(&mut SyntaxSpan<'_>),
     ) -> Result<u32, ResourceError> {
         if self.renumber.is_some()
             || self.nodes.len() != start as usize
@@ -1492,7 +1551,7 @@ impl Expressions {
             .min(u32::MAX as usize);
         let end =
             (limit as u64).min(u64::from(start).saturating_add(budget.remaining_work())) as u32;
-        fill(&mut AppSpan { store: self, end });
+        fill(&mut SyntaxSpan { store: self, end });
         let next = self.nodes.len() as u32;
         budget.charge_work(u64::from(next - start))?;
 
@@ -1636,14 +1695,7 @@ impl Expressions {
                 };
                 binder = annotation;
                 fields = [name.0, domain.0, body.0];
-                (
-                    name_summary
-                        .depth
-                        .max(domain_node.depth())
-                        .max(body_node.depth()),
-                    domain_node.reads().union(body_node.reads().under_binder()),
-                    domain_node.flags() | body_node.flags(),
-                )
+                binder_summary(name_summary.depth, domain_node, body_node)
             }
             ExprKind::Constant(name, args) => {
                 budget
@@ -1996,7 +2048,7 @@ mod neutral_shape_tests {
         b.grow_vec(&mut store.extra_bases, 4).unwrap();
         let start = store.len() as u32;
         let next = store
-            .append_resident_apps(start, &mut b, |span| {
+            .append_resident_syntax(start, &mut b, |span| {
                 for i in start..51 {
                     assert!(span.append(i, i - 1, 0));
                 }
@@ -2071,7 +2123,7 @@ mod neutral_shape_tests {
         let mut pair = |x: ExprId, y: ExprId| {
             let i = store.len() as u32;
             let end = store
-                .append_resident_apps(i, &mut b, |span| {
+                .append_resident_syntax(i, &mut b, |span| {
                     assert!(span.append(i, x.slot(), y.slot()));
                 })
                 .unwrap();
@@ -2098,7 +2150,7 @@ mod neutral_shape_tests {
             .unwrap();
         let start = i as u32;
         let end = store
-            .append_resident_apps(start, &mut b, |span| {
+            .append_resident_syntax(start, &mut b, |span| {
                 assert!(span.append(start, f.slot(), z.slot()));
                 assert!(span.append(start + 1, start, next.slot()));
                 assert!(!span.append(start + 2, start + 1, next.slot()));
