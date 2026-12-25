@@ -912,7 +912,7 @@ These Arena totals come from one trace. Recheck the gap on a second execution be
 
 The [overview](../../README.md#zen-3-benchmarks) counts completed checks
 out of those tested. Arena counts matching verdicts, including expected
-rejections. Arena and Navier–Stokes use `3688f6a`. The other project
+rejections. Arena and Navier–Stokes use `1e0fa89`. The other project
 suites use the [paired results](PERFORMANCE-TARGET.md#do-these-changes-transfer-to-zen-3)
 on `8b77ab3`. OpenAI math keeps the [broader set](#paired-branch-measurements)
 on `2da6d19` while source checks continue. Other Lean projects combines
@@ -931,19 +931,19 @@ Main GRH retains its previous result on `17db52a`.
 <summary>Does a larger proof team help on Zen 3?</summary>
 
 [Four balanced blocks](evidence/zen3-worker-scaling.csv) compared
-`04aae71` with `3688f6a`. Each policy could use all 24 logical
+`3688f6a` with `1e0fa89`. Each policy could use all 24 logical
 CPUs across the suite. The cap limits workers on one proof. The
 table shows paired changes ± 95% Student intervals.
 
 | Zen 3 | Elapsed (s) | Instructions (billions) | CPU time (s) | Peak RAM (GiB) |
 | --- | ---: | ---: | ---: | ---: |
-| Arena, automatic | −0.267 ± 0.201 | −3.44 ± 0.45 | −6.12 ± 4.17 | −0.103 ± 0.329 |
-| Arena, eight per proof | −0.198 ± 0.053 | −3.87 ± 0.48 | −2.16 ± 1.74 | −0.078 ± 0.321 |
-| Navier–Stokes, automatic | −0.154 ± 0.182 | −2.10 ± 0.33 | −1.45 ± 3.85 | −0.065 ± 0.074 |
-| Arena, eight to automatic on the new build | −1.828 ± 0.191 | +36.36 ± 0.30 | +100.73 ± 3.76 | +2.497 ± 0.123 |
+| Arena, automatic | +0.076 ± 0.184 | −6.99 ± 0.56 | −0.07 ± 6.77 | +0.042 ± 0.255 |
+| Arena, eight per proof | +0.053 ± 0.274 | −6.94 ± 0.39 | +0.03 ± 4.88 | +0.019 ± 0.196 |
+| Navier–Stokes, automatic | +0.031 ± 0.175 | −4.95 ± 0.81 | −0.05 ± 3.23 | +0.001 ± 0.044 |
+| Arena, eight to automatic on the new build | −1.795 ± 0.243 | +36.25 ± 0.33 | +101.25 ± 2.41 | +2.530 ± 0.219 |
 
-On `3688f6a`, Arena averaged 13.61 ± 0.03 busy logical CPUs with
-automatic teams and 8.81 ± 0.06 with eight workers per proof.
+On `1e0fa89`, Arena averaged 13.60 ± 0.18 busy logical CPUs with
+automatic teams and 8.82 ± 0.18 with eight workers per proof.
 
 </details>
 
@@ -952,8 +952,8 @@ Ryzen 9 5900X · Windows · PGO + fat LTO · Percent change from `1f97d53` in pa
 
 | Workload | Wall time (s) | Instructions (T) | Peak RAM (GiB) | Median RAM (GiB) |
 | --- | ---: | ---: | ---: | ---: |
-| Arena | **24.3** (−92%) | 1.152 (−69%) | 8.46 (+228%) | 3.03 (+106%) |
-| Navier–Stokes | **21.5** (−94%) | 0.646 (−71%) | 8.57 (+254%) | 2.46 (+86%) |
+| Arena | **24.5** (−92%) | 1.145 (−69%) | 8.45 (+227%) | 3.08 (+109%) |
+| Navier–Stokes | **21.4** (−94%) | 0.641 (−71%) | 8.56 (+254%) | 2.45 (+86%) |
 | GRH | **1869.4** | 27.827 | 60.66 | 21.13 |
 | [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) | **527.9** (−85%) | 0.074 (−49%) | 2.41 (+617%) | 0.42 (+233%) |
 
@@ -964,8 +964,8 @@ Both builds tested 186 of 456 OpenAI exports. For the 179 both accepted, time is
 
 | Workload | Build | Result | Runs | Wall time (s) | Instructions (T) | Peak RAM (GiB) | Median RAM (GiB) |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| Arena | `3688f6a` | 278/278 | 4 | 24.3 ± 0.1 | 1.152 ± <0.001 | 8.46 ± 0.17 | 3.03 ± 0.21 |
-| Navier–Stokes | `3688f6a` | accept | 4 | 21.5 ± 0.3 | 0.646 ± <0.001 | 8.57 ± 0.06 | 2.46 ± 0.02 |
+| Arena | `1e0fa89` | 278/278 | 4 | 24.5 ± 0.2 | 1.145 ± <0.001 | 8.45 ± 0.16 | 3.08 ± 0.11 |
+| Navier–Stokes | `1e0fa89` | accept | 4 | 21.4 ± <0.1 | 0.641 ± <0.001 | 8.56 ± 0.03 | 2.45 ± 0.01 |
 | GRH | `17db52a` | accept | 1 | 1869.4 | 27.827 | 60.66 | 21.13 |
 | [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) | `0d6f6db` | 179/186 accepted by both | 1 | 527.9 | 0.074 | 2.41 | 0.42 |
 
