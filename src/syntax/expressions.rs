@@ -167,6 +167,11 @@ const RANGE_ONLY_DEPTH: u32 = 65535;
 const WIDE_DEPTH_OFFSET: u32 = 65537;
 const _: () = assert!(STRUCTURE_DEPTH == RANGE_ONLY_DEPTH + 1);
 
+// Applications have no binder annotation. When a range fits in u16,
+// this bit lets the row keep both ends of the interval in `loose`.
+// Otherwise the full u32 is still available for the upper bound.
+const WIDE_APP_BIT: u32 = 1 << BINDER_SHIFT;
+
 #[derive(Clone, Copy)]
 enum BoundReads {
     Mask(u32),
@@ -210,9 +215,35 @@ impl StoredExpression {
         }
     }
 
+    fn has_interval(self) -> bool {
+        self.header & (TAG_MASK | WIDE_APP_BIT) == 3 | WIDE_APP_BIT
+    }
+    fn unpacked_loose(self) -> u32 {
+        if self.has_interval() {
+            self.loose >> 16
+        } else {
+            self.loose
+        }
+    }
+    // No bound variables is the identity for min. For a range without
+    // evidence about its lower end we must include position zero.
+    fn first_possible_read(self) -> u32 {
+        if self.loose == 0 {
+            return u32::MAX;
+        }
+        if self.stored_depth() < RANGE_ONLY_DEPTH {
+            self.loose.trailing_zeros()
+        } else if self.has_interval() {
+            self.loose & 0xffff
+        } else if self.header & TAG_MASK == 0 {
+            self.fields[0]
+        } else {
+            0
+        }
+    }
     fn reads(self) -> BoundReads {
         if self.stored_depth() >= RANGE_ONLY_DEPTH {
-            BoundReads::Range(self.loose)
+            BoundReads::Range(self.unpacked_loose())
         } else {
             BoundReads::Mask(self.loose)
         }
@@ -296,7 +327,7 @@ impl StoredExpression {
     fn alpha_fingerprint(&self) -> u32 {
         let tag = self.header & TAG_MASK;
         let flags = self.flags() & (FREE | PARAM | META);
-        mix(mix(tag, flags), self.loose)
+        mix(mix(tag, flags), self.unpacked_loose())
     }
     fn fingerprint(&self) -> u32 {
         mix(self.alpha_fingerprint(), self.depth())
@@ -391,8 +422,13 @@ impl Expression<'_> {
             .ok_or(ResourceError::Invariant)
     }
     fn raw_descriptor(self, expressions: &Expressions) -> Result<Descriptor, ResourceError> {
+        let private = if self.is_application() {
+            STORED_BITS | WIDE_APP_BIT
+        } else {
+            STORED_BITS
+        };
         Ok(Descriptor {
-            header: (self.stored.header & !STORED_BITS & ((1 << DEPTH_SHIFT) - 1))
+            header: (self.stored.header & !private & ((1 << DEPTH_SHIFT) - 1))
                 | (self.stored.depth() << DEPTH_SHIFT),
             fields: [
                 self.stored.fields[0],
@@ -440,6 +476,16 @@ impl Expression<'_> {
     pub(crate) fn plain_binding_mask(self) -> Option<u32> {
         if self.flags() & (FREE | META) == 0 {
             self.binding_mask()
+        } else {
+            None
+        }
+    }
+    /// A nonempty interval [first, end) covering all loose variables of
+    /// a wide application. Free locals and metadata still require the
+    /// full environment.
+    pub(crate) fn wide_interval(self) -> Option<(u32, u32)> {
+        if self.stored.has_interval() && self.flags() & (FREE | META) == 0 {
+            Some((self.stored.loose & 0xffff, self.stored.loose >> 16))
         } else {
             None
         }
@@ -1469,6 +1515,15 @@ impl Expressions {
             budget,
         )?;
         plan.node.header |= x.neutral_application_bits(y);
+        if plan.node.stored_depth() >= RANGE_ONLY_DEPTH && plan.node.loose <= u16::MAX as u32 {
+            // Application introduces no binder, so both children use the
+            // same coordinates. A mask already supplies its own lower end.
+            let lo = x.first_possible_read().min(y.first_possible_read());
+            if lo != 0 && lo < plan.node.loose {
+                plan.node.header |= WIDE_APP_BIT;
+                plan.node.loose = plan.node.loose << 16 | lo;
+            }
+        }
         self.publish_node::<EXPORT>(plan);
         Ok(ExprId(slot))
     }
@@ -1913,6 +1968,39 @@ mod neutral_shape_tests {
             x.slot()
         );
         assert_eq!(store.extra_operands.len(), 2);
+    }
+
+    #[test]
+    fn wide_applications_bound_reads_without_changing_the_raw_row() {
+        use crate::syntax::names::Names;
+        let mut b = Budget::new();
+        let names = Names::new(&mut b).unwrap();
+        let levels = Levels::new(&mut b).unwrap();
+        let mut store = Expressions::default();
+        let mut var = |index| {
+            store
+                .append(ExprKind::Bound(index), &levels, &names, &mut b)
+                .unwrap()
+        };
+        let (inner, short, far, last, huge) =
+            (var(0), var(2), var(32), var(65534), var(u32::MAX - 1));
+        let same = store.append_application(far, far, &mut b).unwrap();
+        let mut pair = |x, y, range, interval| {
+            let id = store.append_application(x, y, &mut b).unwrap();
+            let row = store.get(id, &mut b).unwrap();
+            assert_eq!(row.wide_interval(), interval);
+            assert_eq!(row.loose_range(), range);
+            assert_eq!(row.plain_binding_mask(), None);
+            let raw = row.raw_descriptor(&store).unwrap();
+            assert_eq!(raw.header & (3 << BINDER_SHIFT), 0);
+            assert_eq!(raw.fields, [x.slot(), y.slot(), 0]);
+            id
+        };
+        let spread = pair(same, short, 33, Some((2, 33)));
+        pair(spread, inner, 33, None);
+        pair(last, spread, 65535, Some((2, 65535)));
+        pair(huge, spread, u32::MAX, None);
+        pair(same, far, 33, Some((32, 33)));
     }
 
     #[test]

@@ -1070,3 +1070,81 @@ fn template_field_selection_preserves_original_constructor_premises() {
         assert_eq!(d.k.depth, 0);
     });
 }
+
+#[test]
+fn wide_capture_keys_ignore_only_the_unused_prefix() {
+    let mut case = Example::new();
+    let prop = case.push(Sort(LevelId::ZERO));
+    let x = case.push(Bound(32));
+    let y = case.push(Bound(40));
+    let one = case.push(App(x, x));
+    let two = case.push(App(x, y));
+    case.run(|d| {
+        let sort = d.eval(prop, 0, NONE).unwrap();
+        let a = d.fresh(sort).unwrap();
+        let b = d.fresh(sort).unwrap();
+        let mut make = |inner, middle, outer| {
+            let mut env = 0;
+            for i in (0..=40).rev() {
+                env = d
+                    .push(
+                        env,
+                        match i {
+                            0..32 => inner,
+                            32 => middle,
+                            40 => outer,
+                            _ => a,
+                        },
+                    )
+                    .unwrap();
+            }
+            env
+        };
+        let first = make(a, a, b);
+        let second = make(b, a, b);
+        let third = make(a, b, b);
+        let fourth = make(a, a, a);
+        for li in [NONE, 0] {
+            for body in [one, two] {
+                let expected = d.eval(body, first, li).unwrap();
+                let before = d.k.steps;
+                assert_eq!(d.eval(body, second, li).unwrap(), expected);
+                assert_eq!(d.k.steps - before, if body == one { 33 } else { 32 });
+                assert_ne!(d.eval(body, third, li).unwrap(), expected);
+                assert_eq!(d.eval(body, fourth, li).unwrap() == expected, body == one);
+            }
+        }
+    });
+}
+
+#[test]
+fn a_warm_wide_application_never_walks_past_the_display() {
+    let mut case = Example::new();
+    let prop = case.push(Sort(LevelId::ZERO));
+    let calls = [WINDOW - 1, WINDOW, 4096].map(|depth| {
+        let f = case.push(Bound(depth as u32));
+        (depth, case.push(App(f, prop)))
+    });
+    case.run(|d| {
+        let sort = d.eval(prop, 0, NONE).unwrap();
+        let universe = d.infer(sort).unwrap();
+        let ty = d.binder(false, universe, prop, 0, NONE).unwrap();
+        let f = d.fresh(ty).unwrap();
+        let answer = d.apps(f, &[sort]).unwrap();
+        for (depth, body) in calls {
+            let mut env = d.push(0, f).unwrap();
+            for _ in 0..depth {
+                env = d.push(env, sort).unwrap();
+            }
+            assert_eq!(d.eval(body, env, NONE).unwrap(), answer);
+            let before = d.k.steps;
+            assert_eq!(d.eval(body, env, NONE).unwrap(), answer);
+            let charge = if depth < WINDOW {
+                (depth + 1) as u64
+            } else {
+                0
+            };
+            assert_eq!(d.k.steps - before, charge);
+        }
+    });
+}

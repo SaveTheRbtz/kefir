@@ -529,6 +529,43 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
         self.read_scoped::<SRC>(n, env, li, NONE)
     }
 
+    // The caller charges the entire skipped distance, including any
+    // pending slot. Keep the same short walk for both mask encodings.
+    #[inline]
+    fn ancestor(&mut self, mut env: u32, skip: u32) -> R<u32> {
+        if skip >= 8 {
+            if env == 0 {
+                return no();
+            }
+            return self.displayed(env, skip);
+        }
+        for _ in 0..skip {
+            if env == 0 {
+                return no();
+            }
+            env = self.outer(env);
+        }
+        Ok(env)
+    }
+
+    // Only the cache key drops the unused prefix. A miss still evaluates
+    // the expression at its original de Bruijn indices.
+    #[inline(never)]
+    fn range_key(&mut self, n: Expression<'w>, env: u32) -> R<u32> {
+        let Some((skip, end)) = n.wide_interval() else {
+            return Ok(env);
+        };
+        // Beyond the lexical display, even a warm lookup would have
+        // to walk the tail again. Keep the constant-time full key there.
+        if skip >= WINDOW as u32 {
+            return Ok(env);
+        }
+        if skip + 1 == end {
+            return self.slot(env, skip);
+        }
+        self.k.steps_by(u64::from(skip))?;
+        self.ancestor(env, skip)
+    }
     // A binder can leave its newest slot pending until a context miss.
     // The key is either one captured value, an ancestor environment, or
     // the whole environment. Only the last case needs the extension to
@@ -579,22 +616,9 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
                     let skip = mask.trailing_zeros();
                     self.k.steps_by(u64::from(skip))?;
                     let skip = skip - u32::from(pending != NONE);
-                    if skip >= 8 {
-                        if env == 0 {
-                            return no();
-                        }
-                        self.displayed(env, skip)?
-                    } else {
-                        let mut c = env;
-                        for _ in 0..skip {
-                            if c == 0 {
-                                return no();
-                            }
-                            c = self.outer(c);
-                        }
-                        c
-                    }
+                    self.ancestor(env, skip)?
                 }
+                None => self.range_key(n, env)?,
                 _ => env,
             }
         };
