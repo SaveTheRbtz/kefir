@@ -16,8 +16,8 @@ Ryzen 9 5900X · Windows · PGO + fat LTO · `8b77ab3`
 
 | Workload | Completed / tested | Check time (s) | vs. original | Peak RAM (GiB) |
 | --- | ---: | ---: | ---: | ---: |
-| Arena (`5b4eab4`) | 278/278 | **24.1 ± <0.1** | −92% | 8.34 |
-| Navier–Stokes (`5b4eab4`) | 1/1 | **20.9 ± 0.2** | −94% | 8.52 |
+| Arena (`83add0d`) | 278/278 | **23.8 ± 0.1** | −92% | 8.50 |
+| Navier–Stokes (`83add0d`) | 1/1 | **20.9 ± 0.3** | −94% | 8.56 |
 | GRH (`17db52a`) | 1/1 | **1869.4** | — | 60.66 |
 | [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) (`2da6d19`) | 136/137 | **372.2** | — | 8.09 |
 | [anthropics/formal-math](https://github.com/anthropics/formal-math/tree/6bb031d7ecd6f25331359cd20e5d4333f389da9b) | 10/10 | **72.4 ± 0.2** | — | 6.68 |
