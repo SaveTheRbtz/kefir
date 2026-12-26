@@ -28,8 +28,11 @@ when resolving a constant. A [mixed-record experiment](#can-a-helper-prepare-the
 then covered nearly all application rows. The improvement came from
 simplifying the stored row. [Universe substitution](#can-a-universe-row-answer-its-own-offset-query)
 subsequently removed a scratch map, simplified maximum selection and
-reused completed child substitutions. The table below classifies the
-original proposals.
+reused completed child substitutions. [Tests with sparse and dense
+binders](#can-a-binder-reuse-the-existing-path-through-its-environment)
+led to a simpler depth test, more reuse of lexical ancestors and
+fewer temporary copies. The table below classifies the original
+proposals.
 
 The most important unresolved question for the ten-second target is
 how to remove work from large libraries. On Mathlib, the [first parallel reader](#can-a-second-core-build-the-input)
@@ -118,6 +121,279 @@ their savings would double-count work.
 | K18 | Eliminate intermediate recursive tuples | [Projection before tuple construction](#which-terms-need-evaluation) tests the ordinary and graph evaluators independently. |
 | K19 | Yield inside a long reduction | [Bounded head reduction](#how-soon-should-a-comparison-switch-sides) gives the opposite side a chance, then permits unrestricted retry. The [serial replay experiment](#when-should-a-second-evaluator-yield) applies this principle between checkers. |
 | K20 | Advise selected large mappings | [Translation experiment](#which-bytes-matter) measures backing and page walks and targets Linux's direct mapping path. |
+
+## Can a binder reuse the existing path through its environment?
+
+We used [DuoDiscover](https://arxiv.org/pdf/2610.17184) as a guide
+for organizing this round. Independent searches looked at the cost
+of finding the selected bindings, keeping a temporary copy and
+repeating work in compiled signatures. Each used a common checker
+as a control. We crossed the promising versions in one suite run
+per executable per block. Where ideas affected the same loop, we
+measured their interaction.
+
+A binder carries a bit mask of the outer variables its body reads. To
+intern the binder, the checker fingerprints the selected values in
+lexical order and compares every selected value on a candidate match.
+The distance to the oldest binding and the number of selected bindings
+are different costs. The old loop followed one parent pointer for every
+position, including gaps. A worker already keeps up to 64 ancestors
+in its lexical display, a small circular array of environment IDs.
+
+We tried two ways to avoid repeated walks. One reads the display only
+when it covers the request. The other extends it to the oldest selected
+binding at widths of eight or more. Eight two-word bindings occupy
+64 bytes, the same unit used by the existing single-variable lookup.
+On an unrelated path, extending can cost a full walk. On a shared
+path, the checker visits just the set bits after filling the missing
+suffix. A compiled binder already has a flat argument list.
+
+[One count on Std](evidence/ranges258-events.csv) found 3,672,983
+nonempty requests, of which 1,693,423 came from compiled calls.
+Of the other 1,979,560 requests, 1,167,592 spanned at least eight
+positions. Those accounted for 19,453,798 of 22,919,470 positions.
+The display already covered 595,459 of the wide requests.
+
+| Native O2, four paired blocks | Change in millions of user instructions |
+|---|---:|
+| Std, use a warm display | −50.174 ± 0.075 |
+| Std, extend when necessary | −54.968 ± 0.118 |
+| Sparse, width 31 | −0.684 ± 0.001 |
+| Sparse, width 63 | −1.495 ± 0.002 |
+| Dense, width 31 | +0.251 ± 0.001 |
+
+The generated rows use 2,304 binders and the extending version.
+Dense bodies still read nearly every value and pay for maintaining
+the display. On these controls, increasing the sparse width from
+31 to 63 saved another 11.00 ± 0.03 instructions per binder per
+position. Activating 30 more slots at width 31 cost 13.99 ± 0.02
+instructions per binder per added slot. These are paired contrasts
+within this generator.
+
+### Which part of a binding test belongs in the header?
+
+Each 16-byte expression row describes the outer bindings its body
+may read. An exact short mask fits in one word. Otherwise the word
+gives a range. Free variables and metadata rule out the short test
+too. Previously, the boundary between masks and ranges ran through
+a 17-bit depth field. We tried two encodings on [standalone Std](evidence/ranges257-std.csv).
+
+| Native O3, synthetic PGO and fat LTO, three rotations | Change in millions of user instructions |
+|---|---:|
+| Combine the flag test and keep the previous representation | −51.416 ± 0.229 |
+| Put the range marker in the high depth bit | −86.084 ± 0.231 |
+
+The second encoding allows one bit test for all three exclusions.
+Depths 65,535 and 65,536 still use a range. A marked row whose
+low sixteen depth bits are zero has two possible meanings. A bound
+variable has depth zero. Every other marked row with those bits has
+depth 65,536 because the other leaves of depth zero never need a
+range. Tests cover every legal depth and the shared code. This
+change leaves application range packing and the resource limit intact.
+
+### Does the fingerprint need a temporary array?
+
+A separate prototype streamed selected values directly into the
+fingerprint. When the directory found a possible match, the checker
+read the immutable inputs again, stopping at an identical suffix.
+It still compared all live positions before that suffix. A compiled
+call without a match still had to build a linked environment. The
+[paired comparisons](evidence/ranges258-contrasts.csv) separate this
+cost from deciding which source to read.
+
+* With a dynamic choice of source, streaming added 75.032 ± 0.081
+  million instructions on Std. Specializing the two loops at compile
+  time saved 81.107 ± 0.206 million against the same control.
+* In three further rotations, keeping the temporary only on the
+  compiled path saved 118.130 ± 0.300 million against the original
+  and 37.029 ± 0.099 million against specialized streaming.
+* Combining specialized streaming with the lexical display saved
+  158.466 ± 0.141 million on Std in four blocks. The display alone
+  saved 55.006 ± 0.116 million in those blocks.
+
+These builds were exploratory. [Inputs, binaries and observations](evidence/ranges258-pilots.csv)
+distinguish O2 from the [optimized suite comparison](PERFORMANCE-TARGET.md).
+Every estimate uses a two-sided 95% paired Student interval across
+blocks of fixed binaries.
+
+### What changes when the compiler can see the source of the bindings?
+
+[Four optimized Std blocks](evidence/ranges259-std.csv) held the
+depth encoding fixed. In millions of user instructions relative to
+the linked walk with a temporary array, the display alone saved
+192.263 ± 0.171, removing the temporary on the linked path alone
+saved 353.762 ± 0.158, and the combination saved 413.816 ± 0.111.
+Those gains overlap. Adding the display *after* removing the
+temporary saved 60.054 ± 0.068 million. The [full check](PERFORMANCE-TARGET.md)
+tested that order too.
+
+A compiled call can still need a linked environment. It retains
+selected values with zero in the gaps until the directory answers.
+For a linked call, the original chain already contains the necessary
+values. Fingerprint selected positions directly. On a candidate match,
+compare ordered bindings until they differ or the remaining parents
+are identical. A fingerprint never establishes equality. Both paths
+charge the same comparison width as before.
+
+### Which compiler work repeated?
+
+A compiled signature can discover that the caller supplied too few
+arguments to reach its final domain. Remembering the failed arity
+saved 4.116 ± 0.014 million instructions on the partial-call control.
+It added 0.548 ± 0.169 million on Std. Scanning the remaining
+signature first added 1.314 ± 0.076 million. Reusing a closed
+operand by its source slot added 0.351 ± 0.004 million on 512 shared
+signatures with eight calls each, and 42.944 ± 0.159 million on Std.
+We kept the existing compiler.
+
+### Does a longer graph attempt avoid a replay?
+
+On the 610 kB `magma-list-pair-n21` export, we let the serial graph
+attempt run up to the worker step limit. In four O2 pairs it added
+25.35603 ± 0.00009 billion user instructions, 4.98 ± 0.24 seconds
+elapsed and 786.00 ± 0.17 MiB of peak RSS. Charged work rose by
+268,071,634. The seven-element input added 978.368 ± 0.009 million
+instructions. GF3 changed by −0.018 ± 0.057 million.
+
+[Instruction samples](evidence/ranges259-routes.csv) on the larger
+case still found the ordinary evaluator. At one sample per 400,009
+instructions, `eval_inner` had 4,698 samples in the control and
+4,645 in the longer attempt. The latter also spent 7,924 samples in
+`eval_protected` and 6,826 in `evaluate_source`. We kept the
+existing limit. A sampled function includes inlined work.
+
+On the same eight O2 inputs, remembering the last 32 short application
+spines by exact expression ID in the ordinary checker increased
+instructions every time. The 21-element pair cost 29.793 ± 0.005
+million extra. Predecoding the bound variables as well cost
+185.253 ± 0.003 million more than the original. The corresponding
+Std costs were 73.899 ± 0.095 and 122.731 ± 0.101 million.
+Each of these three-block comparisons preserved both ledgers.
+
+GF3 took a different route. In one recording, 3,971 of 10,203
+instruction samples landed in the big integer constructor. A separate
+[count of arithmetic calls](evidence/ranges259-arithmetic.csv) saw
+9,372 multiplications, including 9,260 products made by placing
+disjoint copies of the short operand. The median long operand had
+607,619 bits and the median number of set bits was 195. The checker
+already exploits that sparsity. The count does not separate the
+costs of converting, normalizing and allocating the result.
+
+### How many repeated applications could a change of variables explain?
+
+[McBride’s discussion of variable use](https://arxiv.org/abs/1807.04085)
+suggests a test. Two terms can use the same values even when their
+variables occupy different positions in the surrounding context.
+Can we detect those cases cheaply enough to skip constructing one
+of the terms?
+
+An observer recorded the most recent flat application to produce a
+given graph value in the same worker. It compared different source
+slots of the same origin after construction. It allowed the indices
+of bound operands to change if their values matched in order. It
+also allowed arbitrary universe differences. This deliberately
+optimistic test only collected statistics.
+
+| Export and origin | Operands seen | Inside matching calls |
+|---|---:|---:|
+| Std source | 20,550,103 | 3,592,020 |
+| Std template | 8,511,353 | 980,776 |
+| CSLib source | 79,273,589 | 14,981,262 |
+| CSLib template | 98,532,910 | 20,282,793 |
+
+These are [counts](evidence/ranges260-counts.csv) from one run of
+each library. Matching calls can nest. The right column assigns
+operands to the innermost matching call first and adds any remaining
+work to its ancestors. A lookup before construction has less
+information. It must find the earlier source and validate the
+universe substitution before reusing anything. It can also miss a
+chance to store an intermediate value. The [observer checks](evidence/ranges260-checks.csv)
+matched verdicts, charged work and managed peaks.
+
+The direct test remembered one completed typed application per
+bucket for the duration of an attempt. It indexed 64 buckets by
+depth, capture count and universe instance. A candidate needed the
+identical instance. It could differ only by application structure
+that decomposed into matching pairs of subterms. A shared closed
+source was sufficient for a subterm. Open variables required
+identical graph IDs at their actual positions. The bounded walk
+stopped after 63 visits. It never satisfied original syntax checks.
+One variant (3790) performed the search and discarded the match.
+The other (3791) returned the saved result on success. All three
+[matched on eleven positive and eleven stale applications](evidence/ranges262-checks.csv).
+
+| Three O2 rotations | Search only | Reuse on match |
+|---|---:|---:|
+| Unchanged syntax | +0.5409 ± 0.0002 | +0.467 ± 0.001 |
+| Shift both variables | +19.929 ± 0.001 | −1.975 ± 0.002 |
+| Permute the positions | +17.272 ± 0.002 | −1.799 ± 0.002 |
+| Change the inner argument | +26.642 ± 0.002 | +8.194 ± 0.002 |
+| Std | +902.751 ± 0.131 | +714.946 ± 0.083 |
+
+Entries are changes in millions of user instructions from the
+unmodified pilot. Each generated proof has 1,024 pairs. On Std
+the successful matches recovered 187.804 ± 0.165 million instructions
+relative to doing the lookup alone. The resulting checker used
+more instructions and 3.02 MiB more managed capacity than the
+original. We discarded this lookup. A subsequent experiment would
+need a cheaper way to select candidates before traversing a tree.
+
+### Is one lookup per captured variable necessary?
+
+An [earlier experiment](PERFORMANCE-TARGET.md#which-argument-positions-does-a-compiled-binder-use)
+found that appending complete frames privately saved instructions.
+Its worst case duplicated a long shared prefix. We reran the
+experiment on the checker that now keeps linked captures in place.
+
+For a compiled binder whose body needs earlier arguments, we already
+know the complete sequence when the binder misses. Reserve all its
+links together, including zero placeholders. Partial prefixes
+need no entries in the graph directory. The binder's original vacant
+position stays valid. Two distinct chains may then represent the same
+bindings. Only a successful exact comparison can establish a match.
+
+| O2 alternative, original linked list as control | Std instructions, millions | Managed peak change |
+|---|---:|---:|
+| Append a private frame | −118.160 ± 0.040 | +7.06 MiB |
+| Remember the last complete frame | −118.240 ± 0.075 | +7.66 MiB |
+| Intern complete frames in the graph index | −61.419 ± 0.133 | +11.06 MiB |
+| Keep 32 recently used frames by fingerprint | −109.391 ± 0.119 | +7.03 MiB |
+
+The first three rows use four blocks and the last uses three. In the
+last comparison the graph index saved 61.374 ± 0.133 million.
+Interning every group had an index cost of its own. A single entry did not preserve
+sharing across the calls even on the constant input. See the [paired trials](evidence/ranges258-contrasts.csv)
+and [individual measurements](evidence/ranges258-pilots.csv).
+The [first controls](evidence/ranges263-checks.csv) and [second set](evidence/ranges264-checks.csv)
+use incorrect as well as correct final arguments.
+
+The bounded table uses 32 entries of three words per attempt,
+384 bytes in all. Each entry describes the end, length and
+fingerprint of a contiguous group. The fingerprint selects a
+candidate. Every element must match, even when the fingerprints
+are identical. A conflict can evict an entry. The links remain
+immutable and valid until the graph is released.
+
+We tested 4,096 calls in groups of 32 per declaration using a single
+proof worker. The binder domain changed at each call. Its body needed
+the oldest of 24 arguments. The table shows [three release rotations](evidence/ranges265-cases.csv)
+against the scalar version. Instructions are changes in millions.
+Managed capacity is the change in peak live bytes for the whole
+check. Repeated runs of each executable had the same charge.
+
+| Oldest argument | Private | Table | Private bytes | Table bytes |
+|---|---:|---:|---:|---:|
+| Constant | −3.210 ± 0.006 | −4.706 ± 0.004 | +1,048,320 | +32,512 |
+| Alternates between two values | −4.343 ± 0.004 | −4.598 ± 0.002 | +1,048,064 | +65,024 |
+| Always fresh | −5.944 ± 0.006 | −5.793 ± 0.004 | 0 | 0 |
+| Fresh at the start of each group | −3.109 ± 0.010 | −4.555 ± 0.011 | +1,015,808 | +32,768 |
+
+This measures a tradeoff. When the values always change, reusing a
+frame cannot pay for its lookup. With alternating values the table
+avoided 983,040 bytes of extra capacity. The [optimized checks](evidence/ranges265-checks.csv)
+also rejected a mismatched last argument in each pattern at widths 2
+and 24. The [full suite](PERFORMANCE-TARGET.md) determines which of
+these effects matters for actual exports.
 
 ## Can a universe row answer its own offset query?
 

@@ -1,15 +1,275 @@
 # What would get Intel Arena under ten seconds?
 
+**Four changes to binding and expression storage saved 13.6272 ± 0.0041
+billion user instructions (1.5466 ± 0.0005%) across 278 fresh checks.**
+The [starting point](evidence/ranges258-blocks.csv) is `d8000d1`.
+The [new checker](evidence/ranges265-blocks.csv) is `e61d459`. The
+difference in elapsed time is unresolved. Including the preceding
+universe work, the instruction reduction since [`16d92b0`](evidence/bases246-blocks.csv)
+is 38.457 ± 0.006 billion, or 4.245 ± 0.001%.
+
+| Intel Linux, eight logical CPUs | Before | After | Change between series |
+|---|---:|---:|---:|
+| User instructions (billions) | 881.1321 ± 0.0022 | 867.5049 ± 0.0028 | −13.6272 ± 0.0041 |
+| Elapsed (s) | 79.53 ± 17.86 | 73.10 ± 13.20 | −6.43 ± 27.52 |
+| Child CPU (s) | 526.41 ± 21.58 | 512.61 ± 26.92 | −13.80 ± 39.70 |
+| Peak RSS (GiB) | 5.863 ± 0.244 | 5.769 ± 0.139 | −0.095 ± 0.359 |
+| Median RSS (GiB) | 3.720 ± 0.112 | 3.710 ± 0.039 | −0.010 ± 0.156 |
+
+**The target remains ten seconds.** At the measured processing rate,
+perfect utilization would still take 64.08 ± 3.37 seconds. Ten seconds
+allows 80 CPU-seconds. The remaining reduction in CPU service would
+need to be 84.39 ± 0.83% at that rate. Mathlib, CSLib and Arena Euler
+together still execute 653.634 ± 0.002 billion instructions.
+
+This round tested the cost of a binding at three points. The reader
+says which variables a term can use. The evaluator follows the
+links to those values. A compiled binder can install an entire
+group of links at once. The [focused experiments](PERFORMANCE-EXPERIMENTS.md#can-a-binder-reuse-the-existing-path-through-its-environment)
+separate the gains from the costs of less sharing.
+
+### Measurement contract
+
+All three comparisons below use native O3, fat LTO, independent
+synthetic PGO, tuned mimalloc and automatic proof teams. Each
+execution starts fresh on all 278 pinned Arena exports with
+three foreground and five idle file slots. The checker receives no
+precomputed proof results. The clock includes file input,
+checking, final reports and process exit. Standard-library runs
+marked Std alone use a separate invocation. The checker had no
+diagnostic instrumentation. We counted retired user instructions
+and cycles externally with full counter coverage.
+
+All 34 complete runs matched 162 accepts and 116 rejects each.
+Intervals are two-sided 95% Student half-widths for fixed binaries.
+The pairs use differences within a block. The first and last
+releases belong to separate series. For the endpoint difference
+we combine independent standard errors and use the smaller degrees
+of freedom, two. The relative change uses first-order propagation
+of those standard errors. Intervals exclude candidate selection and
+retraining. Elapsed time varied with host load.
+
+Peak and median RSS summarize samples of concurrent processes
+within each run. A managed peak is the checker's deterministic
+capacity charge for one export. Each comparison has its own
+letters. The [image identifiers](evidence/ranges258-images.csv)
+link measurements to exact build inputs and binaries.
+
+## When is an extra copy cheaper than a lookup?
+
+A (`bd92aa7`) looks up every link in a compiled binder's environment.
+B (`e61d459`) reserves the whole chain once. Its links can duplicate
+an earlier prefix. The binder still goes through the exact directory
+and no link insertion disturbs the original vacancy. C uses a
+32-entry table to share complete chains across repeated calls.
+The [controlled cases](PERFORMANCE-EXPERIMENTS.md#is-one-lookup-per-captured-variable-necessary)
+show why repeated values can change the outcome.
+
+| Metric | A · Individual links | B · Private group | Paired B − A |
+|---|---:|---:|---:|
+| User instructions (billions) | 870.0147 ± 0.0021 | 867.5049 ± 0.0028 | −2.5098 ± 0.0025 |
+| Elapsed (s) | 74.11 ± 7.64 | 73.10 ± 13.20 | −1.01 ± 5.98 |
+| Child CPU (s) | 518.33 ± 8.35 | 512.61 ± 26.92 | −5.73 ± 18.57 |
+| User cycles (billions) | 1075.50 ± 16.91 | 1070.29 ± 25.75 | −5.21 ± 8.86 |
+| Peak RSS (GiB) | 5.784 ± 0.049 | 5.769 ± 0.139 | −0.016 ± 0.130 |
+| Median RSS (GiB) | 3.692 ± 0.117 | 3.710 ± 0.039 | +0.018 ± 0.099 |
+
+[Three suite blocks](evidence/ranges265-blocks.csv) and three
+[Std blocks](evidence/ranges265-std.csv) used ABC, BCA, CAB.
+B saved 124.02 ± 0.19 million instructions on Std. C saved
+104.715 ± 0.081 million on Std and 2.0065 ± 0.0007 billion on Arena.
+We chose B. It needed 503.3 ± 2.9 million fewer instructions on Arena
+than C and no extra table. The largest gap between concurrent RSS
+observations was 126 ms. A generated case with a repeated value took
+almost one MiB more managed capacity under B. That pattern can matter
+more on other input.
+
+**The cost was local to a few exports.** In the [resource ledger](evidence/ranges265-ledger.csv),
+B's managed peak was unchanged on 266 exports, higher on 11 and
+lower on one. The largest proportional rise was 1.40% on
+`magma-string-n4`, or 1.28 MiB. Charged work rose on 37 and fell on
+19. The largest rise was 3,531,414 units on CSLib. The meter includes
+logical work and storage operations and is independent of the PMU.
+The managed figures repeated exactly by image.
+
+| Export | B − A instructions, millions | B − A managed MiB | C − A managed MiB |
+|---|---:|---:|---:|
+| Mathlib | −1,433.34 ± 2.96 | +8.83 | +6.66 |
+| CSLib | −363.06 ± 1.47 | −6.86 | −5.75 |
+| Arena Euler | −138.15 ± 0.40 | +1.78 | −4.66 |
+| Cedar | −163.76 ± 0.26 | +25.89 | +18.27 |
+| Con Leche | −147.04 ± 0.48 | +23.34 | +22.81 |
+| Std within Arena | −124.03 ± 0.26 | +7.06 | +7.03 |
+
+The [export breakdown](evidence/ranges265-exports.csv) includes
+both invalid projection tests and GF3. B saved 3.83 ± 0.05 million
+instructions over the 116 rejections. The change on GF3 was
++0.14 ± 0.90 million. Mathlib finished last in all nine runs.
+Dividing its retired user instructions by six billion gives
+71.16381 ± 0.00025 virtual seconds for this pinned Mathlib input.
+
+### Would better balancing close the gap?
+
+In a [Proofiler run of B](evidence/ranges266-trace.csv), the four
+physical cores supplied 123.29 to 127.78 CPU-seconds each, summed
+over both logical siblings. [Mathlib's eight workers](evidence/ranges266-balance.csv)
+averaged 28.43 CPU-seconds. The busiest exceeded that by 0.61
+CPU-seconds. The [last export](evidence/ranges266-finish.csv) was
+already well balanced.
+
+Of the 34.86–34.87 CPU-seconds of unused capacity in this
+recording, 29.32–29.33 had too few runnable threads. These bounds
+allow for unobserved thread exit times. About 22.59 CPU-seconds of
+that shortfall came before the Mathlib team started at 31.88 s.
+Its checker ran for 26.04 s and was runnable for 5.84 s before
+launch. The [windows without a team](evidence/ranges266-gaps.csv)
+include the first 5.36 seconds and another 1.53 seconds between
+Cedar and Std. One earlier recording was excluded because a
+Reachability worker changed CPU without a recorded switch.
+
+Of 8,323 [worker load miss samples](evidence/ranges266-pebs.csv),
+2,850 were in the code for `eval_new`, including inlined callees.
+[The sampled instructions](evidence/ranges266-instructions.csv)
+locate these accesses. The [separate recording of C](evidence/ranges265-trace.csv)
+showed [a similar distribution](evidence/ranges265-pebs.csv).
+Its busiest Mathlib worker ran 3.15% longer than its [team average](evidence/ranges265-balance.csv).
+These are diagnostic observations. Whole-run comparisons use
+the independent counter runs above.
+
+The next evaluator experiment needs to eliminate construction across
+a successful judgment. A useful control is the same traversal with
+all intermediate values materialized. Measure the full check so the
+cost of losing reusable child results appears in the total.
+
+## Can a linked binder supply its own values?
+
+The previous release A (`fc0563a`) wrote selected values to a
+temporary array. C (`bd92aa7`) uses the existing chain of immutable
+bindings and still fills a temporary array when the compiler supplies
+a flat list of arguments. B removes the linked copy as well but
+walks every position directly. On a match, B and C stop comparing
+as soon as the two remaining chains are identical.
+
+[Three complete blocks](evidence/ranges259-blocks.csv) used ABC,
+BCA, CAB. [Four separate Std blocks](evidence/ranges259-std.csv)
+included another control, with the depth change alone. Only the
+two versions in this table use the display. The biggest gap between
+RSS observations in the suite was 134 ms.
+
+| Metric | A · Copy linked values | C · Keep the links | C − A |
+|---|---:|---:|---:|
+| User instructions (billions) | 874.3798 ± 0.0036 | 870.0152 ± 0.0017 | −4.3646 ± 0.0050 |
+| Elapsed (s) | 80.52 ± 46.97 | 70.39 ± 10.44 | −10.13 ± 36.66 |
+| Child CPU (s) | 522.79 ± 49.05 | 509.13 ± 21.81 | −13.66 ± 35.87 |
+| User cycles (billions) | 1084.19 ± 58.87 | 1062.72 ± 14.54 | −21.47 ± 45.01 |
+| Peak RSS (GiB) | 5.683 ± 0.495 | 5.575 ± 0.569 | −0.108 ± 0.376 |
+| Median RSS (GiB) | 3.735 ± 0.217 | 3.690 ± 0.181 | −0.045 ± 0.342 |
+
+**Keeping the display mattered.** B saved 3.0281 ± 0.0048 billion
+instructions on Arena. C saved another 1.3365 ± 0.0008 billion
+against B. On Std the two choices overlap more than their separate
+measurements would suggest. Relative to A, C saved 221.55 ± 0.13
+million instructions. Relative to B it saved just 60.05 ± 0.07
+million. [All nine suites](evidence/ranges259-exports.csv) agreed
+with the [same ledger](evidence/ranges258-ledger.csv) as the earlier
+four-way trial. Mathlib took 71.40267 ± 0.00037 virtual seconds on C.
+
+The [separate recording of C](evidence/ranges259-trace.csv) took
+79.14 seconds. Of 111.40 CPU-seconds of unscheduled capacity,
+78.54 had runnable work and 32.86 had too few runnable threads.
+Other host activity totaled 95.85 CPU-seconds. The
+[Mathlib workers](evidence/ranges259-balance.csv) ranged from
+28.35 to 29.79 CPU-seconds, with a mean of 29.20.
+[The largest gaps](evidence/ranges259-gaps.csv) still preceded
+the Mathlib team. [Completion order](evidence/ranges259-finish.csv)
+and the [sampled sites](evidence/ranges259-pebs.csv) give different
+views of the cost. Of 8,603 worker load misses sampled, 2,934 landed
+in `eval_new`. See the [sampled instructions](evidence/ranges259-instructions.csv)
+for the exact offsets. Timing differences between these two recordings
+include different host loads.
+
+## Can we measure the representation and the lookup independently?
+
+Four native releases separate the two choices. A is `d8000d1`.
+B is `ee40c6f`, with one bit for range-only rows. C adds the display
+to the original encoding. D combines them in `fc0563a`. The display
+is a worker's circular array of recent ancestor environments. The
+[construction tests](PERFORMANCE-EXPERIMENTS.md#can-a-binder-reuse-the-existing-path-through-its-environment)
+vary depth, distance to the oldest binding and how many values
+the body actually reads.
+
+| Paired difference | Std alone, millions | Arena, billions |
+|---|---:|---:|
+| B − A · Depth bit | −86.128 ± 0.058 | −2.7516 ± 0.0031 |
+| D − C · Depth bit with display | −86.194 ± 0.178 | −2.7530 ± 0.0014 |
+| C − A · Display | −192.273 ± 0.088 | −4.0001 ± 0.0024 |
+| D − B · Display with depth bit | −192.339 ± 0.187 | −4.0015 ± 0.0013 |
+| D − A · Both | −278.467 ± 0.133 | −6.7531 ± 0.0025 |
+
+The measured interaction (D − B − C + A) was −1.38 ± 3.35 million
+user instructions on Arena. Neither change required the other.
+Together they saved 3,036.0 ± 1.4 million on Mathlib, 1,037.4 ± 1.0
+million on CSLib and 859.1 ± 0.2 million on Arena Euler. The 116
+rejections saved 29.90 ± 0.06 million together. Mathlib finished last
+in 15 of 16 runs. One run ended with the 21-element magma pair.
+
+| Metric | A · Previous | D · Both | D − A |
+|---|---:|---:|---:|
+| User instructions (billions) | 881.1321 ± 0.0022 | 874.3790 ± 0.0013 | −6.7531 ± 0.0025 |
+| Elapsed (s) | 79.53 ± 17.86 | 73.85 ± 10.69 | −5.68 ± 13.26 |
+| Child CPU (s) | 526.41 ± 21.58 | 515.24 ± 6.78 | −11.17 ± 21.75 |
+| User cycles (billions) | 1085.22 ± 33.48 | 1073.72 ± 15.23 | −11.50 ± 26.05 |
+| Peak RSS (GiB) | 5.863 ± 0.244 | 5.855 ± 0.204 | −0.009 ± 0.246 |
+| Median RSS (GiB) | 3.720 ± 0.112 | 3.749 ± 0.057 | +0.029 ± 0.146 |
+
+[Four full blocks](evidence/ranges258-blocks.csv) and four separate
+[Std blocks](evidence/ranges258-std.csv) used ABDC, BCAD, CDBA, DACB.
+The largest gap between RSS samples was 620 ms. The
+[export totals](evidence/ranges258-exports.csv) reconcile exactly.
+At six billion instructions per virtual second, Mathlib took
+71.73123 ± 0.00018 virtual seconds on D. This pinned corpus
+does not measure a different version of the leaderboard inputs.
+
+### Where did D leave idle cores?
+
+One [Proofiler recording](evidence/ranges258-trace.csv) measured
+67.92 seconds. Across eight logical CPUs the gap between available
+and scheduled service was 39.60 CPU-seconds. Too few runnable threads
+accounted for 28.507–28.514 CPU-seconds. The range bounds unobserved
+thread exits. A further 11.08–11.10 CPU-seconds had runnable work.
+
+Of the shortfall, 23.40 CPU-seconds preceded the Mathlib team.
+Its checker ran for 25.78 seconds and was runnable for 6.22 before
+launch. Two [windows](evidence/ranges258-gaps.csv) account for
+much of this. The first 5.59 seconds contributed 10.92 CPU-seconds.
+Between Cedar's last worker and Std's first worker, another 1.49
+seconds contributed 7.43 CPU-seconds. Starting other files in these
+windows can also delay Mathlib through competition for CPU service.
+
+Mathlib's [eight workers](evidence/ranges258-balance.csv) used
+27.77–29.53 CPU-seconds each. Their mean was 28.67. The busiest
+worker was 3.0% above the mean. Across the suite the four physical
+cores supplied 124.18–127.46 CPU-seconds each, summed over both
+logical siblings. The [last files](evidence/ranges258-finish.csv),
+[sampled load sites](evidence/ranges258-pebs.csv) and
+[instructions at those sites](evidence/ranges258-instructions.csv)
+separate completion order from cache misses. Of 8,363 worker
+last-level load miss samples, 2,839 were in `eval_new` including
+inlined work. A sample count cannot tell us how many cycles were
+stalled.
+
+## Earlier results for universe substitution
+
 **Three changes to universe substitution brought the Intel suite
 from 905.9621 ± 0.0035 to 881.1312 ± 0.0025 billion user instructions.**
 The [first series](evidence/bases246-blocks.csv) starts at `16d92b0`
-and the [latest](evidence/bases253-blocks.csv) ends at `d8000d1`.
+and the [last in this series](evidence/bases253-blocks.csv) ends at `d8000d1`.
 These endpoints came from different blocks. The estimated reduction
 is 24.8310 ± 0.0053 billion, using independent standard errors and the
 smaller of the two degrees of freedom. The experiments below pair
 each change with its own control.
 
-**The ten-second goal remains open.** With the latest executable,
+**The ten-second goal remains open.** With the universe changes,
 the checks used 561.54 ± 69.64 CPU-seconds. Dividing by eight gives
 70.19 ± 8.70 seconds at this rate even with perfect occupancy. Ten
 seconds allows 80 CPU-seconds. The saving in instructions is clear.
