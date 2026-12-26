@@ -31,6 +31,22 @@ const FIRST: usize = 1 << ((retention::QUOTA - 1) / (2 * bytes::<Row>() as u64))
 const CHUNK: usize = (16 << 20) / bytes::<Row>();
 const SPAN: usize = if FIRST < CHUNK { FIRST } else { CHUNK };
 
+// The final doubling can be larger than a spill chunk. Many graphs
+// cross that boundary in their last declaration. Give them one chunk
+// first, keeping the entire prefix directly indexed. If it fills, finish
+// the doubling in one more allocation. Even if every growth copies, the
+// extra copy is smaller than FIRST and total copying stays below 2x.
+const HALF: usize = FIRST / 2;
+const PARTIAL: usize = HALF + SPAN;
+
+fn prefix_capacity(len: usize) -> usize {
+    if PARTIAL < FIRST && len == HALF {
+        PARTIAL
+    } else {
+        logical(len + 1)
+    }
+}
+
 #[derive(Default)]
 struct Rows {
     first: Vec<Row>,
@@ -47,8 +63,13 @@ impl Rows {
         if (self.len as usize) >= FIRST {
             return self.add_chunk(b, reserved);
         }
-        room(b, reserved, &mut self.first, 1)?;
-        self.limit = logical(self.len as usize + 1) as Id;
+        let next = prefix_capacity(self.first.len());
+        let extra = next - self.first.len();
+        charge_bytes(b, reserved, extra * bytes::<Row>())?;
+        self.first
+            .try_reserve_exact(extra)
+            .map_err(|_| alloc_failed())?;
+        self.limit = next as Id;
         Ok(())
     }
 
@@ -122,6 +143,16 @@ pub(super) struct Heap {
 
 impl Stored {
     pub(in super::super) const SPILL_HEADER: usize = bytes::<Vec<Row>>() + 2 * bytes::<Id>();
+
+    // Retention prices each row store at a power of two. Charge
+    // the live budget only for capacity actually requested.
+    pub(in super::super) fn row_padding(&self) -> u64 {
+        if PARTIAL < FIRST && self.h.rows.limit as usize == PARTIAL {
+            (FIRST.saturating_sub(PARTIAL) * bytes::<Row>()) as u64
+        } else {
+            0
+        }
+    }
 
     // Leave room for the largest single growth while deciding on retention.
     // The actual growth remains independently charged by Directory / map_put.
@@ -870,6 +901,28 @@ mod tests {
         assert_eq!(stored.replacement(), 8192 * 32);
         stored.h.edges.resize(65537, 0);
         assert_eq!(stored.replacement(), 131072 * 4);
+    }
+
+    #[test]
+    fn prefix_growth_preserves_the_retention_weight_and_copy_bound() {
+        let mut graph = Stored::default();
+        let mut capacity = 0;
+        let mut copied = 0;
+        while capacity < FIRST {
+            let next = prefix_capacity(capacity);
+            assert!(capacity < next && next <= FIRST);
+            if capacity == HALF {
+                assert_eq!(next, PARTIAL.min(FIRST));
+            }
+            copied += capacity;
+            assert!(copied < 2 * next);
+            graph.h.rows.limit = next as Id;
+            let actual = (next * bytes::<Row>()) as u64;
+            let weight = (logical(capacity + 1) * bytes::<Row>()) as u64;
+            assert_eq!(actual + graph.row_padding(), weight);
+            capacity = next;
+        }
+        assert_eq!(graph.row_padding(), 0);
     }
 
     #[test]

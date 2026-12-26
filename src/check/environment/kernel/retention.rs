@@ -509,6 +509,7 @@ impl GraphRetention {
                 0
             })
             .saturating_add(inference_padding(k.infer_cache.len()))
+            .saturating_add(k.dag_graph.row_padding())
             .saturating_add(replacement)
             .saturating_add(level_bytes)
             // Exclude the spill directory header from the policy weight.
