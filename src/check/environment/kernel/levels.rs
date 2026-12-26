@@ -33,10 +33,96 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         self.canon_level(l)
     }
 
+    #[inline]
     fn subst_parametric(&mut self, l: LevelId, li: u32, kind: LevelKind) -> R<LevelId> {
         if let Some(&r) = cache_get!(LevelSubst, self.level_subst, &(l.slot(), li)) {
             return Ok(r);
         }
+        self.substitute_new(l, li, kind)
+    }
+
+    #[inline(never)]
+    fn substitute_new(&mut self, l: LevelId, li: u32, kind: LevelKind) -> R<LevelId> {
+        let r = if !matches!(kind, LevelKind::Param(_))
+            && let Some(value) = self.substitute_ready(l, li, kind)?
+        {
+            self.b.observe(crate::resource::Event::MachineSteps, 1);
+            value
+        } else {
+            self.subst_template(l, li, kind)?
+        };
+        cache_map_put!(
+            LevelSubst,
+            self.b,
+            &mut self.reserved,
+            &mut self.level_subst,
+            (l.slot(), li),
+            r,
+        )?;
+        Ok(r)
+    }
+
+    // Use raw child results from this exact instance. An uncached
+    // parameter can be resolved directly without publishing an entry.
+    // Never descend into another composite here. A miss still takes
+    // just one iterative DAG walk.
+    fn substitute_ready(&mut self, l: LevelId, li: u32, kind: LevelKind) -> R<Option<LevelId>> {
+        if self.subst_end > self.levels.len() || l.slot() as usize >= self.subst_end {
+            return Err(ResourceError::Invariant.into());
+        }
+        // One parent, at most two child reads and two probes.
+        self.b.charge_work(5)?;
+        let mut operand = |id: LevelId| -> R<Option<LevelId>> {
+            let node = self.levels.get(id, self.b)?;
+            if !node.has_param() {
+                return Ok(Some(id));
+            }
+            if let Some(&raw) = cache_get!(LevelSubst, self.level_subst, &(id.slot(), li)) {
+                return Ok(Some(raw));
+            }
+            if matches!(node.kind(), LevelKind::Param(_))
+                && self.linsts[li as usize].owner.arity() <= LEVEL_ARGS as u32
+            {
+                return self.subst_template(id, li, node.kind()).map(Some);
+            }
+            Ok(None)
+        };
+        let result = match kind {
+            LevelKind::Succ(a) => {
+                let Some(x) = operand(a)? else {
+                    return Ok(None);
+                };
+                if a == x {
+                    l
+                } else {
+                    self.levels.append(LevelKind::Succ(x), self.names, self.b)?
+                }
+            }
+            LevelKind::Max(a, b) | LevelKind::IMax(a, b) => {
+                let Some(x) = operand(a)? else {
+                    return Ok(None);
+                };
+                if a == b {
+                    return Ok(Some(if a == x { l } else { x }));
+                }
+                let Some(y) = operand(b)? else {
+                    return Ok(None);
+                };
+                if a == x && b == y {
+                    l
+                } else if matches!(kind, LevelKind::Max(..)) {
+                    self.levels
+                        .with_helpers(self.names, self.b, |h| h.max(x, y))?
+                } else {
+                    self.imax(x, y)?
+                }
+            }
+            _ => return Err(ResourceError::Invariant.into()),
+        };
+        Ok(Some(result))
+    }
+
+    fn subst_template(&mut self, l: LevelId, li: u32, kind: LevelKind) -> R<LevelId> {
         let inst = self.linsts[li as usize];
         let params: &[NameId] = match &inst.owner {
             InstanceOwner::Declared { ci, .. } => {
@@ -52,7 +138,9 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         let args =
             &self.linst_levels[inst.start as usize..(inst.start + inst.owner.arity()) as usize];
         let names = self.names;
-        let r = if params.len() <= 4
+        // Match the bounded instance buffer. Wider mappings keep
+        // the exact table to avoid an unbounded duplicate scan.
+        let r = if params.len() <= LEVEL_ARGS
             && let LevelKind::Param(name) = kind
         {
             // The source leaf is already decoded. Replacements can be newer
@@ -66,7 +154,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                 return Err(ResourceError::Invariant.into());
             }
             let target = names.summary(name, self.b)?.canonical;
-            let mut seen = [0; 4];
+            let mut seen = [0; LEVEL_ARGS];
             let mut result = None;
             for (i, (&formal, &actual)) in params.iter().zip(args).enumerate() {
                 let key = names.summary(formal, self.b)?.canonical;
@@ -85,14 +173,6 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             self.levels
                 .with_substitution(names, self.subst_end, params, args, self.b, |s| s.apply(l))?
         };
-        cache_map_put!(
-            LevelSubst,
-            self.b,
-            &mut self.reserved,
-            &mut self.level_subst,
-            (l.slot(), li),
-            r,
-        )?;
         Ok(r)
     }
     /// One representative per structurally equal level: the level store gives

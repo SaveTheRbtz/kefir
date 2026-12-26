@@ -301,6 +301,53 @@ fn named_beta_compiles_open_calls_without_authorizing_source_arguments() {
 }
 
 #[test]
+fn level_reuse_keeps_the_raw_parent_and_the_exact_instance() {
+    let mut case = Example::new();
+    let u = case.name("u");
+    let v = case.name("v");
+    let mut level = |kind| {
+        case.levels
+            .append(kind, &case.names, &mut case.budget)
+            .unwrap()
+    };
+    let zero = LevelId::ZERO;
+    let x = level(LevelKind::Param(u));
+    let y = level(LevelKind::Param(v));
+    let next = level(LevelKind::Succ(x));
+    let one = level(LevelKind::Succ(zero));
+    let join = level(LevelKind::Max(next, zero));
+    let same = level(LevelKind::IMax(x, x));
+    let dependent = level(LevelKind::IMax(next, y));
+    case.run_with(&[u, v], |d| {
+        let k = &mut d.k;
+        let owner = super::super::super::InstanceOwner::Pair([u, v]);
+        let mut instance = |a, b| k.intern_owned(owner, &[a, b]).unwrap();
+        let unchanged = instance(x, y);
+        let low = instance(zero, zero);
+        let high = instance(zero, one);
+        let swap = instance(y, x);
+        // Apply the mapping simultaneously. Resolving a parameter
+        // inside a fresh parent must not publish it independently.
+        assert_eq!(k.subst_level(same, swap).unwrap(), y);
+        assert!(!k.level_subst.contains_key(&(x.slot(), swap)));
+        // With no completed operands, a single iterative walk suffices.
+        assert_eq!(k.subst_level(dependent, low).unwrap(), zero);
+        assert_eq!(k.subst_level(x, unchanged).unwrap(), x);
+        assert_eq!(k.subst_level(same, unchanged).unwrap(), same);
+        assert_eq!(k.subst_level(next, unchanged).unwrap(), next);
+        assert_eq!(k.subst_level(join, unchanged).unwrap(), join);
+        assert_eq!(k.subst_level(x, high).unwrap(), zero);
+        assert_eq!(k.subst_level(same, high).unwrap(), zero);
+        let raw = k.subst_level(next, high).unwrap();
+        assert_ne!(raw, one);
+        assert_eq!(k.subst_level(join, high).unwrap(), raw);
+        assert_eq!(k.subst_level(y, high).unwrap(), one);
+        assert_eq!(k.subst_level(dependent, high).unwrap(), raw);
+        assert_eq!(k.subst_level(dependent, low).unwrap(), zero);
+    });
+}
+
+#[test]
 fn named_delta_owns_closed_operands_per_universe_instance() {
     let mut case = Example::new();
     let n = NameId::ANONYMOUS;
