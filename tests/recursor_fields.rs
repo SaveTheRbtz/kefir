@@ -44,6 +44,22 @@ fn generated_rules_preserve_the_minor_fields_and_extra_arguments() {
 }
 
 #[test]
+fn a_later_nullary_rule_must_still_select_its_own_minor() {
+    // Switch.high takes the motive and both minors. In its final
+    // lambda, #0 is high and #1 is low. Alter only this second rule.
+    for (field, wrong) in [("body", 4u32), ("type", 1)] {
+        let bad = replace(INPUT, |row| {
+            if row["ie"] != 14 {
+                return false;
+            }
+            row["lam"][field] = wrong.into();
+            true
+        });
+        assert_eq!(outcome(&bad), Outcome::Reject);
+    }
+}
+
+#[test]
 fn exported_rule_still_has_to_match_the_generated_field_order() {
     let bad = replace(INPUT, |row| {
         if row["ie"].as_u64() != Some(87) {

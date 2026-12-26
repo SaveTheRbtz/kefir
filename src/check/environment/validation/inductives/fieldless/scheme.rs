@@ -6,6 +6,7 @@ use crate::check::environment::nullary::RuleInputs;
 use crate::syntax::expressions::binding::{Abstraction, Binding};
 use crate::syntax::levels::{LevelId, LevelZero};
 use crate::syntax::local_context::{CheckedTy, FreeId};
+mod minor;
 mod opened_telescope;
 mod templates;
 pub(super) use templates::{ConstructorInput, FamilyInput, Templates};

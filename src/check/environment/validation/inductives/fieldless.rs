@@ -940,8 +940,22 @@ impl State {
                         work.budget,
                     )?;
                     let scope = scope(Some(phase), rec_parameters);
+                    // recursor.ty has just matched the checked, generated
+                    // type. A nonrecursive minor also determines its rule.
+                    let mut checked = 0;
+                    for (i, rule) in rules.iter_mut().enumerate() {
+                        let Some(inputs) = s.minor_rule(work, recursor.ty, rule.rhs, i)? else {
+                            break;
+                        };
+                        work.check_root_scope(rec_parameters, &[rule.rhs])?;
+                        rule.inputs = Some(inputs);
+                        checked += 1;
+                    }
+                    if checked == rules.len() {
+                        return Ok(());
+                    }
                     s.with_rule_bodies(work, |work, batch| {
-                        for (i, rule) in rules.iter_mut().enumerate() {
+                        for (i, rule) in rules.iter_mut().enumerate().skip(checked) {
                             let (rhs, inputs) = batch.rhs(work, recursor.name, i)?;
                             work.check_root_scope(rec_parameters, &[rhs])?;
                             batch.recheck(work, rhs, i, scope, &self.environment)?;
