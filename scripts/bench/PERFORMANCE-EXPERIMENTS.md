@@ -1,7 +1,7 @@
 # Forty ways to remove work from a fresh proof check
 
 **All 40 directions now have measurements for at least one implementation.**
-We kept three changes from this round. The [full-suite comparisons](PERFORMANCE-TARGET.md)
+We kept three changes from the initial review. The [full-suite comparisons](PERFORMANCE-TARGET.md)
 estimate a saving of **25.8268 ± 0.0126 billion instructions** across all
 278 exports. With other work running on the host, all three elapsed-time
 intervals included zero.
@@ -15,6 +15,10 @@ intervals included zero.
 * **Expensive rejections.** Giving the ordinary checker a turn saved
   most on three invalid proofs. Doing so too early made other checks
   repeat work.
+
+[The follow-up](#can-we-avoid-rebuilding-constants) separated reader work
+from evaluator lookups. We kept the ordered summary pass and reused the
+existing graph index. The table below classifies the original proposals.
 
 The most important unresolved question for the ten-second target is
 how to remove work from large libraries. On Mathlib, the [parallel reader](#can-a-second-core-build-the-input)
@@ -62,7 +66,7 @@ their savings would double-count work.
 | O3 | Bound worker array growth | [Keep small graphs contiguous](evidence/binders-arena.csv) and segment the suffix in `9adb0a0`. The earlier retirement rule stays fixed. |
 | O4 | Resume dependent record typing | [Resume from the last field](evidence/evaluator-fields.csv) in `62c8215`. The subject and verification mode must still match. |
 | O5 | Preserve expensive graph state | [Selective eviction](#what-survives-a-reset) keeps the structural store and drops or filters its reconstruction index. It cannot rescue a graph whose structural store alone exceeds the quota. |
-| O6 | Fuse universe summaries into admission | [Dense application trial](evidence/evaluator-pilots.csv) added 0.4271% [0.4269%, 0.4273%] on Std. A separate prepaid column did better. |
+| O6 | Fuse universe summaries into admission | [Dense application trial](evidence/evaluator-pilots.csv) added 0.4271% [0.4269%, 0.4273%] on Std. The [ordered pass](#can-we-avoid-rebuilding-constants) keeps the column separate and processes runs of inline expressions. |
 | O7 | Share open subterms across signature pieces | [Normalized call counts](evidence/evaluator-counts.csv) and [register trial](evidence/evaluator-pilots.csv). Remembering earlier calls added 0.2161% [0.2159%, 0.2162%] on Std. |
 | O8 | Store just the captured bindings | [Selected arguments](evidence/bindings-blocks.csv) shipped in `83add0d`. Private shared chains saved more instructions but increased 11 managed peaks. |
 | O9 | Compare selected fields immediately | [Projection handoff](#which-terms-need-evaluation) gives conversion the two selected operands before forcing either. |
@@ -92,7 +96,7 @@ their savings would double-count work.
 | K8 | Classify a constant's result sort | [Classification](#which-terms-need-evaluation) covers exact arity and definite sorts. Universe-dependent results keep the original check. |
 | K9 | Retain syntax programs across graphs | [Relinking](evidence/signature-linking.csv) saved 142.23 ± 0.19 million instructions on CSLib and added 7.56 ± 0.40 million on Std. The balance depends on the workload. |
 | K10 | Remember successful intermediate heads | [Last uncached head](evidence/expect-blocks.csv) shipped in `818f6ee`. |
-| K11 | Substitute into a verified beta result | [Result experiment](#which-terms-need-evaluation) tests exact variables and flat results. Discarded arguments must still pass checking. |
+| K11 | Substitute into a verified beta result | [Result experiment](#which-terms-need-evaluation) tests exact variables and flat results. Discarded arguments must still pass checking. [Direct checking trials](#what-else-could-remove-the-same-work) vary construction and sharing. |
 | K12 | Reserve capacity before paired repairs | [Two-job admission](#what-can-run-concurrently) includes the case where only one fits. |
 | K13 | Reduce batch sizes as the queue drains | [Geometric suffixes](#what-can-run-concurrently) use the same two owners as O15. |
 | K14 | Recover wide masks only on overflow | [Mask experiment](#which-bytes-matter) compares building the mask with consuming it on the same binders. |
@@ -102,6 +106,195 @@ their savings would double-count work.
 | K18 | Eliminate intermediate recursive tuples | [Projection before tuple construction](#which-terms-need-evaluation) tests the ordinary and graph evaluators independently. |
 | K19 | Yield inside a long reduction | [Bounded head reduction](#how-soon-should-a-comparison-switch-sides) gives the opposite side a chance, then permits unrestricted retry. The [serial replay experiment](#when-should-a-second-evaluator-yield) applies this principle between checkers. |
 | K20 | Advise selected large mappings | [Translation experiment](#which-bytes-matter) measures backing and page walks and targets Linux's direct mapping path. |
+
+## Can we avoid rebuilding constants?
+
+The reader records which universe parameters occur in a piece of syntax. The evaluator substitutes particular levels for them. We
+changed each separately and checked the combination.
+
+**The reader can propagate most summaries from two earlier rows.**
+An application uses its function and argument. An inline binder uses
+its domain and body. Both can join the corresponding masks directly.
+An expression without parameters needs a zero mask. We reserve space
+and charge the whole range before filling it in order. The general
+decoder still handles external operands, levels and unusual rows.
+On error only the completed prefix remains visible.
+
+**The evaluator can reuse an existing constant.** We compared a new
+per-worker table with the graph's existing index. The direct table
+holds 16,384 entries of 16 bytes once the worker has a context table
+of at least that size. Both implementations require an exact match.
+The [retention control](#what-does-an-evaluator-miss-actually-cost)
+explains why the extra table changes costs beyond the lookup itself.
+
+### Did the optimized builds agree with the small experiments?
+
+| Change | All 278 (billion instructions) | Mathlib (billion instructions) | Elapsed (s) | Peak RSS (GiB) |
+|---|---:|---:|---:|---:|
+| [Extra table alone](evidence/calls218-blocks.csv) | −0.3843 ± 0.0026 | −0.3287 ± 0.0043 | +1.45 ± 3.57 | +0.201 ± 0.826 |
+| [Ordered summaries vs. table alone](evidence/calls218-blocks.csv) | −2.5570 ± 0.0033 | −1.2275 ± 0.0013 | −1.33 ± 6.58 | −0.084 ± 1.037 |
+| [Add operand loop to both](evidence/operands220-blocks.csv) | +9.3124 ± 0.0020 | +5.7650 ± 0.0020 | −1.09 ± 7.18 | +0.079 ± 0.071 |
+| [Ordered summaries alone](evidence/variants221-blocks.csv) | −2.3281 ± 0.0023 | −1.0673 ± 0.0023 | −1.20 ± 8.97 | +0.010 ± 0.710 |
+| [Add inline table to ordered summaries](evidence/variants221-blocks.csv) | −3.1743 ± 0.0015 | −2.1548 ± 0.0014 | +2.82 ± 9.23 | +0.183 ± 0.594 |
+| [Use graph index with ordered summaries](evidence/variants221-blocks.csv) | −1.5538 ± 0.0021 | −1.0372 ± 0.0013 | −0.10 ± 8.07 | +0.152 ± 0.683 |
+
+Each row gives a mean paired change ± 95% Student interval. The first
+two rows share three rotations (ABC, BCA, CAB). The third uses four
+pairs (AB, BA, BA, AB). The final three share four rotations (ABDC,
+BCAD, CDBA, DACB). All use native O3, fat LTO, tuned mimalloc and
+separate synthetic PGO training for each image. Every run checked
+all [278 fresh exports](evidence/forty-inputs.csv) with eight logical
+CPUs and matched 162 accepts and 116 rejects. Each interval concerns
+one comparison between fixed binaries. It excludes training variance
+and does not correct for selecting among several experiments.
+
+| Study | A | B | C | D |
+|---|---|---|---|---|
+| [First three rotations](evidence/calls218-exports.csv) | `4d32962` | Extra table | Table and ordered summaries | |
+| [Operand loop](evidence/operands220-exports.csv) | Previous C | A with new loop | | |
+| [Final four rotations](evidence/variants221-exports.csv) | `4d32962` | Ordered summaries | B and extra table, forced inline | B and existing index |
+
+The direct table increased [43 managed peaks](evidence/calls218-charges.csv),
+including Mathlib by 8.59 MiB. It saved just 138.87 ± 1.24 million
+instructions on CSLib, against 2,866.481 ± 2.180 million in the pilot.
+On [standalone Std](evidence/calls218-std.csv), one early measurement
+overlapped binary inspection. A [fresh repeat](evidence/calls218-std-repeat.csv)
+of all three rotations gave +17.18 ± 0.06 million for the table
+and −125.82 ± 0.14 million for the summaries with that table.
+
+The operand loop added 283.57 ± 0.10 million instructions on
+[optimized Std](evidence/operands220-std.csv). The full run added
+5.7650 ± 0.0020 billion on Mathlib alone. We discarded that version.
+
+We kept the ordered pass and the existing graph index. Together they
+preserved the work and managed peaks of every control. Forcing the
+extra table lookup inline eliminated a call in one specialization.
+That variant saved an additional 1.6205 ± 0.0025 billion
+instructions over the graph index. Its elapsed difference was
++2.92 ± 11.16 seconds. The extra table changed retention decisions
+and increased the same 43 peaks. We chose the smaller implementation
+with unchanged memory accounting.
+
+### What does an evaluator miss actually cost?
+
+We followed the [preceding memory profile](evidence/replay210-pebs.csv)
+with a [retired instruction profile](evidence/calls218-profile.csv) on
+the same Mathlib export and the same optimized binary. The first worker
+sample splits 40,984 samples before launch from 256,911 after it.
+The two specializations of `eval_new` and their inlined callees accounted
+for 73,947 of the later samples. Sampling used `instructions:upp` with
+period 1,538,011. One recording locates work. It cannot give an
+elapsed-time interval or assign stall cycles to a source line.
+
+An evaluation request can miss in the syntax table, recover in an exact
+table, or build a value. Even when it builds a value, interning may find
+an existing graph row. [Two independent observers](evidence/calls218-census.csv)
+counted constant requests by checked templates with nonzero universe
+substitution IDs. These include identity mappings. Both reproduced each
+control verdict, work charge and peak managed capacity.
+
+| Export | Reads | Direct misses | Interning attempts | Existing rows | Existing with 1–2 levels |
+|---|---:|---:|---:|---:|---:|
+| Std | 1,422,498 | 206,618 | 205,863 | 173,201 | 155,519 |
+| CSLib | 27,054,930 | 12,262,745 | 12,137,420 | 9,823,111 | 8,614,743 |
+| Mathlib | 103,761,099 | 37,103,105 | 36,478,346 | 29,560,307 | 24,395,302 |
+
+For example, two calls can disagree about a third universe while
+invoking the same two-universe constant. The graph can look up that
+constant by its declaration and the two canonical actual levels before
+building either a substitution record or a graph node. The caller still
+needs a visible declaration, the right arity, a valid substitution and
+every typing judgment. An ordered pair may include zero. Swapping the
+arguments can change the answer.
+
+**Which part paid?** These [CSLib screens](evidence/calls218-pilots.csv)
+are differences from the same starting source with O2, native code,
+16 codegen units and no LTO. Each comparison used two blocks in
+opposite order. Intervals are paired 95% Student intervals in millions
+of user instructions for these binaries. They exclude variation across
+rebuilds. Use the [release measurements](PERFORMANCE-TARGET.md)
+to decide what to ship.
+
+| Mechanism | Change (million instructions) | Change in managed peak (MiB) |
+|---|---:|---:|
+| Unroll one and two levels, keep both interning steps | −164.345 ± 6.000 | 0 |
+| Look up finished constants for nonzero substitutions | −2,432.916 ± 3.331 | +0.008 |
+| Include original occurrences and zero substitutions | −2,866.481 ± 2.180 | +0.008 |
+| Use the graph index for nonzero substitutions | −1,625.600 ± 2.339 | 0 |
+| Use the graph index for all short instances | −1,992.548 ± 3.692 | 0 |
+| Remember parameter slots after decoding each level | +20.474 ± 1.074 | +3.05 |
+| Try those slots before decoding | −319.469 ± 1.673 | +3.05 |
+| Also omit the equivalent general map entry | −533.594 ± 0.419 | +3.42 |
+
+The [separate counter build](evidence/calls218-cache.csv) probed
+only after the directory existed. It included all eligible origins,
+unlike the first two observers. Hits were 207,243 / 350,425 on Std,
+7,870,406 / 12,531,941 on CSLib and 22,626,861 / 34,401,639 on
+Mathlib. The valid and invalid single- and two-universe controls all
+had over 6,000 hits apiece. Their three-universe twins made zero probes.
+All three incorrect final arguments were rejected.
+
+**Why did a 256 KiB table per worker sometimes cost more than 2 MiB?**
+We recorded each graph above its retention quota and each final
+refusal. Then we repeated the run, omitting the table from the quota
+comparison alone. The allocation, initialization work and all ordinary
+budget checks still applied. The [control](evidence/calls218-policy.csv)
+reproduced all 172 Mathlib decisions and all 32 CSLib decisions,
+including the excess in bytes. Managed capacity increased by
+2,097,344 bytes in each case. Only initialization added work.
+
+With the new weights, the *number* of refusals stayed the same.
+Their positions changed at 20 of 37 Mathlib refusals and two of eight
+CSLib refusals. Compared with the frozen decisions, the checker
+charged an extra 5,128,846 and 35,132 work units, respectively.
+The peak increased by 9,007,413 bytes over baseline on Mathlib and
+8,384 bytes on CSLib. These are deterministic accounting values.
+A hit rate alone cannot predict total cost. The existing graph index
+offers another control. It can compare the declaration, the formal
+parameters and all substituted levels in order without a second table.
+
+### What else could remove the same work?
+
+The following comparisons use the same [pilot ledger](evidence/calls218-pilots.csv).
+Every ± is a two-sided 95% Student interval on differences within blocks.
+Each small result needs a full release check before being treated as a
+suite improvement.
+
+* **O6, ordered universe summaries.** An initialized, bounds-checked
+  output slice saved 101.744 ± 0.176 million Std instructions. Writing
+  directly into spare capacity saved 105.535 ± 0.099 million in the
+  same three rotations. Both had identical checker charges. The safe
+  slice keeps ordered dependencies and restores the completed prefix
+  on error. The earlier trial of producing summaries during input
+  admission increased Std instructions.
+* **K3, reading standalone constants.** Three rotations on Std saved
+  28.706 ± 0.161 million instructions when the specialized scanner
+  retained scratch copies and 43.328 ± 0.210 million with direct
+  publication. The scanner still adds another path for input errors.
+  Storing an extra flag on application rows to avoid reading a constant
+  head added 226.878 ± 0.348 million, including flag construction.
+* **K11, checking operands without constructing them.** Compiling
+  omitted positions helped a generated tree of 1,024 dependent calls.
+  On Std the compiled path added 222.270 ± 0.133 million instructions
+  against the same binary in control mode, even though the managed
+  peak fell 5.25 MiB. Four rotations included a lambda variant and
+  invalid arguments in discarded positions.
+* **Joint lambda checking.** In three Std rotations, checking each
+  nested lambda directly against the corresponding Pi saved
+  153.865 ± 0.347 million instructions. Limiting this to the first
+  eligible walk saved 62.683 ± 0.226 million. At depth and fan-out
+  128 with shared tails, the two variants added 9.034 ± 0.001 and
+  0.090 ± 0.001 million respectively over four rotations. With
+  independent tails, the guarded path saved 11.747 ± 0.001 million.
+  Sharing changes the direction of the effect.
+* **Application operands.** Four Std rotations saved 344.158 ± 0.077
+  million instructions by hoisting the source bounds, 80.229 ± 0.086 million
+  by separating closed operands and 468.893 ± 0.148 million together.
+  The optimized build reversed the sign. Across both specializations
+  of `eval_new`, the [static call count](evidence/calls218-code.csv) for `read` fell from 13
+  to 11 in the pilot. It stayed at 10 in both release builds. This
+  demonstrates different code generation. It does not identify
+  the additional dynamic work.
 
 ## Can a second core build the input?
 

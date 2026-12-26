@@ -1,7 +1,77 @@
 # What would get Intel Arena under ten seconds?
 
+**The Intel run averaged 76.47 ± 9.05 seconds for 278 fresh exports.**
+The [reader and evaluator changes](PERFORMANCE-EXPERIMENTS.md#can-we-avoid-rebuilding-constants)
+together saved **3.8819 ± 0.0043 billion user instructions**.
+The elapsed change was −1.30 ± 7.27 seconds. Host contention leaves
+the timing effect uncertain. All 278 work charges and managed peaks
+matched the control.
+
+| [Full suite](evidence/variants221-blocks.csv) | `4d32962` | `0f5bf5f` | Paired change |
+|---|---:|---:|---:|
+| User instructions (billions) | 919.2281 ± 0.0020 | 915.3462 ± 0.0026 | −3.8819 ± 0.0043 |
+| Elapsed (s) | 77.77 ± 5.54 | 76.47 ± 9.05 | −1.30 ± 7.27 |
+| Child CPU (s) | 542.31 ± 6.73 | 534.14 ± 17.50 | −8.17 ± 19.17 |
+| User cycles (billions) | 1104.72 ± 20.70 | 1107.67 ± 14.38 | +2.95 ± 9.24 |
+| Peak RSS (GiB) | 5.520 ± 0.404 | 5.682 ± 0.455 | +0.162 ± 0.706 |
+| Median RSS (GiB) | 3.647 ± 0.063 | 3.682 ± 0.045 | +0.034 ± 0.101 |
+| Mathlib instructions (billions) | 458.1860 ± 0.0019 | 456.0815 ± 0.0022 | −2.1045 ± 0.0034 |
+| CSLib instructions (billions) | 152.9214 ± 0.0003 | 152.1026 ± 0.0006 | −0.8189 ± 0.0007 |
+| Arena Euler instructions (billions) | 87.7534 ± 0.0003 | 87.3047 ± 0.0002 | −0.4487 ± 0.0004 |
+| Other host work (CPU-s) | 50.7 ± 42.4 | 51.4 ± 55.4 | +0.7 ± 40.5 |
+
+We compared the same native O3, synthetic PGO, fat LTO and tuned
+mimalloc configuration across four balanced blocks on eight logical
+CPUs. The intervals are two-sided 95% Student intervals on means
+or on paired differences. All runs matched 162 accepts and 116 rejects.
+RSS covers concurrent checker processes. We repeated an interrupted
+block in full. Its unpaired first run (81.04 seconds,
+915.3471 billion instructions) is outside these intervals.
+
+* `313892e` propagates universe summaries through runs of inline rows.
+  It saved 2.3281 ± 0.0023 billion instructions across Arena.
+* `0f5bf5f` probes the graph directly with the declaration and one or
+  two substituted universe levels. It saved another
+  1.5538 ± 0.0021 billion. [Standalone Std](evidence/variants221-std.csv)
+  changed by +6.25 ± 0.14 million on that step.
+* Mathlib used 76.0136 ± 0.0004 [virtual seconds](README.md#arena-virtual-time-and-elapsed-time)
+  on the pinned export. The [remaining 275 exports](evidence/variants221-exports.csv)
+  after excluding Mathlib, CSLib and Arena Euler still needed
+  219.8574 ± 0.0007 billion instructions. At the measured instruction rate,
+  ten seconds at full utilization would allow 137.14 ± 4.52 billion for
+  the entire suite. That implies a reduction of 85.02 ± 0.49% if the
+  rate stays fixed.
+
+## Where did the worker time go?
+
+Mathlib finished last in all four measured runs of this build and in the
+[separate scheduler trace](evidence/variants221-finish.csv). The
+[Proofiler recording](evidence/variants221-trace.csv) shows its reader spent
+29.71 seconds running and 9.65 ready before launching eight workers.
+They used 31.24–33.22 CPU-seconds each. The busiest exceeded their
+mean by 0.82 CPU-seconds. Across the suite, physical cores supplied
+128.49–150.82 checker CPU-seconds each.
+
+The recording separates a shortage of runnable work (35.62 CPU-seconds)
+from capacity left unused with runnable work (84.74 CPU-seconds). The
+host had 103.53 CPU-seconds of other activity. The
+[extra table](evidence/calls218-trace.csv) and [operand loop](evidence/operands220-trace.csv)
+recordings each had less than five CPU-seconds of the latter gap.
+These are individual observations under different loads.
+
+The [instruction profile](evidence/variants221-profile.csv) of a separate
+Mathlib run counted 40,201 samples before the first worker and
+256,321 after. Of the latter, 70,000 were in `eval_new`, including
+inlined code. The full suite also had [2,893 of 9,786 sampled L3 misses](evidence/variants221-pebs.csv)
+there. Its [two most frequent sampled instructions](evidence/variants221-instructions.csv)
+are at or near comparisons with a 16-byte stride. This points to context
+lookups as a candidate for removing whole evaluations. Sample frequency
+alone cannot establish how many cycles they cost.
+
+## Earlier training, binder and theorem replay measurements
+
 **Three changes saved an estimated 25.8268 ± 0.0126 billion user instructions**
-across 278 fresh checks. The latest build (`4d32962`) took
+across 278 fresh checks. The last build in that series (`4d32962`) took
 **70.81 ± 2.10 seconds** on eight Intel logical CPUs.
 The paired measurements leave the elapsed effect uncertain.
 [The review of all 40 proposals](PERFORMANCE-EXPERIMENTS.md) describes
@@ -28,11 +98,11 @@ instructions. This leaves the dominant library on the critical path.
 
 ## How far is ten seconds?
 
-At full utilization eight logical CPUs supply 80 CPU-seconds. At the latest
+At full utilization eight logical CPUs supply 80 CPU-seconds. At that build’s
 observed instruction rate this would cover 139.35 ± 2.77 billion instructions.
 Reaching the target at that rate requires removing 84.84 ± 0.30% of the work.
 A change in memory access, clock speed or instruction mix can change the
-rate. Mathlib finished last in all four runs of the latest image.
+rate. Mathlib finished last in all four runs of that image.
 
 | [Last four pairs](evidence/replay210-blocks.csv) | `cf64a0e` | `4d32962` | Paired change |
 |---|---:|---:|---:|
@@ -58,12 +128,12 @@ index tests are marked 0.1.0. Arena permits either outcome for 30 exports.
 We grouped all 278 by the verdict the checker actually returned. Each verdict
 agreed across all 24 runs. The changes use the same three comparisons
 and interval method as above. All quantities are billions of user
-instructions. The latest column uses only the last four candidate runs.
+instructions. The final column uses only the last four candidate runs.
 The [training](evidence/retrained-exports.csv), [mask](evidence/localmask-exports.csv)
 and [replay](evidence/replay210-exports.csv) totals can be regrouped by
 export using the same list.
 
-| Group | Exports | Latest | Combined change |
+| Group | Exports | Final | Combined change |
 |---|---:|---:|---:|
 | Mathlib, CSLib and Arena Euler | 3 | 698.860521 ± 0.002532 | −7.653142 ± 0.011208 |
 | Other accepts | 159 | 207.430723 ± 0.000591 | −3.284313 ± 0.003306 |

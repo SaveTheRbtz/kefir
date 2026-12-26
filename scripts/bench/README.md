@@ -90,7 +90,8 @@ Kefir leaves the virtual clock blank in that case.
 If two workers each retire 30 billion instructions in five seconds,
 the check takes five elapsed seconds and ten virtual seconds. We report
 both clocks for Mathlib and for the full suite. The suite includes all
-278 exports and its elapsed time determines the one-minute goal.
+278 exports. Its elapsed time determines progress toward the
+[ten-second Intel target](PERFORMANCE-TARGET.md).
 
 ```sh
 python3 scripts/bench/arena.py --checker target/pgo/kefir \
