@@ -5,11 +5,10 @@
 use super::*;
 
 impl<'w> Dag<'_, '_, 'w, '_> {
-    // The larger ID owns the first successful comparison. An application
-    // has one spare word, enough for a smaller ID and two premise bits.
-    // Class three is unused, so no encoded pair equals NONE. Use the
-    // owner's range for both lookup and insertion. An empty eligible
-    // slot then rules out *all* entries in the table for that owner.
+    // The larger ID owns the first successful comparison. Applications
+    // have a spare word. Bare binders can share the reduction word.
+    // Use the same owner limits here and in record_first. An eligible
+    // empty slot rules out all spilled pairs for that owner.
     #[inline]
     fn confirmed(&self, key: (Id, Id), class: usize) -> bool {
         if key.1 < (1 << 30)
@@ -18,6 +17,14 @@ impl<'w> Dag<'_, '_, 'w, '_> {
             let hit = first == (key.0 << 2 | class as u32);
             cache_event!(DagInlinePair, lookup(hit));
             if first == NONE || hit {
+                return hit;
+            }
+        }
+        if binder_owner(key.1, self.node(key.1)) {
+            let word = self.info(key.1).reduction;
+            let hit = word == (TYPED_BIT | key.0 << 2 | class as u32);
+            cache_event!(DagBinderPair, lookup(hit));
+            if hit || word == NONE || word == key.1 {
                 return hit;
             }
         }
@@ -607,7 +614,31 @@ fn dependent_congruence_transports_only_equal_prefixes() {
     let other = d.eval(different, 0, NONE).unwrap();
     d.infer(pi).unwrap();
     d.infer(other).unwrap();
+    let pair = (fun.min(pi), fun.max(pi));
+    let owner = pair.1;
+    assert_eq!(d.core(owner).unwrap(), owner);
+    let prior_ty = d.info(owner).ty();
     assert!(d.equal(fun, pi, Compared::Types).unwrap());
+    assert_eq!(d.info(owner).reduction, TYPED_BIT | (pair.0 << 2));
+    assert!(!d.h.equal_pairs[0].contains_key(&pair));
+    assert!(binder_owner((1 << 29) - 1, d.node(owner)));
+    assert!(!binder_owner(1 << 29, d.node(owner)));
+    assert!(!d.confirmed(pair, 2));
+    assert_eq!(d.core(owner).unwrap(), owner);
+    assert_eq!(d.delta(owner).unwrap(), None);
+    assert_eq!(d.whnf(owner).unwrap(), owner);
+    assert_eq!(d.info(owner).ty(), prior_ty);
+    // A second comparison premise must go into the spill map.
+    assert!(d.equal(pi, fun, Compared::Terms).unwrap());
+    assert!(d.h.equal_pairs[2].contains_key(&pair));
+    assert!(d.finish(Ok(()), 0).unwrap());
+    d.resume().unwrap();
+    for mode in [Compared::Types, Compared::Terms] {
+        d.k.limit_total(d.k.steps + 1);
+        assert!(d.equal(pi, fun, mode).unwrap());
+        d.k.restore_bounds(saved);
+    }
+    assert!(!d.confirmed(pair, 1));
     assert!(!d.equal(fun, other, Compared::Types).unwrap());
 
     // Under p : Prop, (fun q : Prop => p) differs from the identity.
@@ -629,10 +660,27 @@ fn dependent_congruence_transports_only_equal_prefixes() {
 
     let g = d.fresh(pi).unwrap();
     let h = d.fresh(pi).unwrap();
+    let alias = d.mk(Node::Ascribed(pi, g)).unwrap();
     let e = d.push(0, g).unwrap();
     let lam = d.eval(expanded, e, NONE).unwrap();
     d.check(lam, pi).unwrap();
     assert!(d.equal(g, lam, Compared::Terms).unwrap());
+    assert!(g < lam);
+    assert_eq!(d.info(lam).reduction, TYPED_BIT | (g << 2) | 2);
+    assert_eq!(d.delta(lam).unwrap(), None);
+    assert_eq!(d.whnf(lam).unwrap(), lam);
+    // A second smaller operand with the same premise must spill.
+    assert!(alias < lam);
+    assert!(d.equal(lam, alias, Compared::Terms).unwrap());
+    assert!(d.h.equal_pairs[2].contains_key(&(alias, lam)));
+    assert_eq!(d.info(lam).reduction, TYPED_BIT | (g << 2) | 2);
+    assert!(d.finish(Ok(()), 0).unwrap());
+    d.resume().unwrap();
+    for operand in [g, alias] {
+        d.k.limit_total(d.k.steps + 1);
+        assert!(d.equal(operand, lam, Compared::Terms).unwrap());
+        d.k.restore_bounds(saved);
+    }
     assert!(!d.equal(h, lam, Compared::Terms).unwrap());
     assert_eq!(d.k.depth, 0);
     let bytes = d.reserved;

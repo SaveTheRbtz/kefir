@@ -229,7 +229,7 @@ fn fingerprint<const N: usize>(keys: [u32; N]) -> u32 {
     (h ^ (h >> 16)) & !ENV
 }
 
-// Specialize the arities that fit in a single 64-bit register.
+// Fixed-width comparisons cover the entire span. Overlap is harmless.
 #[inline(always)]
 fn same_operands(a: &[Id], b: &[Id]) -> bool {
     if a.len() != b.len() {
@@ -244,6 +244,7 @@ fn same_operands(a: &[Id], b: &[Id]) -> bool {
         _ => a == b,
     }
 }
+
 #[cfg(test)]
 #[test]
 fn operand_equality_checks_the_middle_and_both_ends() {
@@ -342,11 +343,22 @@ impl Dag<'_, '_, '_, '_> {
     // while we compare. Preserve that equation and spill the next one.
     #[inline]
     pub(super) fn record_first(&mut self, hi: Id, receipt: u32) -> bool {
-        if let Node::App(_, _, first) = &mut self.h.rows[hi as usize].node
+        let row = &mut self.h.rows[hi as usize];
+        if let Node::App(_, _, first) = &mut row.node
             && (*first == NONE || *first == receipt)
         {
             *first = receipt;
             return true;
+        }
+        if binder_owner(hi, row.node) {
+            debug_assert!(receipt < TYPED_BIT && receipt & 3 != 3);
+            let word = &mut row.info.reduction;
+            debug_assert!(*word == hi || *word >= TYPED_BIT);
+            let tag = TYPED_BIT | receipt;
+            if *word == NONE || *word == hi || *word == tag {
+                *word = tag;
+                return true;
+            }
         }
         false
     }

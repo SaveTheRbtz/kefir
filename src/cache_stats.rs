@@ -51,6 +51,7 @@ caches! {
     DagAbsent => "independent_absent", Probes;
     DagFailureHint => "independent_failure_hint", Probes;
     DagInlinePair => "independent_inline_pairs", Probes;
+    DagBinderPair => "independent_binder_pairs", Probes;
     DagSpilledPair => "independent_other_pairs", Probes;
     DagSharedPrefix => "independent_joint_prefix", Probes;
     DagAdjacent => "adjacent_applications", Probes;

@@ -70,7 +70,7 @@ impl Dag<'_, '_, '_, '_> {
             if core == NONE {
                 break;
             }
-            let next = self.info(core).delta();
+            let next = self.cached_delta(core);
             if next == NONE {
                 break;
             }
@@ -85,7 +85,7 @@ impl Dag<'_, '_, '_, '_> {
     }
 
     pub(super) fn delta(&mut self, t: Id) -> R<Option<Id>> {
-        let old = self.info(t).delta();
+        let old = self.cached_delta(t);
         if old != NONE {
             return Ok(Some(old));
         }
@@ -735,7 +735,13 @@ fn nat_rec_preserves_function_valued_ih_and_extra_argument() {
 fn aliases_share_a_completed_whnf_without_overwriting_code() {
     with_empty(|d| {
         let ty = d.mk(Node::Sort(LevelId::ZERO)).unwrap();
-        let aliases = (0..64).map(|_| d.fresh(ty).unwrap()).collect::<Vec<_>>();
+        // Only applications and constants can own a delta link.
+        let aliases = (0..64)
+            .map(|_| {
+                let head = d.fresh(ty).unwrap();
+                d.apps(head, &[ty]).unwrap()
+            })
+            .collect::<Vec<_>>();
         let mut next = ty;
         for &id in aliases.iter().rev() {
             d.info_mut(id).reduction = TYPED_BIT | next;
@@ -799,10 +805,11 @@ fn intermediate_cores_are_published_only_after_success() {
 
         // A preexisting delta has a different interpretation than a core.
         // Visiting it through another wrapper must not replace that link.
-        let old = d.fresh(ty).unwrap();
+        let head = d.fresh(ty).unwrap();
+        let old = d.apps(head, &[ty]).unwrap();
         d.info_mut(old).reduction = TYPED_BIT | value;
         let wrapper = d.mk(Node::Ascribed(ty, old)).unwrap();
         assert_eq!(d.core(wrapper).unwrap(), old);
-        assert_eq!(d.info(old).delta(), value);
+        assert_eq!(d.cached_delta(old), value);
     })
 }

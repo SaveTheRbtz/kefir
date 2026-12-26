@@ -435,7 +435,7 @@ fn named_delta_owns_closed_operands_per_universe_instance() {
                 let g = d.fresh(ty).unwrap();
                 let call = d.apps(head, &[g]).unwrap();
                 d.check(call, sort).unwrap();
-                assert_eq!(d.info(call).delta(), NONE);
+                assert_eq!(d.cached_delta(call), NONE);
                 // Checking the argument can append an independent Pi program.
                 // Measure only the following delta and verify its owner.
                 let words = d.h.code.len();
@@ -509,7 +509,7 @@ fn interrupted_named_delta_never_publishes_partial_code() {
             assert_eq!(d.k.depth, 0);
             assert!(d.h.code.is_empty());
             assert_eq!(d.info(h).whnf, NONE);
-            assert_eq!(d.info(call).delta(), NONE);
+            assert_eq!(d.cached_delta(call), NONE);
             assert_eq!((d.reserved, d.k.reserved), owner);
             match result {
                 Err(KErr::Abort) => continue,
@@ -528,7 +528,7 @@ fn interrupted_named_delta_never_publishes_partial_code() {
         d.resume().unwrap();
         let result = d.delta(call).unwrap().unwrap();
         assert_eq!(result, d.apps(g, &[p]).unwrap());
-        assert_eq!(d.info(call).delta(), result);
+        assert_eq!(d.cached_delta(call), result);
         let tag = d.info(h).whnf;
         assert!(address(tag).is_some());
 
@@ -543,7 +543,7 @@ fn interrupted_named_delta_never_publishes_partial_code() {
         let stopped = d.delta(next);
         d.k.restore_bounds(saved);
         assert!(matches!(stopped, Err(KErr::Abort)));
-        assert_eq!(d.info(next).delta(), NONE);
+        assert_eq!(d.cached_delta(next), NONE);
         assert_eq!(d.info(h).whnf, tag);
         assert_eq!(d.k.depth, 0);
         assert!(d.finish(Ok(()), 0).unwrap());
@@ -551,7 +551,7 @@ fn interrupted_named_delta_never_publishes_partial_code() {
         let other = d.delta(next).unwrap().unwrap();
         assert_eq!(other, d.apps(g, &[q]).unwrap());
         assert_ne!(other, result);
-        assert_eq!(d.info(next).delta(), other);
+        assert_eq!(d.cached_delta(next), other);
         assert_eq!(d.h.code.len(), words);
         assert_eq!(d.info(h).whnf, tag);
     });

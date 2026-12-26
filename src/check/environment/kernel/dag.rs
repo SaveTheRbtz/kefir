@@ -116,7 +116,8 @@ impl Info {
         self.inferred = ty;
     }
 
-    // Only a previously confirmed self-core may store its delta.
+    // A high tag implies self-core, for both a cached unfolding
+    // and the first successful comparison of a bare binder.
     #[inline]
     fn core(self, id: Id) -> Id {
         if self.reduction == NONE || self.reduction < TYPED_BIT {
@@ -125,15 +126,34 @@ impl Info {
             id
         }
     }
+}
+
+// A bare binder is already in core form and has no delta step.
+// Its reduction word can hold a smaller ID (29 bits), the comparison
+// premise (2 bits) and the self-core tag. Class 3 is never used, so
+// even the largest encodable receipt is distinct from NONE.
+#[inline(always)]
+fn binder_owner(id: Id, node: Node) -> bool {
+    id < (1 << 29) && matches!(node, Node::Lam(..) | Node::Pi(..) | Node::Fun(..))
+}
+
+impl Dag<'_, '_, '_, '_> {
+    // The node is part of the tag. Only this accessor can read the
+    // payload as an unfolding, including during alias-path compression.
     #[inline]
-    fn delta(self) -> Id {
-        if self.reduction != NONE && self.reduction >= TYPED_BIT {
-            self.reduction ^ TYPED_BIT
+    fn cached_delta(&self, id: Id) -> Id {
+        let word = self.info(id).reduction;
+        if word != NONE
+            && word >= TYPED_BIT
+            && matches!(self.node(id), Node::Const(..) | Node::App(..))
+        {
+            word ^ TYPED_BIT
         } else {
             NONE
         }
     }
 }
+
 // The arena identities, eigenvariable counter and payload charge are one
 // ownership unit. No borrowed context, lexical cursor or pending check survives.
 #[derive(Default)]
