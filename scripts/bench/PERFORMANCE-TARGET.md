@@ -1,5 +1,73 @@
 # What would get Intel Arena under ten seconds?
 
+## When does the full suite overturn the Std result?
+
+Keeping the variable IDs for an unchanged sequence of binders
+cost 20.665 ± 0.159 million instructions on Std.
+It saved 0.09620 ± 0.00138 billion on Mathlib,
+0.02764 ± 0.00011 billion on CSLib and
+0.03576 ± 0.00025 billion on Arena Euler.
+The other 275 exports together needed 0.06012 ± 0.00053 billion more.
+The [previous comparison](#which-constructor-checks-can-we-remove)
+found the same direction before changing universe calculations.
+
+A used the checker sources of `3f423d0`. B returned the right operand
+directly for three exact `imax` cases (`a80633c`). C added local
+variable reuse (`ee906f4`). D tested a longer-lived syntax view on B.
+
+| Paired change, Intel Linux | Billion instructions | Elapsed (s) | CPU (s) | Peak RSS (GiB) |
+|---|---:|---:|---:|---:|
+| Exact imax (B − A) | −1.1768 ± 0.0030 | −0.275 ± 1.018 | +2.801 ± 8.609 | +0.034 ± 0.274 |
+| Replay matching locals (C − B) | −0.0995 ± 0.0013 | −0.212 ± 1.792 | −3.051 ± 17.032 | +0.146 ± 0.128 |
+| Keep one syntax view (D − B) | +0.8384 ± 0.0025 | −0.347 ± 2.784 | −3.570 ± 17.100 | −0.005 ± 0.323 |
+| Both retained changes (C − A) | −1.2763 ± 0.0038 | −0.486 ± 2.711 | −0.250 ± 13.431 | +0.180 ± 0.374 |
+
+C raised the [simultaneous peak](evidence/spine280-peaks.csv) by
+149.69 ± 131.36 MiB relative to B. This sample sums current RSS
+at one instant. In pair one, B peaked with Mathlib, Con-Leche and
+Init running. C peaked with Mathlib, CSLib, Cedar and a magma test.
+For each of the six library processes tracked separately, the
+paired interval for its own sampled maximum included zero.
+The change in overlap and the per-process effects remain hard to
+separate. Managed peaks rose by at most 6,848 bytes on 45 exports.
+
+We checked why Mathlib alone charged 58,065 more work units under C.
+An O2 diagnostic retained C's storage charge but subtracted the new
+header and ID array from the graph retention estimate alone.
+[Seventy of 201 observations](evidence/spine280-retention.csv)
+above 512 MiB fell back inside the quota. We counted threshold crossings
+in the diagnostic. C can discard an index or a graph at this point,
+which may also change later decisions. The test recovered
+B's 20,422,533,050 units exactly while keeping C's 5,779,732,203
+managed bytes. Production includes the additional storage in both
+calculations.
+
+Holding a syntax view and its visibility boundary across an
+application walk saved 417.718 ± 0.135 million instructions in a [native O2
+Std screen](evidence/spine280-reader.csv) but cost 27.932 ± 0.202 million on the optimized
+build. The O2 screen used three rotations, with 3941 as the control
+and 4082 holding the view and boundary. It preceded the formation
+and universe changes, so the test cannot isolate the compiler effect.
+The four release arms have separate synthetic PGO profiles with native
+O3, fat LTO, automatic proof threads and tuned mimalloc.
+
+C used **846.4060 ± 0.0023 billion** instructions in
+**67.837 ± 0.539 s** and 498.230 ± 5.840 CPU-seconds.
+Its simultaneous peak was 5.912 ± 0.335 GiB, median
+3.769 ± 0.045 GiB. At that service cost even full use of all eight
+logical CPUs would take 62.28 ± 0.73 s. Mathlib finished last in all 16 runs.
+
+[Rotations](evidence/spine280-blocks.csv) ran ABDC, BCAD, CDBA and
+DACB at three foreground and five idle file slots. All 278 fresh
+checks matched the 162 accepts and 116 rejects at `0dd08822` on
+every run. [Per-export counts](evidence/spine280-exports.csv) sum
+to the full suite at 100% PMU coverage. Separate Std pairs ran
+AB, BA, BA, AB for each comparison. E refers to C without the imax
+change. Intervals are 95% Student half-widths for fixed binaries,
+paired by rotation for changes. Other host work included processing
+a previous trace in 1D and preparing an archive during 2C and 2A.
+The `other_s` column estimates CPU time consumed by other processes.
+
 ## Which constructor checks can we remove?
 
 Reusing the formation of a constructor's parameters and result
