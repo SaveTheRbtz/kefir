@@ -254,3 +254,51 @@ impl Scratch {
         Ok(result)
     }
 }
+
+#[test]
+fn changing_a_parameter_rechecks_its_dependent_domain() {
+    let mut budget = Budget::new();
+    let mut decoder = Decoder::new(&mut budget).unwrap();
+    let result = decoder.declaration_session(&mut budget, |work| {
+        let expression_end = work.expressions.len();
+        let level_end = work.levels.len();
+        let mut env = Environment::default();
+        let phase = env.begin_stage(expression_end, level_end, work.budget)?;
+        let scope = Scope {
+            parameters: &[],
+            before: phase.before(),
+            formation: Some(phase),
+            mode: Mode::Safe,
+            expression_end,
+            level_end,
+        };
+        with_scratch(work, |w, s| {
+            let prop = append(w, ExprKind::Sort(LevelId::ZERO))?;
+            let p = binder(w, prop, ReductionPath::start())?;
+            let q = binder(w, prop, ReductionPath::start())?;
+            let x = binder(w, p.expression, ReductionPath::start())?;
+            for b in [p, q, x] {
+                push(w, &mut s.binders, b)?;
+            }
+            // The shared telescope skips the family index Q.
+            s.parameters = 1;
+            s.indices = 1;
+            // fun (P : Prop) (_ : P) => P
+            let domains = [prop, append(w, ExprKind::Bound(0))?];
+            let rhs = close_by(w, p.expression, 2, |i| [p, x][i], true, &domains)?;
+            w.check_root_scope(&[], &[rhs])?;
+            let valid = application_binders(w, rhs, &[p, x])?;
+            let stale = application_binders(w, rhs, &[q, x])?;
+            let mut batch = RuleDomains::new(s, &domains);
+            assert!(check(w, rhs, valid, prop, scope, &env, &mut batch)?);
+            assert!(batch.verified);
+            // Both bodies check at Prop. Only reopening the second domain
+            // at Q reveals that x : P cannot be supplied as a proof of Q.
+            assert!(w.check_formation_rule(q.expression, prop, scope, &env)?);
+            assert!(!check(w, rhs, stale, prop, scope, &env, &mut batch)?);
+            assert!(check(w, rhs, valid, prop, scope, &env, &mut batch)?);
+            Ok(())
+        })
+    });
+    assert!(matches!(result, Ok(None)));
+}

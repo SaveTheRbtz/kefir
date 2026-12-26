@@ -612,3 +612,65 @@ impl GraphRetention {
 crate::resource::charged::charged! {
     Snapshot => 1816 + crate::resource::charged::bytes::<dag::Stored>(),
 }
+
+#[test]
+fn level_comparisons_expire_with_the_generated_rows() {
+    let mut b = Budget::new();
+    let names = Names::new(&mut b).unwrap();
+    let mut levels = Levels::new(&mut b).unwrap();
+    let zero = LevelId::ZERO;
+    let one = levels
+        .append(LevelKind::Succ(zero), &names, &mut b)
+        .unwrap();
+    let exprs = Expressions::default();
+    let env = Environment::default();
+    let scope = Scope {
+        formation: None,
+        parameters: &[],
+        before: env.len(),
+        mode: Mode::Safe,
+        expression_end: exprs.len(),
+        level_end: levels.len(),
+    };
+    let mut lane = Lane::default();
+    let mut keep = Retention::default();
+
+    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+    k.levels.start_graph().unwrap();
+    k.init().unwrap();
+    let generated = k
+        .levels
+        .append(LevelKind::Max(one, zero), k.names, k.b)
+        .unwrap();
+    assert!(k.level_eq(generated, one).unwrap());
+    assert!(!k.level_eq(generated, zero).unwrap());
+    keep.stores_for_attempt().0.capture(&mut k).unwrap();
+    drop(k);
+    levels.end_graph(&mut b).unwrap();
+    keep.publish();
+
+    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+    k.levels.start_graph().unwrap();
+    assert!(keep.stores_for_attempt().0.restore(&mut k).unwrap());
+    assert_eq!(k.level_eq.len(), 2);
+    assert!(k.level_eq(one, generated).unwrap());
+    assert!(!k.level_eq(zero, generated).unwrap());
+    keep.stores_for_attempt().0.capture(&mut k).unwrap();
+    drop(k);
+    levels.end_graph(&mut b).unwrap();
+    keep.publish();
+    keep.retire(&mut b).unwrap();
+
+    // The next graph owns the same numerical slot, now denoting zero.
+    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+    k.levels.start_graph().unwrap();
+    assert!(!keep.stores_for_attempt().0.restore(&mut k).unwrap());
+    k.init().unwrap();
+    let other = k
+        .levels
+        .append(LevelKind::Max(zero, zero), k.names, k.b)
+        .unwrap();
+    assert_eq!(generated, other);
+    assert!(!k.level_eq(one, other).unwrap());
+    assert!(k.level_eq(zero, other).unwrap());
+}

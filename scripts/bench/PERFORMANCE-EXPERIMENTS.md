@@ -54,6 +54,74 @@ New Intel measurements count retired user-mode instructions. Error bars are two-
 Capacity deltas without intervals were identical in every repetition.
 A minus sign means the candidate used less of the measured resource.
 
+## What can the next rule or declaration reuse?
+
+**Generated rules.** Several recursor rules start with the same
+parameters, motives and minor premises. We tried closing those domains
+once, then also reusing the check that opening them gives the actual
+local types. Reuse ends at the first different lambda domain, local or
+active type. Each constructor still has its own fields, body check and
+exported rule match. The [dependent-domain test](../../src/check/environment/validation/inductives/fieldless/scheme/opened_telescope.rs)
+caught a variant which resumed matching after a changed parameter.
+
+| Std, native O2 | Change in user instructions (millions) |
+|---|---:|
+| Close shared domains once (3902) | −105.985 ± 0.233 |
+| Also reuse the verified prefix (3901) | −262.098 ± 0.251 |
+| Keep the existing universe comparison table (3912) | −184.840 ± 0.123 |
+| Add one previous positive comparison to each level instance (3913) | −148.389 ± 0.178 |
+| Both universe changes (3914) | −187.352 ± 0.051 |
+
+The [pilots](evidence/rules273-pilots.csv) compare each row with 3880
+at `940b242`. Three rotating blocks tested the rule variants, four
+tested the universe variants. All intervals here use paired 95%
+Student half-widths for fixed images. We kept the existing table.
+Adding another four bytes to each instance saved little extra on Std.
+
+In four optimized pairs, 72 families of two, eight and 24 constructors
+saved 0.462 ± 0.002, 14.659 ± 0.003 and 150.297 ± 0.020 million
+instructions respectively (`rulespg272`). We checked the malformed
+final rule, the 64-local boundary, dependent fields and mutual
+recursors. Admission now charges temporary vectors before the first
+rule in a multi-constructor block. A tight storage budget can refuse
+earlier. On 64 small Arena inputs the first probe beyond the
+shared prefix cost one to four extra work units. A separate O2 test
+skipped that probe and restored the original charges on all 64.
+The release results include the probe.
+
+**Universe comparisons.** The [snapshot](../../src/check/environment/kernel/retention.rs)
+already owned the level rows, substitution table and normalization
+mode. Keeping the exact answers to completed comparisons adds 32
+bytes to the header and retains the charged table. A fresh graph can
+reuse numeric IDs, so the table must expire with the rows. The test
+reuses one ID for a new level and flips both answers.
+
+We checked 4,096 theorems with distinct heads. With two workers,
+comparing `max u v` with `max v u` repeatedly saved 54.666 ± 0.005
+million instructions.
+Using a fresh parameter each time saved 0.806 ± 0.004 million.
+Identical operands cost 0.090 ± 0.003 million extra.
+Only the repeated case reduced charged work, by 1,301,671 units.
+With one worker these small declarations did not reuse the graph.
+Repeating the comparison then cost 0.048 ± 0.007 million extra
+instructions. Dropping the second parameter from the last comparison
+still caused a rejection. These four-pair release controls compare
+3901 and 3941 (`universes273` and `universesdual273`).
+
+**What failed on Std?** At O2, deferring operands of typed applications
+(3891) saved 580.796 ± 0.149 million instructions over forcing the
+same suspensions immediately (3892). It still cost 2,127.989 ± 0.082
+million extra instructions and 155.72 MiB more managed capacity than
+3880. Comparing a forwarded argument before unfolding its definition
+added 67.130 ± 0.115 million for flat calls (3921) and 31.333 ± 0.109
+million when it also handled a prefix and extra arguments (3922).
+The latter saved 1.588 ± 0.014 million on 2,048 generated matches,
+but cost 0.622 ± 0.018 million on near misses. These used three
+rotations. Selecting a field directly from an unfolded constructor
+(3931) added 324.273 ± 0.091 million on Std and 69.808 ± 0.098 million
+on Arena Euler in four pairs. We left these prototypes out of the
+[full comparison](PERFORMANCE-TARGET.md#which-checks-can-survive-their-first-use).
+
 ## Which schema visits can we skip?
 
 Kefir compares generated declarations with the ones in the export.

@@ -1,5 +1,42 @@
 # What would get Intel Arena under ten seconds?
 
+## Which checks can survive their first use?
+
+Two changes saved **13.7435 ± 0.0051 billion user instructions**.
+A recursor batch shares the checks of its common outer binders
+(`cccd6ae`, −4.9438 ± 0.0015 billion). Each worker now keeps completed
+universe comparisons for as long as it keeps the corresponding level
+rows (`a196062`, another −8.7997 ± 0.0043 billion).
+
+| Intel Linux, eight logical CPUs | A · `940b242` | B · `cccd6ae` | C · `a196062` | Paired C − A |
+|---|---:|---:|---:|---:|
+| User instructions (billions) | 862.9823 ± 0.0021 | 858.0385 ± 0.0013 | 849.2388 ± 0.0031 | −13.7435 ± 0.0051 |
+| Elapsed (s) | 68.695 ± 1.445 | 67.857 ± 3.025 | 67.997 ± 3.000 | −0.698 ± 2.279 |
+| Child CPU (s) | 503.267 ± 4.929 | 501.069 ± 12.288 | 497.174 ± 5.041 | −6.094 ± 9.897 |
+| Peak RSS (GiB) | 5.718 ± 0.299 | 5.924 ± 0.425 | 5.731 ± 0.084 | +0.013 ± 0.294 |
+| Median RSS (GiB) | 3.750 ± 0.125 | 3.709 ± 0.150 | 3.724 ± 0.116 | −0.026 ± 0.051 |
+
+[Three rotations](evidence/rules273-blocks.csv) ran ABC, BCA and CAB.
+Each image used separate synthetic PGO training, fat LTO, native O3
+and tuned mimalloc. All nine runs checked the 278 Arena exports at
+`0dd08822` from fresh inputs through exit, with three foreground
+and five idle file slots. Each matched 162 accepts and 116 rejects
+with full user counter coverage. RSS sums concurrent processes at
+each sample. Intervals are 95% Student half-widths across runs of
+fixed images, pairing changes within a rotation. Elapsed time, CPU
+and RSS remain unresolved.
+
+[Per export](evidence/rules273-exports.csv), the combined savings
+were 7.1380 ± 0.0056 billion instructions on Mathlib and 2.9370 ±
+0.0003 billion on CSLib. The retained table changed managed peaks
+on 43 exports, ranging from −11.97 MiB on Mathlib to +1.74 MiB on
+CSLib. Mathlib finished last in all nine runs. Its team appeared
+32.87 ± 1.50 seconds into C. At the measured cost per unit of work,
+even perfect occupancy would require 62.15 ± 0.63 seconds for Arena.
+
+[Controls and unsuccessful alternatives](PERFORMANCE-EXPERIMENTS.md#what-can-the-next-rule-or-declaration-reuse)
+include separate four-pair tests on Std and generated workloads.
+
 ## What does a single schema traversal save?
 
 The [schema matcher](../../src/check/environment/validation/schema_match.rs)
