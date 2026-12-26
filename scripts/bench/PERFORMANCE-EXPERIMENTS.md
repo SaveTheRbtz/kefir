@@ -26,7 +26,10 @@ led to a simpler fingerprint for application lookups. We then
 [reused the formal parameters](#when-is-it-cheaper-to-keep-the-application)
 when resolving a constant. A [mixed-record experiment](#can-a-helper-prepare-the-next-page)
 then covered nearly all application rows. The improvement came from
-simplifying the stored row. The table below classifies the original proposals.
+simplifying the stored row. [Universe substitution](#can-a-universe-row-answer-its-own-offset-query)
+subsequently removed a scratch map, simplified maximum selection and
+reused completed child substitutions. The table below classifies the
+original proposals.
 
 The most important unresolved question for the ten-second target is
 how to remove work from large libraries. On Mathlib, the [first parallel reader](#can-a-second-core-build-the-input)
@@ -115,6 +118,182 @@ their savings would double-count work.
 | K18 | Eliminate intermediate recursive tuples | [Projection before tuple construction](#which-terms-need-evaluation) tests the ordinary and graph evaluators independently. |
 | K19 | Yield inside a long reduction | [Bounded head reduction](#how-soon-should-a-comparison-switch-sides) gives the opposite side a chance, then permits unrestricted retry. The [serial replay experiment](#when-should-a-second-evaluator-yield) applies this principle between checkers. |
 | K20 | Advise selected large mappings | [Translation experiment](#which-bytes-matter) measures backing and page walks and targets Linux's direct mapping path. |
+
+## Can a universe row answer its own offset query?
+
+A universe such as `succ (succ u)` has base `u` and offset two. On an
+immutable row, the first non-successor never changes. We used the free
+space in the existing 24-byte layout to store its ID, by packing three
+flags into the depth word. Each successor inherits its child's base.
+Subtracting the two depths cancels the entire structure below the chain,
+including the depth of a parameter's name. Compaction already traces
+the chain and now remaps this ID too.
+
+### Which part of substitution costs work?
+
+The [earlier Mathlib profile](evidence/headers243-profile.csv) pointed to
+`subst_parametric` and the helpers it calls. A [separate observer](evidence/bases246-requests.csv)
+counted 91,493,514 requests. Of 62,719,632 bare parameter requests,
+57,588,442 hit the existing substitution table. The 12,597,298 composite
+requests included 5,146,489 misses. A frequent operation need not be an
+expensive miss.
+
+These are [paired changes](evidence/bases246-comparisons.csv) in millions
+of retired user instructions on Std. Negative values favor the change.
+The O2 screens use three or four rotated blocks per comparison, with
+two-sided 95% Student intervals for fixed images. Compare each change
+to the same source (3600) in its own blocks. These are exploratory
+comparisons across many candidates.
+
+| Change | ID | Std (millions) |
+|---|---:|---:|
+| Separate hits from new substitutions and shortcut zero | 3631 | −21.08 ± 0.39 |
+| Share each child recursively | 3632 | −103.00 ± 0.09 |
+| Store canonical and raw answers together | 3634 | −11.91 ± 0.07 |
+| Inline the first eight entries in both scratch maps | 3636 | −0.01 ± 0.11 |
+| Skip trivial offsets and zero maxima | 3637 | −74.66 ± 0.06 |
+| Scan up to sixteen formals for a bare parameter | 3638 | −1.03 ± 0.09 |
+| Store the base and delete the offset map | 3639 | **−161.97 ± 0.05** |
+
+**The recursive prototype failed a scaling test.** It saved
+3.9222 ± 0.0018 billion instructions on CSLib in two reversed pairs.
+But replacing `u` with `succ^d 0` under `d` nested `max(_, 0)` nodes
+rebuilt offset state at every parent. Its excess work nearly quadrupled
+when the depth doubled. The [witnesses](evidence/bases246-depth.csv) give
+deterministic work charges for accepted and rejected inputs.
+
+| Depth | Original | Recursive | Stored base |
+|---:|---:|---:|---:|
+| 256 | 1,177,661 | 2,628,214 | 1,167,847 |
+| 512 | 1,229,961 | 7,033,917 | 1,216,525 |
+
+The stored base keeps the iterative substitution walk and the exact
+structural equality memo. It removes the offset traversal, its worklist
+entries, map allocations, probes and cleanup. The release pair agreed
+on 54 valid and invalid substitution inputs, 18 more with enough padding
+to exercise parallel checking and 64 nested tests through depth 2,048.
+
+### Which inputs distinguish the mechanisms?
+
+In four optimized pairs, 4,096 distinct actual argument tuples with shared
+maxima saved 29.604 ± 0.005 million instructions. Diamonds saved
+54.363 ± 0.004 million. Plain parameter domains cost an extra
+0.017 ± 0.001 million. The Std O2 screen took 53 ± 38 ms longer.
+The optimized Std result was −22 ± 95 ms. Use the [full-suite result](PERFORMANCE-TARGET.md)
+to judge the release.
+
+**Three other directions remain candidates.** Combining the header
+depth and flag test (3604) saved 57.35 ± 0.08 million instructions
+on Std. Reusing the first changed operand's verified type after a
+matching prefix (3614) saved 26.69 ± 0.15 million. Continuing directly
+down the first child in the binding machine (3623) saved 54.83 ± 0.29
+million. That last benefit grew with the number of constructors in an
+inductive family. Four ordinary application controls each changed by
+less than 0.008 million on average. Storing intermediate schema hashes
+instead (3624 and 3625) increased the Std count by 78.29 ± 0.29 and
+61.91 ± 0.35 million respectively. These separate screens cannot
+establish a combined release gain.
+
+### Can maximum selection use the same base?
+
+If two bases are structurally equal, they have the same depth. A
+parameter's depth depends on the components of its name, so this also
+holds for equal names with different IDs. Once the bases match,
+the larger total depth wins. Equal depths select the left row.
+Absorption cannot change that choice. A maximum containing the other
+operand would contain a proper subexpression equal to itself.
+
+Comparing bases once saved 9.38 ± 0.08 million user instructions on Std
+in the O2 build. Moving absorption ahead of the comparison saved
+19.90 ± 0.18 million against the same control, but charged four extra
+units on a duplicate raw maximum. Comparing depths before absorption
+saved 18.26 ± 0.19 million in a separate screen. This version kept
+the earlier choice of raw ID on all 129,600 ordered pairs drawn from
+360 small levels, including duplicate parameter names, unnormalized
+maxima and successors. The test used the preceding ordered rules as
+its reference. A finite test does not cover all depths.
+
+### Can a parent use an earlier substitution?
+
+A memo entry here is an exact source level and universe instance
+mapped to a completed raw result. A replacement can itself contain
+a formal parameter. Applying substitution again to that replacement
+would change the answer. The reuse test takes at most one step into
+the children, then invokes the iterative walk on the entire original
+expression if it lacks a result. Closed children need no entry.
+
+We first tested the following changes relative to 3639 on CSLib.
+These are three rotated O2 blocks per comparison. Capacity changes
+are exact for these checks. They describe the checker's managed
+budget and can differ from simultaneous resident memory.
+
+| Change | ID | User instructions (millions) | Managed peak (MiB) |
+|---|---:|---:|---:|
+| Separate hits and handle more parameters on the stack | 3641 | −984.53 ± 1.00 | 0 |
+| Also insert missing parameters from the parent | 3642 | −4,007.61 ± 0.71 | +3.16 |
+| Reuse existing child entries without new inserts | 3643 | −1,960.73 ± 0.51 | +3.19 |
+
+We varied the order of demand to isolate what the cache supplied.
+The warm input requests parameters before the corresponding parents.
+The cold input omits those separate requests. Each control constructs
+4,096 tuples. In four pairs, reusing existing results (3643) saved
+65.717 ± 0.012 million instructions on warm and 8.449 ± 0.011 million
+on cold. Filling in missing entries (3642) changed the savings to
+63.768 ± 0.012 million and 59.590 ± 0.010 million respectively.
+Inserting a parameter before discovering that its sibling needs the
+general walk can occupy memory without helping the parent.
+
+### What if only an immediate parameter is missing?
+
+A second design resolves a missing parameter into a local variable.
+It uses the same bounded duplicate check as an ordinary parameter
+request. It never publishes that child into the persistent map. A
+third design bypasses child probes altogether, handling only
+immediate parameters and closed children. The iterative walk remains
+responsible for every nested construction, including allocation order.
+
+In the [optimized screens](evidence/bases246-comparisons.csv), the first
+two columns below use separate four-pair comparisons. The library
+columns use three rotations of all three executables, each trained
+independently. Values are changes in millions of retired instructions.
+A positive number means the treatment required more work on that input.
+
+| Treatment | Warm | Cold | Std | CSLib |
+|---|---:|---:|---:|---:|
+| Resolve missing parameters locally (3649 vs 3648) | +0.794 ± 0.001 | −38.873 ± 0.010 | −41.93 ± 0.14 | −1,456.54 ± 1.10 |
+| Immediate parameters only (3650 vs 3649) | +21.962 ± 0.002 | +8.616 ± 0.004 | −3.49 ± 0.10 | +561.07 ± 0.71 |
+
+Reusing existing children reduced instructions on CSLib but increased
+its managed peak by 3.19 MiB against the maximum-only build. Resolving
+missing parameters locally recovered 37,376 bytes of that increase.
+Resolving only immediate parameters recovered the full difference.
+This isolates a cost of reusing a constructed child, even with no
+extra entries for missing leaves. It does not establish which later
+allocation set the peak.
+
+We rebuilt both alternatives after changing one test assertion and
+trained each again. In [three new Std rotations](evidence/bases253-std.csv)
+against the simpler maximum (3647), local parameter resolution plus
+child reuse saved 26.66 ± 0.20 million instructions. The version
+limited to immediate parameters saved 30.07 ± 0.08 million. See the
+[full Arena comparison](PERFORMANCE-TARGET.md) for the selection.
+
+The two input generators deliberately place an invalid argument at
+different positions. Even tests with a shared label can have different
+bytes. We ran both sets on every release executable and joined the
+[208 directed checks](evidence/bases253-directed.csv) by input digest.
+All eight builds agreed on 86 acceptances and 122 rejections, including
+the diagnostic code. The two retrained images matched the corresponding
+screening image on every work charge and managed peak. The directed
+checks include 36 padded cases and 64 nested cases through depth 2,048.
+These finite comparisons complement the compaction and raw-ID tests.
+
+The [image list](evidence/bases246-images.csv) identifies all 37
+executables. [Individual observations](evidence/bases246-pilots.csv)
+include input and executable hashes, run order, counter coverage,
+work and managed capacity. The focused comparisons use 961 launches
+across 95 input panels. Whole-suite and standalone release replications
+are in their own files.
 
 ## Can a helper prepare the next page?
 

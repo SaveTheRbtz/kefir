@@ -1,5 +1,280 @@
 # What would get Intel Arena under ten seconds?
 
+**Three changes to universe substitution brought the Intel suite
+from 905.9621 ± 0.0035 to 881.1312 ± 0.0025 billion user instructions.**
+The [first series](evidence/bases246-blocks.csv) starts at `16d92b0`
+and the [latest](evidence/bases253-blocks.csv) ends at `d8000d1`.
+These endpoints came from different blocks. The estimated reduction
+is 24.8310 ± 0.0053 billion, using independent standard errors and the
+smaller of the two degrees of freedom. The experiments below pair
+each change with its own control.
+
+**The ten-second goal remains open.** With the latest executable,
+the checks used 561.54 ± 69.64 CPU-seconds. Dividing by eight gives
+70.19 ± 8.70 seconds at this rate even with perfect occupancy. Ten
+seconds allows 80 CPU-seconds. The saving in instructions is clear.
+The host load leaves the change in elapsed time unresolved.
+
+## Which children should the checker reuse?
+
+A is `faa118b`. B is the shipped `d8000d1`. It resolves an immediate
+parameter locally or takes a completed child from the same universe
+instance. C handles immediate parameters and closed children only.
+Both try one parent and use the existing iterative walk if any child
+is missing. [Nested, repeated and invalid inputs](PERFORMANCE-EXPERIMENTS.md#can-a-universe-row-answer-its-own-offset-query)
+distinguish this from a recursive design that did more work at each
+depth.
+
+All three used native O3, fat LTO, independent synthetic PGO, tuned
+mimalloc and automatic proof teams. The runner used three foreground
+and five idle file slots. Each of three blocks (ABC, BCA, CAB)
+checked all 278 pinned exports afresh per executable. All nine runs
+matched 162 accepts and 116 rejects with full counter coverage.
+Intervals are two-sided 95% Student half-widths for fixed images.
+They exclude retraining and candidate selection.
+
+| Metric | A · Previous | B · Reuse | C · Leaves only | B − A | B − C |
+|---|---:|---:|---:|---:|---:|
+| User instructions (billions) | 894.5805 ± 0.0042 | 881.1312 ± 0.0025 | 883.5515 ± 0.0032 | −13.4494 ± 0.0049 | −2.4203 ± 0.0056 |
+| Elapsed (s) | 112.12 ± 83.77 | 127.85 ± 144.11 | 94.04 ± 56.40 | +15.73 ± 152.17 | +33.81 ± 159.15 |
+| Child CPU (s) | 574.53 ± 91.39 | 561.54 ± 69.64 | 554.27 ± 44.90 | −12.99 ± 33.27 | +7.27 ± 64.18 |
+| User cycles (billions) | 1139.56 ± 101.64 | 1121.93 ± 94.57 | 1100.66 ± 75.35 | −17.63 ± 61.62 | +21.27 ± 80.41 |
+| Peak RSS (GiB) | 5.997 ± 0.169 | 6.104 ± 1.062 | 5.879 ± 0.085 | +0.107 ± 0.964 | +0.225 ± 1.104 |
+| Median RSS (GiB) | 3.781 ± 0.501 | 3.794 ± 0.394 | 3.800 ± 0.592 | +0.013 ± 0.140 | −0.007 ± 0.221 |
+
+**Why B won.** C saved 3.405 ± 0.273 million more instructions
+than B on [standalone Std](evidence/bases253-std.csv). B saved
+2.4203 ± 0.0056 billion more across Arena. The three largest exports
+account for 2.4429 ± 0.0054 billion of that difference. The remaining
+275 cost 22.56 ± 0.26 million more together.
+
+Against A, B saved 9.8883 ± 0.0038 billion on Mathlib,
+2.8440 ± 0.0011 on CSLib and 0.6713 ± 0.0004 on Arena Euler.
+The largest [individual increase](evidence/bases253-exports.csv)
+was 39.82 ± 0.19 million on Con Leche. The 116 rejections cost
+18.97 ± 0.05 million more in total, mostly on
+`ite-taken-branch-bad`. Both invalid projection controls and
+GF3 used fewer instructions. Mathlib alone cost 72.23717 ± 0.00045
+virtual seconds at six billion instructions per second on the pinned
+`0dd08822` input.
+
+On B, [managed peaks](evidence/bases253-ledger.csv) rose by 8.86 MiB
+on Mathlib and 3.16 MiB on CSLib against A. Seven fell and 269 were
+unchanged. C matched A throughout. Across all three shipped changes,
+charged work fell on 236 exports and held steady on the rest. Twelve managed peaks
+fell and the same two rose. We kept B for the instruction saving.
+The RSS samples sum resident processes concurrently. The longest
+interval between samples was 1.445 seconds, which may hide a peak.
+
+The three B runs took 189.59, 74.48 and 119.49 seconds. Other host
+activity consumed 942, 43 and 365 CPU-seconds respectively. Mathlib
+finished last in the shortest run. The small
+`perf/magma-list-pair-n21` finished last in the other two, 45.80
+and 2.01 seconds after Mathlib. Lending an idle worker
+another file cannot accelerate a task already running elsewhere.
+
+### What moved the two managed peaks?
+
+The extra bytes came from different jobs setting the workers’ high
+water marks. The parent stayed at the same size. In these checks the
+managed peak equals the parent plus the sum of the eight workers’
+separate maxima. RSS depends on when their allocations overlap.
+
+[Worker observations](evidence/bases256-workers.csv) reproduced the
+release work and capacity totals for B and C. Each replay used B's
+substitution code with C's decisions about when a graph came under
+pressure and when to retire it. All allocations still counted against
+the real budget. The following [deterministic differences](evidence/bases256-summary.csv)
+are relative to C, in MiB.
+
+| Export | B running normally | B with decisions fixed | Retirements at different jobs |
+| --- | ---: | ---: | ---: |
+| CSLib | +3.16 | −2.26 | 2 of 8 |
+| Mathlib | +8.86 | −12.88 | 23 of 37 |
+
+On CSLib, lane 5 reached its peak on a 10 MiB table allocation
+instead of a 1.125 MiB map allocation. Its [peak rose](evidence/bases256-diff.csv)
+by 5.54 MiB while lane 1 saved 2.31 MiB. On Mathlib, lane 3 switched
+from a 12 MiB level array request to a 20 MiB table request and its
+peak rose by 6.81 MiB.
+
+Replaying the [pressure events](evidence/bases256-pressure.csv) alone
+reproduced all eight CSLib retirements. On Mathlib all 141 events
+matched, but at job 350984 lane 6 had no eligible index to release
+the requested 4,941 bytes and retired its graph. Replaying the original
+keep decision there restored all 37 retirements. Both replays gave
+exactly the same peak. The sign reversal shows how retention can mask
+a storage saving. These controls depend on a previous run and never
+participate in the timed checks.
+
+### Was a worker missing or ready to run?
+
+In [26 timed suite runs](evidence/bases253-tails.csv) across the three
+experiments, Mathlib finished last 20 times. The other six ended on
+`magma-list-pair-n21`. In the slowest B run that export started
+54.28 seconds into the suite and took another 135.30 seconds.
+It retired 13.624341 ± 0.000003 billion instructions over the three B
+runs. Small files can start late and also take a long time to finish.
+
+We recorded [nine additional scheduler traces](evidence/bases255-tasks.csv)
+with [Proofiler](https://github.com/SaveTheRbtz/kefir-proofiler/tree/20e5c4c).
+In all nine that case ran on an idle-priority lane. Its checker spent
+6.64–8.80 seconds running and 22.32–32.88 seconds ready. The parent
+process waited for the checker during that time. These traces do not
+reconstruct the states of the earlier timed runs.
+
+On [the shipped B image](evidence/bases255-trace.csv), 42.176–42.180
+CPU-seconds went unused by the suite because too few threads were
+running or ready. A further 158.724–158.732 CPU-seconds went unused
+despite runnable work. The bounds allow for one unobserved exit.
+The host counted 192.06 CPU-seconds of other activity, which can
+overlap both categories. Mathlib spent 30.32 seconds on CPU and
+13.62 ready before worker launch. Its eight workers ran for 30.82–33.50
+seconds each. Across the suite the four physical cores supplied
+123.55–163.63 CPU-seconds each, counting both SMT threads.
+
+The [largest interval between worker groups](evidence/bases255-gaps.csv)
+lasted from 36.342 to 39.005 seconds. Five exports had yet to start.
+Threads ran for 8.95 CPU-seconds and spent 0.02 ready in that window.
+The shortfall was 12.33 CPU-seconds. We can find the window with
+`python3 proofiler.py waves timeline.html --gaps`. Across the full run
+`eval_new` and inlined code accounted for 3,102 of 10,110 [sampled
+last-level cache misses](evidence/bases255-pebs.csv). The busiest
+locations included context probes. Sampling cannot assign a time
+saving to a single lookup.
+
+### Can an idle reader take another file?
+
+In a separate experiment on the earlier child-reuse prototype
+(3648), three foreground readers took the largest remaining files.
+Five idle readers processed files below 8 MiB. The intervention let
+the last idle reader take the smallest remaining large file when the
+small queue finished, then repeat. [Start times](evidence/bases254-large.csv)
+show which files moved. The checker image, all verdicts, work and
+managed peaks matched.
+
+| [Three pairs](evidence/bases254-summary.csv) | Existing | Extra reader | Paired change |
+|---|---:|---:|---:|
+| Between groups (CPU-s) | 10.71 ± 7.27 | 3.03 ± 9.23 | −7.68 ± 2.23 |
+| Whole trace (CPU-s) | 40.81 ± 15.13 | 27.44 ± 11.09 | −13.37 ± 13.57 |
+| Init starts (s) | 48.15 ± 22.08 | 40.50 ± 12.85 | −7.66 ± 14.78 |
+| First Mathlib worker runs (s) | 44.32 ± 19.32 | 39.16 ± 4.88 | −5.16 ± 14.58 |
+| Elapsed (s) | 93.25 ± 35.98 | 81.35 ± 17.92 | −11.91 ± 20.32 |
+| Child CPU (s) | 563.40 ± 75.89 | 542.58 ± 34.57 | −20.83 ± 42.89 |
+| Other activity (CPU-s) | 161.75 ± 229.29 | 90.47 ± 128.88 | −71.27 ± 132.43 |
+| Peak RSS (GiB) | 5.476 ± 0.184 | 5.851 ± 0.206 | +0.375 ± 0.390 |
+| Median RSS (GiB) | 3.726 ± 0.078 | 3.868 ± 0.196 | +0.142 ± 0.129 |
+
+[Between groups](evidence/bases254-gaps.csv) and whole trace measure
+the shortfall from too few runnable threads. The table uses the lower
+bounds. Uncertain exits affected the latter by at most 0.027
+CPU-seconds per trace and left the former unchanged. Statistical
+intervals use the three pairs AB, BA, AB, including the exploratory
+first pair. All three showed less shortfall between groups.
+Other host work was also lower in every treatment run. Elapsed
+time remains unresolved and the median RSS rose. The file runner
+keeps its existing policy.
+
+<details>
+<summary>Proofiler recordings by executable</summary>
+
+| Image | Scheduler | Last files | Sampled load sites |
+| --- | --- | --- | --- |
+| Stored bases | [Capacity](evidence/bases246-trace.csv) | [Finishes](evidence/bases246-finish.csv) | [Misses](evidence/bases246-pebs.csv) |
+| Child probe, first trace | [Capacity](evidence/bases248-trace.csv) | [Finishes](evidence/bases248-finish.csv) | [Misses](evidence/bases248-pebs.csv) |
+| Child probe, repeat | [Capacity](evidence/bases249-trace.csv) | [Finishes](evidence/bases249-finish.csv) | [Misses](evidence/bases249-pebs.csv) |
+| Shipped reuse | [Capacity](evidence/bases255-trace.csv) | [Finishes](evidence/bases255-finish.csv) | [Misses](evidence/bases255-pebs.csv) |
+
+</details>
+
+## Earlier universe experiments
+
+### What did storing the base save?
+
+[Four pairs](evidence/bases246-blocks.csv) compared the previous
+`16d92b0` build inputs with `fe6b19f`. Each pair ran the 278 exports
+fresh, in BA, AB, AB, BA order. The compiler used native O3, fat LTO
+and independent synthetic PGO. All runs used tuned mimalloc, three
+foreground and five idle file slots, and automatic proof teams on
+eight Intel logical CPUs. Each interval is a two-sided 95% Student
+half-width across blocks for fixed executables. It excludes variation
+from retraining or selecting a candidate.
+
+| Metric | Previous | Stored base | Paired change |
+|---|---:|---:|---:|
+| User instructions (billions) | 905.9621 ± 0.0035 | 896.1235 ± 0.0023 | −9.8386 ± 0.0017 |
+| Elapsed (s) | 116.04 ± 65.66 | 87.98 ± 5.18 | −28.06 ± 60.55 |
+| Child CPU (s) | 558.68 ± 44.61 | 543.74 ± 9.18 | −14.94 ± 36.68 |
+| User cycles (billions) | 1143.26 ± 64.07 | 1111.19 ± 13.21 | −32.07 ± 57.32 |
+| Peak RSS (GiB) | 6.133 ± 0.370 | 5.652 ± 0.514 | −0.481 ± 0.745 |
+| Median RSS (GiB) | 3.857 ± 0.207 | 3.757 ± 0.163 | −0.101 ± 0.233 |
+
+The [instruction counts](evidence/bases246-exports.csv) fell on
+217 exports in all four pairs. Mathlib saved 6.721 ± 0.001 billion,
+CSLib 2.022 ± 0.001 billion and Arena Euler 0.4977 ± 0.0003 billion.
+At six billion instructions per virtual second, Mathlib moved from
+75.1881 ± 0.0005 to 74.0679 ± 0.0002 virtual seconds on this pinned
+input. The [standalone Std check](evidence/bases246-std.csv) saved
+130.93 ± 0.04 million in four more pairs. [Charged work](evidence/bases246-ledger.csv)
+fell on 236 exports and managed peaks fell on 11, by at most 1,184
+bytes. Neither increased on any input. We removed the
+`universe_offsets` statistic along with its table.
+
+The large elapsed difference is particularly sensitive to other
+processes. In the two slowest control runs, the host spent 586 and
+656 CPU-seconds on other work. A low-priority stress test finished
+last in both. Other work ranged from 111 to 170 CPU-seconds in the
+four treatment runs. Sampling concurrent RSS roughly every 100 ms
+also missed some intervals, with up to 788 ms between samples.
+
+A [separate Mathlib run](evidence/bases246-profile.csv) sampled one
+retired user instruction per 1,538,011. Before the first worker sample,
+15,969 of 39,393 fell in `check_here` and its inlined code. After that
+sample, 67,992 of 249,528 fell in the two `eval_new` specializations.
+The [busiest 128-byte spans](evidence/bases246-sites.csv) in both
+specializations include the load of the expression header in the
+argument loop. The [full-suite load profile](evidence/bases246-pebs.csv)
+attributed 2,847 of 9,856 sampled last-level cache misses to
+`eval_new`. The two sampling events measure different populations.
+A hot instruction address alone cannot establish why the work happened.
+
+### Does reusing child levels explain the remaining gain?
+
+We compared the [same three executables](evidence/bases248-blocks.csv)
+in three rotations, ABC, BCA and CAB. A is the stored-base image from
+the preceding experiment, B is `faa118b` and C additionally probes for
+previously computed children. C also separates cache hits from misses
+and widens the bounded scan for a bare parameter. Its effect includes
+those changes. All runs had 100% user counter coverage. A took
+896.1216 ± 0.0038 billion instructions in this series and
+896.1235 ± 0.0023 in the preceding one.
+
+| Metric | A · Stored base | B · Maximum | C · Child reuse | B − A | C − B |
+|---|---:|---:|---:|---:|---:|
+| User instructions (billions) | 896.1216 ± 0.0038 | 894.5801 ± 0.0029 | 887.4867 ± 0.0016 | −1.5415 ± 0.0066 | −7.0934 ± 0.0037 |
+| Elapsed (s) | 100.52 ± 62.18 | 90.94 ± 15.47 | 93.02 ± 51.39 | −9.57 ± 55.16 | +2.08 ± 46.75 |
+| Child CPU (s) | 562.28 ± 18.74 | 563.66 ± 17.37 | 558.26 ± 64.59 | +1.38 ± 18.62 | −5.40 ± 75.53 |
+| User cycles (billions) | 1130.08 ± 43.66 | 1127.26 ± 24.97 | 1116.80 ± 77.18 | −2.82 ± 25.17 | −10.46 ± 67.07 |
+| Peak RSS (GiB) | 5.734 ± 0.349 | 5.819 ± 0.799 | 5.764 ± 0.345 | +0.085 ± 1.134 | −0.055 ± 0.730 |
+| Median RSS (GiB) | 3.757 ± 0.359 | 3.736 ± 0.260 | 3.710 ± 0.086 | −0.021 ± 0.538 | −0.026 ± 0.338 |
+
+The [maximum rule](evidence/bases247-std.csv) saved 14.90 ± 0.14
+million instructions in four more Std pairs. [Child reuse](evidence/bases248-std.csv)
+then added 15.28 ± 0.19 million on Std. Across all exports, it saved
+7.0934 ± 0.0037 billion. Of those, [Mathlib and CSLib](evidence/bases248-exports.csv)
+accounted for 5.592 ± 0.003 and 1.388 ± 0.001 billion. Con Leche
+required 64.90 ± 0.56 million more. The two invalid projection
+checks each added about 0.03 million.
+
+The [managed peak](evidence/bases248-ledger.csv) remained unchanged on
+every export with the maximum rule. With child reuse it grew by
+8.76 MiB on Mathlib and 3.19 MiB on CSLib, fell on seven exports and
+stayed unchanged on the rest. Measured residency is less precise.
+The longest interval between samples was 1.42 seconds on C.
+This motivated testing [only immediate parameters](PERFORMANCE-EXPERIMENTS.md#what-if-only-an-immediate-parameter-is-missing).
+
+## Earlier expression row layout
+
 **The expression layout in `014911a` saves 4.7545 ± 0.0022 billion
 user instructions** per fresh run of 278 exports (0.52206 ± 0.00025%).
 A second series reproduced the instruction saving. Neither series
