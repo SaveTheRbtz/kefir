@@ -1119,6 +1119,42 @@ fn saturated_display_wraps_and_drops_discarded_paths() {
 }
 
 #[cfg(test)]
+#[test]
+fn pi_sorts_keep_the_raw_imax_representative() {
+    with_empty(|d| {
+        let k = &mut d.k;
+        let zero = LevelId::ZERO;
+        let one = k.succ(zero).unwrap();
+        let raw_zero = k
+            .levels
+            .append(LevelKind::Max(zero, zero), k.names, k.b)
+            .unwrap();
+        let raw_one = k
+            .levels
+            .append(LevelKind::Max(one, zero), k.names, k.b)
+            .unwrap();
+        assert_ne!(zero, raw_zero);
+        for u in [zero, one, raw_zero, raw_one] {
+            for (a, b) in [(zero, u), (u, zero), (u, u)] {
+                let expected = k
+                    .levels
+                    .with_helpers(k.names, k.b, |h| h.imax(a, b))
+                    .unwrap();
+                assert_eq!(k.imax(a, b).unwrap(), expected);
+                assert_eq!(expected, b);
+            }
+        }
+        // A zero-valued expression need not be the literal zero slot.
+        assert_eq!(k.imax(one, raw_zero).unwrap(), raw_zero);
+        let result = k.imax(raw_zero, one).unwrap();
+        assert_eq!(
+            k.levels.get(result, k.b).unwrap().kind(),
+            LevelKind::Max(raw_zero, one)
+        );
+    });
+}
+
+#[cfg(test)]
 fn with_empty(check: impl FnOnce(&mut Dag<'_, '_, '_, '_>)) {
     let mut b = Budget::new();
     let names = Names::new(&mut b).unwrap();

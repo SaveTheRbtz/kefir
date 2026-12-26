@@ -232,6 +232,12 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         Ok(r)
     }
     pub(super) fn imax(&mut self, a: LevelId, c: LevelId) -> R<LevelId> {
+        // imax(0, c), imax(a, 0) and imax(c, c) all select the
+        // right handle. The positive-right max rule makes the same
+        // choice. Use only literal zero and exact slot identity.
+        if a == LevelId::ZERO || c == LevelId::ZERO || a == c {
+            return Ok(c);
+        }
         let names = self.names;
         Ok(self.levels.with_helpers(names, self.b, |h| h.imax(a, c))?)
     }
