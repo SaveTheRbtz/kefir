@@ -932,9 +932,11 @@ counters](evidence/zen3-arena-members.csv) use the same block numbers.
 Mathlib saved 64.11 ± 0.14 billion instructions and 4.68 ± 2.47
 CPU-seconds. Stack sampling ran separately from scoring.
 
-For each pass, sum the times of completed checks and take their largest
-working set. The overview averages complete passes. Lean compilation
-and export time are excluded.
+For each pass, sum the times and retired instructions of completed checks
+and take their largest working set. A missing counter leaves the instruction
+total blank. The overview averages complete passes and orders projects by
+decreasing check time between Arena and Other. Lean compilation and export
+time are excluded.
 
 The original revision could not complete the same set of proofs.
 The table below keeps its earlier OpenAI comparison on common successes.
@@ -967,7 +969,7 @@ Ryzen 9 5900X · Windows · PGO + fat LTO · Percent change from `1f97d53` in pa
 | --- | ---: | ---: | ---: | ---: |
 | Arena | **22.7** (−93%) | 0.974 (−74%) | 8.51 (+230%) | 3.31 (+125%) |
 | Navier–Stokes | **20.9** (−94%) | 0.620 (−72%) | 8.56 (+254%) | 2.49 (+88%) |
-| GRH | **1869.4** | 27.827 | 60.66 | 21.13 |
+| GRH | **1,869.4** | 27.827 | 60.66 | 21.13 |
 | [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) | **527.9** (−85%) | 0.074 (−49%) | 2.41 (+617%) | 0.42 (+233%) |
 
 Both builds tested 186 of 456 OpenAI exports. For the 179 both accepted, time is the total. Instructions and RAM are per-export means.
@@ -979,7 +981,7 @@ Both builds tested 186 of 456 OpenAI exports. For the 179 both accepted, time is
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | Arena | `da559f2` | 278/278 | 4 | 22.7 ± 0.1 | 0.974 ± <0.001 | 8.51 ± 0.13 | 3.31 ± 0.06 |
 | Navier–Stokes | `83add0d` | accept | 4 | 20.9 ± 0.3 | 0.620 ± <0.001 | 8.56 ± 0.05 | 2.49 ± 0.01 |
-| GRH | `17db52a` | accept | 1 | 1869.4 | 27.827 | 60.66 | 21.13 |
+| GRH | `17db52a` | accept | 1 | 1,869.4 | 27.827 | 60.66 | 21.13 |
 | [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) | `0d6f6db` | 179/186 accepted by both | 1 | 527.9 | 0.074 | 2.41 | 0.42 |
 
 OpenAI source builds cover 185/449 solution modules and 120/512 additional library roots.

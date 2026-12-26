@@ -14,17 +14,17 @@ and their recursors, which it re-derives rather than taking from the export.
 
 Ryzen 9 5900X · Windows · PGO + fat LTO · `da559f2`
 
-| Workload | Completed / tested | Check time (s) | vs. original | Peak RAM (GiB) |
+| Workload | Completed / tested | Check time (s) | Instructions (billions) | Peak RAM (GiB) |
 | --- | ---: | ---: | ---: | ---: |
-| Arena | 278/278 | **22.7 ± 0.1** | −93% | 8.51 |
-| Navier–Stokes (`83add0d`) | 1/1 | **20.9 ± 0.3** | −94% | 8.56 |
-| GRH (`17db52a`) | 1/1 | **1869.4** | — | 60.66 |
-| [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) (`2da6d19`) | 136/137 | **372.2** | — | 8.09 |
-| [anthropics/formal-math](https://github.com/anthropics/formal-math/tree/6bb031d7ecd6f25331359cd20e5d4333f389da9b) (`8b77ab3`) | 10/10 | **72.4 ± 0.2** | — | 6.68 |
-| [Alpoge](https://github.com/AndrewVSutherland/alpoge-anon-claude) (`8b77ab3`) | 56/56 | **604.4** | — | 8.12 |
-| Other Lean projects (`8b77ab3`) | 2/3 | **38.0 ± 1.3** | — | 7.10 |
+| Arena | 278/278 | **22.7 ± 0.1** | 973.8 ± 0.2 | 8.51 |
+| GRH (`17db52a`) | 1/1 | **1,869.4** | 27,827.0 | 60.66 |
+| [Alpoge](https://github.com/AndrewVSutherland/alpoge-anon-claude) (`8b77ab3`) | 56/56 | **604.4** | 17,526.3 | 8.12 |
+| [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) (`2da6d19`) | 136/137 | **372.2** | 8,962.2 | 8.09 |
+| [anthropics/formal-math](https://github.com/anthropics/formal-math/tree/6bb031d7ecd6f25331359cd20e5d4333f389da9b) (`8b77ab3`) | 10/10 | **72.4 ± 0.2** | 1,597.9 ± 0.4 | 6.68 |
+| Navier–Stokes (`83add0d`) | 1/1 | **20.9 ± 0.3** | 620.5 ± 0.3 | 8.56 |
+| Other Lean projects (`8b77ab3`) | 2/3 | **38.0 ± 1.3** | 1,393.9 ± 1.2 | 7.10 |
 
-Times sum completed checks. ± gives the 95% confidence interval.
+Time and instructions sum completed checks. ± gives the 95% confidence interval.
 [Revisions, coverage and counters](scripts/bench/README.md#zen-3-comparison)
 <!-- zen3:end -->
 

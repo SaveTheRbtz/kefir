@@ -26,6 +26,7 @@ OPENAI = f"[openai/math](https://github.com/openai/math/tree/{math_cases.REVISIO
 FORMAL_LINK = f"[{FORMAL}](https://github.com/{FORMAL}/tree/{FORMAL_REVISION})"
 ALPOGE = "AndrewVSutherland/alpoge-anon-claude"
 TASKS = {"arena": "Arena", "ns": "Navier–Stokes", "grh": "GRH"}
+OTHER = "Other Lean projects"
 METRICS = (("seconds", 1, 1), ("instructions", 1e12, 3), ("peak", GIB, 2), ("median", GIB, 2))
 HEADINGS = "Wall time (s) | Instructions (T) | Peak RAM (GiB) | Median RAM (GiB)"
 
@@ -35,12 +36,13 @@ def interval(values, unit, digits):
     if not values or None in values:
         return "—"
     mean, _, ci = sample([v / unit for v in values])
+    point = f"{mean:,.{digits}f}"
     if ci is None:
-        return f"{mean:.{digits}f}"
+        return point
     radius = ci[1] - mean
     if 0 < radius < 0.5 * 10 ** -digits:
-        return f"{mean:.{digits}f} ± <{10 ** -digits:.{digits}f}"
-    return f"{mean:.{digits}f} ± {radius:.{digits}f}"
+        return f"{point} ± <{10 ** -digits:.{digits}f}"
+    return f"{point} ± {radius:,.{digits}f}"
 
 
 def revisions(data):
@@ -173,7 +175,7 @@ class Comparison:
             if not values or None in values:
                 cells.append("—")
                 continue
-            value = f"{mean(values) / unit:.{digits}f}"
+            value = f"{mean(values) / unit:,.{digits}f}"
             if key == "seconds":
                 value = f"**{value}**"
             cells.append(value + change(values, [r[key] for r in self.base]))
@@ -328,7 +330,7 @@ def project_rows(*history):
                 remaining.remove(name)
     if remaining:
         rev, result, runs = complete_pass(sorted(remaining))
-        yield Comparison("Other Lean projects", rev, result, runs, [])
+        yield Comparison(OTHER, rev, result, runs, [])
 
 
 def overview(comparisons, current=None):
@@ -337,21 +339,26 @@ def overview(comparisons, current=None):
     lines = [
         START, "## Zen 3 benchmarks", "",
         f"Ryzen 9 5900X · Windows · PGO + fat LTO{version}", "",
-        "| Workload | Completed / tested | Check time (s) | vs. original | Peak RAM (GiB) |",
+        "| Workload | Completed / tested | Check time (s) | Instructions (billions) | Peak RAM (GiB) |",
         "| --- | ---: | ---: | ---: | ---: |",
     ]
-    for row in comparisons:
-        if not row.runs or row.result.startswith(("decline", "reject")):
-            continue
+
+    def order(row):
+        # Pin Arena and the aggregate. Sort the rest by unrounded wall time.
+        return row.label != TASKS["arena"], row.label == OTHER, -mean(r["seconds"] for r in row.runs)
+
+    completed = (row for row in comparisons
+                 if row.runs and not row.result.startswith(("decline", "reject")))
+    for row in sorted(completed, key=order):
         count = row.result.split()[0] if "/" in row.result else "1/1"
         times = [r["seconds"] for r in row.runs]
-        delta = change(times, [r["seconds"] for r in row.base]).strip(" ()") or "—"
+        instructions = interval([r.get("instructions") for r in row.runs], 10**9, 1)
         peak = mean(r.get("pass_peak", r["peak"]) for r in row.runs) / GIB
         label = row.label
         if current and row.revision != current:
             label += f" (`{row.revision[:7]}`)"
-        lines.append(f"| {label} | {count} | **{interval(times, 1, 1)}** | {delta} | {peak:.2f} |")
-    lines.extend(["", "Times sum completed checks. ± gives the 95% confidence interval.",
+        lines.append(f"| {label} | {count} | **{interval(times, 1, 1)}** | {instructions} | {peak:.2f} |")
+    lines.extend(["", "Time and instructions sum completed checks. ± gives the 95% confidence interval.",
                   "[Revisions, coverage and counters](scripts/bench/README.md#zen-3-comparison)", END])
     return "\n".join(lines)
 

@@ -135,10 +135,30 @@ class ZenComparison(unittest.TestCase):
         other = zen3.Comparison("Other", "a", "2/3", [dict(seconds=75, peak=5 << 30)], [])
         result = zen3.overview([*rows, other])
         self.assertEqual(result.count("| Workload |"), 1)
-        self.assertIn("| Arena | 278/278 | **120.0** | — | 4.00 |", result)
+        self.assertIn("| Instructions (billions) |", result)
+        self.assertNotIn("vs. original", result)
+        self.assertIn("| Arena | 278/278 | **120.0** | 1,000.0 | 4.00 |", result)
         self.assertIn("| Other | 2/3 | **75.0** | — | 5.00 |", result)
         self.assertNotIn("pending", result)
         self.assertNotIn("<details>", result)
+
+    def test_overview_orders_by_mean_elapsed_and_pins_arena_and_other(self):
+        def row(label, times, counts):
+            runs = [dict(seconds=t, instructions=n, peak=1 << 30)
+                    for t, n in zip(times, counts, strict=True)]
+            return zen3.Comparison(label, "old", "accept", runs, [])
+
+        unit = 10**9
+        text = zen3.overview([
+            row(zen3.OTHER, [100], [unit]),
+            row("Short", [9, 1], [9 * unit, None]),
+            row("Arena", [1], [unit]),
+            row("Long", [5, 7], [unit, 3 * unit]),
+        ], "new")
+        lines = [line for line in text.splitlines() if " | **" in line]
+        self.assertEqual([s.split()[1] for s in lines], ["Arena", "Long", "Short", "Other"])
+        self.assertIn("| 2.0 ± 12.7 |", lines[1])
+        self.assertIn("| — |", lines[2])
 
     def test_overview_separates_large_suites_and_marks_older_results(self):
         def case(seconds):

@@ -108,8 +108,12 @@ class ZenPairs(unittest.TestCase):
         groups = pairs(rows, "a", "b")
         count, runs = project_totals([groups["library"], groups["another"]], "b")
         self.assertEqual(count, "2/3")
-        self.assertEqual(runs, [dict(seconds=30, peak=5 << 30)])
-        self.assertEqual(project_totals([groups["openai/math"]], "b"), ("1/1", [dict(seconds=2, peak=2 << 30)]))
+        self.assertEqual(runs, [dict(seconds=30, instructions=2 * 10**12, peak=5 << 30)])
+        self.assertEqual(project_totals([groups["openai/math"]], "b"),
+                         ("1/1", [dict(seconds=2, instructions=10**12, peak=2 << 30)]))
+        groups["another"]["second"][1]["b"]["instructions"] = ""
+        _, runs = project_totals([groups["library"], groups["another"]], "b")
+        self.assertEqual(runs, [dict(seconds=30, instructions=None, peak=5 << 30)])
 
     def test_matching_each_other_is_insufficient_for_published_files(self):
         for repo, name in (("library", "flt"), ("openai/math", "flt"),

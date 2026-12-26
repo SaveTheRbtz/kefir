@@ -217,7 +217,10 @@ def project_totals(groups, revision):
     common = set.intersection(*(set(case) for case in included)) if included else set()
     for block in sorted(common):
         rows = [case[block][revision] for case in included]
+        # Only report instructions when they cover every timed check.
+        counts = [r.get("instructions") for r in rows]
         runs.append(dict(seconds=fsum(float(r["seconds"]) for r in rows),
+                         instructions=sum(map(int, counts)) if all(counts) else None,
                          peak=max(int(r["peak_bytes"]) for r in rows)))
     return f"{len(included)}/{len(cases)}", runs
 
