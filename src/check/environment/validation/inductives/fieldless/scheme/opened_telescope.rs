@@ -44,6 +44,19 @@ impl Assumptions {
     }
 }
 
+impl RuleDomains<'_> {
+    // Compare the actual lambda and the actual applied local with this
+    // telescope. Fields follow the shared slice and can never match here.
+    fn same_domain(&self, k: usize, dom: ExprId, arg: ExprId, ty: ExprId) -> bool {
+        if self.domains.get(k) != Some(&dom) {
+            return false;
+        }
+        let s = self.scratch;
+        let binder = s.binders[if k < s.parameters { k } else { k + s.indices }];
+        binder.expression == arg && binder.ty == ty
+    }
+}
+
 /// All callers independently check universe scope on the closed source root.
 /// The active locals and the signature-only stage remain fixed through cleanup.
 fn query(
@@ -53,7 +66,9 @@ fn query(
     query: Query,
     scope: Scope<'_>,
     environment: &Environment,
+    batch: Option<&mut RuleDomains<'_>>,
 ) -> Result<bool, Stop> {
+    let mut prefix = 0;
     let args = &bindings.args[..bindings.len];
     let ids = &bindings.ids[..bindings.len];
     let expressions = work.expressions.watermark();
@@ -78,12 +93,28 @@ fn query(
                 return Ok(false);
             }
         }
-        for i in (0..args.len()).rev() {
+        for (k, i) in (0..args.len()).rev().enumerate() {
             let (dom, body) = match (query, kind(work, head)?) {
                 (Query::Rule(_), ExprKind::Lambda(_, dom, body, _))
                 | (Query::RecursorType, ExprKind::Pi(_, dom, body, _)) => (dom, body),
                 _ => return Ok(false),
             };
+            let ty = work.context.get(ids[i], work.budget)?.ty();
+            // All preceding arguments participate in opening this domain.
+            // Stop at the first different domain, local, or checked type.
+            // Keep the original injectivity, active-local and scope checks.
+            if let Some(shared) = batch.as_deref()
+                && prefix == k
+            {
+                work.budget.charge_work(1)?;
+                if shared.same_domain(k, dom, args[i], ty) {
+                    prefix += 1;
+                    if shared.verified {
+                        head = body;
+                        continue;
+                    }
+                }
+            }
             let opened = if work.expressions.get(dom, work.budget)?.loose_range() == 0 {
                 dom
             } else {
@@ -96,7 +127,6 @@ fn query(
                     work.budget,
                 )?
             };
-            let ty = work.context.get(ids[i], work.budget)?.ty();
             if opened != ty && !matches(work, opened, ty)? {
                 return Ok(false);
             }
@@ -126,6 +156,15 @@ fn query(
         }
     })()?;
     work.retire_rule_probe(expressions, levels)?;
+    // The certificate is just equality of these opened domains to these
+    // exact assumption types. Every rule still checks its own body.
+    // Never remember a partial match or an unfinished formation check.
+    if result
+        && let Some(shared) = batch
+        && prefix == shared.domains.len()
+    {
+        shared.verified = true;
+    }
     Ok(result)
 }
 
@@ -137,6 +176,7 @@ pub(super) fn check(
     expected: ExprId,
     scope: Scope<'_>,
     environment: &Environment,
+    batch: &mut RuleDomains<'_>,
 ) -> Result<bool, Stop> {
     if scope.formation.is_none() || scope.mode != Mode::Safe || rhs == applied {
         return Ok(false);
@@ -166,6 +206,7 @@ pub(super) fn check(
         Query::Rule(expected),
         scope,
         environment,
+        Some(batch),
     )?;
     Ok(result)
 }
@@ -208,6 +249,7 @@ impl Scratch {
             Query::RecursorType,
             scope,
             environment,
+            None,
         )?;
         Ok(result)
     }

@@ -940,33 +940,35 @@ impl State {
                         work.budget,
                     )?;
                     let scope = scope(Some(phase), rec_parameters);
-                    for (i, rule) in rules.iter_mut().enumerate() {
-                        let (rhs, inputs) = s.rhs(work, recursor.name, i)?;
-                        work.check_root_scope(rec_parameters, &[rhs])?;
-                        s.recheck(work, rhs, i, scope, &self.environment)?;
-                        if !scheme::matches(work, rhs, rule.rhs)? {
-                            #[cfg(feature = "introspection")]
-                            capture_work(
-                                work,
-                                family.name,
-                                &[crate::report::failure_snapshot::Rule::ExportMatch],
-                                &[
-                                    crate::report::failure_snapshot::Identity::expression(
-                                        crate::report::failure_snapshot::Role::Expected,
-                                        rhs,
-                                    ),
-                                    crate::report::failure_snapshot::Identity::expression(
-                                        crate::report::failure_snapshot::Role::Actual,
-                                        rule.rhs,
-                                    ),
-                                ],
-                            );
-                            matched = false;
-                            break;
+                    s.with_rule_bodies(work, |work, batch| {
+                        for (i, rule) in rules.iter_mut().enumerate() {
+                            let (rhs, inputs) = batch.rhs(work, recursor.name, i)?;
+                            work.check_root_scope(rec_parameters, &[rhs])?;
+                            batch.recheck(work, rhs, i, scope, &self.environment)?;
+                            if !scheme::matches(work, rhs, rule.rhs)? {
+                                #[cfg(feature = "introspection")]
+                                capture_work(
+                                    work,
+                                    family.name,
+                                    &[crate::report::failure_snapshot::Rule::ExportMatch],
+                                    &[
+                                        crate::report::failure_snapshot::Identity::expression(
+                                            crate::report::failure_snapshot::Role::Expected,
+                                            rhs,
+                                        ),
+                                        crate::report::failure_snapshot::Identity::expression(
+                                            crate::report::failure_snapshot::Role::Actual,
+                                            rule.rhs,
+                                        ),
+                                    ],
+                                );
+                                matched = false;
+                                break;
+                            }
+                            rule.inputs = inputs;
                         }
-                        rule.inputs = inputs;
-                    }
-                    Ok(())
+                        Ok(())
+                    })
                 })
             })
             .map_err(|e| e.failure_report())?;

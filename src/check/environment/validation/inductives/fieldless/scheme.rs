@@ -873,13 +873,26 @@ impl Scratch {
         let fields = self.fields(index)?;
         close_by(work, body, fields.len(), |k| fields[k].binder, lambda, &[])
     }
-    // One expanded block, with an immutable scratch telescope and one syntax arena.
+    // Ordinary and mutual rules need only their bodies. Avoid preparing
+    // an extra vector if no second constructor can share the domains.
+    pub(super) fn with_rule_bodies<R>(
+        &self,
+        work: &mut Working<'_>,
+        run: impl FnOnce(&mut Working<'_>, &mut RuleDomains<'_>) -> Result<R, Stop>,
+    ) -> Result<R, Stop> {
+        if self.constructors.len() < 2 {
+            return run(work, &mut RuleDomains::new(self, &[]));
+        }
+        self.with_rule_domains(work, run)
+    }
+
+    // A nested block also shares these domains with its generated rule types.
     // Outer domain k depends only on the first k outer binder IDs. Later fields
     // do not enter its abstraction even when they occur in the generated body.
     pub(super) fn with_rule_domains<R>(
         &self,
         work: &mut Working<'_>,
-        run: impl FnOnce(&mut Working<'_>, &RuleDomains<'_>) -> Result<R, Stop>,
+        run: impl FnOnce(&mut Working<'_>, &mut RuleDomains<'_>) -> Result<R, Stop>,
     ) -> Result<R, Stop> {
         let mut domains = Vec::new();
         let mut ids = Vec::new();
@@ -905,13 +918,7 @@ impl Scratch {
         let result = (|| {
             retired?;
             prepared?;
-            run(
-                work,
-                &RuleDomains {
-                    scratch: self,
-                    domains: &domains,
-                },
-            )
+            run(work, &mut RuleDomains::new(self, &domains))
         })();
         let domain_bytes = domains.capacity() as u64 * 4;
         drop(domains);
@@ -1072,14 +1079,6 @@ impl Scratch {
         )?;
         self.close_rule(work, result, indices.len(), |k| indices[k], false, &[])
     }
-    pub(super) fn rhs(
-        &self,
-        work: &mut Working<'_>,
-        recursor: NameId,
-        index: usize,
-    ) -> Result<(ExprId, Option<RuleInputs>), Stop> {
-        self.rhs_with_domains(work, recursor, index, &[])
-    }
     fn rhs_with_domains(
         &self,
         work: &mut Working<'_>,
@@ -1225,31 +1224,48 @@ impl Scratch {
             domains,
         )
     }
+}
+
+pub(super) struct RuleDomains<'a> {
+    scratch: &'a Scratch,
+    domains: &'a [ExprId],
+    verified: bool,
+}
+impl<'a> RuleDomains<'a> {
+    fn new(scratch: &'a Scratch, domains: &'a [ExprId]) -> Self {
+        Self {
+            scratch,
+            domains,
+            verified: false,
+        }
+    }
+
     pub(super) fn recheck(
-        &self,
+        &mut self,
         work: &mut Working<'_>,
         rhs: ExprId,
         index: usize,
         scope: Scope<'_>,
         environment: &Environment,
     ) -> Result<(), Stop> {
-        let base = self.parameters + self.indices;
-        let applied = application_binders(work, rhs, &self.binders[..self.parameters])?;
-        let mut applied = application_binders(work, applied, &self.binders[base..])?;
-        for field in self.fields(index)? {
+        let s = self.scratch;
+        let base = s.parameters + s.indices;
+        let applied = application_binders(work, rhs, &s.binders[..s.parameters])?;
+        let mut applied = application_binders(work, applied, &s.binders[base..])?;
+        for field in s.fields(index)? {
             applied = append(work, ExprKind::App(applied, field.binder.expression))?;
         }
-        let member = self.constructor_member(index)?;
+        let member = s.constructor_member(index)?;
         let expected = apply(
             work,
-            self.binders[base + member].expression,
-            self.constructor_results(index)?,
+            s.binders[base + member].expression,
+            s.constructor_results(index)?,
         )?;
-        let expected = append(work, ExprKind::App(expected, self.constructors[index]))?;
+        let expected = append(work, ExprKind::App(expected, s.constructors[index]))?;
         // Exact exported schema matching remains separate. This internal typed
         // check uses conversion only after expected itself has checked Sort.
         // No required artifact pass is omitted, and failure proves nothing.
-        if opened_telescope::check(work, rhs, applied, expected, scope, environment)?
+        if opened_telescope::check(work, rhs, applied, expected, scope, environment, self)?
             || work.check_formation_rule(applied, expected, scope, environment)?
         {
             return Ok(());
@@ -1260,22 +1276,15 @@ impl Scratch {
         }
         Ok(())
     }
-}
 
-pub(super) struct RuleDomains<'a> {
-    scratch: &'a Scratch,
-    domains: &'a [ExprId],
-}
-impl RuleDomains<'_> {
     pub(super) fn rhs(
         &self,
         work: &mut Working<'_>,
         recursor: NameId,
         index: usize,
-    ) -> Result<ExprId, Stop> {
+    ) -> Result<(ExprId, Option<RuleInputs>), Stop> {
         self.scratch
             .rhs_with_domains(work, recursor, index, self.domains)
-            .map(|(expression, _)| expression)
     }
     pub(super) fn rule_type(&self, work: &mut Working<'_>, index: usize) -> Result<ExprId, Stop> {
         self.scratch.rule_type(work, index, self.domains)
