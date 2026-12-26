@@ -1465,7 +1465,7 @@
     "src/syntax/column.rs": "db8ba14c620464f8b78b4ea1989c7bf8d1ca447e1df74f06d7def862e3831f92",
     "src/syntax/compact.rs": "62ea8b111bdbed215310087302b8c5b1a26141106b2483146b7cb1757dc041da",
     "src/syntax/expressions.rs": "b3e904697614a2e466561b369aad23645b1f4bc78f284104b56f4358f998ea75",
-    "src/syntax/expressions/binding.rs": "48920452f156f292c2eeeb1b99d45b4b496ff2f2e6fcc1feafcf8c8a7ed97421",
+    "src/syntax/expressions/binding.rs": "56e5953cc1dff8c72430e7633fe409d38f85a6ad5c9f89b1e93e4205545d354d",
     "src/syntax/expressions/binding/plan.rs": "f726046a06f76bbac27d6fc22aeade180f7eb2f1a3d24c020d25b741f8c73a05",
     "src/syntax/expressions/compact.rs": "5d20133964685ffa10e09ec3848451af05b9ffb0740c2f68f9cbbae1ad58813c",
     "src/syntax/expressions/nodes.rs": "182a26d53bf80d11fa9843c48d54f3f8d4aed6711a9ac5f5c1af11310a34edfe",

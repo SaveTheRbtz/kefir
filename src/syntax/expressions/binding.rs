@@ -58,6 +58,15 @@ impl<'a> Abstraction<'a> {
 }
 
 impl Binding<'_> {
+    #[inline]
+    fn unchanged(self, node: super::Expression<'_>, offset: u32) -> bool {
+        if self.is_abstraction() {
+            !node.has_free()
+        } else {
+            node.loose_range() <= offset
+        }
+    }
+
     fn is_abstraction(self) -> bool {
         matches!(self, Self::Abstract(_) | Self::AbstractDescending(_))
     }
@@ -347,7 +356,7 @@ impl Expressions {
         s: &mut Scratch,
     ) -> Result<ExprId, ExpressionError> {
         if !VALIDATED {
-            self.get(root, b)?;
+            let origin = self.get(root, b)?;
             match op {
                 Binding::Instantiate(args) => {
                     u32::try_from(args.len()).map_err(|_| ExpressionError::NumericRange)?;
@@ -370,6 +379,15 @@ impl Expressions {
                 }
                 _ => {}
             }
+            // Validation still checks every supplied argument, including
+            // duplicates in an abstraction. The root lookup already has
+            // the summary needed by Visit. A terminal visit needs neither
+            // a frame vector nor a result vector.
+            if op.unchanged(origin, cutoff) {
+                b.charge_work(1)?;
+                b.observe(crate::resource::Event::MachineSteps, 1);
+                return Ok(root);
+            }
         }
         s.frame(Frame::Visit(root, cutoff), b)?;
         while let Some(frame) = s.frames.pop() {
@@ -379,11 +397,7 @@ impl Expressions {
             match frame {
                 Frame::Visit(id, offset) => {
                     let node = self.get(id, b)?;
-                    let skip = match op {
-                        Binding::Abstract(_) | Binding::AbstractDescending(_) => !node.has_free(),
-                        _ => node.loose_range() <= offset,
-                    };
-                    if skip {
+                    if op.unchanged(node, offset) {
                         s.result(id, b)?;
                         continue;
                     }
@@ -633,4 +647,77 @@ fn memo_offset(op: Binding<'_>, source: ExprId, result: ExprId, offset: u32) -> 
 crate::resource::charged::charged! {
     Frame => 12,
     Entry => 16,
+}
+
+#[test]
+fn unchanged_binding_keeps_validation_and_avoids_both_worklists() {
+    use crate::syntax::{levels::LevelId, names::Names};
+    let mut b = Budget::new();
+    let names = Names::new(&mut b).unwrap();
+    let levels = Levels::new(&mut b).unwrap();
+    let mut e = Expressions::default();
+    let x = e
+        .append(ExprKind::Bound(0), &levels, &names, &mut b)
+        .unwrap();
+    let ty = e
+        .append(ExprKind::Sort(LevelId::ZERO), &levels, &names, &mut b)
+        .unwrap();
+    let mut root = x;
+    for _ in 0..32 {
+        root = e.append_application(root, x, &mut b).unwrap();
+    }
+    let binding = Binding::Environment {
+        len: 1,
+        lookup: &|_, _| unreachable!("the only variable is below the cutoff"),
+    };
+    // Make this operation's temporary peak observable above earlier growth.
+    let headroom = b.snapshot().peak_live_capacity_bytes - b.snapshot().live_capacity_bytes;
+    b.reserve(headroom).unwrap();
+    let before = b.snapshot();
+    assert_eq!(
+        e.bind(root, 1, binding, &levels, &names, &mut b).unwrap(),
+        root
+    );
+    let fast = b.snapshot();
+    assert_eq!(
+        fast.peak_live_capacity_bytes,
+        before.peak_live_capacity_bytes
+    );
+    // The plan's prevalidated path still goes through the frame machine.
+    e.get(root, &mut b).unwrap();
+    assert_eq!(
+        e.bind_validated_mode::<true, true>(root, 1, binding, &levels, &names, &mut b)
+            .unwrap(),
+        root
+    );
+    let slow = b.snapshot();
+    assert_eq!(
+        slow.work_charged - fast.work_charged,
+        fast.work_charged - before.work_charged + 2
+    );
+    assert!(slow.peak_live_capacity_bytes > fast.peak_live_capacity_bytes);
+    assert_eq!(slow.live_capacity_bytes, before.live_capacity_bytes);
+    b.release(headroom).unwrap();
+
+    // Even an unchanged root requires closed arguments and distinct free IDs.
+    assert!(
+        e.bind(root, 1, Binding::Instantiate(&[x]), &levels, &names, &mut b)
+            .is_err()
+    );
+    assert!(
+        e.bind(root, 1, Binding::Abstract(&[1, 1]), &levels, &names, &mut b)
+            .is_err()
+    );
+    let opened = e
+        .bind(
+            root,
+            0,
+            Binding::Instantiate(&[ty]),
+            &levels,
+            &names,
+            &mut b,
+        )
+        .unwrap();
+    assert_ne!(opened, root);
+    assert_eq!(e.get(opened, &mut b).unwrap().loose_range(), 0);
 }
