@@ -14,7 +14,7 @@ from statistics import mean
 from variation import sample
 from windows import math_cases
 from zen3_pairs import (BENCH, CANDIDATE, CURRENT, FORMAL, FORMAL_REVISION, GIB, PARENT,
-                        check, load_pairs, project_totals, readmes)
+                        check, coverage, load_pairs, project_totals, readmes)
 
 ROOT = Path(__file__).resolve().parents[2]
 EVIDENCE = Path("scripts/bench/evidence/zen3.json")
@@ -302,20 +302,20 @@ def comparisons_for(data, math):
     return comparisons, note
 
 
-def project_rows(groups, revision, *, previous=None):
+def project_rows(*history):
     """Give the larger suites their own intervals once a complete pass exceeds 30 s."""
-    older, parent = previous or ({}, None)
-    remaining = (groups.keys() | older.keys()) - TASKS.keys()
+    remaining = set().union(*(repo.keys() for repo, _ in history)) - TASKS.keys()
 
     def complete_pass(names):
-        # Source builds arrive separately. Keep a broader pass until
-        # its successor covers the same inputs. Even the combined row
-        # must use one revision for all of its projects.
-        if any(older.get(n, {}).keys() - groups.get(n, {}).keys() for n in names):
-            source, rev = older, parent
-        else:
-            source, rev = groups, revision
-        check(all(n in source for n in names), "no single revision covers these projects")
+        # New source builds can arrive out of order. Each published row
+        # must cover its previous inputs, all on one checker revision.
+        source = {}
+        rev = None
+        for candidate, revision in history:
+            if all(n in candidate and source.get(n, {}).keys() <= candidate[n].keys()
+                   for n in names):
+                source, rev = candidate, revision
+        check(rev is not None, "no single revision covers these projects")
         result, runs = project_totals([source[n] for n in names], rev)
         return rev, result, runs
 
@@ -471,8 +471,12 @@ def main():
     # its smaller matched cohort in the guide and omit an unmatched delta.
     recent, parent, latest = load_pairs(BENCH / "evidence/graph-wrapper-zen.csv", CANDIDATE, "8b77ab3")
     check(parent == after, "mismatched Zen 3 comparison revisions")
-    projects = project_rows(recent, latest, previous=(groups_by_repo, after))
-    updated = update(current, overview([*rows[:len(TASKS)], *projects], latest))
+    active = revisions(data)["arena"]
+    fresh, base, rev = load_pairs(BENCH / "evidence/zen3-refresh.csv", "83add0d", "da559f2")
+    # Verify repository and case identities, including prebuilt export hashes.
+    coverage(fresh, base, rev)
+    projects = project_rows((groups_by_repo, after), (recent, latest), (fresh, rev))
+    updated = update(current, overview([*rows[:len(TASKS)], *projects], active))
     updated_report = update(paired, detailed_table(rows, note, math))
     if args.write:
         if args.import_task:

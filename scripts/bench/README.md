@@ -915,12 +915,22 @@ These Arena totals come from one trace. Recheck the gap on a second execution be
 
 The [overview](../../README.md#zen-3-benchmarks) counts completed checks
 out of those tested. Arena counts matching verdicts, including expected
-rejections. Arena and Navier–Stokes use `83add0d`. The other project
-suites use the [paired results](PERFORMANCE-TARGET.md#do-these-changes-transfer-to-zen-3)
-on `8b77ab3`. OpenAI math keeps the [broader set](#paired-branch-measurements)
-on `2da6d19` while source checks continue. Other Lean projects combines
-the two short GRH proofs and Fermat's Last Theorem. Both revisions
-declined the latter at the 16 GiB managed limit.
+rejections. The header names the Arena build. Other rows name their
+build when it differs. During a refresh, a project keeps its last
+complete set until one revision covers at least the same inputs.
+Other Lean projects combines the two short GRH proofs and Fermat's
+Last Theorem. The latter declined at the 16 GiB managed limit.
+
+Four [Arena pairs](evidence/zen3-refresh.csv) compared `83add0d` (A)
+with `da559f2` (B) in order AB, BA, BA, AB. Both used fresh Windows
+builds with separate synthetic PGO, fat LTO and the system allocator.
+Elapsed time fell **6.21 ± 0.37%** and retired instructions fell
+**12.300 ± 0.023%**. Peak working set changed by +0.040 ± 0.241 GiB
+and median working set rose 0.257 ± 0.072 GiB. These are paired
+95% Student intervals across the four blocks. The [per-export
+counters](evidence/zen3-arena-members.csv) use the same block numbers.
+Mathlib saved 64.11 ± 0.14 billion instructions and 4.68 ± 2.47
+CPU-seconds. Stack sampling ran separately from scoring.
 
 For each pass, sum the times of completed checks and take their largest
 working set. The overview averages complete passes. Lean compilation
@@ -955,7 +965,7 @@ Ryzen 9 5900X · Windows · PGO + fat LTO · Percent change from `1f97d53` in pa
 
 | Workload | Wall time (s) | Instructions (T) | Peak RAM (GiB) | Median RAM (GiB) |
 | --- | ---: | ---: | ---: | ---: |
-| Arena | **23.8** (−92%) | 1.111 (−70%) | 8.50 (+229%) | 3.18 (+116%) |
+| Arena | **22.7** (−93%) | 0.974 (−74%) | 8.51 (+230%) | 3.31 (+125%) |
 | Navier–Stokes | **20.9** (−94%) | 0.620 (−72%) | 8.56 (+254%) | 2.49 (+88%) |
 | GRH | **1869.4** | 27.827 | 60.66 | 21.13 |
 | [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) | **527.9** (−85%) | 0.074 (−49%) | 2.41 (+617%) | 0.42 (+233%) |
@@ -967,7 +977,7 @@ Both builds tested 186 of 456 OpenAI exports. For the 179 both accepted, time is
 
 | Workload | Build | Result | Runs | Wall time (s) | Instructions (T) | Peak RAM (GiB) | Median RAM (GiB) |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| Arena | `83add0d` | 278/278 | 4 | 23.8 ± 0.1 | 1.111 ± 0.001 | 8.50 ± 0.42 | 3.18 ± 0.09 |
+| Arena | `da559f2` | 278/278 | 4 | 22.7 ± 0.1 | 0.974 ± <0.001 | 8.51 ± 0.13 | 3.31 ± 0.06 |
 | Navier–Stokes | `83add0d` | accept | 4 | 20.9 ± 0.3 | 0.620 ± <0.001 | 8.56 ± 0.05 | 2.49 ± 0.01 |
 | GRH | `17db52a` | accept | 1 | 1869.4 | 27.827 | 60.66 | 21.13 |
 | [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) | `0d6f6db` | 179/186 accepted by both | 1 | 527.9 | 0.074 | 2.41 | 0.42 |

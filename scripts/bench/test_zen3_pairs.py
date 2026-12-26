@@ -1,3 +1,4 @@
+import csv
 import unittest
 
 from zen3_pairs import (
@@ -29,6 +30,21 @@ class ZenPairs(unittest.TestCase):
             self.assertEqual(path.read_text(), expected, f"refresh {path.name} with zen3_pairs.py --write")
         with self.assertRaisesRegex(ValueError, "README revisions"):
             readmes(groups, b, a)
+
+    def test_arena_counters_cover_both_revisions_of_each_pass(self):
+        folder = CURRENT.parent
+        groups, a, b = load_pairs(folder / "zen3-refresh.csv", "83add0d", "da559f2")
+        with (folder / "zen3-arena-members.csv").open(newline="") as fp:
+            rows = list(csv.DictReader(fp))
+        self.assertEqual(len(rows), 278)
+        self.assertEqual(len({row["case"] for row in rows}), 278)
+        passes = groups["arena"]["arena"]
+        self.assertEqual(set(passes), {1, 2, 3, 4})
+        for block, pair in passes.items():
+            for label, rev in (("A", a), ("B", b)):
+                key = f"{label}{block}_instructions"
+                total = sum(int(row[key]) for row in rows)
+                self.assertEqual(total, int(pair[rev]["instructions"]))
 
     def test_progress_counts_declines_but_sums_only_common_successes(self):
         source = next(k for k, v in inventory()["openai/math"].items() if not v)

@@ -148,7 +148,7 @@ class ZenComparison(unittest.TestCase):
                     "anthropics/formal-math": {"one": case(20), "two": case(11)},
                     zen3.ALPOGE: {"first": case(22), "second": case(14)},
                     "openai/math": {"small": case(30)}, "another": {"other": case(4)}}
-        rows = list(zen3.project_rows(projects, "new"))
+        rows = list(zen3.project_rows((projects, "new")))
         self.assertEqual([(row.label, row.result, row.runs[0]["seconds"]) for row in rows],
                          [(zen3.FORMAL_LINK, "2/2", 31),
                           (f"[Alpoge](https://github.com/{zen3.ALPOGE})", "2/2", 36),
@@ -170,12 +170,27 @@ class ZenComparison(unittest.TestCase):
 
         def summary():
             return [(r.revision, r.result, r.runs[0]["seconds"])
-                    for r in zen3.project_rows(latest, "new", previous=(older, "old"))]
+                    for r in zen3.project_rows((older, "old"), (latest, "new"))]
 
         self.assertEqual(summary(), [("old", "2/2", 41), ("new", "1/1", 41), ("old", "3/3", 6)])
         latest["openai/math"].update(group("new", b=4))
         latest["p"].update(group("new", b=9))
         self.assertEqual(summary(), [("new", "3/3", 49), ("new", "1/1", 41), ("new", "3/3", 24)])
+
+    def test_partial_rebuilds_do_not_displace_a_broader_pass(self):
+        def build(rev, **times):
+            cases = {n: {1: {rev: dict(seconds=t, peak_bytes=1, outcome="accept")}}
+                     for n, t in times.items()}
+            return {"openai/math": cases}, rev
+
+        first = build("a", x=32, y=12)
+        middle = build("b", x=33, z=14)
+        last = build("c", x=34, y=9)
+        row, = zen3.project_rows(first, middle, last)
+        self.assertEqual((row.revision, row.result, row.runs[0]["seconds"]), ("c", "2/2", 43))
+        wide = build("d", x=33, y=10, z=6)
+        row, = zen3.project_rows(first, wide, last)
+        self.assertEqual((row.revision, row.result, row.runs[0]["seconds"]), ("d", "3/3", 49))
 
     def test_one_row_compares_unrounded_means_per_metric(self):
         data = branch_fixture()
