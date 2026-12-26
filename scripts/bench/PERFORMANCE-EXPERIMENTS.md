@@ -54,6 +54,158 @@ New Intel measurements count retired user-mode instructions. Error bars are two-
 Capacity deltas without intervals were identical in every repetition.
 A minus sign means the candidate used less of the measured resource.
 
+## Which expression evaluations can different binder depths share?
+
+**Fewer calls did not guarantee a cheaper check.** On Std we avoided
+2,016,405 entries to the recursive builder, 681,691 graph rows and
+204,832 inference misses. The selective version saved 727.48 ± 0.18
+million instructions in the O2 screen. Its first optimized build
+**added** 110.71 ± 0.11 million. The complete check includes the cost
+of finding equivalent expressions.
+
+Consider `f #0 #2` and `f #4 #7`. Each occurrence reads two positions
+in the same order. Following [Lojok’s rank compression](https://github.com/pmatos/lojok/blob/87f448c1617508e0eac171552d14ba63a90e42ac/lojok/copies.mojo#L164-L195)
+and [capture keys](https://github.com/pmatos/lojok/blob/87f448c1617508e0eac171552d14ba63a90e42ac/lojok/fast.mojo#L3252-L3327),
+we asked when those positions actually hold the same values.
+
+* **A** is `5c929ec`. **B** adds one 32-bit representative per frozen
+  expression and at most 16 MiB of scratch. A single pass compares
+  child representatives and each child’s ranks in its parent. BMI2
+  `pext` or a scalar walk extracts the ranks. A table collision loses
+  a match when the full descriptor differs. B retains the original environment key
+  and only shares multiple captures at identical relative spacing.
+* **C** keys the original syntax ID by two to four graph values in
+  increasing index order. The 32-byte entry preserves the universe
+  instance. Its sentinel differs from value zero. The direct table
+  grows to 4 MiB per graph and shares the existing collision guard.
+* **D** uses both. A hit can cross unequal gaps. A miss still evaluates
+  the original row under its own bindings. Visibility checks precede
+  lookup, and an identity substitution cannot certify original syntax.
+
+### How much work did each part remove?
+
+Counts are millions of retired user instructions. The interaction is
+`(D − C) − (B − A)`. [Local checks](evidence/lojok-pilots.csv) use four
+blocks in ABDC, BCAD, CDBA, DACB order. The [full checks](evidence/lojok-blocks.csv)
+use two blocks in ADBC, DCAB order. All [278 verdicts](evidence/lojok-exports.csv)
+matched in every run.
+
+| Export | A | B − A | C − A | D − A | Interaction |
+|---|---:|---:|---:|---:|---:|
+| Std | 32417.64 ± 0.18 | +395.26 ± 0.20 | +741.71 ± 0.07 | +116.41 ± 0.11 | −1020.56 ± 0.14 |
+| Cedar | 52682.15 ± 0.22 | +760.16 ± 0.36 | +900.50 ± 0.45 | +266.80 ± 0.31 | −1393.85 ± 0.51 |
+| Reachability | 12444.22 ± 0.05 | +4.35 ± 0.07 | +32.46 ± 0.08 | +2.28 ± 0.11 | −34.53 ± 0.10 |
+| 8 layouts | 234.781 ± 0.003 | +0.920 ± 0.001 | +0.486 ± 0.003 | +0.415 ± 0.006 | −0.991 ± 0.007 |
+| 32 layouts | 259.093 ± 0.001 | +1.419 ± 0.002 | +1.810 ± 0.002 | −2.002 ± 0.003 | −5.230 ± 0.006 |
+| 128 layouts | 351.622 ± 0.001 | +2.770 ± 0.002 | +5.286 ± 0.001 | −13.053 ± 0.004 | −21.109 ± 0.004 |
+| Arena | 975366.7 ± 11.5 | +6248.4 ± 30.4 | +26317.8 ± 17.5 | +6813.4 ± 4.9 | −25752.7 ± 42.9 |
+
+Each synthetic case uses four pairs of values, each pair appearing
+at 8, 32 or 128 different pairs of positions under 48 nested calls. With 128 layouts, D reused 508 of 512
+roots across rows. All builds still produced 9,290 graph rows.
+Interning already found these duplicates after descent.
+
+The first four columns count events avoided by D relative to A.
+The last three count cache hits by the row that wrote the entry.
+[Separate counters](evidence/lojok-counts.csv) also distinguish
+different rows with the same mask. Replacing a saved bucket hash
+with the writer ID and recomputing it on resize (Z) reproduced D’s
+event counts, work and managed capacity on all four inputs.
+
+| Export | Requests | Builds | Rows | Inferences | Same ID | Shift | Different gaps |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Std | 4,092,010 | 1,996,490 | 394,733 | 132,736 | 2,542,448 | 1,192,120 | 807,635 |
+| Cedar | 6,868,380 | 3,219,679 | 560,166 | 206,906 | 3,461,299 | 1,424,716 | 1,092,500 |
+| Reachability | 169,382 | 77,206 | 12,376 | 4,719 | 68,757 | 33,811 | 27,646 |
+| 128 layouts | 50,824 | 25,424 | 0 | 0 | 0 | 16 | 492 |
+
+### Where did the savings go?
+
+Changes below compare D with A. The first observed thread count above
+two estimates worker launch. We sampled every 10 ms on local tests and
+every 100 ms on Mathlib in the full suite. Competing jobs make elapsed
+time particularly uncertain. Peak RSS is in MiB for individual exports
+and GiB for the suite.
+
+| Export | Elapsed s | CPU s | Peak RSS | First team s |
+|---|---:|---:|---:|---:|
+| Std | +0.30 ± 1.48 | 0.00 ± 0.79 | +98.7 ± 19.2 | +0.55 ± 1.55 |
+| Cedar | −0.45 ± 4.95 | +0.71 ± 1.38 | +89.5 ± 187.1 | +0.73 ± 3.64 |
+| Reachability | +0.40 ± 2.29 | +0.06 ± 0.67 | −7.1 ± 5.4 | −0.10 ± 0.22 |
+| Arena (Mathlib team) | +199.95 ± 1335.05 | +0.63 ± 95.30 | +0.523 ± 1.186 | +16.84 ± 111.73 |
+
+E initializes the representative column in bulk, compares a packed
+child pair and drops a multiply that only permuted buckets.
+H adds closure sharing to E. It checks lambda versus Pi, domain,
+universe instance, use of the binder itself and all captured values
+at each body’s own indices. J instead marks repeated shapes in E
+and gathers values only for those. M combines H and J.
+
+| Trial | Instructions M | Elapsed s | CPU s | Peak RSS MiB | Managed MiB |
+|---|---:|---:|---:|---:|---:|
+| Build the column, leave C unchanged | +749.31 ± 0.26 | −2.10 ± 1.28 | −0.43 ± 2.27 | +69.4 ± 39.2 | +37.87 |
+| Read the prepared column (D) | −1374.58 ± 0.20 | +0.35 ± 5.97 | −0.38 ± 1.07 | −87.2 ± 154.6 | −84.81 |
+| Six values per link with AVX2 lookup vs D | +204.11 ± 0.15 | +0.38 ± 7.83 | +0.04 ± 1.31 | +117.1 ± 47.0 | +168.00 |
+| Pack the producer’s key vs D (E) | −262.01 ± 0.10 | −2.60 ± 5.59 | −0.70 ± 0.79 | +69.9 ± 102.5 | +0.00 |
+| E vs A | −145.59 ± 0.19 | −1.73 ± 2.88 | −0.11 ± 0.28 | +62.8 ± 100.3 | −12.17 |
+| Rename binder bodies vs E | −363.27 ± 0.17 | +1.44 ± 7.37 | −0.17 ± 0.41 | −0.5 ± 96.8 | −8.84 |
+| Pack captures only for repeated shapes vs E | −326.43 ± 0.35 | −4.57 ± 12.05 | +0.12 ± 0.39 | −0.3 ± 135.8 | −1.84 |
+| Share closure bodies only vs A | −533.27 ± 0.20 | +3.07 ± 8.30 | −0.32 ± 0.33 | +0.3 ± 162.9 | −52.62 |
+| E and shared closures (H) vs A | −508.77 ± 0.15 | +0.07 ± 2.58 | −0.16 ± 1.05 | −18.6 ± 94.4 | −21.02 |
+| E and selective lookup (J) vs A | −472.05 ± 0.20 | −0.34 ± 7.10 | −0.17 ± 1.20 | −39.1 ± 128.7 | −14.01 |
+| Shared closures and selective keys (M) vs A | −727.48 ± 0.18 | −0.04 ± 4.13 | −0.32 ± 1.20 | −43.6 ± 101.3 | −21.42 |
+| Indexed long and unrolled short reads vs M | −76.07 ± 0.12 | −3.55 ± 5.51 | −0.34 ± 0.74 | −36.4 ± 47.7 | +0.00 |
+
+These are complete Std checks. The AVX2 version widens each environment
+link from 8 to 32 bytes for a six-value permutation window. Faster reads
+use the existing lexical display for distant positions and walk just
+the gaps between selected nearby values. On Reachability that second
+change added 0.037 ± 0.016 million instructions. Managed capacity was
+unchanged for both.
+
+In separate single full-suite screens, E, H and M changed instructions
+by +1.274, −4.764 and −12.414 billion relative to the first A.
+The CSV marks these extras separately. E and D had identical charged
+work and managed peaks on every export. For M, Mathlib saved 4.78
+billion instructions but required another 398.59 MiB of managed capacity.
+
+On Std, M cut multi-value probes from 8,407,611 in D to 4,786,657.
+It reused 222,670 closures across distinct body IDs. In the [first PGO check](evidence/lojok-std-pgo.csv)
+of M, before the final collision charge, the change was +0.228 ± 3.993 s, +0.358 ± 0.195
+CPU-s and +16.18 ± 115.01 MiB peak RSS. The [Proofiler recording](evidence/lojok-trace.csv)
+found 728 of 8,149 reader instruction samples in preparation. Worker
+samples fell from 34,414 to 33,845. Inlining changes attribution,
+so the release decision uses complete runs.
+
+### What would expose an invalid key?
+
+All four initial builds agreed on 21 accepts and 21 rejections in
+each of two layouts. Padding with 2,048 declarations and enough
+bytes activated two workers. A forced descent at the original
+indices independently reproduced a cross-gap hit. Changing the
+argument or the visible frontier prevented reuse.
+
+Tests caught nine mutations including omitting each captured value,
+permuting them, omitting syntax or universe, erasing ranks and merging
+lambda with Pi. Initially a collision evicted the lambda before the Pi
+arrived. Placing them next to each other exposed the bug.
+
+Intel Linux, eight logical CPUs, native code, tuned mimalloc and the
+large-cache and short-hash features. O2 uses 16 codegen units without
+PGO or LTO. The independent O3 check uses fat LTO, synthetic PGO and
+four Std pairs in AB, BA, BA, AB order. Intervals are two-sided 95%
+Student intervals on fixed images, paired for changes. Diagnostic
+counts and samples come from separate processes.
+
+Local CSV versions A, B, C and D are 4744, 4741, 4742 and 4743.
+E, H, J and M are 4773, 4781, 4782 and 4787. Versions 4761, 4772,
+4771 and 4774 isolate preparation, wider links and AVX2 on D or E.
+Versions 4783 and 4784 change long and short reads. Versions 4785
+and 4786 isolate closure sharing and equal spacing. Version 4788
+changes both reads in M. Three-way controls rotate ABC, BCA, CAB
+and two-way controls rotate AB, BA, BA, AB. Local arm letters
+indicate order within each series.
+
 ## Which rule bodies follow from the recursor type?
 
 For a single inductive family, the checked recursor type already
