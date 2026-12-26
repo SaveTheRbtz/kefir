@@ -77,6 +77,8 @@ pub(crate) enum LevelKind {
 const HAS_PARAM: u32 = 1;
 const POSITIVE: u32 = 2;
 const ZERO: u32 = 4;
+const DEPTH_SHIFT: u32 = (HAS_PARAM | POSITIVE | ZERO).ilog2() + 1;
+const _: () = assert!(STRUCTURE_DEPTH <= u32::MAX >> DEPTH_SHIFT);
 
 /// The total identically-zero decision, named in the type
 /// : `Zero` means zero under every assignment, `NonZero` means not
@@ -101,8 +103,10 @@ pub(crate) enum LevelPositive {
 pub(crate) struct Level {
     kind: LevelKind,
     hash: u32,
-    depth: u32,
-    flags: u32,
+    // Depth above the summary bits. The saved word holds the first
+    // non-successor ancestor (self for a non-successor).
+    summary: u32,
+    base: LevelId,
 }
 
 #[cfg(target_pointer_width = "64")]
@@ -125,17 +129,17 @@ impl Level {
     }
 
     pub(crate) fn depth(self) -> u32 {
-        self.depth
+        self.summary >> DEPTH_SHIFT
     }
 
     pub(crate) fn has_param(self) -> bool {
-        self.flags & HAS_PARAM != 0
+        self.summary & HAS_PARAM != 0
     }
 
     /// The one-sided positivity probe: `Proven` means positive under
     /// every assignment; `NotProven` proves no converse.
     pub(crate) fn positive(self) -> LevelPositive {
-        if self.flags & POSITIVE != 0 {
+        if self.summary & POSITIVE != 0 {
             LevelPositive::Proven
         } else {
             LevelPositive::NotProven
@@ -144,7 +148,7 @@ impl Level {
 
     /// The total identically-zero decision, not structural zero.
     pub(crate) fn zero(self) -> LevelZero {
-        if self.flags & ZERO != 0 {
+        if self.summary & ZERO != 0 {
             LevelZero::Zero
         } else {
             LevelZero::NonZero
@@ -263,8 +267,8 @@ impl<'rows> Levels<'rows> {
         nodes.push(Level {
             kind: LevelKind::Zero,
             hash: mix(0, 0, 0),
-            depth: 0,
-            flags: ZERO,
+            summary: ZERO,
+            base: LevelId::ZERO,
         });
         Ok(Self {
             decoded_params: [(0, LevelId::ZERO); DECODED_PARAM_CAPACITY],
@@ -400,12 +404,16 @@ impl<'rows> Levels<'rows> {
                 }
                 Ok(())
             })?;
-            marks.slide(rows, base, |node| match &mut node.kind {
-                LevelKind::Zero | LevelKind::Param(_) => {}
-                LevelKind::Succ(a) => a.0 = marks.forward(a.0),
-                LevelKind::Max(a, c) | LevelKind::IMax(a, c) => {
-                    a.0 = marks.forward(a.0);
-                    c.0 = marks.forward(c.0);
+            marks.slide(rows, base, |node| {
+                // The base is reachable through the ordinary child edges.
+                node.base.0 = marks.forward(node.base.0);
+                match &mut node.kind {
+                    LevelKind::Zero | LevelKind::Param(_) => {}
+                    LevelKind::Succ(a) => a.0 = marks.forward(a.0),
+                    LevelKind::Max(a, c) | LevelKind::IMax(a, c) => {
+                        a.0 = marks.forward(a.0);
+                        c.0 = marks.forward(c.0);
+                    }
                 }
             });
             roots(&mut |slot| marks.forward(slot))
@@ -532,6 +540,7 @@ impl<'rows> Levels<'rows> {
         budget: &mut Budget,
     ) -> Result<LevelId, ResourceError> {
         budget.charge_work(1)?;
+        let mut base = None;
         let (hash, child_depth, flags) = match kind {
             LevelKind::Zero => return Ok(LevelId::ZERO),
             LevelKind::Param(name) => {
@@ -540,7 +549,12 @@ impl<'rows> Levels<'rows> {
             }
             LevelKind::Succ(a) => {
                 let a = self.get(a, budget)?;
-                (mix(1, a.hash, 0), a.depth, (a.flags & HAS_PARAM) | POSITIVE)
+                base = Some(a.base);
+                (
+                    mix(1, a.hash, 0),
+                    a.depth(),
+                    (a.summary & HAS_PARAM) | POSITIVE,
+                )
             }
             LevelKind::Max(a, b) | LevelKind::IMax(a, b) => {
                 let (a, b) = (self.get(a, budget)?, self.get(b, budget)?);
@@ -560,8 +574,8 @@ impl<'rows> Levels<'rows> {
                 };
                 (
                     mix(if is_max { 2 } else { 3 }, a.hash, b.hash),
-                    a.depth.max(b.depth),
-                    ((a.flags | b.flags) & HAS_PARAM)
+                    a.depth().max(b.depth()),
+                    ((a.summary | b.summary) & HAS_PARAM)
                         | if positive { POSITIVE } else { 0 }
                         | if zero { ZERO } else { 0 },
                 )
@@ -583,8 +597,8 @@ impl<'rows> Levels<'rows> {
         rows.push(Level {
             kind,
             hash,
-            depth,
-            flags,
+            summary: (depth << DEPTH_SHIFT) | flags,
+            base: base.unwrap_or(LevelId(slot)),
         });
         Ok(LevelId(slot))
     }
@@ -618,6 +632,54 @@ mod graph_tests {
                 check_level_count(count, grh),
                 Err(ResourceError::Storage)
             ));
+        }
+    }
+
+    #[test]
+    fn successor_bases_follow_moved_rows_and_frozen_prefixes() {
+        use crate::syntax::names::Component;
+        for graph in [false, true] {
+            let mut b = Budget::new();
+            let mut names = Names::new(&mut b).unwrap();
+            let u = names
+                .append(NameId::ANONYMOUS, Component::String("u"), &mut b)
+                .unwrap();
+            let mut levels = Levels::new(&mut b).unwrap();
+            let p = levels.append(LevelKind::Param(u), &names, &mut b).unwrap();
+            if graph {
+                levels.start_graph().unwrap();
+            }
+            let start = levels.len();
+            // A dead row forces the live base to move. A syntactic max is
+            // a base even when a later normalization could simplify it.
+            let dead = levels.append(LevelKind::Succ(p), &names, &mut b).unwrap();
+            let base = levels.append(LevelKind::Max(p, p), &names, &mut b).unwrap();
+            let mut chain = base;
+            for _ in 0..32 {
+                chain = levels
+                    .append(LevelKind::Succ(chain), &names, &mut b)
+                    .unwrap();
+            }
+            let mut other = levels.append(LevelKind::Succ(p), &names, &mut b).unwrap();
+            levels
+                .compact_suffix(
+                    start,
+                    |map| {
+                        chain.remap(map);
+                        other.remap(map);
+                        Ok(())
+                    },
+                    &mut b,
+                )
+                .unwrap();
+            levels
+                .with_helpers(&names, &mut b, |h| {
+                    assert_eq!(h.offset(dead)?, (dead, 0));
+                    assert_eq!(h.offset(chain)?, (dead, 32));
+                    assert_eq!(h.offset(other)?, (p, 1));
+                    Ok(())
+                })
+                .unwrap();
         }
     }
 

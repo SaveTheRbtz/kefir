@@ -33,7 +33,6 @@ caches! {
     BindingPlans => "binding_plans", Probes;
     SharedLevels => "shared_normalized_levels", Bytes;
     LevelPairs => "universe_pairs", Probes;
-    LevelOffsets => "universe_offsets", Probes;
     LevelTemplates => "universe_substitutions", Bytes;
     Schema => "schema_matches", Probes;
     FieldWalk => "fieldless_walks", Probes;

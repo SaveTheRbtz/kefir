@@ -26,25 +26,23 @@ struct Entry {
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(size_of::<Entry>() == 16);
 
-/// PAIR: (a,b) -> Boolean in value. Otherwise: a -> (base=b,offset=value).
+/// Exact (a,b) -> Boolean in value.
 /// Occupancy <= 3/4, hash zero is vacant, full keys decide every hit. Insertion
 /// happens only after the represented operation completed. No deletions/reuse
 /// across operations, binders, contexts, declarations, table origins or threads.
 #[derive(Default)]
-struct Memo<const PAIR: bool> {
+struct Memo {
     entries: Vec<Entry>,
     used: usize,
 }
 
-impl<const PAIR: bool> Memo<PAIR> {
+impl Memo {
     fn hash(a: u32, b: u32) -> u32 {
         // Fixed-size hashing, not the structural summary hash: its low bits
         // must distribute sequential handles across power-of-two slot arrays.
         let mut hash = crate::syntax::hash::FastHasher::new();
         hash.write_u32(a);
-        if PAIR {
-            hash.write_u32(b);
-        }
+        hash.write_u32(b);
         let hash = hash.finish() as u32;
         if hash == 0 { 1 } else { hash }
     }
@@ -62,7 +60,7 @@ impl<const PAIR: bool> Memo<PAIR> {
         for _ in 0..entries.len() {
             budget.charge_work(1)?;
             let e = entries[slot];
-            if e.hash == 0 || (e.hash == key.hash && e.a == key.a && (!PAIR || e.b == key.b)) {
+            if e.hash == 0 || (e.hash == key.hash && e.a == key.a && e.b == key.b) {
                 return Ok(slot);
             }
             slot = (slot + 1) & mask;
@@ -72,12 +70,7 @@ impl<const PAIR: bool> Memo<PAIR> {
 
     fn get(&self, a: u32, b: u32, budget: &mut Budget) -> Result<Option<Entry>, ResourceError> {
         if self.entries.is_empty() {
-            #[cfg(feature = "cache-stats")]
-            if PAIR {
-                crate::cache_stats::Cache::LevelPairs.lookup(false);
-            } else {
-                crate::cache_stats::Cache::LevelOffsets.lookup(false);
-            }
+            cache_event!(LevelPairs, lookup(false));
             return Ok(None);
         }
         let key = Entry {
@@ -87,12 +80,7 @@ impl<const PAIR: bool> Memo<PAIR> {
             value: 0,
         };
         let e = self.entries[Self::position(&self.entries, key, budget)?];
-        #[cfg(feature = "cache-stats")]
-        if PAIR {
-            crate::cache_stats::Cache::LevelPairs.lookup(e.hash != 0);
-        } else {
-            crate::cache_stats::Cache::LevelOffsets.lookup(e.hash != 0);
-        }
+        cache_event!(LevelPairs, lookup(e.hash != 0));
         Ok((e.hash != 0).then_some(e))
     }
 
@@ -170,7 +158,6 @@ fn release_vec<T: Copy + crate::resource::charged::Charged>(
 enum Frame {
     Compare(LevelId, LevelId),
     Finish(LevelId, LevelId),
-    Offset(LevelId),
 }
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(size_of::<Frame>() <= 16);
@@ -179,8 +166,7 @@ pub(crate) struct Helpers<'a, 'rows, N> {
     levels: &'a mut Levels<'rows>,
     names: &'a N,
     budget: &'a mut Budget,
-    equal: Memo<true>,
-    offsets: Memo<false>,
+    equal: Memo,
     frames: Vec<Frame>,
     failure: Option<ResourceError>,
 }
@@ -198,15 +184,14 @@ impl Levels<'_> {
         budget: &mut Budget,
         body: impl FnOnce(&mut Helpers<'_, '_, N>) -> Result<T, ResourceError>,
     ) -> Result<T, ResourceError> {
-        // Three flat scratch allocations can be released even if later fuel is
+        // Two flat scratch allocations can be released even if later fuel is
         // exhausted. This constant charge covers normal and error cleanup.
-        budget.charge_work(3)?;
+        budget.charge_work(2)?;
         let mut h = Helpers {
             levels: self,
             names,
             budget,
             equal: Memo::default(),
-            offsets: Memo::default(),
             frames: Vec::new(),
             failure: None,
         };
@@ -221,7 +206,6 @@ impl Levels<'_> {
             release_vec(take(&mut h.frames), h.budget).err(),
             h.budget.release_frames(remaining).err(),
             release_vec(take(&mut h.equal.entries), h.budget).err(),
-            release_vec(take(&mut h.offsets.entries), h.budget).err(),
         ];
         let selected = errors
             .into_iter()
@@ -381,7 +365,6 @@ impl<N: LevelNames> Helpers<'_, '_, N> {
                     self.equal
                         .insert(a.0, b.0, u32::from(result), self.budget)?;
                 }
-                Frame::Offset(_) => return Err(ResourceError::Invariant),
             }
         }
         self.known_equal(a, b)?.ok_or(ResourceError::Invariant)
@@ -392,35 +375,21 @@ impl<N: LevelNames> Helpers<'_, '_, N> {
         if !self.frames.is_empty() {
             return Err(ResourceError::Invariant);
         }
-        let mut current = root;
-        let (base, mut count) = loop {
-            self.budget.charge_work(1)?;
-            self.budget.observe(crate::resource::Event::MachineSteps, 1);
-            let node = self.levels.get(current, self.budget)?;
-            if let Some(e) = self.offsets.get(current.0, 0, self.budget)? {
-                break (LevelId(e.b), e.value);
-            }
-            match node.kind {
-                LevelKind::Succ(child) => {
-                    self.push(Frame::Offset(current))?;
-                    current = child;
-                }
-                _ => {
-                    self.offsets.insert(current.0, current.0, 0, self.budget)?;
-                    break (current, 0);
-                }
-            }
-        };
-        while let Some(frame) = self.pop()? {
-            self.budget.charge_work(1)?;
-            self.budget.observe(crate::resource::Event::MachineSteps, 1);
-            let Frame::Offset(id) = frame else {
-                return Err(ResourceError::Invariant);
-            };
-            count = count.checked_add(1).ok_or(ResourceError::Counter)?;
-            self.offsets.insert(id.0, base.0, count, self.budget)?;
+        self.budget.charge_work(1)?;
+        self.budget.observe(crate::resource::Event::MachineSteps, 1);
+        let node = self.levels.get(root, self.budget)?;
+        if node.base == root {
+            return Ok((root, 0));
         }
-        Ok((base, count))
+        // A successor adds exactly one to its child's depth. Subtracting
+        // the base depth cancels any structure (including a parameter's
+        // name) below the chain, without a walk or a temporary table.
+        let base = self.levels.get(node.base, self.budget)?;
+        let count = node
+            .depth()
+            .checked_sub(base.depth())
+            .ok_or(ResourceError::Invariant)?;
+        Ok((node.base, count))
     }
 
     /// Cheap M: applies the first applicable equation, without N.
