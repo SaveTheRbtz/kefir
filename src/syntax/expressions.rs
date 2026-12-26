@@ -638,6 +638,10 @@ impl Expression<'_> {
     pub(crate) fn has_free(self) -> bool {
         self.flags() & FREE != 0
     }
+    /// Propagated from MData through every containing expression.
+    pub(crate) fn has_metadata(self) -> bool {
+        self.flags() & META != 0
+    }
     pub(crate) fn has_param(self) -> bool {
         self.flags() & PARAM != 0
     }

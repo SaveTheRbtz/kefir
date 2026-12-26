@@ -1,5 +1,5 @@
-//! Completed exact pairs, scoped to a single schema match over immutable stores.
-//! Full ordered keys are compared on hits. No pending/negative entry is stored.
+//! Exact ordered obligations discovered in one schema traversal.
+//! No entry is an equality judgment or visible outside this traversal.
 use super::Pair;
 use crate::resource::{Budget, ResourceError};
 use std::hash::Hasher;
@@ -54,31 +54,39 @@ fn position(slots: &[Key], key: Key, budget: &mut Budget) -> Result<usize, Resou
     Err(ResourceError::Invariant)
 }
 impl Memo {
-    pub(super) fn contains(&self, key: Key, budget: &mut Budget) -> Result<bool, ResourceError> {
-        let found = if self.slots.is_empty() {
+    /// Claim an obligation on its first visit. Reuse the vacant slot
+    /// unless growth changes the table. A hit never triggers growth.
+    pub(super) fn discover(
+        &mut self,
+        key: Key,
+        budget: &mut Budget,
+    ) -> Result<bool, ResourceError> {
+        if self.slots.is_empty() {
             budget.charge_work(self.used as u64 + 1)?;
-            self.inline[..self.used].contains(&key)
+            if self.inline[..self.used].contains(&key) {
+                return Ok(false);
+            }
+            if self.used < self.inline.len() {
+                self.inline[self.used] = key;
+                self.used += 1;
+                return Ok(true);
+            }
         } else {
-            self.slots[position(&self.slots, key, budget)?] == key
-        };
-        cache_event!(Schema, lookup(found));
-        Ok(found)
-    }
-    pub(super) fn insert(&mut self, key: Key, budget: &mut Budget) -> Result<(), ResourceError> {
-        if self.slots.is_empty() && self.used < 8 {
-            self.inline[self.used] = key;
-            self.used += 1;
-            return Ok(());
+            let i = position(&self.slots, key, budget)?;
+            if self.slots[i] == key {
+                return Ok(false);
+            }
+            if self.used < self.slots.len() / 2 {
+                self.slots[i] = key;
+                self.used += 1;
+                return Ok(true);
+            }
         }
-        if self.slots.is_empty() || self.used >= self.slots.len() / 2 {
-            self.grow(budget)?;
-        }
+        self.grow(budget)?;
         let i = position(&self.slots, key, budget)?;
-        if self.slots[i].kind == 0 {
-            self.slots[i] = key;
-            self.used += 1;
-        }
-        Ok(())
+        self.slots[i] = key;
+        self.used += 1;
+        Ok(true)
     }
     fn grow(&mut self, budget: &mut Budget) -> Result<(), ResourceError> {
         let cap = self
