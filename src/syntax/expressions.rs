@@ -84,13 +84,13 @@ struct Descriptor {
     header: u32,
     fields: [u32; 3],
 }
-// Logical tags use bits 0..3. The stored representation uses bits 4..7
+// Logical tags use bits 0..3. The stored representation uses bits 4..8
 // privately, so every view dispatch masks the logical tag.
 const TAG_MASK: u32 = 15;
-const BINDER_SHIFT: u32 = 8;
-const FLAGS_SHIFT: u32 = 10;
+const BINDER_SHIFT: u32 = 9;
+const FLAGS_SHIFT: u32 = 11;
 const FLAGS_MASK: u32 = 15;
-const DEPTH_SHIFT: u32 = 14;
+const DEPTH_SHIFT: u32 = 15;
 const DEPTH_MASK: u32 = u32::MAX >> DEPTH_SHIFT;
 const _: () = assert!(STRUCTURE_DEPTH <= DEPTH_MASK);
 const _: () = assert!(FREE <= FLAGS_MASK && PARAM <= FLAGS_MASK && META <= FLAGS_MASK);
@@ -139,12 +139,11 @@ pub(crate) struct Expression<'a> {
     id: ExprId,
 }
 
-// Private storage encoding, never an exposed descriptor. The unchanged depth
-// bound leaves bit 31 free; bits 4..7 are also unused in the raw header. Tiny
-// third operands live there (binder bodies use an exact short backward gap),
-// otherwise they index a block-local escape array.
-// raw_descriptor removes the packed operand bits and decodes the logical depth.
-const STORED_ESCAPE: u32 = 1 << 31;
+// Bits 4..7 hold a small operand or the ordinal of an escaped one.
+// Keep the escape bit beside the ordinal. The low nine bits now index
+// the neutral operand table directly and depth occupies the high bits.
+// raw_descriptor removes the packed operand bits and decodes depth.
+const STORED_ESCAPE: u32 = 1 << 8;
 const STORED_ORDINAL_SHIFT: u32 = 4;
 const STORED_ORDINAL_MASK: u32 = 15 << STORED_ORDINAL_SHIFT;
 const STORED_BITS: u32 = STORED_ESCAPE | STORED_ORDINAL_MASK;
@@ -166,6 +165,7 @@ const _: () = assert!(std::mem::size_of::<StoredExpression>() == 16);
 const RANGE_ONLY_DEPTH: u32 = 65535;
 const WIDE_DEPTH_OFFSET: u32 = 65537;
 const _: () = assert!(STRUCTURE_DEPTH == RANGE_ONLY_DEPTH + 1);
+const _: () = assert!(WIDE_DEPTH_OFFSET + RANGE_ONLY_DEPTH - 1 <= DEPTH_MASK);
 
 // Applications have no binder annotation. When a range fits in u16,
 // this bit lets the row keep both ends of the interval in `loose`.
@@ -253,7 +253,13 @@ impl StoredExpression {
     }
 
     fn stored_depth(self) -> u32 {
-        (self.header & !STORED_ESCAPE) >> DEPTH_SHIFT
+        self.header >> DEPTH_SHIFT
+    }
+
+    // Both masked applications and their slow path split by the larger
+    // encoded depth. The lower fields can only break ties.
+    fn max_stored_depth(self, other: Self) -> u32 {
+        self.header.max(other.header) >> DEPTH_SHIFT
     }
 
     fn depth(&self) -> u32 {
@@ -330,14 +336,13 @@ impl StoredExpression {
         }
     }
 
-    // Bit 31 and bits 0..7 are the entire input to neutral_code.
-    // Rotate them together so the two child lookups are independent.
-    const NEUTRAL_MASK: u32 = (STORED_BITS | TAG_MASK).rotate_left(1);
+    // Only the tag, ordinal and escape bit affect neutral_code.
+    const NEUTRAL_MASK: u32 = STORED_BITS | TAG_MASK;
     const fn neutral_codes(argument: bool) -> [u8; 512] {
         let mut codes = [0; 512];
         let mut i = 0;
         while i < codes.len() {
-            codes[i] = Self::neutral_code((i as u32).rotate_right(1), argument) as u8;
+            codes[i] = Self::neutral_code(i as u32, argument) as u8;
             i += 1;
         }
         codes
@@ -347,7 +352,7 @@ impl StoredExpression {
         const FUNCTION: [u8; 512] = StoredExpression::neutral_codes(false);
         const ARGUMENT: [u8; 512] = StoredExpression::neutral_codes(true);
         let table = if argument { &ARGUMENT } else { &FUNCTION };
-        table[(self.header.rotate_left(1) & Self::NEUTRAL_MASK) as usize]
+        table[(self.header & Self::NEUTRAL_MASK) as usize]
     }
 
     // The table includes the new application itself. A cost overflow
@@ -802,7 +807,7 @@ impl SyntaxSpan<'_> {
         // builder needs access to the complete rows across a call.
         let x = &self.store.nodes[function as usize];
         let y = &self.store.nodes[argument as usize];
-        let depth = x.stored_depth().max(y.stored_depth());
+        let depth = x.max_stored_depth(*y);
         if depth >= RANGE_ONLY_DEPTH - 1 {
             let Some(node) = Self::range_application(function, argument, x, y) else {
                 return false;
@@ -1666,7 +1671,7 @@ impl Expressions {
         // in the current allocation has no side data to reserve or publish.
         // Both children and their parent must still use binding masks. The
         // top two depths and every encoded range take the usual checked path.
-        let depth = x.stored_depth().max(y.stored_depth());
+        let depth = x.max_stored_depth(y);
         let slot = self.nodes.len();
         if !EXPORT
             && depth < RANGE_ONLY_DEPTH - 1
@@ -2039,6 +2044,36 @@ mod neutral_shape_tests {
     }
 
     #[test]
+    fn stored_depth_and_escape_are_independent_at_the_range_boundary() {
+        for depth in [1, RANGE_ONLY_DEPTH - 1, RANGE_ONLY_DEPTH, STRUCTURE_DEPTH] {
+            let d = Descriptor::new(
+                5,
+                BinderInfo::InstanceImplicit,
+                depth,
+                FLAGS_MASK,
+                [1, 2, 3],
+            );
+            for escape in [false, true] {
+                let stored = StoredExpression::encode(d, BoundReads::Range(33), 15, escape);
+                let view = Expression {
+                    stored: &stored,
+                    id: ExprId(0),
+                };
+                assert_eq!(stored.depth(), depth);
+                let previous = node((stored.stored_depth() << DEPTH_SHIFT) - 1);
+                assert_eq!(stored.max_stored_depth(previous), stored.stored_depth());
+                assert_eq!(previous.max_stored_depth(stored), stored.stored_depth());
+                assert_eq!(view.tag(), 5);
+                assert_eq!(view.binder(), BinderInfo::InstanceImplicit);
+                assert_eq!(view.flags(), FLAGS_MASK);
+                assert_eq!(view.loose_range(), 33);
+                assert_eq!(stored.header & STORED_ESCAPE != 0, escape);
+                assert_eq!(stored.header & STORED_ORDINAL_MASK, STORED_ORDINAL_MASK);
+            }
+        }
+    }
+
+    #[test]
     fn loose_presence_agrees_with_both_range_encodings() {
         for depth in [0, RANGE_ONLY_DEPTH - 1, RANGE_ONLY_DEPTH, WIDE_DEPTH_OFFSET] {
             for loose in [0, 1, 31, 32, 33, 1 << 31, u32::MAX] {
@@ -2057,7 +2092,7 @@ mod neutral_shape_tests {
     fn neutral_operand_uses_only_the_packed_tag_ordinal_and_escape() {
         for index in 0..=StoredExpression::NEUTRAL_MASK {
             for extra in [0, !(STORED_BITS | TAG_MASK)] {
-                let header = index.rotate_right(1) | extra;
+                let header = index | extra;
                 for argument in [false, true] {
                     assert_eq!(
                         u32::from(node(header).neutral_operand(argument)),
@@ -2301,10 +2336,10 @@ mod neutral_shape_tests {
     fn summed_neutral_costs_match_separate_child_flags() {
         type Row = StoredExpression;
         for i in 0..=Row::NEUTRAL_MASK {
-            let x = node(i.rotate_right(1));
+            let x = node(i);
             let f = Row::neutral_code(x.header, false);
             for j in 0..=Row::NEUTRAL_MASK {
-                let y = node(j.rotate_right(1));
+                let y = node(j);
                 let a = Row::neutral_code(y.header, true);
                 let cost = 1 + (f & Row::MAX_NEUTRAL_COST) + (a & Row::MAX_NEUTRAL_COST);
                 let expected = if f == Row::UNKNOWN_HEAD
