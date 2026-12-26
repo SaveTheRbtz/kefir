@@ -229,6 +229,40 @@ fn fingerprint<const N: usize>(keys: [u32; N]) -> u32 {
     (h ^ (h >> 16)) & !ENV
 }
 
+// Specialize the arities that fit in a single 64-bit register.
+#[inline(always)]
+fn same_operands(a: &[Id], b: &[Id]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    match a.len() {
+        1 => a[0] == b[0],
+        2 => a[..2] == b[..2],
+        n @ 3..=4 => (a[..2] == b[..2]) & (a[n - 2..] == b[n - 2..]),
+        n @ 5..=8 => (a[..4] == b[..4]) & (a[n - 4..] == b[n - 4..]),
+        n @ 9..=16 => (a[..8] == b[..8]) & (a[n - 8..] == b[n - 8..]),
+        _ => a == b,
+    }
+}
+#[cfg(test)]
+#[test]
+fn operand_equality_checks_the_middle_and_both_ends() {
+    let a: Vec<Id> = (0..=2 * MAX_ARITY as u32)
+        .map(|i| i.wrapping_mul(0xa13d_2251))
+        .collect();
+    for end in 0..=a.len() {
+        let x = &a[..end];
+        let mut b = x.to_vec();
+        assert!(same_operands(x, &b));
+        for j in 0..end {
+            b[j] ^= 1;
+            assert!(!same_operands(x, &b));
+            b[j] ^= 1;
+            assert!(!same_operands(x, &b[..j]));
+        }
+    }
+}
+
 // Every edge of a new application points backwards. The largest
 // operand (including the head) can own its immediate successor.
 // Compute the owner with the same fold as the fingerprint so splitting
@@ -712,7 +746,7 @@ impl Dag<'_, '_, '_, '_> {
                 }
                 let edges = self.slice(span);
                 let equal = if prefix.is_empty() {
-                    edges == suffix
+                    same_operands(edges, suffix)
                 } else {
                     let (left, right) = edges.split_at(prefix.len());
                     left == prefix && right == suffix
