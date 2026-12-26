@@ -134,6 +134,9 @@ pub(super) struct Heap {
     // Only entries strictly below next_local are active. Reuse the
     // high-water allocation across derive/equal returns and graph handoffs.
     pub(super) domains: Vec<Id>,
+    // IDs for one exact prefix of domains, including inactive positions
+    // available for replay. Discard the suffix at the first changed domain.
+    pub(super) locals: Vec<Id>,
     index: Directory,
     pub(super) contexts: Contexts,
     pub(super) code: Vec<u32>,
@@ -184,6 +187,7 @@ impl Stored {
             .max(grow(&h.envs))
             .max(grow(&h.edges))
             .max(grow(&h.code))
+            // locals grows only with domains and has the same element size.
             .max(grow(&h.domains))
     }
 }

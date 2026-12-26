@@ -142,7 +142,13 @@ pub(super) struct Stored {
     reserved: u64,
     next_local: u32,
 }
-crate::resource::charged::charged! { Vec<u64> => 24, Stored => 416 + Stored::SPILL_HEADER + 2 * crate::resource::charged::bytes::<Vec<u64>>() }
+crate::resource::charged::charged! {
+    Vec<u64> => 24,
+    Vec<Id> => 24,
+    Stored => 416 + Stored::SPILL_HEADER
+        + 2 * crate::resource::charged::bytes::<Vec<u64>>()
+        + crate::resource::charged::bytes::<Vec<Id>>(),
+}
 
 // A direct context entry is the entire input triple and a graph handle.
 // The upper/lower halves of pair never truncate a source or capture. In
@@ -484,23 +490,44 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
     fn fresh(&mut self, ty: Id) -> R<Id> {
         const DEPTH_KEY: u32 = 1 << 31;
         let depth = self.next_local;
-        let rank = if depth <= 128 {
+        let x = if depth <= 128 {
             self.k.b.charge_work(u64::from(depth))?;
-            let domains = &mut self.h.domains;
             let i = depth as usize;
-            if i == domains.len() {
-                room(self.k.b, &mut self.reserved, domains, 1)?;
-                domains.push(ty);
+            // An unchanged prefix gives exactly the same rank for ty.
+            // Reuse only the variable identity, never its typing premise.
+            debug_assert!(i <= self.h.locals.len() && self.h.locals.len() <= self.h.domains.len());
+            if i < self.h.locals.len() && self.h.domains[i] == ty {
+                let id = self.h.locals[i];
+                debug_assert!(
+                    self.node(id)
+                        == Node::Var(super::values::binder_rank(&self.h.domains[..i], ty), ty)
+                );
+                id
             } else {
-                domains[i] = ty;
+                // A changed ancestor can change the ranks of all later
+                // variables, even if their own domains remain identical.
+                self.h.locals.truncate(i);
+                let domains = &mut self.h.domains;
+                if i == domains.len() {
+                    // Reserve both arrays at the high-water mark. Rewriting
+                    // an inactive suffix cannot allocate or charge twice.
+                    debug_assert_eq!(self.h.locals.len(), i);
+                    room(self.k.b, &mut self.reserved, domains, 1)?;
+                    room(self.k.b, &mut self.reserved, &mut self.h.locals, 1)?;
+                    domains.push(ty);
+                } else {
+                    domains[i] = ty;
+                }
+                let rank = super::values::binder_rank(&domains[..i], ty);
+                let id = self.mk(Node::Var(rank, ty))?;
+                self.h.locals.push(id);
+                id
             }
-            super::values::binder_rank(&domains[..i], ty)
         } else if depth < DEPTH_KEY {
-            DEPTH_KEY | depth
+            self.mk(Node::Var(DEPTH_KEY | depth, ty))?
         } else {
             return no();
         };
-        let x = self.mk(Node::Var(rank, ty))?;
         self.next_local = depth + 1;
         Ok(x)
     }
@@ -1177,6 +1204,30 @@ fn with_empty(check: impl FnOnce(&mut Dag<'_, '_, '_, '_>)) {
     let bytes = dag.reserved;
     drop(dag);
     k.b.release(bytes).unwrap();
+}
+
+#[cfg(test)]
+#[test]
+fn replaying_locals_invalidates_the_suffix_on_divergence() {
+    with_empty(|d| {
+        let sort = d.mk(Node::Sort(LevelId::ZERO)).unwrap();
+        let p = d.fresh(sort).unwrap();
+        let mark = d.next_local;
+        let first = d.fresh(p).unwrap();
+        let second = d.fresh(p).unwrap();
+        assert_ne!(first, second);
+        d.next_local = mark;
+        assert_eq!(d.fresh(p).unwrap(), first);
+        assert_eq!(d.fresh(p).unwrap(), second);
+        d.next_local = mark;
+        let q = d.fresh(sort).unwrap();
+        assert_ne!(q, p);
+        // The old rank-one p at the same depth would be a stale answer.
+        assert_eq!(d.fresh(p).unwrap(), first);
+        d.next_local = mark;
+        assert_eq!(d.fresh(p).unwrap(), first);
+        assert_eq!(d.fresh(p).unwrap(), second);
+    });
 }
 
 #[cfg(test)]
