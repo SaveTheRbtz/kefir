@@ -209,14 +209,23 @@ impl CallKey {
     fn new(head: Id) -> Self {
         Self {
             newest: head,
-            hash: head,
+            hash: head ^ 0x243f_6a88,
         }
     }
 
     #[inline]
     fn feed(&mut self, x: Id) {
         self.newest = self.newest.max(x);
-        self.hash = self.hash.rotate_left(7).wrapping_mul(0x9e37_79b1) ^ x;
+        self.hash = self.hash.wrapping_mul(0x9e37_79b1) ^ x;
+    }
+
+    // The running hash already covers the entire key in application
+    // order. Include the arity and mix the final operand into the high
+    // bits as well. Only the exact ordered edge comparison can match.
+    #[inline]
+    fn fingerprint(self, len: u32) -> u32 {
+        let h = self.hash.wrapping_mul(0x9e37_79b1) ^ len;
+        (h ^ (h >> 16)) & !ENV
     }
 
     #[inline]
@@ -631,7 +640,7 @@ impl Dag<'_, '_, '_, '_> {
                 return Ok(adjacent);
             }
             cache_event!(DagAdjacent, lookup(false));
-            let hash = fingerprint([9, key.hash, len]);
+            let hash = key.fingerprint(len);
             let probe = self
                 .h
                 .index
@@ -982,7 +991,7 @@ mod tests {
 
             // Plant a second directory entry for the wrong permutation under
             // the exact fingerprint sought by the next lookup.
-            let hash = fingerprint([9, CallKey::collect(f, &[], &[y, x]).hash, 2]);
+            let hash = CallKey::collect(f, &[], &[y, x]).fingerprint(2);
             let Probe::Vacant(at) = d.h.index.probe(y, hash, |_| false) else {
                 unreachable!()
             };
