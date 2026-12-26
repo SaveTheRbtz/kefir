@@ -206,6 +206,108 @@ changes both reads in M. Three-way controls rotate ABC, BCA, CAB
 and two-way controls rotate AB, BA, BA, AB. Local arm letters
 indicate order within each series.
 
+### Did faster capture reads change the release result?
+
+**Faster capture reads saved instructions on Std. The full suite still used more.**
+We tested the selective version with a fix to the work charge for
+colliding binder keys (B). C also reads nearby captures directly
+and uses the existing environment index for longer walks. B and C
+charged identical work and storage on every export. A is `5c929ec`.
+These labels apply only to this release comparison.
+
+| Intel Linux, three paired [blocks](evidence/shapes367-blocks.csv) | A | C | C − A |
+|---|---:|---:|---:|
+| User instructions (billions) | 826.7376 ± 0.0038 | 834.4726 ± 0.0010 | +7.7350 ± 0.0034 |
+| Elapsed (s) | 170.328 ± 140.533 | 190.834 ± 366.668 | +20.506 ± 226.136 |
+| Child CPU (s) | 529.693 ± 10.667 | 538.017 ± 24.517 | +8.324 ± 13.872 |
+| Peak RSS (GiB) | 5.989 ± 0.393 | 5.634 ± 0.574 | −0.355 ± 0.450 |
+| Median RSS (GiB) | 3.506 ± 1.183 | 3.809 ± 1.641 | +0.304 ± 0.495 |
+| First Mathlib workers (s) | 53.38 ± 16.06 | 71.39 ± 62.53 | +18.01 ± 46.93 |
+
+In billions of instructions, B − A was +14.8570 ± 0.0062 and C − B was
+−7.1220 ± 0.0037. C saved 21.42 MiB of managed capacity on Std,
+where the instruction change was −83.488 ± 0.185 million. On Mathlib alone,
+C added 398.59 MiB. Its instruction changes in billions were
++6.24098 ± 0.00401 on Mathlib, +1.00673 ± 0.00081 on CSLib,
++0.52216 ± 0.00028 on Arena Euler and −0.03486 ± 0.00020 on the
+other exports together. [All 278 verdicts](evidence/shapes367-exports.csv)
+matched on every pass. We kept the existing checker.
+
+Each binary used its own synthetic profile, native O3, fat LTO and
+tuned mimalloc. The Std order was ABC, BCA, CAB and the suite order
+was CBA, BAC, ACB. Minimum counter coverage was 100.00%.
+Intervals describe repeated runs of these images. Builds and other
+work ran concurrently. The first observed thread count above two
+on Mathlib includes scheduling delay and a nominal 100 ms sampling
+interval. Peak and median RSS cover simultaneous suite residency.
+
+### What if we prepare less?
+
+[Three-block O2 screens](evidence/shapes367-pilots.csv) used
+ABC, BCA, CAB order. Each row compares fresh checks, in millions
+of user instructions. All binaries also matched 21 accepted and
+21 rejected controls with varying binder depths.
+
+| Change within each experiment | Std | Reachability |
+|---|---:|---:|
+| Infer from syntax after refactoring M, still build all arguments | +444.94 ± 0.08 | +173.23 ± 0.01 |
+| Then omit values unused by the dependent result | +47.30 ± 0.13 | −3.26 ± 0.02 |
+| Compare binder bodies on demand vs `5c929ec` | +1238.98 ± 0.15 | −34.85 ± 0.05 |
+| On demand vs preparing body identities once | +1772.19 ± 0.32 | −12.50 ± 0.03 |
+| Split the directory and pass into serial partitions | +730.46 ± 0.32 | — |
+| Run the same partitions in parallel | −46.52 ± 0.06 | — |
+
+In `terms364` we kept graph values for repeated shapes and used
+cached completed type checks separately for other eligible calls.
+The first contrast includes the reorganization of M for the release
+build. Only the second isolates omitting values. Every argument still
+had to type check. The marginal benefit on
+Reachability covered little of the cost of the new path.
+
+In `demand375`, a cheap filter chose pairs of binder bodies for an
+exact comparison of up to 32 syntax pairs. This saved 19.26 MiB of
+managed peak on Std relative to the prepared version. In separate
+[Proofiler runs](evidence/shapes367-samples.csv), preparing identities
+took 691 of 10,335 reader instruction samples. Comparing bodies
+on demand took 3,414 of 42,109 worker samples. Each count comes
+from a single trace. The two phases have different sample totals.
+
+In `pair384`, saving the last structural answer at each of 65,536 direct slots
+changed the on-demand version by −155.88 ± 0.10 million
+instructions on Std. Each 64-bit slot stores two distinct original
+IDs, in ascending order for a match and descending order for a failed comparison.
+Every match still requires checking the captured values. Compared with `5c929ec`,
+the instruction change was +1083.07 ± 0.22 million on Std and
+−37.50 ± 0.07 million on Reachability.
+
+In `parts376` we divided one scratch allocation among disjoint
+ranges. Across ranges we canonicalized only bound variables.
+The serial and parallel versions charged identical work and storage.
+Parallel minus serial elapsed time was +2.06 ± 4.49 s. Both cost more instructions
+than one directory shared across all rows.
+
+### Can record comparison use proposition facts already checked?
+
+The constructor checker already classifies field sorts. In this
+O2 prototype, a bit for each of the first 16 fields records whether
+the checker proved its sort zero under every universe assignment.
+Only nonrecursive records with one constructor and no indices qualify.
+Unknown fields still use
+the ordinary comparison. After comparing record types and each earlier
+data field, the checker can omit the marked projections in structure
+eta. It still checks every original argument.
+
+In [four paired blocks](evidence/eta390-probes.csv), 4,096 generated
+record comparisons saved 27.906 ± 0.040 million instructions
+(4.542 ± 0.007%). Each reconstructed a record with a proposition,
+a proof of its parameter, a proof of the earlier field, another
+proposition and an implication proof. Both binaries rejected the
+wrong proof and declined a separate mismatch in the later data.
+Across nine related Arena checks together, the change was
+−0.00083 ± 0.00090%. [Full library checks](evidence/links389-pilots.csv)
+changed by −2.479 ± 0.111 million on Std and −0.025 ± 0.031 million
+on Reachability. We left this mask out of production.
+
 ## Which rule bodies follow from the recursor type?
 
 For a single inductive family, the checked recursor type already
