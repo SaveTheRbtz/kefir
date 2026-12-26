@@ -216,6 +216,13 @@ mod tests {
             assert!(!matches(w, parent, parent)?);
             assert!(nested_key(w, parent, parent)?);
             assert!(!nested_key(w, m, n)?);
+            let anon = NameId::ANONYMOUS;
+            let binder = crate::syntax::expressions::BinderInfo::Default;
+            let l = append(w, ExprKind::Let(anon, b, m, a, false))?;
+            let inner = append(w, ExprKind::Pi(anon, a, l, binder))?;
+            let outer = append(w, ExprKind::Lambda(anon, inner, a, binder))?;
+            assert!(!matches(w, outer, outer)?);
+            assert!(nested_key(w, outer, outer)?);
             Ok(())
         });
         assert!(matches!(result, Ok(None)));

@@ -54,6 +54,56 @@ New Intel measurements count retired user-mode instructions. Error bars are two-
 Capacity deltas without intervals were identical in every repetition.
 A minus sign means the candidate used less of the measured resource.
 
+## Which schema visits can we skip?
+
+Kefir compares generated declarations with the ones in the export.
+The syntax is immutable. The first visit to an ordered pair compares
+its outer form and adds every required child to a worklist. Seeing
+the same pair again adds no obligations. Only draining the worklist
+successfully can establish a match. Failure discards the set. A pair
+can now need a larger table before a mismatch. The growth tests
+exercise refusal, cleanup and retry.
+
+Identical rows can skip their descendants with one exception.
+Ordinary schema checks reject metadata, including metadata below
+an identical parent. The stored flag marks those parents. Nested
+specialization keys admit identical metadata bytes.
+
+| Std experiment | Change in millions of user instructions |
+|---|---:|
+| Remember each pair at discovery and remove completion frames | −109.59 ± 0.18 |
+| Also skip eligible identical rows | −187.19 ± 0.12 |
+| Defer environment links across dependent arguments | +69.31 ± 0.19 |
+| Move a displaced context to its neighboring entry | +837.85 ± 0.05 |
+| Move it only when that entry is vacant | +443.38 ± 0.07 |
+| Skip syntax reads on hits for a closed argument prefix | +78.93 ± 0.25 |
+| Skip them only for entirely closed applications | +120.18 ± 0.07 |
+
+The [Std pilots](evidence/schema269-pilots.csv) used a common native
+O2 control built from `dfd3ab6` (3830). In table order the candidate
+IDs are 3852, 3851, 3841, 3860, 3861, 3871 and 3872.
+Three rotating blocks tested each three-way comparison.
+Four balanced pairs tested deferred links. Error bars are paired 95%
+Student intervals for fixed images. Using a vacant entry lowered the
+work charge by 410,882 in all three blocks, yet cost more instructions.
+
+A closed prefix needs no local bindings. For identity universe
+substitutions and original terms, its cache key is known before
+looking up the syntax row. On seven-argument calls with the first
+variable in the last position, using this fact saved 0.810 ± 0.001
+million instructions. With the variable first it cost 0.163 ± 0.005
+million. Neither version paid for itself on Std.
+
+For the [release comparison](PERFORMANCE-TARGET.md#what-does-a-single-schema-traversal-save),
+each generated file declared 72 inductive families with two, eight or
+24 constructors. Across four pairs the combined schema change saved
+0.609 ± 0.001, 6.415 ± 0.002 and 52.167 ± 0.020 million instructions
+respectively. Each negative twin replaced the last rule with the first
+branch's result. All three still rejected. The managed peak matched
+on all six generated inputs. The `finite269` rows identify these
+release runs by image hash. On Std alone the optimized build saved
+180.50 ± 0.10 million instructions.
+
 ## What is still open?
 
 These categories describe the evidence available for each proposal. Some

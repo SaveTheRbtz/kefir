@@ -1,5 +1,40 @@
 # What would get Intel Arena under ten seconds?
 
+## What does a single schema traversal save?
+
+The [schema matcher](../../src/check/environment/validation/schema_match.rs)
+compares a generated declaration with the export. It used to schedule a
+second visit to each pair just to remember that the first one succeeded.
+A local set of ordered obligations removes that second visit. Identical
+subtrees can also stop early, subject to the metadata rules. A pending
+pair now takes 12 bytes instead of 16.
+
+| Intel Linux, eight logical CPUs | `dfd3ab6` | `d75eafb` | Paired change |
+|---|---:|---:|---:|
+| User instructions (billions) | 867.5038 ± 0.0024 | 862.9819 ± 0.0028 | −4.5219 ± 0.0050 |
+| Elapsed (s) | 68.56 ± 1.14 | 68.48 ± 0.52 | −0.08 ± 1.40 |
+| Child CPU (s) | 504.95 ± 4.70 | 506.34 ± 2.58 | +1.39 ± 4.14 |
+| Peak RSS (GiB) | 5.781 ± 0.268 | 5.858 ± 0.217 | +0.077 ± 0.202 |
+| Median RSS (GiB) | 3.724 ± 0.057 | 3.746 ± 0.089 | +0.021 ± 0.116 |
+
+[Four pairs per workload](evidence/schema269-blocks.csv) used separate
+native O3 builds with fat LTO, synthetic PGO and tuned mimalloc.
+Each Arena run made all 278 fresh checks at `0dd08822`, from input
+through process exit, with three foreground and five idle file slots.
+Every run matched 162 accepts and 116 rejects. External user counters
+had full coverage. Intervals are 95% Student half-widths for these fixed
+images. We paired runs within each block. Arena RSS samples sum
+concurrent processes. [Managed peaks](evidence/schema269-exports.csv)
+matched for every export and 203 charged less work.
+
+The change saved **0.52125 ± 0.00058% of user instructions**. Elapsed time
+remains unresolved. Mathlib finished last in all eight runs. At this
+rate, even perfect use of eight logical CPUs would take 63.29 ± 0.32 seconds.
+The [controls](PERFORMANCE-EXPERIMENTS.md#which-schema-visits-can-we-skip)
+separate the two sources of instruction savings.
+
+## How much did the preceding binding changes save?
+
 **Four changes to binding and expression storage saved 13.6272 ± 0.0041
 billion user instructions (1.5466 ± 0.0005%) across 278 fresh checks.**
 The [starting point](evidence/ranges258-blocks.csv) is `d8000d1`.

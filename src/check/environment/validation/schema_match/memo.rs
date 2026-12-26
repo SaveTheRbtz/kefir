@@ -126,3 +126,67 @@ fn release(slots: Vec<Key>, budget: &mut Budget) -> Result<(), ResourceError> {
     drop(slots);
     budget.release(bytes as u64)
 }
+
+#[cfg(test)]
+#[test]
+fn growth_refusals_leave_the_last_complete_table_charged() {
+    let key = |left| Key {
+        kind: 1,
+        left,
+        right: 1,
+    };
+    for count in [8, 16] {
+        let mut b = Budget::new();
+        let available = b.remaining_storage();
+        let mut memo = Memo::default();
+        for i in 0..count {
+            assert!(memo.discover(key(i), &mut b).unwrap());
+        }
+        let spare = b.remaining_storage();
+        b.reserve(spare).unwrap();
+        // Even at the growth threshold, a repeated obligation needs no space.
+        for i in 0..count {
+            assert!(!memo.discover(key(i), &mut b).unwrap());
+        }
+        assert!(matches!(
+            memo.discover(key(count), &mut b),
+            Err(ResourceError::Storage)
+        ));
+        b.release(spare).unwrap();
+        assert!(memo.discover(key(count), &mut b).unwrap());
+        for i in 0..=count {
+            assert!(!memo.discover(key(i), &mut b).unwrap());
+        }
+        memo.retire(&mut b).unwrap();
+        assert_eq!(b.remaining_storage(), available);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn interrupted_rehash_releases_the_replacement() {
+    let mut memo = Memo::default();
+    let mut b = Budget::new();
+    let available = b.remaining_storage();
+    for left in 0..8 {
+        assert!(
+            memo.discover(
+                Key {
+                    kind: 2,
+                    left,
+                    right: 0
+                },
+                &mut b
+            )
+            .unwrap()
+        );
+    }
+    // Enough for allocation, clearing 32 slots and two probes. The eight
+    // pending insertions cannot finish, even without hash collisions.
+    b.charge_work(b.remaining_work() - (1 + 33 + 2)).unwrap();
+    assert!(matches!(memo.grow(&mut b), Err(ResourceError::Work)));
+    assert!(memo.slots.is_empty());
+    assert_eq!(memo.used, 8);
+    memo.retire(&mut b).unwrap();
+    assert_eq!(b.remaining_storage(), available);
+}
