@@ -1170,7 +1170,7 @@
     "scripts/bench/zen3_pairs.py": "c3ea08382d85edc36cfecf070212300c201ee979a36d3b5e6f88328a71408706",
     "scripts/bench/zen3_receipts.py": "564df5bf8463516c1f3c735629d5fe504dbed7f5d2c3fe5b9505b4062ebee896",
     "scripts/pgo/build.sh": "afb915c0c4d09d4002ce1e688cada8d14dea971730ef40d8442f0b5811a038ee",
-    "scripts/pgo/workload.py": "9c0389b819f4772328b54f2aae07768aa9f2a92c21dca50d840fce7b47226507",
+    "scripts/pgo/workload.py": "8d8cd884d897df28523df13cb2453013096038d60c691c1b9c118cdd64e2e703",
     "scripts/wasm/build.sh": "32b7b622ff134bc9a6c4beb63f29197d3a4cbcbca582b34a9e6ac9cd0668d327",
     "scripts/wasm/run-wasm.mjs": "3aa768be94195f97409580f2c189d1a0f1dfbe0bee5e4592a9748ed54aba436f",
     "src/cache_stats.rs": "54ab215d226c02f2923f029d7f22bba3aa2f63cc99ae6aae99989753465774b1",

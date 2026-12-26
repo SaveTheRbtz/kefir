@@ -91,6 +91,12 @@ def lam(name, domain, body):
     return ("lam", name, domain, body)
 
 
+def bind(binders, tail, make=pi):
+    for name, domain in reversed(binders):
+        tail = make(name, domain, tail)
+    return tail
+
+
 def conversions(export, rounds):
     declare = export.declare
     level = export.level("param", export.name("u"))
@@ -99,11 +105,6 @@ def conversions(export, rounds):
 
     def poly(name):
         return export.write_expression("const", export.name(name), (level,))
-
-    def bind(binders, tail, make=pi):
-        for name, domain in reversed(binders):
-            tail = make(name, domain, tail)
-        return tail
 
     def related(left, right):
         return app(poly("Related"), "A", left, right)
@@ -202,11 +203,6 @@ def finite_conversions(export, rounds):
     motive = pi("s", family, sort_u)
     branches = [("motive", motive), ("lo", app("motive", low)), ("hi", app("motive", high))]
 
-    def bind(frames, body, binder):
-        for arg, domain in reversed(frames):
-            body = binder(arg, domain, body)
-        return body
-
     signature = bind(branches, pi("s", family, app("motive", "s")), pi)
     family_name = name(family)
     ctors = [name(low), name(high)]
@@ -248,7 +244,40 @@ def finite_conversions(export, rounds):
         declare("thm", f"switchAll{i}", pi("s", family, app(pred, app(path, "s"))), decide)
 
 
+def transports(export, rounds):
+    """Compare two spellings of a chain of maps under an arbitrary predicate."""
+    u, v = (export.level("param", export.name(p)) for p in ("u", "v"))
+    a, b = export.write_expression("sort", u), export.write_expression("sort", v)
+    prop = export.write_expression("sort", 0)
+    args = [("A", a), ("B", b), ("f", pi("x", "A", "B")), ("x", "A")]
+    export.declare("def", "applyMap", bind(args, "B"), bind(args, app("f", "x"), lam), ("u", "v"))
+
+    for i in range(rounds):
+        binders = [("A", a), ("B", b), ("x", "A")]
+        wrapped = direct = "x"
+        # Alternate universes and vary the distance to the captured arguments.
+        for j in range(2 + i % 15):
+            src, dst, levels = ("A", "B", (u, v)) if j % 2 == 0 else ("B", "A", (v, u))
+            name = f"map{i}_{j}"
+            binders.append((name, pi("t", src, dst)))
+            apply = export.write_expression("const", export.name("applyMap"), levels)
+            wrapped = app(apply, src, dst, name, wrapped)
+            fn = lam("w", src, app(name, "w")) if j % 3 == 2 else name
+            direct = app(fn, direct)
+
+        # Mix signature formation with proofs of P (f x) from P (applyMap f x).
+        binders.extend([("P", pi("t", dst, prop)), ("h", app("P", wrapped))])
+        statement = bind(binders, app("P", direct))
+        if i % 3 == 0:
+            export.declare("axiom", f"transportAxiom{i}", statement, params=("u", "v"))
+        else:
+            export.declare("thm", f"transport{i}", statement, bind(binders, "h", lam), ("u", "v"))
+
+
 def generate(output, rounds, invalid):
+    # A transport emits about a quarter as many bytes as one original round.
+    sets = 0 if invalid else rounds // 4
+    rounds -= sets
     export = Export(output)
     declare = export.declare
     one = export.level("succ", 0)
@@ -309,6 +338,9 @@ def generate(output, rounds, invalid):
 
     conversions(export, rounds)
     finite_conversions(export, max(1, rounds // 2))
+
+    if sets:
+        transports(export, 4 * sets)
 
     if invalid:
         # Carrier is a type in Type and cannot serve as a theorem statement.
