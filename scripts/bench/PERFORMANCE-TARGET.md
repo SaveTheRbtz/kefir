@@ -1,5 +1,48 @@
 # What would get Intel Arena under ten seconds?
 
+## Can a binder remember a successful comparison without another allocation?
+
+A bare lambda, Pi or synthetic function type has no definition to
+unfold. Its [reduction slot](../../src/check/environment/kernel/dag.rs)
+can hold the first successful comparison. The larger graph ID owns
+the entry. One bit marks the entry, two identify the comparison
+class and 29 hold the smaller ID. Another partner or premise
+uses the ordinary table. Binders with IDs outside that range do too.
+
+| Intel Linux, four [pairs](evidence/binders318-blocks.csv) | Before | After | Paired change |
+|---|---:|---:|---:|
+| User instructions (billions) | 830.6302 ± 0.0023 | 826.7383 ± 0.0014 | −3.8919 ± 0.0026 |
+| Elapsed (s) | 100.999 ± 26.695 | 103.707 ± 36.718 | +2.708 ± 60.320 |
+| Child CPU (s) | 534.840 ± 22.714 | 529.221 ± 16.380 | −5.619 ± 36.598 |
+| Peak RSS (GiB) | 6.037 ± 0.360 | 5.440 ± 0.551 | −0.597 ± 0.324 |
+| Median RSS (GiB) | 4.067 ± 0.292 | 3.794 ± 0.263 | −0.273 ± 0.483 |
+
+From `ffc067b` to `5c929ec`, user instructions in billions changed
+by −2.28836 ± 0.00145 on Mathlib, −0.60163 ± 0.00099 on CSLib,
+−0.31542 ± 0.00031 on Arena Euler and −0.68649 ± 0.00058 on
+the remaining exports together. All [278 results](evidence/binders318-exports.csv)
+matched on each run. Charged work fell on 16 exports and managed
+peaks fell on 26. Neither rose on any export. The largest decreases in capacity
+were 37.90 MiB on Arena Euler, 33.23 MiB on CSLib and
+27.77 MiB on Con-Leche. These are per-export capacity changes.
+The RSS rows measure concurrent residency across the suite.
+On Std the checker retired 146.606 ± 0.092 million fewer instructions
+and used 17.37 MiB less managed capacity.
+
+**What paid for the extra checks?** A separate [Std trial](evidence/binders318-pilots.csv)
+started at `53899b6` (A). Build B wrote and probed the entry but kept
+using the table. Build C bypassed the table on a hit. Compared with A,
+the change in millions of user instructions was +72.140 ± 0.053
+for B and −83.318 ± 0.186 for C. The difference between C and B
+was −155.458 ± 0.239 million. The three O2 builds rotated ABC, BCA,
+CAB.
+
+The release pairs used native O3, separate synthetic PGO, fat LTO
+and tuned mimalloc. Arena ran BA, AB, AB, BA and Std ran AB, BA, BA,
+AB. Intervals are 95% Student intervals over fixed binaries, paired
+for changes. Other workloads shared the host. The elapsed-time
+interval includes zero.
+
 ## Can fixed-width comparisons speed up application lookup?
 
 The [value graph](../../src/check/environment/kernel/dag/heap.rs)
