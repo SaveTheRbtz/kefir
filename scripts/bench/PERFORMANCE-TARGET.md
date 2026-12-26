@@ -1,5 +1,39 @@
 # What would get Intel Arena under ten seconds?
 
+## Which constructor checks can we remove?
+
+Reusing the formation of a constructor's parameters and result
+saved **1.5549 ± 0.0051 billion user instructions** across
+278 fresh Arena checks. Mathlib accounted for 0.69736 ± 0.00425
+billion and finished last in all nine runs.
+
+| Intel Linux, eight logical CPUs | `8992a11` | `3f423d0` | Paired change |
+|---|---:|---:|---:|
+| User instructions (billions) | 849.2380 ± 0.0028 | 847.6831 ± 0.0028 | −1.5549 ± 0.0051 |
+| Elapsed (s) | 68.417 ± 2.456 | 67.455 ± 1.619 | −0.963 ± 1.089 |
+| Child CPU (s) | 504.266 ± 13.572 | 496.086 ± 9.288 | −8.180 ± 5.840 |
+| Peak RSS (GiB) | 5.813 ± 0.310 | 5.916 ± 0.181 | +0.104 ± 0.218 |
+| Median RSS (GiB) | 3.707 ± 0.094 | 3.766 ± 0.176 | +0.059 ± 0.160 |
+
+The [three rotations](evidence/formation275-blocks.csv) ran ABC,
+BCA and CAB. The table compares A and B. C also retained local
+variables across matching binder prefixes. That extra change
+cost 20.660 ± 0.294 million instructions on Std and saved
+0.0999 ± 0.0054 billion on Arena. We used it
+as a separate candidate to test sensitivity to the rest of the build.
+
+Each image used native O3, fat LTO, tuned mimalloc and independent
+synthetic PGO. Every run matched 162 accepts and 116 rejects at
+`0dd08822` using three foreground and five idle file slots. Per-export
+counters reconciled with suite totals at full coverage. Intervals are
+95% Student half-widths for fixed images, pairing by rotation. RSS
+includes simultaneous processes. Elapsed time and RSS differences
+remain unresolved. Even at full occupancy and unchanged service
+cost, B would take 62.01 ± 1.16 seconds.
+
+[Per-export measurements](evidence/formation275-exports.csv) ·
+[Independent controls, alternative compilers and failure cases](PERFORMANCE-EXPERIMENTS.md#what-does-the-constructor-check-already-prove)
+
 ## Which checks can survive their first use?
 
 Two changes saved **13.7435 ± 0.0051 billion user instructions**.

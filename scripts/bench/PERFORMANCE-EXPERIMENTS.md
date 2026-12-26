@@ -54,6 +54,85 @@ New Intel measurements count retired user-mode instructions. Error bars are two-
 Capacity deltas without intervals were identical in every repetition.
 A minus sign means the candidate used less of the measured resource.
 
+## What does the constructor check already prove?
+
+For a dependent function type to be well formed, each domain must
+be a type under the preceding binders. Kefir already used this fact
+for the fields of a constructor. It now uses it for the parameters
+and the result as well. We compare **every** parameter with the
+family's declared parameter. The first parameter requiring conversion
+ends reuse, even if normalization has height zero. A nonzero reduction
+path also ends reuse. Field locals retain their exact opened types,
+and all scope, sort, positivity and index checks remain.
+
+**Why keep the original substitutions?** An early version opened
+only the next needed domain. On Std this saved 47.17 ± 0.16 million
+instructions at native O2. Combining it with reuse of formation saved
+107.60 ± 0.18 million. But opening each domain separately lost sharing.
+In a family with 64 fields sharing a long suffix of binders, charged
+work rose from 2,595,423 to 2,983,306 and managed peak from 3,491,704
+to 4,019,576 bytes. The same two pools of types with disjoint tails
+needed 4,019,576 bytes in both versions. Keeping whole substitutions
+and reusing formation preserved the smaller peak and reduced the work
+charge to 2,595,396.
+
+On Std, reusing just the parameter checks saved 33.20 ± 0.13 million
+instructions. Including the result saved 61.13 ± 0.21 million. The
+rest of the change avoids a probe past the end of a shared rule
+prefix. In isolation that saved 1,328 work units on Std with no
+resolved instruction change (−0.045 ± 0.170 million). The release
+build saved 52.95 ± 0.15 million overall. On 72 families with
+repeated pairs of fields `x : A` and `h : P x`, release savings
+were 1.829 ± 0.006 million for four fields and 1.851 ± 0.005 million
+for 48. Extra fields carried no extra parameters.
+
+**Other approaches.** In the [Std experiments](evidence/formation275-pilots.csv)
+each O2 comparison uses 3941 as its control. Values are changes
+in millions of user instructions. The three- and four-image trials
+rotated all positions once. Intervals are paired 95% Student
+half-widths with fixed images.
+
+| Change | Image | Std |
+|---|---:|---:|
+| Open individual domains, with and without formation reuse | 3971, 3972 | −107.60 ± 0.18, −47.17 ± 0.16 |
+| Reuse formation, parameters only, guard only | 3991–3993 | −61.13 ± 0.21, −33.20 ± 0.13, −0.05 ± 0.17 |
+| Reuse a variable under the same prefix, store only | 3961, 3962 | −40.09 ± 0.13, +34.55 ± 0.23 |
+| Compare paired binder bodies in syntax, discard the answers | 3981, 3982 | +2,578.11 ± 0.17, +3,104.01 ± 0.14 |
+| Specialize fixed subtrees of a mixed program, reread them | 4031, 4032 | +189.36 ± 0.11, +280.81 ± 0.26 |
+| Mark a closed operand, also use it, try slot zero instead | 4020–4022 | +184.63 ± 0.09, +460.91 ± 0.08, +655.95 ± 0.12 |
+
+For mixed programs, consuming the fixed inputs saved 91.45 ± 0.25
+million instructions compared with installing the program and reading
+the inputs again. Preparing the program cost more than that. The same
+problem appears in binder comparison. An improvement relative to a
+slower control can still leave more work than the shipping checker.
+
+**What can the exported result hide?** The [correctness controls](evidence/formation275-checks.csv)
+include 36 cases at widths 4, 16 and 48. We either used identical
+domain expressions, reduced the first parameter or reduced the
+domain of a predicate in the second. A bad twin changes one field,
+parameter or result. All nine originals passed. All 27 twins failed.
+Six more cases use an index computed by a lambda. Each twin gives
+it an ill-typed argument and makes the corresponding change to the
+exported minor. Even a discarded argument must pass its typing check.
+[One twin is now a regression test](../../tests/recursor_fields.rs).
+
+**Do newer compilers help?** The [independent training runs](evidence/compiler277-blocks.csv)
+used identical Rust inputs at `8992a11`, native O3, fat LTO and
+synthetic PGO for each compiler. These are paired changes from
+Rust 1.95.0 over three rotations per export, measured separately
+from Arena. All arms agreed on the verdict and accounting.
+
+| Compiler | Std instructions | CSLib instructions | CSLib CPU (s) | CSLib elapsed (s) |
+|---|---:|---:|---:|---:|
+| Rust 1.101.0 | +0.5892 ± 0.0004% | +0.7297 ± 0.0005% | −0.430 ± 0.366 | −0.115 ± 1.087 |
+| Nightly 2026-12-10 | +0.7521 ± 0.0007% | +1.0018 ± 0.0004% | +0.019 ± 1.122 | −0.172 ± 0.869 |
+
+Both newer compilers executed more instructions on the two libraries.
+The lower CPU cost for Rust 1.101 on CSLib did not resolve into
+a change in elapsed time. Keep the original toolchain for these
+comparisons.
+
 ## What can the next rule or declaration reuse?
 
 **Generated rules.** Several recursor rules start with the same
