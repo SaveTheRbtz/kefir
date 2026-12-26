@@ -1663,6 +1663,15 @@ the scheduled intervals. Report no instruction total for lost buffers,
 missing processes or incomplete switch pairs. This count has a different
 scope from Linux `instructions:u`.
 
+The Windows runner also reads each checker's final CPU time and read
+transfer count through the open process handle. Read transfers include
+cached I/O. If any read fails, the batch omits both process totals.
+Arena keeps these measurements and the instruction counts by export.
+Each breakdown must cover 278 exports and sum to its batch total.
+Missing ETW coverage suppresses the entire instruction breakdown.
+Collect detailed thread schedules and sampled stacks in [separate
+diagnostic passes](#inspect-a-running-windows-checker).
+
 As a calibration, extend a native decrement-and-branch loop from 100 million
 to 600 million iterations. Four paired increases were 1,011,494,957,
 1,006,315,905, 1,006,225,167 and 1,004,661,945 instructions. The mean

@@ -53,12 +53,35 @@ def revisions(data):
     return current
 
 
+def check_breakdown(row, arena_names):
+    """Validate optional per-process counters against the whole Arena run."""
+    for field in ("case_usage", "case_instructions"):
+        if field not in row:
+            continue  # Older images have suite totals only.
+        cases = row[field]
+        if arena_names is None:
+            arena_names = set(cases)
+        check(len(cases) == 278 and cases.keys() == arena_names, "mixed Arena exports")
+        if field == "case_instructions":
+            check(all(type(n) is int and n > 0 for n in cases.values())
+                  and sum(cases.values()) == row["instructions"], "invalid per-export counts")
+        else:
+            check(all(isfinite(v["cpu_s"]) and v["cpu_s"] >= 0
+                      and type(v["read_bytes"]) is int and v["read_bytes"] >= 0
+                      for v in cases.values())
+                  and fsum(v["cpu_s"] for v in cases.values()) == row.get("cpu_s")
+                  and sum(v["read_bytes"] for v in cases.values()) == row.get("read_bytes"),
+                  "invalid per-export process totals")
+    return arena_names
+
+
 def groups(data, current=None, *, timeout_tasks=("grh",)):
     if current is None:
         current = revisions(data)
     trials = defaultdict(list)
     stops = {}
     seen = set()
+    arena_names = None
     for i, row in enumerate(data["trials"] + data.get("timeouts", [])):
         task, rev = row["task"], row["revision"]
         check(task in current and rev in (FORK, current[task]), "unexpected trial")
@@ -109,6 +132,7 @@ def groups(data, current=None, *, timeout_tasks=("grh",)):
         check(not row["mismatches"], "Arena report mismatch")
         if task == "arena":
             check(row["outcomes"] == {"accept": 162, "reject": 116}, "incomplete Arena")
+            arena_names = check_breakdown(row, arena_names)
         else:
             report = row["report"]
             check(row["outcomes"] == {report["outcome"]: 1}, "wrong outcome")

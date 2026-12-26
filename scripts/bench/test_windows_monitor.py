@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 
 class ProcessTrace(unittest.TestCase):
@@ -14,6 +14,25 @@ class ProcessTrace(unittest.TestCase):
         self.collect = module_from_spec(spec)
         with patch.object(ct, "WinDLL", create=True):
             spec.loader.exec_module(self.collect)
+
+    def test_export_counts_follow_lifetimes_even_when_windows_reuses_a_pid(self):
+        meter = Mock(returncode=0)
+        rows = "17 123 4 0 1\n17 456 7 0 2\n"
+        meter.communicate.return_value = ("trace 20 20 0 0\n" + rows, None)
+        targets = [(17, 10, 20), (17, 30, 60)]
+        cases = [dict(name="one"), dict(name="two")]
+        result = self.collect.count(meter, targets, cases)
+        meter.communicate.assert_called_once_with("17 10 20\n17 30 60\n", timeout=60)
+        self.assertEqual(result["case_instructions"], {"one": 123, "two": 456})
+        self.assertEqual(result["instructions"], 579)
+        with self.assertRaisesRegex(RuntimeError, "Duplicate export"):
+            self.collect.count(meter, targets, cases[:1] * 2)
+        for trace in ("trace 20 20 0 1\n" + rows, "trace 20 20 0 0\n" + rows.splitlines()[0]):
+            meter.communicate.return_value = (trace, None)
+            with patch("builtins.print"):
+                result = self.collect.count(meter, targets, cases)
+            self.assertIsNone(result["instructions"])
+            self.assertNotIn("case_instructions", result)
 
     def test_training_inputs_follow_the_selected_build(self):
         runner = self.collect

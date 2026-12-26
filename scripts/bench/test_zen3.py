@@ -29,6 +29,20 @@ def branch_fixture(task="arena"):
 
 
 class ZenComparison(unittest.TestCase):
+    def test_per_export_counters_reconcile_with_the_complete_run(self):
+        data = fixture()
+        row = data["trials"][0]
+        counts = {str(i): i + 1 for i in range(278)}
+        usage = {k: dict(cpu_s=0.25, read_bytes=n) for k, n in counts.items()}
+        row.update(case_instructions=counts, instructions=sum(counts.values()),
+                   case_usage=usage, cpu_s=69.5, read_bytes=sum(counts.values()))
+        zen3.render(data)
+        for change in (dict(cpu_s=0), dict(instructions=None), dict(read_bytes=0),
+                       dict(case_instructions={str(int(k) + 1): n for k, n in counts.items()}),
+                       dict(case_usage=dict(list(usage.items())[1:]))):
+            with self.subTest(fields=list(change)), self.assertRaises(ValueError):
+                zen3.render(dict(data, trials=[row | change]))
+
     def test_timeout_is_not_a_completed_trial(self):
         data = fixture("grh")
         data["images"]["A"].update(budget=96, revision=data["current"],

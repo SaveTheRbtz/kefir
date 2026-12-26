@@ -3,6 +3,7 @@ import ctypes as ct
 from collections import Counter
 from datetime import datetime, timezone
 import json
+from math import fsum
 import os
 from pathlib import Path
 import statistics
@@ -96,6 +97,7 @@ class Monitor:
         self.timeout = timeout
         self.service = service
         self.live = {}
+        self.usage = {}
         self.stopped = threading.Event()
         self.samples = []
         self.error = None
@@ -153,6 +155,12 @@ class Monitor:
                     out, err = child.communicate()
                 end = qpc()
                 high = resident(child, peak=True)
+                # The process handle still names this invocation after exit.
+                # A PID alone can already identify a different Arena child.
+                final = process_sample(child, end, high)
+                if final is not None:
+                    _, cpu, reads, _ = final
+                    self.usage[case["name"]] = dict(cpu_s=cpu, read_bytes=reads)
             finally:
                 self.live.pop(child.pid, None)
         if self.error:
@@ -165,7 +173,7 @@ class Monitor:
         return (child.pid, start, end), report, high
 
 
-def count(meter, targets):
+def count(meter, targets, cases=None):
     lines = "".join("%d %d %d\n" % item for item in targets)
     text, _ = meter.communicate(lines, timeout=60)
     header, *rows = text.splitlines()
@@ -177,10 +185,17 @@ def count(meter, targets):
                      for _, n, switches, gaps, threads in counts))
     if not valid:
         print("Counter unavailable", header, len(rows), [r for r in counts if r[3]][:10])
-    return dict(instructions=sum(r[1] for r in counts) if valid else None,
-                switches=sum(r[2] for r in counts), threads=sum(r[4] for r in counts),
-                trace_lost=int(lost), buffers_lost=int(buffers), matched=len(counts),
-                gaps=sum(r[3] for r in counts))
+    result = dict(instructions=sum(r[1] for r in counts) if valid else None,
+                  switches=sum(r[2] for r in counts), threads=sum(r[4] for r in counts),
+                  trace_lost=int(lost), buffers_lost=int(buffers), matched=len(counts),
+                  gaps=sum(r[3] for r in counts))
+    if valid and cases is not None:
+        # The collector resolves each PID within its start/end bounds and
+        # returns rows in request order. Keep that order across PID reuse.
+        result["case_instructions"] = {c["name"]: row[1]
+                                       for c, row in zip(cases, counts, strict=True)}
+        require(len(result["case_instructions"]) == len(counts), "Duplicate export")
+    return result
 
 
 def verify_training(spec, receipt):
@@ -274,7 +289,13 @@ def measure(task, cases, exe, original, *, service=None):
         if watcher.error:
             raise watcher.error
         targets, reports, peaks = zip(*jobs)
-        counters = count(meter, targets)
+        counters = count(meter, targets, cases if task == "arena" else None)
+    if len(watcher.usage) == len(cases):
+        usage = {case["name"]: watcher.usage[case["name"]] for case in cases}
+        counters.update(cpu_s=fsum(v["cpu_s"] for v in usage.values()),
+                        read_bytes=sum(v["read_bytes"] for v in usage.values()))
+        if task == "arena":
+            counters["case_usage"] = usage
     profiles = {r["resource_profile"] for r in reports}
     require(len(profiles) == 1, "Multiple resource profiles")
     profile = profiles.pop()
