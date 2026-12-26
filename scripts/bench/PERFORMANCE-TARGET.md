@@ -1,5 +1,45 @@
 # What would get Intel Arena under ten seconds?
 
+## Can fixed-width comparisons speed up application lookup?
+
+The [value graph](../../src/check/environment/kernel/dag/heap.rs)
+checks every operand before it reuses an application. A flat list of
+five to eight IDs fits in two four-ID reads, one from each end. The reads
+can overlap without skipping any ID or reading past the slice.
+For nine to sixteen IDs the reads double in width. On this Intel
+build, disassembly of `flat_call` shows 128-bit and 256-bit XOR, OR
+and test instructions. Longer lists still use slice equality.
+
+| Intel Linux, four [paired runs](evidence/edges311-blocks.csv) | Before | After | Paired change |
+|---|---:|---:|---:|
+| User instructions (billions) | 838.7102 ± 0.0018 | 830.6293 ± 0.0013 | −8.0809 ± 0.0006 |
+| Elapsed (s) | 91.804 ± 21.600 | 85.564 ± 2.279 | −6.240 ± 22.696 |
+| Child CPU (s) | 526.658 ± 14.808 | 521.329 ± 9.589 | −5.328 ± 21.124 |
+| Peak RSS (GiB) | 5.852 ± 0.608 | 5.751 ± 1.056 | −0.101 ± 0.618 |
+| Median RSS (GiB) | 3.883 ± 0.392 | 3.832 ± 0.497 | −0.050 ± 0.506 |
+
+From `21ff18c` to `ffc067b`, user instructions in billions changed by
+−4.39419 ± 0.00127 on Mathlib, −1.45898 ± 0.00028 on CSLib,
+−0.93734 ± 0.00026 on Arena Euler and −1.29036 ± 0.00060
+on the remaining 275 exports together. Every [individual check](evidence/edges311-exports.csv)
+kept its verdict, charged work and managed peak. Host load varied enough that
+the paired intervals for elapsed time, CPU service and RSS all include zero.
+At the measured rate, dividing the candidate's CPU service evenly
+across eight logical CPUs would still take 65.17 ± 1.20 s.
+
+**How much came from one or two IDs?** A [separate Std experiment](evidence/edges311-widths.csv)
+rotated ordinary slice equality (A), specializing one or two IDs (B)
+and specializing up to sixteen IDs (C) in order ABC, BCA, CAB.
+Compared with A, changes in millions of user instructions were
+−83.10 ± 0.15 for B and −276.19 ± 0.09 for C. The incremental
+change was −193.09 ± 0.17 million. The independent four-pair Std
+comparison of the two endpoints gave −276.196 ± 0.165 million.
+
+Both experiments used native O3, independent synthetic PGO, fat LTO
+and tuned mimalloc. Intervals are 95% Student intervals over fixed
+images, paired for changes. In the two-arm experiments B always used the full
+specialization. Arena ran BA, AB, AB, BA and Std ran AB, BA, BA, AB.
+
 ## Can the checker keep the family parameters when it stages an inductive type?
 
 Yes. The first pass checks the family with its own name out of scope.
