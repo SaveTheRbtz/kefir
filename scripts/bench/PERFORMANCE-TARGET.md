@@ -1,5 +1,70 @@
 # What would get Intel Arena under ten seconds?
 
+**The latest Intel build completed 278 fresh checks in 69.75 ± 0.73 seconds.**
+It still needs to shed about 85% of its CPU work to fit into ten seconds
+at the current processing rate. The [last two changes](PERFORMANCE-EXPERIMENTS.md#which-argument-checks-can-a-compiled-signature-share)
+reduced instruction counts. Neither paired timing interval excludes zero.
+
+| [Four full pairs](evidence/prefix230-blocks.csv) | `31a39c5` | `380d233` | Paired change |
+|---|---:|---:|---:|
+| User instructions (billions) | 915.2669 ± 0.0017 | 913.5540 ± 0.0015 | −1.7129 ± 0.0013 |
+| Elapsed (s) | 70.36 ± 1.72 | 69.75 ± 0.73 | −0.61 ± 1.30 |
+| Child CPU (s) | 526.61 ± 11.38 | 522.61 ± 4.13 | −4.00 ± 7.51 |
+| User cycles (billions) | 1094.86 ± 3.59 | 1097.24 ± 4.58 | +2.38 ± 5.26 |
+| Peak RSS (GiB) | 5.937 ± 0.214 | 5.755 ± 0.130 | −0.181 ± 0.124 |
+| Median RSS (GiB) | 3.744 ± 0.087 | 3.715 ± 0.035 | −0.029 ± 0.057 |
+| Mathlib instructions (billions) | 456.0514 ± 0.0016 | 455.0553 ± 0.0011 | −0.9962 ± 0.0010 |
+| CSLib instructions (billions) | 152.0876 ± 0.0005 | 151.8475 ± 0.0005 | −0.2401 ± 0.0009 |
+| Arena Euler instructions (billions) | 87.2956 ± 0.0002 | 86.9819 ± 0.0001 | −0.3137 ± 0.0001 |
+
+The table uses `span228` on eight logical CPUs. Both arms used native
+O3, synthetic PGO, fat LTO, automatic workers and tuned mimalloc.
+We ran AB, BA, BA, AB. Each ± is the half-width of a two-sided 95%
+Student interval for the mean or the within-block difference. Every run
+matched 162 accepts and 116 rejects. The RSS observations cover concurrent
+checker processes. The new program uses an additional four bytes per
+compiled Pi. Nine managed peaks rose, including 11.93 MiB on CSLib.
+Five fell. Lower measured RSS does not imply a lower budget requirement.
+
+* `31a39c5` avoids allocating two worklists when validation shows a
+  binding cannot change the root. In three separate rotations against
+  `edbdcb7` it saved 80.9 ± 1.3 million instructions. All managed peaks
+  matched. The earlier and later timing series have different controls.
+* `380d233` remembers exactly which leading arguments have already passed
+  the same domain checks. On [standalone Std](evidence/prefix230-std.csv)
+  it saved 49.73 ± 0.08 million instructions but took 0.091 ± 0.077 more
+  CPU-seconds. The [per-export counts](evidence/prefix230-exports.csv)
+  show that the biggest saving came from Mathlib.
+* Mathlib used 75.8425 ± 0.0002 [virtual seconds](README.md#arena-virtual-time-and-elapsed-time)
+  on the pinned export. Even without Mathlib, CSLib and Arena Euler, the
+  remaining 275 exports consumed 219.6693 ± 0.0001 billion instructions.
+  At each run's measured rate, 80 CPU-seconds would allow 139.85 ± 1.10
+  billion for **all** inputs. Perfect occupancy at fixed CPU cost would
+  take 65.33 ± 0.52 seconds. Reaching ten seconds at that rate requires
+  removing 84.69 ± 0.12% of the CPU work.
+
+## Which work still determines completion?
+
+Mathlib finished last in each pair and in the separate [Proofiler
+recording](evidence/span228-trace.csv). Its reader ran for 26.06 seconds
+and spent another 6.07 seconds ready to run before launching the eight
+workers. The busiest worker used 30.59 CPU-seconds, only 0.84 above
+their mean. The four physical cores supplied 128.95–129.83 checker
+CPU-seconds apiece. The trace bounds the gap with too little runnable
+work at 31.793–31.798 CPU-seconds, and the gap with runnable work
+at 6.067–6.078 CPU-seconds. These are bounds on one recording due to
+unobserved thread exits. They do not estimate run-to-run variation.
+
+In a separate [Mathlib instruction profile](evidence/span228-profile.csv),
+`eval_new` and its inlined callees accounted for 70,005 of the
+255,682 samples after launch. The [load profile](evidence/span228-pebs.csv)
+attributes 2,741 of 9,303 suite samples to the same symbol. Both point
+toward avoiding construction of intermediate values. They cannot tell
+us which constructions are necessary. Count completed judgments and
+their actual consumers before changing the scheduling policy.
+
+## Earlier universe summary and constant lookup measurements
+
 **The Intel run averaged 76.47 ± 9.05 seconds for 278 fresh exports.**
 The [reader and evaluator changes](PERFORMANCE-EXPERIMENTS.md#can-we-avoid-rebuilding-constants)
 together saved **3.8819 ± 0.0043 billion user instructions**.

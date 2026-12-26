@@ -18,7 +18,10 @@ intervals included zero.
 
 [The follow-up](#can-we-avoid-rebuilding-constants) separated reader work
 from evaluator lookups. We kept the ordered summary pass and reused the
-existing graph index. The table below classifies the original proposals.
+existing graph index. A [later comparison of compiled signatures](#which-argument-checks-can-a-compiled-signature-share)
+led to two more changes. One reuses a verified prefix of arguments.
+The other avoids allocating worklists when binding cannot change an
+expression. The table below classifies the original proposals.
 
 The most important unresolved question for the ten-second target is
 how to remove work from large libraries. On Mathlib, the [parallel reader](#can-a-second-core-build-the-input)
@@ -67,7 +70,7 @@ their savings would double-count work.
 | O4 | Resume dependent record typing | [Resume from the last field](evidence/evaluator-fields.csv) in `62c8215`. The subject and verification mode must still match. |
 | O5 | Preserve expensive graph state | [Selective eviction](#what-survives-a-reset) keeps the structural store and drops or filters its reconstruction index. It cannot rescue a graph whose structural store alone exceeds the quota. |
 | O6 | Fuse universe summaries into admission | [Dense application trial](evidence/evaluator-pilots.csv) added 0.4271% [0.4269%, 0.4273%] on Std. The [ordered pass](#can-we-avoid-rebuilding-constants) keeps the column separate and processes runs of inline expressions. |
-| O7 | Share open subterms across signature pieces | [Normalized call counts](evidence/evaluator-counts.csv) and [register trial](evidence/evaluator-pilots.csv). Remembering earlier calls added 0.2161% [0.2159%, 0.2162%] on Std. |
+| O7 | Share open subterms across signature pieces | [Normalized call counts](evidence/evaluator-counts.csv) and [register trial](evidence/evaluator-pilots.csv). Remembering earlier calls added 0.2161% [0.2159%, 0.2162%] on Std. A later [verified prefix](#which-argument-checks-can-a-compiled-signature-share) reuses whole argument checks in `380d233`. |
 | O8 | Store just the captured bindings | [Selected arguments](evidence/bindings-blocks.csv) shipped in `83add0d`. Private shared chains saved more instructions but increased 11 managed peaks. |
 | O9 | Compare selected fields immediately | [Projection handoff](#which-terms-need-evaluation) gives conversion the two selected operands before forcing either. |
 | O10 | Backfill completed alias reductions | [Suffix demands](evidence/evaluator-aliases.csv) led to `3fd3ff4`. Backfill requires successful reduction and preserves programs. |
@@ -106,6 +109,118 @@ their savings would double-count work.
 | K18 | Eliminate intermediate recursive tuples | [Projection before tuple construction](#which-terms-need-evaluation) tests the ordinary and graph evaluators independently. |
 | K19 | Yield inside a long reduction | [Bounded head reduction](#how-soon-should-a-comparison-switch-sides) gives the opposite side a chance, then permits unrestricted retry. The [serial replay experiment](#when-should-a-second-evaluator-yield) applies this principle between checkers. |
 | K20 | Advise selected large mappings | [Translation experiment](#which-bytes-matter) measures backing and page walks and targets Linux's direct mapping path. |
+
+## Which argument checks can a compiled signature share?
+
+Consider applying two functions of type `∀ A B : Prop, A → B → A`.
+Each receives a proposition `A`, a proposition `B` and two proofs. If
+the second call changes `B`, its last proof must establish the new
+proposition. Repeated proof IDs alone cannot justify skipping that check.
+
+The [program](../../src/check/environment/kernel/dag/program.rs) can
+use a simpler rule. A compiled Pi belongs to an exact graph type. Keep
+the offset of its last verified argument list. From left to right, as
+long as the graph IDs match, the earlier arguments that instantiate
+each domain match too. Resume checking at the first differing operand.
+Finish all domains and the result before publishing the offset. A nested
+invocation can replace it. Failure cannot publish a partial check.
+Conversion-only lookups never write it. The graph owns both the code and
+its immutable edges, so the offset expires when the graph does.
+
+### What paid for the lookup?
+
+We varied which earlier judgments the signature could reuse and
+measured the [same Std input](evidence/prefix230-screens.csv). These
+are changes in millions of user instructions, with two-sided 95% Student
+intervals across four O2 blocks per comparison.
+
+| State saved per program | What the next call reuses | Std change |
+|---|---|---:|
+| Span and result | Prefix and compatible result | −165.71 ± 0.21 |
+| Span | Prefix alone | −162.49 ± 0.08 |
+| Span and result | Compatible result alone | +47.72 ± 0.12 |
+| Per-domain masks, span and result | Arguments whose dependencies match | +69.94 ± 0.18 |
+| Same masks and writes | No hits consumed | +426.26 ± 0.14 |
+
+The last two rows use a separate rotation against the same control.
+They show why the more precise approach lost. It could skip checks
+across a gap in the arguments, but maintaining and probing its masks
+cost more than the work it avoided. The one-word version has a limit
+too. Across four release pairs of generated proofs with 2,048 calls,
+it saved 0.297 ± 0.004 million instructions with a shared prefix,
+added 0.283 ± 0.001 million with a gap and added 0.348 ± 0.002 million
+when the intermediate arguments changed. All three families rejected
+the variants with an invalid proof or a stale dependency.
+
+The [three-way full comparison](evidence/prefix230-blocks.csv) used
+`edbdcb7` as A. B added the span and result, saving 1.5475 ± 0.0047
+billion instructions. It raised eleven managed peaks, including 19.41
+MiB on Mathlib. C instead skipped allocation of the binding traversal
+and result vectors when the validated root was already unchanged. It
+kept all 278 managed peaks and saved 80.9 ± 1.3 million instructions.
+The 206,930 fewer charged work units correspond to 103,465 pairs of
+avoided vector growths. The [work and peak records](evidence/prefix230-charges.csv)
+list only changed exports.
+
+The final comparison (`span228`, `31a39c5` versus `380d233`) isolates adding
+one word per Pi program to C. It saved 1.7129 ± 0.0013 billion instructions across
+the suite. Actual process residency and the checker's capacity
+accounting moved differently. Peak simultaneous RSS fell by
+0.181 ± 0.124 GiB. Managed peaks rose on nine exports, most on CSLib
+(+11.93 MiB), and fell on five. Work charges rose on 100 exports and
+fell on two. Even a hit pays for the lookup and all potential argument
+comparisons. Each arm reproduced its charges in every block.
+
+### Can the generator itself explain a slowdown?
+
+The 2,048-call proofs begin with eight MiB of spaces to meet the
+parallel file threshold. With the shared prefix, the new binary used
+24.99 ± 1.79 million extra user cycles in a follow-up. The same padding
+before a header and a single bound variable reproduced the increase
+(+26.41 ± 4.01 million cycles). The unpadded header changed by
++0.003 ± 0.027 million cycles. A proof-free input isolates the cost from
+signature reuse. It does not identify the instruction responsible.
+
+We increased the call count to 32,768 so even the unpadded files
+qualified for parallel checking. Four pairs gave these results with
+two proof threads. A positive number means the new build did more work.
+
+| [Generated case](evidence/prefix230-screens.csv) | User instructions (millions) | User cycles (millions) |
+|---|---:|---:|
+| Shared prefix | −4.776 ± 0.001 | −2.44 ± 0.87 |
+| Shared prefix with padding | −4.776 ± 0.002 | +20.33 ± 6.02 |
+| Changing arguments | +5.580 ± 0.001 | +5.77 ± 20.36 |
+| Changing arguments with padding | +5.579 ± 0.002 | +23.55 ± 19.11 |
+
+### Did predicting the end of the record help?
+
+For dense applications the expected ID tells us how many decimal
+digits usually precede the newline. We tried using that fact to avoid
+a delimiter search. Every candidate still had to pass the full grammar
+and reference checks. On Std, the O2 build saved 247.46 ± 0.10 million
+instructions. Adding an inline hint alone saved 280.38 ± 0.19 million.
+With independent PGO and fat LTO, prediction **added** 37.01 ± 0.12
+million. Inlining alone saved 11.69 ± 0.07 million on the optimized Std
+screen. We left both changes out of the checker. The inline hint has
+only local evidence, and prediction increased work across all three
+largest exports.
+
+The first four full pairs (`distance223`) took 1.87 ± 1.29 seconds less
+with prediction. We ran the same binaries in the opposite order
+(`mirror229`). That estimate was −0.05 ± 3.94 seconds. Combining the eight
+paired differences gave −0.96 ± 1.64 seconds, +0.8236 ± 0.0019 billion
+instructions and +5.39 ± 4.39 billion user cycles. The time saving
+remains uncertain. Both binaries reproduced every work charge and
+managed peak.
+
+Other [screens](evidence/prefix230-screens.csv) also varied the constant
+index, digit gathering and capture keys. On Std the scalar index (3262)
+saved 41.75 ± 0.06 million instructions and the SIMD index (3263) saved
+32.15 ± 0.10 million in four O2 blocks. Both lowered the managed peak by
+1.50 MiB. Neither has release confirmation. Packing two captured values
+(3270 and 3271) saved work on an intentionally shared tree but added
+283.66 ± 0.18 and 274.10 ± 0.15 million instructions on Std in three
+O2 blocks. Sharing on the generated case did not transfer.
 
 ## Can we avoid rebuilding constants?
 
