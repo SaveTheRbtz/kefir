@@ -240,26 +240,20 @@ impl Contexts {
             .wrapping_add(instance.wrapping_mul(0x85eb_ca6b)) as usize
     }
 
+    // Identity templates can use original syntax. The reverse would
+    // lose premises discarded by beta or zeta. Only instance zero can
+    // match a vacant row, so an original (li == NONE) can determine
+    // a hit entirely from the key, including a result of ID zero.
     #[inline(always)]
-    fn find(&self, pair: u64, li: u32, address: usize) -> Id {
-        self.probe::<false>(pair, li, address)
-    }
-
-    // A checked template may observe the original syntax of an identity
-    // substitution. Only originals preserve every premise of an application.
-    // The reverse direction would lose arguments discarded by beta or zeta.
-    #[inline(always)]
-    fn probe<const TEMPLATE: bool>(&self, pair: u64, li: u32, address: usize) -> Id {
+    fn probe<const TEMPLATE: bool>(&self, pair: u64, li: u32, address: usize) -> Option<Id> {
         if self.rows.is_empty() {
-            return NONE;
+            return None;
         }
         let row = self.rows[address & (self.rows.len() - 1)];
-        if row.pair == pair && (row.instance == li || (TEMPLATE && li == 0 && row.instance == NONE))
-        {
-            row.result
-        } else {
-            NONE
-        }
+        let hit = row.pair == pair
+            && (row.instance == li || (TEMPLATE && li == 0 && row.instance == NONE))
+            && (li != VACANT.instance || row.result != NONE);
+        hit.then_some(row.result)
     }
 
     // The low bits of the address stay fixed. On doubling a row can only
@@ -775,13 +769,13 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
         };
         let pair = u64::from(e.slot()) | (u64::from(capture) << 32);
         let address = Contexts::address(pair, li);
-        let id = if SRC {
-            self.h.contexts.find(pair, li, address)
+        let hit = if SRC {
+            self.h.contexts.probe::<false>(pair, li, address)
         } else {
             self.h.contexts.probe::<true>(pair, li, address)
         };
-        cache_event!(DagContexts, lookup(id != NONE));
-        if id != NONE {
+        cache_event!(DagContexts, lookup(hit.is_some()));
+        if let Some(id) = hit {
             cache_event!(DagSources, lookup(true));
             return Ok(id);
         }
@@ -1448,6 +1442,11 @@ fn context_rows_keep_full_keys_and_handle_zero_across_doubling() {
     let mut b = Budget::new();
     let mut reserved = 0;
     let mut c = Contexts::default();
+    assert_eq!(c.probe::<false>(0, NONE, 0), None);
+    assert_ne!(VACANT.instance, NONE);
+    c.grow(&mut b, &mut reserved).unwrap();
+    assert_eq!(c.probe::<false>(0, NONE, 0), None);
+    assert_eq!(c.probe::<true>(0, 0, 0), None);
     // The low half is source, the high half capture. These placements
     // are all distinct at the initial size (the multiplier is odd).
     for i in 0..=LOSSY_START / 2 {
@@ -1465,7 +1464,7 @@ fn context_rows_keep_full_keys_and_handle_zero_across_doubling() {
     for i in 0..=LOSSY_START / 2 {
         let pair = (i as u64) << 32;
         let addr = Contexts::address(pair, NONE);
-        assert_eq!(c.find(pair, NONE, addr), i as Id);
+        assert_eq!(c.probe::<false>(pair, NONE, addr), Some(i as Id));
         // Consecutive source slots stay adjacent across wraparound.
         // A full turn through the table must miss on the source key.
         let mask = c.rows.len() - 1;
@@ -1474,16 +1473,16 @@ fn context_rows_keep_full_keys_and_handle_zero_across_doubling() {
         let alias = pair + c.rows.len() as u64;
         let same_bucket = Contexts::address(alias, NONE);
         assert_eq!(same_bucket & mask, addr & mask);
-        assert_eq!(c.find(alias, NONE, same_bucket), NONE);
-        assert_eq!(c.probe::<true>(alias, 0, same_bucket), NONE);
+        assert_eq!(c.probe::<false>(alias, NONE, same_bucket), None);
+        assert_eq!(c.probe::<true>(alias, 0, same_bucket), None);
         // Even a deliberately wrong caller-supplied address cannot alias.
-        assert_eq!(c.find(pair ^ 1, NONE, addr), NONE);
-        assert_eq!(c.find(pair ^ (1 << 63), NONE, addr), NONE);
-        assert_eq!(c.find(pair, 0, addr), NONE);
+        assert_eq!(c.probe::<false>(pair ^ 1, NONE, addr), None);
+        assert_eq!(c.probe::<false>(pair ^ (1 << 63), NONE, addr), None);
+        assert_eq!(c.probe::<false>(pair, 0, addr), None);
         assert_eq!(Contexts::address(pair, 0), addr);
-        assert_eq!(c.probe::<true>(pair, 0, addr), i as Id);
-        assert_eq!(c.probe::<true>(pair, 1, addr), NONE);
-        assert_eq!(c.probe::<true>(pair ^ 1, 0, addr), NONE);
+        assert_eq!(c.probe::<true>(pair, 0, addr), Some(i as Id));
+        assert_eq!(c.probe::<true>(pair, 1, addr), None);
+        assert_eq!(c.probe::<true>(pair ^ 1, 0, addr), None);
         // A substitution can displace an original, never authorize it.
         let template = ContextRow {
             pair,
@@ -1491,8 +1490,8 @@ fn context_rows_keep_full_keys_and_handle_zero_across_doubling() {
             result: i as Id,
         };
         assert!(c.publish(template, addr, &mut b, &mut reserved).unwrap());
-        assert_eq!(c.find(pair, NONE, addr), NONE);
-        assert_eq!(c.probe::<true>(pair, 0, addr), i as Id);
+        assert_eq!(c.probe::<false>(pair, NONE, addr), None);
+        assert_eq!(c.probe::<true>(pair, 0, addr), Some(i as Id));
     }
     drop(c);
     b.release(reserved).unwrap();
@@ -1551,11 +1550,11 @@ fn repeated_conflicts_promote_uncovered_source_work_to_exact_storage() {
     // serve the same source directly without losing collision protection.
     let key = u64::from(other.slot());
     let slot = Contexts::address(key, NONE);
-    assert_eq!(d.h.contexts.find(key, NONE, slot), NONE);
+    assert_eq!(d.h.contexts.probe::<false>(key, NONE, slot), None);
     let before = (d.k.steps, d.reserved);
     assert_eq!(d.eval(other, 0, NONE).unwrap(), t);
     assert_eq!((d.k.steps, d.reserved), before);
-    assert_eq!(d.h.contexts.find(key, NONE, slot), t);
+    assert_eq!(d.h.contexts.probe::<false>(key, NONE, slot), Some(t));
     assert_eq!(d.cached(other, 0, NONE), Some(t));
     assert!(d.finish(Ok(()), 0).unwrap());
     d.resume().unwrap();
