@@ -56,6 +56,47 @@ fn exported_rule_still_has_to_match_the_generated_field_order() {
 }
 
 #[test]
+fn constructor_indices_check_even_discarded_arguments() {
+    // Q : Prop → Prop, P : Prop, p : P. Change the index in both
+    // the constructor result and its recursor minor to (λ _ : P, P) p.
+    // Replacing p with P preserves the normal form and the rule shape,
+    // but violates the premise of the application.
+    let input = include_str!("conversion_order.ndjson");
+    let start = input.find(r#"{"inductive":"#).unwrap();
+    let mut row: Value = serde_json::from_str(input[start..].lines().next().unwrap()).unwrap();
+    let block = &mut row["inductive"];
+    block["ctors"][0]["type"] = 32.into();
+    block["recs"][0]["type"] = 39.into();
+    block["recs"][0]["rules"][0]["rhs"] = 37.into();
+    let mut prefix = input[..start].to_owned();
+    prefix.push_str(
+        r#"{"ie":29,"lam":{"binderInfo":"default","body":1,"name":0,"type":1}}
+{"ie":30,"app":{"fn":29,"arg":2}}
+{"ie":31,"app":{"fn":4,"arg":30}}
+{"ie":32,"forallE":{"binderInfo":"default","body":31,"name":0,"type":1}}
+{"ie":33,"app":{"fn":12,"arg":30}}
+{"ie":34,"app":{"fn":33,"arg":14}}
+{"ie":35,"forallE":{"binderInfo":"default","body":34,"name":0,"type":1}}
+{"ie":36,"lam":{"binderInfo":"default","body":19,"name":0,"type":35}}
+{"ie":37,"lam":{"binderInfo":"default","body":36,"name":0,"type":11}}
+{"ie":38,"forallE":{"binderInfo":"default","body":26,"name":0,"type":35}}
+{"ie":39,"forallE":{"binderInfo":"default","body":38,"name":0,"type":11}}
+"#,
+    );
+    prefix.push_str(&row.to_string());
+    prefix.push('\n');
+    assert_eq!(outcome(&prefix), Outcome::Accept);
+    let bad = replace(&prefix, |row| {
+        if row["ie"] != 30 {
+            return false;
+        }
+        row["app"]["arg"] = 1.into();
+        true
+    });
+    assert_eq!(outcome(&bad), Outcome::Reject);
+}
+
+#[test]
 fn constructor_domains_may_need_universe_conversion_at_zero_height() {
     // PolyFrame takes A : Sort (v+1). Give its stop constructor a
     // syntactically different level with the same meaning. Comparing those

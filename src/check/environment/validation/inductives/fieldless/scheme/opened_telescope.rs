@@ -105,6 +105,7 @@ fn query(
             // Keep the original injectivity, active-local and scope checks.
             if let Some(shared) = batch.as_deref()
                 && prefix == k
+                && k < shared.domains.len()
             {
                 work.budget.charge_work(1)?;
                 if shared.same_domain(k, dom, args[i], ty) {

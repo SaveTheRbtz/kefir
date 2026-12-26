@@ -501,7 +501,15 @@ impl Scratch {
                     let ExprKind::Pi(_, domain, body, _) = kind(work, current)? else {
                         return Err(Stop::Unsupported);
                     };
-                    let domain_path = work.check_type(domain, false, path, scope, environment)?;
+                    // The complete constructor checked above includes this
+                    // domain. Invert its Pi only while all preceding locals
+                    // have their exact original types and no path advanced.
+                    // This parameter still has to pass the comparison below.
+                    let domain_path = if identical_parameters && path == ReductionPath::start() {
+                        path
+                    } else {
+                        work.check_type(domain, false, path, scope, environment)?
+                    };
                     generated_domain(work, environment, domain)?;
                     // Both domains have been checked before positive comparison.
                     let incoming = domain_path.maximum(parameter.path);
@@ -636,9 +644,14 @@ impl Scratch {
                     if arguments.len() != self.parameters + indices {
                         return Err(Stop::Unsupported);
                     };
-                    if work
-                        .try_formation_sort(current, scope, environment)?
-                        .is_none()
+                    // The same inversion reaches the result. Field locals
+                    // carry the original opened types, never their WHNFs.
+                    // No sort or inferred type is consumed at this site.
+                    let formed_result = formed_prefix && path == ReductionPath::start();
+                    if !formed_result
+                        && work
+                            .try_formation_sort(current, scope, environment)?
+                            .is_none()
                     {
                         work.infer_at(current, path, scope, environment)?;
                     }
