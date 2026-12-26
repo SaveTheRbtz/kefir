@@ -1,5 +1,155 @@
 # What would get Intel Arena under ten seconds?
 
+**All 278 fresh Arena checks took 78.18 ± 4.65 seconds on eight logical Intel CPUs.**
+The checker saved **2.3361 ± 0.0018 billion user instructions**
+(0.2466 ± 0.0002%). The paired elapsed change was −2.90 ± 16.95 seconds.
+The effects on wall time and peak RSS remain uncertain.
+
+Across the four experiments since `5b4eab4`, the five changes we kept
+saved **8.937 ± 0.022 billion instructions** on the suite, including
+**4.150 ± 0.019 billion** on Mathlib. This adds the paired changes
+from the three [earlier experiments](#what-did-the-three-comparisons-measure)
+and this one. Consecutive comparisons shared the same binary. Adding
+the four 98.75% Student half-widths gives a conservative 95% interval.
+
+## How far are we from ten seconds?
+
+At this processing rate, 80 CPU-seconds would cover
+137.19 ± 1.08 billion user instructions. The suite used
+945.0577 ± 0.0018 billion. At full utilization the required reduction
+would be 85.48 ± 0.11% if the processing rate stayed the same.
+Precomputation must be independent of the checked libraries.
+
+| All 278, Intel Linux | Before | After | Paired change |
+| --- | ---: | ---: | ---: |
+| User instructions (billions) | 947.3938 ± 0.0023 | 945.0577 ± 0.0018 | −2.3361 ± 0.0018 |
+| Elapsed (s) | 81.08 ± 14.98 | 78.18 ± 4.65 | −2.90 ± 16.95 |
+| Child CPU (s) | 563.28 ± 38.42 | 551.10 ± 4.32 | −12.18 ± 38.43 |
+| User cycles (billions) | 1145.95 ± 5.70 | 1141.22 ± 7.80 | −4.74 ± 12.20 |
+| Peak RSS (GiB) | 6.016 ± 0.244 | 6.033 ± 0.214 | +0.016 ± 0.409 |
+| Median RSS (GiB) | 3.676 ± 0.159 | 3.652 ± 0.036 | −0.023 ± 0.167 |
+| Mathlib instructions (billions) | 463.9196 ± 0.0017 | 462.9542 ± 0.0011 | −0.9653 ± 0.0010 |
+| Other host work (CPU-s) | 68.3 ± 84.5 | 49.0 ± 28.7 | −19.3 ± 109.8 |
+
+The table compares `cda1627` (A) with `83add0d` (B). C added private chains to B and remains experimental.
+M and B in the column headings mean millions and billions of retired user instructions.
+
+| Paired change | Std (M) | Mathlib (B) | All 278 (B) | Elapsed (s) | Peak RSS (GiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| B − A · Read selected arguments | −153.78 ± 0.32 | −0.9653 ± 0.0010 | −2.3361 ± 0.0018 | −2.90 ± 16.95 | +0.016 ± 0.409 |
+| C − B · Append private chains | −77.66 ± 0.21 | −0.4277 ± 0.0016 | −1.0163 ± 0.0028 | +7.58 ± 19.47 | −0.123 ± 0.915 |
+| C − A · Combined | −231.44 ± 0.20 | −1.3931 ± 0.0008 | −3.3524 ± 0.0016 | +4.68 ± 35.16 | −0.107 ± 0.952 |
+
+## Which argument positions does a compiled binder use?
+
+A compiled lambda or Pi refers to a subset of its earlier arguments.
+In [the evaluator](../../src/check/environment/kernel/dag/heap.rs),
+each set bit marks a position counted from the end of the checked prefix.
+We can visit those bits in order and leave the other slots zero. The
+ordinary path still walks its linked environment. Both paths compare
+the selected values exactly on a hash match. The checker verifies even
+unused arguments and charges the original width.
+
+A separate [counter run](evidence/bindings-counts.csv) per library on A
+measured the positions covered by nonempty masks. The last two columns
+describe what happened when the binder itself was absent. Reuse counts
+slots supplied by an existing environment. The last column counts
+attempts stopped by the step check before constructing a chain.
+
+| Library | Positions read by body | Unused positions | Reused slots on misses | Step stops before storage |
+| --- | ---: | ---: | ---: | ---: |
+| Std | 3,417,781 | 3,438,348 (50.1%) | 772,507 (45.1%) | 1 |
+| Cedar | 4,242,961 | 4,351,200 (50.6%) | 1,025,721 (44.0%) | 0 |
+| CSLib | 8,531,208 | 7,804,836 (47.8%) | 2,754,483 (48.1%) | 10 |
+| Arena Euler | 3,190,321 | 3,334,251 (51.1%) | 943,153 (49.4%) | 6 |
+
+The [compiled argument loop](evidence/bindings-loop.csv) in the Intel
+release already skipped the load for an unused position. It still
+executed 24 instructions there, including address and bounds checks,
+and 29 at a selected position. B uses `tzcnt` to find the next position
+and `blsr` to clear its bit. It executes 15 instructions per selected
+position in this loop. Multiplying these path lengths by the counts
+above gives an estimate for the loop alone. The measured differences
+also include setup, linked environments and other code generation.
+
+[Per-export measurements](evidence/bindings-exports.csv) are in millions of user instructions.
+
+| Input | Estimated loop change (M) | B − A (M) | C − B (M) | C − B managed peak (MiB) |
+| --- | ---: | ---: | ---: | ---: |
+| Mathlib | — | −965.35 ± 1.00 | −427.70 ± 1.59 | +1.56 |
+| CSLib | −306.75 | −435.33 ± 1.11 | −185.14 ± 1.12 | −6.76 |
+| Arena Euler | −124.69 | −181.15 ± 0.31 | −61.15 ± 0.09 | +5.78 |
+| Cedar | −163.83 | −214.61 ± 0.53 | −100.74 ± 0.45 | +8.71 |
+| Std | −130.37 | −153.80 ± 0.31 | −77.58 ± 0.26 | +11.27 |
+| Reachability | — | −7.55 ± 0.04 | −7.01 ± 0.03 | +0.82 |
+
+We also tried storing the whole chain in one reservation on a miss.
+That saved individual lookups and a second search for the binder's
+index slot. It gave up sharing between different binders.
+
+We kept B (`83add0d`), which preserved all 278 work charges and
+managed peaks. C saved another 1.0163 ± 0.0028 billion
+instructions but raised 11 managed peaks. The largest increase was
+19.62 MiB on Con-Leche. Two peaks fell. Suite RSS and elapsed time
+were inconclusive.
+
+The [sharing test](capture_controls.py) varies the domain of each
+lambda while its body always selects the oldest argument. A first
+version checked the calls separately and never reached the compiled
+path. A single large proof also lost coverage as it grew. We grouped
+32 calls per proof and checked that repeated uses actually compiled.
+
+With 4,096 calls and a 24-position prefix, B reused 98,279 of the
+98,280 slots requested on compiled binder misses. Private chains
+raised the managed peak from 6.696 to 7.695 MiB (+14.9%), while
+saving 2.188 ± 0.004 million instructions. Each peak was identical
+across [four paired runs](evidence/bindings-share.csv) with one worker.
+The extra storage grows with the number of distinct binders sharing
+a prefix. Retaining the index avoids that cost.
+
+### How we checked the comparison
+
+The [three complete blocks](evidence/bindings-blocks.csv) ran in orders
+ABC, BCA and CAB. Each release used native O3, fat LTO, tuned mimalloc,
+automatic workers and a separate library-independent synthetic PGO build.
+Each run started a fresh checker for every pinned Arena 3.1 export and
+matched all 162 accepts and 116 rejections. Error bars are 95% Student
+intervals over three runs or paired differences. [Standalone Std](evidence/bindings-std.csv)
+used the same order. The [four preliminary blocks](evidence/bindings-pilots.csv)
+used native O2 on Std. The release table excludes these screens.
+
+We also varied the referenced positions and supplied correct, unused
+and ill-typed arguments in 727 generated exports. All releases accepted
+249 and rejected 478. Changing an unused argument to another valid
+proposition preserved the verdict. Substituting a proof where a
+proposition was required always failed.
+
+<details>
+<summary>Did the workers finish together?</summary>
+
+In one [Proofiler trace](evidence/bindings-trace.csv) of the optimized
+sparse capture build, Mathlib launched its team at 38.11 seconds. Before
+launch the reader ran for 30.00 seconds and spent 8.10 seconds ready
+to run. Worker CPU time ranged from 29.26 to 31.23 seconds. The
+busiest worker used 0.79 seconds more than the mean.
+[Mathlib finished last](evidence/bindings-finish.csv).
+
+The four physical cores delivered 139.17, 139.91, 134.53 and 136.52
+CPU-seconds across their hardware threads. The suite lacked runnable
+work for 26.31 CPU-seconds. About 18.6 of those CPU-seconds
+came before Mathlib launched its team. This estimate accounts for unobserved
+thread exits.
+
+Of 4,572 [last-level load miss samples](evidence/bindings-pebs.csv)
+in Mathlib workers, 1,944 landed in `eval_new` or its inlined callees.
+The [sampled instructions](evidence/bindings-instructions.csv) identify
+where to investigate memory access. They cannot predict savings from
+changing the evaluator.
+
+</details>
+
+## Earlier cache, reduction, reader and scheduler measurements
+
 **All 278 fresh Arena checks took 83.98 ± 16.40 seconds on eight logical Intel CPUs.**
 Across three experiments from `5b4eab4` to `cda1627`, the retained
 changes saved **6.601 ± 0.016 billion user instructions**
