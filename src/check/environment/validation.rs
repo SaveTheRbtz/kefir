@@ -1,5 +1,5 @@
 //! Initial /15 ordinary validation. No whole-input verdict or public API.
-use super::Environment;
+use super::{Environment, kernel::Attempt};
 use crate::check::environment::normalization::{Mode, Scope};
 use crate::decode::primitive_decode::{
     Decoder,
@@ -376,8 +376,38 @@ impl Ordinary<'_> {
             }
             result
         };
-        let fast = |work: &mut Working<'_>, deferred: &mut bool| {
+        let mut retry = None;
+        let mut positive = |work: &mut Working<'_>, scoped, repair| {
+            super::kernel::check(
+                self.environment,
+                scoped,
+                repair,
+                &scope(),
+                work.names,
+                work.expressions,
+                work.levels,
+                work.budget,
+                Some(&mut *self.retention),
+                work.session.lane,
+            )
+            .map_err(Stop::Normalization)
+        };
+        let check = |work: &mut Working<'_>, trial: Option<&mut bool>| {
             let result = (|| {
+                let Some(deferred) = trial else {
+                    // This is a new session. Only the scope check of the
+                    // immutable original roots crosses the rollback. A repair
+                    // skips the graph and has no second speculation window.
+                    if let Some(scoped) = retry.take()
+                        && positive(work, scoped, true)? == Attempt::Checked
+                    {
+                        return Ok(());
+                    }
+                    if witness(work, false)? == super::kernel::Witness::Different {
+                        return Err(Stop::Judgment(Negative::TypeMismatch));
+                    }
+                    return ordinary(work);
+                };
                 // The decoded roots themselves, before any route
                 // copies or evaluates them.
                 let kernel_scope = scope();
@@ -411,21 +441,15 @@ impl Ordinary<'_> {
                         producer_key = None;
                         return Ok(());
                     }
-                    if super::kernel::check(
-                        self.environment,
-                        scoped,
-                        self.repair,
-                        &kernel_scope,
-                        work.names,
-                        work.expressions,
-                        work.levels,
-                        work.budget,
-                        Some(&mut *self.retention),
-                        work.session.lane,
-                    )
-                    .map_err(Stop::Normalization)?
-                    {
-                        return Ok(());
+                    match positive(work, scoped, self.repair)? {
+                        Attempt::Checked => return Ok(()),
+                        Attempt::Yield => {
+                            retry = Some(scoped);
+                            *deferred = true;
+                            work.begin_witness_probe();
+                            return ordinary(work);
+                        }
+                        Attempt::Miss => {}
                     }
                 }
                 match witness(work, super::kernel::witness_probe_fits(work.budget))? {
@@ -446,21 +470,8 @@ impl Ordinary<'_> {
             }
             result
         };
-        let fallback = |work: &mut Working<'_>| {
-            let result = (|| {
-                if witness(work, false)? == super::kernel::Witness::Different {
-                    return Err(Stop::Judgment(Negative::TypeMismatch));
-                }
-                ordinary(work)
-            })();
-            #[cfg(feature = "introspection")]
-            if let Err(stop) = result {
-                capture_ordinary(work, request, stop, request.ty, request.value, None);
-            }
-            result
-        };
         let formation_negative = decoder
-            .declaration_with_deferred_witness(budget, fast, fallback)
+            .declaration_with_deferred_witness(budget, check)
             .map_err(|error| error.failure_report())?;
         // A captured negative is usable only after all session cleanup succeeds.
         // It never installs this declaration or enables further semantic checking.

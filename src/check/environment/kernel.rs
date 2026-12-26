@@ -1,11 +1,10 @@
 //! Positive-only value kernel, with bounded retention.
 //!
-//! Checks one ordinary declaration on closure/environment values. The result
-//! is positive-only: `Ok(true)` means the declaration's type is a sort (a
-//! proposition for theorems) and its value has that type; `Ok(false)` means
-//! this route proved nothing, and the caller runs the existing checker on the
-//! unchanged declaration. No path here rejects. A mandatory budget error is
-//! returned as `Err` and stays terminal.
+//! A completed check establishes that the declaration’s type is a sort
+//! (a proposition for theorems) and its value has that type. A miss or
+//! yield settles nothing. The caller still owns the original declaration.
+//! Only the independent checker can reject. Mandatory budget errors stay
+//! terminal.
 //!
 //! Scope: exact graph/source/environment/universe identities in one attempt,
 //! or the same State's completed retained graph. Borrowed views
@@ -1389,7 +1388,7 @@ impl<'e, 'w, 'rows> Kernel<'e, 'w, 'rows> {
 
     #[inline]
     fn exhausted(&mut self) -> R<bool> {
-        if self.steps <= MAX_STEPS {
+        if self.steps <= self.deadline {
             return Ok(false);
         }
         self.review_progress()
@@ -1399,9 +1398,6 @@ impl<'e, 'w, 'rows> Kernel<'e, 'w, 'rows> {
     // Inspect only at the window boundary, with no counters on inference hits.
     #[cold]
     fn review_progress(&mut self) -> R<bool> {
-        if self.steps <= self.deadline {
-            return Ok(false);
-        }
         let Some(previous) = self.checked_at_review else {
             return Ok(true);
         };
@@ -1653,7 +1649,16 @@ pub(crate) fn eligible(request: &Request<'_>, scope: &Scope<'_>) -> bool {
     request.safety == Safety::Safe && scope.mode == Mode::Safe && scope.formation.is_none()
 }
 
-/// Positive-only attempt for one declaration; see the module comment.
+/// Outcome of a positive-only declaration check.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum Attempt {
+    Checked,
+    Miss,
+    // A replay stopped making progress. The ordinary checker
+    // can try a mismatch now and resume the positive route if inconclusive.
+    Yield,
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn check(
     environment: &Environment,
@@ -1666,12 +1671,12 @@ pub(super) fn check(
     budget: &mut Budget,
     retention: Option<&mut Retention>,
     lane: &mut Lane,
-) -> Result<bool, super::normalization::HeadError> {
+) -> Result<Attempt, super::normalization::HeadError> {
     if !eligible(scoped.request(), scope) {
-        return Ok(false);
+        return Ok(Attempt::Miss);
     }
     let trial = Trial::Serial { scoped, repair };
-    let (ok, wants_quot) = attempt(
+    let (answer, wants_quot) = attempt(
         environment,
         scope,
         names,
@@ -1683,13 +1688,13 @@ pub(super) fn check(
         lane,
         trial,
     )?;
-    if ok || !wants_quot {
-        return Ok(ok);
+    if answer != Attempt::Miss || !wants_quot {
+        return Ok(answer);
     }
     // Retry once with the validated quotient schemas, generated only for
     // declarations that need a quotient's type (session syntax, rolled back).
     let Some(package) = environment.quotient.as_ref() else {
-        return Ok(false);
+        return Ok(Attempt::Miss);
     };
     let expression_mark = exprs.watermark();
     let level_mark = levels.len();
@@ -1721,7 +1726,7 @@ pub(super) fn check(
             Err(_) => {
                 exprs.discard_since(expression_mark, budget)?;
                 levels.discard_since(level_mark, budget)?;
-                return Ok(false);
+                return Ok(Attempt::Miss);
             }
         };
     }
@@ -1748,9 +1753,9 @@ pub(super) fn check(
 }
 
 fn finish_rollback(
-    result: Result<(bool, bool), super::normalization::HeadError>,
+    result: Result<(Attempt, bool), super::normalization::HeadError>,
     cleanup: Result<(), ResourceError>,
-) -> Result<bool, super::normalization::HeadError> {
+) -> Result<Attempt, super::normalization::HeadError> {
     if let Some(error) = super::normalization::full::select_failure([
         result.as_ref().err().copied(),
         cleanup.err().map(Into::into),
@@ -1905,7 +1910,7 @@ pub(super) fn frozen_declaration(
             scoped,
         },
     )?;
-    Ok(ok)
+    Ok(ok == Attempt::Checked)
 }
 
 #[derive(Clone, Copy)]
@@ -1932,7 +1937,7 @@ fn attempt(
     mut retention: Option<&mut Retention>,
     lane: &mut Lane,
     trial: Trial<'_, '_>,
-) -> Result<(bool, bool), super::normalization::HeadError> {
+) -> Result<(Attempt, bool), super::normalization::HeadError> {
     let mut k = Kernel::new_in(environment, names, exprs, levels, budget, scope, lane);
     #[cfg(feature = "introspection")]
     let begin = markers::start();
@@ -2003,7 +2008,20 @@ fn attempt(
                 let result = dag::run(&mut k, scoped, formation_proven);
                 k.restore_bounds(saved);
                 match result {
-                    Err(KErr::Abort) => false,
+                    Err(KErr::Abort) => {
+                        // Copying the theorem can cost more than finishing
+                        // this check. Review progress after the ordinary
+                        // probe's allowance. New checked inferences earn
+                        // another window under the usual doubling rule.
+                        if request.kind == Kind::Theorem
+                            && request.parameters.is_empty()
+                            && witness_probe_fits(k.b)
+                        {
+                            use crate::decode::primitive_decode::ordinary_session::WITNESS_PROBE_WORK;
+                            k.deadline = k.steps.saturating_add(WITNESS_PROBE_WORK).min(MAX_STEPS);
+                        }
+                        false
+                    }
                     other => other?,
                 }
             } else {
@@ -2120,6 +2138,7 @@ fn attempt(
         other => other,
     };
     let wants_quot = k.wants_quot && quot_types.is_none();
+    let yielded = k.deadline < MAX_STEPS && matches!(result, Err(KErr::StepLimit)) && !wants_quot;
     let steps = k.steps - k.charged;
     let reserved = k.reserved;
     #[cfg(feature = "introspection")]
@@ -2184,7 +2203,16 @@ fn attempt(
             owner.abandon_source_judgments();
         }
     }
-    finished
+    finished.map(|(ok, quotient)| {
+        let answer = if ok {
+            Attempt::Checked
+        } else if yielded {
+            Attempt::Yield
+        } else {
+            Attempt::Miss
+        };
+        (answer, quotient)
+    })
 }
 
 /// All three operations have completed before selecting a failure. A cleanup
@@ -2209,8 +2237,8 @@ fn finish_attempt(
     ]) {
         return Err(error);
     }
-    // An escaped Abort cannot happen with the unlimited outer allowance; it
-    // would only end this attempt, like any other incomplete route.
+    // Exhaustion supplies no judgment. The serial caller distinguishes
+    // a stalled replay only after this cleanup has succeeded.
     Ok((matches!(result, Ok(())), wants_quot))
 }
 

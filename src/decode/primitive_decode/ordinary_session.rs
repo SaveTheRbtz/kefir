@@ -306,7 +306,11 @@ impl Working<'_> {
         self.pre_staging_sorts
     }
     pub(crate) fn begin_witness_probe(&mut self) {
-        self.probe_deadline = self.budget.snapshot().work_charged.saturating_add(1 << 20);
+        self.probe_deadline = self
+            .budget
+            .snapshot()
+            .work_charged
+            .saturating_add(WITNESS_PROBE_WORK);
     }
 
     /// Only the nested validator records its owned cleanup at callback exit.
@@ -518,6 +522,10 @@ impl Working<'_> {
         .map_err(Stop::Copy)
     }
 }
+/// Work between starting an ordinary trial and its inference deadline.
+/// Checkpoints can cross this bound, in particular while copying syntax.
+pub(crate) const WITNESS_PROBE_WORK: u64 = 1 << 20;
+
 impl Decoder {
     /// A trial may yield to the full independent algorithm only after clean
     /// retirement. The fallback must itself finish the original declaration
@@ -525,18 +533,17 @@ impl Decoder {
     pub(crate) fn declaration_with_deferred_witness(
         &mut self,
         budget: &mut Budget,
-        work: impl FnOnce(&mut Working<'_>, &mut bool) -> Result<(), Stop>,
-        fallback: impl FnOnce(&mut Working<'_>) -> Result<(), Stop>,
+        mut work: impl FnMut(&mut Working<'_>, Option<&mut bool>) -> Result<(), Stop>,
     ) -> Result<Option<Negative>, Interrupted> {
         let mut deferred = false;
-        match self.declaration_session(budget, |w| work(w, &mut deferred)) {
+        match self.declaration_session(budget, |w| work(w, Some(&mut deferred))) {
             Err(error) if deferred && error.trial_inconclusive() => {}
             result => return result,
         }
         self.failure = None;
         #[cfg(feature = "introspection")]
         budget.clear_trial_failure();
-        self.declaration_session(budget, fallback)
+        self.declaration_session(budget, |w| work(w, None))
     }
 
     /// Only declaration admission may consume a completed negative. On success,
@@ -625,5 +632,47 @@ impl Decoder {
         }
         self.failure = None;
         Ok(None)
+    }
+}
+
+#[test]
+fn only_inconclusive_trials_restart_after_rollback() {
+    use crate::syntax::levels::LevelKind;
+    for cause in [
+        Stop::ProbeYield,
+        Stop::Unsupported,
+        Stop::Judgment(Negative::TypeMismatch),
+        Stop::Resource(ResourceError::ReductionPath),
+    ] {
+        let mut b = Budget::new();
+        let mut decoder = Decoder::new(&mut b).unwrap();
+        let mut restarted = false;
+        let mut before = 0;
+        let result = decoder.declaration_with_deferred_witness(&mut b, |work, first| {
+            if let Some(defer) = first {
+                before = work.levels.len();
+                work.levels
+                    .append(LevelKind::Succ(LevelId::ZERO), work.names, work.budget)
+                    .unwrap();
+                assert!(work.levels.len() > before);
+                *defer = true;
+                work.begin_witness_probe();
+                return Err(cause);
+            }
+            assert!(!restarted);
+            restarted = true;
+            assert_eq!(work.levels.len(), before);
+            assert_eq!(work.probe_deadline, u64::MAX);
+            Ok(())
+        });
+        match cause {
+            Stop::Judgment(kind) => assert!(matches!(result,Ok(Some(k)) if k==kind)),
+            Stop::Resource(_) => assert!(matches!(result,Err(e) if e.operation==Some(cause))),
+            _ => assert!(matches!(result, Ok(None))),
+        }
+        assert_eq!(
+            restarted,
+            matches!(cause, Stop::ProbeYield | Stop::Unsupported)
+        );
     }
 }
