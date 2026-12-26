@@ -325,6 +325,86 @@ impl OriginalScopeSummary {
         }
         Ok(self.levels[end - 1])
     }
+    // The same aggregate charge and capacity admission precede every
+    // run. A side operand, a level lookup or a non-inline row ends the
+    // prefix before the scalar checker has performed any work for it.
+    #[inline(never)]
+    fn propagate(&mut self, exprs: &Expressions, mut n: usize, b: &mut Budget) -> usize {
+        use crate::resource::Event::TableLookups;
+        use crate::syntax::expressions::UniverseOperands;
+        let out = &mut self.expressions[..];
+        while n < out.len() {
+            out[n] = match exprs.universe_operands(n) {
+                UniverseOperands::Empty => {
+                    b.observe(TableLookups, 2);
+                    0
+                }
+                UniverseOperands::Pair(a, bid) if (a as usize) < n && (bid as usize) < n => {
+                    b.observe(TableLookups, 3);
+                    let (x, y) = (out[a as usize], out[bid as usize]);
+                    let bits = x | y;
+                    if bits < WIDE {
+                        bits
+                    } else {
+                        Self::join_overflow(&mut self.supports, x, y)
+                    }
+                }
+                _ => break,
+            };
+            n += 1;
+        }
+        n
+    }
+    fn single(
+        &mut self,
+        i: usize,
+        exprs: &Expressions,
+        levels: &Levels,
+        names: &impl LevelNames,
+        b: &mut Budget,
+    ) -> Result<u16, ResourceError> {
+        let id = exprs.resolve_slot(i as u32, b)?;
+        let row = exprs.get(id, b)?;
+        let child = |id: ExprId| {
+            self.expressions
+                .get(id.slot() as usize)
+                .copied()
+                .unwrap_or(UNKNOWN)
+        };
+        let mask = if !row.has_param() {
+            0
+        } else if let Some((x, y)) = row.application_operands(b) {
+            self.supports.join(child(x), child(y))
+        } else {
+            match row.kind(exprs, levels, b)? {
+                ExprKind::Sort(l) => self.level(l, levels, names, b)?,
+                ExprKind::Constant(_, ls) => {
+                    let mut set = 0;
+                    for &l in ls {
+                        let s = self.level(l, levels, names, b)?;
+                        set = self.supports.join(set, s);
+                    }
+                    set
+                }
+                ExprKind::Pi(_, x, y, _) | ExprKind::Lambda(_, x, y, _) | ExprKind::App(x, y) => {
+                    self.supports.join(child(x), child(y))
+                }
+                ExprKind::Let(_, x, y, z, _) => {
+                    let p = self.supports.join(child(x), child(y));
+                    self.supports.join(p, child(z))
+                }
+                ExprKind::MData(_, x) | ExprKind::Projection(_, _, x) => child(x),
+                _ => UNKNOWN,
+            }
+        };
+
+        Ok(mask)
+    }
+    #[inline(never)]
+    fn join_overflow(s: &mut Supports, a: u16, b: u16) -> u16 {
+        s.join(a, b)
+    }
+
     fn begin(
         &mut self,
         exprs: &Expressions,
@@ -348,42 +428,23 @@ impl OriginalScopeSummary {
         if end > self.expressions.len() {
             b.grow_vec(&mut self.expressions, end)?;
             b.charge_work((end - self.expressions.len()) as u64)?;
-            for i in self.expressions.len()..end {
-                let id = exprs.resolve_slot(i as u32, b)?;
-                let row = exprs.get(id, b)?;
-                let child = |id: ExprId| {
-                    self.expressions
-                        .get(id.slot() as usize)
-                        .copied()
-                        .unwrap_or(UNKNOWN)
-                };
-                let mask = if !row.has_param() {
-                    0
-                } else if let Some((x, y)) = row.application_operands(b) {
-                    self.supports.join(child(x), child(y))
-                } else {
-                    match row.kind(exprs, levels, b)? {
-                        ExprKind::Sort(l) => self.level(l, levels, names, b)?,
-                        ExprKind::Constant(_, ls) => {
-                            let mut set = 0;
-                            for &l in ls {
-                                let s = self.level(l, levels, names, b)?;
-                                set = self.supports.join(set, s);
-                            }
-                            set
-                        }
-                        ExprKind::Pi(_, x, y, _)
-                        | ExprKind::Lambda(_, x, y, _)
-                        | ExprKind::App(x, y) => self.supports.join(child(x), child(y)),
-                        ExprKind::Let(_, x, y, z, _) => {
-                            let p = self.supports.join(child(x), child(y));
-                            self.supports.join(p, child(z))
-                        }
-                        ExprKind::MData(_, x) | ExprKind::Projection(_, _, x) => child(x),
-                        _ => UNKNOWN,
+            let mut i = self.expressions.len();
+            // Pre-admitted capacity is sufficient. UNKNOWN in the new suffix
+            // matches the scalar lookup of any child outside the old prefix.
+            self.expressions.resize(end, UNKNOWN);
+            loop {
+                i = self.propagate(exprs, i, b);
+                if i == end {
+                    break;
+                }
+                match self.single(i, exprs, levels, names, b) {
+                    Ok(mask) => self.expressions[i] = mask,
+                    Err(error) => {
+                        self.expressions.truncate(i);
+                        return Err(error);
                     }
-                };
-                self.expressions.push(mask);
+                }
+                i += 1;
             }
         }
         let mut allowed = 0;
@@ -680,4 +741,63 @@ fn wide_masks_never_confuse_names_or_reassign_buckets() {
     }
     s.retire(&mut b).unwrap();
     assert_eq!(before, b.snapshot().live_capacity_bytes);
+}
+
+#[test]
+fn ordered_support_runs_preserve_inline_and_escaped_binders() {
+    use crate::syntax::expressions::{BinderInfo::Default as Explicit, ExprKind::*};
+    use crate::syntax::names::{Component, Names};
+    let mut b = Budget::new();
+    let mut ns = Names::new(&mut b).unwrap();
+    let mut ls = Levels::new(&mut b).unwrap();
+    let mut xs = Expressions::default();
+    let mut formals = Vec::new();
+    let mut sorts = Vec::new();
+    for i in 0..18 {
+        let name = ns
+            .append(
+                NameId::ANONYMOUS,
+                Component::String(&format!("u{i}")),
+                &mut b,
+            )
+            .unwrap();
+        let level = ls.append(LevelKind::Param(name), &ns, &mut b).unwrap();
+        formals.push(name);
+        sorts.push(xs.append(Sort(level), &ls, &ns, &mut b).unwrap());
+    }
+    let closed = xs.append(Sort(LevelId::ZERO), &ls, &ns, &mut b).unwrap();
+    let a = xs.append(App(sorts[1], closed), &ls, &ns, &mut b).unwrap();
+    let inner = xs
+        .append(
+            Lambda(NameId::ANONYMOUS, sorts[17], a, Explicit),
+            &ls,
+            &ns,
+            &mut b,
+        )
+        .unwrap();
+    let mut outer = inner;
+    for _ in 0..20 {
+        outer = xs.append(App(outer, closed), &ls, &ns, &mut b).unwrap();
+    }
+    let far = xs
+        .append(
+            Pi(NameId::ANONYMOUS, outer, sorts[4], Explicit),
+            &ls,
+            &ns,
+            &mut b,
+        )
+        .unwrap();
+    let root = xs.append(App(far, a), &ls, &ns, &mut b).unwrap();
+    let mut h = OriginalScopeSummary::default();
+    let allowed = h.begin(&xs, &ls, &ns, &formals, &[inner], &mut b).unwrap();
+    assert!(h.covered(allowed, inner.slot()));
+    assert_eq!(h.expressions[closed.slot() as usize], 0);
+    assert!(h.covered(1 << 1, a.slot()));
+    assert!(!h.covered(1 << 1, inner.slot()));
+    let all = h.begin(&xs, &ls, &ns, &formals, &[root], &mut b).unwrap();
+    assert!(h.covered(all, root.slot()));
+    for m in [1, 4, 17] {
+        assert!(!h.covered(all & !(1 << m), root.slot()));
+    }
+    h.retire(&mut b).unwrap();
 }

@@ -751,6 +751,35 @@ pub(crate) struct Expressions {
     contradicted: std::sync::atomic::AtomicBool,
 }
 
+/// Inline rows can propagate their exact universe support without
+/// decoding a full ExprKind or loading any external payload.
+pub(crate) enum UniverseOperands {
+    Empty,
+    Pair(u32, u32),
+    Other,
+}
+
+impl Expressions {
+    #[inline(always)]
+    pub(crate) fn universe_operands(&self, index: usize) -> UniverseOperands {
+        let row = self.nodes[index];
+        if row.flags() & PARAM == 0 {
+            return UniverseOperands::Empty;
+        }
+        match row.header & TAG_MASK {
+            3 => UniverseOperands::Pair(row.fields[0], row.fields[1]),
+            4 | 5 if row.header & STORED_ESCAPE == 0 => {
+                let delta = ((row.header & STORED_ORDINAL_MASK) >> STORED_ORDINAL_SHIFT) + 1;
+                match (index as u32).checked_sub(delta) {
+                    Some(body) => UniverseOperands::Pair(row.fields[1], body),
+                    None => UniverseOperands::Other,
+                }
+            }
+            _ => UniverseOperands::Other,
+        }
+    }
+}
+
 /// A dense run can read existing nodes and the rows it just appended.
 /// Fill the escape directory only when a distant body needs it or
 /// the run commits.
