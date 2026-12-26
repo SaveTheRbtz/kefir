@@ -395,32 +395,32 @@ impl<N: LevelNames> Helpers<'_, '_, N> {
     /// Cheap M: applies the first applicable equation, without N.
     fn max_inner(&mut self, a: LevelId, b: LevelId) -> Result<LevelId, ResourceError> {
         self.budget.charge_work(1)?;
-        let (abase, ak) = self.offset(a)?;
-        let (bbase, bk) = self.offset(b)?;
-        if abase == LevelId::ZERO && bbase == LevelId::ZERO {
-            return Ok(if ak >= bk { a } else { b });
-        }
-        if self.structural(a, b)? {
-            return Ok(a);
-        }
+        let left = self.levels.get(a, self.budget)?;
+        let right = self.levels.get(b, self.budget)?;
         if a == LevelId::ZERO {
             return Ok(b);
         }
         if b == LevelId::ZERO {
             return Ok(a);
         }
-        if let LevelKind::Max(x, y) = self.levels.get(b, self.budget)?.kind
+        // Equal bases have equal depth, including parameters with
+        // different handles for the same structured name. Comparing
+        // total depth then compares the successor counts. This covers
+        // numerals and structural equality, including the left tie.
+        // Absorption cannot win here. A Max containing the other
+        // operand would contain a proper subterm equal to itself.
+        if left.base == right.base || self.structural(left.base, right.base)? {
+            return Ok(if left.depth() >= right.depth() { a } else { b });
+        }
+        if let LevelKind::Max(x, y) = right.kind
             && (self.structural(a, x)? || self.structural(a, y)?)
         {
             return Ok(b);
         }
-        if let LevelKind::Max(x, y) = self.levels.get(a, self.budget)?.kind
+        if let LevelKind::Max(x, y) = left.kind
             && (self.structural(b, x)? || self.structural(b, y)?)
         {
             return Ok(a);
-        }
-        if self.structural(abase, bbase)? {
-            return Ok(if ak >= bk { a } else { b });
         }
         self.levels
             .append(LevelKind::Max(a, b), self.names, self.budget)

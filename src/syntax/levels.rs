@@ -40,9 +40,10 @@ pub(crate) struct NameSummary {
 
 /// Internal integration boundary with the validated name table.
 /// Invariant: canonical ids are injective on exact structured names, including
-/// component kinds and embedded NUL; name handles themselves need not be unique
-/// representatives. Failure to resolve a handle is an invariant error, not an
-/// unequal parameter. This interface confers no declaration-scope permission.
+/// component kinds and embedded NUL. Equal canonical names have equal depth,
+/// even when their raw handles differ. An unresolved handle is an invariant
+/// error and must never be treated as an unequal parameter.
+/// This interface confers no declaration-scope permission.
 pub(crate) trait LevelNames {
     /// Raw implementation hook: semantic callers use summary, not this hook.
     fn raw_summary(&self, name: NameId) -> Result<NameSummary, ResourceError>;
@@ -633,6 +634,47 @@ mod graph_tests {
                 Err(ResourceError::Storage)
             ));
         }
+    }
+
+    #[test]
+    fn max_preserves_raw_choices_across_structurally_equal_bases() {
+        use crate::syntax::names::Component;
+
+        let mut b = Budget::new();
+        let mut names = Names::new(&mut b).unwrap();
+        let mut levels = Levels::new(&mut b).unwrap();
+        let mut parameter = || {
+            let u = names
+                .append(NameId::ANONYMOUS, Component::String("u"), &mut b)
+                .unwrap();
+            levels.append(LevelKind::Param(u), &names, &mut b).unwrap()
+        };
+        let p = parameter();
+        let q = parameter();
+        assert_ne!(p, q);
+        let mut append = |kind| levels.append(kind, &names, &mut b).unwrap();
+        let a = append(LevelKind::Max(p, LevelId::ZERO));
+        let b_alias = append(LevelKind::Max(q, LevelId::ZERO));
+        let left = append(LevelKind::Succ(a));
+        let right = append(LevelKind::Succ(b_alias));
+        let higher = append(LevelKind::Succ(right));
+        let parent = append(LevelKind::Max(right, q));
+        let fresh = levels
+            .with_helpers(&names, &mut b, |h| {
+                assert_eq!(h.max(a, b_alias)?, a);
+                assert_eq!(h.max(right, left)?, right);
+                assert_eq!(h.max(left, higher)?, higher);
+                assert_eq!(h.max(higher, left)?, higher);
+                assert_eq!(h.max(left, parent)?, parent);
+                assert_eq!(h.max(parent, p)?, parent);
+                // A raw max is never simplified just to obtain its base.
+                h.max(p, left)
+            })
+            .unwrap();
+        assert_eq!(
+            levels.get(fresh, &mut b).unwrap().kind(),
+            LevelKind::Max(p, left)
+        );
     }
 
     #[test]
