@@ -1,5 +1,56 @@
 # What would get Intel Arena under ten seconds?
 
+## Which checks can the evaluator skip on a cache lookup or application?
+
+Two facts let the evaluator skip repeated tests. A cache entry with a
+nonzero universe instance cannot be empty. A source application in
+scope refers only to older expressions, so its head and arguments
+are in scope too. The [four variants](evidence/visibility296-blocks.csv)
+measure those effects in either order on Intel Linux.
+
+| Paired change | User instructions (billions) | Elapsed (s) | Child CPU (s) | Peak RSS (GiB) |
+|---|---:|---:|---:|---:|
+| Use the instance key (B − A) | −3.0451 ± 0.0030 | −5.245 ± 18.518 | −9.771 ± 23.164 | +0.164 ± 0.191 |
+| Inherit visibility (C − A) | −3.5039 ± 0.0036 | −2.098 ± 3.591 | −6.859 ± 14.510 | −0.027 ± 0.065 |
+| Inherit visibility after the key change (D − B) | −2.7191 ± 0.0010 | +1.340 ± 17.446 | +5.334 ± 25.113 | −0.098 ± 0.393 |
+| Use the key after inheriting visibility (D − C) | −2.2602 ± 0.0041 | −1.807 ± 10.430 | +2.422 ± 8.975 | +0.093 ± 0.279 |
+| Both (D − A) | −5.7641 ± 0.0023 | −3.905 ± 7.486 | −4.437 ± 16.714 | +0.066 ± 0.295 |
+
+A is `53899b6`. B (`de84c83`) changes only the cache lookup. C changes
+only application traversal. D (`fe156da`) combines them. Adding the two separate
+savings would overstate the joint effect by 784.87 ± 4.29
+million instructions (D − B − C + A). The two checks run close
+together. The comparison includes each build's compiler decisions
+and cannot identify the cause of the interaction.
+
+The change on Mathlib was −2.80140 ± 0.00245 billion user instructions,
+on CSLib −0.87683 ± 0.00031 billion, on Arena Euler
+−1.03637 ± 0.00024 billion and on the other 275 exports
+−1.04954 ± 0.00007 billion combined. The resulting build used
+**839.7811 ± 0.0014 billion** in **78.173 ± 13.409 s**
+with 516.128 ± 21.321 CPU-seconds, 5.799 ± 0.354 GiB
+peak and 3.793 ± 0.154 GiB median simultaneous RSS.
+
+Mathlib finished last in 15 runs. In block 4C, `perf/magma-list-pair-n21`
+finished 2.02 seconds after Mathlib. Other processes used an estimated
+252 CPU-seconds during this run. The first observed Mathlib worker
+launch changed by −0.85 ± 1.64 s including sampling
+delay. At the measured processing rate, the CPU time divided by
+eight went from 65.07 ± 1.94 to 64.52 ± 2.67 seconds. Even ideal
+occupancy at that rate falls short of ten seconds.
+
+On Std, B, C and D changed user instructions by
+−140.145 ± 0.129, −100.954 ± 0.083 and
+−204.605 ± 0.092 million relative to A. All four images
+used native O3, fat LTO, tuned mimalloc and independent synthetic
+PGO. Each workload used four rotations (ABDC, BCAD, CDBA, DACB).
+Every suite run matched 162 accepts and 116 rejects, with identical
+[per-export charges and managed peaks](evidence/visibility296-exports.csv)
+and full counter coverage. RSS samples cover simultaneous use.
+Intervals are 95% Student intervals on four observations or four
+within-rotation differences for fixed binaries. They exclude build
+variation. Other host activity varied.
+
 ## Can a checked recursor type save a second construction?
 
 [Validating the minor directly](PERFORMANCE-EXPERIMENTS.md#which-rule-bodies-follow-from-the-recursor-type)
