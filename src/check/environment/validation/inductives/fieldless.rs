@@ -657,8 +657,12 @@ impl State {
             level_end,
             formation,
         };
-        let mut raw = true;
-        let mut summary: Option<(usize, LevelPositive, LevelZero)> = None;
+        let mut matched = true;
+        let mut checking_generated = false;
+        let mut k = false;
+        let mut elimination = EliminationPermissions::default();
+        let mut recursive = false;
+        let mut completed = None;
         let negative = decoder
             .declaration_session(budget, |work| {
                 work.check_input_scope(parameters, &[family.ty])?;
@@ -692,82 +696,64 @@ impl State {
                                         ),
                                     ],
                                 );
-                                raw = false;
+                                matched = false;
                                 return Ok(());
                             }
                         }
                         Ok(())
                     },
                 )?;
-                if !raw {
+                if !matched {
                     return Ok(());
                 }
                 with_scratch(work, |work, s| {
-                    // Pre-staging authority: committed environment only;
-                    // the staged pass below re-types the same family.
+                    // Check the complete family in the committed environment.
+                    // Its own signature is still invisible, even through aliases.
                     work.with_pre_staging_sorts(|work| {
                         s.single_family(work, request, scope(None, parameters), &self.environment)
                     })?;
                     let level = work
                         .levels
                         .get(s.result.ok_or(ResourceError::Invariant)?, work.budget)?;
-                    summary = Some((s.indices, level.positive(), level.zero()));
-                    Ok(())
-                })
-            })
-            .map_err(|e| e.failure_report())?;
-        if negative.is_some() || !raw {
-            return Ok(Admission::TypeMismatch);
-        }
-        let (indices, positive, zero) =
-            summary.ok_or_else(|| resource(ResourceError::Invariant))?;
-        let num_indices = u32::try_from(indices).map_err(|_| resource(ResourceError::Counter))?;
-        let n = u32::try_from(constructors.len()).map_err(|_| resource(ResourceError::Counter))?;
-        if family.num_indices != num_indices
-            || recursor.num_params != family.num_params
-            || recursor.num_indices != num_indices
-            || recursor.num_motives != 1
-            || recursor.num_minors != n
-            || recursor.rules.start != 0
-            || recursor.rules.len != n
-            || request.rules.len() != constructors.len()
-            || recursor.is_unsafe
-        {
-            return Ok(Admission::TypeMismatch);
-        }
-        let mut phase = self
-            .environment
-            .begin_stage(expression_end, level_end, budget)
-            .map_err(resource)?;
-        phase = self
-            .environment
-            .stage_signature(
-                phase,
-                SignatureInput {
-                    kind: SignatureKind::Inductive,
-                    name: family.name,
-                    parameters,
-                    ty: family.ty,
-                    all,
-                },
-                decoder.syntax().0,
-                budget,
-            )
-            .map_err(resource)?;
-        let mut matched = true;
-        let mut checking_generated = false;
-        let mut k = false;
-        let mut elimination = EliminationPermissions::default();
-        let mut recursive = false;
-        let negative = decoder
-            .declaration_session(budget, |work| {
-                with_scratch(work, |work, s| {
-                    s.single_family(
-                        work,
-                        request,
-                        scope(Some(phase), parameters),
-                        &self.environment,
+                    let (positive, zero) = (level.positive(), level.zero());
+                    let num_indices =
+                        u32::try_from(s.indices).map_err(|_| ResourceError::Counter)?;
+                    let n =
+                        u32::try_from(constructors.len()).map_err(|_| ResourceError::Counter)?;
+                    if family.num_indices != num_indices
+                        || recursor.num_params != family.num_params
+                        || recursor.num_indices != num_indices
+                        || recursor.num_motives != 1
+                        || recursor.num_minors != n
+                        || recursor.rules.start != 0
+                        || recursor.rules.len != n
+                        || request.rules.len() != constructors.len()
+                        || recursor.is_unsafe
+                    {
+                        matched = false;
+                        return Ok(());
+                    }
+                    // Only original input is eligible for the public stage.
+                    // Use the frontiers saved before opening any binders.
+                    let initial =
+                        self.environment
+                            .begin_stage(expression_end, level_end, work.budget)?;
+                    let mut phase = self.environment.stage_signature(
+                        initial,
+                        SignatureInput {
+                            kind: SignatureKind::Inductive,
+                            name: family.name,
+                            parameters,
+                            ty: family.ty,
+                            all,
+                        },
+                        work.names,
+                        work.budget,
                     )?;
+                    // The fresh signature adds no computation rules. The
+                    // checked telescope weakens along this extension. Keep
+                    // each exact domain, local and reduction path in its
+                    // original owner. Only later queries see the new phase.
                     if !s.constructors(
                         work,
                         request,
@@ -952,6 +938,7 @@ impl State {
                         checked += 1;
                     }
                     if checked == rules.len() {
+                        completed = Some((phase, num_indices, n));
                         return Ok(());
                     }
                     s.with_rule_bodies(work, |work, batch| {
@@ -982,7 +969,11 @@ impl State {
                             rule.inputs = inputs;
                         }
                         Ok(())
-                    })
+                    })?;
+                    if matched {
+                        completed = Some((phase, num_indices, n));
+                    }
+                    Ok(())
                 })
             })
             .map_err(|e| e.failure_report())?;
@@ -992,6 +983,8 @@ impl State {
         if negative.is_some() || !matched {
             return Ok(Admission::TypeMismatch);
         }
+        let (phase, num_indices, n) =
+            completed.ok_or_else(|| resource(ResourceError::Invariant))?;
         let predicates = self
             .environment
             .prepare_predicate_group(

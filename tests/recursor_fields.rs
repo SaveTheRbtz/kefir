@@ -401,3 +401,39 @@ fn matching_projected_fields_can_share_their_computation() {
     check("213", Outcome::Reject);
     assert!(shared < reduced);
 }
+
+#[test]
+fn discarded_arguments_of_the_family_type_are_checked_before_staging() {
+    use std::fmt::Write;
+
+    let start = INPUT.find(r#"{"inductive":"#).unwrap();
+    let mut row: Value = serde_json::from_str(INPUT[start..].lines().next().unwrap()).unwrap();
+    row["inductive"]["types"][0]["type"] = 30.into();
+    // (fun _ : Type => Type) argument reduces to the same type in
+    // each case. Neither Switch nor the recursor universe is in scope.
+    let check = |arg: u32| {
+        let mut source = INPUT[..start].to_owned();
+        source.push_str(
+            r#"{"in":10,"str":{"pre":0,"str":"Switch"}}
+{"ie":23,"const":{"name":10,"us":[]}}
+{"ie":24,"lam":{"binderInfo":"default","body":0,"name":0,"type":0}}
+{"il":3,"succ":2}
+{"ie":25,"sort":3}
+{"ie":26,"lam":{"binderInfo":"default","body":1,"name":0,"type":25}}
+{"ie":27,"app":{"fn":26,"arg":2}}
+{"ie":28,"lam":{"binderInfo":"default","body":1,"name":0,"type":0}}
+{"ie":29,"app":{"fn":28,"arg":1}}
+"#,
+        );
+        writeln!(source, r#"{{"ie":30,"app":{{"fn":24,"arg":{arg}}}}}"#).unwrap();
+        writeln!(source, "{row}").unwrap();
+        outcome(&source)
+    };
+    assert_eq!(check(1), Outcome::Accept); // Prop
+    // Both inner applications return Prop : Type. Only the second
+    // mentions the recursor's universe in its domain and argument.
+    assert_eq!(check(29), Outcome::Accept); // (fun _ : Type => Prop) Prop
+    assert_eq!(check(27), Outcome::Reject); // (fun _ : Sort (u+1) => Prop) (Sort u)
+    assert_eq!(check(3), Outcome::Reject); // Switch
+    assert_eq!(check(23), Outcome::Reject); // Switch via another name slot
+}
