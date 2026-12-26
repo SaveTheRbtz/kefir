@@ -22,8 +22,9 @@ existing graph index. A [later comparison of compiled signatures](#which-argumen
 led to two more changes. One reuses a verified prefix of arguments.
 The other avoids allocating worklists when binding cannot change an
 expression. [Tracking their consumers](#where-can-an-application-disappear)
-led to a simpler fingerprint for application lookups. The table below
-classifies the original proposals.
+led to a simpler fingerprint for application lookups. We then
+[reused the formal parameters](#when-is-it-cheaper-to-keep-the-application)
+when resolving a constant. The table below classifies the original proposals.
 
 The most important unresolved question for the ten-second target is
 how to remove work from large libraries. On Mathlib, the [parallel reader](#can-a-second-core-build-the-input)
@@ -111,6 +112,102 @@ their savings would double-count work.
 | K18 | Eliminate intermediate recursive tuples | [Projection before tuple construction](#which-terms-need-evaluation) tests the ordinary and graph evaluators independently. |
 | K19 | Yield inside a long reduction | [Bounded head reduction](#how-soon-should-a-comparison-switch-sides) gives the opposite side a chance, then permits unrestricted retry. The [serial replay experiment](#when-should-a-second-evaluator-yield) applies this principle between checkers. |
 | K20 | Advise selected large mappings | [Translation experiment](#which-bytes-matter) measures backing and page walks and targets Linux's direct mapping path. |
+
+## When is it cheaper to keep the application?
+
+A [worker trace](evidence/slab238-pebs.csv) repeatedly sampled
+`eval_new` and `flat_call`. We followed the application through
+argument checking and any later reuse. In the [census](evidence/force240-summary.csv)
+a [short flat call](evidence/force240-calls.csv) resolves its operands and interns the result. On
+Mathlib 58,685,884 of 103,028,558 such template calls returned an
+existing ID. They still resolved 195,765,085 operands.
+
+A [second count](evidence/force240-edges.csv) starts from the resulting graph. Of 210,236,359 logical
+operand positions on template-only constant applications, 62,327,590
+had no observed read after construction. Counting distinct operands
+within each worker graph, the fraction falls from 29.65% to 19.56%.
+An ID reused elsewhere may still be essential. Neither count measures
+how many operand expressions could be left unchecked. The [diagnostic](evidence/force240-graph.csv)
+matched verdicts, charges and the [earlier row counts](evidence/graph3330-rows.csv)
+on all five libraries.
+
+**What happens when a second consumer arrives?** These
+[paired screens](evidence/pilot240-pairs.csv) used native O2 and 16
+code generation units. Entries are changes in millions of user
+instructions ± 95% Student half-widths. The last column always
+checks the entire Std export. Each row compares two controlled
+workloads with that same intervention. The signature controls use three blocks,
+the chain controls and Std use four. Each comparison uses fixed binaries.
+
+| Change | One use | Shared or revisited | Std |
+|---|---:|---:|---:|
+| Delay the type between two matching signatures (3410) | −1.851 ± 0.002 | +2.316 ± 0.006 | +47.45 ± 0.04 |
+| Also remember that the producer passed (3412) | −1.319 ± 0.002 | +0.303 ± 0.005 | +167.75 ± 0.20 |
+| Check through an unused last binder (3421) | −14.489 ± 0.001 | +14.311 ± 0.002 | +113.44 ± 0.20 |
+| Check all unused positions and memoize verified types (3423) | −10.676 ± 0.002 | −0.184 ± 0.002 | +460.61 ± 0.11 |
+
+The first two experiments use 4,096 calls with four operands. The
+last two use 512 chains of depth 64. In a third shape, two paths
+converge within each chain. The last two treatments gave +22.312 ±
+0.002 and −8.261 ± 0.003 million there. They differ in both coverage
+and memoization. On Std the latter lowered managed peak by 31.98 MiB
+and work charges by 2,406,443 in every block. This is a concrete case
+where both deterministic ledgers favor the more expensive program.
+
+**Can the signature answer more questions?** On Std 3,160,892 of
+4,365,752 [checks](evidence/force240-checks.csv) of a first or single-word domain already had the
+exact verified type. Batching those comparisons (3431) saved
+0.913 ± 0.001 million on a generated chain of exact matches but
+added 0.5124 ± 0.0005 million when conversion was necessary and
+3.43 ± 0.14 million on Std. The existing checker already handles
+these hits cheaply. Ending a program at its first uncompiled domain
+(3404) or interpreting just that domain (3405) also added instructions
+on Std, 13.96 ± 0.13 and 10.11 ± 0.17 million in three blocks.
+
+**What can two universe substitutions share?** In a separate
+[shadow table](evidence/support240-misses.csv) a worker looked for
+the same source and captured values with identical actual levels for
+the one to four parameters used. Among 42,817,745 CSLib template
+misses with a nonzero substitution it found 4,758,538 matches across
+different substitutions. In 4,734,013 cases the ordinary evaluation
+returned the same graph ID. The observer never supplied a value.
+
+Keeping the reader's summary through checking and using a narrower
+key for a single parameter (3402) saved 10.09 ± 0.01 million on
+the generated two-parameter case with one unused parameter. On
+CSLib it added 4,489.73 ± 1.24 million instructions and 91.01 MiB
+of managed capacity in three pairs. This treatment changes lookups,
+storage and retention together. The census alone cannot predict its
+effect.
+
+A smaller change (3441) reused the parameter list that the checker
+had already validated for this very call. It saved 18.02 ± 0.11
+million instructions on Std and 504.80 ± 0.94 million on CSLib.
+Work charges and managed peaks matched the control on both libraries.
+This is the change we took to the release comparison.
+
+### Does a second storage location help?
+
+We changed two unrelated lookups. Four Std blocks per comparison
+gave the following changes in millions of instructions.
+
+* Adding one unused 32-bit slot per constant (3450) increased record
+  size from 64 to 68 bytes, managed peak by 0.75 MiB and instructions by
+  19.56 ± 0.22 million. Relative to that larger layout, using the slot
+  to find a previously resolved constant with no universe arguments (3451)
+  cost another 4.47 ± 0.14 million. Including one and two parameters
+  (3452) cost 15.19 ± 0.11 million over the same layout.
+* After a successful equality check, the larger ID can store the first
+  result in a spare word if it represents an application. Trying the
+  other side when only it is an application
+  (3460) added 23.31 ± 0.22 million. Also trying it on a conflict
+  (3461) saved 2.44 ± 0.24 million, or 0.0070 ± 0.0007%, with
+  0.17 MiB more managed capacity. Moving the miss handler out of line
+  alone (3462) added 8.43 ± 0.16 million.
+
+All hints require exact identity checks. The two-sided version retains
+the comparison premise in both directions. Its instruction saving on
+Std remains small and its elapsed interval includes zero.
 
 ## Where can an application disappear?
 

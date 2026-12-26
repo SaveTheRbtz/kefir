@@ -1,5 +1,95 @@
 # What would get Intel Arena under ten seconds?
 
+**Reusing the ordered universe parameters of a constant saved
+1.1078 ± 0.0009 billion user instructions** across all 278 Intel
+exports (0.12149 ± 0.00010%). We kept this change for its instruction
+saving. Elapsed time and resident memory remain unresolved.
+
+| [Three blocks](evidence/owner241-blocks.csv) | A · `6f96544` | C · `0602a90` | Paired change |
+|---|---:|---:|---:|
+| User instructions (billions) | 911.8249 ± 0.0035 | 910.7171 ± 0.0031 | −1.1078 ± 0.0009 |
+| Elapsed (s) | 94.33 ± 31.87 | 127.18 ± 182.03 | +32.85 ± 201.39 |
+| Child CPU (s) | 560.93 ± 33.04 | 568.60 ± 93.75 | +7.67 ± 113.41 |
+| User cycles (billions) | 1133.09 ± 48.07 | 1139.40 ± 73.84 | +6.31 ± 115.32 |
+| Peak RSS (GiB) | 5.878 ± 0.422 | 6.250 ± 0.439 | +0.372 ± 0.861 |
+| Median RSS (GiB) | 3.765 ± 0.261 | 3.877 ± 0.522 | +0.112 ± 0.779 |
+
+For constants with one or two universe arguments, the worker needs
+the names of the formal parameters to decide whether it can reuse a
+graph node. It needs them again to intern the substitution on a miss.
+C takes the ordered names directly from the refreshed signature when
+checking arity. B changed only the miss, passing the earlier probe's
+names to the interner. It saved 1.04 ± 0.10 million instructions on
+[standalone Std](evidence/owner241-std.csv) but added 0.3654 ± 0.0030
+billion on Arena. The [application experiments](PERFORMANCE-EXPERIMENTS.md#when-is-it-cheaper-to-keep-the-application)
+show why sharing more upstream state can cost more.
+
+Each release used native O3, fat LTO, independent synthetic PGO, tuned
+mimalloc and automatic proof workers on eight Intel logical CPUs.
+The suite used three foreground and five background file slots, in
+blocks ABC, BCA and CAB. Std also used the three reversed orders
+after an initial RSS difference. All ± values are two-sided 95% Student
+half-widths across blocks for fixed binaries. Each of the nine runs
+matched all 162 accepts, 116 rejects, work charges and managed peaks.
+User counter coverage was 100%.
+
+The [export totals](evidence/owner241-exports.csv) show savings of
+685.95 ± 1.81 million instructions on Mathlib, 267.73 ± 0.75 million on
+CSLib and 79.46 ± 0.16 million on Arena Euler. Standalone Std saved
+15.67 ± 0.09 million. Mathlib used 75.57120 ± 0.00061 virtual seconds on
+the pinned export. The ten-second objective still requires a different
+scale of change. Even at full occupancy, ten seconds permits 80 CPU-seconds.
+
+## Which jobs determined the peaks?
+
+The [last finishers](evidence/owner241-tail.csv) changed with load.
+C took 86.01, 211.77 and 83.75 seconds. In its slowest run Mathlib
+finished at 151.7 seconds. A 610 kB export, `magma-list-pair-n21`,
+finished last. It retired 13.688 billion instructions in each block
+despite running for 58, 206 and 81 seconds. Small inputs can start in
+[idle-priority slots](arena.py). Other processes used 127, 1,082 and
+116 CPU-seconds respectively. We recorded no thread states in these
+timed runs, so the source of the delay remains uncertain.
+
+All three sampled peaks were higher for C. At the [third peak](evidence/owner241-overlap.csv)
+A was running CSLib and Cedar alongside Mathlib. C reached its peak
+later with Init and con-leche. The timing of concurrent jobs can change
+the total even if the maximum for each process stays fixed.
+
+The [per-export samples](evidence/owner241-resident.csv) for Arena Euler
+showed +67.1 ± 64.7 MiB. In [four standalone pairs](evidence/pilot240-pairs.csv)
+on the same bytes, peak RSS changed by +34.8 ± 108.8 MiB and instructions
+by −79.54 ± 0.20 million. Managed peaks matched throughout. The separate
+runs do not rule out an increase in physical residency.
+
+## What would perfect scheduling buy?
+
+In one separate [Proofiler trace](evidence/owner241-trace.csv),
+Mathlib [finished last](evidence/owner241-finish.csv). Its reader
+spent 27.51 seconds running and 11.25 ready to run before launching
+the workers at 38.76 seconds. Even eliminating all reader scheduling
+delay would leave the serial work alone over the ten-second budget.
+The eight workers then used 28.92–30.82 CPU-seconds each. Across all
+exports, the four physical cores supplied 131.03–132.93 CPU-seconds
+each including both SMT threads.
+
+Over the full trace, 32.02 CPU-seconds were unoccupied because too few
+checker threads were ready. Another 25.161–25.165 CPU-seconds went
+unused by the checker despite runnable threads. These are bounds from
+one unobserved exit. Dividing 523.11 child CPU-seconds by eight gives
+65.39 seconds at perfect occupancy and the same rate of work.
+
+In a separate [instruction profile](evidence/owner241-profile.csv)
+of Mathlib, `check_here` and its inlined callees accounted for 16,431 of
+40,176 samples before the first worker sample. After that point,
+`eval_new` accounted for 67,951 of 254,601. In the suite trace,
+1,652 of 4,476 [sampled loads](evidence/owner241-pebs.csv) on Mathlib
+workers fell inside `eval_new`. The [instruction addresses](evidence/owner241-instructions.csv)
+identify places to inspect. They do not tell us how much elapsed time
+a different lookup would save.
+
+## Earlier application fingerprint and capacity results
+
 **The two changes saved 1.7291 ± 0.0027 billion user instructions
 across 278 fresh Intel checks.** The final build averaged 110.99 ± 63.85
 seconds on a busy host. The timing remains unresolved. The suite's
