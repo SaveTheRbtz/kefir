@@ -528,7 +528,7 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
         if n.fits_binding_word()
             && let Some(mask) = self.wide_mask(scope.body, n.loose_range())?
         {
-            return self.captured_slots::<63>(lambda, domain, scope, mask >> 1, None);
+            return self.captured_slots::<false>(lambda, domain, scope, mask >> 1, Args::default());
         }
         self.mk(if lambda {
             Node::Lam(domain, scope)

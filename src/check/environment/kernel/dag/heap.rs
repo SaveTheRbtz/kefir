@@ -424,17 +424,26 @@ impl Dag<'_, '_, '_, '_> {
         mask: u32,
         prefix: Option<Args>,
     ) -> R<Id> {
-        self.captured_slots::<31>(lambda, domain, scope, u64::from(mask), prefix)
+        match prefix {
+            Some(args) => self.captured_slots::<true>(lambda, domain, scope, u64::from(mask), args),
+            None => self.captured_slots::<false>(
+                lambda,
+                domain,
+                scope,
+                u64::from(mask),
+                Args::default(),
+            ),
+        }
     }
 
     #[inline(never)]
-    pub(super) fn captured_slots<const WIDTH: usize>(
+    pub(super) fn captured_slots<const COMPILED: bool>(
         &mut self,
         lambda: bool,
         domain: Id,
         mut scope: Scope,
         mask: u64,
-        prefix: Option<Args>,
+        args: Args,
     ) -> R<Id> {
         let node = |s| {
             if lambda {
@@ -448,17 +457,18 @@ impl Dag<'_, '_, '_, '_> {
             return self.mk(node(scope));
         }
         let width = (u64::BITS - mask.leading_zeros()) as usize;
-        debug_assert!(prefix.is_none_or(|args| width <= args.len as usize));
+        debug_assert!(!COMPILED || width <= args.len as usize);
         self.k.steps_by(width as u64)?;
-        // Keep the narrow caller’s stack frame small.
-        let mut values = [0; WIDTH];
-        let captures = &mut values[..width];
+        // A linked scope is immutable and can witness its own captures.
+        // A checked argument prefix may need to become a linked scope on
+        // a miss. Keep its selected values with zeroes in absent slots.
+        // Only a compact (32-bit) mask can be compiled. The binder itself uses bit zero.
+        let mut values = [0u32; (u32::BITS - 1) as usize];
         let mut fold = 0u32;
-        if let Some(args) = prefix {
-            // A compiled scope already has a flat argument list. Only
-            // read positions mentioned by the body, in lexical order.
+        let mut bits = mask;
+        if COMPILED {
+            let captures = &mut values[..width];
             let args = self.slice(args);
-            let mut bits = mask;
             while bits != 0 {
                 let i = bits.trailing_zeros() as usize;
                 let x = args[args.len() - 1 - i];
@@ -469,34 +479,32 @@ impl Dag<'_, '_, '_, '_> {
         } else if width >= 8 {
             // At a cache line of bindings, use the same lexical display
             // as slot(). Fill through the oldest required binding once.
-            const { assert!(WIDTH <= WINDOW) }
+            const { assert!(u64::BITS as usize <= WINDOW) }
             if scope.env == 0 || self.displayed(scope.env, width as u32 - 1)? == 0 {
                 return no();
             }
             let d = &self.display;
-            let mut bits = mask;
             while bits != 0 {
                 let i = bits.trailing_zeros() as usize;
                 let owner = d.rows[(d.start + i) & (WINDOW - 1)];
                 // A nonempty oldest binding implies every earlier
                 // position is present. Its value may still be zero.
                 let x = self.h.envs[(owner - 1) as usize].1;
-                captures[i] = x;
                 fold = fold.rotate_left(7).wrapping_mul(0x9e37_79b1) ^ x;
                 bits &= bits - 1;
             }
         } else {
             let mut env = scope.env;
-            for (i, slot) in captures.iter_mut().enumerate() {
+            while bits != 0 {
                 if env == 0 {
                     return no();
                 }
                 let (parent, x) = self.h.envs[(env - 1) as usize];
                 env = parent;
-                if (mask >> i) & 1 != 0 {
-                    *slot = x;
+                if bits & 1 != 0 {
                     fold = fold.rotate_left(7).wrapping_mul(0x9e37_79b1) ^ x;
                 }
+                bits >>= 1;
             }
         }
 
@@ -512,21 +520,45 @@ impl Dag<'_, '_, '_, '_> {
             if other.body != scope.body || other.li != scope.li {
                 return false;
             }
-            if prefix.is_none() && scope.env == other.env {
+            if !COMPILED && scope.env == other.env {
                 return true;
             }
-            // Charge every additional chain scan, even on a hash collision.
+            // Charge the full span for every candidate comparison, even on a hash collision.
             extra.set(extra.get() + width as u64);
             let mut env = other.env;
-            for (i, &expected) in captures.iter().enumerate() {
-                if env == 0 {
-                    return false;
+            if COMPILED {
+                let captures = &values[..width];
+                for (i, &expected) in captures.iter().enumerate() {
+                    if env == 0 {
+                        return false;
+                    }
+                    let (parent, x) = self.h.envs[(env - 1) as usize];
+                    if (mask >> i) & 1 != 0 && x != expected {
+                        return false;
+                    }
+                    env = parent;
                 }
-                let (parent, x) = self.h.envs[(env - 1) as usize];
-                if (mask >> i) & 1 != 0 && x != expected {
-                    return false;
+            } else {
+                // The fold checked the complete source chain above.
+                // A common suffix witnesses every remaining capture.
+                let mut bits = mask;
+                let mut current = scope.env;
+                while bits != 0 {
+                    if env == 0 {
+                        return false;
+                    }
+                    let (parent, x) = self.h.envs[(env - 1) as usize];
+                    let (next, y) = self.h.envs[(current - 1) as usize];
+                    if bits & 1 != 0 && x != y {
+                        return false;
+                    }
+                    if parent == next {
+                        return true;
+                    }
+                    env = parent;
+                    current = next;
+                    bits >>= 1;
                 }
-                env = parent;
             }
             true
         });
@@ -537,10 +569,10 @@ impl Dag<'_, '_, '_, '_> {
             Probe::Found(word) => return Ok(word - 1),
             Probe::Vacant(at) => at,
         };
-        if prefix.is_some() {
+        if COMPILED {
             self.k.steps_by(width as u64)?;
             let mut env = 0;
-            for &value in captures.iter().rev() {
+            for &value in values[..width].iter().rev() {
                 env = self.push(env, value)?;
             }
             scope.env = env;
@@ -1227,20 +1259,20 @@ mod tests {
                 let first = d.push(parent, x).unwrap();
                 let sibling = d.push(parent, y).unwrap();
                 let saved = d
-                    .captured_slots::<63>(false, ty, scope(first), mask, None)
+                    .captured_slots::<false>(false, ty, scope(first), mask, Args::default())
                     .unwrap();
                 // A full display may return the oldest binding, even if
                 // its value is zero. A sibling changes just the newest.
                 assert_eq!(d.slot(first, width - 1).unwrap(), ty);
                 let before = d.k.steps;
                 assert_eq!(
-                    d.captured_slots::<63>(false, ty, scope(first), mask, None)
+                    d.captured_slots::<false>(false, ty, scope(first), mask, Args::default())
                         .unwrap(),
                     saved
                 );
                 assert_eq!(d.k.steps - before, u64::from(width));
                 assert_ne!(
-                    d.captured_slots::<63>(false, ty, scope(sibling), mask, None)
+                    d.captured_slots::<false>(false, ty, scope(sibling), mask, Args::default())
                         .unwrap(),
                     saved
                 );
@@ -1249,10 +1281,62 @@ mod tests {
                 assert_eq!(d.displayed(parent, width - 1).unwrap(), 0);
                 let before = d.k.steps;
                 assert!(matches!(
-                    d.captured_slots::<63>(false, ty, scope(parent), mask, None),
+                    d.captured_slots::<false>(false, ty, scope(parent), mask, Args::default()),
                     Err(KErr::Unsupported)
                 ));
                 assert_eq!(d.k.steps - before, u64::from(width));
+            }
+        });
+    }
+
+    #[test]
+    fn binder_probe_compares_the_same_slots_across_both_representations() {
+        with_empty(|d| {
+            let t = d.mk(Node::Sort(LevelId::ZERO)).unwrap();
+            let f = d.fresh(t).unwrap();
+            let x = d.fresh(t).unwrap();
+            let y = d.fresh(t).unwrap();
+            // Deliberately exercise a zero-valued captured slot.
+            let mut slots = [t, x, t, x, t, x, t];
+            for mask in 0u32..128 {
+                let scope = |env| Scope {
+                    body: ExprId::from_stored_original(1 + mask),
+                    env,
+                    li: 0,
+                };
+                let mut a = 0;
+                for &slot in &slots {
+                    a = d.push(a, slot).unwrap();
+                }
+                let first = d.captured_binder(false, t, scope(a), mask, None).unwrap();
+                for i in 0..slots.len() {
+                    let original = slots[i];
+                    slots[i] = y;
+                    let mut b = 0;
+                    for &slot in &slots {
+                        b = d.push(b, slot).unwrap();
+                    }
+                    let call = d.apps(f, &slots).unwrap();
+                    let checked = Some(d.parts(call).1);
+                    let compiled = d
+                        .captured_binder(false, t, scope(0), mask, checked)
+                        .unwrap();
+                    let raw = d.captured_binder(false, t, scope(b), mask, None).unwrap();
+                    assert_eq!(compiled, raw);
+                    assert_eq!(raw == first, mask & (1 << (slots.len() - 1 - i)) == 0);
+                    slots[i] = original;
+                }
+                if mask != 0 {
+                    let width = mask.ilog2();
+                    let mut short = 0;
+                    for _ in 0..width {
+                        short = d.push(short, x).unwrap();
+                    }
+                    assert!(matches!(
+                        d.captured_binder(false, t, scope(short), mask, None),
+                        Err(KErr::Unsupported)
+                    ));
+                }
             }
         });
     }
