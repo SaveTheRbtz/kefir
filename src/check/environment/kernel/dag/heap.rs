@@ -337,9 +337,12 @@ impl Dag<'_, '_, '_, '_> {
     #[inline(always)]
     pub(super) fn short_constant(&mut self, name: NameId, ls: &[LevelId], li: u32) -> R<Id> {
         let ci = self.k.const_info(name)?;
-        if self.k.const_view(ci)?.params.len() != ls.len() {
+        // Refresh the signature before trusting its parameter names.
+        // Keep the same owner through the graph probe and a possible miss.
+        let params = self.k.const_view(ci)?.params;
+        let Some(owner) = self.k.short_owner(params, ls.len())? else {
             return no();
-        }
+        };
         let a = self.k.canonical_substitution(ls[0], li)?;
         let b = if ls.len() == 2 {
             self.k.canonical_substitution(ls[1], li)?
@@ -347,7 +350,6 @@ impl Dag<'_, '_, '_, '_> {
             LevelId::ZERO
         };
         let levels = &[a, b][..ls.len()];
-        let owner = self.k.instance_owner(ci, ls.len() as u32)?;
         let hash = short_hash(ci, levels);
         match self.h.index.probe(0, hash, |word| {
             let Node::Const(old, cli) = self.node(word - 1) else {
@@ -359,7 +361,7 @@ impl Dag<'_, '_, '_, '_> {
         }) {
             Probe::Found(word) => Ok(word - 1),
             Probe::Vacant(at) => {
-                let cli = self.k.intern_li(ci, levels)?;
+                let cli = self.k.intern_owned(owner, levels)?;
                 if cli == NONE {
                     return no();
                 }

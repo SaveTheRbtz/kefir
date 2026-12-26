@@ -261,6 +261,22 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         })();
         self.finish_level_buffer(result, buffer, reserved)
     }
+    /// An exact match includes arity and the order of the current signature's formals.
+    #[inline]
+    pub(super) fn short_owner(
+        &self,
+        params: super::super::Span,
+        arity: usize,
+    ) -> R<Option<InstanceOwner>> {
+        Ok(
+            match (arity, super::super::view(&self.env.names, params)?) {
+                (1, [formal]) => Some(InstanceOwner::Singleton(*formal)),
+                (2, [a, b]) => Some(InstanceOwner::Pair([*a, *b])),
+                _ => None,
+            },
+        )
+    }
+
     /// Read only an already loaded signature in the current epoch. A retained
     /// name alone cannot approve a new substitution shortcut.
     pub(super) fn instance_owner(&self, ci: u32, arity: u32) -> R<InstanceOwner> {
@@ -270,15 +286,14 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                 .get(ci as usize)
                 .filter(|i| i.epoch == self.constant_epoch)
         {
-            match (arity, super::super::view(&self.env.names, info.params)?) {
-                (1, [formal]) => return Ok(InstanceOwner::Singleton(*formal)),
-                (2, [a, b]) => return Ok(InstanceOwner::Pair([*a, *b])),
-                (3 | 4, names) if names.len() == arity as usize => {
-                    if let Some(span) = self.committed_formal_span(info)? {
-                        return Ok(InstanceOwner::Committed(span));
-                    }
+            if arity <= 2 {
+                if let Some(owner) = self.short_owner(info.params, arity as usize)? {
+                    return Ok(owner);
                 }
-                _ => {}
+            } else if super::super::view(&self.env.names, info.params)?.len() == arity as usize
+                && let Some(span) = self.committed_formal_span(info)?
+            {
+                return Ok(InstanceOwner::Committed(span));
             }
         }
         Ok(InstanceOwner::Declared { ci, arity })
@@ -326,10 +341,17 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         if levels.is_empty() {
             return Ok(0);
         }
-        use std::hash::Hasher;
-        let mut h = FastHasher::new();
         let arity = u32::try_from(levels.len()).map_err(|_| ResourceError::Counter)?;
         let owner = self.instance_owner(ci, arity)?;
+        self.intern_owned(owner, levels)
+    }
+
+    // The caller has resolved the owner against this constant's current
+    // signature. The full mapping still decides every collision.
+    pub(super) fn intern_owned(&mut self, owner: InstanceOwner, levels: &[LevelId]) -> R<u32> {
+        use std::hash::Hasher;
+        debug_assert_eq!(owner.arity() as usize, levels.len());
+        let mut h = FastHasher::new();
         match owner {
             InstanceOwner::Declared { ci, .. } => h.write_u32(ci),
             InstanceOwner::Singleton(formal) => h.write_u32(formal.0),

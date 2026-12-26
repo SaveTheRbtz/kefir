@@ -2078,6 +2078,53 @@ fn constant_identity_depends_on_the_ordered_actual_levels() {
 }
 
 #[test]
+fn short_constant_misses_keep_formals_and_recheck_arity() {
+    let mut case = Example::new();
+    let [u, v, plain, one, ab, ba] = ["u", "v", "plain", "one", "ab", "ba"].map(|s| case.name(s));
+    let zero = LevelId::ZERO;
+    let high = case
+        .levels
+        .append(LevelKind::Succ(zero), &case.names, &mut case.budget)
+        .unwrap();
+    let prop = case.push(Sort(zero));
+    let ty = case.push(Sort(high));
+    case.define(plain, &[], ty, prop);
+    case.define(one, &[u], ty, prop);
+    case.define(ab, &[u, v], ty, prop);
+    case.define(ba, &[v, u], ty, prop);
+    let terms = [plain, one, ab, ba].map(|name| {
+        [
+            case.push(Constant(name, &[])),
+            case.push(Constant(name, &[high])),
+            case.push(Constant(name, &[high, zero])),
+        ]
+    });
+    case.run(|d| {
+        let mut owners = Vec::new();
+        for ((name, arity), choices) in [(plain, 0), (one, 1), (ab, 2), (ba, 2)]
+            .into_iter()
+            .zip(terms)
+        {
+            let ci = d.k.const_info(name).unwrap();
+            // Simulate a retained signature requiring a fresh view.
+            d.k.consts[ci as usize].epoch = d.k.constant_epoch.wrapping_sub(1);
+            let x = d.eval(choices[arity], 0, NONE).unwrap();
+            assert_eq!(d.k.consts[ci as usize].epoch, d.k.constant_epoch);
+            let expected = d.k.intern_li(ci, &[high, zero][..arity]).unwrap();
+            assert_eq!(d.mk(Node::Const(ci, expected)).unwrap(), x);
+            owners.push(expected);
+            for (i, e) in choices.into_iter().enumerate() {
+                if i != arity {
+                    assert!(d.eval(e, 0, NONE).is_err());
+                }
+            }
+        }
+        assert_eq!(owners[0], 0);
+        assert_ne!(owners[2], owners[3]);
+    });
+}
+
+#[test]
 fn only_verified_arguments_with_the_same_prefix_can_skip_domain_checks() {
     let mut case = Example::new();
     let n = NameId::ANONYMOUS;
