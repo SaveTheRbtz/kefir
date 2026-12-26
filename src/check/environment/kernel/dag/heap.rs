@@ -613,7 +613,13 @@ impl Dag<'_, '_, '_, '_> {
         debug_assert!((1..=MAX_ARITY).contains(&ids.len()));
         let mut key = CallKey::new(f);
         for x in ids.iter_mut() {
-            *x = self.read::<SRC>(ExprId::from_stored_original(*x), env, li)?;
+            // Each original operand precedes the already visible root.
+            debug_assert!(!SRC || (*x as usize) < self.k.expression_end);
+            let row = self
+                .k
+                .exprs
+                .get(ExprId::from_stored_original(*x), self.k.b)?;
+            *x = self.read_row::<SRC>(row, env, li)?;
             key.feed(*x);
         }
         let head = self.node(f);

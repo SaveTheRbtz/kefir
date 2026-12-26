@@ -2231,3 +2231,34 @@ fn only_verified_arguments_with_the_same_prefix_can_skip_domain_checks() {
         assert_eq!(d.infer(flip).unwrap(), b);
     });
 }
+
+#[test]
+fn every_reopened_body_starts_at_its_own_source_frontier() {
+    let mut case = Example::new();
+    let prop = case.push(Sort(LevelId::ZERO));
+    let var = case.push(Bound(0));
+    let body = case.push(App(var, prop));
+    let lam = case.push(Lambda(NameId::ANONYMOUS, prop, body, Explicit));
+    case.run(|d| {
+        let sort = d.eval(prop, 0, NONE).unwrap();
+        let fun = d.eval(lam, 0, NONE).unwrap();
+        let Node::Lam(_, scope) = d.node(fun) else {
+            panic!()
+        };
+        let call = d.body(scope, sort).unwrap();
+        let saved = d.k.expression_end;
+        for protect in [0, CONTEXTS as u64] {
+            d.conflict_work = protect;
+            // The children are still in range. Neither a warm context
+            // nor a visible head may stand in for this root check.
+            d.k.expression_end = body.slot() as usize;
+            assert!(matches!(d.body(scope, sort), Err(KErr::Unsupported)));
+            assert!(matches!(d.eval(body, 0, NONE), Err(KErr::Unsupported)));
+            d.k.expression_end += 1;
+            assert_eq!(d.body(scope, sort).unwrap(), call);
+            assert!(matches!(d.eval(lam, 0, NONE), Err(KErr::Unsupported)));
+            d.k.expression_end = saved;
+            assert_eq!(d.eval(lam, 0, NONE).unwrap(), fun);
+        }
+    });
+}

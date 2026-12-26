@@ -965,9 +965,7 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
                     }
                     let node = self.k.exprs.get(head, self.k.b)?;
                     let Some((fun, arg)) = node.application_operands(self.k.b) else {
-                        if src && head.slot() as usize >= self.k.expression_end {
-                            return no();
-                        }
+                        debug_assert!(!src || (head.slot() as usize) < self.k.expression_end);
                         // The spine walk already resolved this source slot.
                         break self.read_row::<SRC>(node, env, li)?;
                     };
