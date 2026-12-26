@@ -31,6 +31,9 @@ struct Owned {
     arg_proof_status: Map<(u32, u32), bool>,
     rule_rhs: Map<(u32, u32, u32), u32>,
     level_subst: Map<(u32, u32), LevelId>,
+    // Completed comparisons refer to the same immutable level rows as the
+    // substitutions. Both ordered inputs and the normalization rule survive.
+    level_eq: Map<(u32, u32), bool>,
     canon_of: Map<u32, LevelId>,
     level_index: Map<(u8, u32, u32), LevelId>,
     succ_of: Map<u32, LevelId>,
@@ -84,6 +87,7 @@ impl Owned {
             arg_proof_status: std::mem::take(&mut k.arg_proof_status),
             rule_rhs: std::mem::take(&mut k.rule_rhs),
             level_subst: std::mem::take(&mut k.level_subst),
+            level_eq: std::mem::take(&mut k.level_eq),
             canon_of: std::mem::take(&mut k.canon_of),
             level_index: std::mem::take(&mut k.level_index),
             succ_of: std::mem::take(&mut k.succ_of),
@@ -141,6 +145,7 @@ impl Owned {
         k.arg_proof_status = self.arg_proof_status;
         k.rule_rhs = self.rule_rhs;
         k.level_subst = self.level_subst;
+        k.level_eq = self.level_eq;
         k.canon_of = self.canon_of;
         k.level_index = self.level_index;
         k.succ_of = self.succ_of;
@@ -485,8 +490,6 @@ impl GraphRetention {
         }
         let failures = std::mem::take(&mut k.args_fail);
         drop_map(k, failures)?;
-        let comparisons = std::mem::take(&mut k.level_eq);
-        drop_map(k, comparisons)?;
         let syntax = std::mem::take(&mut k.syn_ok);
         drop_lossy(k, syntax)?;
         // Only positive rule trees travel with the graph.
@@ -607,5 +610,5 @@ impl GraphRetention {
 
 // Charged sizes (64-bit layout) of this module's stored types.
 crate::resource::charged::charged! {
-    Snapshot => 1784 + crate::resource::charged::bytes::<dag::Stored>(),
+    Snapshot => 1816 + crate::resource::charged::bytes::<dag::Stored>(),
 }
