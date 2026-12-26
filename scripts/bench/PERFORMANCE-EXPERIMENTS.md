@@ -54,6 +54,77 @@ New Intel measurements count retired user-mode instructions. Error bars are two-
 Capacity deltas without intervals were identical in every repetition.
 A minus sign means the candidate used less of the measured resource.
 
+## Which rule bodies follow from the recursor type?
+
+For a single inductive family, the checked recursor type already
+describes one function per constructor. Lean calls these functions
+the minor premises. For a constructor with no recursive fields, the
+rule must take the parameters, motive and minors, bind the fields
+and apply its own minor to those fields in order.
+
+Kefir checks that prefix against the verified type, including every
+domain. A field type depending on an earlier parameter may change
+its de Bruijn index under the later binders. The direct check handles
+an unchanged expression ID below the cutoff and the exact shift of a
+single variable. A compound shift, different ID requiring comparison,
+recursive field or other mismatch returns the current rule and its
+successors to the generator. The scope check still runs. The
+[controls](evidence/minor286-checks.csv) cover 157 distinct inputs.
+The second nullary rule in the Switch fixture must select its own
+minor and declare the correct type for it.
+
+**Why stop at a different ID?** Each of 16 synthetic families has
+48 fields sharing a closed domain of depth 256. Both inputs contain
+two identical copies of the domain. Only the IDs on the rule's
+binders change. Repeating structural comparison for each field
+cost 70.820 ± 0.027 million extra instructions when the IDs differed.
+An early return to the generator reduced the cost to 1.792 ± 0.016
+million on the same O2 builds. The independently trained release
+build saved 11.072 ± 0.009 million with identical IDs and cost
+0.108 ± 0.012 million with separate IDs.
+
+**Why restrict this to recursor rules?** We tried reusing the expected
+domain for ordinary source lambdas too. This saved 32.598 ± 0.132
+million instructions on Std. A [conversion control](evidence/minor286-annotations.csv)
+based on Arena's subject reduction pair changed from rejection to
+acceptance when the annotation omitted an intermediate type. Both
+reducing the expected type and directly instantiating a dependent
+function exposed the difference. The malformed bodies still failed.
+This shows a change in the algorithm's verdicts. It does not establish
+a soundness failure. We dropped the shortcut.
+
+The [paired measurements](evidence/minor286-pilots.csv) use three
+rotations at native O2 without LTO for the structural checks
+(3941 control, 4133 structural, 4135 restricted) and lambda experiment
+(4192 observes the match, 4191 uses it). The shared-domain release
+test uses four pairs (4004 and 4161). Intervals are 95% Student
+intervals on the paired changes. The [full Arena comparison](PERFORMANCE-TARGET.md#can-a-checked-recursor-type-save-a-second-construction)
+uses the restricted rule check alone.
+
+We also tested descending one path of a compound field type,
+limiting total visits across fields to the number of binders.
+Against 4135 this saved 56.513 ± 0.208 million Std instructions.
+Walking the same path but sending compound types to the full
+checker changed the total by +0.116 ± 0.214 million. These are
+three O2 rotations of 4135, 4291 and 4292. The extension still
+needs a release test.
+
+### Can earlier scope checks overlap proof work?
+
+A separate Std experiment checked groups of declarations in order.
+In 4181, each worker could start after its group's scope checks.
+In 4182, the same groups all finished before dispatch. Each group
+contained up to 64 KiB of job descriptors. A [single trace per build](evidence/minor286-launch.csv)
+observed all eight workers in the evaluator. The main thread used
+120 ms of CPU after dispatch in 4181 and 1 ms in 4182.
+
+Against 3941, the two variants each used 42.88 MiB more managed
+capacity and saved about 17 million instructions. Comparing them
+directly over the same three rotations, overlapping the groups
+cost 0.430 ± 0.129 million instructions and changed elapsed time
+by +0.024 ± 0.356 s. The trace verifies overlap. These runs leave
+its timing effect unresolved.
+
 ## What does the constructor check already prove?
 
 For a dependent function type to be well formed, each domain must

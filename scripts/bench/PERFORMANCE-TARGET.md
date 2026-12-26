@@ -1,5 +1,60 @@
 # What would get Intel Arena under ten seconds?
 
+## Can a checked recursor type save a second construction?
+
+[Validating the minor directly](PERFORMANCE-EXPERIMENTS.md#which-rule-bodies-follow-from-the-recursor-type)
+saved 100.430 ± 0.198 million user instructions on Std. The
+[per-export differences](evidence/minor286-exports.csv) for Mathlib,
+CSLib and Arena Euler were −313.05 ± 1.39,
+−225.34 ± 0.69 and +22.17 ± 0.17 million.
+Mathlib finished last in every run. Its first observed worker launch
+changed by +0.800 ± 2.850 s. This estimate includes sampling delay.
+
+| Full Arena on Intel Linux | `ee906f4` | Direct check | Paired change |
+|---|---:|---:|---:|
+| User instructions (billions) | 846.4059 ± 0.0019 | 845.5457 ± 0.0007 | −0.8603 ± 0.0018 |
+| Elapsed (s) | 68.075 ± 2.934 | 69.374 ± 2.605 | +1.299 ± 2.894 |
+| Child CPU (s) | 499.957 ± 9.042 | 509.186 ± 15.141 | +9.229 ± 18.205 |
+| Peak RSS (GiB) | 5.890 ± 0.288 | 5.877 ± 0.246 | −0.013 ± 0.463 |
+| Median RSS (GiB) | 3.700 ± 0.075 | 3.784 ± 0.076 | +0.083 ± 0.066 |
+
+The [four pairs](evidence/minor286-blocks.csv) used BA, AB, AB, BA on
+eight logical CPUs. A and B used separate synthetic PGO training,
+native O3, fat LTO and tuned mimalloc. Each fresh pass matched 162
+accepts and 116 rejects with full counter coverage. Intervals are
+two-sided 95% Student intervals on four observations per image or
+four within-pair changes. They exclude rebuild variation. Peak and
+median RSS refer to samples of simultaneous residency. The managed
+peak fell for 26 exports and stayed unchanged for the rest.
+Work charges fell for 188 exports and rose for 7.
+A rule that falls through still pays for the initial comparison.
+The largest increase was nine units.
+
+The [median RSS](evidence/minor286-median.csv) rose by
+85.17 ± 67.40 MiB. Each median selects one or two simultaneous
+samples. Mathlib contributed almost the entire median in three of
+B's four runs. In the second pair, A also had Con-Leche and Init
+active at the median. Across all samples, the change in mean RSS
+was +3.72 ± 209.63 MiB. Mathlib's individual sampled maximum
+rose by 75.84 ± 65.97 MiB despite unchanged managed capacity.
+In the [previous four runs of the same A binary](evidence/spine280-peaks.csv)
+Mathlib peaked at 4,371.5 ± 202.9 MiB, compared with
+4,278.7 ± 83.2 MiB here. The measurements cannot separate the
+effects of allocation timing,
+overlap and page residency. These comparisons are exploratory and
+have no correction for multiple tests. An inventory check ran near
+the end of 4A. Other host activity varied throughout.
+
+In one separate Proofiler pass, [Mathlib's eight workers](evidence/minor286-balance.csv)
+started 31.48 s into the run. The busiest used 28.84 CPU-seconds,
+2.8% above the worker mean. The suite had fewer running or runnable
+checker threads than logical CPUs for a cumulative shortfall of
+[28.32 CPU-seconds](evidence/minor286-waves.csv), including 21.09
+before Mathlib's workers started. Bounds in that file account for
+missing exit switches. They are independent of run-to-run variation.
+Even dividing the measured CPU service of the unprofiled candidate
+by eight gives 63.65 ± 1.89 s at the observed processing rate.
+
 ## When does the full suite overturn the Std result?
 
 Keeping the variable IDs for an unchanged sequence of binders
