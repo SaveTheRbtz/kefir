@@ -340,22 +340,31 @@ impl Dag<'_, '_, '_, '_> {
         self.k.steps_by(width as u64)?;
         let mut values = [0; 31];
         let captures = &mut values[..width];
-        let mut env = scope.env;
         let mut fold = 0u32;
-        for (i, slot) in captures.iter_mut().enumerate() {
-            let x = if let Some(args) = prefix {
-                self.arg(args, args.len - 1 - i as u32)
-            } else {
+        if let Some(args) = prefix {
+            // A compiled scope already has a flat argument list. Only
+            // read positions mentioned by the body, in lexical order.
+            let args = self.slice(args);
+            let mut bits = mask;
+            while bits != 0 {
+                let i = bits.trailing_zeros() as usize;
+                let x = args[args.len() - 1 - i];
+                captures[i] = x;
+                fold = fold.rotate_left(7).wrapping_mul(0x9e37_79b1) ^ x;
+                bits &= bits - 1;
+            }
+        } else {
+            let mut env = scope.env;
+            for (i, slot) in captures.iter_mut().enumerate() {
                 if env == 0 {
                     return no();
                 }
                 let (parent, x) = self.h.envs[(env - 1) as usize];
                 env = parent;
-                x
-            };
-            if (mask >> i) & 1 != 0 {
-                *slot = x;
-                fold = fold.rotate_left(7).wrapping_mul(0x9e37_79b1) ^ x;
+                if (mask >> i) & 1 != 0 {
+                    *slot = x;
+                    fold = fold.rotate_left(7).wrapping_mul(0x9e37_79b1) ^ x;
+                }
             }
         }
 
@@ -1041,6 +1050,50 @@ mod tests {
             assert!(matches!(d.slot(env, 1), Err(KErr::Unsupported)));
             assert!(matches!(d.slot(env, 2), Err(KErr::Unsupported)));
             assert!(matches!(d.slot(0, 0), Err(KErr::Unsupported)));
+        });
+    }
+
+    #[test]
+    fn compiled_captures_count_from_the_end_of_the_checked_prefix() {
+        with_empty(|d| {
+            let t = d.mk(Node::Sort(LevelId::ZERO)).unwrap();
+            let f = d.fresh(t).unwrap();
+            let x = d.fresh(t).unwrap();
+            let y = d.fresh(t).unwrap();
+            let z = d.fresh(t).unwrap();
+            // Require the newest and the furthest representable capture.
+            // A leading argument and the middle slots are irrelevant.
+            let mask = (1 << 30) | 1;
+            let scope = |env| Scope {
+                body: ExprId::from_stored_original(1),
+                env,
+                li: 0,
+            };
+            let mut inputs = [z; 32];
+            inputs[1] = x;
+            inputs[31] = y;
+            let call = d.apps(f, &inputs).unwrap();
+            let args = d.parts(call).1;
+            let compiled = d
+                .captured_binder(false, t, scope(0), mask, Some(args))
+                .unwrap();
+            let mut env = d.push(0, x).unwrap();
+            for _ in 0..29 {
+                env = d.push(env, t).unwrap();
+            }
+            let env = d.push(env, y).unwrap();
+            assert_eq!(
+                d.captured_binder(false, t, scope(env), mask, None).unwrap(),
+                compiled
+            );
+            inputs[1] = z;
+            let call = d.apps(f, &inputs).unwrap();
+            let changed = d.parts(call).1;
+            assert_ne!(
+                d.captured_binder(false, t, scope(0), mask, Some(changed))
+                    .unwrap(),
+                compiled
+            );
         });
     }
 

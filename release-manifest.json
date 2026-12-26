@@ -1181,7 +1181,7 @@
     "src/check/environment/kernel/dag.rs": "75903032c5e127297654d04328904c03d34d630b1a7f35aae6dc91471b1bfa12",
     "src/check/environment/kernel/dag/compare.rs": "ec948093b52871a72812c36c926a16cf7315d725928658b896436b6044e11264",
     "src/check/environment/kernel/dag/directory.rs": "733faaf6445f1961f4123fac6533a9a591db6cddb5d8e28fd916443d8d98dd02",
-    "src/check/environment/kernel/dag/heap.rs": "fa32db00f0c39126695ce6404c413f081291b02e0e160ff6cd6806ed82474a21",
+    "src/check/environment/kernel/dag/heap.rs": "5c922b7867d421d1a2282ee27e5a2f5de5aa565308b32ed1a4ec8a7441f3f4de",
     "src/check/environment/kernel/dag/program.rs": "84a6970ae9ae7f5c34267e38d41b12be0bca3d6bfeff0699458a5faba8e4525e",
     "src/check/environment/kernel/dag/program/tests.rs": "18af74519bf99beab1adbe9ca3806f8ad5228741fc8f0426c88e45b05c9aeb63",
     "src/check/environment/kernel/dag/reduce.rs": "4a92172c55e100391ca07bcf13757544acc266c9ad7f88e2fa1eeccb8a2b1b11",
