@@ -1,6 +1,155 @@
 # What would get Intel Arena under ten seconds?
 
-**The latest Intel build completed 278 fresh checks in 69.75 ± 0.73 seconds.**
+**The two changes saved 1.7291 ± 0.0027 billion user instructions
+across 278 fresh Intel checks.** The final build averaged 110.99 ± 63.85
+seconds on a busy host. The timing remains unresolved. The suite's
+sampled peak RSS rose by 153 ± 136 MiB even though the checker needed
+less managed capacity on two exports.
+
+| [Four direct pairs](evidence/joint239-blocks.csv) | `380d233` | `b269087` | Paired change |
+|---|---:|---:|---:|
+| User instructions (billions) | 913.5530 ± 0.0017 | 911.8239 ± 0.0021 | −1.7291 ± 0.0027 |
+| Elapsed (s) | 119.32 ± 46.65 | 110.99 ± 63.85 | −8.33 ± 100.02 |
+| Child CPU (s) | 570.70 ± 18.23 | 558.72 ± 34.89 | −11.98 ± 42.60 |
+| User cycles (billions) | 1156.49 ± 27.13 | 1136.87 ± 51.18 | −19.62 ± 71.47 |
+| Peak RSS (GiB) | 5.735 ± 0.082 | 5.884 ± 0.163 | +0.149 ± 0.132 |
+| Median RSS (GiB) | 3.804 ± 0.326 | 3.826 ± 0.240 | +0.022 ± 0.433 |
+
+The control is the Rust source at `380d233`, unchanged at `e2b7b89`.
+The candidate combines a [simpler application fingerprint](#isolating-the-application-fingerprint)
+with a [smaller final expansion](PERFORMANCE-EXPERIMENTS.md#can-smaller-increments-keep-direct-indexing)
+of the worker graph. The expansion alone cost 4.05 ± 2.40 million
+instructions in a separate comparison. Both builds used eight Intel
+logical CPUs, automatic proof workers, the large graph cache, native O3,
+fat LTO, independent synthetic PGO and tuned mimalloc. Nothing was
+prechecked. Each process checked one export from scratch.
+
+We ran AB, BA, BA and AB. Each ± gives a two-sided 95% Student
+half-width over four blocks, paired for changes. These intervals
+measure variation with fixed binaries. Every run matched 162 accepts
+and 116 rejects with 100% counter coverage. Work charges matched on
+all 278 inputs. The [per-export counts](evidence/joint239-exports.csv)
+attribute 941.97 ± 2.89 million fewer instructions to Mathlib and
+292.05 ± 0.43 million fewer to CSLib. [Standalone Std](evidence/joint239-std.csv)
+saved 64.90 ± 0.10 million. Mathlib used 75.6854 ± 0.0003
+[virtual seconds](README.md#arena-virtual-time-and-elapsed-time)
+on the pinned export.
+
+* [Managed peaks](evidence/joint239-charges.csv) fell 144 MiB on
+  Cedar and 48 MiB on Arena Euler. The other 276 were unchanged.
+  The suite sums [sampled process RSS](evidence/joint239-resident.csv)
+  at each instant, including any shared pages counted in multiple
+  processes. The [mix of active exports](evidence/joint239-overlap.csv)
+  differed within every pair at the peak. Arena Euler was absent
+  at all eight peaks. Cedar was present at three. This comparison
+  cannot attribute the increase in resident memory to array growth.
+* Other work consumed 24–739 CPU-seconds during the candidate runs.
+  In three of them [the last check](evidence/joint239-finish.csv)
+  was `perf/magma-list-pair-n21`, finishing 1.39–2.49 seconds after
+  Mathlib. In the fourth, Mathlib finished 23.84 seconds after the
+  next-to-last export. Finish order depends on the run.
+* **Ten seconds allow 80 CPU-seconds.** At the measured rate,
+  perfect occupancy with unchanged work would take 69.84 ± 4.36 s.
+  Reaching ten seconds at that rate requires cutting CPU service by
+  85.66 ± 0.90%. Even the 275 checks outside Mathlib, CSLib and
+  Arena Euler used 219.3784 ± 0.0003 billion instructions, more
+  than the 130.71 ± 8.20 billion that would fit.
+
+## What does the final worker trace show?
+
+In a separate [Proofiler recording](evidence/slab238-trace.csv)
+Mathlib's reader ran for 29.36 seconds. It was ready to run for
+another 12.86 before launching the eight proof workers. Mathlib
+[finished last](evidence/slab238-finish.csv). Its busiest worker
+used 30.71 CPU-seconds, 0.84 above the mean. The four physical cores
+supplied 131.18–136.81 CPU-seconds of checker time each.
+
+Across all eight logical CPUs, 30.846–30.875 CPU-seconds of capacity
+were unused because too few checker threads were ready. Another
+64.691–64.748 CPU-seconds went to other activity or idle time while
+checker threads were runnable. These are bounds for a single trace
+with two unobserved exit times. The workload on the host changed
+between recordings.
+
+In a separate [Mathlib instruction profile](evidence/slab238-profile.csv),
+`eval_new` and its inlined callees accounted for 69,379 of 255,046
+post-launch samples. That symbol also accounted for 2,905 of 9,541
+suite [load samples](evidence/slab238-pebs.csv). The next experiment
+should separate the cost of resolving an application from the cost
+of using it. In particular, count which constructed arguments a
+conversion actually forces and which have already passed an identical
+check. Include the cost of discovering a repeated judgment. The
+[shape cache](PERFORMANCE-EXPERIMENTS.md#can-a-typed-application-remember-its-syntax-across-substitutions)
+lost even though reading a cached shape avoided a second syntax walk.
+
+## Isolating the application fingerprint
+
+**The application fingerprint saved 1.7337 ± 0.0018 billion user
+instructions across 278 fresh checks.** The Intel build averaged
+77.74 ± 6.45 seconds. The paired elapsed change of −0.44 ± 10.55
+seconds leaves the effect on wall time unresolved. Other processes
+used 51 ± 38 CPU-seconds during these runs.
+
+| [Four rotated blocks](evidence/scale236-blocks.csv) | `380d233` | `6acb150` | Paired change |
+|---|---:|---:|---:|
+| User instructions (billions) | 913.5549 ± 0.0022 | 911.8212 ± 0.0013 | −1.7337 ± 0.0018 |
+| Elapsed (s) | 78.18 ± 6.13 | 77.74 ± 6.45 | −0.44 ± 10.55 |
+| Child CPU (s) | 540.09 ± 13.65 | 542.69 ± 18.41 | +2.61 ± 28.90 |
+| User cycles (billions) | 1112.60 ± 10.55 | 1105.62 ± 7.70 | −6.98 ± 14.24 |
+| Peak RSS (GiB) | 5.837 ± 0.230 | 5.744 ± 0.265 | −0.093 ± 0.354 |
+| Median RSS (GiB) | 3.680 ± 0.073 | 3.671 ± 0.010 | −0.009 ± 0.078 |
+| Mathlib instructions (billions) | 455.0560 ± 0.0021 | 454.1111 ± 0.0016 | −0.9448 ± 0.0013 |
+| CSLib instructions (billions) | 151.8474 ± 0.0004 | 151.5545 ± 0.0003 | −0.2929 ± 0.0005 |
+| Arena Euler instructions (billions) | 86.9819 ± 0.0002 | 86.7778 ± 0.0003 | −0.2041 ± 0.0003 |
+
+The table compares arms A and B of the [application study](PERFORMANCE-EXPERIMENTS.md#where-can-an-application-disappear).
+Both used eight logical CPUs, native O3, independent synthetic PGO,
+fat LTO, automatic proof workers, the large graph cache and tuned
+mimalloc. Every ± is the half-width of a two-sided 95% Student
+interval across blocks. The last column uses differences within
+blocks. Counter coverage was 100%. Peak and median RSS cover
+simultaneous checker processes. All work charges, managed peaks
+and verdicts matched across A and B.
+
+* [Standalone Std](evidence/scale236-std.csv) saved 65.05 ± 0.25
+  million instructions. The [export totals](evidence/scale236-exports.csv)
+  attribute more than half of the suite saving to Mathlib.
+  Mathlib took 75.6852 ± 0.0003 [virtual seconds](README.md#arena-virtual-time-and-elapsed-time)
+  on this pinned input.
+* Ten seconds on eight logical CPUs allow 80 CPU-seconds. At the
+  measured rate that would cover 134.46 ± 4.64 billion instructions.
+  Even without Mathlib, CSLib and Arena Euler, the other 275 checks
+  used 219.3778 ± 0.0002 billion. Perfect occupancy with unchanged
+  service would take 67.84 ± 2.30 seconds. The required reduction
+  in service at that rate is 85.25 ± 0.51%.
+
+## What did the application change leave on the critical path?
+
+Mathlib finished last in the separate [Proofiler run](evidence/scale236-finish.csv).
+Its [reader](evidence/scale236-trace.csv) ran for 27.85 seconds and
+was ready to run for another 5.53 before eight workers started.
+They used 29.26–30.48 CPU-seconds each. The busiest was only 0.60
+above their mean. Their combined runnable time waiting for a CPU
+was 79.13 seconds. A ready thread can be waiting behind another
+checker thread or an unrelated task.
+
+The four physical cores supplied 130.60–135.18 checker CPU-seconds
+apiece. Of the missing capacity, 33.528–33.532 CPU-seconds had too
+little work ready. Another 31.670–31.677 went unused by the checker
+despite ready work. These ranges bound missing thread exits in
+one recording. They are separate from the variation across runs.
+
+In an independent [Mathlib profile](evidence/scale236-profile.csv),
+the graph evaluator's `eval_new` and its inlined calls accounted for
+69,859 of 255,049 post-launch instruction samples. The [load profile](evidence/scale236-pebs.csv)
+assigned 2,848 of 9,448 suite samples to the same symbol. Neither
+profile measures the gain from removing a lookup. The [consumer
+counts](PERFORMANCE-EXPERIMENTS.md#where-can-an-application-disappear)
+show why a missing type derivation alone cannot justify skipping it.
+
+## Earlier argument reuse measurements
+
+**The earlier Intel build completed 278 fresh checks in 69.75 ± 0.73 seconds.**
 It still needs to shed about 85% of its CPU work to fit into ten seconds
 at the current processing rate. The [last two changes](PERFORMANCE-EXPERIMENTS.md#which-argument-checks-can-a-compiled-signature-share)
 reduced instruction counts. Neither paired timing interval excludes zero.

@@ -21,7 +21,9 @@ from evaluator lookups. We kept the ordered summary pass and reused the
 existing graph index. A [later comparison of compiled signatures](#which-argument-checks-can-a-compiled-signature-share)
 led to two more changes. One reuses a verified prefix of arguments.
 The other avoids allocating worklists when binding cannot change an
-expression. The table below classifies the original proposals.
+expression. [Tracking their consumers](#where-can-an-application-disappear)
+led to a simpler fingerprint for application lookups. The table below
+classifies the original proposals.
 
 The most important unresolved question for the ten-second target is
 how to remove work from large libraries. On Mathlib, the [parallel reader](#can-a-second-core-build-the-input)
@@ -64,9 +66,9 @@ their savings would double-count work.
 
 | ID | What changes | Evidence and decision |
 |---|---|---|
-| O1 | Compile through the consumer | [Field selection](evidence/continuation-arena.csv) is in `e402a2e`. It removes a projection of an exposed constructor. General recursor and comparison fusion remains open. |
+| O1 | Compile through the consumer | [Field selection](evidence/continuation-arena.csv) is in `e402a2e`. It removes a projection of an exposed constructor. The [demand tests](#which-input-must-the-consumer-read) measure additional fusion. General recursor and comparison fusion remains open. |
 | O2 | Reserve a dense application span once | [Batched admission](evidence/continuation-arena.csv) shipped in `c80b292`. K3 separates that gain from parallel construction. |
-| O3 | Bound worker array growth | [Keep small graphs contiguous](evidence/binders-arena.csv) and segment the suffix in `9adb0a0`. The earlier retirement rule stays fixed. |
+| O3 | Bound worker array growth | [Keep small graphs contiguous](evidence/binders-arena.csv) and segment the suffix in `9adb0a0`. The [final prefix expansion](#can-smaller-increments-keep-direct-indexing) in `b269087` keeps the same retention weights. |
 | O4 | Resume dependent record typing | [Resume from the last field](evidence/evaluator-fields.csv) in `62c8215`. The subject and verification mode must still match. |
 | O5 | Preserve expensive graph state | [Selective eviction](#what-survives-a-reset) keeps the structural store and drops or filters its reconstruction index. It cannot rescue a graph whose structural store alone exceeds the quota. |
 | O6 | Fuse universe summaries into admission | [Dense application trial](evidence/evaluator-pilots.csv) added 0.4271% [0.4269%, 0.4273%] on Std. The [ordered pass](#can-we-avoid-rebuilding-constants) keeps the column separate and processes runs of inline expressions. |
@@ -99,7 +101,7 @@ their savings would double-count work.
 | K8 | Classify a constant's result sort | [Classification](#which-terms-need-evaluation) covers exact arity and definite sorts. Universe-dependent results keep the original check. |
 | K9 | Retain syntax programs across graphs | [Relinking](evidence/signature-linking.csv) saved 142.23 ± 0.19 million instructions on CSLib and added 7.56 ± 0.40 million on Std. The balance depends on the workload. |
 | K10 | Remember successful intermediate heads | [Last uncached head](evidence/expect-blocks.csv) shipped in `818f6ee`. |
-| K11 | Substitute into a verified beta result | [Result experiment](#which-terms-need-evaluation) tests exact variables and flat results. Discarded arguments must still pass checking. [Direct checking trials](#what-else-could-remove-the-same-work) vary construction and sharing. |
+| K11 | Substitute into a verified beta result | [Result experiment](#which-terms-need-evaluation) tests exact variables and flat results. Discarded arguments must still pass checking. [Direct checking trials](#what-else-could-remove-the-same-work) vary construction and sharing. [The release comparison](#which-changes-survived-optimization) also tests skipping unused operands of typed lambdas. |
 | K12 | Reserve capacity before paired repairs | [Two-job admission](#what-can-run-concurrently) includes the case where only one fits. |
 | K13 | Reduce batch sizes as the queue drains | [Geometric suffixes](#what-can-run-concurrently) use the same two owners as O15. |
 | K14 | Recover wide masks only on overflow | [Mask experiment](#which-bytes-matter) compares building the mask with consuming it on the same binders. |
@@ -109,6 +111,315 @@ their savings would double-count work.
 | K18 | Eliminate intermediate recursive tuples | [Projection before tuple construction](#which-terms-need-evaluation) tests the ordinary and graph evaluators independently. |
 | K19 | Yield inside a long reduction | [Bounded head reduction](#how-soon-should-a-comparison-switch-sides) gives the opposite side a chance, then permits unrestricted retry. The [serial replay experiment](#when-should-a-second-evaluator-yield) applies this principle between checkers. |
 | K20 | Advise selected large mappings | [Translation experiment](#which-bytes-matter) measures backing and page walks and targets Linux's direct mapping path. |
+
+## Where can an application disappear?
+
+A type inference counter alone makes the opportunity look much larger
+than it is. We followed each graph row from publication to retirement
+on [five fresh checks](evidence/graph3330-demand.csv). Mathlib created
+101,030,169 applications. Of those, 68,269,052 had no successful direct
+type derivation. Only 9,112,005 of those also had no visit through the
+node or memo accessors. A comparison can succeed by
+identity alone. None of these counts establishes that a row is dead.
+
+The observer travels with its owning graph across declarations. A graph
+reset or a different worker starts a new identity space. On retirement
+we count each row once, including rows from unfinished attempts. Direct
+argument checks, provisional types and successful conversions are
+separate [events](evidence/graph3330-events.csv). An accessor visit can
+come from interning or writing a memo. Conversely, comparing equal IDs
+can avoid both accessors. A row seeing only a single verification could
+still be an operand that supplied a checked result.
+
+| Export | Applications | No direct derivation | Also no accessor visit | One verification with no observed reuse |
+|---|---:|---:|---:|---:|
+| Std | 7,292,687 | 4,572,743 | 293,517 | 818,949 |
+| Cedar | 9,306,023 | 5,537,300 | 375,433 | 1,247,152 |
+| CSLib | 34,096,542 | 21,828,069 | 2,567,385 | 3,230,127 |
+| Arena Euler | 19,003,096 | 11,794,610 | 1,277,983 | 1,846,254 |
+| Mathlib | 101,030,169 | 68,269,052 | 9,112,005 | 6,780,612 |
+
+Of Mathlib's applications, [45,163,645](evidence/graph3330-rows.csv)
+had a constant head and came back from template reads but never from
+an original read. They accounted for 210,236,359 logical operands.
+Of those applications 29.7 million were themselves operands. Thus
+the derivation count alone cannot tell us which rows to omit.
+Instead we tried to remove work at a consumer that knows which
+arguments it needs.
+
+### Which input must the consumer read?
+
+When a checked substitution reveals a lambda, its body can certify
+that a particular argument is irrelevant. The proof is local. The
+binding mask must be exact and slot zero must be absent, including
+from the domains of later binders. An unknown mask requires the
+ordinary read. Unconsumed operands still apply to the result.
+Original expressions must preserve and check even discarded inputs.
+
+The [small comparisons](evidence/pilot232-screens.csv) below use
+native O2 with 16 code generation units. Each number is a paired
+change from the same Rust control in millions of user instructions
+with a 95% Student half-width. These intervals measure repeat runs
+of the same binaries. They exclude variation from training and
+code generation. The release tests use separate builds.
+
+| Intervention | Std | Blocks |
+|---|---:|---:|
+| Read an operand when its binder needs it | −97.89 ± 0.07 | 3 |
+| Discover unused slots first, then keep the old read order | −56.10 ± 0.11 | 4 |
+| Consume exposed lambdas until the remaining suffix is empty or the head changes | −46.92 ± 0.17 | 3 |
+| Force a final compiled projection on an explicit normal form request | −64.88 ± 0.07 | 4 |
+| Fold dependent Pi levels directly | +5.78 ± 0.21 | 4 |
+| Use checked arguments in place of a Pi environment | +94.45 ± 0.12 | 3 |
+| Check an original application under a lambda directly | +246.59 ± 0.08 | 4 |
+| Reserve a closed context key | +70.71 ± 0.09 | 4 |
+| Also probe before reading original syntax | +551.61 ± 0.14 | 4 |
+| Also probe before reading templates | +758.49 ± 0.05 | 4 |
+
+Two controls help explain why the first result does not justify
+the third. In a generated proof with 512 sites and 48 wrappers on
+a discarded argument, reading only demanded operands saved
+15.788 ± 0.001 million instructions. Changing the body to require
+the argument gave +0.002 ± 0.002 million. Both malformed versions
+were rejected. In another proof, returning the same identity
+function at 128 different call sites made a repeated suffix
+available for reuse. Skipping its application removed a useful
+memo key. At depth 128, independent suffixes saved 14.389 ± 0.001
+million instructions. Repeating a suffix cost 2.540 ± 0.002
+million more. The extra work charge rose from 8,380 to 83,056 to
+1,113,280 as depth grew from 8 to 32 to 128.
+
+### Is the cost in finding a row or computing its key?
+
+Giving additional graph nodes a direct slot after their newest
+child saved storage but added instructions. On Std the variant for
+variables, synthetic functions, lets, projections and ascriptions
+added 85.82 ± 0.08 million. The one for captured lambdas and Pis
+added 296.32 ± 0.16 million. Folding each application operand once
+and including arity before the final mix saved
+122.40 ± 0.14 million. It preserves the same owner and still
+checks every matching candidate by head, length and ordered operands.
+
+[Probe counts](evidence/groups232-hash.csv) on Std, Cedar and CSLib
+separate placement from computation. A group contains eight tags
+and eight IDs. These are census counts from one run per build on
+each input. The counters were absent from timed builds.
+
+| Application directory | Previous | Single fold |
+|---|---:|---:|
+| Lookups | 50,973,122 | 50,973,122 |
+| Groups per lookup | 1.038265 | 1.038061 |
+| At least eight groups | 6,999 | 7,145 |
+| At least sixteen groups | 117 | 92 |
+| Maximum groups | 33 | 24 |
+| False tag matches | 33 | 37 |
+| Extra charged argument scans in the directory | 0 | 0 |
+
+The mean changed by 0.0002 groups per lookup. The two tail measures
+moved in opposite directions. We found no evidence for a general
+reduction in clustering. These counts do not bound the cost of a
+deliberately colliding input. The planted-collision test requires a
+permutation of the same operands to miss even with the exact same
+fingerprint.
+
+### Why did a smaller index raise the peak?
+
+The alternative constant index stored an invertible permutation of
+the full 32-bit key in its tag. Its O2 prototype saved 42.62 ± 0.18
+million instructions on Std. The production candidate separated the
+counters and restored the original minimum allocation. With PGO and
+fat LTO this version [added 50.01 ± 0.17 million](evidence/canon232-std.csv).
+Both implementation and compilation changed, so we cannot attribute
+the reversal to the compiler alone.
+
+Across [four full pairs](evidence/canon232-blocks.csv) it saved
+0.3592 ± 0.0012 billion instructions out of 913.5530 ± 0.0026.
+The paired changes in elapsed time (+1.19 ± 4.65 seconds), child
+CPU (−2.35 ± 12.61 seconds) and peak RSS (−0.047 ± 0.415 GiB)
+were unresolved. [Per-export counts](evidence/canon232-exports.csv)
+show savings of 417.69 ± 1.21 million on Mathlib and 203.75 ± 0.63
+million on CSLib. Arena Euler added 138.78 ± 0.20 million.
+
+[Managed peaks](evidence/canon232-charges.csv) fell on 54 exports
+and rose only on Mathlib. The only work charges that changed were
+Mathlib and CSLib. A smaller table also changes how much of a graph
+fits under its retention ceiling. To isolate this effect, a separate
+diagnostic kept charging the actual allocations but used the old
+table weight in the retention decision.
+
+| [Single checks](evidence/carry232-weight.csv) | Work change | Managed peak change |
+|---|---:|---:|
+| Mathlib, new weight | −10,568,275 | +4.62 MiB |
+| Mathlib, old weight | 0 | −5.38 MiB |
+| CSLib, new weight | −78,171 | −4.02 MiB |
+| CSLib, old weight | 0 | −8.88 MiB |
+
+Restoring the previous weight recovered the original work charge
+exactly. This control establishes an effect on work charged. It
+does not separate all the causes of the instruction change. We kept
+the existing constant index given the small overall saving, the
+regressions on several libraries and the increase in the largest
+managed peak.
+
+### Which worker set the peak?
+
+Reading typed operands on demand reduced charged work on both
+Std and Cedar. Their managed peaks rose 1.85 and 23.67 MiB.
+We recorded [each worker's peak](evidence/high232-workers.csv),
+the declaration active then, and its capacity at entry, before
+the allocation and after it. The sum of eight worker peaks plus
+the parent's reservation matched each reported peak. These are
+budget values. Workers can physically peak at different times.
+
+Cedar's worker 2 accounted for +24.70 MiB. The new peak was 18
+jobs later in its queue. The worker already had 24.65 MiB more
+live capacity at entry to the new peak job. The allocation that
+set the peak shrank from 64 MiB to 32 KiB because the expensive
+growth had already happened earlier in the same job.
+
+| Cedar, worker 2 | Control | Read on demand |
+|---|---:|---:|
+| Job | 74,981 | 74,999 |
+| Rows at entry | 2,097,075 | 2,096,780 |
+| Rows at exit | 2,097,201 | 2,097,286 |
+| Rows beyond the 64 MiB boundary | 49 | 134 |
+| Row capacity at exit | 128 MiB | 128 MiB |
+
+### Can a typed application remember its syntax across substitutions?
+
+A separate O2 test kept the head and up to 13 source operands in a
+64-byte entry, keyed by the entire source ID. No evaluated value or
+judgment entered the table. We allocated 4,096 entries only after
+the direct context table reached its maximum size. Every use still
+resolved the current bindings and universes.
+
+On Std, writing those entries without consulting them added
+217.84 ± 0.07 million instructions. Reading them reduced that penalty
+to 64.48 ± 0.04 million. Predecoding bound variables as well brought
+it down to 52.33 ± 0.08 million. On CSLib that last version added
+1,012.12 ± 0.26 million in two reversed blocks. Both the cost of
+populating the table and the cost of consuming it belong in the
+comparison. The experiment used capacity that also counted toward
+retention, so it measures the complete policy.
+
+### Which changes survived optimization?
+
+All four [release builds](evidence/scale236-blocks.csv) used native
+O3, independent synthetic PGO, fat LTO and the same allocator and
+automatic worker settings. A is the Rust source at `380d233`.
+B changes the fingerprint (`6acb150`), C reads typed arguments
+on demand and D combines both. The four blocks ran ABDC, BCAD,
+CDBA and DACB. Every run matched 162 accepts and 116 rejects.
+Values are paired changes from A with 95% Student half-widths.
+
+| Release change | Std (million instructions) | Arena (billion instructions) | Arena elapsed (s) |
+|---|---:|---:|---:|
+| B, fingerprint | −65.05 ± 0.25 | −1.7337 ± 0.0018 | −0.44 ± 10.55 |
+| C, read on demand | +19.88 ± 0.19 | +1.5916 ± 0.0026 | +1.60 ± 4.91 |
+| D, both | −44.86 ± 0.24 | −0.1295 ± 0.0044 | −0.35 ± 11.06 |
+
+The fingerprint helped under both evaluation orders. Adding it to C
+saved 1.7210 ± 0.0026 billion instructions. The interaction, computed
+as D − B − C + A in each block, was +12.61 ± 1.09 million.
+On the discard fixture the optimized C still saved 11.352 ± 0.004
+million instructions. It added 0.258 ± 0.002 million when the
+argument was needed. On the whole suite it saved 26,355,372
+logical work units while executing more instructions. We kept B.
+
+All work charges and managed peaks matched between A and B.
+[C](evidence/scale236-C-charges.csv) and [D](evidence/scale236-D-charges.csv)
+each changed accounting for 99 exports compared with A. Their
+managed peaks matched each other. The only differences between
+C and D were three work units on Mathlib and twelve on CSLib.
+[Separate counters](evidence/groups232-beta.csv) reproduced those
+differences exactly. In C, matching tags led to extra comparisons
+of three operands on Mathlib and twelve on CSLib. In D those
+counts were zero. The checks of adjacent graph rows charged
+identical amounts. A fingerprint can affect the cost of resolving
+a collision, even though a match still requires all the operands.
+
+The single-argument version of lambda fusion restored the original
+work charge on repeated suffixes at depth 128. On Std this narrower
+rule cost 32.05 ± 0.19 million more instructions in three O2 blocks.
+Directly folding the sorts of a telescope of 48 Pis also had a
+sharing cost. On 512 sites with distinct inner telescopes it saved
+67.687 ± 0.002 million instructions. Reusing the same telescope
+added 22.525 million (95% half-width below 0.001 million) in four
+pairs. Both builds declined the malformed variants with
+`support.semantic`. Neither of these declines counts as a rejection.
+
+### Can smaller increments keep direct indexing?
+
+The two peak jobs on Cedar crossed the last contiguous doubling
+by fewer than 150 rows. The first trial moved the segment boundary
+from 128 MiB to 64 MiB, using 16 MiB segments. A second trial
+charged that actual capacity to the retention heuristic too.
+A third moved the boundary all the way to 16 MiB. The first and
+third kept pricing every retained graph at its original logical
+power of two. This preserves the work charge even when the array
+layout changes.
+
+| Cedar, four O2 blocks | Million instructions | Managed MiB | Work charge |
+|---|---:|---:|---:|
+| Segments after 64 MiB, original weights | +110.52 ± 0.18 | −144.00 | 0 |
+| Segments after 64 MiB, new weights | +106.62 ± 0.24 | −127.56 | −26,167 |
+| Segments after 16 MiB, original weights | +2,085.87 ± 0.17 | −176.00 | 0 |
+
+Keeping the same prefix and giving the last doubling a single
+intermediate capacity improved the trade. A 64 MiB array grows to
+80 MiB. If the declaration needs more than that, it finishes the
+original doubling to 128 MiB. The prefix still has one index
+operation and the existing suffix still grows by segments. The
+extra copy, even if every growth moves the array, is smaller than
+the final prefix. Cumulative copying remains below twice the
+reserved capacity. Smaller prefixes that would gain no space keep
+their original growth sequence.
+
+On Cedar without the fingerprint change, four paired O2 comparisons
+gave the same 144 MiB saving with +2.26 ± 0.19 million instructions
+and no change in work. [Four release pairs](evidence/slab238-blocks.csv)
+with the new fingerprint measured this expansion alone. The cost
+was +4.05 ± 2.40 million instructions out of 911.82 billion, or
++0.000444% ± 0.000264%. [Standalone Std](evidence/slab238-std.csv)
+added 0.158 ± 0.155 million instructions. The [per-export totals](evidence/slab238-exports.csv)
+include checks that never reach this growth boundary. The new
+retention calculation is present for those checks too.
+
+The [only managed peak changes](evidence/slab238-charges.csv)
+were −144 MiB on Cedar and −48 MiB on Arena Euler. All work charges
+matched. We looked separately at [RSS by process](evidence/slab238-resident.csv)
+by sampling Linux VmRSS every 100 ms. The sampled peaks changed by
++30 ± 116 MiB on Cedar and +8 ± 135 MiB on Arena Euler. The peak
+sum across all active processes changed by +0.047 ± 0.451 GiB.
+An untouched part of a reserved array need never become resident.
+The capacity savings give the checker additional budget headroom.
+A reduction in physical memory remains unproven.
+
+Background CPU service changed by +103 ± 444 seconds between
+arms. The time change of +14.86 ± 57.30 seconds and child CPU
+change of +16.95 ± 34.34 seconds do not resolve the effect on
+either clock. We repeated the [complete comparison](PERFORMANCE-TARGET.md)
+against the original control, including both changes.
+
+### Does the memory result persist when each export runs alone?
+
+The [peak snapshots](evidence/slab238-overlap.csv) of concurrent
+checkers can include different inputs in each arm. We ran Cedar
+and Arena Euler one at a time, in four further AB, BA, BA, AB
+pairs per input. Both sides used the same fingerprint. This time
+we measured the child's Linux `ru_maxrss` high water mark.
+The [standalone comparisons](evidence/pilot232-screens.csv)
+are the two rows marked `private239`.
+
+| Export | Managed peak (MiB) | Peak RSS (MiB) | Million instructions | Elapsed (s) |
+|---|---:|---:|---:|---:|
+| Cedar | −144 | +5.98 ± 31.69 | +0.286 ± 0.102 | −0.142 ± 0.646 |
+| Arena Euler | −48 | −7.75 ± 42.22 | +0.259 ± 0.337 | −0.046 ± 0.062 |
+
+The budget savings repeated in every pair with identical logical
+work. Neither RSS interval excludes zero. That leaves the physical
+effect of this change unresolved, including whether it contributed
+to the higher concurrent peak in the combined comparison.
 
 ## Which argument checks can a compiled signature share?
 
