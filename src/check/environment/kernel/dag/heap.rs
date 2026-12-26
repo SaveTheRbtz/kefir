@@ -106,6 +106,7 @@ impl std::ops::IndexMut<usize> for Rows {
 
 #[derive(Default)]
 pub(super) struct Heap {
+    pub(super) masks: Vec<[u32; 3]>,
     rows: Rows,
     edges: Vec<Id>,
     pub(super) envs: Vec<(u32, Id)>,
@@ -315,13 +316,25 @@ impl Dag<'_, '_, '_, '_> {
     // these slots. A compiled binder has only arguments at hand, so
     // materialize its environment on a miss. Both paths compare every
     // captured value, including zero, under the exact origin and instance.
-    #[inline(never)]
+    #[inline(always)]
     pub(super) fn captured_binder(
         &mut self,
         lambda: bool,
         domain: Id,
-        mut scope: Scope,
+        scope: Scope,
         mask: u32,
+        prefix: Option<Args>,
+    ) -> R<Id> {
+        self.captured_slots::<31>(lambda, domain, scope, u64::from(mask), prefix)
+    }
+
+    #[inline(never)]
+    pub(super) fn captured_slots<const WIDTH: usize>(
+        &mut self,
+        lambda: bool,
+        domain: Id,
+        mut scope: Scope,
+        mask: u64,
         prefix: Option<Args>,
     ) -> R<Id> {
         let node = |s| {
@@ -335,10 +348,11 @@ impl Dag<'_, '_, '_, '_> {
             scope.env = 0;
             return self.mk(node(scope));
         }
-        let width = (u32::BITS - mask.leading_zeros()) as usize;
+        let width = (u64::BITS - mask.leading_zeros()) as usize;
         debug_assert!(prefix.is_none_or(|args| width <= args.len as usize));
         self.k.steps_by(width as u64)?;
-        let mut values = [0; 31];
+        // Keep the narrow caller’s stack frame small.
+        let mut values = [0; WIDTH];
         let captures = &mut values[..width];
         let mut fold = 0u32;
         if let Some(args) = prefix {

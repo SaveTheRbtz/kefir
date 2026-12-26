@@ -1973,3 +1973,58 @@ fn protected_bits_survive_direct_growth_and_graph_ownership_transfer() {
         d.k.levels.end_graph(d.k.b).unwrap();
     });
 }
+
+#[test]
+fn wide_masks_cross_a_binder_and_compare_both_captures() {
+    let mut case = Example::new();
+    let n = NameId::ANONYMOUS;
+    let prop = case.push(Sort(LevelId::ZERO));
+    let one = case.push(Bound(1));
+    // Under the nested Pi, index 64 must shift into the first word.
+    let last = case.push(Bound(64));
+    let body = case.push(Pi(n, one, last, Explicit));
+    let too_far = case.push(Bound(65));
+    let beyond = case.push(Pi(n, one, too_far, Explicit));
+    case.run(|d| {
+        assert_eq!(d.k.read_plan(body).unwrap(), Some([(1 << 63) | 2, 0, 0, 0]));
+        // Every lookup collides in this one-row table. An incomplete walk
+        // must not certify any mask, even on a subsequent request.
+        let mut cache = [[NONE, 0, 0]];
+        assert_eq!(d.k.binder_mask(body, 0, &mut cache).unwrap(), None);
+        assert_eq!(
+            d.k.binder_mask(body, 64, &mut cache).unwrap(),
+            Some((1 << 63) | 2)
+        );
+        assert_eq!(
+            d.k.binder_mask(body, 0, &mut cache).unwrap(),
+            Some((1 << 63) | 2)
+        );
+        assert_eq!(d.k.binder_mask(beyond, 64, &mut cache).unwrap(), None);
+        let t = d.eval(prop, 0, 0).unwrap();
+        let [x, y, z] = [(); 3].map(|_| d.fresh(t).unwrap());
+        let mut build = |a, b, c| {
+            let mut env = d.push(0, a).unwrap();
+            for _ in 0..61 {
+                env = d.push(env, b).unwrap();
+            }
+            d.push(env, c).unwrap()
+        };
+        let left = build(x, z, y);
+        let middle = build(x, x, y);
+        let changed = build(z, z, y);
+        let latest = build(x, z, z);
+        for li in [NONE, 0] {
+            let first = d.binder(true, t, body, left, li).unwrap();
+            assert_eq!(first, d.binder(true, t, body, middle, li).unwrap());
+            for bad in [changed, latest] {
+                assert_ne!(first, d.binder(true, t, body, bad, li).unwrap());
+            }
+            let other = d.push(left, x).unwrap();
+            let newer = d.push(left, y).unwrap();
+            assert_ne!(
+                d.binder(false, t, beyond, other, li).unwrap(),
+                d.binder(false, t, beyond, newer, li).unwrap()
+            );
+        }
+    })
+}

@@ -544,6 +544,10 @@ impl Expression<'_> {
             None
         }
     }
+    /// True when one word can cover all loose variables of plain syntax.
+    pub(crate) fn fits_binding_word(self) -> bool {
+        self.flags() & (FREE | META) == 0 && self.loose_range() <= u64::BITS
+    }
     /// A nonempty interval [first, end) covering all loose variables of
     /// a wide application. Free locals and metadata still require the
     /// full environment.

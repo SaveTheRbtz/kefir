@@ -142,7 +142,7 @@ pub(super) struct Stored {
     reserved: u64,
     next_local: u32,
 }
-crate::resource::charged::charged! { Vec<u64> => 24, Stored => 416 + Stored::SPILL_HEADER + crate::resource::charged::bytes::<Vec<u64>>() }
+crate::resource::charged::charged! { Vec<u64> => 24, Stored => 416 + Stored::SPILL_HEADER + 2 * crate::resource::charged::bytes::<Vec<u64>>() }
 
 // A direct context entry is the entire input triple and a graph handle.
 // The upper/lower halves of pair never truncate a source or capture. In
@@ -516,13 +516,46 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
         let scope = Scope { body, env, li };
         match n.plain_binding_mask() {
             Some(mask) => self.captured_binder(lambda, domain, scope, mask >> 1, None),
-            // A range records no gaps. Use the whole environment as before.
-            None => self.mk(if lambda {
-                Node::Lam(domain, scope)
-            } else {
-                Node::Pi(domain, scope)
-            }),
+            None => self.wide_binder(lambda, domain, scope, n),
         }
+    }
+
+    // The binder owns bit zero. Any higher word or incomplete plan still
+    // requires the whole environment. The exact low word can have gaps
+    // that the inline range cannot represent.
+    #[inline(never)]
+    fn wide_binder(&mut self, lambda: bool, domain: Id, scope: Scope, n: Expression<'w>) -> R<Id> {
+        if n.fits_binding_word()
+            && let Some(mask) = self.wide_mask(scope.body, n.loose_range())?
+        {
+            return self.captured_slots::<63>(lambda, domain, scope, mask >> 1, None);
+        }
+        self.mk(if lambda {
+            Node::Lam(domain, scope)
+        } else {
+            Node::Pi(domain, scope)
+        })
+    }
+
+    fn wide_mask(&mut self, body: ExprId, visits: u32) -> R<Option<u64>> {
+        let slots = &mut self.h.masks;
+        if slots.is_empty() {
+            // Index by the low half of a source ID. Compare the whole ID on
+            // every hit. Even on the largest inputs this costs 768 KiB per
+            // graph. Leave short probes and tight budgets on the old path.
+            const ROWS: usize = 1 << u16::BITS;
+            const BYTES: u64 = (ROWS * crate::resource::charged::bytes::<[u32; 3]>()) as u64;
+            if self.k.limit.saturating_sub(self.k.steps) < ROWS as u64
+                || !self.k.b.has_storage_headroom(BYTES)
+                || !self.k.b.has_work_headroom(ROWS as u64)
+            {
+                return Ok(None);
+            }
+            self.k.steps_by(ROWS as u64)?;
+            room(self.k.b, &mut self.reserved, slots, ROWS)?;
+            slots.resize(ROWS, [NONE, 0, 0]);
+        }
+        self.k.binder_mask(body, visits, slots)
     }
 
     #[inline]

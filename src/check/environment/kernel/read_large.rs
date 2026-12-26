@@ -16,6 +16,33 @@ fn under_binder(m: Option<Mask>) -> Option<Mask> {
 }
 impl Kernel<'_, '_, '_> {
     pub(super) fn read_plan(&mut self, e: ExprId) -> R<Option<Mask>> {
+        self.make_plan::<true>(e, &mut 0, &mut [])
+    }
+
+    // Never spend more decoding another plan than the length of this
+    // binding chain. Only remember completed single-word results locally.
+    pub(super) fn binder_mask(
+        &mut self,
+        e: ExprId,
+        mut limit: u32,
+        slots: &mut [[u32; 3]],
+    ) -> R<Option<u64>> {
+        debug_assert!(slots.len().is_power_of_two());
+        Ok(match self.make_plan::<false>(e, &mut limit, slots)? {
+            Some([bits, 0, 0, 0]) => Some(bits),
+            _ => None,
+        })
+    }
+
+    // Both paths use the same four-word algebra. A shift through an inner
+    // binder can turn bit 64 into bit 63. Only cache a whole answer, never
+    // a truncated one. An exhausted walk cannot populate the retained map.
+    fn make_plan<const RETAIN: bool>(
+        &mut self,
+        e: ExprId,
+        credit: &mut u32,
+        slots: &mut [[u32; 3]],
+    ) -> R<Option<Mask>> {
         let n = self.exprs.get(e, self.b)?;
         // Published plain masks and the recursive calculation have the same
         // binder shifts and unions. Range-only rows cannot take this shortcut.
@@ -25,8 +52,19 @@ impl Kernel<'_, '_, '_> {
         if n.loose_range() == 0 {
             return Ok(Some([0; 4]));
         }
-        if let Some(&m) = cache_get!(ReadPlans, self.read_plans, &e.slot()) {
-            return Ok(m);
+        if RETAIN {
+            if let Some(&m) = cache_get!(ReadPlans, self.read_plans, &e.slot()) {
+                return Ok(m);
+            }
+        } else {
+            let [tag, lo, hi] = slots[e.slot() as usize & (slots.len() - 1)];
+            if tag != NONE && tag == e.slot() {
+                return Ok(Some([u64::from(lo) | (u64::from(hi) << 32), 0, 0, 0]));
+            }
+            if *credit == 0 {
+                return Ok(None);
+            }
+            *credit -= 1;
         }
         self.enter()?;
         let result: R<Option<Mask>> = (|| {
@@ -40,29 +78,41 @@ impl Kernel<'_, '_, '_> {
                     m[(i / 64) as usize] = 1u64 << (i % 64);
                     Some(m)
                 }
-                ExprKind::App(a, b) => union(self.read_plan(a)?, self.read_plan(b)?),
-                ExprKind::Lambda(_, d, b, _) | ExprKind::Pi(_, d, b, _) => {
-                    union(self.read_plan(d)?, under_binder(self.read_plan(b)?))
-                }
-                ExprKind::Let(_, t, v, b, _) => union(
-                    union(self.read_plan(t)?, self.read_plan(v)?),
-                    under_binder(self.read_plan(b)?),
+                ExprKind::App(a, b) => union(
+                    self.make_plan::<RETAIN>(a, credit, slots)?,
+                    self.make_plan::<RETAIN>(b, credit, slots)?,
                 ),
-                ExprKind::Projection(_, _, x) => self.read_plan(x)?,
+                ExprKind::Lambda(_, d, b, _) | ExprKind::Pi(_, d, b, _) => union(
+                    self.make_plan::<RETAIN>(d, credit, slots)?,
+                    under_binder(self.make_plan::<RETAIN>(b, credit, slots)?),
+                ),
+                ExprKind::Let(_, t, v, b, _) => union(
+                    union(
+                        self.make_plan::<RETAIN>(t, credit, slots)?,
+                        self.make_plan::<RETAIN>(v, credit, slots)?,
+                    ),
+                    under_binder(self.make_plan::<RETAIN>(b, credit, slots)?),
+                ),
+                ExprKind::Projection(_, _, x) => self.make_plan::<RETAIN>(x, credit, slots)?,
                 _ => None,
             };
             Ok(m)
         })();
         self.leave();
         let m = result?;
-        cache_map_put!(
-            ReadPlans,
-            self.b,
-            &mut self.reserved,
-            &mut self.read_plans,
-            e.slot(),
-            m,
-        )?;
+        if RETAIN {
+            cache_map_put!(
+                ReadPlans,
+                self.b,
+                &mut self.reserved,
+                &mut self.read_plans,
+                e.slot(),
+                m,
+            )?;
+        } else if let Some([bits, 0, 0, 0]) = m {
+            slots[e.slot() as usize & (slots.len() - 1)] =
+                [e.slot(), bits as u32, (bits >> 32) as u32];
+        }
         Ok(m)
     }
 }
