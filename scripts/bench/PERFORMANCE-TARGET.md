@@ -1,5 +1,125 @@
 # What would get Intel Arena under ten seconds?
 
+**Three changes saved an estimated 25.8268 ± 0.0126 billion user instructions**
+across 278 fresh checks. The latest build (`4d32962`) took
+**70.81 ± 2.10 seconds** on eight Intel logical CPUs.
+The paired measurements leave the elapsed effect uncertain.
+[The review of all 40 proposals](PERFORMANCE-EXPERIMENTS.md) describes
+where each one helped, which costs moved elsewhere and what remains open.
+
+| Change vs. preceding build | All 278 (billion instructions) | Mathlib (billion instructions) | Elapsed (s) | Peak RSS (GiB) |
+|---|---:|---:|---:|---:|
+| [Train on polymorphic maps](PERFORMANCE-EXPERIMENTS.md#how-much-does-training-matter) | −6.8720 ± 0.0021 | −3.6405 ± 0.0017 | +1.94 ± 4.68 | −0.236 ± 0.337 |
+| [Recover wide binder masks](PERFORMANCE-EXPERIMENTS.md#which-bindings-does-a-wide-body-actually-read) | −4.2033 ± 0.0034 | −1.2087 ± 0.0025 | −1.71 ± 8.99 | +0.307 ± 0.451 |
+| [Review stalled theorem checks](PERFORMANCE-EXPERIMENTS.md#what-if-the-checker-is-still-making-progress) | −14.7514 ± 0.0028 | +0.0831 ± 0.0018 | −1.62 ± 3.78 | −0.094 ± 0.260 |
+
+Each row uses four fresh pairs in AB, BA, BA, AB order and shows
+mean changes ± 95% Student intervals. The builds form a chain from
+`f1a693e` through `2cfaec2` and `cf64a0e` to `4d32962`. Each subsequent comparison
+used the preceding candidate executable as its control. We added the three paired instruction changes.
+To give their sum at least 95% coverage under the same Student model,
+we added the half-widths at 98⅓% per change (Bonferroni). This excludes
+variation between compiler versions, hosts and future builds.
+
+The last change helped three invalid proofs. The remaining 275 exports
+cost an extra 187.13 ± 2.82 million instructions in that comparison.
+Across all three changes Mathlib saved 4.7661 ± 0.0093 billion
+instructions. This leaves the dominant library on the critical path.
+
+## How far is ten seconds?
+
+At full utilization eight logical CPUs supply 80 CPU-seconds. At the latest
+observed instruction rate this would cover 139.35 ± 2.77 billion instructions.
+Reaching the target at that rate requires removing 84.84 ± 0.30% of the work.
+A change in memory access, clock speed or instruction mix can change the
+rate. Mathlib finished last in all four runs of the latest image.
+
+| [Last four pairs](evidence/replay210-blocks.csv) | `cf64a0e` | `4d32962` | Paired change |
+|---|---:|---:|---:|
+| User instructions (billions) | 933.9793 ± 0.0009 | 919.2280 ± 0.0030 | −14.7514 ± 0.0028 |
+| Elapsed (s) | 72.43 ± 2.57 | 70.81 ± 2.10 | −1.62 ± 3.78 |
+| Child CPU (s) | 537.06 ± 4.40 | 527.80 ± 10.45 | −9.26 ± 13.95 |
+| User cycles (billions) | 1116.23 ± 9.45 | 1096.47 ± 5.51 | −19.76 ± 9.48 |
+| Peak RSS (GiB) | 5.560 ± 0.331 | 5.466 ± 0.192 | −0.094 ± 0.260 |
+| Median RSS (GiB) | 3.648 ± 0.049 | 3.606 ± 0.061 | −0.043 ± 0.103 |
+| Mathlib instructions (billions) | 458.1025 ± 0.0010 | 458.1856 ± 0.0020 | +0.0831 ± 0.0018 |
+| Other host work (CPU-s) | 19.1 ± 20.0 | 11.5 ± 7.1 | −7.6 ± 22.2 |
+
+All runs used the pinned Arena exports, native O3, fat LTO,
+synthetic PGO and tuned mimalloc. Each run matched the same 162 accepts
+and 116 rejects. Counts are for user space. The resident set includes
+concurrent checker processes. No proof library supplied training data.
+
+### Which checks benefited?
+
+The [input list](evidence/forty-inputs.csv) gives byte counts, hashes,
+formats and judgments. Of 278 inputs, 276 are marked 3.1.0 and two
+index tests are marked 0.1.0. Arena permits either outcome for 30 exports.
+We grouped all 278 by the verdict the checker actually returned. Each verdict
+agreed across all 24 runs. The changes use the same three comparisons
+and interval method as above. All quantities are billions of user
+instructions. The latest column uses only the last four candidate runs.
+The [training](evidence/retrained-exports.csv), [mask](evidence/localmask-exports.csv)
+and [replay](evidence/replay210-exports.csv) totals can be regrouped by
+export using the same list.
+
+| Group | Exports | Latest | Combined change |
+|---|---:|---:|---:|
+| Mathlib, CSLib and Arena Euler | 3 | 698.860521 ± 0.002532 | −7.653142 ± 0.011208 |
+| Other accepts | 159 | 207.430723 ± 0.000591 | −3.284313 ± 0.003306 |
+| Three expensive rejections | 3 | 1.244466 ± 0.000004 | −14.798752 ± 0.000038 |
+| Other rejections | 113 | 11.692250 ± 0.000031 | −0.090563 ± 0.000124 |
+
+Across the 162 accepts, the change was −10.937455 ± 0.012584 billion instructions.
+Even without Mathlib, CSLib or Arena Euler the remaining 275 inputs
+would require 220.367439 ± 0.000606 billion instructions at their
+current costs. That alone exceeds the ten-second projection.
+This makes work shared by many libraries a higher priority than another
+input-specific shortcut.
+
+### What did the scheduler actually have available?
+
+These four Proofiler recordings are separate from the balanced pairs.
+`retrained` is the PGO change alone. `replay203` and `replay208` include
+the bounded mask table and respectively the short and longer replay windows.
+`replay210` uses progress reviews on the same table.
+Each ran all 278 checks once with an uninstrumented release build.
+Launch is measured from the start of the suite. Pre-launch CPU and
+ready time belong to Mathlib's reader, and the worker range gives
+Mathlib CPU-seconds. The excess is its busiest worker minus the mean.
+The last column adds both hardware threads on each physical core
+across the entire suite.
+
+| Recording | Last export | Launch (s) | Reader CPU (s) | Reader ready (s) | Workers (CPU-s) | Excess (CPU-s) | Physical cores (CPU-s) |
+|---|---|---:|---:|---:|---:|---:|---:|
+| [retrained](evidence/retrained-trace.csv) | [mathlib](evidence/retrained-finish.csv) | 40.13 | 29.74 | 10.39 | 28.97–30.65 | 0.69 | 134.80–140.04 |
+| [replay203](evidence/replay203-trace.csv) | [mathlib](evidence/replay203-finish.csv) | 38.97 | 29.94 | 9.03 | 29.41–31.47 | 1.14 | 133.44–140.19 |
+| [replay208](evidence/replay208-trace.csv) | [mathlib](evidence/replay208-finish.csv) | 33.00 | 27.12 | 5.88 | 29.49–31.01 | 0.62 | 129.31–131.78 |
+| [replay210](evidence/replay210-trace.csv) | [mathlib](evidence/replay210-finish.csv) | 32.84 | 27.29 | 5.55 | 28.52–30.32 | 0.77 | 127.80–131.19 |
+
+A shortage counts unused CPU-seconds with too few runnable checker
+threads. The next column counts unused capacity with enough runnable
+threads. The ranges bound partially observed thread exits. Other host activity can overlap these gaps.
+
+| Recording | Shortage (CPU-s) | Gap with runnable work (CPU-s) | Other host work (CPU-s) | Samples at the most frequent site / total | Site |
+|---|---:|---:|---:|---:|---|
+| retrained | 27.42–27.42 | 39.48–39.49 | 47.81 | [3,294 / 9,603](evidence/retrained-pebs.csv) | [`eval_new`](evidence/retrained-instructions.csv) |
+| replay203 | 34.26–34.28 | 37.64–37.68 | 48.96 | [3,282 / 9,554](evidence/replay203-pebs.csv) | [`eval_new`](evidence/replay203-instructions.csv) |
+| replay208 | 29.87–29.87 | 3.93–3.93 | 9.30 | [3,192 / 9,270](evidence/replay208-pebs.csv) | [`eval_new`](evidence/replay208-instructions.csv) |
+| replay210 | 33.18–33.19 | 3.38–3.39 | 8.60 | [3,126 / 9,300](evidence/replay210-pebs.csv) | [`eval_new`](evidence/replay210-instructions.csv) |
+
+The load samples count retired user loads missing L3. The reported
+instruction can follow the load. Sample frequency alone gives no
+estimate of stall time. The first recording placed two of the three
+most frequent instruction locations at or next to comparisons using
+a 16-byte stride in `eval_new`. [Reusing the last argument lookup](PERFORMANCE-EXPERIMENTS.md#can-adjacent-arguments-share-a-context-lookup)
+reduced charged work but raised instructions on both tested libraries.
+
+One recording per binary locates work. The elapsed comparisons in
+the paired tables are the tests of speed.
+
+## Earlier compiled binder results at `83add0d`
+
 **All 278 fresh Arena checks took 78.18 ± 4.65 seconds on eight logical Intel CPUs.**
 The checker saved **2.3361 ± 0.0018 billion user instructions**
 (0.2466 ± 0.0002%). The paired elapsed change was −2.90 ± 16.95 seconds.

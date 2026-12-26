@@ -1,0 +1,858 @@
+# Forty ways to remove work from a fresh proof check
+
+**All 40 directions now have measurements for at least one implementation.**
+We kept three changes from this round. The [full-suite comparisons](PERFORMANCE-TARGET.md)
+estimate a saving of **25.8268 ± 0.0126 billion instructions** across all
+278 exports. With other work running on the host, all three elapsed-time
+intervals included zero.
+
+* **Compiler training.** Adding polymorphic application chains to the
+  synthetic training set helped most exports. The training mix that
+  covered the most sampled code did worse.
+* **Wide binders.** A bounded worker-local table saved instructions
+  and lowered managed capacity on seven libraries. The first version
+  increased peak capacity on fourteen exports.
+* **Expensive rejections.** Giving the ordinary checker a turn saved
+  most on three invalid proofs. Doing so too early made other checks
+  repeat work.
+
+The most important unresolved question for the ten-second target is
+how to remove work from large libraries. On Mathlib, the [parallel reader](#can-a-second-core-build-the-input)
+completed and kept just 0.37% of application rows on the helper thread.
+The [repair controls](#did-parallel-execution-itself-help) found that cold
+serial checks already captured the instruction gain.
+
+**O** numbers refer to the original
+architecture review. **K** numbers refer to the comparison with other kernels.
+Each row names the mechanism tested and where the evidence stops.
+A synthetic test can establish that a path executes. Its benefit on typical
+proofs needs a separate measurement.
+
+The [full-suite results](PERFORMANCE-TARGET.md) use the pinned Arena
+inputs at `0dd08822`. The [paired screens](evidence/forty-pilots.csv) use the
+same exports or separately named controls.
+New Intel measurements count retired user-mode instructions. Error bars are two-sided 95% Student intervals.
+Capacity deltas without intervals were identical in every repetition.
+A minus sign means the candidate used less of the measured resource.
+
+## What is still open?
+
+These categories describe the evidence available for each proposal. Some
+shipped changes cover only one type of call or one scheduling decision.
+
+| Evidence | Original | Other kernels | Total |
+|---|---|---|---:|
+| Earlier changes on the branch | 1–4, 8, 10 | 1, 2, 10 | 9 |
+| Adopted after new full-suite trials | 20 | 14, 19 | 3 |
+| Other measured prototypes | 5–7, 9, 11, 15, 18, 19 | 3–9, 11, 13, 15–18, 20 | 22 |
+| Forced scheduling or recovery trials | 12–14, 16, 17 | 12 | 6 |
+
+A measurement of a narrow case leaves broader versions
+open. The six forced trials need unmodified proofs that
+hit the same conditions. K19 includes a comparison experiment and a
+later change to theorem replay. Only the latter shipped. Several proposals affect the same work. Adding
+their savings would double-count work.
+
+## Original architecture review
+
+| ID | What changes | Evidence and decision |
+|---|---|---|
+| O1 | Compile through the consumer | [Field selection](evidence/continuation-arena.csv) is in `e402a2e`. It removes a projection of an exposed constructor. General recursor and comparison fusion remains open. |
+| O2 | Reserve a dense application span once | [Batched admission](evidence/continuation-arena.csv) shipped in `c80b292`. K3 separates that gain from parallel construction. |
+| O3 | Bound worker array growth | [Keep small graphs contiguous](evidence/binders-arena.csv) and segment the suffix in `9adb0a0`. The earlier retirement rule stays fixed. |
+| O4 | Resume dependent record typing | [Resume from the last field](evidence/evaluator-fields.csv) in `62c8215`. The subject and verification mode must still match. |
+| O5 | Preserve expensive graph state | [Selective eviction](#what-survives-a-reset) keeps the structural store and drops or filters its reconstruction index. It cannot rescue a graph whose structural store alone exceeds the quota. |
+| O6 | Fuse universe summaries into admission | [Dense application trial](evidence/evaluator-pilots.csv) added 0.4271% [0.4269%, 0.4273%] on Std. A separate prepaid column did better. |
+| O7 | Share open subterms across signature pieces | [Normalized call counts](evidence/evaluator-counts.csv) and [register trial](evidence/evaluator-pilots.csv). Remembering earlier calls added 0.2161% [0.2159%, 0.2162%] on Std. |
+| O8 | Store just the captured bindings | [Selected arguments](evidence/bindings-blocks.csv) shipped in `83add0d`. Private shared chains saved more instructions but increased 11 managed peaks. |
+| O9 | Compare selected fields immediately | [Projection handoff](#which-terms-need-evaluation) gives conversion the two selected operands before forcing either. |
+| O10 | Backfill completed alias reductions | [Suffix demands](evidence/evaluator-aliases.csv) led to `3fd3ff4`. Backfill requires successful reduction and preserves programs. |
+| O11 | Skip impossible literal arithmetic | [Local-head guard](evidence/evaluator-arithmetic.csv) saved 112 ± 4 thousand instructions on the million-scale example. Its real-proof reach is uncertain. |
+| O12 | Wait for the actual producers | [Checkpoint experiment](#what-can-run-concurrently) records the last ticket per producer in a forced review window. |
+| O13 | Co-locate overlapping cuts | [Two independent cuts](#what-can-run-concurrently) share a lane when the smaller side would mostly be revisited. Disjoint cuts measure planning cost. |
+| O14 | Repair independent misses concurrently | [Paired repairs](#what-can-run-concurrently) use two cold private checks and an ordered result. |
+| O15 | Split one predicted heavy family | [One suffix exchange](#what-can-run-concurrently) targets the heaviest family with one owner. K13 changes only how the remaining interval is split. |
+| O16 | Redistribute reservations deterministically | [Budget experiment](#what-can-run-concurrently) uses assigned source weights for the first wave. K12 uses prior observations for retries. |
+| O17 | Resume a verified prefix | [Refusal during append or frontier growth](#what-can-run-concurrently) retries only the affected lane suffix. Earlier parser and decoder failures still need separate recovery. |
+| O18 | Compress immutable application operands | [Integrated storage](#which-bytes-matter) elides one predecessor reference and preserves exact wide exceptions. |
+| O19 | Share long application prefixes | [Sibling trial](#which-terms-need-evaluation) distinguishes syntax, hash and verified-type reuse. A second trial shares the physical prefix too. |
+| O20 | Train on missing execution paths | [Synthetic training](#how-much-does-training-matter) varies the share of higher-order transport and polymorphic axiom formation. No Arena term enters a profile. |
+
+## Transfers from other kernels
+
+| ID | What changes | Evidence and decision |
+|---|---|---|
+| K1 | Compare with a symbolic signature first | [Direct matching](evidence/signature-blocks.csv) shipped in `3f9f222`. `bc575c1` keeps domain checks when the result needs evaluation. |
+| K2 | Prefer the producer’s worker | [Singleton consumers](evidence/names-blocks.csv) shipped in `cda1627`. General transitive placement could trade reuse for longer queues. |
+| K3 | Decode once into disjoint final slots | [Page experiments](#can-a-second-core-build-the-input) include serial staging, a new thread per pair, a persistent helper and larger pages. |
+| K4 | Keep expensive results after repetition | [Confirmed aliases](#what-survives-a-reset) store closed, monomorphic source and destination names. A fingerprint alone never proves equality. |
+| K5 | Intern a frame of arguments | [Interning a frame once](evidence/guarded-pilots.csv) saved 31.92 ± 0.14 million instructions on Std but raised the managed peak 13.53 MiB. [Repeated prefixes](evidence/bindings-share.csv) also expose costs of private chains. |
+| K6 | Precompute comparison dependencies | [Per-head masks](#which-terms-need-evaluation) distinguish proof positions from arguments omitted by a definition. |
+| K7 | Coordinate growth and retention | [Spill admission](#what-survives-a-reset) checks whether growth plus the next replacement would exceed the same graph budget. |
+| K8 | Classify a constant's result sort | [Classification](#which-terms-need-evaluation) covers exact arity and definite sorts. Universe-dependent results keep the original check. |
+| K9 | Retain syntax programs across graphs | [Relinking](evidence/signature-linking.csv) saved 142.23 ± 0.19 million instructions on CSLib and added 7.56 ± 0.40 million on Std. The balance depends on the workload. |
+| K10 | Remember successful intermediate heads | [Last uncached head](evidence/expect-blocks.csv) shipped in `818f6ee`. |
+| K11 | Substitute into a verified beta result | [Result experiment](#which-terms-need-evaluation) tests exact variables and flat results. Discarded arguments must still pass checking. |
+| K12 | Reserve capacity before paired repairs | [Two-job admission](#what-can-run-concurrently) includes the case where only one fits. |
+| K13 | Reduce batch sizes as the queue drains | [Geometric suffixes](#what-can-run-concurrently) use the same two owners as O15. |
+| K14 | Recover wide masks only on overflow | [Mask experiment](#which-bytes-matter) compares building the mask with consuming it on the same binders. |
+| K15 | Separate structure from mutable memo fields | [Column experiment](#which-bytes-matter) preserves 20 + 12 bytes and the earlier growth and retirement thresholds. |
+| K16 | Materialize proof-local syntax near use | [Sealed pages](#which-bytes-matter) use proof-local eligibility hints and unpack on read. The first decode still runs. |
+| K17 | Return to conversion at a useful head | [Early meeting](#which-terms-need-evaluation) is separate from the shipped raw recursor guard in `4ff0085`. |
+| K18 | Eliminate intermediate recursive tuples | [Projection before tuple construction](#which-terms-need-evaluation) tests the ordinary and graph evaluators independently. |
+| K19 | Yield inside a long reduction | [Bounded head reduction](#how-soon-should-a-comparison-switch-sides) gives the opposite side a chance, then permits unrestricted retry. The [serial replay experiment](#when-should-a-second-evaluator-yield) applies this principle between checkers. |
+| K20 | Advise selected large mappings | [Translation experiment](#which-bytes-matter) measures backing and page walks and targets Linux's direct mapping path. |
+
+## Can a second core build the input?
+
+Each experimental arm writes into unpublished slots in the native store. The second page
+can read the published prefix and its own earlier rows. A dependency on the
+first page defers completion until the ordered pass. The reader verifies
+the boundary before exposing any new rows. The serial control uses the
+same staging and validation, so subtracting it isolates the helper.
+
+On 1,048,576 independent applications in three blocks, serial staging
+added 27.820 ± 0.002 million instructions. A scoped thread per pair raised
+the total penalty to 89.71 ± 0.12 million. When the second page depended on
+the first, the penalty reached 109.56 ± 0.15 million. Even runs too short
+to dispatch paid 8.457 ± 0.002 million extra instructions.
+
+On Std a persistent helper added 158.29 ± 1.22 million instructions
+relative to production logic at the same optimization level. Its serial
+staging control added 188.87 ± 0.13 million. Optimizing the handoff alone
+would miss a substantial cost in the reader.
+
+A larger split based on the midpoint of the input window cut the extra
+work to 78.01 ± 0.18 million instructions on Std. It added 0.161 ± 0.143 s
+in four pairs. These trials covered consecutive applications. The next
+opportunity is a split that uses boundaries the decoder needs anyway.
+Counting records solely to hand off work costs too much on short runs.
+
+We added a [separate observer](evidence/forty-pages.csv) to the midpoint
+variant. Each row in the right span went into its final slot. If the
+left reader encountered a different record type before the predicted
+boundary, it could keep its own valid prefix but had to discard the
+speculative right span. At an aligned boundary, some right rows still
+needed the ordered pass to finish their child metadata.
+
+| Input | Splits tried | Aligned | Right decoded | Right admitted | Complete before repair and kept |
+|---|---:|---:|---:|---:|---:|
+| Independent fixture | 741 | 741 | 426,373 | 426,373 | 426,373 |
+| Cross-page fixture | 743 | 743 | 426,176 | 426,176 | 30,171 |
+| Std | 3,030 | 122 | 246,487 | 17,115 | 7,886 |
+| Mathlib | 29,748 | 1,693 | 2,207,262 | 514,843 | 334,895 |
+
+These are counts in one diagnostic run per input. Both library checks
+kept their original verdict, work and managed peak. Dividing the last
+column by [all application rows](evidence/signature-pages.csv) gives
+0.10% on Std and 0.37% on Mathlib. Some remaining rows benefited from
+parallel parsing alone. The [earlier mixed-page replay](evidence/signature-pages.csv)
+allowed all expression kinds and assumed known boundaries. A next
+experiment should establish valid boundaries across mixed record types
+and measure that cost before dispatching a helper.
+
+The [generated controls](evidence/forty-controls.csv) include a fully local right page, a cross-page
+dependency, short runs and mixed rows. Forward references, duplicate
+IDs, a malformed overlap and a support boundary returned the same first
+diagnostic under every variant.
+
+## Which bytes matter?
+
+Splitting the first allocation and each spill into two vectors kept charged
+work fixed. Across four pairs the split added 148.30 ± 0.09 million
+instructions on Std and 5.95 ± 0.04 million on Reachability. The Std
+change in peak RSS was +13.5 ± 6.6 MiB. Elapsed time changed by
+−0.13 ± 0.34 seconds. The fraction of user cycles with a load page walk
+active rose by 0.247 ± 0.035 percentage points. These cycles can overlap
+useful work.
+
+Three runs of the optimized control on Std found 1,121 ± 62 MiB of
+anonymous huge pages at the largest sampled resident set. Load page walks
+were active on 0.222 ± 0.011% of user cycles. Linux already used the
+`always` policy. A first allocator probe saw zero eligible calls. The
+[CLI allocator](../../src/large_blocks.rs) maps blocks starting at 2 MiB
+itself. The second trial applies advice to whole 2 MiB-aligned mappings of
+4–32 MiB after mapping or moving them. Advising just the interior can
+split a mapping that the next resize needs to move.
+
+A diagnostic confirmed 124 successful calls to `madvise` on Std. In
+four separate timed pairs, advice changed page-walk activity by
++0.012 ± 0.021 percentage points, instructions by +0.01 ± 0.19 million
+and peak RSS by −8.3 ± 23.1 MiB. This result depends on host policy.
+
+### How much does packing actually save?
+
+The reader packed sealed 65,536-row blocks after validation. An application
+with one child at the preceding slot and one 31-bit operand took 12 bytes
+instead of 16. Each 32 rows needed 8 bytes for offset and rank. Other rows
+remained full width. The checker returned unused whole pages to Linux and
+reconstructed omitted operands on read. Logical storage charges stayed
+fixed. A separate variant used a reverse scan to find proof-local rows.
+The eager control paid for that same scan and immediately unpacked them.
+
+| Std, four pairs versus ordinary rows | Extra instructions (billions) | Elapsed change (s) | Peak RSS change (MiB) |
+|---|---:|---:|---:|
+| All eligible pages | 3.5070 ± 0.0001 | +0.417 ± 0.043 | −18.0 ± 8.4 |
+| Proof-local, unpack immediately | 4.4575 ± 0.0001 | +0.777 ± 0.044 | +2.7 ± 7.6 |
+| Proof-local, unpack at use | 6.0202 ± 0.0002 | +0.840 ± 0.110 | −16.8 ± 3.6 |
+
+The input already reached its initial uncompressed size before packing.
+A useful successor would have to avoid creating the original pages in
+the first place. A payload estimate alone cannot
+predict peak RSS.
+
+### Which bindings does a wide body actually read?
+
+The narrow path already knows its capture mask. On overflow, K14 computed
+the existing exact source plan and used it when all free positions fit in
+one word. A binder consumes bit zero. A candidate can only share a result
+if the binder kind, domain, body, universe instance and **all** referenced
+values agree. A hash match only selects a candidate. Free locals, metadata,
+unrecoverable plans and larger masks retained full environment identity.
+
+On Std, building the mask and discarding the answer added
+232.13 ± 0.17 million instructions and 51.08 MiB of managed capacity.
+Using it saved 1,306.08 ± 0.26 million instructions and 100.63 MiB
+relative to the original O2 build. A regression test changed each distant endpoint separately. Either
+change required a new binder. Changing an unused binding in between
+did not affect identity.
+
+Would a conservative range do? Comparing every position between the
+two extremes added 268.86 ± 0.13 million instructions on Std in three
+blocks. It lost opportunities to reuse a binder that differed only at
+unused positions.
+
+With optimized builds the [standalone Std result](evidence/overflow-std.csv)
+for exact masks was −935.92 ± 0.10 million instructions and
+−0.163 ± 0.153 s. The [four full-suite pairs](evidence/overflow-blocks.csv)
+changed the decision.
+
+| Exact masks vs. original | Paired change |
+|---|---:|
+| Mathlib user instructions (billions) | +1.5559 ± 0.0018 |
+| All 278 user instructions (billions) | −0.2170 ± 0.0025 |
+| Elapsed (s) | +1.37 ± 6.46 |
+| Peak suite RSS (GiB) | −0.050 ± 0.739 |
+
+The [per-export counts](evidence/overflow-exports.csv) show offsets even
+among large libraries. [Managed peaks](evidence/overflow-charges.csv)
+rose on 14 exports, most on con-leche (+361.43 MiB) and Arena Euler
+(+304.42 MiB). Std was the only one with a lower peak. On Mathlib the
+checker charged 176 million fewer work units and executed more
+instructions. Work charges bound checking costs. They are a poor speed
+estimate here.
+
+To isolate the cost of retaining new plans, we ran four blocks on Std and
+con-leche at O2. The existing table stores four words even for plans that
+fit in one. The last two variants below never inserted into that table.
+The last variant could also recover an uncached mask, limiting new visits
+to the length of the binding chain.
+
+| Policy vs. original | Std (million instructions) | con-leche (million instructions) | Managed peak change, Std / con-leche (MiB) |
+|---|---:|---:|---:|
+| Keep exact plans | −1,306.02 ± 0.06 | −841.82 ± 0.11 | −100.63 / +361.43 |
+| Only use existing plans | −21.10 ± 0.17 | +26.37 ± 0.31 | −31.79 / −0.28 |
+| Recover without storing | +731.05 ± 0.11 | +4,792.44 ± 0.32 | −135.25 / −158.17 |
+
+A fourth policy kept **one complete word per direct-mapped slot** in
+the worker's graph. Each 12-byte slot stores its full source ID and mask.
+A collision only evicts a cached result. The recursive calculation still
+propagates all four words, since crossing a binder can shift bit 64 into
+bit 63. The limit on new visits still applies.
+
+| Three O2 blocks vs. original | Std (million instructions) | con-leche (million instructions) | Managed peak change, Std / con-leche (MiB) |
+|---|---:|---:|---:|
+| 4,096 slots, 48 KiB | −1,133.77 ± 0.05 | +564.51 ± 0.28 | −149.76 / −184.44 |
+| 65,536 slots, 768 KiB | −1,396.77 ± 0.11 | −557.29 ± 0.28 | −158.02 / −216.91 |
+
+The larger window improved both pilot cases. The smaller one missed
+enough reuse on con-leche to cost more than the original. These two
+sizes test how much the result depends on retention. They do not identify
+an optimal size.
+
+### Did the first mask policy transfer to Zen 3?
+
+We [checked the unbounded plan variant separately](evidence/overflow-zen3.csv)
+on Windows. Version 3071 is an experimental source tree. We verified the
+archives, native binary receipts and input identities on both sides.
+Both used the original synthetic training mix. The figures are paired
+changes from four balanced blocks on the Ryzen 9 5900X. The cap on
+one proof leaves all 24 logical CPUs available to the suite.
+
+| Policy or input | Elapsed (s) | Instructions (billions) | Peak working set (GiB) |
+|---|---:|---:|---:|
+| Arena, automatic teams | +0.197 ± 0.357 | −0.721 ± 0.773 | −0.032 ± 0.278 |
+| Arena, eight workers per proof | +0.245 ± 0.210 | +0.237 ± 0.506 | +0.055 ± 0.319 |
+| Navier–Stokes, automatic | −0.385 ± 0.190 | +9.201 ± 0.446 | −0.636 ± 0.171 |
+
+On this prototype alone, automatic teams used 4.991 ± 0.217 more CPUs
+on average than capped teams. They finished Arena 2.020 ± 0.441 s sooner,
+with 28.892 ± 0.286 billion more instructions and 2.636 ± 0.356 GiB more
+peak memory. Both the proof and the available parallelism affected the
+trade. The prototype never shipped. The bounded implementation below
+needs its own Windows measurement.
+
+### What survived the full test?
+
+The bounded table uses the low 16 bits to select a slot and the complete
+ID to check it. We reserve 768 KiB per graph on demand. If there is too
+little work or space for that first allocation, use the full environment.
+The new mask walk can explore at most one uncached wide node per position
+in the binding range. A miss can forgo sharing. It cannot certify a partial
+plan.
+
+With the revised PGO training on both sides, [four balanced
+pairs](evidence/localmask-blocks.csv) saved **4.2033 ± 0.0034 billion
+instructions** across all 278 exports. The paired elapsed change was
+−1.71 ± 8.99 s and the peak suite RSS change was +0.307 ± 0.451 GiB.
+[Standalone Std](evidence/localmask-std.csv) changed by −1111.47 ± 0.10
+million instructions. The table below uses the [in-suite counts](evidence/localmask-exports.csv).
+All eight runs matched 162 accepts and 116 rejects.
+
+| Input | Change in million instructions | Change in peak managed MiB |
+|---|---:|---:|
+| Std | −1111.34 ± 0.06 | −158.02 |
+| con-leche | +60.57 ± 0.32 | −216.91 |
+| Mathlib | −1208.74 ± 2.54 | −49.55 |
+| CSLib | −596.16 ± 0.74 | −6.51 |
+| Arena Euler | −624.19 ± 0.17 | −23.96 |
+| Cedar | −455.85 ± 0.19 | −92.08 |
+| Init | −316.25 ± 0.23 | −13.86 |
+| Reachability | +13.77 ± 0.03 | +3.77 |
+| magma-string-n4 | +9.82 ± 0.02 | +2.16 |
+| magma-string-pair-n9 | +9.91 ± 0.03 | +2.19 |
+| grind-ring-5 | +4.49 ± 0.01 | +2.25 |
+
+The [accounting changes](evidence/localmask-charges.csv) repeated exactly.
+Another 32 exports needed 24 more bytes for a vector header. No other
+peaks changed. We kept this version for the aggregate instruction
+saving and the lower capacity on seven libraries. In particular, less
+storage on con-leche came with a small instruction cost in this build.
+These results leave the effect on elapsed time uncertain.
+
+### Can adjacent arguments share a context lookup?
+
+[Sampled instructions and surrounding assembly](evidence/operand209-addresses.csv)
+identify a direct lookup in [Contexts](../../src/check/environment/kernel/dag.rs).
+The code multiplies the capture by the same constant used to choose a
+bucket, selects a 16-byte row, then compares the source and capture together.
+That identifies the lookup. It leaves open whether a caller can avoid it.
+
+We kept the last source ID and its result while reading arguments of one
+call. Adjacent identical arguments in that call have the same environment
+and universe instance. Reusing a completed read preserves the arguments
+in their original positions. The [four O2 pairs](evidence/operand209-screen.csv)
+used the same pre-change source as the other O2 screens.
+
+| Input | Million instructions | Elapsed (s) | Work units | Peak managed MiB |
+|---|---:|---:|---:|---:|
+| Std | +79.644 ± 0.084 | +0.0598 ± 0.2770 | −2,180,468 | −0.12 |
+| Reachability | +1.046 ± 0.019 | +0.0216 ± 0.0416 | −192,187 | −0.05 |
+| args-before-unfold | +0.008 ± 0.001 | −0.0005 ± 0.0005 | +0 | +0.00 |
+| proj-applied-struct-bad | −0.005 ± 0.004 | −0.0497 ± 0.1903 | −35 | +0.00 |
+| proj-applied-struct | +0.007 ± 0.003 | +0.0002 ± 0.0010 | −42 | +0.00 |
+
+Work charges fell on both libraries. Retired instructions rose. The extra
+comparison on every operand cost more than it saved on those inputs.
+We left the loop unchanged.
+
+## Which terms need evaluation?
+
+Two beta variants reused the checked type when the result was exactly the
+bound variable or a flat application whose other operands predated the
+variable. They agreed on 1,758 generated cases, with changes in accounting
+on 74. Neither resolved an instruction saving on the three Arena ladder
+and application tests. On Std they added 18.47 ± 0.09 and 24.84 ± 0.12
+million instructions respectively in three blocks.
+
+For a list of length 128, the tuple shortcut saved 0.326 ± 0.002 million
+instructions in the ordinary checker and 0.756 ± 0.004 million on the
+padded input that activates graph checking. On `magma-list-pair-n21`,
+the ordinary variant reduced charged work by 296,630 units yet added
+26.969 ± 0.006 million instructions. The graph-only variant showed no
+resolved saving on that small unpadded export.
+
+A [separate trace](evidence/forty-tuples.csv) counted saturated four-argument pair constructions.
+The ordinary run went from 129 inserts to two, the graph run from 145 to
+18. Both skipped 127. The recursion itself still ran. Changing the result
+to an incorrect one was rejected in both paths.
+
+Skipping proof positions using a previously matched proposition added
+89.80 ± 0.07 million instructions on Std. Skipping unused arguments after
+propagating domain dependencies backward added 85.29 ± 0.06 million.
+For fully applied heads, distinguishing definite sorts from unknown ones
+saved 3.37 ± 0.12 million and raised managed capacity by 95 KiB.
+An independent test derived the classification when a single inductive
+family entered the environment. On the proof fixture the projection
+shortcut saved 28 ± 6 thousand instructions. The classification must
+leave universe-dependent results unresolved.
+
+With 64 siblings applied to 256 arguments, sharing prefix syntax, the
+incremental hash and the verified prefix type saved 5.340 ± 0.001 million
+instructions. At width 16 the saving was 0.159 ± 0.002 million. On Std
+the same combination added 3.84 ± 0.27 million. The checks include
+a wrong prefix, a wrong last argument and a failure of the dependency
+between them.
+
+One more variant physically shared the prefix. It kept an inline last
+operand and compared every operand when looking up a call, regardless
+of where the call was split. For the width-256 input, enabling the
+second representation while continuing to write flat calls added
+7.89 ± 1.61 thousand instructions. Using it then saved 26.96 ± 2.94
+thousand. On Std, supporting both layouts added 669.83 ± 0.11 **million**
+instructions. Switching on prefix sharing in that same binary changed
+the count by −0.04 ± 0.13 million. Supporting a second format on ordinary
+calls cost much more than the copies it could avoid.
+
+### How soon should a comparison switch sides?
+
+The two projection cases used a 1,024-step fold. One exposed the same
+calculation in two fields. The other compared a selected field with an
+unevaluated peer. The head comparison and the ordinary fallback both
+check the actual terms. The yielded comparison gives control to the
+other side after a local limit. The normal resource budgets still apply.
+
+With two projections, handing the selected fields to conversion saved
+2.718 ± 0.003 million instructions. With one projection, stopping at the
+unforced peer saved 2.706 ± 0.003 million. On an alias, yielding inside
+the reduction added 32 ± 3 thousand instructions at length 64 but saved
+4.612 ± 0.003 million at length 4,096. On Std the three policies added 9.52 ± 0.37, 94.91 ± 0.04 and 72.70 ± 0.11 million
+instructions respectively. The projection and both incorrect variants
+kept their expected verdicts.
+
+### When should a second evaluator yield?
+
+The three expensive rejections in the [compiler experiment](#does-the-training-effect-survive-a-rebuild)
+opened another way to apply K19. After the graph gave up, a second
+positive-only check could spend millions of steps without settling the
+question. A failure of either attempt supplies no evidence of a mismatch.
+
+We ran [four policies](evidence/replay203-controls.csv) once each on five
+short proofs, with tracing enabled. Mode 0 retained both positive
+attempts. Mode 1 bounded the second on all theorems. Mode 2 skipped the
+positive checker. Mode 3 bounded the second after a graph abort. Mode 2
+turned two valid proofs into reduction-path declines. The two other
+variants reproduced the five reference reports apart from accounting and
+build identity. We discarded mode 2.
+
+The optimized experiment narrows mode 3 to a serial monomorphic theorem
+with work headroom. If the graph aborts, the second attempt gets the same
+16,384-step speculation window. If it also aborts without a pending
+quotient retry, the ordinary checker can try the original declaration
+under its existing probe deadline. A completed judgment requires
+successful cleanup. An inconclusive probe with a clean rollback restores
+the full positive attempt in a fresh session, skipping the graph.
+If the retry also fails to prove the theorem, the full witness and
+ordinary checker remain available. All consumed work stays charged. Resource and cleanup errors
+remain terminal.
+
+[Four standalone pairs per input](evidence/replay203-probes.csv) used
+the optimized builds. The two instruction columns show means.
+Times and peak RSS are paired changes. The controls include the
+valid counterparts and the extra literal fallback.
+
+| Input | Before (million instructions) | After (million instructions) | Elapsed (s) | Peak RSS (MiB) |
+|---|---:|---:|---:|---:|
+| proj-applied-struct | 17.319 ± 0.006 | 17.326 ± 0.004 | −0.0012 ± 0.0034 | +0.06 ± 0.20 |
+| proj-applied-struct-bad | 5399.253 ± 0.004 | 22.238 ± 0.005 | −1.1450 ± 0.0978 | −391.87 ± 0.08 |
+| proj-applied-struct-arg-bad | 5391.108 ± 0.002 | 22.503 ± 0.001 | −1.1779 ± 0.1200 | −391.77 ± 0.19 |
+| unfold-before-literal | 16.907 ± 0.001 | 16.913 ± 0.001 | 0.0000 ± 0.0007 | +0.00 ± 0.00 |
+| unfold-before-literal-fallback | 17.420 ± 0.001 | 17.426 ± 0.001 | +0.0000 ± 0.0002 | +0.00 ± 0.00 |
+| unfold-before-literal-bad | 5392.609 ± 0.001 | 17.644 ± 0.004 | −1.1138 ± 0.0231 | −391.58 ± 0.16 |
+
+Across [four full-suite pairs](evidence/replay203-blocks.csv), the three
+rejections changed by −16.1205875 ± 0.0000037 billion instructions combined. The
+[other 275 exports](evidence/replay203-exports.csv) changed by 4088.02 ± 1.39
+million. [Standalone Std](evidence/replay203-std.csv) changed by
++9.34 ± 0.05 million. Mathlib changed by
++69.73 ± 1.40 million and the GF3 matrix product by
++0.058 ± 0.027 million.
+We observed [repeatable accounting changes](evidence/replay203-charges.csv)
+on 18 inputs. The complete suite changed by −12.0326 ± 0.0014
+billion instructions, −0.59 ± 8.02 s elapsed and +0.120 ± 0.397 GiB
+peak RSS. All eight runs matched the same 162 accepts and 116 rejects.
+
+The short window reduced the aggregate count but started too many
+new trials. In [a separate run](evidence/replay207-costs.csv) of the
+18 affected exports under the original policy we counted 115 aborted
+graph attempts. The next positive attempt succeeded 38 times within
+16,384 steps and another 73 times within 1,048,576 steps. One success
+took 4,097,728 steps. The three misses took just over 28 million each.
+These are evaluator steps from an O2 observer, separate from the PMU
+counts. This is a selected set of inputs.
+
+Copying itself can be expensive. We [generated a binary tree](evidence/replay203-depth.csv)
+of proofs of P, combining leaves in pairs until one proof remained.
+Distinct paths through two opaque unary functions supplied the leaves.
+The invalid variant changed the last leaf to a proof of Q. For 32,768
+valid leaves, the short window raised work charges from 11,300,893 to
+20,365,295. The inference deadline is checked **after** copying.
+The copy can exceed it on its own.
+
+### How much time should a replay get?
+
+We used the existing ordinary probe allowance of 1,048,576 work units as
+the next positive evaluator's initial allowance after a graph abort.
+It yields only after crossing that new deadline. A stack or other local
+abort before that point keeps the previous behavior. This gives both
+attempts the same nominal work allowance. It bounds neither elapsed time
+nor the total cost of the copy. The actual work limit stays in force.
+
+We [repeated the tree control](evidence/replay208-depth.csv) and extended
+it to 262,144 leaves. The two observers add logging at the handoff,
+restart and resumed miss. They ran separately from the timing builds.
+Each had the same charges as its release counterpart. The numbers below
+describe the valid trees. All invalid twins were rejected.
+
+| Leaves | Original work | Short window | Longer window | Restart after ordinary trial |
+|---:|---:|---:|---:|---|
+| 512 | 1,281,343 | 1,281,343 | 1,281,343 | No |
+| 2,048 | 1,755,671 | 1,755,671 | 1,755,671 | No |
+| 8,192 | 3,646,486 | 5,925,409 | 3,646,486 | No |
+| 16,384 | 6,176,035 | 10,705,713 | 6,176,035 | No |
+| 32,768 | 11,300,893 | 20,365,295 | 11,300,893 | No |
+| 131,072 | 42,625,679 | — | 42,625,679 | No |
+| 262,144 | 67,757,956 | — | 107,666,561 | Yes |
+
+We used the same control build and fresh [four-pair comparisons](evidence/replay208-blocks.csv).
+The [six standalone controls](evidence/replay208-probes.csv) retained
+their full reports apart from identity and accounting. The [per-export
+counts](evidence/replay208-exports.csv) separate the three rejection
+cases from the remaining 275.
+
+| Longer window vs. original | Paired change |
+|---|---:|
+| Three rejections in the suite (billion instructions) | −15.5460198 ± 0.0000061 |
+| Other 275 exports (million instructions) | +229.74 ± 3.62 |
+| [Standalone Std](evidence/replay208-std.csv) (million instructions) | +10.62 ± 0.08 |
+| Mathlib (million instructions) | +78.50 ± 3.15 |
+| GF3 (million instructions) | −0.223 ± 0.516 |
+| Beta ladder (million instructions) | +30.096 ± 0.002 |
+| All 278 (billion instructions) | −15.3163 ± 0.0036 |
+| Elapsed (s) | −1.62 ± 4.32 |
+| Peak suite RSS (GiB) | −0.022 ± 0.383 |
+
+[Work or managed capacity](evidence/replay208-charges.csv) changed on
+12 exports. All eight runs agreed on every verdict, including
+116 rejections.
+
+### What if the checker is still making progress?
+
+A larger tree exposed the same cost even with a longer window. At 262,144 leaves, the
+ordinary trial and subsequent restart added 39,908,605 charged units
+on the valid proof. The wrong last argument added 39,397,825 relative
+to its own baseline. In both cases the trial copied the whole tree
+before the first inference checkpoint.
+
+We reused the kernel's progress review. On a graph abort in an eligible
+serial theorem, schedule the first review one ordinary probe allowance
+later. Count completed inferences only at a review. New checked entries
+earn a longer window. Without progress the ordinary probe gets its turn.
+A missed probe must retire successfully before starting a fresh session.
+The existing mandatory caps and terminal errors still apply. This
+changes scheduling and charges. It cannot decide equality.
+
+The [pilot at `-O2`](evidence/progress210-pilot.csv), [optimized checker and
+separate diagnostic](evidence/progress210-controls.csv) agreed on outcomes
+and accounting for all 18 selected exports and 14 generated trees. Neither
+of the largest trees needed a restart. Each paid for a scan of 458,752
+slots, adding 0.68% work on the valid case and 0.35% on the invalid case.
+The smaller trees retained their original charges. A large input with
+little inference progress can still trigger a copy that exceeds the
+nominal allowance.
+
+[Isolated rechecks](evidence/replay210-probes.csv) used fresh processes.
+The three negative inputs are the two invalid applied projections and
+`unfold-before-literal-bad`. For the full run we used [four fresh
+pairs](evidence/replay210-blocks.csv) with the same control as in both
+fixed-window experiments. Each of the eight runs agreed on 162 accepts
+and 116 rejections.
+
+| Progress review vs. original | Paired change |
+|---|---:|
+| Three rejections in the suite (billion instructions) | −14.9385117 ± 0.0000067 |
+| [Other 275 exports](evidence/replay210-exports.csv) (million instructions) | +187.13 ± 2.82 |
+| [Standalone Std](evidence/replay210-std.csv) (million instructions) | +9.62 ± 0.15 |
+| Mathlib (million instructions) | +83.10 ± 1.83 |
+| Beta ladder (million instructions) | +0.111 ± 0.003 |
+| GF3 (million instructions) | +0.214 ± 0.461 |
+| All 278 (billion instructions) | −14.7514 ± 0.0028 |
+| Elapsed (s) | −1.62 ± 3.78 |
+| Peak suite RSS (GiB) | −0.094 ± 0.260 |
+
+[Work or capacity changed](evidence/replay210-charges.csv) on 4
+exports. The large reductions in instructions are confined to rejections.
+The experiment gives little reason to expect a similar gain on large
+valid libraries.
+
+The same three rejections reduced their managed peaks by 296.75 MiB
+each. The only other accounting change was 7,182 extra work units on
+the beta ladder, with unchanged capacity. The table below compares the
+six isolated checks with the same control as the first replay test.
+The two instruction columns give means. Time and peak RSS use paired
+changes. Each row uses four pairs.
+
+| Input | Before (million instructions) | After (million instructions) | Elapsed (s) | Peak RSS (MiB) |
+|---|---:|---:|---:|---:|
+| proj-applied-struct | 17.318 ± 0.004 | 17.323 ± 0.000 | −0.0011 ± 0.0038 | +0.06 ± 0.20 |
+| proj-applied-struct-bad | 5399.254 ± 0.004 | 416.222 ± 0.004 | −0.9799 ± 0.0210 | −365.56 ± 0.12 |
+| proj-applied-struct-arg-bad | 5391.107 ± 0.002 | 416.709 ± 0.006 | −1.0665 ± 0.1978 | −365.53 ± 0.11 |
+| unfold-before-literal | 16.908 ± 0.001 | 16.913 ± 0.001 | 0.0000 ± 0.0004 | +0.00 ± 0.00 |
+| unfold-before-literal-fallback | 17.420 ± 0.001 | 17.426 ± 0.001 | +0.0000 ± 0.0003 | +0.00 ± 0.00 |
+| unfold-before-literal-bad | 5392.609 ± 0.001 | 411.532 ± 0.001 | −1.0501 ± 0.0525 | −365.49 ± 0.26 |
+
+## What survives a reset?
+
+The [earlier diagnostic](evidence/signature-recurrence.csv) found only five
+cross-graph recurrences of identical closed source and result pairs with a
+previous cost of at least 1,024 steps on Mathlib. It misses generated
+values without a source witness. The new experiments therefore test two
+different ways to retain results. One keeps graph-local IDs valid by
+carrying their owning store forward. The other rebuilds a result from
+committed names in a fresh graph.
+
+With two Std workers, keeping structural identities and discarding just
+the source lookup index cost 50.87 ± 0.18 million extra instructions
+and 72.7 ± 13.1 MiB more peak RSS. Rebuilding a smaller index with
+entries for computed results or programs cost 64.88 ± 0.32 million and
+72.0 ± 2.0 MiB. Both increased charged work. Retaining more graph state
+can lose the lookups that made reuse cheap.
+
+At the 512 MiB graph retention threshold the guard against growing the
+lookup table changed neither work nor capacity on Std. With the default
+20 MiB threshold the same guard reduced peak managed capacity by 0.94 MiB
+and added 228.16 ± 0.64 million instructions. The decision only suppressed
+growth if the next replacement would exceed the threshold. Smaller tables
+can increase reconstruction enough to outweigh the allocation avoided.
+
+A worker-local table recorded closed constant reductions of at least
+64 steps after the same source and destination appeared in two committed
+declarations. It resolved both names under the current frontier before
+reuse. With a forced reset after each declaration, projection through
+64 aliases saved 10.548 ± 0.001 million instructions. With 256 aliases
+it saved 39.374 ± 0.002 million. On Std with normal retention the table
+added 2.34 ± 0.05 million.
+
+## What can run concurrently?
+
+Three 3SUM blocks compared two-lane assignments with the original family
+planner. One suffix exchange changed elapsed time by −1.90 ± 4.73 s,
+instructions by +327.95 ± 0.67 million and peak RSS by +168 ± 162 MiB.
+Geometric subdivision changed them by −0.62 ± 7.37 s, +441.83 ± 0.53 million
+and +224 ± 84 MiB. The elapsed intervals include both directions.
+
+The [3SUM worker trace](evidence/forty-workers.csv) shows why a smaller
+last batch did little. In one recording per variant, the fourth worker
+used 6.63 CPU-seconds before the exchange and 6.58 afterward. No other
+worker reached 4.73 in either recording. Trace timings locate the tail.
+The paired runs above estimate the effect.
+
+### When do scheduling and recovery change the outcome?
+
+The [forced cases](evidence/forty-repairs.csv) use one native O3 test
+binary. Each process checks the same input multiple times. The table
+gives **per-process** paired changes. There were three rotating blocks
+for the cut experiments, four balanced pairs elsewhere. RSS includes
+the test harness. Each arm verified the selected route.
+
+| Change | Checks per process | Instructions (millions) | Elapsed (ms) | Peak RSS (MiB) |
+|---|---:|---:|---:|---:|
+| Wait for the producers of each ticket | 64 | +0.05 ± 0.15 | −2.8 ± 4.7 | 0 |
+| Detect overlap without using it | 32 | +70.52 ± 0.01 | +10.5 ± 2.3 | 0 |
+| Detect overlap and co-locate two cuts | 32 | −4.46 ± 0.01 | +4.5 ± 2.3 | 0 |
+| Co-location rule on disjoint input | 32 | −0.003 ± 0.013 | −0.1 ± 6.7 | 0 |
+| Repair two misses in private graphs | 16 | −145.69 ± 0.01 | −16.9 ± 6.2 | +3.35 ± 0.46 |
+| Divide initial storage by planned work | 16 | −81.83 ± 0.01 | −70.7 ± 2.2 | −6.44 ± 0.14 |
+| Admit repairs by their prior peaks | 16 | −145.69 ± 0.01 | −13.5 ± 11.5 | +3.73 ± 0.38 |
+| Resume after a failed miss-list append | 16 | −761.49 ± 0.01 | −99.5 ± 23.6 | +0.01 ± 0.27 |
+| Resume after a failed frontier extension | 16 | −730.17 ± 0.01 | −85.0 ± 6.1 | −2.17 ± 0.30 |
+
+The three-lane checkpoint test forced early reviews. It changed the
+expected number of wait calls per process from 1,536 to 512. A wait
+can find its producer ready. The reduction in calls did not establish a
+time saving. Final joins and error wakeups still apply.
+
+In the overlap case, 2,047 of the smaller cut's 2,048 rows occurred in
+the larger one. Co-location cut CPU time by 39.1 ± 6.5 ms but lengthened
+the critical path. The disjoint case still had two cuts. Only one visited the observed
+subterm. The first pass found no sign of sharing and skipped both
+extra traversals.
+
+The repair fixture used two differently sized declarations. A 1,773,782-byte
+pool split evenly sent the larger job through a retry. Weighting by 2,181
+and 8,225 units avoided that retry at the same cap. For cold repairs
+the prior peaks came from a previous check of the very same input.
+This tests admission given accurate estimates. Estimates can be wrong,
+so each attempt retained its hard limit. A separate control fit either
+job alone and refused the pair. The two repair rows overlap and must
+not be added.
+
+### Did parallel execution itself help?
+
+A [second executable](evidence/forty-repair-control.csv) separated the
+change in evaluator state from the change in scheduling. Each of the three
+cold variants used exactly 1,827,098 charged units and 2,445,350 managed
+bytes per check. Each timed process made 16 checks, in four balanced blocks.
+
+| Treatment vs. control | Instructions (millions) | Elapsed (ms) | Peak RSS (MiB) |
+|---|---:|---:|---:|
+| B − A · Cold serial vs. ordinary replay | −146.795 ± 0.002 | −24.71 ± 18.29 | −1.19 ± 0.19 |
+| D − C · Overlap vs. immediately join the same helper | +0.012 ± 0.002 | −14.19 ± 4.08 | +2.87 ± 0.18 |
+| D − B · Overlap vs. cold serial with no helper | +1.101 ± 0.005 | +1.93 ± 5.29 | +4.87 ± 0.11 |
+
+A fresh evaluator saved instructions even without the helper. Overlap
+helped when both arms already paid for a thread. Relative to running both
+cold checks inline, the extra thread increased memory and the timing
+interval included zero. Larger independent repairs could reverse that
+trade. Compare against serial private evaluators on the same proof first.
+
+### What can be recovered?
+
+Recovery kept a snapshot and the first unfinished lane position. It
+visited missing work in reverse order and required an empty outstanding
+set before success. A wrong first or second proof still produced the
+serial error. This applies only at the two tested worker allocations.
+There is no evidence here that either caused the Fermat decline or that
+these timings generalize to GRH.
+
+## How much does training matter?
+
+A Proofiler recording of the optimized control contained 50,487 CPU
+samples with an identifiable Kefir symbol. For each symbol, we asked
+whether a training run ever reached it. We weighted the answer by the
+symbol's share of the Arena samples. This can locate missing functions.
+It does not measure branch coverage or the profile's usefulness to LLVM.
+
+Each candidate trained on synthetic inputs alone. The extra declarations
+chained 2–16 local functions, alternating between two universes. At each
+step one spelling applied the function through a polymorphic definition.
+The other spelled it directly or used a lambda. A predicate on the result
+made the checker compare the spellings. About one in three new declarations was
+an axiom exercising signature formation. All versions kept the same
+invalid-file control and checked the expected training exits.
+
+| Training arm | Original rounds | New declarations after the helper | Valid input bytes | Arena samples covered |
+|---|---:|---:|---:|---:|
+| A | 2,048 | 0 | 20,661,761 | 70.0 ± 1.9% |
+| B | 1,536 | 2,048 | 21,790,469 | 78.8 ± 1.0% |
+| C | 512 | 6,144 | 20,409,798 | 82.1 ± 4.0% |
+
+The [training profiles](evidence/forty-sampling.csv) come from the same
+uninstrumented control, once serially and once with automatic workers,
+in three rotating blocks. For each block we calculated expected coverage
+at a common sample count of 2,097. For a symbol observed `k` times in `n`
+samples, the chance of missing it is `choose(n−k, 2097) / choose(n, 2097)`.
+Intervals describe repeated training profiles conditional on one Arena
+recording. Actual training included both files under both worker policies.
+
+| Paired change from A | Std (million instructions) | Mathlib (billion) | All 278 (billion) | Elapsed (s) | Peak RSS (GiB) |
+|---|---:|---:|---:|---:|---:|
+| B | −190.55 ± 0.16 | −3.6416 ± 0.0050 | −6.8728 ± 0.0052 | −0.29 ± 14.47 | −0.046 ± 1.230 |
+| C | −114.62 ± 0.12 | −1.2234 ± 0.0034 | −3.6001 ± 0.0026 | −0.50 ± 5.55 | +0.075 ± 0.214 |
+
+The [three rotating blocks](evidence/gaptraining-blocks.csv) used three
+optimized images and identical Rust source. The [standalone Std runs](evidence/gaptraining-std.csv)
+and [per-export totals](evidence/gaptraining-exports.csv) are separate.
+B reduced the mean instruction count on 270 exports. Coverage alone
+would have suggested C. Both mixes changed training length and code
+layout too, so overlap cannot explain the gain on its own.
+
+### Does the training effect survive a rebuild?
+
+We simplified the generator, verified identical training bytes, then
+trained both configurations again. The control reproduced the same
+executable. The new image changed. All four [balanced pairs](evidence/retrained-blocks.csv)
+favored the new image by instruction count. On average it executed
+fewer instructions on 269 of 278 exports. All eight runs agreed on 162
+accepts and 116 rejects. Every export had identical work charges and
+peak managed bytes across builds.
+
+| Confirmation | Paired change |
+|---|---:|
+| [Standalone Std](evidence/retrained-std.csv), million instructions | −190.64 ± 0.19 |
+| [Mathlib](evidence/retrained-exports.csv), billion instructions | −3.6405 ± 0.0017 |
+| CSLib, billion instructions | −1.2018 ± 0.0005 |
+| Arena Euler, billion instructions | −0.5205 ± 0.0002 |
+| Cedar, million instructions | −448.29 ± 0.28 |
+| Reachability, million instructions | −102.72 ± 0.06 |
+| All 278, billion instructions | −6.8720 ± 0.0021 |
+| Elapsed (s) | +1.94 ± 4.68 |
+| Peak suite RSS (GiB) | −0.236 ± 0.337 |
+
+The intervals describe repeated checks within each pair of builds.
+They exclude variation across compiler versions, CPUs and independently
+trained binaries. We kept the smaller change to training. It leaves
+the checker, its resource rules and the invalid training input unchanged.
+
+The gains were uneven. The two negative applied projections and
+`unfold-before-literal-bad` together cost **139.69 ± 0.01 million more**
+instructions against a control mean of 16.043 billion. The positive
+projection changed by −0.297 ± 0.003
+million and the GF3 matrix check by −1.952 ± 0.503
+million. These cases are included in the suite totals. See [the replay
+experiment](#when-should-a-second-evaluator-yield) for the follow-up.
+
+## How to read the evidence
+
+We used the [parallel experiment process](PERFORMANCE-DISCOVERY.md) to
+separate independent implementation trials from the measurements that
+needed exclusive use of the counters.
+
+The full Intel comparisons use the pinned 278-export suite on eight logical
+CPUs. Each process checks its original bytes. There are no prepared
+library summaries or cached verdicts. GRH and the large Navier–Stokes proof run only on
+Windows. The 3SUM input came from the same Zen 3 corpus. It runs here
+as a separate test outside Arena.
+
+The [997 pilot measurements across 33 studies](evidence/forty-pilots.csv)
+identify the source, executable, input, order, verdict, charged work, managed peak, wall time, CPU time,
+resident peak and user PMU measurements. The `version` column names the
+change. A is the reference within one study and case. Read `order` left to
+right within each block. Subtract A from the other arms **within a block**.
+The interval is the sample mean plus or minus the two-sided Student
+critical value times the standard error of the paired differences.
+We did not adjust pilot intervals for multiple comparisons. A small effect selected from many
+screens needs independent confirmation.
+
+The new pilot binaries used native Rust O2, 16 codegen units, no LTO, short graph
+hashes and the large graph cache unless noted. The paging baseline marked
+`release` used O3, fat LTO and synthetic PGO. Every pilot used the same
+tuned mimalloc at run time. Trials with one executable varied a setup
+switch. Comparing different executables can also include code layout.
+Blank sampled memory columns mean the probe was off or the process ended
+before a sample. Load walk activity divides `dtlb_load_misses.walk_active:u`
+by `cycles:u`. The `peak_kib` of one process and the sum of concurrent
+resident samples on the suite answer different questions.
+
+In the [control data](evidence/forty-controls.csv), the report digest
+excludes build, specification, resource profile and accounting. For
+example, the parser cases that exit 3 must agree on the input error,
+including its location.
+
+In the repair data, the nine event counts are successful initial jobs,
+recorded misses, append refusals, frontier refusals, reverse visits,
+successful cold checks, whole-file retries, worker storage refusals and
+visits to original declaration verification. The detail vector records
+two weights, two lane limits, two observed peaks, two cold peaks, the
+requested pool and two prior estimates. Fixture-specific caps are
+experimental controls. They are unsuitable as production constants.
+
+To reproduce a paired change from the tables, run this in the repository
+root. This selects the four structural layout pairs on Std. Change the
+study, case and arm to inspect another trial.
+
+```sh
+PYTHONPATH=scripts/bench python3 -B - <<'PY'
+from collections import defaultdict
+import csv
+from variation import sample
+
+pairs = defaultdict(dict)
+with open("scripts/bench/evidence/forty-pilots.csv") as f:
+    for row in csv.DictReader(f):
+        if (row["study"], row["case"]) == ("K15-columns", "std"):
+            pairs[row["block"]][row["arm"]] = int(row["user_instructions"])
+assert len(pairs) == 4
+print(sample([(p["B"] - p["A"]) / 1e6 for p in pairs.values()]))
+PY
+```

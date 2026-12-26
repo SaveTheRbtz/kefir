@@ -14,6 +14,8 @@ fields. A different memory limit requires its own matching reference.
 
 For choosing experiments, interpreting profiles and deciding whether a change
 improves a fresh full check, see the [performance engineering guide](PERFORMANCE.md).
+The [review of 40 proposals](PERFORMANCE-EXPERIMENTS.md) links each reader,
+evaluator and scheduling change to its measurements and remaining questions.
 The [temporary expression study](PERFORMANCE-REGIONS.md) shows how to test
 reclamation on inputs that reach the collector and on the full suite.
 The [evaluation cache study](PERFORMANCE-MEMO.md) tests which lookups and
