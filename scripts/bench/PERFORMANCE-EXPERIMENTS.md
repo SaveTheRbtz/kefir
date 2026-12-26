@@ -24,11 +24,14 @@ The other avoids allocating worklists when binding cannot change an
 expression. [Tracking their consumers](#where-can-an-application-disappear)
 led to a simpler fingerprint for application lookups. We then
 [reused the formal parameters](#when-is-it-cheaper-to-keep-the-application)
-when resolving a constant. The table below classifies the original proposals.
+when resolving a constant. A [mixed-record experiment](#can-a-helper-prepare-the-next-page)
+then covered nearly all application rows. The improvement came from
+simplifying the stored row. The table below classifies the original proposals.
 
 The most important unresolved question for the ten-second target is
-how to remove work from large libraries. On Mathlib, the [parallel reader](#can-a-second-core-build-the-input)
+how to remove work from large libraries. On Mathlib, the [first parallel reader](#can-a-second-core-build-the-input)
 completed and kept just 0.37% of application rows on the helper thread.
+The newer parser found 99.91% but left metadata to the checker.
 The [repair controls](#did-parallel-execution-itself-help) found that cold
 serial checks already captured the instruction gain.
 
@@ -112,6 +115,196 @@ their savings would double-count work.
 | K18 | Eliminate intermediate recursive tuples | [Projection before tuple construction](#which-terms-need-evaluation) tests the ordinary and graph evaluators independently. |
 | K19 | Yield inside a long reduction | [Bounded head reduction](#how-soon-should-a-comparison-switch-sides) gives the opposite side a chance, then permits unrestricted retry. The [serial replay experiment](#when-should-a-second-evaluator-yield) applies this principle between checkers. |
 | K20 | Advise selected large mappings | [Translation experiment](#which-bytes-matter) measures backing and page walks and targets Linux's direct mapping path. |
+
+## Can a helper prepare the next page?
+
+On Std, reorganizing the header reduced instruction count. Both
+ways of staging input increased it. The [pilot comparisons](evidence/pages242-pairs.csv)
+start at `4fd0fde` on Intel. They use native O2 with 16 codegen units
+and no LTO. The [image list](evidence/pages242-images.csv) identifies
+each binary. Only the rows marked `release` use independent synthetic PGO and fat LTO.
+[Separate contrasts](evidence/pages242-contrasts.csv) subtract treatments
+within the same blocks.
+
+The [earlier split](#can-a-second-core-build-the-input) rarely guessed a
+boundary it could keep. We borrowed the idea of scanning the next batch
+while consuming the current one from [simdjson](https://raw.githubusercontent.com/simdjson/simdjson/master/doc/iterate_many.md#threads).
+The checker reads into two alternating 64 KiB buffers. The scanner finds
+groups of consecutive application IDs and records their operands.
+Only the checker knows whether a group starts at the next expected ID.
+It validates the span, computes child metadata and publishes rows. The
+first line of each page and all unrecognized records use ordinary
+admission.
+
+### Where did the extra work occur?
+
+Each row uses three rotations of the same Std export. The table shows
+extra instructions in millions, with 95% paired intervals. The last
+column isolates the cost of moving the scan to a helper.
+
+| Scan | On checker vs control | On helper vs control | Helper vs checker |
+|---|---:|---:|---:|
+| Try each new line (3500, 3501, 3502) | +1,234.07 ± 0.34 | +1,242.57 ± 0.63 | +8.50 ± 0.63 |
+| Filter candidates with AVX2 (3523, 3503, 3504) | +1,004.70 ± 0.22 | +1,013.02 ± 0.04 | +8.32 ± 0.18 |
+
+The AVX2 filter looks for a newline and a `p` five bytes later.
+It calls the full parser on a candidate. The second control includes
+the same inlining hints. Changing those hints alone saved 209.27 ± 0.17
+million instructions on Std in four O2 blocks. Neither release image
+had a separate `app_line` symbol. We left the hints out of the release.
+
+On 2,048 groups of 128 **constant** records, the threaded scan added
+41.394 ± 0.001 million instructions against its control. With the
+filter this fell to 13.413 ± 0.002 million against its own control.
+These streams contain no groups to publish. On **mixed** records the
+filtered helper saved 2.44 ± 0.99 ms elapsed over serial staging in
+six blocks. On Std the corresponding difference was −14 ± 206 ms.
+Against the matching O2 control it was +97 ± 194 ms on Std. The
+extra instructions are clear even when the elapsed effect is uncertain.
+
+**Did the ordered checker consume what the parser produced?** A
+[separate counting build](evidence/pages242-observer.csv) of the
+filtered helper counted the rows published from complete groups.
+Each application in the [input totals](evidence/signature-pages.csv)
+counts once. The two buffers accumulated private counts through
+ownership transfers. These counters were absent from the timing runs.
+
+| Export | Applications | Published from groups |
+|---|---:|---:|
+| Std | 8,090,565 | 8,083,033 |
+| Cedar | 11,659,666 | 11,649,128 |
+| Arena Euler | 24,616,109 | 24,590,398 |
+| CSLib | 33,833,919 | 33,803,610 |
+| Mathlib | 91,561,354 | 91,476,328 |
+
+The checker reused parsed operands for 99.90–99.91% of application
+rows on each input. The earlier 0.37% Mathlib figure required a helper
+to finish the entire expression including metadata. These count
+different work. All five new runs accepted, added exactly 65,541 work
+units over the reference and kept the same managed peak. The timed
+and counting pilots also produced the same Std report after excluding
+build and specification identity. Coverage is high enough to stop
+optimizing boundary predictions for this design. Revisit the cost of
+storing and consuming the groups first.
+
+**What overlapped?** A scheduling trace initially counted the parser
+as a ninth proof worker, placing the first proof at 0.004 s. We [fixed
+the role assignment](https://github.com/SaveTheRbtz/kefir-proofiler/commit/a30e3ec)
+and replayed the same 52,481 intervals. The first proof worker actually
+ran at 3.782 s. The [overlap calculation](evidence/pages242-trace.csv), now
+[built into Proofiler](https://github.com/SaveTheRbtz/kefir-proofiler/commit/71fc140),
+intersects the helper's scheduled intervals with the checker's state
+until that first worker starts.
+
+| Std capture | Parser on CPU (ms) | Together on different cores | Together on SMT siblings | Checker ready | Checker waiting |
+|---|---:|---:|---:|---:|---:|
+| Original scan | 545 | 181 | 56 | 236 | 73 |
+| Repeat | 399 | 312 | 61 | 3 | 23 |
+| Filtered scan | 259 | 109 | 126 | 11 | 12 |
+
+Each line describes one capture. The repeat shows how much the overlap
+can change without changing the program. A wait interval alone gives
+no evidence of which lock, file or queue caused the wait.
+
+Both scanners matched the control's final diagnostics on [147 cases](evidence/pages242-checks.csv)
+including cuts inside a record, both line endings, malformed references
+and depth limits. Each added 65,541 work units on 46 accepted parallel
+inputs and 160 KiB of peak managed capacity on 45 of them. The file
+runner can replay a failed attempt serially. Matching final diagnostics
+cannot establish where the speculative attempt first stopped. We kept
+the existing decoder.
+
+### Which part of the row can the reader use directly?
+
+The checker needs two facts before admitting a short application.
+Can each child contribute to a neutral term, and does either child
+need the checked range path? The [stored header](../../src/syntax/expressions.rs)
+now has the entire first key in bits 0–8. Depth occupies bits 15–31.
+Taking the unsigned maximum and shifting once yields the larger encoded
+depth. Lower fields can only break ties. Encoded depth selects the path.
+The range path still decodes both logical depths before comparing them.
+
+Forwarding the most recent row to the next application (3521) cost
+62.64 ± 0.12 million extra instructions on Std. Changing the wide path
+(3522) saved 20.97 ± 0.10 million. Comparing packed depths in the old
+layout (3520) saved 16.17 ± 0.10 million in the same four blocks as a
+direct header builder (3524), which saved 112.54 ± 0.22 million.
+For release we retained one existing builder and changed the encoding
+and maximum operation (3530).
+
+To separate fixed process costs, we generated 20,000 and 200,000 rows
+starting with the same 100 bound variables. We subtracted the small
+run from the large one in each image, then divided the difference
+between images by 180,000. Each [slope](evidence/headers243-rows.csv)
+includes the extra input bytes, parsing, admission and exit work.
+
+| Additional input | Release instructions per added application, change |
+|---|---:|
+| Previous row as function | −7.992 ± 0.017 |
+| Two interleaved chains | −7.990 ± 0.009 |
+| Previous row as argument | −7.992 ± 0.008 |
+| One wide seed among the first 100 rows | −12.000 ± 0.013 |
+| All seeds wide | −11.972 ± 0.014 |
+
+The constant-only control saved 1.818 ± 0.001 million instructions
+across four release pairs. Its gain rules out attributing the entire
+[full-suite change](PERFORMANCE-TARGET.md) to application depth or table
+lookups. Other consumers also read the header, and code generation
+can change across trained builds.
+
+**Did the processor retire less work?** An initial five-event panel
+covered only 50% of instructions and 63% of the front-end event.
+We discarded it. Four [smaller panels](evidence/headers243-events.csv)
+each recorded user instructions, cycles, retirement slots and one
+other event. All 192 observations had 100% PMU coverage. Each panel
+used four paired blocks per input.
+
+In the front-end panel the narrow chain retired 8.00 ± 0.06 fewer
+slots per extra application and the wide chain retired 13.00 ± 0.10
+fewer. Across the four panels the mean savings ranged from 7.99 to
+8.17 and 12.95 to 13.01 slots respectively. The count of undelivered
+front-end slots moved in
+opposite directions, −3.10 ± 1.64 on the narrow chain and +13.67 ± 4.51 on the
+wide one. Wide-chain cycles changed by −5.77 ± 8.28 in this panel.
+These are task-local events on a busy SMT machine. They do not
+establish a change in system-wide stall fractions.
+
+### Can we recognize an old application before constructing it?
+
+An [independent observer](evidence/pages242-producers.csv) remembered
+the previous short flat call returning each graph ID. Each call carried
+its own syntax, binding context, universe instance and original or
+template provenance. The counts [reconcile](evidence/pages242-census.csv)
+with the [earlier observer](evidence/force240-calls.csv) on both libraries.
+We counted occurrences on single diagnostic runs. These are selected,
+disjoint subsets of all repeats.
+
+| Previous result | Std calls | CSLib calls |
+|---|---:|---:|
+| All repeats | 3,728,941 | 27,164,824 |
+| Same syntax and instance, different context key but equal required slots | 260,656 | 861,431 |
+| Different syntax, changed operands all bare variables | 1,027,729 | 5,543,389 |
+| Both head and operands changed with at least one non-variable change | 419,941 | 9,215,029 |
+
+A two-binding key (3510) covered only 45,092 of the equal-slot repeats
+on Std. It added 496.66 ± 0.28 million instructions there. It also
+failed the interrupted-descent test. Two early reads exhausted the
+work allowance before the checker could mark the bucket that forces
+an exact retry. We discarded this version.
+
+Two further experiments kept that protection intact. Looking up an
+ordered argument vector by resolved head and arity after resolving
+operands (3512) added 783.86 ± 0.11 million instructions on Std.
+Testing that vector against syntax before construction (3513) added
+another 3,446.66 ± 0.21 million in the same three blocks.
+
+The early test saved 1.101 ± 0.005 million on shifted binders, cost
+2.011 ± 0.004 million when a real operand changed and cost 2.496 ±
+0.001 million when two paths converged. Even a 16-argument control
+that bypassed both mechanisms saved 4.3 ± 0.7 ms of CPU time between
+those binaries. That change is close to the apparent savings on all
+three short controls. It would be unsafe to credit the timing result
+to reuse. We kept the original application constructor.
 
 ## When is it cheaper to keep the application?
 

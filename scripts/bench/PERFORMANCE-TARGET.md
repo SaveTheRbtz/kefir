@@ -1,5 +1,130 @@
 # What would get Intel Arena under ten seconds?
 
+**The expression layout in `014911a` saves 4.7545 ± 0.0022 billion
+user instructions** per fresh run of 278 exports (0.52206 ± 0.00025%).
+A second series reproduced the instruction saving. Neither series
+resolves a change in elapsed time or memory. The ten-second goal
+remains open.
+
+| [Four blocks](evidence/headers243-blocks.csv) | A · `4fd0fde` | B · `014911a` | Paired change |
+|---|---:|---:|---:|
+| User instructions (billions) | 910.7171 ± 0.0023 | 905.9626 ± 0.0012 | −4.7545 ± 0.0022 |
+| Elapsed (s) | 87.38 ± 37.66 | 100.02 ± 47.64 | +12.64 ± 71.37 |
+| Child CPU (s) | 544.79 ± 27.97 | 553.25 ± 30.96 | +8.47 ± 46.19 |
+| User cycles (billions) | 1117.09 ± 53.14 | 1126.71 ± 37.65 | +9.62 ± 71.24 |
+| Peak RSS (GiB) | 5.657 ± 0.393 | 5.798 ± 0.282 | +0.141 ± 0.505 |
+| Median RSS (GiB) | 3.816 ± 0.290 | 3.742 ± 0.117 | −0.074 ± 0.301 |
+
+A 16-byte row still holds the first two operands. A separate array
+keeps third operands that do not fit in the header.
+[Moving the escape bit](PERFORMANCE-EXPERIMENTS.md#which-part-of-the-row-can-the-reader-use-directly)
+puts the complete operand lookup key in the low nine bits. The high
+17 bits hold encoded depth. The reader skips two rotations and
+compares the headers before extracting the larger depth.
+
+We used eight logical CPUs, automatic proof teams, three foreground and
+five background file slots, tuned mimalloc, native O3, fat LTO and
+independent synthetic PGO. A reuses the image from `0602a90`, which has
+identical build inputs to `4fd0fde`. No Arena export was used for training.
+Each block ran AB or BA in the sequence AB, BA, BA, AB. The
+intervals are two-sided 95% Student half-widths for these fixed images.
+All eight runs matched 162 accepts, 116 rejects, [charged work and peak
+managed capacity](evidence/headers243-ledger.csv) at 100% counter coverage.
+
+### Did the result hold in reverse order?
+
+We reversed the order in each block (BA, AB, AB, BA) and kept all
+eight fresh runs of the same binaries. The instruction saving was
+**0.52203 ± 0.00017%**. [All 278 exports](evidence/headers244-exports.csv)
+matched the first series on verdict, charged work and peak managed
+capacity. Counter coverage was 100%.
+
+| [Confirmation](evidence/headers244-blocks.csv) | A · `4fd0fde` | B · `014911a` | Paired change |
+|---|---:|---:|---:|
+| User instructions (billions) | 910.7166 ± 0.0005 | 905.9624 ± 0.0016 | −4.7542 ± 0.0016 |
+| Elapsed (s) | 84.76 ± 10.56 | 87.14 ± 17.70 | +2.38 ± 7.44 |
+| Child CPU (s) | 548.52 ± 19.95 | 548.45 ± 19.41 | −0.07 ± 8.18 |
+| User cycles (billions) | 1122.37 ± 19.41 | 1122.29 ± 34.59 | −0.08 ± 22.16 |
+| Peak RSS (GiB) | 5.865 ± 0.219 | 5.910 ± 0.336 | +0.045 ± 0.541 |
+| Median RSS (GiB) | 3.712 ± 0.079 | 3.749 ± 0.108 | +0.037 ± 0.149 |
+
+The new image finished sooner in two pairs and later in two. Mathlib
+finished last in all eight runs. Other host activity ranged from 35
+to 221 CPU-seconds. Gaps of 1.364 and 0.777 seconds in the last two
+candidate runs could hide short RSS peaks. Both series measure
+variation across runs of these fixed binaries. Training fresh builds
+could add further variation.
+
+### Which exports benefited in the first series?
+
+[Standalone Std](evidence/headers243-std.csv) saved 168.06 ± 0.10 million
+instructions in four more pairs. Across the [suite](evidence/headers243-exports.csv),
+243 exports used fewer instructions on average and 196 did so in every
+pair. Mathlib, CSLib, Arena Euler, con-leche, Cedar, Std, Init and
+Reachability saved 4.5948 ± 0.0023 billion together. The other 270 saved
+159.66 ± 0.11 million. The two invalid
+`proj-applied-struct` variants saved 0.821 ± 0.004 and 0.819 ± 0.003
+million. The largest mean increase was 924 ± 2,234 instructions on
+`tutorial/018_levelParams`. These are descriptive comparisons across
+many inputs.
+
+Mathlib saved 2.2989 ± 0.0030 billion instructions, CSLib 762.01 ± 0.54
+million and Arena Euler 551.86 ± 0.50 million. At six billion
+instructions per virtual second, Mathlib used 75.18816 ± 0.00019
+virtual seconds on the pinned `0dd08822` export. This clock covers one
+export. The wall clock includes every process through exit.
+
+### What still prevents a ten-second check?
+
+In the first series, other host activity ranged from 26 to 568
+CPU-seconds. It includes our fixture verification during part of the fourth
+control run. Mathlib
+[finished last](evidence/headers243-tail.csv) six times. In the slowest
+candidate run, `ite-taken-branch-bad` took 144.31 seconds and finished
+last, just after Mathlib. In the other three candidate runs it took
+4.32–5.64 seconds. All four used 8.598 billion instructions to three
+decimal places. These timings alone cannot distinguish preemption,
+blocked work and lower execution throughput.
+
+We sampled concurrent RSS about every 100 ms. The longest gap in the
+first series was 281 ms. The tables summarize each run's peak and
+median. The
+[concurrent peak](evidence/headers243-overlap.csv) depended on which jobs
+overlapped. [Individual peaks](evidence/headers243-resident.csv) need
+not coincide.
+
+A [separate Proofiler capture](evidence/headers243-trace.csv) spent
+543.35 child CPU-seconds. At that rate, even perfect balance gives
+67.92 seconds on eight CPUs. [Mathlib](evidence/headers243-finish.csv)
+spent 28.66 seconds on CPU and 9.26 ready before its first worker.
+The eight workers then ran for 30.55–32.67 CPU-seconds each.
+Across the suite, the four physical cores delivered 130.69–145.42
+CPU-seconds each, counting both SMT threads. We observed 34.89–34.92
+CPU-seconds of shortfall from too few runnable threads and 81.55–81.61
+more unused by the checker despite ready threads. The ranges bound
+unobserved exits within this one trace.
+
+Proofiler counted 548.87–548.90 scheduled seconds across all threads.
+This estimate comes from context switches and differs from the child
+CPU counters above. Mathlib accounted for 280.86 scheduled seconds.
+Even excluding Mathlib leaves about 268 seconds. Ten seconds on eight
+logical CPUs allows 80 CPU-seconds for **all** exports. Both the
+serial reader and the evaluator need changes that help other libraries
+too.
+
+Of 39,590 [Mathlib instruction samples](evidence/headers243-profile.csv)
+before the first worker sample, 16,185 fell in `check_here` and inlined
+code. After that point `eval_new` accounted for 67,625 of 253,707.
+On the suite trace it also accounted for 1,708 of 4,750 [sampled L3
+load misses](evidence/headers243-pebs.csv) on Mathlib workers.
+[Instruction addresses](evidence/headers243-instructions.csv) help locate
+these sites. The samples do not assign a time saving to any particular
+lookup. The [reader and application experiments](PERFORMANCE-EXPERIMENTS.md#can-a-helper-prepare-the-next-page)
+explain why high reuse and high parser coverage alone did not reduce
+work.
+
+## Earlier universe parameter reuse
+
 **Reusing the ordered universe parameters of a constant saved
 1.1078 ± 0.0009 billion user instructions** across all 278 Intel
 exports (0.12149 ± 0.00010%). We kept this change for its instruction
