@@ -964,8 +964,11 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
             }
             ExprKind::Constant(name, levels) => {
                 // Source coverage has already visited this level list.
-                // inference_instance still resolves a visible safe constant
-                // and checks exact arity before interning its actual levels.
+                // Both paths still resolve the visible constant and check
+                // the declared arity before substituting actual levels.
+                if matches!(levels.len(), 1 | 2) {
+                    return self.short_constant(name, levels, inst);
+                }
                 let (ci, cli) = self.k.inference_instance(name, levels, inst, false)?;
                 if cli == NONE {
                     return no();

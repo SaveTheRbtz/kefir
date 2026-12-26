@@ -2028,3 +2028,51 @@ fn wide_masks_cross_a_binder_and_compare_both_captures() {
         }
     })
 }
+
+#[test]
+fn constant_identity_depends_on_the_ordered_actual_levels() {
+    let mut case = Example::new();
+    let [u, v, pair, mirror, single] = ["u", "v", "pair", "mirror", "single"].map(|s| case.name(s));
+    let mut level = |kind| {
+        case.levels
+            .append(kind, &case.names, &mut case.budget)
+            .unwrap()
+    };
+    let zero = LevelId::ZERO;
+    let one = level(LevelKind::Succ(zero));
+    let duplicate = level(LevelKind::Succ(zero));
+    let [a, b] = [u, v].map(|name| level(LevelKind::Param(name)));
+    let prop = case.push(Sort(zero));
+    let ty = case.push(Sort(one));
+    case.define(pair, &[u, v], ty, prop);
+    case.define(mirror, &[u, v], ty, prop);
+    case.define(single, &[u], ty, prop);
+    let forward = case.push(Constant(pair, &[a, b]));
+    let reverse = case.push(Constant(pair, &[b, a]));
+    let fixed = case.push(Constant(pair, &[duplicate, zero]));
+    let other = case.push(Constant(mirror, &[b, a]));
+    let first = case.push(Constant(single, &[a]));
+    let last = case.push(Constant(single, &[b]));
+    let wrong = case.push(Constant(pair, &[a]));
+    case.run(|d| {
+        let ci = d.k.const_info(pair).unwrap();
+        let high = d.k.canon_level(one).unwrap();
+        let low = d.k.canon_level(zero).unwrap();
+        let xy = d.k.intern_li(ci, &[high, low]).unwrap();
+        let yx = d.k.intern_li(ci, &[low, high]).unwrap();
+        // Exercise both insertion orders. A closed source constant must
+        // agree even when the same universe has a different source slot.
+        let x = d.mk(Node::Const(ci, xy)).unwrap();
+        assert_eq!(x, d.eval(forward, 0, xy).unwrap());
+        assert_eq!(x, d.eval(reverse, 0, yx).unwrap());
+        assert_eq!(x, d.eval(fixed, 0, NONE).unwrap());
+        let y = d.eval(reverse, 0, xy).unwrap();
+        assert_eq!(y, d.mk(Node::Const(ci, yx)).unwrap());
+        assert_ne!(x, y);
+        assert_ne!(y, d.eval(other, 0, xy).unwrap());
+        let z = d.eval(first, 0, xy).unwrap();
+        assert_eq!(z, d.eval(last, 0, yx).unwrap());
+        assert_ne!(z, d.eval(first, 0, yx).unwrap());
+        assert!(d.eval(wrong, 0, xy).is_err());
+    });
+}

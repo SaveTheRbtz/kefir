@@ -177,6 +177,15 @@ fn range(a: Args) -> std::ops::Range<usize> {
 // Full application collisions cost a second edge scan. Use the same
 // placement on every target so even that extra work is deterministic.
 #[inline]
+fn short_hash(ci: u32, levels: &[LevelId]) -> u32 {
+    fingerprint([
+        2,
+        ci,
+        levels[0].slot(),
+        levels.get(1).copied().unwrap_or(LevelId::ZERO).slot(),
+    ])
+}
+#[inline]
 fn fingerprint<const N: usize>(keys: [u32; N]) -> u32 {
     let mut h = 0x243f_6a88u32;
     for x in keys {
@@ -282,12 +291,60 @@ impl Dag<'_, '_, '_, '_> {
         Ok(id)
     }
 
+    // On a hit the constant row is also a witness to its already interned
+    // substitution. The ordered parameter names and every canonical actual
+    // must match. No identity comes from the fingerprint alone.
+    #[inline(always)]
+    pub(super) fn short_constant(&mut self, name: NameId, ls: &[LevelId], li: u32) -> R<Id> {
+        let ci = self.k.const_info(name)?;
+        if self.k.const_view(ci)?.params.len() != ls.len() {
+            return no();
+        }
+        let a = self.k.canonical_substitution(ls[0], li)?;
+        let b = if ls.len() == 2 {
+            self.k.canonical_substitution(ls[1], li)?
+        } else {
+            LevelId::ZERO
+        };
+        let levels = &[a, b][..ls.len()];
+        let owner = self.k.instance_owner(ci, ls.len() as u32)?;
+        let hash = short_hash(ci, levels);
+        match self.h.index.probe(0, hash, |word| {
+            let Node::Const(old, cli) = self.node(word - 1) else {
+                return false;
+            };
+            old == ci
+                && self.k.linsts[cli as usize].owner == owner
+                && self.k.li_levels(cli) == levels
+        }) {
+            Probe::Found(word) => Ok(word - 1),
+            Probe::Vacant(at) => {
+                let cli = self.k.intern_li(ci, levels)?;
+                if cli == NONE {
+                    return no();
+                }
+                self.publish(Some((0, at, hash)), Node::Const(ci, cli))
+            }
+        }
+    }
+
     #[inline]
     pub(super) fn mk(&mut self, n: Node) -> R<Id> {
         let (owner, hash) = match n {
             Node::Var(rank, ty) => (ty, fingerprint([0, rank, ty])),
             Node::Sort(l) => (0, fingerprint([1, l.slot()])),
-            Node::Const(ci, li) => (0, fingerprint([2, ci, li])),
+            Node::Const(ci, li) => {
+                let hash = if li != 0
+                    && matches!(
+                        self.k.linsts[li as usize].owner,
+                        InstanceOwner::Singleton(_) | InstanceOwner::Pair(_)
+                    ) {
+                    short_hash(ci, self.k.li_levels(li))
+                } else {
+                    fingerprint([2, ci, li])
+                };
+                (0, hash)
+            }
             // Only closed and range-only binders use the whole environment.
             // A nonempty exact mask uses captured_binder from both constructors.
             Node::Lam(d, s) => (d, fingerprint([3, d, s.body.slot(), s.env, s.li])),

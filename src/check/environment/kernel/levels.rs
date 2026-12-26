@@ -263,7 +263,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     }
     /// Read only an already loaded signature in the current epoch. A retained
     /// name alone cannot approve a new substitution shortcut.
-    fn instance_owner(&self, ci: u32, arity: u32) -> R<InstanceOwner> {
+    pub(super) fn instance_owner(&self, ci: u32, arity: u32) -> R<InstanceOwner> {
         if (1..=4).contains(&arity)
             && let Some(info) = self
                 .consts
