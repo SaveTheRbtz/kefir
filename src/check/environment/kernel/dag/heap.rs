@@ -565,18 +565,13 @@ impl Dag<'_, '_, '_, '_> {
         if extra.get() != 0 {
             self.k.steps_by(extra.get())?;
         }
-        let mut at = match probe {
+        let at = match probe {
             Probe::Found(word) => return Ok(word - 1),
             Probe::Vacant(at) => at,
         };
         if COMPILED {
             self.k.steps_by(width as u64)?;
-            let mut env = 0;
-            for &value in values[..width].iter().rev() {
-                env = self.push(env, value)?;
-            }
-            scope.env = env;
-            at = self.h.index.vacancy(domain, hash);
+            scope.env = self.capture_frame(&values[..width])?;
         }
         self.publish(Some((domain, at, hash)), node(scope))
     }
@@ -779,7 +774,38 @@ impl Dag<'_, '_, '_, '_> {
         self.publish(entry, Node::App(head, span, NONE))
     }
 
-    /// Each environment is an interned (parent, value) pair. The empty
+    // A compiled binder already has an exact directory entry. Reserve
+    // its selected values and gaps together. No intermediate prefix is
+    // looked up here, so the binder's original vacancy remains valid.
+    // As with push(), equal IDs imply equal bindings. Two independently
+    // built chains may contain the same values.
+    #[inline]
+    fn capture_frame(&mut self, values: &[Id]) -> R<u32> {
+        debug_assert!((1..32).contains(&values.len()));
+        let width = values.len() as u32;
+        let table = &mut self.h.envs;
+        let len = table.len();
+        if len >= (NONE - width) as usize {
+            return no();
+        }
+        let end = len + values.len();
+        if end > isize::MAX as usize / std::mem::size_of::<(u32, Id)>() {
+            return no();
+        }
+        if len == 0 || end > logical(len) || end > table.capacity() {
+            room(self.k.b, &mut self.reserved, table, values.len())?;
+        }
+        let id = end as u32;
+
+        let mut parent = 0;
+        for &value in values.iter().rev() {
+            table.push((parent, value));
+            parent = table.len() as u32;
+        }
+        Ok(id)
+    }
+
+    /// Intern one extension as a (parent, value) pair. The empty
     /// environment takes no row, and node zero is an ordinary binding.
     #[inline]
     pub(super) fn push(&mut self, env: u32, x: Id) -> R<u32> {
@@ -1290,6 +1316,29 @@ mod tests {
     }
 
     #[test]
+    fn compiled_frame_preserves_order_and_an_empty_outer_scope() {
+        with_empty(|d| {
+            let z = d.mk(Node::Sort(LevelId::ZERO)).unwrap();
+            let x = d.fresh(z).unwrap();
+            let y = d.fresh(z).unwrap();
+            let mut values = [z; 31];
+            for width in 1..=31 {
+                values[width - 1] = if width % 2 == 0 { x } else { y };
+                let id = d.capture_frame(&values[..width]).unwrap();
+                let mut at = id;
+                for (i, &expected) in values[..width].iter().enumerate() {
+                    assert_eq!(d.slot(id, i as u32).unwrap(), expected);
+                    at = d.outer(at);
+                }
+                assert_eq!(at, 0);
+                assert!(matches!(d.slot(id, width as u32), Err(KErr::Unsupported)));
+                let more = d.push(id, z).unwrap();
+                assert_eq!(d.outer(more), id);
+                assert_eq!(d.push(id, z).unwrap(), more);
+            }
+        });
+    }
+    #[test]
     fn binder_probe_compares_the_same_slots_across_both_representations() {
         with_empty(|d| {
             let t = d.mk(Node::Sort(LevelId::ZERO)).unwrap();
@@ -1424,7 +1473,9 @@ mod tests {
             let args = d.parts(full).1;
             let fold = x.rotate_left(7).wrapping_mul(0x9e37_79b1) ^ z;
             let hash = fingerprint([3, t, body.slot(), fold, 0]);
-            let at = d.h.index.vacancy(t, hash);
+            let Probe::Vacant(at) = d.h.index.probe(t, hash, |_| false) else {
+                unreachable!()
+            };
             d.h.index
                 .insert(t, at, hash, a + 1, d.k.b, &mut d.reserved)
                 .unwrap();
