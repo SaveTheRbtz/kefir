@@ -1414,7 +1414,7 @@
     "src/check/environment/kernel/dag.rs": "8403ce648bf31fcac87aa64ce07af566310843febab9743e3fd13117582daab9",
     "src/check/environment/kernel/dag/compare.rs": "ec948093b52871a72812c36c926a16cf7315d725928658b896436b6044e11264",
     "src/check/environment/kernel/dag/directory.rs": "733faaf6445f1961f4123fac6533a9a591db6cddb5d8e28fd916443d8d98dd02",
-    "src/check/environment/kernel/dag/heap.rs": "a0345e62d9b4445078d94d2ca6e1499362cc7cf698eb5abb8d05c22afa8a244e",
+    "src/check/environment/kernel/dag/heap.rs": "af570b9e4b103e0de14c26b960380f1dbe64a0593a11800f992fa117c4b54dee",
     "src/check/environment/kernel/dag/program.rs": "0c7bbee261fefdc4c11b360331b3a34a0ec47a4843ca526cd8036e0968076451",
     "src/check/environment/kernel/dag/program/tests.rs": "29aeb6162887221293e0916daf8202b70d60e884fe68f9536e9713188a6ef453",
     "src/check/environment/kernel/dag/reduce.rs": "4a92172c55e100391ca07bcf13757544acc266c9ad7f88e2fa1eeccb8a2b1b11",

@@ -466,6 +466,25 @@ impl Dag<'_, '_, '_, '_> {
                 fold = fold.rotate_left(7).wrapping_mul(0x9e37_79b1) ^ x;
                 bits &= bits - 1;
             }
+        } else if width >= 8 {
+            // At a cache line of bindings, use the same lexical display
+            // as slot(). Fill through the oldest required binding once.
+            const { assert!(WIDTH <= WINDOW) }
+            if scope.env == 0 || self.displayed(scope.env, width as u32 - 1)? == 0 {
+                return no();
+            }
+            let d = &self.display;
+            let mut bits = mask;
+            while bits != 0 {
+                let i = bits.trailing_zeros() as usize;
+                let owner = d.rows[(d.start + i) & (WINDOW - 1)];
+                // A nonempty oldest binding implies every earlier
+                // position is present. Its value may still be zero.
+                let x = self.h.envs[(owner - 1) as usize].1;
+                captures[i] = x;
+                fold = fold.rotate_left(7).wrapping_mul(0x9e37_79b1) ^ x;
+                bits &= bits - 1;
+            }
         } else {
             let mut env = scope.env;
             for (i, slot) in captures.iter_mut().enumerate() {
@@ -1185,6 +1204,56 @@ mod tests {
             assert!(matches!(d.slot(env, 1), Err(KErr::Unsupported)));
             assert!(matches!(d.slot(env, 2), Err(KErr::Unsupported)));
             assert!(matches!(d.slot(0, 0), Err(KErr::Unsupported)));
+        });
+    }
+
+    #[test]
+    fn sparse_captures_reuse_only_reachable_bindings_and_charge_the_full_span() {
+        with_empty(|d| {
+            let ty = d.mk(Node::Sort(LevelId::ZERO)).unwrap();
+            let x = d.fresh(ty).unwrap();
+            let y = d.fresh(ty).unwrap();
+            for width in [7u32, 8, 31, 63] {
+                let mask = 1u64 << (width - 1) | 1;
+                let scope = |env| Scope {
+                    body: ExprId::from_stored_original(width),
+                    env,
+                    li: 0,
+                };
+                let mut parent = d.push(0, ty).unwrap();
+                for _ in 2..width {
+                    parent = d.push(parent, x).unwrap();
+                }
+                let first = d.push(parent, x).unwrap();
+                let sibling = d.push(parent, y).unwrap();
+                let saved = d
+                    .captured_slots::<63>(false, ty, scope(first), mask, None)
+                    .unwrap();
+                // A full display may return the oldest binding, even if
+                // its value is zero. A sibling changes just the newest.
+                assert_eq!(d.slot(first, width - 1).unwrap(), ty);
+                let before = d.k.steps;
+                assert_eq!(
+                    d.captured_slots::<63>(false, ty, scope(first), mask, None)
+                        .unwrap(),
+                    saved
+                );
+                assert_eq!(d.k.steps - before, u64::from(width));
+                assert_ne!(
+                    d.captured_slots::<63>(false, ty, scope(sibling), mask, None)
+                        .unwrap(),
+                    saved
+                );
+                // The cached empty ancestor of a shorter chain is not
+                // an environment that can supply the oldest binding.
+                assert_eq!(d.displayed(parent, width - 1).unwrap(), 0);
+                let before = d.k.steps;
+                assert!(matches!(
+                    d.captured_slots::<63>(false, ty, scope(parent), mask, None),
+                    Err(KErr::Unsupported)
+                ));
+                assert_eq!(d.k.steps - before, u64::from(width));
+            }
         });
     }
 
