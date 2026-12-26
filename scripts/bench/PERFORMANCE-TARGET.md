@@ -1,5 +1,53 @@
 # What would get Intel Arena under ten seconds?
 
+## Can the checker keep the family parameters when it stages an inductive type?
+
+Yes. The first pass checks the family with its own name out of scope.
+Staging adds a fresh signature with no computation rules. The
+[constructor checks](../../src/check/environment/validation/inductives/fieldless.rs)
+can use the existing parameters, indices and result sort in that
+larger environment. Generated expressions remain outside the
+export's visibility bounds.
+
+| Intel Linux, four [paired runs](evidence/family304-blocks.csv) | Before | After | Paired change |
+|---|---:|---:|---:|
+| User instructions (billions) | 839.7810 ± 0.0022 | 838.7118 ± 0.0004 | −1.0692 ± 0.0025 |
+| Elapsed (s) | 80.882 ± 13.511 | 82.402 ± 20.991 | +1.520 ± 22.725 |
+| Child CPU (s) | 518.999 ± 12.666 | 513.679 ± 20.225 | −5.320 ± 23.024 |
+| Peak RSS (GiB) | 5.802 ± 0.671 | 5.638 ± 0.287 | −0.163 ± 0.442 |
+| Median RSS (GiB) | 3.715 ± 0.135 | 3.794 ± 0.248 | +0.078 ± 0.224 |
+
+The change from `da559f2` to `21ff18c` saved work on
+[207 of 278 exports](evidence/family304-exports.csv). No work charge
+rose. Managed peaks stayed fixed. Instruction changes in billions
+were −0.56024 ± 0.00176 on Mathlib, −0.17344 ± 0.00092 on CSLib,
+−0.17116 ± 0.00028 on Arena Euler and −0.16434 ± 0.00008
+on the other 275 exports combined. On Std alone the change was
+−36.219 ± 0.208 million instructions.
+
+**What did keeping the parameters save?** In a separate [Std experiment](evidence/family304-pilots.csv)
+using native O2 on `53899b6` (A), keeping a single session but rebuilding
+the parameter list (B) changed instructions by −15.505 ± 0.159 million.
+Reusing the checked parameters as well (C) changed the count by a further
+−42.788 ± 0.157 million. The three arms rotated ABC, BCA, CAB.
+Keeping the checked parameters accounted for most of the saving.
+
+The release builds used native O3, fat LTO, tuned mimalloc and
+separate synthetic PGO on eight logical CPUs. Each matched all 162
+accepts and 116 rejects, plus [31 valid and 84 invalid controls](evidence/family304-controls.csv).
+Those controls include a function ignoring an out-of-scope argument.
+All intervals are 95% Student intervals over fixed images, paired
+for changes. Full Arena used BA, AB, AB, BA and Std used AB, BA, BA, AB.
+
+The time change remains unresolved. On the same candidate image,
+`perf/ite-taken-branch-bad` took 4.98 s in block 1 and 95.73 s
+in block 2, with 9.63 and 9.61 billion user cycles respectively.
+Other processes used 33.6 and 259.0 CPU-seconds during those runs.
+In block 2 the final export was `perf/magma-list-pair-n21`. We kept
+both runs. Even at perfect occupancy, the measured service in the
+candidate would require 64.21 ± 2.53 s on eight logical CPUs at the
+same processing rate.
+
 ## Which checks can the evaluator skip on a cache lookup or application?
 
 Two facts let the evaluator skip repeated tests. A cache entry with a
