@@ -1796,7 +1796,7 @@ fn open_result_must_fit_the_complete_piece_in_the_bitmap() {
                 assert_eq!(compiled, Some(p));
                 let at = address(d.info(ty).whnf).unwrap();
                 assert_eq!(d.h.code[at], 0x8fff_ffff);
-                assert_eq!(d.h.code.len(), before + WORDS + 1);
+                assert_eq!(d.h.code.len(), before + 1 + WORDS + 1);
             } else {
                 assert_eq!(compiled, None);
                 assert_eq!(d.info(ty).whnf, UNSUPPORTED);
@@ -2074,5 +2074,66 @@ fn constant_identity_depends_on_the_ordered_actual_levels() {
         assert_eq!(z, d.eval(last, 0, yx).unwrap());
         assert_ne!(z, d.eval(first, 0, yx).unwrap());
         assert!(d.eval(wrong, 0, xy).is_err());
+    });
+}
+
+#[test]
+fn only_verified_arguments_with_the_same_prefix_can_skip_domain_checks() {
+    let mut case = Example::new();
+    let n = NameId::ANONYMOUS;
+    let prop = case.push(Sort(LevelId::ZERO));
+    // ∀ A B : Prop, A → B → A.  x and y each refer to the second
+    // most recent argument. Neither term occurs in the result.
+    let second = case.push(Bound(1));
+    let result = case.push(Bound(3));
+    let y = case.push(Pi(n, second, result, Explicit));
+    let x = case.push(Pi(n, second, y, Explicit));
+    let b = case.push(Pi(n, prop, x, Explicit));
+    let sig = case.push(Pi(n, prop, b, Explicit));
+    case.run(|d| {
+        let ty = d.eval(sig, 0, 0).unwrap();
+        let sort = d.eval(prop, 0, 0).unwrap();
+        let f = d.fresh(ty).unwrap();
+        let a = d.fresh(sort).unwrap();
+        let b = d.fresh(sort).unwrap();
+        let x = d.fresh(a).unwrap();
+        let y = d.fresh(b).unwrap();
+        let first = d.apps(f, &[a, b, x, y]).unwrap();
+        let args = d.parts(first).1;
+        assert_eq!(d.signature_plan(ty, args, NONE).unwrap(), None);
+        assert_eq!(d.signature_plan(ty, args, NONE).unwrap(), Some(a));
+
+        // Rechecking a changed B cannot depend on whether A is equal.
+        let stale = d.apps(f, &[a, a, x, y]).unwrap();
+        assert!(d.signature_plan(ty, d.parts(stale).1, NONE).is_err());
+        // A failed call must not lend arguments to its own retry.
+        assert!(d.signature_plan(ty, d.parts(stale).1, NONE).is_err());
+        let stale = d.apps(f, &[b, b, x, y]).unwrap();
+        assert!(d.signature_plan(ty, d.parts(stale).1, NONE).is_err());
+        let stale = d.apps(f, &[a, b, x, x]).unwrap();
+        assert!(d.signature_plan(ty, d.parts(stale).1, NONE).is_err());
+
+        // Conversion can read a result without checking its premises.
+        // Two heads with the same Pi still require verified arguments.
+        let g = d.fresh(ty).unwrap();
+        let bad = d.apps(g, &[a, b, x, x]).unwrap();
+        assert_eq!(d.known(bad).unwrap(), a);
+        assert_eq!(d.info(bad).ty(), NONE);
+        assert!(d.infer(bad).is_err());
+        assert!(d.infer(stale).is_err());
+        assert!(d.infer(bad).is_err());
+        let good = d.apps(g, &[a, b, x, y]).unwrap();
+        assert_eq!(d.infer(good).unwrap(), a);
+
+        // A nested invocation on a changed argument overwrites the same
+        // span. The outer result must still use the original A.
+        let inner = d.apps(f, &[b, a, y, x]).unwrap();
+        let outer = d.apps(f, &[a, b, x, inner]).unwrap();
+        assert_eq!(d.infer(outer).unwrap(), a);
+        assert_eq!(d.info(inner).ty(), b);
+        let shift = d.apps(f, &[a, a, x, x]).unwrap();
+        assert_eq!(d.infer(shift).unwrap(), a);
+        let flip = d.apps(f, &[b, b, y, y]).unwrap();
+        assert_eq!(d.infer(flip).unwrap(), b);
     });
 }

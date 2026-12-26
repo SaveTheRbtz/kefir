@@ -7,8 +7,9 @@
 //!
 //! A closed operand is an ordinary value ID under the exact owner's universe
 //! instance. An open operand indexes this invocation's arguments. Programs
-//! never refer to the compiler's stack, a particular caller or another graph.
-//! Pausing a graph preserves its code and IDs together.
+//! never refer to the compiler's stack or another graph. Each Pi program
+//! ends with the edge offset of its last verified argument list, or NONE.
+//! Restoring a graph preserves its code, edges and value IDs together.
 use super::*;
 
 // The WHNF slot can hold a value, NONE, or a tag with the high bit set.
@@ -121,12 +122,40 @@ impl Dag<'_, '_, '_, '_> {
         expected: Id,
     ) -> R<Id> {
         let len = u32::BITS - ends.leading_zeros();
-        // Charge each operand word and each domain boundary as before.
-        self.k.steps_by(u64::from(len) + u64::from(args.len - 1))?;
-        self.check(self.arg(args, 0), first)?;
+        // The previous successful call used the same instantiated Pi.
+        // Before the first unequal operand its domains and judgments match.
+        let last_span = start + len as usize;
+        // Charge the words, the span lookup, every comparison and each
+        // boundary, even when the matching prefix skips a domain.
+        self.k.steps_by(u64::from(len) + 2 * u64::from(args.len))?;
+        let mut checked = 0;
+        let previous = self.h.code[last_span];
+        if previous != NONE {
+            let prior = Args {
+                start: previous,
+                len: args.len,
+            };
+            for (&x, &y) in self.slice(args).iter().zip(self.slice(prior)) {
+                if x != y {
+                    break;
+                }
+                checked += 1;
+            }
+        }
         let mut pc = start;
-        let mut checked = 1;
-        loop {
+        if checked == 0 {
+            self.check(self.arg(args, 0), first)?;
+            checked = 1;
+        } else if checked > 1 {
+            // The first domain has no program piece. Consume exactly
+            // checked - 1 boundaries, always leaving the result piece.
+            for _ in 2..checked {
+                ends &= ends - 1;
+            }
+            pc = start + ends.trailing_zeros() as usize + 1;
+            ends &= ends - 1;
+        }
+        let result = loop {
             let end = start + ends.trailing_zeros() as usize + 1;
             ends &= ends - 1;
             // Only literals and argument indices can stand alone.
@@ -153,7 +182,7 @@ impl Dag<'_, '_, '_, '_> {
                 cache_event!(SignatureHint, lookup(hint != NONE));
                 if hint != NONE && self.matches_flat(pc, end, args, hint)? {
                     if ends == 0 {
-                        return Ok(hint);
+                        break hint;
                     }
                     // Only a verified type can reach this point.
                     checked += 1;
@@ -166,12 +195,16 @@ impl Dag<'_, '_, '_, '_> {
             };
             if ends == 0 {
                 debug_assert_eq!(checked, args.len);
-                return Ok(value);
+                break value;
             }
             self.check(self.arg(args, checked), value)?;
             checked += 1;
             pc = end;
-        }
+        };
+        // A nested check might have replaced this span or grown code.
+        // Publish by index only after the entire call succeeds.
+        self.h.code[last_span] = args.start;
+        Ok(result)
     }
 
     #[inline]
@@ -346,8 +379,8 @@ impl Dag<'_, '_, '_, '_> {
     }
 
     // A Pi may share an instantiated signature with several heads.
-    // Compile its literal domains, never an actual argument judgment.
-    // Every invocation still checks all actual operands, in original order.
+    // Compile its literal domains. Reuse a judgment only for an exact
+    // argument in the same instantiated domain, after checking all premises.
     #[inline]
     pub(super) fn signature_plan(&mut self, ty: Id, args: Args, expected: Id) -> R<Option<Id>> {
         let Node::Pi(first, s) = self.node(ty) else {
@@ -444,7 +477,8 @@ impl Dag<'_, '_, '_, '_> {
             }
         }
         ends |= 1u32 << (p.len - 1);
-        self.save_program(&p, ends)
+        self.k.step()?;
+        self.save_program(&p, ends, &[NONE])
     }
 
     // A program can offer its checked prefix directly as the captures.
@@ -491,18 +525,19 @@ impl Dag<'_, '_, '_, '_> {
             return Ok(UNSUPPORTED);
         }
         // A definition has a single body and no domain checks.
-        self.save_program(&p, (p.inputs << 8) | p.len as u32)
+        self.save_program(&p, (p.inputs << 8) | p.len as u32, &[])
     }
 
-    fn save_program(&mut self, p: &Program, header: u32) -> R<u32> {
+    fn save_program(&mut self, p: &Program, header: u32, suffix: &[u32]) -> R<u32> {
         let code = &mut self.h.code;
         let at = code.len();
         if at >= (SEEN_ONCE - TYPED_BIT - 1) as usize {
             return Ok(UNSUPPORTED);
         }
-        room(self.k.b, &mut self.reserved, code, p.len + 1)?;
+        room(self.k.b, &mut self.reserved, code, p.len + 1 + suffix.len())?;
         code.push(header);
         code.extend_from_slice(&p.words[..p.len]);
+        code.extend_from_slice(suffix);
         Ok(TYPED_BIT | (at as u32 + 1))
     }
 
