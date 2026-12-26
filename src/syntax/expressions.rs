@@ -159,13 +159,13 @@ struct StoredExpression {
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<StoredExpression>() == 16);
 
-// The depth field has 17 bits and valid depths end at 65536. Keep the
-// top two valid depths in range-only mode. For smaller depths there are
-// enough unused codes for both representations, without an extra row byte.
+// Keep the high bit for range-only bindings. A bound variable is
+// the only leaf of depth zero that can require a range. That leaves
+// low bits zero available for the maximum depth of every other tag.
 const RANGE_ONLY_DEPTH: u32 = 65535;
-const WIDE_DEPTH_OFFSET: u32 = 65537;
-const _: () = assert!(STRUCTURE_DEPTH == RANGE_ONLY_DEPTH + 1);
-const _: () = assert!(WIDE_DEPTH_OFFSET + RANGE_ONLY_DEPTH - 1 <= DEPTH_MASK);
+const WIDE_DEPTH_OFFSET: u32 = 1 << 16;
+const _: () = assert!(STRUCTURE_DEPTH == WIDE_DEPTH_OFFSET);
+const _: () = assert!(WIDE_DEPTH_OFFSET << DEPTH_SHIFT == 1 << 31);
 
 // Applications have no binder annotation. When a range fits in u16,
 // this bit lets the row keep both ends of the interval in `loose`.
@@ -225,8 +225,10 @@ impl StoredExpression {
         let depth = descriptor.header >> DEPTH_SHIFT;
         let (depth_code, loose) = match reads {
             BoundReads::Mask(bits) if depth < RANGE_ONLY_DEPTH => (depth, bits),
-            _ if depth < RANGE_ONLY_DEPTH => (depth + WIDE_DEPTH_OFFSET, reads.range()),
-            _ => (depth, reads.range()),
+            _ => {
+                debug_assert!(depth != 0 || descriptor.header & TAG_MASK == 0);
+                (depth | WIDE_DEPTH_OFFSET, reads.range())
+            }
         };
         let header = (descriptor.header & ((1 << DEPTH_SHIFT) - 1))
             | (depth_code << DEPTH_SHIFT)
@@ -241,7 +243,7 @@ impl StoredExpression {
 
     fn finish_app(&mut self, x: Self, y: Self) {
         self.header |= x.neutral_application_bits(y);
-        if self.stored_depth() >= RANGE_ONLY_DEPTH && self.loose <= u16::MAX as u32 {
+        if self.stored_depth() >= WIDE_DEPTH_OFFSET && self.loose <= u16::MAX as u32 {
             // Application introduces no binder, so both children use the
             // same coordinates. A mask already supplies its own lower end.
             let lo = x.first_possible_read().min(y.first_possible_read());
@@ -264,10 +266,10 @@ impl StoredExpression {
 
     fn depth(&self) -> u32 {
         let code = self.stored_depth();
-        if code >= WIDE_DEPTH_OFFSET {
-            code - WIDE_DEPTH_OFFSET
+        if code == WIDE_DEPTH_OFFSET && self.header & TAG_MASK != 0 {
+            STRUCTURE_DEPTH
         } else {
-            code
+            code & (WIDE_DEPTH_OFFSET - 1)
         }
     }
 
@@ -287,7 +289,7 @@ impl StoredExpression {
         if self.loose == 0 {
             return u32::MAX;
         }
-        if self.stored_depth() < RANGE_ONLY_DEPTH {
+        if self.stored_depth() < WIDE_DEPTH_OFFSET {
             self.loose.trailing_zeros()
         } else if self.has_interval() {
             self.loose & 0xffff
@@ -298,7 +300,7 @@ impl StoredExpression {
         }
     }
     fn reads(self) -> BoundReads {
-        if self.stored_depth() >= RANGE_ONLY_DEPTH {
+        if self.stored_depth() >= WIDE_DEPTH_OFFSET {
             BoundReads::Range(self.unpacked_loose())
         } else {
             BoundReads::Mask(self.loose)
@@ -543,11 +545,8 @@ impl Expression<'_> {
     /// retain their existing conservative treatment. An exact short mask
     /// cannot have passed through an out-of-range child.
     pub(crate) fn plain_binding_mask(self) -> Option<u32> {
-        if self.flags() & (FREE | META) == 0 {
-            self.binding_mask()
-        } else {
-            None
-        }
+        const EXCLUDE: u32 = (WIDE_DEPTH_OFFSET << DEPTH_SHIFT) | ((FREE | META) << FLAGS_SHIFT);
+        (self.stored.header & EXCLUDE == 0).then_some(self.stored.loose)
     }
     /// True when one word can cover all loose variables of plain syntax.
     pub(crate) fn fits_binding_word(self) -> bool {
@@ -2043,6 +2042,30 @@ mod neutral_shape_tests {
         }
     }
 
+    #[test]
+    fn every_legal_depth_keeps_the_original_range_transition() {
+        for depth in 0..=STRUCTURE_DEPTH {
+            for flags in [0, PARAM, FREE, META, FREE | META] {
+                let tag = if depth == 0 { 0 } else { 3 };
+                let d = Descriptor::new(tag, BinderInfo::Default, depth, flags, [0, 0, 0]);
+                for reads in [BoundReads::Mask(1 << 31), BoundReads::Range(65)] {
+                    let stored = StoredExpression::encode(d, reads, 0, false);
+                    let view = Expression {
+                        stored: &stored,
+                        id: ExprId(0),
+                    };
+                    assert_eq!(view.depth(), depth);
+                    assert_eq!(view.loose_range(), reads.range());
+                    let masked = depth < RANGE_ONLY_DEPTH && matches!(reads, BoundReads::Mask(_));
+                    assert_eq!(view.binding_mask(), masked.then_some(1 << 31));
+                    assert_eq!(
+                        view.plain_binding_mask(),
+                        (masked && flags & (FREE | META) == 0).then_some(1 << 31)
+                    );
+                }
+            }
+        }
+    }
     #[test]
     fn stored_depth_and_escape_are_independent_at_the_range_boundary() {
         for depth in [1, RANGE_ONLY_DEPTH - 1, RANGE_ONLY_DEPTH, STRUCTURE_DEPTH] {
