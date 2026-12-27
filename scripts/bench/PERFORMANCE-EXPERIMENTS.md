@@ -2663,10 +2663,10 @@ The paired runs above estimate the effect.
 
 ### Which decisions change on real proofs?
 
-The Intel trials use the Rust sources at `75a35e5`, eight logical CPUs,
-the standard 16 GiB managed limit and automatic teams. No threshold, input
-record or available memory was changed to provoke a retry. Each fresh
-process checked the proof from the beginning. A diagnostic build counted
+The Intel trials start from `75a35e5`, with eight logical CPUs, the
+standard 16 GiB managed limit and automatic teams. The studies below
+identify the extracted dependency sets separately from full files.
+All thresholds stayed at their normal values. A diagnostic build counted
 events separately from the optimized Arena comparison.
 
 **O16 · Unequal reservations.** The first wave on the pinned Arena suite
@@ -2771,8 +2771,48 @@ Two training rounds give little information about variation across builds.
 The [per-export ledger](evidence/fermat439-exports.csv) includes each
 input's charges and instructions. All runs matched 162 accepts and
 116 rejects. The host was shared with other investigations, including
-Fermat. These perf runs establish neither a production time improvement
-nor a successful full Fermat check.
+Fermat. Use the suite for the instruction comparison. Its elapsed
+interval is too wide to infer a production time change.
+
+**Does the saving survive a real caller?** The [Rubin–Silverberg
+solution](evidence/fermat451-4916.csv) at ordinal 990,676 depends on
+all three proofs. The dependency set has 15,299 declarations including the solution.
+The first two images above checked it four times each in AB, BA, BA, AB
+order. All eight accepted. Instructions fell from 75.169 to 44.074
+billion (−41.3670 ± 0.0014%), CPU service by 19.25 ± 5.85 s and elapsed
+by 11.19 ± 3.58 s. Peak RSS changed by −37 ± 178 MiB. A separate
+diagnostic found no interrupted worker even on the old arithmetic.
+Extracting the solution left each worker 2.14 GB, enough to finish
+without a cold retry. Keep the full file for the recovery experiment.
+
+#### How many workers can use one cut?
+
+**O16 · Look at the work on each side before dividing the budget.**
+Fermat declaration 886,819 has a single cut in the original plan.
+The five workers repeat part of the same traversal. In an
+[isolated check of the theorem and its dependencies](evidence/fermat448-sides.csv),
+four workers each used at least 1.42 GB and the fifth used 2.77 GB.
+Cap the plan at two workers after planning, leaving the original cut,
+grain and equal division of the available budget intact. Both workers
+now do more work individually, but their sum falls.
+
+Four AB, BA, BA, AB pairs used one native O2 observer on the shared
+Intel host. A used five workers and B two. All eight accepted the same
+48,262 declarations. The whole-file metrics below cover the extraction.
+
+| Metric | Five workers | Two workers | Paired change |
+|---|---:|---:|---:|
+| User instructions (billions) | 191.763 | 156.296 | −35.4672 ± 0.0005 |
+| Worker peaks summed (GB) | 8.519 | 6.571 | −1.948 |
+| Process peak RSS (MiB) | 4,120 | 3,075 | −1,045 ± 43 |
+| CPU service (s) | 105.84 | 78.61 | −27.23 ± 14.74 |
+| Time in the split (s) | 52.99 | 49.31 | −3.69 ± 13.51 |
+| Elapsed (s) | 67.67 | 62.22 | −5.45 ± 14.84 |
+
+The two private peaks were 2.12 and 4.45 GB. The sum is a deterministic
+reservation cost. They need not be resident at the same instant. IDs
+change on extraction, so the full-file check must establish whether the
+same split and memory imbalance occur there.
 
 #### Can two overlapping cuts share a worker?
 
