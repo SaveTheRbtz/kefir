@@ -241,6 +241,90 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         let names = self.names;
         Ok(self.levels.with_helpers(names, self.b, |h| h.imax(a, c))?)
     }
+
+    // Under 3.2 levels denote natural-valued functions. Successor
+    // distributes over max, so equal greatest offsets for each leaf
+    // and an equal constant floor suffice. Parameters and imax are
+    // opaque. Only identical immutable handles witness a match. A miss
+    // leaves equality undecided, including when two handles are aliases.
+    #[inline(never)]
+    fn same_maximum(&mut self, a: LevelId, b: LevelId) -> R<bool> {
+        // Bound unfolded leaves, including every repeated visit to a
+        // shared subgraph. Each split creates one more leaf and needs
+        // at most one pending slot. Only Param and IMax enter the table,
+        // so the zero level is an unambiguous empty bucket.
+        const N: usize = u64::BITS as usize;
+        let mut atoms = [LevelId::ZERO; N];
+        let mut offsets = [[0u32; N]; 2];
+        let mut floor = [0; 2];
+        let mut pending = [(LevelId::ZERO, 0); N];
+        for (side, mut cur) in [a, b].into_iter().enumerate() {
+            let (mut top, mut splits) = (0, 0);
+            // Offset plus one, reserving zero for an absent leaf.
+            let mut offset = 1u32;
+            loop {
+                self.b.charge_work(1)?;
+                match self.levels.get(cur, self.b)?.kind() {
+                    LevelKind::Succ(_) => {
+                        // Peel the entire successor chain using its stored
+                        // base and depth, even when several branches share it.
+                        let (base, count) = self
+                            .levels
+                            .with_helpers(self.names, self.b, |h| h.offset(cur))?;
+                        let Some(next) = offset.checked_add(count) else {
+                            return Ok(false);
+                        };
+                        offset = next;
+                        cur = base;
+                        continue;
+                    }
+                    LevelKind::Max(x, y) => {
+                        if splits == N - 1 {
+                            return Ok(false);
+                        }
+                        splits += 1;
+                        pending[top] = (y, offset);
+                        top += 1;
+                        cur = x;
+                        continue;
+                    }
+                    LevelKind::Zero => {}
+                    LevelKind::Param(_) | LevelKind::IMax(..) => {
+                        let first = cur.slot().wrapping_mul(0x9e37_79b1) >> (u32::BITS - N.ilog2());
+                        let mut i = first as usize;
+                        let mut probes = 1;
+                        while atoms[i] != LevelId::ZERO && atoms[i] != cur {
+                            if probes == N {
+                                self.b.charge_work(N as u64)?;
+                                return Ok(false);
+                            }
+                            probes += 1;
+                            i = (i + 1) % N;
+                        }
+                        self.b.charge_work(probes as u64)?;
+                        if atoms[i] == LevelId::ZERO {
+                            if side == 1 {
+                                return Ok(false);
+                            }
+                            atoms[i] = cur;
+                        }
+                        offsets[side][i] = offsets[side][i].max(offset);
+                    }
+                }
+                // Every leaf is nonnegative, so even a nonconstant
+                // term with offset k dominates the constant k.
+                floor[side] = floor[side].max(offset);
+                if top == 0 {
+                    break;
+                }
+                top -= 1;
+                (cur, offset) = pending[top];
+            }
+        }
+        self.b.charge_work(N as u64)?;
+        Ok(floor[0] == floor[1] && offsets[0] == offsets[1])
+    }
+
     pub(super) fn level_eq(&mut self, a: LevelId, c: LevelId) -> R<bool> {
         if a == c {
             return Ok(true);
@@ -254,10 +338,13 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             return Ok(r);
         }
         let names = self.names;
-        let r = self
-            .levels
-            .with_helpers(names, self.b, |h| h.compare_universes(a, c))?
-            == UniverseComparison::Equal;
+        let witnessed = self.levels.profile() == crate::check::rules::RuleProfile::LeanExport320
+            && self.same_maximum(a, c)?;
+        let r = witnessed
+            || self
+                .levels
+                .with_helpers(names, self.b, |h| h.compare_universes(a, c))?
+                == UniverseComparison::Equal;
         cache_map_put!(
             LevelEq,
             self.b,
@@ -522,4 +609,113 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     }
 
     // ---------- constants ----------
+}
+
+#[cfg(test)]
+#[test]
+fn affine_witnesses_respect_offsets_floors_and_guards() {
+    use crate::check::rules::RuleProfile::LeanExport320;
+    use crate::syntax::levels::LevelKind::*;
+    use crate::syntax::names::Component;
+    let mut b = Budget::new();
+    let mut names = Names::new(&mut b).unwrap();
+    let mut levels = Levels::new(&mut b).unwrap();
+    levels.set_profile(LeanExport320);
+    let [u, v, alias] = ["u", "v", "u"].map(|s| {
+        let n = names
+            .append(NameId::ANONYMOUS, Component::String(s), &mut b)
+            .unwrap();
+        levels.append(Param(n), &names, &mut b).unwrap()
+    });
+    let params = std::array::from_fn::<_, 65, _>(|i| {
+        let label = format!("fresh{i}");
+        let name = names
+            .append(NameId::ANONYMOUS, Component::String(&label), &mut b)
+            .unwrap();
+        levels.append(Param(name), &names, &mut b).unwrap()
+    });
+    let z = LevelId::ZERO;
+    let mut add = |kind| levels.append(kind, &names, &mut b).unwrap();
+    let one = add(Succ(z));
+    let u1 = add(Succ(u));
+    let v1 = add(Succ(v));
+    let uv = add(Max(u, v));
+    let vu = add(Max(v, u));
+    let uv1 = add(Succ(uv));
+    let shifted = add(Max(v1, u1));
+    let mismatch = add(Max(v, u1));
+    let floor = add(Max(one, u));
+    let guard = add(IMax(u, v));
+    let guard2 = add(IMax(v, u));
+    let guarded = add(Max(guard, one));
+    let reversed = add(Max(one, guard));
+    let mut large = uv;
+    for _ in 0..12 {
+        large = add(Max(large, large));
+    }
+    // Fill the table including collisions, then try an absent atom.
+    let full = params[..64]
+        .iter()
+        .copied()
+        .reduce(|a, b| add(Max(a, b)))
+        .unwrap();
+    let other = params[..64]
+        .iter()
+        .rev()
+        .copied()
+        .reduce(|a, b| add(Max(a, b)))
+        .unwrap();
+    let missing = params[1..]
+        .iter()
+        .copied()
+        .reduce(|a, b| add(Max(a, b)))
+        .unwrap();
+    let extended = add(Max(full, params[64]));
+    let flipped = add(Max(params[64], other));
+    let mut deep = u;
+    for _ in 0..4096 {
+        deep = add(Succ(deep));
+    }
+    let twins = add(Max(deep, deep));
+    let roots = [
+        z, one, u, v, alias, u1, v1, uv, vu, uv1, shifted, mismatch, floor, guard, guard2, guarded,
+        reversed,
+    ];
+    let exprs = Expressions::default();
+    let scope = Scope {
+        formation: None,
+        parameters: &[],
+        before: 0,
+        mode: Mode::Safe,
+        expression_end: 0,
+        level_end: levels.len(),
+    };
+    let env = Environment::default();
+    let mut lane = Lane::default();
+    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+    k.init().unwrap();
+    let before = k.b.remaining_work();
+    assert!(k.same_maximum(twins, deep).unwrap());
+    assert!(before - k.b.remaining_work() < 4096);
+    assert!(k.same_maximum(uv, vu).unwrap());
+    assert!(k.same_maximum(uv1, shifted).unwrap());
+    assert!(k.same_maximum(guarded, reversed).unwrap());
+    assert!(!k.same_maximum(uv1, mismatch).unwrap());
+    assert!(!k.same_maximum(u, floor).unwrap());
+    assert!(!k.same_maximum(guard, guard2).unwrap());
+    assert!(k.same_maximum(full, other).unwrap());
+    assert!(!k.same_maximum(full, missing).unwrap());
+    assert!(k.level_eq(extended, flipped).unwrap());
+    assert!(k.level_eq(large, uv).unwrap());
+    for a in roots {
+        for c in roots {
+            let expected = k
+                .levels
+                .with_helpers(k.names, k.b, |h| h.compare_universes(a, c))
+                .unwrap()
+                == UniverseComparison::Equal;
+            assert!(!k.same_maximum(a, c).unwrap() || expected);
+            assert_eq!(k.level_eq(a, c).unwrap(), expected);
+        }
+    }
 }

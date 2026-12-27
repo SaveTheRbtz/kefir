@@ -1729,7 +1729,7 @@
     "src/check/environment/kernel/eval.rs": "ebf9921d0bc170a919cf7b7d58a440fc54d5b1a61365fc8b10ae815585c436f3",
     "src/check/environment/kernel/infer.rs": "4eebc4fe36fa8cfddfc53e43c740c4766e2dc1f43535ed5078e4a3a680e8d6f0",
     "src/check/environment/kernel/infer/keys.rs": "f4d3dd0bae9ece632c068c1807d4ac72ec04b13de563efee7174513acd6b08da",
-    "src/check/environment/kernel/levels.rs": "7a7b3c7cc05ca48c8440a9fbba976eaf1fb6c859749c416cb026a86aeb96f459",
+    "src/check/environment/kernel/levels.rs": "3ae4a0de474fe7ed0c547d0226c414bcc16d202cbf507ff6fd852d2160427044",
     "src/check/environment/kernel/markers.rs": "e48752c0496c40ecb67b61639defda816c21fe1d384dd93273d125fbe7cf5d7e",
     "src/check/environment/kernel/natural.rs": "3e13905648f0e7a19bf662b6f763ae9b0fe988dbef343773eb9617f222d24451",
     "src/check/environment/kernel/natural_store.rs": "a88671f05c9f7e793453603e6154ea7f99bdb43d6bd9b96f3ec6d2ec6186bbab",
