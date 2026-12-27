@@ -13,41 +13,47 @@ The [December 27, 2026 publication](https://github.com/leanprover/lean-kernel-ar
 contains **514 exports**. The [later publication](https://github.com/leanprover/lean-kernel-arena/actions/runs/52081737079)
 has identical export hashes, expected outcomes, Kefir exit codes and reports.
 The [pinned reference](evidence/arena-514.json) includes all four.
-It covers 273 accepted inputs and 241 negative cases. Of the latter, 16 have
+The [live suite](https://arena.lean-lang.org/) is labeled **In progress**.
+The latest closed round is [2026-12](https://arena.lean-lang.org/round/2026-12/).
+The live suite's most common export format is
+lean4export 3.2.0 (467 files), followed by 3.1.0 (43 files). Two tests
+specify 0.1.0 and two omit the version.
+The 514 checks cover 273 accepted inputs and 241 negative cases. Of the latter, 16 have
 an input error report and exit 1 under the Arena malformed-literal policy.
 The runner checks the exact published result even for inputs where the
 competition permits either verdict.
 
 ### Intel Linux
 
-On an i5-10210U with eight logical CPUs, [`5d6894e`](https://github.com/SaveTheRbtz/kefir/commit/5d6894e39bce59670d852ffaab47f2282c64ff7a)
-matched **514/514** results in every run. All three series used the same
-optimized binary and fresh checker processes.
+On an i5-10210U with eight logical CPUs, [`2d914db`](https://github.com/SaveTheRbtz/kefir/commit/2d914db3e7efea9714fe70803282e55395b3b0eb)
+matched **514/514** published results in every run with the accounting
+switch below. Both series used the same optimized binary.
 
 | Four runs each | Elapsed (s) | User instructions (billions) | Peak RSS (GiB) | Median RSS (GiB) |
 | --- | ---: | ---: | ---: | ---: |
-| Direct | **72.91 ± 2.85** | — | — | — |
-| RSS sampling | 72.86 ± 1.55 | — | 5.24 ± 0.17 | 3.14 ± 0.03 |
-| perf and RSS sampling | 74.67 ± 3.31 | 893.8637 ± 0.0022 | 5.19 ± 0.25 | 3.13 ± 0.06 |
+| [Direct](evidence/arena-514-universes-direct.csv) | **69.90 ± 0.80** | — | — | — |
+| [perf and RSS sampling](evidence/arena-514-universes-runs.csv) | 72.14 ± 2.33 | 865.335 ± 0.004 | 5.18 ± 0.18 | 3.23 ± 0.09 |
 
-[Direct runs](evidence/arena-514-intel-direct.csv) · [Sampled runs](evidence/arena-514-intel-runs.csv) · [Per-export instructions and charges](evidence/arena-514-intel-exports.csv)
+The [universe traversal](PERFORMANCE-TARGET.md#how-much-did-the-universe-walk-save)
+saved **28.530 ± 0.005 billion** user instructions compared with `5d6894e`
+in four paired runs. Mathlib and CSLib account for nearly the entire
+[change by export](evidence/arena-514-universes-exports.csv). The elapsed
+change of −1.37 ± 3.00 s remains uncertain.
 
-Intervals are two-sided 95% Student intervals across repeated runs of one
-binary on a shared host. The direct runs used automatic workers, with
-498.63 ± 11.06 CPU-seconds per run and 0.28 ± 0.12 other busy CPUs.
-The sampled runs set eight workers per checker. RSS sums concurrent
-checker processes every 100 ms. Peak and median summarize that series
-per run. The longest gap was 109 ms without perf and 986 ms with perf.
-Short peaks can be missed.
-Mathlib accounted for 441.4617 ± 0.0014
-billion user instructions. The Linux and Windows counters have different
-scopes. Work and managed capacity differed from upstream on every input,
-but were identical across all twelve runs for each input.
+Intervals are two-sided 95% Student intervals for fixed binaries on a
+shared host. Direct runs selected workers automatically. Sampled runs
+used eight per checker and summed concurrent RSS every 100 ms. Peak and
+median summarize that series per run. Short peaks can be missed (longest
+gap 121 ms). The Linux and Windows instruction counters differ in scope.
+
+Earlier `5d6894e` measurements include [direct runs](evidence/arena-514-intel-direct.csv),
+[sampled runs](evidence/arena-514-intel-runs.csv) and [per-export results](evidence/arena-514-intel-exports.csv).
 
 ### Zen 3 Windows
 
 The [README](../../README.md#zen-3-benchmarks) reports the default
-worker setting on a Ryzen 9 5900X. Four runs with eight workers per file
+worker setting on a Ryzen 9 5900X at [`5d6894e`](https://github.com/SaveTheRbtz/kefir/commit/5d6894e39bce59670d852ffaab47f2282c64ff7a).
+Four runs with eight workers per file
 and four with all 24 CPUs available used the same PGO binary and inputs.
 Both groups matched the full reference on every run. ETW counted all
 2,056 checker processes in each group without missing switch pairs.

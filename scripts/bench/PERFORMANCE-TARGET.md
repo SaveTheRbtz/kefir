@@ -1,5 +1,60 @@
 # What would get Intel Arena under ten seconds?
 
+The [514 fresh checks](README.md#current-arena-suite) on `2d914db` took
+69.90 ± 0.80 seconds without perf or RSS sampling. They used 487.26 ± 10.24
+CPU-seconds, with 0.25 ± 0.07 other CPUs busy on average. At that processing
+rate, even full use of eight logical CPUs would take 60.91 ± 1.28 seconds.
+The target allows just 80 CPU-seconds. Removing evaluator work is still
+the priority.
+
+## How much did the universe walk save?
+
+When the input contains levels that must retain their original shape,
+the checker follows each declaration's dependencies to decide which
+checking path is sound. The old heap repeatedly ordered edges to the
+same expression. The [new walk](../../src/check/environment/raw_universe.rs)
+queues each row once per walk and remembers a negative result only when
+the walk finished and every name resolved in the committed prefix.
+An unresolved name may acquire a marked definition later. The frontier
+test fails if either unresolved references or partial walks leave bits set.
+
+On CSLib, [two reversed pairs per contrast](evidence/arena-514-universes-controls.csv)
+at native O2 saved 10.1061 ± 0.0006 billion user instructions against
+the heap (5000). Keeping complete negative results (5102) saved
+1.885 ± 0.001 billion compared with clearing the same bitmap (5101).
+Peak managed storage held at 3.22 GiB.
+
+The [full comparison](evidence/arena-514-universes-runs.csv) used native
+O3, synthetic PGO, fat LTO and mimalloc. A is `5d6894e`, B is `2d914db`.
+Each pair ran both binaries on all 514 inputs, in order AB, BA, BA, AB.
+These are paired differences with two-sided 95% Student intervals for
+fixed builds. They exclude variation from retraining.
+
+| Metric | Change from A to B |
+| --- | ---: |
+| Mathlib user instructions (billions) | −18.727 ± 0.005 |
+| CSLib user instructions (billions) | −9.859 ± 0.001 |
+| Remaining 512 inputs (billions) | +0.0560 ± 0.0005 |
+| Full suite user instructions (billions) | **−28.530 ± 0.005** |
+| Mathlib CPU before worker launch (s) | −5.92 ± 1.13 |
+| Time to Mathlib workers (s) | −4.50 ± 2.81 |
+| Full suite elapsed (s) | −1.37 ± 3.00 |
+| Peak concurrent RSS (GiB) | −0.095 ± 0.204 |
+| Median concurrent RSS (GiB) | +0.105 ± 0.094 |
+
+The sampler estimates launch from the first observation above two
+threads and takes CPU time from the preceding sample. [Managed peaks](evidence/arena-514-universes-exports.csv)
+were identical on every input. Charged work fell on Mathlib and CSLib
+and rose by one to three units on five small inputs.
+
+Why did earlier launch yield so little elapsed gain? In [one Proofiler
+recording per binary](evidence/arena-514-universes-waves.csv), Mathlib's
+eight workers used 213.18 and 211.90 CPU-seconds. Other exports ran for
+0 and 50.33 CPU-seconds during those worker intervals. Mathlib workers
+spent 5.09 and 55.09 CPU-seconds runnable but waiting. Earlier launch
+overlapped more work in this pair. Check the last worker's finish across
+the whole suite before attributing a gain to earlier launch.
+
 ## What changed with the 514-export suite?
 
 The [fresh Intel series](README.md#current-arena-suite) on `5d6894e` took

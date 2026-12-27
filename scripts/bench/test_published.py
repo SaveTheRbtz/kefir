@@ -125,6 +125,40 @@ class Published(unittest.TestCase):
             else:
                 self.assertEqual(run["instructions_u"], "")
 
+    def test_universe_walk_comparison(self):
+        def read(group):
+            path = arena.PINNED_RESULTS.parent / f"arena-514-universes-{group}.csv"
+            with path.open(newline="") as f:
+                return list(csv.DictReader(f))
+
+        cases, refs = arena.workload(json.loads(arena.PINNED_RESULTS.read_bytes()), arena_514=True)
+        exports = read("exports")
+        self.assertEqual(len(exports), len(cases))
+        self.assertEqual({r["name"] for r in exports}, refs.keys())
+        self.assertTrue(all(r["managed_A"] == r["managed_B"] for r in exports))
+        runs = read("runs")
+        direct = read("direct")
+        self.assertEqual([r["arm"] + r["pair"] for r in runs],
+                         ["A1", "B1", "B2", "A2", "B3", "A3", "A4", "B4"])
+        self.assertEqual(len(direct), 4)
+        self.assertEqual(len({r["run_id"] for r in runs + direct}), 12)
+        images = {r["arm"]: r["binary_sha256"] for r in runs}
+        self.assertNotEqual(images["A"], images["B"])
+        for row in runs + direct:
+            self.assertEqual(int(row["matched"]), len(cases))
+            self.assertEqual(row["binary_sha256"], images[row.get("arm", "B")])
+        for row in direct:
+            self.assertGreater(float(row["verification_s"]), 0)
+        for row in runs:
+            column = row["arm"] + row["pair"]
+            self.assertGreaterEqual(float(row["min_coverage_pct"]), 95)
+            self.assertEqual(sum(int(r[column]) for r in exports), int(row["user_ins"]))
+            for name in ("mathlib", "cslib"):
+                local = next(r for r in exports if r["name"] == name)
+                self.assertEqual(row[name + "_user_ins"], local[column])
+                self.assertEqual(row[name + "_managed_bytes"], local["managed_" + row["arm"]])
+                self.assertEqual(row[name + "_work"], local["work_" + row["arm"]])
+
 
 if __name__ == "__main__":
     unittest.main()
