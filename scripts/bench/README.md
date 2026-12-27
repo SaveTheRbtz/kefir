@@ -1141,11 +1141,10 @@ complete set until one revision covers at least the same inputs.
 Other Lean projects sums the [two short GRH proofs](evidence/zen3-short-grh.json)
 in each of two passes. The full GRH row is measured separately.
 
-[Fermat’s Last Theorem](evidence/zen3-fermat.json) now has its own
-row. In one run, `a848fc8` accepted all 1,044,230 declarations in
-798.49 s. Peak working set was 14.27 GiB and median working set was
-9.15 GiB. Managed capacity peaked just 1,522,574 bytes below the
-16 GiB limit. The earlier [paired checks](evidence/zen3-refresh.csv)
+[Fermat’s Last Theorem](evidence/zen3-fermat.json) passed on `5d6894e`.
+One run checked 1,044,230 declarations in 797.23 s. Peak and median
+working sets were 13.88 and 9.11 GiB. Managed capacity peaked just
+1,321,654 bytes below the 16 GiB limit. The earlier [paired checks](evidence/zen3-refresh.csv)
 on `83add0d` and `f052539` both declined for storage on the same
 input. There is no paired time to acceptance. See the [full-file
 investigation](PERFORMANCE-EXPERIMENTS.md#can-an-earlier-repair-use-the-memory-of-later-proofs).

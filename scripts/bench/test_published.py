@@ -126,8 +126,14 @@ class Published(unittest.TestCase):
                 self.assertEqual(run["instructions_u"], "")
 
     def test_universe_walk_comparison(self):
+        self.assert_arena_pair("universes", direct=True)
+
+    def test_k_comparison(self):
+        self.assert_arena_pair("k")
+
+    def assert_arena_pair(self, experiment, *, direct=False):
         def read(group):
-            path = arena.PINNED_RESULTS.parent / f"arena-514-universes-{group}.csv"
+            path = arena.PINNED_RESULTS.parent / f"arena-514-{experiment}-{group}.csv"
             with path.open(newline="") as f:
                 return list(csv.DictReader(f))
 
@@ -135,19 +141,32 @@ class Published(unittest.TestCase):
         exports = read("exports")
         self.assertEqual(len(exports), len(cases))
         self.assertEqual({r["name"] for r in exports}, refs.keys())
-        self.assertTrue(all(r["managed_A"] == r["managed_B"] for r in exports))
+        if experiment == "universes":
+            self.assertTrue(all(r["managed_A"] == r["managed_B"] for r in exports))
+        else:
+            # Independently instrumented graph attempts have to reproduce
+            # the production accounting for that exact input and build.
+            by_name = {r["name"]: r for r in exports}
+            replays = read("replays")
+            self.assertCountEqual([(r["name"], r["arm"]) for r in replays],
+                                  [(name, arm) for name in ("std", "cslib", "mathlib") for arm in "AB"])
+            for row in replays:
+                item = by_name[row["name"]]
+                self.assertEqual(int(row["attempts"]), int(row["completed"]) + int(row["replays"]))
+                self.assertEqual(row["managed_bytes"], item["managed_" + row["arm"]])
+                self.assertEqual(row["work"], item["work_" + row["arm"]])
         runs = read("runs")
-        direct = read("direct")
+        direct_runs = read("direct") if direct else []
         self.assertEqual([r["arm"] + r["pair"] for r in runs],
                          ["A1", "B1", "B2", "A2", "B3", "A3", "A4", "B4"])
-        self.assertEqual(len(direct), 4)
-        self.assertEqual(len({r["run_id"] for r in runs + direct}), 12)
+        self.assertEqual(len(direct_runs), 4 if direct else 0)
+        self.assertEqual(len({r["run_id"] for r in runs + direct_runs}), len(runs) + len(direct_runs))
         images = {r["arm"]: r["binary_sha256"] for r in runs}
         self.assertNotEqual(images["A"], images["B"])
-        for row in runs + direct:
+        for row in runs + direct_runs:
             self.assertEqual(int(row["matched"]), len(cases))
             self.assertEqual(row["binary_sha256"], images[row.get("arm", "B")])
-        for row in direct:
+        for row in direct_runs:
             self.assertGreater(float(row["verification_s"]), 0)
         for row in runs:
             column = row["arm"] + row["pair"]

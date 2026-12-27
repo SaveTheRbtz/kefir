@@ -1,75 +1,69 @@
 {
+  "current": "5d6894e39bce59670d852ffaab47f2282c64ff7a",
+  "inputs": {
+    "flt": "27fe6e87cf1f92bf4aa9210a17108e466fb7db051a2c869d89ac54b932e7c83b"
+  },
   "bytes": {
     "flt": 37764476885
   },
-  "current": "a848fc8dbdbf76140daea971ac6362e0939aa62e",
   "images": {
-    "E9495FA49B48CB88D35C2219EDB2E9B786789DF467277B90E94183C8F6A09C2E": {
-      "allocator": "Windows system",
-      "budget": 16,
-      "codegen_units": 1,
+    "F012B48857B896D6DF493073EADA04FA9B207F8DBD73B7944A837943C27381F4": {
+      "source_manifest_id": "bc22b9706200",
+      "rust": "rustc 1.95.0 (59807616e 2026-04-14)\nbinary: rustc\ncommit-hash: 59807616e1fa2540724bfbac14d7976d7e4a3860\ncommit-date: 2026-04-14\nhost: x86_64-pc-windows-msvc\nrelease: 1.95.0\nLLVM version: 22.1.2",
+      "target": "x86_64-pc-windows-msvc",
       "cpu": "znver3",
+      "opt_level": 3,
+      "lto": "fat",
+      "codegen_units": 1,
+      "overflow_checks": true,
       "features": [
         "short-graph-hash",
         "large-graph-cache"
       ],
+      "allocator": "Windows system",
+      "training_sha256": "9DDA1B88AF239BC1BDCB4292AA3141BE54F577BFC3C34B8238F9CA08CF35A488",
       "invalid_sha256": "F18502A63C3414B3866F4095CD58BBDEC1AF22E76DA4FCA9DEB473BC714F01C6",
-      "lto": "fat",
       "mode": "pgo",
-      "opt_level": 3,
-      "overflow_checks": true,
-      "profile_sha256": "1413A72335DE692874B8FAC3C69F45DB04163247CE306A9B1F641F80C1D71A98",
       "profiler_flush": "training driver",
-      "revision": "a848fc8dbdbf76140daea971ac6362e0939aa62e",
-      "rust": "rustc 1.95.0 (59807616e 2026-04-14)\nbinary: rustc\ncommit-hash: 59807616e1fa2540724bfbac14d7976d7e4a3860\ncommit-date: 2026-04-14\nhost: x86_64-pc-windows-msvc\nrelease: 1.95.0\nLLVM version: 22.1.2",
-      "sha256": "E9495FA49B48CB88D35C2219EDB2E9B786789DF467277B90E94183C8F6A09C2E",
-      "source": "581f332a4c39735027eb1ef4f2d7411cb52a77e60a9e612fcd121c8030c56861",
-      "source_archive_sha256": "F5366509C890E7992EAD9999AEF9C883E227C8FBE551478455E316A201210802",
-      "source_manifest_id": "581f332a4c39",
-      "target": "x86_64-pc-windows-msvc",
-      "training_sha256": "9DDA1B88AF239BC1BDCB4292AA3141BE54F577BFC3C34B8238F9CA08CF35A488"
+      "profile_sha256": "D8E75219038CC6BC5CA97F84BFC4FA8F985597BF4802CE7E54835D595B48E7F1",
+      "source_archive_sha256": "412B42A75F96372F861A2AFD189D69D414FD950F7DDA06458A447E3F6D0293C4",
+      "sha256": "F012B48857B896D6DF493073EADA04FA9B207F8DBD73B7944A837943C27381F4",
+      "source": "bc22b9706200fa23694efe5893886871c4fc82fe051407e72cea8a6ca4dec960",
+      "revision": "5d6894e39bce59670d852ffaab47f2282c64ff7a",
+      "budget": 16,
+      "recorded": "5d6894e39bce59670d852ffaab47f2282c64ff7a"
     }
   },
-  "inputs": {
-    "flt": "27fe6e87cf1f92bf4aa9210a17108e466fb7db051a2c869d89ac54b932e7c83b"
-  },
-  "receipt_sha256": "2329f4eb56b692d54cebb9664a8b950b5510c8bb3164179ed15a1981e6ddfd49",
   "trials": [
     {
-      "binary": "E9495FA49B48CB88D35C2219EDB2E9B786789DF467277B90E94183C8F6A09C2E",
-      "block": 0,
-      "budget": 16,
-      "buffers_lost": 0,
-      "cpu_s": 2800.109375,
-      "gaps": 0,
-      "input": "27fe6e87cf1f92bf4aa9210a17108e466fb7db051a2c869d89ac54b932e7c83b",
-      "instructions": 11867615693854,
+      "utc": "2026-12-27T11:30:58.801048+00:00",
+      "seconds": 797.2347230000014,
+      "peak": 14902931456,
+      "sampled_peak": 14859689984,
+      "median": 9780834304,
+      "samples": 15945,
+      "period": 0.05,
+      "max_gap": 0.0663838000036776,
       "jobs": [
         1,
         0
       ],
-      "matched": 1,
-      "max_gap": 0.06842789999791421,
-      "median": 9819394048.0,
-      "mismatches": [],
       "options": [
         "--axiom-policy=allow-all-declared-axioms",
         "--single-pass"
       ],
+      "resource_profile": "sha256:6587a855f8b838ce336247b19ba136cc224f0ce83d404759ffcbfb82ad31b328",
       "outcomes": {
         "accept": 1
       },
-      "peak": 15322533888,
-      "period": 0.05,
-      "read_bytes": 37764476885,
-      "repo": "anthropics/fermats-last-theorem",
       "report": {
-        "accounting": {
-          "input_bytes": "37764476885",
-          "peak_live_capacity_bytes": "17178346610",
-          "records": "665142093",
-          "work_charged": "77073383371105"
-        },
+        "protocol": "kefir-result-1",
+        "outcome": "accept",
+        "code": "checked",
+        "specification": "sha256:af98b1d880d9f52729665cb5bad15b083a644f49659051ecae9267858b06a953",
+        "build": "sha256:edd331747a9b814c83e79a467d9043bcd4b469b5091908b41fbf42c9eb519e4c",
+        "resource_profile": "sha256:6587a855f8b838ce336247b19ba136cc224f0ce83d404759ffcbfb82ad31b328",
+        "checked_declarations": "1044230",
         "assumed_axioms": [
           {
             "declaration": "367",
@@ -102,27 +96,48 @@
             ]
           }
         ],
-        "build": "sha256:5b6e4af08bc64e831f5ee1e614c562f77ea17cc5c65721f65720e1a747d0b3de",
-        "checked_declarations": "1044230",
-        "code": "checked",
-        "detail": "not_requested",
-        "outcome": "accept",
-        "protocol": "kefir-result-1",
-        "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
-        "specification": "sha256:0a52203131e22e7524a28d5ea0afe77ac2bc057571f54c35252f09295ccdbe7f"
+        "accounting": {
+          "input_bytes": "37764476885",
+          "records": "665142093",
+          "work_charged": "23802120651857",
+          "peak_live_capacity_bytes": "17178547530"
+        },
+        "detail": "not_requested"
       },
-      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
-      "revision": "a848fc8dbdbf76140daea971ac6362e0939aa62e",
-      "sampled_peak": 15321636864,
-      "samples": 15970,
-      "seconds": 798.4888459999929,
-      "size": 37764476885,
-      "source": "581f332a4c39735027eb1ef4f2d7411cb52a77e60a9e612fcd121c8030c56861",
-      "switches": 549009,
-      "task": "flt",
+      "mismatches": [],
+      "instructions": 11927020615479,
+      "switches": 538777,
       "threads": 214,
       "trace_lost": 0,
-      "utc": "2026-12-27T06:27:07.058402+00:00"
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "cpu_s": 2802.765625,
+      "read_bytes": 37764572261,
+      "task": "flt",
+      "arm": "after16",
+      "repo": "anthropics/fermats-last-theorem",
+      "block": 0,
+      "revision": "5d6894e39bce59670d852ffaab47f2282c64ff7a",
+      "source": "bc22b9706200fa23694efe5893886871c4fc82fe051407e72cea8a6ca4dec960",
+      "budget": 16,
+      "binary": "F012B48857B896D6DF493073EADA04FA9B207F8DBD73B7944A837943C27381F4",
+      "input": "27fe6e87cf1f92bf4aa9210a17108e466fb7db051a2c869d89ac54b932e7c83b",
+      "size": 37764476885,
+      "meta": {
+        "exporter": {
+          "name": "lean4export",
+          "version": "3.1.0"
+        },
+        "format": {
+          "version": "3.1.0"
+        },
+        "lean": {
+          "version": "4.33.1",
+          "githash": "819816b2e0a3bf405af45ae5c7af2491d8f5bee6"
+        }
+      }
     }
-  ]
+  ],
+  "timeouts": []
 }

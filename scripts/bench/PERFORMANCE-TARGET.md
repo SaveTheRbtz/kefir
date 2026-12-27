@@ -7,6 +7,45 @@ rate, even full use of eight logical CPUs would take 60.91 ± 1.28 seconds.
 The target allows just 80 CPU-seconds. Removing evaluator work is still
 the priority.
 
+## Which proof checks went through the evaluator twice?
+
+A Lean 3.2 recursor may take a proof as the value it inspects. The graph
+checker used to abandon the declaration when it reached that point. The
+ordinary checker then started again. When the family admits the **K rule**,
+it has one constructor with no fields. The [graph checker](../../src/check/environment/kernel/dag/reduce.rs)
+can instantiate it from the actual type of the proof, provided the result
+type agrees at every index. For `a = b`, using `refl a` requires first
+establishing that `a` and `b` are convertible. The new test fails if the
+checker skips that comparison or gives up on the positive case.
+
+In [one diagnostic pass per version](evidence/arena-514-k-replays.csv),
+Mathlib workers repeated 6,808 of 731,961 checks, down from 14,725.
+The graph spent 152 million more logical steps, but the subsequent
+work fell by 269 million steps. Each diagnostic reproduced the optimized
+build’s verdict, work charge and managed peak. Its counters were absent
+from the [O2 trials](evidence/arena-514-k-controls.csv) (5400 then 5410
+and the reverse) and the release measurements.
+
+[Four full pairs](evidence/arena-514-k-runs.csv) compared A (`2d914db`)
+with B (`f753552`) in order AB, BA, BA, AB. Both used native O3, synthetic
+PGO, fat LTO and mimalloc. Every run matched all 514 reference results.
+Paired changes below use 95% Student intervals for fixed binaries.
+
+| Metric | Change |
+| --- | ---: |
+| Mathlib user instructions (billions) | −23.047 ± 0.008 |
+| CSLib user instructions (billions) | −3.383 ± 0.001 |
+| Remaining 512 inputs (billions) | −0.5115 ± 0.0003 |
+| Full suite user instructions (billions) | **−26.941 ± 0.009** |
+| Elapsed (s) | −1.72 ± 2.60 |
+| Peak concurrent RSS (GiB) | −0.045 ± 0.426 |
+| Median concurrent RSS (GiB) | −0.011 ± 0.269 |
+
+The [per-export results](evidence/arena-514-k-exports.csv) show a small
+cost on the 54 stress tests combined, up 1.8 ± 0.3 million instructions.
+Mathlib’s managed peak fell 108 MiB. The concurrent RSS samples had gaps
+up to 421 ms and leave the change in resident memory unresolved.
+
 ## How much did the universe walk save?
 
 When the input contains levels that must retain their original shape,
