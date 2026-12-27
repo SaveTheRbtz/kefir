@@ -920,7 +920,16 @@ impl Pending {
                         retention.retire(&mut b).ok()?;
                         retry_cold = false;
                     }
-                    Err(e) if e == ResourceError::Storage.into() => break false,
+                    // A single operation can exceed this lane's work share
+                    // and fit the owner’s remaining budget. Keep the charges
+                    // for the attempt and send the original obligation through
+                    // the same ordered repair as a storage miss.
+                    Err(e)
+                        if e == ResourceError::Storage.into()
+                            || e == ResourceError::Work.into() =>
+                    {
+                        break false;
+                    }
                     Err(_) => return None,
                 }
             };
