@@ -737,7 +737,7 @@ their savings would double-count work.
 | O9 | Compare selected fields immediately | [Projection handoff](#which-terms-need-evaluation) gives conversion the two selected operands before forcing either. |
 | O10 | Backfill completed alias reductions | [Suffix demands](evidence/evaluator-aliases.csv) led to `3fd3ff4`. Backfill requires successful reduction and preserves programs. |
 | O11 | Skip impossible literal arithmetic | [Local-head guard](evidence/evaluator-arithmetic.csv) saved 112 ± 4 thousand instructions on the million-scale example. Its real-proof reach is uncertain. |
-| O12 | Wait for the actual producers | [Two GRH dependency sets](#which-producers-have-to-finish-before-a-checkpoint) cut checkpoint calls but left blocked time unresolved. |
+| O12 | Wait for the actual producers | [Two GRH dependency sets and one from Fermat](#which-producers-have-to-finish-before-a-checkpoint) cut checkpoint calls but left blocked time unresolved. |
 | O13 | Co-locate overlapping cuts | [Moving the same pair in opposite directions](#can-two-overlapping-cuts-share-a-worker) changed the sign of the instruction effect on the Height Conjecture. |
 | O14 | Repair independent misses concurrently | [Two real GRH repairs](#do-two-private-repairs-benefit-from-running-together) finished sooner together. The original algorithm used less managed storage. |
 | O15 | Split one predicted heavy family | [One suffix exchange](#what-can-run-concurrently) targets the heaviest family with one owner. K13 changes only how the remaining interval is split. |
@@ -2755,8 +2755,18 @@ was much smaller. User instructions fell by 62.74 ± 4.01 million
 million. Suite elapsed changed by −31.8 ± 108.5 s, sampled simultaneous
 peak RSS by +0.36 ± 0.65 GiB and user cycles by +1.19 ± 2.55%.
 Std used 2.07 ± 1.69% more cycles in these four pairs despite fewer
-instructions. Recheck that result across builds before drawing a
-conclusion about code layout.
+instructions.
+
+We [rebuilt and retrained both images](evidence/fermat449-rebuild.csv)
+independently, then ran four pairs per input in BA, AB, AB, BA order.
+The control reproduced the same executable bytes. The candidate changed.
+All 40 reports matched their expected verdicts, work and capacity.
+The three Fermat extracts together saved 22.963 ± 0.002% of instructions,
+7.81 ± 3.17 s elapsed and 32.04 ± 0.07 MiB of peak RSS. GF3 saved
+44.39 ± 0.02 million instructions. Std saved 1.01 ± 0.13 million but
+again used more cycles on average (+2.00 ± 2.23%). A small cycle cost on
+Std remains plausible. Each interval describes one pair of images.
+Two training rounds give little information about variation across builds.
 
 The [per-export ledger](evidence/fermat439-exports.csv) includes each
 input's charges and instructions. All runs matched 162 accepts and
@@ -2872,6 +2882,18 @@ only the first group reduced calls to 14,848. Narrowing both eliminated
 calls. From the original algorithm, elapsed time changed by +0.10 ± 0.35 s.
 Keep the existing barrier. Neither workload shows an elapsed gain or a
 resolved reduction in aggregate blocked time.
+
+An [Intel check of Fermat declaration 1,042,835](evidence/checkpoint431.csv)
+and its dependencies reached both kinds of review. One read from a
+single worker and one from three. Across four rotating blocks, the
+original (A), single-producer (B), tracking (C) and mixed (D) variants
+made 16, 9, 16 and 4 calls respectively. Both C and D blocked on just
+one call per run. All 152 binding calls remained. D minus C changed
+aggregate checkpoint wait by −0.51 ± 1.31 s and elapsed by −0.39 ± 1.78 s.
+Including the cost of tracking (D minus A), instructions changed by
+−0.02 ± 0.40 million, elapsed by +1.38 ± 5.44 s and peak RSS by
++12.9 ± 82.9 MiB. All 16 runs of this O2 observer accepted the same
+22,954 declarations. Tracking cost 448 bytes and 73 work units.
 
 #### Do two private repairs benefit from running together?
 
