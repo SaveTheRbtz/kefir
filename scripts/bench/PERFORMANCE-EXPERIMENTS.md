@@ -1933,6 +1933,62 @@ Host work including concurrent builds ranged from 179 to 537 CPU-seconds.
 The change in instructions is clear. Elapsed time and simultaneous
 RSS remain uncertain.
 
+### How much does the compiler save on its own?
+
+A [Mathlib counter run](evidence/consume468-census.csv) found 105,718,925
+visits to the substitution compiler, including 59,558,562 variable
+references. A variable needs one operand word. Emit it in the caller,
+charge the visit and logical step, and keep the recursion guard around
+compound terms and closed evaluation. The compiler can pass the
+already fetched row to the closed evaluator.
+
+We also tried forwarding remaining arguments into the final compiled
+application. This avoids interning an intermediate call. A lambda must
+consume its original arguments first, and every source argument still
+requires checking. Forwarding helped Std but lost on the full suite.
+The [second series](evidence/leaf473-exports.csv) isolates the compiler change.
+The first three rows below show successive changes. The fourth row
+starts again from the control, and the fifth builds on the fourth.
+
+| Change | Billion user instructions | Elapsed (s) | CPU (s) | Peak RSS (GiB) | Median RSS (GiB) |
+|---|---:|---:|---:|---:|---:|
+| Forward arguments | +0.3815 ± 0.0012 | +7.36 ± 17.09 | +2.76 ± 5.02 | +0.313 ± 0.426 | −0.051 ± 0.244 |
+| Add the compiler change | −0.8279 ± 0.0025 | −7.46 ± 30.98 | +8.23 ± 9.79 | +0.153 ± 0.155 | +0.187 ± 0.327 |
+| Size teams by file bytes | −2.4690 ± 0.0013 | +18.31 ± 53.74 | −8.53 ± 16.17 | −0.044 ± 0.184 | +0.551 ± 0.635 |
+| Compiler alone | −0.8291 ± 0.0013 | −12.04 ± 30.97 | −6.03 ± 42.24 | −0.205 ± 0.537 | −0.060 ± 0.667 |
+| Split other foreground slots evenly | +1.1209 ± 0.0020 | +4.70 ± 24.03 | +3.43 ± 41.74 | +0.336 ± 0.136 | +0.289 ± 0.237 |
+
+The compiler alone saved 871.24 ± 1.78 million instructions on Mathlib
+and 323.01 ± 0.60 million on CSLib. Across `perf/`, the total
+rose by 261.84 ± 0.08 million, including 122.36 ± 0.01 million on
+`magma-list-pair-n21` and 81.18 ± 0.01 million on `ite-taken-branch-bad`.
+Work charges and managed peaks matched on all 278.
+The [four Std pairs](evidence/leaf473-std.csv) gave −11.397 ± 0.083 million instructions.
+
+We kept only the compiler change from these trials. Both scheduling
+policies left the largest file at full width. One used
+the ceiling of CPU count times file size divided by the largest size,
+with at least two workers for eligible files (8 MiB or more). The other
+allowed one CPU for the largest reader and divided the remaining seven
+by two, rounding up to four workers per other foreground slot.
+Neither changed standalone checking.
+[Time from Mathlib finishing to the last file](evidence/schedule476.csv)
+changed by +15.02 ± 29.05 s for the first policy. Mathlib finished last
+in all six runs of the second policy and its control.
+A smaller aggregate instruction count can still leave one file running
+after all the others finish.
+
+Both series start at `768ac58`. In the [first](evidence/tail470-runs.csv)
+the [per-export columns](evidence/tail470-exports.csv) follow A control,
+B forwarding, C both changes and D proportional teams with C. Orders
+were ABDC, BCAD, CDBA, DACB. [Std](evidence/tail470-std.csv) used
+ABC, BCA, CAB. The [second](evidence/leaf473-runs.csv) uses ABC, BCA,
+CAB with A control, B compiler alone and C evenly split teams with B.
+Each run checked all 278 fresh exports, with 162 accepts and 116 rejects.
+Settings match the direct conversion test above. Changes use paired
+two-sided 95% Student intervals. These are contended samples with
+20 to 647 CPU-seconds of other host work per run.
+
 ### Can the generator itself explain a slowdown?
 
 The 2,048-call proofs begin with eight MiB of spaces to meet the

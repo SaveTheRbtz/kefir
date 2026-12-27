@@ -68,7 +68,7 @@ impl Program {
     }
 }
 
-impl Dag<'_, '_, '_, '_> {
+impl<'w> Dag<'_, '_, 'w, '_> {
     // Only delta on a validated definition may enter with unchecked domains.
     pub(super) fn named_beta(&mut self, h: Id, s: Scope, args: Args) -> R<Id> {
         debug_assert_eq!(s.env, 0);
@@ -551,28 +551,37 @@ impl Dag<'_, '_, '_, '_> {
         Ok(TYPED_BIT | (at as u32 + 1))
     }
 
+    // A leaf emits a single word. Read it in its consumer's frame,
+    // keeping the visit limit independent of the number of emitted words.
+    #[inline(always)]
     fn compile_piece(&mut self, p: &mut Program, e: ExprId, root: bool) -> R<bool> {
         if p.len == WORDS || p.left == 0 {
             return Ok(false);
         }
         p.left -= 1;
+        let n = self.k.exprs.get(e, self.k.b)?;
+        if n.has_free() {
+            self.k.step()?;
+            return Ok(false);
+        }
+        if let Some(i) = n.bound_index() {
+            self.k.step()?;
+            return Ok(i < p.inputs && p.emit(TYPED_BIT | (p.inputs - 1 - i)));
+        }
         self.k.enter()?;
-        let result = self.compile_node(p, e, root);
+        let result = if !n.has_loose_bvars() {
+            debug_assert_ne!(p.li, NONE);
+            self.read_scoped::<false>(n, 0, p.li, NONE)
+                .map(|id| p.emit(id))
+        } else {
+            self.compile_node(p, n, root)
+        };
         self.k.leave();
         result
     }
 
-    fn compile_node(&mut self, p: &mut Program, e: ExprId, root: bool) -> R<bool> {
-        let n = self.k.exprs.get(e, self.k.b)?;
-        if n.has_free() {
-            return Ok(false);
-        }
-        if let Some(i) = n.bound_index() {
-            return Ok(i < p.inputs && p.emit(TYPED_BIT | (p.inputs - 1 - i)));
-        }
-        if !n.has_loose_bvars() {
-            return Ok(p.emit(self.eval(e, 0, p.li)?));
-        }
+    fn compile_node(&mut self, p: &mut Program, n: Expression<'_>, root: bool) -> R<bool> {
+        let e = n.id();
         if n.is_application() {
             // Match the inline application width. Wider source spines
             // follow their usual constructor, including its beta policy.
