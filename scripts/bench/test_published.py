@@ -157,6 +157,61 @@ class Published(unittest.TestCase):
         self.assertEqual(equations["B"], masks["A"])
         trained = self.assert_arena_runs("binding-filter-retrain", pairs=2)
         self.assertEqual(masks["B"], trained["A"])
+        dense = self.assert_arena_runs("dense-reader")
+        self.assertEqual(masks["B"], dense["A"])
+        demand = self.assert_arena_runs("typed-arguments", direct=True)
+        self.assertEqual(dense["B"], demand["A"])
+
+    def assert_dense_reader_scaling(self, rows, images):
+        expected = {(chain, size, block, arm)
+                    for chain in ("mask-left", "mask-delay", "wide-left")
+                    for size in ("20000", "200000") for block in "1234" for arm in "AB"}
+        inputs = {}
+        for row in rows:
+            case = row["chain"], row["rows"]
+            expected.remove((*case, row["block"], row["arm"]))
+            self.assertEqual(row["binary_sha256"], images[row["arm"]])
+            self.assertGreaterEqual(float(row["min_coverage"]), 95)
+            identity = row["input_sha256"], row["work"], row["managed_bytes"]
+            self.assertEqual(inputs.setdefault(case, identity), identity)
+        self.assertFalse(expected)
+
+    def assert_typed_replays(self, read, by_name):
+        controls = read("controls")
+        counters = read("replays")
+        changes = read("declarations")
+        cases = ("perf/magma-string-pair-n9", "perf/loop-unfolded-once-bad")
+        self.assertCountEqual([(r["name"], r["variant"]) for r in counters],
+                              [(case, v) for case in cases for v in ("eager", "lambda", "recursive", "both")])
+        cold = read("cold")
+        self.assertCountEqual([(r["name"], r["arm"]) for r in cold],
+                              [(case, arm) for case in cases for arm in "AB"])
+        for probe in cold:
+            history = [r for r in changes if (r["name"], r["arm"]) == (probe["name"], probe["arm"])]
+            original = history[int(probe["earlier_retries"])]
+            for field in ("name_id", "type_slot", "completed", "formation", "serial"):
+                self.assertEqual(probe[field], original[field])
+            self.assertEqual((original["restored"], probe["restored"]), ("1", "0"))
+        for case in cases:
+            self.assertEqual(len({v["ordinary_steps"] for v in cold if v["name"] == case}), 1)
+        for row in counters:
+            name, variant = row["name"], row["variant"]
+            probes = [v for v in controls if v["case"] == name and v["arm"] == variant]
+            self.assertEqual(len(probes), 4 if variant == "eager" else 2)
+            for probe in probes:
+                self.assertEqual(row["work"], probe["work"])
+                self.assertEqual(row["managed_bytes"], probe["managed_bytes"])
+                self.assertGreaterEqual(float(probe["min_coverage_pct"]), 95)
+            if variant in ("eager", "both"):
+                arm = "A" if variant == "eager" else "B"
+                self.assertEqual(row["work"], by_name[name]["work_" + arm])
+                self.assertEqual(row["managed_bytes"], by_name[name]["managed_" + arm])
+                trials = [v for v in changes if v["name"] == name and v["arm"] == arm]
+                self.assertEqual(len(trials), int(row["replays"]))
+                self.assertEqual(sum(int(v["ordinary_steps"]) for v in trials),
+                                 int(row["ordinary_steps"]))
+                self.assertEqual(sum(int(v["completed"]) for v in trials),
+                                 int(row["ordinary_successes"]))
 
     def assert_lambda_diagnostics(self, read, by_name, replay_cases):
         # Packing the child summaries changes no logical charge.
@@ -256,10 +311,21 @@ class Published(unittest.TestCase):
         by_name = {r["name"]: r for r in exports}
         if experiment == "lambda":
             self.assert_lambda_diagnostics(read, by_name, replay_cases)
-        elif experiment in ("graph-appends", "binding-filter", "binding-filter-retrain"):
+        elif experiment in ("graph-appends", "binding-filter", "binding-filter-retrain", "dense-reader"):
             for record in exports:
                 self.assertEqual(record["work_A"], record["work_B"], record["name"])
                 self.assertEqual(record["managed_A"], record["managed_B"], record["name"])
+        elif experiment == "typed-arguments":
+            self.assert_typed_replays(read, by_name)
+            counts = read("demand")
+            self.assertCountEqual([r["name"] for r in counts], ("std", "cslib", "mathlib"))
+            for row in counts:
+                result = by_name[row["name"]]
+                self.assertEqual(row["work"], result["work_B"])
+                self.assertEqual(row["managed_bytes"], result["managed_B"])
+                self.assertLessEqual(int(row["discarded"]), int(row["binders"]))
+                self.assertLessEqual(int(row["binders"]) + int(row["surplus"]), int(row["operands"]))
+                self.assertLessEqual(int(row["omitted"]) + int(row["forwarded"]), int(row["branches"]))
         elif experiment == "universes":
             self.assertTrue(all(r["managed_A"] == r["managed_B"] for r in exports))
         else:
@@ -308,7 +374,19 @@ class Published(unittest.TestCase):
         self.assertEqual(len(stress), 54)
         if experiment.startswith("natural-"):
             self.assert_natural_controls(experiment, read, by_name, images, runs)
-        if experiment in ("natural-descent", "graph-appends", "equation-retry", "binding-filter"):
+        if experiment == "dense-reader":
+            self.assert_dense_reader_scaling(read("scaling"), images)
+            peaks = read("peaks")
+            self.assertCountEqual([v["run_id"] for v in peaks], [v["run_id"] for v in runs])
+            for row in peaks:
+                trial = next(v for v in runs if v["run_id"] == row["run_id"])
+                self.assertEqual(trial["peak_kib"], row["peak_kib"])
+                parts = ("mathlib", "cslib", "cedar", "magma", "other")
+                self.assertEqual(sum(int(row[k + "_kib"]) for k in parts), int(row["peak_kib"]))
+                magma = by_name["perf/magma-list-pair-n21"]
+                self.assertEqual(magma[trial["arm"] + trial["pair"]], row["magma_user_ins"])
+        if experiment in ("natural-descent", "graph-appends", "equation-retry", "binding-filter",
+                          "dense-reader", "typed-arguments"):
             samples = read("sampling")
             current = [r for r in runs if r["arm"] == "B"]
             for row, run in zip(samples, current, strict=True):
@@ -355,7 +433,8 @@ class Published(unittest.TestCase):
                 for key in ("region_start", "region_end_exclusive", "text_bytes", "outside_sha256"):
                     self.assertEqual(rebuilds[0][key], rebuilds[1][key])
         worker_trace = experiment in ("proof-majors", "natural-window", "natural-descent",
-                                      "graph-appends", "equation-retry", "binding-filter")
+                                      "graph-appends", "equation-retry", "binding-filter",
+                                      "dense-reader", "typed-arguments")
         if worker_trace or experiment == "quotient-sequences":
             traces = read("phases")
             expected = ["A", "C"] if experiment == "quotient-sequences" else ["B"]
@@ -370,11 +449,13 @@ class Published(unittest.TestCase):
                 self.assertEqual(int(row["matched"]), len(cases))
                 self.assertLess(float(row["team_start_s"]), float(row["team_end_s"]))
                 self.assertLessEqual(float(row["team_end_s"]), float(row["elapsed_s"]))
-                if experiment == "binding-filter":
+                if experiment in ("binding-filter", "dense-reader", "typed-arguments"):
                     service = sum(float(row[f"before_{kind}_s"]) for kind in ("run", "ready", "other"))
                     self.assertLessEqual(service, float(row["team_start_s"]))
-                    self.assertLessEqual(int(row["before_check_here_samples"]),
-                                         int(row["before_cycle_samples"]))
+                    checker = int(row["before_check_here_samples"])
+                    if experiment != "binding-filter":
+                        checker += int(row["before_dense_samples"])
+                    self.assertLessEqual(checker, int(row["before_cycle_samples"]))
                 if worker_trace:
                     worker_count = int(row["workers"])
                     cpu = sum(float(row[f"worker_{i}_cpu_s"]) for i in range(worker_count))

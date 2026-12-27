@@ -1,37 +1,133 @@
 # What would get Intel Arena under ten seconds?
 
-The [514 fresh checks](README.md#current-arena-suite) on `7d35fb9` took
-**58.97 ± 1.62 seconds** without perf or RSS sampling. They consumed
-420.98 ± 11.02 CPU-seconds, with 0.22 ± 0.15 other CPUs busy on average.
-At that processing rate, full use of eight logical CPUs would still
-take 52.62 ± 1.38 seconds. Ten seconds allows just 80 CPU-seconds.
+On `33253c9`, [514 fresh checks](README.md#current-arena-suite) took
+**59.49 ± 2.42 seconds** with no profiler or memory sampler.
+The checker used 425.18 ± 14.04 CPU-seconds, with other work occupying
+0.18 ± 0.09 logical CPUs on average. At that service cost, perfect use
+of eight CPUs would still take 53.15 ± 1.75 seconds. The ten-second
+target allows 80 CPU-seconds.
 
-Mathlib finished last in all [four sampled runs](evidence/arena-514-binding-filter-runs.csv)
-of that build (arm B). It was the sole remaining export for the final
-**18.91 ± 1.12 seconds**. We first observed its workers after
-32.55 ± 1.35 seconds. By then Mathlib had already spent 27.16 ± 0.73
-CPU-seconds. Even instantaneous proof workers would leave the reader
-and checks before dispatch over budget.
+Mathlib finished last in all [four sampled runs](evidence/arena-514-typed-arguments-runs.csv)
+of this build. It ran alone for the final 20.30 ± 0.46 seconds.
+We first observed its workers after 34.03 ± 1.69 seconds. Mathlib had
+already used 28.02 ± 1.32 CPU-seconds by then.
 
-In a [separate Proofiler trace](evidence/arena-514-binding-filter-phases.csv),
-Mathlib's eight workers ran for 20.26–23.53 CPU-seconds each and spent
-22.74 CPU-seconds in total ready to run. Across the suite the four
-physical cores supplied 104.19–108.59 CPU-seconds each, summing both
+In a [separate Proofiler trace](evidence/arena-514-typed-arguments-phases.csv),
+Mathlib's eight workers ran for 20.62–23.98 CPU-seconds each. They spent
+26.89 CPU-seconds in total ready to run. Across all exports the four
+physical cores supplied 104.03–109.77 CPU-seconds each, summing both
 hardware threads. Before Mathlib launched its team, a shortage of
-runnable checker threads accounted for 25.28–25.29 CPU-seconds of
-unused capacity. The estimate allows for uncertain thread exits in this trace.
+runnable checker threads left 25.19 CPU-seconds unused. Both bounds
+on thread exit times give the same estimate in this trace.
 
-In that trace the Mathlib checker spent 26.67 s running
-and 6.11 s runnable before dispatch. Of 2,980 cycle
-samples in that interval, 1,336 (44.8%) landed in `check_here`,
-which includes inlined code. This locates the work in the checker.
-It does not isolate the cost of parsing from the checks it performs.
+Before dispatch, the Mathlib checker spent 25.23 seconds running
+and 6.14 seconds runnable. Of 2,924 cycle samples in that
+interval, 566 landed in `check_here` and 741 in the newly separate
+`publish_dense_run`. Compare the sum
+when looking back at builds that inlined this loop.
+The evaluator's `eval_new` accounted for 7,025 of 22,643 Mathlib worker
+instruction samples (31.0%), including inlined code.
 
-The evaluator's `eval_new` accounted for 7,071 of 22,733
-Mathlib worker instruction samples (31.1%), including inlined code.
-The [graph insertion changes](#what-does-a-graph-insertion-need-to-recompute)
-reduce the cost of building values. The remaining cost includes both
-reading syntax and checking the values it produces.
+## Which costs disappeared on the December 27 suite?
+
+Each comparison covers four pairs in AB, BA, BA, AB order on Intel
+Linux. Changes are B minus A. The intervals are two-sided 95% Student
+intervals for fixed native O3 binaries with synthetic PGO and fat LTO.
+Both comparisons used the same intermediate binary. Every run
+matched all 514 published results under the accounting policy.
+
+| Change | User instructions (billions) | Elapsed (s) | Peak RSS (GiB) | Libraries using fewer instructions |
+| --- | ---: | ---: | ---: | ---: |
+| [Dense reader](evidence/arena-514-dense-reader-runs.csv) | −1.465 ± 0.011 | −0.18 ± 2.00 | 0.321 ± 0.435 | 9/9 |
+| [Typed arguments](evidence/arena-514-typed-arguments-runs.csv) | −0.685 ± 0.002 | 1.02 ± 3.75 | 0.237 ± 0.411 | 9/9 |
+
+### Reading consecutive applications
+
+The [reader trace](evidence/arena-514-dense-reader-phases.csv) overlapped
+a diagnostic build. Use its samples for attribution. It represents a
+different load from the timing runs.
+
+[`0a727ac`](https://github.com/SaveTheRbtz/kefir/commit/0a727ac6e47ef2aeb72492a60cead055626f9361) advances the remaining byte slice inside a separate
+function. Parsing, reservation and the first refused line follow the same
+rules. [Every export](evidence/arena-514-dense-reader-exports.csv) retained
+its exact work charge and managed peak. Mathlib’s instruction count changed
+by −0.6187 ± 0.0111 billion. Its CPU time before worker
+launch changed by −0.40 ± 1.23 s.
+
+[Generated chains](evidence/arena-514-dense-reader-scaling.csv) expose
+a tradeoff. Subtract the 20,000-row count from the 200,000-row count and
+divide by the 180,000 added rows. With short binding masks the change
+was −10.937 ± 0.007 instructions per application. With wide bindings
+it was **+5.059 ± 0.024** instructions and −3.42 ± 1.40 cycles.
+These are four paired slopes. The instruction saving depends on the
+input mix.
+
+The [suite peak samples](evidence/arena-514-dense-reader-peaks.csv) also
+show how concurrent checks affect memory. In pair one,
+`perf/magma-list-pair-n21` took 12.57 s in A and 24.07 s in B.
+Both runs retired 12.475 billion user instructions on this input.
+At B’s suite peak, this process contributed 600 MiB alongside Mathlib,
+CSLib and Cedar. It had exited by A’s peak. All pairs count toward
+the RSS comparison.
+
+### Skipping values discarded by a typed lambda
+
+[`33253c9`](https://github.com/SaveTheRbtz/kefir/commit/33253c946485228c1bb3d05c0825dc59c9669d3b) checks a lambda body for the innermost variable before
+constructing its argument. A closed body or a complete mask can prove
+absence. An uncertain scope still demands the value. A recursive branch
+can likewise discard its induction hypothesis. When a lambda prefix
+ends early, the rest of the arguments must be forwarded, including the
+hypothesis. Original source applications still need every premise.
+
+A [separate counting build](evidence/arena-514-typed-arguments-demand.csv)
+reproduced the [release work and managed peaks](evidence/arena-514-typed-arguments-exports.csv)
+on each input below. The counts cover attempted substitutions, including
+work later retried. A discarded operand might have hit a cache. The
+counts alone cannot predict the instruction change.
+
+| Export | Typed binders | Operands skipped | Recursive branches | Hypotheses skipped | Hypotheses forwarded |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| std | 1,594,058 | 259,972 | 178,334 | 126,655 | 6 |
+| cslib | 3,264,508 | 805,398 | 344,587 | 199,292 | 20 |
+| mathlib | 6,405,763 | 1,626,795 | 808,187 | 350,944 | 43 |
+
+### Why could fewer retries cost more?
+
+All nine libraries used fewer instructions with the evaluator change,
+saving 802.25 ± 1.91 million in total. The 54 stress tests cost
+120.29 ± 0.22 million more. Two regressions stood out. Other tests
+offset part of the increase.
+
+| Export | Extra instructions (millions) | Retries A → B | Steps inside retries A → B |
+| --- | ---: | ---: | ---: |
+| `magma-string-pair-n9` | 119.639 ± 0.008 | 62 → 60 | 9,148,223 → 9,840,090 |
+| `loop-unfolded-once-bad` | 16.026 ± 0.017 | 19 → 19 | 1,037,058 → 1,121,407 |
+
+[Cache counters](evidence/arena-514-typed-arguments-replays.csv) and
+[per-declaration measurements](evidence/arena-514-typed-arguments-declarations.csv)
+came from separate builds that matched release accounting. On the
+string case, both runs spent 16,398 graph steps on the declaration
+with local name ID 13,649. Its ordinary check grew from 7,560,864 to
+8,269,099 steps. That single increase exceeded the net extra work on
+the export. The two missing retries had cost just 15,452 steps together.
+On the negative loop case the failing declaration with local name ID
+8,546 accounted for 84,615 more ordinary steps. Both builds rejected it.
+
+In [two reversed O2 pairs](evidence/arena-514-typed-arguments-controls.csv),
+skipping lambda operands alone added 6.004 ± 0.001% on the string
+case with the prior reader. Delaying recursive calls alone added
+6.555 ± 0.001% with the new reader. Each comparison holds the reader
+fixed. Either change can expose the regression.
+
+To test whether the earlier declarations mattered, two more builds
+[retired the saved graph](evidence/arena-514-typed-arguments-cold.csv)
+only on entry to the affected declaration. Earlier retry histories
+matched their respective controls. On the string case the ordinary
+check then took **8,647,644 steps on both builds**. On the negative
+case both used **626,154**. Thus the difference depends on the
+inherited graph. A blanket reset would cost even more on the string
+case. The next question is which retained entries avoided work in A
+and went missing in B.
 
 ## Can depth and flags share a test?
 
