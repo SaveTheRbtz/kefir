@@ -225,7 +225,7 @@ impl<'w> Dag<'_, '_, 'w, '_> {
     /// A proposition has sort zero. A term whose *type* is Sort 0 is
     /// itself a proposition. Its proofs inhabit that term. Stuck sorts propagate.
     #[inline]
-    fn conv_prop(&mut self, ty: Id) -> R<bool> {
+    pub(super) fn conv_prop(&mut self, ty: Id) -> R<bool> {
         if matches!(self.node(ty), Node::Sort(_)) {
             return Ok(false);
         }

@@ -299,6 +299,15 @@ impl Dag<'_, '_, '_, '_> {
                         return no();
                     }
                     let Some(ctor) = self.typed_major(original, rec)? else {
+                        // A proof can leave a K application stuck. No rule
+                        // fires without the index equation. Conversion can
+                        // still expose this application on the other side.
+                        if rec.k {
+                            let ty = self.known(original)?;
+                            if self.conv_prop(ty)? {
+                                return Ok(None);
+                            }
+                        }
                         return no();
                     };
                     ctor
@@ -473,8 +482,23 @@ impl Dag<'_, '_, '_, '_> {
 
     fn typed_major(&mut self, major: Id, rec: Rec) -> R<Option<Id>> {
         let (h, _) = self.parts(major);
-        if !rec.k && !matches!(self.node(h), Node::Var(..) | Node::Const(..)) {
-            return Ok(None);
+        if !rec.k {
+            match self.node(h) {
+                Node::Var(..) | Node::Const(..) => {}
+                // A preceding eta step may have supplied this field. Like
+                // struct_ctor, use only its already established type. Never
+                // climb a chain of untyped projections. The new family and
+                // its field permissions are checked independently below.
+                Node::Proj(..)
+                    if major == h
+                        && rec.eta
+                        && self.info(major).known() != NONE
+                        && matches!(
+                            self.k.levels.profile(),
+                            crate::check::rules::RuleProfile::LeanExport320
+                        ) => {}
+                _ => return Ok(None),
+            }
         }
         self.k.enter()?;
         let result = (|| {
@@ -902,6 +926,28 @@ fn k_reduction_requires_convertible_indices_even_for_a_proof_variable() {
         let completed = graph_checks_theorem(&input);
         assert_eq!(completed, expected, "index {index}");
     }
+
+    // With e : P = Q, let R e be the stuck recursor above.
+    // Check fun e (r : R e) => r against (fun S : Prop => S) (R e).
+    // Reducing the right side closes this comparison. Replacing R e
+    // with P there would require the forbidden K step on the left.
+    let (start, _) = SUFFIX.split_once(r#"{"ie":58,"#).unwrap();
+    let start = start.replace("INDEX", "43");
+    const STUCK: &str = r#"{"ie":58,"app":{"fn":56,"arg":2}}
+{"ie":59,"lam":{"binderInfo":"default","name":0,"type":3,"body":1}}
+{"ie":60,"app":{"fn":59,"arg":TARGET}}
+{"ie":61,"forallE":{"binderInfo":"default","name":0,"type":57,"body":60}}
+{"ie":62,"forallE":{"binderInfo":"default","name":0,"type":47,"body":61}}
+{"ie":63,"lam":{"binderInfo":"default","name":0,"type":57,"body":1}}
+{"ie":64,"lam":{"binderInfo":"default","name":0,"type":47,"body":63}}
+{"thm":{"name":8,"levelParams":[],"all":[8],"type":62,"value":64}}
+"#;
+    for (target, expected) in [("58", true), ("42", false)] {
+        let input = format!("{prefix}{start}{}", STUCK.replace("TARGET", target));
+        let outcome = Run::new(false).check(&mut Cursor::new(&input), &mut Vec::new());
+        assert_eq!(outcome == Outcome::Accept, expected);
+        assert_eq!(graph_checks_theorem(&input), expected);
+    }
 }
 
 #[cfg(all(test, not(target_family = "wasm")))]
@@ -958,4 +1004,44 @@ fn eta_reduction_of_a_proof_uses_the_checked_minor() {
 "#;
     assert!(graph_checks_theorem(&INPUT.replace("RESULT", "1")));
     assert!(!graph_checks_theorem(&INPUT.replace("RESULT", "2")));
+
+    // Box.make : Wrap → Box. Use the partial Wrap.rec at row 25
+    // as the minor of Box.rec. On a local b : Box, the inner recursor
+    // receives b.1, whose type comes from the outer constructor.
+    let (prefix, _) = INPUT.split_once(r#"{"ie":26,"#).unwrap();
+    const NESTED: &str = r#"{"in":7,"str":{"pre":0,"str":"Box"}}
+{"in":8,"str":{"pre":7,"str":"make"}}
+{"in":9,"str":{"pre":7,"str":"rec"}}
+{"ie":26,"const":{"name":7,"us":[]}}
+{"ie":27,"const":{"name":8,"us":[]}}
+{"ie":28,"forallE":{"binderInfo":"default","body":26,"name":0,"type":2}}
+{"ie":29,"forallE":{"binderInfo":"default","body":8,"name":0,"type":26}}
+{"ie":30,"app":{"fn":27,"arg":5}}
+{"ie":31,"app":{"fn":6,"arg":30}}
+{"ie":32,"forallE":{"binderInfo":"default","body":31,"name":0,"type":2}}
+{"ie":33,"forallE":{"binderInfo":"default","body":13,"name":0,"type":26}}
+{"ie":34,"forallE":{"binderInfo":"default","body":33,"name":0,"type":32}}
+{"ie":35,"forallE":{"binderInfo":"default","body":34,"name":0,"type":29}}
+{"ie":36,"lam":{"binderInfo":"default","body":17,"name":0,"type":2}}
+{"ie":37,"lam":{"binderInfo":"default","body":36,"name":0,"type":32}}
+{"ie":38,"lam":{"binderInfo":"default","body":37,"name":0,"type":29}}
+{"inductive":{"ctors":[{"isUnsafe":false,"levelParams":[],"numParams":0,"cidx":0,"induct":7,"name":8,"numFields":1,"type":28}],"recs":[{"isUnsafe":false,"levelParams":[5],"numParams":0,"all":[7],"k":false,"name":9,"numIndices":0,"numMinors":1,"numMotives":1,"rules":[{"ctor":8,"nfields":1,"rhs":38}],"type":35}],"types":[{"isUnsafe":false,"levelParams":[],"numParams":0,"hasEta":true,"hasLargeElim":true,"hasProjections":true,"isImpredicative":false,"isK":false,"all":[7],"ctors":[8],"name":7,"type":0,"numIndices":0,"numNested":0,"isRec":false}]}}
+{"ie":39,"const":{"name":9,"us":[2]}}
+{"ie":40,"lam":{"binderInfo":"default","body":0,"name":0,"type":26}}
+{"ie":41,"app":{"fn":39,"arg":40}}
+{"ie":42,"app":{"fn":41,"arg":25}}
+{"ie":43,"app":{"fn":42,"arg":6}}
+{"ie":44,"forallE":{"binderInfo":"default","body":43,"name":0,"type":1}}
+{"ie":45,"forallE":{"binderInfo":"default","body":44,"name":0,"type":26}}
+{"ie":46,"lam":{"binderInfo":"default","body":5,"name":0,"type":1}}
+{"ie":47,"lam":{"binderInfo":"default","body":46,"name":0,"type":26}}
+{"thm":{"all":[6],"levelParams":[],"name":6,"type":45,"value":47}}
+"#;
+    for (result, expected) in [("1", true), ("2", false)] {
+        let input = prefix.replace("RESULT", result) + NESTED;
+        let outcome =
+            crate::Run::new(false).check(&mut std::io::Cursor::new(&input), &mut Vec::new());
+        assert_eq!(outcome == crate::Outcome::Accept, expected);
+        assert_eq!(graph_checks_theorem(&input), expected);
+    }
 }
