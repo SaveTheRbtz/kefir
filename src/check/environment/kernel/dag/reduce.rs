@@ -292,10 +292,10 @@ impl Dag<'_, '_, '_, '_> {
                 }
                 let original = self.arg(args, at);
                 let major = if renovation && !rec.data_major {
-                    // Do not inspect any reduction of a potential proof. The
-                    // K rule can determine a fieldless constructor solely from
-                    // the type, including conversion at every family index.
-                    if !rec.k {
+                    // Never reduce a potential proof or reuse a cached head.
+                    // From the original type, K checks every index and eta
+                    // builds lazy projections of the permitted fields.
+                    if !rec.k && !rec.eta {
                         return no();
                     }
                     let Some(ctor) = self.typed_major(original, rec)? else {
@@ -902,4 +902,60 @@ fn k_reduction_requires_convertible_indices_even_for_a_proof_variable() {
         let completed = graph_checks_theorem(&input);
         assert_eq!(completed, expected, "index {index}");
     }
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+#[test]
+fn eta_reduction_of_a_proof_uses_the_checked_minor() {
+    // A : Prop. Wrap : Prop has one constructor make : A → Wrap.
+    // Try fun (w : Wrap) (a : A) => a with result type
+    // Wrap.rec (fun _ => Prop) (fun _ => RESULT) w.
+    // Eta can expose the constructor without inspecting w. Only the
+    // minor returning A justifies the body, even though both are Prop.
+    const INPUT: &str = r#"{"meta":{"exporter":{"name":"test","version":"1"},"format":{"version":"3.2.0"},"lean":{"version":"test","githash":"0000000000000000000000000000000000000000"}}}
+{"in":1,"str":{"pre":0,"str":"A"}}
+{"in":2,"str":{"pre":0,"str":"Wrap"}}
+{"in":3,"str":{"pre":2,"str":"make"}}
+{"in":4,"str":{"pre":2,"str":"rec"}}
+{"in":5,"str":{"pre":0,"str":"u"}}
+{"in":6,"str":{"pre":0,"str":"unwrap"}}
+{"il":1,"param":5}
+{"il":2,"succ":0}
+{"ie":0,"sort":0}
+{"axiom":{"name":1,"levelParams":[],"type":0,"isUnsafe":false}}
+{"ie":1,"const":{"name":1,"us":[]}}
+{"ie":2,"const":{"name":2,"us":[]}}
+{"ie":3,"const":{"name":3,"us":[]}}
+{"ie":4,"forallE":{"binderInfo":"default","body":2,"name":0,"type":1}}
+{"ie":5,"bvar":0}
+{"ie":6,"bvar":1}
+{"ie":7,"bvar":2}
+{"ie":8,"sort":1}
+{"ie":9,"forallE":{"binderInfo":"default","body":8,"name":0,"type":2}}
+{"ie":10,"app":{"fn":3,"arg":5}}
+{"ie":11,"app":{"fn":6,"arg":10}}
+{"ie":12,"forallE":{"binderInfo":"default","body":11,"name":0,"type":1}}
+{"ie":13,"app":{"fn":7,"arg":5}}
+{"ie":14,"forallE":{"binderInfo":"default","body":13,"name":0,"type":2}}
+{"ie":15,"forallE":{"binderInfo":"default","body":14,"name":0,"type":12}}
+{"ie":16,"forallE":{"binderInfo":"default","body":15,"name":0,"type":9}}
+{"ie":17,"app":{"fn":6,"arg":5}}
+{"ie":18,"lam":{"binderInfo":"default","body":17,"name":0,"type":1}}
+{"ie":19,"lam":{"binderInfo":"default","body":18,"name":0,"type":12}}
+{"ie":20,"lam":{"binderInfo":"default","body":19,"name":0,"type":9}}
+{"inductive":{"ctors":[{"isUnsafe":false,"levelParams":[],"numParams":0,"cidx":0,"induct":2,"name":3,"numFields":1,"type":4}],"recs":[{"isUnsafe":false,"levelParams":[5],"numParams":0,"all":[2],"k":false,"name":4,"numIndices":0,"numMinors":1,"numMotives":1,"rules":[{"ctor":3,"nfields":1,"rhs":20}],"type":16}],"types":[{"isUnsafe":false,"levelParams":[],"numParams":0,"hasEta":true,"hasLargeElim":true,"hasProjections":true,"isImpredicative":false,"isK":false,"all":[2],"ctors":[3],"name":2,"type":0,"numIndices":0,"numNested":0,"isRec":false}]}}
+{"ie":21,"const":{"name":4,"us":[2]}}
+{"ie":22,"lam":{"binderInfo":"default","body":0,"name":0,"type":2}}
+{"ie":23,"app":{"fn":21,"arg":22}}
+{"ie":24,"lam":{"binderInfo":"default","body":RESULT,"name":0,"type":1}}
+{"ie":25,"app":{"fn":23,"arg":24}}
+{"ie":26,"app":{"fn":25,"arg":6}}
+{"ie":27,"forallE":{"binderInfo":"default","body":26,"name":0,"type":1}}
+{"ie":28,"forallE":{"binderInfo":"default","body":27,"name":0,"type":2}}
+{"ie":29,"lam":{"binderInfo":"default","body":5,"name":0,"type":1}}
+{"ie":30,"lam":{"binderInfo":"default","body":29,"name":0,"type":2}}
+{"thm":{"all":[6],"levelParams":[],"name":6,"type":28,"value":30}}
+"#;
+    assert!(graph_checks_theorem(&INPUT.replace("RESULT", "1")));
+    assert!(!graph_checks_theorem(&INPUT.replace("RESULT", "2")));
 }
