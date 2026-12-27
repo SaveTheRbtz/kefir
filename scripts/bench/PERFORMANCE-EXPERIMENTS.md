@@ -1,5 +1,13 @@
 # Forty ways to remove work from a fresh proof check
 
+**The six scheduling and recovery proposals now have tests on real
+proofs at normal limits.** They exposed two changes worth keeping.
+[Binary arithmetic](#what-exhausted-the-fermat-workers) reduced work
+in three proofs. [Releasing unused input](#can-an-earlier-repair-use-the-memory-of-later-proofs)
+let the optimized checker finish the full Fermat file in one pass under
+16 GiB. The [comparisons](#which-decisions-change-on-real-proofs)
+explain why the general scheduling rules stayed the same.
+
 **All 40 directions now have measurements for at least one implementation.**
 We kept three changes from the initial review. The [full-suite comparisons](PERFORMANCE-TARGET.md)
 estimate a saving of **25.8268 ± 0.0126 billion instructions** across all
@@ -739,10 +747,10 @@ their savings would double-count work.
 | O11 | Skip impossible literal arithmetic | [Local-head guard](evidence/evaluator-arithmetic.csv) saved 112 ± 4 thousand instructions on the million-scale example. Its real-proof reach is uncertain. |
 | O12 | Wait for the actual producers | [Two GRH dependency sets and one from Fermat](#which-producers-have-to-finish-before-a-checkpoint) cut checkpoint calls but left blocked time unresolved. |
 | O13 | Co-locate overlapping cuts | [Moving the same pair in opposite directions](#can-two-overlapping-cuts-share-a-worker) changed the sign of the instruction effect on the Height Conjecture. |
-| O14 | Repair independent misses concurrently | [Two real GRH repairs](#do-two-private-repairs-benefit-from-running-together) finished sooner together. The original algorithm used less managed storage. |
+| O14 | Repair independent misses concurrently | [GRH and Fermat](#do-two-private-repairs-benefit-from-running-together) both benefited from overlapping private checks. Some proofs already have cheaper splits. |
 | O15 | Split one predicted heavy family | [One suffix exchange](#what-can-run-concurrently) targets the heaviest family with one owner. K13 changes only how the remaining interval is split. |
-| O16 | Redistribute reservations deterministically | [Budget experiment](#what-can-run-concurrently) uses assigned source weights for the first wave. K12 uses prior observations for retries. |
-| O17 | Resume a verified prefix | [Refusal during append or frontier growth](#what-can-run-concurrently) retries only the affected lane suffix. Earlier parser and decoder failures still need separate recovery. |
+| O16 | Redistribute reservations deterministically | [Weighting the initial shares](#can-the-checker-keep-the-work-already-verified) added one Fermat miss. [Weighting two workers during repair](#how-many-workers-can-use-one-cut) helped one proof and hurt another. |
+| O17 | Resume a verified prefix | [Resuming 43,499 jobs](#can-the-checker-keep-the-work-already-verified) preserved earlier work. A later repair needed space back from unused input. |
 | O18 | Compress immutable application operands | [Integrated storage](#which-bytes-matter) elides one predecessor reference and preserves exact wide exceptions. |
 | O19 | Share long application prefixes | [Sibling trial](#which-terms-need-evaluation) distinguishes syntax, hash and verified-type reuse. A second trial shares the physical prefix too. |
 | O20 | Train on missing execution paths | [Synthetic training](#how-much-does-training-matter) varies the share of higher-order transport and polymorphic axiom formation. No Arena term enters a profile. |
@@ -2785,6 +2793,102 @@ diagnostic found no interrupted worker even on the old arithmetic.
 Extracting the solution left each worker 2.14 GB, enough to finish
 without a cold retry. Keep the full file for the recovery experiment.
 
+#### Can the checker keep the work already verified?
+
+**O17 · Yes, if the later repairs fit.** The full Fermat export has
+37,764,476,885 bytes, 665,142,093 records and 1,044,230 declarations.
+[These runs](evidence/fermat443-runs.csv) use native Intel O2 observers
+with the standard 16 GiB limit, automatic workers, tuned mimalloc,
+`--single-pass` and `--axiom-policy=allow-all-declared-axioms`.
+All eight workers ran against the original declaration frontiers.
+Every run read the entire file. No limit was lowered to cause a miss.
+
+The [original timeline](evidence/fermat432-waves.csv) shows two distinct
+costs. From 709.73 to 1,346.36 seconds the process used 615.41 CPU-seconds
+with one worker left. Three workers had stopped early. The
+checker then restarted serially. By the 90-minute diagnostic timeout
+the process had read another 27.55 GB and used 3,143 more CPU-seconds.
+The read counts are differences in Linux `rchar`, including cached reads.
+There was no verdict. `--single-pass` bypasses the pre-scan but permits
+the serial retry.
+
+In the recovery experiment each interrupted worker returns the first
+unfinished job, its charges and its outstanding misses. After the join
+the checker charges all attempts, including abandoned graphs. It rescans
+each interrupted worker's assignments and checks the remaining jobs in
+order with fresh private state and the remaining parent budget. Then it
+merges the misses and visits unresolved jobs in reverse file order. Any
+obligation still lacking a positive judgment triggers the existing serial
+path. The larger worker records cost 64 extra bytes across the team.
+
+[Worker charges](evidence/fermat443-workers.csv) and [resumed jobs](evidence/fermat443-resume.csv)
+distinguish jobs reached from jobs verified. In the weighted run, the
+initial 823,709 decisions included 112 unresolved proofs. The checker
+kept 823,597 successes and resumed 43,276, 220 and 3 jobs. That covers
+all 867,208 jobs with one new miss. On [repair](evidence/fermat443-retry.csv)
+26 of 113, the ordinary checker needed 1,310,720,000 bytes to grow a
+table. Only 903,866,712 remained. Resuming alone still led to a restart.
+The run stopped there, before repeating the serial pass.
+
+**Did unequal allowances help?** A second run of the same observer
+(`pairs`) used equal shares. It included the [private repair
+comparisons](#do-two-private-repairs-benefit-from-running-together) on
+disposable state after the first wave. The checker still resumed each
+interrupted worker and checked the original misses. Compare the first
+wave before the private comparisons.
+
+| First wave | Equal | Weighted |
+|---|---:|---:|
+| Bytes per worker | 682,898,890 | 637,423,034–728,885,454 |
+| Retired graphs on storage refusal | 80 | 84 |
+| Misses after exhausting storage on a cold graph | 34 | 35 |
+| Total jobs still needing repair | 111 | 112 |
+| Work limits reached | 3 | 3 |
+
+The [list of unresolved jobs](evidence/fermat459-misses.csv) reproduces
+the original 111 with equal shares. Each also missed with weighting.
+Lane 4 lost 45,475,856 bytes and added declaration 855,271 to the list.
+In this file, a blank means no recorded first-wave miss. Storage takes
+precedence over the high-work label. Both policies stopped on the same
+three declarations, resumed the same 43,499 jobs, added one new miss
+and ultimately refused the same table growth at 886,819. Keep equal
+shares. The scan also cost 867,216 work units.
+
+**Free unused input before the next repair.** Repeat the weighted run
+with one change. Each time the streaming decoder rewinds, give back whole
+16 MiB expression chunks beyond the new end. No future repair can reference
+those later rows. The same first-wave and suffix ledgers now led to
+a successful check. On entry to the same repair, 138 chunks had been
+returned, adding 2.156 GiB of headroom. The five-worker split still
+failed. The ordinary checker finished that job. All 87 subsequent
+repairs passed too. Both runs peaked at 17,147,524,295 managed bytes.
+The difference was when capacity became available.
+
+The first 26 repair targets matched in order. Extra space also changed
+how much work earlier attempts performed. For example, the split of
+887,855 succeeded after reclamation and previously needed an ordinary
+retry. Across all 113 repairs, 95 splits succeeded and 18 proofs passed
+through the ordinary path. Available capacity increased at 65 of the
+112 transitions and never fell between sampled repair starts.
+
+| Full-file observer | Unfinished jobs resumed | Repairs attempted | Outcome |
+|---|---:|---:|---|
+| Original (`base`) | 0 | 0 | Replayed serially, stopped after 90 minutes total |
+| Resume (`pairs`) | 43,499 | 26 | Stopped at restart |
+| Resume and vary initial reservations (`weighted`) | 43,499 | 26 | Stopped at restart |
+| Also return input chunks (`trim`) | 43,499 | 113 | Accepted all declarations |
+| Binary arithmetic, equal initial shares, reclamation and [two-worker rule](#how-many-workers-can-use-one-cut) (`join`) | 0 | 112 | Accepted all declarations |
+
+Each row is one diagnostic run. Blank fields denote unavailable
+measurements. The final samples in the two successful runs were at
+4,070 and 3,613 s. They used different algorithms under different
+loads. These observations support a recovery mechanism but cannot
+estimate a time saving. Keep the [arithmetic](#what-exhausted-the-fermat-workers)
+and [storage changes](#can-an-earlier-repair-use-the-memory-of-later-proofs)
+that let the regular checker finish without extra recovery state.
+The suffix experiment covers workers that exhaust their work allowance.
+It cannot restore a prefix after an earlier parser failure.
+
 #### Can an earlier repair use the memory of later proofs?
 
 **Yes. Return whole expression chunks as the checker rewinds.**
@@ -3056,6 +3160,42 @@ moving 92,885,944 bytes between the two workers. The measured peaks were
 and 325,593,432. The second forecast was low by a factor of 8.29. There
 was room for both even with equal shares. Fermat supplied the missing
 case where the two jobs only fit separately.
+
+**Does overlap help on a second machine and a different proof?**
+At the actual eight-worker Fermat join, [compare the same four
+modes](evidence/repairs430.csv). In lane order, newest first per lane,
+take two misses that exhausted storage even with a cold graph. Separately,
+take two other misses whose attempted work reached the existing
+`MAX_STEPS` threshold. The latter label (`step`) describes the selection
+rule. It does not establish the reason for the miss.
+
+Both pairs came from lane 1. Each attempt checked the original declaration
+frontier with fresh private state. Use the frozen checker for the storage
+pair, and permit the serial repair path for the other pair. The code
+path stayed fixed within each comparison. All 32 attempts succeeded.
+The diagnostic discarded every result and ledger before resuming the
+file, so all four jobs still needed verification.
+
+| Fermat declarations | Inline (s) | Overlapped (s) | Overlap minus inline (s) | Overlap minus immediate join (s) |
+|---|---:|---:|---:|---:|
+| 966,796 and 649,029 | 5.210 | 3.596 | −1.614 ± 0.074 | −1.614 ± 0.057 |
+| 987,886 and 961,495 | 6.249 | 3.716 | −2.532 ± 0.350 | −2.334 ± 0.050 |
+
+Four rotating blocks in one Intel O2 observer used ABDC, BCAD, CDBA,
+DACB order. A ran inline, B joined immediately, C overlapped the checks,
+and D added admission. The counters covered the parent and helpers.
+C minus B changed user instructions by +0.001 ± 0.037 million on
+29.121 billion and −0.004 ± 0.026 million on 22.856 billion. The sums
+of the private peaks were 1,718,601,000 and 1,350,849,304 bytes in
+every arm. Each job had the same 682,847,228-byte forecast. D made
+the same split as C. Three of the four jobs exceeded their forecasts.
+
+These intervals cover two repairs each. The regular checker can also
+split a proof internally. For example, a split of 966,796 succeeded
+in the full check, charging 83,745,221 units for the split versus
+282,727,604 for that private retry. A policy that always paired cold
+retries would bypass this opportunity. Keep measuring the original
+path through the final judgment before changing the default.
 
 #### Can admission prevent a wasted repair?
 
