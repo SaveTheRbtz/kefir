@@ -9,13 +9,16 @@ accounting mode records each change in charged work or peak managed capacity.
 
 ## Current Arena suite
 
-The [December 27, 2026 publication at 13:21 UTC](https://github.com/leanprover/lean-kernel-arena/actions/runs/52110159764)
+The [December 27, 2026 publication at 16:32 UTC](https://github.com/leanprover/lean-kernel-arena/actions/runs/52136716990)
 contains **514 exports**. The [pinned reference](evidence/arena-514.json)
 matches the export hashes, expected outcomes, upstream Kefir revision, exit
-codes and reports from [00:57 UTC](https://github.com/leanprover/lean-kernel-arena/actions/runs/52032793062)
-and [08:48 UTC](https://github.com/leanprover/lean-kernel-arena/actions/runs/52081737079).
-The two latest Intel comparisons used the 13:21 UTC reference. Earlier
-514-export Intel and Zen 3 runs used the same cases and reports at 00:57 UTC.
+codes and reports from [00:57 UTC](https://github.com/leanprover/lean-kernel-arena/actions/runs/52032793062),
+[08:48 UTC](https://github.com/leanprover/lean-kernel-arena/actions/runs/52081737079)
+and [13:21 UTC](https://github.com/leanprover/lean-kernel-arena/actions/runs/52110159764).
+The direct Intel runs for `7d35fb9` used 16:32 UTC. Intel counter
+comparisons from `ac583b2` through `7d35fb9` used 13:21 UTC.
+The Zen 3 measurements used 00:57 UTC.
+
 The [live suite](https://arena.lean-lang.org/) is labeled **In progress**.
 Arena [tags rounds by date](https://github.com/leanprover/lean-kernel-arena/tags).
 The latest closed round is [2026-12](https://arena.lean-lang.org/round/2026-12/).
@@ -29,32 +32,31 @@ competition permits either verdict.
 
 ### Intel Linux
 
-On an i5-10210U with eight logical CPUs, [`00fd5fc`](https://github.com/SaveTheRbtz/kefir/commit/00fd5fc3f38c990c527a8e29dfc65c230ad09c01)
+On an i5-10210U with eight logical CPUs, [`7d35fb9`](https://github.com/SaveTheRbtz/kefir/commit/7d35fb90cf200c9236837764e827bd7d7523f194)
 matched **514/514** published results on every run under the accounting
-policy below. Both series used the same optimized binary.
+policy below. Both series used the same native O3 binary with synthetic
+PGO, fat LTO and mimalloc.
 
 | Four runs each | Elapsed (s) | User instructions (billions) | Peak RSS (GiB) | Median RSS (GiB) |
 | --- | ---: | ---: | ---: | ---: |
-| [Direct](evidence/arena-514-natural-descent-direct.csv) | **59.05 ± 0.81** | — | — | — |
-| [perf and RSS sampling](evidence/arena-514-natural-descent-runs.csv) | 61.60 ± 0.94 | 765.228 ± 0.001 | 5.05 ± 0.16 | 3.33 ± 0.02 |
+| [Direct](evidence/arena-514-binding-filter-direct.csv) | **58.97 ± 1.62** | — | — | — |
+| [perf and RSS sampling](evidence/arena-514-binding-filter-runs.csv) | 60.43 ± 1.23 | 754.041 ± 0.007 | 4.97 ± 0.33 | 3.32 ± 0.05 |
 
-[Separating independent countdowns](PERFORMANCE-TARGET.md#when-should-a-new-countdown-start)
-saved **7.000 ± 0.004 billion** user instructions against `ac583b2`.
-The paired elapsed change was −0.16 ± 2.87 s. The largest
-[per-export savings](evidence/arena-514-natural-descent-exports.csv)
-were on Mathlib, Euler and Std.
+[Combining the binding checks](PERFORMANCE-TARGET.md#can-depth-and-flags-share-a-test)
+saved **1.648 ± 0.005 billion** user instructions against `55b1ced`.
+The paired elapsed change was 0.11 ± 2.72 s.
+[Per-export counts](evidence/arena-514-binding-filter-exports.csv) include all negative cases.
 
 Intervals are two-sided 95% Student intervals for fixed binaries on a
 shared host. Direct runs selected workers automatically. Sampled runs
 (arm B in the CSV) used eight workers per checker. The sampler summed
 resident memory across concurrent processes every 100 ms. Peak and
-median summarize that series per run. The [longest sampling gap](evidence/arena-514-natural-descent-sampling.csv)
-was 0.95 s early in run four. The observed peaks occurred later, around
-24–25 s. Short peaks can be missed. Linux and Windows instruction
-counters differ in scope.
+median summarize that series per run. The [longest sampling gap](evidence/arena-514-binding-filter-sampling.csv)
+was at most 116 ms. Short peaks can be missed. Linux and Windows
+instruction counters differ in scope.
 
-[Previous Intel results](PERFORMANCE-TARGET.md#which-repeated-checks-can-we-remove)
-include [direct runs on `ac583b2`](evidence/arena-514-natural-window-direct.csv),
+Previous direct runs include [`00fd5fc`](evidence/arena-514-natural-descent-direct.csv),
+[`ac583b2`](evidence/arena-514-natural-window-direct.csv),
 [`582b6e2`](evidence/arena-514-proof-majors-direct.csv),
 [`1fde5c9`](evidence/arena-514-quotient-sequences-direct.csv)
 and [`2d914db`](evidence/arena-514-universes-direct.csv).
@@ -84,7 +86,7 @@ load between series. [Median RAM and details](#zen-3-comparison)
 ### Running the checks
 
 To reproduce the suite, check out [Lean Kernel Arena at
-`fbf9880c`](https://github.com/leanprover/lean-kernel-arena/tree/fbf9880c0f0548da8b88c4e699aa30db9246af17)
+`adb6c8a6`](https://github.com/leanprover/lean-kernel-arena/tree/adb6c8a60368338cd1d504b712803cb010c30feb)
 next to Kefir. Follow its prerequisites and run `uv run lka.py build-test --cache`
 there. The commands below use `target/arena-514/exports` for the resulting
 NDJSON tree. From the Kefir checkout, run

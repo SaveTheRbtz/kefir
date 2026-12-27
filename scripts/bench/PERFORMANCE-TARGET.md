@@ -1,31 +1,194 @@
 # What would get Intel Arena under ten seconds?
 
-The [514 fresh checks](README.md#current-arena-suite) on `00fd5fc` took
-**59.05 ± 0.81 seconds** without perf or RSS sampling. They consumed
-421.02 ± 3.34 CPU-seconds, with 0.20 ± 0.18 other CPUs busy on average.
+The [514 fresh checks](README.md#current-arena-suite) on `7d35fb9` took
+**58.97 ± 1.62 seconds** without perf or RSS sampling. They consumed
+420.98 ± 11.02 CPU-seconds, with 0.22 ± 0.15 other CPUs busy on average.
 At that processing rate, full use of eight logical CPUs would still
-take 52.63 ± 0.42 seconds. Ten seconds allows just 80 CPU-seconds.
+take 52.62 ± 1.38 seconds. Ten seconds allows just 80 CPU-seconds.
 
-Mathlib finished last in all [four sampled runs](evidence/arena-514-natural-descent-runs.csv)
+Mathlib finished last in all [four sampled runs](evidence/arena-514-binding-filter-runs.csv)
 of that build (arm B). It was the sole remaining export for the final
-**19.72 ± 1.14 seconds**. We first observed its workers after
-33.18 ± 1.00 seconds. By then Mathlib had already spent 27.40 ± 0.88
+**18.91 ± 1.12 seconds**. We first observed its workers after
+32.55 ± 1.35 seconds. By then Mathlib had already spent 27.16 ± 0.73
 CPU-seconds. Even instantaneous proof workers would leave the reader
 and checks before dispatch over budget.
 
-In a [separate Proofiler trace](evidence/arena-514-natural-descent-phases.csv),
-Mathlib's eight workers ran for 20.76–24.34 CPU-seconds each and spent
-21.11 CPU-seconds in total ready to run. Across the suite the four
-physical cores supplied 108.96–112.00 CPU-seconds each, summing both
+In a [separate Proofiler trace](evidence/arena-514-binding-filter-phases.csv),
+Mathlib's eight workers ran for 20.26–23.53 CPU-seconds each and spent
+22.74 CPU-seconds in total ready to run. Across the suite the four
+physical cores supplied 104.19–108.59 CPU-seconds each, summing both
 hardware threads. Before Mathlib launched its team, a shortage of
-runnable checker threads accounted for 30.28–30.29 CPU-seconds of
+runnable checker threads accounted for 25.28–25.29 CPU-seconds of
 unused capacity. The estimate allows for uncertain thread exits in this trace.
 
-The evaluator's `eval_new` accounted for 7,180 of 23,202
-Mathlib worker instruction samples (30.9%). Two changes to natural
-number recursion reduced the number of declarations the checker had
-to start over. A [separate attempt at sharing](#does-sharing-across-binder-depths-repay-the-reader)
-saved evaluations but took more instructions overall.
+In that trace the Mathlib checker spent 26.67 s running
+and 6.11 s runnable before dispatch. Of 2,980 cycle
+samples in that interval, 1,336 (44.8%) landed in `check_here`,
+which includes inlined code. This locates the work in the checker.
+It does not isolate the cost of parsing from the checks it performs.
+
+The evaluator's `eval_new` accounted for 7,071 of 22,733
+Mathlib worker instruction samples (31.1%), including inlined code.
+The [graph insertion changes](#what-does-a-graph-insertion-need-to-recompute)
+reduce the cost of building values. The remaining cost includes both
+reading syntax and checking the values it produces.
+
+## Can depth and flags share a test?
+
+We need a shallow expression with neither free locals nor metadata to
+use its exact binding mask. The [header](../../src/syntax/expressions.rs)
+already has all three fields. Rotate a copy to put depth at the bottom,
+then mask off everything except depth and those two flags. Either flag
+alone exceeds the threshold. This keeps the same 16-byte layout.
+The unit test checks the predicate against the separate conditions at
+every legal depth with both exact masks and ranges.
+
+In [two pairs per input](evidence/arena-514-binding-filter-controls.csv),
+the optimized build saved 0.244 ± 0.004% on Std and 0.2261 ± 0.0003%
+on CSLib. In [four full pairs](evidence/arena-514-binding-filter-runs.csv)
+[`7d35fb9`](https://github.com/SaveTheRbtz/kefir/commit/7d35fb90cf200c9236837764e827bd7d7523f194)
+saved **1.648 ± 0.005 billion user instructions** (0.2180 ± 0.0007%) against
+`55b1ced`. The [per-export totals](evidence/arena-514-binding-filter-exports.csv)
+show identical work and managed capacity on every input. Elapsed time
+changed by 0.11 ± 2.72 s and sampled peak RSS by −0.19 ± 0.39 GiB.
+[Direct runs](evidence/arena-514-binding-filter-direct.csv),
+[sampling gaps](evidence/arena-514-binding-filter-sampling.csv)
+and the [Proofiler trace](evidence/arena-514-binding-filter-phases.csv)
+are reported separately.
+
+The [first direct run](evidence/arena-514-binding-filter-overlap.csv)
+overlapped packaging and scanning the Windows release on this machine.
+It took 62.14 s with 41.52 CPU-seconds of other activity. We repeated
+the run and used trials 2 through 5 for the direct estimate. This
+separates the known overlap from ordinary shared-host variation.
+
+### Did a fresh training run reproduce the result?
+
+We rebuilt the same source in a clean Cargo target and repeated
+synthetic PGO. [Both code sections](evidence/arena-514-binding-filter-retrain-rebuilds.csv)
+contained 2,717,854 bytes. The 2,466 differing bytes lay in the
+2,524-byte region where eight x86-64 `memchr` routines changed order.
+The code outside that region was byte-identical.
+
+In [two additional pairs](evidence/arena-514-binding-filter-retrain-runs.csv)
+in opposite orders, the second build changed total user instructions
+by 3.078 ± 54.718 million, time by −1.32 ± 4.75 s and
+sampled peak RSS by −0.082 ± 1.617 GiB. Every [work charge and
+managed peak](evidence/arena-514-binding-filter-retrain-exports.csv)
+agreed. The intervals describe repeated runs of these two binaries.
+Two builds cannot establish the distribution across training runs.
+
+## How much is it worth spending to avoid a replay?
+
+When a speculative comparison runs out of steps, the graph can still
+establish the required type equality another way. If that fails it has
+one last chance to compare the two types before starting the declaration
+again. The old final allowance was 131,072 steps per probe.
+
+[`55b1ced`](https://github.com/SaveTheRbtz/kefir/commit/55b1cedaeee923443cd370aafeb61b81c8a08544) lets
+that last comparison spend up to the work already invested in the
+attempt as an alternative to replay. If the attempt has used W steps,
+the extra opportunity ends at 2W. All probes of the equation share
+that deadline. They keep the previous short allowance, subject to
+every outer bound. A timeout never establishes equality.
+
+| Scope of the extension | Std replays | CSLib replays | Mathlib replays |
+| --- | ---: | ---: | ---: |
+| None | 630 | 673 | 1,305 |
+| Once per declaration | 630 | 666 | 1,287 |
+| Once per required equation | 629 | 664 | 1,279 |
+| Every speculative probe on retry | 629 | 664 | 1,278 |
+
+[One diagnostic per input and rule](evidence/arena-514-equation-retry-strategies.csv)
+counted 731,961 Mathlib attempts per rule. A single extension per
+declaration could run out before the comparison that needed it.
+Renewing it for each probe saved one more replay on Mathlib but would
+let sibling probes renew the same allowance. We chose the equation.
+
+[On Mathlib](evidence/arena-514-equation-retry-replays.csv), the graph
+spent 26.71 million more steps while replays spent 53.64 million fewer.
+These are evaluator steps. The diagnostic builds preceded the graph
+insertion change below. Their work charges and managed peaks match
+the respective production builds across all three inputs.
+
+In [two release pairs](evidence/arena-514-equation-retry-controls.csv),
+the change saved 0.613 ± 0.004% of Std instructions and
+0.382 ± 0.002% on CSLib. The negative short-circuit and conditional
+controls still rejected and cost an extra 0.086 ± 0.042 and
+0.101 ± 0.011 million instructions respectively.
+
+On [all 514 exports](evidence/arena-514-equation-retry-runs.csv) against
+`cb5ae9c`, the change saved **4.130 ± 0.001 billion** user instructions
+(0.5435 ± 0.0002%). Elapsed time changed by −0.30 ± 1.93 s and sampled peak RSS
+by 0.05 ± 0.25 GiB. [By export](evidence/arena-514-equation-retry-exports.csv),
+Mathlib changed by −2.0699 ± 0.0014 billion instructions and −83.1 MiB of
+managed capacity. CSLib changed by −0.4700 ± 0.0006 billion and −47.9 MiB.
+Con-Leche saved 1,278.03 ± 0.03 million instructions and 92.24 MiB.
+Euler added 57.39 ± 0.23 million instructions and 65,861 work units.
+The 54 stress cases together added 1.67 ± 0.22 million instructions.
+Managed peaks fell in six cases and stayed the same on the other 508.
+The [direct runs](evidence/arena-514-equation-retry-direct.csv) averaged
+59.19 ± 2.65 s. The [RSS sampling gaps](evidence/arena-514-equation-retry-sampling.csv)
+apply to the separate counter series.
+
+We also traced the same image twice. With a [compiler build running](evidence/arena-514-equation-retry-contention.csv),
+Mathlib started its team at 38.27 s and the workers spent 47.17 CPU-seconds
+ready but waiting for a CPU. With [compilation excluded](evidence/arena-514-equation-retry-phases.csv),
+those figures were 31.60 s and 33.40 CPU-seconds. These single observations
+show why workload overlap matters when interpreting a timeline. Neither
+trace contributes to the performance estimates.
+
+## What does a graph insertion need to recompute?
+
+An application that misses the graph directory needs a row and space
+for its arguments. The directory page can count down six insertions
+per eight slots to its next resize. The edge array can remember how
+many entries both the budget and the physical allocation allow.
+Only a successful reservation updates that bound. A test forces spare
+allocator capacity, exhausts the budget and retries the append.
+
+[`cb5ae9c`](https://github.com/SaveTheRbtz/kefir/commit/cb5ae9cc8a9c5eb5dc2e3d53990d3bf203be38ac)
+also uses fixed-length slice copies for one to eight arguments.
+The [full comparison](evidence/arena-514-graph-appends-runs.csv)
+measures these changes together. All 514 exports retained the same
+work charges and managed peaks as `00fd5fc`. The change saved
+**5.412 ± 0.005 billion user instructions** (0.7073 ± 0.0007%).
+[Instruction changes by export](evidence/arena-514-graph-appends-exports.csv)
+include −2.8625 ± 0.0059 billion on Mathlib and −0.9659 ± 0.0004 billion on CSLib.
+Elapsed time changed by 0.16 ± 1.65 s and sampled peak RSS by
+0.00 ± 0.76 GiB. The [sampling intervals](evidence/arena-514-graph-appends-sampling.csv)
+show when a short peak could have escaped observation.
+
+In four [direct runs](evidence/arena-514-graph-appends-direct.csv)
+the suite took 60.80 ± 0.89 s. In one separate [Proofiler trace](evidence/arena-514-graph-appends-phases.csv)
+the evaluator accounted for 7,087 of 22,986 Mathlib worker instruction
+samples in `eval_new` and its inlined code.
+
+An alternative separated application decoding from general syntax.
+In [two pairs per input and build](evidence/arena-514-graph-appends-controls.csv),
+it saved 0.621 ± 0.003% of Std instructions at O2. Retraining with
+the release recipe reversed the sign on Std (+0.006 ± 0.002%) and
+cost 0.304 ± 0.001% on CSLib. We kept the common decoder.
+
+Each full comparison uses a separately trained native O3 build per
+source revision, synthetic PGO, fat LTO and mimalloc. Four pairs
+ran AB, BA, BA, AB. Intervals are 95% Student intervals across
+executions of fixed images. They exclude training variation.
+
+### Can a closed function and one captured argument share a key?
+
+For a closed function f, the context table uses (f, 0). For an
+application of f to a bound variable we tried (f, value ID + 1).
+This preserves the universe and source checks and gives two spellings
+at different depths the same key when they read the same value.
+
+In a [four-way O2 screen on Std](evidence/arena-514-graph-appends-unary.csv),
+testing the rule on demand added 129.19 ± 2.41 million instructions.
+Marking candidates in the reader and consulting that bit saved
+11.19 ± 0.16 million compared with marking alone. Including the cost
+of marking, the change added 0.3044 ± 0.0004% relative to the unmodified
+checker. These two reversed passes used the sources at `00fd5fc`.
+We kept the original application keys.
 
 ## When is a large natural number cheap to reduce?
 

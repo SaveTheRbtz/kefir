@@ -39,10 +39,11 @@ STANDARD_PROFILES = {
 
 # Published native Kefir hashes its execution policy into profile 21.
 # Pin that oracle separately from this branch's numeric profile.
-ARENA_514 = "fbf9880c0f0548da8b88c4e699aa30db9246af17"
+ARENA_514 = "adb6c8a60368338cd1d504b712803cb010c30feb"
 # Older runs used the same inputs, exit codes and reports.
 PUBLICATIONS_514 = (
     ARENA_514,
+    "fbf9880c0f0548da8b88c4e699aa30db9246af17",
     "8701363daf6ca24f796b85b1892dfa4da3a4c3ee",
     "a159e694f30351fd951c10bf65782698e3edbd1c",
 )

@@ -149,6 +149,14 @@ class Published(unittest.TestCase):
         self.assertEqual(second["B"], counted["A"])
         self.assertEqual(second["B"], bounded["A"])
         self.assertEqual(bounded["B"], descent["A"])
+        appended = self.assert_arena_runs("graph-appends", direct=True)
+        self.assertEqual(descent["B"], appended["A"])
+        equations = self.assert_arena_runs("equation-retry", direct=True)
+        self.assertEqual(appended["B"], equations["A"])
+        masks = self.assert_arena_runs("binding-filter", direct=True)
+        self.assertEqual(equations["B"], masks["A"])
+        trained = self.assert_arena_runs("binding-filter-retrain", pairs=2)
+        self.assertEqual(masks["B"], trained["A"])
 
     def assert_lambda_diagnostics(self, read, by_name, replay_cases):
         # Packing the child summaries changes no logical charge.
@@ -220,16 +228,21 @@ class Published(unittest.TestCase):
             self.assertEqual(row["binary_sha256"], images[which])
             self.assertEqual(row["work"], item["work_" + which])
             self.assertEqual(row["managed_bytes"], item["managed_" + which])
-        if experiment == "natural-descent":
-            samples = read("sampling")
-            current = [r for r in runs if r["arm"] == "B"]
-            for row, run in zip(samples, current, strict=True):
-                self.assertEqual(row["run_id"], run["run_id"])
-                self.assertEqual(row["sampled_peak_kib"], run["peak_kib"])
-                gap = float(row["end_s"]) - float(row["start_s"])
-                self.assertAlmostEqual(gap, float(run["max_gap_s"]), delta=0.00011)
 
-    def assert_arena_runs(self, experiment, *, arms="AB", direct=False,
+    def assert_control_pairs(self, controls, by_name, images, experiment, names, candidate):
+        samples = [r for r in controls if r["experiment"] == experiment]
+        self.assertCountEqual([(r["name"], r["arm"], r["pair"]) for r in samples],
+                              [(name, arm, pair) for name in names
+                               for arm in ("baseline", candidate) for pair in ("1", "2")])
+        for row in samples:
+            arm = "A" if row["arm"] == "baseline" else "B"
+            self.assertEqual(row["binary_sha256"], images[arm])
+            self.assertGreaterEqual(float(row["min_coverage_pct"]), 95)
+            item = by_name[row["name"]]
+            self.assertEqual(row["work"], item["work_" + arm])
+            self.assertEqual(row["managed_bytes"], item["managed_" + arm])
+
+    def assert_arena_runs(self, experiment, *, arms="AB", direct=False, pairs=4,
                           replay_cases=("std", "cslib", "mathlib")):
         def read(group):
             path = arena.PINNED_RESULTS.parent / f"arena-514-{experiment}-{group}.csv"
@@ -243,6 +256,10 @@ class Published(unittest.TestCase):
         by_name = {r["name"]: r for r in exports}
         if experiment == "lambda":
             self.assert_lambda_diagnostics(read, by_name, replay_cases)
+        elif experiment in ("graph-appends", "binding-filter", "binding-filter-retrain"):
+            for record in exports:
+                self.assertEqual(record["work_A"], record["work_B"], record["name"])
+                self.assertEqual(record["managed_A"], record["managed_B"], record["name"])
         elif experiment == "universes":
             self.assertTrue(all(r["managed_A"] == r["managed_B"] for r in exports))
         else:
@@ -270,10 +287,15 @@ class Published(unittest.TestCase):
                     self.assertLessEqual(steps, 64 * large)
         runs = read("runs")
         direct_runs = read("direct") if direct else []
+        orders = (arms, arms[::-1], arms[::-1], arms)[:pairs]
         self.assertEqual([r["arm"] + r["pair"] for r in runs],
-                         [arm + str(i) for i, order in enumerate((arms, arms[::-1], arms[::-1], arms), 1)
-                          for arm in order])
+                         [arm + str(i) for i, order in enumerate(orders, 1) for arm in order])
         self.assertEqual(len(direct_runs), 4 if direct else 0)
+        if experiment == "binding-filter":
+            # The first run overlapped packaging. Check its receipt too.
+            overlap, = read("overlap")
+            direct_runs = [overlap, *direct_runs]
+            self.assertEqual([r["trial"] for r in direct_runs], list("12345"))
         self.assertEqual(len({r["run_id"] for r in runs + direct_runs}), len(runs) + len(direct_runs))
         images = {r["arm"]: r["binary_sha256"] for r in runs}
         self.assertEqual(len(set(images.values())), len(arms))
@@ -286,6 +308,24 @@ class Published(unittest.TestCase):
         self.assertEqual(len(stress), 54)
         if experiment.startswith("natural-"):
             self.assert_natural_controls(experiment, read, by_name, images, runs)
+        if experiment in ("natural-descent", "graph-appends", "equation-retry", "binding-filter"):
+            samples = read("sampling")
+            current = [r for r in runs if r["arm"] == "B"]
+            for row, run in zip(samples, current, strict=True):
+                self.assertEqual(row["run_id"], run["run_id"])
+                self.assertEqual(row["sampled_peak_kib"], run["peak_kib"])
+                gap = float(row["end_s"]) - float(row["start_s"])
+                self.assertAlmostEqual(gap, float(run["max_gap_s"]), delta=0.00011)
+        if experiment == "binding-filter":
+            self.assert_control_pairs(read("controls"), by_name, images, "filter",
+                                      ("std", "cslib"), "filter")
+        if experiment == "graph-appends":
+            self.assert_control_pairs(read("controls"), by_name, images, "append",
+                                      ("std", "cslib"), "bounds")
+        if experiment == "equation-retry":
+            self.assert_control_pairs(read("controls"), by_name, images, "equation",
+                                      ("std", "cslib", "perf/short-circuit-and-bad",
+                                       "perf/ite-taken-branch-bad"), "equation")
         if experiment == "quotient-sequences":
             controls = read("controls")
             self.assertCountEqual([(r["name"], r["arm"], r["block"]) for r in controls],
@@ -300,23 +340,41 @@ class Published(unittest.TestCase):
                 self.assertEqual(row["binary_sha256"], images[row["arm"]])
                 self.assertEqual(int(row["matched"]), len(cases))
                 self.assertGreater(float(row["verification_s"]), 0)
-        if experiment == "proof-majors":
+        if experiment in ("proof-majors", "binding-filter-retrain"):
             rebuilds = read("rebuilds")
             self.assertEqual([row["rebuild"] for row in rebuilds], ["1", "2"])
             self.assertEqual({row["state_sha256"] for row in rebuilds},
                              {row["build_inputs_sha256"] for row in runs if row["arm"] == "B"})
-            self.assertEqual({row["binary_sha256"] for row in rebuilds}, {images["B"]})
-            self.assertEqual(rebuilds[0]["text_sha256"], rebuilds[1]["text_sha256"])
-        worker_trace = experiment in ("proof-majors", "natural-window", "natural-descent")
+            if experiment == "proof-majors":
+                self.assertEqual({row["binary_sha256"] for row in rebuilds}, {images["B"]})
+                self.assertEqual(rebuilds[0]["text_sha256"], rebuilds[1]["text_sha256"])
+            else:
+                self.assertEqual([row["binary_sha256"] for row in rebuilds], [images["A"], images["B"]])
+                self.assertEqual(len({row["build_inputs_sha256"] for row in runs}), 1)
+                self.assertNotEqual(rebuilds[0]["text_sha256"], rebuilds[1]["text_sha256"])
+                for key in ("region_start", "region_end_exclusive", "text_bytes", "outside_sha256"):
+                    self.assertEqual(rebuilds[0][key], rebuilds[1][key])
+        worker_trace = experiment in ("proof-majors", "natural-window", "natural-descent",
+                                      "graph-appends", "equation-retry", "binding-filter")
         if worker_trace or experiment == "quotient-sequences":
             traces = read("phases")
             expected = ["A", "C"] if experiment == "quotient-sequences" else ["B"]
             self.assertCountEqual([r["arm"] for r in traces], expected)
+            if experiment == "equation-retry":
+                separate, = read("contention")
+                self.assertNotEqual(traces[0]["run_id"], separate["run_id"])
+                self.assertEqual(separate["binary_sha256"], images["B"])
+                traces.append(separate)
             for row in traces:
                 self.assertEqual(row["binary_sha256"], images[row["arm"]])
                 self.assertEqual(int(row["matched"]), len(cases))
                 self.assertLess(float(row["team_start_s"]), float(row["team_end_s"]))
                 self.assertLessEqual(float(row["team_end_s"]), float(row["elapsed_s"]))
+                if experiment == "binding-filter":
+                    service = sum(float(row[f"before_{kind}_s"]) for kind in ("run", "ready", "other"))
+                    self.assertLessEqual(service, float(row["team_start_s"]))
+                    self.assertLessEqual(int(row["before_check_here_samples"]),
+                                         int(row["before_cycle_samples"]))
                 if worker_trace:
                     worker_count = int(row["workers"])
                     cpu = sum(float(row[f"worker_{i}_cpu_s"]) for i in range(worker_count))
