@@ -1,35 +1,104 @@
 # What would get Intel Arena under ten seconds?
 
-On `c437407`, [514 fresh checks](README.md#current-arena-suite) took
-**56.70 ± 0.71 seconds** without a profiler or memory sampler.
-The checker used 408.88 ± 4.92 CPU-seconds, with other work occupying
-0.16 ± 0.06 logical CPUs on average. At that service cost, perfect use
-of eight CPUs would still take 51.11 ± 0.62 seconds. The ten-second
+On `9be461d`, [514 fresh checks](README.md#current-arena-suite) took
+**56.83 ± 1.40 seconds** without a profiler or memory sampler.
+The checker used 408.41 ± 5.44 CPU-seconds, with other work occupying
+0.23 ± 0.13 logical CPUs on average. At that service cost, perfect use
+of eight CPUs would still take 51.05 ± 0.68 seconds. The ten-second
 target allows 80 CPU-seconds. That requires cutting CPU time by
-80.43 ± 0.24% even with perfect occupancy. These runs averaged 7.21 ± 0.10
+80.41 ± 0.26% even with perfect occupancy. These runs averaged 7.19 ± 0.13
 logical CPUs running the checker.
 
-Mathlib finished last in all [four sampled runs](evidence/arena-514-maxima-runs.csv)
-of this build. It ran alone for the final 18.65 ± 1.08 seconds.
-We first observed its workers after 32.30 ± 0.26 seconds. Mathlib had
-already used 26.98 ± 0.40 CPU-seconds by then.
+Mathlib, CSLib and Arena Euler used 532.9292 ± 0.0017 billion
+instructions together, 73.2149 ± 0.0001% of the suite total.
+Mathlib finished last in all [four sampled runs](evidence/arena-514-fields-runs.csv)
+of this build. It ran alone for the final 19.92 ± 1.45 seconds.
+We first observed its workers after 33.08 ± 0.90 seconds. Mathlib had
+already used 26.65 ± 0.40 CPU-seconds by then.
 
-In a [separate Proofiler trace](evidence/arena-514-maxima-phases.csv),
-Mathlib’s eight workers ran for 21.01–24.14 CPU-seconds each and spent
-10.71 CPU-seconds ready to run in total. Across all exports the four
-physical cores supplied 107.12–110.92 CPU-seconds each, summing both
-hardware threads. Before Mathlib launched its team, a shortage of
-runnable checker threads left 23.35–23.36 CPU-seconds unused.
-Two missing thread exits leave at most 2.34 ms of CPU time unobserved.
-We discarded an earlier capture because a thread changed CPUs without
-a recorded switch.
+In a [separate Proofiler trace](evidence/arena-514-fields-phases.csv),
+Mathlib’s eight workers ran for 19.86–22.46 CPU-seconds each and spent
+8.85 CPU-seconds ready to run in total. Across all exports the four
+physical cores supplied 102.25–106.33 CPU-seconds each, summing both
+hardware threads. Before Mathlib launched its team, the
+shortfall in runnable checker threads was 23.83–23.85 CPU-seconds.
+Three missing thread exits leave at most 14.28 ms of CPU time unobserved.
 
-Before dispatch, Mathlib’s checker spent 27.90 seconds
-running and 6.30 seconds runnable. Of 2,971 cycle
-samples in that interval, 508 landed in `check_here`
-and 746 in `publish_dense_run`. After dispatch, `eval_new`
-accounted for 6,906 of 21,721 Mathlib worker instruction samples
-(31.8%), including inlined code.
+Before dispatch, Mathlib’s checker spent 26.30 seconds
+running and 6.48 seconds runnable. Of 2,940 cycle
+samples in that interval, 530 landed in `check_here`
+and 733 in `publish_dense_run`. After dispatch, `eval_new`
+accounted for 6,900 of 21,587 Mathlib worker instruction samples
+(32.0%), including inlined code.
+
+## When can the checker skip building a record?
+
+Consider `(makeRecord args).field x`. The checker can sometimes get the
+function in `field` without evaluating its siblings. It still verifies
+`args`, the projection and `x`. The shortcut requires a visible definition
+whose literal lambdas consume exactly the supplied arguments and whose
+body applies the sole constructor of the requested family to all of its
+parameters and fields. The field opens under the current arguments and
+universe instance.
+
+The [full comparison](evidence/arena-514-fields-runs.csv) used four blocks ordered
+ABC, CBA, CBA, ABC. A is `c437407`. B remembered a field's syntax on its
+definition. C (`9be461d`) instead stores the selected operand on the projection
+when applying it. Two calls with different final arguments can share
+the function. The tagged word cannot serve as a type or normal form.
+A direct request for the normal form can overwrite it.
+
+Each change below is a paired mean and 95% Student interval on fixed
+PGO binaries. Instruction counts are in billions.
+
+| Change | Std | CSLib | Mathlib | All 514 | CPU s | Elapsed s | Peak RSS GiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| B − A | 0.2869 ± 0.0001 | −0.2410 ± 0.0001 | −1.9608 ± 0.0011 | −1.2018 ± 0.0014 | −0.12 ± 9.45 | −0.31 ± 1.34 | −0.03 ± 0.40 |
+| C − B | −0.0883 ± 0.0002 | −0.1440 ± 0.0004 | −0.3230 ± 0.0014 | −1.0594 ± 0.0016 | −7.40 ± 15.76 | −0.78 ± 1.85 | 0.07 ± 0.21 |
+| C − A | 0.1986 ± 0.0002 | −0.3850 ± 0.0003 | −2.2838 ± 0.0022 | −2.2612 ± 0.0024 | −7.52 ± 7.96 | −1.09 ± 1.36 | 0.04 ± 0.48 |
+
+The [per-export results](evidence/arena-514-fields-exports.csv) show where C costs
+more. Relative to A, Init used 180.27 ± 0.24 million more
+instructions and Cedar used 195.85 ± 0.26 million more.
+Across the 54 stress checks, instructions changed by −32.36 ± 0.06
+million. Managed peak capacity fell on 9 exports and rose on 7.
+The largest increase was 23.13 MiB on Init. The changes for Mathlib
+and CSLib were +8.0 MiB and −5.0 MiB. These are deterministic charges.
+The graph row is still 32 bytes.
+
+<details>
+<summary>Why cache a projection? What else did we try?</summary>
+
+A [diagnostic](evidence/arena-514-fields-counts.csv) counted successful selections
+and later requests for the same subject within each worker graph. An
+early direct-mapped prototype saw 268,691 revisits in 298,391 selections
+on Std and 622,795 in 1,040,430 on CSLib. Only 1,565 and 44,996 of those
+revisits selected a different field. That suggested keeping the selected
+operand on the existing projection. These counts include shapes excluded
+by the final saturation and projection checks. They describe the prototype
+and do not predict time saved.
+
+The [standalone screens](evidence/arena-514-fields-screens.csv) used two reversed
+blocks each. Entries are paired percentage changes in user instructions,
+with 95% intervals. The first row used PGO. The rest used native O2.
+
+| Variant | Std | CSLib |
+| --- | ---: | ---: |
+| Direct-mapped syntax plans | 0.8240 ± 0.0040 | −0.4056 ± 0.0006 |
+| Syntax on the definition | 0.8594 ± 0.0008 | −0.3159 ± 0.0016 |
+| Remember a field after whole-record reduction | 0.0181 ± 0.0005 | 0.0292 ± 0.0024 |
+| Remember it and skip its siblings | 0.6026 ± 0.0002 | −0.4261 ± 0.0008 |
+| Compare adjacent binders together | 0.0347 ± 0.0005 | — |
+| Compare captured values across binder depths | 0.0955 ± 0.0022 | — |
+| Decode from the parser's two SIMD registers | −0.0264 ± 0.0014 | — |
+| Pack both shuffle masks into one | 0.0020 ± 0.0020 | — |
+
+Storing the operand by itself cost instructions on both inputs. The
+combined change helped CSLib and still cost work on Std. Reusing the
+SIMD registers saved a small number of instructions but required
+37,952 additional bytes of lookup tables in the two-mask build.
+
+</details>
 
 ## What did faster universe comparisons and name lookup save?
 
