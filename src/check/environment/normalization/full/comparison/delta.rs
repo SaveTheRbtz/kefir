@@ -28,6 +28,42 @@ struct Candidate {
     regular_head: Option<(crate::syntax::levels::NameId, ExprId, usize)>,
 }
 
+fn constant_nat_binary(
+    mut body: ExprId,
+    nat: crate::syntax::levels::NameId,
+    expressions: &Expressions,
+    levels: &Levels,
+    names: &Names,
+    budget: &mut Budget,
+) -> Result<bool, ResourceError> {
+    for _ in 0..2 {
+        let ExprKind::Lambda(_, domain, next, _) =
+            expressions
+                .get(body, budget)?
+                .kind(expressions, levels, budget)?
+        else {
+            return Ok(false);
+        };
+        let ExprKind::Constant(ty, []) =
+            expressions
+                .get(domain, budget)?
+                .kind(expressions, levels, budget)?
+        else {
+            return Ok(false);
+        };
+        if names.summary(ty, budget)?.canonical != names.summary(nat, budget)?.canonical {
+            return Ok(false);
+        }
+        body = next;
+    }
+    Ok(matches!(
+        expressions
+            .get(body, budget)?
+            .kind(expressions, levels, budget)?,
+        ExprKind::Natural(_)
+    ))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn inspect(
     mut root: ExprId,
@@ -52,9 +88,10 @@ fn inspect(
             ExprKind::Constant(name, arguments) => {
                 let kind = spine::intrinsic_kind(name, names, budget)?;
                 let mut intrinsic = kind == 1;
+                let mut certified_nat = None;
                 if intrinsic
                     && arguments.is_empty()
-                    && let Some((_, zero, succ)) = environment.natural_constructors(
+                    && let Some((nat, zero, succ)) = environment.natural_constructors(
                         scope.before,
                         scope.formation,
                         scope.expression_end,
@@ -62,6 +99,7 @@ fn inspect(
                         budget,
                     )?
                 {
+                    certified_nat = Some(nat);
                     let identity = names.summary(name, budget)?.canonical;
                     // Only certified, exactly saturated representations are
                     // exempt from arithmetic applicability checks. Names alone
@@ -76,6 +114,23 @@ fn inspect(
                         UseError::Unavailable => HeadError::Unsupported,
                         other => other.into(),
                     })?;
+                // The checked body and both domains establish ordinary
+                // delta/beta reduction to a natural literal. The spelling
+                // grants no operation, comparison result or type judgment.
+                if intrinsic
+                    && arity == 2
+                    && scope.mode == crate::check::environment::normalization::Mode::Safe
+                    && scope.formation.is_none()
+                    && matches!(
+                        levels.profile(),
+                        crate::check::rules::RuleProfile::LeanExport320
+                    )
+                    && let (Some(nat), Some(def)) = (certified_nat, candidate)
+                    && def.priority.0 != 0
+                    && constant_nat_binary(def.body, nat, expressions, levels, names, budget)?
+                {
+                    intrinsic = false;
+                }
                 let priority = candidate.map(|candidate| candidate.priority);
                 return Ok(Candidate {
                     priority,
@@ -229,6 +284,23 @@ fn select_inner(
         );
     }
     let (a_regular, b_regular) = (a.regular_head, b.regular_head);
+    // Uncover the passed function before unfolding its counterpart.
+    // This changes only the next delta demand, never a comparison result.
+    if !source_delta
+        && let (Some((1, x)), Some((1, y))) = (a.priority, b.priority)
+        && x != y
+    {
+        let (lower, side) = if x < y {
+            (a_regular, 1)
+        } else {
+            (b_regular, 2)
+        };
+        if let Some((_, body, arity)) = lower
+            && forwards_head(body, arity, expressions, levels, budget)?
+        {
+            return Ok(side);
+        }
+    }
     Ok(match (a.priority, b.priority) {
         (Some(_), None) if b.projection != 0 => 9,
         (None, Some(_)) if a.projection != 0 => 6,
@@ -578,4 +650,37 @@ fn bounded_recursor_head(
         }
     }
     Ok(None)
+}
+
+// Only leading lambdas bind supplied parameters. Once we follow an
+// application spine, a lambda in function position is a redex, not
+// another binder of the wrapper. Trailing arguments may apply its result.
+fn forwards_head(
+    mut body: ExprId,
+    arity: usize,
+    expressions: &Expressions,
+    levels: &Levels,
+    budget: &mut Budget,
+) -> Result<bool, HeadError> {
+    let mut binders = 0;
+    let mut spine = false;
+    for _ in 0..16 {
+        budget.charge_work(1)?;
+        match expressions
+            .get(body, budget)?
+            .kind(expressions, levels, budget)?
+        {
+            ExprKind::Lambda(_, _, next, _) if !spine && binders < arity => {
+                binders += 1;
+                body = next;
+            }
+            ExprKind::App(function, _) => {
+                spine = true;
+                body = function;
+            }
+            ExprKind::Bound(index) => return Ok((index as usize) < binders),
+            _ => return Ok(false),
+        }
+    }
+    Ok(false)
 }

@@ -177,9 +177,11 @@ fn walk(
             push(heap, c.slot(), b).map(|()| true)
         };
         let ordered = match exprs.get(id, b)?.kind(exprs, levels, b)? {
-            ExprKind::Bound(_) | ExprKind::Free(_) | ExprKind::Natural(_) | ExprKind::String(_) => {
-                true
-            }
+            ExprKind::Bound(_)
+            | ExprKind::Free(_)
+            | ExprKind::Natural(_)
+            | ExprKind::String(_)
+            | ExprKind::ByteArray(_) => true,
             ExprKind::Sort(level) => {
                 if marked(levels, &[level], b)? {
                     return Ok(true);

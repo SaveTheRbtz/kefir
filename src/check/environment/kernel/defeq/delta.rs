@@ -27,6 +27,15 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                 (left.priority, right.priority)
             } else {
                 if !types {
+                    // This retires the positive comparison only. Rejection
+                    // still requires the independent typed declaration witness.
+                    if matches!(
+                        self.levels.profile(),
+                        crate::check::rules::RuleProfile::LeanExport320
+                    ) && self.positive_power_vs_zero(a, c)?
+                    {
+                        return Ok(Lazy::Decided(false));
+                    }
                     if self.compare_before_natural_reduction(a, c)? {
                         return Ok(Lazy::Decided(true));
                     }

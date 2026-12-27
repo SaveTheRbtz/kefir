@@ -283,7 +283,21 @@ impl Dag<'_, '_, '_, '_> {
                 if at >= args.len {
                     return Ok(None);
                 }
-                let major = self.recursor_major(self.arg(args, at), rec)?;
+                let renovation = matches!(
+                    self.k.levels.profile(),
+                    crate::check::rules::RuleProfile::LeanExport320
+                );
+                if renovation {
+                    if rec.rules.is_empty() {
+                        return Ok(None);
+                    }
+                    // Only the ordinary route distinguishes proof majors before
+                    // WHNF. Even a cached constructor can expose a folded proof.
+                    if !rec.data_major {
+                        return no();
+                    }
+                }
+                let major = self.recursor_major(self.arg(args, at), rec, renovation)?;
                 if let Node::Small(a, b) = self.node(major) {
                     let Some((nat, z, s)) = self.k.nat_ctors()? else {
                         return no();
@@ -403,7 +417,7 @@ impl Dag<'_, '_, '_, '_> {
     /// A synthesized constructor witnesses this iota step only. In particular,
     /// never install it as the major's head, which could make a projection
     /// of that same major reduce to itself.
-    fn recursor_major(&mut self, original: Id, rec: Rec) -> R<Id> {
+    fn recursor_major(&mut self, original: Id, rec: Rec, renovation: bool) -> R<Id> {
         // Try to avoid forcing a possibly enormous proof or record. A
         // completed constructor on this very major is cheapest of all.
         if rec.k || rec.eta {
@@ -419,6 +433,10 @@ impl Dag<'_, '_, '_, '_> {
         }
         let major = self.whnf(original)?;
         if (major == original && (rec.k || rec.eta)) || self.major_constructor(major, rec.family)? {
+            return Ok(major);
+        }
+        // Under 3.2 a restored helper needs its own eta permission.
+        if renovation && !rec.k && !rec.eta {
             return Ok(major);
         }
         // Restored recursor helpers can target an earlier family. As in the

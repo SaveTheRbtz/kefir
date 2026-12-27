@@ -9,6 +9,7 @@ use std::hash::{Hash, Hasher};
 use std::mem::size_of;
 
 mod domination;
+mod exact;
 
 // Test-only phase witness: (U root, collection stage); no production state.
 
@@ -172,8 +173,8 @@ enum Roots {
     Results { start: usize, end: usize },
 }
 impl<N: OrderedLevelNames> Helpers<'_, '_, N> {
-    /// Caller validates scope before U. The only decisive outcomes are completed
-    /// algorithmic Equal/NotEqual, not a declarative equality/inequality closure.
+    /// The caller validates scope before U. For 3.1 the ordered comparison is
+    /// final. For 3.2 a failed match still needs the semantic comparison.
     /// A failed comparison poisons the enclosing helper operation, even if ignored.
     pub(crate) fn compare_universes(
         &mut self,
@@ -195,6 +196,15 @@ impl<N: OrderedLevelNames> Helpers<'_, '_, N> {
     ) -> Result<UniverseComparison, ResourceError> {
         match self.levels.profile() {
             crate::check::rules::RuleProfile::LeanExport310 => self.compare_ordered(a, c, shared),
+            crate::check::rules::RuleProfile::LeanExport320 => {
+                if self.compare_ordered(a, c, shared)? == UniverseComparison::Equal
+                    || self.exact_levels(a, c, true)?
+                {
+                    Ok(UniverseComparison::Equal)
+                } else {
+                    Ok(UniverseComparison::NotEqual)
+                }
+            }
         }
     }
 

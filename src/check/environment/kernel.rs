@@ -62,7 +62,10 @@ mod spines;
 use spines::Spines;
 mod table;
 mod values;
-pub(super) use declaration_witness::{Witness, different as different_theorem, witness_probe_fits};
+pub(super) use declaration_witness::{
+    Witness, different as different_theorem, different_open as different_open_proposition,
+    witness_probe_fits,
+};
 pub(super) mod negative;
 mod read_key_cache;
 mod read_large;
@@ -231,6 +234,9 @@ const FORMATION_CONTEXT_KEY_MIN_STEPS: u64 = 1 << 20;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum KErr {
+    /// A completed contradiction in a fresh 3.2 theorem-body witness.
+    /// Outside that isolated judgment it conveys no decision.
+    Refuted,
     Unsupported,
     /// A different part closed without validating a required premise.
     FailedPremise,
@@ -773,6 +779,7 @@ fn inference_status_is_independent_of_the_entire_value_range() {
 
 #[derive(Clone, Copy)]
 struct Rec {
+    data_major: bool,
     family: u32,
     k: bool,
     /// Validated nonrecursive, zero-index, single-constructor family.
@@ -1128,6 +1135,9 @@ pub(crate) struct Kernel<'e, 'w, 'rows> {
     cell_index: Lossy<SequenceKey, u32>,
     lexical: source_judgments::Lexical,
     // Types of currently open binders, outermost first.
+    // Count types only in the bounded prefix used by binder_rank.
+    // The binders stack itself must name the active locals for witnesses.
+    binder_types: [u32; 128],
     binders: Vec<u32>,
     syn_ok: Lossy<(u32, u32, u32, u32, u32, u32), ()>,
     local_index: Map<(u32, u32), u32>,
@@ -1157,6 +1167,7 @@ pub(crate) struct Kernel<'e, 'w, 'rows> {
     /// Largest step count that passes the current soft limit and needs no ledger flush.
     fast_step_limit: u64,
     natural_probe_depth: u8,
+    refute_body: bool,
     neutral_head_only: bool,
     /// Scheduling only, reset at every new attempt. A failed full comparison
     /// of captures has no bearing on equality of the source terms.
@@ -1301,6 +1312,7 @@ impl<'e, 'w, 'rows> Kernel<'e, 'w, 'rows> {
             val_index: a.val_index,
             cell_index: a.cell_index,
             lexical: Default::default(),
+            binder_types: [0; 128],
             binders: Vec::new(),
             syn_ok: a.syn_ok,
             local_index: a.local_index,
@@ -1324,6 +1336,7 @@ impl<'e, 'w, 'rows> Kernel<'e, 'w, 'rows> {
             limit: u64::MAX,
             fast_step_limit: CHARGE_BLOCK - 1,
             natural_probe_depth: 0,
+            refute_body: false,
             neutral_head_only: false,
             full_capture_after: 0,
             capture_misses: [0; 8],
@@ -1691,10 +1704,48 @@ pub(super) fn check(
     if answer != Attempt::Miss || !wants_quot {
         return Ok(answer);
     }
-    // Retry once with the validated quotient schemas, generated only for
-    // declarations that need a quotient's type (session syntax, rolled back).
+    with_quotient_types(
+        environment,
+        exprs,
+        levels,
+        names,
+        budget,
+        |exprs, levels, budget, types| {
+            attempt(
+                environment,
+                scope,
+                names,
+                exprs,
+                levels,
+                budget,
+                Some(types),
+                None, // private quotient-schema retry never sees the ordinary cache
+                lane,
+                trial,
+            )
+            .map(|(answer, _)| answer)
+        },
+    )
+    .map(|answer| answer.unwrap_or(Attempt::Miss))
+}
+
+/// Construct session-local types from the committed package and retire the
+/// syntax after the consumer's own local graph has retired.
+fn with_quotient_types<T>(
+    environment: &Environment,
+    exprs: &mut Expressions,
+    levels: &mut Levels,
+    names: &Names,
+    budget: &mut Budget,
+    retry: impl FnOnce(
+        &mut Expressions,
+        &mut Levels,
+        &mut Budget,
+        [ExprId; 4],
+    ) -> Result<T, super::normalization::HeadError>,
+) -> Result<Option<T>, super::normalization::HeadError> {
     let Some(package) = environment.quotient.as_ref() else {
-        return Ok(Attempt::Miss);
+        return Ok(None);
     };
     let expression_mark = exprs.watermark();
     let level_mark = levels.len();
@@ -1726,22 +1777,11 @@ pub(super) fn check(
             Err(_) => {
                 exprs.discard_since(expression_mark, budget)?;
                 levels.discard_since(level_mark, budget)?;
-                return Ok(Attempt::Miss);
+                return Ok(None);
             }
         };
     }
-    let result = attempt(
-        environment,
-        scope,
-        names,
-        exprs,
-        levels,
-        budget,
-        Some(types),
-        None, // private quotient-schema retry never sees the ordinary cache
-        lane,
-        trial,
-    );
+    let result = retry(exprs, levels, budget, types).map(Some);
     // Nothing built for the attempt survives it; the existing checker, if it
     // runs next, sees the session exactly as before.
     // Levels remain referenced if expression rollback fails. Preserve an
@@ -1752,17 +1792,17 @@ pub(super) fn check(
     finish_rollback(result, cleanup)
 }
 
-fn finish_rollback(
-    result: Result<(Attempt, bool), super::normalization::HeadError>,
+fn finish_rollback<T>(
+    result: Result<T, super::normalization::HeadError>,
     cleanup: Result<(), ResourceError>,
-) -> Result<Attempt, super::normalization::HeadError> {
+) -> Result<T, super::normalization::HeadError> {
     if let Some(error) = super::normalization::full::select_failure([
         result.as_ref().err().copied(),
         cleanup.err().map(Into::into),
     ]) {
         return Err(error);
     }
-    result.map(|(ok, _)| ok)
+    result
 }
 
 /// A formed field is scoped to the active staged constructor telescope that
@@ -2308,4 +2348,11 @@ fn stack_range_preserves_both_sides_of_the_frame_guard() {
             }
         }
     }
+}
+
+struct KCandidate {
+    constructor: u32,
+    spine: u32,
+    constructor_type: u32,
+    major_type: u32,
 }

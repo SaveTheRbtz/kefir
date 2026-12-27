@@ -67,6 +67,7 @@ pub(crate) enum ExprKind<'a> {
     Projection(NameId, u32, ExprId),
     Natural(&'a [u8]),
     String(&'a [u8]),
+    ByteArray(&'a [u8]),
     MData(&'a [u8], ExprId),
 }
 
@@ -698,6 +699,7 @@ impl Expression<'_> {
                 )
             }
             8 => ExprKind::Projection(NameId(a), b, ExprId(self.third(expressions)?)),
+            12 => ExprKind::ByteArray(span(&expressions.bytes, a, b)?),
             9 | 10 => {
                 // Construction validates UTF-8/digits once. This borrowed byte
                 // view needs no scan; consumers must charge any later traversal.
@@ -751,6 +753,7 @@ pub(crate) struct Expressions {
     level_lists: Vec<LevelId>,
     lets: Vec<[u32; 5]>,
     bytes: Vec<u8>,
+    byte_literal_seen: bool,
     /// Renumbered mode; None in streaming mode.
     renumber: Option<Box<renumber::Plan>>,
     /// A renumbered decode contradicted the hint (see renumber.rs).
@@ -1562,6 +1565,55 @@ impl Expressions {
         }
     }
 
+    /// Monotone input fact, including literals in retired proof rows. This
+    /// enables authority checks, never interpretation by itself.
+    pub(crate) fn has_byte_literal(&self) -> bool {
+        self.byte_literal_seen
+    }
+
+    /// The typed plan has validated canonical lowercase hex.
+    /// Decode directly into the charged store. No temporary byte vector or
+    /// additional expression identifiers, even for renumbered proof rows.
+    pub(crate) fn append_hex_export(
+        &mut self,
+        export: u32,
+        hex: &[u8],
+        budget: &mut Budget,
+    ) -> Result<ExprId, ExpressionError> {
+        budget.charge_work(1 + hex.len() as u64)?;
+        let (offset, count) = new_span(self.bytes.len(), hex.len() / 2)?;
+        let facts = AppendFacts {
+            tag: 12,
+            binder: BinderInfo::Default,
+            depth: 0,
+            flags: 0,
+            fields: [offset, count, 0],
+            reads: BoundReads::Mask(0),
+        };
+        let renumber = self.renumber.is_some();
+        let (slot, plan) = if renumber {
+            self.verify_export(export, [None; 3])?;
+            self.prepare_append::<true>(facts, budget)?
+        } else {
+            self.prepare_append::<false>(facts, budget)?
+        };
+        budget.grow_vec(&mut self.bytes, offset as usize + count as usize)?;
+        self.byte_literal_seen = true;
+        let nibble = |x: u8| (x & 15) + 9 * (x >> 6);
+        self.bytes.extend(
+            hex.as_chunks::<2>()
+                .0
+                .iter()
+                .map(|p| nibble(p[0]) << 4 | nibble(p[1])),
+        );
+        if renumber {
+            self.publish_node::<true>(plan)
+        } else {
+            self.publish_node::<false>(plan)
+        }
+        Ok(ExprId(slot))
+    }
+
     /// The decoder's append of application row `export`; see append_export.
     #[cfg_attr(not(debug_assertions), inline(always))]
     pub(crate) fn append_application_export(
@@ -1842,6 +1894,14 @@ impl Expressions {
                 fields = [offset, count, 0];
                 (0, BoundReads::Mask(0), 0)
             }
+            ExprKind::ByteArray(bytes) => {
+                budget.charge_work(bytes.len() as u64)?;
+                literal = bytes;
+                let (offset, count) = new_span(self.bytes.len(), literal.len())?;
+                tag = 12;
+                fields = [offset, count, 0];
+                (0, BoundReads::Mask(0), 0)
+            }
             ExprKind::MData(payload, wrapped) => {
                 // The payload is already a validated JSON object when it
                 // reaches this store; copy it verbatim. Identity invariants and
@@ -1861,7 +1921,11 @@ impl Expressions {
         };
         let depth = if matches!(
             kind,
-            ExprKind::Bound(_) | ExprKind::Free(_) | ExprKind::Natural(_) | ExprKind::String(_)
+            ExprKind::Bound(_)
+                | ExprKind::Free(_)
+                | ExprKind::Natural(_)
+                | ExprKind::String(_)
+                | ExprKind::ByteArray(_)
         ) {
             0
         } else {
@@ -1896,7 +1960,10 @@ impl Expressions {
                 self.lets
                     .push([name.0, ty.0, value.0, body.0, u32::from(nondep)]);
             }
-            ExprKind::Natural(_) | ExprKind::String(_) | ExprKind::MData(_, _) => {
+            ExprKind::Natural(_)
+            | ExprKind::String(_)
+            | ExprKind::ByteArray(_)
+            | ExprKind::MData(_, _) => {
                 // Natural/String spans are [offset, count, 0]; tag 11 is
                 // [wrapped, offset, count]. Both must reserve the payload end
                 // (offset + count): reserving fields[0] + fields[1] for tag 11

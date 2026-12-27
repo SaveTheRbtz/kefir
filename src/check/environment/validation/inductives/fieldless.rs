@@ -1,9 +1,10 @@
 //! One safe family with nonrecursive or supported functional recursive fields and parameters/indices.
 use super::*;
 use crate::check::environment::{
-    EliminationPermissions, Environment, Formation, NullaryMetadata, NullaryRule,
+    EliminationPermissions, Environment, Formation, InductivePermissions, NullaryMetadata,
+    NullaryRule,
 };
-use crate::decode::primitive_decode::inductives::Inductive;
+use crate::decode::primitive_decode::inductives::{Inductive, RenovationFlags};
 use crate::syntax::levels::{LevelPositive, LevelZero};
 mod families;
 mod memo;
@@ -46,6 +47,56 @@ fn capture_work(
         },
     });
     work.budget.capture_failure(snapshot);
+}
+
+/// Single-family premises, evaluated on the checked family
+/// and constructor layout. A missing positivity proof cannot refute a flag.
+fn renovation_permissions(
+    flags: RenovationFlags,
+    result: crate::syntax::levels::LevelId,
+    work: &mut Working<'_>,
+    indices: usize,
+    recursive: bool,
+    constructors: &[NullaryRule],
+) -> Result<Option<InductivePermissions>, Stop> {
+    let level = work.levels.get(result, work.budget)?;
+    let zero = level.zero();
+    let mut data_major = level.positive() == LevelPositive::Proven;
+    if (flags.impredicative() && zero != LevelZero::Zero)
+        || (flags.projections()
+            && (flags.impredicative() || constructors.len() != 1 || indices != 0))
+        || (flags.eta() && (!flags.projections() || recursive))
+        || (flags.k()
+            && (zero != LevelZero::Zero || !matches!(constructors, [rule] if rule.num_fields == 0)))
+        || (flags.large() && flags.impredicative())
+    {
+        return Ok(None);
+    }
+    if flags.large()
+        && !data_major
+        && !(constructors.is_empty() || (constructors.len() == 1 && (flags.eta() || flags.k())))
+    {
+        let one = work.levels.append(
+            crate::syntax::levels::LevelKind::Succ(crate::syntax::levels::LevelId::ZERO),
+            work.names,
+            work.budget,
+        )?;
+        data_major = work.levels.with_helpers(work.names, work.budget, |h| {
+            h.renovation_dominates(result, one)
+        })?;
+        if !data_major {
+            return Ok(None);
+        }
+    }
+    Ok(Some(
+        InductivePermissions::renovation(
+            EliminationPermissions::new(flags.large(), flags.impredicative()),
+            flags.k(),
+            flags.projections(),
+            flags.eta(),
+        )
+        .with_data_major(data_major),
+    ))
 }
 
 fn parameters_equal(
@@ -242,7 +293,13 @@ fn no_matching_family(
                     };
                     push(work, &mut todo, (a, false))?;
                 }
-                _ => (),
+                ExprKind::MData(..) => return Err(Stop::Unsupported),
+                ExprKind::Bound(_)
+                | ExprKind::Free(_)
+                | ExprKind::Sort(_)
+                | ExprKind::Natural(_)
+                | ExprKind::String(_)
+                | ExprKind::ByteArray(_) => (),
             }
         }
         Ok(true)
@@ -264,9 +321,11 @@ struct RawFamily {
     num_params: u32,
 }
 trait RawFamilies {
+    const ORIGINAL: bool = false;
     fn raw_family(&self, index: usize) -> Result<RawFamily, ResourceError>;
 }
 impl RawFamilies for [Inductive] {
+    const ORIGINAL: bool = true;
     fn raw_family(&self, index: usize) -> Result<RawFamily, ResourceError> {
         let family = self.get(index).ok_or(ResourceError::Invariant)?;
         Ok(RawFamily {
@@ -275,6 +334,42 @@ impl RawFamilies for [Inductive] {
         })
     }
 }
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum RawConstructor {
+    LambdaParameter,
+    NonuniformParameter,
+    Valid,
+    FieldMismatch,
+    RecursiveIndexMismatch,
+    ResultMismatch,
+}
+
+// The raw parameter rule uses syntax, not conversion. Each raw
+// recursive occurrence must supply the original parameter binders, in order.
+// Check only a full parameter spine here. Other shapes retain the fallback.
+fn nonuniform_parameters(
+    work: &mut Working<'_>,
+    family: RawFamily,
+    mut root: ExprId,
+    depth: u32,
+) -> Result<bool, Stop> {
+    if family.num_params == 0 || depth < family.num_params {
+        return Ok(false);
+    }
+    let mut different = false;
+    for i in (0..family.num_params).rev() {
+        let ExprKind::App(head, arg) = raw_kind(work, root)? else {
+            return Ok(false);
+        };
+        different |= !matches!(raw_kind(work,arg)?,ExprKind::Bound(n) if n==depth-1-i);
+        root = head;
+    }
+    let ExprKind::Constant(name, _) = raw_kind(work, root)? else {
+        return Ok(false);
+    };
+    Ok(different && same(work.names, name, family.name, work.budget)?)
+}
+
 fn raw_constructor(
     work: &mut Working<'_>,
     family: &Inductive,
@@ -282,7 +377,7 @@ fn raw_constructor(
     block: &[Inductive],
     parameters: &[NameId],
     ty: ExprId,
-) -> Result<bool, Stop> {
+) -> Result<RawConstructor, Stop> {
     raw_constructor_template(
         work,
         RawFamily {
@@ -302,14 +397,18 @@ fn raw_constructor_template<T: RawFamilies + ?Sized>(
     block: &T,
     parameters: &[NameId],
     ty: ExprId,
-) -> Result<bool, Stop> {
+) -> Result<RawConstructor, Stop> {
     let mut current = ty;
     for _ in 0..family.num_params {
-        let ExprKind::Pi(_, domain, body, _) = raw_kind(work, current)? else {
-            return Err(Stop::Unsupported);
+        let (domain, body) = match raw_kind(work, current)? {
+            ExprKind::Pi(_, domain, body, _) => (domain, body),
+            // At a type position a lambda can only infer a Pi, never a Sort.
+            // A generated auxiliary is not evidence about the original input.
+            ExprKind::Lambda(..) if T::ORIGINAL => return Ok(RawConstructor::LambdaParameter),
+            _ => return Err(Stop::Unsupported),
         };
         if !no_block(work, domain, members)? {
-            return Ok(false);
+            return Ok(RawConstructor::FieldMismatch);
         }
         current = body;
     }
@@ -319,8 +418,21 @@ fn raw_constructor_template<T: RawFamilies + ?Sized>(
             .num_params
             .checked_add(fields)
             .ok_or(ResourceError::Counter)?;
-        if !raw_uniform_block(work, block, members, parameters, domain, depth)? {
-            return Ok(false);
+        let shape = raw_uniform_block(work, block, members, parameters, domain, depth)?;
+        if shape != RawConstructor::Valid {
+            if shape == RawConstructor::NonuniformParameter {
+                return Ok(shape);
+            }
+            if family.num_params == 0
+                && matches!(
+                    work.levels.profile(),
+                    crate::check::rules::RuleProfile::LeanExport320
+                )
+                && raw_recursive_index(work, family.name, domain)?
+            {
+                return Ok(RawConstructor::RecursiveIndexMismatch);
+            }
+            return Ok(RawConstructor::FieldMismatch);
         }
         fields = fields.checked_add(1).ok_or(ResourceError::Counter)?;
         current = body;
@@ -329,8 +441,40 @@ fn raw_constructor_template<T: RawFamilies + ?Sized>(
         .num_params
         .checked_add(fields)
         .ok_or(ResourceError::Counter)?;
-    raw_family_template(work, family, members, parameters, current, depth)
+    if raw_family_template(work, family, members, parameters, current, depth)? {
+        Ok(RawConstructor::Valid)
+    } else {
+        Ok(RawConstructor::ResultMismatch)
+    }
 }
+/// A manifest Pi telescope ending in the new family has a rigid head
+/// during positivity. The no-parameters caller makes each argument an index.
+fn raw_recursive_index(
+    work: &mut Working<'_>,
+    family: NameId,
+    mut root: ExprId,
+) -> Result<bool, Stop> {
+    while let ExprKind::Pi(_, _, body, _) = raw_kind(work, root)? {
+        root = body;
+    }
+    let mut recursive = false;
+    while let ExprKind::App(function, mut index) = raw_kind(work, root)? {
+        if !recursive {
+            while let ExprKind::App(head, _) = raw_kind(work, index)? {
+                index = head;
+            }
+            if let ExprKind::Constant(name, _) = raw_kind(work, index)? {
+                recursive = same(work.names, name, family, work.budget)?;
+            }
+        }
+        root = function;
+    }
+    let ExprKind::Constant(name, _) = raw_kind(work, root)? else {
+        return Ok(false);
+    };
+    Ok(recursive && same(work.names, name, family, work.budget)?)
+}
+
 // Original inner domains may reduce away an occurrence. Check raw maximal
 // applications at their true binder depth first; WHNF positivity is separate.
 fn raw_uniform_block<T: RawFamilies + ?Sized>(
@@ -340,7 +484,7 @@ fn raw_uniform_block<T: RawFamilies + ?Sized>(
     parameters: &[NameId],
     root: ExprId,
     depth: u32,
-) -> Result<bool, Stop> {
+) -> Result<RawConstructor, Stop> {
     let mut todo = Vec::new();
     let mut completed = memo::Memo::default();
     let push =
@@ -394,7 +538,16 @@ fn raw_uniform_block<T: RawFamilies + ?Sized>(
                             depth,
                         )?
                     {
-                        return Ok(false);
+                        // Inspect the failing occurrence itself, even under a
+                        // container. An incomplete spine supplies no witness.
+                        if matches!(
+                            work.levels.profile(),
+                            crate::check::rules::RuleProfile::LeanExport320
+                        ) && nonuniform_parameters(work, block.raw_family(member)?, root, depth)?
+                        {
+                            return Ok(RawConstructor::NonuniformParameter);
+                        }
+                        return Ok(RawConstructor::FieldMismatch);
                     }
                 }
                 ExprKind::Pi(_, domain, body, _) | ExprKind::Lambda(_, domain, body, _) => {
@@ -431,7 +584,7 @@ fn raw_uniform_block<T: RawFamilies + ?Sized>(
                 _ => {}
             }
         }
-        Ok(true)
+        Ok(RawConstructor::Valid)
     })();
     let frames = todo.len();
     let bytes = todo.capacity() * 12;
@@ -520,6 +673,7 @@ impl State {
         decoder: &mut Decoder,
         budget: &mut Budget,
     ) -> Result<Admission, FailureReport> {
+        self.guard_byte_readers(decoder, budget)?;
         if request.types.iter().any(|family| family.num_nested != 0) {
             return self.check_original_nested(request, ordinal, decoder, budget);
         }
@@ -588,14 +742,33 @@ impl State {
             return Ok(Admission::TypeMismatch);
         }
         let [recursor] = request.recursors else {
-            return Ok(Admission::TypeMismatch);
+            // Legacy rejects this layout before inspecting individual recursors.
+            if family.renovation.is_none() {
+                return Ok(Admission::TypeMismatch);
+            }
+            budget
+                .charge_work(request.recursors.len() as u64)
+                .map_err(resource)?;
+            if request.recursors.is_empty() || request.recursors.iter().any(|r| r.num_motives == 0)
+            {
+                // An inductive block exports a recursor even if its rule list is empty.
+                return Ok(Admission::TypeMismatch);
+            }
+            return Admission::profile_dependent_mismatch(decoder);
         };
         let rec_all = list(request.names, recursor.all).map_err(resource)?;
         let rec_parameters = list(request.names, recursor.parameters).map_err(resource)?;
-        if !suffix(names, recursor.name, family.name, "rec", budget).map_err(resource)?
-            || !singleton(names, rec_all, family.name, budget).map_err(resource)?
-        {
-            return Ok(Admission::TypeMismatch);
+        // These are exact block-name checks, independent of conversion.
+        let bad_name = if family.renovation.is_some() {
+            Admission::RenovationMismatch
+        } else {
+            Admission::TypeMismatch
+        };
+        if !suffix(names, recursor.name, family.name, "rec", budget).map_err(resource)? {
+            return Ok(bad_name);
+        }
+        if !singleton(names, rec_all, family.name, budget).map_err(resource)? {
+            return Admission::profile_dependent_mismatch(decoder);
         }
         for (index, &name) in constructors.iter().enumerate() {
             let mut found = None;
@@ -603,7 +776,7 @@ impl State {
                 budget.charge_work(1).map_err(resource)?;
                 if same(names, name, c.name, budget).map_err(resource)? {
                     if found.is_some() {
-                        return Ok(Admission::TypeMismatch);
+                        return Ok(bad_name);
                     }
                     found = Some(c);
                 }
@@ -614,12 +787,15 @@ impl State {
             for &prior in &constructors[..index] {
                 budget.charge_work(1).map_err(resource)?;
                 if same(names, prior, name, budget).map_err(resource)? {
-                    return Ok(Admission::TypeMismatch);
+                    return Ok(bad_name);
                 }
             }
             if same(names, name, family.name, budget).map_err(resource)?
                 || same(names, name, recursor.name, budget).map_err(resource)?
-                || !same(names, c.inductive, family.name, budget).map_err(resource)?
+            {
+                return Ok(bad_name);
+            }
+            if !same(names, c.inductive, family.name, budget).map_err(resource)?
                 || c.index != index as u32
                 || c.num_params != family.num_params
                 || !parameters_equal(
@@ -657,12 +833,18 @@ impl State {
             level_end,
             formation,
         };
+        let mut raw = RawConstructor::Valid;
+        let has_equations = family.renovation.is_none_or(RenovationFlags::large);
+        let mut pre_stage = true;
+        let mut invalid_motives = false;
+        let mut completed = None;
         let mut matched = true;
         let mut checking_generated = false;
         let mut k = false;
         let mut elimination = EliminationPermissions::default();
         let mut recursive = false;
-        let mut completed = None;
+        let mut explicit_permissions = None;
+        let mut renovation_mismatch = false;
         let negative = decoder
             .declaration_session(budget, |work| {
                 work.check_input_scope(parameters, &[family.ty])?;
@@ -672,14 +854,15 @@ impl State {
                     |work, members| {
                         for constructor in request.constructors {
                             work.check_input_scope(parameters, &[constructor.ty])?;
-                            if !raw_constructor(
+                            raw = raw_constructor(
                                 work,
                                 family,
                                 members,
                                 request.types,
                                 parameters,
                                 constructor.ty,
-                            )? {
+                            )?;
+                            if raw != RawConstructor::Valid {
                                 #[cfg(feature = "introspection")]
                                 capture_work(
                                     work,
@@ -696,14 +879,13 @@ impl State {
                                         ),
                                     ],
                                 );
-                                matched = false;
                                 return Ok(());
                             }
                         }
                         Ok(())
                     },
                 )?;
-                if !matched {
+                if raw != RawConstructor::Valid {
                     return Ok(());
                 }
                 with_scratch(work, |work, s| {
@@ -720,19 +902,26 @@ impl State {
                         u32::try_from(s.indices).map_err(|_| ResourceError::Counter)?;
                     let n =
                         u32::try_from(constructors.len()).map_err(|_| ResourceError::Counter)?;
+                    let expected_rules = if has_equations { n } else { 0 };
+                    if !has_equations && (recursor.rules.len != 0 || !request.rules.is_empty()) {
+                        renovation_mismatch = true;
+                        return Ok(());
+                    }
                     if family.num_indices != num_indices
                         || recursor.num_params != family.num_params
                         || recursor.num_indices != num_indices
                         || recursor.num_motives != 1
                         || recursor.num_minors != n
                         || recursor.rules.start != 0
-                        || recursor.rules.len != n
-                        || request.rules.len() != constructors.len()
+                        || recursor.rules.len != expected_rules
+                        || request.rules.len() != expected_rules as usize
                         || recursor.is_unsafe
                     {
+                        invalid_motives = recursor.num_motives == 0;
                         matched = false;
                         return Ok(());
                     }
+                    pre_stage = false;
                     // Only original input is eligible for the public stage.
                     // Use the frontiers saved before opening any binders.
                     let initial =
@@ -754,12 +943,18 @@ impl State {
                     // checked telescope weakens along this extension. Keep
                     // each exact domain, local and reduction path in its
                     // original owner. Only later queries see the new phase.
+                    s.explicit_impredicativity =
+                        family.renovation.map(RenovationFlags::impredicative);
                     if !s.constructors(
                         work,
                         request,
                         scope(Some(phase), parameters),
                         &self.environment,
                     )? {
+                        // A checked field can expose a Pi with the family itself
+                        // as domain. Only that completed negative survives wrappers.
+                        renovation_mismatch = s.renovation_field_mismatch
+                            || (family.renovation.is_some() && s.negative_domain);
                         #[cfg(feature = "introspection")]
                         capture_work(
                             work,
@@ -788,41 +983,78 @@ impl State {
                             }
                         }
                         let declaration = declaration.ok_or(ResourceError::Invariant)?;
-                        let rule = &request.rules[i];
-                        if declaration.num_fields != fields
-                            || rule.num_fields != fields
-                            || !same(work.names, rule.constructor, name, work.budget)?
-                        {
+                        if declaration.num_fields != fields {
+                            renovation_mismatch = family.renovation.is_some();
                             matched = false;
                             return Ok(());
                         }
+                        let rhs = if has_equations {
+                            let rule = &request.rules[i];
+                            if rule.num_fields != fields {
+                                renovation_mismatch = family.renovation.is_some()
+                                    && same(work.names, rule.constructor, name, work.budget)?;
+                                matched = false;
+                                return Ok(());
+                            }
+                            if !same(work.names, rule.constructor, name, work.budget)? {
+                                matched = false;
+                                return Ok(());
+                            }
+                            rule.rhs
+                        } else {
+                            // The compact row also carries the constructor layout.
+                            // NO_IOTA hides this placeholder from every recursor
+                            // view, so it cannot supply a reduction equation.
+                            family.ty
+                        };
                         scheme::push(
                             work,
                             rules,
                             NullaryRule {
-                                constructor: name,
-                                rhs: rule.rhs,
-                                num_fields: fields,
                                 inputs: None,
+                                constructor: name,
+                                rhs,
+                                num_fields: fields,
                             },
                         )?;
                     }
-                    if family.is_recursive != recursive || family.is_reflexive != s.reflexive {
+                    if family.is_recursive != recursive
+                        || (family.renovation.is_none() && family.is_reflexive != s.reflexive)
+                    {
                         matched = false;
                         return Ok(());
                     }
-                    // Direction of use: Proven permits the large
-                    // recursor shape; NotProven contributes nothing and falls back to the
-                    // structural large_fields derivation. `zero` is the total decision.
-                    elimination = EliminationPermissions::new(
-                        positive == LevelPositive::Proven
-                            || (constructors.len() <= 1 && s.large_fields),
-                        zero == LevelZero::Zero,
-                    );
-                    k = elimination.is_impredicative()
-                        && constructors.len() == 1
-                        && rules[0].num_fields == 0;
+                    if let Some(flags) = family.renovation {
+                        let Some(permissions) = renovation_permissions(
+                            flags,
+                            s.result.ok_or(ResourceError::Invariant)?,
+                            work,
+                            s.indices,
+                            recursive,
+                            rules,
+                        )?
+                        else {
+                            renovation_mismatch = true;
+                            return Ok(());
+                        };
+                        explicit_permissions = Some(permissions);
+                        elimination =
+                            EliminationPermissions::new(flags.large(), flags.impredicative());
+                        k = flags.k();
+                    } else {
+                        // A missing positivity proof does not grant large elimination.
+                        // The legacy structural criterion can establish it independently.
+                        elimination = EliminationPermissions::new(
+                            positive == LevelPositive::Proven
+                                || (constructors.len() <= 1 && s.large_fields),
+                            zero == LevelZero::Zero,
+                        );
+                        k = elimination.is_impredicative()
+                            && constructors.len() == 1
+                            && rules[0].num_fields == 0;
+                    }
                     if recursor.k != k {
+                        renovation_mismatch = family.renovation.is_some();
                         matched = false;
                         return Ok(());
                     }
@@ -837,6 +1069,7 @@ impl State {
                             )?
                             || !fresh_parameter(names, parameters, rec_parameters[0], work.budget)?
                         {
+                            renovation_mismatch = family.renovation.is_some();
                             matched = false;
                             return Ok(());
                         }
@@ -874,6 +1107,9 @@ impl State {
                     // relation above permits only a fresh elimination universe here.
                     checking_generated = true;
                     let recursor_scope = scope(Some(phase), rec_parameters);
+                    if family.renovation.is_some() {
+                        s.select_ih_domain(work, recursor.ty, recursor_scope, &self.environment)?;
+                    }
                     s.add_motives(work, universe, recursor_scope, &self.environment)?;
                     let generated = s.recursor(work, family.name)?;
                     work.check_root_scope(rec_parameters, &[generated])?;
@@ -926,6 +1162,12 @@ impl State {
                         work.budget,
                     )?;
                     let scope = scope(Some(phase), rec_parameters);
+                    if !has_equations {
+                        // The layout rows carry no equations. Neither the fast
+                        // minor check nor the generator may read a placeholder.
+                        completed = Some((phase, num_indices, n));
+                        return Ok(());
+                    }
                     // recursor.ty has just matched the checked, generated
                     // type. A nonrecursive minor also determines its rule.
                     let mut checked = 0;
@@ -947,6 +1189,7 @@ impl State {
                             work.check_root_scope(rec_parameters, &[rhs])?;
                             batch.recheck(work, rhs, i, scope, &self.environment)?;
                             if !scheme::matches(work, rhs, rule.rhs)? {
+                                renovation_mismatch = family.renovation.is_some();
                                 #[cfg(feature = "introspection")]
                                 capture_work(
                                     work,
@@ -977,11 +1220,54 @@ impl State {
                 })
             })
             .map_err(|e| e.failure_report())?;
+        // Only the original family and raw constructors can supply these
+        // witnesses. Failures in the staged checker have different premises.
+        if pre_stage {
+            use crate::decode::primitive_decode::ordinary_session::Negative;
+            if matches!(
+                raw,
+                RawConstructor::LambdaParameter
+                    | RawConstructor::ResultMismatch
+                    | RawConstructor::RecursiveIndexMismatch
+                    | RawConstructor::NonuniformParameter
+            ) {
+                // The exact syntactic contradiction is complete and all scratch has retired.
+                return Ok(Admission::TypeMismatch);
+            }
+            if negative == Some(Negative::UnknownUniverseParameter) {
+                return Ok(Admission::TypeMismatch);
+            }
+            // A lambda expecting Sort u cannot take Sort u itself, whose
+            // inferred type is Sort (u+1). Inspect only the original family root.
+            if family.renovation.is_some() && negative == Some(Negative::TypeMismatch) {
+                let (_, levels, expressions) = decoder.syntax();
+                let kind =
+                    |id, b: &mut Budget| expressions.get(id, b)?.kind(expressions, levels, b);
+                if let ExprKind::App(function, argument) =
+                    kind(family.ty, budget).map_err(resource)?
+                    && let ExprKind::Lambda(_, domain, _, _) =
+                        kind(function, budget).map_err(resource)?
+                    && domain == argument
+                    && matches!(kind(domain, budget).map_err(resource)?, ExprKind::Sort(_))
+                {
+                    return Ok(Admission::RenovationMismatch);
+                }
+            }
+            if negative.is_some() || raw == RawConstructor::FieldMismatch {
+                return Admission::profile_dependent_mismatch(decoder);
+            }
+            if invalid_motives {
+                return Ok(Admission::TypeMismatch);
+            }
+        }
+        if renovation_mismatch {
+            return Ok(Admission::RenovationMismatch);
+        }
         if checking_generated && negative.is_some() {
             return Err(resource(ResourceError::Invariant));
         }
         if negative.is_some() || !matched {
-            return Ok(Admission::TypeMismatch);
+            return Admission::profile_dependent_mismatch(decoder);
         }
         let (phase, num_indices, n) =
             completed.ok_or_else(|| resource(ResourceError::Invariant))?;
@@ -1050,6 +1336,7 @@ impl State {
             .prepare_nullary_commit(
                 phase,
                 NullaryMetadata {
+                    explicit_permissions,
                     nonrecursive: !recursive,
                     family: family.name,
                     recursor: recursor.name,

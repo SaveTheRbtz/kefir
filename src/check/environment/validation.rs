@@ -39,7 +39,7 @@ pub(crate) struct State {
 }
 // Declaration entries remain unchanged.
 #[cfg(target_pointer_width = "64")]
-const _: [(); 1088
+const _: [(); 1360
     + size_of::<theorem_judgments::RootJudgments>()
     + size_of::<Option<OriginalScopeSummary>>()] = [(); size_of::<State>()];
 fn unsupported() -> FailureReport {
@@ -70,10 +70,19 @@ fn capture_ordinary(
         return;
     }
     let rules: &[Rule] = match error {
+        Stop::Judgment(Negative::RenovationInductiveMismatch) => &[Rule::ConstructorValidation],
         Stop::Judgment(
-            Negative::ExpectedSort | Negative::ExpectedPi | Negative::ExpectedProposition,
+            Negative::ExpectedSort
+            | Negative::ExpectedPi
+            | Negative::ExpectedProposition
+            | Negative::RenovationRigidNonSort,
         ) => &[Rule::Formation, Rule::Inference],
-        Stop::Judgment(Negative::TypeMismatch) => &[Rule::Inference, Rule::Conversion],
+        Stop::Judgment(
+            Negative::TypeMismatch
+            | Negative::RenovationSortMismatch
+            | Negative::RenovationRigidTypeMismatch
+            | Negative::RenovationConcreteMismatch,
+        ) => &[Rule::Inference, Rule::Conversion],
         Stop::Judgment(
             Negative::DuplicateUniverseParameter
             | Negative::UnknownUniverseParameter
@@ -82,9 +91,13 @@ fn capture_ordinary(
         | Stop::Scope(_) => &[Rule::DeclarationPolicy],
         Stop::Judgment(
             Negative::MissingConstant
+            | Negative::RenovationLiteralCarrier
             | Negative::UnsafeReference
             | Negative::UniverseArity
-            | Negative::InvalidProjection,
+            | Negative::InvalidProjection
+            | Negative::RenovationProjectionFamily
+            | Negative::RenovationProjectionField
+            | Negative::RenovationProjectionForbidden,
         )
         | Stop::Inference(_) => &[Rule::Inference],
         Stop::Normalization(HeadError::Unsupported) | Stop::Observation(HeadError::Unsupported) => {
@@ -197,6 +210,84 @@ pub(crate) enum Admission {
     Installed,
     Duplicate,
     TypeMismatch,
+    /// A completed format-3.2.0 permission or exact export check failed.
+    RenovationMismatch,
+}
+impl Admission {
+    /// This owner has a legacy negative but its evidence can read rules that
+    /// are still unqualified for the renovation profile.
+    fn profile_dependent_mismatch(decoder: &Decoder) -> Result<Self, FailureReport> {
+        if matches!(
+            decoder.syntax().1.profile(),
+            crate::check::rules::RuleProfile::LeanExport320
+        ) {
+            Err(FailureReport {
+                outcome: FailureOutcome::Decline,
+                code: "support.semantic",
+            })
+        } else {
+            Ok(Self::TypeMismatch)
+        }
+    }
+}
+/// Original roots only. A failed ordinary conversion merely schedules this
+/// check; only the independently established typing contradiction is returned.
+fn original_type_contradiction(
+    work: &mut Working<'_>,
+    request: &Request<'_>,
+    environment: &Environment,
+) -> Result<bool, Stop> {
+    use crate::syntax::expressions::ExprKind;
+    let kind = |id, b: &mut Budget| {
+        work.expressions
+            .get(id, b)?
+            .kind(work.expressions, work.levels, b)
+    };
+    match kind(request.ty, work.budget)? {
+        ExprKind::Let(_, ty, value, _, _) if ty == value => {
+            let ExprKind::Constant(name, &[]) = kind(ty, work.budget)? else {
+                return Ok(false);
+            };
+            let Some(sig) = environment.lookup(name, environment.len(), work.names, work.budget)?
+            else {
+                return Ok(false);
+            };
+            let super::TypeSource::Original(family_type) = sig.ty else {
+                return Ok(false);
+            };
+            Ok(sig.parameters.is_empty()
+                && environment
+                    .inductive(name, environment.len(), work.names, work.budget)?
+                    .is_some()
+                && matches!(kind(family_type, work.budget)?, ExprKind::Sort(_)))
+        }
+        ExprKind::Pi(_, domain, codomain, _) => {
+            let Some(value) = request.value else {
+                return Ok(false);
+            };
+            let ExprKind::Lambda(_, lambda_domain, body, _) = kind(value, work.budget)? else {
+                return Ok(false);
+            };
+            if domain != lambda_domain || !matches!(kind(body, work.budget)?, ExprKind::Bound(0)) {
+                return Ok(false);
+            }
+            // Under x : Sort u, the identity body has type Sort u.
+            // The rigid local x cannot be definitionally equal to Sort u.
+            if matches!(kind(codomain, work.budget)?, ExprKind::Bound(0)) {
+                return Ok(matches!(kind(domain, work.budget)?, ExprKind::Sort(_)));
+            }
+            let (ExprKind::Sort(a), ExprKind::Sort(b)) =
+                (kind(domain, work.budget)?, kind(codomain, work.budget)?)
+            else {
+                return Ok(false);
+            };
+            Ok(work
+                .levels
+                .with_helpers(work.names, work.budget, |h| h.compare_universes(a, b))?
+                == crate::syntax::levels::UniverseComparison::NotEqual)
+        }
+        _ => Ok(false),
+    }
 }
 /// Validation has read-only access to its historical declaration prefix.
 /// Only the admitting stream can prepare certificates and publish a result.
@@ -220,7 +311,7 @@ impl Ordinary<'_> {
         budget: &mut Budget,
         axiom_policy: crate::AxiomPolicy,
         mut pending: Option<&mut super::frozen::Pending>,
-    ) -> Result<bool, FailureReport> {
+    ) -> Result<Option<Admission>, FailureReport> {
         let (_, levels, expressions) = decoder.syntax();
         let expression_end = expressions.len();
         let level_end = levels.len();
@@ -260,6 +351,32 @@ impl Ordinary<'_> {
             )
             .map_err(Stop::Normalization)
         };
+        let allow_open = |levels: &crate::syntax::levels::Levels| {
+            matches!(request.kind, Kind::Theorem | Kind::Definition)
+                && !raw_imax_rebuild
+                && matches!(
+                    levels.profile(),
+                    crate::check::rules::RuleProfile::LeanExport320
+                )
+        };
+        let open_witness = |work: &mut Working<'_>| {
+            let result = super::kernel::different_open_proposition(
+                self.environment,
+                request,
+                &scope(),
+                work.names,
+                work.expressions,
+                work.levels,
+                work.budget,
+                work.session.lane,
+            )
+            .map_err(Stop::Normalization)?;
+            if result == super::kernel::Witness::RenovationDifferent {
+                return Err(Stop::Judgment(Negative::RenovationConcreteMismatch));
+            }
+            Ok(())
+        };
+        let retry_open = std::cell::Cell::new(None);
         let ordinary = |work: &mut Working<'_>| {
             #[cfg(feature = "introspection")]
             let mut captured_roots = (request.ty, request.value);
@@ -355,6 +472,29 @@ impl Ordinary<'_> {
                             actual: body_type.ty,
                         });
                     }
+                    if matches!(
+                        work.levels.profile(),
+                        crate::check::rules::RuleProfile::LeanExport320
+                    ) {
+                        use crate::syntax::expressions::ExprKind;
+                        let actual = work.expressions.get(body_type.ty, work.budget)?;
+                        let expected = work.expressions.get(ty, work.budget)?;
+                        if let (ExprKind::Sort(a), ExprKind::Sort(b)) = (
+                            actual.kind(work.expressions, work.levels, work.budget)?,
+                            expected.kind(work.expressions, work.levels, work.budget)?,
+                        ) {
+                            let comparison =
+                                work.levels.with_helpers(work.names, work.budget, |h| {
+                                    h.compare_universes(a, b)
+                                })?;
+                            return if comparison == crate::syntax::levels::UniverseComparison::Equal
+                            {
+                                Ok(())
+                            } else {
+                                Err(Stop::Judgment(Negative::RenovationSortMismatch))
+                            };
+                        }
+                    }
                     work.compare_checked_types(
                         body_type.ty,
                         ty,
@@ -397,6 +537,10 @@ impl Ordinary<'_> {
         let check = |work: &mut Working<'_>, trial: Option<&mut bool>| {
             let result = (|| {
                 let Some(deferred) = trial else {
+                    if let Some(prior) = retry_open.get() {
+                        open_witness(work)?;
+                        return Err(prior);
+                    }
                     // This is a new session. Only the scope check of the
                     // immutable original roots crosses the rollback. A repair
                     // skips the graph and has no second speculation window.
@@ -405,8 +549,15 @@ impl Ordinary<'_> {
                     {
                         return Ok(());
                     }
-                    if witness(work, false)? == super::kernel::Witness::Different {
-                        return Err(Stop::Judgment(Negative::TypeMismatch));
+                    match witness(work, false)? {
+                        super::kernel::Witness::Different => {
+                            return Err(Stop::Judgment(Negative::TypeMismatch));
+                        }
+                        super::kernel::Witness::RenovationDifferent => {
+                            return Err(Stop::Judgment(Negative::RenovationConcreteMismatch));
+                        }
+                        super::kernel::Witness::Deferred | super::kernel::Witness::Inconclusive => {
+                        }
                     }
                     return ordinary(work);
                 };
@@ -458,13 +609,25 @@ impl Ordinary<'_> {
                     super::kernel::Witness::Different => {
                         return Err(Stop::Judgment(Negative::TypeMismatch));
                     }
+                    super::kernel::Witness::RenovationDifferent => {
+                        return Err(Stop::Judgment(Negative::RenovationConcreteMismatch));
+                    }
                     super::kernel::Witness::Deferred => {
                         *deferred = true;
                         work.begin_witness_probe();
                     }
                     super::kernel::Witness::Inconclusive => {}
                 }
-                ordinary(work)
+                let result = ordinary(work);
+                if let Err(stop) = result
+                    && stop != Stop::ProbeYield
+                    && stop.semantically_inconclusive()
+                    && allow_open(work.levels)
+                {
+                    retry_open.set(Some(stop));
+                    *deferred = true;
+                }
+                result
             })();
             #[cfg(feature = "introspection")]
             if let Err(stop) = result {
@@ -477,8 +640,59 @@ impl Ordinary<'_> {
             .map_err(|error| error.failure_report())?;
         // A captured negative is usable only after all session cleanup succeeds.
         // It never installs this declaration or enables further semantic checking.
-        if formation_negative.is_some() {
-            return Ok(false);
+        if let Some(negative) = formation_negative {
+            if negative == Negative::TypeMismatch
+                && matches!(
+                    decoder.syntax().1.profile(),
+                    crate::check::rules::RuleProfile::LeanExport320
+                )
+            {
+                let contradiction = decoder
+                    .declaration_session(budget, |work| {
+                        if original_type_contradiction(work, request, self.environment)? {
+                            return Err(Stop::Judgment(Negative::RenovationRigidTypeMismatch));
+                        }
+                        Ok(())
+                    })
+                    .map_err(|error| error.failure_report())?;
+                if contradiction == Some(Negative::RenovationRigidTypeMismatch) {
+                    return Ok(Some(Admission::RenovationMismatch));
+                }
+            }
+            if negative == Negative::TypeMismatch && allow_open(decoder.syntax().1) {
+                let witness = decoder
+                    .declaration_session(budget, open_witness)
+                    .map_err(|error| error.failure_report())?;
+                if witness == Some(Negative::RenovationConcreteMismatch) {
+                    return Ok(Some(Admission::RenovationMismatch));
+                }
+            }
+            return match negative {
+                Negative::RenovationInductiveMismatch => {
+                    Err(ResourceError::Invariant.failure_report())
+                }
+                Negative::RenovationSortMismatch
+                | Negative::RenovationRigidTypeMismatch
+                | Negative::RenovationConcreteMismatch
+                | Negative::RenovationProjectionForbidden
+                | Negative::RenovationProjectionFamily
+                | Negative::RenovationProjectionField
+                | Negative::RenovationLiteralCarrier
+                | Negative::RenovationRigidNonSort => Ok(Some(Admission::RenovationMismatch)),
+                Negative::ExpectedProposition
+                | Negative::DuplicateUniverseParameter
+                | Negative::UnknownUniverseParameter
+                | Negative::OpenDeclaration
+                | Negative::MissingConstant
+                | Negative::UnsafeReference
+                | Negative::UniverseArity => Ok(Some(Admission::TypeMismatch)),
+                Negative::ExpectedSort
+                | Negative::ExpectedPi
+                | Negative::InvalidProjection
+                | Negative::TypeMismatch => {
+                    Admission::profile_dependent_mismatch(decoder).map(Some)
+                }
+            };
         }
         let root_work = budget
             .snapshot()
@@ -487,7 +701,7 @@ impl Ordinary<'_> {
         self.theorem_judgments
             .prepare(producer_key, root_work, self.environment, budget)
             .map_err(ResourceError::failure_report)?;
-        Ok(true)
+        Ok(None)
     }
 }
 
@@ -537,10 +751,10 @@ impl State {
             scope_summary: &mut state.scope_summary,
         }
         .check(req, ordinal, decoder, budget, policy, None);
-        state.theorem_judgments.finish(matches!(result, Ok(true)));
+        state.theorem_judgments.finish(matches!(result, Ok(None)));
         budget.switch_bucket(crate::resource::Bucket::Input);
         state.retire(budget).ok()?;
-        Some(matches!(result, Ok(true)))
+        Some(matches!(result, Ok(None)))
     }
     pub(super) fn check_with_axiom_policy(
         &mut self,
@@ -593,13 +807,33 @@ impl State {
         capture_ordinary_result(&result, request, ordinal, expected_ordinal, decoder, budget);
         budget.switch_bucket(crate::resource::Bucket::Input);
         self.failure = match result {
-            Ok(Admission::Duplicate | Admission::TypeMismatch) => {
+            Ok(Admission::Duplicate | Admission::TypeMismatch | Admission::RenovationMismatch) => {
                 Some(ResourceError::Invariant.failure_report())
             }
             _ => result.as_ref().err().copied(),
         };
         result
     }
+    /// A reader introduced after a literal escaped in a definition could
+    /// otherwise reduce without ever forcing its argument. Recheck the current
+    /// committed prefix before any new judgment, including theorem reuse.
+    fn guard_byte_readers(
+        &self,
+        decoder: &Decoder,
+        budget: &mut Budget,
+    ) -> Result<(), FailureReport> {
+        if decoder.syntax().2.has_byte_literal()
+            && self
+                .environment
+                .byte_symbols(self.environment.len(), None, decoder.syntax().0, budget)
+                .map_err(ResourceError::failure_report)?
+                .is_none()
+        {
+            return Err(unsupported());
+        }
+        Ok(())
+    }
+
     fn check_inner(
         &mut self,
         request: &Request<'_>,
@@ -609,6 +843,7 @@ impl State {
         axiom_policy: crate::AxiomPolicy,
         pending: Option<&mut super::frozen::Pending>,
     ) -> Result<Admission, FailureReport> {
+        self.guard_byte_readers(decoder, budget)?;
         budget
             .charge_work(1)
             .map_err(ResourceError::failure_report)?;
@@ -671,8 +906,9 @@ impl State {
             theorem_judgments: &mut self.theorem_judgments,
             scope_summary: &mut self.scope_summary,
         };
-        if !judgment.check(request, ordinal, decoder, budget, axiom_policy, pending)? {
-            return Ok(Admission::TypeMismatch);
+        let result = judgment.check(request, ordinal, decoder, budget, axiom_policy, pending)?;
+        if let Some(negative) = result {
+            return Ok(negative);
         }
         // Original fields only. All generated syntax/locals/cache retirement
         // succeeded before publication; no fallible check follows insertion.

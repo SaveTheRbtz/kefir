@@ -7,6 +7,7 @@ use super::*;
 #[derive(Clone, Copy)]
 enum BlockerRoot {
     Context,
+    Binders,
     Fresh(u32),
 }
 
@@ -50,12 +51,6 @@ impl Kernel<'_, '_, '_> {
             None => Ok(false),
         }
     }
-    /// Only a checked Nat/Bool recursor chain ending in a value-free local can
-    /// certify a stuck major. Extra applications never change the major slot.
-    fn check_blocker(&mut self, n: u32, trim: u8) -> R<bool> {
-        self.rigid_blocker(n, trim, BlockerRoot::Context)
-    }
-
     pub(super) fn symbolic_bool_difference(
         &mut self,
         a: u32,
@@ -101,7 +96,7 @@ impl Kernel<'_, '_, '_> {
             return Ok(false);
         };
         let links = match root {
-            BlockerRoot::Context => 10,
+            BlockerRoot::Context | BlockerRoot::Binders => 10,
             BlockerRoot::Fresh(_) => 1024,
         };
         for _ in 0..links {
@@ -111,6 +106,7 @@ impl Kernel<'_, '_, '_> {
                 return Ok(trim == 0
                     && match root {
                         BlockerRoot::Context => self.context_neutral(wh)?,
+                        BlockerRoot::Binders => self.binders.contains(&wh),
                         BlockerRoot::Fresh(local) => wh == local,
                     });
             }
@@ -123,7 +119,15 @@ impl Kernel<'_, '_, '_> {
             let Some(rec) = self.const_view(ci)?.rec() else {
                 return Ok(false);
             };
+            // `data_major` is derived only under the 3.2.0 profile; legacy
+            // permissions never carry it, so the gate is profile-scoped as at
+            // the other renovation call sites.
+            let renovation = matches!(
+                self.levels.profile(),
+                crate::check::rules::RuleProfile::LeanExport320
+            );
             if rec.k
+                || renovation && matches!(root, BlockerRoot::Fresh(_)) && !rec.data_major
                 || rec.eta
                 || rec.rules.len() != 2
                 || (rec.family != nat && rec.family != boolean)
@@ -132,7 +136,7 @@ impl Kernel<'_, '_, '_> {
             {
                 return Ok(false);
             }
-            if matches!(root, BlockerRoot::Fresh(_))
+            if !matches!(root, BlockerRoot::Context)
                 && (self.natop(ci)?.is_some() || self.natpred(ci)?.is_some())
             {
                 return Ok(false);
@@ -154,7 +158,7 @@ impl Kernel<'_, '_, '_> {
                 self.step()?;
                 let p = self.cells.get(spine);
                 if p.tag != 0 {
-                    if matches!(root, BlockerRoot::Context) {
+                    if !matches!(root, BlockerRoot::Fresh(_)) {
                         return Ok(false);
                     }
                     // A projection is stuck only on a rigid structure. Validate
@@ -163,7 +167,12 @@ impl Kernel<'_, '_, '_> {
                     if !st.ind().is_some_and(|i| i.structure_like()) {
                         return Ok(false);
                     }
-                    let prefix = self.push(Val::constant(ci, li, p.prev))?;
+                    let prefix = self.push(Val::Const {
+                        ci,
+                        li,
+                        spine: p.prev,
+                        reduction: NONE,
+                    })?;
                     if !self.data_family(prefix, st.canon, false)? {
                         return Ok(false);
                     }
@@ -206,6 +215,14 @@ impl Kernel<'_, '_, '_> {
     }
     fn rigid_applied_field(&mut self, e: ExprId) -> R<Option<(u32, u32, u32)>> {
         let v = self.eval(e, 0, 0)?;
+        self.rigid_applied_field_value(v, BlockerRoot::Context)
+    }
+
+    fn rigid_applied_field_value(
+        &mut self,
+        v: u32,
+        context: BlockerRoot,
+    ) -> R<Option<(u32, u32, u32)>> {
         let w = self.whnf(v)?;
         let Val::Const { ci, li, spine, .. } = self.vals[w as usize] else {
             return Ok(None);
@@ -228,15 +245,60 @@ impl Kernel<'_, '_, '_> {
         {
             return Ok(None);
         }
-        let src = self.push(Val::constant(ci, li, p.prev))?;
+        let src = self.push(Val::Const {
+            ci,
+            li,
+            spine: p.prev,
+            reduction: NONE,
+        })?;
         let fam = self.const_view(p.item)?.canon;
         if !self.data_family(src, fam, false)? {
             return Ok(None);
         }
-        if !self.check_blocker(w, 2)? {
+        if !self.rigid_blocker(w, 2, context)? {
             return Ok(None);
         }
+        if matches!(context, BlockerRoot::Binders) {
+            if !ind.permissions.has_projections() {
+                return Ok(None);
+            }
+            let Some(ty) = self.infer_value(src)? else {
+                return Ok(None);
+            };
+            let field = self.proj_type(src, ty, p.tag - 1, p.item, true)?;
+            let pi = self.pi_like(field)?;
+            let domain = self.binder_dom(pi)?;
+            let result = self.instantiate(pi, a.item)?;
+            let nat = self.nat_type()?;
+            if !self.defeq(domain, nat)? || !self.defeq(result, nat)? {
+                return Ok(None);
+            }
+        }
         Ok(Some((self.const_view(p.item)?.canon, p.tag, a.item)))
+    }
+
+    pub(super) fn contextual_applied_projection_difference(
+        &mut self,
+        left: u32,
+        right: u32,
+    ) -> R<bool> {
+        let a = self.rigid_applied_field_value(left, BlockerRoot::Binders)?;
+        let b = self.rigid_applied_field_value(right, BlockerRoot::Binders)?;
+        match (a, b) {
+            (Some((family_a, field_a, x)), Some((family_b, field_b, y))) => {
+                if family_a != family_b || field_a != field_b {
+                    return Ok(true);
+                }
+                self.unequal_value_offsets(x, y, false)
+            }
+            (Some(_), None) if matches!(self.vals[right as usize], Val::Const { .. }) => {
+                self.rigid_blocker(right, 0, BlockerRoot::Binders)
+            }
+            (None, Some(_)) if matches!(self.vals[left as usize], Val::Const { .. }) => {
+                self.rigid_blocker(left, 0, BlockerRoot::Binders)
+            }
+            _ => Ok(false),
+        }
     }
 
     fn unequal_applied_fields(&mut self, left: ExprId, right: ExprId) -> R<bool> {
@@ -252,7 +314,7 @@ impl Kernel<'_, '_, '_> {
         for e in [left, right] {
             let ty = self.infer(e, 0, 0, true)?;
             let wh = self.whnf(ty)?;
-            if !matches!(self.vals[wh as usize],Val::Const {ci,spine:0,li:0, ..} if ci==nat) {
+            if !matches!(self.vals[wh as usize],Val::Const{ci,spine:0,li:0, .. } if ci==nat) {
                 return Ok(false);
             }
         }
@@ -291,15 +353,132 @@ impl Kernel<'_, '_, '_> {
         }
         Ok(false)
     }
+    fn partial_eta_field_difference(&mut self, other: ExprId, ctor: ExprId) -> R<bool> {
+        let other = self.eval(other, 0, 0)?;
+        let Val::Local { id, spine: 0 } = self.vals[other as usize] else {
+            return Ok(false);
+        };
+        let ctor = self.eval(ctor, 0, 0)?;
+        let Val::Const { ci, spine, .. } = self.vals[ctor as usize] else {
+            return Ok(false);
+        };
+        let Some(constructor) = self.env.constructor(
+            self.const_view(ci)?.name,
+            self.before.min(self.env.len()),
+            self.names,
+            self.b,
+        )?
+        else {
+            return Ok(false);
+        };
+        let family = self.const_info(constructor.family)?;
+        let Some(ind) = self.const_view(family)?.ind() else {
+            return Ok(false);
+        };
+        if !ind.permissions.has_eta() || constructor.index != 0 {
+            return Ok(false);
+        }
+        let parameters = ind.nparams;
+        let arity = ind.ctors.rule_slice(self.env)?[0].num_fields + parameters;
+        let supplied = self.cells.get(spine).len;
+        if supplied >= arity {
+            return Ok(false);
+        }
+        let (Some(other_type), Some(ctor_type)) =
+            (self.infer_value(other)?, self.infer_value(ctor)?)
+        else {
+            return Ok(false);
+        };
+        if !self.defeq(other_type, ctor_type)? {
+            return Ok(false);
+        }
+        let established = self.binders.len();
+        self.with_partial_eta(
+            other,
+            ctor,
+            ctor_type,
+            arity - supplied,
+            family,
+            |k, other, _, result_type| {
+                // A projected field can have a data type even when the parent
+                // family is in Prop. Inference of the projection alone does
+                // not license a negative witness in that case.
+                let Some(sort) = k.infer_value(result_type)? else {
+                    return Ok(false);
+                };
+                let sort = k.sort_of(sort)?;
+                if k.levels.get(sort, k.b)?.positive()
+                    != crate::syntax::levels::LevelPositive::Proven
+                {
+                    return Ok(false);
+                }
+                for position in supplied.max(parameters)..arity {
+                    // Saturation appends the locals in constructor order. A
+                    // newly supplied field is the exact local for that position.
+                    // Its projection from the other operand stays stuck at a
+                    // different value-free head.
+                    k.step()?;
+                    let argument = k.binders[established + (position - supplied) as usize];
+                    let field = position - parameters;
+                    let projection = k.proj(other, field, family)?;
+                    let Val::Local { id: head, spine } = k.vals[projection as usize] else {
+                        continue;
+                    };
+                    let tail = k.cells.get(spine);
+                    if head != id || tail.item != family || tail.tag != field + 1 {
+                        continue;
+                    }
+                    let Some(ty) = k.infer_value(argument)? else {
+                        continue;
+                    };
+                    let ty = k.whnf(ty)?;
+                    let Val::Const { ci, spine: 0, .. } = k.vals[ty as usize] else {
+                        continue;
+                    };
+                    let view = *k.const_view(ci)?;
+                    if !view
+                        .ind()
+                        .is_some_and(|ind| ind.ctors.len() >= 2 && !ind.permissions.has_eta())
+                        || !k.data_family(argument, view.canon, true)?
+                        || !k.data_family(projection, view.canon, true)?
+                    {
+                        continue;
+                    }
+                    let Some(projection_ty) = k.infer_value(projection)? else {
+                        continue;
+                    };
+                    if k.defeq(ty, projection_ty)? {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            },
+        )
+    }
+
     fn unequal_offsets(&mut self, left: ExprId, right: ExprId) -> R<bool> {
         let a = self.eval(left, 0, 0)?;
         let c = self.eval(right, 0, 0)?;
-        let (a, m) = self.expose_natural_successors(a, true)?;
-        let (c, n) = self.expose_natural_successors(c, true)?;
-        if m == 0 || n == 0 || m == n {
+        self.unequal_value_offsets(a, c, true)
+    }
+
+    pub(super) fn unequal_value_offsets(&mut self, a: u32, c: u32, projections: bool) -> R<bool> {
+        let (a, m) = self.expose_natural_successors(a, projections)?;
+        let (c, n) = self.expose_natural_successors(c, projections)?;
+        if m == n || projections && m.min(n) == 0 {
             return Ok(false);
         }
         let (a, c) = (self.whnf_core(a)?, self.whnf_core(c)?);
+        if !projections
+            && a == c
+            && matches!(self.vals[a as usize], Val::Local { spine: 0, .. })
+            && self.binders.contains(&a)
+        {
+            return Ok(true);
+        }
+        if m == 0 || n == 0 {
+            return Ok(false);
+        }
         let (
             Val::Const {
                 ci: x,
@@ -319,6 +498,64 @@ impl Kernel<'_, '_, '_> {
         };
         Ok(x == y && self.same_levels(lx, ly)?)
     }
+}
+
+/// Negative witness for the completed local-versus-partial-constructor route.
+#[allow(clippy::too_many_arguments)]
+pub(in crate::check::environment) fn partial_eta_difference(
+    environment: &Environment,
+    other: ExprId,
+    ctor: ExprId,
+    scope: &Scope<'_>,
+    locals: &LocalContext,
+    incoming: crate::resource::ReductionPath,
+    names: &Names,
+    exprs: &Expressions,
+    levels: &mut Levels,
+    budget: &mut Budget,
+    lane: &mut super::Lane,
+) -> Result<bool, super::super::normalization::HeadError> {
+    if scope.mode != Mode::Safe || scope.formation.is_some() {
+        return Ok(false);
+    }
+    let ExprKind::Free(id) = exprs.get(other, budget)?.kind(exprs, levels, budget)? else {
+        return Ok(false);
+    };
+    if locals.get(id, budget)?.value().is_some() {
+        return Ok(false);
+    }
+    let allowance = 4096;
+    match incoming.after_height(allowance) {
+        Ok(_) => {}
+        Err(ResourceError::ReductionPath) => return Ok(false),
+        Err(error) => return Err(error.into()),
+    }
+    environment.check_scope(
+        scope.before,
+        scope.formation,
+        scope.expression_end,
+        scope.level_end,
+    )?;
+    let mut k = Kernel::new_in(environment, names, exprs, levels, budget, scope, lane);
+    k.checked_context = Some(locals);
+    let result = (|| {
+        k.init()?;
+        k.limit_total(k.steps.saturating_add(u64::from(allowance)));
+        k.partial_eta_field_difference(other, ctor)
+    })();
+    let steps = k.steps - k.charged;
+    let reserved = k.reserved;
+    k.retire_into(&mut lane.arena);
+    drop(k);
+    let charge = budget.charge_work(steps);
+    let release = budget.release(reserved);
+    let (complete, _) = finish_attempt(
+        result.as_ref().map(|_| ()).map_err(|e| *e),
+        charge,
+        release,
+        false,
+    )?;
+    Ok(complete && matches!(result, Ok(true)))
 }
 
 /// Both operands are checked in the supplied context. Unfinished exposures and

@@ -389,17 +389,26 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                         k: r.k,
                         eta: r.num_indices == 0
                             && r.rules.len() == 1
-                            && env
-                                .inductive(
+                            && if matches!(
+                                self.levels.profile(),
+                                crate::check::rules::RuleProfile::LeanExport320
+                            ) {
+                                // For a restored helper this is the auxiliary
+                                // permission, not the prior target family's eta.
+                                r.eta
+                            } else {
+                                env.inductive(
                                     r.family,
                                     self.before.min(env.len()),
                                     self.names,
                                     self.b,
                                 )?
-                                .is_some_and(|i| i.permissions.has_eta()),
+                                .is_some_and(|i| i.permissions.has_eta())
+                            },
                         common: r.common_prefix,
                         cparams: r.constructor_params,
                         nidx: r.num_indices,
+                        data_major: r.data_major,
                         rules: r.rule_span,
                     });
                 }

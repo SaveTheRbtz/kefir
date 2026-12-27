@@ -82,7 +82,8 @@ impl Expressions {
                     | ExprKind::Sort(_)
                     | ExprKind::Constant(..)
                     | ExprKind::Natural(_)
-                    | ExprKind::String(_) => {}
+                    | ExprKind::String(_)
+                    | ExprKind::ByteArray(_) => {}
                 }
                 Ok(())
             })?;
@@ -164,7 +165,7 @@ impl Expressions {
                     }
                     8 => third = marks.forward(third),
                     11 => *a = marks.forward(*a),
-                    0..=2 | 6 | 9 | 10 => {}
+                    0..=2 | 6 | 9 | 10 | 12 => {}
                     _ => return Err(ResourceError::Invariant),
                 }
                 // Keep every escape, even if its operand now fits inline.

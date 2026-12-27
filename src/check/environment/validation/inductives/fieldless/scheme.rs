@@ -74,6 +74,12 @@ pub(super) struct Scratch {
     pub recursive: bool,
     pub reflexive: bool,
     pub large_fields: bool,
+    pub explicit_impredicativity: Option<bool>,
+    pub renovation_field_mismatch: bool,
+    // Single derivation only. Set immediately before the corresponding
+    // failed family/constructor return, never inferred from failure alone.
+    pub disjoint_sorts: bool,
+    pub negative_domain: bool,
     pub parameters: usize,
     pub indices: usize,
     pub result: Option<LevelId>,
@@ -229,6 +235,83 @@ fn application_binders(
     Ok(f)
 }
 impl Scratch {
+    // Only the IH telescope changes. The original field has already passed
+    // raw uniformity, typing and positivity. The export selects between two
+    // derived spellings, both subject to full recursor and rule matching.
+    pub(super) fn select_ih_domain(
+        &mut self,
+        work: &mut Working<'_>,
+        recursor: ExprId,
+        scope: Scope<'_>,
+        environment: &Environment,
+    ) -> Result<(), Stop> {
+        use crate::check::environment::constant_use::{ConstantUse, UseError};
+        let [binder] = self.recursive_binders.as_mut_slice() else {
+            return Ok(());
+        };
+        if self.parameters != 0
+            || self.indices != 0
+            || self.constructors.len() != 1
+            || self.fields.len() != 1
+            || self.fields[0].telescope.len != 1
+            || binder.ty != binder.generated_ty
+        {
+            return Ok(());
+        }
+        let ExprKind::App(partial, _) = kind(work, binder.ty)? else {
+            return Ok(());
+        };
+        let ExprKind::App(head, first) = kind(work, partial)? else {
+            return Ok(());
+        };
+        let ExprKind::Constant(name, []) = kind(work, head)? else {
+            return Ok(());
+        };
+        let ExprKind::Pi(_, _, after_motive, _) = kind(work, recursor)? else {
+            return Ok(());
+        };
+        let ExprKind::Pi(_, minor, _, _) = kind(work, after_motive)? else {
+            return Ok(());
+        };
+        let ExprKind::Pi(_, _, after_field, _) = kind(work, minor)? else {
+            return Ok(());
+        };
+        let ExprKind::Pi(_, ih, _, _) = kind(work, after_field)? else {
+            return Ok(());
+        };
+        let ExprKind::Pi(_, domain, _, _) = kind(work, ih)? else {
+            return Ok(());
+        };
+        if !matches(work, first, domain)? {
+            return Ok(());
+        }
+        let site = ConstantUse {
+            name,
+            arguments: &[],
+            parameters: scope.parameters,
+            before: scope.before,
+            formation: scope.formation,
+            mode: scope.mode,
+            expression_end: scope.expression_end,
+            level_end: scope.level_end,
+        };
+        let body = match environment.delta_candidate(site, work.levels, work.names, work.budget) {
+            Ok(Some(candidate)) => candidate.body,
+            Err(UseError::Resource(error)) => return Err(error.into()),
+            _ => return Ok(()),
+        };
+        // With no outer locals, two beta steps on this closed definition
+        // return the first argument unchanged, without substitution.
+        if let ExprKind::Lambda(_, _, inner, _) = kind(work, body)?
+            && let ExprKind::Lambda(_, _, result, _) = kind(work, inner)?
+            && matches!(kind(work, result)?, ExprKind::Bound(1))
+            && no_block(work, first, &self.family_set)?
+        {
+            binder.generated_ty = first;
+        }
+        Ok(())
+    }
+
     pub(super) fn retire(mut self, work: &mut Working<'_>, success: bool) -> Result<(), Stop> {
         // Allocation order is family parameters/indices, all constructor fields,
         // then motive/minors. Every successful exit leaves that order in reverse.
@@ -406,6 +489,11 @@ impl Scratch {
                     h.compare_universes(result, first.result)
                 })?;
                 if equal != crate::syntax::levels::UniverseComparison::Equal {
+                    let a = work.levels.get(first.result, work.budget)?;
+                    let b = work.levels.get(result, work.budget)?;
+                    self.disjoint_sorts = (a.zero() == LevelZero::Zero
+                        && b.positive() == LevelPositive::Proven)
+                        || (b.zero() == LevelZero::Zero && a.positive() == LevelPositive::Proven);
                     return Err(Stop::Unsupported);
                 }
             } else {
@@ -566,26 +654,27 @@ impl Scratch {
                         path = head.path;
                         sort
                     };
-                    // Ordered D OR Z: interruption of D cannot select the Z branch.
-                    // Total decision: NonZero declines; it
-                    // asserts no positivity of anything.
-                    if !work.levels.with_helpers(work.names, work.budget, |h| {
-                        h.dominates(result_level, sort)
-                    })? && work.levels.get(result_level, work.budget)?.zero() != LevelZero::Zero
-                    {
+                    let within_result = match self.explicit_impredicativity {
+                        Some(true) => true,
+                        Some(false) => work.levels.with_helpers(work.names, work.budget, |h| {
+                            h.renovation_dominates(result_level, sort)
+                        })?,
+                        None => {
+                            work.levels.with_helpers(work.names, work.budget, |h| {
+                                h.dominates(result_level, sort)
+                            })? || work.levels.get(result_level, work.budget)?.zero()
+                                == LevelZero::Zero
+                        }
+                    };
+                    if !within_result {
+                        self.renovation_field_mismatch =
+                            self.explicit_impredicativity == Some(false);
                         return Ok(false);
                     }
                     let generated_ty = generated_domain(work, environment, domain)?;
                     let prop = work.levels.get(sort, work.budget)?.zero();
-                    let exposed = work.expose_checked(domain, path, scope, environment)?;
-                    let Some(classified) = self.recursive_field(
-                        work,
-                        domain,
-                        exposed.expression,
-                        exposed.path,
-                        scope,
-                        environment,
-                    )?
+                    let Some(classified) =
+                        self.recursive_field(work, domain, path, scope, environment)?
                     else {
                         return Ok(false);
                     };
@@ -703,34 +792,48 @@ impl Scratch {
         &mut self,
         work: &mut Working<'_>,
         domain: ExprId,
-        root: ExprId,
         mut path: ReductionPath,
         scope: Scope<'_>,
         environment: &Environment,
     ) -> Result<Option<RecursiveField>, Stop> {
         let start =
             u32::try_from(self.recursive_binders.len()).map_err(|_| ResourceError::Counter)?;
-        let exposed_free = no_block(work, root, &self.family_set)?;
-        let raw_pi = matches!(kind(work, domain)?, ExprKind::Pi(..));
-        if !self.recursive || (raw_pi && !self.reflexive) {
-            // The raw pass excluded block-named projections. On these checked
-            // domains the membership scan therefore detects family constants.
-            let raw_occurs = if domain == root {
-                !exposed_free
-            } else {
-                !no_block(work, domain, &self.family_set)?
-            };
-            self.recursive |= raw_occurs;
-            self.reflexive |= raw_pi && raw_occurs;
+        // The field is already checked. Earlier constants cannot refer to
+        // this block and opened locals have no bodies. Absence suffices for
+        // positivity without deriving any fact about the reduced head.
+        let plain = |path| RecursiveField {
+            family: 0,
+            indices: None,
+            telescope: FieldSpan { start, len: 0 },
+            path,
+        };
+        if no_block(work, domain, &self.family_set)? {
+            return Ok(Some(plain(path)));
         }
-        if exposed_free {
-            return Ok(Some(RecursiveField {
-                family: 0,
-                indices: None,
-                telescope: FieldSpan { start, len: 0 },
-                path,
-            }));
+        // Raw validation excluded block-named projections. Preserve raw
+        // metadata even if reduction discards every family occurrence.
+        self.recursive = true;
+        self.reflexive |= matches!(kind(work, domain)?, ExprKind::Pi(..));
+        let exposed = work.expose_checked(domain, path, scope, environment)?;
+        path = exposed.path;
+        let root = exposed.expression;
+        if root != domain && no_block(work, root, &self.family_set)? {
+            return Ok(Some(plain(path)));
         }
+        self.exposed_occurrence(work, root, path, scope, environment, start)
+    }
+
+    // The caller has completed exposure and found a family occurrence in
+    // the returned syntax. A missing committed head still cannot reject.
+    fn exposed_occurrence(
+        &mut self,
+        work: &mut Working<'_>,
+        root: ExprId,
+        mut path: ReductionPath,
+        scope: Scope<'_>,
+        environment: &Environment,
+        start: u32,
+    ) -> Result<Option<RecursiveField>, Stop> {
         let original = root;
         let mut root = root;
         while let ExprKind::Pi(_, domain, body, _) = kind(work, root)? {
@@ -738,6 +841,14 @@ impl Scratch {
             let exposed = work.expose_checked(domain, path, scope, environment)?;
             path = exposed.path;
             if !no_block(work, exposed.expression, &self.family_set)? {
+                // A family directly to the left of this arrow is a completed
+                // positivity violation. Other occurrences retain the fallback.
+                if let ExprKind::Constant(name, _) = kind(work, exposed.expression)? {
+                    self.negative_domain = self
+                        .family_set
+                        .find(name, work.names, work.budget)?
+                        .is_some();
+                }
                 return Ok(None);
             }
             let generated_ty = generated_domain(work, environment, domain)?;

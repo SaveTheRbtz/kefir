@@ -103,6 +103,7 @@ impl Member<'_> {
     #[allow(clippy::too_many_arguments)]
     fn matches(
         self,
+        pin: usize,
         row: &[u32; 12],
         request: &Group<'_>,
         n: &Names,
@@ -113,8 +114,17 @@ impl Member<'_> {
         if row[1] != self.kind() || row[4] != 0 {
             return Err(ResourceError::Invariant);
         }
+        let expression = if pin == BYTE_PIN {
+            matching::byte_expression
+        } else {
+            matching::expression
+        };
         if !names(row[2], list(request.names, self.parameters())?, n, b)?
-            || !matching::expression(row[3], self.ty(), e, l, n, b)?
+            || !(expression(row[3], self.ty(), e, l, n, b)?
+                // Name 32 is PProd in this manifest. The shared descriptor
+                // independently checks the actual name and input profile.
+                || matches!(self, Self::Family(family) if pin != BYTE_PIN && row[0] == 32
+                    && super::super::predicates::matches_pprod_320(family, e, l, n, b)?))
         {
             return Ok(false);
         }
@@ -124,6 +134,24 @@ impl Member<'_> {
                 if row[9] != 0 || !matching::sequence(row[7])?.is_empty() {
                     return Err(ResourceError::Invariant);
                 }
+                let reflexive = if let Some(flags) = x.renovation {
+                    if pin == BYTE_PIN {
+                        32 | u32::from(flags.impredicative())
+                            | u32::from(flags.k()) << 1
+                            | u32::from(flags.projections()) << 2
+                            | u32::from(flags.eta()) << 3
+                            | u32::from(flags.large()) << 4
+                    } else {
+                        if !renovation::matches_family(row[0], flags) {
+                            return Ok(false);
+                        }
+                        // The 3.2.0 schema removed this flag. All remaining
+                        // metadata, types and equations still match separately.
+                        *metadata.get(5).ok_or(ResourceError::Invariant)?
+                    }
+                } else {
+                    u32::from(x.is_reflexive)
+                };
                 Ok(metadata
                     == [
                         1,
@@ -131,7 +159,7 @@ impl Member<'_> {
                         2,
                         u32::from(x.is_recursive),
                         3,
-                        u32::from(x.is_reflexive),
+                        reflexive,
                         5,
                         x.num_params,
                         6,
@@ -186,7 +214,12 @@ impl Member<'_> {
                     return Ok(false);
                 }
                 let rules = list(request.rules, x.rules)?;
-                let expected = matching::sequence(row[7])?;
+                let expected = if pin != BYTE_PIN && renovation::removed_rules(l.profile(), row[0])
+                {
+                    &[]
+                } else {
+                    matching::sequence(row[7])?
+                };
                 if expected.len() % 3 != 0 {
                     return Err(ResourceError::Invariant);
                 }
@@ -197,7 +230,7 @@ impl Member<'_> {
                 for (expected, actual) in expected.as_chunks::<3>().0.iter().zip(rules) {
                     if expected[1] != actual.num_fields
                         || !matching::name(expected[0], actual.constructor, n, b)?
-                        || !matching::expression(expected[2], actual.rhs, e, l, n, b)?
+                        || !expression(expected[2], actual.rhs, e, l, n, b)?
                     {
                         return Ok(false);
                     }
@@ -237,7 +270,7 @@ impl Environment<'_> {
         let Some(first) = request.types.first() else {
             return Err(ResourceError::Invariant);
         };
-        let Some(first_ref) = candidate(first.name, n, b)? else {
+        let Some(first_ref) = profile_candidate(first.name, n, l, b)? else {
             return Ok(previous);
         };
         let first_name = manifest::REFERENT_NAMES[first_ref];
@@ -290,14 +323,19 @@ impl Environment<'_> {
                 internal[referent / 32] |= bit;
             }
             for pin in 0..PIN_COUNT {
+                if pin == BYTE_PIN
+                    && !matches!(l.profile(), crate::check::rules::RuleProfile::LeanExport320)
+                {
+                    continue;
+                }
+                // Discard even the revision selection on an incomplete group.
+                let mut pending_word = next.masks[pin][BYTE_WORD];
                 let mut complete = true;
                 for (member, expected) in members(request).zip(expected_names.clone()) {
                     let referent = expected_referent(expected)?;
                     let expected_name = manifest::REFERENT_NAMES[referent];
                     let mut matched = false;
-                    b.charge_work(
-                        manifest::DECLARATIONS.len() as u64 + manifest::MASK_WORDS as u64,
-                    )?;
+                    b.charge_work(declaration_count(l) + manifest::MASK_WORDS as u64)?;
                     for alternative in REFERENT_ALTERNATIVES[referent] {
                         if alternative == 0 {
                             continue;
@@ -306,7 +344,8 @@ impl Environment<'_> {
                         let row = manifest::DECLARATIONS
                             .get(index)
                             .ok_or(ResourceError::Invariant)?;
-                        if row[0] != expected_name
+                        if renovation::pins(l.profile(), referent) & (1 << pin) == 0
+                            || row[0] != expected_name
                             || row[1] != member.kind()
                             || row[11] != group_id
                             || manifest::ALTERNATIVE_PIN_MASKS[index] & (1 << pin) == 0
@@ -314,7 +353,9 @@ impl Environment<'_> {
                         {
                             continue;
                         }
-                        if member.matches(row, request, n, l, e, b)? {
+                        if member.matches(pin, row, request, n, l, e, b)?
+                            && (pin != BYTE_PIN || select_byte_revision(&mut pending_word, index))
+                        {
                             matched = true;
                             break;
                         }
@@ -327,6 +368,7 @@ impl Environment<'_> {
                 if !complete {
                     continue;
                 }
+                next.masks[pin][BYTE_WORD] = pending_word;
                 // Exact staged slots, not input-array offsets: mutual validation
                 // may stage constructors/recursors in derived ownership order.
                 // No staged row contributes authority before the whole pin matches.

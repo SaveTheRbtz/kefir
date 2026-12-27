@@ -567,6 +567,7 @@ impl Expressions {
                             ExprKind::Bound(_)
                             | ExprKind::Free(_)
                             | ExprKind::Natural(_)
+                            | ExprKind::ByteArray(_)
                             | ExprKind::String(_) => {}
                         }
                     }

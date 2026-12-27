@@ -263,6 +263,7 @@ impl<N: LevelNames, const CACHED: bool> ExpressionSubstitution<'_, '_, '_, '_, '
                         ExprKind::Bound(_)
                         | ExprKind::Free(_)
                         | ExprKind::Natural(_)
+                        | ExprKind::ByteArray(_)
                         | ExprKind::String(_) => return Err(ResourceError::Invariant.into()),
                         // Decode once, then retain only owned child handles
                         // before mutating the frame/row owners. Each push and

@@ -23,6 +23,7 @@ pub(crate) struct NullaryMetadata<'a> {
     pub recursor: NameId,
     pub k: bool,
     pub elimination: EliminationPermissions,
+    pub explicit_permissions: Option<InductivePermissions>,
     /// Derived by the checked constructor pass, never copied from export metadata.
     pub nonrecursive: bool,
     /// Derived term-telescope counts, supplied only after exact signature/RHS checks.
@@ -41,6 +42,8 @@ pub(crate) struct RecursorView<'a> {
     pub(super) rule_span: Span,
     pub family: NameId,
     pub k: bool,
+    pub data_major: bool,
+    pub eta: bool,
     /// Block parameters, all motives and all minors, excluding indices/major.
     pub common_prefix: u32,
     /// Parameters of the target constructor, which may differ for restored helpers.
@@ -110,6 +113,43 @@ impl InductivePermissions {
     const K: u8 = 4;
     const ETA: u8 = 8;
     const PROJECTIONS: u8 = 16;
+    // Format 3.2.0 keeps constructor layouts for small recursors, with
+    // no associated reduction equations. Legacy recursors always have rules.
+    const NO_IOTA: u8 = 32;
+    const DATA_MAJOR: u8 = 64;
+
+    pub(super) fn with_data_major(self, proven: bool) -> Self {
+        Self(self.0 | (u8::from(proven) * Self::DATA_MAJOR))
+    }
+
+    pub(super) fn data_major(self) -> bool {
+        self.0 & Self::DATA_MAJOR != 0
+    }
+
+    pub(super) fn renovation(
+        elimination: EliminationPermissions,
+        k: bool,
+        projections: bool,
+        eta: bool,
+    ) -> Self {
+        Self(
+            elimination.0
+                | (u8::from(k) * Self::K)
+                | (u8::from(eta) * Self::ETA)
+                | (u8::from(projections) * Self::PROJECTIONS)
+                | (u8::from(!elimination.has_large_elim()) * Self::NO_IOTA),
+        )
+    }
+
+    // The nested helper computes only when both the outer block
+    // and the previously checked major family permit computation.
+    pub(super) fn restrict_iota(self, major: Self) -> Self {
+        Self(self.0 | (major.0 & Self::NO_IOTA))
+    }
+
+    fn has_iota(self) -> bool {
+        self.0 & Self::NO_IOTA == 0
+    }
 
     pub(super) fn legacy(
         elimination: EliminationPermissions,
@@ -128,7 +168,7 @@ impl InductivePermissions {
         )
     }
 
-    fn k(self) -> bool {
+    pub(super) fn k(self) -> bool {
         self.0 & Self::K != 0
     }
 
@@ -280,6 +320,7 @@ impl<'source> Environment<'source> {
                 || recursor as usize != recursor_start + member
                 || m.num_params != first.num_params
                 || (m.k && (families != 1 || m.rules.len() != 1))
+                || m.explicit_permissions.is_some_and(|p| p.k() != m.k)
             {
                 return Err(ResourceError::Invariant);
             }
@@ -317,7 +358,10 @@ impl<'source> Environment<'source> {
                     b,
                 )?;
                 if slot as usize != constructor_start + constructor_offset + index
-                    || rule.rhs.slot() >= old.expression_end
+                    || (m
+                        .explicit_permissions
+                        .is_none_or(InductivePermissions::has_iota)
+                        && rule.rhs.slot() >= old.expression_end)
                     || (m.k && rule.num_fields != 0)
                 {
                     return Err(ResourceError::Invariant);
@@ -366,13 +410,15 @@ impl<'source> Environment<'source> {
                 family: m.family,
                 rules,
                 nonrecursive: m.nonrecursive,
-                permissions: InductivePermissions::legacy(
-                    m.elimination,
-                    m.k,
-                    m.nonrecursive,
-                    m.num_indices,
-                    m.rules,
-                ),
+                permissions: m.explicit_permissions.unwrap_or_else(|| {
+                    InductivePermissions::legacy(
+                        m.elimination,
+                        m.k,
+                        m.nonrecursive,
+                        m.num_indices,
+                        m.rules,
+                    )
+                }),
                 num_params: m.num_params,
                 num_indices: m.num_indices,
                 common_prefix,
@@ -469,13 +515,25 @@ impl<'source> Environment<'source> {
             return Err(ResourceError::Invariant);
         }
         Ok(Some(RecursorView {
-            rule_span: record.rules,
+            // A retained view must have exactly the authority of the borrowed
+            // slice, including an empty range for a recursor without iota.
+            rule_span: if record.permissions.has_iota() {
+                record.rules
+            } else {
+                Span::default()
+            },
             family: record.family,
             k: record.permissions.k(),
+            data_major: record.permissions.data_major(),
+            eta: record.permissions.has_eta(),
             common_prefix: record.common_prefix,
             constructor_params: record.constructor_params,
             num_indices: record.num_indices,
-            rules: view(&self.rules, record.rules)?,
+            rules: if record.permissions.has_iota() {
+                view(&self.rules, record.rules)?
+            } else {
+                &[]
+            },
         }))
     }
     /// Constructor identity is exact structured-name lookup, not display text.
@@ -651,6 +709,48 @@ mod tests {
                 3
             );
         }
+        // A small recursor keeps its constructor layout for projection
+        // checks. Neither it nor a large helper over that major has iota.
+        env.rules.owned().unwrap().push(NullaryRule {
+            constructor,
+            rhs: ExprId::from_stored_original(0),
+            num_fields: 2,
+            inputs: None,
+        });
+        let small = InductivePermissions::renovation(
+            EliminationPermissions::new(false, false),
+            false,
+            true,
+            true,
+        );
+        let large = InductivePermissions::renovation(
+            EliminationPermissions::new(true, false),
+            false,
+            false,
+            false,
+        );
+        for (row, permissions) in env
+            .recursors
+            .owned()
+            .unwrap()
+            .iter_mut()
+            .zip([small, large.restrict_iota(small)])
+        {
+            row.rules = Span { offset: 0, len: 1 };
+            row.permissions = permissions;
+        }
+        let view = env.inductive(family, 4, &names, &mut b).unwrap().unwrap();
+        assert_eq!(view.constructors[0].num_fields, 2);
+        assert_eq!(view.rule_span.len, 1);
+        for name in [primary, helper] {
+            let rec = env.recursor(name, 4, &names, &mut b).unwrap().unwrap();
+            assert!(rec.rules.is_empty());
+            assert_eq!(rec.rule_span.len, 0);
+        }
+        env.recursors.owned().unwrap()[1].permissions = large;
+        let rec = env.recursor(helper, 4, &names, &mut b).unwrap().unwrap();
+        assert_eq!(rec.rules.len(), 1);
+        assert_eq!(rec.rule_span.len, 1);
         env.entries.owned().unwrap()[3].payload = Payload::Recursor { index: 0 };
         assert!(env.recursor(helper, 4, &names, &mut b).is_err());
     }

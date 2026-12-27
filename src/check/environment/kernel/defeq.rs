@@ -147,13 +147,18 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         {
             return Ok(true);
         }
-        if let Some(r) = self.quick(a, c)? {
-            if r {
-                self.remember_forced(key)?;
-            }
-            return Ok(r);
+        let mut r = match self.quick(a, c)? {
+            Some(equal) => equal,
+            None => self.defeq_slow(a, c, mode)?,
+        };
+        if !r
+            && matches!(
+                self.levels.profile(),
+                crate::check::rules::RuleProfile::LeanExport320
+            )
+        {
+            r = self.renovation_eta(a, c)?;
         }
-        let r = self.defeq_slow(a, c, mode)?;
         if r {
             self.remember_forced(key)?;
         }

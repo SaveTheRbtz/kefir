@@ -61,6 +61,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                 ExprKind::Sort(_)
                 | ExprKind::Constant(..)
                 | ExprKind::Natural(_)
+                | ExprKind::ByteArray(_)
                 | ExprKind::String(_) => 0,
                 ExprKind::App(f, a) => self.source_support(f)? | self.source_support(a)?,
                 ExprKind::Lambda(_, d, b, _) | ExprKind::Pi(_, d, b, _) => {

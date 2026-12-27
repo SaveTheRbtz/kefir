@@ -1,0 +1,105 @@
+use kefir::{Outcome, Run};
+use serde_json::{Value, json};
+use std::io::Write;
+
+// Reuse the legacy fixture without changing its 3.1 coverage. Its first
+// two blocks (Switch and Port/Deck) are nonrecursive data in Sort 1.
+fn blocks(mut count: usize) -> Vec<Value> {
+    let mut rows = Vec::new();
+    for line in include_str!("recursor_fields.ndjson").lines() {
+        let mut row: Value = serde_json::from_str(line).unwrap();
+        if row.get("meta").is_some() {
+            row["meta"]["format"]["version"] = json!("3.2.0");
+        }
+        if let Some(group) = row.get_mut("inductive") {
+            for family in group["types"].as_array_mut().unwrap() {
+                let fields = family.as_object_mut().unwrap();
+                assert_eq!(fields.remove("isReflexive"), Some(json!(false)));
+                for flag in ["isImpredicative", "isK", "hasProjections", "hasEta"] {
+                    fields.insert(flag.to_owned(), json!(false));
+                }
+                fields.insert("hasLargeElim".to_owned(), json!(true));
+            }
+            count -= 1;
+        }
+        rows.push(row);
+        if count == 0 {
+            return rows;
+        }
+    }
+    panic!("missing inductive block")
+}
+
+fn last(rows: &mut [Value]) -> &mut Value {
+    &mut rows.last_mut().unwrap()["inductive"]
+}
+
+fn check(rows: &[Value], expected: Outcome) {
+    let mut input = Vec::new();
+    for row in rows {
+        writeln!(input, "{row}").unwrap();
+    }
+    let mut report = Vec::new();
+    let outcome = Run::new(false).check(&mut input.as_slice(), &mut report);
+    assert_eq!(outcome, expected, "{}", String::from_utf8_lossy(&report));
+}
+
+#[test]
+fn permissions_and_equations_must_match_the_checked_family() {
+    let rows = blocks(1);
+    check(&rows, Outcome::Accept);
+    // Switch has two constructors, is not a proposition and has no eta.
+    for flag in ["isImpredicative", "isK", "hasProjections", "hasEta"] {
+        let mut bad = rows.clone();
+        last(&mut bad)["types"][0][flag] = json!(true);
+        check(&bad, Outcome::Reject);
+    }
+
+    // A well-scoped but wrong RHS for high, after a correct low rule.
+    let mut bad = rows.clone();
+    let rules = &mut last(&mut bad)["recs"][0]["rules"];
+    rules[1]["rhs"] = rules[0]["rhs"].clone();
+    check(&bad, Outcome::Reject);
+
+    // Missing flags are malformed transport, not an all-off permission set.
+    let mut bad = rows;
+    last(&mut bad)["types"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("isK");
+    check(&bad, Outcome::InputError);
+}
+
+#[test]
+fn a_small_recursor_still_has_a_checked_type_and_constructor_layout() {
+    let mut rows = blocks(1);
+    // Switch.rec now eliminates into Prop (expression 1) with no motive
+    // universe. Its two minors are still present, but equations are forbidden.
+    let motive = rows.iter_mut().find(|r| r["ie"] == 12).unwrap();
+    assert_eq!(motive["forallE"]["body"], 2);
+    motive["forallE"]["body"] = json!(1);
+    let group = last(&mut rows);
+    group["types"][0]["hasLargeElim"] = json!(false);
+    group["recs"][0]["levelParams"] = json!([]);
+    check(&rows, Outcome::Reject);
+    last(&mut rows)["recs"][0]["rules"] = json!([]);
+    let mut bad = rows.clone();
+    last(&mut bad)["ctors"][1]["numFields"] = json!(1);
+    check(&bad, Outcome::Reject);
+
+    // Use the published small recursor itself at the checked signature.
+    rows.extend([
+        json!({"in":10,"str":{"pre":0,"str":"alias"}}),
+        json!({"ie":23,"const":{"name":9,"us":[]}}),
+        json!({"def":{"all":[10],"hints":"abbrev","levelParams":[],"name":10,"safety":"safe","type":22,"value":23}}),
+    ]);
+    check(&rows, Outcome::Accept);
+}
+
+#[test]
+fn mutual_members_agree_on_elimination() {
+    let mut rows = blocks(2);
+    check(&rows, Outcome::Accept);
+    last(&mut rows)["types"][1]["hasLargeElim"] = json!(false);
+    check(&rows, Outcome::Reject);
+}

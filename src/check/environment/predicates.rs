@@ -89,6 +89,24 @@ fn slice<T>(values: &[T], span: GroupSpan) -> Result<&[T], ResourceError> {
         )
         .ok_or(ResourceError::Invariant)
 }
+// Only the family type varies. Every caller still checks the whole
+// group, ordered parameters, flags and dependency closure in its own pin.
+pub(super) fn matches_pprod_320(
+    family: &crate::decode::primitive_decode::inductives::Inductive,
+    e: &Expressions,
+    l: &Levels,
+    n: &Names,
+    b: &mut Budget,
+) -> Result<bool, ResourceError> {
+    if family.renovation.is_none()
+        || !matches!(l.profile(), crate::check::rules::RuleProfile::LeanExport320)
+        || !matching::name(19, family.name, n, b)?
+    {
+        return Ok(false);
+    }
+    matching::expression(manifest::PPROD_320, family.ty, e, l, n, b)
+}
+
 impl Environment<'_> {
     pub(super) fn checked_le_name(&self) -> Option<NameId> {
         let slot = self.predicates.0[2].checked_sub(1)?;
@@ -207,6 +225,17 @@ impl Environment<'_> {
             return Ok(next);
         };
         let ctor_mask = words(ctor_lo, ctor_hi);
+        if let Some(flags) = family.renovation {
+            let structure = ctor_mask.count_ones() == 1;
+            if flags.impredicative()
+                || flags.k()
+                || !flags.large()
+                || flags.projections() != structure
+                || flags.eta() != structure
+            {
+                return Ok(next);
+            }
+        }
         if family.is_unsafe
             || family.is_reflexive
             || family.is_recursive != (header >> 17 & 1 != 0)
@@ -214,7 +243,8 @@ impl Environment<'_> {
             || family.num_indices != meta >> 8 & 255
             || family.num_nested != meta >> 16 & 255
             || !scope(scopes, slice(request.names, family.parameters)?, n, b)?
-            || !matching::expression(ty, family.ty, e, l, n, b)?
+            || !(matching::expression(ty, family.ty, e, l, n, b)?
+                || (code == 19 && matches_pprod_320(family, e, l, n, b)?))
         {
             return Ok(next);
         }

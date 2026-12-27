@@ -845,7 +845,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         let depth = self.binders.len();
         let top = if depth <= 128 && self.checked_context.is_none() && self.formation.is_none() {
             self.b.charge_work(depth as u64)?;
-            binder_rank(&self.binders, ty)
+            binder_rank(&self.binder_types[..depth], ty)
         } else {
             let level = u32::try_from(depth).map_err(|_| ResourceError::Counter)?;
             if level & DEPTH_KEY != 0 {
@@ -871,7 +871,12 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         // The binder stack shrinks as binders close, so it is a temporary
         // bounded by the nesting depth limit, not a charged store.
         spare(&mut self.binders, 1)?;
-        self.binders.push(ty);
+        // Closing or truncating binders invalidates the same suffix of
+        // binder_types. Reopening writes the slot before it becomes live.
+        if depth < self.binder_types.len() {
+            self.binder_types[depth] = ty;
+        }
+        self.binders.push(x);
         Ok(x)
     }
     pub(super) fn close_local(&mut self) {

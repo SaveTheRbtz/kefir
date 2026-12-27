@@ -301,7 +301,10 @@ impl Machine {
                     let node = work.expressions.get(root.expression, work.budget)?;
                     let mut kind = node.kind(work.expressions, work.levels, work.budget)?;
                     if !self.observation
-                        && scope.formation.is_none()
+                        // A machine never crosses formation phases. Only safe
+                        // applications use the exact key in this fixed phase.
+                        && (scope.formation.is_none()
+                            || (scope.mode == Mode::Safe && matches!(kind, ExprKind::App(..))))
                         // In unsafe checking only closed Pi syntax uses the
                         // memo. In this fixed scope the key has no local
                         // dependencies, and a hit replays the required height.
@@ -319,9 +322,11 @@ impl Machine {
                         )
                         && let Some(context) = work.context.cache_identity()
                     {
-                        if let Some(result) =
+                        if let Some(result) = if scope.formation.is_some() {
+                            self.memo.get_exact(root, context, incoming, work)?
+                        } else {
                             self.memo.get(root, context, incoming, environments, work)?
-                        {
+                        } {
                             *pending = Some(result);
                             continue;
                         }
@@ -367,11 +372,17 @@ impl Machine {
                                     crate::decode::primitive_decode::ordinary_session::inference::machine::probe(
                                         "natural-type-missing",
                                     );
-                                    return Err(Stop::Unsupported);
+                                    return Err(missing_literal_type(
+                                        "Nat",
+                                        scope,
+                                        environment,
+                                        work,
+                                    )?);
                                 }
                             };
                             *pending = Some(Inferred { ty, path: incoming });
                         }
+                        ExprKind::ByteArray(_) => return Err(Stop::Unsupported),
                         ExprKind::String(bytes) => {
                             if bytes.len() > crate::resource::profile::RECORD_BYTES {
                                 crate::decode::primitive_decode::ordinary_session::inference::machine::probe("string-oversize");
@@ -392,7 +403,12 @@ impl Machine {
                                     crate::decode::primitive_decode::ordinary_session::inference::machine::probe(
                                         "string-type-missing",
                                     );
-                                    return Err(Stop::Unsupported);
+                                    return Err(missing_literal_type(
+                                        "String",
+                                        scope,
+                                        environment,
+                                        work,
+                                    )?);
                                 }
                             };
                             *pending = Some(Inferred { ty, path: incoming });
@@ -956,15 +972,17 @@ impl Machine {
                     push(frames, Frame::Visit(opened, incoming), work.budget)?;
                 }
                 Frame::MemoResult(view, incoming, context) => {
-                    if self.observation
-                        || scope.formation.is_some()
-                        || work.context.cache_identity() != Some(context)
-                    {
+                    if self.observation || work.context.cache_identity() != Some(context) {
                         return Err(ResourceError::Invariant.into());
                     }
                     let result = pending.as_ref().copied().ok_or(ResourceError::Invariant)?;
-                    self.memo
-                        .insert(view, context, result, incoming, environments, work)?;
+                    if scope.formation.is_some() {
+                        self.memo
+                            .insert_exact(view, context, result, incoming, work)?;
+                    } else {
+                        self.memo
+                            .insert(view, context, result, incoming, environments, work)?;
+                    }
                 }
                 Frame::LetBody {
                     local,
@@ -1165,6 +1183,96 @@ impl Machine {
             Some(error) => Err(error),
             None => Ok(()),
         }
+    }
+}
+
+// A literal in safe input requires the corresponding safe root constant.
+// Missing certification alone is inconclusive. Only inspect committed names
+// on this cold path, leaving auxiliary and unsafe judgments unchanged.
+fn missing_literal_type(
+    name: &str,
+    scope: &Scope<'_>,
+    environment: &Environment,
+    work: &mut Working<'_>,
+) -> Result<Stop, ResourceError> {
+    use crate::check::environment::normalization::UseError;
+    use crate::decode::primitive_decode::declarations::Safety;
+    use crate::syntax::names::Component;
+    if scope.mode == Mode::Safe
+        && scope.formation.is_none()
+        && let Some(id) =
+            work.names
+                .find_component(NameId::ANONYMOUS, Component::String(name), work.budget)?
+        && let Some(entry) = environment.lookup(id, scope.before, work.names, work.budget)?
+    {
+        if entry.safety == Safety::Unsafe {
+            return Ok(Stop::Inference(HeadError::Use(UseError::UnsafeUse)));
+        }
+        if matches!(
+            work.levels.profile(),
+            crate::check::rules::RuleProfile::LeanExport320
+        ) && incompatible_carrier(name, id, entry, scope, environment, work)?
+        {
+            return Ok(Stop::Judgment(Negative::RenovationLiteralCarrier));
+        }
+    }
+    Ok(Stop::Unsupported)
+}
+
+// Called only for a committed visible entry when typing a literal. A
+// failed positive lookup alone says nothing about an alternative prelude.
+fn incompatible_carrier(
+    name: &str,
+    id: NameId,
+    entry: crate::check::environment::ConstantSignature<'_>,
+    scope: &Scope<'_>,
+    environment: &Environment,
+    work: &mut Working<'_>,
+) -> Result<bool, ResourceError> {
+    use crate::check::environment::{StoredKind, TypeSource};
+    use crate::syntax::levels::LevelNames;
+    use crate::syntax::names::Component;
+    if name == "Nat" {
+        if matches!(entry.kind, StoredKind::Ordinary(_)) || !entry.parameters.is_empty() {
+            return Ok(true);
+        }
+        if let TypeSource::Original(ty) = entry.ty
+            && matches!(
+                work.expressions.get(ty, work.budget)?.kind(
+                    work.expressions,
+                    work.levels,
+                    work.budget
+                )?,
+                ExprKind::Sort(crate::syntax::levels::LevelId::ZERO)
+            )
+        {
+            return Ok(true);
+        }
+    }
+    let Some(ind) = environment.inductive(id, scope.before, work.names, work.budget)? else {
+        return Ok(false);
+    };
+    match name {
+        "Nat" => {
+            let [zero, succ] = ind.constructors else {
+                return Ok(true);
+            };
+            for (ctor, required) in [(zero, "zero"), (succ, "succ")] {
+                let Some((prefix, part)) = work.names.view(ctor.constructor, work.budget)? else {
+                    return Ok(false);
+                };
+                if !matches!(part, Component::String(s) if s == required)
+                    || work.names.summary(prefix, work.budget)?.canonical
+                        != work.names.summary(id, work.budget)?.canonical
+                {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        }
+        "String" => Ok(ind.constructors.is_empty()
+            || matches!(ind.constructors, [ctor] if ctor.num_fields == 0)),
+        _ => Ok(false),
     }
 }
 

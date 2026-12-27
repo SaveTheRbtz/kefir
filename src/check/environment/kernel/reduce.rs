@@ -404,6 +404,13 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     ) -> R<Option<u32>> {
         // A checked major need not normalize. For eligible structure families,
         // eta exposes the constructor without demanding its fields.
+        let renovation = matches!(
+            self.levels.profile(),
+            crate::check::rules::RuleProfile::LeanExport320
+        );
+        if renovation && rec.rules.is_empty() {
+            return Ok(None);
+        }
         let mut ctor = None;
         if rec.eta {
             let original = self.force(args[major_at])?;
@@ -412,14 +419,16 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                 // Completed exact-value memos retain the graph's typed context.
                 // Reuse an ordinary constructor before allocating eta fields;
                 // a miss requests no new normalization and proves nothing.
-                for cached in [
-                    self.vals.rows[original as usize].meta.head(),
-                    self.core_result(original),
-                ] {
-                    if cached != NONE {
-                        ctor = self.ctor_app(cached, rec.family)?;
-                        if ctor.is_some() {
-                            break;
+                if !renovation {
+                    for cached in [
+                        self.vals.rows[original as usize].meta.head(),
+                        self.core_result(original),
+                    ] {
+                        if cached != NONE {
+                            ctor = self.ctor_app(cached, rec.family)?;
+                            if ctor.is_some() {
+                                break;
+                            }
                         }
                     }
                 }
@@ -438,12 +447,14 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             ctor = self.ctor_app(original, rec.family)?;
             // Completed results for these exact graph values only: a miss
             // requests no normalization and proves nothing.
-            for cached in [
-                self.vals.rows[original as usize].meta.head(),
-                self.core_result(original),
-            ] {
-                if ctor.is_none() && cached != NONE {
-                    ctor = self.ctor_app(cached, rec.family)?;
+            if !renovation {
+                for cached in [
+                    self.vals.rows[original as usize].meta.head(),
+                    self.core_result(original),
+                ] {
+                    if ctor.is_none() && cached != NONE {
+                        ctor = self.ctor_app(cached, rec.family)?;
+                    }
                 }
             }
             if ctor.is_none() {
@@ -451,7 +462,17 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             }
         }
         if ctor.is_none() {
-            let mut major = self.whnf(args[major_at])?;
+            let mut major = if renovation && !rec.data_major {
+                let original = self.force(args[major_at])?;
+                let ty = self.infer_value(original)?.ok_or(KErr::Unsupported)?;
+                match self.prop_status(ty)? {
+                    Some(true) => original,
+                    Some(false) => self.whnf(original)?,
+                    None => return Err(KErr::Unsupported),
+                }
+            } else {
+                self.whnf(args[major_at])?
+            };
             if let Val::Str(e) = self.vals[major as usize] {
                 let x = self.expand_str(e)?;
                 major = self.whnf(x)?;
@@ -474,7 +495,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             if ctor.is_none() && rec.k {
                 ctor = self.k_ctor(major, rec, li)?;
             }
-            if ctor.is_none() {
+            if ctor.is_none() && (!renovation || rec.eta) {
                 ctor = self.struct_ctor(major, rec.family)?;
             }
         }
@@ -580,6 +601,17 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     }
     /// K: a major of the right type is replaced by the unique field-free constructor.
     fn k_ctor(&mut self, major: u32, rec: Rec, _li: u32) -> R<Option<(u32, u32)>> {
+        let Some(candidate) = self.k_candidate(major, rec)? else {
+            return Ok(None);
+        };
+        if !self.defeq_types(candidate.constructor_type, candidate.major_type)? {
+            return Ok(None);
+        }
+        Ok(Some((candidate.constructor, candidate.spine)))
+    }
+
+    /// Derive the same major and constructor types for either K judgment.
+    pub(super) fn k_candidate(&mut self, major: u32, rec: Rec) -> R<Option<KCandidate>> {
         let Some(rule) = rec.rules.rule_slice(self.env)?.first().copied() else {
             return Ok(None);
         };
@@ -629,18 +661,29 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         let Some(cty) = self.infer_value(c)? else {
             return Ok(None);
         };
-        if !self.defeq_types(cty, ty)? {
-            return Ok(None);
-        }
-        Ok(Some((cci, cspine)))
+        Ok(Some(KCandidate {
+            constructor: cci,
+            spine: cspine,
+            constructor_type: cty,
+            major_type: ty,
+        }))
     }
     /// Structure eta for iota: expand a non-constructor major of a structure type.
     pub(super) fn struct_ctor(&mut self, major: u32, family: u32) -> R<Option<(u32, u32)>> {
-        if !matches!(
-            self.vals[major as usize],
-            Val::Local { .. } | Val::Const { .. }
-        ) {
-            return Ok(None);
+        // The caller already has a typed major. In 3.2.0 an outer eta
+        // expansion can supply a lazy field to a nested recursor. Its
+        // projected type must independently expose this recursor's family
+        // and eta permission below. No permission flows from the parent.
+        // A projection is already forced. Require a populated type slot
+        // so infer_value cannot recurse through uncached parent projections.
+        match self.vals[major as usize] {
+            Val::Local { .. } | Val::Const { .. } => {}
+            Val::Proj { .. }
+                if matches!(
+                    self.levels.profile(),
+                    crate::check::rules::RuleProfile::LeanExport320
+                ) && self.cached_type(major) != NONE => {}
+            _ => return Ok(None),
         }
         // A warm ineligible family still avoids type observation. A cold
         // metadata slot is not evidence of ineligibility: observing the major's

@@ -10,6 +10,7 @@ pub(in super::super) struct RestoredMetadata<'a> {
     pub constructor_params: u32,
     pub nonrecursive: bool,
     pub elimination: EliminationPermissions,
+    pub explicit_permissions: Option<InductivePermissions>,
     pub rules: &'a [NullaryRule],
 }
 
@@ -161,6 +162,11 @@ impl<'source> Environment<'source> {
                     }
                 }
             }
+            if m.explicit_permissions.is_some_and(|p| p.k())
+                && !matches!(m.rules, [rule] if rule.num_fields == 0)
+            {
+                return Err(ResourceError::Invariant);
+            }
             if m.rules
                 .iter()
                 .any(|rule| rule.rhs.slot() >= old.expression_end)
@@ -213,13 +219,15 @@ impl<'source> Environment<'source> {
                 family: m.family,
                 rules,
                 nonrecursive: m.nonrecursive,
-                permissions: InductivePermissions::legacy(
-                    m.elimination,
-                    false,
-                    m.nonrecursive,
-                    m.num_indices,
-                    m.rules,
-                ),
+                permissions: m.explicit_permissions.unwrap_or_else(|| {
+                    InductivePermissions::legacy(
+                        m.elimination,
+                        false,
+                        m.nonrecursive,
+                        m.num_indices,
+                        m.rules,
+                    )
+                }),
                 num_params,
                 num_indices: m.num_indices,
                 common_prefix,

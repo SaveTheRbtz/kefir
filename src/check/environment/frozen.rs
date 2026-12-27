@@ -114,7 +114,7 @@ type WorkerHandle<'scope> = std::thread::ScopedJoinHandle<'scope, Option<WorkerR
 charged! {
     Job => 104,
     Miss => 8,
-    Authorities => 648,
+    Authorities => 920,
     OriginalUniverseScope => 2064,
     WorkerResult => 48,
     WorkerHandle<'_> => 24,
