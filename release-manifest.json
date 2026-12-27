@@ -1835,7 +1835,7 @@
     "src/decode/primitive_decode/quotients.rs": "baeeae62459ef839e16238cf2a056fe078799de88e93ba70d574fd02b74c037a",
     "src/decode/primitive_decode/stream.rs": "4096a60047257129049e27927c11cb05ce7de2e6b6d1c5cc5e8d33a899dc537a",
     "src/decode/primitive_decode/stream/diagnostic.rs": "cca9dd1278936eb0b2c9b97d8f4b5746016cd01eaa7170b933a159d50e035dc9",
-    "src/decode/primitive_decode/typed.rs": "974678a93f68479fae49bcdf83cf059729f5464f1d54894ec5f605115dcb1587",
+    "src/decode/primitive_decode/typed.rs": "3fd6eb5c4d3f84c669fff6150444b57d1c0905c0deca12cbf73b9bb083e4bb36",
     "src/decode/primitive_decode/typed/fast.rs": "abd67de48f0df80bc057e13f2afda92a6484f0dbc38a5c33d0eaea9da87e59a8",
     "src/decode/primitive_decode/typed/integrity.rs": "ea648499b091f687f897e376b00e2031eddf72336fcb16285f3d2968c7c04da2",
     "src/decode/primitive_decode/typed/literal_error.rs": "a9497f939facf16fcc3b8752e190ffa81266d0251101a794f6df4724adbdc77d",

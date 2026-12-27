@@ -1585,7 +1585,7 @@ impl Decoder {
     /// first line already passed dense_app. Every later line uses the same
     /// parser and checks its three IDs against the latest published prefix.
     /// Never read across a chunk, declaration, or slow-path admission.
-    #[inline]
+    #[inline(never)]
     pub(super) fn publish_dense_run(
         &mut self,
         window: &[u8],
@@ -1608,7 +1608,8 @@ impl Decoder {
         let room = (line_room as u64).min(b.remaining_storage() / SCRATCH_FACTOR + 1) as usize;
         let mut pending = Some(first);
         let mut blocked = None;
-        let (mut used, mut longest) = (0, 1);
+        let mut remaining = window;
+        let mut longest = 1;
         let next = self
             .expressions
             .append_resident_syntax(start, b, |span| {
@@ -1618,16 +1619,16 @@ impl Decoder {
                     }
                     cache_event!(DenseAppRuns, lookup(app.id != start));
                     longest = longest.max(take);
-                    used += take;
+                    remaining = &remaining[take..];
                     // Stay in this reservation through consecutive binders
                     // that fit existing capacity. Keep any refused binder at its
                     // original line until the successful prefix is committed.
                     loop {
-                        pending = fast::app_line(&window[used..]);
+                        pending = fast::app_line(remaining);
                         if pending.is_some() {
                             break;
                         }
-                        let Some((take, binder)) = fast::binder_line(&window[used..]) else {
+                        let Some((take, binder)) = fast::binder_line(remaining) else {
                             return;
                         };
                         if take > room || !self.name_ids.in_prefix(binder.name) {
@@ -1652,7 +1653,7 @@ impl Decoder {
                             return;
                         }
                         longest = longest.max(take);
-                        used += take;
+                        remaining = &remaining[take..];
                     }
                 }
             })
@@ -1676,7 +1677,7 @@ impl Decoder {
                 .map(|(len, row)| (len, DenseLine::App(row)))
         };
         Ok(DenseRun {
-            bytes: used,
+            bytes: window.len() - remaining.len(),
             count,
             refused,
         })
