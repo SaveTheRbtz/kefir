@@ -1082,6 +1082,17 @@ impl Expressions {
         }
     }
 
+    /// Reverse repair visits original frontiers in descending order after
+    /// the last reader joins. Only streaming stores have a physical suffix
+    /// corresponding to the discarded input. Renumbered stores retain their
+    /// fixed reservation.
+    pub(crate) fn trim_original_suffix(&mut self, b: &mut Budget) -> Result<(), ResourceError> {
+        if self.renumber.is_none() {
+            self.nodes.trim(b)?;
+        }
+        Ok(())
+    }
+
     /// Discard only when NO generated root survives. The caller has retired
     /// locals, frames, caches, memos and candidate environment references first.
     /// `mark` belongs to this store and this generation interval. Private fields

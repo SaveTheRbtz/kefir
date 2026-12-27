@@ -125,6 +125,22 @@ impl Nodes {
         unsafe { self.ptr.as_ptr().add(self.len).write(node) };
         self.len += 1;
     }
+    pub(in crate::syntax::expressions) fn trim(
+        &mut self,
+        b: &mut Budget,
+    ) -> Result<(), ResourceError> {
+        debug_assert_eq!(self.gap, 0);
+        debug_assert_eq!(self.cap, self.logical);
+        self.logical = super::trim_capacity(b, self.len, self.logical, |rows| {
+            let region = self.region.as_mut().ok_or(ResourceError::Invariant)?;
+            region.resize(self.cap, rows)?;
+            self.ptr = region.base();
+            self.cap = rows;
+            Ok(())
+        })?;
+        self.limit = self.logical;
+        Ok(())
+    }
     pub(in crate::syntax::expressions) fn truncate(&mut self, len: usize) {
         if len < self.len {
             self.len = len;
@@ -136,7 +152,7 @@ impl Nodes {
             return Ok(());
         }
         if let Some(region) = &mut self.region {
-            region.extend(self.cap, rows)?;
+            region.resize(self.cap, rows)?;
             self.ptr = region.base();
             self.cap = rows;
             return Ok(());

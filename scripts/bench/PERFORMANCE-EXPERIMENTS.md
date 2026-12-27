@@ -2785,6 +2785,63 @@ diagnostic found no interrupted worker even on the old arithmetic.
 Extracting the solution left each worker 2.14 GB, enough to finish
 without a cold retry. Keep the full file for the recovery experiment.
 
+#### Can an earlier repair use the memory of later proofs?
+
+**Yes. Return whole expression chunks as the checker rewinds.**
+After joining every reader, the checker visits outstanding proofs in
+descending order. Each proof can see only the declarations that precede
+it. As the decoder restores a shorter prefix, the discarded suffix
+becomes unreachable. Keeping its backing store used to count against
+the next repair's budget.
+
+Return 16 MiB chunks at this boundary only. Preserve the first chunk
+and the partially occupied one. Linux shrinks the anonymous mapping,
+64-bit Windows decommits the suffix and the portable implementation
+drops whole chunks. Renumbered stores keep their fixed reservation.
+Check both ledgers first and release capacity only after the storage
+operation succeeds. Short-lived scratch rollbacks still reuse space.
+
+[Two production binaries](evidence/fermat458-full.csv) checked the
+same 37,764,476,885-byte Fermat export. Both used binary arithmetic,
+the original scheduler, native O3, synthetic PGO, fat LTO, tuned
+mimalloc, eight Intel logical CPUs and the standard 16 GiB budget.
+Both used `--single-pass --axiom-policy=allow-all-declared-axioms`.
+The streaming option bypasses the serial pre-scan. A failed parallel
+attempt can still restart the input.
+
+* A retained the suffix. The monitor stopped it as soon as Linux
+  `rchar` exceeded the file size by 8 MiB. At that sample it had read
+  13,836,713 extra bytes. The run produced no verdict.
+* B released the suffix. It accepted **1,044,230 declarations**
+  in one pass, with 665,142,093 records and a managed peak of
+  17,148,085,648 bytes. The verdict, resource profile, declaration
+  count and three reported assumptions matched two separate diagnostic
+  runs. The CSV hashes the sorted JSON report after excluding build,
+  specification and accounting.
+
+The processes started together on a shared host. Each ran once.
+B used 11.347 trillion user instructions, 2,300.2 s elapsed and
+13.46 GiB peak RSS. A's measurements stop partway through a
+different path. We cannot estimate a speedup or a peak RSS saving
+from the pair.
+
+The [Proofiler timeline for B](evidence/fermat458-waves.csv) still
+shows a long tail. Between 1,212.59 and 1,586.47 s, the process used
+371.78 CPU-seconds, almost exactly one logical CPU. These half-second
+samples group intervals by thread count. They show process service
+but cannot distinguish workers waiting for dependencies from workers
+that have already exited by CPU time alone.
+
+[Four full Arena pairs](evidence/fermat456-runs.csv) compared these
+same binaries in AB, BA, BA, AB order. All eight runs matched 162 accepts,
+116 rejects and the [individual work and capacity charges](evidence/fermat456-exports.csv).
+User instructions went from 815.44316 to 815.44348 billion
+(+0.32 ± 3.12 million). On the shared host elapsed changed by
+−0.81 ± 8.53 s, CPU service by +4.53 ± 6.82 s and sampled simultaneous
+peak RSS by +0.38 ± 1.24 GiB. These paired 95% Student intervals include
+zero throughout. The reason to keep the change is completing Fermat
+under the existing limit.
+
 #### How many workers can use one cut?
 
 **O16 · Look at the work on each side before dividing the budget.**

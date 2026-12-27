@@ -204,6 +204,7 @@ impl Decoder {
         b: &mut Budget,
     ) -> Result<(), ResourceError> {
         self.expressions.discard_since(mark, b)?;
+        self.expressions.trim_original_suffix(b)?;
         self.levels.discard_since(levels, b)?;
         self.levels.restore_original_scope(scope);
         self.names.discard_since(names, b)

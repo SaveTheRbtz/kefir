@@ -201,17 +201,17 @@ impl Region {
         })
     }
 
-    /// Extend the anonymous streaming array without reserving the whole
+    /// Resize the anonymous streaming array without reserving the whole
     /// profile up front. No row borrows survive an exclusive store borrow.
-    pub(super) fn extend(&mut self, old: usize, rows: usize) -> Result<(), ResourceError> {
-        if self.file.is_some() || old != self.rows() || rows <= old {
+    pub(super) fn resize(&mut self, old: usize, rows: usize) -> Result<(), ResourceError> {
+        if self.file.is_some() || old != self.rows() || rows == 0 {
             return Err(ResourceError::Invariant);
         }
         let bytes = std::alloc::Layout::array::<StoredExpression>(rows)
             .map_err(|_| ResourceError::Allocation)?
             .size();
         debug_assert!(bytes.is_multiple_of(self.page));
-        // SAFETY: the old range is our entire anonymous mapping. Growth
+        // SAFETY: the old range is our entire anonymous mapping. Resizing
         // is by whole chunks, hence whole pages. MAYMOVE lets the kernel
         // choose a new address. On failure the old range remains valid.
         let ptr = unsafe { mremap(self.base.as_ptr().cast(), self.bytes, bytes, MREMAP_MAYMOVE) };

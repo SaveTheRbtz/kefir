@@ -4,7 +4,7 @@ use super::StoredExpression;
 use crate::resource::ResourceError;
 use std::ptr::NonNull;
 use windows_sys::Win32::System::Memory::{
-    MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree,
+    MEM_COMMIT, MEM_DECOMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree,
 };
 
 const ROW: usize = std::mem::size_of::<StoredExpression>();
@@ -27,13 +27,22 @@ impl Region {
             base: NonNull::new(ptr.cast())?,
             rows: capacity,
         };
-        region.extend(0, rows).ok()?;
+        region.resize(0, rows).ok()?;
         Some(region)
     }
 
-    pub(super) fn extend(&mut self, old: usize, rows: usize) -> Result<(), ResourceError> {
-        if rows > self.rows || old >= rows {
+    pub(super) fn resize(&mut self, old: usize, rows: usize) -> Result<(), ResourceError> {
+        if rows > self.rows || old > self.rows || rows == 0 || rows == old {
             return Err(ResourceError::Storage);
+        }
+        if rows < old {
+            let start = self.base.as_ptr().wrapping_add(rows);
+            // SAFETY: old and rows are chunk boundaries inside this
+            // reservation. No live rows remain in the decommitted suffix.
+            if unsafe { VirtualFree(start.cast(), (old - rows) * ROW, MEM_DECOMMIT) } == 0 {
+                return Err(ResourceError::Allocation);
+            }
+            return Ok(());
         }
         let start = self.base.as_ptr().wrapping_add(old);
         // SAFETY: this nonempty suffix fits wholly in our reservation.
