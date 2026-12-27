@@ -178,6 +178,26 @@ class ZenComparison(unittest.TestCase):
         self.assertIn("| GRH (`1234567`) | 1/1 |", text)
         self.assertNotIn("(`new`)", text)
 
+    def test_a_complete_standalone_project_leaves_the_aggregate_once(self):
+        data = branch_fixture("flt")
+        data["inputs"] = zen3.inventory()[zen3.FERMAT]
+        data["bytes"] = {"flt": 200}
+        row = data["trials"][0]
+        row.update(repo=zen3.FERMAT, input=data["inputs"]["flt"], size=200, matched=1,
+                   outcomes={"accept": 1}, report=dict(outcome="accept", accounting={"input_bytes": "200"}))
+        older = {zen3.FERMAT: {"flt": {1: {"old": dict(outcome="decline")}}},
+                 "small": {"case": {1: {"old": dict(outcome="accept", seconds=12, peak_bytes=100)}}}}
+        project = zen3.project_snapshot(data, zen3.FERMAT)
+        separate, other = zen3.project_rows((older, "old"), project)
+        self.assertEqual((separate.revision, separate.result), (data["current"], "1/1"))
+        self.assertEqual(separate.runs[0]["instructions"], row["instructions"])
+        self.assertEqual((other.label, other.revision, other.result), (zen3.OTHER, "old", "1/1"))
+        self.assertEqual(other.runs[0]["seconds"], 12)
+        for change in (dict(inputs={"flt": "other"}), dict(trials=[]),
+                       dict(trials=[dict(row, gaps=1)]), dict(trials=[dict(row, size=199)])):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                zen3.project_snapshot(data | change, zen3.FERMAT)
+
     def test_refresh_uses_whole_cohorts_even_for_the_combined_row(self):
         def group(rev, **times):
             return {name: {1: {rev: dict(seconds=t, peak_bytes=1, outcome="accept")}}

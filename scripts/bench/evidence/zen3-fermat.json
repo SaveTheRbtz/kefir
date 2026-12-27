@@ -1,0 +1,128 @@
+{
+  "bytes": {
+    "flt": 37764476885
+  },
+  "current": "a848fc8dbdbf76140daea971ac6362e0939aa62e",
+  "images": {
+    "E9495FA49B48CB88D35C2219EDB2E9B786789DF467277B90E94183C8F6A09C2E": {
+      "allocator": "Windows system",
+      "budget": 16,
+      "codegen_units": 1,
+      "cpu": "znver3",
+      "features": [
+        "short-graph-hash",
+        "large-graph-cache"
+      ],
+      "invalid_sha256": "F18502A63C3414B3866F4095CD58BBDEC1AF22E76DA4FCA9DEB473BC714F01C6",
+      "lto": "fat",
+      "mode": "pgo",
+      "opt_level": 3,
+      "overflow_checks": true,
+      "profile_sha256": "1413A72335DE692874B8FAC3C69F45DB04163247CE306A9B1F641F80C1D71A98",
+      "profiler_flush": "training driver",
+      "revision": "a848fc8dbdbf76140daea971ac6362e0939aa62e",
+      "rust": "rustc 1.95.0 (59807616e 2026-04-14)\nbinary: rustc\ncommit-hash: 59807616e1fa2540724bfbac14d7976d7e4a3860\ncommit-date: 2026-04-14\nhost: x86_64-pc-windows-msvc\nrelease: 1.95.0\nLLVM version: 22.1.2",
+      "sha256": "E9495FA49B48CB88D35C2219EDB2E9B786789DF467277B90E94183C8F6A09C2E",
+      "source": "581f332a4c39735027eb1ef4f2d7411cb52a77e60a9e612fcd121c8030c56861",
+      "source_archive_sha256": "F5366509C890E7992EAD9999AEF9C883E227C8FBE551478455E316A201210802",
+      "source_manifest_id": "581f332a4c39",
+      "target": "x86_64-pc-windows-msvc",
+      "training_sha256": "9DDA1B88AF239BC1BDCB4292AA3141BE54F577BFC3C34B8238F9CA08CF35A488"
+    }
+  },
+  "inputs": {
+    "flt": "27fe6e87cf1f92bf4aa9210a17108e466fb7db051a2c869d89ac54b932e7c83b"
+  },
+  "receipt_sha256": "2329f4eb56b692d54cebb9664a8b950b5510c8bb3164179ed15a1981e6ddfd49",
+  "trials": [
+    {
+      "binary": "E9495FA49B48CB88D35C2219EDB2E9B786789DF467277B90E94183C8F6A09C2E",
+      "block": 0,
+      "budget": 16,
+      "buffers_lost": 0,
+      "cpu_s": 2800.109375,
+      "gaps": 0,
+      "input": "27fe6e87cf1f92bf4aa9210a17108e466fb7db051a2c869d89ac54b932e7c83b",
+      "instructions": 11867615693854,
+      "jobs": [
+        1,
+        0
+      ],
+      "matched": 1,
+      "max_gap": 0.06842789999791421,
+      "median": 9819394048.0,
+      "mismatches": [],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--single-pass"
+      ],
+      "outcomes": {
+        "accept": 1
+      },
+      "peak": 15322533888,
+      "period": 0.05,
+      "read_bytes": 37764476885,
+      "repo": "anthropics/fermats-last-theorem",
+      "report": {
+        "accounting": {
+          "input_bytes": "37764476885",
+          "peak_live_capacity_bytes": "17178346610",
+          "records": "665142093",
+          "work_charged": "77073383371105"
+        },
+        "assumed_axioms": [
+          {
+            "declaration": "367",
+            "name": [
+              {
+                "string": "propext"
+              }
+            ]
+          },
+          {
+            "declaration": "1109",
+            "name": [
+              {
+                "string": "Quot"
+              },
+              {
+                "string": "sound"
+              }
+            ]
+          },
+          {
+            "declaration": "1480",
+            "name": [
+              {
+                "string": "Classical"
+              },
+              {
+                "string": "choice"
+              }
+            ]
+          }
+        ],
+        "build": "sha256:5b6e4af08bc64e831f5ee1e614c562f77ea17cc5c65721f65720e1a747d0b3de",
+        "checked_declarations": "1044230",
+        "code": "checked",
+        "detail": "not_requested",
+        "outcome": "accept",
+        "protocol": "kefir-result-1",
+        "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+        "specification": "sha256:0a52203131e22e7524a28d5ea0afe77ac2bc057571f54c35252f09295ccdbe7f"
+      },
+      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+      "revision": "a848fc8dbdbf76140daea971ac6362e0939aa62e",
+      "sampled_peak": 15321636864,
+      "samples": 15970,
+      "seconds": 798.4888459999929,
+      "size": 37764476885,
+      "source": "581f332a4c39735027eb1ef4f2d7411cb52a77e60a9e612fcd121c8030c56861",
+      "switches": 549009,
+      "task": "flt",
+      "threads": 214,
+      "trace_lost": 0,
+      "utc": "2026-12-27T06:27:07.058402+00:00"
+    }
+  ]
+}

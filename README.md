@@ -18,11 +18,12 @@ Ryzen 9 5900X · Windows · PGO + fat LTO · `f052539`
 | --- | ---: | ---: | ---: | ---: |
 | Arena | 278/278 | **22.3 ± 0.1** | 960.1 ± 0.6 | 8.09 |
 | GRH (`17db52a`) | 1/1 | **1,869.4** | 27,827.0 | 60.66 |
+| [Fermat’s Last Theorem](https://github.com/anthropics/fermats-last-theorem) (`a848fc8`) | 1/1 | **798.5** | 11,867.6 | 14.27 |
 | [Alpoge](https://github.com/AndrewVSutherland/alpoge-anon-claude) (`8b77ab3`) | 56/56 | **604.4** | 17,526.3 | 8.12 |
 | [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) (`2da6d19`) | 136/137 | **372.2** | 8,962.2 | 8.09 |
 | [anthropics/formal-math](https://github.com/anthropics/formal-math/tree/6bb031d7ecd6f25331359cd20e5d4333f389da9b) (`8b77ab3`) | 10/10 | **72.4 ± 0.2** | 1,597.9 ± 0.4 | 6.68 |
 | Navier–Stokes | 1/1 | **19.9 ± 0.1** | 543.1 ± 0.4 | 8.87 |
-| Other Lean projects | 2/3 | **29.2 ± 4.4** | 1,045.4 ± 112.5 | 7.50 |
+| Other Lean projects | 2/2 | **29.2 ± 4.4** | 1,045.4 ± 112.5 | 7.50 |
 
 Time and instructions sum completed checks. ± gives the 95% confidence interval.
 [Revisions, coverage and counters](scripts/bench/README.md#zen-3-comparison)

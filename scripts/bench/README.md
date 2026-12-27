@@ -1006,8 +1006,16 @@ out of those tested. Arena counts matching verdicts, including expected
 rejections. The header names the Arena build. Other rows name their
 build when it differs. During a refresh, a project keeps its last
 complete set until one revision covers at least the same inputs.
-Other Lean projects combines the two short GRH proofs and Fermat's
-Last Theorem. The latter declined at the 16 GiB managed limit.
+Other Lean projects sums the two short GRH proofs.
+
+[Fermat’s Last Theorem](evidence/zen3-fermat.json) now has its own
+row. In one run, `a848fc8` accepted all 1,044,230 declarations in
+798.49 s. Peak working set was 14.27 GiB and median working set was
+9.15 GiB. Managed capacity peaked just 1,522,574 bytes below the
+16 GiB limit. The earlier [paired checks](evidence/zen3-refresh.csv)
+on `83add0d` and `f052539` both declined for storage on the same
+input. There is no paired time to acceptance. See the [full-file
+investigation](PERFORMANCE-EXPERIMENTS.md#can-an-earlier-repair-use-the-memory-of-later-proofs).
 
 The [metered Arena pairs](evidence/zen3-refresh.csv) use separate
 synthetic PGO builds, fat LTO and the system allocator. Their

@@ -14,7 +14,7 @@ from statistics import mean
 from variation import sample
 from windows import math_cases
 from zen3_pairs import (BENCH, CANDIDATE, CURRENT, FORMAL, FORMAL_REVISION, GIB, PARENT,
-                        check, coverage, load_pairs, project_totals, readmes)
+                        check, coverage, inventory, load_pairs, project_totals, readmes)
 
 ROOT = Path(__file__).resolve().parents[2]
 EVIDENCE = Path("scripts/bench/evidence/zen3.json")
@@ -25,6 +25,7 @@ FORK = math_cases.FORK
 OPENAI = f"[openai/math](https://github.com/openai/math/tree/{math_cases.REVISION}/lean)"
 FORMAL_LINK = f"[{FORMAL}](https://github.com/{FORMAL}/tree/{FORMAL_REVISION})"
 ALPOGE = "AndrewVSutherland/alpoge-anon-claude"
+FERMAT = "anthropics/fermats-last-theorem"
 TASKS = {"arena": "Arena", "ns": "Navier–Stokes", "grh": "GRH"}
 OTHER = "Other Lean projects"
 METRICS = (("seconds", 1, 1), ("instructions", 1e12, 3), ("peak", GIB, 2), ("median", GIB, 2))
@@ -304,6 +305,26 @@ def comparisons_for(data, math):
     return comparisons, note
 
 
+def project_snapshot(data, repo):
+    """A complete project on one build can supply a total without a paired delta."""
+    revision = data["current"]
+    inputs = inventory()[repo]
+    check(re.fullmatch("[0-9a-f]{40}", revision) and revision != FORK, "invalid project revision")
+    check(data["inputs"] == inputs and all(inputs.values()), "expected all pinned project inputs")
+    trials, stops = groups(data, dict.fromkeys(inputs, revision))
+    check(not stops and trials.keys() == {(name, revision) for name in inputs},
+          "incomplete project snapshot")
+    cases = defaultdict(dict)
+    for (name, _), rows in trials.items():
+        for row in rows:
+            check(row["repo"] == repo and row["size"] == data["bytes"][name],
+                  "wrong project or input size")
+            cases[name][row["block"]] = {revision: dict(
+                outcome=row["report"]["outcome"], seconds=row["seconds"],
+                instructions=row["instructions"], peak_bytes=row["peak"])}
+    return {repo: cases}, revision
+
+
 def project_rows(*history):
     """Give the larger suites their own intervals once a complete pass exceeds 30 s."""
     remaining = set().union(*(repo.keys() for repo, _ in history)) - TASKS.keys()
@@ -322,7 +343,8 @@ def project_rows(*history):
         return rev, result, runs
 
     for name, label in (("openai/math", OPENAI), (FORMAL, FORMAL_LINK),
-                        (ALPOGE, f"[Alpoge](https://github.com/{ALPOGE})")):
+                        (ALPOGE, f"[Alpoge](https://github.com/{ALPOGE})"),
+                        (FERMAT, f"[Fermat’s Last Theorem](https://github.com/{FERMAT})")):
         if name in remaining:
             rev, result, runs = complete_pass([name])
             if runs and mean(r["seconds"] for r in runs) > 30:
@@ -482,7 +504,9 @@ def main():
     fresh, base, rev = load_pairs(BENCH / "evidence/zen3-refresh.csv", "83add0d", "f052539")
     # Verify repository and case identities, including prebuilt export hashes.
     coverage(fresh, base, rev)
-    projects = project_rows((groups_by_repo, after), (recent, latest), (fresh, rev))
+    fermat = json.loads((BENCH / "evidence/zen3-fermat.json").read_bytes())
+    projects = project_rows((groups_by_repo, after), (recent, latest), (fresh, rev),
+                            project_snapshot(fermat, FERMAT))
     updated = update(current, overview([*rows[:len(TASKS)], *projects], active))
     updated_report = update(paired, detailed_table(rows, note, math))
     if args.write:

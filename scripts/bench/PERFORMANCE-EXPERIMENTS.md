@@ -2948,6 +2948,22 @@ peak RSS by +0.38 ± 1.24 GiB. These paired 95% Student intervals include
 zero throughout. The reason to keep the change is completing Fermat
 under the existing limit.
 
+**Did the same source pass on Windows?** On Zen 3, [one complete
+run](evidence/zen3-fermat.json) of `a848fc8` accepted the identical input
+with 24 logical CPUs, the Windows system allocator, synthetic PGO,
+fat LTO and the same 16 GiB limit. The checker read 37,764,476,885
+bytes. Its report matched Linux on the verdict, declaration and record
+counts, resource profile and all three assumed axioms. The managed
+peak left **1,522,574 bytes** of headroom. Peak working set was 14.27 GiB.
+
+The run took 798.49 s, 2,800.11 CPU-seconds and 11.868 trillion
+instructions. That is 3.51 active logical CPUs on average. The
+counter totals alone cannot tell us which dependencies limited
+parallelism. Both [earlier Windows images](evidence/zen3-refresh.csv)
+declined for storage after 1,042,834 declarations. Neither included
+the arithmetic or storage changes. This is a single successful run
+with no matched time comparison or confidence interval.
+
 #### Did the Fermat changes affect Arena time?
 
 Compare `75a35e5` (A) with `a848fc8` (B) to include both the arithmetic
