@@ -214,13 +214,17 @@ impl Dag<'_, '_, '_, '_> {
         }
         // An earlier congruence probe ran out of speculative work.
         // Retry only the equation that would otherwise replay the declaration.
-        if self.uncertain && !self.finishing {
-            self.finishing = true;
+        if self.uncertain && self.finishing == 0 {
+            // One last comparison can avoid replaying the declaration.
+            // Give its probes a shared extension equal to the work
+            // already spent. Short probes keep their usual allowance
+            // after this deadline. An outer limit always takes priority.
+            self.finishing = self.k.steps.saturating_mul(2);
             drop(std::mem::take(&mut self.misses));
             drop(std::mem::take(&mut self.projection_prefix));
             self.k.b.release(std::mem::take(&mut self.scratch_bytes))?;
             let r = self.equal(actual, expected, Compared::Types);
-            self.finishing = false;
+            self.finishing = 0;
             if r? {
                 return Ok(());
             }
@@ -908,7 +912,7 @@ fn only_incomplete_search_can_retry_a_missed_type_equation() {
             Err(KErr::Abort)
         ));
         d.k.restore_bounds(saved);
-        assert!(!d.finishing);
+        assert_eq!(d.finishing, 0);
         assert!(d.h.equal_pairs[0].is_empty());
         assert_eq!(d.scratch_bytes, 0);
         assert_eq!(d.k.b.snapshot().live_capacity_bytes, live);
@@ -930,7 +934,7 @@ fn only_incomplete_search_can_retry_a_missed_type_equation() {
             Err(KErr::Unsupported)
         ));
         assert_eq!((d.k.depth, d.next_local), depth);
-        assert!(!d.finishing);
+        assert_eq!(d.finishing, 0);
         drop(std::mem::take(&mut d.misses));
         d.k.b.release(std::mem::take(&mut d.scratch_bytes)).unwrap();
     });

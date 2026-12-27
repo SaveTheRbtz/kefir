@@ -285,12 +285,15 @@ impl<'w> Dag<'_, '_, 'w, '_> {
         // arbitrarily expensive arguments. Bound the entire positive probe,
         // sharing its deadline with every nested comparison.
         let saved = self.k.bounds;
-        let extra = if self.finishing {
-            ARGS_BUDGET * 8
+        let deadline = if self.finishing != 0 {
+            self.k
+                .steps
+                .saturating_add(ARGS_BUDGET * 8)
+                .max(self.finishing)
         } else {
-            ARGS_BUDGET
+            self.k.steps.saturating_add(ARGS_BUDGET)
         };
-        self.k.limit_total(self.k.steps.saturating_add(extra));
+        self.k.limit_total(deadline);
         let result = (|| {
             if let Some((x, y)) = projections
                 && !self.equal(x, y, Compared::Terms)?

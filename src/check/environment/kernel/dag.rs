@@ -427,7 +427,8 @@ struct Dag<'k, 'e, 'w, 'r> {
     // An unfinished congruence can justify one more attempt at the
     // equation that would otherwise restart an entire declaration.
     uncertain: bool,
-    finishing: bool,
+    // Absolute deadline shared by the probes of one mandatory equation.
+    finishing: u64,
 
     misses: Map<(Id, Id), u32>,
     scratch_bytes: u64,
@@ -471,7 +472,7 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
             display: Display::default(),
             projection_prefix: Map::default(),
             uncertain: false,
-            finishing: false,
+            finishing: 0,
 
             misses: Map::default(),
             scratch_bytes: 0,

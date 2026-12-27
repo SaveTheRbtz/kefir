@@ -2472,3 +2472,52 @@ fn canonical_closures_keep_the_inner_slot_and_the_winning_witness() {
     k.b.release(bytes).unwrap();
     drop(k);
 }
+
+#[test]
+fn final_probes_respect_outer_limits_and_other_equations() {
+    let mut case = Example::new();
+    let prop = case.push(Sort(LevelId::ZERO));
+    let endo = case.push(Pi(NameId::ANONYMOUS, prop, prop, Explicit));
+    let binary = case.push(Pi(NameId::ANONYMOUS, prop, endo, Explicit));
+    case.run(|d| {
+        let sort = d.eval(prop, 0, NONE).unwrap();
+        let unary = d.eval(endo, 0, NONE).unwrap();
+        let binary = d.eval(binary, 0, NONE).unwrap();
+        let f = d.fresh(binary).unwrap();
+        let g = d.fresh(unary).unwrap();
+        let p = d.fresh(sort).unwrap();
+        let q = d.fresh(sort).unwrap();
+        // Looking through either chain costs more than a normal final
+        // probe, but less than the work already spent on the declaration.
+        let mut left = p;
+        let mut right = q;
+        for _ in 0..8 * ARGS_BUDGET + 1 {
+            left = d.mk(Node::Ascribed(sort, left)).unwrap();
+            right = d.mk(Node::Ascribed(sort, right)).unwrap();
+        }
+        let [x, y, u, v] = [p, q, left, right].map(|arg| d.apps(g, &[arg]).unwrap());
+        let a = d.apps(f, &[x, y]).unwrap();
+        let b = d.apps(f, &[u, v]).unwrap();
+        let c = d.apps(f, &[x, x]).unwrap();
+        d.k.steps_by(12 * ARGS_BUDGET).unwrap();
+        let saved = d.k.bounds;
+        d.k.limit_total(d.k.steps + 2 * ARGS_BUDGET);
+        assert!(matches!(d.require_type_equal(a, b), Err(KErr::Abort)));
+        assert_eq!(d.finishing, 0);
+        assert_eq!(d.k.depth, 0);
+        d.k.restore_bounds(saved);
+
+        // Neither probe alone is too expensive. Together they cannot fit
+        // this equation's extension. The second leaves it for replay.
+        assert!(matches!(d.require_type_equal(a, b), Err(KErr::Unsupported)));
+        assert_eq!(d.finishing, 0);
+
+        // A fresh attempt can now establish the equation. Neither the
+        // comparison nor the extra work grants the application a type.
+        d.require_type_equal(a, b).unwrap();
+        assert_eq!(d.info(b).ty(), NONE);
+        assert!(matches!(d.require_type_equal(a, c), Err(KErr::Unsupported)));
+        assert_eq!(d.finishing, 0);
+        assert_eq!(d.k.depth, 0);
+    });
+}
