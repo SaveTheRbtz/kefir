@@ -287,17 +287,24 @@ impl Dag<'_, '_, '_, '_> {
                     self.k.levels.profile(),
                     crate::check::rules::RuleProfile::LeanExport320
                 );
-                if renovation {
-                    if rec.rules.is_empty() {
-                        return Ok(None);
-                    }
-                    // Only the ordinary route distinguishes proof majors before
-                    // WHNF. Even a cached constructor can expose a folded proof.
-                    if !rec.data_major {
+                if renovation && rec.rules.is_empty() {
+                    return Ok(None);
+                }
+                let original = self.arg(args, at);
+                let major = if renovation && !rec.data_major {
+                    // Do not inspect any reduction of a potential proof. The
+                    // K rule can determine a fieldless constructor solely from
+                    // the type, including conversion at every family index.
+                    if !rec.k {
                         return no();
                     }
-                }
-                let major = self.recursor_major(self.arg(args, at), rec, renovation)?;
+                    let Some(ctor) = self.typed_major(original, rec)? else {
+                        return no();
+                    };
+                    ctor
+                } else {
+                    self.recursor_major(original, rec, renovation)?
+                };
                 if let Node::Small(a, b) = self.node(major) {
                     let Some((nat, z, s)) = self.k.nat_ctors()? else {
                         return no();
@@ -652,9 +659,34 @@ impl Dag<'_, '_, '_, '_> {
 }
 
 #[cfg(all(test, not(target_family = "wasm")))]
+fn graph_checks_theorem(input: &str) -> bool {
+    crate::check::environment::validation::stream::with_theorem_fixture(
+        input,
+        |env, req, scope, decoder, b| {
+            let (names, source, exprs) = decoder.syntax();
+            let universes = source.original_scope();
+            let mut levels = Levels::worker();
+            levels
+                .advance_original(scope.level_end, source, Some(&universes))
+                .unwrap();
+            assert!(levels.profile() == source.profile());
+            levels.start_graph().unwrap();
+            let mut lane = Lane::default();
+            let mut k = Kernel::new_in(env, names, exprs, &mut levels, b, scope, &mut lane);
+            k.init().unwrap();
+            let checked = crate::check::environment::frozen::ScopedRequest::for_test(
+                req, k.names, k.levels, k.exprs, k.b,
+            );
+            let result = super::run(&mut k, checked, false).unwrap();
+            assert_eq!(k.depth, 0);
+            result
+        },
+    )
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
 #[test]
 fn nat_rec_preserves_function_valued_ih_and_extra_argument() {
-    use crate::check::environment::validation::stream::with_theorem_fixture;
     use crate::{Outcome, Run};
     use std::io::Cursor;
 
@@ -721,24 +753,7 @@ fn nat_rec_preserves_function_valued_ih_and_extra_argument() {
             );
             // The normal entry point can replay a missed declaration.
             // Check the graph cutoff independently of the final verdict.
-            let completed = with_theorem_fixture(&input, |env, req, scope, decoder, b| {
-                let (names, source, exprs) = decoder.syntax();
-                let universes = source.original_scope();
-                let mut levels = Levels::worker();
-                levels
-                    .advance_original(scope.level_end, source, Some(&universes))
-                    .unwrap();
-                levels.start_graph().unwrap();
-                let mut lane = Lane::default();
-                let mut k = Kernel::new_in(env, names, exprs, &mut levels, b, scope, &mut lane);
-                k.init().unwrap();
-                let checked = crate::check::environment::frozen::ScopedRequest::for_test(
-                    req, k.names, k.levels, k.exprs, k.b,
-                );
-                let result = super::run(&mut k, checked, false).unwrap();
-                assert_eq!(k.depth, 0);
-                result
-            });
+            let completed = graph_checks_theorem(&input);
             assert_eq!(
                 completed,
                 expected && major < u64::BITS as u64,
@@ -830,4 +845,61 @@ fn intermediate_cores_are_published_only_after_success() {
         assert_eq!(d.core(wrapper).unwrap(), old);
         assert_eq!(d.cached_delta(old), value);
     })
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+#[test]
+fn k_reduction_requires_convertible_indices_even_for_a_proof_variable() {
+    use crate::{Outcome, Run};
+    use std::io::Cursor;
+
+    let (prefix, _) = include_str!("../../../../../tests/quotient_major.ndjson")
+        .split_once(r#"{"in":6,"#)
+        .unwrap();
+    let prefix = prefix.replace("3.1.0", "3.2.0").replace(
+        r#""isReflexive":false"#,
+        r#""isK":true,"hasEta":false,"hasLargeElim":true,"hasProjections":false,"isImpredicative":false"#,
+    );
+
+    // P, Q : Prop. Try fun p e => p at the following type.
+    // ∀ (p : P) (e : P = Y), @Eq.rec Prop P (fun Z (_ : P = Z) => Prop) P Y e
+    // The major e is a local proof. Only Y = P allows the K step.
+    const SUFFIX: &str = r#"{"in":6,"str":{"pre":0,"str":"P"}}
+{"in":7,"str":{"pre":0,"str":"Q"}}
+{"in":8,"str":{"pre":0,"str":"claim"}}
+{"axiom":{"name":6,"levelParams":[],"type":3,"isUnsafe":false}}
+{"axiom":{"name":7,"levelParams":[],"type":3,"isUnsafe":false}}
+{"il":3,"succ":0}
+{"ie":42,"const":{"name":6,"us":[]}}
+{"ie":43,"const":{"name":7,"us":[]}}
+{"ie":44,"const":{"name":1,"us":[3]}}
+{"ie":45,"app":{"fn":44,"arg":3}}
+{"ie":46,"app":{"fn":45,"arg":42}}
+{"ie":47,"app":{"fn":46,"arg":INDEX}}
+{"ie":48,"app":{"fn":46,"arg":1}}
+{"ie":49,"lam":{"binderInfo":"default","name":0,"type":48,"body":3}}
+{"ie":50,"lam":{"binderInfo":"default","name":0,"type":3,"body":49}}
+{"ie":51,"const":{"name":4,"us":[3,3]}}
+{"ie":52,"app":{"fn":51,"arg":3}}
+{"ie":53,"app":{"fn":52,"arg":42}}
+{"ie":54,"app":{"fn":53,"arg":50}}
+{"ie":55,"app":{"fn":54,"arg":42}}
+{"ie":56,"app":{"fn":55,"arg":INDEX}}
+{"ie":57,"app":{"fn":56,"arg":1}}
+{"ie":58,"forallE":{"binderInfo":"default","name":0,"type":47,"body":57}}
+{"ie":59,"forallE":{"binderInfo":"default","name":0,"type":42,"body":58}}
+{"ie":60,"lam":{"binderInfo":"default","name":0,"type":47,"body":2}}
+{"ie":61,"lam":{"binderInfo":"default","name":0,"type":42,"body":60}}
+{"thm":{"name":8,"levelParams":[],"all":[8],"type":59,"value":61}}
+"#;
+    for (index, expected) in [("42", true), ("43", false)] {
+        let rows = SUFFIX.replace("INDEX", index);
+        let input = format!("{prefix}{rows}");
+        let serial = Run::new(false).check(&mut Cursor::new(&input), &mut Vec::new());
+        // A stuck recursor can make the public checker decline.
+        // A fallback must never turn distinct indices into acceptance.
+        assert_eq!(serial == Outcome::Accept, expected, "public, index {index}");
+        let completed = graph_checks_theorem(&input);
+        assert_eq!(completed, expected, "index {index}");
+    }
 }
