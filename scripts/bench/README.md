@@ -9,17 +9,18 @@ accounting mode records each change in charged work or peak managed capacity.
 
 ## Current Arena suite
 
-The [December 27, 2026 publication at 18:50 UTC](https://github.com/leanprover/lean-kernel-arena/actions/runs/52151763506)
+The [December 27, 2026 publication at 21:58 UTC](https://github.com/leanprover/lean-kernel-arena/actions/runs/52176743319)
 contains **514 exports**. The [pinned reference](evidence/arena-514.json)
 matches the input hashes, upstream Kefir revision, expected reports and
-exit codes published at [17:58](https://github.com/leanprover/lean-kernel-arena/actions/runs/52146691278),
+exit codes published at [18:50](https://github.com/leanprover/lean-kernel-arena/actions/runs/52151763506),
+[17:58](https://github.com/leanprover/lean-kernel-arena/actions/runs/52146691278),
 [16:32](https://github.com/leanprover/lean-kernel-arena/actions/runs/52136716990),
 [13:21](https://github.com/leanprover/lean-kernel-arena/actions/runs/52110159764),
 [08:48](https://github.com/leanprover/lean-kernel-arena/actions/runs/52081737079)
 and [00:57 UTC](https://github.com/leanprover/lean-kernel-arena/actions/runs/52032793062).
 
-The 18:50 UTC reference covers both series for `9be461d`, `c437407` and
-`e11e3d9`, the intermediate build `9168e46` and the direct runs for `7f7c63d`.
+The 18:50 UTC reference covers both series for `a71a382`, `9be461d`,
+`c437407` and `e11e3d9`, the intermediate build `9168e46` and the direct runs for `7f7c63d`.
 The counter runs and trace for `7f7c63d`
 and the direct runs for `33253c9` used 17:58 UTC. The counter runs for
 `0a727ac` and `33253c9` used 16:32 UTC. Earlier Intel comparisons from
@@ -28,7 +29,7 @@ and the direct runs for `33253c9` used 17:58 UTC. The counter runs for
 The [live suite](https://arena.lean-lang.org/) is labeled **In progress**.
 Arena [tags rounds by date](https://github.com/leanprover/lean-kernel-arena/tags).
 The latest closed round is [2026-12](https://arena.lean-lang.org/round/2026-12/).
-The [input headers](evidence/arena-514-fields-exports.csv) specify format 3.2.0
+The [input headers](evidence/arena-514-supports-exports.csv) specify format 3.2.0
 in 505 files and 3.1.0 in nine. Use `meta.format.version` to select
 the checking rules. For example, 36 files from exporters labeled 3.1.0
 actually use format 3.2.0.
@@ -39,36 +40,39 @@ competition permits either verdict.
 
 ### Intel Linux
 
-On an i5-10210U with eight logical CPUs, [`9be461d`](https://github.com/SaveTheRbtz/kefir/commit/9be461d798a1dc1165923260984c4e6c6464eb31)
+On an i5-10210U with eight logical CPUs, [`a71a382`](https://github.com/SaveTheRbtz/kefir/commit/a71a382c44683ac913886339e2cd8910dee0622f)
 matched **514/514** published results on every run under the accounting
 policy below. Both series used the same native O3 binary with synthetic
 PGO, fat LTO and mimalloc.
 
 | Four runs each | Elapsed (s) | User instructions (billions) | Peak RSS (GiB) | Median RSS (GiB) |
 | --- | ---: | ---: | ---: | ---: |
-| [Direct](evidence/arena-514-fields-direct.csv) | **56.83 ± 1.40** | — | — | — |
-| [perf and RSS sampling](evidence/arena-514-fields-runs.csv) | 58.17 ± 0.57 | 727.8971 ± 0.0018 | 4.88 ± 0.50 | 3.21 ± 0.02 |
+| [Direct](evidence/arena-514-supports-direct.csv) | **58.63 ± 1.44** | — | — | — |
+| [perf and RSS sampling](evidence/arena-514-supports-runs.csv) | 60.62 ± 2.06 | 726.3213 ± 0.0011 | 4.99 ± 0.63 | 3.23 ± 0.05 |
 
-[Selecting fields before constructing records](PERFORMANCE-TARGET.md#when-can-the-checker-skip-building-a-record)
-saved **2.2612 ± 0.0024 billion** user instructions against `c437407`.
-Elapsed time changed by −1.09 ± 1.36 s and peak RSS by 0.04 ± 0.48 GiB
-in the paired runs. Both intervals include zero.
-[Per-export counts](evidence/arena-514-fields-exports.csv) include all negative cases.
+[Resolving collisions in the universe lookup](PERFORMANCE-TARGET.md#what-does-a-collision-cost)
+saved **1.5756 ± 0.0022 billion** user instructions against `9be461d`.
+Elapsed time changed by −3.00 ± 5.56 s and peak RSS by 0.08 ± 0.45 GiB
+in the paired runs. [Per-export counts](evidence/arena-514-supports-exports.csv) include
+all negative cases.
 
-The direct runs spent another **18.45 ± 0.43 s** verifying input hashes
+The direct runs spent another **18.54 ± 0.38 s** verifying input hashes
 before the timer started. Verification and checking together took
-**75.28 ± 1.22 s**.
-Each run checked every proof from scratch.
+**77.16 ± 1.65 s**.
+Each run checked every proof from scratch. The four runs averaged
+0.36 ± 0.13 logical CPUs of other activity. All four exceeded the
+[quiet-host limit](PERFORMANCE.md), so wall time here describes a shared host.
 
 Intervals are two-sided 95% Student intervals for fixed binaries on a
 shared host. Direct runs selected workers automatically. Sampled runs
-(arm C in the CSV) used eight workers per checker. The sampler summed
+(arm B in the CSV) used eight workers per checker. The sampler summed
 resident memory across concurrent processes every 100 ms. Peak and
-median summarize that series per run. The [longest sampling gap](evidence/arena-514-fields-sampling.csv)
-was at most 624 ms. Sampling can miss short peaks. Linux and Windows
+median summarize that series per run. The [longest sampling gap](evidence/arena-514-supports-sampling.csv)
+was at most 119 ms. Sampling can miss short peaks. Linux and Windows
 instruction counters differ in scope.
 
-Previous direct runs include [`c437407`](evidence/arena-514-maxima-direct.csv),
+Previous direct runs include [`9be461d`](evidence/arena-514-fields-direct.csv),
+[`c437407`](evidence/arena-514-maxima-direct.csv),
 [`e11e3d9`](evidence/arena-514-data-results-direct.csv),
 [`7f7c63d`](evidence/arena-514-binder-pairs-direct.csv),
 [`33253c9`](evidence/arena-514-typed-arguments-direct.csv),
@@ -104,7 +108,7 @@ load between series. [Median RAM and details](#zen-3-comparison)
 ### Running the checks
 
 To reproduce the suite, check out [Lean Kernel Arena at
-`0f1680bc`](https://github.com/leanprover/lean-kernel-arena/tree/0f1680bcad10a23170495b412e58374c0470fdc4)
+`c062d926`](https://github.com/leanprover/lean-kernel-arena/tree/c062d9265a171b14e0503dbc524d0a7874f70dab)
 next to Kefir. Follow its prerequisites and run `uv run lka.py build-test --cache`
 there. The commands below use `target/arena-514/exports` for the resulting
 NDJSON tree. From the Kefir checkout, run

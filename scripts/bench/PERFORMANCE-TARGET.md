@@ -1,35 +1,131 @@
 # What would get Intel Arena under ten seconds?
 
-On `9be461d`, [514 fresh checks](README.md#current-arena-suite) took
-**56.83 ± 1.40 seconds** without a profiler or memory sampler.
-The checker used 408.41 ± 5.44 CPU-seconds, with other work occupying
-0.23 ± 0.13 logical CPUs on average. At that service cost, perfect use
-of eight CPUs would still take 51.05 ± 0.68 seconds. The ten-second
+On `a71a382`, [514 fresh checks](README.md#current-arena-suite) took
+**58.63 ± 1.44 seconds** without a profiler or memory sampler.
+The checker used 415.38 ± 8.35 CPU-seconds, with other work occupying
+0.36 ± 0.13 logical CPUs on average. At that service cost, perfect use
+of eight CPUs would still take 51.92 ± 1.04 seconds. The ten-second
 target allows 80 CPU-seconds. That requires cutting CPU time by
-80.41 ± 0.26% even with perfect occupancy. These runs averaged 7.19 ± 0.13
+80.74 ± 0.39% even with perfect occupancy. These runs averaged 7.09 ± 0.12
 logical CPUs running the checker.
 
-Mathlib, CSLib and Arena Euler used 532.9292 ± 0.0017 billion
-instructions together, 73.2149 ± 0.0001% of the suite total.
-Mathlib finished last in all [four sampled runs](evidence/arena-514-fields-runs.csv)
-of this build. It ran alone for the final 19.92 ± 1.45 seconds.
-We first observed its workers after 33.08 ± 0.90 seconds. Mathlib had
-already used 26.65 ± 0.40 CPU-seconds by then.
+Mathlib, CSLib and Arena Euler used 531.3960 ± 0.0009 billion
+instructions together, 73.16267 ± 0.00002% of the suite total.
+Mathlib finished last in all [four sampled runs](evidence/arena-514-supports-runs.csv)
+of this build. It ran alone for the final 19.17 ± 1.75 seconds.
+We first observed its workers after 32.15 ± 0.92 seconds. Mathlib had
+already used 26.90 ± 0.73 CPU-seconds by then.
 
-In a [separate Proofiler trace](evidence/arena-514-fields-phases.csv),
-Mathlib’s eight workers ran for 19.86–22.46 CPU-seconds each and spent
-8.85 CPU-seconds ready to run in total. Across all exports the four
-physical cores supplied 102.25–106.33 CPU-seconds each, summing both
+In a [separate Proofiler trace](evidence/arena-514-supports-phases.csv),
+Mathlib’s eight workers ran for 19.85–22.69 CPU-seconds each and spent
+34.84 CPU-seconds ready to run in total. Across all exports the four
+physical cores supplied 102.85–105.18 CPU-seconds each, summing both
 hardware threads. Before Mathlib launched its team, the
-shortfall in runnable checker threads was 23.83–23.85 CPU-seconds.
-Three missing thread exits leave at most 14.28 ms of CPU time unobserved.
+shortfall in runnable checker threads was 24.89–24.91 CPU-seconds.
+Three incomplete thread exits leave at most 27.08 ms of unobserved CPU time.
 
-Before dispatch, Mathlib’s checker spent 26.30 seconds
-running and 6.48 seconds runnable. Of 2,940 cycle
-samples in that interval, 530 landed in `check_here`
-and 733 in `publish_dense_run`. After dispatch, `eval_new`
-accounted for 6,900 of 21,587 Mathlib worker instruction samples
-(32.0%), including inlined code.
+[Splitting the worker timeline](evidence/arena-514-supports-ready.csv) at the end
+of the last other export explains much of the ready time. The eight
+workers overlapped other exports for 9.13 seconds, compared with 2.83 s
+in the [previous trace](evidence/arena-514-fields-phases.csv). Summed
+across workers, 33.68 of 34.84 ready seconds fell in the overlap.
+For 29.71 of those seconds all eight logical CPUs were running Kefir.
+After the overlap, ready time was 1.16 seconds versus 0.98 s previously.
+These two traces illustrate how other exports affect the wait. They
+cannot isolate a scheduling change.
+
+Before dispatch, Mathlib’s checker spent 25.57 seconds
+running and 4.34 seconds runnable. Of 2,867 cycle
+samples in that interval, 501 landed in `check_here`
+and 750 in `publish_dense_run`. After dispatch, `eval_new`
+accounted for 6,929 of 21,528 Mathlib worker instruction samples
+(32.2%), including inlined code.
+
+## What does a collision cost?
+
+A declaration must account for every universe parameter in its type and
+value. Kefir stores this information in two bytes per expression. Sets
+that fit in 15 bits go directly in the summary. A set requiring higher
+bits gets an index into a table of immutable 128-bit masks. When two
+masks mapped to the same slot, the second expression lost its summary.
+Its parents could lose theirs too. The checker then had to walk the syntax.
+
+The [lookup](../../src/syntax/levels/helpers/substitution/scope.rs)
+now tries the other three masks in the same 64-byte group on a collision.
+It compares the full mask and never overwrites a different one. A full
+group still triggers the ordered check. The last group has three usable
+slots because the highest code means unknown.
+
+On [all 514 inputs](evidence/arena-514-supports-exports.csv) the two builds used
+identical managed peaks. Charged work dropped by 43,020,597 units on six
+inputs, including 39,053,789 on Mathlib. It stayed unchanged on the other
+508. The [four paired runs](evidence/arena-514-supports-runs.csv) compared `9be461d`
+(A) with `a71a382` (B), in AB, BA, BA, AB order. We rebuilt and retrained
+[both binaries independently](evidence/arena-514-supports-rebuilds.csv) and repeated
+AB, BA. Each row gives the mean B − A with its own 95% paired Student
+interval. These intervals describe variation between runs of fixed
+binaries. Two builds per revision give limited evidence about training
+variation.
+
+The second build of `a71a382` reproduced the first binary byte for byte.
+On `9be461d`, 2,467 of 2,730,782 bytes in the executable’s `.text`
+section differed between builds. The rebuild receipts include hashes
+of the training files and merged profiles. The original builds did
+not retain the profile hashes.
+
+| Build | Mathlib (billion instructions) | All 514 (billion instructions) | CPU (s) | Elapsed (s) | Peak RSS (GiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| First | −1.4344 ± 0.0017 | −1.5756 ± 0.0022 | −4.32 ± 10.75 | −3.00 ± 5.56 | 0.08 ± 0.45 |
+| Retrained | −1.4335 ± 0.0023 | −1.5750 ± 0.0026 | 3.61 ± 55.97 | 0.57 ± 2.27 | 0.09 ± 0.13 |
+
+Giving each build pair equal weight changes the suite total by
+−1.5753 ± 0.0035 billion instructions and elapsed time by
+−1.22 ± 22.69 s. These 95% intervals use two independent
+training pairs as the units of observation. Both series ran on a
+shared host. Neither is a controlled idle measurement.
+
+## Where does the evaluator repeat work?
+
+[Two diagnostic builds](evidence/arena-514-supports-counts.csv) counted context
+misses for application expressions. Consider open original syntax without
+an exact single-variable mask, including rows with only a range. On CSLib,
+9,815,596 of 19,655,801 misses returned a graph value that already existed.
+On Std it was 2,792,081 of 5,688,111. A miss includes a probe that the
+secondary directory satisfied.
+
+For each result we recorded the preceding completed miss that returned
+that value in that graph. On CSLib, 6,361,780 repeats changed the source
+row and binding mask while keeping the same universe key. Only 112,972
+repeated the entire key. Identical results alone cannot authorize reuse.
+The measurements include every successful miss and count nested work
+separately. The counters agreed across builds and reproduced the original
+work charges. The second build added 192 managed bytes for vector headers.
+The auxiliary history is outside the budget, so these runs supply no
+estimate of production memory use.
+
+[bee-lean](https://github.com/ma4ypic4y/bee-lean/blob/f3e7ba68015e963e8763ff8588c1ba03f7034f42/src/alike.rs#L1-L28)
+uses a structural match together with a mapping that preserves variable
+types and local definitions. The corresponding question for Kefir is
+whether a cheaper check can preserve just one completed judgment under
+such a mapping. A reused result still has to satisfy the new expectation.
+Searching for a uniform shift of the variables at each eligible source
+miss changed Std instructions by 6.3945 ± 0.0020%.
+
+[Native O2 trials](evidence/arena-514-supports-screens.csv) used two reversed pairs
+per comparison. Against the unchanged evaluator, checking terminal
+applications directly added 1.6302 ± 0.0001% instructions on Std.
+Delaying unused operands saved 59.02 MiB of managed capacity but added
+6.5896 ± 0.0011% instructions. Keeping immutable argument spans let
+the direct checker reuse compiled signatures. With eager operands this
+saved 0.3907 ± 0.0011% relative to the direct checker alone. It still
+used 1.2330 ± 0.0008% more instructions than the original evaluator.
+
+A separate shortcut reused one more domain after a verified argument
+prefix when the replacement had the exact same verified intrinsic type.
+It changed Std instructions by −0.0630 ± 0.0002%. Testing that
+condition and discarding the answer cost 0.1309 ± 0.0014%.
+The universe table change gave −0.1366 ± 0.0013% on Std and
+−0.0579 ± 0.0006% on CSLib before the release trials.
 
 ## When can the checker skip building a record?
 

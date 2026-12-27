@@ -172,6 +172,101 @@ class Published(unittest.TestCase):
         self.assertEqual(classified["B"], maxima["A"])
         fields = self.assert_arena_runs("fields", arms="ABC", direct=True)
         self.assertEqual(maxima["C"], fields["A"])
+        supports = self.assert_arena_runs("supports", direct=True)
+        self.assertEqual(fields["C"], supports["A"])
+
+    def assert_support_rebuilds(self, read, runs, images, cases):
+        rebuilds = read("rebuilds")
+        self.assertEqual([(r["pair"], r["arm"]) for r in rebuilds],
+                         [("1", "A"), ("1", "B"), ("2", "B"), ("2", "A")])
+        for arm in "AB":
+            sources = {r["build_inputs_sha256"] for r in runs + rebuilds if r["arm"] == arm}
+            self.assertEqual(len(sources), 1)
+            self.assertEqual(len({r["binary_sha256"] for r in rebuilds if r["arm"] == arm}), 1)
+        for key in ("training_sha256", "invalid_sha256"):
+            self.assertEqual(len({r[key] for r in rebuilds}), 1)
+        for r in rebuilds:
+            for key in ("training_sha256", "invalid_sha256", "merged_sha256"):
+                self.assertRegex(r[key], r"^[a-f0-9]{64}$")
+            self.assertEqual(int(r["matched"]), len(cases))
+            self.assertGreaterEqual(float(r["min_coverage_pct"]), 95)
+            same = r["binary_sha256"] == images[r["arm"]]
+            self.assertEqual(same, r["arm"] == "B")
+            self.assertEqual(int(r["changed_text_bytes"]) == 0,
+                             r["initial_text_sha256"] == r["rebuilt_text_sha256"])
+            self.assertEqual(int(r["changed_text_bytes"]) == 0, same)
+            for name in ("mathlib", "cslib"):
+                for k in ("work", "managed_bytes"):
+                    key = "work_" if k == "work" else "managed_"
+                    self.assertEqual(r[name + "_" + k], cases[name][key + r["arm"]])
+            total = int(r["mathlib_user_ins"]) + int(r["cslib_user_ins"]) + int(r["other_user_ins"])
+            self.assertEqual(total, int(r["user_ins"]))
+
+    def assert_worker_overlap(self, read):
+        with (arena.PINNED_RESULTS.parent / "arena-514-fields-phases.csv").open(newline="") as f:
+            prior, = csv.DictReader(f)
+        current, = read("phases")
+        ready = read("ready")
+        self.assertCountEqual([(r["run_id"], r["phase"]) for r in ready],
+                              [(p["run_id"], phase) for p in (prior, current) for phase in ("overlap", "tail")])
+        for p in (prior, current):
+            rows = [r for r in ready if r["run_id"] == p["run_id"]]
+            seconds = sum(float(p[f"worker_{i}_ready_s"]) for i in range(8))
+            self.assertAlmostEqual(sum(float(r["ready_s"]) for r in rows), seconds, places=5)
+            self.assertAlmostEqual(sum(float(r["cpu_s"]) for r in rows), float(p["team_cpu_s"]), places=5)
+            for r in rows:
+                total = sum(float(r[k]) for k in ("full_s", "uncertain_s", "partial_s"))
+                self.assertAlmostEqual(float(r["ready_s"]), total, places=5)
+                self.assertLessEqual(float(r["team_present_s"]), 8 * float(r["elapsed_s"]) + 0.00001)
+                if r["phase"] == "tail":
+                    self.assertEqual(float(r["other_s"]), 0)
+
+    def assert_support_controls(self, read, images, cases):
+        trials = read("screens")
+        arms = {
+            "spine": ("standard", "right-to-left"),
+            "shift": ("standard", "witness"),
+            "source": ("standard", "eager", "demand"),
+            "continued": ("standard", "eager", "signatures"),
+            "prefix": ("standard", "extend"),
+            "defer": ("standard", "cold"),
+            "probe": ("standard", "probe"),
+            "first": ("standard", "first"),
+            "pair": ("standard", "program"),
+            "groups": ("standard", "neighbors"),
+            "children": ("neighbors", "prune"),
+            "universe": ("standard", "ordered"),
+        }
+        self.assertCountEqual(
+            [(r["experiment"], r["name"], r["arm"], r["pair"]) for r in trials],
+            [(exp, name, arm, pair) for exp, variants in arms.items()
+             for name in (("std", "cslib") if exp in ("groups", "universe") else ("std",))
+             for arm in variants for pair in ("1", "2")])
+        binaries = {}
+        for r in trials:
+            self.assertEqual(r["build"], "O2")
+            self.assertGreaterEqual(float(r["min_coverage_pct"]), 95)
+            binary = r["binary_sha256"]
+            self.assertNotIn(binary, images.values())
+            self.assertEqual(binaries.setdefault(r["arm"], binary), binary)
+            if r["arm"] == "standard":
+                self.assertEqual(r["work"], cases[r["name"]]["work_A"])
+                self.assertEqual(r["managed_bytes"], cases[r["name"]]["managed_A"])
+        counts = read("counts")
+        self.assertCountEqual(
+            [(r["name"], r["origin"], r["mask"]) for r in counts],
+            [(name, origin, mask) for name in ("std", "cslib")
+             for origin in ("source", "template") for mask in ("closed", "one", "other_open")])
+        for r in counts:
+            self.assertEqual(r["work"], cases[r["name"]]["work_A"])
+            self.assertEqual(r["count_managed_bytes"], cases[r["name"]]["managed_A"])
+            self.assertEqual(int(r["witness_managed_bytes"]), int(r["count_managed_bytes"]) + 192)
+            self.assertNotEqual(r["count_binary"], r["witness_binary"])
+            older = int(r["older"]) + int(r["protected_older"])
+            self.assertEqual(older, sum(int(r[k]) for k in r
+                                       if k.startswith("changed_") or k in ("same_key", "no_predecessor")))
+            self.assertLessEqual(int(r["no_alloc"]), older)
+            self.assertLessEqual(int(r["constant_head"]), int(r["built_short"]))
 
     def assert_field_selection(self, read, images, cases):
         # Only the baseline of the direct-map experiment is an image in
@@ -394,8 +489,9 @@ class Published(unittest.TestCase):
                 self.assertLessEqual(int(row["discarded"]), int(row["binders"]))
                 self.assertLessEqual(int(row["binders"]) + int(row["surplus"]), int(row["operands"]))
                 self.assertLessEqual(int(row["omitted"]) + int(row["forwarded"]), int(row["branches"]))
-        elif experiment == "fields":
-            with (arena.PINNED_RESULTS.parent / "arena-514-maxima-exports.csv").open(newline="") as f:
+        elif experiment in ("fields", "supports"):
+            previous = "maxima" if experiment == "fields" else "fields"
+            with (arena.PINNED_RESULTS.parent / f"arena-514-{previous}-exports.csv").open(newline="") as f:
                 for old in csv.DictReader(f):
                     current = by_name[old["name"]]
                     for k in ("format_version", "exporter_version"):
@@ -469,6 +565,13 @@ class Published(unittest.TestCase):
         self.assertEqual(len(stress), 54)
         if experiment == "fields":
             self.assert_field_selection(read, images, by_name)
+        if experiment == "supports":
+            self.assert_support_rebuilds(read, runs, images, by_name)
+            self.assert_worker_overlap(read)
+            self.assert_support_controls(read, images, by_name)
+            for r in exports:
+                self.assertEqual(r["managed_A"], r["managed_B"])
+                self.assertLessEqual(int(r["work_B"]), int(r["work_A"]))
         if experiment == "maxima":
             self.assert_maxima_controls(read("controls"), images)
             screens = read("screens")
@@ -509,7 +612,7 @@ class Published(unittest.TestCase):
                 magma = by_name["perf/magma-list-pair-n21"]
                 self.assertEqual(magma[trial["arm"] + trial["pair"]], row["magma_user_ins"])
         if experiment in ("natural-descent", "graph-appends", "equation-retry", "binding-filter",
-                          "dense-reader", "typed-arguments", "binder-pairs", "data-results", "maxima", "fields"):
+                          "dense-reader", "typed-arguments", "binder-pairs", "data-results", "maxima", "fields", "supports"):
             samples = read("sampling")
             current = [r for r in runs if r["arm"] == arms[-1]]
             for row, run in zip(samples, current, strict=True):
@@ -557,7 +660,7 @@ class Published(unittest.TestCase):
                     self.assertEqual(rebuilds[0][key], rebuilds[1][key])
         worker_trace = experiment in ("proof-majors", "natural-window", "natural-descent",
                                       "graph-appends", "equation-retry", "binding-filter",
-                                      "dense-reader", "typed-arguments", "binder-pairs", "data-results", "maxima", "fields")
+                                      "dense-reader", "typed-arguments", "binder-pairs", "data-results", "maxima", "fields", "supports")
         if worker_trace or experiment == "quotient-sequences":
             traces = read("phases")
             expected = ["A", "C"] if experiment == "quotient-sequences" else [arms[-1]]
@@ -573,7 +676,7 @@ class Published(unittest.TestCase):
                 self.assertLess(float(row["team_start_s"]), float(row["team_end_s"]))
                 self.assertLessEqual(float(row["team_end_s"]), float(row["elapsed_s"]))
                 if experiment in ("binding-filter", "dense-reader", "typed-arguments",
-                                  "binder-pairs", "data-results", "maxima", "fields"):
+                                  "binder-pairs", "data-results", "maxima", "fields", "supports"):
                     service = sum(float(row[f"before_{kind}_s"]) for kind in ("run", "ready", "other"))
                     self.assertLessEqual(service, float(row["team_start_s"]))
                     checker = int(row["before_check_here_samples"])
