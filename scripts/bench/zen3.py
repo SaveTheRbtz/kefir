@@ -479,7 +479,7 @@ def main():
     recent, parent, latest = load_pairs(BENCH / "evidence/graph-wrapper-zen.csv", CANDIDATE, "8b77ab3")
     check(parent == after, "mismatched Zen 3 comparison revisions")
     active = revisions(data)["arena"]
-    fresh, base, rev = load_pairs(BENCH / "evidence/zen3-refresh.csv", "83add0d", "da559f2")
+    fresh, base, rev = load_pairs(BENCH / "evidence/zen3-refresh.csv", "83add0d", "f052539")
     # Verify repository and case identities, including prebuilt export hashes.
     coverage(fresh, base, rev)
     projects = project_rows((groups_by_repo, after), (recent, latest), (fresh, rev))

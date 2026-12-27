@@ -967,7 +967,7 @@ Ryzen 9 5900X · Windows · PGO + fat LTO · Percent change from `1f97d53` in pa
 
 | Workload | Wall time (s) | Instructions (T) | Peak RAM (GiB) | Median RAM (GiB) |
 | --- | ---: | ---: | ---: | ---: |
-| Arena | **22.7** (−93%) | 0.974 (−74%) | 8.51 (+230%) | 3.31 (+125%) |
+| Arena | **22.3** (−93%) | 0.960 (−74%) | 8.09 (+214%) | 3.39 (+130%) |
 | Navier–Stokes | **20.9** (−94%) | 0.620 (−72%) | 8.56 (+254%) | 2.49 (+88%) |
 | GRH | **1,869.4** | 27.827 | 60.66 | 21.13 |
 | [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) | **527.9** (−85%) | 0.074 (−49%) | 2.41 (+617%) | 0.42 (+233%) |
@@ -979,7 +979,7 @@ Both builds tested 186 of 456 OpenAI exports. For the 179 both accepted, time is
 
 | Workload | Build | Result | Runs | Wall time (s) | Instructions (T) | Peak RAM (GiB) | Median RAM (GiB) |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| Arena | `da559f2` | 278/278 | 4 | 22.7 ± 0.1 | 0.974 ± <0.001 | 8.51 ± 0.13 | 3.31 ± 0.06 |
+| Arena | `f052539` | 278/278 | 4 | 22.3 ± 0.1 | 0.960 ± 0.001 | 8.09 ± 0.18 | 3.39 ± 0.06 |
 | Navier–Stokes | `83add0d` | accept | 4 | 20.9 ± 0.3 | 0.620 ± <0.001 | 8.56 ± 0.05 | 2.49 ± 0.01 |
 | GRH | `17db52a` | accept | 1 | 1,869.4 | 27.827 | 60.66 | 21.13 |
 | [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) | `0d6f6db` | 179/186 accepted by both | 1 | 527.9 | 0.074 | 2.41 | 0.42 |

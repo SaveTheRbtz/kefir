@@ -33,7 +33,7 @@ class ZenPairs(unittest.TestCase):
 
     def test_arena_counters_cover_both_revisions_of_each_pass(self):
         folder = CURRENT.parent
-        groups, a, b = load_pairs(folder / "zen3-refresh.csv", "83add0d", "da559f2")
+        groups, a, b = load_pairs(folder / "zen3-refresh.csv", "83add0d", "f052539")
         with (folder / "zen3-arena-members.csv").open(newline="") as fp:
             rows = list(csv.DictReader(fp))
         self.assertEqual(len(rows), 278)
