@@ -557,8 +557,11 @@ impl Expression<'_> {
     /// retain their existing conservative treatment. An exact short mask
     /// cannot have passed through an out-of-range child.
     pub(crate) fn plain_binding_mask(self) -> Option<u32> {
-        (self.stored.stored_depth() < RANGE_ONLY_DEPTH && self.flags() & (FREE | META) == 0)
-            .then_some(self.stored.loose)
+        // Place the depth in the low bits and the disqualifying flags
+        // above it. Either flag takes the word past the mask threshold.
+        const FILTER: u32 = DEPTH_MASK | ((FREE | META) << FLAGS_SHIFT).rotate_right(DEPTH_SHIFT);
+        let key = self.stored.header.rotate_right(DEPTH_SHIFT) & FILTER;
+        (key < RANGE_ONLY_DEPTH).then_some(self.stored.loose)
     }
     /// True when one word can cover all loose variables of plain syntax.
     pub(crate) fn fits_binding_word(self) -> bool {
