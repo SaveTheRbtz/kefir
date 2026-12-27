@@ -7,6 +7,8 @@ in three proofs. [Releasing unused input](#can-an-earlier-repair-use-the-memory-
 let the optimized checker finish the full Fermat file in one pass under
 16 GiB. The [comparisons](#which-decisions-change-on-real-proofs)
 explain why the general scheduling rules stayed the same.
+[Direct Arena measurements](#did-the-fermat-changes-affect-arena-time)
+show no resolved time change.
 
 **All 40 directions now have measurements for at least one implementation.**
 We kept three changes from the initial review. The [full-suite comparisons](PERFORMANCE-TARGET.md)
@@ -2945,6 +2947,49 @@ User instructions went from 815.44316 to 815.44348 billion
 peak RSS by +0.38 ± 1.24 GiB. These paired 95% Student intervals include
 zero throughout. The reason to keep the change is completing Fermat
 under the existing limit.
+
+#### Did the Fermat changes affect Arena time?
+
+Compare `75a35e5` (A) with `a848fc8` (B) to include both the arithmetic
+and the storage change. Each of [36 fresh runs](evidence/fermat458-runs.csv)
+checked all 278 exports directly on eight Intel logical CPUs. No profiler,
+counter wrapper, trace or memory sampler ran during these checks. All
+10,008 results matched their expected verdicts and their own revision's
+charges from the metered runs. Mathlib finished last every time.
+
+| Host load | A (s) | B (s) | Paired elapsed change (s) | Paired CPU change (CPU-s) |
+|---|---:|---:|---:|---:|
+| Ambient | 65.35 ± 6.59 | 63.41 ± 0.53 | −1.94 ± 6.92 | −3.49 ± 21.16 |
+| Quiet | 62.69 ± 1.58 | 62.83 ± 3.80 | +0.14 ± 4.31 | −1.31 ± 29.00 |
+| One CPU competitor | 69.76 ± 4.21 | 68.88 ± 3.45 | −0.89 ± 6.29 | −5.43 ± 40.34 |
+
+Each row describes four execution pairs on identical executable hashes
+per revision. Intervals are 95% Student half-widths. The ambient series
+used AB, BA, AB, BA. Keep the busy first baseline run, which averaged
+0.63 unrelated CPUs. For the two controlled populations we used the
+[load checks](acceptance.py) before and during each run. One preflight
+was busy. Three batches of four runs exceeded 0.20 unrelated CPUs.
+The [preflight records](evidence/fermat460-preflight.csv) identify these
+excluded batches and their repeats, suffixed `r`. Each repeat used the
+same binaries, pair order and thresholds after a 15-second pause.
+
+**How much does retraining change this conclusion?** We built both
+revisions twice from scratch, reversing build and population order. The
+[four synthetic profiles](evidence/fermat460-builds.csv) were distinct.
+Each build reproduced its revision's original native O3, fat LTO binary.
+Average the two reversed pairs per build and compare the two build
+pairs. The elapsed changes become +0.14 ± 22.33 s when quiet and
+−0.89 ± 23.95 s with the competitor. This estimate has one degree of
+freedom. Neither analysis resolves a speedup. The repetitions give
+no information about different machine code.
+
+One quiet run of B finished in 59.38 s. The four averaged 466.05 ± 24.92
+CPU-seconds, using 7.42 ± 0.05 of eight logical CPUs. At that service
+cost even perfect occupancy would take 58.26 ± 3.12 s. Ten seconds
+allows 80 CPU-seconds. None of the Arena workers needed the recovery
+path in the [first-wave observations](evidence/reservations423-workers.csv).
+Reducing ordinary checking work on the large libraries remains the
+priority for Arena.
 
 #### How many workers can use one cut?
 
