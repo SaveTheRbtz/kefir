@@ -161,6 +161,8 @@ class Published(unittest.TestCase):
         self.assertEqual(masks["B"], dense["A"])
         demand = self.assert_arena_runs("typed-arguments", direct=True)
         self.assertEqual(dense["B"], demand["A"])
+        pairs = self.assert_arena_runs("binder-pairs", direct=True)
+        self.assertEqual(demand["B"], pairs["A"])
 
     def assert_dense_reader_scaling(self, rows, images):
         expected = {(chain, size, block, arm)
@@ -341,6 +343,11 @@ class Published(unittest.TestCase):
                 self.assertEqual(int(row["attempts"]), int(row["completed"]) + int(row["replays"]))
                 self.assertEqual(row["managed_bytes"], item["managed_" + row["arm"]])
                 self.assertEqual(row["work"], item["work_" + row["arm"]])
+                if experiment == "binder-pairs":
+                    parts = ("applications", "lambdas", "pis", "synthetic_types", "other")
+                    self.assertEqual(sum(int(row[k]) for k in parts), int(row["rows"]))
+                    self.assertLessEqual(int(row["pairs"]), int(row["lambda_checks"]))
+                    self.assertEqual(int(row["pairs"]) > 0, row["arm"] == "B")
                 if experiment.startswith("natural-"):
                     self.assertLessEqual(int(row["large_nat_stop"]), int(row["replays"]))
                     large = int(row["large_attempts"])
@@ -374,6 +381,22 @@ class Published(unittest.TestCase):
         self.assertEqual(len(stress), 54)
         if experiment.startswith("natural-"):
             self.assert_natural_controls(experiment, read, by_name, images, runs)
+        if experiment == "binder-pairs":
+            controls = read("controls")
+            self.assert_control_pairs(controls, by_name, images, "pairs", ("std", "cslib"), "pair")
+            for study, variants in (("direct", ("recursive",)),
+                                    ("lookup", ("variables", "singleton", "all")),
+                                    ("binders", ("binders",))):
+                panel = [r for r in controls if r["experiment"] == study]
+                self.assertCountEqual([(r["name"], r["arm"], r["pair"]) for r in panel],
+                                      [(name, arm, pair) for name in ("std", "cslib")
+                                       for arm in ("baseline", *variants) for pair in ("1", "2")])
+                for row in panel:
+                    self.assertGreaterEqual(float(row["min_coverage_pct"]), 95)
+                    if row["arm"] == "baseline":
+                        item = by_name[row["name"]]
+                        self.assertEqual(row["work"], item["work_A"])
+                        self.assertEqual(row["managed_bytes"], item["managed_A"])
         if experiment == "dense-reader":
             self.assert_dense_reader_scaling(read("scaling"), images)
             peaks = read("peaks")
@@ -386,7 +409,7 @@ class Published(unittest.TestCase):
                 magma = by_name["perf/magma-list-pair-n21"]
                 self.assertEqual(magma[trial["arm"] + trial["pair"]], row["magma_user_ins"])
         if experiment in ("natural-descent", "graph-appends", "equation-retry", "binding-filter",
-                          "dense-reader", "typed-arguments"):
+                          "dense-reader", "typed-arguments", "binder-pairs"):
             samples = read("sampling")
             current = [r for r in runs if r["arm"] == "B"]
             for row, run in zip(samples, current, strict=True):
@@ -434,7 +457,7 @@ class Published(unittest.TestCase):
                     self.assertEqual(rebuilds[0][key], rebuilds[1][key])
         worker_trace = experiment in ("proof-majors", "natural-window", "natural-descent",
                                       "graph-appends", "equation-retry", "binding-filter",
-                                      "dense-reader", "typed-arguments")
+                                      "dense-reader", "typed-arguments", "binder-pairs")
         if worker_trace or experiment == "quotient-sequences":
             traces = read("phases")
             expected = ["A", "C"] if experiment == "quotient-sequences" else ["B"]
@@ -449,7 +472,7 @@ class Published(unittest.TestCase):
                 self.assertEqual(int(row["matched"]), len(cases))
                 self.assertLess(float(row["team_start_s"]), float(row["team_end_s"]))
                 self.assertLessEqual(float(row["team_end_s"]), float(row["elapsed_s"]))
-                if experiment in ("binding-filter", "dense-reader", "typed-arguments"):
+                if experiment in ("binding-filter", "dense-reader", "typed-arguments", "binder-pairs"):
                     service = sum(float(row[f"before_{kind}_s"]) for kind in ("run", "ready", "other"))
                     self.assertLessEqual(service, float(row["team_start_s"]))
                     checker = int(row["before_check_here_samples"])

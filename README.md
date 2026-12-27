@@ -29,9 +29,9 @@ Time and instructions sum completed checks. ± gives the 95% confidence interval
 [Revisions, coverage and counters](scripts/bench/README.md#zen-3-comparison)
 <!-- zen3:end -->
 
-On [Intel Linux](scripts/bench/README.md#current-arena-suite), `33253c9`
-matched all 514 Arena results in **59.49 ± 2.42 s** over four fresh runs.
-Four separate counter runs averaged **751.889 ± 0.002 billion instructions**.
+On [Intel Linux](scripts/bench/README.md#current-arena-suite), `7f7c63d`
+matched all 514 Arena results in **58.35 ± 1.32 s** over four fresh runs.
+Four separate counter runs averaged **748.3722 ± 0.0003 billion instructions**.
 The [public leaderboard](https://arena.lean-lang.org/) measures upstream
 Kefir on Arena’s own runners.
 

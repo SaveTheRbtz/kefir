@@ -1,32 +1,96 @@
 # What would get Intel Arena under ten seconds?
 
-On `33253c9`, [514 fresh checks](README.md#current-arena-suite) took
-**59.49 ± 2.42 seconds** with no profiler or memory sampler.
-The checker used 425.18 ± 14.04 CPU-seconds, with other work occupying
-0.18 ± 0.09 logical CPUs on average. At that service cost, perfect use
-of eight CPUs would still take 53.15 ± 1.75 seconds. The ten-second
+On `7f7c63d`, [514 fresh checks](README.md#current-arena-suite) took
+**58.35 ± 1.32 seconds** without a profiler or memory sampler.
+The checker used 418.09 ± 8.89 CPU-seconds, with other work occupying
+0.19 ± 0.08 logical CPUs on average. At that service cost, perfect use
+of eight CPUs would still take 52.26 ± 1.11 seconds. The ten-second
 target allows 80 CPU-seconds.
 
-Mathlib finished last in all [four sampled runs](evidence/arena-514-typed-arguments-runs.csv)
-of this build. It ran alone for the final 20.30 ± 0.46 seconds.
-We first observed its workers after 34.03 ± 1.69 seconds. Mathlib had
-already used 28.02 ± 1.32 CPU-seconds by then.
+Mathlib finished last in all [four sampled runs](evidence/arena-514-binder-pairs-runs.csv)
+of this build. It ran alone for the final 20.20 ± 1.44 seconds.
+We first observed its workers after 32.98 ± 1.98 seconds. Mathlib had
+already used 27.53 ± 0.62 CPU-seconds by then.
 
-In a [separate Proofiler trace](evidence/arena-514-typed-arguments-phases.csv),
-Mathlib's eight workers ran for 20.62–23.98 CPU-seconds each. They spent
-26.89 CPU-seconds in total ready to run. Across all exports the four
-physical cores supplied 104.03–109.77 CPU-seconds each, summing both
+In a [separate Proofiler trace](evidence/arena-514-binder-pairs-phases.csv),
+Mathlib’s eight workers ran for 20.35–23.53 CPU-seconds each and spent
+26.38 CPU-seconds ready to run in total. Across all exports the four
+physical cores supplied 101.94–110.50 CPU-seconds each, summing both
 hardware threads. Before Mathlib launched its team, a shortage of
-runnable checker threads left 25.19 CPU-seconds unused. Both bounds
-on thread exit times give the same estimate in this trace.
+runnable checker threads left 25.49 CPU-seconds unused.
 
-Before dispatch, the Mathlib checker spent 25.23 seconds running
-and 6.14 seconds runnable. Of 2,924 cycle samples in that
-interval, 566 landed in `check_here` and 741 in the newly separate
-`publish_dense_run`. Compare the sum
-when looking back at builds that inlined this loop.
-The evaluator's `eval_new` accounted for 7,025 of 22,643 Mathlib worker
-instruction samples (31.0%), including inlined code.
+Before dispatch, Mathlib’s checker spent 26.75 seconds
+running and 6.26 seconds runnable. Of 2,999 cycle
+samples in that interval, 566 landed in `check_here`
+and 777 in `publish_dense_run`. After dispatch, `eval_new`
+accounted for 7,017 of 22,630 Mathlib worker instruction samples
+(31.0%), including inlined code.
+
+## Checking nested binders in pairs
+
+When a lambda body starts with a second lambda, its expected type
+often exposes a matching pair of Pi binders. [The checker](../../src/check/environment/kernel/dag/typing.rs)
+can then skip constructing the inner lambda and Pi nodes. It checks
+the inner domain against the expected one, opens both bodies with
+the same fresh variable and checks the result. Returning to ordinary
+checking after each pair lets later uses reuse that result.
+
+An earlier experiment remembered only the most recent tail. Alternating
+between two shared tails at size 128 added 1,088,829 charged work units
+over the baseline with that policy, compared with 568 when checking
+in pairs. The [scaling test](../../src/check/environment/kernel/dag/typing.rs)
+exercises this pattern at sizes 32 and 128.
+
+Across [all 514 inputs](evidence/arena-514-binder-pairs-exports.csv), the change from
+`33253c9` to `7f7c63d` saved 0.4678 ± 0.0002% of instructions. Elapsed time
+changed by −0.56 ± 1.02 seconds and sampled peak RSS by −0.31 ± 0.43 GiB.
+The changes use four pairs in AB, BA, BA, AB order and 95% Student
+intervals on these fixed PGO builds. They exclude training variation.
+All nine library exports used fewer instructions. The largest increase
+was 24,000 ± 1,000 instructions on `perf/app-lam`. The 54 stress cases
+together saved 19.50 ± 0.05 million instructions. Managed capacity rose
+by 6.83 MiB for Mathlib and 16.64 MiB for con-leche, even as both checks
+used less work. Managed capacity counts reservations. The sampler measures
+resident pages across all active checkers.
+
+| Export | Inner binders checked directly | Graph rows avoided | Worker retries | Change in instructions (billions) |
+| --- | ---: | ---: | ---: | ---: |
+| std | 133,345 | 161,564 | 629 → 629 | −0.1692 ± 0.0001 |
+| cslib | 387,410 | 595,196 | 664 → 664 | −0.5848 ± 0.0005 |
+| mathlib | 711,309 | 1,110,471 | 1,280 → 1,280 | −1.2182 ± 0.0020 |
+
+[Diagnostic builds](evidence/arena-514-binder-pairs-replays.csv) count new graph rows
+and worker attempts, including work later discarded. Each reproduced
+the work charge and managed peak of its corresponding optimized build.
+The instruction counts come from the uninstrumented binaries.
+
+<details>
+<summary>Can signature evaluation borrow arguments instead?</summary>
+
+We tested [Lojok’s approach](https://github.com/pmatos/lojok/blob/664346b4ba8a0b5aa0d5a47a321fce2bfff67faa/docs/m7-instructions.md#L66-L119)
+on the uncompiled part of a dependent function type. An application
+already owns an immutable list of arguments. While checking its type,
+only the checked prefix may serve as an environment. We visited up
+to 32 open terms directly before returning to ordinary evaluation.
+
+| Native O2 trial | Std instructions | CSLib instructions |
+| --- | ---: | ---: |
+| Borrow variables alone | 0.19528 ± 0.00076% | 0.30301 ± 0.00004% |
+| Recurse into applications and binders | 1.98771 ± 0.00657% | 2.60039 ± 0.00212% |
+| Reuse single captures | 1.52857 ± 0.00280% | 2.07456 ± 0.00048% |
+| Check every capture on applications | 0.64270 ± 0.00243% | 0.67226 ± 0.00120% |
+| Also cache binders and fold the call key in one pass | 0.24101 ± 0.00111% | 0.14584 ± 0.00091% |
+
+[Two pairs per trial and input](evidence/arena-514-binder-pairs-controls.csv)
+compare each variant with the same source baseline in reverse orders.
+Intervals cover execution variation at 95% confidence. The full lookup
+compared every selected value against an earlier argument span under
+the same expression and universe instance. A mutation comparing only
+the nearest value failed when two calls differed in an older binding.
+All five variants increased instructions on both inputs.
+We kept the ordinary signature evaluator.
+
+</details>
 
 ## Which costs disappeared on the December 27 suite?
 

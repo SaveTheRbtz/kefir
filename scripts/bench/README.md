@@ -9,16 +9,18 @@ accounting mode records each change in charged work or peak managed capacity.
 
 ## Current Arena suite
 
-The [December 27, 2026 publication at 17:58 UTC](https://github.com/leanprover/lean-kernel-arena/actions/runs/52146691278)
+The [December 27, 2026 publication at 18:50 UTC](https://github.com/leanprover/lean-kernel-arena/actions/runs/52151763506)
 contains **514 exports**. The [pinned reference](evidence/arena-514.json)
 matches the input hashes, upstream Kefir revision, expected reports and
-exit codes published at [16:32](https://github.com/leanprover/lean-kernel-arena/actions/runs/52136716990),
+exit codes published at [17:58](https://github.com/leanprover/lean-kernel-arena/actions/runs/52146691278),
+[16:32](https://github.com/leanprover/lean-kernel-arena/actions/runs/52136716990),
 [13:21](https://github.com/leanprover/lean-kernel-arena/actions/runs/52110159764),
 [08:48](https://github.com/leanprover/lean-kernel-arena/actions/runs/52081737079)
 and [00:57 UTC](https://github.com/leanprover/lean-kernel-arena/actions/runs/52032793062).
 
-The direct runs for `33253c9` used 17:58 UTC. The new reader and evaluator
-counter comparisons used 16:32 UTC. Earlier Intel comparisons from
+The direct runs for `7f7c63d` used 18:50 UTC. Its counter runs, trace
+and the direct runs for `33253c9` used 17:58 UTC. The counter runs for
+`0a727ac` and `33253c9` used 16:32 UTC. Earlier Intel comparisons from
 `ac583b2` through `7d35fb9` used 13:21 UTC. Zen 3 used 00:57 UTC.
 
 The [live suite](https://arena.lean-lang.org/) is labeled **In progress**.
@@ -34,34 +36,36 @@ competition permits either verdict.
 
 ### Intel Linux
 
-On an i5-10210U with eight logical CPUs, [`33253c9`](https://github.com/SaveTheRbtz/kefir/commit/33253c946485228c1bb3d05c0825dc59c9669d3b)
+On an i5-10210U with eight logical CPUs, [`7f7c63d`](https://github.com/SaveTheRbtz/kefir/commit/7f7c63de408377adc0222e1f2fdfa5aa791be24b)
 matched **514/514** published results on every run under the accounting
 policy below. Both series used the same native O3 binary with synthetic
 PGO, fat LTO and mimalloc.
 
 | Four runs each | Elapsed (s) | User instructions (billions) | Peak RSS (GiB) | Median RSS (GiB) |
 | --- | ---: | ---: | ---: | ---: |
-| [Direct](evidence/arena-514-typed-arguments-direct.csv) | **59.49 ± 2.42** | — | — | — |
-| [perf and RSS sampling](evidence/arena-514-typed-arguments-runs.csv) | 61.59 ± 2.78 | 751.889 ± 0.002 | 5.20 ± 0.36 | 3.30 ± 0.04 |
+| [Direct](evidence/arena-514-binder-pairs-direct.csv) | **58.35 ± 1.32** | — | — | — |
+| [perf and RSS sampling](evidence/arena-514-binder-pairs-runs.csv) | 59.98 ± 0.78 | 748.3722 ± 0.0003 | 4.90 ± 0.14 | 3.29 ± 0.07 |
 
-[Skipping discarded arguments](PERFORMANCE-TARGET.md#which-costs-disappeared-on-the-december-27-suite)
-saved **0.685 ± 0.002 billion** user instructions against `0a727ac`.
-The paired elapsed change was 1.02 ± 3.75 s.
-[Per-export counts](evidence/arena-514-typed-arguments-exports.csv) include all negative cases.
+[Checking nested binders in pairs](PERFORMANCE-TARGET.md#checking-nested-binders-in-pairs)
+saved **3.518 ± 0.002 billion** user instructions against `33253c9`.
+The paired elapsed change was −0.56 ± 1.02 s.
+[Per-export counts](evidence/arena-514-binder-pairs-exports.csv) include all negative cases.
 
-The direct runs spent another **18.14 ± 0.28 s** verifying input hashes
+The direct runs spent another **18.19 ± 0.75 s** verifying input hashes
 before the timer started. Verification and checking together took
-**77.63 ± 2.63 s**. Each run checked every proof from scratch.
+**76.54 ± 1.74 s**. Each run checked every proof from scratch.
 
 Intervals are two-sided 95% Student intervals for fixed binaries on a
 shared host. Direct runs selected workers automatically. Sampled runs
 (arm B in the CSV) used eight workers per checker. The sampler summed
 resident memory across concurrent processes every 100 ms. Peak and
-median summarize that series per run. The [longest sampling gap](evidence/arena-514-typed-arguments-sampling.csv)
-was at most 109 ms. Short peaks can be missed. Linux and Windows
+median summarize that series per run. The [longest sampling gap](evidence/arena-514-binder-pairs-sampling.csv)
+was 842 ms in run two, between 10.00 and 10.84 seconds. The observed peak
+came at 24.70 seconds. Sampling can miss short peaks. Linux and Windows
 instruction counters differ in scope.
 
-Previous direct runs include [`7d35fb9`](evidence/arena-514-binding-filter-direct.csv),
+Previous direct runs include [`33253c9`](evidence/arena-514-typed-arguments-direct.csv),
+[`7d35fb9`](evidence/arena-514-binding-filter-direct.csv),
 [`00fd5fc`](evidence/arena-514-natural-descent-direct.csv),
 [`ac583b2`](evidence/arena-514-natural-window-direct.csv),
 [`582b6e2`](evidence/arena-514-proof-majors-direct.csv),
