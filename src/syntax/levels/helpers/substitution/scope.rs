@@ -225,15 +225,38 @@ impl Supports {
         let high = (bits >> 64) as u64;
         let folded = bits as u64 ^ (high ^ (high >> 32)).wrapping_mul(0xd6e8_feb8_6659_fd93);
         let index = ((folded ^ (folded >> 32)).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 49) as u16;
-        let Some(entry) = self.0.get_mut(index as usize) else {
-            return UNKNOWN;
+        // Resolve a collision inside one group of four adjacent masks.
+        // An earlier expression can still refer to any occupied slot.
+        if self.place(index, bits) {
+            return WIDE | index;
+        }
+        self.alternate(index, bits)
+    }
+
+    #[inline]
+    fn place(&mut self, index: u16, bits: u128) -> bool {
+        // There is no slot for UNKNOWN, including in the last group.
+        let Some(entry) = self.0.get_mut(usize::from(index)) else {
+            return false;
         };
         if *entry != 0 && *entry != bits {
-            return UNKNOWN;
+            return false;
         }
         *entry = bits;
-        WIDE | index
+        true
     }
+
+    #[inline(never)]
+    fn alternate(&mut self, index: u16, bits: u128) -> u16 {
+        for delta in 1..4 {
+            let slot = index ^ delta;
+            if self.place(slot, bits) {
+                return WIDE | slot;
+            }
+        }
+        UNKNOWN
+    }
+
     #[inline]
     fn join(&mut self, a: u16, c: u16) -> u16 {
         let mask = a | c;
@@ -742,6 +765,82 @@ fn wide_masks_never_confuse_names_or_reassign_buckets() {
     }
     s.retire(&mut b).unwrap();
     assert_eq!(before, b.snapshot().live_capacity_bytes);
+}
+
+#[test]
+fn alternate_support_never_overwrites_or_issues_unknown_as_a_slot() {
+    let mut table = Supports(vec![0; usize::from(WIDE - 1)]);
+    let at = WIDE - 1;
+    for i in 1..=3 {
+        let tag = table.alternate(at, i);
+        assert_ne!(tag, UNKNOWN);
+        assert_eq!(table.expand(tag), i);
+        assert_eq!(table.alternate(at, i), tag);
+    }
+    assert_eq!(table.alternate(at, 4), UNKNOWN);
+    assert_eq!(table.expand(UNKNOWN), u128::MAX);
+    for i in 1..=3 {
+        let tag = table.alternate(at, i);
+        assert_eq!(table.expand(tag), i);
+    }
+    assert_eq!(Supports::default().alternate(0, 1), UNKNOWN);
+}
+
+#[test]
+fn colliding_universe_supports_preserve_every_required_name() {
+    use crate::syntax::expressions::ExprKind::*;
+    use crate::syntax::names::{Component, Names};
+    let mut b = Budget::new();
+    let mut ns = Names::new(&mut b).unwrap();
+    let mut ls = Levels::new(&mut b).unwrap();
+    let mut xs = Expressions::default();
+    let mut formals = Vec::new();
+    let mut sorts = Vec::new();
+    for i in 0..120 {
+        let n = ns
+            .append(
+                NameId::ANONYMOUS,
+                Component::String(&format!("u{i}")),
+                &mut b,
+            )
+            .unwrap();
+        let level = ls.append(LevelKind::Param(n), &ns, &mut b).unwrap();
+        formals.push(n);
+        sorts.push(xs.append(Sort(level), &ls, &ns, &mut b).unwrap());
+    }
+    // Each mask hashes to bucket 28883. The corresponding application
+    // rows exercise all four positions, including the last alternate.
+    let pairs = [(66, 40), (94, 9), (104, 26), (119, 8)];
+    let roots = pairs.map(|(x, y)| {
+        xs.append(App(sorts[x], sorts[y]), &ls, &ns, &mut b)
+            .unwrap()
+    });
+    let mut h = OriginalScopeSummary::default();
+    h.begin(&xs, &ls, &ns, &formals, &sorts, &mut b).unwrap();
+    b.grow_vec(&mut h.expressions, xs.len()).unwrap();
+    // A group lookup is part of the precharged row operation. Exactly
+    // four work units remain for four application rows.
+    b.charge_work(b.remaining_work() - roots.len() as u64)
+        .unwrap();
+    h.begin(&xs, &ls, &ns, &formals, &roots, &mut b).unwrap();
+    assert_eq!(b.remaining_work(), 0);
+
+    // A fifth collision cannot displace an immutable earlier result.
+    assert_eq!(
+        h.supports.encode_wide((1 << 15) | (1 << 79) | (1 << 87)),
+        UNKNOWN
+    );
+    for ((x, y), id) in pairs.into_iter().zip(roots) {
+        let bits = (1u128 << x) | (1u128 << y);
+        let tag = h.expressions[id.slot() as usize];
+        assert_ne!(tag, UNKNOWN);
+        assert_eq!(h.supports.expand(tag), bits);
+        assert_eq!(h.supports.encode_wide(bits), tag);
+        assert!(h.covered(bits, id.slot()));
+        assert!(!h.covered(1 << x, id.slot()));
+        assert!(!h.covered(1 << y, id.slot()));
+    }
+    h.retire(&mut b).unwrap();
 }
 
 #[test]
