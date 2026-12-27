@@ -1,0 +1,27 @@
+task,window,has_scheduler_timeline,samples,caller_walks,max_depth,image,symbol,leaf
+arena-mathlib,0,True,1902,1537,87,013e87c9442bd3b0e24a1744ece105b74a03e6999927ce7b13c2cc0fdbee291c,[outside checker image],364
+arena-mathlib,0,True,1902,1537,87,013e87c9442bd3b0e24a1744ece105b74a03e6999927ce7b13c2cc0fdbee291c,kefir::syntax::expressions::SyntaxSpan::append (expressions.rs:813:0),134
+arena-mathlib,0,True,1902,1537,87,013e87c9442bd3b0e24a1744ece105b74a03e6999927ce7b13c2cc0fdbee291c,kefir::syntax::expressions::StoredExpression::max_stored_depth (expressions.rs:264:0),67
+arena-mathlib,0,True,1902,1537,87,013e87c9442bd3b0e24a1744ece105b74a03e6999927ce7b13c2cc0fdbee291c,kefir::syntax::names::Names::position (names.rs:359:0),54
+arena-mathlib,0,True,1902,1537,87,013e87c9442bd3b0e24a1744ece105b74a03e6999927ce7b13c2cc0fdbee291c,kefir::syntax::expressions::Expressions::push_masked_app (expressions.rs:1657:0),39
+arena-mathlib,0,True,1902,1537,87,013e87c9442bd3b0e24a1744ece105b74a03e6999927ce7b13c2cc0fdbee291c,kefir::syntax::levels::helpers::substitution::scope::OriginalScopeSummary::propagate (scope.rs:346:0),33
+arena-mathlib,0,True,1902,1537,87,013e87c9442bd3b0e24a1744ece105b74a03e6999927ce7b13c2cc0fdbee291c,kefir::decode::primitive_decode::typed::impl$38::publish_dense_run::closure$0 (typed.rs:1568:0),30
+arena-mathlib,0,True,1902,1537,87,013e87c9442bd3b0e24a1744ece105b74a03e6999927ce7b13c2cc0fdbee291c,kefir::syntax::expressions::SyntaxSpan::append_binder (expressions.rs:849:0),25
+arena-mathlib,0,True,1902,1537,87,013e87c9442bd3b0e24a1744ece105b74a03e6999927ce7b13c2cc0fdbee291c,kefir::decode::primitive_decode::typed::fast::reduce_four (fast.rs:258:0),21
+arena-mathlib,0,True,1902,1537,87,013e87c9442bd3b0e24a1744ece105b74a03e6999927ce7b13c2cc0fdbee291c,kefir::syntax::expressions::StoredExpression::neutral_application_bits (expressions.rs:384:0),20
+arena-mathlib,0,True,1902,1537,87,013e87c9442bd3b0e24a1744ece105b74a03e6999927ce7b13c2cc0fdbee291c,kefir::syntax::levels::helpers::substitution::scope::OriginalScopeSummary::propagate (scope.rs:344:0),16
+arena-mathlib,0,True,1902,1537,87,013e87c9442bd3b0e24a1744ece105b74a03e6999927ce7b13c2cc0fdbee291c,kefir::syntax::expressions::Expression::raw_kind (expressions.rs:668:0),15
+arena-mathlib,0,True,1902,1537,87,013e87c9442bd3b0e24a1744ece105b74a03e6999927ce7b13c2cc0fdbee291c,remaining sites,1084
+arena-mathlib,1,False,44461,40056,255,013e87c9442bd3b0e24a1744ece105b74a03e6999927ce7b13c2cc0fdbee291c,kefir::check::environment::kernel::dag::Contexts::probe (dag.rs:273:0),4992
+arena-mathlib,1,False,44461,40056,255,013e87c9442bd3b0e24a1744ece105b74a03e6999927ce7b13c2cc0fdbee291c,[outside checker image],4200
+arena-mathlib,1,False,44461,40056,255,013e87c9442bd3b0e24a1744ece105b74a03e6999927ce7b13c2cc0fdbee291c,kefir::check::environment::kernel::dag::directory::Page::probe (directory.rs:71:0),3467
+arena-mathlib,1,False,44461,40056,255,013e87c9442bd3b0e24a1744ece105b74a03e6999927ce7b13c2cc0fdbee291c,kefir::syntax::expressions::Expression::application_operands (expressions.rs:599:0),2045
+arena-mathlib,1,False,44461,40056,255,013e87c9442bd3b0e24a1744ece105b74a03e6999927ce7b13c2cc0fdbee291c,kefir::check::environment::kernel::dag::Dag::read_scoped (dag.rs:798:0),2014
+arena-mathlib,1,False,44461,40056,255,013e87c9442bd3b0e24a1744ece105b74a03e6999927ce7b13c2cc0fdbee291c,kefir::check::environment::kernel::Exact::masks (table.rs:681:0),1054
+arena-mathlib,1,False,44461,40056,255,013e87c9442bd3b0e24a1744ece105b74a03e6999927ce7b13c2cc0fdbee291c,kefir::syntax::expressions::Expression::bound_index (expressions.rs:569:0),986
+arena-mathlib,1,False,44461,40056,255,013e87c9442bd3b0e24a1744ece105b74a03e6999927ce7b13c2cc0fdbee291c,kefir::check::environment::kernel::Kernel::subst_parametric (lib.rs:40:0),727
+arena-mathlib,1,False,44461,40056,255,013e87c9442bd3b0e24a1744ece105b74a03e6999927ce7b13c2cc0fdbee291c,kefir::check::environment::kernel::Kernel::const_info (lib.rs:61:0),724
+arena-mathlib,1,False,44461,40056,255,013e87c9442bd3b0e24a1744ece105b74a03e6999927ce7b13c2cc0fdbee291c,kefir::check::environment::kernel::Kernel::const_view (constants.rs:244:0),660
+arena-mathlib,1,False,44461,40056,255,013e87c9442bd3b0e24a1744ece105b74a03e6999927ce7b13c2cc0fdbee291c,kefir::check::environment::kernel::Kernel::canon_level (levels.rs:182:0),604
+arena-mathlib,1,False,44461,40056,255,013e87c9442bd3b0e24a1744ece105b74a03e6999927ce7b13c2cc0fdbee291c,kefir::check::environment::kernel::Lossy::candidate_hashed (table.rs:273:0),600
+arena-mathlib,1,False,44461,40056,255,013e87c9442bd3b0e24a1744ece105b74a03e6999927ce7b13c2cc0fdbee291c,remaining sites,22388

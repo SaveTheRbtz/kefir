@@ -1,0 +1,3 @@
+study,checker_index,image,case,first_proof_worker_us,wait_intervals,reader_run_us,reader_wait_us,reader_ready_us,reader_new_us,helper_run_us,helper_wait_us,helper_ready_us,helper_new_us,reader_wait_helper_ready_us,reader_wait_helper_run_us,reader_wait_helper_wait_us
+slice399-4831,1,29791611ccd7b69ac0e41530ed17b71558b08f971c751566eabfe1ee1d4638e2,std,29527671,13459,4096826,24499618,921438,1510,670979,0,28785014,2823,23831112,668506,0
+slice405-4832,2,9e10d17a4bdc209c7e295b160521497bcb66cde4af684060d8da8503f529cf9f,std,6089474,29,4029162,7291,2042845,748,40053,186275,5851996,1836,6724,567,0

@@ -1,5 +1,103 @@
 # What would get Intel Arena under ten seconds?
 
+## When can two closures share a body?
+
+Two occurrences can read identical values at different binder depths.
+The graph uses its existing directory to find one candidate, then
+checks the [variable ranks](../../src/syntax/expressions/shape.rs)
+and the values at each occurrence’s own positions. The [collision and mutation tests](PERFORMANCE-EXPERIMENTS.md#how-many-binder-shapes-should-one-hash-admit)
+explain why both checks matter. This needs no table over the input.
+
+| Intel Linux, 278 checks | `a073ddb` | `b9d5a79` | Change |
+|---|---:|---:|---:|
+| User instructions (billions) | 824.4854 ± 0.0022 | 815.5079 ± 0.0015 | −8.9775 ± 0.0035 |
+| CPU (s) | 500.227 ± 7.631 | 484.206 ± 9.824 | −16.021 ± 8.655 |
+| Elapsed (s) | 72.589 ± 4.730 | 67.613 ± 3.215 | −4.975 ± 4.122 |
+| Peak RSS (GiB) | 5.828 ± 0.295 | 5.576 ± 0.204 | −0.252 ± 0.444 |
+| Median RSS (GiB) | 3.820 ± 0.097 | 3.693 ± 0.123 | −0.127 ± 0.212 |
+
+Across [all exports](evidence/bodies403-exports.csv), changes in
+billions of instructions were −5.53597 ± 0.00386 on Mathlib,
+−2.36416 ± 0.00047 on CSLib, −0.87581 ± 0.00015 on
+Arena Euler and −0.20156 ± 0.00022 on the remainder combined.
+The largest increase was on Con-Leche (+225.761 ± 0.131 million).
+The 46 `perf/` inputs together cost an extra 25.989 ± 0.360 million
+(+0.0554 ± 0.0008%). The change on GF3 was −0.085 ± 0.332 million.
+The 116 expected rejections together saved 1.121 ± 0.008 million.
+
+Managed peaks fell on 23 exports, including 22.96 MiB on Mathlib.
+Three grew, by 29.39 MiB on CSLib, 3.76 MiB on Con-Leche and
+2.07 MiB on Cedar. Charged work fell on 51 exports and rose by at
+most 39 units on 12. The [CPU time before Mathlib’s workers](evidence/bodies403-phases.csv)
+changed by +0.005 ± 3.080 seconds. On isolated Std the instruction
+change was −229.142 ± 0.223 million and managed capacity changed by
+−79.60 MiB.
+
+The [four pairs](evidence/bodies403-blocks.csv) ran BA, AB, AB, BA
+on Arena and AB, BA, BA, AB on Std. Every verdict matched.
+Both builds used native O3, separate synthetic PGO, fat LTO and tuned
+mimalloc. Minimum PMU coverage was 100.00%. Intervals are 95% Student
+intervals for these binaries, paired for changes. Other workloads used
+28.5 ± 34.4 fewer CPU-seconds during the candidate runs. This
+limits what we can attribute to the change in elapsed time.
+
+**Where is the remaining work?** In a [separate Proofiler replay](evidence/bodies403-trace.csv)
+of the same candidate, `eval_new` received 12,886 of 49,901 worker
+instruction samples (25.8%) and 7,605 of 26,343 on Mathlib (28.9%).
+The new `same_shape` comparison received 298 (0.6%) across all workers.
+The Mathlib workers started 39.71 seconds into this 79.17-second
+trace and used 27.4 to 29.0 CPU-seconds each. The suite lacked enough
+running or runnable threads to fill the machine for 33.54 CPU-seconds.
+These are observations from one instrumented run. Two uncertain
+thread exits account for at most 0.77 ms of unobserved CPU time.
+
+## What should a binding lookup keep?
+
+When the evaluator walks to an older binding, it reads both the
+parent and the value. The [lexical display](../../src/check/environment/kernel/dag.rs)
+now keeps both. Reads on the same path can use the value directly.
+Pushing a binder rotates a 64-entry window and may evict the oldest
+link. A sibling replaces the first link. Popping it recovers the
+shared suffix. The additional 256 bytes per active graph live on the
+stack. The [work and managed capacity](evidence/links389-exports.csv)
+were identical on every export.
+
+We separated this change from [sharing evaluations across binder depths](PERFORMANCE-EXPERIMENTS.md#which-expression-evaluations-can-different-binder-depths-share).
+Each row compares one independent change with `5c929ec`. Std counts are
+millions of retired user instructions. Arena counts are billions across
+all 278 fresh checks.
+
+| Change | Std M | Arena B | Elapsed s | CPU s | Peak RSS GiB |
+|---|---:|---:|---:|---:|---:|
+| Prepare equivalent binder bodies | −397.805 ± 0.069 | −7.3620 ± 0.0017 | −4.958 ± 41.366 | +2.922 ± 16.673 | −0.084 ± 0.440 |
+| Cache values on the binding path | −47.830 ± 0.137 | −2.2534 ± 0.0014 | +20.926 ± 80.536 | +4.884 ± 29.292 | −0.028 ± 0.133 |
+| Borrow syntax across the whole application | +39.477 ± 0.198 | +2.7439 ± 0.0019 | −15.223 ± 60.778 | +1.898 ± 13.374 | +0.099 ± 0.177 |
+
+The cached path in `a073ddb` took Arena from 826.7384 ± 0.0017 to
+824.4849 ± 0.0018 billion instructions. In billions,
+the difference was −1.52475 ± 0.00164 on Mathlib,
+−0.42446 ± 0.00018 on CSLib, −0.20375 ± 0.00010 on
+Arena Euler and −0.10046 ± 0.00018 on all other exports together.
+Other workloads shared the host. The elapsed differences are uncertain.
+
+Preparing binder bodies saved more instructions but required a serial
+pass over the source and added 390.41 MiB to Mathlib’s managed peak.
+It changed [CPU time before Mathlib's workers](evidence/links389-phases.csv)
+by +4.330 ± 1.022 seconds. Caching values changed it by +0.047 ± 2.690.
+We measured the last process CPU sample before observing more than
+two threads. Nominal sampling periods were 100 ms on Mathlib and
+10 ms on isolated Std.
+
+The [O2 screen](evidence/links389-pilots.csv) favored borrowing the
+immutable syntax table across the head and operands of an application.
+The release result reversed that sign. Each [release build](evidence/links389-blocks.csv)
+used native O3, its own synthetic PGO profile, fat LTO and tuned mimalloc.
+A was the control. B, C and D follow table order. Arena ran BACD, DCAB,
+CBDA and ADBC. Each separate Std series ran control first, second,
+second and first. All verdicts matched. Minimum PMU coverage was
+100.00%. Intervals are 95% Student intervals
+for the measured binaries, paired for comparisons.
+
 ## Can a binder remember a successful comparison without another allocation?
 
 A bare lambda, Pi or synthetic function type has no definition to

@@ -286,6 +286,134 @@ The serial and parallel versions charged identical work and storage.
 Parallel minus serial elapsed time was +2.06 ± 4.49 s. Both cost more instructions
 than one directory shared across all rows.
 
+### How many binder shapes should one hash admit?
+
+A lookup can compare two bodies on demand instead of preparing an
+identity for every expression. We restricted the hint to bodies with
+at most four occupied positions. It includes the head tag, depth,
+number of positions and whether the body uses its own binder. These
+are filters. Only an exact match can share a closure.
+
+This exposed a scaling problem. Consider many functions of the form
+`fun x => cᵢ y` with distinct constants, one common value of `y` and
+the same domain. Every function has the same hint. Putting all these
+keys in the same bucket requires comparing each new body with all the
+previous ones. A limit on the length of one comparison cannot prevent
+this.
+
+We kept one candidate per hint. A mismatched candidate sends the
+lookup and insertion to the original body key. The control varies
+the captured value across the functions while retaining the same
+source rows. Each cell subtracts the effect on the control from the
+effect on the colliding family, relative to `5c929ec`.
+
+| Functions | Unbounded candidates, M instructions | One candidate, M instructions |
+|---:|---:|---:|
+| 64 | +0.615 ± 0.024 | +0.028 ± 0.016 |
+| 256 | +9.856 ± 0.007 | +0.104 ± 0.021 |
+| 1,024 | +159.565 ± 0.004 | +0.416 ± 0.012 |
+
+These [O2 trials](evidence/bodies398-pilots.csv) used three blocks
+in ABC, BCA, CAB order. Each padded input includes 2,048 extra jobs
+and totals 8 MiB to activate the graph workers. The smaller unpadded
+checks exercise a different execution path. Both sizes rejected a
+final function with the wrong return type.
+
+Against the original key, the bounded version saved
+331.815 ± 0.116 million instructions on Std and
+21.160 ± 0.041 million on Reachability. Managed capacity fell by
+79.60 and 4.25 MiB respectively. In separate [Std traces](evidence/bodies398-samples.csv),
+`same_shape` accounted for 852 of 39,650 worker instruction samples
+before bounding the candidates and 343 of 39,667 afterward.
+A second version read immediate child ranks for a
+richer filter. Reading that extra information added
+170.146 ± 0.090 million instructions on Std in `hints393`.
+
+**Why check a shared child?** We deliberately made the matcher
+return true for any two identical source slots. This survived the
+first test set. In the pair `#2 (#2 #1)` and `#2 (#5 #2)`, the two
+right subtrees use their positions in the same order. The left
+child denotes the higher rank in the first body and the lower
+one in the second. Its ID is identical. This case caught the error.
+[Both rank implementations](evidence/bodies398-mutations.csv)
+caught all ten injected faults after that addition. We rebuilt the
+tests once with BMI2 and once with BMI2 disabled. Only these
+diagnostic builds contained injected faults.
+
+In [four optimized Std pairs](evidence/bodies398-std.csv) against
+`5c929ec`, the bounded lookup saved 196.610 ± 0.142 million
+instructions and 79.60 MiB of managed capacity. The changes in
+elapsed time, CPU and peak RSS were +2.70 ± 5.18 s,
+−0.47 ± 0.86 CPU-s and −25.54 ± 112.51 MiB. Each image used
+native O3, synthetic PGO, fat LTO and tuned mimalloc. The order
+was AB, BA, BA, AB. These intervals and the O2 ones above are
+paired 95% Student intervals on the measured binaries.
+
+### Can the reader finish an unclaimed input range?
+
+**Letting the reader take work back fixed a long wait. The extra scan
+still cost instructions.** We tested one part of
+[AITP’s parallel decoding](https://github.com/wogikaze/AITP/blob/7606ef4474c8674187c6ce222af6f9a6baa4c7a5/src/reader/parallel_ndjson.rs#L2710-L2904).
+The Linux prototype divides a resident 64 KiB window into two
+disjoint ranges. The two scans write application operands directly
+into reserved slots in the source arena. The ordered reader admits
+the valid prefix and completes a row if its summary was unavailable.
+A row can read a finished child from the frozen prefix or from its
+own contiguous run. Other dependencies wait for admission.
+
+We charged the scan and reserved 40 KiB for descriptors. All three
+versions used the same slots and recorded the same work and managed
+peaks on each export. The serial version scans both halves. The
+helper version sends the right half to a dedicated worker. With
+stealing, the reader is one of two Rayon workers and can execute
+that half if it remains unclaimed.
+
+| Fresh Std comparison | Instructions M | CPU s | Elapsed s |
+|---|---:|---:|---:|
+| Serial scans vs current reader | +1336.55 ± 0.13 | +0.97 ± 1.29 | +5.35 ± 10.73 |
+| Helper vs serial scans | +91.23 ± 0.95 | +0.75 ± 2.29 | +9.39 ± 10.18 |
+| Stealing vs helper | −93.85 ± 0.49 | −0.34 ± 1.23 | −4.78 ± 3.89 |
+| Stealing vs current reader | +1336.06 ± 4.83 | +0.93 ± 0.47 | −2.36 ± 6.94 |
+
+[O2 blocks](evidence/input401-pilots.csv) rotated ABC, BCA, CAB
+for each three-way comparison. A separate AB, BA, BA, AB series
+compared stealing directly to `5c929ec`. It found the first proof
+workers 1.48 ± 0.89 s earlier on Std. On Reachability the change
+was +0.005 ± 0.053 s with 51.55 ± 1.07 million extra instructions.
+Sampling every 10 ms, we used the first observation above three
+threads to exclude the helper. Intervals are paired 95% Student
+intervals under competing load.
+
+**What was the reader waiting for?** In two [Proofiler traces](evidence/input401-traces.csv)
+we located the reader by its ordered admission samples. Before
+the first proof worker started, the helper version spent 24.500 s
+waiting, including 23.831 s with the helper runnable but off CPU.
+With stealing, the reader waited 0.007 s. Its partner ran for just
+0.040 s. Each trace is one observation. Runnable overlap cannot
+identify the wait site or predict idle-host scaling.
+
+The [separate row counts](evidence/input401-rows.csv) explain why
+we kept the original reader. Of the committed application rows in
+the preview, 4,001,904 were ready and 3,868,947 needed repair on
+Std. The fractions ready were 50.8% on Std, 49.6% on Cedar and
+40.4% on Reachability. A useful successor would need to eliminate
+work in the serial scan and ordered admission as well as the wait.
+
+### What did the separate Zen 3 profile find?
+
+One [Windows Mathlib replay](evidence/mathlib414-zen3.csv) used
+the exact `f052539` image from the [Arena refresh](evidence/zen3-refresh.csv).
+This predates the binding-path change. In a 44,461-sample CPU window,
+4,992 samples landed in the context lookup, 3,467 in the graph
+directory lookup and 2,045 in the application operand reader.
+This ranks sites for investigation. It cannot distinguish fewer
+instructions from less waiting on memory. The denominator includes
+4,200 samples outside the checker image.
+
+The parser window aligned with scheduler events. The larger CPU
+window did not fully align. We used its raw leaf counts only.
+Neither window contributes to the release timing series.
+
 ### Can record comparison use proposition facts already checked?
 
 The constructor checker already classifies field sorts. In this
