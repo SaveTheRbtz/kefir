@@ -14,6 +14,7 @@ contains **514 exports**. The [later publication](https://github.com/leanprover/
 has identical export hashes, expected outcomes, Kefir exit codes and reports.
 The [pinned reference](evidence/arena-514.json) includes all four.
 The [live suite](https://arena.lean-lang.org/) is labeled **In progress**.
+Arena [tags rounds by date](https://github.com/leanprover/lean-kernel-arena/tags).
 The latest closed round is [2026-12](https://arena.lean-lang.org/round/2026-12/).
 The live suite's most common export format is
 lean4export 3.2.0 (467 files), followed by 3.1.0 (43 files). Two tests
@@ -25,27 +26,30 @@ competition permits either verdict.
 
 ### Intel Linux
 
-On an i5-10210U with eight logical CPUs, [`2d914db`](https://github.com/SaveTheRbtz/kefir/commit/2d914db3e7efea9714fe70803282e55395b3b0eb)
+On an i5-10210U with eight logical CPUs, [`1fde5c9`](https://github.com/SaveTheRbtz/kefir/commit/1fde5c99c432f7e5397e1bef7589368dea420f41)
 matched **514/514** published results in every run with the accounting
 switch below. Both series used the same optimized binary.
 
 | Four runs each | Elapsed (s) | User instructions (billions) | Peak RSS (GiB) | Median RSS (GiB) |
 | --- | ---: | ---: | ---: | ---: |
-| [Direct](evidence/arena-514-universes-direct.csv) | **69.90 ± 0.80** | — | — | — |
-| [perf and RSS sampling](evidence/arena-514-universes-runs.csv) | 72.14 ± 2.33 | 865.335 ± 0.004 | 5.18 ± 0.18 | 3.23 ± 0.09 |
+| [Direct](evidence/arena-514-quotient-sequences-direct.csv) | **64.11 ± 1.62** | — | — | — |
+| [perf and RSS sampling](evidence/arena-514-quotient-sequences-runs.csv) | 65.98 ± 0.57 | 805.794 ± 0.005 | 5.27 ± 0.54 | 3.43 ± 0.11 |
 
-The [universe traversal](PERFORMANCE-TARGET.md#how-much-did-the-universe-walk-save)
-saved **28.530 ± 0.005 billion** user instructions compared with `5d6894e`
-in four paired runs. Mathlib and CSLib account for nearly the entire
-[change by export](evidence/arena-514-universes-exports.csv). The elapsed
-change of −1.37 ± 3.00 s remains uncertain.
+[Reusing checked quotient signatures and batching arguments](PERFORMANCE-TARGET.md#when-does-a-cache-miss-still-save-work)
+saved **28.074 ± 0.005 billion** user instructions and **1.97 ± 1.36 s**
+against `64b79cb` in four paired runs. Mathlib and CSLib accounted for
+most of the [instruction savings](evidence/arena-514-quotient-sequences-exports.csv).
 
 Intervals are two-sided 95% Student intervals for fixed binaries on a
 shared host. Direct runs selected workers automatically. Sampled runs
-used eight per checker and summed concurrent RSS every 100 ms. Peak and
-median summarize that series per run. Short peaks can be missed (longest
-gap 121 ms). The Linux and Windows instruction counters differ in scope.
+(arm C in the CSV) used eight workers per checker. The sampler summed
+resident memory across concurrent processes every 100 ms. Peak and
+median summarize that series per run. The longest gap on this build
+was 157 ms. Short peaks can be missed. Linux and Windows instruction
+counters differ in scope.
 
+[Previous Intel results](PERFORMANCE-TARGET.md#which-proof-checks-went-through-the-evaluator-twice)
+include the [direct runs on `2d914db`](evidence/arena-514-universes-direct.csv).
 Earlier `5d6894e` measurements include [direct runs](evidence/arena-514-intel-direct.csv),
 [sampled runs](evidence/arena-514-intel-runs.csv) and [per-export results](evidence/arena-514-intel-exports.csv).
 

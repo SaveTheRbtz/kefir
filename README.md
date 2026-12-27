@@ -29,9 +29,10 @@ Time and instructions sum completed checks. ± gives the 95% confidence interval
 [Revisions, coverage and counters](scripts/bench/README.md#zen-3-comparison)
 <!-- zen3:end -->
 
-See [the 514-export Arena run](scripts/bench/README.md#current-arena-suite)
-for Intel results and reproduction steps. The [public leaderboard](https://arena.lean-lang.org/)
-measures upstream Kefir on Arena’s own runners.
+On [Intel Linux](scripts/bench/README.md#current-arena-suite), `1fde5c9`
+matched all 514 Arena results in **64.11 ± 1.62 s** over four fresh runs.
+The [public leaderboard](https://arena.lean-lang.org/) measures upstream
+Kefir on Arena’s own runners.
 
 Acceptance is relative to the axioms the report lists. It does not establish that
 a theorem states the intended claim or that its assumptions are justified.

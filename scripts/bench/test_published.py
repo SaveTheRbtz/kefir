@@ -126,12 +126,20 @@ class Published(unittest.TestCase):
                 self.assertEqual(run["instructions_u"], "")
 
     def test_universe_walk_comparison(self):
-        self.assert_arena_pair("universes", direct=True)
+        self.assert_arena_runs("universes", direct=True)
 
     def test_k_comparison(self):
-        self.assert_arena_pair("k")
+        self.assert_arena_runs("k")
 
-    def assert_arena_pair(self, experiment, *, direct=False):
+    def test_eta_comparison(self):
+        self.assert_arena_runs("eta")
+
+    def test_quotient_and_sequence_comparison(self):
+        self.assert_arena_runs("quotient-sequences", arms="ABC", direct=True,
+                               replay_cases=("cslib", "mathlib"))
+
+    def assert_arena_runs(self, experiment, *, arms="AB", direct=False,
+                          replay_cases=("std", "cslib", "mathlib")):
         def read(group):
             path = arena.PINNED_RESULTS.parent / f"arena-514-{experiment}-{group}.csv"
             with path.open(newline="") as f:
@@ -148,8 +156,10 @@ class Published(unittest.TestCase):
             # the production accounting for that exact input and build.
             by_name = {r["name"]: r for r in exports}
             replays = read("replays")
+            # In the three-build comparison only the quotient change
+            # (A to B) had worker instrumentation.
             self.assertCountEqual([(r["name"], r["arm"]) for r in replays],
-                                  [(name, arm) for name in ("std", "cslib", "mathlib") for arm in "AB"])
+                                  [(name, arm) for name in replay_cases for arm in "AB"])
             for row in replays:
                 item = by_name[row["name"]]
                 self.assertEqual(int(row["attempts"]), int(row["completed"]) + int(row["replays"]))
@@ -158,20 +168,39 @@ class Published(unittest.TestCase):
         runs = read("runs")
         direct_runs = read("direct") if direct else []
         self.assertEqual([r["arm"] + r["pair"] for r in runs],
-                         ["A1", "B1", "B2", "A2", "B3", "A3", "A4", "B4"])
+                         [arm + str(i) for i, order in enumerate((arms, arms[::-1], arms[::-1], arms), 1)
+                          for arm in order])
         self.assertEqual(len(direct_runs), 4 if direct else 0)
         self.assertEqual(len({r["run_id"] for r in runs + direct_runs}), len(runs) + len(direct_runs))
         images = {r["arm"]: r["binary_sha256"] for r in runs}
-        self.assertNotEqual(images["A"], images["B"])
+        self.assertEqual(len(set(images.values())), len(arms))
         for row in runs + direct_runs:
             self.assertEqual(int(row["matched"]), len(cases))
-            self.assertEqual(row["binary_sha256"], images[row.get("arm", "B")])
+            self.assertEqual(row["binary_sha256"], images[row.get("arm", arms[-1])])
         for row in direct_runs:
             self.assertGreater(float(row["verification_s"]), 0)
+        stress = [r for r in exports if r["name"].startswith("perf/")]
+        self.assertEqual(len(stress), 54)
+        if experiment == "quotient-sequences":
+            controls = read("controls")
+            self.assertCountEqual([(r["name"], r["arm"], r["block"]) for r in controls],
+                                  [(r["name"], arm, block) for r in stress
+                                   for arm in "abcd" for block in ("1", "2")])
+            traces = read("phases")
+            self.assertCountEqual([r["arm"] for r in traces], ["A", "C"])
+            for row in traces:
+                self.assertEqual(row["binary_sha256"], images[row["arm"]])
+                self.assertEqual(int(row["matched"]), len(cases))
+                self.assertLess(float(row["team_start_s"]), float(row["team_end_s"]))
+                self.assertLessEqual(float(row["team_end_s"]), float(row["elapsed_s"]))
+                for event in ("instruction", "cycle"):
+                    total = int(row[f"worker_{event}_samples"])
+                    self.assertLessEqual(int(row[f"eval_new_{event}_samples"]), total)
         for row in runs:
             column = row["arm"] + row["pair"]
             self.assertGreaterEqual(float(row["min_coverage_pct"]), 95)
             self.assertEqual(sum(int(r[column]) for r in exports), int(row["user_ins"]))
+            self.assertEqual(sum(int(r[column]) for r in stress), int(row["perf_user_ins"]))
             for name in ("mathlib", "cslib"):
                 local = next(r for r in exports if r["name"] == name)
                 self.assertEqual(row[name + "_user_ins"], local[column])

@@ -1,11 +1,91 @@
 # What would get Intel Arena under ten seconds?
 
-The [514 fresh checks](README.md#current-arena-suite) on `2d914db` took
-69.90 ± 0.80 seconds without perf or RSS sampling. They used 487.26 ± 10.24
-CPU-seconds, with 0.25 ± 0.07 other CPUs busy on average. At that processing
-rate, even full use of eight logical CPUs would take 60.91 ± 1.28 seconds.
+The [514 fresh checks](README.md#current-arena-suite) on `1fde5c9` took
+64.11 ± 1.62 seconds without perf or RSS sampling. They used 456.76 ± 9.37
+CPU-seconds, with 0.21 ± 0.25 other CPUs busy on average. At that processing
+rate, even full use of eight logical CPUs would take 57.09 ± 1.17 seconds.
 The target allows just 80 CPU-seconds. Removing evaluator work is still
 the priority.
+
+Mathlib finished last in all [four sampled runs of this build](evidence/arena-514-quotient-sequences-runs.csv)
+(arm C). It ran alone for the final **20.36 ± 1.05 seconds**. On average
+we first saw its worker team after 34.15 ± 0.72 seconds, when the process
+had already spent 27.86 ± 0.72 CPU-seconds. Even instantaneous proof
+workers would leave the reader and the checks before dispatch over budget.
+
+[Separate Proofiler traces](evidence/arena-514-quotient-sequences-phases.csv)
+recorded 7,374 of 25,414 Mathlib worker instruction samples in `eval_new`
+on `64b79cb` and 7,162 of 24,430 on `1fde5c9`. Both put about 29% of
+worker samples there. In the latter trace, the eight workers used
+191.41 CPU-seconds between 34.13 and 64.68 seconds. The next experiment
+should count repeated evaluations at this call site. These are individual
+traces. The bounds in the CSV account for unobserved thread exits.
+
+## When does a cache miss still save work?
+
+Using proof projections saved work across Arena but added
+400.603 ± 0.007 million instructions to reject `perf/ite-taken-branch-bad`.
+In a diagnostic run, 6,196 hits in 309,914 probes put the sequence cache
+just below its 2% cutoff. Turning off the cache also turned off batching.
+Even on a miss, the checker can append two to eight arguments at once.
+With the cache disabled, it looked up each prefix separately.
+
+[Two diagnostic blocks](evidence/arena-514-quotient-sequences-controls.csv)
+crossed proof projection off/on with the cutoff in effect (a/b) or
+removed (c/d). Each block used the same O2 binary and all 54 stress
+inputs, in order abdc then cdba. On that rejection, enabling projection
+cost 322.53 ± 0.07 million instructions with the cutoff and
+1.09 ± 0.26 million without it. Across all 54 cases, removing the cutoff
+with projection enabled saved 2.310 ± 0.002 billion instructions.
+The [release implementation](../../src/check/environment/kernel/values.rs)
+keeps the size limit and checks the full argument list on every potential hit.
+
+### How many checks did we avoid repeating?
+
+* **Proof projections** let the checker use the fields of a proof
+  when its single-constructor family permits it. The graph
+  checker verifies each field's type before projecting it. In
+  [worker counts](evidence/arena-514-eta-replays.csv), this reduced
+  Mathlib replays from 6,808 to 5,503. The new test checks both the
+  valid case and a minor premise returning the wrong proposition.
+* The checker used to stop reusing **quotient signatures** if any
+  raw `imax` appeared in the input. The derived schemas
+  contain no `imax`, and the validator distinguishes it structurally
+  from `max`. Only a confirmed descriptor visible at the current
+  declaration can supply its original type. In [one diagnostic per build](evidence/arena-514-quotient-sequences-replays.csv),
+  Mathlib repair attempts fell from 1,280 to 17 and CSLib's from
+  694 to 16. Managed peak capacity rose by 400 MiB and 277 MiB
+  respectively.
+
+### Full release runs
+
+The [projection comparison](evidence/arena-514-eta-runs.csv) ran
+`f753552` and `64b79cb` in order AB, BA, BA, AB. Its [per-export
+counts](evidence/arena-514-eta-exports.csv) include every input.
+The [next comparison](evidence/arena-514-quotient-sequences-runs.csv) used
+A (`64b79cb`), B (`7a80cb2`, quotient reuse) and C (`1fde5c9`,
+sequence batching) in order ABC, CBA, CBA, ABC. All 514 checks
+matched on each run. The builds used native O3, synthetic PGO,
+fat LTO and mimalloc. Intervals are paired 95% Student intervals
+within each series.
+
+| Change | User instructions (billions) | Elapsed (s) | Peak RSS (GiB) |
+| --- | ---: | ---: | ---: |
+| Proof projection | −4.522 ± 0.009 | −1.55 ± 0.94 | −0.036 ± 0.212 |
+| Quotient reuse (B − A) | −24.312 ± 0.004 | −2.09 ± 2.96 | +0.312 ± 0.120 |
+| Sequence batching (C − B) | −3.762 ± 0.005 | +0.12 ± 2.15 | −0.413 ± 0.526 |
+| Both changes (C − A) | **−28.074 ± 0.005** | **−1.97 ± 1.36** | −0.101 ± 0.410 |
+
+Only the combined change in the three-build experiment has a time
+interval entirely below zero. Batching saved 2,992.004 ± 0.009 million
+instructions across the 54 stress cases and 1,028.575 ± 0.006 million
+on the rejection that first exposed the problem. Peak RSS is sampled,
+with maximum gaps of 880 ms for A, 740 ms for B and 157 ms for C.
+
+The [per-export totals](evidence/arena-514-quotient-sequences-exports.csv)
+include work and managed peak capacity for each build.
+The [projection pilot](evidence/arena-514-eta-controls.csv) used
+two reversed O2 pairs on Std and CSLib, separate from the release runs.
 
 ## Which proof checks went through the evaluator twice?
 
