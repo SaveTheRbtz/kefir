@@ -414,6 +414,7 @@ struct Dag<'k, 'e, 'w, 'r> {
     // The serial reader already runs the entire graph as a bounded
     // probe. Only workers get to try a prefix of a large numeral.
     large_successors: u32,
+    previous_pred: Id,
     successor_deadline: u64,
     display: Display,
     // Per subject and instantiated record (including verification mode),
@@ -460,7 +461,8 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
             next_local: 0,
             conflict_work: 0,
             large_successors,
-            successor_deadline: u64::MAX,
+            previous_pred: NONE,
+            successor_deadline: 0,
             display: Display::default(),
             projection_prefix: Map::default(),
             uncertain: false,

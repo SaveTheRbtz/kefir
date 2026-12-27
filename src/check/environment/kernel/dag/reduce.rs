@@ -268,20 +268,27 @@ impl Dag<'_, '_, '_, '_> {
         self.apps_from(result, extra)
     }
 
-    // A large literal may be fuel that the branch never uses. Allow up
-    // to one word's worth of actual successor steps per attempt. If a
-    // whole argument probe's worth of work has passed since the first
-    // step, stop at the next demand. This never interrupts the consumer
-    // of the last step or extends a nested comparison's own allowance.
-    fn large_successor(&mut self) -> R<()> {
-        if self.large_successors == 0 || self.k.steps >= self.successor_deadline {
-            return no();
+    // A large literal can be fuel that the branch never uses. Count
+    // actual large steps across the whole attempt. When the next call
+    // consumes the last predecessor, give that descent one argument
+    // probe's worth of work. An unrelated major can start a new probe
+    // but never restores the step count. This only decides when to
+    // defer to ordinary checking, never which rule applies.
+    fn predecessor(&mut self, major: Id, x: u64) -> R<Id> {
+        if x >= u64::BITS as u64 {
+            if self.large_successors == 0 {
+                return no();
+            }
+            if major != self.previous_pred {
+                self.successor_deadline = self.k.steps.saturating_add(ARGS_BUDGET);
+            } else if self.k.steps >= self.successor_deadline {
+                return no();
+            }
+            self.large_successors -= 1;
         }
-        if self.large_successors == u64::BITS {
-            self.successor_deadline = self.k.steps.saturating_add(ARGS_BUDGET);
-        }
-        self.large_successors -= 1;
-        Ok(())
+        let pred = self.small(x - 1)?;
+        self.previous_pred = pred;
+        Ok(pred)
     }
 
     fn eliminate(&mut self, h: Id, ci: u32, li: u32, args: Args) -> R<Option<Id>> {
@@ -365,10 +372,7 @@ impl Dag<'_, '_, '_, '_> {
                         if rule.num_fields != 1 || input.self_field.map(|f| f.get()) != Some(1) {
                             return no();
                         }
-                        if x >= u64::BITS as u64 {
-                            self.large_successor()?;
-                        }
-                        let pred = self.small(x - 1)?;
+                        let pred = self.predecessor(major, x)?;
                         let ih = self.rec_edge(h, args.take(rec.common), pred)?;
                         return self.branch(m, &[pred, ih], extra).map(Some);
                     }
@@ -698,21 +702,35 @@ impl Dag<'_, '_, '_, '_> {
 
 #[cfg(test)]
 #[test]
-fn large_successors_share_one_window_and_respect_the_reader_probe() {
+fn large_successors_bound_each_descent_and_the_whole_attempt() {
     with_empty(|d| {
+        let major = d.small(100).unwrap();
         let start = d.k.steps;
         let old = d.k.limit;
-        d.large_successor().unwrap();
-        d.k.steps_by(ARGS_BUDGET - 1).unwrap();
-        d.large_successor().unwrap();
+        let p = d.predecessor(major, 100).unwrap();
+        d.k.steps_by(start + ARGS_BUDGET - 1 - d.k.steps).unwrap();
+        let q = d.predecessor(p, 99).unwrap();
         d.k.step().unwrap();
-        assert!(matches!(d.large_successor(), Err(KErr::Unsupported)));
-        assert_eq!(d.k.steps, start + ARGS_BUDGET);
+        assert!(matches!(d.predecessor(q, 98), Err(KErr::Unsupported)));
         assert_eq!(d.k.limit, old);
 
+        // Starting afresh after the deadline does not replenish the
+        // shared step allowance. A small literal never spends it.
+        for _ in 2..u64::BITS {
+            assert_eq!(d.predecessor(major, 100).unwrap(), p);
+        }
+        assert!(matches!(d.predecessor(major, 100), Err(KErr::Unsupported)));
+        let small = d.small(63).unwrap();
+        d.predecessor(small, 63).unwrap();
+    });
+    with_empty(|d| {
         d.k.limit_total(d.k.steps + ARGS_BUDGET);
         let mut reader = Dag::new(d.k);
-        assert!(matches!(reader.large_successor(), Err(KErr::Unsupported)));
+        let major = reader.small(64).unwrap();
+        assert!(matches!(
+            reader.predecessor(major, 64),
+            Err(KErr::Unsupported)
+        ));
     });
 }
 
