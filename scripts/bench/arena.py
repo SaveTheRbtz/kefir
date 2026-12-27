@@ -478,7 +478,7 @@ def verify_inputs(cases, exports):
     return monotonic() - verify
 
 
-def compare(args, cases, refs, events, arena):
+def compare(args, cases, refs, events, arena, *, run_one=None):
     from variation import summarize
 
     baseline = copy(args)
@@ -536,7 +536,7 @@ def compare(args, cases, refs, events, arena):
         trial = {"order": order}
         for arm in order:
             options = arms[arm]
-            trial[arm] = measure(options, cases, refs, events, hashes[options.checker], arena)
+            trial[arm] = (run_one or measure)(options, cases, refs, events, hashes[options.checker], arena)
             seconds = trial[arm]["elapsed_seconds"]
             print(f"pair {block + 1}/{args.pairs} {arm} {seconds:.3f}s", file=sys.stderr, flush=True)
             if identity() != initial:
@@ -556,6 +556,19 @@ def compare(args, cases, refs, events, arena):
             report["additional_comparisons"][name] = result
             summary["additional_comparisons"][name] = {k: v for k, v in result.items() if k != "by_case"}
     return report, summary
+
+
+def workload(arena, selected=None):
+    inputs = {case["name"]: case for case in arena["tests"]}
+    refs = {r["test"]: r for r in arena["results"] if r["checker"] == "kefir"}
+    if len(inputs) != len(arena["tests"]) or inputs.keys() != refs.keys():
+        raise ValueError("Arena must contain a Kefir reference for each distinct input")
+    names = selected if selected is not None else list(inputs)
+    if not names:
+        raise ValueError("Arena must contain at least one selected export")
+    if len(set(names)) != len(names) or set(names) - inputs.keys():
+        raise ValueError("unknown or duplicate case")
+    return sorted((inputs[n] for n in names), key=lambda case: -case["size"]), refs
 
 
 def main():
@@ -617,16 +630,7 @@ def main():
     args.checker = args.checker.resolve(strict=True)
     events = args.events.split(",") if args.events else []
     arena = json.loads(args.results.read_bytes())
-    inputs = {case["name"]: case for case in arena["tests"]}
-    refs = {r["test"]: r for r in arena["results"] if r["checker"] == "kefir"}
-    if len(inputs) != len(arena["tests"]) or inputs.keys() != refs.keys():
-        parser.error("Arena must contain a Kefir reference for each distinct input")
-    names = args.case if args.case is not None else list(inputs)
-    if not names:
-        parser.error("Arena must contain at least one selected export")
-    if len(set(names)) != len(names) or set(names) - inputs.keys():
-        parser.error("unknown or duplicate case")
-    cases = sorted((inputs[n] for n in names), key=lambda case: -case["size"])
+    cases, refs = workload(arena, args.case)
     if args.baseline is not None:
         if args.pairs < 1:
             parser.error("--pairs must be positive")

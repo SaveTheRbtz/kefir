@@ -2,6 +2,47 @@
 
 Kefir's target is **under 10 seconds from starting fresh checks of all 278 Arena exports on eight Intel logical CPUs until the last verified report**. Every acceptance and rejection counts. Compilers, library-independent tables and synthetic training profiles may be prepared in advance. Work that depends on a measured export belongs inside the check. The original GRH and Navier–Stokes exports on Windows Zen 3 test whether an explanation travels to other proofs and another machine.
 
+## What evidence supports a speedup?
+
+Use cheap instruction comparisons to choose experiments. A change can earn
+its place on fewer instructions alone. Describe it as an instruction saving
+until a [production timing comparison](README.md#confirm-production-wall-time)
+establishes the elapsed effect.
+
+| When | Required measurement | What to report |
+|---|---|---|
+| First full check of each active benchmarking day and before a wall-time claim | Launch the release checker directly for all 278 exports. Keep perf, Proofiler, memory sampling and internal counters in separate replays. | Measured revision, elapsed time through the last checked report, CPU service, host load and all verdicts. A single run has no interval. |
+| Once per active week and after a scheduling or concurrency change | Run the same pair on a quiet host and with a specified CPU competitor. Reverse which condition runs first in the next block. | Separate idle and contention results. Keep unplanned background activity in its own series. Preserve every excluded block and the reason. |
+| Once per active week, on compiler or training changes and before claiming a gain survives rebuilding | Rebuild and retrain both arms independently for each block. Reuse that block's images across the two load conditions. | Input, profile and executable hashes, build count, repeats per build, and separate 95% intervals for fixed binaries and for independently retrained pairs. |
+
+Freeze the revisions, build count, number of pairs, order, load bounds
+and decision threshold before timing. Use the weekly comparison to cover
+the daily check too. A busy host can still supply a shared-host baseline.
+Leave the quiet result pending until a complete block qualifies. Never
+subtract competing CPU time from the measured wall clock.
+
+**Why keep the clocks separate?** In 32 distinct Intel Arena runs for
+[binder comparison](evidence/binders318-blocks.csv),
+[binding lookup](evidence/links389-blocks.csv) and
+[body sharing](evidence/bodies403-blocks.csv), dividing `other_s` by
+`wall_s` on each `arena` row gave 0.251 to 5.639 other busy CPUs.
+Every run exceeded the new 0.2 CPU allowance. These are useful measurements
+of instructions under load. They cannot establish idle production time.
+
+For each load condition, average the repeated times of each executable
+within a build pair. Compare those two means, then calculate the paired
+interval across independent rebuilds. Four repeats of one image pair give
+one observation at this level. Report how often profiles and executables
+were byte-identical. The interval includes run noise and host drift as
+well as build variation. It cannot attribute that variation to PGO alone.
+[Kalibera and Jones on levels of repetition](https://kar.kent.ac.uk/33611/45/p63-kaliber.pdf#page=10)
+
+Use the **idle** result for the ten-second target. Check the upper 95%
+limit on the candidate mean against ten seconds. For a speedup, compare
+the paired interval against the agreed minimum saving. Report a reversal
+under contention even if the idle result is decisive. An interval that
+allows both worthwhile improvement and regression leaves timing unresolved.
+
 ## Choose the next experiment
 
 **Start with the last result to finish and the total work left to do.**
@@ -21,7 +62,7 @@ measure instruction volume. Memory stalls can cost real time without
 adding instructions. Use the following two constraints for the deadline.
 
 * **Total work.** Divide checker CPU time by the available logical CPUs.
-  Eight logical CPUs can supply 480 CPU-seconds in a minute. Include
+  Eight logical CPUs can supply 80 CPU-seconds in ten seconds. Include
   failed attempts and ordinary retries. Count each sample once even
   when several candidate functions appear on its stack.
 * **Late work.** At each release, take its timestamp and add the CPU
@@ -93,8 +134,9 @@ extrapolating the first two pairs beat predicting no change only 16
 times for elapsed time. Instruction changes kept their direction in
 47 of 49 comparisons. Use two pairs to check the mechanism. Carry zero
 elapsed savings in the plan until a fresh repeat supports a gain.
-Freeze both images, the primary outcome and the number of repeats.
-Reverse the order and report the new blocks separately before pooling.
+Freeze both images within each build pair. Reverse the order and report
+new blocks separately. Pool only observations from the same load and
+measurement design at the [appropriate level](#what-evidence-supports-a-speedup).
 
 Reconcile each paired change in seconds. Keep wall time as measured.
 Price the candidate's instructions at the control's CPU cost per
@@ -124,7 +166,7 @@ Run `python3 -B scripts/bench/retrospective.py` with one option at a time.
 
 ## Run one investigation
 
-For the one-minute target, start with the [CPU, energy and memory traffic measurements](PERFORMANCE-TARGET.md).
+For the ten-second target, start with the [CPU, energy and memory traffic measurements](PERFORMANCE-TARGET.md).
 For parallel experiments, use the [guide to testing a quick benchmark](PERFORMANCE-DISCOVERY.md).
 It covers independent searches, scheduling full checks and detecting when a local test starts ranking edits incorrectly.
 

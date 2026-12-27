@@ -107,5 +107,10 @@ for input do
 done
 "$profdata" merge -o "$work/merged.profdata" "$work"/*.profraw
 build "-Cprofile-use=$work/merged.profdata"
+# The acceptance runner needs these digests before the private build
+# directory disappears. Leave ordinary builds and user inputs alone.
+if [ "$synthetic" = true ] && [ "${KEFIR_PGO_RECEIPT:-}" = 1 ]; then
+    (cd "$work" && sha256sum training.ndjson invalid.ndjson merged.profdata) > "$out/training.sha256"
+fi
 mv "$checker" "$out/kefir"
 echo "$out/kefir"

@@ -174,6 +174,10 @@ def cache_efficiency(blocks, statistic):
     return report
 
 
+def other_cpu_seconds(run):
+    return run["host_busy_cpu_seconds"] - run["child_cpu_seconds"] - run.get("rival_cpu_seconds", 0)
+
+
 def process_pool(run):
     elapsed = run["elapsed_seconds"]
     rows = run["results"]
@@ -185,7 +189,10 @@ def process_pool(run):
         if "host_busy_cpu_seconds" in run:
             # Compute within each observation before estimating paired
             # differences. Short windows can give a negative rounding error.
-            other = run["host_busy_cpu_seconds"] - run["child_cpu_seconds"]
+            if "rival_cpu_seconds" in run:
+                pool["rival_cpu_seconds"] = run["rival_cpu_seconds"]
+                pool["mean_rival_busy_cpus"] = run["rival_cpu_seconds"] / elapsed
+            other = other_cpu_seconds(run)
             pool["other_cpu_seconds"] = other
             pool["mean_other_busy_cpus"] = other / elapsed
         # arena.py records the inherited logical CPU IDs as comma-separated
@@ -421,6 +428,13 @@ def summarize(blocks, *, repeated=False, crossed=False, selected_cases=(), targe
                     raise ValueError("a run appears more than once in this comparison")
                 seen.add(run["run_id"])
     first = blocks[0][0]
+
+    def population(run):
+        return (run.get("load_condition"), bool(run.get("counts")), bool(run.get("system_counters")),
+                bool(run.get("trace_pids")), bool(run.get("cache_stats_enabled")))
+
+    if any(population(run) != population(first) for block in blocks for run in block):
+        raise ValueError("load conditions or profiling modes differ across runs")
     if any(run.get("interval_ms") != first.get("interval_ms") for block in blocks for run in block):
         raise ValueError("perf interval settings differ across runs")
     by_case = {row["name"]: [] for row in first["results"]}
@@ -430,7 +444,8 @@ def summarize(blocks, *, repeated=False, crossed=False, selected_cases=(), targe
     for index in range(width):
         config = {k: blocks[0][index].get(k) for k in
                   ("checker_sha256", "jobs", "file_scheduling", "cache_stats_enabled", "trace_pids",
-                   "proof_threads", "single_pass", "cpus", "environment", "interval_ms")}
+                   "proof_threads", "single_pass", "cpus", "environment", "interval_ms", "build_id",
+                   "load_condition")}
         if (repeated or crossed) and not config["checker_sha256"]:
             raise ValueError("runs must identify the checker executable")
         if (repeated or crossed) and any((key in block[index]) != (key in blocks[0][index])
@@ -606,7 +621,10 @@ def main():
 
     blocks = [[json.loads(p.read_bytes()) for p in block] for block in reports]
     for path, names in batches:
-        trials = json.loads(path.read_bytes())["trials"]
+        batch = json.loads(path.read_bytes())
+        if batch.get("eligible") is False:
+            parser.error(f"{path} was outside the planned load")
+        trials = batch["trials"]
         if not trials:
             parser.error(f"{path} contains no paired trials")
         for trial in trials:

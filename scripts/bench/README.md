@@ -14,6 +14,7 @@ fields. A different memory limit requires its own matching reference.
 
 For choosing experiments, interpreting profiles and deciding whether a change
 improves a fresh full check, see the [performance engineering guide](PERFORMANCE.md).
+Use [production timing](#confirm-production-wall-time) to confirm elapsed gains.
 The [review of 40 proposals](PERFORMANCE-EXPERIMENTS.md) links each reader,
 evaluator and scheduling change to its measurements and remaining questions.
 The [temporary expression study](PERFORMANCE-REGIONS.md) shows how to test
@@ -218,6 +219,93 @@ cheap lookup can raise the hit rate while doing more work. The sum keeps
 the original units, including steps or nanoseconds for evaluator counters
 that split work by success and fallback. A counter introduced in a newer
 build gets an estimate for that build alone.
+
+## Confirm production wall time
+
+For the daily baseline run the optimized binary directly. Use the same
+allocator, file schedule and proof thread settings as the comparison.
+Keep the host load in the report even when the machine seems quiet.
+
+```sh
+python3 scripts/bench/arena.py --checker target/pgo/kefir \
+  --exports target/arena-corpus/exports --results target/arena-corpus/results.json \
+  --allow-accounting-changes --foreground-jobs 3 --output target/direct.json
+python3 scripts/bench/variation.py --run target/direct.json
+```
+
+For [periodic acceptance](PERFORMANCE.md#what-evidence-supports-a-speedup),
+use two source directories on Linux. The example below uses four independent
+build pairs and one fresh timing pair per condition per build, or 16 complete
+checks. Use two pairs per condition if you also want an execution interval
+for each fixed pair of images. Freeze the count before running. Reserve the
+host for the timed checks. Keep compilation, profiling, RSS sampling and
+other benchmarks outside those windows.
+
+Cross the order of the two conditions with the order of the two checkers.
+The first run after compilation can have different page residency and
+temperature from the first run after input verification. Each checker
+should occupy both positions equally often in each condition.
+
+```sh
+set -eu
+runner=scripts/bench/acceptance.py
+out=target/confirmation
+for n in 1 2 3 4; do
+  build_order=
+  run_order=
+  conditions="idle contention"
+  case "$n" in 3|4) build_order=--candidate-first ;; esac
+  case "$n" in 2|3) run_order=--candidate-first ;; esac
+  case "$n" in 2|4) conditions="contention idle" ;; esac
+  python3 "$runner" build --baseline ../kefir-base --candidate . \
+    --output "$out/build$n" $build_order
+  for load in $conditions; do
+    python3 "$runner" measure --builds "$out/build$n" --population "$load" \
+      --exports target/arena-corpus/exports --results target/arena-corpus/results.json \
+      --pairs 1 --foreground-jobs 3 --max-other-cpus 0.2 $run_order \
+      --output "$out/$load$n.json"
+  done
+done
+for load in idle contention; do
+  python3 "$runner" report "$out/$load"[1234].json
+done
+```
+
+Each build uses a fresh Cargo target, native O3, fat LTO, the short graph
+hash and large graph cache, and a new profile trained on synthetic inputs.
+The runner records the source, recipe, generated data, merged profile and
+executable digests in `builds.json`. Run on the same host with the same
+compiler. Supply `--allocator-env KEY=VALUE` to both the daily command and
+`measure` for each allocator setting. The latter applies it to both arms.
+The example uses the inherited allocator. To reproduce the [Intel mimalloc
+settings](#library-independent-pgo-and-allocator-tuning), check
+`environment.allocator` in each receipt.
+
+Both conditions use direct checker launches, full report comparisons and
+post-timing hash verification. **Idle** adds no competing work. **Contention**
+adds one unpinned process doing integer sums. The process reports its own
+CPU time and exits after the runner reads child CPU service. This tests CPU
+competition. It does not simulate a memory-intensive build or I/O load.
+
+The default allowance for unrelated work is 0.2 logical CPUs, or 2.5% of
+eight CPUs. The runner checks three seconds before the batch. During each
+run it subtracts checker and competitor CPU service from host busy time,
+then divides by elapsed seconds. This residual includes launcher work,
+interrupts and rounding. The competitor must receive 0.5 to 1.01 CPUs on
+average. The lower limit flags a starved competitor and the upper limit
+allows for the edges of the timer. These bounds are experimental controls.
+Set them before looking at the results. A busy preflight starts no checks.
+A later violation saves the entire batch with `eligible: false` and exits
+with an error. Retain it and repeat the entire block in a new file.
+
+Read `across_builds.elapsed_seconds` separately for each condition.
+`candidate_mean_ci95` estimates the absolute mean and `difference_ci95`
+covers candidate minus baseline. Each build contributes one paired mean.
+`fixed_image_seconds` describes execution noise inside each pair of builds.
+With a single build pair the across-build interval is absent, however many
+times the executables ran. Check `distinct_profiles` and `distinct_images`
+before attributing a difference to retraining. An ordinary `arena.py` run
+has no controlled load label. Keep those runs in their own series.
 
 ## Timing variation
 
@@ -921,16 +1009,14 @@ complete set until one revision covers at least the same inputs.
 Other Lean projects combines the two short GRH proofs and Fermat's
 Last Theorem. The latter declined at the 16 GiB managed limit.
 
-Four [Arena pairs](evidence/zen3-refresh.csv) compared `83add0d` (A)
-with `da559f2` (B) in order AB, BA, BA, AB. Both used fresh Windows
-builds with separate synthetic PGO, fat LTO and the system allocator.
-Elapsed time fell **6.21 ± 0.37%** and retired instructions fell
-**12.300 ± 0.023%**. Peak working set changed by +0.040 ± 0.241 GiB
-and median working set rose 0.257 ± 0.072 GiB. These are paired
-95% Student intervals across the four blocks. The [per-export
-counters](evidence/zen3-arena-members.csv) use the same block numbers.
-Mathlib saved 64.11 ± 0.14 billion instructions and 4.68 ± 2.47
-CPU-seconds. Stack sampling ran separately from scoring.
+The [metered Arena pairs](evidence/zen3-refresh.csv) use separate
+synthetic PGO builds, fat LTO and the system allocator. Their
+[per-export counters](evidence/zen3-arena-members.csv) use the same
+block numbers. The timed window includes direct launches, report
+checks, ETW instruction counting and 50 ms working-set polling.
+Stack sampling runs separately. Treat the reported intervals as
+execution variation for those two binaries. Keep direct runs without
+the meter and poller in a separate series.
 
 For each pass, sum the times and retired instructions of completed checks
 and take their largest working set. A missing counter leaves the instruction
