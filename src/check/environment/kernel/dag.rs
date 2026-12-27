@@ -411,6 +411,10 @@ struct Dag<'k, 'e, 'w, 'r> {
     reserved: u64,
     next_local: u32,
     conflict_work: u64,
+    // The serial reader already runs the entire graph as a bounded
+    // probe. Only workers get to try a prefix of a large numeral.
+    large_successors: u32,
+    successor_deadline: u64,
     display: Display,
     // Per subject and instantiated record (including verification mode),
     // keep the last field index and the constructor Pi at that field.
@@ -444,12 +448,19 @@ pub(super) fn run(
 
 impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
     fn new(k: &'k mut Kernel<'e, 'w, 'r>) -> Self {
+        let large_successors = if k.bounds.total == u64::MAX {
+            u64::BITS
+        } else {
+            0
+        };
         Self {
             k,
             h: heap::Heap::default(),
             reserved: 0,
             next_local: 0,
             conflict_work: 0,
+            large_successors,
+            successor_deadline: u64::MAX,
             display: Display::default(),
             projection_prefix: Map::default(),
             uncertain: false,

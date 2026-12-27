@@ -267,6 +267,23 @@ impl Dag<'_, '_, '_, '_> {
         };
         self.apps_from(result, extra)
     }
+
+    // A large literal may be fuel that the branch never uses. Allow up
+    // to one word's worth of actual successor steps per attempt. If a
+    // whole argument probe's worth of work has passed since the first
+    // step, stop at the next demand. This never interrupts the consumer
+    // of the last step or extends a nested comparison's own allowance.
+    fn large_successor(&mut self) -> R<()> {
+        if self.large_successors == 0 || self.k.steps >= self.successor_deadline {
+            return no();
+        }
+        if self.large_successors == u64::BITS {
+            self.successor_deadline = self.k.steps.saturating_add(ARGS_BUDGET);
+        }
+        self.large_successors -= 1;
+        Ok(())
+    }
+
     fn eliminate(&mut self, h: Id, ci: u32, li: u32, args: Args) -> R<Option<Id>> {
         if li == 0
             && args.len == 2
@@ -348,11 +365,8 @@ impl Dag<'_, '_, '_, '_> {
                         if rule.num_fields != 1 || input.self_field.map(|f| f.get()) != Some(1) {
                             return no();
                         }
-                        // Keep unary expansion bounded even if this branch
-                        // ignores the recursive result. Its continuation can
-                        // still do expensive work and displace retained proofs.
                         if x >= u64::BITS as u64 {
-                            return no();
+                            self.large_successor()?;
                         }
                         let pred = self.small(x - 1)?;
                         let ih = self.rec_edge(h, args.take(rec.common), pred)?;
@@ -682,6 +696,26 @@ impl Dag<'_, '_, '_, '_> {
     }
 }
 
+#[cfg(test)]
+#[test]
+fn large_successors_share_one_window_and_respect_the_reader_probe() {
+    with_empty(|d| {
+        let start = d.k.steps;
+        let old = d.k.limit;
+        d.large_successor().unwrap();
+        d.k.steps_by(ARGS_BUDGET - 1).unwrap();
+        d.large_successor().unwrap();
+        d.k.step().unwrap();
+        assert!(matches!(d.large_successor(), Err(KErr::Unsupported)));
+        assert_eq!(d.k.steps, start + ARGS_BUDGET);
+        assert_eq!(d.k.limit, old);
+
+        d.k.limit_total(d.k.steps + ARGS_BUDGET);
+        let mut reader = Dag::new(d.k);
+        assert!(matches!(reader.large_successor(), Err(KErr::Unsupported)));
+    });
+}
+
 #[cfg(all(test, not(target_family = "wasm")))]
 fn graph_checks_theorem(input: &str) -> bool {
     crate::check::environment::validation::stream::with_theorem_fixture(
@@ -744,10 +778,27 @@ fn nat_rec_preserves_function_valued_ih_and_extra_argument() {
 {"thm":{"all":[43],"levelParams":[],"name":43,"type":149,"value":PROOF}}
 "#;
     // A constant successor branch ignores ih and returns the identity on
-    // Switch (137). At the unary limit the graph must defer even this
-    // branch. Ordinary checking still distinguishes both answers.
+    // Switch (137). Even maximal fuel needs only one successor step.
+    // Test the graph directly so an ordinary replay cannot hide a miss.
     // The other branch really recurses. 9 is low and 5 is high, and proofs
     // 133 and 134 establish the property at low and high respectively.
+    // This minor does use its induction hypothesis. Check the last
+    // allowed step and the very next one without ordinary replay.
+    for (major, completed) in [
+        (2 * u64::BITS - 1, true),
+        (2 * u64::BITS, false),
+        (1_000_000, false),
+    ] {
+        let rows = SUFFIX
+            .replace("MAJOR", &major.to_string())
+            .replace("FLAG", "5")
+            .replace("PROOF", if major % 2 == 1 { "133" } else { "134" });
+        assert_eq!(
+            graph_checks_theorem(&format!("{prefix}{rows}")),
+            completed,
+            "{major}"
+        );
+    }
     let ignores_ih = SUFFIX.replace(r#""body":140"#, r#""body":137"#);
     for (major, flag, answer, branch) in [
         (0, 9, 133, SUFFIX),
@@ -775,12 +826,9 @@ fn nat_rec_preserves_function_valued_ih_and_extra_argument() {
                 },
                 "serial, major {major}, flag {flag}, proof {proof}"
             );
-            // The normal entry point can replay a missed declaration.
-            // Check the graph cutoff independently of the final verdict.
             let completed = graph_checks_theorem(&input);
             assert_eq!(
-                completed,
-                expected && major < u64::BITS as u64,
+                completed, expected,
                 "DAG, major {major}, flag {flag}, proof {proof}"
             );
         }
