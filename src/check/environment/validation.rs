@@ -29,6 +29,7 @@ use crate::syntax::levels::OriginalScopeSummary;
 const SERIAL_SCOPE_MIN_EXPRESSIONS: usize = 1 << 16;
 
 pub(crate) struct State {
+    raw_walk: super::raw_universe::Reachability,
     scope_summary: Option<OriginalScopeSummary>,
     environment: Environment<'static>,
     retention: super::kernel::Retention,
@@ -40,6 +41,7 @@ pub(crate) struct State {
 // Declaration entries remain unchanged.
 #[cfg(target_pointer_width = "64")]
 const _: [(); 1360
+    + size_of::<super::raw_universe::Reachability>()
     + size_of::<theorem_judgments::RootJudgments>()
     + size_of::<Option<OriginalScopeSummary>>()] = [(); size_of::<State>()];
 fn unsupported() -> FailureReport {
@@ -710,6 +712,7 @@ impl State {
         budget.charge_work(1)?; // prepay flat final owner retirement
         Ok(Self {
             scope_summary: None,
+            raw_walk: Default::default(),
             environment: Environment::default(),
             retention: super::kernel::Retention::default(),
             theorem_judgments: theorem_judgments::RootJudgments::default(),
@@ -888,16 +891,18 @@ impl State {
         // The same decision governs checking and publication, including
         // declarations provisionally installed for the proof workers.
         let (_, levels, expressions) = decoder.syntax();
-        let raw_imax_rebuild = super::raw_universe::reaches(
-            &self.environment,
-            self.environment.len(),
-            &[request.ty, request.value.unwrap_or(request.ty)],
-            names,
-            expressions,
-            levels,
-            budget,
-        )
-        .map_err(ResourceError::failure_report)?;
+        let raw_imax_rebuild = self
+            .raw_walk
+            .reaches(
+                &self.environment,
+                self.environment.len(),
+                &[request.ty, request.value.unwrap_or(request.ty)],
+                names,
+                expressions,
+                levels,
+                budget,
+            )
+            .map_err(ResourceError::failure_report)?;
         let judgment = Ordinary {
             repair: false,
             raw_imax_rebuild,
@@ -1008,10 +1013,11 @@ impl State {
             .scope_summary
             .take()
             .map_or(Ok(()), |s| s.retire(budget));
-        super::kernel::select_cleanup([retained, judgments, summary])
+        super::kernel::select_cleanup([retained, judgments, summary, self.raw_walk.retire(budget)])
     }
     pub(crate) fn retire(self, budget: &mut Budget) -> Result<(), ResourceError> {
         let Self {
+            mut raw_walk,
             environment,
             mut retention,
             scope_summary,
@@ -1028,6 +1034,7 @@ impl State {
             retained_release,
             judgment_release,
             summary_release,
+            raw_walk.retire(budget),
             env_release,
             axiom_release,
         ])

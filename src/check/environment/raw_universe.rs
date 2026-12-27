@@ -25,7 +25,6 @@ use crate::resource::{Budget, ResourceError};
 use crate::syntax::expressions::{ExprId, ExprKind, Expressions};
 use crate::syntax::levels::{LevelId, Levels};
 use crate::syntax::names::Names;
-use std::collections::BinaryHeap;
 
 impl Environment<'_> {
     /// Whether the committed or staged entry at `slot` was marked.
@@ -41,6 +40,7 @@ impl Environment<'_> {
     /// commit; an abandoned stage discards its entries with their marks.
     pub(super) fn mark_stage_raw_universe(
         &mut self,
+        raw_walk: &mut Reachability,
         names: &Names,
         exprs: &Expressions,
         levels: &Levels,
@@ -62,7 +62,7 @@ impl Environment<'_> {
                 return Err(ResourceError::Invariant);
             }
             let root = ExprId::from_stored_original(entry.type_slot);
-            mark = reaches(self, committed, &[root], names, exprs, levels, b)?;
+            mark = raw_walk.reaches(self, committed, &[root], names, exprs, levels, b)?;
         }
         if mark {
             for entry in &mut self.entries.owned()?[committed..] {
@@ -104,123 +104,149 @@ fn marked(levels: &Levels, ids: &[LevelId], b: &mut Budget) -> Result<bool, Reso
     Ok(false)
 }
 
-/// Whether `roots` can observe a marked level: directly, or through a constant
-/// visible below `before` whose entry is marked. Returns `false` at once while
-/// the level store has decoded no marked level. A name not visible below
-/// `before` contributes nothing here: the checker cannot use it, and a member
-/// of the same inductive stage is covered by the stage's shared mark.
-///
-/// Expression children precede their parents, so visiting slots in descending
-/// order reaches every duplicate consecutively and needs no visited set. A
-/// child that does not precede its parent ends the walk conservatively marked.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn reaches(
-    env: &Environment,
-    before: usize,
-    roots: &[ExprId],
-    names: &Names,
-    exprs: &Expressions,
-    levels: &Levels,
-    b: &mut Budget,
-) -> Result<bool, ResourceError> {
-    if !levels.has_raw_imax_rebuild() {
-        return Ok(false);
-    }
-    let mut heap = BinaryHeap::<u32>::new();
-    let result = walk(env, before, roots, names, exprs, levels, b, &mut heap);
-    let bytes = heap.capacity() as u64 * crate::resource::charged::bytes::<u32>() as u64;
-    drop(heap);
-    b.release(bytes)?;
-    result
+/// One traversal per declaration frontier. A bit means either already
+/// enqueued in this walk, or fully traversed with no marked levels and
+/// every referenced name resolved in an earlier committed prefix. Only
+/// original expression rows can be queued. Installation never replaces a
+/// committed name, and all clients advance through a single stream.
+#[derive(Default)]
+pub(super) struct Reachability {
+    seen: Vec<u64>,
+    queue: Vec<u32>,
 }
+impl Reachability {
+    pub(super) fn retire(&mut self, b: &mut Budget) -> Result<(), ResourceError> {
+        let bytes = self.seen.capacity() as u64 * 8 + self.queue.capacity() as u64 * 4;
+        *self = Self::default();
+        b.release(bytes)
+    }
 
-fn push(heap: &mut BinaryHeap<u32>, slot: u32, b: &mut Budget) -> Result<(), ResourceError> {
-    if heap.len() == heap.capacity() {
-        let mut values = std::mem::take(heap).into_vec();
-        let required = values.len() + 1;
-        // On refused growth the old capacity is still charged. Restore
-        // ownership before propagating the error so reaches retires it.
-        let growth = b.grow_vec(&mut values, required);
-        *heap = BinaryHeap::from(values);
-        growth?;
+    #[inline]
+    fn push(&mut self, slot: u32, b: &mut Budget) -> Result<(), ResourceError> {
+        let index = slot as usize / 64;
+        let mask = 1u64 << (slot % 64);
+        let word = &mut self.seen[index];
+        if *word & mask == 0 {
+            let need = self.queue.len() + 1;
+            if self.queue.len() == self.queue.capacity() {
+                b.grow_vec(&mut self.queue, need)?;
+            }
+            self.queue.push(slot);
+            *word |= mask;
+        }
+        Ok(())
     }
-    heap.push(slot);
-    Ok(())
-}
 
-#[allow(clippy::too_many_arguments)]
-fn walk(
-    env: &Environment,
-    before: usize,
-    roots: &[ExprId],
-    names: &Names,
-    exprs: &Expressions,
-    levels: &Levels,
-    b: &mut Budget,
-    heap: &mut BinaryHeap<u32>,
-) -> Result<bool, ResourceError> {
-    for root in roots {
-        push(heap, root.slot(), b)?;
-    }
-    let mut last = None;
-    while let Some(slot) = heap.pop() {
-        if last == Some(slot) {
-            continue;
+    /// Whether any original root reaches a marked level or a marked
+    /// constant below `before`. References to later names contribute no
+    /// marks here, but their status can change at the next frontier.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn reaches(
+        &mut self,
+        env: &Environment,
+        before: usize,
+        roots: &[ExprId],
+        names: &Names,
+        exprs: &Expressions,
+        levels: &Levels,
+        b: &mut Budget,
+    ) -> Result<bool, ResourceError> {
+        if !levels.has_raw_imax_rebuild() {
+            return Ok(false);
         }
-        last = Some(slot);
-        b.charge_work(1)?;
-        let id = ExprId::from_stored_original(slot);
-        let child = |c: ExprId, heap: &mut BinaryHeap<u32>, b: &mut Budget| {
-            if c.slot() >= slot {
-                return Ok(false);
-            }
-            push(heap, c.slot(), b).map(|()| true)
+        let Some(last) = roots.iter().map(|r| r.slot()).max() else {
+            return Ok(false);
         };
-        let ordered = match exprs.get(id, b)?.kind(exprs, levels, b)? {
-            ExprKind::Bound(_)
-            | ExprKind::Free(_)
-            | ExprKind::Natural(_)
-            | ExprKind::String(_)
-            | ExprKind::ByteArray(_) => true,
-            ExprKind::Sort(level) => {
-                if marked(levels, &[level], b)? {
-                    return Ok(true);
-                }
-                true
-            }
-            ExprKind::Constant(name, args) => {
-                if marked(levels, args, b)? {
-                    return Ok(true);
-                }
-                if let Some(sig) = env.lookup(name, before, names, b)?
-                    && sig.slot.is_some_and(|s| env.raw_universe(s))
-                {
-                    return Ok(true);
-                }
-                true
-            }
-            ExprKind::App(f, a) => child(f, heap, b)? && child(a, heap, b)?,
-            ExprKind::Lambda(_, d, body, _) | ExprKind::Pi(_, d, body, _) => {
-                child(d, heap, b)? && child(body, heap, b)?
-            }
-            ExprKind::Let(_, t, v, body, _) => {
-                child(t, heap, b)? && child(v, heap, b)? && child(body, heap, b)?
-            }
-            ExprKind::Projection(name, _, target) => {
-                if let Some(sig) = env.lookup(name, before, names, b)?
-                    && sig.slot.is_some_and(|s| env.raw_universe(s))
-                {
-                    return Ok(true);
-                }
-                child(target, heap, b)?
-            }
-            ExprKind::MData(_, inner) => child(inner, heap, b)?,
-        };
-        if !ordered {
-            return Ok(true);
+        // The ordering check below bounds every slot by the largest root.
+        let words = last as usize / 64 + 1;
+        if words > self.seen.len() {
+            b.charge_work((words - self.seen.len()) as u64)?;
+            b.grow_vec(&mut self.seen, words)?;
+            self.seen.resize(words, 0);
         }
+        let mut closed = true;
+        let result = self.walk(env, before, roots, names, exprs, levels, b, &mut closed);
+        // Roll back this walk alone on a partial visit or an unresolved
+        // reference. Never reuse a negative answer for an open frontier.
+        if !closed || result != Ok(false) {
+            for &slot in &self.queue {
+                self.seen[slot as usize / 64] &= !(1u64 << (slot % 64));
+            }
+        }
+        self.queue.clear();
+        result
     }
-    Ok(false)
+    #[allow(clippy::too_many_arguments)]
+    fn walk(
+        &mut self,
+        env: &Environment,
+        before: usize,
+        roots: &[ExprId],
+        names: &Names,
+        exprs: &Expressions,
+        levels: &Levels,
+        b: &mut Budget,
+        closed: &mut bool,
+    ) -> Result<bool, ResourceError> {
+        for root in roots {
+            self.push(root.slot(), b)?;
+        }
+        let mut next = 0;
+        while let Some(&slot) = self.queue.get(next) {
+            next += 1;
+            b.charge_work(1)?;
+            let id = ExprId::from_stored_original(slot);
+            let mut child = |c: ExprId, b: &mut Budget| {
+                if c.slot() >= slot {
+                    return Ok(false);
+                }
+                self.push(c.slot(), b).map(|()| true)
+            };
+            let mut visible = |name, b: &mut Budget| {
+                let slot = env.lookup(name, before, names, b)?.and_then(|sig| sig.slot);
+                *closed &= slot.is_some();
+                Ok::<_, ResourceError>(slot.is_some_and(|s| env.raw_universe(s)))
+            };
+            let ordered = match exprs.get(id, b)?.kind(exprs, levels, b)? {
+                ExprKind::Bound(_)
+                | ExprKind::Free(_)
+                | ExprKind::Natural(_)
+                | ExprKind::String(_)
+                | ExprKind::ByteArray(_) => true,
+                ExprKind::Sort(level) => {
+                    if marked(levels, &[level], b)? {
+                        return Ok(true);
+                    }
+                    true
+                }
+                ExprKind::Constant(name, args) => {
+                    if marked(levels, args, b)? {
+                        return Ok(true);
+                    }
+                    if visible(name, b)? {
+                        return Ok(true);
+                    }
+                    true
+                }
+                ExprKind::App(f, a) => child(f, b)? && child(a, b)?,
+                ExprKind::Lambda(_, d, body, _) | ExprKind::Pi(_, d, body, _) => {
+                    child(d, b)? && child(body, b)?
+                }
+                ExprKind::Let(_, t, v, body, _) => child(t, b)? && child(v, b)? && child(body, b)?,
+                ExprKind::Projection(name, _, target) => {
+                    if visible(name, b)? {
+                        return Ok(true);
+                    }
+                    child(target, b)?
+                }
+                ExprKind::MData(_, inner) => child(inner, b)?,
+            };
+            if !ordered {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
 }
 
 #[cfg(all(test, not(target_family = "wasm")))]
@@ -262,13 +288,53 @@ fn raw_marks_follow_original_dependencies_at_each_frontier() {
             [true, true, true, false, false],
         );
         let root = ExprId::from_stored_original(3);
-        assert!(!reaches(env, 1, &[root], names, exprs, levels, b).unwrap());
-        assert!(reaches(env, 2, &[root], names, exprs, levels, b).unwrap());
+        let initial = b.snapshot().live_capacity_bytes;
+        let mut walk = Reachability::default();
         assert!(
-            !reaches(
+            !walk
+                .reaches(env, 1, &[root], names, exprs, levels, b)
+                .unwrap()
+        );
+        assert!(
+            walk.reaches(env, 2, &[root], names, exprs, levels, b)
+                .unwrap()
+        );
+        assert!(
+            !walk
+                .reaches(
+                    env,
+                    scope.before,
+                    &[req.ty, req.value.unwrap()],
+                    names,
+                    exprs,
+                    levels,
+                    b
+                )
+                .unwrap()
+        );
+        // Only fully resolved, unmarked roots can avoid a second visit.
+        let work = b.snapshot().work_charged;
+        assert!(
+            !walk
+                .reaches(
+                    env,
+                    scope.before,
+                    &[req.ty, req.value.unwrap()],
+                    names,
+                    exprs,
+                    levels,
+                    b
+                )
+                .unwrap()
+        );
+        assert_eq!(work, b.snapshot().work_charged);
+        // An early positive leaves queued siblings. A new walk must still
+        // visit those slots, including the root that caused the early exit.
+        assert!(
+            walk.reaches(
                 env,
                 scope.before,
-                &[req.ty, req.value.unwrap()],
+                &[root, ExprId::from_stored_original(0)],
                 names,
                 exprs,
                 levels,
@@ -276,6 +342,20 @@ fn raw_marks_follow_original_dependencies_at_each_frontier() {
             )
             .unwrap()
         );
+        assert!(
+            walk.reaches(
+                env,
+                scope.before,
+                &[ExprId::from_stored_original(0)],
+                names,
+                exprs,
+                levels,
+                b
+            )
+            .unwrap()
+        );
+        walk.retire(b).unwrap();
+        assert_eq!(initial, b.snapshot().live_capacity_bytes);
         let reader = Environment {
             entries: env.entries.prefix(2).unwrap(),
             by_name: env.by_name.prefix(env.by_name.len()).unwrap(),
@@ -284,7 +364,12 @@ fn raw_marks_follow_original_dependencies_at_each_frontier() {
             committed: 2,
             ..Environment::default()
         };
-        assert!(reaches(&reader, 2, &[root], names, exprs, levels, b).unwrap());
+        assert!(
+            walk.reaches(&reader, 2, &[root], names, exprs, levels, b)
+                .unwrap()
+        );
+        walk.retire(b).unwrap();
+        assert_eq!(initial, b.snapshot().live_capacity_bytes);
         assert!(!reader.raw_universe(2));
     });
 }

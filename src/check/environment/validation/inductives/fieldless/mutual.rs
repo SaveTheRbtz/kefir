@@ -737,7 +737,7 @@ impl State {
             {
                 let (names, levels, exprs) = decoder.syntax();
                 self.environment
-                    .mark_stage_raw_universe(names, exprs, levels, budget)
+                    .mark_stage_raw_universe(&mut self.raw_walk, names, exprs, levels, budget)
                     .map_err(resource)?;
             }
             self.environment
