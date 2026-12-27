@@ -189,7 +189,17 @@ impl Dag<'_, '_, '_, '_> {
                     pc = end;
                     continue;
                 }
-                self.run_flat(pc, end, args)?
+                let domain = self.run_flat(pc, end, args)?;
+                if ends != 0 && hint != NONE {
+                    // The hint is the verified intrinsic type of this very
+                    // operand. Neither substitution nor conversion can
+                    // change that judgment. Finish it without deriving twice.
+                    self.require_type_equal(hint, domain)?;
+                    checked += 1;
+                    pc = end;
+                    continue;
+                }
+                domain
             } else {
                 self.run_piece(pc, end, args, checked)?
             };

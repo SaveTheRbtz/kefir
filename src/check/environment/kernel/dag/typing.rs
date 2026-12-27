@@ -202,7 +202,7 @@ impl Dag<'_, '_, '_, '_> {
     }
 
     #[inline]
-    fn require_type_equal(&mut self, actual: Id, expected: Id) -> R<()> {
+    pub(super) fn require_type_equal(&mut self, actual: Id, expected: Id) -> R<()> {
         if actual == expected || self.equal(actual, expected, Compared::Types)? {
             return Ok(());
         }

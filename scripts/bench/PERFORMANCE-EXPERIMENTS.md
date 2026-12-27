@@ -1887,6 +1887,52 @@ accounting moved differently. Peak simultaneous RSS fell by
 fell on two. Even a hit pays for the lookup and all potential argument
 comparisons. Each arm reproduced its charges in every block.
 
+### Can a compiled check finish with the type it already inferred?
+
+Of 49,931 [Proofiler samples](evidence/consume468-samples.csv) of worker
+instructions, 12,950 fell in `eval_new` and 4,116 in `derive_uncached`,
+including their inlined code. One full run at `fab8489`
+sampled every 13,000,009 user instructions and 18,000,041 user cycles.
+A [separate counter build](evidence/consume468-census.csv) counted
+2,696,354 flat argument domains that needed construction on Mathlib.
+In 2,612,481 cases the program already had the verified intrinsic type.
+
+[The program](../../src/check/environment/kernel/dag/program.rs)
+now passes that type directly to conversion. A domain can still require
+a lambda to be checked against it. An expectation for the result cannot
+serve as an argument's type. A provisional type still requires verification.
+
+| [Std experiment](evidence/consume468-std.csv) | Arm | Change in million instructions |
+|---|---|---:|
+| Use the verified argument type directly | 462 B | −21.979 ± 0.202 |
+| Change the direct cache to return a sentinel and specialize its key | 462 C | +61.983 ± 0.204 |
+| Also consult completed term equations in B | 462 D | −27.037 ± 0.186 |
+| Emit variable operands without a recursive compiler frame | 465 B | −11.446 ± 0.096 |
+| Forward arguments through the last compiled call | 465 C | −46.908 ± 0.056 |
+| Resume an unfinished signature from its last complete prefix | 465 D | +25.376 ± 0.033 |
+
+Both groups use the same A control and four rotations (ABDC, BCAD,
+CDBA, DACB). We ran 462 B on [all 278 exports](evidence/check466-exports.csv).
+It preserved every work charge and managed peak. The extra equation
+lookup changed both on Std and needs a separate whole-suite check.
+
+| [Fresh Arena checks](evidence/check466-runs.csv) | `fab8489` | Direct conversion | Paired change |
+|---|---:|---:|---:|
+| User instructions (billions) | 815.4434 ± 0.0013 | 815.0911 ± 0.0016 | −0.3523 ± 0.0016 |
+| Elapsed (s) | 95.20 ± 3.59 | 104.04 ± 30.35 | +8.84 ± 32.43 |
+| CPU (s) | 511.77 ± 6.48 | 511.31 ± 7.09 | −0.47 ± 12.60 |
+| Peak RSS (GiB) | 5.831 ± 0.518 | 5.620 ± 1.235 | −0.211 ± 1.673 |
+| Median RSS (GiB) | 3.863 ± 0.248 | 3.795 ± 0.102 | −0.068 ± 0.323 |
+
+Four blocks ran AB, BA, BA, AB with 162 accepts and 116 rejects
+per run. Both series used native O3, synthetic PGO, fat LTO, tuned
+mimalloc and automatic proof teams on eight Intel Linux CPUs. Three
+foreground and five idle file slots served the pinned 3.1 exports.
+Intervals are two-sided 95% Student half-widths for fixed executables.
+Host work including concurrent builds ranged from 179 to 537 CPU-seconds.
+The change in instructions is clear. Elapsed time and simultaneous
+RSS remain uncertain.
+
 ### Can the generator itself explain a slowdown?
 
 The 2,048-call proofs begin with eight MiB of spaces to meet the
