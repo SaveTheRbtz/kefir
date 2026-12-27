@@ -762,7 +762,7 @@ their savings would double-count work.
 | K9 | Retain syntax programs across graphs | [Relinking](evidence/signature-linking.csv) saved 142.23 ± 0.19 million instructions on CSLib and added 7.56 ± 0.40 million on Std. The balance depends on the workload. |
 | K10 | Remember successful intermediate heads | [Last uncached head](evidence/expect-blocks.csv) shipped in `818f6ee`. |
 | K11 | Substitute into a verified beta result | [Result experiment](#which-terms-need-evaluation) tests exact variables and flat results. Discarded arguments must still pass checking. [Direct checking trials](#what-else-could-remove-the-same-work) vary construction and sharing. [The release comparison](#which-changes-survived-optimization) also tests skipping unused operands of typed lambdas. |
-| K12 | Reserve capacity before paired repairs | [Admission by prior peaks](#do-two-private-repairs-benefit-from-running-together) changed both real allowances. Only the [forced case](#when-do-scheduling-and-recovery-change-the-outcome) denied a pair. |
+| K12 | Reserve capacity before paired repairs | [Fermat](#can-admission-prevent-a-wasted-repair) exposed a pair that only fit separately. Previous job costs predicted it. Worker peaks missed it. |
 | K13 | Reduce batch sizes as the queue drains | [Geometric suffixes](#what-can-run-concurrently) use the same two owners as O15. |
 | K14 | Recover wide masks only on overflow | [Mask experiment](#which-bytes-matter) compares building the mask with consuming it on the same binders. |
 | K15 | Separate structure from mutable memo fields | [Column experiment](#which-bytes-matter) preserves 20 + 12 bytes and the earlier growth and retirement thresholds. |
@@ -2814,6 +2814,27 @@ reservation cost. They need not be resident at the same instant. IDs
 change on extraction, so the full-file check must establish whether the
 same split and memory imbalance occur there.
 
+The full Fermat check then used the standard 16 GiB budget, binary
+arithmetic, equal initial allowances and reclamation of unused input
+chunks. No worker needed to resume. All 112 unresolved proofs were
+checked. The full-file observations combine several interventions.
+They show which reservations fit. Use the matched pairs above for
+the effect of changing worker count alone.
+
+For a single cut without resizing, let V be the visited rows and G the
+planner's existing minimum cut size. When V > G, give the cut owner
+one grain and divide the rest evenly. The weights are V + G and V − G,
+with denominator 2V. Work stays evenly divided. Of [67 two-worker
+attempts](evidence/fermat443-teams.csv), 63 succeeded. In just one success
+did a worker need more than half the pool. On 886,819 the owner needed
+4.46 GB from a 7.78 GB pool and received 4.84 GB. On 857,423, however,
+the smaller share was 12,649,461 bytes and the next allocation required
+13,001,440 bytes in total. That split had succeeded in a separate
+full run using equal two-way shares on the same proof. All four
+unsuccessful splits still passed ordinary checking.
+Keep the existing split rule. Cut size alone is an unreliable forecast
+of memory demand.
+
 #### Can two overlapping cuts share a worker?
 
 **O13 · A real move saved instructions and delayed a join.** On the
@@ -2976,8 +2997,54 @@ Admission reserved each prediction, then split the remaining pool equally,
 moving 92,885,944 bytes between the two workers. The measured peaks were
 497,368,344 and 2,698,651,368 bytes against forecasts of 511,365,320
 and 325,593,432. The second forecast was low by a factor of 8.29. There
-was room for both even with equal shares. This tests a real change in
-reservations. It provides no example of a correct refusal to start a pair.
+was room for both even with equal shares. Fermat supplied the missing
+case where the two jobs only fit separately.
+
+#### Can admission prevent a wasted repair?
+
+**K12 · The memory forecast determines whether the guard can fire.**
+The eight Fermat workers had at most 682,898,890 bytes each. Even
+counting the largest share twice gives just 1.37 GB against 5.46 GB
+available after joining. A policy using the original workers' peaks
+would admit every possible pair on this input. Those peaks measure
+what fit before a miss.
+
+To test whether better estimates would change that decision, use the
+[recorded peaks of two-worker repairs](evidence/fermat443-teams.csv)
+from a previous full check of the same file. Estimate each job by adding
+its two worker peaks. This omits planning and private environment costs.
+Of 63 successful repairs, 62 estimates fit the original pool individually.
+Among those 62, three of 1,891 possible pairs exceeded the pool. These
+are possible combinations. The scheduler never tried all 1,891 pairs.
+
+A [fresh full-file diagnostic](evidence/fermat455-admission.csv) tested
+one such pair and a smaller adjacent pair at the actual join. None of
+the four jobs had passed the initial check. Arm A used the peak of the
+worker that missed each job. B used the estimates above. Reserve both
+predictions and halve any spare capacity. If the sum exceeds the pool,
+start neither job concurrently. Retry every unresolved job alone in
+reverse file order with the whole pool. Both arms used identical splits
+inside each repair. No judgment was reused across attempts.
+
+| Original declarations | A, worker peaks | B, previous repairs | Change in billions of instructions | Elapsed change (s) |
+|---|---|---|---:|---:|
+| 887,855 and 874,052 | Both needed retries | Declined the pair, both passed alone | −51.3237 ± 0.0002 | −33.05 ± 65.25 |
+| 887,135 and 887,133 | Both passed together | Both passed together | +0.00001 ± 0.00007 | −0.13 ± 0.35 |
+
+The first two jobs used 3,182,580,577 and 3,364,338,681 bytes alone.
+Each fits the 5,463,189,968-byte pool. The pair does not. Avoiding
+the two failed attempts saved 1,772,942,899 work units. Peak managed
+use in each arm was the same, 3,364,338,681 bytes. The smaller pair
+peaked at 1,457,858,694 bytes in both arms.
+
+Each row covers four AB, BA, BA, AB blocks in one native O2 process.
+The counters include the helper threads and all retries. The first
+block overlapped heavier load. Each arm used a disposable ledger,
+and the diagnostic stopped after the two comparisons without issuing
+a whole-file verdict. The earlier run supplied numbers only for this
+experiment. The instruction saving excludes the cost of obtaining
+them. A fresh checker still needs a reliable estimate from its current
+input before enabling this policy.
 
 ### When do scheduling and recovery change the outcome?
 
