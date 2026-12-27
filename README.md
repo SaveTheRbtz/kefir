@@ -21,7 +21,7 @@ Ryzen 9 5900X · Windows · PGO + fat LTO · `f052539`
 | [Alpoge](https://github.com/AndrewVSutherland/alpoge-anon-claude) (`8b77ab3`) | 56/56 | **604.4** | 17,526.3 | 8.12 |
 | [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) (`2da6d19`) | 136/137 | **372.2** | 8,962.2 | 8.09 |
 | [anthropics/formal-math](https://github.com/anthropics/formal-math/tree/6bb031d7ecd6f25331359cd20e5d4333f389da9b) (`8b77ab3`) | 10/10 | **72.4 ± 0.2** | 1,597.9 ± 0.4 | 6.68 |
-| Navier–Stokes (`83add0d`) | 1/1 | **20.9 ± 0.3** | 620.5 ± 0.3 | 8.56 |
+| Navier–Stokes | 1/1 | **19.9 ± 0.1** | 543.1 ± 0.4 | 8.87 |
 | Other Lean projects (`8b77ab3`) | 2/3 | **38.0 ± 1.3** | 1,393.9 ± 1.2 | 7.10 |
 
 Time and instructions sum completed checks. ± gives the 95% confidence interval.

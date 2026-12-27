@@ -2,7 +2,7 @@
   "original": "1f97d53babb48aca46f3d17bd309da23c978d17e",
   "current": {
     "arena": "f0525397eed1d174143c75d52d242f2a775afb28",
-    "ns": "83add0d2af3b9261ee99b38431861d9304fe46a8",
+    "ns": "f0525397eed1d174143c75d52d242f2a775afb28",
     "grh": "17db52a8f6a88fb9c0209b120f3647e885949baa"
   },
   "inputs": {
@@ -1712,514 +1712,6 @@
       "task": "grh",
       "block": 0,
       "revision": "17db52a8f6a88fb9c0209b120f3647e885949baa"
-    },
-    {
-      "utc": "2026-12-26T02:00:09.030172+00:00",
-      "seconds": 21.11650300000474,
-      "peak": 9161379840,
-      "cpu_s": 187.71875,
-      "sampled_peak": 9116585984,
-      "median": 2673348608,
-      "samples": 423,
-      "period": 0.05,
-      "max_gap": 0.06421129999944242,
-      "jobs": [
-        1,
-        0
-      ],
-      "options": [
-        "--axiom-policy=allow-all-declared-axioms",
-        "--single-pass"
-      ],
-      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
-      "outcomes": {
-        "accept": 1
-      },
-      "report": {
-        "protocol": "kefir-result-1",
-        "outcome": "accept",
-        "code": "checked",
-        "specification": "sha256:b65a10716b9048eef147aa6101c6fccdec2b972c078a097203c157a529bbb474",
-        "build": "sha256:92837a85b33bb531449905a486074c2e7c27561c0ad48d44d4ac9db57dd439b6",
-        "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
-        "checked_declarations": "747561",
-        "assumed_axioms": [
-          {
-            "declaration": "489",
-            "name": [
-              {
-                "string": "propext"
-              }
-            ]
-          },
-          {
-            "declaration": "582",
-            "name": [
-              {
-                "string": "Quot"
-              },
-              {
-                "string": "sound"
-              }
-            ]
-          },
-          {
-            "declaration": "677",
-            "name": [
-              {
-                "string": "Classical"
-              },
-              {
-                "string": "choice"
-              }
-            ]
-          },
-          {
-            "declaration": "550956",
-            "name": [
-              {
-                "string": "Lean"
-              },
-              {
-                "string": "trustCompiler"
-              }
-            ]
-          },
-          {
-            "declaration": "550958",
-            "name": [
-              {
-                "string": "Lean"
-              },
-              {
-                "string": "ofReduceBool"
-              }
-            ]
-          },
-          {
-            "declaration": "659021",
-            "name": [
-              {
-                "string": "Lean"
-              },
-              {
-                "string": "ofReduceNat"
-              }
-            ]
-          },
-          {
-            "declaration": "691975",
-            "name": [
-              {
-                "string": "sorryAx"
-              }
-            ]
-          }
-        ],
-        "accounting": {
-          "input_bytes": "7856803652",
-          "records": "139123952",
-          "work_charged": "24500856634",
-          "peak_live_capacity_bytes": "12934962715"
-        },
-        "detail": "not_requested"
-      },
-      "mismatches": [],
-      "instructions": 620644182643,
-      "switches": 118941,
-      "threads": 29,
-      "trace_lost": 0,
-      "buffers_lost": 0,
-      "matched": 1,
-      "gaps": 0,
-      "source": "8119e4b4c35ac94d82502ac65db502c7e3c641fca9a769122ebb724c4d425926",
-      "binary": "7580A2552E6044D94F36824F1A00D73A18A81DA26E7739A89A87B482BF4D235A",
-      "input": "26f0c44e978c3069112027a76ac5bf2a9a157829a504e5b0dc62804152481877",
-      "budget": 16,
-      "task": "ns",
-      "block": 0,
-      "revision": "83add0d2af3b9261ee99b38431861d9304fe46a8"
-    },
-    {
-      "utc": "2026-12-26T02:00:30.202612+00:00",
-      "seconds": 20.854239599997527,
-      "peak": 9214185472,
-      "cpu_s": 183.390625,
-      "sampled_peak": 9157165056,
-      "median": 2672246784,
-      "samples": 417,
-      "period": 0.05,
-      "max_gap": 0.06401960000221152,
-      "jobs": [
-        1,
-        0
-      ],
-      "options": [
-        "--axiom-policy=allow-all-declared-axioms",
-        "--single-pass"
-      ],
-      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
-      "outcomes": {
-        "accept": 1
-      },
-      "report": {
-        "protocol": "kefir-result-1",
-        "outcome": "accept",
-        "code": "checked",
-        "specification": "sha256:b65a10716b9048eef147aa6101c6fccdec2b972c078a097203c157a529bbb474",
-        "build": "sha256:92837a85b33bb531449905a486074c2e7c27561c0ad48d44d4ac9db57dd439b6",
-        "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
-        "checked_declarations": "747561",
-        "assumed_axioms": [
-          {
-            "declaration": "489",
-            "name": [
-              {
-                "string": "propext"
-              }
-            ]
-          },
-          {
-            "declaration": "582",
-            "name": [
-              {
-                "string": "Quot"
-              },
-              {
-                "string": "sound"
-              }
-            ]
-          },
-          {
-            "declaration": "677",
-            "name": [
-              {
-                "string": "Classical"
-              },
-              {
-                "string": "choice"
-              }
-            ]
-          },
-          {
-            "declaration": "550956",
-            "name": [
-              {
-                "string": "Lean"
-              },
-              {
-                "string": "trustCompiler"
-              }
-            ]
-          },
-          {
-            "declaration": "550958",
-            "name": [
-              {
-                "string": "Lean"
-              },
-              {
-                "string": "ofReduceBool"
-              }
-            ]
-          },
-          {
-            "declaration": "659021",
-            "name": [
-              {
-                "string": "Lean"
-              },
-              {
-                "string": "ofReduceNat"
-              }
-            ]
-          },
-          {
-            "declaration": "691975",
-            "name": [
-              {
-                "string": "sorryAx"
-              }
-            ]
-          }
-        ],
-        "accounting": {
-          "input_bytes": "7856803652",
-          "records": "139123952",
-          "work_charged": "24500856634",
-          "peak_live_capacity_bytes": "12934962715"
-        },
-        "detail": "not_requested"
-      },
-      "mismatches": [],
-      "instructions": 620344223124,
-      "switches": 122134,
-      "threads": 29,
-      "trace_lost": 0,
-      "buffers_lost": 0,
-      "matched": 1,
-      "gaps": 0,
-      "source": "8119e4b4c35ac94d82502ac65db502c7e3c641fca9a769122ebb724c4d425926",
-      "binary": "7580A2552E6044D94F36824F1A00D73A18A81DA26E7739A89A87B482BF4D235A",
-      "input": "26f0c44e978c3069112027a76ac5bf2a9a157829a504e5b0dc62804152481877",
-      "budget": 16,
-      "task": "ns",
-      "block": 1,
-      "revision": "83add0d2af3b9261ee99b38431861d9304fe46a8"
-    },
-    {
-      "utc": "2026-12-26T02:01:12.188068+00:00",
-      "seconds": 20.784858500002883,
-      "peak": 9225048064,
-      "cpu_s": 184.59375,
-      "sampled_peak": 9183121408,
-      "median": 2671552512.0,
-      "samples": 416,
-      "period": 0.05,
-      "max_gap": 0.06571739999344572,
-      "jobs": [
-        1,
-        0
-      ],
-      "options": [
-        "--axiom-policy=allow-all-declared-axioms",
-        "--single-pass"
-      ],
-      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
-      "outcomes": {
-        "accept": 1
-      },
-      "report": {
-        "protocol": "kefir-result-1",
-        "outcome": "accept",
-        "code": "checked",
-        "specification": "sha256:b65a10716b9048eef147aa6101c6fccdec2b972c078a097203c157a529bbb474",
-        "build": "sha256:92837a85b33bb531449905a486074c2e7c27561c0ad48d44d4ac9db57dd439b6",
-        "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
-        "checked_declarations": "747561",
-        "assumed_axioms": [
-          {
-            "declaration": "489",
-            "name": [
-              {
-                "string": "propext"
-              }
-            ]
-          },
-          {
-            "declaration": "582",
-            "name": [
-              {
-                "string": "Quot"
-              },
-              {
-                "string": "sound"
-              }
-            ]
-          },
-          {
-            "declaration": "677",
-            "name": [
-              {
-                "string": "Classical"
-              },
-              {
-                "string": "choice"
-              }
-            ]
-          },
-          {
-            "declaration": "550956",
-            "name": [
-              {
-                "string": "Lean"
-              },
-              {
-                "string": "trustCompiler"
-              }
-            ]
-          },
-          {
-            "declaration": "550958",
-            "name": [
-              {
-                "string": "Lean"
-              },
-              {
-                "string": "ofReduceBool"
-              }
-            ]
-          },
-          {
-            "declaration": "659021",
-            "name": [
-              {
-                "string": "Lean"
-              },
-              {
-                "string": "ofReduceNat"
-              }
-            ]
-          },
-          {
-            "declaration": "691975",
-            "name": [
-              {
-                "string": "sorryAx"
-              }
-            ]
-          }
-        ],
-        "accounting": {
-          "input_bytes": "7856803652",
-          "records": "139123952",
-          "work_charged": "24500856634",
-          "peak_live_capacity_bytes": "12934962715"
-        },
-        "detail": "not_requested"
-      },
-      "mismatches": [],
-      "instructions": 620632439664,
-      "switches": 118289,
-      "threads": 29,
-      "trace_lost": 0,
-      "buffers_lost": 0,
-      "matched": 1,
-      "gaps": 0,
-      "source": "8119e4b4c35ac94d82502ac65db502c7e3c641fca9a769122ebb724c4d425926",
-      "binary": "7580A2552E6044D94F36824F1A00D73A18A81DA26E7739A89A87B482BF4D235A",
-      "input": "26f0c44e978c3069112027a76ac5bf2a9a157829a504e5b0dc62804152481877",
-      "budget": 16,
-      "task": "ns",
-      "block": 2,
-      "revision": "83add0d2af3b9261ee99b38431861d9304fe46a8"
-    },
-    {
-      "utc": "2026-12-26T02:02:15.420255+00:00",
-      "seconds": 20.719416800013278,
-      "peak": 9152376832,
-      "cpu_s": 180.359375,
-      "sampled_peak": 9145987072,
-      "median": 2664620032,
-      "samples": 415,
-      "period": 0.05,
-      "max_gap": 0.06402659999730531,
-      "jobs": [
-        1,
-        0
-      ],
-      "options": [
-        "--axiom-policy=allow-all-declared-axioms",
-        "--single-pass"
-      ],
-      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
-      "outcomes": {
-        "accept": 1
-      },
-      "report": {
-        "protocol": "kefir-result-1",
-        "outcome": "accept",
-        "code": "checked",
-        "specification": "sha256:b65a10716b9048eef147aa6101c6fccdec2b972c078a097203c157a529bbb474",
-        "build": "sha256:92837a85b33bb531449905a486074c2e7c27561c0ad48d44d4ac9db57dd439b6",
-        "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
-        "checked_declarations": "747561",
-        "assumed_axioms": [
-          {
-            "declaration": "489",
-            "name": [
-              {
-                "string": "propext"
-              }
-            ]
-          },
-          {
-            "declaration": "582",
-            "name": [
-              {
-                "string": "Quot"
-              },
-              {
-                "string": "sound"
-              }
-            ]
-          },
-          {
-            "declaration": "677",
-            "name": [
-              {
-                "string": "Classical"
-              },
-              {
-                "string": "choice"
-              }
-            ]
-          },
-          {
-            "declaration": "550956",
-            "name": [
-              {
-                "string": "Lean"
-              },
-              {
-                "string": "trustCompiler"
-              }
-            ]
-          },
-          {
-            "declaration": "550958",
-            "name": [
-              {
-                "string": "Lean"
-              },
-              {
-                "string": "ofReduceBool"
-              }
-            ]
-          },
-          {
-            "declaration": "659021",
-            "name": [
-              {
-                "string": "Lean"
-              },
-              {
-                "string": "ofReduceNat"
-              }
-            ]
-          },
-          {
-            "declaration": "691975",
-            "name": [
-              {
-                "string": "sorryAx"
-              }
-            ]
-          }
-        ],
-        "accounting": {
-          "input_bytes": "7856803652",
-          "records": "139123952",
-          "work_charged": "24500856634",
-          "peak_live_capacity_bytes": "12934962715"
-        },
-        "detail": "not_requested"
-      },
-      "mismatches": [],
-      "instructions": 620213507414,
-      "switches": 118696,
-      "threads": 29,
-      "trace_lost": 0,
-      "buffers_lost": 0,
-      "matched": 1,
-      "gaps": 0,
-      "source": "8119e4b4c35ac94d82502ac65db502c7e3c641fca9a769122ebb724c4d425926",
-      "binary": "7580A2552E6044D94F36824F1A00D73A18A81DA26E7739A89A87B482BF4D235A",
-      "input": "26f0c44e978c3069112027a76ac5bf2a9a157829a504e5b0dc62804152481877",
-      "budget": 16,
-      "task": "ns",
-      "block": 3,
-      "revision": "83add0d2af3b9261ee99b38431861d9304fe46a8"
     },
     {
       "utc": "2026-12-27T00:20:27.796366+00:00",
@@ -7954,6 +7446,518 @@
       "input": "a86bfb38fc24a78b6b0e1dc7f8efaebf4c87b349ab14ce5386ae343abcd8006f",
       "budget": 16,
       "task": "arena",
+      "block": 3,
+      "revision": "f0525397eed1d174143c75d52d242f2a775afb28"
+    },
+    {
+      "utc": "2026-12-27T00:31:49.302024+00:00",
+      "seconds": 19.984444499976235,
+      "peak": 9494491136,
+      "sampled_peak": 9475596288,
+      "median": 2760646656.0,
+      "samples": 400,
+      "period": 0.05,
+      "max_gap": 0.06428109999978915,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--single-pass"
+      ],
+      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "protocol": "kefir-result-1",
+        "outcome": "accept",
+        "code": "checked",
+        "specification": "sha256:5c89f2f06b9093dde353911b711c6730675f6f52b7db28ca9d8d82f4c991f403",
+        "build": "sha256:cce9e1a20b5eb7c4b0d56012db27860d5fd19856f970c1b777f352ca2bbc6b04",
+        "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+        "checked_declarations": "747561",
+        "assumed_axioms": [
+          {
+            "declaration": "489",
+            "name": [
+              {
+                "string": "propext"
+              }
+            ]
+          },
+          {
+            "declaration": "582",
+            "name": [
+              {
+                "string": "Quot"
+              },
+              {
+                "string": "sound"
+              }
+            ]
+          },
+          {
+            "declaration": "677",
+            "name": [
+              {
+                "string": "Classical"
+              },
+              {
+                "string": "choice"
+              }
+            ]
+          },
+          {
+            "declaration": "550956",
+            "name": [
+              {
+                "string": "Lean"
+              },
+              {
+                "string": "trustCompiler"
+              }
+            ]
+          },
+          {
+            "declaration": "550958",
+            "name": [
+              {
+                "string": "Lean"
+              },
+              {
+                "string": "ofReduceBool"
+              }
+            ]
+          },
+          {
+            "declaration": "659021",
+            "name": [
+              {
+                "string": "Lean"
+              },
+              {
+                "string": "ofReduceNat"
+              }
+            ]
+          },
+          {
+            "declaration": "691975",
+            "name": [
+              {
+                "string": "sorryAx"
+              }
+            ]
+          }
+        ],
+        "accounting": {
+          "input_bytes": "7856803652",
+          "records": "139123952",
+          "work_charged": "23708858719",
+          "peak_live_capacity_bytes": "12949613523"
+        },
+        "detail": "not_requested"
+      },
+      "mismatches": [],
+      "instructions": 543244763710,
+      "switches": 98589,
+      "threads": 29,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "cpu_s": 172.296875,
+      "read_bytes": 7856855966,
+      "source": "0c6c0e1259714f877ba5cd5c24d03c69073b8a7cd7202726fed6bd0082f24a44",
+      "binary": "013E87C9442BD3B0E24A1744ECE105B74A03E6999927CE7B13C2CC0FDBEE291C",
+      "input": "26f0c44e978c3069112027a76ac5bf2a9a157829a504e5b0dc62804152481877",
+      "budget": 16,
+      "task": "ns",
+      "block": 0,
+      "revision": "f0525397eed1d174143c75d52d242f2a775afb28"
+    },
+    {
+      "utc": "2026-12-27T00:32:09.347826+00:00",
+      "seconds": 20.04034920001868,
+      "peak": 9591676928,
+      "sampled_peak": 9555980288,
+      "median": 2771472384,
+      "samples": 401,
+      "period": 0.05,
+      "max_gap": 0.07292269999743439,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--single-pass"
+      ],
+      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "protocol": "kefir-result-1",
+        "outcome": "accept",
+        "code": "checked",
+        "specification": "sha256:5c89f2f06b9093dde353911b711c6730675f6f52b7db28ca9d8d82f4c991f403",
+        "build": "sha256:cce9e1a20b5eb7c4b0d56012db27860d5fd19856f970c1b777f352ca2bbc6b04",
+        "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+        "checked_declarations": "747561",
+        "assumed_axioms": [
+          {
+            "declaration": "489",
+            "name": [
+              {
+                "string": "propext"
+              }
+            ]
+          },
+          {
+            "declaration": "582",
+            "name": [
+              {
+                "string": "Quot"
+              },
+              {
+                "string": "sound"
+              }
+            ]
+          },
+          {
+            "declaration": "677",
+            "name": [
+              {
+                "string": "Classical"
+              },
+              {
+                "string": "choice"
+              }
+            ]
+          },
+          {
+            "declaration": "550956",
+            "name": [
+              {
+                "string": "Lean"
+              },
+              {
+                "string": "trustCompiler"
+              }
+            ]
+          },
+          {
+            "declaration": "550958",
+            "name": [
+              {
+                "string": "Lean"
+              },
+              {
+                "string": "ofReduceBool"
+              }
+            ]
+          },
+          {
+            "declaration": "659021",
+            "name": [
+              {
+                "string": "Lean"
+              },
+              {
+                "string": "ofReduceNat"
+              }
+            ]
+          },
+          {
+            "declaration": "691975",
+            "name": [
+              {
+                "string": "sorryAx"
+              }
+            ]
+          }
+        ],
+        "accounting": {
+          "input_bytes": "7856803652",
+          "records": "139123952",
+          "work_charged": "23708858719",
+          "peak_live_capacity_bytes": "12949613523"
+        },
+        "detail": "not_requested"
+      },
+      "mismatches": [],
+      "instructions": 543398432750,
+      "switches": 95716,
+      "threads": 29,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "cpu_s": 172.75,
+      "read_bytes": 7856803652,
+      "source": "0c6c0e1259714f877ba5cd5c24d03c69073b8a7cd7202726fed6bd0082f24a44",
+      "binary": "013E87C9442BD3B0E24A1744ECE105B74A03E6999927CE7B13C2CC0FDBEE291C",
+      "input": "26f0c44e978c3069112027a76ac5bf2a9a157829a504e5b0dc62804152481877",
+      "budget": 16,
+      "task": "ns",
+      "block": 1,
+      "revision": "f0525397eed1d174143c75d52d242f2a775afb28"
+    },
+    {
+      "utc": "2026-12-27T00:32:50.623346+00:00",
+      "seconds": 19.82137849999708,
+      "peak": 9504141312,
+      "sampled_peak": 9458651136,
+      "median": 2765250560,
+      "samples": 397,
+      "period": 0.05,
+      "max_gap": 0.06484399997862056,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--single-pass"
+      ],
+      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "protocol": "kefir-result-1",
+        "outcome": "accept",
+        "code": "checked",
+        "specification": "sha256:5c89f2f06b9093dde353911b711c6730675f6f52b7db28ca9d8d82f4c991f403",
+        "build": "sha256:cce9e1a20b5eb7c4b0d56012db27860d5fd19856f970c1b777f352ca2bbc6b04",
+        "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+        "checked_declarations": "747561",
+        "assumed_axioms": [
+          {
+            "declaration": "489",
+            "name": [
+              {
+                "string": "propext"
+              }
+            ]
+          },
+          {
+            "declaration": "582",
+            "name": [
+              {
+                "string": "Quot"
+              },
+              {
+                "string": "sound"
+              }
+            ]
+          },
+          {
+            "declaration": "677",
+            "name": [
+              {
+                "string": "Classical"
+              },
+              {
+                "string": "choice"
+              }
+            ]
+          },
+          {
+            "declaration": "550956",
+            "name": [
+              {
+                "string": "Lean"
+              },
+              {
+                "string": "trustCompiler"
+              }
+            ]
+          },
+          {
+            "declaration": "550958",
+            "name": [
+              {
+                "string": "Lean"
+              },
+              {
+                "string": "ofReduceBool"
+              }
+            ]
+          },
+          {
+            "declaration": "659021",
+            "name": [
+              {
+                "string": "Lean"
+              },
+              {
+                "string": "ofReduceNat"
+              }
+            ]
+          },
+          {
+            "declaration": "691975",
+            "name": [
+              {
+                "string": "sorryAx"
+              }
+            ]
+          }
+        ],
+        "accounting": {
+          "input_bytes": "7856803652",
+          "records": "139123952",
+          "work_charged": "23708858719",
+          "peak_live_capacity_bytes": "12949613523"
+        },
+        "detail": "not_requested"
+      },
+      "mismatches": [],
+      "instructions": 542837175403,
+      "switches": 97440,
+      "threads": 29,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "cpu_s": 172.046875,
+      "read_bytes": 7856803652,
+      "source": "0c6c0e1259714f877ba5cd5c24d03c69073b8a7cd7202726fed6bd0082f24a44",
+      "binary": "013E87C9442BD3B0E24A1744ECE105B74A03E6999927CE7B13C2CC0FDBEE291C",
+      "input": "26f0c44e978c3069112027a76ac5bf2a9a157829a504e5b0dc62804152481877",
+      "budget": 16,
+      "task": "ns",
+      "block": 2,
+      "revision": "f0525397eed1d174143c75d52d242f2a775afb28"
+    },
+    {
+      "utc": "2026-12-27T00:33:52.939075+00:00",
+      "seconds": 19.951990899979137,
+      "peak": 9490305024,
+      "sampled_peak": 9395916800,
+      "median": 2757488640,
+      "samples": 399,
+      "period": 0.05,
+      "max_gap": 0.06400440001743846,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--single-pass"
+      ],
+      "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "protocol": "kefir-result-1",
+        "outcome": "accept",
+        "code": "checked",
+        "specification": "sha256:5c89f2f06b9093dde353911b711c6730675f6f52b7db28ca9d8d82f4c991f403",
+        "build": "sha256:cce9e1a20b5eb7c4b0d56012db27860d5fd19856f970c1b777f352ca2bbc6b04",
+        "resource_profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+        "checked_declarations": "747561",
+        "assumed_axioms": [
+          {
+            "declaration": "489",
+            "name": [
+              {
+                "string": "propext"
+              }
+            ]
+          },
+          {
+            "declaration": "582",
+            "name": [
+              {
+                "string": "Quot"
+              },
+              {
+                "string": "sound"
+              }
+            ]
+          },
+          {
+            "declaration": "677",
+            "name": [
+              {
+                "string": "Classical"
+              },
+              {
+                "string": "choice"
+              }
+            ]
+          },
+          {
+            "declaration": "550956",
+            "name": [
+              {
+                "string": "Lean"
+              },
+              {
+                "string": "trustCompiler"
+              }
+            ]
+          },
+          {
+            "declaration": "550958",
+            "name": [
+              {
+                "string": "Lean"
+              },
+              {
+                "string": "ofReduceBool"
+              }
+            ]
+          },
+          {
+            "declaration": "659021",
+            "name": [
+              {
+                "string": "Lean"
+              },
+              {
+                "string": "ofReduceNat"
+              }
+            ]
+          },
+          {
+            "declaration": "691975",
+            "name": [
+              {
+                "string": "sorryAx"
+              }
+            ]
+          }
+        ],
+        "accounting": {
+          "input_bytes": "7856803652",
+          "records": "139123952",
+          "work_charged": "23708858719",
+          "peak_live_capacity_bytes": "12949613523"
+        },
+        "detail": "not_requested"
+      },
+      "mismatches": [],
+      "instructions": 543060967197,
+      "switches": 95779,
+      "threads": 29,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "cpu_s": 173.078125,
+      "read_bytes": 7856803652,
+      "source": "0c6c0e1259714f877ba5cd5c24d03c69073b8a7cd7202726fed6bd0082f24a44",
+      "binary": "013E87C9442BD3B0E24A1744ECE105B74A03E6999927CE7B13C2CC0FDBEE291C",
+      "input": "26f0c44e978c3069112027a76ac5bf2a9a157829a504e5b0dc62804152481877",
+      "budget": 16,
+      "task": "ns",
       "block": 3,
       "revision": "f0525397eed1d174143c75d52d242f2a775afb28"
     }
