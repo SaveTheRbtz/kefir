@@ -1,4 +1,6 @@
 from copy import deepcopy
+import csv
+import json
 import unittest
 
 import zen3
@@ -29,6 +31,28 @@ def branch_fixture(task="arena"):
 
 
 class ZenComparison(unittest.TestCase):
+    def test_published_arena_reconciles_every_process_and_keeps_worker_counts_separate(self):
+        path = zen3.BENCH / "evidence/zen3-arena-514"
+        data = json.loads(path.with_suffix(".json").read_bytes())
+        with path.with_suffix(".csv").open(newline="") as f:
+            members = list(csv.DictReader(f))
+        self.assertEqual(zen3.published_arena(data, members).result, "514/514")
+        with self.assertRaisesRegex(ValueError, "incomplete Arena counters"):
+            zen3.published_arena(data, members[:-1])
+        with self.assertRaisesRegex(ValueError, "invalid Arena block"):
+            zen3.published_arena(data, members + members[:1])
+        changed = [dict(members[0], instructions="1"), *members[1:]]
+        with self.assertRaisesRegex(ValueError, "incomplete Arena counters"):
+            zen3.published_arena(data, changed)
+        row = next(m for m in members if m["outcome"] == "input_error")
+        row["exit"] = "3"
+        with self.assertRaisesRegex(ValueError, "wrong Arena input or result"):
+            zen3.published_arena(data, members)
+        current, control = zen3.arena_series()
+        self.assertEqual(current.revision, control.revision)
+        self.assertNotIn("--proof-threads=8", current.runs[0]["options"])
+        self.assertIn("--proof-threads=8", control.runs[0]["options"])
+
     def test_per_export_counters_reconcile_with_the_complete_run(self):
         data = fixture()
         row = data["trials"][0]

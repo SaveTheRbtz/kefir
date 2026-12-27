@@ -1,16 +1,100 @@
 # Fresh Arena benchmarks
 
-`arena.py` starts a new checker process for every export. Give it the published
-`results.json` and the original exports arranged as `<test name>.ndjson`,
-including subdirectories such as `perf/`. It checks each exit status and JSON
+`arena.py` starts a new checker process for every export. Give it the original
+exports arranged as `<test name>.ndjson`, including subdirectories such as
+`perf/`. It checks each exit status and JSON
 report against the published Kefir result. Build and specification digests
 identify the source snapshot and are excluded from comparison. An optional
 accounting mode records each change in charged work or peak managed capacity.
-Use `--allow-accounting-changes` for the current checker against Arena's
-charging revision 17. Revision 18 charges growth of large expression stores
-by the additional chunks. The runner permits this specific profile transition
-by digest, records the observed profile and still checks all other report
-fields. A different memory limit requires its own matching reference.
+
+## Current Arena suite
+
+The [December 27, 2026 publication](https://github.com/leanprover/lean-kernel-arena/actions/runs/52032793062)
+contains **514 exports**. The [later publication](https://github.com/leanprover/lean-kernel-arena/actions/runs/52081737079)
+has identical export hashes, expected outcomes, Kefir exit codes and reports.
+The [pinned reference](evidence/arena-514.json) includes all four.
+It covers 273 accepted inputs and 241 negative cases. Of the latter, 16 have
+an input error report and exit 1 under the Arena malformed-literal policy.
+The runner checks the exact published result even for inputs where the
+competition permits either verdict.
+
+### Intel Linux
+
+On an i5-10210U with eight logical CPUs, [`5d6894e`](https://github.com/SaveTheRbtz/kefir/commit/5d6894e39bce59670d852ffaab47f2282c64ff7a)
+matched all **514/514** results in each of eight runs. Both measurements use
+the same optimized release and fresh checker processes.
+
+| Four runs each | Elapsed (s) | User instructions (billions) | Peak RSS (GiB) | Median RSS (GiB) |
+| --- | ---: | ---: | ---: | ---: |
+| Direct | **72.86 ± 1.55** | — | 5.24 ± 0.17 | 3.14 ± 0.03 |
+| With perf | 74.67 ± 3.31 | 893.8637 ± 0.0022 | 5.19 ± 0.25 | 3.13 ± 0.06 |
+
+[Whole runs](evidence/arena-514-intel-runs.csv) · [Per-export instructions and charges](evidence/arena-514-intel-exports.csv)
+
+Intervals are two-sided 95% Student intervals across repeated runs of one
+binary on a shared host. The direct runs used 497.59 ± 3.29 CPU-seconds.
+RSS sums concurrent checker processes every 100 ms. Peak and median
+summarize that sampled series per run. The longest gap was 109 ms in
+direct runs and 986 ms with perf. Short peaks can be missed.
+Mathlib accounted for 441.4617 ± 0.0014
+billion user instructions. The Linux and Windows counters have different
+scopes. Work and managed capacity differed from upstream on every input,
+but were identical across the eight runs for each input.
+
+### Zen 3 Windows
+
+The [README](../../README.md#zen-3-benchmarks) reports the default
+worker setting on a Ryzen 9 5900X. Four runs with eight workers per file
+and four with all 24 CPUs available used the same PGO binary and inputs.
+Both groups matched the full reference on every run. ETW counted all
+2,056 checker processes in each group without missing switch pairs.
+
+| Workers per file | Elapsed (s) | Instructions (billions) | Peak RAM (GiB) | Mean active CPUs |
+| --- | ---: | ---: | ---: | ---: |
+| [Automatic](evidence/zen3-arena-514-auto.json) | **25.07 ± 0.18** | 1,037.79 ± 0.53 | 5.14 ± 0.10 | 11.82 ± 0.13 |
+| [Eight](evidence/zen3-arena-514.json) | 27.31 ± 0.09 | 1,006.60 ± 0.62 | 4.67 ± 0.15 | 7.46 ± 0.05 |
+
+Automatic scheduling finished 2.24 ± 0.20 s sooner and used 31.18 ± 0.82
+billion more instructions. These were consecutive series. The intervals
+for differences combine the two standard errors using the conservative
+three-degree-of-freedom Student multiplier. They exclude changes in host
+load between series. [Median RAM and details](#zen-3-comparison)
+
+### Running the checks
+
+To reproduce the suite, check out [Lean Kernel Arena at
+`a159e694`](https://github.com/leanprover/lean-kernel-arena/tree/a159e694f30351fd951c10bf65782698e3edbd1c)
+next to Kefir. Follow its prerequisites and run `uv run lka.py build-test --cache`
+there. From the Kefir checkout, run
+
+```sh
+python3 scripts/bench/arena.py --checker target/pgo/kefir \
+  --exports ../lean-kernel-arena/_build/tests \
+  --allow-accounting-changes --foreground-jobs 3 --proof-threads 8 \
+  --events instructions:u,cycles:u --output target/arena-514.json
+```
+
+For the measured build use the [synthetic PGO instructions](../../README.md)
+with fat LTO and both graph features. The Intel runs used mimalloc through
+`--allocator-env LD_PRELOAD=/path/to/libmimalloc.so` and three more
+`--allocator-env` settings, `MIMALLOC_PURGE_DELAY=-1`,
+`MIMALLOC_ARENA_EAGER_COMMIT=1` and `MIMALLOC_ALLOW_THP=2`.
+
+The timer excludes SHA-256 verification. The runner starts a fresh process
+per export. Omit `--proof-threads 8` to let Kefir use all available CPUs.
+The pinned results are the default. To check another copy of this publication,
+pass `--arena-514 --results PATH`. The runner checks all reference hashes
+and reports before selecting cases, even when you pass `--case`.
+Use `--events ''` for a separate wall-time run without perf. Keep the old
+278-case suite for comparisons across the format change. Only six exports
+have identical names and hashes in both suites. Mathlib and CSLib changed.
+
+The accounting switch permits the published profile 21 and this branch's
+profile 21 to differ in how they identify execution policy. For the earlier
+reference it permits the pinned transition from revision 17 to 18 or 21.
+Revision 18 charges expression storage growth by chunk. Revision 21 also
+raises expression and local-context depth to 98,304 and refines the cost of
+wide arithmetic. Every accepted profile keeps the 16 GiB storage limit.
 
 For choosing experiments, interpreting profiles and deciding whether a change
 improves a fresh full check, see the [performance engineering guide](PERFORMANCE.md).
@@ -90,8 +174,8 @@ Kefir leaves the virtual clock blank in that case.
 
 If two workers each retire 30 billion instructions in five seconds,
 the check takes five elapsed seconds and ten virtual seconds. We report
-both clocks for Mathlib and for the full suite. The suite includes all
-278 exports. Its elapsed time determines progress toward the
+both clocks for Mathlib and for the full suite. The historical series uses
+278 exports. Keep elapsed times for each corpus separate when tracking the
 [ten-second Intel target](PERFORMANCE-TARGET.md).
 
 ```sh
@@ -1061,8 +1145,10 @@ Ryzen 9 5900X · Windows · PGO + fat LTO · Percent change from `1f97d53` in pa
 
 | Workload | Wall time (s) | Instructions (T) | Peak RAM (GiB) | Median RAM (GiB) |
 | --- | ---: | ---: | ---: | ---: |
-| Arena | **22.3** (−93%) | 0.960 (−74%) | 8.09 (+214%) | 3.39 (+130%) |
-| Navier–Stokes | **19.9** (−94%) | 0.543 (−75%) | 8.87 (+266%) | 2.57 (+95%) |
+| Arena (514, auto) | **25.1** | 1.038 | 5.14 | 2.69 |
+| Arena (514, 8 workers) | **27.3** | 1.007 | 4.67 | 2.89 |
+| Arena (278) | **21.7** (−93%) | 0.944 (−74%) | 8.48 (+228%) | 3.12 (+112%) |
+| Navier–Stokes | **19.4** (−94%) | 0.538 (−76%) | 8.42 (+248%) | 2.55 (+93%) |
 | GRH | **1,869.4** | 27.827 | 60.66 | 21.13 |
 | [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) | **527.9** (−85%) | 0.074 (−49%) | 2.41 (+617%) | 0.42 (+233%) |
 
@@ -1073,8 +1159,10 @@ Both builds tested 186 of 456 OpenAI exports. For the 179 both accepted, time is
 
 | Workload | Build | Result | Runs | Wall time (s) | Instructions (T) | Peak RAM (GiB) | Median RAM (GiB) |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| Arena | `f052539` | 278/278 | 4 | 22.3 ± 0.1 | 0.960 ± 0.001 | 8.09 ± 0.18 | 3.39 ± 0.06 |
-| Navier–Stokes | `f052539` | accept | 4 | 19.9 ± 0.1 | 0.543 ± <0.001 | 8.87 ± 0.07 | 2.57 ± 0.01 |
+| Arena (514, auto) | `5d6894e` | 514/514 | 4 | 25.1 ± 0.2 | 1.038 ± 0.001 | 5.14 ± 0.10 | 2.69 ± 0.04 |
+| Arena (514, 8 workers) | `5d6894e` | 514/514 | 4 | 27.3 ± 0.1 | 1.007 ± 0.001 | 4.67 ± 0.15 | 2.89 ± 0.04 |
+| Arena (278) | `1b9a59a` | 278/278 | 4 | 21.7 ± 0.4 | 0.944 ± <0.001 | 8.48 ± 0.16 | 3.12 ± 0.13 |
+| Navier–Stokes | `5d6894e` | accept | 4 | 19.4 ± 0.4 | 0.538 ± 0.007 | 8.42 ± 0.08 | 2.55 ± 0.06 |
 | GRH | `17db52a` | accept | 1 | 1,869.4 | 27.827 | 60.66 | 21.13 |
 | [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) | `0d6f6db` | 179/186 accepted by both | 1 | 527.9 | 0.074 | 2.41 | 0.42 |
 
@@ -1082,7 +1170,7 @@ OpenAI source builds cover 185/449 solution modules and 120/512 additional libra
 
 Values are means ± 95% CI. One run has no interval. Percentages compare unrounded means. GRH runs only on the branch with a two-hour limit and 96 GiB. Other checks use 16 GiB.
 
-[Arena, NS and GRH](evidence/zen3.json) · [OpenAI math](evidence/zen3-math.json)
+[Arena 514](evidence/zen3-arena-514-auto.json) · [Per-export counters](evidence/zen3-arena-514-auto.csv) · [Eight workers](evidence/zen3-arena-514.json) · [Per-export counters](evidence/zen3-arena-514.csv) · [Arena 278, NS and GRH](evidence/zen3.json) · [OpenAI math](evidence/zen3-math.json)
 
 </details>
 <!-- zen3:end -->
@@ -1726,7 +1814,11 @@ Upstream builds and published exports do not count as Kefir measurements.
   this guard in place of the assertion for GRH. Require 104 GiB of
   available physical and commit headroom to start GRH. Stop a trial if
   either falls below 8 GiB and exclude that interrupted attempt.
-- Check all 278 exports in Arena revision
+- For the [current 514 exports](#current-arena-suite), run the optimized
+  branch four times. Verify every exit code and report, including the
+  input errors. The fixed-worker series uses eight proof workers per
+  checker and two foreground and 22 background file slots.
+- The historical comparison checks all 278 exports in Arena revision
   `0dd088221d2a36ce0479ee4652ca35a09a16cb97` with [the ordinary file
   scheduler](arena.py). Each export gets a new process. Start large files
   first on two foreground workers. Keep the other 22 eligible for small
@@ -1742,7 +1834,7 @@ Upstream builds and published exports do not count as Kefir measurements.
 
 ### What the numbers measure
 
-For Arena and NS, alternate current/fork, fork/current, fork/current,
+For historical Arena and NS pairs, alternate current/fork, fork/current, fork/current,
 current/fork. Run up to four branch checks for GRH, stopping at the first
 timeout. Verify inputs before the block. Time from dispatch through the last report and
 process exit, excluding builds, file verification, starting the counter
@@ -1773,7 +1865,7 @@ The Windows runner also reads each checker's final CPU time and read
 transfer count through the open process handle. Read transfers include
 cached I/O. If any read fails, the batch omits both process totals.
 Arena keeps these measurements and the instruction counts by export.
-Each breakdown must cover 278 exports and sum to its batch total.
+Each breakdown must cover the full pinned suite and sum to its batch total.
 Missing ETW coverage suppresses the entire instruction breakdown.
 Collect detailed thread schedules and sampled stacks in [separate
 diagnostic passes](#inspect-a-running-windows-checker).
@@ -1796,7 +1888,14 @@ machine. Confirm that source 25 is InstructionRetired on the test host.
 The collector needs permission to run a real-time ETW kernel session.
 It writes aggregate counts for checker processes only.
 
-Keep the following files with that runner.
+For the current suite, stage `current16` as described below, the full 514
+exports in `exports/` and the [reference](evidence/arena-514.json). With the
+host lease, run `python -B collect.py --arena-514 arena-514.json --proof-threads 8`.
+Omit `--proof-threads 8` to collect a separate series with the default
+worker count. Each command records four complete runs. The older fork
+cannot read the new export format.
+
+Keep the following files with the runner for the historical comparison.
 
 - `exports/` contains the Arena NDJSON tree. `cases.json` lists cases
   in decreasing size order with their name, size, SHA-256, expected outcome

@@ -1,5 +1,6 @@
 """Reference-policy tests. No checker or perf process is launched."""
 from copy import deepcopy
+import csv
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -89,6 +90,32 @@ class Published(unittest.TestCase):
                                        allow_accounting_changes=True)
         self.assertEqual(changes, {"work_charged": ["18", "19"]})
         self.assertEqual(actual, saved)
+
+    def test_intel_counters_add_up_over_the_same_514_exports(self):
+        evidence = arena.PINNED_RESULTS.parent
+        cases, refs = arena.workload(json.loads(arena.PINNED_RESULTS.read_bytes()), arena_514=True)
+        with (evidence / "arena-514-intel-exports.csv").open(newline="") as f:
+            exports = list(csv.DictReader(f))
+        self.assertEqual(len(exports), len(cases))
+        self.assertEqual({row["name"] for row in exports}, refs.keys())
+        for row in exports:
+            ref = refs[row["name"]]
+            self.assertEqual(int(row["exit"]), ref["exit_code"])
+            self.assertEqual(row["outcome"], json.loads(ref["stdout"])["outcome"])
+        with (evidence / "arena-514-intel-runs.csv").open(newline="") as f:
+            runs = list(csv.DictReader(f))
+        self.assertEqual(len({r["binary_sha256"] for r in runs}), 1)
+        self.assertEqual([r["mode"] for r in runs].count("direct"), 4)
+        self.assertEqual([r["mode"] for r in runs].count("pmu"), 4)
+        for i, run in enumerate(runs, 1):
+            self.assertEqual(int(run["trial"]), i)
+            self.assertEqual(int(run["matched"]), len(cases))
+            if run["mode"] == "pmu":
+                self.assertGreaterEqual(float(run["min_coverage_pct"]), 95)
+                self.assertEqual(sum(int(row[f"instructions_u_{i}"]) for row in exports),
+                                 int(run["instructions_u"]))
+            else:
+                self.assertEqual(run["instructions_u"], "")
 
 
 if __name__ == "__main__":

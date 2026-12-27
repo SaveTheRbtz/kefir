@@ -2,6 +2,7 @@
 """Render the pinned Zen 3 comparison from fresh whole-run measurements."""
 
 import argparse
+import csv
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime
@@ -11,6 +12,7 @@ from pathlib import Path
 import re
 from statistics import mean
 
+import arena
 from variation import sample
 from windows import math_cases
 from zen3_pairs import (BENCH, CANDIDATE, CURRENT, FORMAL, FORMAL_REVISION, GIB, PARENT,
@@ -78,6 +80,18 @@ def check_breakdown(row, arena_names):
     return arena_names
 
 
+def check_image(binary, rev):
+    check(binary["mode"] == "pgo" and binary["lto"] == "fat" and binary["opt_level"] == 3
+          and binary["cpu"] == "znver3" and binary["profile_sha256"]
+          and binary["features"] == ([] if rev == FORK else ["short-graph-hash", "large-graph-cache"]),
+          "unqualified build")
+    check(binary["codegen_units"] == 1 and binary["overflow_checks"]
+          and binary["target"] == "x86_64-pc-windows-msvc"
+          and binary["allocator"] == "Windows system"
+          and re.fullmatch(r"[A-Fa-f0-9]{64}", binary["profile_sha256"]),
+          "wrong codegen, target or profile")
+
+
 def groups(data, current=None, *, timeout_tasks=("grh",)):
     if current is None:
         current = revisions(data)
@@ -97,15 +111,7 @@ def groups(data, current=None, *, timeout_tasks=("grh",)):
         binary = data["images"][row["binary"]]
         check(binary["source"] == row["source"] and binary["revision"] == rev
               and binary["budget"] == budget, "wrong binary")
-        check(binary["mode"] == "pgo" and binary["lto"] == "fat" and binary["opt_level"] == 3
-              and binary["cpu"] == "znver3" and binary["profile_sha256"]
-              and binary["features"] == ([] if rev == FORK else ["short-graph-hash", "large-graph-cache"]),
-              "unqualified build")
-        check(binary["codegen_units"] == 1 and binary["overflow_checks"]
-              and binary["target"] == "x86_64-pc-windows-msvc"
-              and binary["allocator"] == "Windows system"
-              and re.fullmatch(r"[A-Fa-f0-9]{64}", binary["profile_sha256"]),
-              "wrong codegen, target or profile")
+        check_image(binary, rev)
         if i >= len(data["trials"]):
             check(task in timeout_tasks and row["status"] == "timeout" and row["exit_code"] != 0
                   and (task, rev) not in stops, "ambiguous timeout")
@@ -276,6 +282,72 @@ def source_progress(data):
             f"and {len(built & extra)}/{len(extra)} additional library roots.")
 
 
+def published_arena(data, members, *, automatic=False):
+    """Reconcile every process with the current reference and whole-run counters."""
+    cases, refs = arena.workload(json.loads(arena.PINNED_RESULTS.read_bytes()), arena_514=True)
+    expected = {}
+    for case in cases:
+        name = case["name"]
+        ref = refs[name]
+        report = json.loads(ref["stdout"])
+        expected[name] = (case["sha256"], ref["exit_code"], report["outcome"], report["code"])
+    check(data["task"] == "arena514" and data["budget"] == 16
+          and data["bytes"] == sum(c["size"] for c in cases)
+          and data["corpus"] in arena.PUBLICATIONS_514 and data["reference"] == arena.KEFIR_514
+          and data["oracle_sha256"] == arena.ORACLE_514 and data["reference_profile"] == arena.PROFILE_514
+          and data["resource_profile"] == arena.STANDARD_PROFILES[21]
+          and data["classifications"] == {"accept": 273, "reject": 225, "input_error": 16}
+          and data["verdicts"] == {"accept": 273, "reject": 241}, "wrong Arena reference")
+    rev = data["revision"]
+    build = data["build"]
+    check_image(build, rev)
+    check(re.fullmatch("[a-f0-9]{40}", rev) and data["binary"] == build["sha256"]
+          and data["source"][:12] == build["source_manifest_id"]
+          and data["source_archive_sha256"] == build["source_archive_sha256"].lower()
+          and data["release_bundle"]["revision"] == rev, "wrong Arena build")
+    trials = data["trials"]
+    options = ["--axiom-policy=allow-all-declared-axioms", "--reject-malformed-literals"]
+    if automatic:
+        check(data["proof_threads"] == "default" and data["cpu_count"] == 24
+              and data["process_mask"] == data["system_mask"] == (1 << 24) - 1,
+              "missing Zen 3 processors")
+    else:
+        options.append("--proof-threads=8")
+    blocks = [{} for _ in trials]
+    for member in members:
+        name, block = member["name"], int(member["block"])
+        check(1 <= block <= len(blocks) and name not in blocks[block - 1], "invalid Arena block")
+        result = member["input"], int(member["exit"]), member["outcome"], member["code"]
+        check(expected.get(name) == result, f"wrong Arena input or result for {name}")
+        counts = int(member["instructions"]), float(member["cpu_s"])
+        check(counts[0] > 0 and isfinite(counts[1]) and counts[1] >= 0, "invalid process counters")
+        blocks[block - 1][name] = counts
+    check(len(trials) == 4 and len(set(data["trial_sha256"])) == 4, "expected four Arena passes")
+    for row, block in zip(trials, blocks):
+        check(row["options"] == options and row["jobs"] == [2, 22], "wrong Arena arguments")
+        check(0 < row["median"] <= row["peak"] and row["samples"] > 2
+              and isfinite(row["seconds"]) and row["seconds"] > 0, "invalid Arena observations")
+        check(row["matched"] == len(cases) and block.keys() == expected.keys()
+              and row["trace_lost"] == row["buffers_lost"] == row["gaps"] == 0
+              and sum(v[0] for v in block.values()) == row["instructions"]
+              and fsum(v[1] for v in block.values()) == row["cpu_s"], "incomplete Arena counters")
+    return Comparison("Arena", rev, f"{len(cases)}/{len(cases)}", trials, [])
+
+
+def arena_series():
+    def load(suffix):
+        path = BENCH / f"evidence/zen3-arena-514{suffix}"
+        data = json.loads(path.with_suffix(".json").read_bytes())
+        with path.with_suffix(".csv").open(newline="") as members:
+            result = published_arena(data, csv.DictReader(members), automatic=bool(suffix))
+        return result, data["binary"]
+
+    automatic, image = load("-auto")
+    fixed, control = load("")
+    check(image == control and automatic.revision == fixed.revision, "mixed Arena builds")
+    return automatic, fixed
+
+
 def comparisons_for(data, math):
     current = revisions(data)
     trials, stops = groups(data, current)
@@ -408,7 +480,9 @@ def detailed_table(comparisons, note, math):
         "Values are means ± 95% CI. One run has no interval. Percentages compare unrounded "
         "means. GRH runs only on the branch with a two-hour limit and 96 GiB. Other checks "
         "use 16 GiB.", "",
-        "[Arena, NS and GRH](evidence/zen3.json)"
+        "[Arena 514](evidence/zen3-arena-514-auto.json) · [Per-export counters](evidence/zen3-arena-514-auto.csv) · "
+        "[Eight workers](evidence/zen3-arena-514.json) · [Per-export counters](evidence/zen3-arena-514.csv) · "
+        "[Arena 278, NS and GRH](evidence/zen3.json)"
         + (" · [OpenAI math](evidence/zen3-math.json)" if math else ""),
         "", "</details>", END,
     ])
@@ -500,14 +574,18 @@ def main():
     # its smaller matched cohort in the guide and omit an unmatched delta.
     recent, parent, latest = load_pairs(BENCH / "evidence/graph-wrapper-zen.csv", CANDIDATE, "8b77ab3")
     check(parent == after, "mismatched Zen 3 comparison revisions")
-    active = revisions(data)["arena"]
+    published, control = arena_series()
+    rows[0].label = "Arena (278)"
     fresh, base, rev = load_pairs(BENCH / "evidence/zen3-refresh.csv", "83add0d", "f052539")
     # Verify repository and case identities, including prebuilt export hashes.
     coverage(fresh, base, rev)
     fermat = json.loads((BENCH / "evidence/zen3-fermat.json").read_bytes())
     projects = project_rows((groups_by_repo, after), (recent, latest), (fresh, rev),
                             project_snapshot(fermat, FERMAT))
-    updated = update(current, overview([*rows[:len(TASKS)], *projects], active))
+    updated = update(current, overview([published, *rows[1:len(TASKS)], *projects], published.revision))
+    published.label = "Arena (514, auto)"
+    control.label = "Arena (514, 8 workers)"
+    rows[:0] = [published, control]
     updated_report = update(paired, detailed_table(rows, note, math))
     if args.write:
         if args.import_task:

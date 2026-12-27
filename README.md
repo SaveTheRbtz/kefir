@@ -6,46 +6,32 @@ external proof checker for Lean 4.
 kefir checks Lean developments without trusting Lean's own kernel, and aims to do
 it with as little memory and as few instructions as possible. It reads
 declarations exported by [lean4export](https://github.com/leanprover/lean4export)
-(format 3.1.0) and checks every type and proof itself, including inductive types
-and their recursors, which it re-derives rather than taking from the export.
+(formats 3.1.0 and 3.2.0). It checks every type and proof and re-derives
+inductive types and their recursors from the declarations.
 
 <!-- zen3:start -->
 ## Zen 3 benchmarks
 
-Ryzen 9 5900X · Windows · PGO + fat LTO · `f052539`
+Ryzen 9 5900X · Windows · PGO + fat LTO · `5d6894e`
 
 | Workload | Completed / tested | Check time (s) | Instructions (billions) | Peak RAM (GiB) |
 | --- | ---: | ---: | ---: | ---: |
-| Arena | 278/278 | **22.3 ± 0.1** | 960.1 ± 0.6 | 8.09 |
+| Arena | 514/514 | **25.1 ± 0.2** | 1,037.8 ± 0.5 | 5.14 |
 | GRH (`17db52a`) | 1/1 | **1,869.4** | 27,827.0 | 60.66 |
 | [Fermat’s Last Theorem](https://github.com/anthropics/fermats-last-theorem) (`a848fc8`) | 1/1 | **798.5** | 11,867.6 | 14.27 |
 | [Alpoge](https://github.com/AndrewVSutherland/alpoge-anon-claude) (`8b77ab3`) | 56/56 | **604.4** | 17,526.3 | 8.12 |
 | [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) (`2da6d19`) | 136/137 | **372.2** | 8,962.2 | 8.09 |
 | [anthropics/formal-math](https://github.com/anthropics/formal-math/tree/6bb031d7ecd6f25331359cd20e5d4333f389da9b) (`8b77ab3`) | 10/10 | **72.4 ± 0.2** | 1,597.9 ± 0.4 | 6.68 |
-| Navier–Stokes | 1/1 | **19.9 ± 0.1** | 543.1 ± 0.4 | 8.87 |
-| Other Lean projects | 2/2 | **29.2 ± 4.4** | 1,045.4 ± 112.5 | 7.50 |
+| Navier–Stokes | 1/1 | **19.4 ± 0.4** | 537.7 ± 7.0 | 8.42 |
+| Other Lean projects (`f052539`) | 2/2 | **29.2 ± 4.4** | 1,045.4 ± 112.5 | 7.50 |
 
 Time and instructions sum completed checks. ± gives the 95% confidence interval.
 [Revisions, coverage and counters](scripts/bench/README.md#zen-3-comparison)
 <!-- zen3:end -->
 
-<details>
-<summary>Public Lean Kernel Arena comparison from December 2026</summary>
-
-![Mathlib: peak memory against instructions for every checker on the Lean Kernel Arena](images/kefir-pareto-mathlib-public-20261208-0014.png)
-
-On the [Lean Kernel Arena](https://arena.lean-lang.org) results of 2026-12-08
-(arena `7ef9802f`, kefir `9c69e55`), kefir has the lowest peak memory of any checker
-on Mathlib, Navier–Stokes, CSLib, Cedar, Std and Init, and is on the
-memory–instruction Pareto frontier for each of them. On con-leche, gruszka uses both
-less memory and fewer instructions. On Reachability, lazylean uses less memory and
-more instructions. kefir is not the fastest: on Mathlib, alien, nano-lean and gruszka
-execute about 5.3×, 4.8× and 3.8× fewer instructions, with 9.9×, 4.6× and 1.7×
-kefir's peak memory. Current standings are on the Arena.
-
-![Memory–instruction Pareto frontiers for the seven library inputs and Reachability](images/kefir-pareto-eight-inputs-public-20261208-0014.png)
-
-</details>
+See [the 514-export Arena run](scripts/bench/README.md#current-arena-suite)
+for Intel results and reproduction steps. The [public leaderboard](https://arena.lean-lang.org/)
+measures upstream Kefir on Arena’s own runners.
 
 Acceptance is relative to the axioms the report lists. It does not establish that
 a theorem states the intended claim or that its assumptions are justified.
@@ -133,7 +119,7 @@ answers mean, and how it computes.
 
 ## Build and run
 
-Input is lean4export NDJSON, format 3.1.0. Requires Rust 1.95.0 or newer. Under
+Input is lean4export NDJSON, version 3.1.0 or 3.2.0. Requires Rust 1.95.0 or newer. Under
 rustup, `rust-toolchain.toml` selects 1.95.0, the version kefir is tested and measured
 with; the JSON report's build identity records the compiler actually used. Then:
 
@@ -159,7 +145,6 @@ before the team can certify the declaration.
 
 For a build tuned to the machine it runs on, use
 `RUSTFLAGS="-C target-cpu=native" cargo build --release --locked`.
-The Lean Kernel Arena uses this target-native command for its native entry.
 The ordinary build above remains the reference build.
 
 For a profile-guided native build, the following command generates its own
@@ -197,10 +182,15 @@ in process through `Run::new(false).check(reader, writer)`.
 
 | Exit | Outcome |
 | --- | --- |
-| 0 | Accept: the complete supported input checked successfully |
-| 1 | Reject: an implemented check established invalidity |
-| 2 | Decline: support, policy or resource limits prevented accepting or rejecting |
+| 0 | The checker accepted the complete input |
+| 1 | The checker rejected the input |
+| 2 | The checker declined due to support, policy or resource limits |
 | 3 | Input error or internal failure, distinguished by the report's diagnostic code |
+
+For Arena runs, `--reject-malformed-literals` also returns exit 1 for
+confirmed malformed string and byte array literals in complete 3.2 records
+of at most 4 KiB. The JSON outcome stays `input_error`. The default exit
+for these inputs is 3.
 
 ### Axiom policy
 

@@ -1,5 +1,23 @@
 # What would get Intel Arena under ten seconds?
 
+## What changed with the 514-export suite?
+
+The [fresh Intel series](README.md#current-arena-suite) on `5d6894e` took
+72.86 ± 1.55 seconds without perf. Eight logical CPUs supply 80 CPU-seconds
+in ten seconds. At the observed processing rate, the measured 497.59 ± 3.29
+CPU-seconds would require 62.20 ± 0.41 seconds even at full occupancy.
+Scheduling alone cannot reach the target at that rate.
+
+A separate [Proofiler trace](evidence/arena-514-intel-mathlib.csv) lasted
+72.90 seconds. The suite lacked runnable checker work for 68.387–68.390
+CPU-seconds, including 39.814–39.817 before Mathlib launched its main
+workers at 41.812 seconds. These ranges bound two uncertain thread exits
+within one trace. They do not measure run-to-run variation.
+The [eight Mathlib workers](evidence/arena-514-intel-balance.csv) averaged
+26.65 CPU-seconds and the busiest used 28.62. The first priority remains
+removing work from both the reader and evaluator. Preserve the older
+278-case series below for comparisons on identical inputs.
+
 ## When can two closures share a body?
 
 Two occurrences can read identical values at different binder depths.
