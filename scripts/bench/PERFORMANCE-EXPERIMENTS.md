@@ -738,7 +738,7 @@ their savings would double-count work.
 | O10 | Backfill completed alias reductions | [Suffix demands](evidence/evaluator-aliases.csv) led to `3fd3ff4`. Backfill requires successful reduction and preserves programs. |
 | O11 | Skip impossible literal arithmetic | [Local-head guard](evidence/evaluator-arithmetic.csv) saved 112 ± 4 thousand instructions on the million-scale example. Its real-proof reach is uncertain. |
 | O12 | Wait for the actual producers | [Two GRH dependency sets](#which-producers-have-to-finish-before-a-checkpoint) cut checkpoint calls but left blocked time unresolved. |
-| O13 | Co-locate overlapping cuts | [Two independent cuts](#what-can-run-concurrently) share a lane when the smaller side would mostly be revisited. Disjoint cuts measure planning cost. |
+| O13 | Co-locate overlapping cuts | [Moving the same pair in opposite directions](#can-two-overlapping-cuts-share-a-worker) changed the sign of the instruction effect on the Height Conjecture. |
 | O14 | Repair independent misses concurrently | [Two real GRH repairs](#do-two-private-repairs-benefit-from-running-together) finished sooner together. The original algorithm used less managed storage. |
 | O15 | Split one predicted heavy family | [One suffix exchange](#what-can-run-concurrently) targets the heaviest family with one owner. K13 changes only how the remaining interval is split. |
 | O16 | Redistribute reservations deterministically | [Budget experiment](#what-can-run-concurrently) uses assigned source weights for the first wave. K12 uses prior observations for retries. |
@@ -2763,6 +2763,69 @@ input's charges and instructions. All runs matched 162 accepts and
 116 rejects. The host was shared with other investigations, including
 Fermat. These perf runs establish neither a production time improvement
 nor a successful full Fermat check.
+
+#### Can two overlapping cuts share a worker?
+
+**O13 · A real move saved instructions and delayed a join.** On the
+[Height Conjecture export](windows/mit-solutions.csv) the first wave
+missed just one of 201,350 jobs. Declaration 213,110 reached the normal
+step limit and the checker split it over eight workers. All arms finished
+the full 225,268 declarations. A separate [Proofiler recording](evidence/height426-waves.csv)
+of the optimized checker shows the second team consuming 3.21 CPU-s in
+1.13 s. This is a single observation with the same verdict and accounting
+as the diagnostic control.
+
+The [initial split pass](evidence/height425-cuts.csv) found four independent
+cuts in 1,294 visited rows. The last two shared 149 of the smaller cut's
+357 rows. The original two-cut experiment required at least half, so
+it left the schedule unchanged. Inspecting all six pairs exposed a
+different opportunity. The first two shared 145 of 289 rows. This is an
+exploratory choice on the same proof.
+
+Reconstruct the pairs from the compact, unrenumbered export. Supply the
+first slot from [the planner](../../src/check/environment/kernel/parallel.rs)
+(the larger of the previous job's expression end and one past the type),
+body slot and initial worker count. [The script](cut_overlap.py) propagates
+cut membership through the DAG once. Its lane numbers precede application
+flattening. Confirm moves in the checker.
+
+```sh
+python3 -B scripts/bench/cut_overlap.py HeightConjectureProved.solution.ndjson \
+  --first 75988062 --body 75989387 --workers 8
+```
+
+Three [rotating blocks](evidence/partitions425.csv) compared no scan (A),
+scanning the first two cuts (B) and moving the second onto the first
+worker (C). These are fresh full-file diagnostics using the same native
+O2 binary, perf and the original 16 GiB budget. The second block overlapped
+decompression. Each scan cost 653 charged units. Each move changed one
+executed site. The split's busiest worker already owned the fourth cut.
+Its charged work rose from 136.09 to 228.03 million even as the split
+total fell from 399.93 to 382.79 million.
+
+| Paired change ± 95% Student half-width | User instructions (millions) | Split elapsed (ms) | File elapsed (s) |
+|---|---:|---:|---:|
+| Scan alone, B − A | +0.28 ± 0.74 | +83 ± 342 | −1.81 ± 6.86 |
+| Move after scan, C − B | −1,012.56 ± 0.50 | +407 ± 150 | +2.77 ± 7.85 |
+| Both, C − A | −1,012.27 ± 1.17 | +490 ± 436 | +0.97 ± 1.91 |
+
+**Direction matters.** The [reverse trial](evidence/partitions427.csv)
+moved the first cut onto the second. Four fresh AC, CA, CA, AC pairs
+ran with a separate O2 build during other Fermat work on the host.
+Relative to its own control, this **added 946.25 ± 0.78 million**
+instructions and **743 ± 239 ms** to the split. Full-file time changed
+by +1.27 ± 7.66 s. The busiest worker's charge rose from 136.09 to
+159.38 million units. Across both studies the full-file managed peak
+stayed at 5,252,975,120 bytes. Compare changes within each study, since
+the machine loads differed.
+
+The script counts each reachable row once per worker across all four
+cuts. The original placement totals 1,229 such visits. Moving the second
+cut to the first worker brings that to 1,080. Moving the first to the
+second leaves 1,229 because it loses sharing with the fourth. Neither
+the pair's shared fraction nor the total syntax count predicts the cost
+of the resulting judgments. Keep the original assignment. A useful move
+also has to shorten the work left on the busiest lane.
 
 #### Which producers have to finish before a checkpoint?
 
