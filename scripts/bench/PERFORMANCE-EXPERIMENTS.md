@@ -714,11 +714,11 @@ shipped changes cover only one type of call or one scheduling decision.
 | Earlier changes on the branch | 1–4, 8, 10 | 1, 2, 10 | 9 |
 | Adopted after new full-suite trials | 20 | 14, 19 | 3 |
 | Other measured prototypes | 5–7, 9, 11, 15, 18, 19 | 3–9, 11, 13, 15–18, 20 | 22 |
-| Forced scheduling or recovery trials | 12–14, 16, 17 | 12 | 6 |
+| Scheduling and recovery under further study | 12–14, 16, 17 | 12 | 6 |
 
 A measurement of a narrow case leaves broader versions
-open. The six forced trials need unmodified proofs that
-hit the same conditions. K19 includes a comparison experiment and a
+open. [The follow-up on real proofs](#which-decisions-change-on-real-proofs)
+distinguishes running the code from changing a decision. K19 includes a comparison experiment and a
 later change to theorem replay. Only the latter shipped. Several proposals affect the same work. Adding
 their savings would double-count work.
 
@@ -2660,6 +2660,51 @@ last batch did little. In one recording per variant, the fourth worker
 used 6.63 CPU-seconds before the exchange and 6.58 afterward. No other
 worker reached 4.73 in either recording. Trace timings locate the tail.
 The paired runs above estimate the effect.
+
+### Which decisions change on real proofs?
+
+The Intel trials use the Rust sources at `75a35e5`, eight logical CPUs,
+the standard 16 GiB managed limit and automatic teams. No threshold, input
+record or available memory was changed to provoke a retry. Each fresh
+process checked the proof from the beginning. A diagnostic build counted
+events separately from the optimized Arena comparison.
+
+**O16 · Unequal reservations.** The first wave on the pinned Arena suite
+assigned 1,444,142 jobs across 11 exports. All 88 workers finished their
+jobs. None needed a repair or a restart. The other 267 exports never
+formed a proof team. These 278 checks can show the cost of planning.
+They cannot estimate the benefit of changing a checkpoint or a repair.
+
+The [worker observations](evidence/reservations423-workers.csv) give
+the available pool, both allowances, worker peak and charged work. For
+job `i`, subtract the previous job's `expr_end + 32 × ordinal` from its
+own, starting at zero. Sum these differences by assigned worker. Divide
+the remaining storage in proportion to these sums, rounding each share
+down. Leave work limits, owners and order alone. The extra scan cost one
+charged unit per job and worker. All 88 allowances changed. No worker's
+peak or work changed. Maximum use rose from 23.248% to 23.258%.
+
+Keep equal shares on this evidence. Four [full-suite pairs](evidence/reservations423-runs.csv)
+compared equal (A) with weighted (B), using fixed native O3, fat LTO,
+synthetic PGO binaries without the diagnostic counters. Changes are
+paired means ± two-sided 95% Student half-widths. Every run matched
+162 accepts and 116 rejects. The [per-export counts](evidence/reservations423-exports.csv)
+sum to each run's user instructions.
+
+| Scope | Change in millions of instructions |
+|---|---:|
+| Mathlib | +25.29 ± 1.17 |
+| All 11 team checks, including Mathlib | +55.23 ± 1.75 |
+| Other 267 checks | −0.04 ± 0.05 |
+| Full Arena | +55.19 ± 1.74 |
+
+The suite went from 815.509 to 815.564 billion instructions. Elapsed
+time changed by −1.49 ± 2.37 s with perf and other work on the host.
+The last pair overlapped decompression. These are shared-host measurements.
+Sampled simultaneous peak RSS fell by 0.358 ± 0.257 GiB and median RSS
+changed by −0.062 ± 0.345 GiB. Processes can peak at different times.
+Every individual managed peak stayed identical, so the RSS observation
+alone cannot establish a smaller working set per proof.
 
 ### When do scheduling and recovery change the outcome?
 

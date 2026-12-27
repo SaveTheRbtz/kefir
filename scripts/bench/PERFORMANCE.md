@@ -238,6 +238,20 @@ Keep unobserved work in the estimate. If 8 of 100 CPU-seconds definitely qualify
 
 ## Intervene on the explanation
 
+**Did the decision happen on a real proof?** Record the input hash, limits and
+team size. Count opportunities, changed decisions and completed checks
+separately. A planned split can disappear when the evaluator flattens an
+application. A narrower wait can find every producer ready. For recovery,
+record the first refused request, the route that consumed it and the final
+verdict separately. A retry can fail somewhere else.
+
+Use forced cases to check the mechanism and its failure paths. Repeat on an
+unchanged export at normal limits. If the decision never changes, the run
+measures overhead or reach. If it changes, compare with the same analysis
+enabled and its decision ignored. Check both the last worker and the whole
+file. Replicate a choice found by searching many partitions on another proof
+before making it the default. [Scheduling experiments](PERFORMANCE-EXPERIMENTS.md#what-can-run-concurrently)
+
 **Where else could the same work go?** Count a shared operation at entry and once on each path into it. Make the totals agree in each build, then compare their changes. A proposed saving of 100 calls predicts 100 fewer entries only if the other paths stay fixed. On Init, 792,877 fewer evaluations through one path came with 735,972 more through another. If two changes can redirect the same work, try each alone and both together. Check whether the conclusion survives a change of input. [Worked example with four builds](PERFORMANCE-STUDIES.md#did-the-work-disappear-or-change-callers)
 
 **Would the new policy still see these requests?** An admission changes what stays in memory. That can change future misses, sizes and admissions. Measure where two rules disagree along each execution, then rerun from the same input with just the suspect decision changed. Let later requests follow from that decision. A large difference between the two counts tells you that the events you are counting depend on which rule generated them. Repeating a fixed trace more often cannot resolve that ambiguity. [Two views of the same retention rule](PERFORMANCE-STUDIES.md#does-the-optimization-change-the-trace) · [CausalSim](https://www.usenix.org/conference/nsdi23/presentation/alomar)
