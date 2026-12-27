@@ -295,11 +295,13 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                 Some(q) => Some(q[role.index()]),
                 // A staged consumer can use an older committed quotient. Its
                 // closed descriptor was compared with the independently built
-                // schema. A quotient currently being staged has no such slot.
+                // schema. Those types use only parameters, zero and (in 3.2)
+                // max(1, u). Structural comparison distinguishes max from
+                // imax, so an unrelated raw imax cannot affect a confirmed
+                // descriptor. A staged role has no such slot.
                 None if sig.slot.is_some_and(|slot| (slot as usize) < env.len())
                     && self.mode == Mode::Safe
                     && !self.exprs.is_renumbered()
-                    && !self.levels.has_raw_imax_rebuild()
                     && let Some(ty) =
                         self.env.quotient.as_ref().and_then(|package| {
                             package.original_type(role, self.expression_end)
@@ -850,6 +852,19 @@ fn retained_quotient_uses_the_current_descriptor() {
             .unwrap()
     });
     let mut levels = Levels::new(&mut b).unwrap();
+    // An unrelated raw imax is present before either descriptor is
+    // queried. Only confirmation of this particular role may unlock it.
+    let u = levels
+        .append(LevelKind::Param(ids[5]), &names, &mut b)
+        .unwrap();
+    let one = levels
+        .append(LevelKind::Succ(LevelId::ZERO), &names, &mut b)
+        .unwrap();
+    let raw = levels
+        .append(LevelKind::IMax(u, one), &names, &mut b)
+        .unwrap();
+    levels.observe_input_imax(raw).unwrap();
+    assert!(levels.has_raw_imax_rebuild());
     let mut exprs = Expressions::default();
     let ty = exprs
         .append(ExprKind::Sort(LevelId::ZERO), &levels, &names, &mut b)
