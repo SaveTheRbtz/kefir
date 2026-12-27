@@ -41,6 +41,12 @@ intervals for these binaries, paired for changes. Other workloads used
 28.5 ± 34.4 fewer CPU-seconds during the candidate runs. This
 limits what we can attribute to the change in elapsed time.
 
+The [direct confirmation](PERFORMANCE-STUDIES.md#what-did-the-direct-timing-check-establish)
+used two independent PGO build pairs. The candidate averaged
+63.15 ± 2.78 s on a quiet machine. Its paired elapsed change was
+−1.01 ± 6.32 s when quiet and −1.00 ± 1.76 s with one CPU
+competitor. Both intervals include zero.
+
 **Where is the remaining work?** In a [separate Proofiler replay](evidence/bodies403-trace.csv)
 of the same candidate, `eval_new` received 12,886 of 49,901 worker
 instruction samples (25.8%) and 7,605 of 26,343 on Mathlib (28.9%).

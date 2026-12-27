@@ -2,6 +2,67 @@
 
 Use the [performance engineering guide](PERFORMANCE.md) to choose the next experiment. The studies below retain the alternative explanations, controls, uncertainty, raw observations and tool settings behind decisions on Kefir.
 
+## What did the direct timing check establish?
+
+**Fewer instructions are confirmed. The elapsed improvement remains
+uncertain.** The [metered comparison](evidence/bodies403-blocks.csv)
+saved 8.9775 ± 0.0035 billion user instructions and 4.975 ± 4.122
+seconds. We then ran the same checkers without perf, Proofiler or
+memory polling. This [direct series](evidence/direct418-runs.csv)
+compares `a073ddb` (A) and `b9d5a79` (B) on eight Intel logical CPUs.
+All 28 passes used three foreground and five background file slots,
+automatic proof workers and tuned mimalloc. Each pass matched all
+162 accepts, 116 rejections and the original per-arm resource charges.
+
+| Qualified load | A (s) | B (s) | B − A (s) | Checker CPU change (CPU-s) |
+|---|---:|---:|---:|---:|
+| Idle | 64.16 ± 3.54 | 63.15 ± 2.78 | −1.01 ± 6.32 | −9.90 ± 43.31 |
+| One CPU competitor | 70.72 ± 1.33 | 69.72 ± 3.09 | −1.00 ± 1.76 | −7.36 ± 1.43 |
+
+We used two independent [build pairs](evidence/direct418-builds.csv)
+and two reversed timing pairs per build and condition. Each arm used
+native O3, fat LTO and a new profile trained on the same two generated
+inputs. The four merged profiles had four different digests. Each
+revision reproduced its earlier executable byte for byte both times.
+This experiment found no variation in the final code from retraining
+these revisions with this recipe.
+
+For each condition we averaged repeated times within each build, then
+estimated 95% Student intervals across the two build pairs, pairing
+changes before estimating uncertainty. That leaves one degree of freedom.
+All 16 qualified runs finished with Mathlib. The unpinned competitor
+received 0.721 to 0.798 CPUs. Unrelated work occupied 0.105 to 0.199
+CPUs across both conditions.
+
+**Which measurements counted?** The [preflight log](evidence/direct418-preflight.csv)
+records 13 busy windows that launched no checks. Two initial idle
+batches passed preflight but exceeded 0.2 unrelated CPUs during checking.
+We kept all eight observations for diagnosis. The second batch exceeded
+the limit on only one run. We repeated each missed or excluded batch
+in full. In execution order the qualified batches were contention 2
+(ABBA), idle 1 (ABBA), contention 1 (BAAB) and idle 2 (BAAB).
+The [weekly design](README.md#confirm-production-wall-time) crosses
+both orders over four build pairs.
+
+### What happened under unplanned load?
+
+Four earlier direct checks used the original binaries on a shared
+host. The elapsed effect changed sign when we reversed the order.
+
+| Order | A (s) | B (s) | B − A (s) | Checker CPU change (CPU-s) | Other CPU change (CPU-s) |
+|---|---:|---:|---:|---:|---:|
+| BA | 103.86 | 121.50 | +17.63 | −3.34 | +142.95 |
+| AB | 112.07 | 98.33 | −13.75 | −14.67 | −89.45 |
+
+The candidate used less CPU service in both pairs. Elapsed time changed
+by **+1.94 ± 199.37 s** and checker service by −9.00 ± 72.03 CPU-s.
+These are paired 95% Student intervals with one degree of freedom.
+Other work occupied 2.83 to 3.72 logical CPUs. It could delay the
+checker and also accumulate more service during a longer check.
+Subtracting it would assume the cause. These observations establish
+neither an idle speedup nor the overhead of the profiler. Measuring
+that overhead would require varying the wrapper within matched blocks.
+
 ## Proof checks and worker schedules
 
 The first study follows a difficult declaration from a checkpoint stack to a controlled change in two checking strategies. The second asks how much of the suite deadline worker scheduling could recover, then holds useful work fixed to test whether each worker's CPU demand changes under load.

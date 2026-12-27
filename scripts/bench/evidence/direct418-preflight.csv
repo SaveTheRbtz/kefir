@@ -1,0 +1,20 @@
+batch,attempt,preflight_cpus,result
+idle1,1,1.353,busy
+idle1,2,0.340,busy
+idle1,3,0.19330773493916545,outside plan
+contention1,1,1.287,busy
+contention1,2,1.030,busy
+contention1,3,1.023,busy
+contention1,4,1.007,busy
+contention2,1,1.007,busy
+contention2,2,1.003,busy
+contention2,3,1.000,busy
+contention2,4,1.003,busy
+idle2,1,1.007,busy
+idle2,2,1.020,busy
+idle2,3,0.700,busy
+idle2,4,0.09665704855218052,outside plan
+retry-idle1,1,0.08998814439825684,qualified
+retry-contention1,1,0.006665794307624846,qualified
+retry-contention2,1,0.019997433495282994,qualified
+retry-idle2,1,0.016664419035349848,qualified
