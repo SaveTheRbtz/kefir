@@ -43,6 +43,7 @@ enum Action {
     Lor,
     Xor,
     ShiftLeft(usize),
+    ShiftSecondLeft(usize),
     ShiftRight(usize),
 }
 
@@ -163,6 +164,24 @@ fn operation_plan(
                 return Ok((Action::Zero, 32, 32));
             }
             if ab.checked_add(bb).ok_or(ResourceError::Counter)? > SCALAR_FORMAT_BITS + 1 {
+                // A nonzero operand is a power of two exactly when all bits
+                // below the leading one are zero. Prepay both scans even on
+                // a miss, then use the same bounds as an explicit shift.
+                let digits = plans::add(&[ab.div_ceil(32), bb.div_ceil(32), 4])?;
+                budget.charge_work(plans::mul(&[64, digits])?)?;
+                let shift = |n| usize::try_from(n).map_err(|_| Error::Unsupported);
+                let action = if b.trailing_zeros() == Some(bb - 1) {
+                    Some(Action::ShiftLeft(shift(bb - 1)?))
+                } else if a.trailing_zeros() == Some(ab - 1) {
+                    Some(Action::ShiftSecondLeft(shift(ab - 1)?))
+                } else {
+                    None
+                };
+                if let Some(action) = action {
+                    // Both the source and result fit in digits portable limbs.
+                    let n = plans::mul(&[2, digits])?;
+                    return Ok((action, plans::mul(&[48, n])?, plans::mul(&[64, n])?));
+                }
                 let (bytes, work) = plans::multiply_operands(ab.div_ceil(32), bb.div_ceil(32))?;
                 return Ok((Action::Mul, bytes, work));
             }
@@ -381,6 +400,7 @@ fn apply(action: Action, a: &BigUint, z: &BigUint) -> BigUint {
         Action::Lor => a | z,
         Action::Xor => a ^ z,
         Action::ShiftLeft(n) => a << n,
+        Action::ShiftSecondLeft(n) => z << n,
         Action::ShiftRight(n) => a >> n,
     }
 }

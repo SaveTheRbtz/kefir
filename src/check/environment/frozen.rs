@@ -791,7 +791,10 @@ impl Pending {
             let request = job.request(source)?;
             // A small batch can still contain a single expensive proof. The
             // whole thread allowance is available after the outer join.
-            if miss.expensive && threads > 1 {
+            // The restored prefix ends just before the current declaration.
+            // Read its own mark from the source row matched by job.request.
+            let raw_imax_rebuild = source.raw_universe(job.before);
+            if !raw_imax_rebuild && miss.expensive && threads > 1 {
                 let scope = Scope {
                     formation: None,
                     parameters: request.parameters,
@@ -816,6 +819,7 @@ impl Pending {
             if !super::validation::State::verify_original_declaration(
                 &env,
                 &request,
+                raw_imax_rebuild,
                 job.ordinal,
                 decoder,
                 b,
@@ -874,6 +878,11 @@ impl Pending {
             }
             last_universes = Some(job.universes);
             last_authority = Some(job.authority);
+            // Sensitive originals cannot enter the graph queue. If admission
+            // and publication ever disagree, abandon this parallel attempt.
+            if source.raw_universe(job.before) {
+                return None;
+            }
             let request = job.request(source)?;
             let scope = Scope {
                 formation: None,

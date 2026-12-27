@@ -419,10 +419,8 @@ pub(in crate::check::environment) fn check_parts(
     threads: usize,
     b: &mut Budget,
 ) -> Option<bool> {
-    if !eligible(request, scope)
-        || !matches!(request.kind, Kind::Theorem | Kind::Definition)
-        || syntax.1.has_raw_imax_rebuild()
-    {
+    // Only a previously screened job can reach the partitioned retry.
+    if !eligible(request, scope) || !matches!(request.kind, Kind::Theorem | Kind::Definition) {
         return Some(false);
     }
     env.check_scope(scope.before, None, scope.expression_end, scope.level_end)

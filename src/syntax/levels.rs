@@ -78,7 +78,11 @@ pub(crate) enum LevelKind {
 const HAS_PARAM: u32 = 1;
 const POSITIVE: u32 = 2;
 const ZERO: u32 = 4;
-const DEPTH_SHIFT: u32 = (HAS_PARAM | POSITIVE | ZERO).ilog2() + 1;
+// A decoded parametric imax with a positive or raw max right operand can
+// change shape under an identity substitution. Every ancestor inherits
+// this marker, independently of whether that ancestor is itself decoded.
+const RAW_IMAX: u32 = 8;
+const DEPTH_SHIFT: u32 = (HAS_PARAM | POSITIVE | ZERO | RAW_IMAX).ilog2() + 1;
 const _: () = assert!(STRUCTURE_DEPTH <= u32::MAX >> DEPTH_SHIFT);
 
 /// The total identically-zero decision, named in the type
@@ -135,6 +139,10 @@ impl Level {
 
     pub(crate) fn has_param(self) -> bool {
         self.summary & HAS_PARAM != 0
+    }
+
+    pub(crate) fn has_raw_imax(self) -> bool {
+        self.summary & RAW_IMAX != 0
     }
 
     /// The one-sided positivity probe: `Proven` means positive under
@@ -301,9 +309,18 @@ impl<'rows> Levels<'rows> {
         let LevelKind::IMax(_, right) = row.kind() else {
             return Err(ResourceError::Invariant);
         };
-        if row.has_param() && !self.raw_imax_rebuild {
-            self.raw_imax_rebuild = row.positive() == LevelPositive::Proven
-                || matches!(self.raw_get(right)?.kind(), LevelKind::Max(_, _));
+        if row.has_param()
+            && (row.positive() == LevelPositive::Proven
+                || matches!(self.raw_get(right)?.kind(), LevelKind::Max(_, _)))
+        {
+            // Only the just-appended input row can be marked: changing a
+            // published child would leave an earlier parent unmarked.
+            let rows = self.nodes.owned()?;
+            if rows.len().checked_sub(1) != Some(id.slot() as usize) {
+                return Err(ResourceError::Invariant);
+            }
+            rows[id.slot() as usize].summary |= RAW_IMAX;
+            self.raw_imax_rebuild = true;
         }
         Ok(())
     }
@@ -554,7 +571,7 @@ impl<'rows> Levels<'rows> {
                 (
                     mix(1, a.hash, 0),
                     a.depth(),
-                    (a.summary & HAS_PARAM) | POSITIVE,
+                    (a.summary & (HAS_PARAM | RAW_IMAX)) | POSITIVE,
                 )
             }
             LevelKind::Max(a, b) | LevelKind::IMax(a, b) => {
@@ -576,7 +593,7 @@ impl<'rows> Levels<'rows> {
                 (
                     mix(if is_max { 2 } else { 3 }, a.hash, b.hash),
                     a.depth().max(b.depth()),
-                    ((a.summary | b.summary) & HAS_PARAM)
+                    ((a.summary | b.summary) & (HAS_PARAM | RAW_IMAX))
                         | if positive { POSITIVE } else { 0 }
                         | if zero { ZERO } else { 0 },
                 )
@@ -623,6 +640,54 @@ crate::resource::charged::charged! {
 mod graph_tests {
     use super::*;
     use crate::syntax::names::Names;
+
+    #[test]
+    fn decoded_imax_markers_are_ancestry_local_in_frozen_and_generated_rows() {
+        use crate::syntax::names::Component;
+        use LevelKind::*;
+        let mut b = Budget::new();
+        let mut names = Names::new(&mut b).unwrap();
+        let name = names
+            .append(NameId::ANONYMOUS, Component::String("u"), &mut b)
+            .unwrap();
+        let mut source = Levels::new(&mut b).unwrap();
+        let u = source.append(Param(name), &names, &mut b).unwrap();
+        let one = source.append(Succ(LevelId::ZERO), &names, &mut b).unwrap();
+        let plain = source.append(IMax(one, u), &names, &mut b).unwrap();
+        source.observe_input_imax(plain).unwrap();
+        let end = source.len();
+        let early = source.original_scope();
+        let marked = source.append(IMax(u, one), &names, &mut b).unwrap();
+        source.observe_input_imax(marked).unwrap();
+        let base = source
+            .append(Max(LevelId::ZERO, plain), &names, &mut b)
+            .unwrap();
+        let second = source.append(IMax(u, base), &names, &mut b).unwrap();
+        source.observe_input_imax(second).unwrap();
+        let child = source.append(Succ(marked), &names, &mut b).unwrap();
+        let late = source.original_scope();
+        let mut worker = Levels::worker();
+        worker.advance_original(end, &source, Some(&early)).unwrap();
+        assert!(!worker.has_raw_imax_rebuild());
+        worker
+            .advance_original(source.len(), &source, Some(&late))
+            .unwrap();
+        assert!(worker.has_raw_imax_rebuild());
+        for id in [u, one, plain, base] {
+            assert!(!worker.get(id, &mut b).unwrap().has_raw_imax());
+        }
+        worker.start_graph().unwrap();
+        let generated = worker.append(Max(u, child), &names, &mut b).unwrap();
+        let parent = worker.append(IMax(second, u), &names, &mut b).unwrap();
+        for id in [marked, second, child, generated, parent] {
+            assert!(worker.get(id, &mut b).unwrap().has_raw_imax());
+        }
+        assert_eq!(
+            worker.get(child, &mut b).unwrap().depth(),
+            worker.get(marked, &mut b).unwrap().depth() + 1
+        );
+        worker.end_graph(&mut b).unwrap();
+    }
 
     #[test]
     fn high_memory_profiles_keep_each_level_store_below_the_tag_bit() {

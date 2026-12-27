@@ -97,6 +97,10 @@ impl State {
         if negative.is_some() {
             return Ok(Admission::TypeMismatch);
         }
+        let committed = self.environment.len();
+        self.environment
+            .mark_all_raw_universe(committed, decoder.syntax().1)
+            .map_err(ResourceError::failure_report)?;
         self.environment
             .prepare_unsafe_commit(phase, budget)
             .map_err(ResourceError::failure_report)?

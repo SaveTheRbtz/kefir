@@ -597,7 +597,7 @@ mod tests {
             index.resize(index.len().max(key + 1), 0);
             index[key] = env.entries.len() as u32 + 1;
             env.entries.owned().unwrap().push(Template {
-                checked_original_judgment: false,
+                marks: 0,
                 name,
                 type_slot: 0,
                 value: None,

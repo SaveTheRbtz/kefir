@@ -1,0 +1,288 @@
+//! Raw universe reconstruction, scoped to the declarations that can
+//! observe it.
+//!
+//! Official Lean keeps a decoded parameter-bearing `imax` whose right argument
+//! is provably positive, or a raw `max`, in its original shape until a
+//! substitution rebuilds it; the value kernel rebuilds such levels eagerly and
+//! can therefore accept where Lean rejects. Declarations that can observe such
+//! a level stay on the ordinary route. A declaration can observe one only
+//! through its own original roots (a `Sort` or constant instance containing a
+//! marked level) or through a constant whose installation was marked, so a
+//! declaration that reaches neither behaves exactly as in an input without
+//! such a level.
+//!
+//! Invariant (by construction, to be proven): every installed entry whose
+//! original roots reach a marked level, or a marked entry, is itself marked.
+//! Ordinary declarations are marked from their own roots at publication;
+//! inductive stages are marked as a whole from the original types of every
+//! staged member, so constructors and generated recursors share the group's
+//! mark; quotient packages are fixed shapes and are never marked; unsafe
+//! candidates are marked whenever a marked level exists, because safe
+//! declarations cannot use them and the mark only withholds the value kernel.
+
+use super::Environment;
+use crate::resource::{Budget, ResourceError};
+use crate::syntax::expressions::{ExprId, ExprKind, Expressions};
+use crate::syntax::levels::{LevelId, Levels};
+use crate::syntax::names::Names;
+use std::collections::BinaryHeap;
+
+impl Environment<'_> {
+    /// Whether the committed or staged entry at `slot` was marked.
+    pub(crate) fn raw_universe(&self, slot: u32) -> bool {
+        self.entries
+            .get(slot as usize)
+            .is_some_and(super::Template::raw_universe)
+    }
+
+    /// Mark every member of the current inductive stage when any staged
+    /// original signature reaches a marked level or a marked entry. Called
+    /// after the last member is staged and before the stage is prepared for
+    /// commit; an abandoned stage discards its entries with their marks.
+    pub(super) fn mark_stage_raw_universe(
+        &mut self,
+        names: &Names,
+        exprs: &Expressions,
+        levels: &Levels,
+        b: &mut Budget,
+    ) -> Result<(), ResourceError> {
+        if !levels.has_raw_imax_rebuild() {
+            return Ok(());
+        }
+        let stage = self.stage.ok_or(ResourceError::Invariant)?;
+        let committed = self.len();
+        // Generated auxiliary templates are not original roots: mark the
+        // whole stage rather than trust them.
+        let mut mark = stage.auxiliary.is_some();
+        let mut index = committed;
+        while !mark && index < self.entries.len() {
+            let entry = self.entries[index];
+            index += 1;
+            if !matches!(entry.kind, super::StoredKind::Signature(_)) {
+                return Err(ResourceError::Invariant);
+            }
+            let root = ExprId::from_stored_original(entry.type_slot);
+            mark = reaches(self, committed, &[root], names, exprs, levels, b)?;
+        }
+        if mark {
+            for entry in &mut self.entries.owned()?[committed..] {
+                entry.marks |= super::RAW_UNIVERSE;
+            }
+        }
+        Ok(())
+    }
+
+    /// Mark every entry from `from` once a marked level exists. Used where no
+    /// original roots are walked: unsafe candidates, before their commit, and
+    /// nested inductive groups, whose staged signatures are generated, right
+    /// after theirs. A failure here is an internal failure of the declaration.
+    pub(super) fn mark_all_raw_universe(
+        &mut self,
+        from: usize,
+        levels: &Levels,
+    ) -> Result<(), ResourceError> {
+        if levels.has_raw_imax_rebuild() {
+            for entry in self
+                .entries
+                .owned()?
+                .get_mut(from..)
+                .ok_or(ResourceError::Invariant)?
+            {
+                entry.marks |= super::RAW_UNIVERSE;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn marked(levels: &Levels, ids: &[LevelId], b: &mut Budget) -> Result<bool, ResourceError> {
+    for &id in ids {
+        if levels.get(id, b)?.has_raw_imax() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether `roots` can observe a marked level: directly, or through a constant
+/// visible below `before` whose entry is marked. Returns `false` at once while
+/// the level store has decoded no marked level. A name not visible below
+/// `before` contributes nothing here: the checker cannot use it, and a member
+/// of the same inductive stage is covered by the stage's shared mark.
+///
+/// Expression children precede their parents, so visiting slots in descending
+/// order reaches every duplicate consecutively and needs no visited set. A
+/// child that does not precede its parent ends the walk conservatively marked.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn reaches(
+    env: &Environment,
+    before: usize,
+    roots: &[ExprId],
+    names: &Names,
+    exprs: &Expressions,
+    levels: &Levels,
+    b: &mut Budget,
+) -> Result<bool, ResourceError> {
+    if !levels.has_raw_imax_rebuild() {
+        return Ok(false);
+    }
+    let mut heap = BinaryHeap::<u32>::new();
+    let result = walk(env, before, roots, names, exprs, levels, b, &mut heap);
+    let bytes = heap.capacity() as u64 * crate::resource::charged::bytes::<u32>() as u64;
+    drop(heap);
+    b.release(bytes)?;
+    result
+}
+
+fn push(heap: &mut BinaryHeap<u32>, slot: u32, b: &mut Budget) -> Result<(), ResourceError> {
+    if heap.len() == heap.capacity() {
+        let mut values = std::mem::take(heap).into_vec();
+        let required = values.len() + 1;
+        // On refused growth the old capacity is still charged. Restore
+        // ownership before propagating the error so reaches retires it.
+        let growth = b.grow_vec(&mut values, required);
+        *heap = BinaryHeap::from(values);
+        growth?;
+    }
+    heap.push(slot);
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn walk(
+    env: &Environment,
+    before: usize,
+    roots: &[ExprId],
+    names: &Names,
+    exprs: &Expressions,
+    levels: &Levels,
+    b: &mut Budget,
+    heap: &mut BinaryHeap<u32>,
+) -> Result<bool, ResourceError> {
+    for root in roots {
+        push(heap, root.slot(), b)?;
+    }
+    let mut last = None;
+    while let Some(slot) = heap.pop() {
+        if last == Some(slot) {
+            continue;
+        }
+        last = Some(slot);
+        b.charge_work(1)?;
+        let id = ExprId::from_stored_original(slot);
+        let child = |c: ExprId, heap: &mut BinaryHeap<u32>, b: &mut Budget| {
+            if c.slot() >= slot {
+                return Ok(false);
+            }
+            push(heap, c.slot(), b).map(|()| true)
+        };
+        let ordered = match exprs.get(id, b)?.kind(exprs, levels, b)? {
+            ExprKind::Bound(_) | ExprKind::Free(_) | ExprKind::Natural(_) | ExprKind::String(_) => {
+                true
+            }
+            ExprKind::Sort(level) => {
+                if marked(levels, &[level], b)? {
+                    return Ok(true);
+                }
+                true
+            }
+            ExprKind::Constant(name, args) => {
+                if marked(levels, args, b)? {
+                    return Ok(true);
+                }
+                if let Some(sig) = env.lookup(name, before, names, b)?
+                    && sig.slot.is_some_and(|s| env.raw_universe(s))
+                {
+                    return Ok(true);
+                }
+                true
+            }
+            ExprKind::App(f, a) => child(f, heap, b)? && child(a, heap, b)?,
+            ExprKind::Lambda(_, d, body, _) | ExprKind::Pi(_, d, body, _) => {
+                child(d, heap, b)? && child(body, heap, b)?
+            }
+            ExprKind::Let(_, t, v, body, _) => {
+                child(t, heap, b)? && child(v, heap, b)? && child(body, heap, b)?
+            }
+            ExprKind::Projection(name, _, target) => {
+                if let Some(sig) = env.lookup(name, before, names, b)?
+                    && sig.slot.is_some_and(|s| env.raw_universe(s))
+                {
+                    return Ok(true);
+                }
+                child(target, heap, b)?
+            }
+            ExprKind::MData(_, inner) => child(inner, heap, b)?,
+        };
+        if !ordered {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+#[test]
+fn raw_marks_follow_original_dependencies_at_each_frontier() {
+    use super::validation::stream::with_theorem_fixture;
+    // A reads the marked universe in its type. B only reads it through its
+    // body, and b through B. The separate P and h cannot observe that chain.
+    let input = r#"{"meta":{"exporter":{"name":"test","version":"1"},"format":{"version":"3.1.0"},"lean":{"version":"test","githash":"0000000000000000000000000000000000000000"}}}
+{"in":1,"str":{"pre":0,"str":"u"}}
+{"in":2,"str":{"pre":0,"str":"A"}}
+{"in":3,"str":{"pre":0,"str":"B"}}
+{"in":4,"str":{"pre":0,"str":"b"}}
+{"in":5,"str":{"pre":0,"str":"P"}}
+{"in":6,"str":{"pre":0,"str":"h"}}
+{"in":7,"str":{"pre":0,"str":"t"}}
+{"il":1,"succ":0}
+{"il":2,"param":1}
+{"il":3,"imax":[2,1]}
+{"ie":0,"sort":3}
+{"axiom":{"isUnsafe":false,"levelParams":[1],"name":2,"type":0}}
+{"ie":1,"sort":1}
+{"ie":2,"const":{"name":2,"us":[0]}}
+{"def":{"all":[3],"name":3,"hints":"abbrev","levelParams":[],"safety":"safe","type":1,"value":2}}
+{"ie":3,"const":{"name":3,"us":[]}}
+{"axiom":{"isUnsafe":false,"levelParams":[],"name":4,"type":3}}
+{"ie":4,"sort":0}
+{"axiom":{"isUnsafe":false,"levelParams":[],"name":5,"type":4}}
+{"ie":5,"const":{"name":5,"us":[]}}
+{"axiom":{"isUnsafe":false,"levelParams":[],"name":6,"type":5}}
+{"ie":6,"const":{"name":6,"us":[]}}
+{"thm":{"all":[7],"name":7,"levelParams":[],"type":5,"value":6}}
+"#;
+    with_theorem_fixture(input, |env, req, scope, decoder, b| {
+        let (names, levels, exprs) = decoder.syntax();
+        assert_eq!(scope.before, 5);
+        assert_eq!(
+            [0, 1, 2, 3, 4].map(|i| env.raw_universe(i)),
+            [true, true, true, false, false],
+        );
+        let root = ExprId::from_stored_original(3);
+        assert!(!reaches(env, 1, &[root], names, exprs, levels, b).unwrap());
+        assert!(reaches(env, 2, &[root], names, exprs, levels, b).unwrap());
+        assert!(
+            !reaches(
+                env,
+                scope.before,
+                &[req.ty, req.value.unwrap()],
+                names,
+                exprs,
+                levels,
+                b
+            )
+            .unwrap()
+        );
+        let reader = Environment {
+            entries: env.entries.prefix(2).unwrap(),
+            by_name: env.by_name.prefix(env.by_name.len()).unwrap(),
+            names: env.names.prefix(env.names.len()).unwrap(),
+            hints: env.hints.prefix(env.hints.len()).unwrap(),
+            committed: 2,
+            ..Environment::default()
+        };
+        assert!(reaches(&reader, 2, &[root], names, exprs, levels, b).unwrap());
+        assert!(!reader.raw_universe(2));
+    });
+}

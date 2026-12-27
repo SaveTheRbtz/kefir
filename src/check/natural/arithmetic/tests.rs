@@ -170,3 +170,31 @@ fn large_binary_powers_charge_the_scan_and_release_scratch() {
         assert_eq!(tight.snapshot().live_capacity_bytes, 0);
     }
 }
+
+#[test]
+fn wide_multiplication_recognizes_only_exact_binary_powers() {
+    let power = BigUint::from(1u8) << 1_119_744usize;
+    let factor = (BigUint::from(1u8) << 191_951usize) + 3u32;
+    let expected = &factor << 1_119_744usize;
+    for (x, y) in [(&factor, &power), (&power, &factor)] {
+        let mut budget = Budget::new();
+        let mut retained = 0;
+        let result = binary_arithmetic(
+            Operation::Mul,
+            &BinaryNat(Magnitude::Big(x.clone())),
+            &BinaryNat(Magnitude::Big(y.clone())),
+            &mut budget,
+            &mut retained,
+        )
+        .unwrap();
+        assert_eq!(result.operand().as_ref(), &expected);
+        drop(result);
+        budget.release(retained).unwrap();
+        assert_eq!(budget.snapshot().live_capacity_bytes, 0);
+    }
+    let mut budget = Budget::new();
+    let (action, _, _) =
+        operation_plan(Operation::Mul, &factor, &(power + 1u32), &mut budget).unwrap();
+    assert!(matches!(action, Action::Mul));
+    assert!(budget.snapshot().work_charged > 0);
+}

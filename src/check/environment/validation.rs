@@ -203,6 +203,8 @@ pub(crate) enum Admission {
 struct Ordinary<'a> {
     // A reverse repair already ran the frozen proof worker.
     repair: bool,
+    // Set from the original roots at admission, before any body is copied.
+    raw_imax_rebuild: bool,
     environment: &'a Environment<'a>,
     retention: &'a mut super::kernel::Retention,
     theorem_judgments: &'a mut theorem_judgments::RootJudgments,
@@ -238,7 +240,7 @@ impl Ordinary<'_> {
         };
         // Original decoded roots only. This State is paired with the stream's
         // single Decoder throughout; generated/staged requests never enter here.
-        let raw_imax_rebuild = levels.has_raw_imax_rebuild();
+        let raw_imax_rebuild = self.raw_imax_rebuild;
         let mut producer_key = None;
         let root_work_before = budget.snapshot().work_charged;
         let witness = |work: &mut Working<'_>, bound_naturals| {
@@ -509,6 +511,7 @@ impl State {
     pub(super) fn verify_original_declaration(
         env: &Environment,
         req: &Request<'_>,
+        raw_imax_rebuild: bool,
         ordinal: u64,
         decoder: &mut Decoder,
         budget: &mut Budget,
@@ -527,6 +530,7 @@ impl State {
         budget.begin_declaration(ordinal, req.name, decoder.syntax().0);
         let result = Ordinary {
             repair: true,
+            raw_imax_rebuild,
             environment: env,
             retention: &mut state.retention,
             theorem_judgments: &mut state.theorem_judgments,
@@ -568,7 +572,7 @@ impl State {
                     .last_mut()
                     .expect("installed declaration");
                 debug_assert_eq!(entry.name, request.name);
-                entry.checked_original_judgment = true;
+                entry.marks |= super::CHECKED_ORIGINAL_JUDGMENT;
             }
             self.retention.publish();
         } else if let Err(cleanup) = self.retention.retire(budget) {
@@ -646,8 +650,22 @@ impl State {
         if request.kind == Kind::Definition && request.safety == Safety::Unsafe {
             return self.check_unsafe_candidate(request, next, decoder, budget);
         }
+        // The same decision governs checking and publication, including
+        // declarations provisionally installed for the proof workers.
+        let (_, levels, expressions) = decoder.syntax();
+        let raw_imax_rebuild = super::raw_universe::reaches(
+            &self.environment,
+            self.environment.len(),
+            &[request.ty, request.value.unwrap_or(request.ty)],
+            names,
+            expressions,
+            levels,
+            budget,
+        )
+        .map_err(ResourceError::failure_report)?;
         let judgment = Ordinary {
             repair: false,
+            raw_imax_rebuild,
             environment: &self.environment,
             retention: &mut self.retention,
             theorem_judgments: &mut self.theorem_judgments,
@@ -711,6 +729,19 @@ impl State {
         self.environment
             .publish_validated(request, names, budget)
             .map_err(ResourceError::failure_report)?;
+        if raw_imax_rebuild {
+            // publish_validated just appended this singleton. No further
+            // operation that can decline is permitted before commit.
+            let entry = self
+                .environment
+                .entries
+                .owned()
+                .expect("decoder owns entries")
+                .last_mut()
+                .expect("installed declaration");
+            debug_assert_eq!(entry.name, request.name);
+            entry.marks |= super::RAW_UNIVERSE;
+        }
         self.environment.commit_annotation(certificate);
         self.environment.commit_predicates(predicates);
         self.environment.native_natural = native_natural;

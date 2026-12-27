@@ -1888,10 +1888,9 @@ pub(super) fn frozen_declaration(
     formation_proven: bool,
 ) -> Result<bool, super::normalization::HeadError> {
     let request = scoped.request();
-    if !eligible(request, scope)
-        || !matches!(request.kind, Kind::Theorem | Kind::Definition)
-        || levels.has_raw_imax_rebuild()
-    {
+    // Only original roots screened by Ordinary::check can become jobs.
+    // Another declaration seeing a raw imax does not change their scope.
+    if !eligible(request, scope) || !matches!(request.kind, Kind::Theorem | Kind::Definition) {
         return Ok(false);
     }
     environment.check_scope(scope.before, None, scope.expression_end, scope.level_end)?;
@@ -1971,8 +1970,7 @@ fn attempt(
     let use_dag = retain
         && !matches!(trial, Trial::Serial { repair: true, .. })
         && request.all == [request.name]
-        && request.value.is_some()
-        && !k.levels.has_raw_imax_rebuild();
+        && request.value.is_some();
 
     let mut graph_started = false;
     let mut restored_graph = false;
