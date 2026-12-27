@@ -8,6 +8,7 @@ pub(crate) mod binding;
 mod compact;
 mod nodes;
 mod renumber;
+mod shape;
 pub(crate) use renumber::Hint;
 
 pub(crate) mod reduction;
@@ -1289,6 +1290,9 @@ impl Expressions {
     ) -> Result<Expression<'_>, ResourceError> {
         budget.observe(crate::resource::Event::TableLookups, 1);
         self.raw_get(id)
+    }
+    pub(crate) fn original_capture_mask(&self, id: ExprId) -> Option<u32> {
+        self.raw_get(id).ok()?.plain_binding_mask()
     }
     fn raw_get(&self, id: ExprId) -> Result<Expression<'_>, ResourceError> {
         Ok(Expression {

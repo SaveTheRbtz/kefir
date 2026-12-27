@@ -323,6 +323,59 @@ impl CallKey {
     }
 }
 
+impl Heap {
+    fn same_captures<const COMPILED: bool>(
+        &self,
+        env: u32,
+        mut current: u32,
+        other_env: u32,
+        mut older: u32,
+        values: &[Id],
+    ) -> bool {
+        // Compare each witness using its own support. Even equal
+        // environment IDs do not imply equal projected values.
+        let mut right = other_env;
+        let mut left = env;
+
+        while current != 0 && older != 0 {
+            let x = if COMPILED {
+                values[current.trailing_zeros() as usize]
+            } else {
+                let Some(x) = self.captured_at(&mut left, current.trailing_zeros()) else {
+                    return false;
+                };
+                x
+            };
+            if self.captured_at(&mut right, older.trailing_zeros()) != Some(x) {
+                return false;
+            }
+            if COMPILED {
+                current &= current - 1;
+            } else {
+                current >>= 1 + current.trailing_zeros();
+            }
+            older >>= 1 + older.trailing_zeros();
+        }
+        current == 0 && older == 0
+    }
+
+    #[inline]
+    fn captured_at(&self, env: &mut u32, skip: u32) -> Option<Id> {
+        for _ in 0..skip {
+            if *env == 0 {
+                return None;
+            }
+            *env = self.envs[(*env - 1) as usize].0;
+        }
+        if *env == 0 {
+            return None;
+        }
+        let (older, x) = self.envs[(*env - 1) as usize];
+        *env = older;
+        Some(x)
+    }
+}
+
 impl Dag<'_, '_, '_, '_> {
     #[inline]
     pub(super) fn node(&self, x: Id) -> Node {
@@ -559,16 +612,47 @@ impl Dag<'_, '_, '_, '_> {
         }
 
         let kind = if lambda { 3 } else { 4 };
-        let hash = fingerprint([kind, domain, scope.body.slot(), fold, scope.li]);
+        let identity = self.k.exprs.closure_hint(scope.body);
+        let key = |body| fingerprint([kind, domain, body, fold, scope.li]);
+        let mut hash = key(identity);
+        let compared = std::cell::Cell::new(false);
         let extra = std::cell::Cell::new(0u64);
-        let probe = self.h.index.probe(domain, hash, |word| {
+        let lookups = std::cell::Cell::new(1u64);
+        let same = |word: u32| {
             let other = match self.node(word - 1) {
                 Node::Lam(d, s) if lambda && d == domain => s,
                 Node::Pi(d, s) if !lambda && d == domain => s,
                 _ => return false,
             };
-            if other.body != scope.body || other.li != scope.li {
+            if other.li != scope.li {
                 return false;
+            }
+            if other.body != scope.body {
+                if compared.replace(true) {
+                    return false;
+                }
+                lookups.set(2);
+                if self.k.exprs.closure_hint(other.body) != identity {
+                    return false;
+                }
+                let mut fuel = 32;
+                let pair = self
+                    .k
+                    .exprs
+                    .matching_bodies(scope.body, other.body, &mut fuel);
+                let visited = u64::from(32 - fuel);
+                lookups.set(4 + visited * 2);
+                extra.set(extra.get() + visited);
+                let Some((current, older)) = pair else {
+                    return false;
+                };
+                // Different spellings need not capture at the same offsets.
+                // Meter both spans and use the mask checked by the caller.
+                extra.set(extra.get() + width as u64 + u64::from(32 - older.leading_zeros()));
+                return u64::from(current) == mask
+                    && self
+                        .h
+                        .same_captures::<COMPILED>(scope.env, current, other.env, older, &values);
             }
             if !COMPILED && scope.env == other.env {
                 return true;
@@ -611,7 +695,18 @@ impl Dag<'_, '_, '_, '_> {
                 }
             }
             true
-        });
+        };
+        let mut probe = self.h.index.probe(domain, hash, same);
+        // Only one representative per hint. On collision, keep the
+        // original body key so unrelated terms of equal depth cannot
+        // build a quadratic cluster. The second probe is exact-only.
+        if compared.get() && matches!(probe, Probe::Vacant(_)) {
+            hash = key(scope.body.slot());
+            probe = self.h.index.probe(domain, hash, same);
+        }
+        self.k
+            .b
+            .observe(crate::resource::Event::TableLookups, lookups.get());
         if extra.get() != 0 {
             self.k.steps_by(extra.get())?;
         }

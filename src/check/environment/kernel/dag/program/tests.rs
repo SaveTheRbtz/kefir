@@ -2262,3 +2262,213 @@ fn every_reopened_body_starts_at_its_own_source_frontier() {
         }
     });
 }
+
+#[test]
+fn canonical_closure_checks_its_own_positions_even_under_a_fold_collision() {
+    let mut case = Example::new();
+    let [a, b, c, d, e] = [0, 1, 2, 3, 4].map(|i| case.push(Bound(i)));
+    let prop = case.push(Sort(LevelId::ZERO));
+    let left = case.push(App(e, d));
+    let right = case.push(App(c, b));
+    let with_inner = case.push(App(c, a));
+    let end = case.exprs.len();
+    let scope = super::super::super::Scope {
+        formation: None,
+        parameters: &[],
+        before: 0,
+        mode: Mode::Safe,
+        expression_end: end,
+        level_end: case.levels.len(),
+    };
+    let mut lane = Lane::default();
+    let mut k = Kernel::new_in(
+        &case.env,
+        &case.names,
+        &case.exprs,
+        &mut case.levels,
+        &mut case.budget,
+        &scope,
+        &mut lane,
+    );
+    k.init().unwrap();
+    let mut dag = Dag::new(&mut k);
+    let sort = dag.eval(prop, 0, NONE).unwrap();
+
+    let fold = |a: u32, b: u32| a.rotate_left(7).wrapping_mul(0x9e37_79b1) ^ b;
+    assert_eq!(fold(1, 2), fold(2456, 119938));
+    // Synthetic IDs are opaque words for the directory probe only.
+    let mut env = 0;
+    for x in [2, 1, 119938, 2456] {
+        env = dag.push(env, x).unwrap();
+    }
+    let first = dag.binder(true, sort, left, env, NONE).unwrap();
+    let second = dag.binder(true, sort, right, env, NONE).unwrap();
+    assert_ne!(first, second);
+    // A collision spills to the original key. Both keys remain usable.
+    assert_eq!(dag.binder(true, sort, right, env, NONE).unwrap(), second);
+    let same = dag.binder(true, sort, right, 2, NONE).unwrap();
+    assert_eq!(same, first);
+    assert_ne!(dag.binder(false, sort, right, 2, NONE).unwrap(), first);
+    assert_ne!(dag.binder(true, sort, with_inner, 2, NONE).unwrap(), first);
+    let bytes = dag.reserved + dag.scratch_bytes;
+    drop(dag);
+    k.b.release(bytes).unwrap();
+    drop(k);
+}
+
+#[test]
+fn canonical_closures_keep_the_inner_slot_and_the_winning_witness() {
+    let mut case = Example::new();
+    let n = NameId::ANONYMOUS;
+    let u = case.name("u");
+    let param = case
+        .levels
+        .append(LevelKind::Param(u), &case.names, &mut case.budget)
+        .unwrap();
+    case.levels
+        .observe_decoded_param(u, param, &case.names, &mut case.budget)
+        .unwrap();
+    let one = case
+        .levels
+        .append(
+            LevelKind::Succ(LevelId::ZERO),
+            &case.names,
+            &mut case.budget,
+        )
+        .unwrap();
+    let prop = case.push(Sort(LevelId::ZERO));
+    let ty = case.push(Sort(one));
+    let [x, y, z, w, v] = [0, 1, 2, 4, 9].map(|i| case.push(Bound(i)));
+    let unary = case.push(Pi(n, ty, ty, Explicit));
+    let inner = case.push(App(z, x));
+    let outer = case.push(App(z, y));
+
+    // F : (A : Type) → Prop → Type → A
+    // Q.{u} := ∀ _ : Sort u, ∀ P : Prop, P
+    let tail = case.push(Pi(n, ty, z, Explicit));
+    let tail = case.push(Pi(n, prop, tail, Explicit));
+    let family = case.push(Pi(n, ty, tail, Explicit));
+    let sort_u = case.push(Sort(param));
+    let bottom = case.push(Pi(n, prop, x, Explicit));
+    let q = case.push(Pi(n, sort_u, bottom, Explicit));
+    // Two spellings of the body F A Q.{u} x with unequal gaps.
+    let pair = [case.push(App(w, z)), case.push(App(v, y))];
+    let pair = pair.map(|f| case.push(App(f, q)));
+    let [near, far] = pair.map(|f| case.push(App(f, x)));
+
+    // A real signature program creates the far spelling in its result:
+    // g (S : ∀ A : Type, (Type → A) → Prop) (F : family)
+    //   (_ ... _ : Type) (A : Type) : S A (fun x : Type => F A Q.{u} x).
+    let arrow = case.push(Pi(n, ty, y, Explicit));
+    let tail = case.push(Pi(n, arrow, prop, Explicit));
+    let sink_ty = case.push(Pi(n, ty, tail, Explicit));
+    let lam = case.push(Lambda(n, ty, far, Explicit));
+    let head = case.push(App(v, x));
+    let mut signature = case.push(App(head, lam));
+    for _ in 0..8 {
+        signature = case.push(Pi(n, ty, signature, Explicit));
+    }
+    signature = case.push(Pi(n, family, signature, Explicit));
+    signature = case.push(Pi(n, sink_ty, signature, Explicit));
+
+    let end = case.exprs.len();
+    let scope = super::super::super::Scope {
+        formation: None,
+        parameters: &[],
+        before: 0,
+        mode: Mode::Safe,
+        expression_end: end,
+        level_end: case.levels.len(),
+    };
+    let mut lane = Lane::default();
+    let mut k = Kernel::new_in(
+        &case.env,
+        &case.names,
+        &case.exprs,
+        &mut case.levels,
+        &mut case.budget,
+        &scope,
+        &mut lane,
+    );
+    k.init().unwrap();
+    let mut d = Dag::new(&mut k);
+
+    // In [f, Prop], the fold for [Prop, f] equals the fold for [f]
+    // because Prop has ID zero. The binder cannot rename #0 into #1.
+    let s = d.eval(prop, 0, NONE).unwrap();
+    assert_eq!(s, 0);
+    let t = d.eval(ty, 0, NONE).unwrap();
+    let unary = d.eval(unary, 0, NONE).unwrap();
+    let f = d.fresh(unary).unwrap();
+    let arg = d.fresh(t).unwrap();
+    let env = d.push(0, f).unwrap();
+    let env = d.push(env, s).unwrap();
+    let uses_x = d.binder(true, t, inner, env, NONE).unwrap();
+    let uses_s = d.binder(true, t, outer, env, NONE).unwrap();
+    assert_ne!(uses_x, uses_s);
+    assert_eq!(d.inst(uses_x, arg).unwrap(), d.apps(f, &[arg]).unwrap());
+    assert_eq!(d.inst(uses_s, arg).unwrap(), d.apps(f, &[s]).unwrap());
+
+    let ft = d.eval(family, 0, 0).unwrap();
+    let st = d.eval(sink_ty, 0, 0).unwrap();
+    let f = d.fresh(ft).unwrap();
+    let sink = d.fresh(st).unwrap();
+    let [a, b] = [(); 2].map(|_| d.fresh(t).unwrap());
+    let mut env = 0;
+    for val in [f, b, a, b] {
+        env = d.push(env, val).unwrap();
+    }
+    let mut previous = NONE;
+    for level in [LevelId::ZERO, one] {
+        let owner = super::super::super::InstanceOwner::Singleton(u);
+        let li = d.k.intern_owned(owner, &[level]).unwrap();
+        let sig = d.eval(signature, 0, li).unwrap();
+        let g = d.fresh(sig).unwrap();
+        // Let the ordinary closure win once, then reverse the order.
+        let ordinary_first = level == LevelId::ZERO;
+        if ordinary_first {
+            d.binder(true, t, near, env, li).unwrap();
+        }
+        let mut first = NONE;
+        for actual in [a, b] {
+            let call = d
+                .apps(g, &[sink, f, arg, arg, arg, arg, arg, arg, arg, actual])
+                .unwrap();
+            if actual == a {
+                assert_eq!(d.signature_plan(sig, d.parts(call).1, NONE).unwrap(), None);
+            }
+            let result = d.infer(call).unwrap();
+            let at = address(d.info(sig).whnf).unwrap();
+            let len = (u32::BITS - d.h.code[at].leading_zeros()) as usize;
+            assert!(d.h.code[at + 1..at + 1 + len].contains(&BIND_LAMBDA));
+            let (head, args) = d.parts(result);
+            assert_eq!((head, args.len, d.arg(args, 0)), (sink, 2, actual));
+            let closure = d.arg(args, 1);
+            if actual == a {
+                assert_eq!(d.binder(true, t, near, env, li).unwrap(), closure);
+                let Node::Lam(_, winner) = d.node(closure) else {
+                    panic!()
+                };
+                assert_eq!(winner.body, if ordinary_first { near } else { far });
+                assert_eq!(winner.li, li);
+                assert_ne!(closure, previous);
+                previous = closure;
+                first = closure;
+            } else {
+                assert_ne!(closure, first);
+            }
+            let instantiated = d.inst(closure, arg).unwrap();
+            let proposition = d.eval(q, 0, li).unwrap();
+            assert_eq!(
+                instantiated,
+                d.apps(f, &[actual, proposition, arg]).unwrap()
+            );
+            assert_eq!(d.infer(instantiated).unwrap(), actual);
+        }
+    }
+    assert_eq!(d.k.depth, 0);
+    let bytes = d.reserved + d.scratch_bytes;
+    drop(d);
+    k.b.release(bytes).unwrap();
+    drop(k);
+}
