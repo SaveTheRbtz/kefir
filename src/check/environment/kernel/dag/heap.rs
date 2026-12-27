@@ -1083,7 +1083,7 @@ impl Dag<'_, '_, '_, '_> {
     }
 
     #[inline(never)]
-    fn resolve_ancestor(&mut self, env: u32, skip: u32) -> R<u32> {
+    pub(super) fn resolve_ancestor(&mut self, env: u32, skip: u32) -> R<u32> {
         debug_assert!(env != 0);
         let depth = skip.min(WINDOW as u32) as usize;
         let mask = WINDOW - 1;

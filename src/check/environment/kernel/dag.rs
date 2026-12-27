@@ -387,7 +387,6 @@ impl Display {
 
     #[inline]
     fn cached(&self, env: u32, skip: u32) -> Option<u32> {
-        debug_assert_ne!(env, 0);
         if self.root == env && skip as usize <= self.depth {
             Some(self.ancestor(skip as usize))
         } else {
@@ -725,14 +724,18 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
     }
 
     // The caller charges the entire skipped distance, including any
-    // pending slot. Keep the same short walk for both mask encodings.
+    // pending slot. A short prefix can already be in the display from
+    // a deeper read. Only fill the display on a long miss.
     #[inline]
     fn ancestor(&mut self, mut env: u32, skip: u32) -> R<u32> {
+        if let Some(owner) = self.display.cached(env, skip) {
+            return Ok(owner);
+        }
         if skip >= 8 {
             if env == 0 {
                 return no();
             }
-            return self.displayed(env, skip);
+            return self.resolve_ancestor(env, skip);
         }
         for _ in 0..skip {
             if env == 0 {
@@ -1220,6 +1223,7 @@ fn display_edges_keep_the_empty_parent_separate_from_value_zero() {
         assert_eq!(d.display.depth, depth as usize);
         let mut env = root;
         for i in 0..depth {
+            assert_eq!(d.ancestor(root, i).unwrap(), env);
             assert_eq!(d.display.cached(root, i), Some(env));
             let link = d.h.envs[(env - 1) as usize];
             assert_eq!(d.display.at(i as usize), link);
@@ -1227,6 +1231,8 @@ fn display_edges_keep_the_empty_parent_separate_from_value_zero() {
             env = link.0;
         }
         assert_eq!(env, 0);
+        assert_eq!(d.ancestor(root, depth).unwrap(), 0);
+        assert!(d.ancestor(root, depth + 1).is_err());
         assert_eq!(d.display.cached(root, depth), Some(0));
         assert_eq!(d.display.cached(root, depth + 1), None);
         assert!(matches!(d.slot(root, depth), Err(KErr::Unsupported)));
@@ -1249,7 +1255,12 @@ fn display_edges_keep_the_empty_parent_separate_from_value_zero() {
 
         // The extension writes a partial suffix before finding the empty parent.
         assert!(parent >= n);
+        assert_eq!(d.ancestor(0, 0).unwrap(), 0);
+        assert!(d.ancestor(0, 1).is_err());
         d.displayed(parent, 8).unwrap();
+        // A different root, even one with a shared suffix, must miss.
+        assert_eq!(d.ancestor(right, 1).unwrap(), parent);
+        assert_eq!(d.ancestor(parent, 1).unwrap(), d.outer(parent));
         let before = d.k.steps;
         assert!(matches!(d.slot(parent, n - 1), Err(KErr::Unsupported)));
         assert_eq!(d.k.steps - before, u64::from(n));
