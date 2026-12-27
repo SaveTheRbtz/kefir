@@ -1154,6 +1154,11 @@ All ten [formal-math exports](evidence/zen3-formal.csv) passed on both
 each pass gave 64.61 ± 0.11 s and 64.02 ± 0.19 s respectively. The paired
 change was −0.59 ± 0.18 s and −12.93 ± 0.93 billion instructions.
 
+All [56 Alpoge exports](evidence/zen3-alpoge.json) passed on `5d6894e`.
+Adding the checks gives 487.66 s and 13,620.70 billion instructions.
+The largest working set was 8.07 GiB. This was one complete pass,
+so there is no estimate of run-to-run variation.
+
 [Fermat’s Last Theorem](evidence/zen3-fermat.json) passed on `5d6894e`.
 One run checked 1,044,230 declarations in 797.23 s. Peak and median
 working sets were 13.88 and 9.11 GiB. Managed capacity peaked just
