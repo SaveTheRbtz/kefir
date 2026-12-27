@@ -1989,6 +1989,135 @@ Settings match the direct conversion test above. Changes use paired
 two-sided 95% Student intervals. These are contended samples with
 20 to 647 CPU-seconds of other host work per run.
 
+### How fast are the two changes together?
+
+We ran [four direct pairs](evidence/direct479-runs.csv) in AB, BA, AB, BA order
+on eight logical Intel CPUs. Both images used the same optimized build
+settings as above. We checked the fresh 278-export suite without
+`perf`, sampling, tracing or competing builds. We left background
+activity uncontrolled. Other processes used 0.11 to 0.20 CPUs on average
+during individual runs.
+Mathlib finished last in all eight runs. Both images reproduced the
+verdicts, work and managed peaks of their counter runs. The tables
+report two-sided 95% Student half-widths for fixed binaries.
+
+| Direct run | `fab8489` | `75feaa4` | Paired change |
+|---|---:|---:|---:|
+| Full suite (s) | 63.92 ± 1.13 | 63.95 ± 2.00 | +0.04 ± 2.33 |
+| Mathlib (s) | 63.92 ± 1.13 | 63.95 ± 2.00 | +0.04 ± 2.33 |
+| Std (s) | 5.566 ± 1.543 | 6.209 ± 3.166 | +0.643 ± 3.844 |
+| CPU (s) | 475.14 ± 7.34 | 474.42 ± 9.28 | −0.73 ± 7.30 |
+| Other host work (CPUs) | 0.13 ± 0.06 | 0.16 ± 0.08 | +0.03 ± 0.07 |
+
+We could not resolve a wall-time change. Separate counter runs gave
+815.4434 ± 0.0013 billion user instructions
+[before](evidence/check466-runs.csv) and 814.2627 ± 0.0013 billion
+[after](evidence/leaf473-runs.csv). Those endpoints come from different
+series. The paired experiments above isolate each change.
+
+At the measured processing rate, even perfect use of eight CPUs would
+take 59.30 ± 1.16 s for the new build. Its average occupancy was
+7.42 ± 0.15 CPUs. The [three counter runs](evidence/schedule476.csv)
+also recorded 25.81 ± 2.00 CPU-seconds in Mathlib before the first full
+team appeared. This uses the last process sample before observing all
+eight workers, with a sampling gap of at most 0.11 s at that transition.
+Bringing the suite below ten seconds requires reducing work both before
+that launch and across all checks.
+
+### Does a smaller evaluator call save instructions?
+
+Among 12,977 instruction samples attributed to `eval_new` across all
+threads, 1,577 had an explicit operand addressed through
+the stack pointer. Some such references are local arrays or addresses.
+They cannot all be attributed to register spills. We tried passing
+only the capture on a cache miss and recomputing the lookup key
+after recursion. Separately, we kept application construction in
+the hot function and moved all other syntax to a separate function.
+
+| [Std](evidence/machine474-std.csv) | `eval_new` bytes | Stack reserve (bytes) | Δ million instructions | Δ CPU (s) | Δ peak RSS (MiB) | Δ managed peak (MiB) |
+|---|---:|---:|---:|---:|---:|---:|
+| Baseline | 40,977 | 392 / 376 | — | — | — | — |
+| Pass the capture | 41,649 | 408 / 360 | +260.416 ± 0.125 | +0.922 ± 2.152 | +39.03 ± 151.70 | +0.00 ± 0.00 |
+| Separate non-applications | 13,877 | 216 / 184 | +24.154 ± 0.089 | +0.610 ± 1.461 | +0.18 ± 118.29 | +0.00 ± 0.00 |
+| Combine both | 14,081 | 216 / 184 | +292.680 ± 0.123 | +1.121 ± 2.339 | +46.95 ± 121.69 | +0.00 ± 0.00 |
+
+[Machine code](evidence/machine474-layout.csv) reports symbol lengths
+and stack space reserved by each prologue, excluding register pushes.
+Moving the non-application cases out of line put 26,872 bytes in two
+helpers. The first row is the standalone compiler change. The four
+orders were ABDC, BCAD, CDBA, DACB with the same optimized settings and paired
+95% intervals as above. Each image had its own synthetic training run.
+
+A [separate retraining check](evidence/repeat471-std.csv) built the
+combined forwarding and compiler prototype twice, removing a redundant
+pair of braces in the second source. The images differed. Four Std pairs
+gave +0.014 ± 0.097 million instructions. This controls one case and
+does not measure training variability across the whole suite.
+
+### Can repeated applications or more retained state pay for themselves?
+
+The [pilot builds](evidence/structure478-pilot.csv) used the Rust sources
+at `fab8489`, native O2, 16 code generation units and no PGO or LTO.
+A is the unmodified pilot. The other rows follow trial order B, C and
+D where applicable. Std used ABDC, BCAD, CDBA, DACB with eight workers.
+Cedar used ABC, BCA, CAB at each width. The final eight-worker B trial
+overlapped setup for the next build by about one second.
+
+| Export × workers | Change | Δ million instructions | Δ elapsed (s) | Δ peak RSS (MiB) | Δ managed (MiB) |
+|---|---|---:|---:|---:|---:|
+| Std | Record a pattern | +118.596 ± 0.071 | −0.061 ± 0.343 | −0.18 ± 16.89 | +0.00 ± 0.00 |
+| Std | Recover variable positions | +70.266 ± 0.131 | −0.150 ± 0.161 | +2.24 ± 6.19 | +0.00 ± 0.00 |
+| Std | Batch available bindings | +21.320 ± 0.128 | −0.106 ± 0.312 | +0.60 ± 17.50 | +0.00 ± 0.00 |
+| Cedar × 2 | Credit the cost of past work | −1263.749 ± 0.237 | −0.188 ± 0.036 | +210.50 ± 5.09 | +277.53 ± 0.00 |
+| Cedar × 2 | Ignore the growth estimate | −1267.087 ± 0.170 | −0.161 ± 0.413 | +207.86 ± 11.40 | +277.53 ± 0.00 |
+| Cedar × 8 | Credit the cost of past work | −88.027 ± 0.314 | −0.026 ± 0.332 | +0.43 ± 29.74 | +25.26 ± 0.00 |
+| Cedar × 8 | Ignore the growth estimate | −91.304 ± 0.115 | −0.060 ± 0.353 | +11.23 ± 76.86 | +25.26 ± 0.00 |
+
+On Std, we marked applications of a constant to distinct bound variables
+with a spare header bit. Adjacent exact capture masks then reveal each
+variable position by XOR. Reading the bindings from a cached array of local
+values recovered much of the cost of marking. Even the fastest variant
+used more instructions and raised the work meter by 726 units.
+
+On Cedar, the control includes the largest estimated next table growth
+when pricing a retained graph. B discounted this estimate by one
+four-byte index slot for every logical step spent in successful
+attempts since the graph was created. C removed the estimate.
+Both continued to charge every allocation against the actual budget.
+
+### Does the retention policy help across the suite?
+
+We retested both policies with eight workers and synthetic PGO
+against `75feaa4` in three rotations (ABC, BCA, CAB). Each
+[full run](evidence/price480-runs.csv) produced the expected 162 accepts
+and 116 rejects. Work and managed peaks were deterministic within
+each build. Relative to the current policy, those figures changed
+on the same five exports with and without credit. Both
+alternatives gave identical work and managed peaks for each export.
+
+| Relative to the current policy | Billion user instructions | Elapsed (s) | CPU (s) | Peak RSS (GiB) | Median RSS (GiB) |
+|---|---:|---:|---:|---:|---:|
+| B with credit | −4.7779 ± 0.0024 | −1.13 ± 4.79 | −10.39 ± 20.85 | +1.984 ± 0.630 | +0.319 ± 0.175 |
+| C without the estimate | −4.8973 ± 0.0017 | −2.08 ± 3.66 | −17.40 ± 25.44 | +1.952 ± 0.599 | +0.327 ± 0.067 |
+
+| [Export](evidence/price480-exports.csv) | B Δ million instructions | B Δ managed MiB | C Δ million instructions | C Δ managed MiB |
+|---|---:|---:|---:|---:|
+| std | +1.31 ± 0.17 | +0.00 | −7.20 ± 0.25 | +0.00 |
+| cedar | −75.29 ± 0.28 | +25.26 | −87.18 ± 0.20 | +25.26 |
+| con-leche | −76.99 ± 0.08 | +1.87 | −79.97 ± 0.16 | +1.87 |
+| navier-stokes-euler | −283.03 ± 0.45 | +76.06 | −293.32 ± 0.36 | +76.06 |
+| cslib | −3113.09 ± 0.52 | +1041.61 | −3139.83 ± 0.48 | +1041.61 |
+| mathlib | −1231.50 ± 2.45 | +1091.17 | −1283.29 ± 1.57 | +1091.17 |
+
+In a [separate Std test](evidence/price480-std.csv), B changed the
+instruction count by +1.172 ± 0.218 million and C by −7.312 ± 0.234 million.
+
+We kept the current policy. C reduced instructions by about 0.60% and
+raised peak RSS from 5.61 ± 0.40 to 7.56 ± 0.27 GiB, a paired increase
+of 34.9 ± 12.9%. The elapsed interval includes zero. Crediting total
+past work provided no evidence of selecting more useful graphs. Finding
+the specific results needed again after eviction remains an open problem.
+
 ### Can the generator itself explain a slowdown?
 
 The 2,048-call proofs begin with eight MiB of spaces to meet the
