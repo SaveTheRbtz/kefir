@@ -737,9 +737,9 @@ their savings would double-count work.
 | O9 | Compare selected fields immediately | [Projection handoff](#which-terms-need-evaluation) gives conversion the two selected operands before forcing either. |
 | O10 | Backfill completed alias reductions | [Suffix demands](evidence/evaluator-aliases.csv) led to `3fd3ff4`. Backfill requires successful reduction and preserves programs. |
 | O11 | Skip impossible literal arithmetic | [Local-head guard](evidence/evaluator-arithmetic.csv) saved 112 ± 4 thousand instructions on the million-scale example. Its real-proof reach is uncertain. |
-| O12 | Wait for the actual producers | [Checkpoint experiment](#what-can-run-concurrently) records the last ticket per producer in a forced review window. |
+| O12 | Wait for the actual producers | [Two GRH dependency sets](#which-producers-have-to-finish-before-a-checkpoint) cut checkpoint calls but left blocked time unresolved. |
 | O13 | Co-locate overlapping cuts | [Two independent cuts](#what-can-run-concurrently) share a lane when the smaller side would mostly be revisited. Disjoint cuts measure planning cost. |
-| O14 | Repair independent misses concurrently | [Paired repairs](#what-can-run-concurrently) use two cold private checks and an ordered result. |
+| O14 | Repair independent misses concurrently | [Two real GRH repairs](#do-two-private-repairs-benefit-from-running-together) finished sooner together. The original algorithm used less managed storage. |
 | O15 | Split one predicted heavy family | [One suffix exchange](#what-can-run-concurrently) targets the heaviest family with one owner. K13 changes only how the remaining interval is split. |
 | O16 | Redistribute reservations deterministically | [Budget experiment](#what-can-run-concurrently) uses assigned source weights for the first wave. K12 uses prior observations for retries. |
 | O17 | Resume a verified prefix | [Refusal during append or frontier growth](#what-can-run-concurrently) retries only the affected lane suffix. Earlier parser and decoder failures still need separate recovery. |
@@ -762,7 +762,7 @@ their savings would double-count work.
 | K9 | Retain syntax programs across graphs | [Relinking](evidence/signature-linking.csv) saved 142.23 ± 0.19 million instructions on CSLib and added 7.56 ± 0.40 million on Std. The balance depends on the workload. |
 | K10 | Remember successful intermediate heads | [Last uncached head](evidence/expect-blocks.csv) shipped in `818f6ee`. |
 | K11 | Substitute into a verified beta result | [Result experiment](#which-terms-need-evaluation) tests exact variables and flat results. Discarded arguments must still pass checking. [Direct checking trials](#what-else-could-remove-the-same-work) vary construction and sharing. [The release comparison](#which-changes-survived-optimization) also tests skipping unused operands of typed lambdas. |
-| K12 | Reserve capacity before paired repairs | [Two-job admission](#what-can-run-concurrently) includes the case where only one fits. |
+| K12 | Reserve capacity before paired repairs | [Admission by prior peaks](#do-two-private-repairs-benefit-from-running-together) changed both real allowances. Only the [forced case](#when-do-scheduling-and-recovery-change-the-outcome) denied a pair. |
 | K13 | Reduce batch sizes as the queue drains | [Geometric suffixes](#what-can-run-concurrently) use the same two owners as O15. |
 | K14 | Recover wide masks only on overflow | [Mask experiment](#which-bytes-matter) compares building the mask with consuming it on the same binders. |
 | K15 | Separate structure from mutable memo fields | [Column experiment](#which-bytes-matter) preserves 20 + 12 bytes and the earlier growth and retirement thresholds. |
@@ -2763,6 +2763,96 @@ input's charges and instructions. All runs matched 162 accepts and
 116 rejects. The host was shared with other investigations, including
 Fermat. These perf runs establish neither a production time improvement
 nor a successful full Fermat check.
+
+#### Which producers have to finish before a checkpoint?
+
+**O12 · Count calls and time blocked separately.** Six targets in
+[the original GRH export](windows/collect.py) provided natural
+misses. For each target, take the transitive closure of referenced
+constants, declaration groups and syntax, including the original proof
+bodies. Keep file order and renumber IDs. No step limit was lowered.
+Every closure formed a team, missed one to three jobs and passed after
+repair in the initial survey. The [runs](evidence/grh440-runs.csv) identify
+each closure by original declaration number, byte count and SHA-256.
+They cover those dependencies, not an entire GRH run.
+
+The Zen 3 trials used one 24-thread O2 observer (znver3, Rust 1.95) at 96 GiB. The
+initial survey has no timed pairs. Each follow-up used four fresh,
+order-balanced blocks per comparison. Intervals describe repeat runs
+of this diagnostic image. The observer recorded wall time and logical
+charges, without hardware instruction counts or process RSS. Two short
+status polls overlapped the first blocks on 832,214 and 962,302.
+
+At a review, the baseline waits for each producer to pass the traversal
+position. The single-producer variant narrows a wait only if every
+pending premise came from one worker. The tracking control records the
+last ticket needed from each producer and still waits on everyone.
+The mixed variant uses those same tickets to wait only for the producers
+actually read. Missing tracking state leaves the original barrier in
+place. All variants retain binding and split waits, wakeups on failure
+and a final join. Compare mixed with tracking to isolate the wait itself.
+
+| GRH target | Reviews | Calls, tracked → mixed | Blocked calls | Change in blocked seconds | Change in elapsed seconds |
+|---|---:|---:|---:|---:|---:|
+| 832,214 | 39 | 936 → 514 | 32 → 28 | −0.013 ± 0.072 | +0.027 ± 0.085 |
+| 829,555 | 795 | 19,080 → 2,511 | 985.75 → 569.50 | −0.83 ± 4.75 | +0.17 ± 0.59 |
+
+All 39 reviews on 832,214 had multiple producers. Tracking used 2,880
+bytes and 601 work units. Narrowing the barrier left 36,727 binding
+calls and 576 split calls untouched. Including tracking, the difference
+from the original was +0.017 ± 0.065 seconds.
+
+The larger check had 184 single-producer and 611 mixed reviews. Narrowing
+only the first group reduced calls to 14,848. Narrowing both eliminated
+86.8% of calls but left nearly the same total time waiting across workers
+(652.87 versus 652.04 seconds), all 70,329 binding calls and all 24 split
+calls. From the original algorithm, elapsed time changed by +0.10 ± 0.35 s.
+Keep the existing barrier. Neither workload shows an elapsed gain or a
+resolved reduction in aggregate blocked time.
+
+#### Do two private repairs benefit from running together?
+
+**O14 and K12 · Separate the effect of a cold retry, a helper thread
+and a changed memory split.** GRH target 962,302 had three misses and
+no useful subdivision in the original split pass. Two workers on lanes
+13 and 14 supplied the first eligible pair in lane order. Each repair
+used its own graph, level state, original visibility frontier and budget.
+Each success discharged only its own job. Job 962,301 still went through ordered
+repair. A private miss leaves its original obligation pending.
+
+Four [paired variants](evidence/grh440-pairs.csv) repaired 962,288 and
+962,302. The total reservation and the work split stayed fixed. Inline
+ran both on the calling thread. Join started a helper but waited before
+starting the other repair. Pair overlapped the two. Admission used prior
+worker peaks to divide storage before starting the pair. All 16 pairs
+passed without fallback. Each closure had identical semantic output.
+
+| Change | Private repair interval (s) | Entire closure (s) |
+|---|---:|---:|
+| Join − inline | +0.040 ± 0.109 | +0.129 ± 0.149 |
+| Pair − join | −2.479 ± 0.104 | −2.504 ± 0.181 |
+| Pair − inline | −2.439 ± 0.052 | −2.375 ± 0.115 |
+| Admission − pair | −0.026 ± 0.108 | −0.028 ± 0.191 |
+
+Inline took 33.398 ± 0.145 s and pair 31.023 ± 0.156 s. Excluding the
+first block gave −2.373 ± 0.220 s for pair minus inline. All four private
+variants charged 11,829,396,074 units and peaked at 3,404,255,350 managed
+bytes. The original used 12,193,673,933 units and 3,004,383,966 bytes.
+
+A separate [confirmation against the original repair algorithm](evidence/grh440-control.csv)
+ran four pairs in AB, BA, BA, AB order without the status polls. The
+original took 34.43 ± 0.27 s and the pair 31.08 ± 0.20 s, a change of
+**−3.36 ± 0.40 s**. The private checks saved 364,277,859 charged units
+and cost 381.35 MiB more managed capacity. This confirms an improvement
+for this closure. Making it the default would also expose cases where
+the split checker could have finished the two jobs cheaply.
+
+Admission reserved each prediction, then split the remaining pool equally,
+moving 92,885,944 bytes between the two workers. The measured peaks were
+497,368,344 and 2,698,651,368 bytes against forecasts of 511,365,320
+and 325,593,432. The second forecast was low by a factor of 8.29. There
+was room for both even with equal shares. This tests a real change in
+reservations. It provides no example of a correct refusal to start a pair.
 
 ### When do scheduling and recovery change the outcome?
 
