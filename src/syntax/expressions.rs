@@ -153,9 +153,10 @@ const OPERAND_BLOCK: usize = 16;
 const _: () = assert!(EXPRESSION_DEPTH < (1 << 17));
 
 #[derive(Clone, Copy)]
+#[repr(C)]
 struct StoredExpression {
-    header: u32,
     fields: [u32; 2],
+    header: u32,
     loose: u32,
 }
 #[cfg(target_pointer_width = "64")]
@@ -343,7 +344,9 @@ impl StoredExpression {
         let mut codes = [0; 512];
         let mut i = 0;
         while i < codes.len() {
-            codes[i] = Self::neutral_code(i as u32, argument) as u8;
+            let code = Self::neutral_code(i as u32, argument);
+            assert!(code <= Self::UNKNOWN_HEAD);
+            codes[i] = code as u8;
             i += 1;
         }
         codes
@@ -380,9 +383,19 @@ impl StoredExpression {
 
     fn neutral_application_bits(self, argument: Self) -> u32 {
         const SUMS: [u32; 256] = StoredExpression::neutral_sums();
-        let index = self.neutral_operand(false) + argument.neutral_operand(true);
+        // Each code is at most UNKNOWN_HEAD. Even two unknown
+        // children fit in the byte already used by SUMS.
+        let index = self
+            .neutral_operand(false)
+            .wrapping_add(argument.neutral_operand(true));
         SUMS[usize::from(index)]
     }
+
+    #[inline(always)]
+    fn binding_summary(self) -> u64 {
+        u64::from(self.header) | (u64::from(self.loose) << 32)
+    }
+
     fn flags(&self) -> u32 {
         (self.header >> FLAGS_SHIFT) & FLAGS_MASK
     }
@@ -1710,17 +1723,17 @@ impl Expressions {
         y: StoredExpression,
         depth: u32,
     ) {
-        let descriptor = Descriptor::new(
-            3,
-            BinderInfo::Default,
-            depth + 1,
-            x.flags() | y.flags(),
-            [a.0, b.0, 0],
-        );
+        // Flags and the full binding mask propagate by union. Both
+        // are in the same eight bytes on little-endian targets. No
+        // kind, annotation or depth bits from either child survive.
+        const UNION: u64 = (!0u64 << 32) | ((FLAGS_MASK as u64) << FLAGS_SHIFT);
+        let inherited = (x.binding_summary() | y.binding_summary()) & UNION;
+        let descriptor = Descriptor::new(3, BinderInfo::Default, depth + 1, 0, [a.0, b.0, 0]);
+        let summary = inherited | u64::from(descriptor.header | x.neutral_application_bits(y));
         self.nodes.push(StoredExpression {
-            header: descriptor.header | x.neutral_application_bits(y),
+            header: summary as u32,
             fields: [a.0, b.0],
-            loose: x.loose | y.loose,
+            loose: (summary >> 32) as u32,
         });
     }
 
