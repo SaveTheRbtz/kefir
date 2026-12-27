@@ -142,7 +142,13 @@ class Published(unittest.TestCase):
     def test_lambda_and_recursor_comparisons(self):
         first = self.assert_arena_runs("lambda", arms="ABC")
         second = self.assert_arena_runs("proof-majors", direct=True)
+        counted = self.assert_arena_runs("natural-count")
+        bounded = self.assert_arena_runs("natural-window", direct=True)
+        descent = self.assert_arena_runs("natural-descent", direct=True)
         self.assertEqual(first["C"], second["A"])
+        self.assertEqual(second["B"], counted["A"])
+        self.assertEqual(second["B"], bounded["A"])
+        self.assertEqual(bounded["B"], descent["A"])
 
     def assert_lambda_diagnostics(self, read, by_name, replay_cases):
         # Packing the child summaries changes no logical charge.
@@ -178,6 +184,51 @@ class Published(unittest.TestCase):
             populations.append(totals)
         self.assertEqual(*populations)
 
+    def assert_natural_controls(self, experiment, read, by_name, images, runs):
+        if experiment == "natural-count":
+            demands = read("demands")
+            self.assertEqual({r["name"] for r in demands}, {"std", "cedar", "reachability"})
+            for name in {r["name"] for r in demands}:
+                calls = [r for r in demands if r["name"] == name]
+                self.assertLessEqual(len(calls), 64)
+                steps = [int(r["at_step"]) for r in calls]
+                self.assertEqual(steps, sorted(steps))
+                for i, r in enumerate(calls, 1):
+                    self.assertEqual(int(r["demand"]), i)
+                    self.assertGreaterEqual(int(r["major"]), 64)
+                    self.assertLessEqual(int(r["at_step"]), int(r["graph_steps"]))
+            return
+
+        # The short release screens must agree with the same images
+        # and accounting in the independent four-pair suite.
+        names = ["std", "reachability", "perf/short-circuit-and-bad",
+                 "perf/ite-taken-branch-bad"]
+        if experiment == "natural-window":
+            labels = ("baseline", "window")
+            tests = ("recheck", "window-release")
+        else:
+            labels = ("window", "descent")
+            tests = ("descent-release",)
+            names.append("cedar")
+        checks = [r for r in read("controls") if r["experiment"] in tests]
+        self.assertCountEqual([(r["name"], r["arm"], r["pair"]) for r in checks],
+                              [(name, arm, pair) for name in names
+                               for arm in labels for pair in ("1", "2")])
+        for row in checks:
+            which = "A" if row["arm"] == labels[0] else "B"
+            item = by_name[row["name"]]
+            self.assertEqual(row["binary_sha256"], images[which])
+            self.assertEqual(row["work"], item["work_" + which])
+            self.assertEqual(row["managed_bytes"], item["managed_" + which])
+        if experiment == "natural-descent":
+            samples = read("sampling")
+            current = [r for r in runs if r["arm"] == "B"]
+            for row, run in zip(samples, current, strict=True):
+                self.assertEqual(row["run_id"], run["run_id"])
+                self.assertEqual(row["sampled_peak_kib"], run["peak_kib"])
+                gap = float(row["end_s"]) - float(row["start_s"])
+                self.assertAlmostEqual(gap, float(run["max_gap_s"]), delta=0.00011)
+
     def assert_arena_runs(self, experiment, *, arms="AB", direct=False,
                           replay_cases=("std", "cslib", "mathlib")):
         def read(group):
@@ -207,6 +258,16 @@ class Published(unittest.TestCase):
                 self.assertEqual(int(row["attempts"]), int(row["completed"]) + int(row["replays"]))
                 self.assertEqual(row["managed_bytes"], item["managed_" + row["arm"]])
                 self.assertEqual(row["work"], item["work_" + row["arm"]])
+                if experiment.startswith("natural-"):
+                    self.assertLessEqual(int(row["large_nat_stop"]), int(row["replays"]))
+                    large = int(row["large_attempts"])
+                    completed = int(row["completed_large"])
+                    steps = int(row["large_steps"])
+                    self.assertLessEqual(completed, int(row["completed"]))
+                    self.assertLessEqual(completed, large)
+                    self.assertLessEqual(large, int(row["attempts"]))
+                    self.assertLessEqual(large, steps)
+                    self.assertLessEqual(steps, 64 * large)
         runs = read("runs")
         direct_runs = read("direct") if direct else []
         self.assertEqual([r["arm"] + r["pair"] for r in runs],
@@ -223,6 +284,8 @@ class Published(unittest.TestCase):
             self.assertGreater(float(row["verification_s"]), 0)
         stress = [r for r in exports if r["name"].startswith("perf/")]
         self.assertEqual(len(stress), 54)
+        if experiment.startswith("natural-"):
+            self.assert_natural_controls(experiment, read, by_name, images, runs)
         if experiment == "quotient-sequences":
             controls = read("controls")
             self.assertCountEqual([(r["name"], r["arm"], r["block"]) for r in controls],
@@ -244,7 +307,8 @@ class Published(unittest.TestCase):
                              {row["build_inputs_sha256"] for row in runs if row["arm"] == "B"})
             self.assertEqual({row["binary_sha256"] for row in rebuilds}, {images["B"]})
             self.assertEqual(rebuilds[0]["text_sha256"], rebuilds[1]["text_sha256"])
-        if experiment in ("quotient-sequences", "proof-majors"):
+        worker_trace = experiment in ("proof-majors", "natural-window", "natural-descent")
+        if worker_trace or experiment == "quotient-sequences":
             traces = read("phases")
             expected = ["A", "C"] if experiment == "quotient-sequences" else ["B"]
             self.assertCountEqual([r["arm"] for r in traces], expected)
@@ -253,7 +317,7 @@ class Published(unittest.TestCase):
                 self.assertEqual(int(row["matched"]), len(cases))
                 self.assertLess(float(row["team_start_s"]), float(row["team_end_s"]))
                 self.assertLessEqual(float(row["team_end_s"]), float(row["elapsed_s"]))
-                if experiment == "proof-majors":
+                if worker_trace:
                     worker_count = int(row["workers"])
                     cpu = sum(float(row[f"worker_{i}_cpu_s"]) for i in range(worker_count))
                     self.assertAlmostEqual(cpu, float(row["team_cpu_s"]), places=5)
@@ -267,7 +331,7 @@ class Published(unittest.TestCase):
         for row in runs:
             column = row["arm"] + row["pair"]
             self.assertGreaterEqual(float(row["min_coverage_pct"]), 95)
-            if experiment in ("lambda", "proof-majors"):
+            if worker_trace or experiment in ("lambda", "natural-count"):
                 self.assertIn(row["other_last"], refs)
                 self.assertNotEqual(row["other_last"], "mathlib")
                 gap = float(row["mathlib_end_s"]) - float(row["other_last_s"])

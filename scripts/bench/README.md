@@ -14,7 +14,8 @@ contains **514 exports**. The [pinned reference](evidence/arena-514.json)
 matches the export hashes, expected outcomes, upstream Kefir revision, exit
 codes and reports from [00:57 UTC](https://github.com/leanprover/lean-kernel-arena/actions/runs/52032793062)
 and [08:48 UTC](https://github.com/leanprover/lean-kernel-arena/actions/runs/52081737079).
-The measurements below used the 00:57 UTC reference.
+The two latest Intel comparisons used the 13:21 UTC reference. Earlier
+514-export Intel and Zen 3 runs used the same cases and reports at 00:57 UTC.
 The [live suite](https://arena.lean-lang.org/) is labeled **In progress**.
 Arena [tags rounds by date](https://github.com/leanprover/lean-kernel-arena/tags).
 The latest closed round is [2026-12](https://arena.lean-lang.org/round/2026-12/).
@@ -28,31 +29,34 @@ competition permits either verdict.
 
 ### Intel Linux
 
-On an i5-10210U with eight logical CPUs, [`582b6e2`](https://github.com/SaveTheRbtz/kefir/commit/582b6e2eee65e369b2de061c8e62a124f6342da5)
+On an i5-10210U with eight logical CPUs, [`00fd5fc`](https://github.com/SaveTheRbtz/kefir/commit/00fd5fc3f38c990c527a8e29dfc65c230ad09c01)
 matched **514/514** published results on every run under the accounting
 policy below. Both series used the same optimized binary.
 
 | Four runs each | Elapsed (s) | User instructions (billions) | Peak RSS (GiB) | Median RSS (GiB) |
 | --- | ---: | ---: | ---: | ---: |
-| [Direct](evidence/arena-514-proof-majors-direct.csv) | **60.52 ± 0.75** | — | — | — |
-| [perf and RSS sampling](evidence/arena-514-proof-majors-runs.csv) | 62.71 ± 1.95 | 782.182 ± 0.006 | 5.11 ± 0.14 | 3.37 ± 0.05 |
+| [Direct](evidence/arena-514-natural-descent-direct.csv) | **59.05 ± 0.81** | — | — | — |
+| [perf and RSS sampling](evidence/arena-514-natural-descent-runs.csv) | 61.60 ± 0.94 | 765.228 ± 0.001 | 5.05 ± 0.16 | 3.33 ± 0.02 |
 
-[Keeping more recursors in the value graph](PERFORMANCE-TARGET.md#which-repeated-checks-can-we-remove)
-saved **21.291 ± 0.006 billion** user instructions against `4c8960a`.
-The paired elapsed change was −2.01 ± 2.53 s. The
-[per-export counts](evidence/arena-514-proof-majors-exports.csv) show
-most of the savings on Mathlib, Std, CSLib and Init.
+[Separating independent countdowns](PERFORMANCE-TARGET.md#when-should-a-new-countdown-start)
+saved **7.000 ± 0.004 billion** user instructions against `ac583b2`.
+The paired elapsed change was −0.16 ± 2.87 s. The largest
+[per-export savings](evidence/arena-514-natural-descent-exports.csv)
+were on Mathlib, Euler and Std.
 
 Intervals are two-sided 95% Student intervals for fixed binaries on a
 shared host. Direct runs selected workers automatically. Sampled runs
 (arm B in the CSV) used eight workers per checker. The sampler summed
 resident memory across concurrent processes every 100 ms. Peak and
-median summarize that series per run. The longest gap on this build
-was 121 ms. Short peaks can be missed. Linux and Windows instruction
+median summarize that series per run. The [longest sampling gap](evidence/arena-514-natural-descent-sampling.csv)
+was 0.95 s early in run four. The observed peaks occurred later, around
+24–25 s. Short peaks can be missed. Linux and Windows instruction
 counters differ in scope.
 
-[Previous Intel results](PERFORMANCE-TARGET.md#when-does-a-cache-miss-still-save-work)
-include [direct runs on `1fde5c9`](evidence/arena-514-quotient-sequences-direct.csv)
+[Previous Intel results](PERFORMANCE-TARGET.md#which-repeated-checks-can-we-remove)
+include [direct runs on `ac583b2`](evidence/arena-514-natural-window-direct.csv),
+[`582b6e2`](evidence/arena-514-proof-majors-direct.csv),
+[`1fde5c9`](evidence/arena-514-quotient-sequences-direct.csv)
 and [`2d914db`](evidence/arena-514-universes-direct.csv).
 Earlier `5d6894e` measurements include [direct runs](evidence/arena-514-intel-direct.csv),
 [sampled runs](evidence/arena-514-intel-runs.csv) and [per-export results](evidence/arena-514-intel-exports.csv).

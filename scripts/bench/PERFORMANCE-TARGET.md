@@ -1,31 +1,177 @@
 # What would get Intel Arena under ten seconds?
 
-The [514 fresh checks](README.md#current-arena-suite) on `582b6e2` took
-**60.52 ± 0.75 seconds** without perf or RSS sampling. They consumed
-433.01 ± 1.62 CPU-seconds, with 0.14 ± 0.09 other CPUs busy on average.
+The [514 fresh checks](README.md#current-arena-suite) on `00fd5fc` took
+**59.05 ± 0.81 seconds** without perf or RSS sampling. They consumed
+421.02 ± 3.34 CPU-seconds, with 0.20 ± 0.18 other CPUs busy on average.
 At that processing rate, full use of eight logical CPUs would still
-take 54.13 ± 0.20 seconds. Ten seconds allows just 80 CPU-seconds.
+take 52.63 ± 0.42 seconds. Ten seconds allows just 80 CPU-seconds.
 
-Mathlib finished last in all [four sampled runs](evidence/arena-514-proof-majors-runs.csv)
+Mathlib finished last in all [four sampled runs](evidence/arena-514-natural-descent-runs.csv)
 of that build (arm B). It was the sole remaining export for the final
-**18.95 ± 1.68 seconds**. We first observed its workers after
-32.48 ± 1.52 seconds. By then Mathlib had already spent 27.77 ± 1.19
+**19.72 ± 1.14 seconds**. We first observed its workers after
+33.18 ± 1.00 seconds. By then Mathlib had already spent 27.40 ± 0.88
 CPU-seconds. Even instantaneous proof workers would leave the reader
 and checks before dispatch over budget.
 
-In a [separate Proofiler trace](evidence/arena-514-proof-majors-phases.csv),
-Mathlib's eight workers ran for 21.19–24.91 CPU-seconds each and spent
-13.70 CPU-seconds in total ready to run. Across the suite the four
-physical cores supplied 107.16–115.22 CPU-seconds each, summing both
+In a [separate Proofiler trace](evidence/arena-514-natural-descent-phases.csv),
+Mathlib's eight workers ran for 20.76–24.34 CPU-seconds each and spent
+21.11 CPU-seconds in total ready to run. Across the suite the four
+physical cores supplied 108.96–112.00 CPU-seconds each, summing both
 hardware threads. Before Mathlib launched its team, a shortage of
-runnable checker threads accounted for 25.39–25.43 CPU-seconds of
-unused capacity. This range bounds uncertain thread exits in one trace.
+runnable checker threads accounted for 30.28–30.29 CPU-seconds of
+unused capacity. The estimate allows for uncertain thread exits in this trace.
 
-The evaluator's `eval_new` still accounted for 7,128 of 23,677
-Mathlib worker instruction samples (30.1%). A useful next test is to
-recognize equivalent open expressions while reading them, then check
-the actual captures only on a candidate hit. Measure the added reader
-work through worker launch as well as the saved evaluations.
+The evaluator's `eval_new` accounted for 7,180 of 23,202
+Mathlib worker instruction samples (30.9%). Two changes to natural
+number recursion reduced the number of declarations the checker had
+to start over. A [separate attempt at sharing](#does-sharing-across-binder-depths-repay-the-reader)
+saved evaluations but took more instructions overall.
+
+## When is a large natural number cheap to reduce?
+
+For `Nat.rec`, the successor branch gets the predecessor and a recursive
+result. It can ignore that result. A million units of fuel can therefore
+cost one step. The graph used to give up on *any* literal at least 64.
+The ordinary evaluator then checked the entire declaration again.
+
+We counted the [worker attempts](evidence/arena-514-natural-window-replays.csv)
+in separate diagnostic builds of `582b6e2` and `ac583b2`. Each reproduced the optimized binary's
+work charge and peak managed capacity for each input. An attempt is a
+whole declaration. The last column counts each admitted successor step,
+including those in attempts that ultimately fell back.
+
+| Export | Worker attempts | Replays before | Replays after | Steps on large literals |
+| --- | ---: | ---: | ---: | ---: |
+| Std | 104,999 | 985 | 651 | 1,451 |
+| CSLib | 426,069 | 1,744 | 736 | 2,737 |
+| Mathlib | 731,961 | 3,251 | 1,394 | 4,754 |
+
+### Why keep two limits?
+
+Counting up to 64 large successor steps across one declaration saved
+**2.921 ± 0.008 billion** user instructions on the
+[whole suite](evidence/arena-514-natural-count-runs.csv). It also
+cut [replays](evidence/arena-514-natural-count-replays.csv) to 2,608 across
+the three libraries. The aggregate concealed a **12.799 ± 0.001 billion** increase across the 54
+[stress tests](evidence/arena-514-natural-count-exports.csv).
+We traced two regressions to different places.
+
+* The reader tried an expansion in `perf/short-circuit-and-bad`. No
+  proof workers ran on that export. The rejection went from 2.105 to
+  14.540 billion instructions (both intervals narrower than ±0.001 billion).
+  Peak managed capacity rose by 902.8 MiB. Limiting the whole continuation
+  to the argument probe budget reproduced the same cost. Keeping
+  the reader's existing cutoff restored both charges.
+* Reachability still spent 15.441 ± 0.001% more instructions in the O2
+  worker-only test. A single worker attempt took 35.60 million graph
+  steps even though it requested only 55 large successors. The work
+  *between* requests matters. The [demand log](evidence/arena-514-natural-count-demands.csv)
+  shows the longest completed worker attempt using large successors
+  on each of three exports with the count limit alone.
+
+Each [worker](https://github.com/SaveTheRbtz/kefir/blob/ac583b2c6141a5221c7b140c2541af9bdcdb84ec/src/check/environment/kernel/dag/reduce.rs)
+gets 64 steps for large literals per attempt. In `ac583b2`, the first
+step opens a single window of 16,384 graph steps, the existing budget
+for an argument probe. Later requests must fit inside that window.
+Finishing the last branch can take longer.
+A stopped attempt pays for all its work and leaves the full declaration
+to the ordinary evaluator. Tests
+cover ignored and demanded recursion, a false proof, the reader cutoff
+and both worker limits.
+
+The [two-pair controls](evidence/arena-514-natural-window-controls.csv)
+hold each binary fixed and reverse the order in the second pair.
+We report two-sided 95% Student intervals.
+`whole` bounds the continuation. `count` counts large steps everywhere,
+`worker` only on workers and `outside-probes` also excludes nested probes.
+`stuck` leaves the application unreduced. `window` combines the worker
+limits. In release builds, Reachability used 0.101 ± 0.002% fewer
+instructions and the two negative probes changed by less than 0.001%
+each, with identical work and memory charges on both rejections.
+
+### What did the single deadline save?
+
+[Four matched pairs](evidence/arena-514-natural-window-runs.csv) compared
+`582b6e2` (A) and `ac583b2` (B) in order AB, BA, BA, AB. We rebuilt the
+candidate with native O3, fat LTO, both graph features and synthetic PGO.
+Both releases used mimalloc with the same settings. All 514 results and
+exits matched under the [accounting policy](README.md#current-arena-suite).
+Intervals are 95% Student intervals on paired differences for fixed
+binaries on a shared host. The second A run overlapped a local archive
+check. We kept the pair and measured [direct elapsed time](evidence/arena-514-natural-window-direct.csv) separately.
+
+The two limits together saved **9.957 ± 0.009 billion** user instructions
+(1.273 ± 0.001%). The paired elapsed change was −0.79 ± 1.71 s, task CPU
+−4.97 ± 8.35 s and peak suite RSS −0.14 ± 0.33 GiB. Across the 54 stress
+tests the change was −2.30 ± 0.07 million instructions.
+[Managed capacity](evidence/arena-514-natural-window-exports.csv) is
+the peak allocation charge for one export. It repeated exactly and
+cannot be summed to get suite RSS.
+
+| B minus A | User instructions (billions) | Peak managed capacity (MiB) |
+| --- | ---: | ---: |
+| Mathlib | −4.0814 ± 0.0092 | −54.7 |
+| Cedar | −2.0417 ± 0.0002 | −227.9 |
+| Euler | −1.5970 ± 0.0004 | −159.8 |
+| CSLib | −1.5261 ± 0.0003 | −36.8 |
+| Std | −0.2074 ± 0.0001 | +61.3 |
+
+## When should a new countdown start?
+
+A declaration can start from a million, use five successor steps, spend
+millions of steps elsewhere and then start again from a million. That
+happened in [Std](evidence/arena-514-natural-count-demands.csv).
+With a single deadline the second countdown could force a replay.
+
+In [`00fd5fc`](../../src/check/environment/kernel/dag/reduce.rs) we
+remember the last predecessor ID. If that value is the next major
+premise, the original deadline holds. Another major gets a fresh
+deadline. The shared limit of 64 large steps remains in force across
+all restarts. The ID comparison only controls speculation. It never
+establishes equality or skips checking a premise.
+
+Across Std, CSLib and Mathlib, [separate counters](evidence/arena-514-natural-descent-replays.csv)
+recorded 2,608 replays versus 2,781 with a single deadline and 5,980
+before either change. Relative to the single deadline, workers spent
+41.4 million more steps in the graph and 73.2 million fewer steps
+replaying declarations. These are deterministic logical counts from
+one diagnostic run per build. Per-export charges matched the release.
+
+The [screening runs](evidence/arena-514-natural-descent-controls.csv)
+compare the O2 prototype with the original cutoff and the PGO version
+with the single deadline. In [four new release pairs](evidence/arena-514-natural-descent-runs.csv)
+against `ac583b2`, the separate deadlines saved **7.000 ± 0.004 billion**
+instructions (0.907 ± 0.001%). Elapsed time changed by −0.16 ± 2.87 s, CPU
+time by −1.04 ± 18.84 s and peak suite RSS by −0.11 ± 0.43 GiB.
+Across the 54 stress tests the change was 0.17 ± 0.21 million
+instructions. The [individual counts](evidence/arena-514-natural-descent-exports.csv)
+reconcile to each run. The build and interval conventions are the
+same as in the comparison above.
+
+| Separate deadlines minus one deadline | User instructions (billions) | Peak managed capacity (MiB) |
+| --- | ---: | ---: |
+| Mathlib | −2.3482 ± 0.0043 | −33.7 |
+| Euler | −2.0018 ± 0.0003 | −109.8 |
+| Std | −1.2211 ± 0.0001 | −118.6 |
+| CSLib | −0.6430 ± 0.0006 | −25.0 |
+| Cedar | −0.5840 ± 0.0002 | −47.0 |
+| Reachability | +0.00559 ± 0.00004 | −0.7 |
+
+The first change saved 11.70 ± 0.03 million instructions on Reachability.
+The second gave back 5.59 ± 0.04 million. Both paired elapsed-time
+intervals include zero. The decision rests on instructions, with lower
+per-export memory charges on most affected inputs.
+
+## Does sharing across binder depths repay the reader?
+
+A [separate O2 experiment](evidence/arena-514-natural-window-controls.csv)
+assigned one representative to applications
+whose free variables differed by a uniform shift. On CSLib, building
+the index without consuming it added 5.062 ± 0.003 billion instructions.
+Using it saved 2.944 ± 0.001 billion against that control, leaving a
+net increase of **1.386 ± 0.002%**. A packed alternative still added
+1.239 ± 0.001% on Std. These `shift` controls cover uniform shifts.
+We have yet to test arbitrary sets of free variables this way.
 
 ## Which repeated checks can we remove?
 
