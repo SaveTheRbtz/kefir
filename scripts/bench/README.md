@@ -18,7 +18,8 @@ exit codes published at [17:58](https://github.com/leanprover/lean-kernel-arena/
 [08:48](https://github.com/leanprover/lean-kernel-arena/actions/runs/52081737079)
 and [00:57 UTC](https://github.com/leanprover/lean-kernel-arena/actions/runs/52032793062).
 
-The direct runs for `7f7c63d` used 18:50 UTC. Its counter runs, trace
+Both series for `e11e3d9` and the direct runs for `7f7c63d` used 18:50 UTC.
+The counter runs and trace for `7f7c63d`
 and the direct runs for `33253c9` used 17:58 UTC. The counter runs for
 `0a727ac` and `33253c9` used 16:32 UTC. Earlier Intel comparisons from
 `ac583b2` through `7d35fb9` used 13:21 UTC. Zen 3 used 00:57 UTC.
@@ -36,35 +37,37 @@ competition permits either verdict.
 
 ### Intel Linux
 
-On an i5-10210U with eight logical CPUs, [`7f7c63d`](https://github.com/SaveTheRbtz/kefir/commit/7f7c63de408377adc0222e1f2fdfa5aa791be24b)
+On an i5-10210U with eight logical CPUs, [`e11e3d9`](https://github.com/SaveTheRbtz/kefir/commit/e11e3d99b2fc1963aecb9a2dad2b44d3893a87d1)
 matched **514/514** published results on every run under the accounting
 policy below. Both series used the same native O3 binary with synthetic
 PGO, fat LTO and mimalloc.
 
 | Four runs each | Elapsed (s) | User instructions (billions) | Peak RSS (GiB) | Median RSS (GiB) |
 | --- | ---: | ---: | ---: | ---: |
-| [Direct](evidence/arena-514-binder-pairs-direct.csv) | **58.35 ± 1.32** | — | — | — |
-| [perf and RSS sampling](evidence/arena-514-binder-pairs-runs.csv) | 59.98 ± 0.78 | 748.3722 ± 0.0003 | 4.90 ± 0.14 | 3.29 ± 0.07 |
+| [Direct](evidence/arena-514-data-results-direct.csv) | **59.22 ± 0.94** | — | — | — |
+| [perf and RSS sampling](evidence/arena-514-data-results-runs.csv) | 59.93 ± 0.87 | 744.4808 ± 0.0019 | 5.14 ± 0.49 | 3.30 ± 0.06 |
 
-[Checking nested binders in pairs](PERFORMANCE-TARGET.md#checking-nested-binders-in-pairs)
-saved **3.518 ± 0.002 billion** user instructions against `33253c9`.
-The paired elapsed change was −0.56 ± 1.02 s.
-[Per-export counts](evidence/arena-514-binder-pairs-exports.csv) include all negative cases.
+[Avoiding type derivations during conversion](PERFORMANCE-TARGET.md#when-can-a-signature-rule-out-a-proof)
+saved **3.891 ± 0.003 billion** user instructions against `7f7c63d`.
+The paired elapsed change was −0.12 ± 1.65 s. The interval includes
+both a slowdown and a speedup.
+[Per-export counts](evidence/arena-514-data-results-exports.csv) include all negative cases.
 
-The direct runs spent another **18.19 ± 0.75 s** verifying input hashes
+The direct runs spent another **18.42 ± 0.63 s** verifying input hashes
 before the timer started. Verification and checking together took
-**76.54 ± 1.74 s**. Each run checked every proof from scratch.
+**77.64 ± 1.01 s**.
+Each run checked every proof from scratch.
 
 Intervals are two-sided 95% Student intervals for fixed binaries on a
 shared host. Direct runs selected workers automatically. Sampled runs
 (arm B in the CSV) used eight workers per checker. The sampler summed
 resident memory across concurrent processes every 100 ms. Peak and
-median summarize that series per run. The [longest sampling gap](evidence/arena-514-binder-pairs-sampling.csv)
-was 842 ms in run two, between 10.00 and 10.84 seconds. The observed peak
-came at 24.70 seconds. Sampling can miss short peaks. Linux and Windows
+median summarize that series per run. The [longest sampling gap](evidence/arena-514-data-results-sampling.csv)
+was at most 608 ms. Sampling can miss short peaks. Linux and Windows
 instruction counters differ in scope.
 
-Previous direct runs include [`33253c9`](evidence/arena-514-typed-arguments-direct.csv),
+Previous direct runs include [`7f7c63d`](evidence/arena-514-binder-pairs-direct.csv),
+[`33253c9`](evidence/arena-514-typed-arguments-direct.csv),
 [`7d35fb9`](evidence/arena-514-binding-filter-direct.csv),
 [`00fd5fc`](evidence/arena-514-natural-descent-direct.csv),
 [`ac583b2`](evidence/arena-514-natural-window-direct.csv),

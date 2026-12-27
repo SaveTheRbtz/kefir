@@ -1,30 +1,71 @@
 # What would get Intel Arena under ten seconds?
 
-On `7f7c63d`, [514 fresh checks](README.md#current-arena-suite) took
-**58.35 ± 1.32 seconds** without a profiler or memory sampler.
-The checker used 418.09 ± 8.89 CPU-seconds, with other work occupying
-0.19 ± 0.08 logical CPUs on average. At that service cost, perfect use
-of eight CPUs would still take 52.26 ± 1.11 seconds. The ten-second
-target allows 80 CPU-seconds.
+On `e11e3d9`, [514 fresh checks](README.md#current-arena-suite) took
+**59.22 ± 0.94 seconds** without a profiler or memory sampler.
+The checker used 419.81 ± 6.24 CPU-seconds, with other work occupying
+0.27 ± 0.07 logical CPUs on average. At that service cost, perfect use
+of eight CPUs would still take 52.48 ± 0.78 seconds. The ten-second
+target allows 80 CPU-seconds. That requires cutting CPU time by
+80.94 ± 0.28% even with perfect occupancy. These runs averaged 7.09 ± 0.04
+logical CPUs running the checker.
 
-Mathlib finished last in all [four sampled runs](evidence/arena-514-binder-pairs-runs.csv)
-of this build. It ran alone for the final 20.20 ± 1.44 seconds.
-We first observed its workers after 32.98 ± 1.98 seconds. Mathlib had
-already used 27.53 ± 0.62 CPU-seconds by then.
+Mathlib finished last in all [four sampled runs](evidence/arena-514-data-results-runs.csv)
+of this build. It ran alone for the final 19.89 ± 1.91 seconds.
+We first observed its workers after 33.15 ± 1.52 seconds. Mathlib had
+already used 27.22 ± 0.36 CPU-seconds by then.
 
-In a [separate Proofiler trace](evidence/arena-514-binder-pairs-phases.csv),
-Mathlib’s eight workers ran for 20.35–23.53 CPU-seconds each and spent
-26.38 CPU-seconds ready to run in total. Across all exports the four
-physical cores supplied 101.94–110.50 CPU-seconds each, summing both
+In a [separate Proofiler trace](evidence/arena-514-data-results-phases.csv),
+Mathlib’s eight workers ran for 20.01–23.23 CPU-seconds each and spent
+17.50 CPU-seconds ready to run in total. Across all exports the four
+physical cores supplied 103.39–107.30 CPU-seconds each, summing both
 hardware threads. Before Mathlib launched its team, a shortage of
-runnable checker threads left 25.49 CPU-seconds unused.
+runnable checker threads left 26.03 CPU-seconds unused.
 
-Before dispatch, Mathlib’s checker spent 26.75 seconds
-running and 6.26 seconds runnable. Of 2,999 cycle
-samples in that interval, 566 landed in `check_here`
-and 777 in `publish_dense_run`. After dispatch, `eval_new`
-accounted for 7,017 of 22,630 Mathlib worker instruction samples
+Before dispatch, Mathlib’s checker spent 26.46 seconds
+running and 6.47 seconds runnable. Of 2,985 cycle
+samples in that interval, 577 landed in `check_here`
+and 712 in `publish_dense_run`. After dispatch, `eval_new`
+accounted for 6,943 of 22,378 Mathlib worker instruction samples
 (31.0%), including inlined code.
+
+## When can a signature rule out a proof?
+
+When comparing two terms, the checker may derive their types solely to
+determine whether proof irrelevance applies. For a constant returning
+`Nat`, the answer is already known. The same holds for a function
+returning a value of type `α` when `α : Type u`. For `α : Sort u` the
+checker must allow for proofs since `u` could be zero.
+
+[The checker](../../src/check/environment/kernel/dag/compare.rs)
+inspects the visible signature on demand. It remembers how many
+arguments can be supplied while the result is guaranteed to live above
+`Prop` for every universe assignment. This covers partial applications
+because a Pi with a result above `Prop` also lives above `Prop`. Unknown
+cases and extra arguments still use the existing type derivation.
+This shortcut cannot establish equality or verify an operand.
+
+Across [four paired runs](evidence/arena-514-data-results-runs.csv), `e11e3d9` saved
+**3.891 ± 0.003 billion instructions (0.5199 ± 0.0004%)** against `7f7c63d`.
+The paired changes were −0.12 ± 1.65 seconds elapsed, −0.50 ± 3.08
+CPU-seconds and +0.28 ± 0.49 GiB peak sampled RSS. Intervals are
+95% Student intervals on fixed binaries. The 54 stress inputs changed by
+−3.29 ± 0.54 million instructions in total.
+
+| Export | Proof queries skipped | Change in graph rows | Replays | Change in instructions (billions) | Change in managed peak (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Mathlib | 2,145,253 | -724,965 | 1280 → 1276 | −2.8127 ± 0.0023 | −3.0 |
+| CSLib | 494,923 | -139,447 | 664 → 662 | −0.6514 ± 0.0004 | −4.8 |
+| Std | 83,697 | -2,394 | 629 → 629 | −0.0684 ± 0.0002 | −0.3 |
+| Con Leche | 57,083 | +2,198 | 704 → 704 | +0.1821 ± 0.0002 | −6.4 |
+
+[Diagnostic builds](evidence/arena-514-data-results-replays.csv) counted graph rows and
+replays on frozen workers. Each reproduced its production build’s
+work and managed peak on the same input. A replay means a graph attempt
+returned the obligation to the ordinary checker. The [instruction
+counts](evidence/arena-514-data-results-exports.csv) include the cost of those retries.
+Con Leche used more instructions despite skipping 57,083 queries.
+It created 2,198 more graph rows with no change in retries. These
+counts do not isolate the cause of the regression.
 
 ## Checking nested binders in pairs
 
