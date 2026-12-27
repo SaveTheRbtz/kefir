@@ -1701,7 +1701,7 @@
     "src/check/environment/kernel/dag/program.rs": "ba571e4ee2be1a80590d81be191c5805bd2003c6890d04e1ec1e66cf938d64c2",
     "src/check/environment/kernel/dag/program/tests.rs": "4cdd5afb29ce8d5f43566c8e7467390f1866fe0125d9690b826d7dbd892020b1",
     "src/check/environment/kernel/dag/reduce.rs": "92651eb7504a488a536d04e53247b8918562069251eaf1ea5ad2f37bcf3916ea",
-    "src/check/environment/kernel/dag/typing.rs": "89187e942ba48e7725f533551039db8c29c90efd6989ae07fe294646363f301c",
+    "src/check/environment/kernel/dag/typing.rs": "7a2eeb3c9ed58c89ef0af52a170e3ba8758b5f602786760389c41d79ffd5a19a",
     "src/check/environment/kernel/declaration_witness.rs": "c2bb8473a0bd4dbf949a8c36b3bc5a068b4d10956e3d1a5834929cc9bb8023d3",
     "src/check/environment/kernel/declaration_witness/contextual.rs": "724858afd4fae3fbd818815886bccd3ff2545e74776f08e3b486c6bf8f5da6fd",
     "src/check/environment/kernel/defeq.rs": "fbd219210f6d7933bf51b2c05fdeaec2e4e0be378f7394455ce995db54d0b854",

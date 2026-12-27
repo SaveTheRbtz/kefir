@@ -267,9 +267,7 @@ impl Dag<'_, '_, '_, '_> {
                         let (other, range) = self.function_type(expected)?;
                         self.require_type_equal(domain, other)?;
                         let x = self.fresh(domain)?;
-                        let codomain = self.open_codomain(range, x)?;
-                        let body = self.body(scope, x)?;
-                        self.check(body, codomain)?;
+                        self.check_lambda_pair(scope, range, x)?;
                         // A comparison can be the last use. Preserve
                         // any previously established intrinsic identity.
                         return if self.info(t).inferred == NONE {
@@ -348,6 +346,65 @@ impl Dag<'_, '_, '_, '_> {
         Ok(ty)
     }
 
+    // A literal lambda checked against a literal Pi can consume the
+    // next binder without allocating intermediate nodes or context entries.
+    // Keep a normal checked node after each pair. Even alternating shared
+    // tails then replay at most one binder before reaching its memo.
+    // derive_uncached owns the enclosing local watermark.
+    fn check_lambda_pair(&mut self, term: Scope, range: Codomain, x: Id) -> R<()> {
+        let Codomain::Source(ty) = range else {
+            let expected = self.open_codomain(range, x)?;
+            let value = self.body(term, x)?;
+            return self.check(value, expected);
+        };
+        if (term.li == NONE && term.body.slot() as usize >= self.k.expression_end)
+            || (ty.li == NONE && ty.body.slot() as usize >= self.k.expression_end)
+        {
+            return no();
+        }
+        let lambda = self.k.exprs.get(term.body, self.k.b)?;
+        let pi = self.k.exprs.get(ty.body, self.k.b)?;
+        if let Some((d, body)) = lambda.lambda_operands(self.k.exprs, self.k.b)?
+            && let Some((other, cod)) = pi.pi_operands(self.k.exprs, self.k.b)?
+        {
+            self.k.steps_by(2)?;
+            let t = self.extend_for_body(ty.env, x, pi)?;
+            let target = self.eval(other, t, ty.li)?;
+            let v = self.extend_for_body(term.env, x, lambda)?;
+            let domain = self.eval(d, v, term.li)?;
+            self.k.enter()?;
+            let result = (|| {
+                self.k.b.observe(crate::resource::Event::Inferences, 1);
+                let dt = self.infer(domain)?;
+                self.sort_of(dt)?;
+                self.require_type_equal(domain, target)?;
+                let y = self.fresh(domain)?;
+                let expected = self.body(
+                    Scope {
+                        body: cod,
+                        env: t,
+                        ..ty
+                    },
+                    y,
+                )?;
+                let value = self.body(
+                    Scope {
+                        body,
+                        env: v,
+                        ..term
+                    },
+                    y,
+                )?;
+                self.check(value, expected)
+            })();
+            self.k.leave();
+            result
+        } else {
+            let expected = self.open_body(ty, pi, x)?;
+            let value = self.open_body(term, lambda, x)?;
+            self.check(value, expected)
+        }
+    }
     fn inferred_sort(&mut self, level: LevelId) -> R<Id> {
         let level = self.k.canon_level(level)?;
         self.mk(Node::Sort(level))
@@ -977,4 +1034,136 @@ fn projection_prefixes_respect_subject_and_verification() {
         assert_eq!(d.infer(y1).unwrap(), switch);
         assert_eq!(d.k.depth, 0);
     });
+}
+
+#[cfg(test)]
+#[test]
+fn nested_argument_checks_domains_body_and_original_scope() {
+    use crate::syntax::expressions::{BinderInfo::Default as Explicit, ExprKind::*};
+    let mut b = Budget::new();
+    let names = Names::new(&mut b).unwrap();
+    let mut levels = Levels::new(&mut b).unwrap();
+    let mut exprs = Expressions::default();
+    let mut push = |kind| exprs.append(kind, &levels, &names, &mut b).unwrap();
+    let n = NameId::ANONYMOUS;
+    let prop = push(Sort(LevelId::ZERO));
+    let [a, b1, c] = [0, 1, 2].map(|i| push(Bound(i)));
+    // A : Prop, x : A, y : A ⊢ x : A
+    let last = push(Pi(n, b1, c, Explicit));
+    let tail = push(Pi(n, a, last, Explicit));
+    let ty = push(Pi(n, prop, tail, Explicit));
+    let identity = push(Lambda(n, ty, a, Explicit));
+    let bad_annotation = push(App(a, a));
+    let mut example = |domain, value| {
+        let y = push(Lambda(n, b1, value, Explicit));
+        let x = push(Lambda(n, domain, y, Explicit));
+        let f = push(Lambda(n, prop, x, Explicit));
+        (f, push(App(identity, f)))
+    };
+    let (f, valid) = example(a, b1);
+    let (_, bad_last) = example(a, c);
+    let (_, wrong) = example(prop, b1);
+    let (_, ill_formed) = example(bad_annotation, b1);
+    let scope = super::super::Scope {
+        formation: None,
+        parameters: &[],
+        before: 0,
+        mode: Mode::Safe,
+        expression_end: exprs.len(),
+        level_end: levels.len(),
+    };
+    let env = Environment::default();
+    let mut lane = Lane::default();
+    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+    k.init().unwrap();
+    let mut d = Dag::new(&mut k);
+    let expected = d.eval(ty, 0, NONE).unwrap();
+    d.infer(expected).unwrap();
+    let before = (d.k.depth, d.next_local);
+    for (source, ok) in [
+        (valid, true),
+        (bad_last, false),
+        (wrong, false),
+        (ill_formed, false),
+        (valid, true),
+    ] {
+        let app = d.eval(source, 0, NONE).unwrap();
+        assert_eq!(d.check(app, expected).is_ok(), ok);
+        assert_eq!((d.k.depth, d.next_local), before);
+        if !ok {
+            assert_eq!(d.info(app).ty(), NONE);
+        }
+    }
+    let argument = d.eval(f, 0, NONE).unwrap();
+    let intrinsic = d.infer(argument).unwrap();
+    assert!(matches!(d.node(intrinsic), Node::Fun(..)));
+    assert_eq!((d.k.depth, d.next_local), before);
+    assert!(d.finish(Ok(()), 0).unwrap());
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+#[test]
+fn nested_shared_arguments_do_not_repeat_the_whole_telescope() {
+    use crate::syntax::expressions::{BinderInfo::Default as Explicit, ExprKind::*};
+    // Distinct outer domains alternate between two closed tails.
+    fn steps(n: usize) -> u64 {
+        let mut b = Budget::new();
+        let names = Names::new(&mut b).unwrap();
+        let mut levels = Levels::new(&mut b).unwrap();
+        let mut exprs = Expressions::default();
+        let mut push = |kind| exprs.append(kind, &levels, &names, &mut b).unwrap();
+        let name = NameId::ANONYMOUS;
+        let prop = push(Sort(LevelId::ZERO));
+        let mut tails = [push(Bound(0)), push(Bound(1))];
+        let mut expected = prop;
+        for _ in 0..n {
+            for term in &mut tails {
+                *term = push(Lambda(name, prop, *term, Explicit));
+            }
+            expected = push(Pi(name, prop, expected, Explicit));
+        }
+        let scope = super::super::Scope {
+            formation: None,
+            parameters: &[],
+            before: 0,
+            mode: Mode::Safe,
+            expression_end: exprs.len(),
+            level_end: levels.len(),
+        };
+        let env = Environment::default();
+        let mut lane = Lane::default();
+        let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+        k.init().unwrap();
+        let mut d = Dag::new(&mut k);
+        let p = d.eval(prop, 0, NONE).unwrap();
+        let domains = (0..n).map(|_| d.fresh(p).unwrap()).collect::<Vec<_>>();
+        let mut spent = 0;
+        for (i, a) in domains.into_iter().enumerate() {
+            let term = tails[i % 2];
+            let goal = d.binder(false, a, expected, 0, NONE).unwrap();
+            d.infer(goal).unwrap();
+            let f = d.binder(true, a, term, 0, NONE).unwrap();
+            let before = d.k.steps;
+            d.check(f, goal).unwrap();
+            spent += d.k.steps - before;
+            assert_eq!(d.next_local, n as u32);
+            assert_eq!(d.k.depth, 0);
+        }
+        d.next_local = 0;
+        assert!(d.finish(Ok(()), 0).unwrap());
+        spent
+    }
+    // Include cold openings and every subsequent use.
+    // The test harness thread has less native stack than a kernel worker.
+    std::thread::Builder::new()
+        .stack_size(CHECK_STACK)
+        .spawn(|| {
+            let small = steps(32);
+            let big = steps(128);
+
+            assert!(big < 8 * small);
+        })
+        .unwrap()
+        .join()
+        .unwrap();
 }
