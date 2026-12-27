@@ -162,6 +162,7 @@ pub(super) struct Stored {
     h: heap::Heap,
     reserved: u64,
     next_local: u32,
+    edge_limit: u32,
 }
 crate::resource::charged::charged! {
     Vec<u64> => 24,
@@ -410,6 +411,9 @@ struct Dag<'k, 'e, 'w, 'r> {
     h: heap::Heap,
     reserved: u64,
     next_local: u32,
+    // Largest edge end covered by both managed and physical capacity.
+    // A span's end cannot exceed u32::MAX, even on a 64-bit host.
+    edge_limit: u32,
     conflict_work: u64,
     // The serial reader already runs the entire graph as a bounded
     // probe. Only workers get to try a prefix of a large numeral.
@@ -459,6 +463,7 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
             h: heap::Heap::default(),
             reserved: 0,
             next_local: 0,
+            edge_limit: 0,
             conflict_work: 0,
             large_successors,
             previous_pred: NONE,
@@ -484,6 +489,7 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
         self.h = state.h;
         self.reserved = state.reserved;
         self.next_local = state.next_local;
+        self.edge_limit = state.edge_limit;
         self.conflict_work = 0;
         self.display.root = 0;
         Ok(())
@@ -500,6 +506,7 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
             h: std::mem::take(&mut self.h),
             reserved: std::mem::take(&mut self.reserved),
             next_local: std::mem::take(&mut self.next_local),
+            edge_limit: std::mem::take(&mut self.edge_limit),
         };
         // Even a stopped attempt can own completed subderivations. They
         // can be retained only after the ordinary evaluator proves the

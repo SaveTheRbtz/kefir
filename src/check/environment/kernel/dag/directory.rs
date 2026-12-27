@@ -39,7 +39,8 @@ fn find_eight(keys: &[u32; 8], target: u32) -> u32 {
 #[derive(Default)]
 pub(super) struct Page {
     groups: Vec<Group>,
-    used: usize,
+    // Number of insertions before the next 3/4-load resize.
+    remaining: usize,
 }
 
 impl Page {
@@ -90,7 +91,8 @@ impl Page {
     }
 
     /// The caller has reserved the arena row and made no index changes
-    /// since the vacant probe. Grow at the same 3/4 load as NodeIndex.
+    /// since the vacant probe. Return whether this insertion grew the page.
+    /// At six entries per group this has the same 3/4 load as NodeIndex.
     #[inline(always)]
     pub(super) fn insert(
         &mut self,
@@ -99,8 +101,9 @@ impl Page {
         id: u32,
         b: &mut Budget,
         reserved: &mut u64,
-    ) -> R<()> {
-        if self.used >= self.groups.len() * 6 {
+    ) -> R<bool> {
+        let exhausted = self.remaining == 0;
+        if exhausted {
             self.grow(b, reserved)?;
             at = Self::empty(&self.groups, hash);
         }
@@ -109,8 +112,8 @@ impl Page {
         debug_assert_eq!(g.ids[at % 8], 0);
         g.hashes[at % 8] = hash;
         g.ids[at % 8] = id;
-        self.used += 1;
-        Ok(())
+        self.remaining -= 1;
+        Ok(exhausted)
     }
 
     fn empty(groups: &[Group], hash: u32) -> usize {
@@ -149,6 +152,9 @@ impl Page {
             }
         }
         self.groups = next;
+        // Exactly six insertions per previous group led to this growth.
+        // New groups now contribute six more entries apiece.
+        self.remaining = (size - old) * 6;
         let freed = old as u64 * BYTES as u64;
         b.release(freed)?;
         *reserved = reserved
@@ -221,9 +227,9 @@ impl Directory {
             self.ensure_page(i, b, reserved)?;
         }
         let page = &mut self.pages[i];
+        #[cfg(feature = "cache-stats")]
         let old = page.groups.len();
-        page.insert(at, hash, id, b, reserved)?;
-        if old != page.groups.len() {
+        if page.insert(at, hash, id, b, reserved)? {
             self.replacement = self.replacement.max(page.replacement_bytes());
         }
         #[cfg(feature = "cache-stats")]
@@ -323,6 +329,7 @@ mod tests {
                 let hit = index.probe(hash(key), |x| x == key);
                 assert!(matches!(hit, Probe::Found(v) if v == key));
             }
+            assert_eq!(index.remaining + id as usize, index.groups.len() * 6);
             assert_eq!(reserved, index.groups.len() as u64 * BYTES as u64);
         }
         drop(index);
@@ -355,6 +362,7 @@ mod tests {
         ));
         assert_eq!(reserved, 128);
         assert_eq!(b.snapshot().live_capacity_bytes, extra + reserved);
+        assert_eq!(index.remaining, 0);
         assert!(matches!(index.probe(0, |id| id == 12), Probe::Found(12)));
         assert!(matches!(index.probe(0, |id| id == 13), Probe::Vacant(i) if i == at));
         b.release(extra).unwrap();
