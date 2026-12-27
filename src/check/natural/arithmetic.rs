@@ -2,7 +2,7 @@
 use super::*;
 
 mod modular;
-pub(crate) use modular::modular_powers;
+pub(crate) use modular::{ModularOperand, modular_powers};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Operation {
@@ -410,6 +410,14 @@ impl BinaryNat {
     pub(crate) fn small(value: u64) -> Self {
         Self(Magnitude::Small(value))
     }
+    /// Values up to the scalar formatter boundary used to stay resident
+    /// as decimal digits. Keep that lifetime for binary intermediates.
+    pub(crate) fn fits_scalar_format(&self) -> bool {
+        match &self.0 {
+            Magnitude::Small(_) => true,
+            Magnitude::Big(n) => n.bits() <= SCALAR_FORMAT_BITS,
+        }
+    }
     pub(crate) fn as_small(&self) -> Option<u64> {
         match self.0 {
             Magnitude::Small(n) => Some(n),
@@ -487,6 +495,11 @@ pub(crate) fn binary_arithmetic(
         let a = left.operand();
         let z = right.operand();
         let (ab, bb) = (a.bits(), z.bits());
+        // Subtraction compares equal-width operands while choosing between
+        // zero and a difference. Borrowed operands have no parsing charge.
+        if op == Operation::Sub && ab == bb && ab > 64 {
+            b.charge_work(ab.div_ceil(32))?;
+        }
         let value = {
             let asymmetric = op == Operation::Mul
                 && ab.min(bb) > 0

@@ -67,15 +67,6 @@ pub(super) fn nat_digits(n: &NatLit) -> R<NatDigits<'_>> {
 
 use crate::check::natural::BinaryNat;
 
-pub(super) fn use_binary_operation(op: Operation, left: &NatLit, right: &NatLit) -> bool {
-    let wide = |n: &NatLit| {
-        matches!(n, NatLit::Computed(..)) || matches!(n, NatLit::Big(digits) if digits.len() > 600)
-    };
-    wide(left)
-        || wide(right)
-        || matches!((op, right), (Operation::Pow | Operation::ShiftLeft, NatLit::Small(n)) if *n > 2016)
-}
-
 fn binary_error(error: crate::check::natural::Error) -> KErr {
     match error {
         crate::check::natural::Error::Resource(e) => KErr::Resource(e),

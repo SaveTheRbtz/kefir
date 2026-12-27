@@ -152,9 +152,42 @@ fn with_product(test: impl FnOnce(&mut Kernel<'_, '_, '_>, Recipe)) {
     test(&mut k, recipe);
 }
 
+fn with_wide_product(test: impl FnOnce(&mut Kernel<'_, '_, '_>, Recipe)) {
+    with_product(|k, mut product| {
+        product.left = k.nats.len() as u32;
+        let wide = parse_nat(&[b'9'; 640], k.b, &mut k.reserved).unwrap();
+        k.nat(wide).unwrap();
+        test(k, product);
+    });
+}
+
+#[test]
+fn compact_products_outlive_the_replay_depth_and_stay_with_the_graph() {
+    with_product(|k, mut product| {
+        for _ in 0..64 {
+            let next = k.nats.len() as u32;
+            k.store_product(product).unwrap();
+            product.left = next;
+        }
+        k.observe_natural(product.left, NONE).unwrap();
+        assert!(k.natural_store.is_empty());
+        let want = parse_nat(
+            b"340282366920938463444927863358058659840",
+            k.b,
+            &mut k.reserved,
+        )
+        .unwrap();
+        assert!(
+            compare_naturals(&k.nats[product.left as usize], &want, k.b)
+                .unwrap()
+                .is_eq()
+        );
+    });
+}
+
 #[test]
 fn early_results_of_a_long_chain_do_not_need_deep_replay() {
-    with_product(|k, mut product| {
+    with_wide_product(|k, mut product| {
         let first = k.nats.len() as u32;
         for _ in 0..513 {
             let next = k.nats.len() as u32;
@@ -176,7 +209,7 @@ fn early_results_of_a_long_chain_do_not_need_deep_replay() {
 
 #[test]
 fn oversized_pair_stays_available_until_next_admission() {
-    with_product(|k, recipe| {
+    with_wide_product(|k, recipe| {
         let x = k.nats.len() as u32;
         k.store_product(recipe).unwrap();
         // Model a single oversized result by increasing its reservation.
@@ -203,5 +236,37 @@ fn oversized_pair_stays_available_until_next_admission() {
         k.store_product(recipe).unwrap();
         assert!(matches!(k.nats[y as usize], NatLit::Evicted(_)));
         assert!(k.natural_store.bytes < BYTES);
+    });
+}
+
+#[test]
+fn only_products_above_the_scalar_boundary_need_recipes() {
+    with_product(|k, mut product| {
+        // The first product is 2^2015, the next 2^2016.
+        let start = computed_nat(
+            Operation::ShiftLeft,
+            &NatLit::Small(1),
+            &NatLit::Small(2014),
+            k.b,
+            &mut k.reserved,
+        )
+        .unwrap();
+        product.left = k.nats.len() as u32;
+        k.nat(start).unwrap();
+        for (op, resident) in [
+            (Operation::Mul, true),
+            (Operation::Mul, false),
+            (Operation::Div, true),
+        ] {
+            let result = k.nats.len() as u32;
+            product.op = op;
+            k.store_product(product).unwrap();
+            let NatLit::Computed(_, slot) = k.nats[result as usize] else {
+                panic!()
+            };
+            assert_eq!(slot == NONE, resident);
+            product.left = result;
+        }
+        assert_eq!(k.natural_store.len, 1);
     });
 }

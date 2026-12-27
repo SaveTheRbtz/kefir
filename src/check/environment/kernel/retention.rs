@@ -232,8 +232,8 @@ pub(in crate::check::environment) fn select_cleanup<const N: usize>(
 
 fn retire_snapshot(snapshot: Snapshot, budget: &mut Budget) -> Result<(), ResourceError> {
     let bytes = snapshot.reserved;
-    // All other retained elements have constant-time destruction. Big literal
-    // digit buffers need one deallocation per literal, charged once by count.
+    // Each literal has constant-time destruction, including the boxed
+    // magnitude and digit buffer of a computed natural. Charge per literal.
     let work = budget.charge_work(snapshot.state.nats.len() as u64 + 1);
     drop(snapshot);
     let release = budget.release(bytes);

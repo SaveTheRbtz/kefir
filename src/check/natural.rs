@@ -6,7 +6,8 @@ use num_bigint::BigUint;
 mod arithmetic;
 mod plans;
 pub(crate) use arithmetic::{
-    BinaryNat, Operation, arithmetic, binary_arithmetic, modular_powers, parse_binary,
+    BinaryNat, ModularOperand, Operation, arithmetic, binary_arithmetic, modular_powers,
+    parse_binary,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

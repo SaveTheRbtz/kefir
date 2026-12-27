@@ -165,7 +165,10 @@ impl Kernel<'_, '_, '_> {
             self.b,
             &mut self.reserved,
         )?;
-        if !matches!(r, NatLit::Computed(..)) {
+        // Compact intermediates can travel with the graph like source
+        // digits. Recording recipes for them would prevent retention
+        // and turn long chains into recursive cache fills.
+        if !matches!(&r, NatLit::Computed(n, _) if !n[0].fits_scalar_format()) {
             return self.nat(r);
         }
         let bytes = self.reserved - before;
@@ -246,7 +249,7 @@ impl Kernel<'_, '_, '_> {
         } else if let NatLit::Computed(_, slot) = self.nats[id as usize]
             && slot != NONE
         {
-            // Witness values have no recipe and never enter this store.
+            // Witnesses and compact computed values have no recipe.
             cache_event!(Naturals, lookup(true));
             self.natural_store.touch(slot);
         }

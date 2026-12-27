@@ -2,9 +2,6 @@ use super::powers::{Factor, PowerShape};
 use super::*;
 
 impl<'e, 'w> Kernel<'e, 'w, '_> {
-    // Values already carried by the literal store can come from an evictable
-    // recipe. The ordinary path materializes those; here we borrow immutable
-    // decimal literals or stack-format a machine word after all graph queries.
     fn modular_ids(&mut self, factor: Factor, lazy: bool) -> R<Option<Factor>> {
         let Some(a) = self.nat_value_in(factor.0, lazy)? else {
             return Ok(None);
@@ -63,34 +60,30 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             }
             None => None,
         };
-        let digits = |id| match nat_literal(&self.nats, id) {
-            literal @ (NatLit::Big(_) | NatLit::Small(_)) => nat_digits(literal).map(Some),
-            _ => Ok(None),
+        // A later operand can evict an earlier one. Only borrow after every
+        // graph query, and leave replay of evicted recipes to the ordinary path.
+        use crate::check::natural::ModularOperand;
+        let operand = |id| match nat_literal(&self.nats, id) {
+            NatLit::Small(n) => Some(ModularOperand::Small(*n)),
+            NatLit::Big(digits) => Some(ModularOperand::Decimal(digits)),
+            NatLit::Computed(value, _) => Some(ModularOperand::Binary(&value[0])),
+            NatLit::Evicted(_) => None,
         };
-        let as_pair = |pair: Factor| -> R<Option<(NatDigits<'_>, NatDigits<'_>)>> {
-            Ok(digits(pair.0)?.zip(digits(pair.1)?))
-        };
-        let Some((a, e)) = as_pair(first)? else {
+        let operands = |(base, exponent): Factor| operand(base).zip(operand(exponent));
+        let Some(first) = operands(first) else {
             return Ok(None);
         };
         let other = match second {
             Some(pair) => {
-                let Some(values) = as_pair(pair)? else {
+                let Some(values) = operands(pair) else {
                     return Ok(None);
                 };
                 Some(values)
             }
             None => None,
         };
-        let Some(m) = digits(m)? else {
-            return Ok(None);
-        };
-        let value = crate::check::natural::modular_powers(
-            (a.as_bytes(), e.as_bytes()),
-            other.as_ref().map(|(b, f)| (b.as_bytes(), f.as_bytes())),
-            m.as_bytes(),
-            self.b,
-        );
+        let Some(m) = operand(m) else { return Ok(None) };
+        let value = crate::check::natural::modular_powers(first, other, m, self.b);
         match value {
             Ok(Some(result)) => {
                 let lit = parse_nat(result.as_bytes(), self.b, &mut self.reserved);

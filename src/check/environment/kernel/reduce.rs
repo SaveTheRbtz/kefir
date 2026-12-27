@@ -319,33 +319,18 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         if op == crate::check::natural::Operation::Gcd {
             self.steps_by(129)?;
         }
-        let recipe = Recipe {
-            op,
-            left: x,
-            right: y,
-        };
-        let (x, y) = (nat_literal(&self.nats, x), nat_literal(&self.nats, y));
-        let r = match nat_small(op, x, y) {
-            Some(r) => NatLit::Small(r),
-            None if use_binary_operation(op, x, y) => {
-                return self.store_product(recipe).map(Some);
-            }
-            None => {
-                let (xs, ys) = (nat_digits(x)?, nat_digits(y)?);
-                match crate::check::natural::arithmetic(op, xs.as_bytes(), ys.as_bytes(), self.b) {
-                    Ok(d) => {
-                        let lit = parse_nat(d.as_bytes(), self.b, &mut self.reserved);
-                        d.retire(self.b)?;
-                        lit?
-                    }
-                    Err(crate::check::natural::Error::Resource(e)) => return Err(e.into()),
-                    Err(crate::check::natural::Error::Unsupported) => {
-                        return Err(KErr::LiteralArithmetic);
-                    }
-                }
-            }
-        };
-        Ok(Some(self.nat(r)?))
+        // Keep computed operands in their native binary representation. A
+        // later primitive can borrow the result without parsing it again.
+        let result = nat_small(op, nat_literal(&self.nats, x), nat_literal(&self.nats, y));
+        match result {
+            Some(n) => self.nat(NatLit::Small(n)),
+            None => self.store_product(Recipe {
+                op,
+                left: x,
+                right: y,
+            }),
+        }
+        .map(Some)
     }
     /// `Quot.lift f h (Quot.mk r a) ↦ f a` and `Quot.ind h (Quot.mk r a) ↦ h a`.
     pub(super) fn quot_reduce(&mut self, ci: u32, spine: u32) -> R<Option<u32>> {

@@ -2706,6 +2706,64 @@ changed by −0.062 ± 0.345 GiB. Processes can peak at different times.
 Every individual managed peak stayed identical, so the RSS observation
 alone cannot establish a smaller working set per proof.
 
+#### What exhausted the Fermat workers?
+
+**Keep arithmetic results in binary.** Three interrupted workers were
+checking Fermat declarations 990,645, 990,647 and 990,649. Each had run
+out of space with a previous graph, retired it and then exhausted its
+share of the work budget on the cold attempt. This suggested testing
+the size of the charge and the cost of the operation independently.
+
+Take the original theorem and its dependencies from the
+[MIT export](windows/mit-solutions.csv), keeping declaration order,
+including bodies and the first 320 declarations for implicit primitive
+context. Renumber the references. Each extraction checks 412 declarations,
+so it exercises serial arithmetic without the large file's worker pressure.
+A separate observer recorded [charges of at least 100 million units](evidence/fermat439-charge.csv)
+at the decimal arithmetic and output formatting sites. Together those
+sites accounted for 97.64–99.07% of total work charged. The percentages
+bound the contribution to the work ledger. They do not measure CPU time.
+
+The kernel used to format a computed number as decimal digits and parse
+it again for the next operation. Reuse the existing binary path when
+machine arithmetic cannot produce the result. Keep values through the
+2,016-bit scalar formatter boundary with the graph. Larger results still
+use bounded, replayable storage. Modular reduction can borrow a computed
+operand after resolving all its arguments, even if the exponent is large.
+
+[Four paired runs](evidence/fermat439-local.csv) on eight Intel logical
+CPUs used two fixed native O3, fat LTO, synthetic PGO images with
+automatic workers and tuned mimalloc. The control was A and the binary
+path B. Order was AB, BA, BA, AB. These are paired means ± two-sided
+95% Student half-widths. Each pair summed instructions and wall time
+across the three separate processes and took the largest peak. All
+24 reports accepted the same declarations and assumptions for each input.
+
+| Three Fermat extracts | A | B | Paired change |
+|---|---:|---:|---:|
+| User instructions (billions) | 44.0361 | 33.9235 | −10.1126 ± 0.0009 |
+| Charged work (trillions) | 79.086 | 51.074 | −28.012 |
+| Largest managed peak (MiB) | 545.56 | 533.56 | −11.99 |
+| Largest process RSS (MiB) | 417.5 | 386.3 | −31.2 ± 4.1 |
+| Elapsed (s) | 42.0 | 26.3 | −15.8 ± 28.4 |
+
+Work and managed capacity repeated exactly. All three extracts saved
+instructions individually, with a combined reduction of 22.964 ± 0.002%.
+The effect on [all 278 Arena exports](evidence/fermat439-runs.csv)
+was much smaller. User instructions fell by 62.74 ± 4.01 million
+(0.00769 ± 0.00049%). The GF3 matrix product alone saved 44.30 ± 0.30
+million. Suite elapsed changed by −31.8 ± 108.5 s, sampled simultaneous
+peak RSS by +0.36 ± 0.65 GiB and user cycles by +1.19 ± 2.55%.
+Std used 2.07 ± 1.69% more cycles in these four pairs despite fewer
+instructions. Recheck that result across builds before drawing a
+conclusion about code layout.
+
+The [per-export ledger](evidence/fermat439-exports.csv) includes each
+input's charges and instructions. All runs matched 162 accepts and
+116 rejects. The host was shared with other investigations, including
+Fermat. These perf runs establish neither a production time improvement
+nor a successful full Fermat check.
+
 ### When do scheduling and recovery change the outcome?
 
 The [forced cases](evidence/forty-repairs.csv) use one native O3 test
