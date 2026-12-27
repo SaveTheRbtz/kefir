@@ -19,6 +19,7 @@ fn exit_code(outcome: Outcome) -> i32 {
 #[derive(Default)]
 struct Arguments {
     declarations: bool,
+    reject_malformed_literals: bool,
     single_pass: bool,
     cache_stats: bool,
     proof_threads: Option<usize>,
@@ -44,6 +45,8 @@ fn arguments_from(
             }
         } else if cfg!(feature = "cache-stats") && arg == "--cache-stats" && !flags.cache_stats {
             flags.cache_stats = true;
+        } else if arg == "--reject-malformed-literals" && !flags.reject_malformed_literals {
+            flags.reject_malformed_literals = true;
         } else if arg == "--single-pass" && !flags.single_pass {
             flags.single_pass = true;
         } else if arg == "--axiom-policy=exclude-native-marked" && policy.is_none() {
@@ -110,6 +113,9 @@ fn run_main() -> i32 {
     };
     // `Run::check` checks on its own thread, so the writer must be `Send`;
     // the unlocked handle is.
+    let reject_literals = arguments
+        .as_ref()
+        .is_ok_and(|args| args.reject_malformed_literals);
     let mut output = std::io::stdout();
     #[cfg(feature = "cache-stats")]
     let cache_stats = arguments.as_ref().is_ok_and(|args| args.cache_stats);
@@ -145,5 +151,8 @@ fn run_main() -> i32 {
         let _ = kefir::cache_stats::write(std::io::stderr().lock());
     }
     // Reports have been flushed. Do not run session destructors after publication.
+    if reject_literals && outcome == Outcome::InputError && run.malformed_literal() {
+        std::process::exit(1);
+    }
     std::process::exit(exit_code(outcome));
 }
