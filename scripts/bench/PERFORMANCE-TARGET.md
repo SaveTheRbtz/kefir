@@ -1,32 +1,111 @@
 # What would get Intel Arena under ten seconds?
 
-On `e11e3d9`, [514 fresh checks](README.md#current-arena-suite) took
-**59.22 ± 0.94 seconds** without a profiler or memory sampler.
-The checker used 419.81 ± 6.24 CPU-seconds, with other work occupying
-0.27 ± 0.07 logical CPUs on average. At that service cost, perfect use
-of eight CPUs would still take 52.48 ± 0.78 seconds. The ten-second
+On `c437407`, [514 fresh checks](README.md#current-arena-suite) took
+**56.70 ± 0.71 seconds** without a profiler or memory sampler.
+The checker used 408.88 ± 4.92 CPU-seconds, with other work occupying
+0.16 ± 0.06 logical CPUs on average. At that service cost, perfect use
+of eight CPUs would still take 51.11 ± 0.62 seconds. The ten-second
 target allows 80 CPU-seconds. That requires cutting CPU time by
-80.94 ± 0.28% even with perfect occupancy. These runs averaged 7.09 ± 0.04
+80.43 ± 0.24% even with perfect occupancy. These runs averaged 7.21 ± 0.10
 logical CPUs running the checker.
 
-Mathlib finished last in all [four sampled runs](evidence/arena-514-data-results-runs.csv)
-of this build. It ran alone for the final 19.89 ± 1.91 seconds.
-We first observed its workers after 33.15 ± 1.52 seconds. Mathlib had
-already used 27.22 ± 0.36 CPU-seconds by then.
+Mathlib finished last in all [four sampled runs](evidence/arena-514-maxima-runs.csv)
+of this build. It ran alone for the final 18.65 ± 1.08 seconds.
+We first observed its workers after 32.30 ± 0.26 seconds. Mathlib had
+already used 26.98 ± 0.40 CPU-seconds by then.
 
-In a [separate Proofiler trace](evidence/arena-514-data-results-phases.csv),
-Mathlib’s eight workers ran for 20.01–23.23 CPU-seconds each and spent
-17.50 CPU-seconds ready to run in total. Across all exports the four
-physical cores supplied 103.39–107.30 CPU-seconds each, summing both
+In a [separate Proofiler trace](evidence/arena-514-maxima-phases.csv),
+Mathlib’s eight workers ran for 21.01–24.14 CPU-seconds each and spent
+10.71 CPU-seconds ready to run in total. Across all exports the four
+physical cores supplied 107.12–110.92 CPU-seconds each, summing both
 hardware threads. Before Mathlib launched its team, a shortage of
-runnable checker threads left 26.03 CPU-seconds unused.
+runnable checker threads left 23.35–23.36 CPU-seconds unused.
+Two missing thread exits leave at most 2.34 ms of CPU time unobserved.
+We discarded an earlier capture because a thread changed CPUs without
+a recorded switch.
 
-Before dispatch, Mathlib’s checker spent 26.46 seconds
-running and 6.47 seconds runnable. Of 2,985 cycle
-samples in that interval, 577 landed in `check_here`
-and 712 in `publish_dense_run`. After dispatch, `eval_new`
-accounted for 6,943 of 22,378 Mathlib worker instruction samples
-(31.0%), including inlined code.
+Before dispatch, Mathlib’s checker spent 27.90 seconds
+running and 6.30 seconds runnable. Of 2,971 cycle
+samples in that interval, 508 landed in `check_here`
+and 746 in `publish_dense_run`. After dispatch, `eval_new`
+accounted for 6,906 of 21,721 Mathlib worker instruction samples
+(31.8%), including inlined code.
+
+## What did faster universe comparisons and name lookup save?
+
+We compared three [release binaries](evidence/arena-514-maxima-runs.csv) in four
+blocks ordered ABC, CBA, CBA, ABC. A is `e11e3d9`. B adds the universe
+comparison in [`9168e46`](https://github.com/SaveTheRbtz/kefir/commit/9168e46fd55161c833dfe78b39bb3d3ae5a17279).
+C adds the name index in `c437407`. Each entry is a paired change with
+a 95% Student interval. Instruction counts are in billions.
+
+| Change | Std | CSLib | Mathlib | All 514 | CPU s | Elapsed s | Peak RSS GiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| B − A | −2.0069 ± 0.0002 | −1.7183 ± 0.0002 | −8.7315 ± 0.0017 | −12.4921 ± 0.0016 | −5.70 ± 2.04 | −0.98 ± 1.37 | 0.02 ± 0.22 |
+| C − B | −0.0534 ± 0.0002 | −0.5960 ± 0.0005 | −0.9945 ± 0.0015 | −1.8319 ± 0.0017 | 4.46 ± 7.44 | 0.25 ± 1.35 | 0.11 ± 0.65 |
+| C − A | −2.0604 ± 0.0002 | −2.3143 ± 0.0007 | −9.7260 ± 0.0011 | −14.3240 ± 0.0015 | −1.23 ± 8.68 | −0.72 ± 1.42 | 0.12 ± 0.67 |
+
+For 3.2, the [universe comparison](../../src/check/environment/kernel/levels.rs)
+can prove `succ (max u v) = max (succ v) (succ u)` by matching the
+greatest offset on each identical leaf and the constant floor.
+It treats `imax` as opaque. Any uncertainty or a 65th leaf goes to
+the full comparison. A and B had identical work and managed peaks on
+all nine [3.1 exports](evidence/arena-514-maxima-exports.csv).
+
+In [52 generated checks](evidence/arena-514-maxima-controls.csv), each release gave
+25 accepts, 14 rejections and 13 declines. The declines were existing
+`support.semantic` results on 3.2 negative cases. The controls include
+different floors, guards, shared subtrees, long successor
+chains and expressions on either side of the 64-leaf limit.
+
+For [names](../../src/syntax/names.rs), the first child of a canonical
+prefix fits on the existing 24-byte row. Only distinct siblings after
+the first need hash entries. The change in managed peak was
+−8.0 MiB on Std, −32.0 MiB on CSLib and
+−64.0 MiB on Mathlib in every block. Together the changes reduced
+managed peaks on 208 inputs and left the other 306 unchanged.
+Sampled peak RSS also depends on when the checks overlap.
+
+The 54 stress cases changed by −29.00 ± 0.06 million instructions
+in total. The change on `perf/gf3-matrix-product` alone was
+0.59 ± 0.01 million.
+
+<details>
+<summary>Which local results held up?</summary>
+
+[Two reversed pairs](evidence/arena-514-maxima-screens.csv) per input measured
+each alternative independently against the same source revision.
+Changes are percentages of user instructions with 95% Student intervals.
+The release screens used synthetic PGO and fat LTO. The other trials
+used native O2. No full-suite effect is implied for those trials.
+
+| Change | Std | CSLib |
+| --- | ---: | ---: |
+| Universe comparison, release | −6.2509 ± 0.0002 | −1.4226 ± 0.0011 |
+| First child alone, release | −0.1547 ± 0.0078 | −0.4914 ± 0.0003 |
+| Stop at a closed prefix | 0.5751 ± 0.0005 | — |
+| Save its ordered operands | 0.4972 ± 0.0021 | — |
+| Separate nested applications, retain cache probes | 0.0425 ± 0.0018 | −0.0238 ± 0.0018 |
+| Also bypass inner probes | 0.7232 ± 0.0023 | 1.8214 ± 0.0010 |
+| Locate a field, still build the constructor | 0.1620 ± 0.0060 | 0.3526 ± 0.0013 |
+| Construct only the requested field | 0.9341 ± 0.0013 | −0.1928 ± 0.0004 |
+| Cache the field selection plan | 0.7232 ± 0.0024 | −0.4264 ± 0.0008 |
+| Encode adjacent binding runs | 2.1596 ± 0.0020 | — |
+| Also skip links on lookup | 2.0374 ± 0.0007 | — |
+
+A projection on a fully applied definition can sometimes read a field
+from its literal constructor body. Skipping the other fields helped
+CSLib and hurt Std. Checking for that pattern alone cost instructions
+on both. Reusing the field expression for the same definition, arity,
+family and index changed Mathlib instructions by
+−0.8219 ± 0.0119%. The plan also kept the last binding
+pending until a miss. These changes are experimental.
+
+For bindings, the jump saved part of the cost of encoding
+the run length in the parent word. Even reads that never jumped had
+to decode the parent.
+
+</details>
 
 ## When can a signature rule out a proof?
 

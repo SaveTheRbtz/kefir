@@ -166,6 +166,28 @@ class Published(unittest.TestCase):
         cases = ("std", "cslib", "mathlib", "con-leche")
         classified = self.assert_arena_runs("data-results", direct=True, replay_cases=cases)
         self.assertEqual(pairs["B"], classified["A"])
+        maxima = self.assert_arena_runs("maxima", arms="ABC", direct=True)
+        self.assertEqual(classified["B"], maxima["A"])
+
+    def assert_maxima_controls(self, controls, images):
+        patterns = ("exact", "repeated", "distinct", "floor", "succ", "var", "guard",
+                    "guarded", "wide", "diamond", "full", "overflow", "deep")
+        self.assertCountEqual([(r["version"], r["pattern"], r["invalid"]) for r in controls],
+                              [(v, p, bad) for v in ("3.1.0", "3.2.0") for p in patterns for bad in "01"])
+        results = {"accept": ("checked", 0), "reject": ("checking.failed", 1),
+                   "decline": ("support.semantic", 2)}
+        for row in controls:
+            for arm in "ABC":
+                self.assertEqual(row["binary_" + arm], images[arm])
+            invalid = row["invalid"] == "1"
+            if row["version"] == "3.1.0":
+                self.assertEqual(row["work_A"], row["work_B"])
+                self.assertEqual(row["managed_A"], row["managed_B"])
+                expected = "reject" if invalid or row["pattern"] == "guarded" else "accept"
+            else:
+                expected = "decline" if invalid else "accept"
+            self.assertEqual(row["outcome"], expected)
+            self.assertEqual((row["code"], int(row["exit_code"])), results[expected])
 
     def assert_dense_reader_scaling(self, rows, images):
         expected = {(chain, size, block, arm)
@@ -331,6 +353,16 @@ class Published(unittest.TestCase):
                 self.assertLessEqual(int(row["discarded"]), int(row["binders"]))
                 self.assertLessEqual(int(row["binders"]) + int(row["surplus"]), int(row["operands"]))
                 self.assertLessEqual(int(row["omitted"]) + int(row["forwarded"]), int(row["branches"]))
+        elif experiment == "maxima":
+            # The exporter can write a different version of the file format.
+            legacy = [r for r in exports if r["format_version"] == "3.1.0"]
+            self.assertEqual(len(legacy), 9)
+            self.assertEqual(sum(r["format_version"] == "3.2.0" for r in exports), 505)
+            self.assertEqual(sum(r["exporter_version"] == "3.1.0" and r["format_version"] == "3.2.0"
+                                 for r in exports), 36)
+            for row in legacy:
+                self.assertEqual(row["work_A"], row["work_B"])
+                self.assertEqual(row["managed_A"], row["managed_B"])
         elif experiment == "universes":
             self.assertTrue(all(r["managed_A"] == r["managed_B"] for r in exports))
         else:
@@ -386,6 +418,16 @@ class Published(unittest.TestCase):
             self.assertGreater(float(row["verification_s"]), 0)
         stress = [r for r in exports if r["name"].startswith("perf/")]
         self.assertEqual(len(stress), 54)
+        if experiment == "maxima":
+            self.assert_maxima_controls(read("controls"), images)
+            screens = read("screens")
+            self.assert_control_pairs(screens, by_name, images, "maxima", ("std", "cslib"), "maxima")
+            for row in screens:
+                self.assertGreaterEqual(float(row["min_coverage_pct"]), 95)
+                if row["arm"] == "baseline":
+                    case = by_name[row["name"]]
+                    self.assertEqual(row["work"], case["work_A"])
+                    self.assertEqual(row["managed_bytes"], case["managed_A"])
         if experiment.startswith("natural-"):
             self.assert_natural_controls(experiment, read, by_name, images, runs)
         if experiment == "binder-pairs":
@@ -416,9 +458,9 @@ class Published(unittest.TestCase):
                 magma = by_name["perf/magma-list-pair-n21"]
                 self.assertEqual(magma[trial["arm"] + trial["pair"]], row["magma_user_ins"])
         if experiment in ("natural-descent", "graph-appends", "equation-retry", "binding-filter",
-                          "dense-reader", "typed-arguments", "binder-pairs", "data-results"):
+                          "dense-reader", "typed-arguments", "binder-pairs", "data-results", "maxima"):
             samples = read("sampling")
-            current = [r for r in runs if r["arm"] == "B"]
+            current = [r for r in runs if r["arm"] == arms[-1]]
             for row, run in zip(samples, current, strict=True):
                 self.assertEqual(row["run_id"], run["run_id"])
                 self.assertEqual(row["sampled_peak_kib"], run["peak_kib"])
@@ -464,10 +506,10 @@ class Published(unittest.TestCase):
                     self.assertEqual(rebuilds[0][key], rebuilds[1][key])
         worker_trace = experiment in ("proof-majors", "natural-window", "natural-descent",
                                       "graph-appends", "equation-retry", "binding-filter",
-                                      "dense-reader", "typed-arguments", "binder-pairs", "data-results")
+                                      "dense-reader", "typed-arguments", "binder-pairs", "data-results", "maxima")
         if worker_trace or experiment == "quotient-sequences":
             traces = read("phases")
-            expected = ["A", "C"] if experiment == "quotient-sequences" else ["B"]
+            expected = ["A", "C"] if experiment == "quotient-sequences" else [arms[-1]]
             self.assertCountEqual([r["arm"] for r in traces], expected)
             if experiment == "equation-retry":
                 separate, = read("contention")
@@ -480,7 +522,7 @@ class Published(unittest.TestCase):
                 self.assertLess(float(row["team_start_s"]), float(row["team_end_s"]))
                 self.assertLessEqual(float(row["team_end_s"]), float(row["elapsed_s"]))
                 if experiment in ("binding-filter", "dense-reader", "typed-arguments",
-                                  "binder-pairs", "data-results"):
+                                  "binder-pairs", "data-results", "maxima"):
                     service = sum(float(row[f"before_{kind}_s"]) for kind in ("run", "ready", "other"))
                     self.assertLessEqual(service, float(row["team_start_s"]))
                     checker = int(row["before_check_here_samples"])

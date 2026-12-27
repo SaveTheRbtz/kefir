@@ -18,7 +18,8 @@ exit codes published at [17:58](https://github.com/leanprover/lean-kernel-arena/
 [08:48](https://github.com/leanprover/lean-kernel-arena/actions/runs/52081737079)
 and [00:57 UTC](https://github.com/leanprover/lean-kernel-arena/actions/runs/52032793062).
 
-Both series for `e11e3d9` and the direct runs for `7f7c63d` used 18:50 UTC.
+The 18:50 UTC reference covers both series for `c437407` and `e11e3d9`,
+the intermediate build `9168e46` and the direct runs for `7f7c63d`.
 The counter runs and trace for `7f7c63d`
 and the direct runs for `33253c9` used 17:58 UTC. The counter runs for
 `0a727ac` and `33253c9` used 16:32 UTC. Earlier Intel comparisons from
@@ -27,9 +28,10 @@ and the direct runs for `33253c9` used 17:58 UTC. The counter runs for
 The [live suite](https://arena.lean-lang.org/) is labeled **In progress**.
 Arena [tags rounds by date](https://github.com/leanprover/lean-kernel-arena/tags).
 The latest closed round is [2026-12](https://arena.lean-lang.org/round/2026-12/).
-The live suite's most common export format is
-lean4export 3.2.0 (467 files), followed by 3.1.0 (43 files). Two tests
-specify 0.1.0 and two omit the version.
+The [input headers](evidence/arena-514-maxima-exports.csv) specify format 3.2.0
+in 505 files and 3.1.0 in nine. Use `meta.format.version` to select
+the checking rules. For example, 36 files from exporters labeled 3.1.0
+actually use format 3.2.0.
 The 514 checks cover 273 accepted inputs and 241 negative cases. Of the latter, 16 have
 an input error report and exit 1 under the Arena malformed-literal policy.
 The runner checks the exact published result even for inputs where the
@@ -37,36 +39,36 @@ competition permits either verdict.
 
 ### Intel Linux
 
-On an i5-10210U with eight logical CPUs, [`e11e3d9`](https://github.com/SaveTheRbtz/kefir/commit/e11e3d99b2fc1963aecb9a2dad2b44d3893a87d1)
+On an i5-10210U with eight logical CPUs, [`c437407`](https://github.com/SaveTheRbtz/kefir/commit/c437407278f7ee027c79a2f52e435276013ea021)
 matched **514/514** published results on every run under the accounting
 policy below. Both series used the same native O3 binary with synthetic
 PGO, fat LTO and mimalloc.
 
 | Four runs each | Elapsed (s) | User instructions (billions) | Peak RSS (GiB) | Median RSS (GiB) |
 | --- | ---: | ---: | ---: | ---: |
-| [Direct](evidence/arena-514-data-results-direct.csv) | **59.22 ± 0.94** | — | — | — |
-| [perf and RSS sampling](evidence/arena-514-data-results-runs.csv) | 59.93 ± 0.87 | 744.4808 ± 0.0019 | 5.14 ± 0.49 | 3.30 ± 0.06 |
+| [Direct](evidence/arena-514-maxima-direct.csv) | **56.70 ± 0.71** | — | — | — |
+| [perf and RSS sampling](evidence/arena-514-maxima-runs.csv) | 59.00 ± 1.43 | 730.1578 ± 0.0005 | 4.99 ± 0.60 | 3.24 ± 0.03 |
 
-[Avoiding type derivations during conversion](PERFORMANCE-TARGET.md#when-can-a-signature-rule-out-a-proof)
-saved **3.891 ± 0.003 billion** user instructions against `7f7c63d`.
-The paired elapsed change was −0.12 ± 1.65 s. The interval includes
-both a slowdown and a speedup.
-[Per-export counts](evidence/arena-514-data-results-exports.csv) include all negative cases.
+[Universe comparisons and name lookup](PERFORMANCE-TARGET.md#what-did-faster-universe-comparisons-and-name-lookup-save)
+saved **14.3240 ± 0.0015 billion** user instructions against `e11e3d9`.
+The paired elapsed change was −0.72 ± 1.42 s. The interval includes zero.
+[Per-export counts](evidence/arena-514-maxima-exports.csv) include all negative cases.
 
-The direct runs spent another **18.42 ± 0.63 s** verifying input hashes
+The direct runs spent another **18.12 ± 0.42 s** verifying input hashes
 before the timer started. Verification and checking together took
-**77.64 ± 1.01 s**.
+**74.82 ± 0.67 s**.
 Each run checked every proof from scratch.
 
 Intervals are two-sided 95% Student intervals for fixed binaries on a
 shared host. Direct runs selected workers automatically. Sampled runs
-(arm B in the CSV) used eight workers per checker. The sampler summed
+(arm C in the CSV) used eight workers per checker. The sampler summed
 resident memory across concurrent processes every 100 ms. Peak and
-median summarize that series per run. The [longest sampling gap](evidence/arena-514-data-results-sampling.csv)
-was at most 608 ms. Sampling can miss short peaks. Linux and Windows
+median summarize that series per run. The [longest sampling gap](evidence/arena-514-maxima-sampling.csv)
+was at most 149 ms. Sampling can miss short peaks. Linux and Windows
 instruction counters differ in scope.
 
-Previous direct runs include [`7f7c63d`](evidence/arena-514-binder-pairs-direct.csv),
+Previous direct runs include [`e11e3d9`](evidence/arena-514-data-results-direct.csv),
+[`7f7c63d`](evidence/arena-514-binder-pairs-direct.csv),
 [`33253c9`](evidence/arena-514-typed-arguments-direct.csv),
 [`7d35fb9`](evidence/arena-514-binding-filter-direct.csv),
 [`00fd5fc`](evidence/arena-514-natural-descent-direct.csv),
