@@ -19,6 +19,17 @@ def compare(rows):
 
 
 class ZenPairs(unittest.TestCase):
+    def test_complete_formal_passes(self):
+        groups, a, b = load_pairs(CURRENT.parent / "zen3-formal.csv", "f052539", "1b9a59a")
+        repo = "anthropics/formal-math"
+        self.assertEqual(set(groups), {repo})
+        self.assertEqual(groups[repo].keys(), inventory()[repo].keys())
+        excluded, blocks, results = summarize(groups[repo], a, b)
+        self.assertFalse(excluded)
+        self.assertEqual(blocks, [1, 2, 3, 4])
+        self.assertAlmostEqual(results["seconds"]["candidate_mean"], 64.019, places=3)
+        self.assertIn("instructions", results)
+
     def test_published_readmes_match_verified_pairs(self):
         groups, a, b = load_pairs(CURRENT, PARENT, CANDIDATE)
         self.assertNotIn("grh", groups)

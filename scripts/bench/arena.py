@@ -39,9 +39,13 @@ STANDARD_PROFILES = {
 
 # Published native Kefir hashes its execution policy into profile 21.
 # Pin that oracle separately from this branch's numeric profile.
-ARENA_514 = "a159e694f30351fd951c10bf65782698e3edbd1c"
-# Both publications have byte-identical inputs, exit codes and reports.
-PUBLICATIONS_514 = (ARENA_514, "8701363daf6ca24f796b85b1892dfa4da3a4c3ee")
+ARENA_514 = "fbf9880c0f0548da8b88c4e699aa30db9246af17"
+# Older runs used the same inputs, exit codes and reports.
+PUBLICATIONS_514 = (
+    ARENA_514,
+    "8701363daf6ca24f796b85b1892dfa4da3a4c3ee",
+    "a159e694f30351fd951c10bf65782698e3edbd1c",
+)
 PINNED_RESULTS = Path(__file__).parent / "evidence/arena-514.json"
 KEFIR_514 = "b1c5c6f914f63ece694f7fd2178b4175ad4130a6"
 PROFILE_514 = "sha256:1867a8106fb96df97012fcc306cc49b5fd5c90f4c016c6b6f5f47fa7de0f5ada"

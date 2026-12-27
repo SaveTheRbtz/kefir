@@ -9,10 +9,12 @@ accounting mode records each change in charged work or peak managed capacity.
 
 ## Current Arena suite
 
-The [December 27, 2026 publication](https://github.com/leanprover/lean-kernel-arena/actions/runs/52032793062)
-contains **514 exports**. The [later publication](https://github.com/leanprover/lean-kernel-arena/actions/runs/52081737079)
-has identical export hashes, expected outcomes, Kefir exit codes and reports.
-The [pinned reference](evidence/arena-514.json) includes all four.
+The [December 27, 2026 publication at 13:21 UTC](https://github.com/leanprover/lean-kernel-arena/actions/runs/52110159764)
+contains **514 exports**. The [pinned reference](evidence/arena-514.json)
+matches the export hashes, expected outcomes, upstream Kefir revision, exit
+codes and reports from [00:57 UTC](https://github.com/leanprover/lean-kernel-arena/actions/runs/52032793062)
+and [08:48 UTC](https://github.com/leanprover/lean-kernel-arena/actions/runs/52081737079).
+The measurements below used the 00:57 UTC reference.
 The [live suite](https://arena.lean-lang.org/) is labeled **In progress**.
 Arena [tags rounds by date](https://github.com/leanprover/lean-kernel-arena/tags).
 The latest closed round is [2026-12](https://arena.lean-lang.org/round/2026-12/).
@@ -26,30 +28,32 @@ competition permits either verdict.
 
 ### Intel Linux
 
-On an i5-10210U with eight logical CPUs, [`1fde5c9`](https://github.com/SaveTheRbtz/kefir/commit/1fde5c99c432f7e5397e1bef7589368dea420f41)
-matched **514/514** published results in every run with the accounting
-switch below. Both series used the same optimized binary.
+On an i5-10210U with eight logical CPUs, [`582b6e2`](https://github.com/SaveTheRbtz/kefir/commit/582b6e2eee65e369b2de061c8e62a124f6342da5)
+matched **514/514** published results on every run under the accounting
+policy below. Both series used the same optimized binary.
 
 | Four runs each | Elapsed (s) | User instructions (billions) | Peak RSS (GiB) | Median RSS (GiB) |
 | --- | ---: | ---: | ---: | ---: |
-| [Direct](evidence/arena-514-quotient-sequences-direct.csv) | **64.11 ± 1.62** | — | — | — |
-| [perf and RSS sampling](evidence/arena-514-quotient-sequences-runs.csv) | 65.98 ± 0.57 | 805.794 ± 0.005 | 5.27 ± 0.54 | 3.43 ± 0.11 |
+| [Direct](evidence/arena-514-proof-majors-direct.csv) | **60.52 ± 0.75** | — | — | — |
+| [perf and RSS sampling](evidence/arena-514-proof-majors-runs.csv) | 62.71 ± 1.95 | 782.182 ± 0.006 | 5.11 ± 0.14 | 3.37 ± 0.05 |
 
-[Reusing checked quotient signatures and batching arguments](PERFORMANCE-TARGET.md#when-does-a-cache-miss-still-save-work)
-saved **28.074 ± 0.005 billion** user instructions and **1.97 ± 1.36 s**
-against `64b79cb` in four paired runs. Mathlib and CSLib accounted for
-most of the [instruction savings](evidence/arena-514-quotient-sequences-exports.csv).
+[Keeping more recursors in the value graph](PERFORMANCE-TARGET.md#which-repeated-checks-can-we-remove)
+saved **21.291 ± 0.006 billion** user instructions against `4c8960a`.
+The paired elapsed change was −2.01 ± 2.53 s. The
+[per-export counts](evidence/arena-514-proof-majors-exports.csv) show
+most of the savings on Mathlib, Std, CSLib and Init.
 
 Intervals are two-sided 95% Student intervals for fixed binaries on a
 shared host. Direct runs selected workers automatically. Sampled runs
-(arm C in the CSV) used eight workers per checker. The sampler summed
+(arm B in the CSV) used eight workers per checker. The sampler summed
 resident memory across concurrent processes every 100 ms. Peak and
 median summarize that series per run. The longest gap on this build
-was 157 ms. Short peaks can be missed. Linux and Windows instruction
+was 121 ms. Short peaks can be missed. Linux and Windows instruction
 counters differ in scope.
 
-[Previous Intel results](PERFORMANCE-TARGET.md#which-proof-checks-went-through-the-evaluator-twice)
-include the [direct runs on `2d914db`](evidence/arena-514-universes-direct.csv).
+[Previous Intel results](PERFORMANCE-TARGET.md#when-does-a-cache-miss-still-save-work)
+include [direct runs on `1fde5c9`](evidence/arena-514-quotient-sequences-direct.csv)
+and [`2d914db`](evidence/arena-514-universes-direct.csv).
 Earlier `5d6894e` measurements include [direct runs](evidence/arena-514-intel-direct.csv),
 [sampled runs](evidence/arena-514-intel-runs.csv) and [per-export results](evidence/arena-514-intel-exports.csv).
 
@@ -76,7 +80,7 @@ load between series. [Median RAM and details](#zen-3-comparison)
 ### Running the checks
 
 To reproduce the suite, check out [Lean Kernel Arena at
-`a159e694`](https://github.com/leanprover/lean-kernel-arena/tree/a159e694f30351fd951c10bf65782698e3edbd1c)
+`fbf9880c`](https://github.com/leanprover/lean-kernel-arena/tree/fbf9880c0f0548da8b88c4e699aa30db9246af17)
 next to Kefir. Follow its prerequisites and run `uv run lka.py build-test --cache`
 there. The commands below use `target/arena-514/exports` for the resulting
 NDJSON tree. From the Kefir checkout, run
@@ -1144,6 +1148,11 @@ build when it differs. During a refresh, a project keeps its last
 complete set until one revision covers at least the same inputs.
 Other Lean projects sums the [two short GRH proofs](evidence/zen3-short-grh.json)
 in each of two passes. The full GRH row is measured separately.
+
+All ten [formal-math exports](evidence/zen3-formal.csv) passed on both
+`f052539` and `1b9a59a` in four paired passes. Summing check times within
+each pass gave 64.61 ± 0.11 s and 64.02 ± 0.19 s respectively. The paired
+change was −0.59 ± 0.18 s and −12.93 ± 0.93 billion instructions.
 
 [Fermat’s Last Theorem](evidence/zen3-fermat.json) passed on `5d6894e`.
 One run checked 1,044,230 declarations in 797.23 s. Peak and median

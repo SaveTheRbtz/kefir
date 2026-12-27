@@ -57,6 +57,7 @@ class Published(unittest.TestCase):
     def test_published_inventory_and_negative_outcomes(self):
         path = Path(arena.__file__).parent / "evidence/arena-514.json"
         data = json.loads(path.read_bytes())
+        self.assertEqual(data["meta"]["git_revision"], arena.ARENA_514)
         cases, refs = arena.workload(data, arena_514=True)
         self.assertEqual(len(cases), 514)
         self.assertEqual(sum(r["exit_code"] == 1 for r in refs.values()), 241)
@@ -138,6 +139,45 @@ class Published(unittest.TestCase):
         self.assert_arena_runs("quotient-sequences", arms="ABC", direct=True,
                                replay_cases=("cslib", "mathlib"))
 
+    def test_lambda_and_recursor_comparisons(self):
+        first = self.assert_arena_runs("lambda", arms="ABC")
+        second = self.assert_arena_runs("proof-majors", direct=True)
+        self.assertEqual(first["C"], second["A"])
+
+    def assert_lambda_diagnostics(self, read, by_name, replay_cases):
+        # Packing the child summaries changes no logical charge.
+        for r in by_name.values():
+            self.assertEqual(r["managed_A"], r["managed_B"])
+            self.assertEqual(r["work_A"], r["work_B"])
+        reuse = read("reuse")
+        self.assertCountEqual([r["name"] for r in reuse], replay_cases)
+        for r in reuse:
+            item = by_name[r["name"]]
+            self.assertEqual(r["work"], item["work_C"])
+            self.assertEqual(r["managed_bytes"], item["managed_C"])
+            self.assertGreaterEqual(int(r["hits"]), int(r["distinct_lambdas"]))
+            self.assertGreaterEqual(int(r["distinct_lambdas"]), int(r["later_demanded"]))
+        metadata = {"name", "binary_sha256", "work", "managed_bytes", "source", "unit", "total"}
+        populations = []
+        for source in ("misses", "origin"):
+            totals = {}
+            for r in read(source):
+                item = by_name[r["name"]]
+                self.assertEqual(r["work"], item["work_A"])
+                self.assertEqual(r["managed_bytes"], item["managed_A"])
+                key = (r["name"], r["source"], r["unit"])
+                self.assertNotIn(key, totals)
+                parts = (int(v) for k, v in r.items() if k not in metadata)
+                self.assertEqual(sum(parts), int(r["total"]))
+                totals[key] = r["total"]
+            self.assertEqual(set(totals), {
+                (name, mode, unit) for name in ("std", "cslib")
+                for mode in ("original", "identity", "substitution")
+                for unit in ("misses", "exclusive_steps")
+            })
+            populations.append(totals)
+        self.assertEqual(*populations)
+
     def assert_arena_runs(self, experiment, *, arms="AB", direct=False,
                           replay_cases=("std", "cslib", "mathlib")):
         def read(group):
@@ -149,12 +189,14 @@ class Published(unittest.TestCase):
         exports = read("exports")
         self.assertEqual(len(exports), len(cases))
         self.assertEqual({r["name"] for r in exports}, refs.keys())
-        if experiment == "universes":
+        by_name = {r["name"]: r for r in exports}
+        if experiment == "lambda":
+            self.assert_lambda_diagnostics(read, by_name, replay_cases)
+        elif experiment == "universes":
             self.assertTrue(all(r["managed_A"] == r["managed_B"] for r in exports))
         else:
             # Independently instrumented graph attempts have to reproduce
             # the production accounting for that exact input and build.
-            by_name = {r["name"]: r for r in exports}
             replays = read("replays")
             # In the three-build comparison only the quotient change
             # (A to B) had worker instrumentation.
@@ -186,19 +228,50 @@ class Published(unittest.TestCase):
             self.assertCountEqual([(r["name"], r["arm"], r["block"]) for r in controls],
                                   [(r["name"], arm, block) for r in stress
                                    for arm in "abcd" for block in ("1", "2")])
+        if experiment == "lambda":
+            confirmation = read("reader-direct")
+            self.assertEqual([r["arm"] + r["pair"] for r in confirmation],
+                             ["B1", "A1", "A2", "B2", "A3", "B3", "B4", "A4"])
+            self.assertEqual(len({r["run_id"] for r in runs + confirmation}), len(runs) + 8)
+            for row in confirmation:
+                self.assertEqual(row["binary_sha256"], images[row["arm"]])
+                self.assertEqual(int(row["matched"]), len(cases))
+                self.assertGreater(float(row["verification_s"]), 0)
+        if experiment == "proof-majors":
+            rebuilds = read("rebuilds")
+            self.assertEqual([row["rebuild"] for row in rebuilds], ["1", "2"])
+            self.assertEqual({row["state_sha256"] for row in rebuilds},
+                             {row["build_inputs_sha256"] for row in runs if row["arm"] == "B"})
+            self.assertEqual({row["binary_sha256"] for row in rebuilds}, {images["B"]})
+            self.assertEqual(rebuilds[0]["text_sha256"], rebuilds[1]["text_sha256"])
+        if experiment in ("quotient-sequences", "proof-majors"):
             traces = read("phases")
-            self.assertCountEqual([r["arm"] for r in traces], ["A", "C"])
+            expected = ["A", "C"] if experiment == "quotient-sequences" else ["B"]
+            self.assertCountEqual([r["arm"] for r in traces], expected)
             for row in traces:
                 self.assertEqual(row["binary_sha256"], images[row["arm"]])
                 self.assertEqual(int(row["matched"]), len(cases))
                 self.assertLess(float(row["team_start_s"]), float(row["team_end_s"]))
                 self.assertLessEqual(float(row["team_end_s"]), float(row["elapsed_s"]))
+                if experiment == "proof-majors":
+                    worker_count = int(row["workers"])
+                    cpu = sum(float(row[f"worker_{i}_cpu_s"]) for i in range(worker_count))
+                    self.assertAlmostEqual(cpu, float(row["team_cpu_s"]), places=5)
+                    for i in range(worker_count):
+                        self.assertGreaterEqual(float(row[f"worker_{i}_ready_s"]), 0)
+                    for i in range(4):
+                        self.assertLessEqual(float(row[f"core_{i}_suite_cpu_s"]), 2 * float(row["elapsed_s"]))
                 for event in ("instruction", "cycle"):
                     total = int(row[f"worker_{event}_samples"])
                     self.assertLessEqual(int(row[f"eval_new_{event}_samples"]), total)
         for row in runs:
             column = row["arm"] + row["pair"]
             self.assertGreaterEqual(float(row["min_coverage_pct"]), 95)
+            if experiment in ("lambda", "proof-majors"):
+                self.assertIn(row["other_last"], refs)
+                self.assertNotEqual(row["other_last"], "mathlib")
+                gap = float(row["mathlib_end_s"]) - float(row["other_last_s"])
+                self.assertAlmostEqual(float(row["mathlib_alone_s"]), max(0, gap), delta=2e-6)
             self.assertEqual(sum(int(r[column]) for r in exports), int(row["user_ins"]))
             self.assertEqual(sum(int(r[column]) for r in stress), int(row["perf_user_ins"]))
             for name in ("mathlib", "cslib"):
@@ -206,6 +279,7 @@ class Published(unittest.TestCase):
                 self.assertEqual(row[name + "_user_ins"], local[column])
                 self.assertEqual(row[name + "_managed_bytes"], local["managed_" + row["arm"]])
                 self.assertEqual(row[name + "_work"], local["work_" + row["arm"]])
+        return images
 
 
 if __name__ == "__main__":

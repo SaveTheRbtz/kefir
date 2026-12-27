@@ -580,9 +580,14 @@ def main():
     fresh, base, rev = load_pairs(BENCH / "evidence/zen3-refresh.csv", "83add0d", "f052539")
     # Verify repository and case identities, including prebuilt export hashes.
     coverage(fresh, base, rev)
+    formal, previous, current_formal = load_pairs(BENCH / "evidence/zen3-formal.csv", rev, "1b9a59a")
+    check(formal.keys() == {FORMAL} and formal[FORMAL].keys() == inventory()[FORMAL].keys(),
+          "incomplete formal-math comparison")
+    coverage(formal, previous, current_formal)
     fermat = json.loads((BENCH / "evidence/zen3-fermat.json").read_bytes())
     short = json.loads((BENCH / "evidence/zen3-short-grh.json").read_bytes())
     projects = project_rows((groups_by_repo, after), (recent, latest), (fresh, rev),
+                            (formal, current_formal),
                             project_snapshot(fermat, FERMAT), project_snapshot(short, SHORT_GRH))
     updated = update(current, overview([published, *rows[1:len(TASKS)], *projects], published.revision))
     published.label = "Arena (514, auto)"

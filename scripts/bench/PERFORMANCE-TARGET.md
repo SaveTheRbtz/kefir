@@ -1,25 +1,156 @@
 # What would get Intel Arena under ten seconds?
 
-The [514 fresh checks](README.md#current-arena-suite) on `1fde5c9` took
-64.11 ± 1.62 seconds without perf or RSS sampling. They used 456.76 ± 9.37
-CPU-seconds, with 0.21 ± 0.25 other CPUs busy on average. At that processing
-rate, even full use of eight logical CPUs would take 57.09 ± 1.17 seconds.
-The target allows just 80 CPU-seconds. Removing evaluator work is still
-the priority.
+The [514 fresh checks](README.md#current-arena-suite) on `582b6e2` took
+**60.52 ± 0.75 seconds** without perf or RSS sampling. They consumed
+433.01 ± 1.62 CPU-seconds, with 0.14 ± 0.09 other CPUs busy on average.
+At that processing rate, full use of eight logical CPUs would still
+take 54.13 ± 0.20 seconds. Ten seconds allows just 80 CPU-seconds.
 
-Mathlib finished last in all [four sampled runs of this build](evidence/arena-514-quotient-sequences-runs.csv)
-(arm C). It ran alone for the final **20.36 ± 1.05 seconds**. On average
-we first saw its worker team after 34.15 ± 0.72 seconds, when the process
-had already spent 27.86 ± 0.72 CPU-seconds. Even instantaneous proof
-workers would leave the reader and the checks before dispatch over budget.
+Mathlib finished last in all [four sampled runs](evidence/arena-514-proof-majors-runs.csv)
+of that build (arm B). It was the sole remaining export for the final
+**18.95 ± 1.68 seconds**. We first observed its workers after
+32.48 ± 1.52 seconds. By then Mathlib had already spent 27.77 ± 1.19
+CPU-seconds. Even instantaneous proof workers would leave the reader
+and checks before dispatch over budget.
 
-[Separate Proofiler traces](evidence/arena-514-quotient-sequences-phases.csv)
-recorded 7,374 of 25,414 Mathlib worker instruction samples in `eval_new`
-on `64b79cb` and 7,162 of 24,430 on `1fde5c9`. Both put about 29% of
-worker samples there. In the latter trace, the eight workers used
-191.41 CPU-seconds between 34.13 and 64.68 seconds. The next experiment
-should count repeated evaluations at this call site. These are individual
-traces. The bounds in the CSV account for unobserved thread exits.
+In a [separate Proofiler trace](evidence/arena-514-proof-majors-phases.csv),
+Mathlib's eight workers ran for 21.19–24.91 CPU-seconds each and spent
+13.70 CPU-seconds in total ready to run. Across the suite the four
+physical cores supplied 107.16–115.22 CPU-seconds each, summing both
+hardware threads. Before Mathlib launched its team, a shortage of
+runnable checker threads accounted for 25.39–25.43 CPU-seconds of
+unused capacity. This range bounds uncertain thread exits in one trace.
+
+The evaluator's `eval_new` still accounted for 7,128 of 23,677
+Mathlib worker instruction samples (30.1%). A useful next test is to
+recognize equivalent open expressions while reading them, then check
+the actual captures only on a candidate hit. Measure the added reader
+work through worker launch as well as the saved evaluations.
+
+## Which repeated checks can we remove?
+
+A worker sometimes starts checking a theorem in the value graph, then
+checks it again in the ordinary evaluator. To find out why, we counted
+completed graph checks, retries and subsequent repairs separately. The
+[diagnostic runs](evidence/arena-514-proof-majors-replays.csv) reproduced
+the optimized builds' charged work and peak managed capacity on each input.
+
+| Export | Worker checks | Repeated before | Repeated after | Repairs before and after |
+| --- | ---: | ---: | ---: | ---: |
+| Std | 104,999 | 1,560 | 985 | 0 |
+| CSLib | 426,069 | 2,490 | 1,744 | 16 |
+| Mathlib | 731,961 | 4,743 | 3,251 | 17 |
+
+Two cases in export format 3.2.0 explain the change. A recursor can receive a field
+projected by a previous recursor. When that field already has a type,
+the [graph](../../src/check/environment/kernel/dag/reduce.rs) can check
+its family and permissions directly. For a proof of `P = Q`, a failed
+index comparison still forbids the K reduction. Leaving the application
+in place lets conversion reduce the other side. Both tests include an
+invalid proof that would pass if we ignored the missing premise.
+
+We also found a smaller opportunity in [lambda checking](../../src/check/environment/kernel/dag/typing.rs).
+A second check against the very same expected type can reuse the first
+judgment. On [one Mathlib run](evidence/arena-514-lambda-reuse.csv),
+802,605 such checks covered 437,211 distinct lambdas within their graphs.
+Only 47,519 of those lambdas later needed their intrinsic function type.
+A different expectation or a request for the intrinsic type still
+requires constructing it. Reusing the unused program word keeps the
+graph row size unchanged.
+
+### Are application cache misses mostly evictions?
+
+Two independently instrumented runs classified the same 47,490,920
+successful CSLib application misses. The [first](evidence/arena-514-lambda-misses.csv)
+compared each result with the last completed miss at the same source,
+capture and universe key. Only 2,048,737 returned that same value.
+Another 16,864,962 returned an existing value with neither an earlier
+entry for the key nor a recorded result for that source and value.
+
+The [second](evidence/arena-514-lambda-origin.csv) started with the
+result and looked up the last application that returned it. In 7,656,006
+cases, the syntax slot changed but the universe instance, expression
+shape and captured values matched. We compared variable ranks within
+the capture masks and limited the structural comparison to 64 visits.
+These are two classifications of the same events. Each worker dropped
+the history with its graph. The rows separate original syntax, the
+identity universe instance and substitutions. Exclusive steps exclude
+nested misses and measure the checker's work charges.
+
+The opportunity depends on how cheaply we recognize a match. Probing a
+second table on original application misses for uniformly shifted
+bindings **added 4.788 ± 0.002%** to CSLib instructions. That rules out
+that lookup strategy on these inputs. A cheaper source representation
+could still capture the reuse.
+
+<details>
+<summary>Screening experiments and controls</summary>
+
+[Native O2 trials](evidence/arena-514-lambda-pilots.csv) used two blocks
+in reverse orders per input, each against `5800` (the `1fde5c9` sources).
+These small samples guide the release tests. Intervals are 95% paired
+Student intervals on percentage changes in user instructions.
+
+| Trial | Change | Input | Change in instructions |
+| --- | --- | --- | ---: |
+| 5816 | Leave stuck K applications available to conversion | CSLib | −1.0025 ± 0.0003% |
+| 5823 | Use a projection with an established type | CSLib | −1.476 ± 0.002% |
+| 5824 | Both recursor changes | CSLib | −2.3849 ± 0.0004% |
+| 5805 | Borrow arguments directly during substitution | Mathlib | −0.213 ± 0.004% |
+| 5805 | Same | CSLib | −0.298 ± 0.001% |
+| 5805 | Same | Std | +0.141 ± 0.003% |
+| 5821 | Probe for a uniform binder shift | Std | +3.6900 ± 0.0004% |
+
+The other trial IDs identify the reader union (5902), starting a batch
+at a lambda (5904), exact lambda checks (6004), projections without the
+cached-type guard (5817), compiling Pi, lambda or both (5802–5804),
+comparing captures before opening a binder (5808), borrowing beta
+arguments (5811), delaying proof classification (5813) and comparing
+before interning a delta expansion (5819). Only the guarded projection
+and stuck K cases, the reader union and exact lambda checks advanced
+to the full release comparison.
+
+</details>
+
+### What changed on all 514 exports?
+
+The [first comparison](evidence/arena-514-lambda-runs.csv) used four
+blocks in order ABC, CBA, CBA, ABC. A was `1fde5c9`, B was `e594404`
+(combine binding masks and flags in one union) and C was `4c8960a`
+(reuse a verified lambda check). Its [per-export data](evidence/arena-514-lambda-exports.csv)
+show identical work and managed capacity across A and B. The
+[second comparison](evidence/arena-514-proof-majors-runs.csv) paired
+that same C binary with `582b6e2` (the two recursor changes) in order
+AB, BA, BA, AB. Each row below is a within-block difference.
+
+| Change | User instructions (billions) | Elapsed (s) | Peak RSS (GiB) |
+| --- | ---: | ---: | ---: |
+| Reader | −0.640 ± 0.003 | +1.93 ± 1.21 | −0.165 ± 0.301 |
+| Lambda checks | −1.681 ± 0.002 | −1.43 ± 2.97 | +0.407 ± 0.454 |
+| Reader and lambda checks together | −2.322 ± 0.002 | +0.50 ± 2.72 | +0.242 ± 0.728 |
+| Proof recursors | −21.291 ± 0.006 | −2.01 ± 2.53 | −0.175 ± 0.620 |
+
+The reader alone took longer in the sampled runs despite a change of
+−1.66 ± 5.78 billion user cycles. In [four additional direct pairs](evidence/arena-514-lambda-reader-direct.csv)
+(BA, AB, AB, BA), automatic workers on the same binaries took
+63.65 ± 1.62 and 63.39 ± 1.52 seconds. The paired change was
+−0.26 ± 2.71 seconds. The direct trial leaves the time effect unresolved.
+
+The [recursor comparison](evidence/arena-514-proof-majors-exports.csv)
+saved 10.419 ± 0.006 billion instructions in Mathlib, 5.1737 ± 0.0002
+in Std, 3.7819 ± 0.0004 in CSLib and 1.9168 ± 0.0001 in Init. Peak
+managed capacity fell by 150, 337, 127 and 132 MiB respectively in
+every pair. Across all 54 stress tests, instructions increased by
+0.14 ± 0.05 million, mostly in the two `ite-taken-branch` cases.
+Mathlib's time as the only remaining export fell by 1.85 ± 1.01 s.
+
+Each release used native O3, synthetic PGO, fat LTO, mimalloc and both
+graph features. [Retraining and rebuilding](evidence/arena-514-proof-majors-rebuilds.csv)
+the final binary from scratch reproduced its SHA-256. Every exit and
+report matched under the [accounting policy](README.md#current-arena-suite).
+The intervals measure repeat runs of fixed binaries on a shared host
+(95% Student). These tests establish instruction savings. The elapsed
+interval for the recursor changes includes zero.
 
 ## When does a cache miss still save work?
 
