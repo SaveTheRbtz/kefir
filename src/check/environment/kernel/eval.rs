@@ -1406,6 +1406,7 @@ mod tests {
                 epoch: 1,
                 natop: 1,
                 natpred: 1,
+                nonproof: u16::MAX,
                 body: Body::Plain {
                     value: None,
                     delta: Some((2, ci + 1)),

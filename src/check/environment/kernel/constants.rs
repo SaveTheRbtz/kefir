@@ -376,6 +376,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             epoch: self.constant_epoch,
             natop: 0,
             natpred: 0,
+            nonproof: u16::MAX,
             body: Body::Plain {
                 value: sig.value,
                 delta,

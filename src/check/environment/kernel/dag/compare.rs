@@ -153,7 +153,8 @@ impl<'w> Dag<'_, '_, 'w, '_> {
                 if !matches!(
                     self.node(a),
                     Node::Sort(_) | Node::Lit(_) | Node::Small(..) | Node::Pi(..) | Node::Fun(..)
-                ) {
+                ) && (self.info(a).known() != NONE || !self.nonproof_prefix(a)?)
+                {
                     let ty = self.known(a)?;
                     if self.conv_prop(ty)? {
                         let other = self.known(b)?;
@@ -211,6 +212,105 @@ impl<'w> Dag<'_, '_, 'w, '_> {
             }
             _ => self.conv_structure(a, b),
         }
+    }
+
+    // Inspect each visible signature only at an uncached proof query.
+    #[inline]
+    fn nonproof_prefix(&mut self, t: Id) -> R<bool> {
+        let (head, args) = self.parts(t);
+        let Node::Const(ci, _) = self.node(head) else {
+            return Ok(false);
+        };
+        let view = self.k.const_view(ci)?;
+        let mut limit = view.nonproof;
+        if limit == u16::MAX {
+            let ty = view.ty;
+            limit = self.nonproof_result(ty)?;
+            self.k.consts[ci as usize].nonproof = limit;
+        }
+        Ok(args.len < u32::from(limit))
+    }
+
+    // Count the literal Pis in a visible declaration. If its result
+    // lives above Prop under every universe assignment, so does each
+    // partial application. imax(u,v) is positive whenever v is.
+    #[inline(never)]
+    fn nonproof_result(&mut self, ty: Option<ExprId>) -> R<u16> {
+        let Some(signature) = ty else { return Ok(0) };
+        let mut limit = 1u16;
+        let mut result = signature;
+        while let Some((_, rest)) = self.source_pi(result)? {
+            limit += 1;
+            if limit == u16::MAX {
+                return Ok(0);
+            }
+            result = rest;
+        }
+        let mut args = 0u32;
+        let mut row = self.k.exprs.get(result, self.k.b)?;
+        while let Some((f, _)) = row.application_operands(self.k.b) {
+            self.k.step()?;
+            row = self.k.exprs.get(f, self.k.b)?;
+            args += 1;
+        }
+        let mut family = match row.kind(self.k.exprs, self.k.levels, self.k.b)? {
+            // Sort u itself has type Sort (u+1), even at u = 0.
+            ExprKind::Sort(_) if args == 0 => return Ok(limit),
+            ExprKind::Constant(name, _) => {
+                let Some(sig) = self.k.env.lookup_visible(
+                    name,
+                    self.k.before,
+                    self.k.formation,
+                    self.k.names,
+                    self.k.b,
+                )?
+                else {
+                    return Ok(0);
+                };
+                let TypeSource::Original(ty) = sig.ty else {
+                    return Ok(0);
+                };
+                ty
+            }
+            // The result family can itself be an argument. Locate its
+            // domain by de Bruijn index, counting from the final binder.
+            ExprKind::Bound(i) if i < u32::from(limit) - 1 => {
+                let mut cursor = signature;
+                for _ in 0..u32::from(limit) - 2 - i {
+                    let Some((_, next)) = self.source_pi(cursor)? else {
+                        return Ok(0);
+                    };
+                    cursor = next;
+                }
+                let Some((param, _)) = self.source_pi(cursor)? else {
+                    return Ok(0);
+                };
+                param
+            }
+            _ => return Ok(0),
+        };
+        for _ in 0..args {
+            let Some((_, rest)) = self.source_pi(family)? else {
+                return Ok(0);
+            };
+            family = rest;
+        }
+        let sort = self.k.exprs.get(family, self.k.b)?;
+        if let ExprKind::Sort(level) = sort.kind(self.k.exprs, self.k.levels, self.k.b)?
+            && self.k.levels.get(level, self.k.b)?.positive()
+                == crate::syntax::levels::LevelPositive::Proven
+        {
+            return Ok(limit);
+        }
+        Ok(0)
+    }
+    fn source_pi(&mut self, e: ExprId) -> R<Option<(ExprId, ExprId)>> {
+        self.k.step()?;
+        Ok(self
+            .k
+            .exprs
+            .get(e, self.k.b)?
+            .pi_operands(self.k.exprs, self.k.b)?)
     }
 
     #[inline]
@@ -689,4 +789,77 @@ fn dependent_congruence_transports_only_equal_prefixes() {
     let bytes = d.reserved;
     drop(d);
     k.b.release(bytes).unwrap();
+}
+
+#[cfg(test)]
+#[test]
+fn data_results_require_universal_positivity() {
+    use crate::syntax::expressions::{BinderInfo::Default as Explicit, ExprKind::*};
+    use crate::syntax::names::Component;
+    let mut b = Budget::new();
+    let mut names = Names::new(&mut b).unwrap();
+    let n = NameId::ANONYMOUS;
+    let [u, f, g] =
+        ["u", "F", "G"].map(|name| names.append(n, Component::String(name), &mut b).unwrap());
+    let mut levels = Levels::new(&mut b).unwrap();
+    let l = levels.append(LevelKind::Param(u), &names, &mut b).unwrap();
+    levels.observe_decoded_param(u, l, &names, &mut b).unwrap();
+    let high = levels.append(LevelKind::Succ(l), &names, &mut b).unwrap();
+    let mut exprs = Expressions::default();
+    let mut push = |kind| exprs.append(kind, &levels, &names, &mut b).unwrap();
+    let p = push(Sort(LevelId::ZERO));
+    let low = push(Sort(l));
+    let upper = push(Sort(high));
+    let x = push(Bound(0));
+    let h = push(Bound(1));
+    let hx = push(App(h, x));
+    let us = [l];
+    let named = [f, g].map(|sym| push(Constant(sym, &us)));
+    let result = named.map(|family| {
+        let fx = push(App(family, x));
+        push(Pi(n, p, fx, Explicit))
+    });
+    let families = [low, upper].map(|sort| push(Pi(n, p, sort, Explicit)));
+    let bound = families.map(|family| {
+        let applied = push(Pi(n, p, hx, Explicit));
+        push(Pi(n, family, applied, Explicit))
+    });
+    let mut env = Environment::default();
+    for (name, ty) in [(f, families[0]), (g, families[1])] {
+        env.publish_validated(
+            &Request {
+                kind: Kind::Axiom,
+                name,
+                parameters: &[u],
+                ty,
+                value: None,
+                all: &[],
+                safety: Safety::Safe,
+                hint: None,
+            },
+            &names,
+            &mut b,
+        )
+        .unwrap();
+    }
+    let scope = super::super::Scope {
+        formation: None,
+        parameters: &[u],
+        before: env.len(),
+        mode: Mode::Safe,
+        expression_end: exprs.len(),
+        level_end: levels.len(),
+    };
+    let mut lane = Lane::default();
+    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+    k.init().unwrap();
+    let mut d = Dag::new(&mut k);
+    // F.{0} x can be Prop. G.{u} x lives strictly above Prop for any u.
+    assert_eq!(d.nonproof_result(Some(result[0])).unwrap(), 0);
+    assert_eq!(d.nonproof_result(Some(result[1])).unwrap(), 2);
+    assert_eq!(d.nonproof_result(Some(bound[0])).unwrap(), 0);
+    assert_eq!(d.nonproof_result(Some(bound[1])).unwrap(), 3);
+    assert_eq!(d.nonproof_result(Some(low)).unwrap(), 1);
+    assert_eq!(d.nonproof_result(None).unwrap(), 0);
+    assert!(d.finish(Ok(()), 0).unwrap());
 }

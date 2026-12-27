@@ -517,6 +517,7 @@ fn conversion_requires_a_current_view_and_known_natural_behavior() {
         epoch: 1,
         natop: 0,
         natpred: 0,
+        nonproof: u16::MAX,
         body: Body::Plain {
             value: None,
             delta: Some((1, 2)),

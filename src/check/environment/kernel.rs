@@ -838,6 +838,9 @@ struct CInfo {
     epoch: u32,
     natop: u8,
     natpred: u8,
+    // Largest number of supplied arguments guaranteed to leave a nonproof,
+    // plus one. Zero means no fact and u16::MAX has not been inspected.
+    nonproof: u16,
     body: Body,
 }
 
