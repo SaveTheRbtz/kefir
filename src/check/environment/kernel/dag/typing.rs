@@ -181,6 +181,12 @@ impl Dag<'_, '_, '_, '_> {
     #[inline(never)]
     fn derive_uncached<const VERIFY: bool>(&mut self, t: Id, expected: Id, prior: Id) -> R<Id> {
         if prior == CHECKED_LAMBDA {
+            // This checked lambda has no intrinsic type yet. A second
+            // check against its exact expectation needs no synthetic Pi.
+            // Neither known() nor infer() may consume this receipt.
+            if VERIFY && expected != NONE && self.info(t).whnf == (TYPED_BIT | expected) {
+                return Ok(CHECKED_LAMBDA);
+            }
             let ty = self.checked_lambda_type(t)?;
             if VERIFY && expected != NONE && ty != expected {
                 self.require_type_equal(ty, expected)?;
@@ -263,6 +269,11 @@ impl Dag<'_, '_, '_, '_> {
                         // A comparison can be the last use. Preserve
                         // any previously established intrinsic identity.
                         return if self.info(t).inferred == NONE {
+                            // Lambda rows cannot hold programs. Normalization
+                            // can overwrite this optional receipt at any time.
+                            if self.info(t).whnf == NONE {
+                                self.info_mut(t).whnf = TYPED_BIT | expected;
+                            }
                             Ok(CHECKED_LAMBDA)
                         } else {
                             self.mk(Node::Fun(domain, scope))
@@ -708,6 +719,12 @@ fn original_judgments_require_every_operand_even_with_cached_results() {
     assert_eq!(d.info(identity).known(), NONE);
     assert!(d.finish(Ok(()), 0).unwrap());
     d.resume().unwrap();
+    // Rechecking this exact judgment must not build the synthetic Pi
+    // or expose the expectation as an intrinsic type or normal form.
+    d.check(identity, plain).unwrap();
+    assert_eq!(d.info(identity).inferred, CHECKED_LAMBDA);
+    assert_eq!(d.info(identity).known(), NONE);
+    assert_eq!(d.info(identity).normal(), NONE);
     assert!(matches!(
         d.check(identity, different),
         Err(KErr::Unsupported)
@@ -727,6 +744,9 @@ fn original_judgments_require_every_operand_even_with_cached_results() {
     let constant = d.eval(const_prop, 0, NONE).unwrap();
     d.check(constant, expected).unwrap();
     assert_eq!(d.info(constant).inferred, CHECKED_LAMBDA);
+    // Overwriting an optional receipt with a real WHNF cannot grant
+    // the expected type to a later inference.
+    assert_eq!(d.whnf(constant).unwrap(), constant);
     d.k.depth = MAX_DEPTH;
     let forced = d.infer(constant).unwrap();
     assert_eq!(d.k.depth, MAX_DEPTH);

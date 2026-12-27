@@ -70,7 +70,8 @@ enum Node {
 struct Info {
     inferred: Id,
     reduction: Id,
-    // Read through normal(). The high bit is private to program.
+    // Read through normal(). The high bit marks a Pi/constant program
+    // or, on a checked lambda only, its previous exact expectation.
     whnf: u32,
 }
 
@@ -80,7 +81,7 @@ const TYPED_BIT: u32 = 1 << 31;
 const CHECKED_LAMBDA: Id = TYPED_BIT - 1;
 impl Info {
     // A definition or Pi can carry a substitution program until it has a WHNF.
-    // No program offset can be read as a term or an equation.
+    // No program offset or lambda expectation can be read as a WHNF.
     #[inline(always)]
     fn normal(self) -> Id {
         if self.whnf < TYPED_BIT {
