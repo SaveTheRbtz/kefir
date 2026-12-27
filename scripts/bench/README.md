@@ -2,8 +2,8 @@
 
 `arena.py` starts a new checker process for every export. Give it the original
 exports arranged as `<test name>.ndjson`, including subdirectories such as
-`perf/`. It checks each exit status and JSON
-report against the published Kefir result. Build and specification digests
+`perf/`. It checks each exit status and JSON report against the published
+Kefir result. Build and specification digests
 identify the source snapshot and are excluded from comparison. An optional
 accounting mode records each change in charged work or peak managed capacity.
 
@@ -21,25 +21,28 @@ competition permits either verdict.
 ### Intel Linux
 
 On an i5-10210U with eight logical CPUs, [`5d6894e`](https://github.com/SaveTheRbtz/kefir/commit/5d6894e39bce59670d852ffaab47f2282c64ff7a)
-matched all **514/514** results in each of eight runs. Both measurements use
-the same optimized release and fresh checker processes.
+matched **514/514** results in every run. All three series used the same
+optimized binary and fresh checker processes.
 
 | Four runs each | Elapsed (s) | User instructions (billions) | Peak RSS (GiB) | Median RSS (GiB) |
 | --- | ---: | ---: | ---: | ---: |
-| Direct | **72.86 ± 1.55** | — | 5.24 ± 0.17 | 3.14 ± 0.03 |
-| With perf | 74.67 ± 3.31 | 893.8637 ± 0.0022 | 5.19 ± 0.25 | 3.13 ± 0.06 |
+| Direct | **72.91 ± 2.85** | — | — | — |
+| RSS sampling | 72.86 ± 1.55 | — | 5.24 ± 0.17 | 3.14 ± 0.03 |
+| perf and RSS sampling | 74.67 ± 3.31 | 893.8637 ± 0.0022 | 5.19 ± 0.25 | 3.13 ± 0.06 |
 
-[Whole runs](evidence/arena-514-intel-runs.csv) · [Per-export instructions and charges](evidence/arena-514-intel-exports.csv)
+[Direct runs](evidence/arena-514-intel-direct.csv) · [Sampled runs](evidence/arena-514-intel-runs.csv) · [Per-export instructions and charges](evidence/arena-514-intel-exports.csv)
 
 Intervals are two-sided 95% Student intervals across repeated runs of one
-binary on a shared host. The direct runs used 497.59 ± 3.29 CPU-seconds.
-RSS sums concurrent checker processes every 100 ms. Peak and median
-summarize that sampled series per run. The longest gap was 109 ms in
-direct runs and 986 ms with perf. Short peaks can be missed.
+binary on a shared host. The direct runs used automatic workers, with
+498.63 ± 11.06 CPU-seconds per run and 0.28 ± 0.12 other busy CPUs.
+The sampled runs set eight workers per checker. RSS sums concurrent
+checker processes every 100 ms. Peak and median summarize that series
+per run. The longest gap was 109 ms without perf and 986 ms with perf.
+Short peaks can be missed.
 Mathlib accounted for 441.4617 ± 0.0014
 billion user instructions. The Linux and Windows counters have different
 scopes. Work and managed capacity differed from upstream on every input,
-but were identical across the eight runs for each input.
+but were identical across all twelve runs for each input.
 
 ### Zen 3 Windows
 
@@ -65,11 +68,16 @@ load between series. [Median RAM and details](#zen-3-comparison)
 To reproduce the suite, check out [Lean Kernel Arena at
 `a159e694`](https://github.com/leanprover/lean-kernel-arena/tree/a159e694f30351fd951c10bf65782698e3edbd1c)
 next to Kefir. Follow its prerequisites and run `uv run lka.py build-test --cache`
-there. From the Kefir checkout, run
+there. The commands below use `target/arena-514/exports` for the resulting
+NDJSON tree. From the Kefir checkout, run
 
 ```sh
+mkdir -p target/arena-514
+if [ ! -e target/arena-514/exports ]; then
+  ln -s "$PWD/../lean-kernel-arena/_build/tests" target/arena-514/exports
+fi
 python3 scripts/bench/arena.py --checker target/pgo/kefir \
-  --exports ../lean-kernel-arena/_build/tests \
+  --exports target/arena-514/exports \
   --allow-accounting-changes --foreground-jobs 3 --proof-threads 8 \
   --events instructions:u,cycles:u --output target/arena-514.json
 ```
@@ -85,9 +93,7 @@ per export. Omit `--proof-threads 8` to let Kefir use all available CPUs.
 The pinned results are the default. To check another copy of this publication,
 pass `--arena-514 --results PATH`. The runner checks all reference hashes
 and reports before selecting cases, even when you pass `--case`.
-Use `--events ''` for a separate wall-time run without perf. Keep the old
-278-case suite for comparisons across the format change. Only six exports
-have identical names and hashes in both suites. Mathlib and CSLib changed.
+Use `--events ''` for a separate wall-time run without perf.
 
 The accounting switch permits the published profile 21 and this branch's
 profile 21 to differ in how they identify execution policy. For the earlier
@@ -95,6 +101,37 @@ reference it permits the pinned transition from revision 17 to 18 or 21.
 Revision 18 charges expression storage growth by chunk. Revision 21 also
 raises expression and local-context depth to 98,304 and refines the cost of
 wide arithmetic. Every accepted profile keeps the 16 GiB storage limit.
+
+<details>
+<summary>How did the format upgrade affect the older 278 exports?</summary>
+
+Only six exports have identical names and hashes in both suites.
+Mathlib and CSLib changed. These [separate Intel runs](evidence/arena-278-format-transition.csv)
+all use the same historical bytes at `0dd08822` with automatic workers.
+
+| Revision | Change | Runs | Mathlib instructions (billions) | Suite instructions (billions) | Peak RSS (GiB) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `791dd14` | Before the upgrade | 4 | 398.4529 ± 0.0014 | 814.2663 ± 0.0026 | 5.59 ± 0.30 |
+| `c49d86c` | Deeper terms and revised arithmetic charges | 3 | 400.0827 ± 0.0018 | 817.5256 ± 0.0032 | 5.67 ± 0.62 |
+| `4773dac` | Scoped universe handling and wide shifts | 3 | 400.0763 ± 0.0011 | 817.5045 ± 0.0012 | 5.56 ± 0.33 |
+| `5d6894e` | 3.2 rules and proof repair | 3 | 401.0760 ± 0.0030 | 819.7999 ± 0.0031 | 5.54 ± 0.34 |
+
+The upgrade cost 5.534 ± 0.005 billion user instructions (0.68%).
+The difference uses independent standard errors with two degrees of
+freedom. Intervals describe repeated execution of these binaries. Outside
+CPU service ranged from 27 to 639 seconds across group means, so the
+elapsed times do not establish a speedup.
+
+The new checker agreed with 277 historical outcomes. On `corner-cases/eta-ctor`,
+Arena allowed either verdict. The historical checker rejected declaration
+six. Both the branch and [current upstream](https://github.com/dmitrykorolev/kefir/tree/b1c5c6f914f63ece694f7fd2178b4175ad4130a6)
+accepted all six declarations with no axioms on the original 9,234 bytes
+and rejected `bugs/eta-ctor-alias`. For these three runs only, we checked
+that one case against the upstream acceptance report. The standard runner
+still requires exact agreement with its supplied reference. The new suite
+includes [positive and negative constructor eta tests](https://github.com/leanprover/lean-kernel-arena/blob/a159e694f30351fd951c10bf65782698e3edbd1c/renovation/Renovation.lean#L812-L848).
+
+</details>
 
 For choosing experiments, interpreting profiles and deciding whether a change
 improves a fresh full check, see the [performance engineering guide](PERFORMANCE.md).
@@ -112,7 +149,7 @@ application can skip a temporary buffer and when its result will be reused.
 
 ```sh
 python3 scripts/bench/arena.py --checker target/pgo/kefir \
-  --exports target/arena-corpus/exports --results target/arena-corpus/results.json \
+  --exports target/arena-514/exports --results scripts/bench/evidence/arena-514.json \
   --allow-accounting-changes --jobs 4 \
   --events instructions:u,l2_lines_in.all:u,l2_lines_out.non_silent:u \
   --output target/arena.json
@@ -180,7 +217,7 @@ both clocks for Mathlib and for the full suite. The historical series uses
 
 ```sh
 python3 scripts/bench/arena.py --checker target/pgo/kefir \
-  --exports target/arena-corpus/exports --results target/arena-corpus/results.json \
+  --exports target/arena-514/exports --results scripts/bench/evidence/arena-514.json \
   --allow-accounting-changes --events instructions,instructions:u,task-clock \
   --output target/arena-clocks.json
 python3 scripts/bench/variation.py --run target/arena-clocks.json --clocks
@@ -312,10 +349,15 @@ Keep the host load in the report even when the machine seems quiet.
 
 ```sh
 python3 scripts/bench/arena.py --checker target/pgo/kefir \
-  --exports target/arena-corpus/exports --results target/arena-corpus/results.json \
-  --allow-accounting-changes --foreground-jobs 3 --output target/direct.json
+  --exports target/arena-514/exports --results scripts/bench/evidence/arena-514.json \
+  --allow-accounting-changes --foreground-jobs 3 --events '' --output target/direct.json
 python3 scripts/bench/variation.py --run target/direct.json
 ```
+
+The default comparison covers the full 514-export publication. The report
+verifies the exit code and outcome for each case before combining builds.
+Historical 278-case batches remain readable. Keep each publication in a
+separate report.
 
 For [periodic acceptance](PERFORMANCE.md#what-evidence-supports-a-speedup),
 use two source directories on Linux. The example below uses four independent
@@ -345,7 +387,7 @@ for n in 1 2 3 4; do
     --output "$out/build$n" $build_order
   for load in $conditions; do
     python3 "$runner" measure --builds "$out/build$n" --population "$load" \
-      --exports target/arena-corpus/exports --results target/arena-corpus/results.json \
+      --exports target/arena-514/exports --results scripts/bench/evidence/arena-514.json \
       --pairs 1 --foreground-jobs 3 --max-other-cpus 0.2 $run_order \
       --output "$out/$load$n.json"
   done
@@ -399,7 +441,7 @@ their order to balance warm-up and roughly linear host drift.
 
 ```sh
 python3 scripts/bench/arena.py --baseline target/before/kefir --checker target/after/kefir \
-  --exports target/arena-corpus/exports --results target/arena-corpus/results.json \
+  --exports target/arena-514/exports --results scripts/bench/evidence/arena-514.json \
   --case init --pairs 4 --proof-threads 8 --single-pass --allow-accounting-changes \
   --events instructions:u,l2_lines_in.all:u --output target/paired-init.json
 ```
@@ -893,7 +935,7 @@ Collect the four Intel top-down categories together during a fresh check.
 Repeat the command on the same executable and export to estimate variation.
 
 ```sh
-IN=target/arena-corpus/exports/mathlib.ndjson perf stat --metric-no-group \
+IN=target/arena-514/exports/mathlib.ndjson perf stat --metric-no-group \
   --metric-no-threshold -M tma_frontend_bound,tma_bad_speculation,tma_retiring,tma_backend_bound \
   -- target/pgo/kefir --single-pass --proof-threads=8 --axiom-policy=allow-all-declared-axioms
 ```
@@ -947,8 +989,8 @@ Keep the page beside its recording directories. The links use the time range of 
 
 ```sh
 python3 -B scripts/bench/timeline.py record target/proof-before \
-  --checker target/pgo/kefir --exports target/arena-corpus/exports \
-  --results target/arena-corpus/results.json --allow-accounting-changes
+  --checker target/pgo/kefir --exports target/arena-514/exports \
+  --results scripts/bench/evidence/arena-514.json --allow-accounting-changes
 python3 -B scripts/bench/timeline.py render target/proof-before
 ```
 
@@ -1008,7 +1050,7 @@ KEFIR_PGO_FEATURES=short-graph-hash,large-graph-cache,introspection \
   sh scripts/pgo/build.sh --synthetic
 KEFIR_PROOF_SPANS=1 python3 -B scripts/bench/timeline.py record target/attempts \
   --checker target/probe/pgo/kefir --case reachability \
-  --exports target/arena-corpus/exports --results target/arena-corpus/results.json \
+  --exports target/arena-514/exports --results scripts/bench/evidence/arena-514.json \
   --allow-accounting-changes
 python3 -B scripts/bench/timeline.py render target/attempts
 ```
@@ -1090,7 +1132,8 @@ out of those tested. Arena counts matching verdicts, including expected
 rejections. The header names the Arena build. Other rows name their
 build when it differs. During a refresh, a project keeps its last
 complete set until one revision covers at least the same inputs.
-Other Lean projects sums the two short GRH proofs.
+Other Lean projects sums the [two short GRH proofs](evidence/zen3-short-grh.json)
+in each of two passes. The full GRH row is measured separately.
 
 [Fermat’s Last Theorem](evidence/zen3-fermat.json) now has its own
 row. In one run, `a848fc8` accepted all 1,044,230 declarations in

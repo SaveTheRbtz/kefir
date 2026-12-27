@@ -1,6 +1,8 @@
 # Performance engineering for Kefir
 
-Kefir's target is **under 10 seconds from starting fresh checks of all 278 Arena exports on eight Intel logical CPUs until the last verified report**. Every acceptance and rejection counts. Compilers, library-independent tables and synthetic training profiles may be prepared in advance. Work that depends on a measured export belongs inside the check. The original GRH and Navier–Stokes exports on Windows Zen 3 test whether an explanation travels to other proofs and another machine.
+Kefir's target is **under 10 seconds from starting fresh checks of all [514 current Arena exports](README.md#current-arena-suite) on eight Intel logical CPUs until the last verified report**. Every acceptance and rejection counts. Compilers, library-independent tables and synthetic training profiles may be prepared in advance. Work that depends on a measured export belongs inside the check. The original GRH and Navier–Stokes exports on Windows Zen 3 test whether an explanation travels to other proofs and another machine.
+
+Keep the previous 278-export series separate. Changing export formats changes the inputs, the checks performed and the expected outcomes. Compare revisions only on a common corpus.
 
 ## What evidence supports a speedup?
 
@@ -11,7 +13,7 @@ establishes the elapsed effect.
 
 | When | Required measurement | What to report |
 |---|---|---|
-| First full check of each active benchmarking day and before a wall-time claim | Launch the release checker directly for all 278 exports. Keep perf, Proofiler, memory sampling and internal counters in separate replays. | Measured revision, elapsed time through the last checked report, CPU service, host load and all verdicts. A single run has no interval. |
+| First full check of each active benchmarking day and before a wall-time claim | Launch the release checker directly for all 514 exports. Keep perf, Proofiler, memory sampling and internal counters in separate replays. | Measured revision, elapsed time through the last checked report, CPU service, host load and all verdicts. A single run has no interval. |
 | Once per active week and after a scheduling or concurrency change | Run the same pair on a quiet host and with a specified CPU competitor. Reverse which condition runs first in the next block. | Separate idle and contention results. Keep unplanned background activity in its own series. Preserve every excluded block and the reason. |
 | Once per active week, on compiler or training changes and before claiming a gain survives rebuilding | Rebuild and retrain both arms independently for each block. Reuse that block's images across the two load conditions. | Input, profile and executable hashes, build count, repeats per build, and separate 95% intervals for fixed binaries and for independently retrained pairs. |
 

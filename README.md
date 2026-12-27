@@ -23,7 +23,7 @@ Ryzen 9 5900X · Windows · PGO + fat LTO · `5d6894e`
 | [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) (`2da6d19`) | 136/137 | **372.2** | 8,962.2 | 8.09 |
 | [anthropics/formal-math](https://github.com/anthropics/formal-math/tree/6bb031d7ecd6f25331359cd20e5d4333f389da9b) (`8b77ab3`) | 10/10 | **72.4 ± 0.2** | 1,597.9 ± 0.4 | 6.68 |
 | Navier–Stokes | 1/1 | **19.4 ± 0.4** | 537.7 ± 7.0 | 8.42 |
-| Other Lean projects (`f052539`) | 2/2 | **29.2 ± 4.4** | 1,045.4 ± 112.5 | 7.50 |
+| Other Lean projects | 2/2 | **28.9 ± 2.5** | 1,018.2 ± 101.7 | 7.53 |
 
 Time and instructions sum completed checks. ± gives the 95% confidence interval.
 [Revisions, coverage and counters](scripts/bench/README.md#zen-3-comparison)

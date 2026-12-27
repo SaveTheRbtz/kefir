@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 import acceptance
+import arena
 import variation
 
 
@@ -37,6 +38,28 @@ def batch(number, changes, population="idle"):
 
 
 class AcceptanceTests(unittest.TestCase):
+    def test_published_series_requires_same_corpus_and_each_exit_status(self):
+        cases, refs, pin = acceptance.inputs(json.loads(arena.PINNED_RESULTS.read_bytes()))
+        block = batch(1, [0])
+        block["corpus"] = pin
+        for arm in acceptance.ARMS:
+            run = block["trials"][0][arm]
+            run.update(arena=arena.ARENA_514, cases=len(cases), resource_profile=arena.STANDARD_PROFILES[21],
+                       reference=dict(oracle_sha256=pin),
+                       outcomes=dict(accept=273, reject=225, input_error=16))
+            run["results"] = [
+                dict(name=c["name"], outcome=json.loads(refs[c["name"]]["stdout"])["outcome"],
+                     exit_code=refs[c["name"]]["exit_code"], seconds=run["elapsed_seconds"]/len(cases),
+                     counts={}, accounting_changes={}) for c in cases]
+        self.assertEqual(acceptance.summarize([block])["cases"], 514)
+        with self.assertRaisesRegex(ValueError, "corpus"):
+            acceptance.summarize([block, batch(2, [0])])
+        for arm in acceptance.ARMS:
+            rows = block["trials"][0][arm]["results"]
+            next(r for r in rows if r["outcome"] == "input_error")["exit_code"] = 3
+        with self.assertRaisesRegex(ValueError, "514 published"):
+            acceptance.summarize([block])
+
     def test_build_means_are_the_independent_observations(self):
         blocks = [batch(1, [-1, -3]), batch(2, [2, -2]), batch(3, [-3, -5])]
         report = acceptance.summarize(blocks)

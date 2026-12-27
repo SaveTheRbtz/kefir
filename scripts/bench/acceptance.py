@@ -21,6 +21,8 @@ import variation
 
 PGO = Path(__file__).resolve().parents[1] / "pgo"
 ARMS = ("baseline", "candidate")
+# Historical measurements store only the input digest. The current pin
+# binds both the inputs and the published native reports.
 PIN = "0dd088221d2a36ce0479ee4652ca35a09a16cb97"
 CORPUS = "976172edd79b686fc0b223165e532ddbbe0453815b124725d232fa498afec321"
 SETTINGS = dict(CARGO_PROFILE_RELEASE_LTO="fat", CARGO_PROFILE_RELEASE_OPT_LEVEL="3",
@@ -118,21 +120,29 @@ def load_ok(run):
     return correct and abs(other_cpus(run)) <= load["max_other_cpus"]
 
 
+def inputs(data):
+    if data["meta"]["git_revision"] in arena.PUBLICATIONS_514:
+        cases, refs = arena.workload(data, arena_514=True)
+        return cases, refs, arena.ORACLE_514
+    cases, refs = arena.workload(data)
+    members = sorted((c["name"], c["size"], c["sha256"]) for c in cases)
+    if data["meta"]["git_revision"] != PIN or sha256(json.dumps(members).encode()).hexdigest() != CORPUS:
+        raise ValueError("use the pinned 514-export or historical 278-export Arena corpus")
+    return cases, refs, CORPUS
+
+
 def measure(args):
     if args.output.exists():
         raise ValueError("choose a new batch file")
     if args.pairs < 1 or args.foreground_jobs < 1 or not 0 < args.max_other_cpus <= 0.5:
         raise ValueError("use positive pairs and foreground jobs and an unrelated CPU allowance in (0, 0.5]")
     data = json.loads(args.results.read_bytes())
-    cases, refs = arena.workload(data)
-    members = sorted((c["name"], c["size"], c["sha256"]) for c in cases)
-    if data["meta"]["git_revision"] != PIN or sha256(json.dumps(members).encode()).hexdigest() != CORPUS:
-        raise ValueError("use the pinned 278-export Arena corpus")
+    cases, refs, corpus = inputs(data)
     builds = json.loads((args.builds / "builds.json").read_bytes())
     paths = {name: (args.builds / name / "pgo/kefir").resolve(strict=True) for name in ARMS}
     options = argparse.Namespace(
         baseline=paths["baseline"], checker=paths["candidate"], exports=args.exports,
-        allow_accounting_changes=True, proof_threads=None, single_pass=False,
+        allow_accounting_changes=True, proof_threads=None, single_pass=False, arena_514=corpus == arena.ORACLE_514,
         jobs=None, foreground_jobs=args.foreground_jobs, pairs=args.pairs,
         candidate_first=args.candidate_first, also=[], concurrency=[], system_events="",
         allocator_env=args.allocator_env, baseline_allocator_env=args.allocator_env)
@@ -160,7 +170,7 @@ def measure(args):
     started = datetime.now(UTC).isoformat()
     batch, _ = arena.compare(options, cases, refs, [], data, run_one=direct)
     eligible = all(load_ok(t[arm]) for t in batch["trials"] for arm in ARMS)
-    batch.update(started=started, builds=builds, corpus=CORPUS, preflight_cpus=before, eligible=eligible)
+    batch.update(started=started, builds=builds, corpus=corpus, preflight_cpus=before, eligible=eligible)
     with args.output.open("x") as stream:
         json.dump(batch, stream, indent=2)
         stream.write("\n")
@@ -168,16 +178,25 @@ def measure(args):
         raise ValueError("load outside plan, retained the whole batch for diagnostics only")
 
 
-def check_run(run, build, reference):
+def check_run(run, build, reference, published):
     if run["build_id"] != build["build_id"] or run["checker_sha256"] != build["image"]:
         raise ValueError("wrong build for this run")
     if (run["counts"] or run.get("system_counters") or run.get("trace_pids")
             or run.get("interval_ms") or run.get("cache_stats_enabled")
             or run["proof_threads"] is not None or run["single_pass"]):
         raise ValueError("expected direct production checks")
-    config = ("environment", "cpus", "jobs", "file_scheduling", "resource_profile", "load_condition")
-    if (run["arena"] != PIN or run["cases"] != 278 or run["outcomes"] != {"accept": 162, "reject": 116}
-            or any(run[k] != reference[k] for k in config)):
+    config = ("arena", "environment", "cpus", "jobs", "file_scheduling", "resource_profile", "load_condition")
+    if published:
+        observed = {r["name"]: (r["outcome"], r.get("exit_code")) for r in run["results"]}
+        if (run["arena"] not in arena.PUBLICATIONS_514 or run["cases"] != 514
+                or len(run["results"]) != len(published) or observed != published
+                or run["outcomes"] != {"accept": 273, "reject": 225, "input_error": 16}
+                or run.get("reference", {}).get("oracle_sha256") != arena.ORACLE_514
+                or run["resource_profile"] != arena.STANDARD_PROFILES[21]):
+            raise ValueError("expected all 514 published Arena results")
+    elif run["arena"] != PIN or run["cases"] != 278 or run["outcomes"] != {"accept": 162, "reject": 116}:
+        raise ValueError("expected the historical 278-export suite")
+    if any(run[k] != reference[k] for k in config):
         raise ValueError("population, corpus or checker configuration changed")
     times = (run["elapsed_seconds"], run["child_cpu_seconds"])
     if any(not isfinite(t) or t <= 0 for t in times) or not load_ok(run):
@@ -194,6 +213,10 @@ def summarize(batches):
     if not batches or any(not batch["trials"] for batch in batches):
         raise ValueError("expected at least one fresh pair per build")
     first = batches[0]
+    published = None
+    if first["corpus"] == arena.ORACLE_514:
+        _, refs = arena.workload(json.loads(arena.PINNED_RESULTS.read_bytes()), arena_514=True)
+        published = {name: (json.loads(r["stdout"])["outcome"], r["exit_code"]) for name, r in refs.items()}
     anchor = first["builds"]["baseline"]
     reference = first["trials"][0]["baseline"]
     condition = reference["load_condition"]
@@ -204,7 +227,7 @@ def summarize(batches):
     samples = {key: [] for key in ("elapsed_seconds", "child_cpu_seconds", "rival_cpu_seconds", "other_busy_cpus")}
     fixed = []
     for batch in batches:
-        if batch["corpus"] != CORPUS:
+        if batch["corpus"] != first["corpus"] or batch["corpus"] not in (CORPUS, arena.ORACLE_514):
             raise ValueError("corpus differs from the pinned Arena exports")
         if not batch["eligible"] or not 0 <= batch["preflight_cpus"] <= limit:
             raise ValueError("batch outside the planned load")
@@ -227,7 +250,7 @@ def summarize(batches):
                 if not r["run_id"] or r["run_id"] in seen_runs:
                     raise ValueError("a run appears more than once")
                 seen_runs.add(r["run_id"])
-                check_run(r, b, reference)
+                check_run(r, b, reference, published)
                 if results(r) != expected[arm]:
                     raise ValueError("verdict or resource accounting changed within an arm")
         blocks = [tuple(t[k] for k in ARMS) for t in trials]
@@ -240,7 +263,8 @@ def summarize(batches):
     def distinct(field):
         return {arm: len({batch["builds"][arm][field] for batch in batches}) for arm in ARMS}
 
-    return dict(load_condition=condition, independent_build_pairs=len(batches),
+    return dict(arena=reference["arena"], cases=reference["cases"],
+                load_condition=condition, independent_build_pairs=len(batches),
                 sources={k: first["builds"][k]["source"] for k in ARMS},
                 pairs_per_build=len(first["trials"]), distinct_images=distinct("image"),
                 distinct_profiles=distinct("profile"), fixed_image_seconds=fixed,
@@ -261,10 +285,11 @@ def main():
     make.add_argument("--candidate-first", action="store_true")
     make.add_argument("--output", type=Path, required=True, help="new directory for this build pair")
     make.set_defaults(run=build_pair)
-    bench = commands.add_parser("measure", help="time a build pair directly on all 278 exports")
+    bench = commands.add_parser("measure", help="time a build pair directly on the full Arena suite")
     bench.add_argument("--builds", type=Path, required=True)
     bench.add_argument("--exports", type=Path, required=True)
-    bench.add_argument("--results", type=Path, required=True)
+    bench.add_argument("--results", type=Path, default=arena.PINNED_RESULTS,
+                       help="defaults to the published 514-export reference")
     bench.add_argument("--population", choices=("idle", "contention"), required=True)
     bench.add_argument("--pairs", type=int, default=2)
     bench.add_argument("--candidate-first", action="store_true")

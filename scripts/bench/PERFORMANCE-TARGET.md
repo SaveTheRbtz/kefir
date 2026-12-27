@@ -3,9 +3,9 @@
 ## What changed with the 514-export suite?
 
 The [fresh Intel series](README.md#current-arena-suite) on `5d6894e` took
-72.86 ± 1.55 seconds without perf. Eight logical CPUs supply 80 CPU-seconds
-in ten seconds. At the observed processing rate, the measured 497.59 ± 3.29
-CPU-seconds would require 62.20 ± 0.41 seconds even at full occupancy.
+72.91 ± 2.85 seconds without perf or RSS sampling. Eight logical CPUs supply
+80 CPU-seconds in ten seconds. At the observed processing rate, the measured
+498.63 ± 11.06 CPU-seconds would require 62.33 ± 1.38 seconds even at full occupancy.
 Scheduling alone cannot reach the target at that rate.
 
 A separate [Proofiler trace](evidence/arena-514-intel-mathlib.csv) lasted

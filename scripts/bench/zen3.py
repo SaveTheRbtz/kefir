@@ -28,6 +28,7 @@ OPENAI = f"[openai/math](https://github.com/openai/math/tree/{math_cases.REVISIO
 FORMAL_LINK = f"[{FORMAL}](https://github.com/{FORMAL}/tree/{FORMAL_REVISION})"
 ALPOGE = "AndrewVSutherland/alpoge-anon-claude"
 FERMAT = "anthropics/fermats-last-theorem"
+SHORT_GRH = "lsernau/grh-lean"
 TASKS = {"arena": "Arena", "ns": "Navier–Stokes", "grh": "GRH"}
 OTHER = "Other Lean projects"
 METRICS = (("seconds", 1, 1), ("instructions", 1e12, 3), ("peak", GIB, 2), ("median", GIB, 2))
@@ -580,8 +581,9 @@ def main():
     # Verify repository and case identities, including prebuilt export hashes.
     coverage(fresh, base, rev)
     fermat = json.loads((BENCH / "evidence/zen3-fermat.json").read_bytes())
+    short = json.loads((BENCH / "evidence/zen3-short-grh.json").read_bytes())
     projects = project_rows((groups_by_repo, after), (recent, latest), (fresh, rev),
-                            project_snapshot(fermat, FERMAT))
+                            project_snapshot(fermat, FERMAT), project_snapshot(short, SHORT_GRH))
     updated = update(current, overview([published, *rows[1:len(TASKS)], *projects], published.revision))
     published.label = "Arena (514, auto)"
     control.label = "Arena (514, 8 workers)"

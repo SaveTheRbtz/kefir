@@ -1,0 +1,454 @@
+{
+  "current": "5d6894e39bce59670d852ffaab47f2282c64ff7a",
+  "inputs": {
+    "shortgrh-readable": "baf221c81749bf4bcbd6cd56238adfb4e8e780c38ef92d6a7ab458d57df36fc1",
+    "shortgrh-compact": "ab7b4223b9bd748a1aa68bdb63afb6d6264121fc834aadba7ba3d3796c32115b"
+  },
+  "bytes": {
+    "shortgrh-readable": 4485867644,
+    "shortgrh-compact": 5172274528
+  },
+  "images": {
+    "F012B48857B896D6DF493073EADA04FA9B207F8DBD73B7944A837943C27381F4": {
+      "source_manifest_id": "bc22b9706200",
+      "rust": "rustc 1.95.0 (59807616e 2026-04-14)\nbinary: rustc\ncommit-hash: 59807616e1fa2540724bfbac14d7976d7e4a3860\ncommit-date: 2026-04-14\nhost: x86_64-pc-windows-msvc\nrelease: 1.95.0\nLLVM version: 22.1.2",
+      "target": "x86_64-pc-windows-msvc",
+      "cpu": "znver3",
+      "opt_level": 3,
+      "lto": "fat",
+      "codegen_units": 1,
+      "overflow_checks": true,
+      "features": [
+        "short-graph-hash",
+        "large-graph-cache"
+      ],
+      "allocator": "Windows system",
+      "training_sha256": "9DDA1B88AF239BC1BDCB4292AA3141BE54F577BFC3C34B8238F9CA08CF35A488",
+      "invalid_sha256": "F18502A63C3414B3866F4095CD58BBDEC1AF22E76DA4FCA9DEB473BC714F01C6",
+      "mode": "pgo",
+      "profiler_flush": "training driver",
+      "profile_sha256": "D8E75219038CC6BC5CA97F84BFC4FA8F985597BF4802CE7E54835D595B48E7F1",
+      "source_archive_sha256": "412B42A75F96372F861A2AFD189D69D414FD950F7DDA06458A447E3F6D0293C4",
+      "sha256": "F012B48857B896D6DF493073EADA04FA9B207F8DBD73B7944A837943C27381F4",
+      "source": "bc22b9706200fa23694efe5893886871c4fc82fe051407e72cea8a6ca4dec960",
+      "revision": "5d6894e39bce59670d852ffaab47f2282c64ff7a",
+      "budget": 16,
+      "recorded": "5d6894e39bce59670d852ffaab47f2282c64ff7a"
+    }
+  },
+  "trials": [
+    {
+      "utc": "2026-12-27T10:12:28.874587+00:00",
+      "seconds": 12.452434600010747,
+      "peak": 7571992576,
+      "sampled_peak": 7510929408,
+      "median": 2118746112.0,
+      "samples": 250,
+      "period": 0.05,
+      "max_gap": 0.06338760000653565,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--single-pass"
+      ],
+      "resource_profile": "sha256:6587a855f8b838ce336247b19ba136cc224f0ce83d404759ffcbfb82ad31b328",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "protocol": "kefir-result-1",
+        "outcome": "accept",
+        "code": "checked",
+        "specification": "sha256:af98b1d880d9f52729665cb5bad15b083a644f49659051ecae9267858b06a953",
+        "build": "sha256:edd331747a9b814c83e79a467d9043bcd4b469b5091908b41fbf42c9eb519e4c",
+        "resource_profile": "sha256:6587a855f8b838ce336247b19ba136cc224f0ce83d404759ffcbfb82ad31b328",
+        "checked_declarations": "216571",
+        "assumed_axioms": [
+          {
+            "declaration": "486",
+            "name": [
+              {
+                "string": "propext"
+              }
+            ]
+          },
+          {
+            "declaration": "541",
+            "name": [
+              {
+                "string": "Quot"
+              },
+              {
+                "string": "sound"
+              }
+            ]
+          },
+          {
+            "declaration": "1056",
+            "name": [
+              {
+                "string": "Classical"
+              },
+              {
+                "string": "choice"
+              }
+            ]
+          }
+        ],
+        "accounting": {
+          "input_bytes": "4485867644",
+          "records": "82339540",
+          "work_charged": "13473317112",
+          "peak_live_capacity_bytes": "11581990734"
+        },
+        "detail": "not_requested"
+      },
+      "mismatches": [],
+      "instructions": 389861167547,
+      "switches": 48336,
+      "threads": 29,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "cpu_s": 121.234375,
+      "read_bytes": 4485867644,
+      "task": "shortgrh-readable",
+      "arm": "after16",
+      "repo": "lsernau/grh-lean",
+      "block": 0,
+      "revision": "5d6894e39bce59670d852ffaab47f2282c64ff7a",
+      "source": "bc22b9706200fa23694efe5893886871c4fc82fe051407e72cea8a6ca4dec960",
+      "budget": 16,
+      "binary": "F012B48857B896D6DF493073EADA04FA9B207F8DBD73B7944A837943C27381F4",
+      "input": "baf221c81749bf4bcbd6cd56238adfb4e8e780c38ef92d6a7ab458d57df36fc1",
+      "size": 4485867644,
+      "meta": {
+        "exporter": {
+          "name": "lean4export",
+          "version": "3.1.0"
+        },
+        "format": {
+          "version": "3.1.0"
+        },
+        "lean": {
+          "version": "4.35.0",
+          "githash": "eb6cafb7290e8bd5f2937522d8d804f58f02bafc"
+        }
+      }
+    },
+    {
+      "utc": "2026-12-27T10:08:06.187845+00:00",
+      "seconds": 16.654893400002038,
+      "peak": 8138133504,
+      "sampled_peak": 8107204608,
+      "median": 3881517056,
+      "samples": 333,
+      "period": 0.05,
+      "max_gap": 0.07226650000666268,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--single-pass"
+      ],
+      "resource_profile": "sha256:6587a855f8b838ce336247b19ba136cc224f0ce83d404759ffcbfb82ad31b328",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "protocol": "kefir-result-1",
+        "outcome": "accept",
+        "code": "checked",
+        "specification": "sha256:af98b1d880d9f52729665cb5bad15b083a644f49659051ecae9267858b06a953",
+        "build": "sha256:edd331747a9b814c83e79a467d9043bcd4b469b5091908b41fbf42c9eb519e4c",
+        "resource_profile": "sha256:6587a855f8b838ce336247b19ba136cc224f0ce83d404759ffcbfb82ad31b328",
+        "checked_declarations": "204583",
+        "assumed_axioms": [
+          {
+            "declaration": "486",
+            "name": [
+              {
+                "string": "propext"
+              }
+            ]
+          },
+          {
+            "declaration": "541",
+            "name": [
+              {
+                "string": "Quot"
+              },
+              {
+                "string": "sound"
+              }
+            ]
+          },
+          {
+            "declaration": "1056",
+            "name": [
+              {
+                "string": "Classical"
+              },
+              {
+                "string": "choice"
+              }
+            ]
+          }
+        ],
+        "accounting": {
+          "input_bytes": "5172274528",
+          "records": "94888225",
+          "work_charged": "18288314057",
+          "peak_live_capacity_bytes": "13362819215"
+        },
+        "detail": "not_requested"
+      },
+      "mismatches": [],
+      "instructions": 636334534514,
+      "switches": 54023,
+      "threads": 29,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "cpu_s": 215.65625,
+      "read_bytes": 5172274528,
+      "task": "shortgrh-compact",
+      "arm": "after16",
+      "repo": "lsernau/grh-lean",
+      "block": 0,
+      "revision": "5d6894e39bce59670d852ffaab47f2282c64ff7a",
+      "source": "bc22b9706200fa23694efe5893886871c4fc82fe051407e72cea8a6ca4dec960",
+      "budget": 16,
+      "binary": "F012B48857B896D6DF493073EADA04FA9B207F8DBD73B7944A837943C27381F4",
+      "input": "ab7b4223b9bd748a1aa68bdb63afb6d6264121fc834aadba7ba3d3796c32115b",
+      "size": 5172274528,
+      "meta": {
+        "exporter": {
+          "name": "lean4export",
+          "version": "3.1.0"
+        },
+        "format": {
+          "version": "3.1.0"
+        },
+        "lean": {
+          "version": "4.35.0",
+          "githash": "eb6cafb7290e8bd5f2937522d8d804f58f02bafc"
+        }
+      }
+    },
+    {
+      "utc": "2026-12-27T10:12:43.775902+00:00",
+      "seconds": 12.433818499994231,
+      "peak": 7626756096,
+      "sampled_peak": 7587688448,
+      "median": 2092081152,
+      "samples": 249,
+      "period": 0.05,
+      "max_gap": 0.06659400000353344,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--single-pass"
+      ],
+      "resource_profile": "sha256:6587a855f8b838ce336247b19ba136cc224f0ce83d404759ffcbfb82ad31b328",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "protocol": "kefir-result-1",
+        "outcome": "accept",
+        "code": "checked",
+        "specification": "sha256:af98b1d880d9f52729665cb5bad15b083a644f49659051ecae9267858b06a953",
+        "build": "sha256:edd331747a9b814c83e79a467d9043bcd4b469b5091908b41fbf42c9eb519e4c",
+        "resource_profile": "sha256:6587a855f8b838ce336247b19ba136cc224f0ce83d404759ffcbfb82ad31b328",
+        "checked_declarations": "216571",
+        "assumed_axioms": [
+          {
+            "declaration": "486",
+            "name": [
+              {
+                "string": "propext"
+              }
+            ]
+          },
+          {
+            "declaration": "541",
+            "name": [
+              {
+                "string": "Quot"
+              },
+              {
+                "string": "sound"
+              }
+            ]
+          },
+          {
+            "declaration": "1056",
+            "name": [
+              {
+                "string": "Classical"
+              },
+              {
+                "string": "choice"
+              }
+            ]
+          }
+        ],
+        "accounting": {
+          "input_bytes": "4485867644",
+          "records": "82339540",
+          "work_charged": "13473317112",
+          "peak_live_capacity_bytes": "11581990734"
+        },
+        "detail": "not_requested"
+      },
+      "mismatches": [],
+      "instructions": 389531536382,
+      "switches": 47436,
+      "threads": 29,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "cpu_s": 121.5625,
+      "read_bytes": 4485867644,
+      "task": "shortgrh-readable",
+      "arm": "after16",
+      "repo": "lsernau/grh-lean",
+      "block": 1,
+      "revision": "5d6894e39bce59670d852ffaab47f2282c64ff7a",
+      "source": "bc22b9706200fa23694efe5893886871c4fc82fe051407e72cea8a6ca4dec960",
+      "budget": 16,
+      "binary": "F012B48857B896D6DF493073EADA04FA9B207F8DBD73B7944A837943C27381F4",
+      "input": "baf221c81749bf4bcbd6cd56238adfb4e8e780c38ef92d6a7ab458d57df36fc1",
+      "size": 4485867644,
+      "meta": {
+        "exporter": {
+          "name": "lean4export",
+          "version": "3.1.0"
+        },
+        "format": {
+          "version": "3.1.0"
+        },
+        "lean": {
+          "version": "4.35.0",
+          "githash": "eb6cafb7290e8bd5f2937522d8d804f58f02bafc"
+        }
+      }
+    },
+    {
+      "utc": "2026-12-27T10:08:25.652076+00:00",
+      "seconds": 16.27427570000873,
+      "peak": 8035332096,
+      "sampled_peak": 8000282624,
+      "median": 3807438848.0,
+      "samples": 326,
+      "period": 0.05,
+      "max_gap": 0.06664070000988431,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--single-pass"
+      ],
+      "resource_profile": "sha256:6587a855f8b838ce336247b19ba136cc224f0ce83d404759ffcbfb82ad31b328",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "protocol": "kefir-result-1",
+        "outcome": "accept",
+        "code": "checked",
+        "specification": "sha256:af98b1d880d9f52729665cb5bad15b083a644f49659051ecae9267858b06a953",
+        "build": "sha256:edd331747a9b814c83e79a467d9043bcd4b469b5091908b41fbf42c9eb519e4c",
+        "resource_profile": "sha256:6587a855f8b838ce336247b19ba136cc224f0ce83d404759ffcbfb82ad31b328",
+        "checked_declarations": "204583",
+        "assumed_axioms": [
+          {
+            "declaration": "486",
+            "name": [
+              {
+                "string": "propext"
+              }
+            ]
+          },
+          {
+            "declaration": "541",
+            "name": [
+              {
+                "string": "Quot"
+              },
+              {
+                "string": "sound"
+              }
+            ]
+          },
+          {
+            "declaration": "1056",
+            "name": [
+              {
+                "string": "Classical"
+              },
+              {
+                "string": "choice"
+              }
+            ]
+          }
+        ],
+        "accounting": {
+          "input_bytes": "5172274528",
+          "records": "94888225",
+          "work_charged": "18288314057",
+          "peak_live_capacity_bytes": "13362819215"
+        },
+        "detail": "not_requested"
+      },
+      "mismatches": [],
+      "instructions": 620655378073,
+      "switches": 54715,
+      "threads": 29,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "cpu_s": 207.828125,
+      "read_bytes": 5172327371,
+      "task": "shortgrh-compact",
+      "arm": "after16",
+      "repo": "lsernau/grh-lean",
+      "block": 1,
+      "revision": "5d6894e39bce59670d852ffaab47f2282c64ff7a",
+      "source": "bc22b9706200fa23694efe5893886871c4fc82fe051407e72cea8a6ca4dec960",
+      "budget": 16,
+      "binary": "F012B48857B896D6DF493073EADA04FA9B207F8DBD73B7944A837943C27381F4",
+      "input": "ab7b4223b9bd748a1aa68bdb63afb6d6264121fc834aadba7ba3d3796c32115b",
+      "size": 5172274528,
+      "meta": {
+        "exporter": {
+          "name": "lean4export",
+          "version": "3.1.0"
+        },
+        "format": {
+          "version": "3.1.0"
+        },
+        "lean": {
+          "version": "4.35.0",
+          "githash": "eb6cafb7290e8bd5f2937522d8d804f58f02bafc"
+        }
+      }
+    }
+  ],
+  "timeouts": []
+}
