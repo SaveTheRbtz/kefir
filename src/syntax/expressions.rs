@@ -797,6 +797,19 @@ impl Expressions {
         if row.flags() & PARAM == 0 {
             return UniverseOperands::Empty;
         }
+        Self::inline_pair(row, index)
+    }
+    // Raw-universe reachability must follow constants even on rows
+    // without a universe parameter. Expose only exact inline edges.
+    #[inline(always)]
+    pub(crate) fn raw_universe_operands(&self, index: usize) -> UniverseOperands {
+        match self.nodes.get(index) {
+            Some(&row) => Self::inline_pair(row, index),
+            None => UniverseOperands::Other,
+        }
+    }
+    #[inline(always)]
+    fn inline_pair(row: StoredExpression, index: usize) -> UniverseOperands {
         match row.header & TAG_MASK {
             3 => UniverseOperands::Pair(row.fields[0], row.fields[1]),
             4 | 5 if row.header & STORED_ESCAPE == 0 => {

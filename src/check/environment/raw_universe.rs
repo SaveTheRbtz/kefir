@@ -176,6 +176,51 @@ impl Reachability {
         self.queue.clear();
         result
     }
+
+    // Visit consecutive applications and binders with two inline children.
+    // Each such row costs one work unit, grows the queue by at most two
+    // entries, and can neither find a marked level nor resolve a name.
+    // Preserve queue order for rollback. If space, work or an ordering
+    // check runs out, the scalar walk still sees the first untouched row.
+    #[inline(never)]
+    fn expand_pairs(
+        &mut self,
+        mut next: usize,
+        exprs: &Expressions,
+        b: &mut Budget,
+    ) -> Result<usize, ResourceError> {
+        use crate::syntax::expressions::UniverseOperands;
+        let first = next;
+        let spare = self.queue.capacity() - self.queue.len();
+        let rows = b.remaining_work().min((spare / 2) as u64) as usize;
+        let end = next + rows;
+        while next < end {
+            let Some(&slot) = self.queue.get(next) else {
+                break;
+            };
+            let UniverseOperands::Pair(left, right) = exprs.raw_universe_operands(slot as usize)
+            else {
+                break;
+            };
+            if left >= slot || right >= slot {
+                break;
+            }
+            for child in [left, right] {
+                let word = &mut self.seen[child as usize / 64];
+                let bit = 1u64 << (child % 64);
+                if *word & bit == 0 {
+                    self.queue.push(child);
+                    *word |= bit;
+                }
+            }
+            next += 1;
+        }
+        let count = (next - first) as u64;
+        b.charge_work(count)?;
+        b.observe(crate::resource::Event::TableLookups, count * 2);
+        Ok(next)
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn walk(
         &mut self,
@@ -192,7 +237,11 @@ impl Reachability {
             self.push(root.slot(), b)?;
         }
         let mut next = 0;
-        while let Some(&slot) = self.queue.get(next) {
+        while next < self.queue.len() {
+            next = self.expand_pairs(next, exprs, b)?;
+            let Some(&slot) = self.queue.get(next) else {
+                break;
+            };
             next += 1;
             b.charge_work(1)?;
             let id = ExprId::from_stored_original(slot);
@@ -278,6 +327,9 @@ fn raw_marks_follow_original_dependencies_at_each_frontier() {
 {"ie":5,"const":{"name":5,"us":[]}}
 {"axiom":{"isUnsafe":false,"levelParams":[],"name":6,"type":5}}
 {"ie":6,"const":{"name":6,"us":[]}}
+{"app":{"arg":1,"fn":1},"ie":7}
+{"app":{"arg":7,"fn":3},"ie":8}
+{"forallE":{"binderInfo":"default","body":8,"name":0,"type":7},"ie":9}
 {"thm":{"all":[7],"name":7,"levelParams":[],"type":5,"value":6}}
 "#;
     with_theorem_fixture(input, |env, req, scope, decoder, b| {
@@ -287,7 +339,27 @@ fn raw_marks_follow_original_dependencies_at_each_frontier() {
             [0, 1, 2, 3, 4].map(|i| env.raw_universe(i)),
             [true, true, true, false, false],
         );
-        let root = ExprId::from_stored_original(3);
+        // The first three queued rows are a Pi and two applications.
+        // Row 7 has the same child twice. Slot 3 refers to B, hidden
+        // at the first frontier and transitively marked at the next.
+        let root = ExprId::from_stored_original(9);
+        let mut limited = Budget::new();
+        let mut pending = Reachability::default();
+        limited.grow_vec(&mut pending.seen, 1).unwrap();
+        pending.seen.push(0);
+        pending.push(root.slot(), &mut limited).unwrap();
+        limited.charge_work(limited.remaining_work() - 2).unwrap();
+        let next = pending.expand_pairs(0, exprs, &mut limited).unwrap();
+        assert_eq!(next, 2);
+        assert_eq!(pending.queue, [9, 7, 8, 1]);
+        assert_eq!(limited.remaining_work(), 0);
+        assert_eq!(
+            pending.expand_pairs(next, exprs, &mut limited).unwrap(),
+            next
+        );
+        assert_eq!(pending.queue, [9, 7, 8, 1]);
+        pending.retire(&mut limited).unwrap();
+        assert_eq!(limited.snapshot().live_capacity_bytes, 0);
         let initial = b.snapshot().live_capacity_bytes;
         let mut walk = Reachability::default();
         assert!(
