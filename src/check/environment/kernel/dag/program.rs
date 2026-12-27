@@ -330,6 +330,20 @@ impl<'w> Dag<'_, '_, 'w, '_> {
             return no();
         }
         cache_event!(SignatureOpen, score(true, u64::from(prefix.len)));
+        self.open_arguments(row, li, prefix, last)
+    }
+
+    #[inline]
+    pub(super) fn open_arguments(
+        &mut self,
+        row: Expression<'w>,
+        li: u32,
+        prefix: Args,
+        last: Id,
+    ) -> R<Id> {
+        let body = row.id();
+        let depth = row.loose_range();
+        debug_assert!(li != NONE && depth <= prefix.len && !row.has_free());
         // Extend only as far as the oldest captured input. Zero in an
         // absent position is the same placeholder used by extend_for_body.
         // Keep the newest binding pending through the usual body probe.

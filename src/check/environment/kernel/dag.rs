@@ -70,8 +70,9 @@ enum Node {
 struct Info {
     inferred: Id,
     reduction: Id,
-    // Read through normal(). The high bit marks a Pi/constant program
-    // or, on a checked lambda only, its previous exact expectation.
+    // Read through normal(). A tagged word holds a Pi or constant
+    // program, a checked lambda's exact expectation, or the selected
+    // operand of a projection. Only the matching node can read it.
     whnf: u32,
 }
 

@@ -181,6 +181,134 @@ impl Dag<'_, '_, '_, '_> {
         self.mk(Node::Proj(sci, i, x))
     }
 
+    // A definition returning a literal constructor can supply exactly
+    // the demanded field. Leave the original subject, all its typing
+    // obligations and its normal form untouched.
+    #[inline(never)]
+    fn demand_field(&mut self, sci: u32, field: u32, x: Id) -> R<Option<Id>> {
+        let (head, args) = self.parts(x);
+        let Node::Const(ci, li) = self.node(head) else {
+            return Ok(None);
+        };
+        let info = self.k.const_view(ci)?;
+        if args.len > u32::BITS || li == NONE || info.delta().is_none() {
+            return Ok(None);
+        }
+        let Some(root) = info.value() else {
+            return Ok(None);
+        };
+        self.k.step()?;
+        let Some(body) = self.link_field(root, args.len, sci, field)? else {
+            return Ok(None);
+        };
+        let row = self.k.exprs.get(body, self.k.b)?;
+        let depth = row.loose_range();
+        if depth > args.len || row.has_free() {
+            return Ok(None);
+        }
+        self.k.step()?;
+        if let Some(i) = row.bound_index() {
+            if i >= args.len {
+                return Ok(None);
+            }
+            return Ok(Some(self.arg(args, args.len - 1 - i)));
+        }
+        if depth == 0 {
+            return self.eval(body, 0, li).map(Some);
+        }
+        let last = self.arg(args, args.len - 1);
+        self.open_arguments(row, li, args, last).map(Some)
+    }
+
+    // The constructor must have exactly its parameters and fields.
+    // Locate the argument while peeling the spine from right to left.
+    // Check the head even after finding the requested operand.
+    #[inline(never)]
+    fn link_field(
+        &mut self,
+        mut body: ExprId,
+        width: u32,
+        sci: u32,
+        field: u32,
+    ) -> R<Option<ExprId>> {
+        let info = self.k.const_view(sci)?;
+        let canon = info.canon;
+        let Some(ind) = info.ind() else {
+            return Ok(None);
+        };
+        if !ind.permissions.has_projections() || ind.nidx != 0 {
+            return Ok(None);
+        }
+        let [rule] = ind.ctors.rule_slice(self.k.env)? else {
+            return Ok(None);
+        };
+        let Some(count) = ind.nparams.checked_add(rule.num_fields) else {
+            return Ok(None);
+        };
+        if count > MAX_ARITY as u32 || field >= rule.num_fields {
+            return Ok(None);
+        }
+        let index = ind.nparams + field;
+        self.k.steps_by(u64::from(width + count) + 1)?;
+        for _ in 0..width {
+            let row = self.k.exprs.get(body, self.k.b)?;
+            let Some((_, inner)) = row.lambda_operands(self.k.exprs, self.k.b)? else {
+                return Ok(None);
+            };
+            body = inner;
+        }
+        let mut chosen = None;
+        for i in (0..count).rev() {
+            let row = self.k.exprs.get(body, self.k.b)?;
+            let Some((f, a)) = row.application_operands(self.k.b) else {
+                return Ok(None);
+            };
+            if i == index {
+                chosen = Some(a);
+            }
+            body = f;
+        }
+        let row = self.k.exprs.get(body, self.k.b)?;
+        let ExprKind::Constant(name, ls) = row.kind(self.k.exprs, self.k.levels, self.k.b)? else {
+            return Ok(None);
+        };
+        let ctor = self.k.const_info(name)?;
+        let info = self.k.const_view(ctor)?;
+        if ls.len() != info.params.len()
+            || !matches!(info.ctor(), Some((family, _)) if family == canon)
+        {
+            return Ok(None);
+        }
+        Ok(chosen)
+    }
+
+    // Distinct applications can share a projection head. Remember its
+    // selected operand, before applying any suffix or reducing the field.
+    // A direct request for the WHNF may replace this hint at any time.
+    #[inline]
+    fn select_operand(&mut self, h: Id, sci: u32, i: u32, x: Id, applied: bool) -> R<Option<Id>> {
+        let old = self.info(h).whnf;
+        if old >= TYPED_BIT && old != NONE {
+            return Ok(Some(old ^ TYPED_BIT));
+        }
+        let value = if self.info(x).normal() == NONE
+            && self.info(x).reduction == NONE
+            && let Some(v) = self.demand_field(sci, i, x)?
+        {
+            v
+        } else {
+            let w = self.whnf(x)?;
+            let Some(v) = self.constructor_field(sci, i, w)? else {
+                return Ok(None);
+            };
+            v
+        };
+        if applied && self.info(h).whnf == NONE {
+            self.info_mut(h).whnf = TYPED_BIT | value;
+        }
+        Ok(Some(value))
+    }
+
     #[inline(never)]
     fn head_loop(&mut self, t: Id) -> R<Id> {
         self.k.enter()?;
@@ -196,8 +324,7 @@ impl Dag<'_, '_, '_, '_> {
                     }
                     Node::Lam(_, s) if args.len != 0 => self.beta(s, args)?,
                     Node::Proj(sci, i, x) => {
-                        let w = self.whnf(x)?;
-                        let Some(value) = self.constructor_field(sci, i, w)? else {
+                        let Some(value) = self.select_operand(h, sci, i, x, args.len != 0)? else {
                             return Ok(cur);
                         };
                         self.apps_from(value, args)?
@@ -1171,4 +1298,250 @@ fn eta_reduction_of_a_proof_uses_the_checked_minor() {
         assert_eq!(outcome == crate::Outcome::Accept, expected);
         assert_eq!(graph_checks_theorem(&input), expected);
     }
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+fn with_projection_fixture<const N: usize>(
+    input: &str,
+    slots: [u32; N],
+    check: impl Fn(&mut Dag<'_, '_, '_, '_>, [Id; N]),
+) {
+    use crate::check::environment::validation::stream::with_theorem_fixture;
+    with_theorem_fixture(input, |env, _, scope, decoder, b| {
+        let (names, source, exprs) = decoder.syntax();
+        let universes = source.original_scope();
+        let mut levels = Levels::worker();
+        levels
+            .advance_original(scope.level_end, source, Some(&universes))
+            .unwrap();
+        levels.start_graph().unwrap();
+        let mut lane = Lane::default();
+        let mut k = Kernel::new_in(env, names, exprs, &mut levels, b, scope, &mut lane);
+        k.init().unwrap();
+        let mut d = Dag::new(&mut k);
+        let values = slots.map(|slot| {
+            let id = exprs.resolve_slot(slot, d.k.b).unwrap();
+            d.eval(id, 0, NONE).unwrap()
+        });
+        check(&mut d, values);
+        assert_eq!(d.k.depth, 0);
+    });
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+fn literal_field_fixture(middle: u32, index: u32, proof: u32) -> String {
+    // pack.{u} x y z := Parcel.make (combine.{u} x z) z
+    // reverse x y z := Parcel.make z x
+    // half := Parcel.make low has function type.
+    // Check switchProperty ((pack.{0} low middle high).field) at the end.
+    let fixture = include_str!("../../../../../tests/recursor_fields.ndjson");
+    let (prefix, _) = fixture.split_once(r#"{"in":43,"#).unwrap();
+    let suffix = r#"{"in":43,"str":{"pre":0,"str":"combine"}}
+{"in":44,"str":{"pre":0,"str":"pack"}}
+{"in":45,"str":{"pre":0,"str":"reverse"}}
+{"in":46,"str":{"pre":0,"str":"half"}}
+{"in":47,"str":{"pre":0,"str":"projected"}}
+{"ie":135,"forallE":{"binderInfo":"default","type":3,"name":0,"body":29}}
+{"axiom":{"isUnsafe":false,"levelParams":[1],"name":43,"type":135}}
+{"ie":136,"forallE":{"binderInfo":"default","type":3,"name":0,"body":85}}
+{"ie":137,"const":{"name":43,"us":[2]}}
+{"ie":138,"app":{"fn":137,"arg":39}}
+{"ie":139,"app":{"fn":138,"arg":8}}
+{"ie":140,"app":{"fn":90,"arg":139}}
+{"ie":141,"app":{"fn":140,"arg":8}}
+{"ie":142,"lam":{"binderInfo":"default","type":3,"name":0,"body":141}}
+{"ie":143,"lam":{"binderInfo":"default","type":3,"name":0,"body":142}}
+{"ie":144,"lam":{"binderInfo":"default","type":3,"name":0,"body":143}}
+{"def":{"all":[44],"hints":"abbrev","levelParams":[1],"name":44,"safety":"safe","type":136,"value":144}}
+{"ie":145,"const":{"name":44,"us":[0]}}
+{"ie":146,"const":{"name":44,"us":[1]}}
+{"ie":147,"const":{"name":43,"us":[0]}}
+{"ie":148,"const":{"name":43,"us":[1]}}
+{"ie":149,"app":{"fn":90,"arg":8}}
+{"ie":150,"app":{"fn":149,"arg":39}}
+{"ie":151,"lam":{"binderInfo":"default","type":3,"name":0,"body":150}}
+{"ie":152,"lam":{"binderInfo":"default","type":3,"name":0,"body":151}}
+{"ie":153,"lam":{"binderInfo":"default","type":3,"name":0,"body":152}}
+{"def":{"all":[45],"hints":"abbrev","levelParams":[],"name":45,"safety":"safe","type":136,"value":153}}
+{"ie":154,"const":{"name":45,"us":[]}}
+{"ie":155,"app":{"fn":90,"arg":9}}
+{"def":{"all":[46],"hints":"abbrev","levelParams":[],"name":46,"safety":"safe","type":84,"value":155}}
+{"ie":156,"const":{"name":46,"us":[]}}
+{"ie":157,"app":{"fn":9,"arg":5}}
+{"ie":158,"app":{"fn":145,"arg":9}}
+{"ie":159,"app":{"fn":158,"arg":MIDDLE}}
+{"ie":160,"app":{"fn":159,"arg":5}}
+{"ie":161,"proj":{"idx":INDEX,"struct":160,"typeName":29}}
+{"ie":162,"app":{"fn":26,"arg":161}}
+{"thm":{"all":[47],"levelParams":[],"name":47,"type":162,"value":PROOF}}
+"#;
+    prefix.to_owned()
+        + &suffix
+            .replace("MIDDLE", &middle.to_string())
+            .replace("INDEX", &index.to_string())
+            .replace("PROOF", &proof.to_string())
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+#[test]
+fn literal_field_does_not_authorize_the_subject() {
+    use crate::{Outcome, Run};
+    // 9 = low, 3 = Switch, 157 = low high (ill-typed), 133/134 prove
+    // the property of low/high respectively. The middle argument is unused.
+    // The ordinary checker declines the stuck comparisons involving
+    // combine and the ill-typed application. Keep those outcomes exact.
+    for (middle, index, proof, expected) in [
+        (9, 1, 134, Outcome::Accept),
+        (9, 1, 133, Outcome::Reject),
+        (9, 0, 134, Outcome::Decline),
+        (9, 2, 134, Outcome::Reject),
+        (3, 1, 134, Outcome::Reject),
+        (157, 1, 134, Outcome::Decline),
+    ] {
+        let input = literal_field_fixture(middle, index, proof);
+        let public = Run::new(false).check(&mut std::io::Cursor::new(&input), &mut Vec::new());
+        assert_eq!(public, expected, "public {middle} {index} {proof}");
+        assert_eq!(
+            graph_checks_theorem(&input),
+            expected == Outcome::Accept,
+            "graph {middle} {index} {proof}"
+        );
+    }
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+#[test]
+fn literal_field_reopens_syntax_and_keeps_original_obligations() {
+    let input = literal_field_fixture(9, 1, 134);
+    with_projection_fixture(
+        &input,
+        [3, 5, 9, 83, 145, 146, 147, 148, 154, 156, 157, 160, 161],
+        |d, slots| {
+            let [
+                switch,
+                hi,
+                lo,
+                parcel,
+                pack0,
+                pack1,
+                combine0,
+                combine1,
+                reverse,
+                half,
+                invalid,
+                subject,
+                original,
+            ] = slots;
+            let Node::Const(sci, _) = d.node(parcel) else {
+                panic!()
+            };
+            let Node::Const(other, _) = d.node(switch) else {
+                panic!()
+            };
+            // Core reduction can precede source inference. It must leave both
+            // the original application and its unselected operands available.
+            assert!(d.node(original) == Node::Proj(sci, 1, subject));
+            assert_eq!(d.whnf(original).unwrap(), hi);
+            assert_eq!(d.info(subject).normal(), NONE);
+            assert_eq!(d.info(subject).ty(), NONE);
+            assert_eq!(d.infer(original).unwrap(), switch);
+
+            // Same syntax, a new universe instance, then a changed scope.
+            // Compare against an independently assembled application and the
+            // ordinary whole-subject reduction, including the skipped middle slot.
+            let local = d.fresh(switch).unwrap();
+            for (f, g, x, z) in [
+                (pack0, combine0, lo, hi),
+                (pack1, combine1, lo, hi),
+                (pack0, combine0, local, lo),
+                (pack0, combine0, hi, local),
+            ] {
+                let call = d.apps(f, &[x, hi, z]).unwrap();
+                let expected = d.apps(g, &[x, z]).unwrap();
+                assert_eq!(d.demand_field(sci, 0, call).unwrap(), Some(expected));
+                assert_eq!(d.info(call).normal(), NONE);
+                let w = d.whnf(call).unwrap();
+                assert_eq!(d.constructor_field(sci, 0, w).unwrap(), Some(expected));
+                assert_eq!(d.constructor_field(sci, 1, w).unwrap(), Some(z));
+            }
+
+            // A field cannot be selected at another arity,
+            // for another family or on an incomplete constructor.
+            let partial = d.apps(pack0, &[lo, hi]).unwrap();
+            let reverse_call = d.apps(reverse, &[lo, lo, hi]).unwrap();
+            assert_eq!(d.demand_field(sci, 1, subject).unwrap(), Some(hi));
+            assert_eq!(d.demand_field(other, 1, subject).unwrap(), None);
+            assert_eq!(d.demand_field(sci, 2, subject).unwrap(), None);
+            assert_eq!(d.demand_field(sci, 1, partial).unwrap(), None);
+            assert_eq!(d.demand_field(sci, 0, half).unwrap(), None);
+            assert_eq!(d.demand_field(sci, 1, reverse_call).unwrap(), Some(lo));
+
+            // A failed probe is never a completed reduction.
+            assert_eq!(d.demand_field(sci, 1, subject).unwrap(), Some(hi));
+            let saved = d.k.bounds;
+            d.k.limit_total(d.k.steps);
+            assert!(matches!(d.demand_field(sci, 1, subject), Err(KErr::Abort)));
+            d.k.restore_bounds(saved);
+
+            // An error outside the selected field still blocks verification.
+            let bad = d.apps(pack0, &[lo, invalid, hi]).unwrap();
+            let projection = d.mk(Node::Proj(sci, 1, bad)).unwrap();
+            assert_eq!(d.whnf(projection).unwrap(), hi);
+            assert!(matches!(d.infer(projection), Err(KErr::Unsupported)));
+            assert_eq!(d.info(projection).ty(), NONE);
+            assert_eq!(d.info(bad).ty(), NONE);
+            for x in [partial, half] {
+                let p = d.mk(Node::Proj(sci, 0, x)).unwrap();
+                assert!(matches!(d.whnf(p), Ok(_) | Err(KErr::Unsupported)));
+                assert!(matches!(d.infer(p), Err(KErr::Unsupported)));
+                assert_eq!(d.info(p).ty(), NONE);
+            }
+        },
+    );
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+#[test]
+fn applied_projections_share_only_the_selected_operand() {
+    // Give Parcel a function as its first field. Change the type of a
+    // in the constructor, recursor minor and computation rule together.
+    let fixture = include_str!("../../../../../tests/recursor_fields.ndjson");
+    let (prefix, _) = fixture.split_once(r#"{"in":43,"#).unwrap();
+    let prefix = prefix.replace(r#""name":32,"type":3"#, r#""name":32,"type":29"#);
+    // wrap x := Parcel.make (fun y => y) x
+    let input = prefix
+        + r#"{"in":43,"str":{"pre":0,"str":"wrap"}}
+{"in":44,"str":{"pre":0,"str":"use"}}
+{"ie":135,"lam":{"binderInfo":"default","type":3,"name":0,"body":8}}
+{"ie":136,"app":{"fn":90,"arg":135}}
+{"ie":137,"app":{"fn":136,"arg":8}}
+{"ie":138,"lam":{"binderInfo":"default","type":3,"name":0,"body":137}}
+{"def":{"all":[43],"hints":"abbrev","levelParams":[],"name":43,"safety":"safe","type":84,"value":138}}
+{"ie":139,"const":{"name":43,"us":[]}}
+{"ie":140,"app":{"fn":139,"arg":5}}
+{"ie":141,"proj":{"idx":0,"struct":140,"typeName":29}}
+{"ie":142,"app":{"fn":141,"arg":9}}
+{"ie":143,"app":{"fn":26,"arg":142}}
+{"thm":{"all":[44],"levelParams":[],"name":44,"type":143,"value":133}}
+"#;
+    assert!(graph_checks_theorem(&input));
+    with_projection_fixture(&input, [5, 9, 140, 141, 142], |d, [hi, lo, x, p, first]| {
+        let second = d.apps(p, &[hi]).unwrap();
+        let saved = d.k.bounds;
+        d.k.limit_total(d.k.steps);
+        assert!(matches!(d.whnf(first), Err(KErr::Abort)));
+        d.k.restore_bounds(saved);
+        assert_eq!(d.info(p).whnf, NONE);
+        assert_eq!(d.whnf(first).unwrap(), lo);
+        // Selection records the unapplied lambda without publishing its WHNF.
+        let tag = d.info(p).whnf;
+        assert!(tag >= TYPED_BIT && tag != NONE);
+        assert!(matches!(d.node(tag ^ TYPED_BIT), Node::Lam(..)));
+        assert_eq!(d.info(p).normal(), NONE);
+        assert_eq!(d.info(p).ty(), NONE);
+        assert_eq!(d.info(x).normal(), NONE);
+        assert_eq!(d.whnf(second).unwrap(), hi);
+        assert_eq!(d.whnf(p).unwrap(), tag ^ TYPED_BIT);
+        assert_eq!(d.info(p).normal(), tag ^ TYPED_BIT);
+    });
 }
