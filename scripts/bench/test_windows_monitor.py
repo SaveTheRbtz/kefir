@@ -1,6 +1,7 @@
 """Exercise the Windows process counter layout and sampling cadence on any host."""
 import ctypes as ct
 from importlib.util import module_from_spec, spec_from_file_location
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -14,6 +15,34 @@ class ProcessTrace(unittest.TestCase):
         self.collect = module_from_spec(spec)
         with patch.object(ct, "WinDLL", create=True):
             spec.loader.exec_module(self.collect)
+
+    def test_published_arena_uses_one_release_and_checks_the_reference_before_launch(self):
+        runner = self.collect
+        data = runner.read(runner.arena.PINNED_RESULTS)
+        spec = dict(budget=16, revision="branch", key="key", manifest="source")
+        _, refs = runner.arena.workload(data, arena_514=True)
+        profile = runner.arena.STANDARD_PROFILES[21]
+        row = dict(matched=514, case_usage=dict.fromkeys(refs, {}), case_instructions=dict.fromkeys(refs, 1),
+                   instructions=514, resource_profile=profile, trace_lost=0, buffers_lost=0, gaps=0,
+                   native_reports={n: dict(json.loads(r["stdout"]), resource_profile=profile)
+                                   for n, r in refs.items()},
+                   case_exits={n: r["exit_code"] for n, r in refs.items()})
+        with (TemporaryDirectory() as directory, patch.object(runner, "HERE", Path(directory)),
+              patch.object(runner.arena, "verify_inputs") as verify, patch("builtins.print"),
+              patch.object(runner, "room", return_value=64 << 30),
+              patch.object(runner, "image", return_value=("current", {"sha256": "x"})),
+              patch.object(runner, "measure", return_value=row) as run):
+            runner.published_arena(spec, data)
+            runner.published_arena(spec, data)
+            self.assertEqual(run.call_count, 4)
+            self.assertEqual(verify.call_count, 2)
+            for call in run.call_args_list:
+                self.assertEqual(call.args[2:], ("current", False))
+                self.assertTrue(call.kwargs["published"])
+                self.assertEqual(len(call.args[1]), 514)
+            data["tests"][0]["sha256"] = "stale"
+            with self.assertRaisesRegex(ValueError, "pinned"):
+                runner.published_arena(spec, data)
 
     def test_export_counts_follow_lifetimes_even_when_windows_reuses_a_pid(self):
         meter = Mock(returncode=0)

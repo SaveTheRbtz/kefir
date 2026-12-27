@@ -1,4 +1,5 @@
 """Run a full Windows comparison under the benchmark host's exclusive lease."""
+import argparse
 import ctypes as ct
 from collections import Counter
 from datetime import datetime, timezone
@@ -98,6 +99,7 @@ class Monitor:
         self.service = service
         self.live = {}
         self.usage = {}
+        self.exits = {}
         self.stopped = threading.Event()
         self.samples = []
         self.error = None
@@ -167,7 +169,11 @@ class Monitor:
             raise self.error
         require(child.returncode in CODES.values(), (case["name"], child.returncode, err[:256]))
         report = json.loads(out)
-        require(child.returncode == CODES[report["outcome"]], "Inconsistent checker exit")
+        if "reference" in case:
+            require(child.returncode == case["reference"]["exit_code"], case["name"])
+            self.exits[case["name"]] = child.returncode
+        else:
+            require(child.returncode == CODES[report["outcome"]], "Inconsistent checker exit")
         if report["outcome"] == "accept":
             require(int(report["accounting"]["input_bytes"]) == case["size"], "Truncated acceptance")
         return (child.pid, start, end), report, high
@@ -259,9 +265,14 @@ def inputs(task):
     return cases, digest
 
 
-def measure(task, cases, exe, original, *, service=None):
+def measure(task, cases, exe, original, *, service=None, published=False, proof_threads=None):
     require(task != "grh" or not original, "GRH runs on the branch only")
     options = ["--axiom-policy=allow-all-declared-axioms"]
+    if published:
+        require(task == "arena" and not original, "Arena 514 requires the current checker")
+        options.append("--reject-malformed-literals")
+        if proof_threads is not None:
+            options.append(f"--proof-threads={proof_threads}")
     if task != "arena" and not original:
         options.append("--single-pass")
     watcher = Monitor(GRH_TIMEOUT, service) if task == "grh" else Monitor()
@@ -301,11 +312,18 @@ def measure(task, cases, exe, original, *, service=None):
     profile = profiles.pop()
     if task == "grh":
         require(profile == "sha256:2938878e90300054cc046bf50b857dfa6e6d6cb48dd6905c2f901b4f5e4a7a83", profile)
+    elif published:
+        require(profile == arena.STANDARD_PROFILES[21], profile)
+        counters["native_reports"] = {c["name"]: r for c, r in zip(cases, reports, strict=True)}
+        counters["case_exits"] = watcher.exits
     else:
         require(profile == arena.STANDARD_PROFILES[17 if original else 18], profile)
     different = []
     for case, report in zip(cases, reports):
-        if task == "arena":
+        if published:
+            arena.compare_report(case["name"], report, case["reference"],
+                                 published=True, allow_accounting_changes=True)
+        elif task == "arena":
             for key in ("specification", "build", "resource_profile"):
                 report.pop(key)
             for key in ("work_charged", "peak_live_capacity_bytes"):
@@ -324,11 +342,50 @@ def measure(task, cases, exe, original, *, service=None):
                 report=reports[0] if task != "arena" else None, mismatches=different, **counters)
 
 
-def main():
+def published_arena(spec, publication, proof_threads=None):
+    """Collect the current branch without attempting 3.2 on the historical fork."""
+    require(spec["budget"] == 16, "Expected a 16 GiB checker")
+    cases, refs = arena.workload(publication, arena_514=True)
+    exports = HERE / "exports"
+    arena.verify_inputs(cases, exports)
+    for case in cases:
+        case["path"] = exports / (case["name"] + ".ndjson")
+        case["reference"] = refs[case["name"]]
+    exe, info = image(spec, False)
+    names = refs.keys()
+    for block in range(4):
+        path = HERE / f"arena514-{spec['key']}-{proof_threads or 'auto'}-{block}.json"
+        meta = dict(task="arena514", block=block, budget=16, revision=spec["revision"],
+                    binary=info["sha256"], source=spec["manifest"], corpus=publication["meta"]["git_revision"],
+                    reference=arena.KEFIR_514, oracle_sha256=arena.ORACLE_514, proof_threads=proof_threads)
+        fresh = not path.exists()
+        if fresh:
+            require(room() >= 40 * GIB, "Insufficient memory for Arena")
+            print(now(), "start Arena", block, flush=True)
+            row = measure("arena", cases, exe, False, published=True, proof_threads=proof_threads)
+        else:
+            row = read(path)
+            require(meta.items() <= row.items(), "Conflicting Arena 514 receipt")
+            for name in names:
+                require(row["case_exits"][name] == refs[name]["exit_code"], name)
+                arena.compare_report(name, row["native_reports"][name], refs[name],
+                                     published=True, allow_accounting_changes=True)
+        require(row["matched"] == len(cases) and row["case_usage"].keys() == names
+                and row["case_instructions"].keys() == names and row["resource_profile"] == arena.STANDARD_PROFILES[21]
+                and row["trace_lost"] == row["buffers_lost"] == row["gaps"] == 0
+                and sum(row["case_instructions"].values()) == row["instructions"],
+                "Incomplete Arena counters")
+        if fresh:
+            save(path, dict(row, **meta))
+
+
+def main(publication=None, proof_threads=None):
     require(ct.sizeof(ct.c_void_p) == 8, "Use 64-bit Python")
     for k in os.environ:
         require(not k.startswith(("KEFIR_", "LLVM_PROFILE_")), "Unexpected checker environment " + k)
     specs = read(HERE / "revs.json")
+    if publication is not None:
+        return published_arena(specs["current16"], read(publication), proof_threads)
     for task in ("ns", "arena", "grh"):
         budget = 96 if task == "grh" else 16
         names = ("current96",) if task == "grh" else ("current16", "original16")
@@ -377,4 +434,11 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--arena-514", type=Path, metavar="REFERENCE",
+                        help="measure the 514 exports with current16 only")
+    parser.add_argument("--proof-threads", type=int, help="proof workers per 514 checker (default auto)")
+    args = parser.parse_args()
+    if args.proof_threads is not None and (not args.arena_514 or args.proof_threads < 1):
+        parser.error("--proof-threads needs --arena-514 and a positive count")
+    main(args.arena_514, args.proof_threads)

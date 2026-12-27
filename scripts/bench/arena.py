@@ -29,12 +29,36 @@ except ImportError:
     resource = None
 
 
-# The standard profiles differ only in charging_revision. Keep all limits
-# pinned, including the 16 GiB cap, even in an accounting comparison.
+# All three profiles have a 16 GiB cap. Revision 21 also raises the context
+# and expression depth limits from 65,536 to 98,304.
 STANDARD_PROFILES = {
     17: "sha256:071e4734f38fcfc62fa4b35684892a3b7f0289453ea88a149c481f8409a05ecc",
     18: "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+    21: "sha256:6587a855f8b838ce336247b19ba136cc224f0ce83d404759ffcbfb82ad31b328",
 }
+
+# Published native Kefir hashes its execution policy into profile 21.
+# Pin that oracle separately from this branch's numeric profile.
+ARENA_514 = "a159e694f30351fd951c10bf65782698e3edbd1c"
+# Both publications have byte-identical inputs, exit codes and reports.
+PUBLICATIONS_514 = (ARENA_514, "8701363daf6ca24f796b85b1892dfa4da3a4c3ee")
+PINNED_RESULTS = Path(__file__).parent / "evidence/arena-514.json"
+KEFIR_514 = "b1c5c6f914f63ece694f7fd2178b4175ad4130a6"
+PROFILE_514 = "sha256:1867a8106fb96df97012fcc306cc49b5fd5c90f4c016c6b6f5f47fa7de0f5ada"
+ORACLE_514 = "427931638078ccb4cab30fd6a281d182b2cd67217007a2a14defc73cad38d0f3"
+
+
+def verify_514(arena, inputs, refs):
+    # Pin both the corpus and Kefir reports, including the exact choice
+    # for each 'either' case. Reordering rows, refreshing web metadata or
+    # updating another checker must not require downloading exports again.
+    native = [c["rev"] for c in arena["checkers"] if c["name"] == "kefir"]
+    rows = [(name, case["sha256"], case["size"], case["outcome"],
+             refs[name]["exit_code"], refs[name]["stdout"])
+            for name, case in sorted(inputs.items())]
+    digest = hashlib.sha256(json.dumps(rows, separators=(",", ":")).encode()).hexdigest()
+    if arena["meta"]["git_revision"] not in PUBLICATIONS_514 or native != [KEFIR_514] or digest != ORACLE_514:
+        raise ValueError("expected the pinned 514-export Arena and native Kefir reference")
 
 
 def digest(path):
@@ -231,10 +255,39 @@ def interval_exit(run):
     return subprocess.CompletedProcess(run.args, code, run.stdout, stderr)
 
 
+def compare_report(name, actual, reference, *, published, allow_accounting_changes):
+    """Compare the complete report, retaining the native receipt for audit."""
+    actual = actual.copy()
+    expected = json.loads(reference["stdout"])
+    for field in ("build", "specification"):
+        actual.pop(field)
+        expected.pop(field)
+    profile = actual["resource_profile"]
+    reference_profile = PROFILE_514 if published else STANDARD_PROFILES[17]
+    allowed = (21,) if published else (18, 21)
+    if (allow_accounting_changes and expected["resource_profile"] == reference_profile
+            and any(profile == STANDARD_PROFILES[n] for n in allowed)):
+        expected["resource_profile"] = profile
+    accounting_changes = {}
+    for field in ("work_charged", "peak_live_capacity_bytes"):
+        previous = expected["accounting"][field]
+        current = actual["accounting"][field]
+        if current != previous:
+            accounting_changes[field] = [previous, current]
+            if allow_accounting_changes:
+                expected["accounting"][field] = current
+    if actual != expected:
+        raise ValueError(f"{name}: report differs from Arena\nexpected {expected}\nactual {actual}")
+    return accounting_changes
+
+
 def check(case, reference, args, events, pool_start, background=False):
     name = case["name"]
     interval = getattr(args, "interval_ms", None)
     command = [str(args.checker), "--axiom-policy=allow-all-declared-axioms"]
+    published = getattr(args, "arena_514", False)
+    if published:
+        command.append("--reject-malformed-literals")
     if getattr(args, "cache_stats", False):
         command.append("--cache-stats")
     if args.single_pass:
@@ -276,24 +329,9 @@ def check(case, reference, args, events, pool_start, background=False):
                              f"expected {reference['exit_code']}, {exit_report(run.stdout)}, "
                              f"stderr={run.stderr.decode(errors='replace')!r}")
         actual = json.loads(run.stdout)
-        expected = json.loads(reference["stdout"])
-        for field in ("build", "specification"):
-            actual.pop(field)
-            expected.pop(field)
         profile = actual["resource_profile"]
-        if (args.allow_accounting_changes and profile == STANDARD_PROFILES[18]
-                and expected["resource_profile"] == STANDARD_PROFILES[17]):
-            expected["resource_profile"] = profile
-        accounting_changes = {}
-        for field in ("work_charged", "peak_live_capacity_bytes"):
-            previous = expected["accounting"][field]
-            current = actual["accounting"][field]
-            if current != previous:
-                accounting_changes[field] = [previous, current]
-                if args.allow_accounting_changes:
-                    expected["accounting"][field] = current
-        if actual != expected:
-            raise ValueError(f"{name}: report differs from Arena\nexpected {expected}\nactual {actual}")
+        accounting_changes = compare_report(name, actual, reference, published=published,
+                                            allow_accounting_changes=args.allow_accounting_changes)
         if interval:
             counts, coverage, samples = interval_counts(stat, events)
         else:
@@ -301,6 +339,10 @@ def check(case, reference, args, events, pool_start, background=False):
     row = dict(name=name, outcome=actual["outcome"], resource_profile=profile,
                 start_seconds=start - pool_start, seconds=seconds, counts=counts,
                 coverage_percent=coverage, accounting_changes=accounting_changes)
+    if published:
+        # Sixteen input_error reports have a verified malformed-literal
+        # exit of 1. Never relabel the JSON outcome or allow exit 3.
+        row.update(exit_code=run.returncode, expected=case["outcome"])
     if interval:
         row["intervals"] = samples
     if getattr(args, "trace_pids", False):
@@ -425,6 +467,10 @@ def measure(args, cases, refs, events, binary_hash, arena):
                    elapsed_seconds=elapsed, outcomes=Counter(r["outcome"] for r in results),
                    counts=counts, accounting_changed=sum(bool(r["accounting_changes"]) for r in results),
                    minimum_coverage_percent={e: min(r["coverage_percent"][e] for r in results) for e in events})
+    if getattr(args, "arena_514", False):
+        summary["reference"] = dict(revision=KEFIR_514, oracle_sha256=ORACLE_514,
+                                    resource_profile=PROFILE_514, reject_malformed_literals=True)
+        summary["arena_verdicts"] = Counter(("accept", "reject")[r["exit_code"]] for r in results)
     if getattr(args, "interval_ms", None):
         # With perf stat -I, RUSAGE_CHILDREN can include just perf itself.
         # Keep task-clock separate and suppress misleading occupancy estimates.
@@ -558,11 +604,16 @@ def compare(args, cases, refs, events, arena, *, run_one=None):
     return report, summary
 
 
-def workload(arena, selected=None):
+def workload(arena, selected=None, *, arena_514=False):
     inputs = {case["name"]: case for case in arena["tests"]}
-    refs = {r["test"]: r for r in arena["results"] if r["checker"] == "kefir"}
-    if len(inputs) != len(arena["tests"]) or inputs.keys() != refs.keys():
+    native = [r for r in arena["results"] if r["checker"] == "kefir"]
+    refs = {r["test"]: r for r in native}
+    if len(inputs) != len(arena["tests"]) or len(native) != len(refs) or inputs.keys() != refs.keys():
         raise ValueError("Arena must contain a Kefir reference for each distinct input")
+    if arena_514:
+        verify_514(arena, inputs, refs)
+    elif arena.get("meta", {}).get("git_revision") in PUBLICATIONS_514:
+        raise ValueError("the 514-export publication requires --arena-514")
     names = selected if selected is not None else list(inputs)
     if not names:
         raise ValueError("Arena must contain at least one selected export")
@@ -574,7 +625,10 @@ def workload(arena, selected=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exports", type=Path, required=True, help="directory of <case name>.ndjson files")
-    parser.add_argument("--results", type=Path, required=True, help="published Arena results.json")
+    parser.add_argument("--results", type=Path, default=PINNED_RESULTS,
+                        help="published results.json (defaults to the 514-export reference)")
+    parser.add_argument("--arena-514", action="store_true",
+                        help="require the 514-export reference and enable the Arena literal policy")
     parser.add_argument("--checker", type=Path, required=True)
     parser.add_argument("--baseline", type=Path, help="checker to pair with --checker")
     parser.add_argument("--also", nargs="+", action="append", default=[], metavar="ARG",
@@ -608,7 +662,8 @@ def main():
     parser.add_argument("--cache-stats", action="store_true",
                         help="include per-export cache counts and suite totals from a cache-stats build")
     parser.add_argument("--allow-accounting-changes", action="store_true",
-                        help="record work and peak changes, including standard charging revision 17 to 18")
+                        help="record work and capacity changes and allow pinned profile transitions "
+                             "(17 to 18 or 21, or published 21 to local 21 for --arena-514)")
     parser.add_argument("--output", type=Path, help="write the summary and per-case counts as JSON")
     args = parser.parse_args()
     if args.interval_ms is not None:
@@ -630,7 +685,9 @@ def main():
     args.checker = args.checker.resolve(strict=True)
     events = args.events.split(",") if args.events else []
     arena = json.loads(args.results.read_bytes())
-    cases, refs = workload(arena, args.case)
+    if args.results == PINNED_RESULTS or arena.get("meta", {}).get("git_revision") in PUBLICATIONS_514:
+        args.arena_514 = True
+    cases, refs = workload(arena, args.case, arena_514=args.arena_514)
     if args.baseline is not None:
         if args.pairs < 1:
             parser.error("--pairs must be positive")
