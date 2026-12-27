@@ -1167,7 +1167,9 @@ time are excluded.
 
 The original revision could not complete the same set of proofs.
 The table below keeps its earlier OpenAI comparison on common successes.
-Main GRH retains its previous result on `17db52a`.
+Full GRH passed once on `5d6894e` with the 96 GiB budget. The
+[run](evidence/zen3.json) used 6,096.86 CPU-seconds in 1,664.96 seconds,
+averaging 3.66 of 24 logical CPUs. There is no repeat interval for GRH.
 
 <details>
 <summary>Does a larger proof team help on Zen 3?</summary>
@@ -1198,7 +1200,7 @@ Ryzen 9 5900X · Windows · PGO + fat LTO · Percent change from `1f97d53` in pa
 | Arena (514, 8 workers) | **27.3** | 1.007 | 4.67 | 2.89 |
 | Arena (278) | **21.7** (−93%) | 0.944 (−74%) | 8.48 (+228%) | 3.12 (+112%) |
 | Navier–Stokes | **19.4** (−94%) | 0.538 (−76%) | 8.42 (+248%) | 2.55 (+93%) |
-| GRH | **1,869.4** | 27.827 | 60.66 | 21.13 |
+| GRH | **1,665.0** | 23.293 | 49.93 | 14.65 |
 | [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) | **527.9** (−85%) | 0.074 (−49%) | 2.41 (+617%) | 0.42 (+233%) |
 
 Both builds tested 186 of 456 OpenAI exports. For the 179 both accepted, time is the total. Instructions and RAM are per-export means.
@@ -1212,7 +1214,7 @@ Both builds tested 186 of 456 OpenAI exports. For the 179 both accepted, time is
 | Arena (514, 8 workers) | `5d6894e` | 514/514 | 4 | 27.3 ± 0.1 | 1.007 ± 0.001 | 4.67 ± 0.15 | 2.89 ± 0.04 |
 | Arena (278) | `1b9a59a` | 278/278 | 4 | 21.7 ± 0.4 | 0.944 ± <0.001 | 8.48 ± 0.16 | 3.12 ± 0.13 |
 | Navier–Stokes | `5d6894e` | accept | 4 | 19.4 ± 0.4 | 0.538 ± 0.007 | 8.42 ± 0.08 | 2.55 ± 0.06 |
-| GRH | `17db52a` | accept | 1 | 1,869.4 | 27.827 | 60.66 | 21.13 |
+| GRH | `5d6894e` | accept | 1 | 1,665.0 | 23.293 | 49.93 | 14.65 |
 | [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) | `0d6f6db` | 179/186 accepted by both | 1 | 527.9 | 0.074 | 2.41 | 0.42 |
 
 OpenAI source builds cover 185/449 solution modules and 120/512 additional library roots.

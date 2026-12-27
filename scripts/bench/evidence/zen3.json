@@ -3,7 +3,7 @@
   "current": {
     "arena": "1b9a59adff1d5cc83b9fc75c7c1b42e323c88d96",
     "ns": "5d6894e39bce59670d852ffaab47f2282c64ff7a",
-    "grh": "17db52a8f6a88fb9c0209b120f3647e885949baa"
+    "grh": "5d6894e39bce59670d852ffaab47f2282c64ff7a"
   },
   "inputs": {
     "arena": "a86bfb38fc24a78b6b0e1dc7f8efaebf4c87b349ab14ce5386ae343abcd8006f",
@@ -1170,6 +1170,32 @@
       "revision": "5d6894e39bce59670d852ffaab47f2282c64ff7a",
       "budget": 16,
       "recorded": "5d6894e39bce59670d852ffaab47f2282c64ff7a"
+    },
+    "B2B2B5E4299CCF6C5CD574DD6C321D8EE78E4EE9A49662730A98C4A5AD8324C8": {
+      "source_manifest_id": "f2c7dc2b4c21",
+      "rust": "rustc 1.95.0 (59807616e 2026-04-14)\nbinary: rustc\ncommit-hash: 59807616e1fa2540724bfbac14d7976d7e4a3860\ncommit-date: 2026-04-14\nhost: x86_64-pc-windows-msvc\nrelease: 1.95.0\nLLVM version: 22.1.2",
+      "target": "x86_64-pc-windows-msvc",
+      "cpu": "znver3",
+      "opt_level": 3,
+      "lto": "fat",
+      "codegen_units": 1,
+      "overflow_checks": true,
+      "features": [
+        "short-graph-hash",
+        "large-graph-cache"
+      ],
+      "allocator": "Windows system",
+      "training_sha256": "9DDA1B88AF239BC1BDCB4292AA3141BE54F577BFC3C34B8238F9CA08CF35A488",
+      "invalid_sha256": "F18502A63C3414B3866F4095CD58BBDEC1AF22E76DA4FCA9DEB473BC714F01C6",
+      "mode": "pgo",
+      "profiler_flush": "training driver",
+      "profile_sha256": "AA206D2E62367DA3FADF62E40C5D0225349B268BE2AE50B68B8709EAF8DDDED7",
+      "source_archive_sha256": "E030C2AE19865AE4ED5AED71E66642A4DAE2CF79FBDBB2DC6D81D4C7BFA2CD32",
+      "sha256": "B2B2B5E4299CCF6C5CD574DD6C321D8EE78E4EE9A49662730A98C4A5AD8324C8",
+      "source": "f2c7dc2b4c211b66f74225125cc9e46b13e325f67e7b436c35e15b0a84fd6c09",
+      "budget": 96,
+      "revision": "5d6894e39bce59670d852ffaab47f2282c64ff7a",
+      "recorded": "5d6894e39bce59670d852ffaab47f2282c64ff7a"
     }
   },
   "trials": [
@@ -1716,54 +1742,6 @@
       "task": "grh",
       "block": 3,
       "revision": "1f97d53babb48aca46f3d17bd309da23c978d17e"
-    },
-    {
-      "utc": "2026-12-17T09:31:51.691200+00:00",
-      "seconds": 1869.3918773999903,
-      "peak": 65128304640,
-      "sampled_peak": 65082789888,
-      "median": 22691475456.0,
-      "samples": 37388,
-      "period": 0.05,
-      "max_gap": 0.08630480000283569,
-      "jobs": [
-        1,
-        0
-      ],
-      "options": [
-        "--axiom-policy=allow-all-declared-axioms",
-        "--single-pass"
-      ],
-      "resource_profile": "sha256:2938878e90300054cc046bf50b857dfa6e6d6cb48dd6905c2f901b4f5e4a7a83",
-      "outcomes": {
-        "accept": 1
-      },
-      "report": {
-        "outcome": "accept",
-        "code": "checked",
-        "checked_declarations": "1468418",
-        "accounting": {
-          "input_bytes": "61570595788",
-          "records": "1080769508",
-          "work_charged": "3395914523215",
-          "peak_live_capacity_bytes": "84874093476"
-        }
-      },
-      "mismatches": [],
-      "instructions": 27826958821723,
-      "switches": 30126404,
-      "threads": 729,
-      "trace_lost": 0,
-      "buffers_lost": 0,
-      "matched": 1,
-      "gaps": 0,
-      "source": "42eb49c0cc1cb8b42b1ed431855f7bcb46483b058d273138d045e0380ec1ac15",
-      "binary": "1C92BE7DF48063D95FE4D776AA9B0D74DD66AE3E1EDC38AAAB8DBF721251B775",
-      "input": "5ea74b912147c5c93cc2b6d70cc727cf908df2f62ac6a20480a3fa02f6be244e",
-      "budget": 96,
-      "task": "grh",
-      "block": 0,
-      "revision": "17db52a8f6a88fb9c0209b120f3647e885949baa"
     },
     {
       "utc": "2026-12-27T09:00:23.477393+00:00",
@@ -8011,6 +7989,93 @@
       "budget": 16,
       "task": "ns",
       "block": 3,
+      "revision": "5d6894e39bce59670d852ffaab47f2282c64ff7a"
+    },
+    {
+      "utc": "2026-12-27T10:51:45.381820+00:00",
+      "seconds": 1664.9623765999859,
+      "peak": 53609803776,
+      "sampled_peak": 53585743872,
+      "median": 15734345728.0,
+      "samples": 33300,
+      "period": 0.05,
+      "max_gap": 0.09084429999347776,
+      "jobs": [
+        1,
+        0
+      ],
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--single-pass"
+      ],
+      "resource_profile": "sha256:389ff4f326add6a2e7eec3616e945c6b4066446c0e6ff9b934c8c8aed6fdff1e",
+      "outcomes": {
+        "accept": 1
+      },
+      "report": {
+        "protocol": "kefir-result-1",
+        "outcome": "accept",
+        "code": "checked",
+        "specification": "sha256:c828d3562b906ff8f1e2da79f9de3105af59946be3e176abba2a9898ff83c023",
+        "build": "sha256:e7de8d186b9f72727de14a2bc079eeb20d6f154adc10c55c196676c545dfb556",
+        "resource_profile": "sha256:389ff4f326add6a2e7eec3616e945c6b4066446c0e6ff9b934c8c8aed6fdff1e",
+        "checked_declarations": "1468418",
+        "assumed_axioms": [
+          {
+            "declaration": "476",
+            "name": [
+              {
+                "string": "propext"
+              }
+            ]
+          },
+          {
+            "declaration": "531",
+            "name": [
+              {
+                "string": "Quot"
+              },
+              {
+                "string": "sound"
+              }
+            ]
+          },
+          {
+            "declaration": "1045",
+            "name": [
+              {
+                "string": "Classical"
+              },
+              {
+                "string": "choice"
+              }
+            ]
+          }
+        ],
+        "accounting": {
+          "input_bytes": "61570595788",
+          "records": "1080769508",
+          "work_charged": "3112441969856",
+          "peak_live_capacity_bytes": "73608044828"
+        },
+        "detail": "not_requested"
+      },
+      "mismatches": [],
+      "instructions": 23292799090415,
+      "switches": 31474470,
+      "threads": 766,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "cpu_s": 6096.859375,
+      "read_bytes": 61570595788,
+      "source": "f2c7dc2b4c211b66f74225125cc9e46b13e325f67e7b436c35e15b0a84fd6c09",
+      "binary": "B2B2B5E4299CCF6C5CD574DD6C321D8EE78E4EE9A49662730A98C4A5AD8324C8",
+      "input": "5ea74b912147c5c93cc2b6d70cc727cf908df2f62ac6a20480a3fa02f6be244e",
+      "budget": 96,
+      "task": "grh",
+      "block": 0,
       "revision": "5d6894e39bce59670d852ffaab47f2282c64ff7a"
     }
   ],
