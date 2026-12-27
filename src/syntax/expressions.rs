@@ -1,7 +1,7 @@
 //! Raw expression storage. This is syntax, never a typing judgment.
 //! Metadata payloads are preserved as bounded raw bytes; their interpretation
 //! is a separate semantic decision and every semantic path declines.
-use crate::resource::{Budget, ResourceError, STRUCTURE_DEPTH};
+use crate::resource::{Budget, EXPRESSION_DEPTH, ResourceError};
 use crate::syntax::levels::{LevelId, LevelNames, Levels, NameId};
 
 pub(crate) mod binding;
@@ -80,7 +80,7 @@ const META: u32 = 8;
 #[repr(C)]
 struct Descriptor {
     // Construction invariant: tag < 16, binder < 4, flags < 16 and depth
-    // fits the unchanged STRUCTURE_DEPTH limit. Every publication uses new;
+    // fits the EXPRESSION_DEPTH limit. Every publication uses new;
     // only the debug-scope MARK bit may change in the logical view.
     header: u32,
     fields: [u32; 3],
@@ -93,7 +93,7 @@ const FLAGS_SHIFT: u32 = 11;
 const FLAGS_MASK: u32 = 15;
 const DEPTH_SHIFT: u32 = 15;
 const DEPTH_MASK: u32 = u32::MAX >> DEPTH_SHIFT;
-const _: () = assert!(STRUCTURE_DEPTH <= DEPTH_MASK);
+const _: () = assert!(EXPRESSION_DEPTH <= DEPTH_MASK);
 const _: () = assert!(FREE <= FLAGS_MASK && PARAM <= FLAGS_MASK && META <= FLAGS_MASK);
 const _: () = assert!(4 <= FLAGS_MASK); // Existing debug-scope mark.
 
@@ -101,7 +101,7 @@ impl Descriptor {
     fn new(tag: u8, binder: BinderInfo, depth: u32, flags: u32, fields: [u32; 3]) -> Self {
         debug_assert!(u32::from(tag) <= TAG_MASK);
         debug_assert!(flags <= FLAGS_MASK);
-        debug_assert!(depth <= STRUCTURE_DEPTH);
+        debug_assert!(depth <= EXPRESSION_DEPTH);
         Self {
             header: u32::from(tag)
                 | ((binder as u32) << BINDER_SHIFT)
@@ -149,7 +149,7 @@ const STORED_ORDINAL_SHIFT: u32 = 4;
 const STORED_ORDINAL_MASK: u32 = 15 << STORED_ORDINAL_SHIFT;
 const STORED_BITS: u32 = STORED_ESCAPE | STORED_ORDINAL_MASK;
 const OPERAND_BLOCK: usize = 16;
-const _: () = assert!(STRUCTURE_DEPTH < (1 << 17));
+const _: () = assert!(EXPRESSION_DEPTH < (1 << 17));
 
 #[derive(Clone, Copy)]
 struct StoredExpression {
@@ -160,13 +160,12 @@ struct StoredExpression {
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<StoredExpression>() == 16);
 
-// Keep the high bit for range-only bindings. A bound variable is
-// the only leaf of depth zero that can require a range. That leaves
-// low bits zero available for the maximum depth of every other tag.
-const RANGE_ONLY_DEPTH: u32 = 65535;
-const WIDE_DEPTH_OFFSET: u32 = 1 << 16;
-const _: () = assert!(STRUCTURE_DEPTH == WIDE_DEPTH_OFFSET);
-const _: () = assert!(WIDE_DEPTH_OFFSET << DEPTH_SHIFT == 1 << 31);
+// The depth field has 17 bits. Keep the depth itself for an exact mask
+// and for very deep expressions. The remaining codes store shallow depths
+// with only a range, so the common mask test needs one comparison.
+const WIDE_DEPTH_OFFSET: u32 = EXPRESSION_DEPTH + 1;
+const RANGE_ONLY_DEPTH: u32 = (1 << 17) - WIDE_DEPTH_OFFSET;
+const _: () = assert!(RANGE_ONLY_DEPTH > 1);
 
 // Applications have no binder annotation. When a range fits in u16,
 // this bit lets the row keep both ends of the interval in `loose`.
@@ -226,10 +225,8 @@ impl StoredExpression {
         let depth = descriptor.header >> DEPTH_SHIFT;
         let (depth_code, loose) = match reads {
             BoundReads::Mask(bits) if depth < RANGE_ONLY_DEPTH => (depth, bits),
-            _ => {
-                debug_assert!(depth != 0 || descriptor.header & TAG_MASK == 0);
-                (depth | WIDE_DEPTH_OFFSET, reads.range())
-            }
+            _ if depth < RANGE_ONLY_DEPTH => (depth + WIDE_DEPTH_OFFSET, reads.range()),
+            _ => (depth, reads.range()),
         };
         let header = (descriptor.header & ((1 << DEPTH_SHIFT) - 1))
             | (depth_code << DEPTH_SHIFT)
@@ -244,7 +241,7 @@ impl StoredExpression {
 
     fn finish_app(&mut self, x: Self, y: Self) {
         self.header |= x.neutral_application_bits(y);
-        if self.stored_depth() >= WIDE_DEPTH_OFFSET && self.loose <= u16::MAX as u32 {
+        if self.stored_depth() >= RANGE_ONLY_DEPTH && self.loose <= u16::MAX as u32 {
             // Application introduces no binder, so both children use the
             // same coordinates. A mask already supplies its own lower end.
             let lo = x.first_possible_read().min(y.first_possible_read());
@@ -267,10 +264,10 @@ impl StoredExpression {
 
     fn depth(&self) -> u32 {
         let code = self.stored_depth();
-        if code == WIDE_DEPTH_OFFSET && self.header & TAG_MASK != 0 {
-            STRUCTURE_DEPTH
+        if code >= WIDE_DEPTH_OFFSET {
+            code - WIDE_DEPTH_OFFSET
         } else {
-            code & (WIDE_DEPTH_OFFSET - 1)
+            code
         }
     }
 
@@ -290,7 +287,7 @@ impl StoredExpression {
         if self.loose == 0 {
             return u32::MAX;
         }
-        if self.stored_depth() < WIDE_DEPTH_OFFSET {
+        if self.stored_depth() < RANGE_ONLY_DEPTH {
             self.loose.trailing_zeros()
         } else if self.has_interval() {
             self.loose & 0xffff
@@ -301,7 +298,7 @@ impl StoredExpression {
         }
     }
     fn reads(self) -> BoundReads {
-        if self.stored_depth() >= WIDE_DEPTH_OFFSET {
+        if self.stored_depth() >= RANGE_ONLY_DEPTH {
             BoundReads::Range(self.unpacked_loose())
         } else {
             BoundReads::Mask(self.loose)
@@ -546,8 +543,8 @@ impl Expression<'_> {
     /// retain their existing conservative treatment. An exact short mask
     /// cannot have passed through an out-of-range child.
     pub(crate) fn plain_binding_mask(self) -> Option<u32> {
-        const EXCLUDE: u32 = (WIDE_DEPTH_OFFSET << DEPTH_SHIFT) | ((FREE | META) << FLAGS_SHIFT);
-        (self.stored.header & EXCLUDE == 0).then_some(self.stored.loose)
+        (self.stored.stored_depth() < RANGE_ONLY_DEPTH && self.flags() & (FREE | META) == 0)
+            .then_some(self.stored.loose)
     }
     /// True when one word can cover all loose variables of plain syntax.
     pub(crate) fn fits_binding_word(self) -> bool {
@@ -850,7 +847,7 @@ impl SyntaxSpan<'_> {
             self.store.nodes[domain as usize],
             self.store.nodes[body as usize],
         );
-        if depth >= STRUCTURE_DEPTH {
+        if depth >= EXPRESSION_DEPTH {
             return false;
         }
         let desc = Descriptor::new(
@@ -900,7 +897,7 @@ impl SyntaxSpan<'_> {
     ) -> Option<StoredExpression> {
         let (x, y) = (*x, *y);
         let depth = x.depth().max(y.depth());
-        if depth >= STRUCTURE_DEPTH {
+        if depth >= EXPRESSION_DEPTH {
             return None;
         }
         let desc = Descriptor::new(
@@ -1688,7 +1685,7 @@ impl Expressions {
         // Between directory boundaries a streaming application with room
         // in the current allocation has no side data to reserve or publish.
         // Both children and their parent must still use binding masks. The
-        // top two depths and every encoded range take the usual checked path.
+        // deep rows and every encoded range take the usual checked path.
         let depth = x.max_stored_depth(y);
         let slot = self.nodes.len();
         if !EXPORT
@@ -1933,7 +1930,7 @@ impl Expressions {
             fields,
             reads,
         } = facts;
-        if depth > STRUCTURE_DEPTH {
+        if depth > EXPRESSION_DEPTH {
             return Err(ResourceError::StructureDepth.into());
         }
         let slot = if EXPORT {
@@ -1971,7 +1968,7 @@ impl Expressions {
         span(&self.bytes, payload.0, payload.1)?;
         let child = self.summary(wrapped, budget)?;
         let depth = child.depth().checked_add(1).ok_or(ResourceError::Counter)?;
-        if depth > STRUCTURE_DEPTH {
+        if depth > EXPRESSION_DEPTH {
             return Err(ResourceError::StructureDepth.into());
         }
         let slot = u32::try_from(self.nodes.len()).map_err(|_| ResourceError::Storage)?;
@@ -2063,7 +2060,7 @@ mod neutral_shape_tests {
 
     #[test]
     fn every_legal_depth_keeps_the_original_range_transition() {
-        for depth in 0..=STRUCTURE_DEPTH {
+        for depth in 0..=EXPRESSION_DEPTH {
             for flags in [0, PARAM, FREE, META, FREE | META] {
                 let tag = if depth == 0 { 0 } else { 3 };
                 let d = Descriptor::new(tag, BinderInfo::Default, depth, flags, [0, 0, 0]);
@@ -2087,7 +2084,7 @@ mod neutral_shape_tests {
     }
     #[test]
     fn stored_depth_and_escape_are_independent_at_the_range_boundary() {
-        for depth in [1, RANGE_ONLY_DEPTH - 1, RANGE_ONLY_DEPTH, STRUCTURE_DEPTH] {
+        for depth in [1, RANGE_ONLY_DEPTH - 1, RANGE_ONLY_DEPTH, EXPRESSION_DEPTH] {
             let d = Descriptor::new(
                 5,
                 BinderInfo::InstanceImplicit,
@@ -2281,7 +2278,7 @@ mod neutral_shape_tests {
         // A shallow wide child has a larger stored code than a very deep
         // child. The actual depth limit still applies to the latter.
         let mut f = a;
-        for _ in 1..RANGE_ONLY_DEPTH {
+        for _ in 1..EXPRESSION_DEPTH - 1 {
             f = store.append_application(f, z, &mut b).unwrap();
         }
         let i = store.len();
@@ -2297,8 +2294,8 @@ mod neutral_shape_tests {
             })
             .unwrap();
         assert_eq!(end, start + 2);
-        assert_eq!(store.nodes[i].depth(), RANGE_ONLY_DEPTH);
-        assert_eq!(store.nodes[i + 1].depth(), STRUCTURE_DEPTH);
+        assert_eq!(store.nodes[i].depth(), EXPRESSION_DEPTH - 1);
+        assert_eq!(store.nodes[i + 1].depth(), EXPRESSION_DEPTH);
         assert_eq!(
             store.append_application(ExprId(end - 1), next, &mut b),
             Err(ResourceError::StructureDepth.into())
@@ -2332,7 +2329,7 @@ mod neutral_shape_tests {
             assert_eq!(row.application_operands(&mut b), Some((f, wide)));
         }
         let mut f = a;
-        for depth in 1..=STRUCTURE_DEPTH {
+        for depth in 1..=EXPRESSION_DEPTH {
             f = store.append_application(f, z, &mut b).unwrap();
             if depth >= RANGE_ONLY_DEPTH - 1 {
                 let row = store.get(f, &mut b).unwrap();

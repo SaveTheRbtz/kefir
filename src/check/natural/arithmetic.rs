@@ -163,8 +163,7 @@ fn operation_plan(
                 return Ok((Action::Zero, 32, 32));
             }
             if ab.checked_add(bb).ok_or(ResourceError::Counter)? > SCALAR_FORMAT_BITS + 1 {
-                let (bytes, work) =
-                    plans::multiply(plans::add(&[ab.div_ceil(32), bb.div_ceil(32)])?)?;
+                let (bytes, work) = plans::multiply_operands(ab.div_ceil(32), bb.div_ceil(32))?;
                 return Ok((Action::Mul, bytes, work));
             }
             // The shorter operand has <=1008 bits, hence <=32 limbs even
@@ -232,17 +231,8 @@ fn operation_plan(
                     let (bytes, work) = plans::wide_scalar_power(ab, exponent)?;
                     return Ok((Action::SquareWord(base, exponent), bytes, work));
                 }
-                let n = plans::add(&[bits.div_ceil(32), 1])?;
-                let (bytes, work) = plans::multiply(n)?;
-                let products = 2 * u64::from(u32::BITS - exponent.leading_zeros()) + 1;
-                return Ok((
-                    Action::Pow(exponent),
-                    plans::add(&[plans::mul(&[96, n])?, bytes])?,
-                    plans::add(&[
-                        plans::mul(&[products, work])?,
-                        plans::mul(&[64, plans::add(&[n, 1])?, plans::add(&[n, 1])?, products])?,
-                    ])?,
-                ));
+                let (bytes, work) = plans::wide_base_power(ab, exponent)?;
+                return Ok((Action::Pow(exponent), bytes, work));
             }
             // Each intermediate denotes a power whose exponent is <=exponent;
             // each multiplication's factor bit lengths sum to <=power_bits. Thus the

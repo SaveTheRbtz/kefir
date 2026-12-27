@@ -22,6 +22,7 @@ pub(crate) const INPUT_BYTES: u64 = profile::INPUT_BYTES;
 pub(crate) const JSON_DEPTH: u32 = profile::JSON_DEPTH;
 pub(crate) const READER_BUFFER_BYTES: usize = profile::READER_BUFFER_BYTES;
 pub(crate) const RECORD_BYTES: usize = profile::RECORD_BYTES;
+pub(crate) const EXPRESSION_DEPTH: u32 = profile::EXPRESSION_DEPTH;
 pub(crate) const STRUCTURE_DEPTH: u32 = profile::STRUCTURE_DEPTH;
 const WORKLIST_FRAMES: usize = profile::WORKLIST_FRAMES;
 const WORK: u64 = profile::WORK_CHARGED;

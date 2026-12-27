@@ -209,9 +209,9 @@ mod tests {
     #[test]
     fn overflowing_optional_quote_leaves_the_ordinary_path_available() {
         let mut budget = Budget::new();
-        let wide = BinaryNat(Magnitude::Big(BigUint::from(1u32) << 262144usize));
+        let wide = BinaryNat(Magnitude::Big(BigUint::from(1u32) << 524288usize));
         assert_eq!(
-            power_plan(262145, 262145, 1, 0).unwrap_err(),
+            power_plan(524289, 524289, 1, 0).unwrap_err(),
             Error::Resource(ResourceError::Counter)
         );
         let answer = modular_powers(

@@ -82,20 +82,25 @@ pub(crate) struct Local {
     ty: ExprId,
     value: ExprId,
     name: NameId,
-    annotation: BinderInfo,
-    has_value: bool,
-    // Zero-based stack position while active.
-    depth: u16,
+    // Stack depth above two annotation bits and the let-value bit.
+    binding: u32,
 }
-const _: () = assert!(CONTEXT_DEPTH <= u16::MAX as usize + 1);
+const _: () = assert!(CONTEXT_DEPTH <= 1 << 29);
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(size_of::<Local>() == 16);
 impl Local {
+    fn binding(depth: usize, annotation: BinderInfo, has_value: bool) -> u32 {
+        debug_assert!(depth < CONTEXT_DEPTH);
+        (depth as u32) << 3 | (annotation as u32) << 1 | u32::from(has_value)
+    }
+    fn depth(self) -> usize {
+        (self.binding >> 3) as usize
+    }
     pub(crate) fn ty(self) -> ExprId {
         self.ty
     }
     pub(crate) fn value(self) -> Option<ExprId> {
-        self.has_value.then_some(self.value)
+        (self.binding & 1 != 0).then_some(self.value)
     }
     #[cfg(feature = "introspection")]
     pub(crate) fn name(self) -> NameId {
@@ -103,7 +108,12 @@ impl Local {
     }
     #[cfg(feature = "introspection")]
     pub(crate) fn annotation(self) -> BinderInfo {
-        self.annotation
+        match (self.binding >> 1) & 3 {
+            0 => BinderInfo::Default,
+            1 => BinderInfo::Implicit,
+            2 => BinderInfo::StrictImplicit,
+            _ => BinderInfo::InstanceImplicit,
+        }
     }
 }
 
@@ -123,8 +133,8 @@ impl LocalContext {
     // depth does not reactivate the old ID.
     fn active_slot(&self, id: u32) -> Option<usize> {
         if (id as usize) < self.packed_from {
-            let depth = self.entries.get(id as usize)?.depth;
-            return (self.active.get(depth as usize) == Some(&FreeId(id))).then_some(id as usize);
+            let depth = self.entries.get(id as usize)?.depth();
+            return (self.active.get(depth) == Some(&FreeId(id))).then_some(id as usize);
         }
         // At most CONTEXT_DEPTH IDs, independent of how many have retired.
         let depth = self.active.binary_search_by_key(&id, |id| id.slot()).ok()?;
@@ -309,9 +319,7 @@ impl LocalContext {
             ty,
             value: value.unwrap_or(ty),
             name,
-            annotation,
-            has_value: value.is_some(),
-            depth: self.active.len() as u16,
+            binding: Local::binding(self.active.len(), annotation, value.is_some()),
         };
         self.append(local, b)
     }
@@ -411,10 +419,8 @@ mod tests {
                 .map(|i| Local {
                     ty: term(50 + i),
                     value: term(60 + i),
-                    has_value: true,
                     name: NameId::ANONYMOUS,
-                    annotation: BinderInfo::Default,
-                    depth: (i / 2) as u16,
+                    binding: Local::binding((i / 2) as usize, BinderInfo::Default, true),
                 })
                 .collect(),
             active: vec![FreeId(0), FreeId(2), FreeId(4)],
@@ -454,9 +460,7 @@ mod tests {
                 ty: term,
                 value: term,
                 name: NameId::ANONYMOUS,
-                annotation: BinderInfo::Default,
-                has_value: false,
-                depth: ctx.depth() as u16,
+                binding: Local::binding(ctx.depth(), BinderInfo::Default, false),
             },
             b,
         )
@@ -519,8 +523,8 @@ mod tests {
         assert_eq!(ctx.entries.len(), CONTEXT_DEPTH);
         assert_eq!(ctx.get(0, b), Err(ResourceError::Invariant));
         assert_eq!(
-            ctx.get((ctx.entry_count() - 1) as u32, b).unwrap().depth,
-            (CONTEXT_DEPTH - 1) as u16
+            ctx.get((ctx.entry_count() - 1) as u32, b).unwrap().depth(),
+            CONTEXT_DEPTH - 1
         );
         ctx.retire(b).unwrap();
     }
