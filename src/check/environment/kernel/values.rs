@@ -667,8 +667,11 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                     sequence_matches(self.vals[id as usize], &self.cells, head, prev, args)
                 })
         };
-        self.cell_index.lookups += 1;
-        self.cell_index.hits += u64::from(found.is_some());
+        #[cfg(feature = "introspection")]
+        {
+            self.cell_index.lookups += 1;
+            self.cell_index.hits += u64::from(found.is_some());
+        }
         cache_event!(Cells, lookup(found.is_some()));
         if let Some(id) = found {
             return Ok(id);

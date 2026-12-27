@@ -892,7 +892,10 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         mut spine: u32,
         args: &[u32],
     ) -> R<u32> {
-        if (2..=8).contains(&args.len()) && !self.cell_index.off {
+        // A miss still appends the whole sequence in one pass. Switching
+        // to per-cell interning on a low hit rate would pay a separate
+        // lookup and insertion for every new prefix.
+        if (2..=8).contains(&args.len()) {
             return self.extend_sequence(f, head, spine, args);
         }
         let (&last, prefix) = args.split_last().ok_or(ResourceError::Invariant)?;

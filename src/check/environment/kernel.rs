@@ -1547,7 +1547,6 @@ impl<'e, 'w, 'rows> Kernel<'e, 'w, 'rows> {
             .limit
             .min(self.charged.saturating_add(CHARGE_BLOCK - 1));
         self.val_index.review();
-        self.cell_index.review();
         self.prefix.review(self.progress, self.steps)?;
         if self.exhausted()? {
             return step_limit();
