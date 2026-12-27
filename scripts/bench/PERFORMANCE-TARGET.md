@@ -1,27 +1,149 @@
 # What would get Intel Arena under ten seconds?
 
-On `a71a382`, [514 fresh checks](README.md#current-arena-suite) took
-**58.63 ± 1.44 seconds** without a profiler or memory sampler.
-The checker used 415.38 ± 8.35 CPU-seconds, with other work occupying
-0.36 ± 0.13 logical CPUs on average. At that service cost, perfect use
-of eight CPUs would still take 51.92 ± 1.04 seconds. The ten-second
+On `812b181`, [514 fresh checks](README.md#current-arena-suite) took
+**56.77 ± 1.27 seconds** without a profiler or memory sampler.
+The checker used 407.57 ± 5.19 CPU-seconds, with other work occupying
+0.26 ± 0.23 logical CPUs on average. At that service cost, perfect use
+of eight CPUs would still take 50.95 ± 0.65 seconds. The ten-second
 target allows 80 CPU-seconds. That requires cutting CPU time by
-80.74 ± 0.39% even with perfect occupancy. These runs averaged 7.09 ± 0.12
+80.37 ± 0.25% even with perfect occupancy. These runs averaged 7.18 ± 0.21
 logical CPUs running the checker.
 
-Mathlib, CSLib and Arena Euler used 531.3960 ± 0.0009 billion
-instructions together, 73.16267 ± 0.00002% of the suite total.
-Mathlib finished last in all [four sampled runs](evidence/arena-514-supports-runs.csv)
-of this build. It ran alone for the final 19.17 ± 1.75 seconds.
-We first observed its workers after 32.15 ± 0.92 seconds. Mathlib had
-already used 26.90 ± 0.73 CPU-seconds by then.
+Mathlib, CSLib and Arena Euler used 528.8452 ± 0.0010 billion
+instructions together, 73.07805 ± 0.00012% of the suite total.
+Mathlib finished last in all [four sampled runs](evidence/arena-514-traversal-runs.csv)
+of this build. It ran alone for the final 19.18 ± 0.74 seconds.
+We first observed its workers after 32.45 ± 0.95 seconds. Mathlib had
+already used 26.22 ± 0.55 CPU-seconds by then.
 
-In a [separate Proofiler trace](evidence/arena-514-supports-phases.csv),
-Mathlib’s eight workers ran for 19.85–22.69 CPU-seconds each and spent
-34.84 CPU-seconds ready to run in total. Across all exports the four
-physical cores supplied 102.85–105.18 CPU-seconds each, summing both
+In a [separate Proofiler trace](evidence/arena-514-traversal-phases.csv),
+Mathlib’s eight workers ran for 20.16–22.83 CPU-seconds each and spent
+27.44 CPU-seconds ready to run in total. Across all exports the four
+physical cores supplied 103.78–106.13 CPU-seconds each, summing both
 hardware threads. Before Mathlib launched its team, the
-shortfall in runnable checker threads was 24.89–24.91 CPU-seconds.
+shortfall in runnable checker threads was 22.77 CPU-seconds.
+The trace omits the end of four threads, leaving at most 7.72 ms of
+unobserved CPU time.
+
+[Mathlib workers and other exports](evidence/arena-514-traversal-ready.csv) ran concurrently
+for 7.34 seconds. Of the 27.44 seconds workers spent ready,
+26.51 fell in the overlap, including 23.19 while Kefir occupied
+all eight logical CPUs. The remaining 0.93 came after other exports
+finished. These are sums across workers, measured in one trace.
+
+Before launch, the Mathlib reader ran for 25.24 seconds and was
+runnable for 5.82 seconds. Of 2,857 cycle samples in that interval,
+389 landed in `check_here` and 738 in `publish_dense_run`. In the worker
+phase `eval_new` and its inlined code accounted for 6,850 of 21,493 instruction
+samples (31.9%). These samples locate work in one trace.
+
+## Where did the checker save instructions?
+
+We compared [three executables in four blocks](evidence/arena-514-traversal-runs.csv).
+A was `a71a382`. B (`98fb4ce`) reuses short binding paths. C (`812b181`)
+also batches the raw-universe traversal. The four blocks ran in the
+orders ACB, BCA, BCA and ACB. Each run started 514 fresh checks.
+The builds used native O3, synthetic PGO, fat LTO,
+mimalloc and eight proof workers on the same Intel host.
+
+| Paired change | Mathlib (G) | CSLib (G) | All instructions (G) | Elapsed (s) | Peak RSS (GiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Binding paths, B − A | −0.9885 ± 0.0005 | −0.2652 ± 0.0005 | −1.5012 ± 0.0008 | 0.07 ± 3.08 | −0.07 ± 0.12 |
+| Universe traversal, C − B | −0.7473 ± 0.0013 | −0.4018 ± 0.0005 | −1.1484 ± 0.0004 | −0.32 ± 2.55 | 0.42 ± 0.55 |
+| Combined, C − A | −1.7358 ± 0.0016 | −0.6670 ± 0.0004 | −2.6496 ± 0.0010 | −0.25 ± 0.80 | 0.35 ± 0.53 |
+
+G denotes billions of retired user instructions. Intervals
+are two-sided 95% Student intervals over paired differences.
+All [514 verdicts, work charges and managed peaks](evidence/arena-514-traversal-exports.csv)
+matched across the three builds. The [RSS samples](evidence/arena-514-traversal-sampling.csv)
+measure concurrent residency. The two changes together saved
+**0.3648 ± 0.0001%** of user instructions. The timing intervals include
+zero. The 54 stress tests together used 2.88 ± 0.84 million more
+instructions. The confidence intervals describe repeated runs of
+these three binaries. They do not capture variation from retraining.
+
+**Binding paths.** Reading a distant local variable leaves a sequence
+of parent links in a worker’s [lexical display](../../src/check/environment/kernel/dag.rs).
+The next expression may need only the environment a few links up.
+When the root and depth match, that parent is already available. A
+short miss still follows the original links. The empty parent can
+end a path but cannot supply a variable. Each lookup still pays its
+full logical distance.
+
+**Universe traversal.** Some exported levels require special handling
+after substitution. The [reachability check](../../src/check/environment/raw_universe.rs)
+looks for a path from the current declaration to such a level or to
+a marked declaration. Applications and many binders supply two
+children directly. The checker visits consecutive pairs in queue order,
+reserving enough work and space for two new children per visit. It stops
+before a different shape, a capacity boundary or an out-of-order child.
+The original loop handles the
+first remaining row, including any error and rollback.
+
+A [separate counting build](evidence/arena-514-traversal-counts.csv) recorded these
+events on individual exports. Short lookups skip one through seven
+bindings. Each paired row contributes two child references, including
+duplicates. Std did not need raw-universe traversal.
+
+| Export | Short hits / lookups | Parent links avoided | Paired rows / rows visited |
+| --- | ---: | ---: | ---: |
+| Std | 3,070,579 / 7,386,041 | 10,516,459 | — |
+| CSLib | 16,015,563 / 37,729,414 | 59,978,006 | 14,567,646 / 15,067,570 |
+| Mathlib | 59,370,604 / 131,816,132 | 217,156,724 | 26,693,344 / 27,482,215 |
+
+<details>
+<summary>Which explanation did the controls support?</summary>
+
+A [one-byte change](evidence/arena-514-traversal-activation.csv) switched on the
+raw-universe walk in a synthetic proof. Both inputs use 32,768 leaves
+and 65,534 applications in a balanced tree. An unused level is either
+`imax(u, 0)` or `imax(u, 1)`. Subtracting inactive from active within
+each of six reversed pairs gives 4,635,283 ± 782 extra instructions with
+the original loop and 3,470,317 ± 1,688 with batching. That saves
+17.777 ± 0.035 instructions per application on this tree. The comparison
+used native O2 binaries and identical accounting within each input.
+
+Separate [native O2 trials](evidence/arena-514-traversal-screens.csv) kept whole
+template applications in a worker-local table. One form held syntax
+and variable positions. A second reused graph values independent of the
+local bindings and universe substitution. The last linked values under
+one exact universe instance, trading one operand slot for its key.
+Each cell shows the percent change in retired user instructions for
+two reversed pairs against the unmodified O2 checker. The intervals
+describe repeated execution of each fixed build.
+
+| Trial | Std | CSLib |
+| --- | ---: | ---: |
+| Remember syntax and variable positions | 0.1159 ± 0.0005% | 0.1099 ± 0.0016% |
+| Reuse closed operands | −0.1791 ± 0.0007% | 0.0697 ± 0.0013% |
+| Link under an exact universe instance | −0.3085 ± 0.0007% | 0.1719 ± 0.0019% |
+
+The instance key helped most on Std but cost the most on CSLib. We
+left these tables out. Filling the lexical display ahead of demand
+also cost extra instructions on Std (0.4198 ± 0.0004%,
+including short path reuse).
+
+We also tested returning a cached variable before checking the numeric
+bound on the chain. Against C, this changed instructions by
+−0.0533 ± 0.0006% on Std
+and −0.1121 ± 0.0023% on CSLib
+in two reversed pairs with PGO. These trials cover only those two
+exports and are excluded from the 514-check result.
+
+A separate O2 trial skipped rechecking a lambda’s domain only if it
+was the identical graph value as the domain of an already formed
+function type. This changed instructions by −0.0900 ± 0.0012%
+on Std and −0.0353 ± 0.0026% on CSLib, with managed
+peaks rising by 48,496 and 5,552,912 bytes respectively. The two pairs
+measure performance on those inputs. This trial would also need a
+review of formation guarantees at every call site before adoption.
+
+</details>
+
+<details>
+<summary>Earlier worker overlap on a71a382</summary>
+
+In the [earlier trace](evidence/arena-514-supports-phases.csv), Mathlib workers spent 34.84 CPU-seconds ready to run.
 Three incomplete thread exits leave at most 27.08 ms of unobserved CPU time.
 
 [Splitting the worker timeline](evidence/arena-514-supports-ready.csv) at the end
@@ -40,6 +162,8 @@ samples in that interval, 501 landed in `check_here`
 and 750 in `publish_dense_run`. After dispatch, `eval_new`
 accounted for 6,929 of 21,528 Mathlib worker instruction samples
 (32.2%), including inlined code.
+
+</details>
 
 ## What does a collision cost?
 

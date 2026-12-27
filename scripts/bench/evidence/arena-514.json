@@ -1,14 +1,14 @@
 {
   "meta": {
-    "timestamp": "2026-12-27 21:58:44 UTC",
-    "git_revision": "c062d9265a171b14e0503dbc524d0a7874f70dab",
-    "git_revision_short": "c062d926",
-    "github_url": "https://github.com/leanprover/lean-kernel-arena/commit/c062d9265a171b14e0503dbc524d0a7874f70dab",
-    "github_action_url": "https://github.com/leanprover/lean-kernel-arena/actions/runs/52176743319",
+    "timestamp": "2026-12-27 22:51:16 UTC",
+    "git_revision": "2c1a9450204a53fb49a15d32725f036e224f717c",
+    "git_revision_short": "2c1a9450",
+    "github_url": "https://github.com/leanprover/lean-kernel-arena/commit/2c1a9450204a53fb49a15d32725f036e224f717c",
+    "github_action_url": "https://github.com/leanprover/lean-kernel-arena/actions/runs/52179805855",
     "round": null,
     "doi": null,
     "zenodo_deposition": null,
-    "github_run_id": "52176743319"
+    "github_run_id": "52179805855"
   },
   "tests": [
     {
