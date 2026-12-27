@@ -786,6 +786,10 @@ impl Dag<'_, '_, '_, '_> {
         li: u32,
     ) -> R<Id> {
         debug_assert!((1..=MAX_ARITY).contains(&ids.len()));
+        if !SRC && let Node::Lam(_, s) = self.node(f) {
+            cache_event!(ResolvedCall, lookup(false));
+            return self.read_beta(s, ids, env, li);
+        }
         let mut key = CallKey::new(f);
         for x in ids.iter_mut() {
             // Each original operand precedes the already visible root.
@@ -798,12 +802,8 @@ impl Dag<'_, '_, '_, '_> {
             key.feed(*x);
         }
         let head = self.node(f);
-        cache_event!(
-            ResolvedCall,
-            lookup(!matches!(head, Node::App(..)) && (SRC || !matches!(head, Node::Lam(..))))
-        );
+        cache_event!(ResolvedCall, lookup(!matches!(head, Node::App(..))));
         match head {
-            Node::Lam(_, scope) if !SRC => self.template_call(scope, ids),
             Node::App(head, before, _) => self.join(head, before, Tail::Input(ids)),
             _ => self.flat_call(f, ids, key),
         }

@@ -563,6 +563,12 @@ impl Expression<'_> {
         let key = self.stored.header.rotate_right(DEPTH_SHIFT) & FILTER;
         (key < RANGE_ONLY_DEPTH).then_some(self.stored.loose)
     }
+    /// A closed row or an exact mask can prove that substitution for
+    /// index zero is unnecessary. A nonempty range alone cannot.
+    #[inline]
+    pub(crate) fn ignores_innermost_binder(self) -> bool {
+        !self.has_loose_bvars() || self.plain_binding_mask().is_some_and(|m| m & 1 == 0)
+    }
     /// True when one word can cover all loose variables of plain syntax.
     pub(crate) fn fits_binding_word(self) -> bool {
         self.flags() & (FREE | META) == 0 && self.loose_range() <= u64::BITS

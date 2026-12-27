@@ -236,7 +236,7 @@ impl Dag<'_, '_, '_, '_> {
     pub(super) fn beta(&mut self, s: Scope, args: Args) -> R<Id> {
         debug_assert_ne!(args.len, 0);
         let (value, used) =
-            self.apply_binders(s, args.len as usize, |d, i| d.arg(args, i as u32))?;
+            self.apply_binders(s, args.len as usize, |d, i, _| Ok(d.arg(args, i as u32)))?;
         self.apps_from(value, args.after(used as u32))
     }
     // Only validated constructor matches or the two quotient eliminators
@@ -253,6 +253,45 @@ impl Dag<'_, '_, '_, '_> {
             let prefix = self.apps_from(h, common)?;
             self.apps(prefix, &[child])
         }
+    }
+    // A recursor branch receives the constructor fields followed by
+    // the induction hypothesis. Construct the recursive call only when
+    // the branch needs it, including an unsaturated branch that forwards
+    // the suffix. Major reduction and predecessor fuel are unchanged.
+    fn recursive_branch(
+        &mut self,
+        m: Id,
+        fields: &[Id],
+        extra: Args,
+        h: Id,
+        common: Args,
+        child: Id,
+    ) -> R<Id> {
+        let (result, used) = if let Node::Lam(_, s) = self.node(m) {
+            self.k.enter()?;
+            let res = self.apply_binders(s, fields.len() + 1, |d, i, row| {
+                if i < fields.len() {
+                    return Ok(fields[i]);
+                }
+                if row.ignores_innermost_binder() {
+                    return Ok(0);
+                }
+                d.rec_edge(h, common, child)
+            });
+            self.k.leave();
+            res?
+        } else {
+            (m, 0)
+        };
+        if used > fields.len() {
+            return self.apps_from(result, extra);
+        }
+        let mut rest = [0; 9];
+        let n = fields.len() - used;
+        rest[..n].copy_from_slice(&fields[used..]);
+        rest[n] = self.rec_edge(h, common, child)?;
+        let value = self.apps(result, &rest[..=n])?;
+        self.apps_from(value, extra)
     }
     fn branch(&mut self, m: Id, fields: &[Id], extra: Args) -> R<Id> {
         let result = if !fields.is_empty()
@@ -373,8 +412,9 @@ impl Dag<'_, '_, '_, '_> {
                             return no();
                         }
                         let pred = self.predecessor(major, x)?;
-                        let ih = self.rec_edge(h, args.take(rec.common), pred)?;
-                        return self.branch(m, &[pred, ih], extra).map(Some);
+                        return self
+                            .recursive_branch(m, &[pred], extra, h, args.take(rec.common), pred)
+                            .map(Some);
                     }
                     return no();
                 }
@@ -404,13 +444,21 @@ impl Dag<'_, '_, '_, '_> {
                     {
                         let m = self.arg(args, input.minor.get());
                         let extra = args.after(at + 1);
-                        let mut values = [0; 9];
-                        let mut n = rule.num_fields as usize;
+                        let mut values = [0; 8];
+                        let n = rule.num_fields as usize;
                         values[..n].copy_from_slice(self.slice(xs.after(rec.cparams)));
                         if let Some(field) = input.self_field {
                             let child = values[field.get() as usize - 1];
-                            values[n] = self.rec_edge(h, args.take(rec.common), child)?;
-                            n += 1;
+                            return self
+                                .recursive_branch(
+                                    m,
+                                    &values[..n],
+                                    extra,
+                                    h,
+                                    args.take(rec.common),
+                                    child,
+                                )
+                                .map(Some);
                         }
                         return self.branch(m, &values[..n], extra).map(Some);
                     }
@@ -818,7 +866,20 @@ fn nat_rec_preserves_function_valued_ih_and_extra_argument() {
         );
     }
     let ignores_ih = SUFFIX.replace(r#""body":140"#, r#""body":137"#);
+    // Hide the IH binder behind a let. The visible lambda prefix ends
+    // after the predecessor, so both the recursive argument and flag
+    // must be forwarded. With flipSwitch as base and an identity minor
+    // the answer is always the opposite of the input flag.
+    let forwarded = SUFFIX
+        .replace(r#""type":3,"body":139"#, r#""type":29,"body":8"#)
+        .replace(
+            r#""lam":{"binderInfo":"default","name":0,"type":29,"body":140}"#,
+            r#""letE":{"name":0,"type":3,"value":9,"body":140,"nondep":true}"#,
+        )
+        .replace(r#""fn":143,"arg":137"#, r#""fn":143,"arg":135"#);
     for (major, flag, answer, branch) in [
+        (3, 9, 134, forwarded.as_str()),
+        (4, 5, 133, &forwarded),
         (0, 9, 133, SUFFIX),
         (1, 9, 134, SUFFIX),
         (2, 5, 134, SUFFIX),

@@ -221,6 +221,7 @@ fn graph_and_template_beta_consume_only_the_lambda_prefix() {
     let outer = case.push(Bound(1));
     let body = case.push(Lambda(n, prop, outer, Explicit));
     let value = case.push(Lambda(n, unary, body, Explicit));
+    let actuals = [case.push(Bound(2)), outer, case.push(Bound(0))].map(|e| e.slot());
     case.run(|d| {
         // (fun f _ => f) g x y reduces to g y. Partial calls retain g.
         let head = d.eval(value, 0, 0).unwrap();
@@ -233,15 +234,81 @@ fn graph_and_template_beta_consume_only_the_lambda_prefix() {
         let x = d.fresh(sort).unwrap();
         let y = d.fresh(sort).unwrap();
         let inputs = [g, x, y];
+        let frame = inputs
+            .into_iter()
+            .fold(0, |env, arg| d.push(env, arg).unwrap());
         for n in 1..=inputs.len() {
             let call = d.apps(head, &inputs[..n]).unwrap();
             let (_, args) = d.parts(call);
             let graph = d.beta(scope, args).unwrap();
             assert_eq!(d.template_call(scope, &inputs[..n]).unwrap(), graph);
+            // The first operand is needed under another lambda, the second
+            // is absent, and the third must survive as a surplus argument.
+            let mut syntax = actuals;
+            assert_eq!(
+                d.read_call::<false>(head, &mut syntax[..n], frame, 0)
+                    .unwrap(),
+                graph
+            );
+            let mut syntax = actuals;
+            assert_eq!(
+                d.read_call::<true>(head, &mut syntax[..n], frame, NONE)
+                    .unwrap(),
+                call
+            );
             match n {
                 1 => assert_eq!(d.inst(graph, x).unwrap(), g),
                 2 => assert_eq!(graph, g),
                 _ => assert_eq!(graph, d.apps(g, &[y]).unwrap()),
+            }
+        }
+    });
+}
+
+#[test]
+fn a_dropped_template_argument_still_needs_its_original_judgment() {
+    let mut case = Example::new();
+    let n = NameId::ANONYMOUS;
+    let prop = case.push(Sort(LevelId::ZERO));
+    let x = case.push(Bound(0));
+    let outer = case.push(Bound(1));
+    let drop_arg = case.push(Lambda(n, prop, outer, Explicit));
+    let valid = case.push(Pi(n, prop, x, Explicit));
+    let invalid = case.push(Lambda(n, prop, x, Explicit));
+    let good = case.push(App(drop_arg, valid));
+    let bad = case.push(App(drop_arg, invalid));
+    case.run(|d| {
+        let sort = d.eval(prop, 0, NONE).unwrap();
+        let captured = d.fresh(sort).unwrap();
+        let env = d.push(0, captured).unwrap();
+        d.eval(drop_arg, env, 0).unwrap();
+        // The template needs the outer variable but neither closed
+        // argument. A placeholder must never stand for that capture.
+        assert_eq!(d.eval(good, env, 0).unwrap(), captured);
+        assert_eq!(d.eval(bad, env, 0).unwrap(), captured);
+        for arg in [valid, invalid] {
+            let key = u64::from(arg.slot());
+            let address = Contexts::address(key, 0);
+            assert_eq!(d.h.contexts.probe::<true>(key, 0, address), None);
+        }
+
+        // Both originals reduce to the same value. Even a provisional
+        // type of the right sort cannot authorize the wrong operand.
+        for (e, ok) in [(good, true), (bad, false)] {
+            let raw = d.eval(e, env, NONE).unwrap();
+            let Node::App(_, args, _) = d.node(raw) else {
+                panic!()
+            };
+            assert_eq!(d.whnf(raw).unwrap(), captured);
+            assert_eq!(d.known(raw).unwrap(), sort);
+            assert_eq!(d.info(raw).ty(), NONE);
+            let result = d.check(raw, sort);
+            if ok {
+                result.unwrap();
+                assert_eq!(d.info(d.arg(args, 0)).ty(), sort);
+            } else {
+                assert!(matches!(result, Err(KErr::Unsupported)));
+                assert_eq!(d.info(raw).ty(), NONE);
             }
         }
     });

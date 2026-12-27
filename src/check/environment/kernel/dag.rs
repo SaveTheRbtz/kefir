@@ -962,8 +962,29 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
     // cannot lose a premise by reducing a redex.
     #[inline(never)]
     fn template_call(&mut self, s: Scope, args: &[Id]) -> R<Id> {
-        let (value, used) = self.apply_binders(s, args.len(), |_, i| args[i])?;
+        let (value, used) = self.apply_binders(s, args.len(), |_, i, _| Ok(args[i]))?;
         self.apps(value, &args[used..])
+    }
+
+    // An already typed substitution can instantiate a lambda before
+    // building its operands. A complete mask with a zero low bit proves
+    // that the current binder is absent, even under another binder.
+    // Use the same inactive slot as extend_for_body(). Original syntax
+    // never enters this path. Remaining applied operands are mandatory.
+    #[inline(never)]
+    fn read_beta(&mut self, s: Scope, ids: &mut [Id], env: u32, li: u32) -> R<Id> {
+        let (value, used) = self.apply_binders(s, ids.len(), |d, i, row| {
+            if row.ignores_innermost_binder() {
+                Ok(0)
+            } else {
+                d.read::<false>(ExprId::from_stored_original(ids[i]), env, li)
+            }
+        })?;
+        let rest = &mut ids[used..];
+        for arg in rest.iter_mut() {
+            *arg = self.read::<false>(ExprId::from_stored_original(*arg), env, li)?;
+        }
+        self.apps(value, rest)
     }
 
     // Consume the literal lambda prefix before evaluating its body. Graph
@@ -973,13 +994,13 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
         &mut self,
         mut s: Scope,
         count: usize,
-        arg: impl Fn(&Self, usize) -> Id,
+        arg: impl Fn(&mut Self, usize, Expression<'w>) -> R<Id>,
     ) -> R<(Id, usize)> {
         let mut used = 0;
         while used < count {
             self.k.application_span(1)?;
             let row = self.k.exprs.get(s.body, self.k.b)?;
-            let value = arg(self, used);
+            let value = arg(self, used, row)?;
             used += 1;
             if used < count
                 && let Some((_, body)) = row.lambda_operands(self.k.exprs, self.k.b)?
