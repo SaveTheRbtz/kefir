@@ -530,16 +530,16 @@ impl Dag<'_, '_, '_, '_> {
             // At a cache line of bindings, use the same lexical display
             // as slot(). Fill through the oldest required binding once.
             const { assert!(u64::BITS as usize <= WINDOW) }
-            if scope.env == 0 || self.displayed(scope.env, width as u32 - 1)? == 0 {
+            if scope.env == 0 {
                 return no();
             }
+            // Getting the parent past the oldest capture also loads
+            // its value. An empty parent is valid at exactly this depth.
+            self.displayed(scope.env, width as u32)?;
             let d = &self.display;
             while bits != 0 {
                 let i = bits.trailing_zeros() as usize;
-                let owner = d.rows[(d.start + i) & (WINDOW - 1)];
-                // A nonempty oldest binding implies every earlier
-                // position is present. Its value may still be zero.
-                let x = self.h.envs[(owner - 1) as usize].1;
+                let x = d.at(i).1;
                 fold = fold.rotate_left(7).wrapping_mul(0x9e37_79b1) ^ x;
                 bits &= bits - 1;
             }
@@ -912,14 +912,15 @@ impl Dag<'_, '_, '_, '_> {
             return no();
         }
         self.k.steps_by(u64::from(i) + 1)?;
-        if let Some(owner) = self.display.cached(env, i) {
-            if owner == 0 {
-                return no();
-            }
-            return Ok(self.h.envs[(owner - 1) as usize].1);
+        let d = &self.display;
+        if d.root == env && (i as usize) < d.depth {
+            return Ok(d.at(i as usize).1);
         }
-        // Only fill the display for walks of at least one cache line.
         if i >= 8 {
+            if i < WINDOW as u32 {
+                self.resolve_ancestor(env, i + 1)?;
+                return Ok(self.display.at(i as usize).1);
+            }
             env = self.resolve_ancestor(env, i)?;
             if env == 0 {
                 return no();
@@ -949,46 +950,42 @@ impl Dag<'_, '_, '_, '_> {
     #[inline(never)]
     fn resolve_ancestor(&mut self, env: u32, skip: u32) -> R<u32> {
         debug_assert!(env != 0);
-        let depth = skip.min(WINDOW as u32 - 1) as usize;
+        let depth = skip.min(WINDOW as u32) as usize;
         let mask = WINDOW - 1;
         let d = &mut self.display;
         if d.root != env {
-            // Immutable edges make the retained suffix exact. Popping
-            // changes only the cursor, and extending may evict one row.
-            let second = d.start.wrapping_add(1) & mask;
-            if d.root != 0 && d.depth != 0 && d.rows[second] == env {
-                d.start = second;
+            // Popping drops just the first edge. A push can evict the
+            // oldest edge. Siblings keep their common suffix.
+            if d.root != 0 && d.depth != 0 && d.links[d.start].0 == env {
+                d.start = d.start.wrapping_add(1) & mask;
                 d.depth -= 1;
             } else {
-                let parent = self.h.envs[(env - 1) as usize].0;
-                if d.root != 0 && parent == d.root {
+                let link = self.h.envs[(env - 1) as usize];
+                if d.root != 0 && link.0 == d.root {
                     d.start = d.start.wrapping_sub(1) & mask;
-                    d.depth = (d.depth + 1).min(mask);
-                } else if d.root == 0 || d.depth == 0 || parent != d.rows[second] {
-                    d.rows[second] = parent;
+                    d.depth = (d.depth + 1).min(WINDOW);
+                } else if d.root == 0 || d.depth == 0 || link.0 != d.links[d.start].0 {
                     d.depth = 1;
                 }
-                // A sibling with the same parent keeps all older rows.
-                d.rows[d.start] = env;
+                d.links[d.start] = link;
             }
             d.root = env;
         }
-        // If this path is deeper than any previously requested slot,
-        // gather every intermediate binding once, without heap storage.
+        let mut row;
         if depth > d.depth {
-            let mut at = d.start.wrapping_add(d.depth) & mask;
-            let mut row = d.rows[at];
-            for _ in d.depth..depth {
+            row = d.ancestor(d.depth);
+            for i in d.depth..depth {
                 if row == 0 {
                     return no();
                 }
-                row = self.h.envs[(row - 1) as usize].0;
-                at = at.wrapping_add(1) & mask;
-                d.rows[at] = row;
+                let link = self.h.envs[(row - 1) as usize];
+                d.links[d.start.wrapping_add(i) & mask] = link;
+                row = link.0;
             }
             d.depth = depth;
+        } else {
+            row = d.ancestor(depth);
         }
-        let mut row = d.rows[d.start.wrapping_add(depth) & mask];
         for _ in depth as u32..skip {
             if row == 0 {
                 return no();

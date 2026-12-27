@@ -353,28 +353,40 @@ impl Contexts {
     }
 }
 
-// A lazy lexical display. Each position stores the exact environment
-// at one de Bruijn depth. It is a stack-local view of one append-only
-// graph, never moved into Stored and never a source of proof evidence.
-// Keep two 32-position binding spans in 256 bytes of environment IDs.
+// Each link in the display holds an immutable environment's parent
+// and bound value, in lexical order. Only the current graph can use
+// these identities. The display is discarded on a graph switch.
 const WINDOW: usize = 2 * u32::BITS as usize;
 
 struct Display {
     root: u32,
     start: usize,
+    // Number of edges recorded. Only the last parent may be zero.
     depth: usize,
-    rows: [u32; WINDOW],
+    links: [(u32, Id); WINDOW],
 }
 
 impl Display {
-    // A longer walk already recorded every intermediate position,
-    // including the short ones. An empty ancestor is a valid answer
-    // for a scope key but cannot supply a variable.
+    #[inline]
+    fn at(&self, i: usize) -> (u32, Id) {
+        debug_assert!(i < self.depth);
+        self.links[self.start.wrapping_add(i) & (WINDOW - 1)]
+    }
+
+    #[inline]
+    fn ancestor(&self, skip: usize) -> u32 {
+        if skip == 0 {
+            self.root
+        } else {
+            self.at(skip - 1).0
+        }
+    }
+
     #[inline]
     fn cached(&self, env: u32, skip: u32) -> Option<u32> {
         debug_assert_ne!(env, 0);
         if self.root == env && skip as usize <= self.depth {
-            Some(self.rows[(self.start + skip as usize) & (WINDOW - 1)])
+            Some(self.ancestor(skip as usize))
         } else {
             None
         }
@@ -387,7 +399,7 @@ impl Default for Display {
             root: 0,
             start: 0,
             depth: 0,
-            rows: [0; WINDOW],
+            links: [(0, 0); WINDOW],
         }
     }
 }
@@ -1154,6 +1166,60 @@ fn saturated_display_wraps_and_drops_discarded_paths() {
         assert!(d.slot(shorter, n - 1).is_err());
         assert_eq!(d.k.steps - before, u64::from(n));
         assert_eq!(d.slot(shorter, n - 2).unwrap(), other);
+    });
+}
+
+#[cfg(test)]
+#[test]
+fn display_edges_keep_the_empty_parent_separate_from_value_zero() {
+    fn check(d: &mut Dag<'_, '_, '_, '_>, root: u32, depth: u32) {
+        assert_eq!(d.display.depth, depth as usize);
+        let mut env = root;
+        for i in 0..depth {
+            assert_eq!(d.display.cached(root, i), Some(env));
+            let link = d.h.envs[(env - 1) as usize];
+            assert_eq!(d.display.at(i as usize), link);
+            assert_eq!(d.slot(root, i).unwrap(), link.1);
+            env = link.0;
+        }
+        assert_eq!(env, 0);
+        assert_eq!(d.display.cached(root, depth), Some(0));
+        assert_eq!(d.display.cached(root, depth + 1), None);
+        assert!(matches!(d.slot(root, depth), Err(KErr::Unsupported)));
+    }
+
+    with_empty(|d| {
+        let n = WINDOW as u32;
+        let zero = d.mk(Node::Sort(LevelId::ZERO)).unwrap();
+        assert_eq!(zero, 0);
+        let x = d.fresh(zero).unwrap();
+        // A detached row keeps the invalid slot below the numeric root ID.
+        d.push(0, x).unwrap();
+        let mut parent = d.push(0, zero).unwrap();
+        for _ in 1..n - 1 {
+            let y = d.fresh(zero).unwrap();
+            parent = d.push(parent, y).unwrap();
+        }
+        let left = d.push(parent, x).unwrap();
+        let right = d.push(parent, zero).unwrap();
+
+        // The extension writes a partial suffix before finding the empty parent.
+        assert!(parent >= n);
+        d.displayed(parent, 8).unwrap();
+        let before = d.k.steps;
+        assert!(matches!(d.slot(parent, n - 1), Err(KErr::Unsupported)));
+        assert_eq!(d.k.steps - before, u64::from(n));
+        assert_eq!(d.display.cached(parent, n), None);
+        assert_eq!(d.displayed(parent, n - 1).unwrap(), 0);
+        check(d, parent, n - 1);
+
+        // Push across the ring boundary, replace only the first edge, then pop.
+        assert_eq!(d.displayed(left, 1).unwrap(), parent);
+        check(d, left, n);
+        assert_eq!(d.displayed(right, 1).unwrap(), parent);
+        check(d, right, n);
+        assert_eq!(d.displayed(parent, 0).unwrap(), parent);
+        check(d, parent, n - 1);
     });
 }
 
