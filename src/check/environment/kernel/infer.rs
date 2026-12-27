@@ -1228,9 +1228,9 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                 let u = self.sort_of(dt)?;
                 let dv = self.eval(c.dom, c.env, c.li)?;
                 let x = self.open_local(dv)?;
-                let env2 = self.env_push(c.env, x, dv)?;
                 let bt = self
-                    .infer(c.body, env2, c.li, false)
+                    .env_push(c.env, x, dv)
+                    .and_then(|inner| self.infer(c.body, inner, c.li, false))
                     .and_then(|bt| self.sort_of(bt));
                 self.close_local();
                 let w = bt?;
@@ -1243,15 +1243,17 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                 let u = self.sort_of(dt)?;
                 let dv = self.eval(c.dom, c.env, c.li)?;
                 let x = self.open_local(dv)?;
-                let env2 = self.env_push(c.env, x, dv)?;
-                let bs = self
-                    .infer(c.body, env2, c.li, false)
-                    .and_then(|bt| self.infer_value(bt));
+                // The inferred sort may still mention x. Reducing it can open
+                // another binder of the same type, which must get its own local.
+                let level = self
+                    .env_push(c.env, x, dv)
+                    .and_then(|inner| self.infer(c.body, inner, c.li, false))
+                    .and_then(|ty| self.infer_value(ty))
+                    .and_then(|sort| sort.map(|s| self.sort_of(s)).transpose());
                 self.close_local();
-                let Some(bs) = bs? else {
+                let Some(w) = level? else {
                     return Ok(None);
                 };
-                let w = self.sort_of(bs)?;
                 let l = self.imax(u, w)?;
                 self.push(Val::Sort(l))?
             }

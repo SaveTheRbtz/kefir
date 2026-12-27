@@ -382,3 +382,31 @@ fn a_chain_of_type_projections_checks_both_arguments() {
         }
     }
 }
+
+#[test]
+fn exposing_the_sort_of_a_lambda_type_keeps_its_parameter_live() {
+    // Exported with Lean 4.37 from leanprover/lean-kernel-arena at a159e694,
+    // tests/bugs/binder-local-reuse-value.lean (Apache-2.0), root constEqIdFalse.
+    // Exposing the sort of the inferred type invokes K, which opens a
+    // second Bool binder. Aliasing it with the first one would identify a
+    // constant function and the identity, and eventually prove False.
+    let input = include_str!("binder_value.ndjson");
+    let (valid, _) = input.split_once(r#"{"thm":{"all":[131]"#).unwrap();
+    let mut report = Vec::new();
+    assert_eq!(
+        Run::new(false).check(&mut Cursor::new(valid), &mut report),
+        Outcome::Accept,
+        "{}",
+        String::from_utf8_lossy(&report)
+    );
+    report.clear();
+    assert_eq!(
+        Run::new(false).check(&mut Cursor::new(input), &mut report),
+        Outcome::Reject,
+        "{}",
+        String::from_utf8_lossy(&report)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&report).unwrap();
+    assert_eq!(report["location"]["declaration"], "27");
+    assert_eq!(report["code"], "checking.failed");
+}
