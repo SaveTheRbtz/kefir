@@ -124,7 +124,13 @@ impl Shared {
     }
 }
 
+// A worker posts complete blocks to the shared counter. Its private
+// total is exact, including the partial block checked at join.
+pub(crate) const WORK_BLOCK: u64 = 4096;
+const PARTIAL: u64 = WORK_BLOCK - 1;
+
 pub(crate) struct Budget {
+    work_bound: u64,
     shared: Option<Arc<Shared>>,
     snapshot: Snapshot,
     progress: Progress,
@@ -145,6 +151,7 @@ impl Budget {
         let rows = Some(crate::report::attribution::Rows::new(&mut diagnostics));
         Self {
             shared: None,
+            work_bound: WORK,
             snapshot: Snapshot::default(),
             progress: Progress::default(),
             frames: 0,
@@ -297,16 +304,20 @@ impl Budget {
             .work_charged
             .checked_add(units)
             .ok_or(ResourceError::Counter)?;
-        // Evaluator steps and syntax spans already arrive in blocks. Debit the
-        // exact count, including the final partial block, once per flush.
-        if let Some(pool) = &self.shared {
-            if units != 0 {
-                pool.claim(&pool.work, units, ResourceError::Work)?;
-            }
-        } else if next > WORK {
-            return Err(ResourceError::Work);
+        if next > self.work_bound.min(WORK) {
+            self.post_work(next)?;
         }
         self.snapshot.work_charged = next;
+        Ok(())
+    }
+
+    // A single large operation must also pay for all the blocks it spans.
+    #[cold]
+    fn post_work(&mut self, next: u64) -> Result<(), ResourceError> {
+        let pool = self.shared.as_ref().ok_or(ResourceError::Work)?;
+        let last = self.work_bound - PARTIAL;
+        pool.claim(&pool.work, next - last, ResourceError::Work)?;
+        self.work_bound = next + PARTIAL;
         Ok(())
     }
 
@@ -707,6 +718,7 @@ impl Budget {
             exhausted: AtomicBool::new(false),
             start: (prefix, self.snapshot),
         }));
+        self.work_bound = self.snapshot.work_charged + PARTIAL;
         self.snapshot.peak_live_capacity_bytes = self.snapshot.live_capacity_bytes;
         Ok(())
     }
@@ -716,6 +728,7 @@ impl Budget {
     pub(crate) fn child(&self) -> Self {
         Self {
             shared: self.shared.clone(),
+            work_bound: PARTIAL,
             ..Self::new()
         }
     }
@@ -732,7 +745,7 @@ impl Budget {
         if let Some(pool) = &self.shared {
             if Arc::strong_count(pool) != 1
                 || pool.bytes.load(Relaxed) != self.remaining_storage()
-                || pool.work.load(Relaxed) != self.remaining_work()
+                || pool.work.load(Relaxed) != WORK - (self.work_bound - PARTIAL)
             {
                 return None;
             }
@@ -742,6 +755,7 @@ impl Budget {
                 .max(pool.start.1.peak_live_capacity_bytes);
             if !pool.exhausted.load(Relaxed) {
                 self.shared = None;
+                self.work_bound = WORK;
                 self.release(Self::POOL_BYTES).ok()?;
             }
         }
@@ -757,10 +771,14 @@ impl Budget {
         {
             return None;
         }
-        self.snapshot.work_charged = self
-            .snapshot
-            .work_charged
-            .checked_add(child.snapshot.work_charged)?;
+        // The shared counter already includes the child's published work.
+        // Check the exact combined charge, including both unfinished blocks.
+        self.work_bound += child.work_bound - PARTIAL;
+        let total = self.snapshot.work_charged + child.snapshot.work_charged;
+        if total > WORK || (total > self.work_bound && self.post_work(total).is_err()) {
+            self.shared.as_ref()?.exhausted.store(true, Relaxed);
+        }
+        self.snapshot.work_charged = total.min(WORK);
         let peak = self
             .snapshot
             .peak_live_capacity_bytes
@@ -860,5 +878,29 @@ fn scheduling_cannot_change_aggregate_exhaustion() {
         b.merge(right).unwrap();
         b.close().unwrap();
         assert!(b.conflict().is_some());
+    }
+}
+
+#[test]
+fn work_blocks_are_local_but_the_last_unit_is_global() {
+    for extra in [0, 1] {
+        let mut reader = Budget::new();
+        reader.charge_work(WORK - 2 * WORK_BLOCK).unwrap();
+        reader.share().unwrap();
+        let mut lane = reader.child();
+        let (mut child, previous) = lane.fork();
+        for _ in 0..PARTIAL {
+            lane.charge_work(1).unwrap();
+            child.charge_work(1).unwrap();
+        }
+        let available = || reader.shared.as_ref().unwrap().work.load(Relaxed);
+        assert_eq!(available(), 2 * WORK_BLOCK);
+        lane.join((child, previous)).unwrap();
+        assert_eq!(available(), 2);
+        reader.charge_work(2 + extra).unwrap();
+        reader.merge(lane).unwrap();
+        reader.close().unwrap();
+        assert_eq!(reader.conflict().is_some(), extra != 0);
+        assert_eq!(reader.snapshot().work_charged, WORK);
     }
 }

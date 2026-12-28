@@ -203,8 +203,10 @@ head charges lookup work. Independent proof graphs use the global work
 bound. Revision 23 gives active proof lanes disjoint allowances, returns
 unused capacity under reader pressure and combines overlapping peaks.
 Revision 24 removes these loans. The reader and proof workers reserve
-space from one live counter and return it on release. Logical work adds
-once per operation. The managed peak includes the sum of the individual
+space from one live counter and return it on release. Each owner charges
+work locally before the operation. It posts updates after 4,096 units
+or a larger single charge, leaving at most 4,095 units per owner unposted
+between updates. Joins check the exact sum, including every partial block. The managed peak includes the sum of the individual
 peaks of potentially concurrent owners, even on a single execution thread.
 For nested forks, only the peaks inside the fork overlap its child. If
 the live or logical total cannot fit, `resource.concurrent` reports the
