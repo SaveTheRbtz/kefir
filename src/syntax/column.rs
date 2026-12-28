@@ -62,10 +62,14 @@ impl Space {
         if ptr as isize == -1 {
             return Err(Allocation);
         }
-        Ok(Self {
-            base: NonNull::new(ptr).ok_or(Allocation)?,
-            bytes,
-        })
+        let base = NonNull::new(ptr).ok_or(Allocation)?;
+        #[cfg(all(
+            feature = "cache-stats",
+            target_os = "linux",
+            target_pointer_width = "64"
+        ))]
+        crate::cache_stats::scheduler::region(base.as_ptr().cast::<T>(), bytes);
+        Ok(Self { base, bytes })
     }
     fn allow<T>(&self, old: usize, n: usize) -> Result<(), ResourceError> {
         if old > n || n > self.bytes / size_of::<T>() {
@@ -94,6 +98,12 @@ impl Space {
 }
 impl Drop for Space {
     fn drop(&mut self) {
+        #[cfg(all(
+            feature = "cache-stats",
+            target_os = "linux",
+            target_pointer_width = "64"
+        ))]
+        crate::cache_stats::scheduler::region(self.base.as_ptr(), 0);
         // SAFETY: only the last owner releases the original complete mapping.
         #[cfg(target_os = "linux")]
         unsafe {

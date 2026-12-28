@@ -83,6 +83,8 @@ pub(crate) fn join<A: Send, B: Send>(
     b: impl FnOnce() -> B + Send,
 ) -> (A, B) {
     if WORKER.get() {
+        #[cfg(feature = "cache-stats")]
+        let b = move || crate::cache_stats::scheduler::task(b);
         rayon_core::join(a, b)
     } else {
         (a(), b())
@@ -104,4 +106,25 @@ pub(crate) fn scope<R>(threads: usize, f: impl FnOnce(Option<&Scope<'_>>) -> R) 
         Some(p) => p.in_place_scope(|s| f(Some(s))),
         None => f(None),
     }
+}
+
+#[cfg(all(
+    any(feature = "introspection", feature = "cache-stats"),
+    target_os = "linux",
+    target_pointer_width = "64"
+))]
+pub(crate) fn clock_ns(clock: i32) -> Option<u64> {
+    unsafe extern "C" {
+        fn clock_gettime(clock: i32, ts: *mut [i64; 2]) -> i32;
+    }
+    let mut ts = [0; 2];
+    // SAFETY: Linux LP64 timespec has two signed longs. The call
+    // initializes this local object and retains no pointer.
+    if unsafe { clock_gettime(clock, &mut ts) } != 0 {
+        return None;
+    }
+    u64::try_from(ts[0])
+        .ok()?
+        .checked_mul(1_000_000_000)?
+        .checked_add(u64::try_from(ts[1]).ok()?)
 }

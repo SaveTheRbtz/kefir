@@ -276,6 +276,29 @@ fn cache_statistics_follow_joined_workers_and_preserve_the_verdict() {
         assert!(normal.stderr.is_empty());
         let report: Value = serde_json::from_slice(&observed.stderr).unwrap();
         assert_eq!(report["cache_stats_version"], 1);
+        let scheduler = &report["scheduler"];
+        let n = |field: &str| scheduler[field].as_u64().unwrap();
+        assert!(scheduler["refusals"].as_array().unwrap().is_empty());
+        assert_eq!(n("rechecked"), 0);
+        assert!(n("consumed") > 0 && n("consumed") <= n("snapshots"));
+        assert!(n("reused") < n("snapshots"));
+        assert!(scheduler["tail_ns"].is_u64());
+        if threads == 1 {
+            assert_eq!(n("consumed"), n("snapshots"));
+            assert_eq!(n("reader_pool_ns"), 0);
+        }
+        let lanes = scheduler["lanes"].as_array().unwrap();
+        assert!(!lanes.is_empty());
+        for row in lanes {
+            let v = |field: &str| row[field].as_u64().unwrap();
+            assert_eq!(
+                v("delivered"),
+                v("superseded") + v("discarded") + v("consumed")
+            );
+            assert_eq!(row["publish"]["calls"], v("delivered"));
+            assert!(v("assigned") >= v("max_pending") && v("max_pending") >= v("max_ready"));
+            assert!(v("max_ready") > 0);
+        }
         let rows = report["caches"].as_object().unwrap();
         assert!(rows["managed_storage"]["peak_bytes"].as_u64().unwrap() > 0);
         assert!(rows["worker_graphs"]["hits"].as_u64().unwrap() > 0);

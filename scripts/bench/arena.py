@@ -221,7 +221,7 @@ def system_counters(events):
             raise ValueError(f"missing system counters for {events}: {data}")
 
 
-def cache_report(stderr):
+def cache_report(stderr, result=None):
     prefix = b'{"cache_stats_version":'
     lines = [line for line in stderr.splitlines() if line.startswith(prefix)]
     if len(lines) != 1:
@@ -234,6 +234,8 @@ def cache_report(stderr):
         if (not isinstance(row, dict) or not {"hits", "misses"} <= row.keys()
                 or any(type(count) is not int or count < 0 for count in row.values())):
             raise ValueError("invalid checker cache counters")
+    if result is not None and "scheduler" in report:
+        result["scheduler"] = report["scheduler"]
     return caches
 
 
@@ -372,7 +374,10 @@ def check(case, reference, args, events, pool_start):
             row["attempts"] = [line.decode("utf-8") for line in run.stderr.splitlines()
                                if line.startswith(b"PROOF_SPAN ")]
     if getattr(args, "cache_stats", False):
-        row["cache_stats"] = cache_report(run.stderr)
+        row["cache_stats"] = cache_report(run.stderr, row)
+        if getattr(args, "trace_pids", False) and "KEFIR_PROOF_RANGES" in env:
+            row["allocation_ranges"] = [line.decode("ascii") for line in run.stderr.splitlines()
+                                        if line.startswith(b"PROOF_RANGE ")]
     return row
 
 

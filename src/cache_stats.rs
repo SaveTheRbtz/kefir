@@ -1,7 +1,8 @@
 //! Per-thread cache observations for the optional profiling build.
 use std::cell::Cell;
 use std::io::Write;
-use std::sync::Mutex;
+use std::sync::{LazyLock, Mutex};
+pub(crate) mod scheduler;
 
 #[derive(Clone, Copy)]
 enum Measures {
@@ -127,7 +128,8 @@ impl Counts {
 thread_local! {
     static LOCAL: [Cell<Counts>; COUNT] = const { [const { Cell::new(Counts::EMPTY) }; COUNT] };
 }
-static TOTAL: Mutex<[Counts; COUNT]> = Mutex::new([Counts::EMPTY; COUNT]);
+static TOTAL: LazyLock<Mutex<([Counts; COUNT], scheduler::Report)>> =
+    LazyLock::new(|| Mutex::new(([Counts::EMPTY; COUNT], scheduler::Report::default())));
 
 impl Cache {
     #[inline(always)]
@@ -182,9 +184,10 @@ impl Cache {
 fn flush() {
     LOCAL.with(|table| {
         let mut accumulated = TOTAL.lock().unwrap_or_else(|e| e.into_inner());
-        for (total, local) in accumulated.iter_mut().zip(table) {
+        for (total, local) in accumulated.0.iter_mut().zip(table) {
             total.merge(local.take());
         }
+        accumulated.1.flush();
     });
 }
 
@@ -201,7 +204,10 @@ impl Drop for Worker {
 /// records the largest simultaneous reservation total within a single run.
 pub fn write(mut out: impl Write) -> std::io::Result<()> {
     flush();
-    let snapshot = *TOTAL.lock().unwrap_or_else(|e| e.into_inner());
+    let (snapshot, scheduler) = {
+        let total = TOTAL.lock().unwrap_or_else(|e| e.into_inner());
+        (total.0, total.1.json())
+    };
     let mut caches = std::collections::BTreeMap::new();
     for ((name, measures), counts) in CACHES.iter().copied().zip(snapshot) {
         let mut row = serde_json::to_value(counts)?;
@@ -225,12 +231,14 @@ pub fn write(mut out: impl Write) -> std::io::Result<()> {
     struct Report<T> {
         cache_stats_version: u8,
         caches: T,
+        scheduler: serde_json::Value,
     }
     serde_json::to_writer(
         &mut out,
         &Report {
             cache_stats_version: 1,
             caches,
+            scheduler,
         },
     )?;
     out.write_all(b"\n")

@@ -25,6 +25,8 @@ def record(directory, args):
     events.add_argument("--l3-miss-period", type=int)
     events.add_argument("--lbr-cycle-period", type=int)
     opt, args = options.parse_known_args(args)
+    env = os.environ.copy()
+    env.pop("KEFIR_PROOF_RANGES", None)
     profile = "cpu-clock/period=10000000/u"
     extra = []
     if opt.lbr_cycle_period is not None:
@@ -43,19 +45,28 @@ def record(directory, args):
         # locally, so this does not retune the clock or switch sampling.
         extra = ["-e", f"mem_load_retired.l3_miss/period={opt.l3_miss_period},call-graph=no/upp",
                  "-c", str(opt.l3_miss_period)]
-    directory.mkdir(parents=True, exist_ok=False)
+    elif "--cache-stats" in args and Path("/sys/bus/event_source/devices/cpu/events/mem-loads").is_file():
+        # Pair data-source samples with allocation lifetimes in this capture.
+        # Other CPU profiles retain their original event sets.
+        env["KEFIR_PROOF_RANGES"] = "1"
+        extra = ["-d", "-e", "cpu/mem-loads,ldlat=30,period=1024,call-graph=no/upp"]
+    directory.mkdir(mode=0o700, parents=True, exist_ok=False)
     (directory / "cores.json").write_text(json.dumps(topology()) + "\n")
     # Only the runner and descendants. A switch sample supplies a wait stack.
     # The separate 100 Hz software event supplies sparse user-mode locations.
+    # Restricted machines allow user call chains only. Keep the kernel's
+    # default ring size there so perf can stay inside its locked-page limit.
+    restricted = int(Path("/proc/sys/kernel/perf_event_paranoid").read_text()) >= 2
+    chains = ["--user-callchains"] if restricted else ["-m", "512"]
     command = [
         "perf", "record", "--clockid", "mono", "--switch-events", "--sample-cpu",
-        "--no-buildid", "--no-buildid-cache", "-m", "512", "-g",
-        "-e", "context-switches/period=1/", "-e", profile,
+        "--no-buildid", "--no-buildid-cache", "-g", *chains,
+        "-e", "context-switches/period=1/" + ("u" if restricted else ""), "-e", profile,
         *extra, "-o", str(directory / "perf.data"), "--",
         sys.executable, "-B", str(HERE / "arena.py"), *args, "--trace-pids",
         "--output", str(directory / "arena.json"),
     ]
-    subprocess.run(command, check=True)
+    subprocess.run(command, check=True, env=env)
     if opt.lbr_cycle_period is not None:
         (directory / "lbr-period.txt").write_text(f"{opt.lbr_cycle_period}\n")
 

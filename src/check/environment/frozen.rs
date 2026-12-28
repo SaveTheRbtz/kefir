@@ -472,6 +472,12 @@ impl Pending {
         result
     }
 
+    fn independent_prefix(&self, jobs: &[u32]) -> usize {
+        jobs.iter()
+            .take_while(|&&i| self.jobs[i as usize].new_body())
+            .count()
+    }
+
     fn execute(
         &self,
         source: &Environment,
@@ -494,10 +500,7 @@ impl Pending {
                 // Read boundaries can change which leaves run together, never
                 // which leaves get private graphs or pay their own charges.
                 let n = (worker.fork_end - worker.next).min(jobs.len());
-                let ready = jobs[..n]
-                    .iter()
-                    .take_while(|&&i| self.jobs[i as usize].new_body())
-                    .count();
+                let ready = self.independent_prefix(&jobs[..n]);
                 if ready < n {
                     worker.fork_end = worker.next + ready;
                 }
@@ -519,6 +522,11 @@ impl Pending {
             let start = worker.b.snapshot().work_charged;
             let index = index as usize;
             let job = &self.jobs[index];
+            // Only a verified prefix is repeated work. An evicted lane can
+            // also contain new declarations that have never been started.
+            #[cfg(feature = "cache-stats")]
+            let _repeat = (!worker.b.tentative() && job.result.verified())
+                .then(crate::cache_stats::scheduler::Recheck::start);
             let request = job.request(source)?;
             // A refused shared reservation ends admission on every lane.
             // Report the gap without running the rest of a queued suffix.
@@ -574,6 +582,8 @@ impl Pending {
                 Err(HeadError::Use(UseError::Resource(e))) => Err(e.failure_report()),
                 Err(_) => return None,
             };
+            #[cfg(feature = "cache-stats")]
+            crate::cache_stats::scheduler::judgment();
             let error = match result {
                 Ok(None) => {
                     // Only reconstruction may revisit a completed prefix.

@@ -224,7 +224,11 @@ pub(crate) fn check_with_axiom_policy<R: Read>(
     let mut kind = None;
     budget.switch_bucket(crate::resource::Bucket::Input);
     let mut pipeline = super::super::frozen::Pipeline::default();
+    #[cfg(feature = "cache-stats")]
+    let reader = crate::cache_stats::scheduler::Reader::start();
     let mut result = crate::run::parallelism::scope(schedule.unwrap_or(1), |scope| {
+        #[cfg(feature = "cache-stats")]
+        let _admission = crate::cache_stats::scheduler::Reader::admitting(scope.is_some());
         let invariant = || ResourceError::Invariant.failure_report();
         let result = loop {
             // This is evidence for this callback only, never the preceding record.
@@ -336,6 +340,8 @@ pub(crate) fn check_with_axiom_policy<R: Read>(
             .ok_or_else(|| Mapped::Consumer(invariant()))?;
         result
     });
+    #[cfg(feature = "cache-stats")]
+    drop(reader);
     let mut records = stream.decoded_records();
     let mut input_bytes = stream.admitted_bytes();
     let mut record = stream.failure_record();

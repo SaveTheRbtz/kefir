@@ -342,7 +342,11 @@ impl Budget {
         let last = self.work_bound - PARTIAL;
         pool.work
             .fetch_update(Relaxed, Relaxed, |free| free.checked_sub(next - last))
-            .map_err(|_| pool.decline(ResourceError::Work))?;
+            .map_err(|_free| {
+                #[cfg(feature = "cache-stats")]
+                self.refusal("work", next - last, _free, 0);
+                pool.decline(ResourceError::Work)
+            })?;
         cache_event!(WorkCharges, lookup(false));
         self.work_bound = next + PARTIAL;
         Ok(())
@@ -365,7 +369,11 @@ impl Budget {
             let extra = bytes - spare;
             let _free = match pool.take(extra) {
                 Ok(free) => free,
-                Err(_) => self.shortage(extra)?,
+                Err(_free) => {
+                    #[cfg(feature = "cache-stats")]
+                    self.refusal("storage", extra, _free, spare);
+                    self.shortage(extra)?
+                }
             };
             self.spare = 0;
             cache_event!(ManagedStorage, peak(STORAGE - _free + extra));
@@ -387,6 +395,20 @@ impl Budget {
         Ok(())
     }
 
+    #[cfg(feature = "cache-stats")]
+    fn refusal(&self, resource: &'static str, requested: u64, available: u64, local: u64) {
+        use crate::cache_stats::scheduler;
+        scheduler::update(|s| {
+            s.refusals.push(scheduler::Refusal {
+                resource,
+                provisional: self.tentative(),
+                requested,
+                available,
+                local,
+            })
+        });
+    }
+
     #[cold]
     fn shortage(&mut self, extra: u64) -> Result<u64, ResourceError> {
         if self.tentative() {
@@ -399,8 +421,12 @@ impl Budget {
         if extra <= self.remaining_storage() - u64::from(self.spare) {
             while let Some(owner) = self.owners.pop() {
                 owner.reclaim()?;
-                if let Ok(free) = pool.take(extra) {
-                    return Ok(free);
+                match pool.take(extra) {
+                    Ok(free) => return Ok(free),
+                    Err(_free) => {
+                        #[cfg(feature = "cache-stats")]
+                        self.refusal("storage", extra, _free, u64::from(self.spare));
+                    }
                 }
             }
         }
@@ -793,6 +819,14 @@ impl Budget {
             exhausted: AtomicBool::new(false),
             start: (prefix, self.snapshot),
         }));
+        #[cfg(all(
+            feature = "cache-stats",
+            target_os = "linux",
+            target_pointer_width = "64"
+        ))]
+        if let Some(pool) = &self.shared {
+            crate::cache_stats::scheduler::region(Arc::as_ptr(pool), size_of::<Shared>());
+        }
         self.work_bound = self.snapshot.work_charged + PARTIAL;
         Ok(())
     }
@@ -871,6 +905,12 @@ impl Budget {
                 return None;
             }
             if !pool.exhausted.load(Relaxed) {
+                #[cfg(all(
+                    feature = "cache-stats",
+                    target_os = "linux",
+                    target_pointer_width = "64"
+                ))]
+                crate::cache_stats::scheduler::region(Arc::as_ptr(pool), 0);
                 self.shared = None;
                 self.work_bound = WORK;
                 self.release(Self::POOL_BYTES).ok()?;

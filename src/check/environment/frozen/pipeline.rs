@@ -2,8 +2,23 @@
 //! can run on other threads without taking the cache or its owner lock.
 //! Each publication supersedes an unread view, including all unseen indices.
 use super::*;
+#[cfg(feature = "cache-stats")]
+use crate::cache_stats::scheduler;
 use rayon_core::Scope;
 use std::sync::{Arc, Mutex};
+
+macro_rules! lock {
+    ($slot:expr, $mutex:ident, $metric:ident) => {{
+        #[cfg(feature = "cache-stats")]
+        {
+            scheduler::lock($slot, &$slot.$mutex, |l| &mut l.$metric)
+        }
+        #[cfg(not(feature = "cache-stats"))]
+        {
+            $slot.$mutex.lock().ok()
+        }
+    }};
+}
 
 struct View {
     jobs: Pending,
@@ -30,15 +45,29 @@ impl View {
                     env: Environment::default(),
                     source: Decoder::empty_view(),
                 }));
-                views.last_mut()?
+                let v = views.last_mut()?;
+                #[cfg(all(
+                    feature = "cache-stats",
+                    target_os = "linux",
+                    target_pointer_width = "64"
+                ))]
+                scheduler::region(Arc::as_ptr(v), size_of::<Self>());
+                v
             }
         };
         // The count only selects a candidate. get_mut enforces exclusivity.
         let view = Arc::get_mut(handle)?;
+        #[cfg(feature = "cache-stats")]
+        let reused = !view.jobs.jobs.is_empty();
         jobs.jobs.freeze_into(&mut view.jobs.jobs)?;
         jobs.authorities.freeze_into(&mut view.jobs.authorities)?;
         env.freeze_into(&mut view.env)?;
         decoder.freeze_into(&mut view.source)?;
+        #[cfg(feature = "cache-stats")]
+        scheduler::update(|s| {
+            s.snapshots += 1;
+            s.reused += u64::from(reused);
+        });
         Some(handle)
     }
 }
@@ -57,10 +86,8 @@ struct Slot {
 
 impl crate::resource::Reclaim for Slot {
     fn reclaim(&self) -> Result<(), ResourceError> {
-        let worker = self
-            .owner
-            .lock()
-            .map_err(|_| ResourceError::Invariant)?
+        let worker = lock!(self, owner, reclaim)
+            .ok_or(ResourceError::Invariant)?
             .take();
         if let Some(w) = worker {
             w.discard()?;
@@ -87,10 +114,10 @@ fn run(slot: Arc<Slot>, #[cfg(test)] pause: Option<std::sync::mpsc::Receiver<()>
             .recv_timeout(std::time::Duration::from_secs(10))
             .unwrap();
     }
-    let mut worker = slot.owner.lock().ok()?;
+    let mut worker = lock!(slot.as_ref(), owner, owner)?;
     let mut current = None;
     loop {
-        let mut inbox = slot.inbox.lock().ok()?;
+        let mut inbox = lock!(slot.as_ref(), inbox, take)?;
         let latest = inbox.latest.take();
         if latest.is_none() && current.is_none() {
             inbox.active = false;
@@ -98,6 +125,10 @@ fn run(slot: Arc<Slot>, #[cfg(test)] pause: Option<std::sync::mpsc::Receiver<()>
         }
         let Some(w) = worker.as_mut() else {
             drop(inbox);
+            #[cfg(feature = "cache-stats")]
+            scheduler::lane(slot.as_ref(), |l| {
+                l.discarded += u64::from(latest.is_some())
+            });
             continue;
         };
         if latest.is_some() {
@@ -106,7 +137,28 @@ fn run(slot: Arc<Slot>, #[cfg(test)] pause: Option<std::sync::mpsc::Receiver<()>
         drop(inbox);
         // A newer prefix covers the entire unconsumed suffix. Retire
         // the old view outside the publication lock.
+        #[cfg(feature = "cache-stats")]
+        let delivered = latest.is_some();
         let view = latest.or(current.take())?;
+        #[cfg(feature = "cache-stats")]
+        {
+            if delivered {
+                scheduler::consume(view.jobs.jobs.len());
+            }
+            let jobs = &w.assigned.as_slice()[w.next..];
+            let n = w.fork_end.saturating_sub(w.next).min(jobs.len());
+            // A pending queue can still have a single runnable owner.
+            let ready = if !jobs.is_empty() && w.failure.is_none() {
+                view.jobs.independent_prefix(&jobs[..n]).max(1)
+            } else {
+                0
+            };
+            scheduler::lane(slot.as_ref(), |l| {
+                l.consumed += u64::from(delivered);
+                l.max_pending = l.max_pending.max(jobs.len());
+                l.max_ready = l.max_ready.max(ready);
+            });
+        }
         view.jobs.worker(&view.env, &view.source, w)?;
         if w.b.displaced() {
             worker.take()?.discard().ok()?;
@@ -235,8 +287,16 @@ impl Pipeline {
                 inbox: Mutex::default(),
                 owner: Mutex::default(),
             });
+            #[cfg(all(
+                feature = "cache-stats",
+                target_os = "linux",
+                target_pointer_width = "64"
+            ))]
+            scheduler::region(Arc::as_ptr(&slot), size_of::<Slot>());
             let budget = b.watch(slot.clone()).ok()?;
-            *slot.owner.lock().ok()? =
+            #[cfg(feature = "cache-stats")]
+            scheduler::lane(slot.as_ref(), |l| l.id = id);
+            *lock!(slot.as_ref(), owner, owner)? =
                 Some(Box::new(Worker::new(lanes, budget, Column::default())));
             lane.slot = Some(slot);
         }
@@ -283,14 +343,27 @@ impl Pipeline {
             }
             let slot = lane.slot.as_ref()?;
             let next = Arc::clone(view);
+            #[cfg(feature = "cache-stats")]
+            let published;
             let (idle, retired) = {
-                let mut state = slot.inbox.lock().ok()?;
+                let mut state = lock!(slot.as_ref(), inbox, publish)?;
                 lane.assigned.freeze_into(&mut state.assigned)?;
-                (
-                    !std::mem::replace(&mut state.active, true),
-                    state.latest.replace(next),
-                )
+                let old = state.latest.replace(next);
+                #[cfg(feature = "cache-stats")]
+                {
+                    published = std::time::Instant::now();
+                }
+                (!std::mem::replace(&mut state.active, true), old)
             };
+            #[cfg(feature = "cache-stats")]
+            {
+                scheduler::publication(published);
+                scheduler::lane(slot.as_ref(), |l| {
+                    l.assigned = lane.assigned.len();
+                    l.delivered += 1;
+                    l.superseded += u64::from(retired.is_some());
+                });
+            }
             drop(retired);
             if idle {
                 let slot = Arc::clone(slot);
@@ -305,6 +378,8 @@ impl Pipeline {
                         pause,
                     )
                 };
+                #[cfg(feature = "cache-stats")]
+                let task = move || scheduler::task(task);
                 if let Some(scope) = scope {
                     scope.spawn(move |_| {
                         task();
@@ -325,6 +400,14 @@ impl Pipeline {
         b: &mut Budget,
     ) -> Option<Option<Problem>> {
         b.unwatch();
+        #[cfg(all(
+            feature = "cache-stats",
+            target_os = "linux",
+            target_pointer_width = "64"
+        ))]
+        for v in &self.views {
+            scheduler::region(Arc::as_ptr(v), 0);
+        }
         drop(self.views);
         let mut failure: Option<Problem> = None;
         let mut bytes = if self.lanes.is_empty() {
@@ -350,6 +433,12 @@ impl Pipeline {
                 continue;
             };
             bytes += Self::SLOT_BYTES;
+            #[cfg(all(
+                feature = "cache-stats",
+                target_os = "linux",
+                target_pointer_width = "64"
+            ))]
+            scheduler::region(Arc::as_ptr(&slot), 0);
             let slot = Arc::try_unwrap(slot).ok()?;
             let inbox = slot.inbox.into_inner().ok()?;
             if inbox.active || inbox.latest.is_some() {

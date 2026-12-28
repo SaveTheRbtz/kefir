@@ -532,6 +532,35 @@ class VariationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             aggregate_caches([a, {"cache_stats":{"other":{}}}])
 
+    def test_scheduler_observations_stay_with_the_export(self):
+        caches = {"table": {"hits": 2, "misses": 3}}
+        report = dict(cache_stats_version=1, caches=caches)
+        for extra in ({}, {"scheduler": {"snapshots": 5, "consumed": 2}}):
+            row = {}
+            data = json.dumps({**report, **extra}, separators=(",", ":")).encode()
+            self.assertEqual(arena.cache_report(data, row), caches)
+            self.assertEqual(row, extra)
+
+    def test_only_memory_profiles_request_private_allocation_ranges(self):
+        import timeline
+        for available, flags, enabled in [
+                (True, [], False),
+                (False, ["--cache-stats"], False),
+                (True, ["--cache-stats", "--l3-miss-period", "256"], False),
+                (True, ["--cache-stats"], True)]:
+            with (self.subTest(available=available, flags=flags),
+                  TemporaryDirectory() as root,
+                  patch.dict("os.environ", KEFIR_PROOF_RANGES="1"),
+                  patch.object(Path, "is_file", return_value=available),
+                  patch.object(Path, "read_text", return_value="2"),
+                  patch.object(timeline, "topology", return_value=[]),
+                  patch.object(timeline.subprocess, "run") as run):
+                timeline.record(Path(root) / "recording", flags)
+                cmd = run.call_args.args[0]
+                self.assertIn("--user-callchains", cmd)
+                self.assertEqual(any("cpu/mem-loads" in arg for arg in cmd), enabled)
+                self.assertEqual("KEFIR_PROOF_RANGES" in run.call_args.kwargs["env"], enabled)
+
     def test_cache_efficiency_weights_each_lookup_and_omits_unobserved_rates(self):
         first, second = run(10), run(9)
         for r in (first, second):

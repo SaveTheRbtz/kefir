@@ -1146,6 +1146,46 @@ Look first at **Global gap**. Red shows the shortfall. Amber shows gaps with vis
 
 On Linux, click a **Last worker** button to zoom to the interval between the final two worker finishes for that export. The first number measures elapsed time. The second ranks the workers by their share of global shortfall during actual dispatches, including any migrations. Divide each instant's shortfall equally among running threads. Ignore time waiting for I/O, locks or dispatch. Treat the result as a clue about where spare capacity overlaps a worker. The command `python3 -B scripts/bench/timeline.py compare target/proof-before target/proof-after` shows the two measures separately. The Windows collector lacks worker roles, so it reports global shortfall only.
 
+### Scheduler observations
+
+Use the cache profiler to find work held behind a lane owner or time spent
+rebuilding a displaced graph. Use a separate uninstrumented build for timing.
+
+```sh
+cargo build --locked --release --features cache-stats --bin kefir
+python3 -B scripts/bench/timeline.py record target/proof-schedule \
+  --arena-514 --checker target/release/kefir --exports target/arena-514/exports \
+  --case reachability --cache-stats --allow-accounting-changes
+python3 -B scripts/bench/timeline.py render target/proof-schedule
+```
+
+In [Proofiler](https://github.com/SaveTheRbtz/kefir-proofiler#is-one-proof-holding-up-the-queue),
+open **Proof scheduler**. Use **Inspect final** to see which threads were
+running after the last publication. The interval ends at the last worker
+judgment, before process exit. Missing endpoints give no interval.
+
+The per-export `scheduler` entry in `summary.json` separates unique snapshots
+from deliveries to individual lanes. Each delivery was picked up, replaced
+or discarded. Queue depths sample the pending suffix and its independently
+executable prefix at pickup. The two maxima can occur at different times.
+Lock acquisition includes time off CPU and timer overhead. Reader intervals
+count outermost proof tasks during admission, inline checking and pool drain.
+The decoder currently runs inline. The stolen and inline counts refer to
+proof branches.
+
+Refusals record the amount requested from the shared pool, the balance at
+the failed reservation and local spare credit. Storage uses bytes and work
+uses charged units. A retry can still succeed. Rebuild time covers revisited
+verified jobs on the executing thread, excluding first attempts. Thread CPU
+time is absent when unavailable. These counters merge at task boundaries.
+
+On Linux hosts exposing the perf `cpu/mem-loads/` event, a cache profile
+also samples load data sources unless you request a different hardware
+event. Proofiler joins samples to column, view, slot and budget allocations
+by PID, address and lifetime. HITM samples indicate modified lines in
+another cache. They cannot distinguish necessary sharing from false sharing.
+Keep `arena.json` and `perf.data` private. They contain raw addresses.
+
 ### Do the waits overlap a shortage of work?
 
 Expand **Waits across the full run**. Compare thread time with empty CPU time that coincided with the wait. The latter counts at most one waiting thread per unfilled slot, after allowing for visible ready work. Exclude time before the first dispatch. The combined overlap uses all waiters together. Adding individual rows could count the same slot several times.

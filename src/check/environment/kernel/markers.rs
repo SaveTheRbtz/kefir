@@ -12,21 +12,7 @@ mod platform {
     }
 
     pub(super) fn stamp() -> Option<u64> {
-        unsafe extern "C" {
-            fn clock_gettime(clock: i32, ts: *mut [i64; 2]) -> i32;
-        }
-        let mut ts = [0; 2];
-        // SAFETY: CLOCK_MONOTONIC on 64-bit Linux takes a writable timespec
-        // of two signed longs. The call retains no pointer. Use the same
-        // clock as perf and the runner, without a wall-clock calibration.
-        if unsafe { clock_gettime(1, &mut ts) } != 0 {
-            return None;
-        }
-        let [s, ns] = ts;
-        u64::try_from(s)
-            .ok()?
-            .checked_mul(1_000_000_000)?
-            .checked_add(ns as u64)
+        crate::run::parallelism::clock_ns(1) // CLOCK_MONOTONIC, like perf
     }
 }
 
