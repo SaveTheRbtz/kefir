@@ -460,7 +460,7 @@ mod evaluation_tests {
             memo.insert_probed(i, slot, &mut b, &mut reserved).unwrap();
         }
         let extra = 16 * 4;
-        let hold = b.remaining_storage() - extra;
+        let hold = b.remaining_storage() - (extra * 2);
         b.reserve(hold).unwrap();
         let old = reserved;
         let slot = miss(&memo, 8);

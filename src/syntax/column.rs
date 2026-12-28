@@ -122,7 +122,6 @@ enum Storage<T> {
         expect(dead_code)
     )]
     Mapped(Arc<Space>),
-    #[cfg(not(any(target_os = "linux", all(windows, target_pointer_width = "64"))))]
     Heap(Vec<T>),
     /// Private rows after a fixed, borrowed prefix. Only these rows are
     /// allocated by the repair, and their IDs begin at the prefix length.
@@ -178,7 +177,7 @@ impl<T> Column<'_, T> {
     {
         let Some(o) = &self.owner else { return 0 };
         let overhead = match &o.storage {
-            Storage::Repair(_) => Self::OWNER_BYTES,
+            Storage::Repair(_) | Storage::Heap(_) => Self::OWNER_BYTES,
             _ => Self::GROW_OVERHEAD,
         };
         // Both charges were admitted by the same bounded storage ledger.
@@ -415,7 +414,6 @@ impl<T> Column<'_, T> {
         match &mut o.storage {
             Storage::Repair(_) => return Err(Invariant),
             Storage::Mapped(space) => space.allow::<T>(o.cap, n)?,
-            #[cfg(not(any(target_os = "linux", all(windows, target_pointer_width = "64"))))]
             Storage::Heap(v) => {
                 // SAFETY: pushes initialize exactly len elements. Publish that
                 // length to the unique heap owner before a possible reallocation.
@@ -445,34 +443,68 @@ impl<T> Column<'_, T> {
         })
     }
 
-    /// Grow a private, contiguous store to an exact capacity. Return the
-    /// additional charge, including ownership on the first allocation.
-    /// A mapped column commits in place. A heap replacement must fit
-    /// alongside the old buffer until the allocator succeeds.
+    /// Private graph columns have no published pointers. Grow in a Vec
+    /// through the first 64 KiB (one Windows reservation granule). Larger
+    /// columns move once into stable storage and then grow in place.
     pub(crate) fn grow_exact(&mut self, b: &mut Budget, n: usize) -> Result<u64, ResourceError>
     where
-        T: Charged,
+        T: Charged + Copy,
     {
+        if n <= self.capacity() {
+            return Ok(0);
+        }
         let before = self.allocation();
-        self.grow_with(b, n, |b, old, extend| {
-            let moving = !cfg!(any(
-                target_os = "linux",
-                all(windows, target_pointer_width = "64")
-            ));
-            let overlap = if moving { old } else { 0 };
-            let charge = ((n - old + overlap) as u64)
-                .checked_mul(T::BYTES as u64)
-                .ok_or(ResourceError::Counter)?;
+        let bytes = (n as u64)
+            .checked_mul(T::BYTES as u64)
+            .ok_or(ResourceError::Counter)?;
+        if cfg!(any(
+            target_os = "linux",
+            all(windows, target_pointer_width = "64")
+        )) && bytes > 64 * 1024
+        {
+            if matches!(
+                self.owner.as_deref(),
+                Some(Owner {
+                    storage: Storage::Heap(_),
+                    ..
+                })
+            ) {
+                let mut mapped = Self::default();
+                let cost = mapped.grow_exact(b, n)?;
+                mapped.extend_from_slice(self.base());
+                *self = mapped;
+                b.release(before)?;
+                return Ok(cost - before);
+            }
+            self.grow_with(b, n, |b, old, extend| {
+                let delta = bytes - old as u64 * T::BYTES as u64;
+                b.reserve(delta)?;
+                if let Err(e) = extend(n) {
+                    b.release(delta)?;
+                    return Err(e);
+                }
+                Ok(())
+            })?;
+        } else {
+            let first = self.owner.is_none();
+            let charge = bytes + if first { Self::OWNER_BYTES } else { 0 };
             b.reserve(charge)?;
-            if let Err(e) = extend(n) {
+            self.owner.get_or_insert_with(|| {
+                Box::new(Owner {
+                    storage: Storage::Heap(Vec::new()),
+                    cap: 0,
+                    cut: 0,
+                })
+            });
+            if let Err(e) = self.extend_to(n) {
+                if first {
+                    self.owner = None;
+                }
                 b.release(charge)?;
                 return Err(e);
             }
-            if moving {
-                b.release(old as u64 * T::BYTES as u64)?;
-            }
-            Ok(())
-        })?;
+            b.release(before.saturating_sub(Self::OWNER_BYTES))?;
+        }
         Ok(self.allocation() - before)
     }
 
@@ -598,6 +630,36 @@ impl<T> IndexMut<RangeFrom<usize>> for Column<'_, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(any(target_os = "linux", all(windows, target_pointer_width = "64")))]
+    fn a_private_column_only_moves_after_its_replacement_fits() {
+        let mut b = Budget::new();
+        let mut rows = Column::<u32>::default();
+        let n = 16 * 1024;
+        let old = rows.grow_exact(&mut b, n).unwrap();
+        rows.extend(0..n as u32);
+        let next = Column::<u32>::GROW_OVERHEAD + (2 * n * 4) as u64;
+        let hold = b.remaining_storage() - next + 1;
+        b.reserve(hold).unwrap();
+        assert_eq!(rows.grow_exact(&mut b, 2 * n), Err(ResourceError::Storage));
+        assert_eq!(rows.allocation(), old);
+        assert_eq!(b.snapshot().live_capacity_bytes, hold + old);
+        assert!(rows.base().iter().copied().eq(0..n as u32));
+        b.release(hold).unwrap();
+        assert_eq!(rows.grow_exact(&mut b, 2 * n), Ok(next - old));
+        let base = rows.as_ptr();
+        assert_eq!(b.snapshot().live_capacity_bytes, next);
+        let delta = (n * 4) as u64;
+        let hold = b.remaining_storage() - delta;
+        b.reserve(hold).unwrap();
+        assert_eq!(rows.grow_exact(&mut b, 3 * n), Ok(delta));
+        assert_eq!(rows.as_ptr(), base);
+        assert!(rows.base().iter().copied().eq(0..n as u32));
+        drop(rows);
+        b.release(hold + next + delta).unwrap();
+        assert_eq!(b.snapshot().live_capacity_bytes, 0);
+    }
 
     #[test]
     fn allocation_follows_the_owner_and_rolls_back_on_failed_growth() {

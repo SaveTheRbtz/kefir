@@ -157,6 +157,9 @@ fn run(slot: Arc<Slot>, #[cfg(test)] pause: Option<std::sync::mpsc::Receiver<()>
         slot: &slot,
         worker: None,
     };
+    // The assignment belongs to this delivery. Neither forked proofs nor
+    // exclusive attempts need a copy of the lane's assignment column.
+    let mut assigned = Column::default();
     let mut inbox = lock!(slot.as_ref(), take)?;
     active.worker = inbox.worker.take();
     let mut current = None;
@@ -164,12 +167,13 @@ fn run(slot: Arc<Slot>, #[cfg(test)] pause: Option<std::sync::mpsc::Receiver<()>
         let w = active.worker.as_deref_mut()?;
         let latest = inbox.latest.take();
         if latest.is_none() && current.is_none() {
+            std::mem::swap(&mut assigned, &mut inbox.assigned);
             inbox.worker = active.worker.take();
             inbox.worker.as_ref()?.b.parked();
             return Some(());
         }
         if latest.is_some() {
-            std::mem::swap(&mut w.assigned, &mut inbox.assigned);
+            std::mem::swap(&mut assigned, &mut inbox.assigned);
         }
         drop(inbox);
         // A newer prefix covers the entire unconsumed suffix. Retire
@@ -177,12 +181,12 @@ fn run(slot: Arc<Slot>, #[cfg(test)] pause: Option<std::sync::mpsc::Receiver<()>
         #[cfg(feature = "cache-stats")]
         let delivered = latest.is_some();
         let view = latest.or(current.take())?;
+        let jobs = assigned.as_slice().get(w.next..)?;
         #[cfg(feature = "cache-stats")]
         {
             if delivered {
                 scheduler::consume(view.jobs.jobs.last()?.ordinal as usize);
             }
-            let jobs = &w.assigned.as_slice()[w.next..];
             let n = w.fork_end.saturating_sub(w.next).min(jobs.len());
             // A pending queue can still have a single runnable owner.
             let ready = if !jobs.is_empty() && w.failure.is_none() {
@@ -196,8 +200,8 @@ fn run(slot: Arc<Slot>, #[cfg(test)] pause: Option<std::sync::mpsc::Receiver<()>
                 l.max_ready = l.max_ready.max(ready);
             });
         }
-        view.jobs.worker(&view.env, &view.source, w)?;
-        if w.next < w.assigned.len() {
+        view.jobs.execute(&view.env, &view.source, w, jobs)?;
+        if w.next < assigned.len() {
             current = Some(view);
         }
         inbox = lock!(slot.as_ref(), take)?;

@@ -398,7 +398,7 @@ impl Pending {
             append(&mut self.authorities, current, b)?;
         }
         let authority = u32len(self.authorities.len() - 1)?;
-        // The original frontier is already in the repair watermark. Store
+        // The original frontier is already in the watermark. Store
         // its delta once so a worker never has to read the preceding job
         // (which can be completing on another core) to size a proof split.
         let previous = self
@@ -516,14 +516,6 @@ impl Pending {
         drop(self);
         b.release(allocation).ok()?;
         Some(failure)
-    }
-
-    fn worker(&self, source: &Environment, decoder: &Decoder, worker: &mut Worker) -> Option<()> {
-        let assigned = std::mem::take(&mut worker.assigned);
-        let jobs = assigned.as_slice().get(worker.next..)?;
-        let result = self.execute(source, decoder, worker, jobs);
-        worker.assigned = assigned;
-        result
     }
 
     fn independent_prefix(&self, jobs: &[u32]) -> usize {
@@ -767,7 +759,6 @@ pub(super) struct Problem {
 }
 struct Worker {
     lanes: usize,
-    assigned: Column<'static, u32>,
     next: usize,
     fork_end: usize,
     failure: Option<Problem>,
@@ -781,7 +772,6 @@ impl Worker {
         Self {
             lanes,
             b,
-            assigned: Column::default(),
             next: 0,
             fork_end: 0,
             failure: None,

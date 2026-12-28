@@ -5,6 +5,7 @@ use super::directory::Directory;
 use super::*;
 use crate::resource::charged::bytes;
 
+#[derive(Clone, Copy)]
 struct Row {
     node: Node,
     // NONE, a reduced value, or a tagged index of the full annotations.
@@ -26,7 +27,7 @@ const EMPTY: Info = Info {
 // Grow private columns by at most one graph block of slack. Wide spans
 // can claim their entire range, and small graphs still grow geometrically.
 #[inline]
-fn ensure<T: crate::resource::charged::Charged>(
+fn ensure<T: crate::resource::charged::Charged + Copy>(
     store: &mut Column<'static, T>,
     end: usize,
     b: &mut Budget,

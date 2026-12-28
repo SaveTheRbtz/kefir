@@ -525,8 +525,7 @@ impl Budget {
         if bytes != 0
             && let Some(pool) = &self.shared
         {
-            // Keep at most
-            // one input buffer's worth of returned scratch per run.
+            // Keep at most one input buffer of returned scratch per run.
             let refund = bytes + u64::from(self.spare);
             if !self.worker && refund <= READER_BUFFER_BYTES as u64 {
                 self.spare = refund as u32;
@@ -881,10 +880,7 @@ impl Budget {
         if owners.len() == owners.capacity() {
             return Err(ResourceError::Invariant);
         }
-        let owner = Arc::new(build(Self {
-            worker: true,
-            ..self.child()
-        }));
+        let owner = Arc::new(build(self.child()));
         owners.push(Arc::downgrade(&owner) as Weak<dyn Reclaim>);
         Ok(owner)
     }
@@ -897,11 +893,13 @@ impl Budget {
         }
     }
 
+    // Only the input owner can keep a read buffer or wait for space.
+    // Every fork, including the first, is a nonblocking worker.
     pub(crate) fn child(&self) -> Self {
         Self {
             shared: self.shared.clone(),
             work_bound: PARTIAL,
-            worker: self.worker,
+            worker: true,
             ..Self::new()
         }
     }
@@ -952,8 +950,7 @@ impl Budget {
         Some(())
     }
 
-    pub(crate) fn merge(&mut self, mut child: Self) -> Option<()> {
-        child.return_spare();
+    pub(crate) fn merge(&mut self, child: Self) -> Option<()> {
         // Each child must retire its own allocations exactly once.
         if child.snapshot.live_capacity_bytes != 0
             || !Arc::ptr_eq(self.shared.as_ref()?, child.shared.as_ref()?)
@@ -1003,7 +1000,6 @@ fn nested_work_adds_without_summing_scratch_peaks() {
     let mut reader = Budget::new();
     reader.share(0).unwrap();
     let mut b = reader.child();
-    b.worker = true;
     b.reserve(100).unwrap();
     b.release(90).unwrap();
     for (size, peak) in [(20, 100), (120, 130), (30, 130)] {
@@ -1155,12 +1151,13 @@ fn released_peaks_do_not_exhaust_the_pool() {
         if overlap {
             assert_eq!(right.reserve(half), Err(ResourceError::Storage));
             assert_eq!(right.snapshot(), Snapshot::default());
-            assert!(b.conflict().is_some());
+            // A worker shortage leaves its peers free to finish.
+            assert!(b.conflict().is_none());
         }
         left.release(half).unwrap();
         right.reserve(half).unwrap();
         right.release(half).unwrap();
-        assert_eq!(b.conflict().is_some(), overlap);
+        assert_eq!(b.conflict(), None);
         b.merge(left).unwrap();
         b.merge(right).unwrap();
         b.close().unwrap();
@@ -1168,7 +1165,7 @@ fn released_peaks_do_not_exhaust_the_pool() {
             b.snapshot().peak_live_capacity_bytes,
             half + Budget::POOL_BYTES
         );
-        assert_eq!(b.conflict().is_some(), overlap);
+        assert_eq!(b.conflict(), None);
     }
 }
 
