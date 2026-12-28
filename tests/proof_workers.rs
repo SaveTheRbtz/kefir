@@ -135,6 +135,50 @@ fn automatic_file_workers_preserve_the_reader_position_contracts() {
     assert_eq!(streaming, explicit);
 }
 
+#[cfg(feature = "introspection")]
+#[test]
+fn detailed_reports_match_for_files_and_streams() {
+    let mut file = fixture_file("detailed");
+    for (proof, outcome) in [
+        (42, Outcome::Accept),
+        (0, Outcome::Reject),
+        (41, Outcome::InputError),
+    ] {
+        // The proof has a sparse export ID. Its slot follows the two axiom types.
+        let mut data = proposition_and_proof();
+        writeln!(data, "{}", json!({"ie":42,"const":{"name":2,"us":[]}})).unwrap();
+        writeln!(data, "{}", json!({"in":3,"str":{"pre":0,"str":"t"}})).unwrap();
+        writeln!(
+            data,
+            "{}",
+            json!({"thm":{"all":[3],"levelParams":[],"name":3,"type":1,"value":proof}})
+        )
+        .unwrap();
+        let mut expected = Vec::new();
+        let result = Run::new(true).check(&mut data.as_slice(), &mut expected);
+        let report: Value = serde_json::from_slice(&expected).unwrap();
+        assert_eq!(result, outcome, "{report}");
+        if outcome == Outcome::Accept {
+            assert_eq!(report["detail"], "complete");
+            assert_eq!(
+                report["declarations"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|row| row["bucket"] == "declaration")
+                    .count(),
+                3
+            );
+        }
+        file.rewind().unwrap();
+        file.set_len(0).unwrap();
+        file.write_all(&data).unwrap();
+        let mut actual = Vec::new();
+        assert_eq!(Run::new(true).check_file(&mut file, &mut actual), outcome);
+        assert_eq!(actual, expected);
+    }
+}
+
 #[test]
 fn serial_and_parallel_universe_coverage_handles_aliases_and_overflow() {
     let mut data = theorem_chain(false, 4096);

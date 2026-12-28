@@ -256,7 +256,7 @@ impl<'r, 'd, R: Read, E: Copy> Stream<'r, 'd, R, E> {
             if self.decoded_records == 0 {
                 let profile = super::typed::header(line, b).map_err(Failure::Header)?;
                 self.decoder.levels.set_profile(profile);
-                if !cfg!(feature = "introspection") && !self.decoder.expressions.is_renumbered() {
+                if !cfg!(feature = "introspection") {
                     self.parser_width = crate::run::parallelism::reader_width();
                 }
                 self.decoded_records = 1;

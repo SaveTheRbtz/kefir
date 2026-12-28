@@ -112,12 +112,8 @@ enum Storage<T> {
         expect(dead_code)
     )]
     Mapped(Arc<Space>),
-    // Renumbered stores supply their own physical vectors and charge
-    // logical growth separately. Portable streaming stores use grow().
-    Heap {
-        rows: Vec<T>,
-        supplied: bool,
-    },
+    #[cfg(not(any(target_os = "linux", all(windows, target_pointer_width = "64"))))]
+    Heap(Vec<T>),
     /// Private rows after a fixed, borrowed prefix. Only these rows are
     /// allocated by the repair, and their IDs begin at the prefix length.
     Repair(Vec<T>),
@@ -151,27 +147,6 @@ impl<T> Default for Column<'_, T> {
         }
     }
 }
-impl<T: Copy> From<Vec<T>> for Column<'_, T> {
-    fn from(mut v: Vec<T>) -> Self {
-        let len = v.len();
-        let cap = v.capacity();
-        let ptr = NonNull::new(v.as_mut_ptr()).unwrap();
-        Self {
-            ptr,
-            len,
-            owner: Some(Box::new(Owner {
-                storage: Storage::Heap {
-                    rows: v,
-                    supplied: true,
-                },
-                cap,
-                cut: 0,
-            })),
-            _keep: None,
-            lifetime: PhantomData,
-        }
-    }
-}
 impl<T> Column<'_, T> {
     const OWNER_BYTES: u64 = size_of::<Owner<T>>() as u64;
     const GROW_OVERHEAD: u64 = Self::OWNER_BYTES
@@ -193,7 +168,6 @@ impl<T> Column<'_, T> {
     {
         let Some(o) = &self.owner else { return 0 };
         let overhead = match &o.storage {
-            Storage::Heap { supplied: true, .. } => return 0,
             Storage::Repair(_) => Self::OWNER_BYTES,
             _ => Self::GROW_OVERHEAD,
         };
@@ -393,10 +367,7 @@ impl<T> Column<'_, T> {
             #[cfg(not(any(target_os = "linux", all(windows, target_pointer_width = "64"))))]
             {
                 self.owner = Some(Box::new(Owner {
-                    storage: Storage::Heap {
-                        rows: Vec::new(),
-                        supplied: false,
-                    },
+                    storage: Storage::Heap(Vec::new()),
                     cap: 0,
                     cut: 0,
                 }));
@@ -419,7 +390,8 @@ impl<T> Column<'_, T> {
         match &mut o.storage {
             Storage::Repair(_) => return Err(Invariant),
             Storage::Mapped(space) => space.allow::<T>(o.cap, n)?,
-            Storage::Heap { rows: v, .. } => {
+            #[cfg(not(any(target_os = "linux", all(windows, target_pointer_width = "64"))))]
+            Storage::Heap(v) => {
                 // SAFETY: pushes initialize exactly len elements. Publish that
                 // length to the unique heap owner before a possible reallocation.
                 unsafe { v.set_len(self.len) };
@@ -430,16 +402,6 @@ impl<T> Column<'_, T> {
         }
         o.cap = n;
         Ok(())
-    }
-    pub(crate) fn try_reserve(&mut self, n: usize) -> Result<(), ResourceError> {
-        if self.tail().is_some() {
-            return Err(Invariant);
-        }
-        let end = self.len.checked_add(n).ok_or(Allocation)?;
-        if end <= self.capacity() {
-            return Ok(());
-        }
-        self.extend_to(end.max(self.capacity().saturating_mul(2)).max(8))
     }
     #[inline]
     pub(crate) fn grow(&mut self, b: &mut Budget, n: usize) -> Result<(), ResourceError>
@@ -453,7 +415,25 @@ impl<T> Column<'_, T> {
             o.cap = v.capacity();
             return Ok(());
         }
-        let mut cap = self.capacity();
+        self.grow_with(b, n, |b, mut cap, extend| {
+            b.grow_logical::<T>(&mut cap, n, extend)
+        })
+    }
+
+    /// An owning column can choose its charged growth law, while allocation,
+    /// rollback and the publication boundary stay here.
+    #[inline]
+    pub(super) fn grow_with(
+        &mut self,
+        b: &mut Budget,
+        n: usize,
+        grow: impl FnOnce(
+            &mut Budget,
+            usize,
+            &mut dyn FnMut(usize) -> Result<(), ResourceError>,
+        ) -> Result<(), ResourceError>,
+    ) -> Result<(), ResourceError> {
+        let cap = self.capacity();
         if n <= cap {
             return Ok(());
         }
@@ -464,7 +444,7 @@ impl<T> Column<'_, T> {
             }
             b.reserve(Self::GROW_OVERHEAD)?;
         }
-        let result = b.grow_logical::<T>(&mut cap, n, |amount| self.extend_to(amount));
+        let result = grow(b, cap, &mut |amount| self.extend_to(amount));
         if first && result.is_err() {
             // extend_to may already have reserved an address range before
             // failing to commit the first page. Release that owner as well.
@@ -579,8 +559,6 @@ mod tests {
         b.release(fill).unwrap();
         assert_eq!(rows.allocation(), live);
         assert_eq!(rows[0], 7);
-        let supplied = Column::from(vec![7u32; 16]);
-        assert_eq!(supplied.allocation(), 0);
     }
 
     #[cfg(any(target_os = "linux", all(windows, target_pointer_width = "64")))]

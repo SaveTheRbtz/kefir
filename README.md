@@ -129,8 +129,7 @@ allowances stay with each sequence of proofs when another thread takes over.
 `Run::check_file_single_pass` and `Run::check_file_parallel` start at the
 current position. Pipes always start at the current position. Detailed
 declaration reports and targets without stable mappings check declarations
-in order. On Linux, `--single-pass` also skips the optional pre-scan for
-large regular files with detailed reports.
+in order. They use the same streaming decoder and source identifiers.
 
 The [value graph](scripts/bench/PERFORMANCE-SHARING.md#what-can-a-second-worker-verify)
 can divide an application into independent checks. Workers use the same

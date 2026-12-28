@@ -437,7 +437,7 @@ impl OriginalScopeSummary {
         roots: &[ExprId],
         b: &mut Budget,
     ) -> Result<u128, ResourceError> {
-        if exprs.is_renumbered() || params.is_empty() {
+        if params.is_empty() {
             return Ok(0);
         }
         let end = roots

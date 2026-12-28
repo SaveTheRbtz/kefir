@@ -14,21 +14,6 @@ use std::io::{Read, Write};
 
 pub(crate) mod parallelism;
 
-/// Smallest input that `check_file` pre-scans.
-#[cfg(target_os = "linux")]
-const PRESCAN_MIN_BYTES: u64 = 640 << 20;
-
-/// Whether production pre-scans a regular file of `bytes` bytes.
-#[cfg(target_os = "linux")]
-fn prescan_selected(bytes: u64) -> bool {
-    bytes >= PRESCAN_MIN_BYTES
-}
-
-/// Where release puts its private backing file: the temporary directory.
-fn release_directory() -> std::path::PathBuf {
-    std::env::temp_dir()
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase {
     Ready,
@@ -63,7 +48,6 @@ pub struct Run {
     phase: Phase,
     requested: bool,
     axiom_policy: AxiomPolicy,
-    release: bool,
     malformed_literal: bool,
     proof_threads: usize,
 }
@@ -88,29 +72,9 @@ impl Run {
             phase: Phase::Ready,
             requested: declarations,
             axiom_policy,
-            release: false,
             malformed_literal: false,
             proof_threads: 1,
         }
-    }
-    /// Opt in to releasing checked proof rows in `check_file`.
-    ///
-    /// Release keeps each checked theorem's proof rows in a private file in
-    /// the temporary directory instead of in memory, which lowers peak memory
-    /// on large inputs; ids, charges and results are the same with and
-    /// without it. The cost is how storage failures end the run. A failed
-    /// write to the file is found before publishing and reported as an
-    /// internal failure. A proof row that cannot be read back raises SIGBUS,
-    /// whose default action terminates the whole process before `check_file`
-    /// returns an outcome or publishes a report; kefir installs no handler. An
-    /// embedding that cannot accept that should not opt in. The CLI opts in.
-    pub fn with_proof_row_release(mut self) -> Self {
-        self.release = true;
-        self
-    }
-    /// Whether `check_file` may release checked proof rows.
-    pub fn releases_proof_rows(&self) -> bool {
-        self.release
     }
     /// Binary bridge for the optional exit policy. Only a successfully
     /// reported terminal input error can set this bit.
@@ -206,7 +170,7 @@ impl Run {
         reader: &mut (impl Read + Send),
         output: &mut (impl Write + Send),
     ) -> Outcome {
-        self.read(reader, output, parallelism::available(), None)
+        self.read(reader, output, parallelism::available())
     }
 
     fn read(
@@ -214,17 +178,16 @@ impl Run {
         reader: &mut (impl Read + Send),
         output: &mut (impl Write + Send),
         threads: usize,
-        hint: Option<crate::syntax::expressions::Hint>,
     ) -> Outcome {
         #[cfg(target_family = "wasm")]
         {
             let _ = threads;
-            self.check_here(reader, hint, output)
+            self.check_here(reader, output)
         }
         #[cfg(not(target_family = "wasm"))]
         self.on_check_thread(output, move |this, output| {
             this.proof_threads = if this.requested { 1 } else { threads };
-            this.check_here(reader, hint, output)
+            this.check_here(reader, output)
         })
     }
 
@@ -282,20 +245,6 @@ impl Run {
             ),
         }
     }
-    /// Pre-scan of a regular file; None selects streaming mode.
-    /// The production file-size heuristic skips scan overhead on smaller inputs.
-    #[cfg(target_os = "linux")]
-    fn prescan(file: &std::fs::File) -> Option<crate::syntax::expressions::Hint> {
-        if !prescan_selected(file.metadata().ok()?.len()) {
-            return None;
-        }
-        crate::decode::prescan::scan(file)
-    }
-    #[cfg(not(target_os = "linux"))]
-    fn prescan(_: &std::fs::File) -> Option<crate::syntax::expressions::Hint> {
-        None
-    }
-
     /// Largest supported worker limit. The process CPU set caps actual execution.
     pub const MAX_PROOF_THREADS: usize = usize::MAX / 2;
 
@@ -344,23 +293,13 @@ impl Run {
             return pool.install(|| {
                 #[cfg(feature = "cache-stats")]
                 let _flush = crate::cache_stats::Worker;
-                self.check_here(file, None, output)
+                self.check_here(file, output)
             });
         }
-        let hint = if regular && !single_pass && self.requested {
-            Self::prescan(file)
-        } else {
-            None
-        };
-        self.read(file, output, threads, hint)
+        self.read(file, output, threads)
     }
 
-    fn check_here(
-        &mut self,
-        reader: &mut impl Read,
-        hint: Option<crate::syntax::expressions::Hint>,
-        output: &mut impl Write,
-    ) -> Outcome {
+    fn check_here(&mut self, reader: &mut impl Read, output: &mut impl Write) -> Outcome {
         let stack_anchor = 0u8;
         if self.phase != Phase::Ready {
             return Outcome::InternalError;
@@ -378,28 +317,13 @@ impl Run {
         };
         decoder.set_stack_base(&stack_anchor);
         // One physical thread executes the same reservations, domains and
-        // retries inline. Detailed attribution and renumbering require the
-        // ordinary declaration owner. Portable targets lack a mapped prefix.
+        // retries inline. Detailed attribution tracks one declaration at
+        // a time. Portable targets lack a mapped prefix.
         let schedule = (cfg!(any(
             target_os = "linux",
             all(windows, target_pointer_width = "64")
-        )) && !self.requested
-            && hint.is_none())
-        .then_some(self.proof_threads);
-        if schedule.is_some() && decoder.reserve_source(&mut self.budget).is_none() {
-            return self.emit(
-                crate::resource::ResourceError::Storage.failure_report(),
-                None,
-                None,
-                output,
-            );
-        }
-        if let Some(hint) = hint {
-            // A refused reservation leaves the decoder streaming; release
-            // needs the opt-in and a disk-backed temporary directory
-            let directory = self.release.then(release_directory);
-            let _renumbered = decoder.renumber(hint, directory.as_deref());
-        }
+        )) && !self.requested)
+            .then_some(self.proof_threads);
         let result = stream::check_with_axiom_policy(
             reader,
             &mut decoder,
@@ -407,32 +331,8 @@ impl Run {
             self.axiom_policy,
             schedule,
         );
-        if decoder.contradicted() {
-            // The optional serial pre-scan disagreed with the bytes read.
-            // A contradictory backing store cannot establish any verdict.
-            return self.emit(
-                crate::resource::ResourceError::Invariant.failure_report(),
-                None,
-                None,
-                output,
-            );
-        }
-        // A failed writeback could have let a released proof row read back
-        // stale: publish an internal failure, never the result.
         let malformed_literal = decoder.malformed_literal;
-        let intact = decoder.backing_intact();
         drop(decoder); // remaining completion owns only report bytes and flat retirement
-        if !intact {
-            return self.emit(
-                FailureReport {
-                    outcome: FailureOutcome::InternalError,
-                    code: "internal.invariant",
-                },
-                None,
-                None,
-                output,
-            );
-        }
         match result {
             Ok(complete) => {
                 self.phase = Phase::Finished;
@@ -564,7 +464,7 @@ fn proofs_advance_on_an_open_stream_and_late_failure_blocks_publication() {
             let mut output=Output(&eof,Vec::new(),false);
             let mut run=Run::new(false);
             run.proof_threads=4;
-            let result=run.check_here(&mut input,None,&mut output);
+            let result=run.check_here(&mut input,&mut output);
             assert!(LATER_DONE.take().is_none());
             assert!(input.progress.len()>=2,"{:?}",input.progress);
             let report:serde_json::Value=serde_json::from_slice(&output.1).unwrap();

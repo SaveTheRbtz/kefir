@@ -87,13 +87,6 @@ fn pin_glibc_mmap_threshold() {
 #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
 fn pin_glibc_mmap_threshold() {}
 
-/// The CLI's run: it opts in to proof-row release, so a storage
-/// fault reading a released row can end the process with SIGBUS before any
-/// report.
-fn new_run(declarations: bool, policy: AxiomPolicy) -> Run {
-    Run::new_with_axiom_policy(declarations, policy).with_proof_row_release()
-}
-
 fn run_main() -> i32 {
     pin_glibc_mmap_threshold();
     // No raw panic payload or attacker-controlled string reaches stderr.
@@ -104,7 +97,7 @@ fn run_main() -> i32 {
             .as_ref()
             .map(|args| (args.declarations, args.policy))
             .unwrap_or_default();
-        (new_run(declarations, policy), arguments)
+        (Run::new_with_axiom_policy(declarations, policy), arguments)
     });
     let (mut run, arguments) = match setup {
         Ok(setup) => setup,

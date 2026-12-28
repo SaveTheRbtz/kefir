@@ -201,7 +201,6 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                 // descriptor. A staged role has no such slot.
                 None if sig.slot.is_some_and(|slot| (slot as usize) < env.len())
                     && self.mode == Mode::Safe
-                    && !self.exprs.is_renumbered()
                     && let Some(ty) =
                         self.env.quotient.as_ref().and_then(|package| {
                             package.original_type(role, self.expression_end)

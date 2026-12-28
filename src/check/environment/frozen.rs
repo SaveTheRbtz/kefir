@@ -730,7 +730,6 @@ r#"{"def":{"all":[1],"hints":"abbrev","levelParams":[],"name":1,"safety":"safe",
             let mut reader = std::io::Cursor::new(input);
             let mut b = Budget::new();
             let mut decoder = Decoder::new(&mut b).unwrap();
-            decoder.reserve_source(&mut b).unwrap();
             let mut stream = Stream::<_, FailureReport>::new(&mut reader, &mut decoder, &mut b)
                 .ok()
                 .unwrap();

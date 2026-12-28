@@ -1049,7 +1049,7 @@ fn ordinary(
     fields: Ordinary<'_, '_>,
 ) -> Result<declarations::Fields, Cause> {
     let Ordinary {
-        name,
+        name: id,
         parameters,
         ty,
         value,
@@ -1058,22 +1058,9 @@ fn ordinary(
         kind,
         safety,
     } = fields;
-    let name = d
-        .names
-        .resolve_slot(name.slot()?, b)
-        .map_err(Cause::Resource)?;
-    // Only a theorem's value may name a proof row.
-    let ty = d
-        .expressions
-        .resolve_root(ty.slot()?, false, b)
-        .map_err(Cause::Resource)?;
-    let value = value
-        .map(|value| {
-            d.expressions
-                .resolve_root(value.slot()?, kind == declarations::Kind::Theorem, b)
-                .map_err(Cause::Resource)
-        })
-        .transpose()?;
+    let name = name(d, id, b)?;
+    let ty = expr(d, ty, b)?;
+    let value = value.map(|r| expr(d, r, b)).transpose()?;
     // Resolve every borrowed list before persistent scratch growth. The local
     // vectors are bounded by the record length (at least two input bytes per
     // element) and are covered by the live 256N parser reservation. This keeps
@@ -1530,37 +1517,13 @@ impl Decoder {
                 b.observe(crate::resource::Event::TableLookups, 1);
             }
             let name = self.names.resolve_slot(slot, b).map_err(Cause::Resource)?;
-            // One mode test per row: streaming rows take today's path.
-            if !self.expressions.is_renumbered() {
-                let ty = self
-                    .expressions
-                    .resolve_slot(binder.ty, b)
-                    .map_err(Cause::Resource)?;
-                let body = self
-                    .expressions
-                    .resolve_slot(binder.body, b)
-                    .map_err(Cause::Resource)?;
-                let kind = if binder.pi {
-                    ExprKind::Pi(name, ty, body, binder.info)
-                } else {
-                    ExprKind::Lambda(name, ty, body, binder.info)
-                };
-                let slot = self
-                    .expressions
-                    .append(kind, &self.levels, &self.names, b)
-                    .map_err(expression_error)?;
-                return self
-                    .expression_ids
-                    .insert_dense(binder.id, slot.slot())
-                    .map_err(index_error);
-            }
             let ty = self
                 .expressions
-                .resolve_export(binder.ty, b)
+                .resolve_slot(binder.ty, b)
                 .map_err(Cause::Resource)?;
             let body = self
                 .expressions
-                .resolve_export(binder.body, b)
+                .resolve_slot(binder.body, b)
                 .map_err(Cause::Resource)?;
             let kind = if binder.pi {
                 ExprKind::Pi(name, ty, body, binder.info)
@@ -1569,10 +1532,10 @@ impl Decoder {
             };
             let slot = self
                 .expressions
-                .append_export(binder.id, kind, &self.levels, &self.names, b)
+                .append(kind, &self.levels, &self.names, b)
                 .map_err(expression_error)?;
             self.expression_ids
-                .insert_dense(binder.id, self.expressions.index_slot(slot))
+                .insert_dense(binder.id, slot.slot())
                 .map_err(index_error)
         })();
         let result = result.map_err(|cause| match cause {
@@ -1582,9 +1545,9 @@ impl Decoder {
         b.release(reserved).map_err(resource).and(result)
     }
 
-    /// In streaming mode the growing physical prefix is itself the complete
-    /// expression ID index. Keep that frontier private until a run ends. The
-    /// first line already passed dense_app. Every later line uses the same
+    /// For a dense run the growing prefix is itself the expression ID index.
+    /// Keep its frontier private until the run ends. The first line already
+    /// passed dense_app. Every later line uses the same
     /// parser and checks its three IDs against the latest published prefix.
     /// Never read across a chunk, declaration, or slow-path admission.
     #[inline(never)]
@@ -1713,44 +1676,23 @@ impl Decoder {
         for _ in 0..3 {
             b.observe(crate::resource::Event::TableLookups, 1);
         }
-        // One mode test per row: streaming rows take today's path unchanged.
-        let result = if self.expressions.is_renumbered() {
-            (|| {
-                let f = self
-                    .expressions
-                    .resolve_export(app.function, b)
-                    .map_err(Cause::Resource)?;
-                let a = self
-                    .expressions
-                    .resolve_export(app.argument, b)
-                    .map_err(Cause::Resource)?;
-                let slot = self
-                    .expressions
-                    .append_application_export(app.id, f, a, b)
-                    .map_err(expression_error)?;
-                self.expression_ids
-                    .insert_dense(app.id, self.expressions.index_slot(slot))
-                    .map_err(index_error)
-            })()
-        } else {
-            (|| {
-                let f = self
-                    .expressions
-                    .resolve_slot(app.function, b)
-                    .map_err(Cause::Resource)?;
-                let a = self
-                    .expressions
-                    .resolve_slot(app.argument, b)
-                    .map_err(Cause::Resource)?;
-                let slot = self
-                    .expressions
-                    .append_application(f, a, b)
-                    .map_err(expression_error)?;
-                self.expression_ids
-                    .insert_dense(app.id, slot.slot())
-                    .map_err(index_error)
-            })()
-        };
+        let result = (|| {
+            let f = self
+                .expressions
+                .resolve_slot(app.function, b)
+                .map_err(Cause::Resource)?;
+            let a = self
+                .expressions
+                .resolve_slot(app.argument, b)
+                .map_err(Cause::Resource)?;
+            let slot = self
+                .expressions
+                .append_application(f, a, b)
+                .map_err(expression_error)?;
+            self.expression_ids
+                .insert_dense(app.id, slot.slot())
+                .map_err(index_error)
+        })();
         let result = result.map_err(|cause| match cause {
             Cause::Resource(e) => resource(e),
             other => integrity::failure(line, Some(self), other, b),
@@ -1857,10 +1799,9 @@ fn resolved_levels(d: &Decoder, refs: &Refs<'_>, b: &mut Budget) -> Result<Vec<L
 fn name(d: &Decoder, r: &Ref<'_>, b: &mut Budget) -> Result<NameId, Cause> {
     d.names.resolve_slot(r.slot()?, b).map_err(Cause::Resource)
 }
-/// A root of an inductive, quotient or recursor record: never a proof row
 fn expr(d: &Decoder, r: &Ref<'_>, b: &mut Budget) -> Result<ExprId, Cause> {
     d.expressions
-        .resolve_root(r.slot()?, false, b)
+        .resolve_slot(r.slot()?, b)
         .map_err(Cause::Resource)
 }
 fn numeric(n: &Nat<'_>) -> Result<u32, Cause> {

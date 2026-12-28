@@ -4,7 +4,7 @@
 //! On Linux and 64-bit Windows the OS maps the chunks consecutively,
 //! preserving a single base pointer and direct indexing. Other targets
 //! (including wasm32) index a directory of chunks. All use the same
-//! logical capacity, including when Linux preassigns export slots.
+//! logical capacity.
 use super::StoredExpression;
 use crate::resource::{Budget, ResourceError};
 
@@ -12,10 +12,6 @@ pub(super) const CHUNK: usize = 1 << 20;
 
 #[cfg(any(target_os = "linux", all(windows, target_pointer_width = "64")))]
 mod native;
-#[cfg(target_os = "linux")]
-pub(super) mod region;
-#[cfg(all(windows, target_pointer_width = "64"))]
-mod windows;
 #[cfg(any(target_os = "linux", all(windows, target_pointer_width = "64")))]
 pub(super) use native::{Nodes, grow, has_room};
 
@@ -86,13 +82,6 @@ mod chunked {
         pub(in crate::syntax::expressions) fn len(&self) -> usize {
             self.len
         }
-        /// Chunked stores always stream, so there are no gaps.
-        #[inline(always)]
-        pub(in crate::syntax::expressions) fn gap(&self) -> usize {
-            0
-        }
-        /// Unreachable in streaming mode; kept so the export path compiles.
-        pub(in crate::syntax::expressions) fn exported(&mut self) {}
         #[inline(always)]
         pub(in crate::syntax::expressions) fn get(
             &self,
@@ -123,14 +112,6 @@ mod chunked {
         #[inline(always)]
         fn index(&self, index: usize) -> &StoredExpression {
             self.get(index).expect("node index in range")
-        }
-    }
-
-    impl std::ops::IndexMut<usize> for Nodes {
-        #[inline(always)]
-        fn index_mut(&mut self, index: usize) -> &mut StoredExpression {
-            assert!(index < self.len, "node index in range");
-            &mut self.chunks[index >> SHIFT][index & MASK]
         }
     }
 
@@ -228,15 +209,18 @@ mod tests {
                 loose: 0,
             };
             $storage::grow(&mut budget, &mut nodes, 1).unwrap();
+            // The native owner also charges a fixed mapping descriptor.
+            let overhead = budget.snapshot().live_capacity_bytes - 8 * 16;
             nodes.push(row(23));
             $storage::grow(&mut budget, &mut nodes, CHUNK).unwrap();
-            #[cfg(windows)]
             let first = std::ptr::from_ref(&nodes[0]);
             $storage::grow(&mut budget, &mut nodes, 2 * CHUNK + 1).unwrap();
-            #[cfg(windows)]
             assert_eq!(first, std::ptr::from_ref(&nodes[0]));
             assert_eq!(nodes[0].header, 23);
-            assert_eq!(budget.snapshot().live_capacity_bytes, 3 * CHUNK as u64 * 16);
+            assert_eq!(
+                budget.snapshot().live_capacity_bytes,
+                overhead + 3 * CHUNK as u64 * 16
+            );
             for i in 1..=CHUNK {
                 nodes.push(row(i as u32));
             }
@@ -253,7 +237,10 @@ mod tests {
                 assert_eq!(nodes[0].header, 23);
                 assert_eq!(nodes[CHUNK - 1].header, 99);
                 assert_eq!(nodes[CHUNK].header, header);
-                assert_eq!(budget.snapshot().live_capacity_bytes, 3 * CHUNK as u64 * 16);
+                assert_eq!(
+                    budget.snapshot().live_capacity_bytes,
+                    overhead + 3 * CHUNK as u64 * 16
+                );
             }
             assert_eq!(nodes[CHUNK].header, 100);
         }};
@@ -280,9 +267,6 @@ impl Nodes {
         _: &mut Budget,
     ) -> Result<(), ResourceError> {
         Err(ResourceError::Invariant)
-    }
-    pub(in crate::syntax::expressions) fn reserve_source(&mut self, _: &mut Budget) -> Option<()> {
-        None
     }
     pub(in crate::syntax::expressions) fn freeze(&mut self, _: &mut Budget) -> Option<Self> {
         None

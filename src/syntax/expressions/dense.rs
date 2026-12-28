@@ -1,5 +1,5 @@
 //! Application metadata computed from completed children. A prepared row
-//! belongs to this stream's dense original prefix, never a renumbered store.
+//! belongs to this stream's dense original prefix.
 use super::{
     BinderInfo, BoundReads, Descriptor, EXPRESSION_DEPTH, Expressions, LevelNames, NameId,
     StoredExpression, SyntaxSpan, new_span,

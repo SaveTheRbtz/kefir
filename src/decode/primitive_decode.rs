@@ -179,22 +179,6 @@ enum Parsed {
     Inductive,
     Quotient(quotients::Fields),
 }
-/// The value of a canonical decimal spelling (no sign, no leading zero) that
-/// fits u32.
-fn canonical_u32(digits: &[u8]) -> Option<u32> {
-    if digits.is_empty() || digits.len() > 10 || digits.len() > 1 && digits[0] == b'0' {
-        return None;
-    }
-    let mut value = 0u64;
-    for &digit in digits {
-        if !digit.is_ascii_digit() {
-            return None;
-        }
-        value = value * 10 + u64::from(digit - b'0');
-    }
-    u32::try_from(value).ok()
-}
-
 impl Decoder {
     /// Check a deferred singleton at its original frontier. The source is a
     /// sealed publication (or its still-sealed producer), possibly covering
@@ -262,24 +246,6 @@ impl Decoder {
         }
     }
 
-    /// Number expression rows from a pre-scan hint, before any
-    /// input is decoded. False leaves the decoder in streaming mode.
-    pub(crate) fn renumber(
-        &mut self,
-        hint: crate::syntax::expressions::Hint,
-        release: Option<&std::path::Path>,
-    ) -> bool {
-        self.expressions.renumber(hint, release)
-    }
-    /// The decode contradicted its hint; discard every result.
-    pub(crate) fn contradicted(&self) -> bool {
-        self.expressions.contradicted()
-    }
-    /// Every released proof row was read back exactly (no
-    /// writeback to the backing file failed). False forbids any verdict.
-    pub(crate) fn backing_intact(&self) -> bool {
-        self.expressions.backing_intact()
-    }
     pub(crate) fn set_stack_base(&mut self, anchor: &u8) {
         self.lane.set_stack_base(anchor);
     }
@@ -299,16 +265,7 @@ impl Decoder {
             return Err(error);
         }
         self.metadata_seen = false;
-        let parsed = self.decode(input, scratch, b);
-        // A declaration record closes its block. Every earlier
-        // declaration has been checked, so earlier blocks' proof rows may go.
-        if matches!(
-            parsed,
-            Ok(Parsed::Quotient(_) | Parsed::Inductive | Parsed::Declaration(_))
-        ) {
-            self.expressions.declaration_decoded();
-        }
-        match parsed {
+        match self.decode(input, scratch, b) {
             Ok(Parsed::Syntax) => Ok(Item::Syntax),
             Ok(Parsed::Quotient(fields)) => Ok(Item::Quotient(quotients::Request {
                 role: fields.role,
@@ -479,18 +436,12 @@ impl Decoder {
                 // Valid schemas fix the named slots: name/type/body/value for
                 // binders and lets, typeName/struct for projections. Their order
                 // in JSON is irrelevant. These handles remain syntax only.
-                // A renumbered row's number must be the next export
-                // number; a non-canonical spelling never is.
-                let export = pending
-                    .id_number
-                    .or_else(|| canonical_u32(id))
-                    .unwrap_or(u32::MAX);
                 let expr = |position: usize, b: &mut Budget| {
                     let slot = pending.refs[position]
                         .ok_or_else(|| fail(Cause::Resource(ResourceError::Invariant)))?
                         .slot;
                     self.expressions
-                        .resolve_export(slot, b)
+                        .resolve_slot(slot, b)
                         .map_err(|e| fail(Cause::Resource(e)))
                 };
                 let appended = if matches!(kind, Kind::ByteArrayVal) {
@@ -498,24 +449,7 @@ impl Decoder {
                         return Err(fail(Cause::Resource(ResourceError::Invariant)));
                     };
 
-                    self.expressions
-                        .append_hex_export(export, hex.as_bytes(), b)
-                } else if matches!(kind, Kind::App) {
-                    // Preserve Pending presence checks and fn-then-arg resolution
-                    // before the construction charge and common ID insertion.
-                    let second = pending.refs[1]
-                        .ok_or_else(|| fail(Cause::Resource(ResourceError::Invariant)))?
-                        .slot;
-                    let function = self
-                        .expressions
-                        .resolve_export(first()?, b)
-                        .map_err(|e| fail(Cause::Resource(e)))?;
-                    let argument = self
-                        .expressions
-                        .resolve_export(second, b)
-                        .map_err(|e| fail(Cause::Resource(e)))?;
-                    self.expressions
-                        .append_application_export(export, function, argument, b)
+                    self.expressions.append_hex(hex.as_bytes(), b)
                 } else {
                     let value = match kind {
                         Kind::Bvar => {
@@ -547,10 +481,10 @@ impl Decoder {
                                 .slot;
                             ExprKind::App(
                                 self.expressions
-                                    .resolve_export(first()?, b)
+                                    .resolve_slot(first()?, b)
                                     .map_err(|e| fail(Cause::Resource(e)))?,
                                 self.expressions
-                                    .resolve_export(second, b)
+                                    .resolve_slot(second, b)
                                     .map_err(|e| fail(Cause::Resource(e)))?,
                             )
                         }
@@ -637,16 +571,11 @@ impl Decoder {
                         }
                         _ => unreachable!("expression kind matched above"),
                     };
-                    self.expressions
-                        .append_export(export, value, &self.levels, &self.names, b)
+                    self.expressions.append(value, &self.levels, &self.names, b)
                 };
                 let expression = appended.map_err(|error| fail(expression_error(error)))?;
-                insert_id(
-                    &mut self.expression_ids,
-                    self.expressions.index_slot(expression),
-                    b,
-                )
-                .map_err(|e| fail(index_error(e)))?;
+                insert_id(&mut self.expression_ids, expression.slot(), b)
+                    .map_err(|e| fail(index_error(e)))?;
             }
         }
         Ok(())
@@ -675,10 +604,6 @@ impl Decoder {
             self.name_gap,
         ))
     }
-
-    pub(crate) fn reserve_source(&mut self, b: &mut Budget) -> Option<()> {
-        self.expressions.reserve_source(b)
-    }
 }
 
 #[cfg(all(
@@ -693,7 +618,6 @@ mod repair_tests {
     fn earlier_repair_shares_originals_and_owns_its_generated_suffix() {
         let mut b = Budget::new();
         let mut d = Decoder::new(&mut b).unwrap();
-        d.reserve_source(&mut b).unwrap();
         let root = NameId::ANONYMOUS;
         let parent = d
             .names
@@ -834,7 +758,6 @@ mod repair_tests {
     fn partial_repair_setup_returns_all_charged_descriptors() {
         let mut b = Budget::new();
         let mut d = Decoder::new(&mut b).unwrap();
-        d.reserve_source(&mut b).unwrap();
         // With no expression there can be no pending proof. A refused
         // publication must leave both mutable staging suffixes disposable.
         d.names
