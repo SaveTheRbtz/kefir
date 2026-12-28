@@ -232,40 +232,6 @@ impl Admission {
         }
     }
 }
-/// Original roots only. A failed ordinary conversion merely schedules this
-/// check; only the independently established typing contradiction is returned.
-fn original_type_contradiction(
-    work: &mut Working<'_>,
-    request: &Request<'_>,
-    environment: &Environment,
-) -> Result<bool, Stop> {
-    use crate::syntax::expressions::ExprKind;
-    let kind = |id, b: &mut Budget| {
-        work.expressions
-            .get(id, b)?
-            .kind(work.expressions, work.levels, b)
-    };
-    match kind(request.ty, work.budget)? {
-        ExprKind::Let(_, ty, value, _, _) if ty == value => {
-            let ExprKind::Constant(name, &[]) = kind(ty, work.budget)? else {
-                return Ok(false);
-            };
-            let Some(sig) = environment.lookup(name, environment.len(), work.names, work.budget)?
-            else {
-                return Ok(false);
-            };
-            let super::TypeSource::Original(family_type) = sig.ty else {
-                return Ok(false);
-            };
-            Ok(sig.parameters.is_empty()
-                && environment
-                    .inductive(name, environment.len(), work.names, work.budget)?
-                    .is_some()
-                && matches!(kind(family_type, work.budget)?, ExprKind::Sort(_)))
-        }
-        _ => Ok(false),
-    }
-}
 /// Convert a completed witness to the ordinary judgment. Only an
 /// interrupted natural-number observation requests the wider second pass.
 fn witness_result(witness: super::kernel::Witness) -> Result<bool, Negative> {
@@ -594,24 +560,6 @@ impl Ordinary<'_> {
         // A captured negative is usable only after all session cleanup succeeds.
         // It never installs this declaration or enables further semantic checking.
         if let Some(negative) = formation_negative {
-            if negative == Negative::TypeMismatch
-                && matches!(
-                    decoder.syntax().1.profile(),
-                    crate::check::rules::RuleProfile::LeanExport320
-                )
-            {
-                let contradiction = decoder
-                    .declaration_session(budget, |work| {
-                        if original_type_contradiction(work, request, self.environment)? {
-                            return Err(Stop::Judgment(Negative::RenovationRigidTypeMismatch));
-                        }
-                        Ok(())
-                    })
-                    .map_err(|error| error.failure_report())?;
-                if contradiction == Some(Negative::RenovationRigidTypeMismatch) {
-                    return Ok(Some(Admission::RenovationMismatch));
-                }
-            }
             if negative == Negative::TypeMismatch && allow_open(decoder.syntax().1) {
                 let witness = decoder
                     .declaration_session(budget, open_witness)

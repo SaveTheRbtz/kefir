@@ -129,3 +129,23 @@ fn a_repair_still_checks_for_a_concrete_contradiction() {
     assert_eq!(report["location"]["declaration"], "27");
     assert_eq!(report["code"], "checking.failed");
 }
+
+#[test]
+fn a_sort_and_a_closed_inductive_type_are_distinct_in_either_order() {
+    // Switch : Type and Switch.high : Switch. A discarded binding still
+    // needs its own typing judgment, even in a declaration with no body.
+    for (annotation, value, expected) in [
+        (3, 5, Outcome::Accept),
+        (3, 3, Outcome::Reject),
+        (0, 3, Outcome::Accept),
+        (0, 5, Outcome::Reject),
+    ] {
+        let mut rows = blocks(1);
+        rows.extend([
+            json!({"in":10,"str":{"pre":0,"str":"claim"}}),
+            json!({"ie":23,"letE":{"name":0,"type":annotation,"value":value,"body":1,"nondep":true}}),
+            json!({"axiom":{"name":10,"type":23,"levelParams":[],"isUnsafe":false}}),
+        ]);
+        check(&rows, expected);
+    }
+}

@@ -155,7 +155,7 @@ fn rigid(
 }
 
 /// After rigid head classification, a bare committed nullary family
-/// cannot be a Pi or another such family. Both are types, so proof
+/// cannot be a sort, a Pi or another such family. Both are types, so proof
 /// irrelevance cannot identify these heads.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn distinct_type_heads(
@@ -186,8 +186,10 @@ pub(super) fn distinct_type_heads(
             .get(right, budget)?
             .kind(expressions, levels, budget)?,
     ) {
-        (ExprKind::Pi(..), ExprKind::Constant(name, _))
-        | (ExprKind::Constant(name, _), ExprKind::Pi(..)) => nullary(name, budget),
+        (ExprKind::Pi(..) | ExprKind::Sort(_), ExprKind::Constant(name, _))
+        | (ExprKind::Constant(name, _), ExprKind::Pi(..) | ExprKind::Sort(_)) => {
+            nullary(name, budget)
+        }
         (ExprKind::Constant(a, _), ExprKind::Constant(b, _)) => Ok(names
             .summary(a, budget)?
             .canonical
