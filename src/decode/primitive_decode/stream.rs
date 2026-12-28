@@ -37,6 +37,7 @@ pub(crate) struct Stream<'r, 'd, R: Read, E> {
     framer: Framer<'r, R>,
     decoder: &'d mut Decoder,
     body_scratch: Scratch,
+    complete_through: u64,
     decoded_records: u64,
     ended: bool,
     failure: Option<Failure<E>>,
@@ -72,6 +73,7 @@ impl<'r, 'd, R: Read, E: Copy> Stream<'r, 'd, R, E> {
             framer: Framer::new(reader, b)?,
             decoder,
             body_scratch: Scratch::default(),
+            complete_through: 0,
             decoded_records: 0,
             ended: false,
             failure: None,
@@ -113,9 +115,19 @@ impl<'r, 'd, R: Read, E: Copy> Stream<'r, 'd, R, E> {
         }
     }
 
-    /// The next frame can require a read, including on a pipe with no EOF.
-    pub(crate) fn may_read(&self) -> bool {
-        !self.framer.window().contains(&b'\n')
+    /// Publish before the next read can block. Until we consume the last
+    /// buffered LF, every intervening frame is already resident. Use the
+    /// absolute byte position so this stays valid across short reads.
+    pub(crate) fn may_read(&mut self) -> bool {
+        let pos = self.admitted_bytes();
+        if pos < self.complete_through {
+            return false;
+        }
+        let Some(last) = self.framer.window().iter().rposition(|&b| b == b'\n') else {
+            return true;
+        };
+        self.complete_through = pos + (last + 1) as u64;
+        false
     }
 
     pub(crate) fn decoder(&mut self) -> &mut Decoder {
@@ -289,6 +301,24 @@ mod run_tests {
             .unwrap();
         }
         input
+    }
+
+    #[test]
+    fn publish_before_reading_the_rest_of_a_partial_line() {
+        let input = generate(4);
+        let (first, rest) = input.as_bytes().split_at(generate(2).len() + 7);
+        let mut reader = first.chain(rest);
+        let mut b = Budget::new();
+        let mut decoder = Decoder::new(&mut b).unwrap();
+        let mut s = Stream::<_, ()>::new(&mut reader, &mut decoder, &mut b).unwrap();
+        assert_eq!(s.next(&mut b, |_, _, _| Ok(())), Ok(Next::Header));
+        // Rows 0..=2 are complete. Row 3 crosses the short read and
+        // its continuation brings the whole of row 4 into the buffer.
+        for id in 0..=4 {
+            assert_eq!(s.may_read(), id == 3);
+            assert_eq!(s.next(&mut b, |_, _, _| Ok(())), Ok(Next::Item(())));
+        }
+        assert!(s.may_read());
     }
 
     #[cfg(not(feature = "introspection"))]

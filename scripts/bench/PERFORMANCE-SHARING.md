@@ -482,6 +482,51 @@ line after three valid declarations, including launch. The previous reader
 had no report by 250 ms in any of four alternating pairs. Both withheld
 acceptance of valid input until EOF.
 
+### Can decoder helpers get ahead of admission?
+
+Yes. On the first 16 MiB of Std, seven helpers accounted for all 60
+samples in the asynchronous application parser. In a separate diagnostic
+the reader consumed 190,244 prepared rows out of 223,496 applications.
+Adding metadata let it consume 40,083 complete application rows. Helpers
+could use the immutable prefix and the immediately preceding application
+in their chunk. The [earlier dependency replay](PERFORMANCE-TARGET.md)
+allowed arbitrary preceding local rows, all expression kinds and ready
+name and level tables.
+
+The [paired measurements](evidence/decoder-lookahead.csv) compare each
+experiment with [direct admission at 58067dc](https://github.com/SaveTheRbtz/kefir/commit/58067dc).
+The reader handled the first chunk and any late work. It never waited
+for a helper. All publication and decisions stayed in input order.
+
+* **Read** allowed one 512 KiB read with 64 KiB logical chunks. **Parse**
+  added one task per later full chunk. **Metadata** also computed application
+  rows and scheduled the nearest chunk first.
+* **Group** raised the read ceiling to 1 MiB and gave a task up to four
+  chunks. **Bounded** also limited each request to the bytes already
+  consumed after the first chunk. This preserved the two progress
+  observations required by the open-stream test. The larger initial
+  request had exposed only one.
+* Three direct controls tested an early record tag check, tracking the
+  last LF on every read, and tracking it only with pending proofs.
+
+Metadata cut elapsed time **5.85% ± 2.34%** on 400,000 consecutive
+applications, while adding **95.38% ± 1.00%** instructions. On the 16 MiB
+Std and Mathlib prefixes it added **3.14% ± 0.15%** and **2.84% ± 0.08%**
+instructions respectively. Neither time change was resolved. Keep the
+direct reader. With pending proofs the reader can reuse the position of
+the last buffered LF until it reaches that line, avoiding another scan
+for every intervening record.
+
+Each comparison used the six orders of three native release builds
+without PGO on eight Intel logical CPUs. Changes are means of paired
+percentages with 95% Student half-widths in percentage points. Measure
+elapsed time separately from user-mode perf counters. The CSV names
+Std and Mathlib prefixes by MiB, ending at the last complete line.
+The chain contains 32,768 linked theorems. Exit codes, reports and
+charged work matched after excluding build and specification hashes
+and managed peaks. The prototypes reserved extra input and proposal
+space. The samples and row counts above are individual diagnostics.
+
 ### Does faster publication mean less work?
 
 Use [the 514-export receipts](evidence/frontiers.csv) for end-to-end
