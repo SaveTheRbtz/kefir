@@ -78,6 +78,7 @@ const _: () = assert!(size_of::<Entry>() == 16);
 /// still requires remapping this table separately.
 /// These flat stores own their charged capacities until the run ledger is
 /// retired; dropping Names is not permission to reuse that ledger's live count.
+#[derive(Default)]
 pub(crate) struct Names<'a> {
     // Published copies own only immutable handles to these columns.
     nodes: Column<'a, Name>,
@@ -98,10 +99,8 @@ impl<'a> Names<'a> {
         Ok(Names {
             nodes: self.nodes.prefix(end)?,
             bytes: self.bytes.prefix(self.byte_end(end)?)?,
-            first_child: Vec::new(),
             published: end,
-            entries: Vec::new(),
-            indexed: 0,
+            ..Default::default()
         })
     }
 
@@ -303,32 +302,20 @@ impl<'a> Names<'a> {
         first_child.push(0);
         Ok(Self {
             nodes,
-            bytes: Column::default(),
             first_child,
-            published: 0,
-            entries: Vec::new(),
-            indexed: 0,
+            ..Default::default()
         })
     }
 
-    pub(crate) fn freeze(&mut self) -> Option<Names<'static>> {
+    pub(crate) fn freeze_into(&mut self, view: &mut Names<'static>) -> Option<()> {
         if self.first_child.is_empty() {
             return None;
         }
-        let nodes = self.nodes.freeze()?;
+        self.nodes.freeze_into(&mut view.nodes)?;
         // The cut is monotone, even if publishing a later column fails.
         self.published = self.nodes.len();
-        let bytes = self.bytes.freeze()?;
-        Some(Names {
-            nodes,
-            bytes,
-            first_child: Vec::new(),
-            published: 0,
-            entries: Vec::new(),
-            indexed: 0,
-        })
+        self.bytes.freeze_into(&mut view.bytes)
     }
-
     fn byte_end(&self, end: usize) -> Result<usize, ResourceError> {
         let last = self
             .nodes
@@ -347,10 +334,8 @@ impl<'a> Names<'a> {
         Ok(Names {
             nodes: self.nodes.sealed_prefix(end)?,
             bytes,
-            first_child: Vec::new(),
             published: end,
-            entries: Vec::new(),
-            indexed: 0,
+            ..Default::default()
         })
     }
 
@@ -713,7 +698,8 @@ mod prefix_tests {
         let root = NameId::ANONYMOUS;
         let a = names.append(root, Component::String("A"), &mut b).unwrap();
         let alias = names.append(root, Component::String("A"), &mut b).unwrap();
-        let mut early = names.freeze().unwrap();
+        let mut early = Names::default();
+        names.freeze_into(&mut early).unwrap();
         assert!(early.first_child.is_empty() && early.entries.is_empty());
         assert_eq!(early.nodes.as_ptr(), names.nodes.as_ptr());
         assert_eq!(early.bytes.as_ptr(), names.bytes.as_ptr());
@@ -722,7 +708,7 @@ mod prefix_tests {
             early.discard_since(1, &mut b),
             Err(ResourceError::Invariant)
         );
-        assert!(early.freeze().is_none());
+        assert!(early.freeze_into(&mut Names::default()).is_none());
 
         // The first child mutates only the writer's own link. Its alias
         // and a differently tagged child exercise both canonical indexes.
@@ -731,7 +717,8 @@ mod prefix_tests {
             .unwrap();
         let m = names.append(a, Component::String("42"), &mut b).unwrap();
         let copy = names.append(a, Component::Number(b"42"), &mut b).unwrap();
-        let later = names.freeze().unwrap();
+        let mut later = Names::default();
+        names.freeze_into(&mut later).unwrap();
         let cut = names.len();
         assert_eq!(later.get(copy).unwrap().canonical, n.0);
         assert_eq!(later.compare(n, copy, &mut b).unwrap(), Ordering::Equal);
@@ -817,8 +804,10 @@ mod prefix_tests {
                 .append(root, Component::String(label), &mut b)
                 .unwrap();
             let before = b.snapshot().live_capacity_bytes;
-            let one = names.freeze().unwrap();
-            let two = names.freeze().unwrap();
+            let mut one = Names::default();
+            names.freeze_into(&mut one).unwrap();
+            let mut two = Names::default();
+            names.freeze_into(&mut two).unwrap();
             assert_eq!(
                 two.find_component(root, Component::String(label), &mut b)
                     .unwrap(),

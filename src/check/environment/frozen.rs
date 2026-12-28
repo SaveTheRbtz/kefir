@@ -567,21 +567,19 @@ impl<'source> Environment<'source> {
 }
 
 impl Environment<'_> {
-    fn freeze(&mut self) -> Option<Environment<'static>> {
+    fn freeze_into(&mut self, view: &mut Environment<'static>) -> Option<()> {
         if self.stage.is_some() {
             return None;
         }
-        Some(Environment {
-            entries: self.entries.freeze()?,
-            by_name: self.by_name.freeze()?,
-            names: self.names.freeze()?,
-            hints: self.hints.freeze()?,
-            recursors: self.recursors.freeze()?,
-            rules: self.rules.freeze()?,
-            epoch: self.epoch,
-            committed: self.committed,
-            ..Default::default()
-        })
+        self.entries.freeze_into(&mut view.entries)?;
+        self.by_name.freeze_into(&mut view.by_name)?;
+        self.names.freeze_into(&mut view.names)?;
+        self.hints.freeze_into(&mut view.hints)?;
+        self.recursors.freeze_into(&mut view.recursors)?;
+        self.rules.freeze_into(&mut view.rules)?;
+        view.epoch = self.epoch;
+        view.committed = self.committed;
+        Some(())
     }
 }
 #[derive(Clone, Copy)]
@@ -699,7 +697,8 @@ r#"{"def":{"all":[1],"hints":"abbrev","levelParams":[],"name":1,"safety":"safe",
                                 .map_err(Stop::Resource)
                         })
                         .unwrap();
-                    let frozen = decoder.freeze().unwrap();
+                    let mut frozen = Decoder::empty_view();
+                    decoder.freeze_into(&mut frozen).unwrap();
                     let mut lane = Budget::new();
                     // With a schema request the next step must construct
                     // the schema. This environment has no quotient package.

@@ -129,7 +129,7 @@ pub(crate) struct Column<'a, T> {
     /// appended rows in a separate vector, never over the producer's data.
     len: usize,
     owner: Option<Box<Owner<T>>>,
-    _keep: Option<Arc<Space>>,
+    keep: Option<Arc<Space>>,
     lifetime: PhantomData<&'a [T]>,
 }
 // SAFETY: one mutable suffix, immutable prefix, and the mapping stays alive
@@ -142,7 +142,7 @@ impl<T> Default for Column<'_, T> {
             ptr: NonNull::dangling(),
             len: 0,
             owner: None,
-            _keep: None,
+            keep: None,
             lifetime: PhantomData,
         }
     }
@@ -199,7 +199,7 @@ impl<T> Column<'_, T> {
             ptr: self.ptr,
             len: end,
             owner: None,
-            _keep: None,
+            keep: None,
             lifetime: PhantomData,
         })
     }
@@ -290,7 +290,7 @@ impl<T> Column<'_, T> {
             }
             Some(Arc::clone(space))
         } else {
-            Some(Arc::clone(self._keep.as_ref().ok_or(Invariant)?))
+            Some(Arc::clone(self.keep.as_ref().ok_or(Invariant)?))
         };
         Ok(Column {
             ptr: if end == 0 {
@@ -300,7 +300,7 @@ impl<T> Column<'_, T> {
             },
             len: end,
             owner: None,
-            _keep: keep,
+            keep,
             lifetime: PhantomData,
         })
     }
@@ -334,12 +334,18 @@ impl<T> Column<'_, T> {
     pub(crate) fn unpublished(&self) -> bool {
         self.owner.as_ref().is_some_and(|o| self.len > o.cut)
     }
-    pub(crate) fn freeze(&mut self) -> Option<Column<'static, T>>
+    /// Advance a private snapshot before handing it to a reader. Reuse the
+    /// mapping handle only for the same origin. Empty columns can acquire
+    /// their first mapping at any later publication.
+    pub(crate) fn freeze_into(&mut self, view: &mut Column<'static, T>) -> Option<()>
     where
         T: 'static,
     {
+        if view.owner.is_some() {
+            return None;
+        }
         if self.is_empty() {
-            return Some(Column::default());
+            return view.is_empty().then_some(());
         }
         let o = self.owner.as_mut()?;
         let Storage::Mapped(space) = &o.storage else {
@@ -348,16 +354,17 @@ impl<T> Column<'_, T> {
         if o.cap == 0 || self.len < o.cut {
             return None;
         }
+        if let Some(old) = &view.keep {
+            if !Arc::ptr_eq(old, space) {
+                return None;
+            }
+        } else {
+            view.keep = Some(space.clone());
+            view.ptr = self.ptr;
+        }
         o.cut = self.len;
-        // The publication holds an inline lifetime token. Its byte charge
-        // is part of the packet. No per-column allocation on a handoff.
-        Some(Column {
-            ptr: self.ptr,
-            len: self.len,
-            owner: None,
-            _keep: Some(space.clone()),
-            lifetime: PhantomData,
-        })
+        view.len = self.len;
+        Some(())
     }
     fn extend_to(&mut self, n: usize) -> Result<(), ResourceError> {
         if std::mem::needs_drop::<T>() {
@@ -572,7 +579,8 @@ mod tests {
         input.grow(&mut b, 1024).unwrap();
         input.extend(0..1024);
         assert!(input.repair_prefix(512, &mut b).is_err());
-        let frozen = input.freeze().unwrap();
+        let mut frozen = Column::default();
+        input.freeze_into(&mut frozen).unwrap();
         assert_eq!(frozen.allocation(), 0);
         let baseline = b.snapshot().live_capacity_bytes;
         let mut a = frozen.repair_prefix(512, &mut b).unwrap();
@@ -609,13 +617,41 @@ mod tests {
 
     #[cfg(any(target_os = "linux", all(windows, target_pointer_width = "64")))]
     #[test]
+    fn refreshing_a_view_pins_one_origin_even_if_initially_empty() {
+        let mut b = Budget::new();
+        let mut view = Column::default();
+        let mut source = Column::<u32>::default();
+        source.freeze_into(&mut view).unwrap();
+        assert!(view.keep.is_none());
+        source.grow(&mut b, 1).unwrap();
+        source.push(11);
+        source.freeze_into(&mut view).unwrap();
+        source.grow(&mut b, 100_000).unwrap();
+        source.push(22);
+        assert_eq!(view.as_slice(), &[11]);
+        source.freeze_into(&mut view).unwrap();
+        assert_eq!(Arc::strong_count(view.keep.as_ref().unwrap()), 2);
+
+        let mut other = Column::<u32>::default();
+        other.grow(&mut b, 1).unwrap();
+        other.push(33);
+        assert!(other.freeze_into(&mut view).is_none());
+        assert!(source.freeze_into(&mut other).is_none());
+        assert!(other.unpublished());
+        drop(source);
+        assert_eq!(view.as_slice(), &[11, 22]);
+    }
+
+    #[cfg(any(target_os = "linux", all(windows, target_pointer_width = "64")))]
+    #[test]
     fn addresses_and_bounds_survive_growth() {
         let mut b = Budget::new();
         let mut a = Column::<u32>::default();
         a.grow(&mut b, 4).unwrap();
         a.extend_from_slice(&[1, 2, 3, 4]);
         let old = a.as_ptr();
-        let prefix = a.freeze().unwrap();
+        let mut prefix = Column::default();
+        a.freeze_into(&mut prefix).unwrap();
         std::thread::scope(|s| {
             let h = s.spawn(|| {
                 for _ in 0..1024 {

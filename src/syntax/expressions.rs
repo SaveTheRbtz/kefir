@@ -1499,16 +1499,15 @@ crate::resource::charged::charged! {
 }
 
 impl Expressions {
-    pub(crate) fn freeze(&mut self) -> Option<Self> {
-        Some(Self {
-            nodes: self.nodes.freeze()?,
-            extra_bases: self.extra_bases.freeze()?,
-            extra_operands: self.extra_operands.freeze()?,
-            level_lists: self.level_lists.freeze()?,
-            lets: self.lets.freeze()?,
-            bytes: self.bytes.freeze()?,
-            first_byte_literal: self.first_byte_literal,
-        })
+    pub(crate) fn freeze_into(&mut self, view: &mut Self) -> Option<()> {
+        self.nodes.freeze_into(&mut view.nodes)?;
+        self.extra_bases.freeze_into(&mut view.extra_bases)?;
+        self.extra_operands.freeze_into(&mut view.extra_operands)?;
+        self.level_lists.freeze_into(&mut view.level_lists)?;
+        self.lets.freeze_into(&mut view.lets)?;
+        self.bytes.freeze_into(&mut view.bytes)?;
+        view.first_byte_literal = self.first_byte_literal;
+        Some(())
     }
     /// A watermark belongs to this origin. The last partial operand block
     /// keeps its original directory entry. New escape ordinals continue at
@@ -1573,7 +1572,8 @@ mod repair_tests {
             .unwrap();
         let mark = src.watermark();
         let future = src.append_hex(b"ff", &mut b).unwrap();
-        let frozen = src.freeze().unwrap();
+        let mut frozen = Expressions::default();
+        src.freeze_into(&mut frozen).unwrap();
         let baseline = b.snapshot().live_capacity_bytes;
         let mut repair = frozen.repair_prefix(mark, &mut b).unwrap();
         assert!(std::ptr::eq(&src.nodes[0], &repair.nodes[0]));
@@ -1633,7 +1633,8 @@ mod repair_tests {
         let mut src = Expressions::default();
         src.append_hex(b"00", &mut b).unwrap();
         let mark = src.watermark();
-        let frozen = src.freeze().unwrap();
+        let mut frozen = Expressions::default();
+        src.freeze_into(&mut frozen).unwrap();
         let before = b.snapshot().live_capacity_bytes;
         assert!(
             frozen

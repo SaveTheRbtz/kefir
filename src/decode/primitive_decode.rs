@@ -593,16 +593,23 @@ const _: () = assert!(std::mem::size_of::<PendingComponent>() == 24);
 const _: () = assert!(std::mem::size_of::<Pending>() == 88);
 
 impl Decoder {
-    pub(crate) fn freeze(&mut self) -> Option<Self> {
+    pub(crate) fn empty_view() -> Self {
+        Self::from_syntax(
+            Names::default(),
+            Levels::worker(),
+            Expressions::default(),
+            [0, 0],
+        )
+    }
+
+    pub(crate) fn freeze_into(&mut self, view: &mut Self) -> Option<()> {
         // Only expression publication requires a nonempty source.
         // Do that first so a refused offer cannot seal unrelated suffixes.
-        let expressions = self.expressions.freeze()?;
-        Some(Self::from_syntax(
-            self.names.freeze()?,
-            self.levels.freeze()?,
-            expressions,
-            self.name_gap,
-        ))
+        self.expressions.freeze_into(&mut view.expressions)?;
+        self.names.freeze_into(&mut view.names)?;
+        self.levels.freeze_into(&mut view.levels)?;
+        view.name_gap = self.name_gap;
+        Some(())
     }
 }
 
@@ -645,7 +652,12 @@ mod repair_tests {
             d.levels.len(),
             d.levels.original_scope(),
         );
-        let early = d.freeze().unwrap();
+        let mut early = Decoder::empty_view();
+        d.freeze_into(&mut early).unwrap();
+
+        let mut late = Decoder::empty_view();
+        d.freeze_into(&mut late).unwrap();
+        assert!(!late.levels.has_raw_imax_rebuild());
 
         // Later rows overlap the private level and expression suffixes
         // and set the global imax marker.
@@ -670,7 +682,7 @@ mod repair_tests {
             .expressions
             .append(ExprKind::Sort(imax), &d.levels, &d.names, &mut b)
             .unwrap();
-        let late = d.freeze().unwrap();
+        d.freeze_into(&mut late).unwrap();
         assert!(late.levels.has_raw_imax_rebuild());
 
         for source in [&early, &late, &d] {
@@ -766,13 +778,14 @@ mod repair_tests {
         d.levels
             .append(LevelKind::Succ(LevelId::ZERO), &d.names, &mut b)
             .unwrap();
-        assert!(d.freeze().is_none());
+        let mut src = Decoder::empty_view();
+        assert!(d.freeze_into(&mut src).is_none());
         d.levels.discard_since(1, &mut b).unwrap();
         d.names.discard_since(1, &mut b).unwrap();
         d.expressions
             .append(ExprKind::Sort(LevelId::ZERO), &d.levels, &d.names, &mut b)
             .unwrap();
-        let src = d.freeze().unwrap();
+        d.freeze_into(&mut src).unwrap();
         let mark = src.expressions.watermark();
         let scope = src.levels.original_scope();
         let repair = |b: &mut Budget| src.repair(mark, 1, 1, scope, b);

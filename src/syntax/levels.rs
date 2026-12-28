@@ -515,15 +515,13 @@ impl Levels<'static> {
         self.end_graph(b).and(self.nodes.retire_repair(b))
     }
 
-    pub(crate) fn freeze(&mut self) -> Option<Self> {
+    pub(crate) fn freeze_into(&mut self, view: &mut Self) -> Option<()> {
         if self.graph.is_some() {
             return None;
         }
-        Some(Self {
-            nodes: self.nodes.freeze()?,
-            scope: self.scope,
-            graph: None,
-        })
+        self.nodes.freeze_into(&mut view.nodes)?;
+        view.scope = self.scope;
+        Some(())
     }
 }
 
