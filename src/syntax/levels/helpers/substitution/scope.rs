@@ -505,6 +505,32 @@ impl Expressions {
         } else {
             0
         };
+        // Each formal contributes one bit for its canonical name, or
+        // zero when untracked. Equal cardinality therefore certifies
+        // uniqueness, even for distinct wire ids with the same spelling.
+        // Stop at the first uncovered root. A later open root must not
+        // take precedence over an earlier unknown universe parameter.
+        if context != 0
+            && context.count_ones() as usize == parameters.len()
+            && let Some(h) = summary.as_deref()
+        {
+            b.charge_work(1 + parameters.len() as u64)?;
+            let mut rest = roots;
+            while let Some((&root, more)) = rest.split_first() {
+                b.charge_work(1)?;
+                if !h.covered(context, root.slot()) {
+                    break;
+                }
+                let node = self.get(root, b)?;
+                if node.loose_range() != 0 || node.has_free() {
+                    return Err(ScopeError::OpenExpression(root));
+                }
+                rest = more;
+            }
+            if rest.is_empty() {
+                return Ok(());
+            }
+        }
         let mut discovered = Map::default();
         let result = run_scope(levels, names, parameters, b, |scope| {
             scope.b.charge_work(3)?; // entry and two allocation releases
@@ -682,6 +708,64 @@ fn schedule(
     }
     pending.push(id);
     Ok(())
+}
+
+#[test]
+fn covered_formals_certify_only_distinct_canonical_names() {
+    use crate::syntax::expressions::ExprKind::*;
+    use crate::syntax::names::{Component, Names};
+    let mut b = Budget::new();
+    let mut ns = Names::new(&mut b).unwrap();
+    let [u, alias, v, w] = ["u", "u", "v", "w"].map(|s| {
+        ns.append(NameId::ANONYMOUS, Component::String(s), &mut b)
+            .unwrap()
+    });
+    let mut ls = Levels::new(&mut b).unwrap();
+    let [lu, lv] = [u, v].map(|n| ls.append(LevelKind::Param(n), &ns, &mut b).unwrap());
+    let mut xs = Expressions::default();
+    let [su, sv, open] =
+        [Sort(lu), Sort(lv), Bound(0)].map(|k| xs.append(k, &ls, &ns, &mut b).unwrap());
+    let mut h = OriginalScopeSummary::default();
+    h.begin(&xs, &ls, &ns, &[u, v], &[open], &mut b).unwrap();
+    let mut check = |params: &[NameId], roots: &[ExprId], b: &mut Budget| {
+        xs.check_original_coverage(&ls, &ns, params, roots, b, Some(&mut h))
+    };
+
+    assert_eq!(
+        check(&[u, alias], &[open], &mut b),
+        Err(ScopeError::DuplicateParameter(alias))
+    );
+    assert_eq!(
+        check(&[u, w, w], &[su], &mut b),
+        Err(ScopeError::DuplicateParameter(w))
+    );
+    assert_eq!(check(&[u, w], &[su], &mut b), Ok(()));
+    assert_eq!(
+        check(&[u], &[su, sv, open], &mut b),
+        Err(ScopeError::UnknownParameter(v))
+    );
+    assert_eq!(
+        check(&[u], &[su, open, sv], &mut b),
+        Err(ScopeError::OpenExpression(open))
+    );
+    assert_eq!(
+        check(&[], &[sv], &mut b),
+        Err(ScopeError::UnknownParameter(v))
+    );
+    assert_eq!(
+        check(&[], &[open], &mut b),
+        Err(ScopeError::OpenExpression(open))
+    );
+    // Two distinct known parameters and two covered roots fit in
+    // one entry charge plus one unit per parameter and per root.
+    b.charge_work(b.remaining_work() - 5).unwrap();
+    check(&[alias, v], &[su, sv], &mut b).unwrap();
+    assert_eq!(b.remaining_work(), 0);
+    assert_eq!(
+        check(&[u], &[su], &mut b),
+        Err(ScopeError::Resource(ResourceError::Work))
+    );
+    h.retire(&mut b).unwrap();
 }
 
 #[test]
