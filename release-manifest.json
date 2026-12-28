@@ -1889,7 +1889,7 @@
     "src/check/rules.rs": "71519fb9e47683fa33d2543f48bc4535bef3713865a936c1ae69d6536b598e34",
     "src/check/theorem_copy.rs": "2387e66b032e4260272074c84b8395a5092222aa4d396d12db99bf566f21fd84",
     "src/decode/export_header.rs": "7f2f9ef6e5415642fd95e6d47832cee836d3a511e9a90b3e01c7ef585a13d205",
-    "src/decode/framing.rs": "65bc1155796afa6cab65d455007d1e7120ad58108466784d78d686b1c36e6f58",
+    "src/decode/framing.rs": "1e5fa0810c2979bf92ed5591fd6772c144347e604b52540a8405546069406789",
     "src/decode/identifiers.rs": "860c11817076395935721ffc4700c2f4c9e8ff6d8e5570e2ceaed3cf0281a7d1",
     "src/decode/mod.rs": "45632b30cd70d14cffeb0be3203d9dd026dced703df4a719d1841704e4fde1a0",
     "src/decode/prescan.rs": "1d3eb749c792b4af695bd4a541e11e0e2e87c1c0fe12b02e2caa93e9fda4138a",

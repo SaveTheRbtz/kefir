@@ -157,12 +157,26 @@ impl<'a, R: Read> Framer<'a, R> {
                 .record_limit
                 .checked_sub(self.record.len())
                 .ok_or(ResourceError::Invariant)?;
-            let scan = (self.end - self.pos).min(remaining.saturating_add(1));
-            let bytes = &self.chunk[self.pos..self.pos + scan];
-            // The chunk charge covers this scan and copying. No byte-loop ledger
-            // or counter updates; at most one byte beyond the record cap is read.
-            let newline = find_newline(bytes);
-            let take = newline.map_or(scan, |i| i + 1);
+            // Do not wait for a full input buffer when a producer has
+            // already supplied a line. Keep a partial line in the same
+            // logical chunk, scanning each fragment only once. This keeps
+            // record-buffer growth independent of the size of OS reads.
+            let limit = self.pos.saturating_add(remaining).saturating_add(1);
+            let mut scanned = self.pos;
+            let newline = loop {
+                let end = self.end.min(limit);
+                if let Some(i) = find_newline(&self.chunk[scanned..end]) {
+                    break Some(scanned + i);
+                }
+                if end == limit || end == self.chunk.len() || self.eof {
+                    break None;
+                }
+                scanned = end;
+                if !self.refill(b)? {
+                    break None;
+                }
+            };
+            let take = newline.map_or(self.end.min(limit), |i| i + 1) - self.pos;
             let start = self.pos;
             self.admit_span(take, remaining, b)?;
 
@@ -192,11 +206,20 @@ impl<'a, R: Read> Framer<'a, R> {
         if self.eof {
             return Ok(false);
         }
+        if self.pos == self.chunk.len() {
+            self.pos = 0;
+            self.end = 0;
+        }
+        let buffered = (self.end - self.pos) as u64;
         let remaining = self
             .input_limit
             .checked_sub(self.admitted)
+            .and_then(|n| n.checked_sub(buffered))
             .ok_or(ResourceError::Invariant)?;
         if remaining == 0 {
+            if buffered != 0 {
+                return Ok(false);
+            }
             // A single raw sentinel distinguishes EOF from excess. Never scan or
             // charge it as an admitted chunk, and never request arbitrary suffix.
             let mut sentinel = [0];
@@ -213,28 +236,25 @@ impl<'a, R: Read> Framer<'a, R> {
                 }
             }
         }
-        let target = remaining.min(READER_BUFFER_BYTES as u64) as usize;
-        let mut filled = 0;
-        while filled < target {
-            match self.reader.read(&mut self.chunk[filled..target]) {
+        let room = self.chunk.len() - self.end;
+        let target = self.end + remaining.min(room as u64) as usize;
+        loop {
+            match self.reader.read(&mut self.chunk[self.end..target]) {
                 Ok(0) => {
                     self.eof = true;
-                    break;
+                    return Ok(false);
                 }
-                Ok(n) if n <= target - filled => filled += n,
+                Ok(n) if n <= target - self.end => {
+                    // One unit per logical chunk, even for bytewise input.
+                    b.charge_work(n as u64 + u64::from(self.end == 0))?;
+                    self.end += n;
+                    return Ok(true);
+                }
                 Ok(_) => return Err(ResourceError::Invariant.into()),
                 Err(e) if e.kind() == ErrorKind::Interrupted => {}
                 Err(e) => return Err(FrameError::Io(e.kind())),
             }
         }
-        // Production input cap is an exact multiple of the chunk size, so chunks
-        // are full except at EOF. Short OS reads cannot change the charge stream.
-        if filled > 0 {
-            b.charge_work(filled as u64 + 1)?;
-        }
-        self.pos = 0;
-        self.end = filled;
-        Ok(filled > 0)
     }
     pub(crate) fn retire(self, b: &mut Budget) -> Result<(), ResourceError> {
         let a = release(self.chunk, b);
@@ -302,3 +322,71 @@ fn release(bytes: Vec<u8>, b: &mut Budget) -> Result<(), ResourceError> {
     b.release(n as u64)
 }
 const _: () = assert!(INPUT_BYTES.is_multiple_of(READER_BUFFER_BYTES as u64));
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io;
+
+    #[test]
+    fn complete_lines_are_available_before_the_next_read() {
+        let mut b = Budget::new();
+        let mut reader = b"first\nsecond\r\npartial".as_slice();
+        struct Strict<R>(R, usize);
+        impl<R: Read> Read for Strict<R> {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                self.1 += 1;
+                if self.1 > 1 {
+                    return Err(ErrorKind::BrokenPipe.into());
+                }
+                self.0.read(buf)
+            }
+        }
+        let mut input = Strict(&mut reader, 0);
+        let mut stream = Framer::new(&mut input, &mut b).unwrap();
+        assert_eq!(stream.next(&mut b).unwrap(), Some(b"first".as_slice()));
+        assert_eq!(stream.next(&mut b).unwrap(), Some(b"second".as_slice()));
+        assert_eq!(
+            stream.next(&mut b),
+            Err(FrameError::Io(ErrorKind::BrokenPipe))
+        );
+        assert_eq!(stream.admitted_bytes(), 14);
+        assert_eq!(
+            stream.next(&mut b),
+            Err(FrameError::Io(ErrorKind::BrokenPipe))
+        );
+        assert_eq!(input.1, 2);
+    }
+
+    #[test]
+    fn fragmentation_preserves_lines_and_capacity_charges() {
+        struct Fragmented<'a>(&'a [u8], usize);
+        impl Read for Fragmented<'_> {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                let size = buf.len().min(self.1);
+                self.0.read(&mut buf[..size])
+            }
+        }
+        let mut data = vec![b'a'; READER_BUFFER_BYTES - 1];
+        data.extend_from_slice(b"\r\nshort\n\n");
+        data.extend(std::iter::repeat_n(b'b', 2 * READER_BUFFER_BYTES + 1));
+        data.extend_from_slice(b"\nlast");
+        let read = |size| {
+            let mut b = Budget::new();
+            let mut input = Fragmented(&data, size);
+            let mut stream = Framer::new(&mut input, &mut b).unwrap();
+            let mut rows = Vec::new();
+            while let Some(row) = stream.next(&mut b).unwrap() {
+                rows.push(row.to_vec());
+            }
+            assert_eq!(stream.admitted_bytes() as usize, data.len());
+            stream.retire(&mut b).unwrap();
+            (rows, b.snapshot())
+        };
+        let expected = read(READER_BUFFER_BYTES);
+        assert_eq!(expected.0.len(), 5);
+        for size in [1, 7, 511, READER_BUFFER_BYTES - 1] {
+            assert_eq!(read(size), expected);
+        }
+    }
+}
