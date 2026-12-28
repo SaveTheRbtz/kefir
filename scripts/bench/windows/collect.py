@@ -264,7 +264,17 @@ def inputs(task):
     return cases, digest
 
 
-def measure(task, cases, exe, original, *, service=None, published=False):
+def save_schedule(directory, start, end, cases, targets, counters):
+    require(counters["instructions"] is not None, "Incomplete schedule counters")
+    require((directory / "switches.txt").is_file(), "Missing ETW timeline")
+    bounds = [dict(name=case["name"], pid=pid, start=lo, end=hi)
+              for case, (pid, lo, hi) in zip(cases, targets, strict=True)]
+    fields = ("trace_lost", "buffers_lost", "gaps", "matched", "switches")
+    save(directory / "cases.json", dict(start=start, end=end, cases=bounds, cpu_count=os.cpu_count(),
+                                        **{key: counters[key] for key in fields}))
+
+
+def measure(task, cases, exe, original, *, service=None, published=False, timeline=None):
     require(task != "grh" or not original, "GRH runs on the branch only")
     options = ["--axiom-policy=allow-all-declared-axioms"]
     if published:
@@ -273,17 +283,24 @@ def measure(task, cases, exe, original, *, service=None, published=False):
     if task != "arena" and not original:
         options.append("--single-pass")
     watcher = Monitor(GRH_TIMEOUT, service) if task == "grh" else Monitor()
-    with subprocess.Popen([str(HERE / "instructions.exe")], stdin=-1, stdout=-1, text=True) as meter:
+    collector = HERE / ("timeline.exe" if timeline else "instructions.exe")
+    if timeline:
+        timeline.mkdir(parents=True, exist_ok=False)
+    with subprocess.Popen([str(collector)], cwd=timeline, stdin=-1, stdout=-1, text=True) as meter:
         require(meter.stdout.readline().strip() == "ready", "Cannot start instruction counters")
         def check(case):
             return watcher.check(case, exe, options)
 
         when = now()
+        if timeline:
+            start_tick = qpc()
         start = time.monotonic()
         watcher.thread.start()
         try:
             jobs, workers = arena.run_files(cases, None, check)
             end = time.monotonic()
+            if timeline:
+                end_tick = qpc()
         except CheckTimeout as stopped:
             # Close the counter session without treating a partial run as a sample.
             meter.communicate("", timeout=60)
@@ -332,6 +349,8 @@ def measure(task, cases, exe, original, *, service=None, published=False):
     # A maximum across distinct per-process peaks is not the batch peak.
     peak = max(rss) if task == "arena" else peaks[0]
     require(peak >= max(rss), "Inconsistent Windows high-water mark")
+    if timeline:
+        save_schedule(timeline, start_tick, end_tick, cases, targets, counters)
     return dict(utc=when, seconds=end-start, peak=peak, sampled_peak=max(rss),
                 median=statistics.median(rss),
                 samples=len(rss), period=PERIOD, max_gap=max(gaps), jobs=workers, file_scheduling="shared",
@@ -339,7 +358,7 @@ def measure(task, cases, exe, original, *, service=None, published=False):
                 report=reports[0] if task != "arena" else None, mismatches=different, **counters)
 
 
-def published_arena(spec, publication):
+def published_arena(spec, publication, timeline=None):
     """Collect the current branch without attempting 3.2 on the historical fork."""
     require(spec["budget"] == 16, "Expected a 16 GiB checker")
     cases, refs = arena.workload(publication, arena_514=True)
@@ -352,16 +371,16 @@ def published_arena(spec, publication):
         case["reference"] = refs[case["name"]]
     exe, info = image(spec, False)
     names = refs.keys()
-    for block in range(4):
-        path = HERE / f"arena514-{spec['key']}-shared-{block}.json"
+    for block in range(1 if timeline else 4):
+        path = timeline / "run.json" if timeline else HERE / f"arena514-{spec['key']}-shared-{block}.json"
         meta = dict(task="arena514", block=block, budget=16, revision=spec["revision"],
                     binary=info["sha256"], source=spec["manifest"], corpus=corpus,
                     reference=revision, oracle_sha256=oracle, proof_threads=None)
-        fresh = not path.exists()
+        fresh = timeline is not None or not path.exists()
         if fresh:
             require(room() >= 40 * GIB, "Insufficient memory for Arena")
             print(now(), "start Arena", block, flush=True)
-            row = measure("arena", cases, exe, False, published=True)
+            row = measure("arena", cases, exe, False, published=True, timeline=timeline)
         else:
             row = read(path)
             require(meta.items() <= row.items(), "Conflicting Arena 514 receipt")
@@ -377,16 +396,16 @@ def published_arena(spec, publication):
                 and sum(row["case_instructions"].values()) == row["instructions"],
                 "Incomplete Arena counters")
         if fresh:
-            save(path, dict(row, **meta))
+            save(path, dict(row, **meta, diagnostic=timeline is not None))
 
 
-def main(publication=None):
+def main(publication=None, timeline=None):
     require(ct.sizeof(ct.c_void_p) == 8, "Use 64-bit Python")
     for k in os.environ:
         require(not k.startswith(("KEFIR_", "LLVM_PROFILE_")), "Unexpected checker environment " + k)
     specs = read(HERE / "revs.json")
     if publication is not None:
-        return published_arena(specs["current16"], read(publication))
+        return published_arena(specs["current16"], read(publication), timeline)
     for task in ("ns", "arena", "grh"):
         budget = 96 if task == "grh" else 16
         names = ("current96",) if task == "grh" else ("current16", "original16")
@@ -438,4 +457,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--arena-514", type=Path, metavar="REFERENCE",
                         help="measure the 514 exports with current16 only")
-    main(parser.parse_args().arena_514)
+    parser.add_argument("--timeline", type=Path, metavar="DIRECTORY",
+                        help="record one separate Arena scheduling diagnostic with timeline.exe")
+    args = parser.parse_args()
+    if args.timeline and not args.arena_514:
+        parser.error("--timeline requires --arena-514")
+    main(args.arena_514, args.timeline)

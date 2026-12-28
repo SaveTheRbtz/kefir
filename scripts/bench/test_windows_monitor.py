@@ -42,6 +42,13 @@ class ProcessTrace(unittest.TestCase):
                 self.assertEqual(call.args[2:], ("current", False))
                 self.assertTrue(call.kwargs["published"])
                 self.assertEqual(len(call.args[1]), 514)
+            diagnostic = runner.HERE / "diagnostic"
+            diagnostic.mkdir()
+            runner.published_arena(spec, data, timeline=diagnostic)
+            self.assertEqual(run.call_count, 5)
+            self.assertEqual(run.call_args.kwargs["timeline"], diagnostic)
+            self.assertTrue(runner.read(diagnostic / "run.json")["diagnostic"])
+            self.assertFalse(runner.read(runner.HERE / "arena514-key-shared-0.json")["diagnostic"])
             runner.save(runner.HERE / "arena514-key-shared-0.json",
                         dict(runner.read(runner.HERE / "arena514-key-shared-0.json"), jobs=[2, 22]))
             with self.assertRaisesRegex(RuntimeError, "Conflicting Arena schedule"):
@@ -49,6 +56,21 @@ class ProcessTrace(unittest.TestCase):
             data["tests"][0]["sha256"] = "stale"
             with self.assertRaisesRegex(ValueError, "pinned"):
                 runner.published_arena(spec, data)
+
+    def test_schedule_preserves_exact_lifetimes_across_reused_process_ids(self):
+        runner = self.collect
+        counters = dict(instructions=42, trace_lost=0, buffers_lost=0, gaps=0, matched=2, switches=2)
+        with TemporaryDirectory() as name:
+            dest = Path(name)
+            args = dest, 5, 19, [dict(name="x"), dict(name="y")], [(4, 7, 11), (4, 12, 18)]
+            with self.assertRaisesRegex(RuntimeError, "Missing ETW"):
+                runner.save_schedule(*args, counters)
+            (dest / "switches.txt").touch()
+            with self.assertRaisesRegex(RuntimeError, "Incomplete"):
+                runner.save_schedule(*args, {**counters, "instructions": None})
+            runner.save_schedule(*args, counters)
+            self.assertEqual(runner.read(dest / "cases.json")["cases"], [
+                dict(name="x", pid=4, start=7, end=11), dict(name="y", pid=4, start=12, end=18)])
 
     def test_export_counts_follow_lifetimes_even_when_windows_reuses_a_pid(self):
         meter = Mock(returncode=0)

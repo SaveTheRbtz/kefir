@@ -2007,6 +2007,23 @@ host lease, run `python -B collect.py --arena-514 arena-514.json`.
 This records four complete runs with the default worker count. The older fork
 cannot read the new export format.
 
+For a separate CPU diagnostic build [the timeline collector](windows/instructions.cpp)
+with its [header](windows/timeline.h) in the same directory as `collect.py`.
+Use a new output directory for each capture.
+
+```bat
+cl /nologo /O2 /std:c++17 /EHsc /DKEFIR_TIMELINE /Fe:timeline.exe instructions.cpp advapi32.lib ole32.lib
+py -3 -B collect.py --arena-514 arena-514.json --timeline schedule
+py -3 -B occupancy.py schedule\switches.txt schedule\cases.json > schedule\occupancy.json
+```
+
+The [analyzer](windows/occupancy.py) integrates checker dispatches from the
+first launch through the last report. A physical core counts once whenever
+one or both siblings run the checker. Look at `by_cpu`, `by_core` and the
+time spent at each concurrency level. The gap includes service given to
+other programs. Compare against the separate timed runs and check elapsed
+time and instructions before attributing gains to higher occupancy.
+
 Keep the following files with the runner for the historical comparison.
 
 - `exports/` contains the Arena NDJSON tree. `cases.json` lists cases
