@@ -1,4 +1,4 @@
-pub(super) fn available() -> usize {
+pub(crate) fn available() -> usize {
     #[cfg(windows)]
     if let Some(cpus) = windows_process_cpus() {
         return cpus;
@@ -50,4 +50,75 @@ fn windows_process_cpus() -> Option<usize> {
             total.checked_add(active as usize)
         })?;
     (cpus != 0).then_some(cpus)
+}
+
+// The pool schedules runnable work, never semantic reservations. In particular
+// limiting execution threads must not repartition already assigned judgments.
+use rayon_core::{Scope, ThreadPool, ThreadPoolBuilder};
+use std::cell::RefCell;
+use std::sync::{Arc, OnceLock};
+
+fn build(n: usize) -> Option<Arc<ThreadPool>> {
+    ThreadPoolBuilder::new()
+        .num_threads(n)
+        .stack_size(crate::check::environment::kernel::CHECK_STACK)
+        .build()
+        .ok()
+        .map(Arc::new)
+}
+
+pub(super) fn pool() -> Option<&'static Arc<ThreadPool>> {
+    static POOL: OnceLock<Option<Arc<ThreadPool>>> = OnceLock::new();
+    POOL.get_or_init(|| build(available())).as_ref()
+}
+
+thread_local! {
+    static READER: RefCell<Option<Arc<ThreadPool>>> = const { RefCell::new(None) };
+}
+
+pub(crate) fn enabled() -> bool {
+    READER.with_borrow(Option::is_some)
+}
+
+// Borrowed parser inputs cannot outlive the join. A blocking reader stays on
+// its own stack and runs one half even when every pool thread is occupied.
+pub(crate) fn join<A: Send, B: Send>(
+    a: impl FnOnce() -> A + Send,
+    b: impl FnOnce() -> B + Send,
+) -> (A, B) {
+    let Some(p) = READER.with_borrow(Clone::clone) else {
+        return (a(), b());
+    };
+    if p.current_thread_index().is_some() {
+        return rayon_core::join(a, b);
+    }
+    let mut right = None;
+    let left = p.in_place_scope(|s| {
+        s.spawn(|_| right = Some(b()));
+        a()
+    });
+    (left, right.unwrap())
+}
+
+// No global lock is held while parsing, checking, doing I/O or waiting for
+// a sibling. Restore the calling reader across nested checks and unwinding.
+pub(crate) fn scope<R>(threads: usize, f: impl FnOnce(Option<&Scope<'_>>) -> R) -> R {
+    let team = if threads <= 1 {
+        None
+    } else if threads < available() {
+        build(threads - 1)
+    } else {
+        pool().cloned()
+    };
+    struct Restore(Option<Arc<ThreadPool>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            READER.replace(self.0.take());
+        }
+    }
+    let _reset = Restore(READER.replace(team.clone()));
+    match team {
+        Some(p) => p.in_place_scope(|s| f(Some(s))),
+        None => f(None),
+    }
 }

@@ -267,7 +267,7 @@ impl<'a, R: Read> Framer<'a, R> {
 /// ensure the input boundary never
 /// reads padding or crosses the supplied record-cap scan window.
 #[inline]
-fn find_newline(bytes: &[u8]) -> Option<usize> {
+pub(crate) fn find_newline(bytes: &[u8]) -> Option<usize> {
     const ONES: u64 = 0x0101_0101_0101_0101;
     const HIGHS: u64 = 0x8080_8080_8080_8080;
     const LFS: u64 = u64::from_le_bytes([b'\n'; 8]);

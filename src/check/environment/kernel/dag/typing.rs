@@ -201,6 +201,12 @@ impl Dag<'_, '_, '_, '_> {
         let ty = result?;
         if VERIFY {
             self.info_mut(t).verify(ty);
+            // A completed premise earns at most the work spent so far.
+            // Hits, mere construction and known-only queries earn nothing.
+            let k = &mut self.k;
+            if k.steps > k.deadline / 2 && k.deadline < MAX_STEPS {
+                k.deadline = k.steps.saturating_mul(2).min(MAX_STEPS);
+            }
         } else {
             self.info_mut(t).remember(ty);
         }

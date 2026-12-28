@@ -20,10 +20,8 @@ fn check_jobs(input: &str, valid: bool, jobs: usize) -> (Value, Value) {
     ));
     let mut file = File::create_new(&path).unwrap();
     remove_file(path).unwrap();
-    // Cross the regular-file worker threshold without changing the input records.
-    let padding = " ".repeat((8usize << 20).div_ceil(input.lines().count() + 1));
     for line in std::iter::once(META).chain(input.lines()) {
-        writeln!(file, "{line}{padding}").unwrap();
+        writeln!(file, "{line}").unwrap();
     }
     let mut run = |threads| {
         file.rewind().unwrap();
@@ -48,21 +46,18 @@ fn check_jobs(input: &str, valid: bool, jobs: usize) -> (Value, Value) {
     if !valid {
         assert_eq!(report["code"], "checking.failed");
         assert_eq!(report["declaration_kind"], "thm");
-        assert_eq!(result.stdout, run(1).stdout);
     }
-    // A failed batch restarts serially for diagnostics. The intermediate
-    // reverse repair must never make a third attempt on the same graph.
+    // Physical placement may change neither the verdict nor the ledger.
+    // Failed graphs go directly to the independent judgment, never another
+    // graph pass or a whole-file restart.
+    assert_eq!(result.stdout, run(1).stdout);
+    assert_eq!(result.stdout, run(4).stdout);
     let mut stats = Value::Null;
     if cfg!(feature = "cache-stats") {
         stats = serde_json::from_slice(&result.stderr).unwrap();
         let attempts = &stats["caches"]["independent_attempt"];
-        let runs = 1 + usize::from(worker && !valid);
-        assert_eq!(
-            attempts["hits"],
-            runs * (jobs - usize::from(!valid)),
-            "{attempts}"
-        );
-        assert_eq!(attempts["misses"], runs * usize::from(!valid), "{attempts}");
+        assert_eq!(attempts["hits"], jobs - usize::from(!valid), "{attempts}");
+        assert_eq!(attempts["misses"], usize::from(!valid), "{attempts}");
         if worker && jobs > 128 {
             assert!(
                 stats["caches"]["proof_statement_donors"]["hits"]
@@ -285,7 +280,7 @@ fn a_formation_donor_does_not_justify_a_different_let_value() {
         );
         let mut emit = |row: Value| writeln!(input, "{row}").unwrap();
         // Distinct proof roots activate the statement table before the
-        // first theorem of type P. The entire batch runs on one worker.
+        // first theorem of type P. A donor may be checked on another thread.
         let mut next = 12;
         let mut previous = 4;
         for name in 7..7 + WARMUP {
@@ -447,7 +442,7 @@ fn a_formed_statement_still_requires_every_argument_of_the_new_proof() {
             emit(json!({"ie":n,"const":{"name":n,"us":[]}}));
         }
         // P : Prop and p : P. Submit 128 distinct proofs to activate
-        // statement sharing while all jobs still use one worker graph.
+        // statement sharing across distinct worker graphs.
         let (prop, goal, proof) = (0, 1, 2);
         for n in 3..=130 {
             emit(json!({"thm":{"all":[n],"levelParams":[],"name":n,"type":goal,"value":n-1}}));

@@ -6,6 +6,7 @@ use crate::syntax::levels::{LevelId, LevelNames, Levels, NameId};
 
 pub(crate) mod binding;
 mod compact;
+pub(crate) mod dense;
 mod nodes;
 mod renumber;
 mod shape;
@@ -770,12 +771,13 @@ pub(crate) struct Expressions {
     // One base per 16 nodes; each escaped node stores its exact local ordinal.
     // Append publishes all three owners together, and suffix rollback retires
     // them together. No identity, binder/context/declaration authority is added.
-    extra_bases: Vec<u32>,
-    extra_operands: Vec<u32>,
-    level_lists: Vec<LevelId>,
-    lets: Vec<[u32; 5]>,
-    bytes: Vec<u8>,
-    byte_literal_seen: bool,
+    extra_bases: crate::syntax::column::Column<'static, u32>,
+    extra_operands: crate::syntax::column::Column<'static, u32>,
+    level_lists: crate::syntax::column::Column<'static, LevelId>,
+    lets: crate::syntax::column::Column<'static, [u32; 5]>,
+    bytes: crate::syntax::column::Column<'static, u8>,
+    /// Capture visibility at an earlier repair frontier without scanning.
+    first_byte_literal: Option<u32>,
     /// Renumbered mode; None in streaming mode.
     renumber: Option<Box<renumber::Plan>>,
     /// A renumbered decode contradicted the hint (see renumber.rs).
@@ -1090,7 +1092,9 @@ impl Expressions {
         // descriptor word fits inline. Its complete reservation therefore needs
         // directory capacity, but no escaped-operand capacity.
         match self.renumber.as_deref_mut() {
-            None => budget.grow_vec(&mut self.extra_bases, nodes.div_ceil(OPERAND_BLOCK))?,
+            None => self
+                .extra_bases
+                .grow(budget, nodes.div_ceil(OPERAND_BLOCK))?,
             Some(plan) => {
                 budget.grow_logical::<u32>(
                     &mut plan.bases_logical,
@@ -1103,8 +1107,8 @@ impl Expressions {
                     .map_err(|_| ResourceError::Allocation)?;
             }
         }
-        budget.grow_vec(&mut self.level_lists, levels)?;
-        budget.grow_vec(&mut self.bytes, bytes)?;
+        self.level_lists.grow(budget, levels)?;
+        self.bytes.grow(budget, bytes)?;
         Ok(())
     }
     pub(crate) fn watermark(&self) -> Watermark {
@@ -1115,17 +1119,6 @@ impl Expressions {
             lets: self.lets.len(),
             bytes: self.bytes.len(),
         }
-    }
-
-    /// Reverse repair visits original frontiers in descending order after
-    /// the last reader joins. Only streaming stores have a physical suffix
-    /// corresponding to the discarded input. Renumbered stores retain their
-    /// fixed reservation.
-    pub(crate) fn trim_original_suffix(&mut self, b: &mut Budget) -> Result<(), ResourceError> {
-        if self.renumber.is_none() {
-            self.nodes.trim(b)?;
-        }
-        Ok(())
     }
 
     /// Discard only when NO generated root survives. The caller has retired
@@ -1298,8 +1291,8 @@ impl Expressions {
             return false;
         };
         self.nodes = nodes;
-        self.extra_bases = bases;
-        self.extra_operands = operands;
+        self.extra_bases = bases.into();
+        self.extra_operands = operands.into();
         self.renumber = Some(Box::new(plan));
         true
     }
@@ -1468,7 +1461,9 @@ impl Expressions {
         budget: &mut Budget,
     ) -> Result<(), ResourceError> {
         let Some(plan) = self.renumber.as_deref_mut() else {
-            return budget.grow_vec(&mut self.extra_bases, required.div_ceil(OPERAND_BLOCK));
+            return self
+                .extra_bases
+                .grow(budget, required.div_ceil(OPERAND_BLOCK));
         };
         budget.grow_logical::<u32>(
             &mut plan.bases_logical,
@@ -1491,7 +1486,7 @@ impl Expressions {
         let physical = self.extra_operands.len();
         let Some(plan) = self.renumber.as_deref_mut() else {
             let required = physical.checked_add(1).ok_or(ResourceError::Counter)?;
-            return budget.grow_vec(&mut self.extra_operands, required);
+            return self.extra_operands.grow(budget, required);
         };
         let required = plan
             .operands(physical)
@@ -1603,7 +1598,7 @@ impl Expressions {
     /// Monotone input fact, including literals in retired proof rows. This
     /// enables authority checks, never interpretation by itself.
     pub(crate) fn has_byte_literal(&self) -> bool {
-        self.byte_literal_seen
+        self.first_byte_literal.is_some()
     }
 
     /// The typed plan has validated canonical lowercase hex.
@@ -1632,8 +1627,8 @@ impl Expressions {
         } else {
             self.prepare_append::<false>(facts, budget)?
         };
-        budget.grow_vec(&mut self.bytes, offset as usize + count as usize)?;
-        self.byte_literal_seen = true;
+        self.bytes.grow(budget, offset as usize + count as usize)?;
+        self.first_byte_literal.get_or_insert(slot);
         let nibble = |x: u8| (x & 15) + 9 * (x >> 6);
         self.bytes.extend(
             hex.as_chunks::<2>()
@@ -1979,10 +1974,8 @@ impl Expressions {
         )?;
         match kind {
             ExprKind::Constant(_, args) => {
-                budget.grow_vec(
-                    &mut self.level_lists,
-                    fields[1] as usize + fields[2] as usize,
-                )?;
+                self.level_lists
+                    .grow(budget, fields[1] as usize + fields[2] as usize)?;
                 self.level_lists.extend_from_slice(args);
             }
             ExprKind::Let(name, ty, value, body, nondep) => {
@@ -1991,7 +1984,7 @@ impl Expressions {
                     .len()
                     .checked_add(1)
                     .ok_or(ResourceError::Counter)?;
-                budget.grow_vec(&mut self.lets, required)?;
+                self.lets.grow(budget, required)?;
                 self.lets
                     .push([name.0, ty.0, value.0, body.0, u32::from(nondep)]);
             }
@@ -2009,7 +2002,7 @@ impl Expressions {
                 } else {
                     (fields[0], fields[1])
                 };
-                budget.grow_vec(&mut self.bytes, offset as usize + count as usize)?;
+                self.bytes.grow(budget, offset as usize + count as usize)?;
                 self.bytes.extend_from_slice(literal);
             }
             _ => {}
@@ -2128,12 +2121,16 @@ fn new_span(start: usize, len: usize) -> Result<(u32, u32), ExpressionError> {
     ))
 }
 
-fn span<T>(values: &[T], start: u32, len: u32) -> Result<&[T], ResourceError> {
+fn span<'a, T>(
+    values: &'a crate::syntax::column::Column<'_, T>,
+    start: u32,
+    len: u32,
+) -> Result<&'a [T], ResourceError> {
     let end = (start as usize)
         .checked_add(len as usize)
         .ok_or(ResourceError::Invariant)?;
     values
-        .get(start as usize..end)
+        .range(start as usize..end)
         .ok_or(ResourceError::Invariant)
 }
 
@@ -2146,6 +2143,179 @@ crate::resource::charged::charged! {
     (NameId, ExprId, BinderInfo) => 12,
     (ExprId, bool) => 8,
     (ExprId, u32, bool) => 12,
+}
+
+impl Expressions {
+    pub(crate) fn reserve_source(&mut self, b: &mut Budget) -> Option<()> {
+        if self.renumber.is_some() {
+            return None;
+        }
+        self.nodes.reserve_source(b)
+    }
+    pub(crate) fn freeze(&mut self, b: &mut Budget) -> Option<Self> {
+        if self.renumber.is_some() || self.contradicted.load(std::sync::atomic::Ordering::Relaxed) {
+            return None;
+        }
+        Some(Self {
+            nodes: self.nodes.freeze(b)?,
+            extra_bases: self.extra_bases.freeze(b)?,
+            extra_operands: self.extra_operands.freeze(b)?,
+            level_lists: self.level_lists.freeze(b)?,
+            lets: self.lets.freeze(b)?,
+            bytes: self.bytes.freeze(b)?,
+            first_byte_literal: self.first_byte_literal,
+            ..Default::default()
+        })
+    }
+    /// A watermark belongs to this origin. The last partial operand block
+    /// keeps its original directory entry. New escape ordinals continue at
+    /// the original side frontier, but the backing rows are private.
+    pub(crate) fn repair_prefix(
+        &self,
+        mark: Watermark,
+        b: &mut Budget,
+    ) -> Result<Self, ResourceError> {
+        if self.renumber.is_some() || self.contradicted() {
+            return Err(ResourceError::Invariant);
+        }
+        let before = b.snapshot().live_capacity_bytes;
+        let result = (|| {
+            Ok(Self {
+                nodes: self.nodes.repair_prefix(mark.nodes, b)?,
+                extra_bases: self
+                    .extra_bases
+                    .repair_prefix(mark.nodes.div_ceil(OPERAND_BLOCK), b)?,
+                extra_operands: self.extra_operands.repair_prefix(mark.extra_operands, b)?,
+                level_lists: self.level_lists.repair_prefix(mark.level_lists, b)?,
+                lets: self.lets.repair_prefix(mark.lets, b)?,
+                bytes: self.bytes.repair_prefix(mark.bytes, b)?,
+                first_byte_literal: self
+                    .first_byte_literal
+                    .filter(|&slot| (slot as usize) < mark.nodes),
+                ..Default::default()
+            })
+        })();
+        if result.is_err() {
+            // Construction never changes the source. All partially built
+            // private owners have dropped and only their charges remain.
+            b.release(b.snapshot().live_capacity_bytes - before)?;
+        }
+        result
+    }
+    pub(crate) fn retire_repair(self, b: &mut Budget) -> Result<(), ResourceError> {
+        self.nodes
+            .retire_repair(b)
+            .and(self.extra_bases.retire_repair(b))
+            .and(self.extra_operands.retire_repair(b))
+            .and(self.level_lists.retire_repair(b))
+            .and(self.lets.retire_repair(b))
+            .and(self.bytes.retire_repair(b))
+    }
+}
+
+#[cfg(all(
+    test,
+    any(target_os = "linux", all(windows, target_pointer_width = "64"))
+))]
+mod repair_tests {
+    use super::*;
+    use crate::syntax::names::Names;
+
+    #[test]
+    fn isolated_repair_survives_compaction_across_a_partial_operand_block() {
+        let mut b = Budget::new();
+        let levels = Levels::new(&mut b).unwrap();
+        let names = Names::new(&mut b).unwrap();
+        let mut src = Expressions::default();
+        src.reserve_source(&mut b).unwrap();
+        let name = NameId::ANONYMOUS;
+        let first = ExprKind::Constant(name, &[LevelId::ZERO; 17]);
+        let old = src.append(first, &levels, &names, &mut b).unwrap();
+        src.append(ExprKind::String(b"origin"), &levels, &names, &mut b)
+            .unwrap();
+        let mark = src.watermark();
+        let future = src.append_hex_export(2, b"ff", &mut b).unwrap();
+        let frozen = src.freeze(&mut b).unwrap();
+        let baseline = b.snapshot().live_capacity_bytes;
+        let mut repair = frozen.repair_prefix(mark, &mut b).unwrap();
+        assert!(std::ptr::eq(&src.nodes[0], &repair.nodes[0]));
+        assert!(repair.raw_get(future).is_err());
+        assert!(src.has_byte_literal() && !repair.has_byte_literal());
+        let text = ExprKind::String(b"private");
+        let local = repair.append(text, &levels, &names, &mut b).unwrap();
+        assert_eq!(local, future);
+        assert!(!std::ptr::eq(&src.nodes[2], &repair.nodes[2]));
+        for _ in 0..=OPERAND_BLOCK {
+            repair.append(first, &levels, &names, &mut b).unwrap();
+        }
+        let escaped = ExprKind::Constant(name, &[LevelId::ZERO; 21]);
+        let new = repair.append(escaped, &levels, &names, &mut b).unwrap();
+        let mut root = repair
+            .append(
+                ExprKind::Let(name, old, local, new, false),
+                &levels,
+                &names,
+                &mut b,
+            )
+            .unwrap();
+        repair
+            .compact_suffix(mark.nodes, |visit| visit(&mut root), &mut b)
+            .unwrap();
+        repair.visit_levels(mark, &mut |id| id).unwrap();
+        assert_eq!(repair.len(), mark.nodes + 3);
+        let ExprKind::Let(_, ty, value, body, _) = repair
+            .raw_get(root)
+            .unwrap()
+            .kind(&repair, &levels, &mut b)
+            .unwrap()
+        else {
+            panic!()
+        };
+        for (id, expected) in [(ty, first), (value, text), (body, escaped)] {
+            assert_eq!(
+                repair
+                    .raw_get(id)
+                    .unwrap()
+                    .kind(&repair, &levels, &mut b)
+                    .unwrap(),
+                expected
+            );
+        }
+        repair.discard_since(mark, &mut b).unwrap();
+        assert_eq!(repair.len(), mark.nodes);
+        assert_eq!(
+            src.raw_get(future)
+                .unwrap()
+                .kind(&src, &levels, &mut b)
+                .unwrap(),
+            ExprKind::ByteArray(&[255])
+        );
+        repair.retire_repair(&mut b).unwrap();
+        assert_eq!(b.snapshot().live_capacity_bytes, baseline);
+    }
+
+    #[test]
+    fn unsuccessful_repair_owner_construction_releases_all_prior_charges() {
+        let mut b = Budget::new();
+        let mut src = Expressions::default();
+        src.reserve_source(&mut b).unwrap();
+        src.append_hex_export(0, b"00", &mut b).unwrap();
+        let mark = src.watermark();
+        let frozen = src.freeze(&mut b).unwrap();
+        let before = b.snapshot().live_capacity_bytes;
+        assert!(
+            frozen
+                .repair_prefix(Watermark { bytes: 2, ..mark }, &mut b)
+                .is_err()
+        );
+        assert_eq!(b.snapshot().live_capacity_bytes, before);
+        let private = src.repair_prefix(mark, &mut b).unwrap();
+        assert!(private.has_byte_literal());
+        private.retire_repair(&mut b).unwrap();
+        assert_eq!(b.snapshot().live_capacity_bytes, before);
+        drop(frozen);
+        assert_eq!(src.len(), 1);
+    }
 }
 
 #[cfg(test)]
@@ -2284,7 +2454,7 @@ mod neutral_shape_tests {
         store.append(binder, &levels, &names, &mut b).unwrap();
         assert_eq!(store.extra_operands.len(), 1);
         nodes::grow(&mut b, &mut store.nodes, 4 * OPERAND_BLOCK).unwrap();
-        b.grow_vec(&mut store.extra_bases, 4).unwrap();
+        store.extra_bases.grow(&mut b, 4).unwrap();
         let start = store.len() as u32;
         let next = store
             .append_resident_syntax(start, &mut b, |span| {
@@ -2295,7 +2465,7 @@ mod neutral_shape_tests {
             })
             .unwrap();
         assert_eq!(next, 51);
-        assert_eq!(store.extra_bases, [0, 0, 1, 1]);
+        assert_eq!(store.extra_bases.range(0..4).unwrap(), [0, 0, 1, 1]);
         let id = store.append(binder, &levels, &names, &mut b).unwrap();
         assert_eq!(
             store
@@ -2356,7 +2526,7 @@ mod neutral_shape_tests {
         };
         let (a, z, wide, far) = (var(0), var(31), var(32), var(65535));
         nodes::grow(&mut b, &mut store.nodes, 2 * OPERAND_BLOCK).unwrap();
-        b.grow_vec(&mut store.extra_bases, 2).unwrap();
+        store.extra_bases.grow(&mut b, 2).unwrap();
         // Compare a packed interval, its extension, loss of its lower
         // bound, and a range too large to pack.
         let mut pair = |x: ExprId, y: ExprId| {
@@ -2385,7 +2555,9 @@ mod neutral_shape_tests {
         }
         let i = store.len();
         nodes::grow(&mut b, &mut store.nodes, i + 3).unwrap();
-        b.grow_vec(&mut store.extra_bases, (i + 3).div_ceil(OPERAND_BLOCK))
+        store
+            .extra_bases
+            .grow(&mut b, (i + 3).div_ceil(OPERAND_BLOCK))
             .unwrap();
         let start = i as u32;
         let end = store

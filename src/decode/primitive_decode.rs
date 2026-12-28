@@ -196,21 +196,44 @@ fn canonical_u32(digits: &[u8]) -> Option<u32> {
 }
 
 impl Decoder {
-    /// Rewind the checker to an original record frontier before replaying a proof.
-    pub(crate) fn restore_original_prefix(
-        &mut self,
+    /// Check a deferred singleton at its original frontier. The source is a
+    /// sealed publication (or its still-sealed producer), possibly covering
+    /// later declarations. Only private copies and reductions can append.
+    /// The caller sets the new lane's stack base and retires it on every exit.
+    pub(crate) fn repair(
+        &self,
         mark: crate::syntax::expressions::Watermark,
-        names: usize,
-        levels: usize,
-        scope: &crate::syntax::levels::OriginalUniverseScope,
+        name_end: usize,
+        level_end: usize,
+        universes: &crate::syntax::levels::OriginalUniverseScope,
         b: &mut Budget,
-    ) -> Result<(), ResourceError> {
-        self.expressions.discard_since(mark, b)?;
-        self.expressions.trim_original_suffix(b)?;
-        self.levels.discard_since(levels, b)?;
-        self.levels.restore_original_scope(scope);
-        self.names.discard_since(names, b)
+    ) -> Result<Self, ResourceError> {
+        let names = self.names.repair_prefix(name_end, b)?;
+        let levels = match self.levels.repair_prefix(level_end, universes, b) {
+            Ok(levels) => levels,
+            Err(error) => {
+                names.retire_repair(b)?;
+                return Err(error);
+            }
+        };
+        let expressions = match self.expressions.repair_prefix(mark, b) {
+            Ok(expressions) => expressions,
+            Err(error) => {
+                levels.retire_repair(b).and(names.retire_repair(b))?;
+                return Err(error);
+            }
+        };
+        Ok(Self::from_syntax(names, levels, expressions, [0, 0]))
     }
+
+    pub(crate) fn retire_repair(self, b: &mut Budget) -> Result<(), ResourceError> {
+        drop(self.lane);
+        self.expressions
+            .retire_repair(b)
+            .and(self.levels.retire_repair(b))
+            .and(self.names.retire_repair(b))
+    }
+
     /// Read-only original syntax access for the owning semantic validator.
     /// Handles retain this decoder's origin; availability is not checkedness.
     pub(crate) fn syntax(&self) -> (&Names<'static>, &Levels<'static>, &Expressions) {
@@ -218,20 +241,35 @@ impl Decoder {
     }
 
     pub(crate) fn new(b: &mut Budget) -> Result<Self, ResourceError> {
-        Ok(Self {
+        Ok(Self::from_syntax(
+            Names::new(b)?,
+            Levels::new(b)?,
+            Expressions::default(),
+            [0, 0],
+        ))
+    }
+
+    fn from_syntax(
+        names: Names<'static>,
+        levels: Levels<'static>,
+        expressions: Expressions,
+        name_gap: [u32; 2],
+    ) -> Self {
+        Self {
             lane: Default::default(),
-            names: Names::new(b)?,
-            levels: Levels::new(b)?,
-            expressions: Expressions::default(),
+            names,
+            levels,
+            expressions,
             name_ids: IdIndex::new(true),
-            name_gap: [0, 0],
+            name_gap,
             level_ids: IdIndex::new(true),
             expression_ids: IdIndex::new(false),
             failure: None,
             metadata_seen: false,
             malformed_literal: false,
-        })
+        }
     }
+
     /// Number expression rows from a pre-scan hint, before any
     /// input is decoded. False leaves the decoder in streaming mode.
     pub(crate) fn renumber(
@@ -637,3 +675,223 @@ pub(crate) mod stream;
 const _: () = assert!(std::mem::size_of::<PendingComponent>() == 24);
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<Pending>() == 88);
+
+impl Decoder {
+    pub(crate) fn freeze(&mut self, b: &mut Budget) -> Option<Self> {
+        // Only expression publication requires work and a nonempty source.
+        // Do that first so a refused offer cannot seal unrelated suffixes.
+        let expressions = self.expressions.freeze(b)?;
+        Some(Self::from_syntax(
+            self.names.freeze(b)?,
+            self.levels.freeze(b)?,
+            expressions,
+            self.name_gap,
+        ))
+    }
+
+    pub(crate) fn reserve_source(&mut self, b: &mut Budget) -> Option<()> {
+        self.expressions.reserve_source(b)
+    }
+}
+
+#[cfg(all(
+    test,
+    any(target_os = "linux", all(windows, target_pointer_width = "64"))
+))]
+mod repair_tests {
+    use super::*;
+    use crate::syntax::levels::LevelNames;
+
+    #[test]
+    fn earlier_repair_shares_originals_and_owns_its_generated_suffix() {
+        let mut b = Budget::new();
+        let mut d = Decoder::new(&mut b).unwrap();
+        d.reserve_source(&mut b).unwrap();
+        let root = NameId::ANONYMOUS;
+        let parent = d
+            .names
+            .append(root, Component::String("p"), &mut b)
+            .unwrap();
+        let alias = d
+            .names
+            .append(root, Component::String("p"), &mut b)
+            .unwrap();
+        let child = d
+            .names
+            .append(alias, Component::Number(b"1"), &mut b)
+            .unwrap();
+        let u = d
+            .levels
+            .append(LevelKind::Param(parent), &d.names, &mut b)
+            .unwrap();
+        d.levels
+            .observe_decoded_param(parent, u, &d.names, &mut b)
+            .unwrap();
+        let value = d
+            .expressions
+            .append(ExprKind::Constant(child, &[u]), &d.levels, &d.names, &mut b)
+            .unwrap();
+        let (mark, names, levels, scope) = (
+            d.expressions.watermark(),
+            d.names.len(),
+            d.levels.len(),
+            d.levels.original_scope(),
+        );
+        let early = d.freeze(&mut b).unwrap();
+
+        // Later rows shadow the slots that will be reused for the copy,
+        // invalidate the unique parameter and set the global imax marker.
+        let future = d
+            .names
+            .append(root, Component::String("future"), &mut b)
+            .unwrap();
+        let duplicate = d
+            .levels
+            .append(LevelKind::Param(alias), &d.names, &mut b)
+            .unwrap();
+        d.levels
+            .observe_decoded_param(alias, duplicate, &d.names, &mut b)
+            .unwrap();
+        let one = d
+            .levels
+            .append(LevelKind::Succ(LevelId::ZERO), &d.names, &mut b)
+            .unwrap();
+        let imax = d
+            .levels
+            .append(LevelKind::IMax(u, one), &d.names, &mut b)
+            .unwrap();
+        d.levels.observe_input_imax(imax).unwrap();
+        let later = d
+            .expressions
+            .append(ExprKind::Sort(imax), &d.levels, &d.names, &mut b)
+            .unwrap();
+        let late = d.freeze(&mut b).unwrap();
+        assert!(!late.levels.unique_decoded_param(parent.0, u));
+        assert!(late.levels.has_raw_imax_rebuild());
+
+        for source in [&early, &late, &d] {
+            let mut scratch = Budget::new();
+            let mut r = source
+                .repair(mark, names, levels, &scope, &mut scratch)
+                .unwrap();
+            assert!(r.levels.unique_decoded_param(parent.0, u));
+            assert!(!r.levels.has_raw_imax_rebuild());
+            assert!(r.names.resolve_slot(future.0, &mut scratch).is_err());
+            assert!(r.levels.get(duplicate, &mut scratch).is_err());
+            assert!(r.expressions.get(later, &mut scratch).is_err());
+            assert!(r.names.discard_since(names - 1, &mut scratch).is_err());
+            assert!(r.levels.discard_since(levels - 1, &mut scratch).is_err());
+            // None of a wrong tag, a different prefix or an out-of-cut
+            // source may furnish an existing canonical ID.
+            for (src, p, c) in [
+                (child, parent, Component::String("1")),
+                (child, root, Component::Number(b"1")),
+                (future, root, Component::String("future")),
+            ] {
+                assert!(r.names.append_copy(src, p, c, &mut scratch).is_err());
+            }
+            let result = r.declaration_session(&mut scratch, |w| {
+                let (copied, ty) = w.copy_theorem(value, value)?;
+                assert_eq!(copied, ty);
+                assert_eq!(copied.slot(), later.slot());
+                let row = w.expressions.get(copied, w.budget).unwrap();
+                let kind = row.kind(w.expressions, w.levels, w.budget).unwrap();
+                let ExprKind::Constant(name, us) = kind else {
+                    panic!("copied root must still be a constant")
+                };
+                assert_eq!(us, &[duplicate]);
+                assert_eq!(w.names.raw_summary(name).unwrap().canonical, child.0);
+                let Some((prefix, Component::Number(b"1"))) = w.names.view(name, w.budget).unwrap()
+                else {
+                    panic!("copied component lost its tag or payload")
+                };
+                assert_eq!(prefix, future);
+                assert_eq!(w.names.raw_summary(prefix).unwrap().canonical, parent.0);
+                assert_eq!(late.names.raw_summary(future).unwrap().canonical, future.0);
+                Ok(())
+            });
+            assert!(matches!(result, Ok(None)));
+            assert_eq!(r.names.len(), names);
+            assert_eq!(r.levels.len(), levels);
+            assert_eq!(r.expressions.len(), later.slot() as usize);
+            r.retire_repair(&mut scratch).unwrap();
+            assert_eq!(scratch.snapshot().live_capacity_bytes, 0);
+        }
+
+        drop((early, late));
+        // The producer still owns a sealed prefix after all readers join.
+        let live = b.snapshot().live_capacity_bytes;
+        d.repair(mark, names, levels, &scope, &mut b)
+            .unwrap()
+            .retire_repair(&mut b)
+            .unwrap();
+        assert_eq!(b.snapshot().live_capacity_bytes, live);
+        assert_eq!(
+            d.names
+                .find_component(root, Component::String("future"), &mut b)
+                .unwrap(),
+            Some(future)
+        );
+        assert_eq!(
+            d.expressions
+                .get(later, &mut b)
+                .unwrap()
+                .kind(&d.expressions, &d.levels, &mut b)
+                .unwrap(),
+            ExprKind::Sort(imax)
+        );
+    }
+
+    #[test]
+    fn partial_repair_setup_returns_all_charged_descriptors() {
+        let mut b = Budget::new();
+        let mut d = Decoder::new(&mut b).unwrap();
+        d.reserve_source(&mut b).unwrap();
+        // With no expression there can be no pending proof. A refused
+        // publication must leave both mutable staging suffixes disposable.
+        d.names
+            .append(NameId::ANONYMOUS, Component::String("staged"), &mut b)
+            .unwrap();
+        d.levels
+            .append(LevelKind::Succ(LevelId::ZERO), &d.names, &mut b)
+            .unwrap();
+        assert!(d.freeze(&mut b).is_none());
+        d.levels.discard_since(1, &mut b).unwrap();
+        d.names.discard_since(1, &mut b).unwrap();
+        d.expressions
+            .append(ExprKind::Sort(LevelId::ZERO), &d.levels, &d.names, &mut b)
+            .unwrap();
+        let src = d.freeze(&mut b).unwrap();
+        let mark = src.expressions.watermark();
+        let scope = src.levels.original_scope();
+        let repair = |b: &mut Budget| src.repair(mark, 1, 1, &scope, b);
+        let mut scratch = Budget::new();
+        let r = repair(&mut scratch).unwrap();
+        let setup = scratch.snapshot().live_capacity_bytes;
+        r.retire_repair(&mut scratch).unwrap();
+        assert!(setup > 0);
+        assert_eq!(scratch.snapshot().live_capacity_bytes, 0);
+        for available in [0, setup / 2, setup - 1] {
+            let occupied = scratch.remaining_storage() - available;
+            scratch.reserve(occupied).unwrap();
+            assert!(matches!(repair(&mut scratch), Err(ResourceError::Storage)));
+            assert_eq!(scratch.snapshot().live_capacity_bytes, occupied);
+            scratch.release(occupied).unwrap();
+        }
+        assert!(src.repair(mark, 1, 2, &scope, &mut scratch).is_err());
+        assert_eq!(scratch.snapshot().live_capacity_bytes, 0);
+
+        // Setup fits but a subsequent private level allocation fails.
+        let mut r = repair(&mut scratch).unwrap();
+        let occupied = scratch.remaining_storage();
+        scratch.reserve(occupied).unwrap();
+        assert_eq!(
+            r.levels
+                .append(LevelKind::Succ(LevelId::ZERO), &r.names, &mut scratch),
+            Err(ResourceError::Storage)
+        );
+        r.retire_repair(&mut scratch).unwrap();
+        assert_eq!(scratch.snapshot().live_capacity_bytes, occupied);
+        scratch.release(occupied).unwrap();
+    }
+}

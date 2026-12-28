@@ -328,7 +328,7 @@ impl Copier<'_> {
             {
                 id
             } else {
-                let id = append(&mut self.stores, &key, b)?;
+                let id = append(&mut self.stores, f.node, &key, b)?;
                 self.raw[arena].insert(hash, id, b)?;
                 id
             };
@@ -621,11 +621,12 @@ fn matches(s: &Stores<'_>, key: &Key<'_>, id: u32, b: &mut Budget) -> Result<boo
         }
     })
 }
-fn append(s: &mut Stores<'_>, key: &Key<'_>, b: &mut Budget) -> Result<u32, Error> {
+fn append(s: &mut Stores<'_>, source: Node, key: &Key<'_>, b: &mut Budget) -> Result<u32, Error> {
     Ok(match key {
         Key::Name(prefix, number, bytes) => {
             s.names
-                .append(
+                .append_copy(
+                    NameId(source.id),
                     *prefix,
                     if *number {
                         Component::Number(bytes)

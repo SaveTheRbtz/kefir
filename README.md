@@ -115,10 +115,10 @@ answers mean, and how it computes.
   most 2¹⁹ slots that overwrite on collision, so a large input pays memory only
   where kefir must remember exactly. Every cache states which results it holds
   and where they remain valid.
-- **Input streams through.** Each declaration is checked as soon as its record
-  is read, and the working storage for checking it is released afterwards.
-  The export's text is never held whole; each decoded expression is kept as
-  one compact 16-byte row for the rest of the run.
+- **Proofs start while input arrives.** Each proof sees only the declarations
+  available at its original position. Workers share the immutable input
+  rows and keep their own temporary values. A failed check can retry one
+  declaration. Acceptance waits for the end of input and every proof.
 
 ## Build and run
 
@@ -131,15 +131,18 @@ cargo build --release --locked
 IN=path/to/export.ndjson ./target/release/kefir
 ```
 
-The native file checker uses the number of CPUs available to the process for
-parallel proof verification. `--proof-threads=N` sets a smaller team, and
-`--proof-threads=1` selects serial checking. Each proof sees the declarations
-available at its original position. A failure that needs a serial diagnostic
-restarts at the original input offset. Small files and detailed reports use the
-serial reader. In serial mode, the ordinary Linux file reader can pre-scan
-files of at least 640 MiB to release proof rows. `--single-pass` uses the
-streaming reader. The Rust file entry points are `Run::check_file`,
-`Run::check_file_single_pass` and `Run::check_file_parallel`.
+On Linux and 64-bit Windows, regular files and pipes use the same streaming
+checker. By default it uses the CPUs available to the process. Concurrent
+file checks in one process share a worker pool. `--proof-threads=N` limits
+execution, including `1` for a single thread. Work assignments and resource
+allowances stay with each sequence of proofs when another thread takes over.
+
+`Run::check_file` starts regular files at byte zero.
+`Run::check_file_single_pass` and `Run::check_file_parallel` start at the
+current position. Pipes always start at the current position. Detailed
+declaration reports and targets without stable mappings check declarations
+in order. On Linux, `--single-pass` also skips the optional pre-scan for
+large regular files with detailed reports.
 
 When one expensive declaration remains, the checker can use the same
 worker budget to [divide checks within the proof](scripts/bench/PERFORMANCE-PARALLEL.md#can-one-scheduler-handle-both-arguments-and-binders).
@@ -163,8 +166,8 @@ IN=path/to/export.ndjson ./target/pgo/kefir --single-pass
 
 The generated workload exercises dependent functions, universe instantiation,
 finite inductives and their recursors, proof comparison and rejection. The
-command trains the serial and parallel paths on the same generated inputs.
-The parallel pass uses the CPUs available to the process.
+command trains the same checker with one thread and then with the CPUs
+available to the process.
 `KEFIR_PGO_PROOF_THREADS=N` limits its worker count, and `1` selects
 serial-only training. To train on your own exports, pass their paths to
 `scripts/pgo/build.sh`. The script builds for the current CPU and

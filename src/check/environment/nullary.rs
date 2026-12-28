@@ -219,7 +219,7 @@ impl<'source> Environment<'source> {
         let encoded = self
             .by_name
             .get(key)
-            .copied()
+            .map(|slot| slot.load(std::sync::atomic::Ordering::Relaxed))
             .ok_or(ResourceError::Invariant)?;
         let slot = encoded.checked_sub(1).ok_or(ResourceError::Invariant)?;
         let entry = self
@@ -382,8 +382,8 @@ impl<'source> Environment<'source> {
         // Every span and primary index below fits before any logical append.
         span(self.rules.len(), count)?;
         u32::try_from(recursor_end).map_err(|_| ResourceError::Counter)?;
-        b.grow_vec(self.recursors.owned()?, recursor_end)?;
-        b.grow_vec(self.rules.owned()?, rule_end)?;
+        self.recursors.grow(b, recursor_end)?;
+        self.rules.grow(b, rule_end)?;
         let entries = self.entries.owned()?;
         let recursors = self.recursors.owned()?;
         let stored_rules = self.rules.owned()?;
@@ -445,7 +445,11 @@ impl<'source> Environment<'source> {
             return Err(ResourceError::Invariant);
         }
         let key = names.summary(name, b)?.canonical as usize;
-        let encoded = self.by_name.get(key).copied().unwrap_or(0);
+        let encoded = self
+            .by_name
+            .get(key)
+            .map(|slot| slot.load(std::sync::atomic::Ordering::Relaxed))
+            .unwrap_or(0);
         if encoded == 0 || encoded as usize > before {
             return Ok(None);
         }
@@ -564,43 +568,15 @@ impl<'source> Environment<'source> {
     /// Called by the State owner also after failed/abandoned staging. No metadata
     /// row must be visited to reclaim its flat capacities.
     pub(crate) fn retire(self, b: &mut Budget) -> Result<(), ResourceError> {
-        let capacities = [
-            (
-                self.entries.capacity(),
-                crate::resource::charged::bytes::<Template>(),
-            ),
-            (
-                self.by_name.capacity(),
-                crate::resource::charged::bytes::<u32>(),
-            ),
-            (
-                self.names.capacity(),
-                crate::resource::charged::bytes::<NameId>(),
-            ),
-            (self.hints.capacity(), 1),
-            (
-                self.recursors.capacity(),
-                crate::resource::charged::bytes::<RecursorRecord>(),
-            ),
-            (
-                self.rules.capacity(),
-                crate::resource::charged::bytes::<NullaryRule>(),
-            ),
-            (
-                self.no_rule.capacity(),
-                crate::resource::charged::bytes::<u64>(),
-            ),
-        ];
-        let bytes = capacities
-            .into_iter()
-            .try_fold(0usize, |sum, (count, width)| {
-                count
-                    .checked_mul(width)
-                    .and_then(|n| sum.checked_add(n))
-                    .ok_or(ResourceError::Counter)
-            })?;
+        let bytes = self.entries.allocation()
+            + self.by_name.allocation()
+            + self.names.allocation()
+            + self.hints.allocation()
+            + self.recursors.allocation()
+            + self.rules.allocation()
+            + self.no_rule.capacity() as u64 * crate::resource::charged::bytes::<u64>() as u64;
         drop(self);
-        b.release(bytes as u64)
+        b.release(bytes)
     }
 }
 
@@ -628,6 +604,8 @@ mod tests {
                 .append(NameId::ANONYMOUS, Component::String(s), &mut b)
                 .unwrap()
         });
+        env.entries.grow(&mut b, 4).unwrap();
+        env.recursors.grow(&mut b, 2).unwrap();
         for (name, kind, payload) in [
             (
                 family,
@@ -652,8 +630,14 @@ mod tests {
         ] {
             let key = names.summary(name, &mut b).unwrap().canonical as usize;
             let index = env.by_name.owned().unwrap();
-            index.resize(index.len().max(key + 1), 0);
-            index[key] = env.entries.len() as u32 + 1;
+            index.grow(&mut b, key + 1).unwrap();
+            while index.len() <= key {
+                index.push(std::sync::atomic::AtomicU32::new(0));
+            }
+            index[key].store(
+                env.entries.len() as u32 + 1,
+                std::sync::atomic::Ordering::Relaxed,
+            );
             env.entries.owned().unwrap().push(Template {
                 marks: 0,
                 name,
@@ -711,6 +695,7 @@ mod tests {
         }
         // A small recursor keeps its constructor layout for projection
         // checks. Neither it nor a large helper over that major has iota.
+        env.rules.grow(&mut b, 1).unwrap();
         env.rules.owned().unwrap().push(NullaryRule {
             constructor,
             rhs: ExprId::from_stored_original(0),
@@ -732,6 +717,8 @@ mod tests {
         for (row, permissions) in env
             .recursors
             .owned()
+            .unwrap()
+            .range_mut(0)
             .unwrap()
             .iter_mut()
             .zip([small, large.restrict_iota(small)])

@@ -191,10 +191,7 @@ impl RootJudgments {
     }
 
     fn relocate(&mut self, width: usize, environment: &Environment) -> Result<(), ResourceError> {
-        let committed = environment
-            .entries
-            .get(..environment.len())
-            .ok_or(ResourceError::Invariant)?;
+        let committed = environment.entries.prefix(environment.len())?;
         for old in (0..width).step_by(WAYS) {
             let mut previous = [0; WAYS];
             previous.copy_from_slice(&self.words[old..old + WAYS]);

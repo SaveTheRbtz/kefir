@@ -148,7 +148,7 @@ fn component<'a>(
     }
     let bytes = names
         .bytes
-        .get(n.offset as usize..(n.offset as usize).checked_add(n.len as usize)?)?;
+        .range(n.offset as usize..(n.offset as usize).checked_add(n.len as usize)?)?;
     Some(Some((NameId(n.prefix), n.tag(), bytes)))
 }
 

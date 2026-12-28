@@ -40,7 +40,7 @@ pub(crate) struct State {
 }
 // Declaration entries remain unchanged.
 #[cfg(target_pointer_width = "64")]
-const _: [(); 1360
+const _: [(); 1408
     + size_of::<super::raw_universe::Reachability>()
     + size_of::<theorem_judgments::RootJudgments>()
     + size_of::<Option<OriginalScopeSummary>>()] = [(); size_of::<State>()];
@@ -294,8 +294,6 @@ fn original_type_contradiction(
 /// Validation has read-only access to its historical declaration prefix.
 /// Only the admitting stream can prepare certificates and publish a result.
 struct Ordinary<'a> {
-    // A reverse repair already ran the frozen proof worker.
-    repair: bool,
     // Set from the original roots at admission, before any body is copied.
     raw_imax_rebuild: bool,
     environment: &'a Environment<'a>,
@@ -311,7 +309,8 @@ impl Ordinary<'_> {
         ordinal: u64,
         decoder: &mut Decoder,
         budget: &mut Budget,
-        axiom_policy: crate::AxiomPolicy,
+        // A repair has already passed admission and cannot publish another producer.
+        axiom_policy: Option<crate::AxiomPolicy>,
         mut pending: Option<&mut super::frozen::Pending>,
     ) -> Result<Option<Admission>, FailureReport> {
         let (_, levels, expressions) = decoder.syntax();
@@ -539,10 +538,6 @@ impl Ordinary<'_> {
         let check = |work: &mut Working<'_>, trial: Option<&mut bool>| {
             let result = (|| {
                 let Some(deferred) = trial else {
-                    if let Some(prior) = retry_open.get() {
-                        open_witness(work)?;
-                        return Err(prior);
-                    }
                     // This is a new session. Only the scope check of the
                     // immutable original roots crosses the rollback. A repair
                     // skips the graph and has no second speculation window.
@@ -550,6 +545,12 @@ impl Ordinary<'_> {
                         && positive(work, scoped, true)? == Attempt::Checked
                     {
                         return Ok(());
+                    }
+                    // A previous inconclusive comparison can still ask for
+                    // a negative witness. It cannot cancel a pending check.
+                    if let Some(prior) = retry_open.get() {
+                        open_witness(work)?;
+                        return Err(prior);
                     }
                     match witness(work, false)? {
                         super::kernel::Witness::Different => {
@@ -570,8 +571,7 @@ impl Ordinary<'_> {
                 let theorem_judgments::Obligation::Check(scoped, key) =
                     self.theorem_judgments.obligation(
                         request,
-                        // Reverse repair has no producer to consult or future reader.
-                        (eligible && !self.repair).then_some(axiom_policy),
+                        axiom_policy.filter(|_| eligible),
                         self.environment,
                         work,
                         self.scope_summary.as_mut().filter(|_| {
@@ -596,15 +596,17 @@ impl Ordinary<'_> {
                         producer_key = None;
                         return Ok(());
                     }
-                    match positive(work, scoped, self.repair)? {
-                        Attempt::Checked => return Ok(()),
-                        Attempt::Yield => {
-                            retry = Some(scoped);
-                            *deferred = true;
-                            work.begin_witness_probe();
-                            return ordinary(work);
+                    // The worker already attempted a private repair's positive
+                    // judgment. Keep the negative witness available even when
+                    // deferring a cold positive retry until the probe yields.
+                    if axiom_policy.is_none() && super::kernel::witness_probe_fits(work.budget) {
+                        retry = Some(scoped);
+                    } else {
+                        match positive(work, scoped, axiom_policy.is_none())? {
+                            Attempt::Checked => return Ok(()),
+                            Attempt::Yield => retry = Some(scoped),
+                            Attempt::Miss => {}
                         }
-                        Attempt::Miss => {}
                     }
                 }
                 match witness(work, super::kernel::witness_probe_fits(work.budget))? {
@@ -614,11 +616,11 @@ impl Ordinary<'_> {
                     super::kernel::Witness::RenovationDifferent => {
                         return Err(Stop::Judgment(Negative::RenovationConcreteMismatch));
                     }
-                    super::kernel::Witness::Deferred => {
-                        *deferred = true;
-                        work.begin_witness_probe();
-                    }
-                    super::kernel::Witness::Inconclusive => {}
+                    super::kernel::Witness::Deferred => *deferred = true,
+                    super::kernel::Witness::Inconclusive => *deferred = retry.is_some(),
+                }
+                if *deferred {
+                    work.begin_witness_probe();
                 }
                 let result = ordinary(work);
                 if let Err(stop) = result
@@ -732,7 +734,6 @@ impl State {
         ordinal: u64,
         decoder: &mut Decoder,
         budget: &mut Budget,
-        policy: crate::AxiomPolicy,
     ) -> Result<Option<Admission>, FailureReport> {
         if !matches!(req.kind, Kind::Theorem | Kind::Definition)
             || req.safety != Safety::Safe
@@ -746,14 +747,13 @@ impl State {
         let _span = super::kernel::repair_span(ordinal, req.name, decoder.syntax().0);
         budget.begin_declaration(ordinal, req.name, decoder.syntax().0);
         let result = Ordinary {
-            repair: true,
             raw_imax_rebuild,
             environment: env,
             retention: &mut state.retention,
             theorem_judgments: &mut state.theorem_judgments,
             scope_summary: &mut state.scope_summary,
         }
-        .check(req, ordinal, decoder, budget, policy, None);
+        .check(req, ordinal, decoder, budget, None, None);
         state.theorem_judgments.finish(matches!(result, Ok(None)));
         budget.switch_bucket(crate::resource::Bucket::Input);
         state
@@ -906,14 +906,20 @@ impl State {
             )
             .map_err(ResourceError::failure_report)?;
         let judgment = Ordinary {
-            repair: false,
             raw_imax_rebuild,
             environment: &self.environment,
             retention: &mut self.retention,
             theorem_judgments: &mut self.theorem_judgments,
             scope_summary: &mut self.scope_summary,
         };
-        let result = judgment.check(request, ordinal, decoder, budget, axiom_policy, pending)?;
+        let result = judgment.check(
+            request,
+            ordinal,
+            decoder,
+            budget,
+            Some(axiom_policy),
+            pending,
+        )?;
         if let Some(negative) = result {
             return Ok(negative);
         }

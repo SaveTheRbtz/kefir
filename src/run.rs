@@ -12,8 +12,7 @@ use crate::{
 };
 use std::io::{Read, Write};
 
-#[cfg(not(target_family = "wasm"))]
-mod parallelism;
+pub(crate) mod parallelism;
 
 /// Smallest input that `check_file` pre-scans.
 #[cfg(target_os = "linux")]
@@ -29,10 +28,6 @@ fn prescan_selected(bytes: u64) -> bool {
 fn release_directory() -> std::path::PathBuf {
     std::env::temp_dir()
 }
-
-/// A renumbered decode contradicted its pre-scan hint: nothing was
-/// published, and the input must be checked again in streaming mode.
-struct Restart;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase {
@@ -211,20 +206,30 @@ impl Run {
         reader: &mut (impl Read + Send),
         output: &mut (impl Write + Send),
     ) -> Outcome {
-        // wasm32-wasip1 has no threads: check on the calling thread,
-        // whose linear-memory stack is sized at link time to CHECK_STACK.
+        self.read(reader, output, parallelism::available(), None)
+    }
+
+    fn read(
+        &mut self,
+        reader: &mut (impl Read + Send),
+        output: &mut (impl Write + Send),
+        threads: usize,
+        hint: Option<crate::syntax::expressions::Hint>,
+    ) -> Outcome {
         #[cfg(target_family = "wasm")]
         {
-            return self.check_streaming(reader, output);
+            let _ = threads;
+            self.check_here(reader, hint, output)
         }
         #[cfg(not(target_family = "wasm"))]
         self.on_check_thread(output, move |this, output| {
-            this.check_streaming(reader, output)
+            this.proof_threads = if this.requested { 1 } else { threads };
+            this.check_here(reader, hint, output)
         })
     }
 
-    /// Check a file with the CPUs available to this process. Regular files with
-    /// enough independent declarations use parallel proofs at their source frontiers.
+    /// Check a file with the CPUs available to this process. Proofs run as soon
+    /// as their original declaration frontiers become available.
     /// A regular file starts at byte zero. Other readers start at the current position.
     pub fn check_file(
         &mut self,
@@ -241,22 +246,6 @@ impl Run {
         output: &mut (impl Write + Send),
     ) -> Outcome {
         self.check_file_workers(file, output, None, true)
-    }
-
-    /// The serial file reader can release checked proof rows on Linux.
-    fn check_file_serial(
-        &mut self,
-        file: &mut std::fs::File,
-        output: &mut (impl Write + Send),
-    ) -> Outcome {
-        #[cfg(target_family = "wasm")]
-        {
-            return self.check_file_here(file, output);
-        }
-        #[cfg(not(target_family = "wasm"))]
-        self.on_check_thread(output, move |this, output| {
-            this.check_file_here(file, output)
-        })
     }
 
     /// Run `check` on one scoped thread with the checking stack.
@@ -293,45 +282,6 @@ impl Run {
             ),
         }
     }
-    fn check_streaming(&mut self, reader: &mut impl Read, output: &mut impl Write) -> Outcome {
-        match self.check_here(reader, None, output) {
-            Ok(outcome) => outcome,
-            Err(Restart) => Outcome::InternalError, // no hint, no contradiction
-        }
-    }
-
-    fn check_file_here(&mut self, file: &mut std::fs::File, output: &mut impl Write) -> Outcome {
-        use std::io::{Seek, SeekFrom};
-        if self.phase != Phase::Ready {
-            return Outcome::InternalError;
-        }
-        if let Some(outcome) = self.bootstrap_error(output) {
-            return outcome;
-        }
-        // A regular file is checked from byte zero in either mode (the
-        // pre-scan reads at explicit offsets and never moves the position);
-        // any other file is read from where it stands, as `check` reads.
-        let regular = file.metadata().is_ok_and(|m| m.is_file());
-        if regular && file.seek(SeekFrom::Start(0)).is_err() {
-            return self.input_error(InputError::Io, output);
-        }
-        let hint = if regular { Self::prescan(file) } else { None };
-        match self.check_here(file, hint, output) {
-            Ok(outcome) => outcome,
-            Err(Restart) => {
-                // Nothing was published. Discard the attempt whole, including
-                // its budget, and stream the file from its start.
-                let release = self.release;
-                *self = Self::new_with_axiom_policy(self.requested, self.axiom_policy);
-                self.release = release;
-                if file.seek(SeekFrom::Start(0)).is_err() {
-                    return self.input_error(InputError::Io, output);
-                }
-                self.check_streaming(file, output)
-            }
-        }
-    }
-
     /// Pre-scan of a regular file; None selects streaming mode.
     /// The production file-size heuristic skips scan overhead on smaller inputs.
     #[cfg(target_os = "linux")]
@@ -346,16 +296,11 @@ impl Run {
         None
     }
 
-    /// Largest representable request for two contiguous partitions per worker.
-    /// The running team is limited by available CPUs and independent proof jobs.
+    /// Largest supported worker limit. The process CPU set caps actual execution.
     pub const MAX_PROOF_THREADS: usize = usize::MAX / 2;
 
-    /// Check a regular file in one pass and verify independent proofs at
-    /// their original declaration frontiers. Restart from the caller's file
-    /// offset if any proof or diagnostic needs the serial checker.
-    ///
-    /// A positive request limits the team size. Small inputs,
-    /// nonseekable files and detailed reports use the ordinary reader.
+    /// Consume any file or pipe from its current position in one pass.
+    /// A single worker drives the same logical proof lanes inline.
     pub fn check_file_parallel(
         &mut self,
         file: &mut std::fs::File,
@@ -375,73 +320,39 @@ impl Run {
         requested: Option<usize>,
         single_pass: bool,
     ) -> Outcome {
-        let serial = |this: &mut Self, file: &mut std::fs::File, output: &mut _| {
-            if single_pass {
-                this.check(file, output)
-            } else {
-                this.check_file_serial(file, output)
-            }
-        };
+        use std::io::Seek;
         #[cfg(target_family = "wasm")]
-        {
-            if requested.is_some_and(|n| n > 1) {
-                return self.input_error(InputError::Arguments, output);
-            }
-            serial(self, file, output)
+        if requested.is_some_and(|n| n > 1) {
+            return self.input_error(InputError::Arguments, output);
         }
-        #[cfg(not(target_family = "wasm"))]
-        {
-            use std::io::{Seek, SeekFrom};
-            const MIN_PARALLEL_BYTES: u64 = 8 << 20;
-            if requested == Some(1) || self.requested {
-                return serial(self, file, output);
-            }
-            let Ok(metadata) = file.metadata() else {
-                return serial(self, file, output);
-            };
-            if !metadata.is_file() || metadata.len() < MIN_PARALLEL_BYTES {
-                return serial(self, file, output);
-            }
-            // check_file starts regular files at byte zero. The streaming
-            // entry points preserve the caller's current input position.
-            let start = if single_pass {
-                let Ok(position) = file.stream_position() else {
-                    return serial(self, file, output);
-                };
-                position
-            } else {
-                if file.rewind().is_err() {
-                    return self.input_error(InputError::Io, output);
-                }
-                0
-            };
-            if metadata.len().saturating_sub(start) < MIN_PARALLEL_BYTES {
-                return serial(self, file, output);
-            }
-            let available = parallelism::available();
-            let threads = requested.map_or(available, |n| n.min(available));
-            if threads == 1 {
-                return serial(self, file, output);
-            }
-            self.on_check_thread(output, move |this, output| {
-                this.proof_threads = threads;
-                match this.check_here(file, None, output) {
-                    Ok(outcome) => outcome,
-                    Err(Restart) => {
-                        let release = this.release;
-                        *this = Self::new_with_axiom_policy(this.requested, this.axiom_policy);
-                        this.release = release;
-                        if !single_pass {
-                            return this.check_file_here(file, output);
-                        }
-                        if file.seek(SeekFrom::Start(start)).is_err() {
-                            return this.input_error(InputError::Io, output);
-                        }
-                        this.check_streaming(file, output)
-                    }
-                }
-            })
+        let available = parallelism::available();
+        let threads = requested.unwrap_or(available).min(available);
+        let regular = file.metadata().is_ok_and(|m| m.is_file());
+        if regular && !single_pass && file.rewind().is_err() {
+            return self.input_error(InputError::Io, output);
         }
+        // Regular readers and their children run in the same bounded pool,
+        // even across independent Run instances. A blocking pipe must never
+        // occupy the last thread needed to make progress on other inputs.
+        if regular
+            && !self.requested
+            && threads == available
+            && threads > 1
+            && let Some(pool) = parallelism::pool()
+        {
+            self.proof_threads = threads;
+            return pool.install(|| {
+                #[cfg(feature = "cache-stats")]
+                let _flush = crate::cache_stats::Worker;
+                self.check_here(file, None, output)
+            });
+        }
+        let hint = if regular && !single_pass && self.requested {
+            Self::prescan(file)
+        } else {
+            None
+        };
+        self.read(file, output, threads, hint)
     }
 
     fn check_here(
@@ -449,23 +360,40 @@ impl Run {
         reader: &mut impl Read,
         hint: Option<crate::syntax::expressions::Hint>,
         output: &mut impl Write,
-    ) -> Result<Outcome, Restart> {
+    ) -> Outcome {
         let stack_anchor = 0u8;
         if self.phase != Phase::Ready {
-            return Ok(Outcome::InternalError);
+            return Outcome::InternalError;
         }
         if let Some(outcome) = self.bootstrap_error(output) {
-            return Ok(outcome);
+            return outcome;
         }
         if self.requested && !cfg!(feature = "introspection") {
-            return Ok(self.input_error(InputError::Arguments, output));
+            return self.input_error(InputError::Arguments, output);
         }
         self.phase = Phase::Checking;
         let mut decoder = match Decoder::new(&mut self.budget) {
             Ok(decoder) => decoder,
-            Err(error) => return Ok(self.emit(error.failure_report(), None, None, output)),
+            Err(error) => return self.emit(error.failure_report(), None, None, output),
         };
         decoder.set_stack_base(&stack_anchor);
+        // One physical thread executes the same reservations, domains and
+        // retries inline. Detailed attribution and renumbering require the
+        // ordinary declaration owner. Portable targets lack a mapped prefix.
+        let schedule = (cfg!(any(
+            target_os = "linux",
+            all(windows, target_pointer_width = "64")
+        )) && !self.requested
+            && hint.is_none())
+        .then_some(self.proof_threads);
+        if schedule.is_some() && decoder.reserve_source(&mut self.budget).is_none() {
+            return self.emit(
+                crate::resource::ResourceError::Storage.failure_report(),
+                None,
+                None,
+                output,
+            );
+        }
         if let Some(hint) = hint {
             // A refused reservation leaves the decoder streaming; release
             // needs the opt-in and a disk-backed temporary directory
@@ -477,13 +405,17 @@ impl Run {
             &mut decoder,
             &mut self.budget,
             self.axiom_policy,
-            self.proof_threads,
+            schedule,
         );
-        if self.proof_threads > 1 && !matches!(&result,Ok(c) if c.rejection().is_none()) {
-            return Err(Restart);
-        }
         if decoder.contradicted() {
-            return Err(Restart);
+            // The optional serial pre-scan disagreed with the bytes read.
+            // A contradictory backing store cannot establish any verdict.
+            return self.emit(
+                crate::resource::ResourceError::Invariant.failure_report(),
+                None,
+                None,
+                output,
+            );
         }
         // A failed writeback could have let a released proof row read back
         // stale: publish an internal failure, never the result.
@@ -491,7 +423,7 @@ impl Run {
         let intact = decoder.backing_intact();
         drop(decoder); // remaining completion owns only report bytes and flat retirement
         if !intact {
-            return Ok(self.emit(
+            return self.emit(
                 FailureReport {
                     outcome: FailureOutcome::InternalError,
                     code: "internal.invariant",
@@ -499,14 +431,14 @@ impl Run {
                 None,
                 None,
                 output,
-            ));
+            );
         }
-        Ok(match result {
+        match result {
             Ok(complete) => {
                 self.phase = Phase::Finished;
                 let detail = self.detail();
                 let Ok(storage) = &mut self.buffers else {
-                    return Ok(Outcome::InternalError);
+                    return Outcome::InternalError;
                 };
                 match storage.publish_acceptance(
                     complete,
@@ -538,7 +470,7 @@ impl Run {
                     && matches!(failure.code, "input.framing" | "input.field");
                 outcome
             }
-        })
+        }
     }
     /// CLI unwind boundary only. A begun report attempt can never be retried.
     pub fn report_panic(&mut self, output: &mut impl Write) -> Outcome {
@@ -555,4 +487,97 @@ impl Run {
             output,
         )
     }
+}
+
+#[cfg(test)]
+std::thread_local! {
+    pub(crate) static PAUSE_FIRST: std::cell::Cell<Option<std::sync::mpsc::Receiver<()>>> = const { std::cell::Cell::new(None) };
+    pub(crate) static LATER_DONE: std::cell::Cell<Option<std::sync::mpsc::Sender<()>>> = const { std::cell::Cell::new(None) };
+    pub(crate) static LAST_VERIFIED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+#[test]
+fn proofs_advance_on_an_open_stream_and_late_failure_blocks_publication() {
+    use serde_json::json;
+    use std::cell::Cell;
+    use std::io::{self, Read, Write};
+    // No file, seek, size, clock, polling, or EOF until the producer
+    // observes progress after two separate stretches of additional input.
+    struct Input<'a> {
+        rows: &'a [u8],
+        eof: &'a Cell<bool>,
+        progress: Vec<usize>,
+    }
+    impl Read for Input<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let verified = LAST_VERIFIED.get();
+            if verified > self.progress.last().copied().unwrap_or(0) {
+                self.progress.push(verified);
+            }
+            if self.rows.is_empty() {
+                assert!(self.progress.len() >= 2, "{:?}", self.progress);
+                self.eof.set(true);
+            }
+            self.rows.read(buf)
+        }
+    }
+    struct Output<'a>(&'a Cell<bool>, Vec<u8>, bool);
+    impl Write for Output<'_> {
+        fn write(&mut self, v: &[u8]) -> io::Result<usize> {
+            self.2 |= !self.0.get();
+            self.1.write(v)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    std::thread::Builder::new().stack_size(crate::check::environment::kernel::CHECK_STACK).spawn(||{
+        let mut data=Vec::new();
+        let mut emit=|row| writeln!(&mut data,"{row}").unwrap();
+        emit(json!({"meta":{"exporter":{"name":"test","version":"1"},"format":{"version":"3.1.0"},"lean":{"version":"test","githash":"0".repeat(40)}}}));
+        emit(json!({"ie":0,"sort":0}));
+        emit(json!({"in":1,"str":{"pre":0,"str":"P"}}));
+        emit(json!({"axiom":{"isUnsafe":false,"levelParams":[],"name":1,"type":0}}));
+        emit(json!({"in":2,"str":{"pre":0,"str":"p"}}));
+        emit(json!({"ie":1,"const":{"name":1,"us":[]}}));
+        emit(json!({"axiom":{"isUnsafe":false,"levelParams":[],"name":2,"type":1}}));
+        for id in 3..=4098 {
+            emit(json!({"in":id,"str":{"pre":0,"str":format!("proof{id}")}}));
+            emit(json!({"ie":id-1,"const":{"name":id-1,"us":[]}}));
+            emit(json!({"thm":{"all":[id],"levelParams":[],"name":id,"type":1,"value":id-1}}));
+        }
+        for tail in [b"".as_slice(),b"{malformed}\n",
+          b"{\"in\":4099,\"str\":{\"pre\":0,\"str\":\"bad\"}}\n{\"thm\":{\"all\":[4099],\"levelParams\":[],\"name\":4099,\"type\":1,\"value\":0}}\n"] {
+            let mut rows=data.clone();
+            rows.extend_from_slice(tail);
+            // The first worker cannot start its job until another worker has
+            // checked the 128th. The writer has to keep publishing throughout.
+            let (tx, rx) = std::sync::mpsc::channel();
+            PAUSE_FIRST.set(Some(rx));
+            LATER_DONE.set(Some(tx));
+            LAST_VERIFIED.set(0);
+            let eof=Cell::new(false);
+            let mut input=Input{rows:&rows,eof:&eof,progress:vec![]};
+            let mut output=Output(&eof,Vec::new(),false);
+            let mut run=Run::new(false);
+            run.proof_threads=4;
+            let result=run.check_here(&mut input,None,&mut output);
+            assert!(LATER_DONE.take().is_none());
+            assert!(input.progress.len()>=2,"{:?}",input.progress);
+            let report:serde_json::Value=serde_json::from_slice(&output.1).unwrap();
+            if tail.starts_with(b"{malformed") {
+                assert_eq!(result,Outcome::InputError);
+                assert_eq!(report["outcome"],"input_error");
+            }else if tail.is_empty() {
+                assert_eq!(result, Outcome::Accept);
+                assert!(!output.2,"accepted before EOF");
+                assert_eq!(LAST_VERIFIED.get(),4096);
+                assert!(!output.1.is_empty());
+            } else {
+                assert!(matches!(result, Outcome::Reject | Outcome::Decline), "{result:?} {report}");
+                assert!(!output.1.is_empty());
+            }
+        }
+    }).unwrap().join().unwrap();
 }

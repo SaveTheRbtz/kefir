@@ -16,8 +16,7 @@ fn fixture_file(name: &str) -> File {
     file
 }
 
-// Every theorem has a different original proof. The long names exercise the
-// file-size threshold independently of the number of pending proof jobs.
+// Every theorem has a different proof. Padding changes the read boundaries.
 fn theorem_chain(forward_reference: bool, padding: usize) -> Vec<u8> {
     chain_from(3, forward_reference, padding)
 }
@@ -78,14 +77,14 @@ fn parallel_proofs_respect_source_order_and_input_offset() {
         assert_eq!(parallel_size, padding == 4096);
         let mut output = Vec::new();
         let serial = Run::new(false).check(&mut Cursor::new(&data), &mut output);
-        let mut expected: Value = serde_json::from_slice(&output).unwrap();
+        let expected: Value = serde_json::from_slice(&output).unwrap();
         assert_eq!(serial == Outcome::Accept, !forward_reference);
         assert!(matches!(
             serial,
             Outcome::Accept | Outcome::Reject | Outcome::Decline
         ));
         file.set_len(0).unwrap();
-        // A small export at a large file offset still takes the ordinary path.
+        // A large offset cannot change the logical layout of the export.
         let base = if parallel_size { 0 } else { 8 << 20 };
         file.seek(SeekFrom::Start(base)).unwrap();
         file.write_all(prefix).unwrap();
@@ -98,15 +97,8 @@ fn parallel_proofs_respect_source_order_and_input_offset() {
                 Run::new(false).check_file_parallel(&mut file, &mut output, workers),
                 serial
             );
-            let mut actual: Value = serde_json::from_slice(&output).unwrap();
-            if parallel_size && !forward_reference {
-                // A successful parallel run accounts for its own scratch and
-                // work. A serial replay must reproduce the complete ledger.
-                for key in ["work_charged", "peak_live_capacity_bytes"] {
-                    actual["accounting"].as_object_mut().unwrap().remove(key);
-                    expected["accounting"].as_object_mut().unwrap().remove(key);
-                }
-            }
+            let actual: Value = serde_json::from_slice(&output).unwrap();
+            // Include the complete logical ledger for positive and negative inputs.
             assert_eq!(actual, expected);
         }
     }
@@ -321,6 +313,20 @@ fn a_cached_definition_cannot_certify_a_theorem_with_the_same_roots() {
         let last = json!({"thm":{"all":[6],"levelParams":[],"name":6,"type":ty,"value":value}});
         writeln!(file, "{last}").unwrap();
         file.rewind().unwrap();
+        #[cfg(feature = "introspection")]
+        {
+            let diagnostic = Command::new(env!("CARGO_BIN_EXE_kefir"))
+                .stdin(file.try_clone().unwrap())
+                .env("IN", "/dev/stdin")
+                .args(["--single-pass", "--declarations", "--cache-stats"])
+                .output()
+                .unwrap();
+            let stats: Value = serde_json::from_slice(&diagnostic.stderr).unwrap();
+            assert_eq!(stats["caches"]["committed_producers"]["hits"], hits);
+            let report: Value = serde_json::from_slice(&diagnostic.stdout).unwrap();
+            assert_eq!(report["outcome"], outcome);
+            file.rewind().unwrap();
+        }
         let result = Command::new(env!("CARGO_BIN_EXE_kefir"))
             .stdin(file)
             .env("IN", "/dev/stdin")
@@ -330,7 +336,23 @@ fn a_cached_definition_cannot_certify_a_theorem_with_the_same_roots() {
         let report: Value = serde_json::from_slice(&result.stdout).unwrap();
         assert_eq!(report["outcome"], outcome, "{report}");
         let stats: Value = serde_json::from_slice(&result.stderr).unwrap();
-        assert_eq!(stats["caches"]["committed_producers"]["hits"], hits);
+        let source_hits = stats["caches"]["original_proof_frontiers"]["hits"]
+            .as_u64()
+            .unwrap();
+        let lookup_hits = stats["caches"]["committed_producers"]["hits"]
+            .as_u64()
+            .unwrap();
+        // Both definitions reuse rows that were already visible to the
+        // first theorem. Only the matching theorem has that earliest owner.
+        if cfg!(any(
+            target_os = "linux",
+            all(windows, target_pointer_width = "64")
+        )) {
+            assert_eq!(source_hits, u64::from(ty == 1));
+            assert_eq!(lookup_hits, 0);
+        } else {
+            assert_eq!(lookup_hits, hits);
+        }
     }
 }
 
@@ -483,4 +505,93 @@ fn a_later_proof_still_needs_the_universes_of_its_discarded_let() {
             assert_eq!(serial[key], parallel[key]);
         }
     }
+}
+
+#[test]
+fn a_pipe_keeps_the_earliest_failed_proof_and_its_input_position() {
+    use std::os::fd::OwnedFd;
+    let mut input = proposition_and_proof();
+    for i in 3..9 {
+        writeln!(
+            input,
+            "{}",
+            json!({"in":i,"str":{"pre":0,"str":format!("t{i}")}})
+        )
+        .unwrap();
+    }
+    writeln!(input, "{}", json!({"ie":2,"const":{"name":2,"us":[]}})).unwrap();
+    let mut through_first_failure = 0;
+    for i in 3..9 {
+        let proof = if i == 4 || i == 7 { 0 } else { 2 };
+        writeln!(
+            input,
+            "{}",
+            json!({"thm":{"all":[i],"levelParams":[],"name":i,"type":1,"value":proof}})
+        )
+        .unwrap();
+        if i == 4 {
+            through_first_failure = input.len()
+        }
+    }
+    input.extend_from_slice(b"{malformed}\n");
+    let mut first = None;
+    for n in [1, 2, 4, 2, 1] {
+        let (r, mut w) = std::io::pipe().unwrap();
+        w.write_all(&input).unwrap();
+        drop(w);
+        let mut pipe = File::from(OwnedFd::from(r));
+        let mut out = Vec::new();
+        let outcome = Run::new(false).check_file_parallel(&mut pipe, &mut out, n);
+        let doc: Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(outcome, Outcome::Reject, "{doc}");
+        assert_eq!(doc["location"]["declaration"], "4");
+        assert_eq!(doc["checked_declarations"], "3");
+        assert_eq!(
+            doc["accounting"]["input_bytes"],
+            through_first_failure.to_string()
+        );
+        assert_eq!(&out, first.get_or_insert_with(|| out.clone()));
+    }
+}
+
+#[test]
+fn pooled_regular_files_have_independent_verdicts_and_ledgers() {
+    let mut prefix = proposition_and_proof();
+    writeln!(prefix, "{}", json!({"in":3,"str":{"pre":0,"str":"t"}})).unwrap();
+    writeln!(prefix, "{}", json!({"ie":2,"const":{"name":2,"us":[]}})).unwrap();
+    let run = |i: usize, n: usize| {
+        let mut file = fixture_file(&format!("pooled-{i}-{n}"));
+        file.write_all(&prefix).unwrap();
+        let body = if i.is_multiple_of(3) { 0 } else { 2 };
+        writeln!(
+            file,
+            "{}",
+            json!({"thm":{"all":[3],"levelParams":[],"name":3,"type":1,"value":body}})
+        )
+        .unwrap();
+        let mut out = Vec::new();
+        file.rewind().unwrap();
+        let mut run = Run::new(false);
+        let verdict = if n == 1 {
+            run.check_file_parallel(&mut file, &mut out, 1)
+        } else {
+            run.check_file(&mut file, &mut out)
+        };
+        assert_eq!(
+            verdict,
+            if body == 0 {
+                Outcome::Reject
+            } else {
+                Outcome::Accept
+            }
+        );
+        out
+    };
+    let reference: Vec<_> = (0..17).map(|i| run(i, 1)).collect();
+    std::thread::scope(|s| {
+        for (i, expected) in reference.iter().enumerate() {
+            let run = &run;
+            s.spawn(move || assert_eq!(&run(i, 0), expected));
+        }
+    });
 }

@@ -1092,12 +1092,16 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
             }
             ExprKind::Let(_, _, v, body, _) if !src => {
                 let n = self.k.exprs.get(body, self.k.b)?;
-                if !n.has_loose_bvars() {
-                    return self.read::<SRC>(body, 0, li);
-                }
-                let value = self.read::<SRC>(v, env, li)?;
-                let bound = self.push(env, value)?;
-                return self.read::<SRC>(body, bound, li);
+                // This let is already checked. A free outer binding does
+                // not by itself demand the value at index zero. Carry a
+                // pending slot just like beta reduction. Source lets keep
+                // their value and annotation for independent checking.
+                let arg = if n.ignores_innermost_binder() {
+                    0
+                } else {
+                    self.read::<false>(v, env, li)?
+                };
+                return self.open_body(Scope { body, env, li }, n, arg);
             }
             ExprKind::Let(_, ty, v, body, _) => {
                 let ty = self.read::<SRC>(ty, env, li)?;

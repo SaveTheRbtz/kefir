@@ -691,3 +691,25 @@ impl Diagnostics {
 crate::resource::charged::charged! {
     (u32, u32, ReductionPath) => 12,
 }
+
+impl Budget {
+    pub(crate) fn fork_reader(&mut self) -> Option<Self> {
+        let child = self.worker_budget(2)?;
+        self.work_limit -= child.work_limit;
+        self.storage_limit -= child.storage_limit;
+        Some(child)
+    }
+    pub(crate) fn join_reader(&mut self, child: Self) -> Option<()> {
+        self.work_limit = self.work_limit.checked_add(child.work_limit)?;
+        self.storage_limit = self.storage_limit.checked_add(child.storage_limit)?;
+        self.charge_work(child.snapshot.work_charged).ok()?;
+        self.snapshot.peak_live_capacity_bytes = self
+            .snapshot
+            .peak_live_capacity_bytes
+            .checked_add(child.snapshot.peak_live_capacity_bytes)?;
+        if self.snapshot.peak_live_capacity_bytes > self.storage_limit {
+            return None;
+        }
+        Some(())
+    }
+}

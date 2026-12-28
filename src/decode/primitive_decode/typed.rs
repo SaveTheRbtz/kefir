@@ -6,6 +6,7 @@ use std::{fmt, marker::PhantomData};
 mod fast;
 mod integrity;
 mod literal_error;
+pub(super) mod parallel;
 use crate::decode::record_schema::Table;
 use serde::Deserialize;
 use serde_json::value::RawValue;
@@ -1431,6 +1432,7 @@ pub(super) enum DenseLine {
     Binder(DenseBinder),
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct DenseBinder {
     id: u32,
     pi: bool,
@@ -1658,17 +1660,7 @@ impl Decoder {
                 }
             })
             .map_err(resource)?;
-        let count = u64::from(next - start);
-        if count != 0 {
-            let bytes = (longest - 1) as u64 * SCRATCH_FACTOR;
-            b.reserve(bytes).map_err(resource)?;
-            b.release(bytes).map_err(resource)?;
-            self.metadata_seen = false;
-            scratch.universes.clear();
-            self.expression_ids
-                .insert_dense_run(start, next)
-                .map_err(|_| resource(ResourceError::Invariant))?;
-        }
+        let count = self.commit_dense_run(start, next, longest, scratch, b)?;
         let refused = if let Some(binder) = blocked {
             self.binder_candidate(binder)
         } else {
@@ -1681,6 +1673,28 @@ impl Decoder {
             count,
             refused,
         })
+    }
+
+    fn commit_dense_run(
+        &mut self,
+        start: u32,
+        next: u32,
+        longest: usize,
+        scratch: &mut Scratch,
+        b: &mut Budget,
+    ) -> Result<u64, Failure> {
+        let count = u64::from(next - start);
+        if count != 0 {
+            let bytes = (longest - 1) as u64 * SCRATCH_FACTOR;
+            b.reserve(bytes).map_err(resource)?;
+            b.release(bytes).map_err(resource)?;
+            self.metadata_seen = false;
+            scratch.universes.clear();
+            self.expression_ids
+                .insert_dense_run(start, next)
+                .map_err(|_| resource(ResourceError::Invariant))?;
+        }
+        Ok(count)
     }
 
     /// dense_app proved both references exist and that this ID is fresh.

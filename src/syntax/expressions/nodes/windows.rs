@@ -4,7 +4,7 @@ use super::StoredExpression;
 use crate::resource::ResourceError;
 use std::ptr::NonNull;
 use windows_sys::Win32::System::Memory::{
-    MEM_COMMIT, MEM_DECOMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree,
+    MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree,
 };
 
 const ROW: usize = std::mem::size_of::<StoredExpression>();
@@ -23,30 +23,25 @@ impl Region {
         let bytes = capacity.checked_mul(ROW)?;
         // SAFETY: Windows chooses a fresh range and owns its page alignment.
         let ptr = unsafe { VirtualAlloc(std::ptr::null(), bytes, MEM_RESERVE, PAGE_READWRITE) };
-        let mut region = Self {
+        let region = Self {
             base: NonNull::new(ptr.cast())?,
             rows: capacity,
         };
-        region.resize(0, rows).ok()?;
+        if rows > 0 {
+            region.extend(0, rows).ok()?;
+        }
         Some(region)
     }
 
-    pub(super) fn resize(&mut self, old: usize, rows: usize) -> Result<(), ResourceError> {
-        if rows > self.rows || old > self.rows || rows == 0 || rows == old {
+    pub(super) fn extend(&self, old: usize, rows: usize) -> Result<(), ResourceError> {
+        if rows <= old || rows > self.rows {
             return Err(ResourceError::Storage);
-        }
-        if rows < old {
-            let start = self.base.as_ptr().wrapping_add(rows);
-            // SAFETY: old and rows are chunk boundaries inside this
-            // reservation. No live rows remain in the decommitted suffix.
-            if unsafe { VirtualFree(start.cast(), (old - rows) * ROW, MEM_DECOMMIT) } == 0 {
-                return Err(ResourceError::Allocation);
-            }
-            return Ok(());
         }
         let start = self.base.as_ptr().wrapping_add(old);
         // SAFETY: this nonempty suffix fits wholly in our reservation.
-        // Committing it neither moves nor invalidates the existing prefix.
+        // A small producer can grow within a partially occupied page.
+        // MEM_COMMIT preserves any page already committed, including the
+        // prefix of such a page, and never moves the reservation.
         let ptr =
             unsafe { VirtualAlloc(start.cast(), (rows - old) * ROW, MEM_COMMIT, PAGE_READWRITE) };
         if ptr.is_null() {

@@ -229,7 +229,7 @@ impl<'rows> Levels<'rows> {
             frozen_scope: None,
             raw_imax_rebuild: false,
             profile: crate::check::rules::RuleProfile::LeanExport310,
-            nodes: crate::syntax::column::Column::Prefix(&[]),
+            nodes: Default::default(),
             graph: None,
         }
     }
@@ -250,14 +250,6 @@ impl<'rows> Levels<'rows> {
         }
         Ok(())
     }
-    pub(crate) fn restore_original_scope(&mut self, scope: &OriginalUniverseScope) {
-        self.frozen_scope = None;
-        self.decoded_params = scope.decoded_params;
-        self.decoded_param_count = scope.count;
-        self.raw_imax_rebuild = scope.raw;
-        self.profile = scope.profile;
-    }
-
     /// Optional read-only inspection; unlike semantic accessors this is uncharged.
     #[cfg(feature = "introspection")]
     pub(crate) fn diagnostic_kind(&self, id: LevelId) -> Result<LevelKind, ResourceError> {
@@ -271,8 +263,8 @@ impl<'rows> Levels<'rows> {
 
     pub(crate) fn new(budget: &mut Budget) -> Result<Self, ResourceError> {
         budget.charge_work(1)?;
-        let mut nodes = Vec::new();
-        budget.grow_vec(&mut nodes, 1)?;
+        let mut nodes = crate::syntax::column::Column::default();
+        nodes.grow(budget, 1)?;
         nodes.push(Level {
             kind: LevelKind::Zero,
             hash: mix(0, 0, 0),
@@ -285,7 +277,7 @@ impl<'rows> Levels<'rows> {
             frozen_scope: None,
             raw_imax_rebuild: false,
             profile: crate::check::rules::RuleProfile::LeanExport310,
-            nodes: crate::syntax::column::Column::Owned(nodes),
+            nodes,
             graph: None,
         })
     }
@@ -397,16 +389,23 @@ impl<'rows> Levels<'rows> {
         b: &mut Budget,
     ) -> Result<(), ResourceError> {
         use crate::syntax::compact::Marks;
-        let base = if self.graph.is_some() { GENERATED } else { 0 };
         let end = self.len();
-        if start < base {
-            return Err(ResourceError::Invariant);
-        }
-        let rows = match self.graph.as_mut() {
-            Some(v) => v,
-            None => self.nodes.owned()?,
-        };
+        let base = start;
         Marks::with_suffix(start, end, b, |marks, b| {
+            let rows = match self.graph.as_mut() {
+                Some(v) => v
+                    .get_mut(
+                        start
+                            .checked_sub(GENERATED)
+                            .ok_or(ResourceError::Invariant)?..,
+                    )
+                    .ok_or(ResourceError::Invariant)?,
+                None => self
+                    .nodes
+                    .range_mut(start)
+                    .ok_or(ResourceError::Invariant)?,
+            };
+
             roots(&mut |slot| {
                 marks.mark(slot);
                 slot
@@ -422,7 +421,7 @@ impl<'rows> Levels<'rows> {
                 }
                 Ok(())
             })?;
-            marks.slide(rows, base, |node| {
+            let live = marks.slide_suffix(rows, |node| {
                 // The base is reachable through the ordinary child edges.
                 node.base.0 = marks.forward(node.base.0);
                 match &mut node.kind {
@@ -434,6 +433,10 @@ impl<'rows> Levels<'rows> {
                     }
                 }
             });
+            match self.graph.as_mut() {
+                Some(v) => v.truncate(start - GENERATED + live),
+                None => self.nodes.truncate(start + live),
+            }
             roots(&mut |slot| marks.forward(slot))
         })
     }
@@ -494,7 +497,11 @@ impl<'rows> Levels<'rows> {
         if end == 0 || end > self.nodes.len() {
             return Err(ResourceError::Invariant);
         }
-        self.nodes.owned()?.truncate(end);
+        let rows = self.nodes.owned()?;
+        if rows.range_mut(end).is_none() {
+            return Err(ResourceError::Invariant);
+        }
+        rows.truncate(end);
         Ok(())
     }
 
@@ -605,19 +612,29 @@ impl<'rows> Levels<'rows> {
         }
         let next = self.len();
         let slot = u32::try_from(next).map_err(|_| ResourceError::Storage)?;
-        let rows = match self.graph.as_mut() {
-            Some(v) => v,
-            None => self.nodes.owned()?,
-        };
-        let required = rows.len().checked_add(1).ok_or(ResourceError::Counter)?;
+        let required = self
+            .graph
+            .as_ref()
+            .map_or(self.nodes.len(), Vec::len)
+            .checked_add(1)
+            .ok_or(ResourceError::Counter)?;
         check_level_count(required, crate::resource::profile::MANAGED_LIVE_BYTES)?;
-        budget.grow_vec(rows, required)?;
-        rows.push(Level {
+        let entry = Level {
             kind,
             hash,
             summary: (depth << DEPTH_SHIFT) | flags,
             base: base.unwrap_or(LevelId(slot)),
-        });
+        };
+        match self.graph.as_mut() {
+            Some(v) => {
+                budget.grow_vec(v, required)?;
+                v.push(entry);
+            }
+            None => {
+                self.nodes.grow(budget, required)?;
+                self.nodes.push(entry);
+            }
+        }
         Ok(LevelId(slot))
     }
 }
@@ -634,6 +651,62 @@ crate::resource::charged::charged! {
     LevelId => 4,
     NameId => 4,
     Level => 24,
+}
+
+impl Levels<'static> {
+    /// The registry of unique decoded parameters and the imax marker are
+    /// declaration-local. A later publication can already contain a second
+    /// occurrence of an earlier parameter or the first marked imax.
+    pub(crate) fn repair_prefix(
+        &self,
+        end: usize,
+        scope: &OriginalUniverseScope,
+        b: &mut Budget,
+    ) -> Result<Self, ResourceError> {
+        if self.graph.is_some()
+            || self.frozen_scope.is_some()
+            || end == 0
+            || scope.profile != self.profile
+            || scope.count > DECODED_PARAM_CAPACITY
+        {
+            return Err(ResourceError::Invariant);
+        }
+        b.charge_work(1 + scope.count as u64)?;
+        if scope.decoded_params[..scope.count]
+            .iter()
+            .any(|(_, id)| id.slot() as usize >= end)
+        {
+            return Err(ResourceError::Invariant);
+        }
+        Ok(Self {
+            decoded_params: scope.decoded_params,
+            decoded_param_count: scope.count,
+            frozen_scope: None,
+            raw_imax_rebuild: scope.raw,
+            profile: scope.profile,
+            nodes: self.nodes.repair_prefix(end, b)?,
+            graph: None,
+        })
+    }
+
+    pub(crate) fn retire_repair(mut self, b: &mut Budget) -> Result<(), ResourceError> {
+        self.end_graph(b).and(self.nodes.retire_repair(b))
+    }
+
+    pub(crate) fn freeze(&mut self, b: &mut crate::resource::Budget) -> Option<Self> {
+        if self.graph.is_some() || self.frozen_scope.is_some() {
+            return None;
+        }
+        Some(Self {
+            nodes: self.nodes.freeze(b)?,
+            decoded_params: self.decoded_params,
+            decoded_param_count: self.decoded_param_count,
+            frozen_scope: None,
+            raw_imax_rebuild: self.raw_imax_rebuild,
+            profile: self.profile,
+            graph: None,
+        })
+    }
 }
 
 #[cfg(test)]

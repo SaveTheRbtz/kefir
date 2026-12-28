@@ -2,24 +2,33 @@ use kefir::{Outcome, Run};
 use serde_json::{Value, json};
 use std::io::Write;
 
-// Reuse the legacy fixture without changing its 3.1 coverage. Its first
-// two blocks (Switch and Port/Deck) are nonrecursive data in Sort 1.
+// The fixtures predate the 3.2 permission fields. Each of these
+// nonrecursive families permits large elimination.
+fn upgrade(line: &str, permissions: impl Fn(u64) -> (bool, bool)) -> Value {
+    let mut row: Value = serde_json::from_str(line).unwrap();
+    if row.get("meta").is_some() {
+        row["meta"]["format"]["version"] = json!("3.2.0");
+    }
+    if let Some(group) = row.get_mut("inductive") {
+        for family in group["types"].as_array_mut().unwrap() {
+            let fields = family.as_object_mut().unwrap();
+            assert_eq!(fields.remove("isReflexive"), Some(json!(false)));
+            let (k, record) = permissions(fields["name"].as_u64().unwrap());
+            fields.insert("isImpredicative".to_owned(), json!(false));
+            fields.insert("isK".to_owned(), json!(k));
+            fields.insert("hasProjections".to_owned(), json!(record));
+            fields.insert("hasEta".to_owned(), json!(record));
+            fields.insert("hasLargeElim".to_owned(), json!(true));
+        }
+    }
+    row
+}
+
 fn blocks(mut count: usize) -> Vec<Value> {
     let mut rows = Vec::new();
     for line in include_str!("recursor_fields.ndjson").lines() {
-        let mut row: Value = serde_json::from_str(line).unwrap();
-        if row.get("meta").is_some() {
-            row["meta"]["format"]["version"] = json!("3.2.0");
-        }
-        if let Some(group) = row.get_mut("inductive") {
-            for family in group["types"].as_array_mut().unwrap() {
-                let fields = family.as_object_mut().unwrap();
-                assert_eq!(fields.remove("isReflexive"), Some(json!(false)));
-                for flag in ["isImpredicative", "isK", "hasProjections", "hasEta"] {
-                    fields.insert(flag.to_owned(), json!(false));
-                }
-                fields.insert("hasLargeElim".to_owned(), json!(true));
-            }
+        let row = upgrade(line, |_| (false, false));
+        if row.get("inductive").is_some() {
             count -= 1;
         }
         rows.push(row);
@@ -34,7 +43,7 @@ fn last(rows: &mut [Value]) -> &mut Value {
     &mut rows.last_mut().unwrap()["inductive"]
 }
 
-fn check(rows: &[Value], expected: Outcome) {
+fn check(rows: &[Value], expected: Outcome) -> Value {
     let mut input = Vec::new();
     for row in rows {
         writeln!(input, "{row}").unwrap();
@@ -42,6 +51,7 @@ fn check(rows: &[Value], expected: Outcome) {
     let mut report = Vec::new();
     let outcome = Run::new(false).check(&mut input.as_slice(), &mut report);
     assert_eq!(outcome, expected, "{}", String::from_utf8_lossy(&report));
+    serde_json::from_slice(&report).unwrap()
 }
 
 #[test]
@@ -102,4 +112,20 @@ fn mutual_members_agree_on_elimination() {
     check(&rows, Outcome::Accept);
     last(&mut rows)["types"][1]["hasLargeElim"] = json!(false);
     check(&rows, Outcome::Reject);
+}
+
+#[test]
+fn a_repair_still_checks_for_a_concrete_contradiction() {
+    let rows: Vec<_> = include_str!("binder_value.ndjson")
+        .lines()
+        // Eq and True have K. True and Prod have projections and eta.
+        .map(|line| {
+            upgrade(line, |name| {
+                (matches!(name, 12 | 66), matches!(name, 66 | 79))
+            })
+        })
+        .collect();
+    let report = check(&rows, Outcome::Reject);
+    assert_eq!(report["location"]["declaration"], "27");
+    assert_eq!(report["code"], "checking.failed");
 }

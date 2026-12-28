@@ -1,8 +1,7 @@
 //! Address-space reservation for node storage (Linux).
 //!
-//! Streaming extends one anonymous mapping with mremap. The mapping
-//! can move, so every row access starts from the current base. Renumbered
-//! stores reserve their entire range up front and never move.
+//! Private stores grow with mremap and can move. Published sources and
+//! renumbered stores reserve their entire range up front and never move.
 //!
 //! Without release the mapping is anonymous. With release it is a private
 //! (copy-on-write) mapping of a sparse file that only this process can reach:
@@ -201,19 +200,26 @@ impl Region {
         })
     }
 
-    /// Resize the anonymous streaming array without reserving the whole
-    /// profile up front. No row borrows survive an exclusive store borrow.
-    pub(super) fn resize(&mut self, old: usize, rows: usize) -> Result<(), ResourceError> {
-        if self.file.is_some() || old != self.rows() || rows == 0 {
+    /// Only the concurrent streaming mode needs stable addresses. Keep
+    /// charging occupied chunks as before. Never truncate a partial page.
+    pub(super) fn publication_limit() -> Option<usize> {
+        let limit = crate::resource::profile::MANAGED_LIVE_BYTES / ROW as u64;
+        let rows = usize::try_from(limit.min(1 << 32)).ok()?;
+        std::alloc::Layout::array::<StoredExpression>(rows).ok()?;
+        (rows != 0 && rows.is_multiple_of(super::CHUNK)).then_some(rows)
+    }
+
+    /// Only a private streaming store can extend its anonymous mapping.
+    pub(super) fn extend(&mut self, old: usize, rows: usize) -> Result<(), ResourceError> {
+        if self.file.is_some() || old != self.rows() || rows <= old {
             return Err(ResourceError::Invariant);
         }
         let bytes = std::alloc::Layout::array::<StoredExpression>(rows)
             .map_err(|_| ResourceError::Allocation)?
             .size();
         debug_assert!(bytes.is_multiple_of(self.page));
-        // SAFETY: the old range is our entire anonymous mapping. Resizing
-        // is by whole chunks, hence whole pages. MAYMOVE lets the kernel
-        // choose a new address. On failure the old range remains valid.
+        // SAFETY: this is the entire private mapping. No row borrows survive
+        // an exclusive borrow. MAYMOVE can relocate it, leaving it intact on error.
         let ptr = unsafe { mremap(self.base.as_ptr().cast(), self.bytes, bytes, MREMAP_MAYMOVE) };
         if ptr as isize == -1 {
             return Err(ResourceError::Allocation);

@@ -2588,3 +2588,46 @@ fn final_probes_respect_outer_limits_and_other_equations() {
         assert_eq!(d.k.depth, 0);
     });
 }
+
+#[test]
+fn only_new_checked_premises_extend_an_attempt() {
+    let mut case = Example::new();
+    let prop = case.push(Sort(LevelId::ZERO));
+    case.run(|d| {
+        d.k.deadline = ARGS_BUDGET;
+        d.k.steps_by(ARGS_BUDGET - 64).unwrap();
+        let t = d.eval(prop, 0, NONE).unwrap();
+        let ty = d.known(t).unwrap();
+        assert_eq!(d.k.deadline, ARGS_BUDGET);
+        assert_eq!(d.infer(t).unwrap(), ty);
+        let earned = d.k.deadline;
+        assert_eq!(earned, d.k.steps * 2);
+        d.k.step().unwrap();
+        assert_eq!(d.infer(t).unwrap(), ty);
+        assert_eq!(d.k.deadline, earned);
+        assert!(matches!(d.k.steps_by(earned), Err(KErr::StepLimit)));
+    });
+}
+
+#[test]
+fn a_typed_let_can_read_a_previous_binder_without_forcing_its_value() {
+    let mut case = Example::new();
+    let name = NameId::ANONYMOUS;
+    let prop = case.push(Sort(LevelId::ZERO));
+    let last = case.push(Bound(0));
+    let previous = case.push(Bound(1));
+    let skip = case.push(Let(name, prop, prop, previous, false));
+    let take = case.push(Let(name, prop, last, last, false));
+    case.run(|d| {
+        let ty = d.eval(prop, 0, NONE).unwrap();
+        let x = d.fresh(ty).unwrap();
+        let env = d.push(0, x).unwrap();
+        let before = d.h.envs.len();
+        assert_eq!(d.eval(skip, env, 0).unwrap(), x);
+        assert_eq!(d.eval(take, env, 0).unwrap(), x);
+        assert_eq!(d.h.envs.len(), before);
+        // The original ill-typed value still has to check against Prop.
+        let raw = d.eval(skip, env, NONE).unwrap();
+        assert!(matches!(d.infer(raw), Err(KErr::Unsupported)));
+    });
+}

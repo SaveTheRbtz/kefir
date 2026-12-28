@@ -22,36 +22,6 @@ pub(super) use native::{Nodes, grow, has_room};
 #[cfg(not(any(target_os = "linux", all(windows, target_pointer_width = "64"))))]
 pub(super) use chunked::{Nodes, grow, has_room};
 
-/// Reverse proof repair no longer needs the suffix. Keep the partial
-/// chunk and never migrate a region back to the small heap allocation.
-/// Only release a charge after its backing storage has been returned.
-fn trim_capacity(
-    budget: &mut Budget,
-    len: usize,
-    old: usize,
-    shrink: impl FnOnce(usize) -> Result<(), ResourceError>,
-) -> Result<usize, ResourceError> {
-    debug_assert!(len <= old);
-    let keep = len.div_ceil(CHUNK).max(1);
-    if old / CHUNK <= keep {
-        return Ok(old);
-    }
-    let rows = keep * CHUNK;
-    let row = crate::resource::charged::bytes::<StoredExpression>() as u64;
-    let bytes = ((old - rows) as u64)
-        .checked_mul(row)
-        .ok_or(ResourceError::Counter)?;
-    // The callback changes the physical limit. Check both ledgers before
-    // allowing it to run, so an error never leaves the logical limit stale.
-    if bytes > budget.snapshot().live_capacity_bytes {
-        return Err(ResourceError::Invariant);
-    }
-    budget.charge_work(((old - rows) / CHUNK) as u64)?;
-    shrink(rows)?;
-    budget.release(bytes)?;
-    Ok(rows)
-}
-
 /// Charge the possible copy up to and including the move into the first
 /// chunk. Thereafter only the additional chunks need space and work.
 /// A failed allocation leaves the previous capacity and its charge intact.
@@ -142,16 +112,6 @@ mod chunked {
             chunk.truncate(self.len & MASK);
             chunk.push(node);
             self.len += 1;
-        }
-        pub(in crate::syntax::expressions) fn trim(
-            &mut self,
-            b: &mut Budget,
-        ) -> Result<(), ResourceError> {
-            self.logical = super::trim_capacity(b, self.len, self.logical, |rows| {
-                self.chunks.truncate(rows / CHUNK);
-                Ok(())
-            })?;
-            Ok(())
         }
         pub(in crate::syntax::expressions) fn truncate(&mut self, len: usize) {
             self.len = self.len.min(len);
@@ -256,61 +216,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn trim_failure_keeps_the_original_charge() {
-        let mut b = Budget::new();
-        let original = 3 * CHUNK as u64 * 16;
-        b.reserve(original).unwrap();
-        let result = trim_capacity(&mut b, CHUNK + 1, 3 * CHUNK, |rows| {
-            assert_eq!(rows, 2 * CHUNK);
-            Err(ResourceError::Allocation)
-        });
-        assert_eq!(result, Err(ResourceError::Allocation));
-        assert_eq!(b.snapshot().live_capacity_bytes, original);
-    }
-
-    #[test]
-    fn check_both_charges_before_releasing_chunks() {
-        let mut budget = Budget::new();
-        let bytes = 2 * CHUNK as u64 * 16;
-        assert_eq!(
-            trim_capacity(&mut budget, CHUNK, 2 * CHUNK, |_| unreachable!()),
-            Err(ResourceError::Invariant)
-        );
-        budget.reserve(bytes).unwrap();
-        budget.charge_work(budget.remaining_work()).unwrap();
-        assert_eq!(
-            trim_capacity(&mut budget, CHUNK, 2 * CHUNK, |_| unreachable!()),
-            Err(ResourceError::Work)
-        );
-        assert_eq!(budget.snapshot().live_capacity_bytes, bytes);
-    }
-
-    #[test]
-    fn keep_the_first_chunk_and_small_allocations() {
-        let mut budget = Budget::new();
-        let chunk_bytes = CHUNK as u64 * 16;
-        budget.reserve(3 * chunk_bytes).unwrap();
-        for old in [0, 8, CHUNK] {
-            assert_eq!(
-                trim_capacity(&mut budget, 0, old, |_| unreachable!()).unwrap(),
-                old
-            );
-        }
-        assert_eq!(
-            trim_capacity(&mut budget, 0, 3 * CHUNK, |rows| {
-                assert_eq!(rows, CHUNK);
-                Ok(())
-            })
-            .unwrap(),
-            CHUNK
-        );
-        let account = budget.snapshot();
-        assert_eq!(account.work_charged, 2);
-        assert_eq!(account.peak_live_capacity_bytes, 3 * chunk_bytes);
-        assert_eq!(account.live_capacity_bytes, chunk_bytes);
-    }
-
     // Exercise both physical backends on the same host. Include a bulk
     // reservation, an actual boundary crossing, rollback and reuse.
     macro_rules! exercise {
@@ -342,22 +247,13 @@ mod tests {
             nodes.push(row(99));
             nodes.push(row(100));
             assert_eq!(nodes[CHUNK - 1].header, 99);
-            nodes.trim(&mut budget).unwrap();
-            assert_eq!(nodes.limit(), 2 * CHUNK);
-            assert_eq!(budget.snapshot().live_capacity_bytes, 2 * CHUNK as u64 * 16);
             for header in [101, 102, 100] {
                 nodes.truncate(CHUNK);
-                nodes.trim(&mut budget).unwrap();
-                nodes.trim(&mut budget).unwrap();
-                assert_eq!(nodes.limit(), CHUNK);
-                assert!(!$storage::has_room(&nodes, CHUNK + 1));
-                assert_eq!(budget.snapshot().live_capacity_bytes, CHUNK as u64 * 16);
-                $storage::grow(&mut budget, &mut nodes, CHUNK + 1).unwrap();
                 nodes.push(row(header));
                 assert_eq!(nodes[0].header, 23);
                 assert_eq!(nodes[CHUNK - 1].header, 99);
                 assert_eq!(nodes[CHUNK].header, header);
-                assert_eq!(budget.snapshot().live_capacity_bytes, 2 * CHUNK as u64 * 16);
+                assert_eq!(budget.snapshot().live_capacity_bytes, 3 * CHUNK as u64 * 16);
             }
             assert_eq!(nodes[CHUNK].header, 100);
         }};
@@ -368,5 +264,27 @@ mod tests {
         exercise!(chunked);
         #[cfg(any(target_os = "linux", all(windows, target_pointer_width = "64")))]
         exercise!(native);
+    }
+}
+#[cfg(not(any(target_os = "linux", all(windows, target_pointer_width = "64"))))]
+impl Nodes {
+    pub(in crate::syntax::expressions) fn repair_prefix(
+        &self,
+        _: usize,
+        _: &mut Budget,
+    ) -> Result<Self, ResourceError> {
+        Err(ResourceError::Invariant)
+    }
+    pub(in crate::syntax::expressions) fn retire_repair(
+        self,
+        _: &mut Budget,
+    ) -> Result<(), ResourceError> {
+        Err(ResourceError::Invariant)
+    }
+    pub(in crate::syntax::expressions) fn reserve_source(&mut self, _: &mut Budget) -> Option<()> {
+        None
+    }
+    pub(in crate::syntax::expressions) fn freeze(&mut self, _: &mut Budget) -> Option<Self> {
+        None
     }
 }

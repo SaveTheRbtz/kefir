@@ -1928,12 +1928,12 @@ pub(super) fn frozen_declaration(
     retention: &mut Retention,
     lane: &mut Lane,
     formation_proven: bool,
-) -> Result<bool, super::normalization::HeadError> {
+) -> Result<Attempt, super::normalization::HeadError> {
     let request = scoped.request();
     // Only original roots screened by Ordinary::check can become jobs.
     // Another declaration seeing a raw imax does not change their scope.
     if !eligible(request, scope) || !matches!(request.kind, Kind::Theorem | Kind::Definition) {
-        return Ok(false);
+        return Ok(Attempt::Miss);
     }
     environment.check_scope(scope.before, None, scope.expression_end, scope.level_end)?;
     let (ok, _) = attempt(
@@ -1951,7 +1951,7 @@ pub(super) fn frozen_declaration(
             scoped,
         },
     )?;
-    Ok(ok == Attempt::Checked)
+    Ok(ok)
 }
 
 #[derive(Clone, Copy)]
@@ -2007,7 +2007,7 @@ fn attempt(
         graph = Some(snapshot);
     }
 
-    // A reverse repair already attempted these exact roots on a worker.
+    // A private repair already attempted these exact roots on a worker.
     // A private quotient retry cannot retain a graph.
     let use_dag = retain
         && !matches!(trial, Trial::Serial { repair: true, .. })
@@ -2038,34 +2038,24 @@ fn attempt(
         if use_dag {
             #[cfg(feature = "cache-stats")]
             let start = (k.steps, std::time::Instant::now());
-            // The serial reader is on the publication path. Give the
-            // graph the same speculation window as an argument probe.
-            // A stopped attempt drops its graph and pays for every step.
-            // Workers have their own independent declaration window.
-            let verified = if matches!(trial, Trial::Serial { .. }) {
-                let saved = k.bounds;
-                k.limit_total(k.steps.saturating_add(ARGS_BUDGET));
-                let result = dag::run(&mut k, scoped, formation_proven);
-                k.restore_bounds(saved);
-                match result {
-                    Err(KErr::Abort) => {
-                        // Copying the theorem can cost more than finishing
-                        // this check. Review progress after the ordinary
-                        // probe's allowance. New checked inferences earn
-                        // another window under the usual doubling rule.
-                        if request.kind == Kind::Theorem
-                            && request.parameters.is_empty()
-                            && witness_probe_fits(k.b)
-                        {
-                            use crate::decode::primitive_decode::ordinary_session::WITNESS_PROBE_WORK;
-                            k.deadline = k.steps.saturating_add(WITNESS_PROBE_WORK).min(MAX_STEPS);
-                        }
-                        false
-                    }
-                    other => other?,
-                }
-            } else {
-                dag::run(&mut k, scoped, formation_proven)?
+            // Give either way of discharging the judgment the same
+            // initial allowance. Only newly checked premises extend it.
+            // Nested argument probes keep their own stricter limits.
+            use crate::decode::primitive_decode::ordinary_session::WITNESS_PROBE_WORK;
+            let saved = k.deadline;
+            k.deadline = k.steps.saturating_add(WITNESS_PROBE_WORK).min(saved);
+            let result = dag::run(&mut k, scoped, formation_proven);
+            let stalled = k.deadline < saved && k.steps > k.deadline;
+            let probe = stalled
+                && request.kind == Kind::Theorem
+                && request.parameters.is_empty()
+                && witness_probe_fits(k.b);
+            if !probe {
+                k.deadline = saved;
+            }
+            let verified = match result {
+                Err(KErr::StepLimit) if stalled && !probe => false,
+                other => other?,
             };
             // A miss falls through to the full ordinary check. Both attempts
             // pay for their work, and use the same publication boundary.

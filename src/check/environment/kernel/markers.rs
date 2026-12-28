@@ -72,7 +72,7 @@ pub(super) fn finish(
     }
 }
 
-// The frozen workers have joined. A retry may spend hours in ordinary
+// A private repair may spend hours in ordinary
 // checking, so identify it before the attempt returns. This annotation
 // is for live diagnostics only. ETW supplies the high-resolution clock.
 pub(in crate::check::environment) fn repair_span(

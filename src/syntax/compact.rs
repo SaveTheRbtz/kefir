@@ -59,13 +59,17 @@ impl Marks {
 
     // For plain vectors, the index of a row is its slot minus the
     // store's base. Forward references before overwriting the old prefix.
-    pub(crate) fn slide<T: Copy>(
-        &self,
-        rows: &mut Vec<T>,
-        base: usize,
-        mut remap: impl FnMut(&mut T),
-    ) {
+    pub(crate) fn slide<T: Copy>(&self, rows: &mut Vec<T>, base: usize, remap: impl FnMut(&mut T)) {
         let first = self.start - base;
+        let live = self.slide_suffix(&mut rows[first..], remap);
+        rows.truncate(first + live)
+    }
+    pub(crate) fn slide_suffix<T: Copy>(
+        &self,
+        rows: &mut [T],
+        mut remap: impl FnMut(&mut T),
+    ) -> usize {
+        let first = 0;
         let mut dst = first;
         for (i, block) in self.blocks.iter().enumerate() {
             let mut bits = block.live;
@@ -78,7 +82,7 @@ impl Marks {
                 dst += 1;
             }
         }
-        rows.truncate(dst);
+        dst
     }
 
     pub(crate) fn with_suffix(

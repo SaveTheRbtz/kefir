@@ -25,6 +25,7 @@ short-graph-hash = []
 large-graph-cache = []
 
 [dependencies]
+rayon-core = "=1.13.0"
 num-bigint = { version = "=0.4.6", default-features = false, features = ["std"] }
 serde = { version = "=1.0.228", features = ["derive"] }
 serde_json = { version = "=1.0.145", features = ["raw_value"] }
