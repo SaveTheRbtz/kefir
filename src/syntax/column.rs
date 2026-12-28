@@ -40,12 +40,11 @@ use windows_sys::Win32::System::Memory::{
 
 impl Space {
     #[cfg(any(target_os = "linux", all(windows, target_pointer_width = "64")))]
-    fn reserve<T>() -> Result<Self, ResourceError> {
+    fn reserve<T>(limit: u64) -> Result<Self, ResourceError> {
         if size_of::<T>() == 0 || align_of::<T>() > 4096 {
             return Err(Invariant);
         }
-        let rows =
-            (crate::resource::profile::MANAGED_LIVE_BYTES / (size_of::<T>() as u64)).min(1 << 32);
+        let rows = (limit / (size_of::<T>() as u64)).min(1 << 32);
         let bytes = usize::try_from(rows)
             .ok()
             .and_then(|r| r.checked_mul(size_of::<T>()))
@@ -380,7 +379,7 @@ impl<T> Column<'_, T> {
         view.len = self.len;
         Some(())
     }
-    fn extend_to(&mut self, n: usize) -> Result<(), ResourceError> {
+    fn extend_to(&mut self, n: usize, _limit: u64) -> Result<(), ResourceError> {
         if std::mem::needs_drop::<T>() {
             return Err(Invariant);
         }
@@ -398,7 +397,7 @@ impl<T> Column<'_, T> {
             }
             #[cfg(any(target_os = "linux", all(windows, target_pointer_width = "64")))]
             {
-                let space = Space::reserve::<T>()?;
+                let space = Space::reserve::<T>(_limit)?;
                 self.ptr = space.base.cast();
                 self.owner = Some(Box::new(Owner {
                     storage: Storage::Mapped(Arc::new(space)),
@@ -496,7 +495,7 @@ impl<T> Column<'_, T> {
                     cut: 0,
                 })
             });
-            if let Err(e) = self.extend_to(n) {
+            if let Err(e) = self.extend_to(n, b.storage_limit()) {
                 if first {
                     self.owner = None;
                 }
@@ -532,7 +531,8 @@ impl<T> Column<'_, T> {
             }
             b.reserve(Self::GROW_OVERHEAD)?;
         }
-        let result = grow(b, cap, &mut |amount| self.extend_to(amount));
+        let limit = b.storage_limit();
+        let result = grow(b, cap, &mut |amount| self.extend_to(amount, limit));
         if first && result.is_err() {
             // extend_to may already have reserved an address range before
             // failing to commit the first page. Release that owner as well.
@@ -666,7 +666,7 @@ mod tests {
         let mut b = Budget::new();
         let mut rows = Column::<u32>::default();
         assert_eq!(rows.allocation(), 0);
-        let spare = crate::resource::profile::MANAGED_LIVE_BYTES - Column::<u32>::GROW_OVERHEAD;
+        let spare = b.remaining_storage() - Column::<u32>::GROW_OVERHEAD;
         b.reserve(spare).unwrap();
         assert_eq!(rows.grow(&mut b, 1), Err(ResourceError::Storage));
         assert_eq!(rows.allocation(), 0);
@@ -684,7 +684,7 @@ mod tests {
         rows.push(7);
         assert_eq!(rows.prefix(1).unwrap().allocation(), 0);
         let live = rows.allocation();
-        let fill = crate::resource::profile::MANAGED_LIVE_BYTES - live;
+        let fill = b.remaining_storage();
         b.reserve(fill).unwrap();
         assert_eq!(rows.grow(&mut b, 1001), Err(ResourceError::Storage));
         b.release(fill).unwrap();

@@ -85,7 +85,7 @@ def record_windows(directory, args):
     options = parser.parse_args(args)
     case = dict(name=options.input.stem, path=options.input.resolve(strict=True),
                 size=options.input.stat().st_size)
-    flags = ["--axiom-policy=allow-all-declared-axioms"]
+    flags = ["--axiom-policy=allow-all-declared-axioms", collect.MEMORY]
     if options.proof_threads is not None:
         flags.append(f"--proof-threads={options.proof_threads}")
     directory.mkdir(parents=True, exist_ok=False)
@@ -101,6 +101,7 @@ def record_windows(directory, args):
             watcher.thread.join()
         counts = collect.count(meter, [target])
     collect.require(counts["instructions"] is not None, "Incomplete capture")
+    collect.require(report["resource_profile"] == arena.ZEN3_PROFILE, "Unexpected resource profile")
     collect.require(report["outcome"] == options.expected, "Unexpected checker verdict")
     info = dict(name=case["name"], target=target, peak=peak, report=report, options=flags,
                 checker_sha256=arena.digest(options.checker), input_sha256=arena.digest(case["path"]),

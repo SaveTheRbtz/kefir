@@ -1,12 +1,16 @@
 //! Generates candidate identities, not an identified execution record.
 // Shared source is intentional: build scripts are a separate Rust crate.
+#[path = "src/identity/build.rs"]
+mod build_identity;
 #[path = "src/identity/mod.rs"]
 mod identity;
 #[path = "src/resource/profile.rs"]
 mod profile;
+#[path = "src/identity/specification.rs"]
+mod specification;
 #[path = "src/resource/wasm_layout.rs"]
 mod wasm_layout;
-use identity::{build as build_identity, resource_profile as resource_identity, specification};
+use identity::resource_profile as resource_identity;
 
 use std::{env, fs, path::PathBuf, process::Command};
 
@@ -44,7 +48,8 @@ fn main() {
     let mut spec = Vec::new();
     let spec_digest = selection.encode(&mut spec).expect("specification manifest");
     let mut resource = Vec::new();
-    let resource_digest = resource_identity::encode(&mut resource).expect("resource manifest");
+    let resource_digest = resource_identity::encode(&mut resource, profile::DEFAULT_MEMORY)
+        .expect("resource manifest");
     let rustc = env::var_os("RUSTC").expect("compiler path");
     let version = Command::new(rustc)
         .arg("-vV")

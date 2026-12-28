@@ -15,10 +15,10 @@ class ProcessTrace(unittest.TestCase):
         self.enterContext(patch.object(collect, "K32", Mock()))
 
     def test_arena_is_verified_and_diagnostic_output_is_separate(self):
-        spec = dict(budget=16, revision="branch", manifest="source")
+        spec = dict(revision="branch", manifest="source")
         with (TemporaryDirectory() as directory, patch("builtins.print"),
               patch.object(collect.arena, "verify_inputs") as verify,
-              patch.object(collect, "room", return_value=64 << 30),
+              patch.object(collect, "room", return_value=104 << 30),
               patch.object(collect, "measure", return_value=dict(
                   jobs=min(collect.arena.available_cpus(), 514), instructions=2)) as run):
             folder = Path(directory)
@@ -30,6 +30,7 @@ class ProcessTrace(unittest.TestCase):
             collect.record(*args)
             collect.record(*args)
             self.assertEqual(run.call_count, 4)
+            self.assertEqual(collect.read(folder / "arena514-0.json")["budget"], 96)
             diagnostic = folder / "diagnostic"
             diagnostic.mkdir()
             collect.record(*args, timeline=diagnostic)
@@ -104,15 +105,12 @@ class ProcessTrace(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "invalid.ndjson"):
                     collect.verify_training(root, matching)
 
-    def test_grh_only_uses_96_gib_and_keeps_a_timeout_on_resume(self):
+    def test_grh_keeps_a_timeout_on_resume(self):
         with (TemporaryDirectory() as folder, patch("builtins.print"),
               patch.object(collect, "room", return_value=104 << 30) as free,
               patch.object(collect, "measure", return_value=dict(status="timeout", limit_s=7200)) as run):
-            spec = dict(budget=16, manifest="source", revision="branch")
+            spec = dict(manifest="source", revision="branch")
             args = Path(folder), "grh", "grh", [dict(size=12)], dict(input="x"), spec, "exe", {"sha256": "y"}
-            with self.assertRaisesRegex(RuntimeError, "grh"):
-                collect.record(*args)
-            spec["budget"] = 96
             free.return_value -= 1
             with self.assertRaisesRegex(RuntimeError, "Insufficient"):
                 collect.record(*args)

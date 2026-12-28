@@ -25,8 +25,8 @@ TRAINING = {
     "invalid_sha256": "f18502a63c3414b3866f4095cd58bbdec1af22e76da4fca9deb473bc714f01c6",
 }
 ALLOCATOR = "mimalloc 3.3.2 (static)"
-PROFILES = {16: arena.STANDARD_PROFILES[27],
-            96: "sha256:b08069a86ef78ce14f3afe2665c8bd5f91b5f9f34fc350e9bf89924e5480bca1"}
+BUDGET_GIB = 96
+MEMORY = f"--memory={BUDGET_GIB * 1024}"
 NATIVE = {
     "ns": "26f0c44e978c3069112027a76ac5bf2a9a157829a504e5b0dc62804152481877",
     "grh": "5ea74b912147c5c93cc2b6d70cc727cf908df2f62ac6a20480a3fa02f6be244e",
@@ -234,8 +234,6 @@ def image(spec, root):
                         (directory.with_name(directory.name + ".tar.gz"), "source_archive_sha256")):
         require(arena.digest(file) == info[field].lower(), str(file))
     require(len(info["profile_sha256"]) == 64, "Missing training profile")
-    profile = (directory / "src/resource/profile.rs").read_text()
-    require(f'MANAGED_LIVE_BYTES: u64 = {spec["budget"] * GIB};' in profile, "Budget")
     info.pop("symbol_dir", None)
     return exe, info
 
@@ -274,7 +272,7 @@ def save_schedule(directory, start, end, cases, targets, counters):
 
 def measure(task, cases, exe, *, service=None, timeline=None):
     published = task == "arena"
-    options = ["--axiom-policy=allow-all-declared-axioms"]
+    options = ["--axiom-policy=allow-all-declared-axioms", MEMORY]
     if published:
         options.append("--reject-malformed-literals")
     watcher = Monitor(GRH_TIMEOUT, service) if task == "grh" else Monitor()
@@ -313,7 +311,7 @@ def measure(task, cases, exe, *, service=None, timeline=None):
     require(len(watcher.usage) == len(cases), "Missing process statistics")
     counters.update(cpu_s=fsum(v["cpu_s"] for v in watcher.usage.values()),
                     read_bytes=sum(v["read_bytes"] for v in watcher.usage.values()))
-    profile = PROFILES[96 if task == "grh" else 16]
+    profile = arena.ZEN3_PROFILE
     require(all(r["resource_profile"] == profile for r in reports), "Unexpected resource profile")
     if published:
         counters["case_usage"] = watcher.usage
@@ -359,12 +357,10 @@ def prepare(exports, group, name, pin):
 
 
 def record(output, group, name, cases, meta, spec, exe, info, timeline=None):
-    budget = 96 if group == "grh" else 16
-    require(spec["budget"] == budget, name)
     blocks = 4 if not timeline and group in ("arena", "ns", "formal", "short-grh") else 1
     for block in range(blocks):
         path = timeline / "run.json" if timeline else output / f"{name}-{block}.json"
-        stamp = dict(task=name, group=group, block=block, budget=budget, revision=spec["revision"],
+        stamp = dict(task=name, group=group, block=block, budget=BUDGET_GIB, revision=spec["revision"],
                      binary=info["sha256"], source=spec["manifest"], proof_threads=None,
                      logical_cpus=os.cpu_count(), bytes=sum(c["size"] for c in cases), **meta)
         if path.exists():
@@ -373,7 +369,7 @@ def record(output, group, name, cases, meta, spec, exe, info, timeline=None):
             if previous.get("status") != "timeout":
                 require(previous["jobs"] == min(arena.available_cpus(), len(cases)), "Conflicting schedule")
             continue
-        require(room() >= (104 if budget == 96 else 40) * GIB, "Insufficient free memory")
+        require(room() >= (BUDGET_GIB + 8) * GIB, "Insufficient free memory")
         print(now(), "start", name, block, flush=True)
         service = [] if group == "grh" else None
         row = measure(group, cases, exe, service=service, timeline=timeline)
@@ -391,22 +387,19 @@ def release(root, timeline=None):
     require(ct.sizeof(ct.c_void_p) == 8, "Use 64-bit Python")
     require(arena.available_cpus() == os.cpu_count(), "Expected all processors")
     require(not any(k.startswith(("KEFIR_", "LLVM_PROFILE_")) for k in os.environ), "Unexpected profile settings")
-    specs = read(root / "specs.json")
-    require(len(specs) == len(PROFILES) and {s["budget"] for s in specs} == PROFILES.keys()
-            and len({s["revision"] for s in specs}) == 1, "Expected one revision at both budgets")
-    images = {s["budget"]: (s, *image(s, root)) for s in specs}
-    output = root / "results"
+    spec = read(root / "spec.json")
+    exe, info = image(spec, root)
     if not timeline:
+        output = root / "results"
         output.mkdir(exist_ok=True)
-        for budget, (_, _, info) in images.items():
-            path = output / f"build{budget}.json"
-            require(not path.exists() or read(path) == info, "Mixed builds")
-            save(path, info)
-    return images
+        path = output / "build.json"
+        require(not path.exists() or read(path) == info, "Mixed builds")
+        save(path, info)
+    return spec, exe, info
 
 
 def campaign(root, timeline=None):
-    images = release(root, timeline)
+    build = release(root, timeline)
     output = root / "results"
     for group, tasks in inventory().items():
         if timeline and group != "arena":
@@ -417,12 +410,12 @@ def campaign(root, timeline=None):
                 print("No staged input for", name)
                 continue
             cases, meta = prepare(exports, group, name, pin)
-            record(output, group, name, cases, meta, *images[96 if group == "grh" else 16], timeline)
+            record(output, group, name, cases, meta, *build, timeline)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("root", type=Path, help="release directory with specs.json, binaries and exports")
+    parser.add_argument("root", type=Path, help="release directory with spec.json, binaries and exports")
     parser.add_argument("--timeline", type=Path, help="record only an Arena diagnostic in this new directory")
     args = parser.parse_args()
     campaign(args.root.resolve(), args.timeline)

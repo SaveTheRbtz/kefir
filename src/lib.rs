@@ -64,7 +64,10 @@ macro_rules! cache_map_put {
 }
 
 mod run;
+use resource::profile;
 pub use run::{AxiomPolicy, InputError, Run};
+#[allow(dead_code, reason = "Only build.rs needs the other manifest domains")]
+mod identity;
 mod candidate_identity {
     include!(concat!(env!("OUT_DIR"), "/identities.rs"));
 }

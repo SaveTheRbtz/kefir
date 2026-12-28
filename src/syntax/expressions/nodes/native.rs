@@ -190,8 +190,7 @@ mod tests {
         grow(&mut budget, &mut writer, 1).unwrap();
         writer.push(row(7));
         let mut full = Budget::new();
-        full.reserve(crate::resource::profile::MANAGED_LIVE_BYTES)
-            .unwrap();
+        full.reserve(full.remaining_storage()).unwrap();
         assert_eq!(
             grow(&mut full, &mut Nodes::default(), 1),
             Err(ResourceError::Storage)

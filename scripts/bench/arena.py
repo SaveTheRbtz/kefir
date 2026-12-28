@@ -28,12 +28,14 @@ except ImportError:
     resource = None
 
 
-# All standard profiles have a 16 GiB cap. Revision 21 also raises the context
-# and expression depth limits from 65,536 to 98,304. Revision 22 accounts for graph-only
+# Revision 21 raises the context and expression depth limits from 65,536 to 98,304. Revision 22 accounts for graph-only
 # checking. Revision 23 lends credit to active lanes. Revision 24 shares capacity.
 # Revision 25 enforces the byte limit only against live reservations.
 # Revision 26 charges temporary vectors as they grow and embeds retained state.
 # Revision 27 counts real overlaps and keeps charges across cache eviction.
+# The local launcher passes 48 GiB explicitly. Zen 3 uses the same
+# charging revision with a 96 GiB runtime limit for every input.
+INTEL_MEMORY = "--memory=49152"
 STANDARD_PROFILES = {
     17: "sha256:071e4734f38fcfc62fa4b35684892a3b7f0289453ea88a149c481f8409a05ecc",
     18: "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
@@ -44,9 +46,11 @@ STANDARD_PROFILES = {
     25: "sha256:e2ad0e60756a6e32bd6eba5821fc44869d7e7b2f2cc6e3331bc96bd88da09003",
     26: "sha256:872ac8d7eba30b5f27c172e339af5305ff7df085245848d572cd7ea27940b1e3",
     27: "sha256:b94bcc7e6c4f1571bf7585a29346b2df70a69c4541b16e6fa21ca0c6a5382f2b",
+    28: "sha256:96b00fd7d5cd5083e05220c0431e955a5e5d894d74c9c36e653fbb365434ab00",
 }
+ZEN3_PROFILE = "sha256:52a7771f624d78bde8771b6bb772c24cacd853307582080a238e3b29055c034a"
 VARIABLE_COSTS = ("work_charged", "peak_live_capacity_bytes")
-LOCAL_PROFILES_514 = tuple(STANDARD_PROFILES[n] for n in (21, 22, 23, 24, 25, 26, 27))
+LOCAL_PROFILES_514 = tuple(p for n, p in STANDARD_PROFILES.items() if n >= 21) + (ZEN3_PROFILE,)
 
 # Published native Kefir hashes its execution policy into profile 21.
 # Pin that oracle separately from this branch's numeric profile.
@@ -313,7 +317,7 @@ def compare_report(name, actual, reference, *, published, allow_accounting_chang
 def check(case, reference, args, events, pool_start):
     name = case["name"]
     interval = getattr(args, "interval_ms", None)
-    command = [str(args.checker), "--axiom-policy=allow-all-declared-axioms"]
+    command = [str(args.checker), "--axiom-policy=allow-all-declared-axioms", INTEL_MEMORY]
     published = getattr(args, "arena_514", False)
     if published:
         command.append("--reject-malformed-literals")
@@ -445,8 +449,8 @@ def measure(args, cases, refs, events, binary_hash, arena):
     for row in results:
         counts.update(row["counts"])
     profiles = {row["resource_profile"] for row in results}
-    if len(profiles) != 1:
-        raise ValueError("resource profile changed across exports")
+    if profiles != {STANDARD_PROFILES[28]}:
+        raise ValueError(f"expected the Intel {INTEL_MEMORY} resource profile on every export")
     summary = dict(run_id=uuid4().hex, arena=arena["meta"]["git_revision"], checker_sha256=binary_hash,
                    resource_profile=profiles.pop(),
                    cases=len(results), jobs=workers, proof_threads=args.proof_threads,

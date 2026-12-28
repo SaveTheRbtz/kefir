@@ -206,10 +206,11 @@ def check_run(run, build, reference, published, corpus):
 
 
 def results(run):
-    # A repeated arm must keep its profile. Revision 27 permits only the
-    # two measured costs to vary with scheduling. Keep them in the receipts.
+    # Repetitions must use the same profile. Since revision 27 the costs
+    # can vary with scheduling. Keep the measurements in the receipts.
     profile = run["resource_profile"]
-    ignore = arena.VARIABLE_COSTS if profile == arena.STANDARD_PROFILES[27] else ()
+    variable = (arena.STANDARD_PROFILES[27], arena.STANDARD_PROFILES[28], arena.ZEN3_PROFILE)
+    ignore = arena.VARIABLE_COSTS if profile in variable else ()
     return profile, [(r["name"], r["outcome"], {k: v for k, v in r["accounting_changes"].items() if k not in ignore})
                      for r in run["results"]]
 

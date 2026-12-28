@@ -98,12 +98,14 @@ impl Completion {
     // Reuse the completion byte for a rounded-up estimate of the memory
     // needed by an unfinished proof. Actual reservations enforce the limit.
     const VERIFIED: u8 = u8::MAX;
-    const UNIT: u64 = crate::resource::profile::MANAGED_LIVE_BYTES.div_ceil(254);
+    fn unit(b: &Budget) -> u64 {
+        b.storage_limit().div_ceil(254)
+    }
 
-    fn defer(&self, need: u64) -> Option<()> {
+    fn defer(&self, need: u64, unit: u64) -> Option<()> {
         let size = match self.0.load(Ordering::Relaxed) {
             Self::VERIFIED => return None,
-            0 => need.div_ceil(Self::UNIT).clamp(1, 254) as u8,
+            0 => need.div_ceil(unit).clamp(1, 254) as u8,
             // A second refusal means this estimate was too low. Give the
             // proof the whole remaining pool on its next attempt.
             _ => Self::VERIFIED - 1,
@@ -112,11 +114,11 @@ impl Completion {
         Some(())
     }
 
-    fn need(&self) -> Option<u64> {
+    fn need(&self, unit: u64) -> Option<u64> {
         match self.0.load(Ordering::Acquire) {
             0 => None,
             Self::VERIFIED => Some(0),
-            units => Some(u64::from(units) * Self::UNIT),
+            units => Some(u64::from(units).saturating_mul(unit)),
         }
     }
 
@@ -487,6 +489,7 @@ impl Pending {
         let mut end = failure.map_or(published, |p| p.index);
         #[cfg(test)]
         self.verified_prefix();
+        let unit = Completion::unit(b);
         let mut cursor = 0;
         let mut ready = Vec::new();
         ready.try_reserve_exact(lanes).ok()?;
@@ -497,7 +500,7 @@ impl Pending {
             let mut free = b.remaining_storage();
             let mut next = end;
             for i in cursor..end {
-                let need = self.jobs[i].result.need()?;
+                let need = self.jobs[i].result.need(unit)?;
                 if need == 0 {
                     continue;
                 }
@@ -510,7 +513,7 @@ impl Pending {
                 }
                 ready.push(i as u32);
                 free = free.saturating_sub(need);
-                if ready.len() == lanes || free < Completion::UNIT {
+                if ready.len() == lanes || free < unit {
                     next = next.min(i + 1);
                     break;
                 }
@@ -689,7 +692,8 @@ impl Pending {
                 Err(error) if error == ResourceError::Storage.failure_report() => {
                     // The failed attempt is already retired and fully charged.
                     // Later judgments can still finish on the original input.
-                    job.result.defer(worker.b.defer_storage())?;
+                    job.result
+                        .defer(worker.b.defer_storage(), Completion::unit(&worker.b))?;
                     continue;
                 }
                 Err(error) => Some(error),
@@ -844,17 +848,19 @@ mod tests {
 
     #[test]
     fn only_consecutive_successes_advance_the_prefix() {
+        let budget = Budget::new();
+        let unit = Completion::unit(&budget);
         let results: [Completion; 4] = Default::default();
         let prefix = || results.iter().take_while(|r| r.verified()).count();
-        results[1].defer(1).unwrap();
-        assert_eq!(results[1].need(), Some(Completion::UNIT));
-        results[1].defer(1).unwrap();
-        assert!(results[1].need().unwrap() >= crate::resource::profile::MANAGED_LIVE_BYTES);
+        results[1].defer(1, unit).unwrap();
+        assert_eq!(results[1].need(unit), Some(unit));
+        results[1].defer(1, unit).unwrap();
+        assert!(results[1].need(unit).unwrap() >= budget.storage_limit());
         for (i, count) in [(3, 0), (0, 1), (2, 1), (1, 4)] {
             results[i].verify().unwrap();
             assert_eq!(prefix(), count);
             assert_eq!(results[i].verify(), None);
-            assert_eq!(results[i].defer(1), None);
+            assert_eq!(results[i].defer(1, unit), None);
         }
     }
 

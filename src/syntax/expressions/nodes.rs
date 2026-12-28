@@ -164,7 +164,7 @@ mod tests {
         // this append precisely one chunk of remaining storage.
         let old = 1usize << 31;
         let mut budget = Budget::new();
-        let limit = crate::resource::profile::MANAGED_LIVE_BYTES;
+        let limit = budget.storage_limit();
         budget.reserve(limit - bytes).unwrap();
         let next = grow_capacity(&mut budget, old, old + 1, |_| Ok(())).unwrap();
         assert_eq!(next, old + CHUNK);

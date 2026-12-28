@@ -674,7 +674,7 @@ fn interrupted_named_delta_never_publishes_partial_code() {
         let owner = (d.reserved, d.k.reserved);
         let live = d.k.b.snapshot().live_capacity_bytes;
         // Reserve the remaining managed budget without physically allocating it.
-        let hold = crate::resource::profile::MANAGED_LIVE_BYTES - live;
+        let hold = d.k.b.remaining_storage();
         d.k.b.reserve(hold).unwrap();
         let mut denied = false;
         // Stop at each step in turn, including partially emitted local code.

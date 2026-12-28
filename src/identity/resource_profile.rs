@@ -1,17 +1,17 @@
 //! Exact profile membership; this does not certify enforcement or a build.
 use crate::identity::manifest::{self, Domain, Entry, Error, Kind};
 use crate::identity::sha256::Sha256;
-use crate::profile::ENTRIES;
+use crate::profile;
 use std::io::Write;
 
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<Entry<'static>>() <= 64);
 
-pub(crate) fn encode(output: &mut impl Write) -> Result<[u8; 32], Error> {
-    // Fixed profile, fixed scratch: 24 inline entries (at most 1,536 bytes),
+pub(crate) fn encode(output: &mut impl Write, memory: u64) -> Result<[u8; 32], Error> {
+    // Fixed scratch: 24 inline entries (at most 1,536 bytes),
     // no owned heap or runtime per-record metadata. The output destination has
     // the same fresh-artifact ownership requirements as manifest::encode.
-    let entries = ENTRIES.map(|(key, value)| {
+    let entries = profile::entries(memory).map(|(key, value)| {
         let mut content = [0; 21];
         content[20] = b'\n';
         let mut cursor = 20;

@@ -6,6 +6,7 @@ a false statement, witnessed by y = 0. Both inputs use the same proof.
 """
 
 import argparse
+import arena
 from hashlib import sha256
 from itertools import count
 import json
@@ -110,7 +111,7 @@ def check(checker, source):
                     generate(source, path, k, invalid, case)
                     result = subprocess.run(
                         [checker.resolve(), "--axiom-policy=allow-all-declared-axioms",
-                         "--proof-threads=1"],
+                         arena.INTEL_MEMORY, "--proof-threads=1"],
                         env={**os.environ, "IN": str(path)}, stdout=subprocess.PIPE)
                     report = json.loads(result.stdout)
                     expected = (1, "reject", "checking.failed") if invalid else (0, "accept", "checked")

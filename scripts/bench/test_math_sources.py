@@ -59,8 +59,8 @@ class Sources(unittest.TestCase):
         with (TemporaryDirectory() as root,
               patch.object(suite, "HERE", Path(root)),
               patch.object(suite, "inventory", return_value={"math": dict.fromkeys(jobs, "sha")}),
-              patch.object(suite, "release", return_value={16: (dict(revision="rev", manifest="code"),
-                                                                 "exe", dict(sha256="bin"))}),
+              patch.object(suite, "release", return_value=(dict(revision="rev", manifest="code"),
+                                                         "exe", dict(sha256="bin"))),
               patch("math_prepare.Workspace") as factory,
               patch.object(modules, "parse_graph", return_value=(graph, graph)),
               patch.object(modules, "retire", return_value={}),
@@ -72,7 +72,7 @@ class Sources(unittest.TestCase):
             (root / "results").mkdir()
             completed = root / "results/B-0.json"
             case = dict(group="math", task="B", revision="rev", source="code", binary="bin",
-                        input="sha", block=0, budget=16, report={"outcome": "accept"})
+                        input="sha", block=0, budget=96, report={"outcome": "accept"})
             completed.write_text(json.dumps(case))
             checks = suite.pending_checks(root, jobs)
             self.assertEqual(checks.keys(), {"A", "C"})

@@ -31,7 +31,9 @@ pub(crate) const EXPRESSION_DEPTH: u32 = profile::EXPRESSION_DEPTH;
 pub(crate) const STRUCTURE_DEPTH: u32 = profile::STRUCTURE_DEPTH;
 const WORKLIST_FRAMES: usize = profile::WORKLIST_FRAMES;
 const WORK: u64 = profile::WORK_CHARGED;
-const STORAGE: u64 = profile::MANAGED_LIVE_BYTES;
+// Accounting boundary tests use a finite pool without allocating its payload.
+#[cfg(test)]
+const TEST_STORAGE: u64 = 16 << 30;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Bucket {
@@ -156,6 +158,7 @@ pub(crate) const WORK_BLOCK: u64 = 4096;
 const PARTIAL: u64 = WORK_BLOCK - 1;
 
 pub(crate) struct Budget {
+    limit: u64,
     work_bound: u64,
     worker: bool,
     refused: u64,
@@ -187,12 +190,22 @@ pub(crate) fn release_vec<T: Copy + charged::Charged>(
 }
 
 impl Budget {
+    #[cfg(test)]
     pub(crate) fn new() -> Self {
+        Self::with_limit(TEST_STORAGE)
+    }
+
+    pub(crate) fn storage_limit(&self) -> u64 {
+        self.limit
+    }
+
+    pub(crate) fn with_limit(limit: u64) -> Self {
         #[cfg(feature = "introspection")]
         let mut diagnostics = Diagnostics::default();
         #[cfg(feature = "introspection")]
         let rows = Some(crate::report::attribution::Rows::new(&mut diagnostics));
         Self {
+            limit,
             shared: None,
             work_bound: WORK,
             worker: false,
@@ -401,9 +414,9 @@ impl Budget {
                 }
             };
             self.spare = 0;
-            peak = STORAGE - free + extra;
+            peak = self.limit - free + extra;
             cache_event!(ManagedStorage, peak(peak));
-        } else if next > STORAGE {
+        } else if next > self.limit {
             return Err(ResourceError::Storage);
         } else {
             cache_event!(ManagedStorage, peak(next));
@@ -500,7 +513,7 @@ impl Budget {
     }
 
     pub(crate) fn remaining_storage(&self) -> u64 {
-        STORAGE - self.snapshot.live_capacity_bytes
+        self.limit - self.snapshot.live_capacity_bytes
     }
 
     /// Test whether a complete arithmetic plan fits before selecting its algorithm.
@@ -517,7 +530,7 @@ impl Budget {
         self.snapshot
             .live_capacity_bytes
             .checked_add(bytes)
-            .is_some_and(|next| next <= STORAGE)
+            .is_some_and(|next| next <= self.limit)
     }
     /// Call only after the corresponding requested allocation is no longer owned.
     pub(crate) fn release(&mut self, bytes: u64) -> Result<(), ResourceError> {
@@ -904,7 +917,7 @@ impl Budget {
             shared: self.shared.clone(),
             work_bound: PARTIAL,
             worker: true,
-            ..Self::new()
+            ..Self::with_limit(self.limit)
         }
     }
 
@@ -1071,7 +1084,7 @@ fn reader_scratch_returns_to_the_same_pool_at_any_fork_depth() {
     }
     reader.return_spare();
     nested(&mut lane, 4, available);
-    assert_eq!(lane.snapshot().peak_live_capacity_bytes, STORAGE);
+    assert_eq!(lane.snapshot().peak_live_capacity_bytes, TEST_STORAGE);
 
     // Reclaim one byte from the worker. The rest of the request fits
     // only if the reader also consumes its own outstanding reservation.
@@ -1157,7 +1170,7 @@ fn one_owner_can_use_all_unclaimed_capacity() {
         Snapshot {
             work_charged: WORK,
             live_capacity_bytes: 0,
-            peak_live_capacity_bytes: STORAGE
+            peak_live_capacity_bytes: TEST_STORAGE
         }
     );
 }

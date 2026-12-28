@@ -30,6 +30,7 @@ class Published(unittest.TestCase):
 
     def test_exit_one_is_required_even_for_malformed_literals(self):
         row, command = self.request()
+        self.assertIn("--memory=49152", command)
         self.assertIn("--reject-malformed-literals", command)
         self.assertEqual((row["exit_code"], row["outcome"]), (1, "input_error"))
         with self.assertRaisesRegex(ValueError, "exit 3"):

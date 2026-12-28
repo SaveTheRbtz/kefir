@@ -156,11 +156,9 @@ impl Level {
 const GENERATED: usize = 1 << 31;
 
 #[inline]
-fn check_level_count(required: usize, budget_bytes: u64) -> Result<(), ResourceError> {
-    // The ordinary 16 GiB budget alone bounds both vectors. Larger profiles
-    // can actually reach the tag bit, so guard the vector being extended.
-    const ROW_BYTES: u64 = <Level as crate::resource::charged::Charged>::BYTES as u64;
-    if budget_bytes / ROW_BYTES >= GENERATED as u64 && required >= GENERATED {
+fn check_level_count(required: usize) -> Result<(), ResourceError> {
+    // The high bit distinguishes generated from original level IDs.
+    if required >= GENERATED {
         return Err(ResourceError::Storage);
     }
     Ok(())
@@ -457,7 +455,7 @@ impl<'rows> Levels<'rows> {
             .map_or(self.nodes.len(), Vec::len)
             .checked_add(1)
             .ok_or(ResourceError::Counter)?;
-        check_level_count(required, crate::resource::profile::MANAGED_LIVE_BYTES)?;
+        check_level_count(required)?;
         let entry = Level {
             kind,
             hash,
@@ -576,12 +574,11 @@ mod graph_tests {
     }
 
     #[test]
-    fn high_memory_profiles_keep_each_level_store_below_the_tag_bit() {
-        let grh = 96 << 30;
-        check_level_count(GENERATED - 1, grh).unwrap();
+    fn level_stores_stay_below_the_tag_bit() {
+        check_level_count(GENERATED - 1).unwrap();
         for count in [GENERATED, GENERATED + 1] {
             assert!(matches!(
-                check_level_count(count, grh),
+                check_level_count(count),
                 Err(ResourceError::Storage)
             ));
         }

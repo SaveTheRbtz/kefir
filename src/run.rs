@@ -44,6 +44,7 @@ pub enum AxiomPolicy {
 /// only from the caller's unwind boundary. Never resume checking after a panic.
 pub struct Run {
     budget: Budget,
+    identities: Identities,
     buffers: Result<Storage, report_storage::Failure>,
     phase: Phase,
     requested: bool,
@@ -51,10 +52,6 @@ pub struct Run {
     malformed_literal: bool,
 }
 impl Run {
-    fn identities() -> Identities {
-        let identities = candidate_identity::CANDIDATE_IDENTITIES;
-        Identities(identities)
-    }
     /// Reserve report buffers before opening/reading input. A failed bootstrap is
     /// retained for reporting; bootstrap_error must be checked before CLI file IO.
     pub fn new(declarations: bool) -> Self {
@@ -63,9 +60,24 @@ impl Run {
     /// Construct a run with an explicit, immutable assumption-admission policy.
     /// Validation and complete assumption reporting are mandatory in both modes.
     pub fn new_with_axiom_policy(declarations: bool, axiom_policy: AxiomPolicy) -> Self {
-        let mut budget = Budget::new();
+        Self::with_memory(declarations, axiom_policy, 0)
+    }
+
+    /// Set the managed memory limit for this run in MiB. Zero leaves it uncapped.
+    pub fn with_memory(declarations: bool, axiom_policy: AxiomPolicy, memory_mb: u32) -> Self {
+        let mut identities = candidate_identity::CANDIDATE_IDENTITIES;
+        let limit = if memory_mb == 0 {
+            crate::profile::DEFAULT_MEMORY
+        } else {
+            let bytes = u64::from(memory_mb) << 20;
+            identities[2] = crate::identity::resource_profile::encode(&mut std::io::sink(), bytes)
+                .expect("bounded profile with build-validated keys");
+            bytes
+        };
+        let mut budget = Budget::with_limit(limit);
         let buffers = Storage::bootstrap(&mut budget);
         Self {
+            identities: Identities(identities),
             budget,
             buffers,
             phase: Phase::Ready,
@@ -110,7 +122,7 @@ impl Run {
         self.phase = Phase::Finished;
         let envelope = Envelope {
             failure,
-            identities: Self::identities(),
+            identities: self.identities,
             frozen: self.frozen(),
             detail: self.detail(),
             declaration_kind: kind,
@@ -327,7 +339,7 @@ impl Run {
                 };
                 match storage.publish_acceptance(
                     complete,
-                    Self::identities(),
+                    self.identities,
                     detail,
                     &mut self.budget,
                     output,

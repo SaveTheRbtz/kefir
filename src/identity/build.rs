@@ -76,7 +76,7 @@ impl Inputs {
     /// rehashing once is not a snapshot and does not prove compiler consumption.
     pub(crate) fn collect(
         root: &Path,
-        specification: &crate::identity::specification::Selection,
+        specification: &crate::specification::Selection,
     ) -> Result<Self, Error> {
         let mut inputs = Self {
             files: BTreeMap::new(),

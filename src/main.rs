@@ -19,6 +19,7 @@ struct Arguments {
     reject_malformed_literals: bool,
     cache_stats: bool,
     proof_threads: Option<usize>,
+    memory_mb: Option<u32>,
     policy: AxiomPolicy,
 }
 fn arguments_from(
@@ -37,6 +38,11 @@ fn arguments_from(
             if !(1..=Run::MAX_PROOF_THREADS).contains(&threads)
                 || flags.proof_threads.replace(threads).is_some()
             {
+                return Err(InputError::Arguments);
+            }
+        } else if let Some(value) = arg.to_str().and_then(|s| s.strip_prefix("--memory=")) {
+            let mb = value.parse::<u32>().map_err(|_| InputError::Arguments)?;
+            if !value.bytes().all(|b| b.is_ascii_digit()) || flags.memory_mb.replace(mb).is_some() {
                 return Err(InputError::Arguments);
             }
         } else if cfg!(feature = "cache-stats") && arg == "--cache-stats" && !flags.cache_stats {
@@ -66,11 +72,17 @@ fn run_main() -> i32 {
     std::panic::set_hook(Box::new(|_| {}));
     let setup = catch_unwind(|| {
         let arguments = arguments();
-        let (declarations, policy) = arguments
+        let (declarations, policy, memory) = arguments
             .as_ref()
-            .map(|args| (args.declarations, args.policy))
+            .map(|args| {
+                (
+                    args.declarations,
+                    args.policy,
+                    args.memory_mb.unwrap_or_default(),
+                )
+            })
             .unwrap_or_default();
-        (Run::new_with_axiom_policy(declarations, policy), arguments)
+        (Run::with_memory(declarations, policy, memory), arguments)
     });
     let (mut run, arguments) = match setup {
         Ok(setup) => setup,

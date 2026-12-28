@@ -68,3 +68,43 @@ fn a_partial_write_is_never_retried_as_another_report() {
         assert_eq!(output.0, 2);
     }
 }
+
+#[test]
+fn memory_is_per_run_and_zero_means_unlimited() {
+    let check = |args: &[&str], exit| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_kefir"))
+            .env(
+                "IN",
+                concat!(env!("CARGO_MANIFEST_DIR"), "/tests/binder_value.ndjson"),
+            )
+            .args(args)
+            .output()
+            .unwrap();
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(out.status.code(), Some(exit), "{report}");
+        report
+    };
+    let default = check(&[], 1);
+    let zero = check(&["--memory=0"], 1);
+    let intel = check(&["--memory=49152"], 1);
+    let zen = check(&["--memory=98304"], 1);
+    let tiny = check(&["--memory=1"], 2);
+    assert_eq!(tiny["code"], "resource.storage");
+    assert_eq!(tiny["accounting"]["input_bytes"], "0");
+    assert_eq!(zero["resource_profile"], default["resource_profile"]);
+    for row in [&intel, &zen, &tiny] {
+        assert_eq!(row["build"], default["build"]);
+        assert_ne!(row["resource_profile"], default["resource_profile"]);
+    }
+    assert_ne!(intel["resource_profile"], zen["resource_profile"]);
+    for arg in ["", "-1", "+1", "12MiB", "1.5", "4294967296"] {
+        assert_eq!(
+            check(&[&format!("--memory={arg}")], 3)["code"],
+            "input.arguments"
+        );
+    }
+    assert_eq!(
+        check(&["--memory=0", "--memory=2"], 3)["code"],
+        "input.arguments"
+    );
+}

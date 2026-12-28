@@ -8,7 +8,7 @@ import math_builds
 import math_export
 import math_modules
 import math_prepare
-from collect import HERE, inventory, now, read, record, release, require
+from collect import BUDGET_GIB, HERE, inventory, now, read, record, release, require
 from math_cases import LEAN, REVISION, library_jobs, names, verify_export
 
 
@@ -54,7 +54,7 @@ def generated(jobs, *, checks=None, full=False, batch_size=None, source_workspac
 
 def pending_checks(root, jobs):
     """Return one checker callback per missing export, keyed by configuration."""
-    spec, exe, info = release(root)[16]
+    spec, exe, info = release(root)
     pins = inventory()["math"]
     output = root / "results"
 
@@ -76,7 +76,7 @@ def pending_checks(root, jobs):
         row = read(path)
         require(row["task"] == name and row["group"] == "math" and row["block"] == 0
                 and row["revision"] == spec["revision"] and row["binary"] == info["sha256"]
-                and row["source"] == spec["manifest"] and row["budget"] == 16 and row.get("report"), path)
+                and row["source"] == spec["manifest"] and row["budget"] == BUDGET_GIB and row.get("report"), path)
         if pins[name]:
             require(row["input"] == pins[name], path)
         else:

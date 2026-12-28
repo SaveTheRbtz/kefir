@@ -10,7 +10,7 @@ import re
 import arena
 from variation import sample
 from windows import math_cases
-from windows.collect import ALLOCATOR, GIB, GRH_TIMEOUT, PROFILES, TRAINING, inventory, read, require
+from windows.collect import ALLOCATOR, BUDGET_GIB, GIB, GRH_TIMEOUT, MEMORY, TRAINING, inventory, read, require
 
 HERE = Path(__file__).resolve().parent
 EVIDENCE = HERE / "evidence/zen3.json"
@@ -40,11 +40,8 @@ def judgment(report):
 
 def collect(folder):
     """Check native reports before removing repeated data and machine-local paths."""
-    builds = {}
-    for budget in PROFILES:
-        info = read(folder / f"build{budget}.json")
-        info.pop("symbol_dir", None)
-        builds[str(budget)] = info
+    info = read(folder / "build.json")
+    info.pop("symbol_dir", None)
     cases, refs = arena.workload(read(arena.PINNED_RESULTS), arena_514=True)
     rows = []
     for path in sorted(folder.glob("*-[0-9]*.json")):
@@ -72,21 +69,18 @@ def collect(folder):
         if "physical_cpus" in r:
             r["logical_cpus"] = r.pop("physical_cpus")
         rows.append(r)
-    return dict(builds=builds, runs=rows)
+    return dict(builds={str(BUDGET_GIB): info}, runs=rows)
 
 
 def validate(data):
     builds = data["builds"]
-    require(set(builds) == {"16", "96"}, "Expected two build receipts")
-    # Keep the archived system-heap release verifiable. New measurements
-    # must pass the stricter build check in windows.collect.image.
-    allocator = builds["16"]["allocator"]
-    profiles = {
-        "Windows system": {16: arena.STANDARD_PROFILES[25],
-                           96: "sha256:b12b608ee324120c222efbd9405517b2e7fd804aaf01c9d474bd51b8c45b3b35"},
-        ALLOCATOR: PROFILES,
-    }.get(allocator)
-    require(profiles is not None, "Unknown allocator")
+    # Only the archived comparison predates the runtime limit.
+    archived = set(builds) == {"16", "96"}
+    require(archived or set(builds) == {str(BUDGET_GIB)}, "Expected one release")
+    allocator = "Windows system" if archived else ALLOCATOR
+    profiles = ({16: arena.STANDARD_PROFILES[25],
+                 96: "sha256:b12b608ee324120c222efbd9405517b2e7fd804aaf01c9d474bd51b8c45b3b35"}
+                if archived else {BUDGET_GIB: arena.ZEN3_PROFILE})
     for image in builds.values():
         require(image["mode"] == "pgo" and image["lto"] == "fat" and image["cpu"] == "znver3"
                 and image["opt_level"] == 3 and image["codegen_units"] == 1 and image["overflow_checks"]
@@ -97,7 +91,7 @@ def validate(data):
         for key in ("sha256", "profile_sha256", "source_archive_sha256"):
             require(re.fullmatch("[0-9a-fA-F]{64}", image[key]), key)
     for key in ("sha256", "profile_sha256", "source_manifest_id"):
-        require(len({i[key].lower() for i in builds.values()}) == 2, f"Expected distinct {key}")
+        require(len({i[key].lower() for i in builds.values()}) == len(builds), f"Expected distinct {key}")
     revisions = {r["revision"] for r in data["runs"]}
     require(len(revisions) == 1 and re.fullmatch("[0-9a-f]{40}", next(iter(revisions))), "Mixed revisions")
     _, refs = arena.workload(read(arena.PINNED_RESULTS), arena_514=True)
@@ -108,7 +102,7 @@ def validate(data):
         require(group in expected and name in expected[group], f"Unknown export {name}")
         pin = expected[group][name]
         require(re.fullmatch("[a-f0-9]{64}", r["input"]) and (not pin or r["input"] == pin), name)
-        budget = 96 if group == "grh" else 16
+        budget = 16 if archived and group != "grh" else BUDGET_GIB
         image = builds[str(budget)]
         require(r["budget"] == budget and r["binary"] == image["sha256"]
                 and re.fullmatch("[0-9a-f]{64}", r["source"]) and r["source"][:12] == image["source_manifest_id"], name)
@@ -124,6 +118,8 @@ def validate(data):
         published = group == "arena"
         count = len(refs) if published else 1
         flags = ["--axiom-policy=allow-all-declared-axioms"]
+        if not archived:
+            flags.append(MEMORY)
         if published:
             flags.append("--reject-malformed-literals")
         require(r["file_scheduling"] == "shared" and r["proof_threads"] is None and r["options"] == flags

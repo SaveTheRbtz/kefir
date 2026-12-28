@@ -84,17 +84,22 @@ class Publish(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Duplicate"):
             zen3.render(self.data)
 
-    def test_reject_mixed_heaps_and_unrelated_accounting_profiles(self):
-        for build in self.data["builds"].values():
-            build["allocator"] = zen3.ALLOCATOR
+    def test_one_release_and_one_runtime_budget_for_all_current_exports(self):
+        del self.data["builds"]["16"]
+        build = self.data["builds"]["96"]
+        build["allocator"] = zen3.ALLOCATOR
         for row in self.data["runs"]:
+            row.update(budget=96, binary=build["sha256"], source=build["source_manifest_id"] + "0" * 52)
             if "resource_profile" in row:
-                row["resource_profile"] = zen3.PROFILES[row["budget"]]
+                row["resource_profile"] = zen3.arena.ZEN3_PROFILE
+                row["options"].insert(1, "--memory=98304")
         zen3.validate(self.data)
-        self.data["builds"]["96"]["allocator"] = "Windows system"
+        build["allocator"] = "Windows system"
         with self.assertRaises(RuntimeError):
             zen3.validate(self.data)
-        self.data["builds"]["16"]["allocator"] = "Windows system"
+        build["allocator"] = zen3.ALLOCATOR
+        row = next(r for r in self.data["runs"] if r["group"] == "arena")
+        row["options"].remove("--memory=98304")
         with self.assertRaises(RuntimeError):
             zen3.validate(self.data)
 

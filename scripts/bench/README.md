@@ -78,7 +78,12 @@ Keep `work_charged` and `peak_live_capacity_bytes` as measurements. Thread
 placement, cache reuse and overlapping allocations can change both. Near a
 resource limit a run can decline where another finishes.
 
-Each check has one storage limit. The reported peak includes all outstanding
+The Intel runner passes `--memory=49152` (48 GiB). The Zen 3 runner passes
+`--memory=98304` (96 GiB) on every workload. Both check the returned
+`resource_profile`. The build identity stays fixed when the limit changes.
+The CLI defaults to no managed storage cap, as does `--memory=0`.
+
+The reported peak includes all outstanding
 reservations, including the reader’s spare of up to one input buffer. A graph
 released before the input grows contributes only while it is live. Resident
 memory also depends on which pages are touched and on unmanaged allocations.
@@ -218,7 +223,7 @@ opening an existing HTML timeline work without a separate checkout.
 ```sh
 python3 -B scripts/bench/timeline.py record target/proof-before \
   --checker target/pgo/kefir --exports target/arena-514/exports \
-  --results scripts/bench/evidence/arena-514.json --allow-accounting-changes
+  --allow-accounting-changes
 python3 -B scripts/bench/timeline.py render target/proof-before
 ```
 
@@ -235,7 +240,7 @@ refusals. Use a separate uninstrumented build for timing.
 ```sh
 cargo build --locked --release --features cache-stats --bin kefir
 python3 -B scripts/bench/timeline.py record target/proof-schedule \
-  --arena-514 --checker target/release/kefir --exports target/arena-514/exports \
+  --checker target/release/kefir --exports target/arena-514/exports \
   --case reachability --cache-stats --allow-accounting-changes
 python3 -B scripts/bench/timeline.py render target/proof-schedule
 ```
@@ -281,11 +286,12 @@ This checks a stream with all declared axioms allowed. The collector checks for 
 ## Zen 3 comparison
 
 The [release measurements](evidence/zen3.json) record a single checker revision
-on a Windows Ryzen 9 5900X. The two binaries were trained independently.
-Both use Rust 1.95.0 for MSVC, `znver3`, optimization level 3, one codegen
-unit, fat LTO, overflow checking and the Windows system allocator.
-The final builds have no instrumentation features. Only GRH uses a
-96 GiB managed budget and a two-hour timeout. Every other input uses 16 GiB.
+on a Windows Ryzen 9 5900X. This archived comparison used two independently
+trained binaries with Rust 1.95.0 for MSVC, `znver3`, optimization level 3,
+one codegen unit, fat LTO, overflow checking and the Windows system allocator.
+Only GRH used 96 GiB and a two-hour timeout. Other inputs used 16 GiB.
+[Current campaigns](#reproducing-the-measurements) use one binary and
+one runtime limit across inputs.
 
 The README adds elapsed time and retired instructions across successful
 checks in each complete pass. For Arena, success means agreement with the
@@ -410,11 +416,11 @@ allocator choices and alternative row layouts.
 ### Reproducing the measurements
 
 The [collector](windows/collect.py) expects a staged release on a quiet,
-exclusive Windows host. Each entry in `specs.json` gives the Git `revision`,
-`budget` in GiB, SHA-256 `manifest` of `release-manifest.json` and its
-12-character `key`. Keep the source in `kefir-workers-<key>` beside its
-`.tar.gz` archive. For the 96 GiB image change only `MANAGED_LIVE_BYTES`
-and refresh that source hash in the manifest.
+exclusive Windows host. Put one object in `spec.json` with the Git
+`revision`, SHA-256 `manifest` of `release-manifest.json` and its first
+12 characters as `key`. Keep the unmodified source in `kefir-workers-<key>`
+beside its `.tar.gz` archive. The runner sets the budget at launch and
+records a single `results/build.json` for all workloads.
 
 Generate `training.ndjson` and `invalid.ndjson` with
 [the synthetic generator](../pgo/workload.py) and scale 2048.
@@ -438,8 +444,9 @@ and digests against the [OpenAI catalog](windows/jobs.csv),
 An OpenAI export outside the pinned set requires a matching JSON source receipt.
 
 In an elevated x64 developer prompt, set `RELEASE` to the staged directory.
-The runner checks for at least 104 GiB free for GRH and 40 GiB elsewhere.
-It records a timeout separately and resumes completed measurements by identity.
+The runner requires 104 GiB available before each check and stops if
+headroom falls below 8 GiB. It records a GRH timeout after two hours
+and resumes completed measurements by identity.
 
 ```bat
 cd scripts\bench

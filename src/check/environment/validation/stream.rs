@@ -615,7 +615,7 @@ mod pressure {
         // this declaration. It is no longer a concurrent reservation.
         let mut short = Budget::new();
         let peak = limited.snapshot().peak_live_capacity_bytes;
-        let used = available - (crate::resource::profile::MANAGED_LIVE_BYTES - peak);
+        let used = available - (limited.storage_limit() - peak);
         short.reserve(short.remaining_storage() - used + 1).unwrap();
         let failure = check(&mut short, rest.as_bytes()).err().unwrap();
         assert_eq!(failure.selected(), ResourceError::Storage.failure_report());

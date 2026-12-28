@@ -131,7 +131,12 @@ checker. By default it uses the CPUs available to the process. Concurrent
 file checks in one process share a worker pool. `--proof-threads=N` limits
 execution, including `1` for a single thread.
 
-Workers share one memory budget per check. Under pressure Kefir releases
+By default Kefir sets no memory cap. Use `--memory=N` to limit managed
+storage per check in MiB (1,048,576 bytes). For example, `--memory=4096`
+allows 4 GiB. Zero restores the default. Leave room for stacks, allocator
+overhead and other processes when choosing a limit.
+
+All workers share the limit. Under pressure Kefir releases
 idle caches and can pause input. It retries unfinished proofs together
 when space permits. Even a proof that needs the remaining memory to
 itself can split independent work across CPUs. Completed judgments stay
@@ -173,7 +178,8 @@ Synthetic PGO builds default to fat LTO during training and final compilation.
 
 The CLI reads the file named by `IN` and writes its JSON report to stdout.
 It does not elaborate Lean source or run tactics. The same checker is available
-in process through `Run::new(false).check(reader, writer)`.
+in process through `Run::new(false).check(reader, writer)`. Use
+`Run::with_memory(false, policy, memory_mb)` to set the same limit in Rust.
 
 | Exit | Outcome |
 | --- | --- |
@@ -233,8 +239,9 @@ The checker declines when it exhausts a resource budget.
 - **Stack:** each native checking thread reserves a 2 GiB stack. This is address
   space, used only as deep recursion needs it. The evaluator tracks its own stack use and
   gives up an attempt before the end of the reservation.
-- **Storage:** up to 16 GiB of managed live storage, plus fixed limits on input size,
-  record size, nesting depth and charged work.
+- **Storage** is limited by `--memory` when specified. The report's
+  `resource_profile` identifies the effective limit. Limits on input size,
+  record size, nesting depth and charged work always apply.
 
 Overflow checks stay enabled in release builds.
 

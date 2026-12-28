@@ -1203,8 +1203,7 @@ mod tests {
             d.apps(f, &[x; 4]).unwrap();
             let y = d.fresh(t).unwrap();
             let before = (d.h.rows.len(), d.reserved);
-            let remaining =
-                crate::resource::profile::MANAGED_LIVE_BYTES - d.k.b.snapshot().live_capacity_bytes;
+            let remaining = d.k.b.remaining_storage();
             d.k.b.reserve(remaining).unwrap();
             assert!(matches!(
                 d.apps(f, &[y]),

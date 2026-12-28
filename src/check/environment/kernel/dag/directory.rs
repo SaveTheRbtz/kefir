@@ -345,7 +345,7 @@ mod tests {
         // Leave one byte less than the replacement needs, then retry.
         let next = (index.next_groups() * BYTES) as u64;
         assert_eq!(next, (1 << OWNER_BITS) * 8);
-        let extra = crate::resource::profile::MANAGED_LIVE_BYTES - reserved - (next - 1);
+        let extra = b.remaining_storage() - (next - 1);
         b.reserve(extra).unwrap();
         assert!(matches!(
             index.insert(at, 0, 13, &mut b, &mut reserved),

@@ -454,8 +454,7 @@ mod run_tests {
                 .unwrap(),
             Limit::Storage | Limit::Scratch => {
                 let n = generate(1).len() - PREFIX.len() - 1;
-                b.reserve(profile::MANAGED_LIVE_BYTES - used.live_capacity_bytes - 256 * n as u64)
-                    .unwrap();
+                b.reserve(b.remaining_storage() - 256 * n as u64).unwrap();
             }
         }
         let failure = loop {
