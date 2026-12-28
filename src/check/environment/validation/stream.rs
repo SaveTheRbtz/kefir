@@ -223,11 +223,13 @@ pub(crate) fn check_with_axiom_policy<R: Read>(
     #[cfg(feature = "cache-stats")]
     let reader = crate::cache_stats::scheduler::Reader::start();
     let threads = schedule.unwrap_or(1);
+    let mut limited = None;
+    let team = crate::run::parallelism::team(threads, &mut limited);
     let (mut result, resolved, retained_cleanup) = loop {
         let mut pending = schedule
             .map(|_| super::super::frozen::Pending::since(stream.decoder().syntax().2.len()));
         let mut pipeline = super::super::frozen::Pipeline::default();
-        let result = crate::run::parallelism::scope(threads, |scope| {
+        let result = crate::run::parallelism::scope(team, |scope| {
             #[cfg(feature = "cache-stats")]
             let _admission = crate::cache_stats::scheduler::Reader::admitting(scope.is_some());
             let invariant = || ResourceError::Invariant.failure_report();
@@ -350,7 +352,7 @@ pub(crate) fn check_with_axiom_policy<R: Read>(
         let resolved = match pending {
             Some(jobs) => {
                 let all_published = pipeline.complete(&jobs);
-                match pipeline.finish(jobs, &state.environment, stream.decoder(), budget) {
+                match pipeline.finish(jobs, &state.environment, stream.decoder(), budget, team) {
                     Some(None) if !all_published && result.is_ok() && rejection.is_none() => None,
                     x => x,
                 }
@@ -665,15 +667,19 @@ mod pressure {
     // and trying to verify the already completed second slot would be an error.
     #[test]
     fn eviction_keeps_verified_jobs_and_resolves_the_earliest_gap() {
-        // In the last case both declarations are invalid. The earlier
-        // rejection must win even though the second attempt finished first.
+        // Force either one gap or two. Two gaps may run together. A
+        // later rejection must never shadow an earlier one.
         let invalid = std::str::from_utf8(INPUT)
             .unwrap()
             .replace(r#""body":1"#, r#""body":0"#);
-        for (input, defer, rejected) in [
-            (INPUT, false, false),
-            (INPUT, true, false),
-            (invalid.as_bytes(), true, true),
+        let mut limited = None;
+        let team = crate::run::parallelism::team(3, &mut limited);
+        for (input, gaps, rejected) in [
+            (INPUT, 0, false),
+            (INPUT, 1, false),
+            (INPUT, 2, false),
+            (invalid.as_bytes(), 1, true),
+            (invalid.as_bytes(), 2, true),
         ] {
             let mut b = Budget::new();
             let mut state = State::new(&mut b).unwrap();
@@ -701,8 +707,8 @@ mod pressure {
                             Some(&mut pending)
                         )? == Admission::Installed
                     );
-                    pipeline.offer(&mut pending, decoder, b, 1).unwrap();
-                    let hold = if defer && ordinal == 1 {
+                    pipeline.offer(&mut pending, decoder, b, 2).unwrap();
+                    let hold = if ordinal <= gaps {
                         b.remaining_storage()
                     } else {
                         0
@@ -712,9 +718,9 @@ mod pressure {
                         .dispatch(None, Some(&mut pending), &mut state.environment, decoder)
                         .unwrap();
                     b.release(hold).unwrap();
-                    assert_eq!(b.deferred(), defer);
+                    assert_eq!(b.deferred(), gaps != 0);
                     let before = pending.verified_prefix();
-                    assert_eq!(before, if defer { 0 } else { ordinal as usize });
+                    assert_eq!(before, if gaps != 0 { 0 } else { ordinal as usize });
                     // Occupy the complete shared pool between declarations.
                     let free = b.remaining_storage();
                     b.reserve(free).unwrap();
@@ -726,7 +732,7 @@ mod pressure {
             }
             stream.retire(&mut b).unwrap();
             let problem = pipeline
-                .finish(pending, &state.environment, &decoder, &mut b)
+                .finish(pending, &state.environment, &decoder, &mut b, team)
                 .unwrap();
             assert_eq!(
                 problem.map(|p| (p.ordinal, p.error)),

@@ -89,17 +89,18 @@ pub(crate) fn join<A: Send, B: Send>(
     }
 }
 
-pub(crate) fn scope<R>(threads: usize, f: impl FnOnce(Option<&Scope<'_>>) -> R) -> R {
+pub(crate) fn team(threads: usize, limited: &mut Option<ThreadPool>) -> Option<&ThreadPool> {
     if threads <= 1 {
-        return f(None);
-    }
-    let limited;
-    let team = if threads < available() {
-        limited = build(threads - 1);
+        None
+    } else if threads < available() {
+        *limited = build(threads - 1);
         limited.as_ref()
     } else {
         pool()
-    };
+    }
+}
+
+pub(crate) fn scope<R>(team: Option<&ThreadPool>, f: impl FnOnce(Option<&Scope<'_>>) -> R) -> R {
     match team {
         Some(p) => p.in_place_scope(|s| f(Some(s))),
         None => f(None),

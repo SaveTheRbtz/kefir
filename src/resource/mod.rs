@@ -156,6 +156,7 @@ const PARTIAL: u64 = WORK_BLOCK - 1;
 pub(crate) struct Budget {
     work_bound: u64,
     worker: bool,
+    refused: u64,
     // Already paid for by the reader, available to the next record.
     spare: u32,
     shared: Option<Arc<Shared>>,
@@ -193,6 +194,7 @@ impl Budget {
             shared: None,
             work_bound: WORK,
             worker: false,
+            refused: 0,
             spare: 0,
             snapshot: Snapshot::default(),
             progress: Progress::default(),
@@ -393,7 +395,7 @@ impl Budget {
                 Err(_free) => {
                     #[cfg(feature = "cache-stats")]
                     self.refusal("storage", extra, _free, spare);
-                    self.shortage(extra)?
+                    self.shortage(extra).inspect_err(|_| self.refused = next)?
                 }
             };
             self.spare = 0;
@@ -904,12 +906,18 @@ impl Budget {
         }
     }
 
-    // Only a concurrent attempt can be retried with more memory.
-    pub(crate) fn defer_storage(&self) -> bool {
-        if self.worker {
-            self.shared.as_ref().unwrap().deferred.store(true, Relaxed);
-        }
-        self.worker
+    // After all lanes join, their weak handles no longer own reclaimable
+    // caches. Keep the same physical and work limits for outstanding proofs.
+    pub(crate) fn retire_lanes(&mut self) -> Option<()> {
+        self.return_spare();
+        let pool = Arc::get_mut(self.shared.as_mut()?)?;
+        *pool.owners.get_mut().ok()? = Vec::new();
+        Some(())
+    }
+
+    pub(crate) fn defer_storage(&mut self) -> u64 {
+        self.shared.as_ref().unwrap().deferred.store(true, Relaxed);
+        std::mem::take(&mut self.refused)
     }
 
     pub(crate) fn deferred(&self) -> bool {
@@ -959,6 +967,7 @@ impl Budget {
         }
         // The shared counter already includes the child's published work.
         // Check the exact combined charge, including both unfinished blocks.
+        self.refused = self.refused.max(child.refused);
         self.work_bound += child.work_bound - PARTIAL;
         let total = self.snapshot.work_charged + child.snapshot.work_charged;
         if total > WORK || (total > self.work_bound && self.post_work(total).is_err()) {

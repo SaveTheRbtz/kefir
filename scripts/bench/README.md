@@ -89,14 +89,19 @@ reader pauses input, lets outstanding checks finish and releases its own
 caches. Subsequent universe checks walk their requested roots. They never
 need to reconstruct a summary of every expression in the file.
 
-Only unfinished storage refusals before the first failure get one exclusive
-attempt, in source order. A verified judgment stays complete. Both attempts
-count toward the work limit. Workers post work in blocks of 4,096 units or
-on larger charges. Joins include partial blocks.
+The same workers retry unfinished proofs before the earliest failure.
+The completion byte records a rounded estimate of the storage requested
+at refusal. The scheduler admits the oldest gap first and fills available
+space with other gaps. The shared budget checks every reservation.
+If a proof outgrows its estimate alongside another, its final attempt gets
+the remaining space to itself. Independent premises can use the whole
+team in either case. Verified proofs never run again.
 
+All attempts count toward the work limit. Workers post work in blocks of
+4,096 units or on larger charges. Joins include partial blocks.
 A shared limit reports `resource.concurrent` with progress from just before
-the current parallel interval. The pool closes before any exclusive attempt.
-A proof that still cannot fit reports `resource.storage` at its declaration.
+the current parallel interval. A proof that still cannot fit alone reports
+`resource.storage` at its declaration.
 
 ## Arena virtual time and elapsed time
 
@@ -187,8 +192,8 @@ scheduling and excludes unmanaged memory. In `managed_storage` and
 `work_charges`, hits count successful local operations and misses count
 successful updates to the shared counter. Storage counts nonzero reservations
 only. Work includes partial blocks posted during joins. Graph evictions count
-released caches. `scheduler.storage_retries` counts unfinished judgments
-that received an exclusive attempt.
+released caches. `scheduler.storage_retries` counts additional attempts.
+One unfinished proof can contribute both a shared and an exclusive retry.
 
 ## Proof timelines
 

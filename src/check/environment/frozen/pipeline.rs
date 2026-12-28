@@ -432,7 +432,9 @@ impl Pipeline {
         env: &Environment,
         decoder: &Decoder,
         b: &mut Budget,
+        team: Option<&rayon_core::ThreadPool>,
     ) -> Option<Option<Problem>> {
+        let lanes = self.lanes.len();
         #[cfg(all(
             feature = "cache-stats",
             target_os = "linux",
@@ -473,11 +475,28 @@ impl Pipeline {
             }
             b.merge(w.b)?;
         }
-        b.release(bytes).ok()?;
-        // No writers remain. Release the shared pool, including any
-        // spare capacity returned by the last lane, before checking gaps.
+        // A lane's reservation now covers at most one pending job index.
+        let pending = if b.deferred() { lanes } else { 0 };
+        let scratch = (pending * size_of::<u32>()) as u64;
+        b.release(bytes - scratch).ok()?;
+        if pending > 0 {
+            b.retire_lanes()?;
+        }
+        let resolve = || jobs.resolve(self.published, failure, env, decoder, b, pending);
+        // A retry may leave the reader for a pool thread, including when
+        // checking a pipe. Flush that thread's counters before returning.
+        #[cfg(feature = "cache-stats")]
+        let resolve = || {
+            let _flush = crate::cache_stats::Worker;
+            scheduler::task(resolve)
+        };
+        let result = match team {
+            Some(pool) if pending > 0 => pool.install(resolve),
+            _ => resolve(),
+        };
+        b.release(scratch).ok()?;
         b.close()?;
-        jobs.resolve(self.published, failure, env, decoder, b)
+        result
     }
 }
 

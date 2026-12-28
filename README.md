@@ -132,9 +132,10 @@ file checks in one process share a worker pool. `--proof-threads=N` limits
 execution, including `1` for a single thread.
 
 Workers share one memory budget per check. Under pressure Kefir releases
-idle caches. If a judgment still runs out of space, Kefir can pause the
-input and try that judgment once on its own. It keeps completed proofs
-and continues from the same input position.
+idle caches and can pause input. It retries unfinished proofs together
+when space permits. Even a proof that needs the remaining memory to
+itself can split independent work across CPUs. Completed judgments stay
+verified and reading continues from the same input position.
 [How memory limits and work charges are calculated](scripts/bench/README.md#accounting)
 
 For library callers, `Run::check_file` rewinds regular files. `Run::check`

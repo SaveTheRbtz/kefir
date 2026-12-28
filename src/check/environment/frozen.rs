@@ -95,17 +95,29 @@ use std::sync::atomic::{AtomicU8, Ordering};
 #[derive(Default)]
 struct Completion(AtomicU8);
 impl Completion {
-    // A worker owns a disjoint assignment. Only an unfinished storage
-    // refusal can pass to a second owner, after every branch has joined.
-    const NEEDS_SPACE: u8 = 1;
-    const VERIFIED: u8 = 2;
+    // Reuse the completion byte for a rounded-up estimate of the memory
+    // needed by an unfinished proof. Actual reservations enforce the limit.
+    const VERIFIED: u8 = u8::MAX;
+    const UNIT: u64 = crate::resource::profile::MANAGED_LIVE_BYTES.div_ceil(254);
 
-    fn defer(&self) -> Option<()> {
-        if self.0.load(Ordering::Relaxed) != 0 {
-            return None;
-        }
-        self.0.store(Self::NEEDS_SPACE, Ordering::Release);
+    fn defer(&self, need: u64) -> Option<()> {
+        let size = match self.0.load(Ordering::Relaxed) {
+            Self::VERIFIED => return None,
+            0 => need.div_ceil(Self::UNIT).clamp(1, 254) as u8,
+            // A second refusal means this estimate was too low. Give the
+            // proof the whole remaining pool on its next attempt.
+            _ => Self::VERIFIED - 1,
+        };
+        self.0.store(size, Ordering::Release);
         Some(())
+    }
+
+    fn need(&self) -> Option<u64> {
+        match self.0.load(Ordering::Acquire) {
+            0 => None,
+            Self::VERIFIED => Some(0),
+            units => Some(u64::from(units) * Self::UNIT),
+        }
     }
 
     fn verify(&self) -> Option<()> {
@@ -450,8 +462,7 @@ impl Pending {
         }
         Ok(())
     }
-    // No scheduling decision depends on a contiguous prefix. Read the
-    // flags once at resolution, after every writer has finished.
+    // After publication, only the holes in the verified prefix need work.
     pub(super) fn verified_prefix(&self) -> usize {
         let verified = self
             .jobs
@@ -472,44 +483,52 @@ impl Pending {
         source: &Environment,
         decoder: &Decoder,
         b: &mut Budget,
+        lanes: usize,
     ) -> Option<Option<Problem>> {
-        let end = failure.map_or(published, |p| p.index);
-        if b.conflict().is_none() {
-            let first = self.verified_prefix();
-            if first > end {
-                return None;
-            }
-            for index in first..end {
-                let slot = &self.jobs[index].result;
-                if slot.verified() {
+        let mut end = failure.map_or(published, |p| p.index);
+        let mut cursor = self.verified_prefix();
+        if cursor > end || (cursor < end && lanes == 0 && b.conflict().is_none()) {
+            return None;
+        }
+        let mut ready = Vec::new();
+        ready.try_reserve_exact(lanes).ok()?;
+        while cursor < end && b.conflict().is_none() {
+            // A refusal says how much the graph needed at that point, not
+            // its final size. Only a refusal with no peers is conclusive.
+            ready.clear();
+            let mut free = b.remaining_storage();
+            for i in cursor..end {
+                let need = self.jobs[i].result.need()?;
+                if need == 0 || (!ready.is_empty() && need > free) {
                     continue;
                 }
-                if slot.0.load(Ordering::Acquire) != Completion::NEEDS_SPACE {
-                    return None;
-                }
-                #[cfg(feature = "cache-stats")]
-                crate::cache_stats::scheduler::update(|s| s.storage_retries += 1);
-                // This is now the only active judgment. Use the input's own
-                // ledger so a real limit has a declaration and exact costs.
-                let mut single = Worker::new(1, std::mem::replace(b, Budget::new()));
-                let result = self.execute(source, decoder, &mut single, &[index as u32]);
-                *b = single.b;
-                result?;
-                if let Err(error) = single.retention.retire(b) {
-                    let job = &self.jobs[index];
-                    let kind = declaration_kind(&job.request(source)?)?;
-                    failure = Some(job.problem(index, kind, Some(error.failure_report())));
+                ready.push(i as u32);
+                free = free.saturating_sub(need);
+                if ready.len() == lanes || free < Completion::UNIT {
                     break;
-                }
-                if let Some(problem) = single.failure {
-                    failure = Some(problem);
-                    break;
-                }
-                if !slot.verified() {
-                    return None;
                 }
             }
+            #[cfg(feature = "cache-stats")]
+            crate::cache_stats::scheduler::update(|s| s.storage_retries += ready.len() as u64);
+            let mut branch = Worker::new(lanes, b.child());
+            self.independent(source, decoder, &mut branch, &ready)?;
+            b.merge(branch.b)?;
+            if let Some(problem) = branch.failure {
+                end = problem.index;
+                failure = Some(problem);
+            }
+            if cursor < end && ready.len() == 1 && !self.jobs[cursor].result.verified() {
+                let job = &self.jobs[cursor];
+                let kind = declaration_kind(&job.request(source)?)?;
+                failure =
+                    Some(job.problem(cursor, kind, Some(ResourceError::Storage.failure_report())));
+                break;
+            }
+            while cursor < end && self.jobs[cursor].result.verified() {
+                cursor += 1;
+            }
         }
+        drop(ready);
         let allocation = self.statements.capacity() as u64 * bytes::<u32>() as u64
             + self.jobs.allocation()
             + self.authorities.allocation();
@@ -589,8 +608,12 @@ impl Pending {
             .ok()?;
             last_authority = Some(job.authority);
             let scope = job.scope(&request);
-            let width = (1 + u64::from(job.fresh_rows) / kernel::CHARGE_BLOCK)
-                .min(worker.lanes as u64) as usize;
+            let width = if job.result.0.load(Ordering::Relaxed) == 0 {
+                (1 + u64::from(job.fresh_rows) / kernel::CHARGE_BLOCK).min(worker.lanes as u64)
+                    as usize
+            } else {
+                worker.lanes
+            };
             let attempt = kernel::frozen_declaration(
                 &env,
                 ScopedRequest(&request),
@@ -642,13 +665,10 @@ impl Pending {
                     continue;
                 }
                 Ok(Some(reason)) => super::validation::Admission::negative(reason, decoder).err(),
-                Err(error)
-                    if error == ResourceError::Storage.failure_report()
-                        && worker.b.defer_storage() =>
-                {
+                Err(error) if error == ResourceError::Storage.failure_report() => {
                     // The failed attempt is already retired and fully charged.
                     // Later judgments can still finish on the original input.
-                    job.result.defer()?;
+                    job.result.defer(worker.b.defer_storage())?;
                     continue;
                 }
                 Err(error) => Some(error),
@@ -805,13 +825,15 @@ mod tests {
     fn only_consecutive_successes_advance_the_prefix() {
         let results: [Completion; 4] = Default::default();
         let prefix = || results.iter().take_while(|r| r.verified()).count();
-        results[1].defer().unwrap();
-        assert_eq!(results[1].defer(), None);
+        results[1].defer(1).unwrap();
+        assert_eq!(results[1].need(), Some(Completion::UNIT));
+        results[1].defer(1).unwrap();
+        assert!(results[1].need().unwrap() >= crate::resource::profile::MANAGED_LIVE_BYTES);
         for (i, count) in [(3, 0), (0, 1), (2, 1), (1, 4)] {
             results[i].verify().unwrap();
             assert_eq!(prefix(), count);
             assert_eq!(results[i].verify(), None);
-            assert_eq!(results[i].defer(), None);
+            assert_eq!(results[i].defer(1), None);
         }
     }
 
