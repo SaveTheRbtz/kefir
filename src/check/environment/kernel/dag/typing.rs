@@ -352,7 +352,7 @@ impl Dag<'_, '_, '_, '_> {
                     // Only a completed direct sort judgment refutes formation.
                     // A failed conversion supplies no negative evidence.
                     if !self.uncertain && matches!(self.node(ty), Node::Sort(_)) {
-                        return Err(KErr::NotProposition);
+                        return Err(KErr::Rejected(Negative::ExpectedProposition));
                     }
                     return no();
                 }
@@ -368,6 +368,30 @@ impl Dag<'_, '_, '_, '_> {
                 return self.discharge(&plan, local, env, (statement, entered), source, scope);
             }
             let value = self.eval(v, env, NONE)?;
+            // In this telescope the locals are eigenvariables, never let
+            // definitions. A sort and a rigid local cannot convert. Two
+            // sorts require a completed universe decision. Check the body
+            // independently so neither a failed search nor a known-only
+            // type can refute the declaration.
+            if matches!(self.node(value), Node::Var(..) | Node::Sort(_)) {
+                let actual = self.infer(value)?;
+                if !self.uncertain {
+                    match (self.node(actual), self.node(expected)) {
+                        (Node::Sort(a), Node::Sort(b)) => {
+                            return if self.k.level_eq(a, b)? {
+                                Ok(())
+                            } else {
+                                Err(KErr::Rejected(Negative::RenovationSortMismatch))
+                            };
+                        }
+                        (Node::Var(..), Node::Sort(_)) | (Node::Sort(_), Node::Var(..)) => {
+                            return Err(KErr::Rejected(Negative::RenovationRigidTypeMismatch));
+                        }
+                        _ => {}
+                    }
+                }
+                return self.require_type_equal(actual, expected);
+            }
             self.check(value, expected)
         })();
         self.next_local = mark;
@@ -1213,7 +1237,7 @@ fn original_judgments_require_every_operand_even_with_cached_results() {
     request.kind = Kind::Theorem;
     assert!(matches!(
         check(&mut d, &request, false),
-        Err(KErr::NotProposition)
+        Err(KErr::Rejected(Negative::ExpectedProposition))
     ));
     let guarded = d.fresh(p).unwrap();
     assert_eq!(d.info(guarded).ty(), NONE);

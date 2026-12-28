@@ -97,6 +97,11 @@ fn word_overflow_continues_in_the_same_graph() {
         assert!(!d.equal(pow, next, Compared::Terms).unwrap());
         assert!(d.natural_order(max, pow).unwrap().is_lt());
         assert_eq!(d.arithmetic(Operation::Sub, pow, one).unwrap(), max);
+        for major in [boundary, pow] {
+            assert_eq!(d.predecessor(major).unwrap(), max);
+        }
+        let pred = d.predecessor(next).unwrap();
+        assert!(d.natural_order(pred, pow).unwrap().is_eq());
         assert_eq!(d.arithmetic(Operation::Mod, next, pow).unwrap(), one);
     });
 }
@@ -1303,7 +1308,7 @@ fn joint_check_needs_only_the_terminal_sort() {
         let mut formed = false;
         assert!(matches!(
             d.check_roots(high, high_value, Kind::Theorem, &mut formed),
-            Err(KErr::NotProposition)
+            Err(KErr::Rejected(Negative::ExpectedProposition))
         ));
         assert!(!formed);
         let ty = d.eval(high, 0, NONE).unwrap();
@@ -1313,6 +1318,52 @@ fn joint_check_needs_only_the_terminal_sort() {
         d.check_roots(theorem, proof, Kind::Theorem, &mut formed)
             .unwrap();
         assert!(formed);
+    });
+}
+
+#[test]
+fn only_completed_rigid_root_equations_can_reject() {
+    let mut case = Example::new();
+    let n = NameId::ANONYMOUS;
+    let one = case
+        .levels
+        .append(
+            LevelKind::Succ(LevelId::ZERO),
+            &case.names,
+            &mut case.budget,
+        )
+        .unwrap();
+    let prop = case.push(Sort(LevelId::ZERO));
+    let data = case.push(Sort(one));
+    let x = case.push(Bound(0));
+    let id = case.push(Lambda(n, prop, x, Explicit));
+    let local = case.push(Pi(n, prop, x, Explicit));
+    let other = case.push(Pi(n, prop, data, Explicit));
+    let same = case.push(Pi(n, prop, prop, Explicit));
+    case.run(|d| {
+        d.k.depth = MAX_DEPTH;
+        assert!(matches!(
+            d.check_roots(local, id, Kind::Theorem, &mut false),
+            Err(KErr::Unsupported)
+        ));
+        d.k.depth = 0;
+        d.uncertain = true;
+        assert!(matches!(
+            d.check_roots(local, id, Kind::Theorem, &mut false),
+            Err(KErr::Unsupported)
+        ));
+        d.uncertain = false;
+        assert!(matches!(
+            d.check_roots(local, id, Kind::Theorem, &mut false),
+            Err(KErr::Rejected(Negative::RenovationRigidTypeMismatch))
+        ));
+        assert!(matches!(
+            d.check_roots(other, id, Kind::Definition, &mut false),
+            Err(KErr::Rejected(Negative::RenovationSortMismatch))
+        ));
+        d.check_roots(same, id, Kind::Definition, &mut false)
+            .unwrap();
+        assert_eq!((d.k.depth, d.next_local), (0, 0));
     });
 }
 
@@ -1340,7 +1391,7 @@ fn paired_binders_preserve_the_depth_limit_and_require_prop() {
         // is a valid definition but cannot be classified as a theorem.
         assert!(matches!(
             d.check_roots(ty, value, Kind::Theorem, &mut false),
-            Err(KErr::NotProposition)
+            Err(KErr::Rejected(Negative::ExpectedProposition))
         ));
         d.check_roots(ty, value, Kind::Definition, &mut false)
             .unwrap();

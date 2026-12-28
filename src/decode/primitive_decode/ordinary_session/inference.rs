@@ -557,20 +557,24 @@ impl Working<'_> {
         scope: &Scope<'_>,
         environment: &Environment,
     ) -> Result<ReductionPath, Stop> {
+        use crate::check::environment::normalization::full::comparison::{Decision, Evidence};
         match driver::run(
             driver::Seed::Comparison(left, right, incoming),
             self,
             scope,
             environment,
         )? {
-            driver::Completed::Comparison(
-                crate::check::environment::normalization::full::comparison::Decision::Equal(path),
-            ) => Ok(path),
-            driver::Completed::Comparison(
-                crate::check::environment::normalization::full::comparison::Decision::Different(
-                    evidence,
-                ),
-            ) => Err(Stop::from_comparison_difference(evidence)),
+            driver::Completed::Comparison(Decision::Equal(path)) => Ok(path),
+            // A completed universe comparison at a mandatory equation
+            // is conclusive, including under matching Pi binders.
+            driver::Completed::Comparison(Decision::Different(Evidence::Sort))
+                if self.levels.profile() == crate::check::rules::RuleProfile::LeanExport320 =>
+            {
+                Err(Stop::Judgment(Negative::RenovationSortMismatch))
+            }
+            driver::Completed::Comparison(Decision::Different(evidence)) => {
+                Err(Stop::from_comparison_difference(evidence))
+            }
             _ => Err(ResourceError::Invariant.into()),
         }
     }

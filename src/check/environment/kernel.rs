@@ -4,7 +4,8 @@
 //! (a proposition for theorems) and its value has that type. A miss or
 //! yield settles nothing. The caller still owns the original declaration.
 //! A theorem whose checked statement has a direct, nonzero sort fails
-//! formation. Other negatives need the independent checker. Mandatory
+//! formation. Rigid contradictions between formed types at the root also
+//! survive retirement. Other negatives need the independent checker. Mandatory
 //! budget errors stay terminal.
 //!
 //! Scope: exact graph/source/environment/universe identities in one attempt,
@@ -27,6 +28,7 @@ use super::{
 use crate::check::environment::normalization::{Mode, Scope};
 use crate::check::natural::Operation;
 use crate::decode::primitive_decode::declarations::{Hint, Kind, Request, Safety};
+use crate::decode::primitive_decode::ordinary_session::Negative;
 use crate::resource::{Budget, ResourceError};
 use crate::syntax::expressions::{ExprId, ExprKind, Expression, Expressions};
 use crate::syntax::hash::{FastHasher, GraphHasher};
@@ -238,9 +240,9 @@ pub(crate) enum KErr {
     /// A completed contradiction in a fresh 3.2 theorem-body witness.
     /// Outside that isolated judgment it conveys no decision.
     Refuted,
-    /// Only the root theorem formation check in the value graph can issue
+    /// Only a completed declaration-root judgment in the graph can issue
     /// this contradiction. It carries no handles through graph retirement.
-    NotProposition,
+    Rejected(Negative),
     Unsupported,
     /// Exhaustion detected at an existing global step guard.
     StepLimit,
@@ -1659,7 +1661,7 @@ pub(crate) fn eligible(request: &Request<'_>, scope: &Scope<'_>) -> bool {
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum Attempt {
     Checked,
-    NotProposition,
+    Rejected(Negative),
     Miss,
     // A replay stopped making progress. The ordinary checker
     // can try a mismatch now and resume the positive route if inconclusive.
@@ -2233,8 +2235,8 @@ fn attempt(
     finished.map(|(ok, quotient)| {
         let answer = if ok {
             Attempt::Checked
-        } else if matches!(result, Err(KErr::NotProposition)) {
-            Attempt::NotProposition
+        } else if let Err(KErr::Rejected(reason)) = result {
+            Attempt::Rejected(reason)
         } else if yielded {
             Attempt::Yield
         } else {

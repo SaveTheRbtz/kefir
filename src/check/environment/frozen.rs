@@ -185,6 +185,13 @@ charged! {
     OriginalUniverseScope => 2064,
 
 }
+fn declaration_kind(request: &Request<'_>) -> Option<DeclarationKind> {
+    match request.kind {
+        Kind::Theorem => Some(DeclarationKind::Theorem),
+        Kind::Definition => Some(DeclarationKind::Definition),
+        _ => None,
+    }
+}
 impl Job {
     fn problem(
         &self,
@@ -571,12 +578,11 @@ impl Pending {
             job.result.repaired()?;
             return Some(None);
         }
-        let kind = match req.kind {
-            Kind::Theorem => DeclarationKind::Theorem,
-            Kind::Definition => DeclarationKind::Definition,
-            _ => return None,
-        };
-        Some(Some(job.problem(index, kind, result.err())))
+        Some(Some(job.problem(
+            index,
+            declaration_kind(req)?,
+            result.err(),
+        )))
     }
     fn worker(
         &self,
@@ -713,11 +719,11 @@ impl Pending {
                     },
                 ) {
                     Ok(kernel::Attempt::Checked) => break Attempt::Verified,
-                    Ok(kernel::Attempt::NotProposition) => {
+                    Ok(kernel::Attempt::Rejected(_)) => {
                         // Leave the obligation unverified. Resolution still
                         // checks every earlier job before selecting this one.
                         retention.retire(b).ok()?;
-                        *failure = Some(job.problem(index, DeclarationKind::Theorem, None));
+                        *failure = Some(job.problem(index, declaration_kind(&request)?, None));
                         break 'jobs;
                     }
                     Ok(kernel::Attempt::Miss) => break Attempt::Strategy,
@@ -953,17 +959,24 @@ mod tests {
             Item,
             stream::{Next, Stream},
         };
-        // Under P : Prop, the body P has type Prop, not P. The 3.2
-        // checker must qualify the mismatch at the original roots.
-        for version in ["3.1.0", "3.2.0"] {
+        // The private decoder has no graph. It must also be able to
+        // distinguish (P : Prop) -> P and (P : Prop) -> Type from the
+        // actual type of the identity body, (P : Prop) -> Prop.
+        for (version, body) in [("3.1.0", 1), ("3.2.0", 1), ("3.2.0", 2)] {
             let input = r#"{"meta":{"exporter":{"name":"test","version":"1"},"format":{"version":"VERSION"},"lean":{"version":"test","githash":"0000000000000000000000000000000000000000"}}}
 {"in":1,"str":{"pre":0,"str":"bad"}}
+{"il":1,"succ":0}
 {"ie":0,"sort":0}
 {"ie":1,"bvar":0}
-{"ie":2,"forallE":{"binderInfo":"default","name":0,"type":0,"body":1}}
-{"ie":3,"lam":{"binderInfo":"default","name":0,"type":0,"body":1}}
-{"thm":{"name":1,"all":[1],"levelParams":[],"type":2,"value":3}}
-"#.replace("VERSION",version);
+{"ie":2,"sort":1}
+{"ie":3,"forallE":{"binderInfo":"default","name":0,"type":0,"body":BODY}}
+{"ie":4,"lam":{"binderInfo":"default","name":0,"type":0,"body":1}}
+DECL
+"#.replace("VERSION",version).replace("BODY",&body.to_string()).replace("DECL",if body==1{
+r#"{"thm":{"name":1,"all":[1],"levelParams":[],"type":3,"value":4}}"#
+}else{
+r#"{"def":{"all":[1],"hints":"abbrev","levelParams":[],"name":1,"safety":"safe","type":3,"value":4}}"#
+});
             let mut reader = std::io::Cursor::new(input);
             let mut b = Budget::new();
             let mut decoder = Decoder::new(&mut b).unwrap();
@@ -1003,7 +1016,7 @@ mod tests {
                         .unwrap()
                         .unwrap();
                     assert_eq!(problem.ordinal, 1);
-                    assert!(problem.error.is_none());
+                    assert!(problem.error.is_none(), "{version} {body}");
                     assert!(!jobs.jobs[0].result.verified());
                     assert!(!owner.has_published_graph());
                     assert_eq!(lane.snapshot().live_capacity_bytes, 0);

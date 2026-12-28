@@ -212,16 +212,8 @@ impl<'w> Dag<'_, '_, 'w, '_> {
             (_, Node::Lam(d, _)) => self.conv_eta(b, d, a),
             (Node::Small(x, y), _) => self.conv_small(x, y, b),
             (_, Node::Small(x, y)) => self.conv_small(x, y, a),
-            (Node::Lit(e), _) | (_, Node::Lit(e)) => {
-                // build stored every word-sized natural as Small. A remaining
-                // literal is a string or too wide for the constructor walk.
-                // Preserve the original comparison charge on word overflow.
-                let (nat, bytes) = self.conv_literal(e)?;
-                if nat && bytes.len() == (u64::MAX.ilog10() + 1) as usize {
-                    self.k.steps_by(bytes.len() as u64)?;
-                }
-                Ok(false)
-            }
+            (Node::Lit(_) | Node::Wide(_), _) => self.conv_wide(a, b),
+            (_, Node::Lit(_) | Node::Wide(_)) => self.conv_wide(b, a),
             _ => self.conv_structure(a, b),
         }
     }
@@ -551,6 +543,12 @@ impl<'w> Dag<'_, '_, 'w, '_> {
         Ok(true)
     }
 
+    fn conv_wide(&mut self, wide: Id, other: Id) -> R<bool> {
+        let Some(n) = self.natural_operand(other)? else {
+            return Ok(false);
+        };
+        Ok(self.natural_order(wide, n)?.is_eq())
+    }
     fn conv_small(&mut self, lo: u32, hi: u32, mut other: Id) -> R<bool> {
         let mut x = lo as u64 | ((hi as u64) << 32);
         let Some((_, zero, succ)) = self.k.nat_ctors()? else {

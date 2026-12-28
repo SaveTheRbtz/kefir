@@ -263,31 +263,6 @@ fn original_type_contradiction(
                     .is_some()
                 && matches!(kind(family_type, work.budget)?, ExprKind::Sort(_)))
         }
-        ExprKind::Pi(_, domain, codomain, _) => {
-            let Some(value) = request.value else {
-                return Ok(false);
-            };
-            let ExprKind::Lambda(_, lambda_domain, body, _) = kind(value, work.budget)? else {
-                return Ok(false);
-            };
-            if domain != lambda_domain || !matches!(kind(body, work.budget)?, ExprKind::Bound(0)) {
-                return Ok(false);
-            }
-            // Under x : Sort u, the identity body has type Sort u.
-            // The rigid local x cannot be definitionally equal to Sort u.
-            if matches!(kind(codomain, work.budget)?, ExprKind::Bound(0)) {
-                return Ok(matches!(kind(domain, work.budget)?, ExprKind::Sort(_)));
-            }
-            let (ExprKind::Sort(a), ExprKind::Sort(b)) =
-                (kind(domain, work.budget)?, kind(codomain, work.budget)?)
-            else {
-                return Ok(false);
-            };
-            Ok(work
-                .levels
-                .with_helpers(work.names, work.budget, |h| h.compare_universes(a, b))?
-                == crate::syntax::levels::UniverseComparison::NotEqual)
-        }
         _ => Ok(false),
     }
 }
@@ -486,29 +461,6 @@ impl Ordinary<'_> {
                             actual: body_type.ty,
                         });
                     }
-                    if matches!(
-                        work.levels.profile(),
-                        crate::check::rules::RuleProfile::LeanExport320
-                    ) {
-                        use crate::syntax::expressions::ExprKind;
-                        let actual = work.expressions.get(body_type.ty, work.budget)?;
-                        let expected = work.expressions.get(ty, work.budget)?;
-                        if let (ExprKind::Sort(a), ExprKind::Sort(b)) = (
-                            actual.kind(work.expressions, work.levels, work.budget)?,
-                            expected.kind(work.expressions, work.levels, work.budget)?,
-                        ) {
-                            let comparison =
-                                work.levels.with_helpers(work.names, work.budget, |h| {
-                                    h.compare_universes(a, b)
-                                })?;
-                            return if comparison == crate::syntax::levels::UniverseComparison::Equal
-                            {
-                                Ok(())
-                            } else {
-                                Err(Stop::Judgment(Negative::RenovationSortMismatch))
-                            };
-                        }
-                    }
                     work.compare_checked_types(
                         body_type.ty,
                         ty,
@@ -608,9 +560,7 @@ impl Ordinary<'_> {
                     } else {
                         match positive(work, scoped, axiom_policy.is_none())? {
                             Attempt::Checked => return Ok(()),
-                            Attempt::NotProposition => {
-                                return Err(Stop::Judgment(Negative::ExpectedProposition));
-                            }
+                            Attempt::Rejected(reason) => return Err(Stop::Judgment(reason)),
                             Attempt::Yield => retry = Some(scoped),
                             Attempt::Miss => {}
                         }

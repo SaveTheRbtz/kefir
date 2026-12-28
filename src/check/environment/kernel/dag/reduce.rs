@@ -489,8 +489,16 @@ impl Dag<'_, '_, '_, '_> {
     // probe's worth of work. An unrelated major can start a new probe
     // but never restores the step count. This only decides when to
     // defer to ordinary checking, never which rule applies.
-    fn predecessor(&mut self, major: Id, x: u64) -> R<Id> {
-        if x >= u64::BITS as u64 {
+    pub(super) fn predecessor(&mut self, major: Id) -> R<Id> {
+        // All word-sized numerals have a Small node. Larger originals
+        // and arithmetic results follow the same descent limits.
+        let word = match self.node(major) {
+            Node::Small(0, 0) => return no(),
+            Node::Small(lo, hi) => Some(u64::from(lo) | (u64::from(hi) << 32)),
+            Node::Lit(_) | Node::Wide(_) => None,
+            _ => return no(),
+        };
+        if word.is_none_or(|x| x >= u64::BITS as u64) {
             if self.large_successors == 0 {
                 return no();
             }
@@ -501,7 +509,12 @@ impl Dag<'_, '_, '_, '_> {
             }
             self.large_successors -= 1;
         }
-        let pred = self.small(x - 1)?;
+        let pred = if let Some(x) = word {
+            self.small(x - 1)?
+        } else {
+            let one = self.small(1)?;
+            self.arithmetic(Operation::Sub, major, one)?
+        };
         self.previous_pred = pred;
         Ok(pred)
     }
@@ -553,7 +566,10 @@ impl Dag<'_, '_, '_, '_> {
                 } else {
                     self.recursor_major(original, rec, renovation)?
                 };
-                if let Node::Small(a, b) = self.node(major) {
+                if matches!(
+                    self.node(major),
+                    Node::Small(..) | Node::Wide(_) | Node::Lit(_)
+                ) {
                     let Some((nat, z, s)) = self.k.nat_ctors()? else {
                         return no();
                     };
@@ -563,8 +579,8 @@ impl Dag<'_, '_, '_, '_> {
                     {
                         return no();
                     }
-                    let x = a as u64 | ((b as u64) << 32);
-                    let ctor = self.k.const_view(if x == 0 { z } else { s })?.canon;
+                    let zero = matches!(self.node(major), Node::Small(0, 0));
+                    let ctor = self.k.const_view(if zero { z } else { s })?.canon;
                     for &rule in rec.rules.rule_slice(self.k.env)? {
                         self.k.step()?;
                         if self.k.canon(rule.constructor)? != ctor {
@@ -578,7 +594,7 @@ impl Dag<'_, '_, '_, '_> {
                         }
                         let m = self.arg(args, input.minor.get());
                         let extra = args.after(at + 1);
-                        if x == 0 {
+                        if zero {
                             if rule.num_fields != 0 || input.self_field.is_some() {
                                 return no();
                             }
@@ -587,7 +603,7 @@ impl Dag<'_, '_, '_, '_> {
                         if rule.num_fields != 1 || input.self_field.map(|f| f.get()) != Some(1) {
                             return no();
                         }
-                        let pred = self.predecessor(major, x)?;
+                        let pred = self.predecessor(major)?;
                         return self
                             .recursive_branch(m, &[pred], extra, h, args.take(rec.common), pred)
                             .map(Some);
@@ -916,7 +932,7 @@ impl Dag<'_, '_, '_, '_> {
         }
     }
 
-    fn natural_operand(&mut self, x: Id) -> R<Option<Id>> {
+    pub(super) fn natural_operand(&mut self, x: Id) -> R<Option<Id>> {
         let Some((_, z, s)) = self.k.nat_ctors()? else {
             return Ok(None);
         };
@@ -1023,30 +1039,27 @@ fn large_successors_bound_each_descent_and_the_whole_attempt() {
         let major = d.small(100).unwrap();
         let start = d.k.steps;
         let old = d.k.limit;
-        let p = d.predecessor(major, 100).unwrap();
+        let p = d.predecessor(major).unwrap();
         d.k.steps_by(start + ARGS_BUDGET - 1 - d.k.steps).unwrap();
-        let q = d.predecessor(p, 99).unwrap();
+        let q = d.predecessor(p).unwrap();
         d.k.step().unwrap();
-        assert!(matches!(d.predecessor(q, 98), Err(KErr::Unsupported)));
+        assert!(matches!(d.predecessor(q), Err(KErr::Unsupported)));
         assert_eq!(d.k.limit, old);
 
         // Starting afresh after the deadline does not replenish the
         // shared step allowance. A small literal never spends it.
         for _ in 2..u64::BITS {
-            assert_eq!(d.predecessor(major, 100).unwrap(), p);
+            assert_eq!(d.predecessor(major).unwrap(), p);
         }
-        assert!(matches!(d.predecessor(major, 100), Err(KErr::Unsupported)));
+        assert!(matches!(d.predecessor(major), Err(KErr::Unsupported)));
         let small = d.small(63).unwrap();
-        d.predecessor(small, 63).unwrap();
+        d.predecessor(small).unwrap();
     });
     with_empty(|d| {
         d.k.limit_total(d.k.steps + ARGS_BUDGET);
         let mut reader = Dag::new(d.k);
         let major = reader.small(64).unwrap();
-        assert!(matches!(
-            reader.predecessor(major, 64),
-            Err(KErr::Unsupported)
-        ));
+        assert!(matches!(reader.predecessor(major), Err(KErr::Unsupported)));
     });
 }
 
@@ -1154,7 +1167,9 @@ fn nat_rec_preserves_function_valued_ih_and_extra_argument() {
         (3, 5, 133, SUFFIX),
         (63, 5, 134, &ignores_ih),
         (64, 5, 134, &ignores_ih),
-        (u64::MAX, 9, 133, &ignores_ih),
+        (u64::MAX as u128, 9, 133, &ignores_ih),
+        (1u128 << 64, 9, 133, &ignores_ih),
+        (u128::MAX, 5, 134, &ignores_ih),
     ] {
         for proof in [133, 134] {
             let rows = branch

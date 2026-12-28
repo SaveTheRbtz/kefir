@@ -1979,14 +1979,14 @@ impl Machine {
                         };
                         return self.finish(decision, locals, ledger, budget);
                     }
-                    (ExprKind::Pi(..), ExprKind::Free(local))
-                    | (ExprKind::Free(local), ExprKind::Pi(..))
+                    (ExprKind::Pi(..) | ExprKind::Sort(_), ExprKind::Free(local))
+                    | (ExprKind::Free(local), ExprKind::Pi(..) | ExprKind::Sort(_))
                         if matches!(
                             levels.profile(),
                             crate::check::rules::RuleProfile::LeanExport320
                         ) && locals.get(local, budget)?.value().is_none() =>
                     {
-                        // Both heads are rigid here. A Pi has a Sort type,
+                        // Both heads are rigid. A Pi or Sort has a Sort type,
                         // which admits no proof or unit-like irrelevance.
                         return self.finish(
                             Decision::Different(Evidence::RenovationRigidTypes),
