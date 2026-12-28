@@ -17,6 +17,7 @@ struct Slot {
     latest: Option<Box<View>>,
 }
 struct Lane {
+    load: u64,
     assigned: Column<'static, u32>,
     slot: Arc<Mutex<Slot>>,
 }
@@ -82,6 +83,7 @@ pub(in crate::check::environment) struct Pipeline {
     allowance: Option<(Budget, u64)>,
     space: u64,
     published: usize,
+    largest: u64,
 }
 
 impl Pipeline {
@@ -129,6 +131,7 @@ impl Pipeline {
         for _ in 0..n {
             let worker = new_worker()?;
             self.lanes.push(Lane {
+                load: 0,
                 assigned: Default::default(),
                 slot: Arc::new(Mutex::new(Slot {
                     idle: Some(Box::new(worker)),
@@ -158,7 +161,8 @@ impl Pipeline {
         if self.lanes.is_empty() {
             self.start(b)?
         }
-        let name = jobs.jobs.last()?.name;
+        let job = jobs.jobs.last()?;
+        let name = job.name;
         b.charge_work(1).ok()?;
         let parent = decoder
             .syntax()
@@ -169,15 +173,46 @@ impl Pipeline {
             .unwrap_or(name);
         let id = ((u128::from(parent.0.wrapping_mul(0x9e37_79b9)) * self.lanes.len() as u128) >> 32)
             as usize;
+        // Preserve namespace locality within one indivisible proof of
+        // the mean. A single namespace can then feed the entire pool.
+        // Count each new source row and each obligation once. Unlike
+        // queue length this estimate is independent of completion order.
+        let before = self
+            .published
+            .checked_sub(1)
+            .map_or(0, |i| jobs.jobs[i].expr_end);
+        let cost = u64::from(job.expr_end.checked_sub(before)?) + 1;
+        self.largest = self.largest.max(cost);
+        let total = u64::from(job.expr_end) + end as u64;
+        let mean = total.div_ceil(self.lanes.len() as u64);
+        let id = if self.lanes[id].load + cost <= mean + self.largest {
+            id
+        } else {
+            b.charge_work(self.lanes.len() as u64).ok()?;
+            self.lanes
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, lane)| lane.load)?
+                .0
+        };
         jobs.advance();
         #[cfg(test)]
-        if jobs.jobs.get(127).is_some_and(|job| job.result.verified())
-            && let Some(done) = crate::run::LATER_DONE.take()
-        {
-            assert_eq!(jobs.verified, 0);
-            done.send(()).unwrap();
+        if let Some(done) = crate::run::LATER_DONE.take() {
+            if jobs
+                .jobs
+                .as_slice()
+                .iter()
+                .skip(127)
+                .any(|job| job.result.verified())
+            {
+                assert_eq!(jobs.verified, 0);
+                done.send(()).unwrap();
+            } else {
+                crate::run::LATER_DONE.set(Some(done));
+            }
         }
         let lane = &mut self.lanes[id];
+        lane.load += cost;
         // Seal every dependency before publishing the queue entry. If
         // reservation fails the previous prefix still resolves normally.
         let jobs = Pending {

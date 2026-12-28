@@ -543,7 +543,7 @@ fn proofs_advance_on_an_open_stream_and_late_failure_blocks_publication() {
         emit(json!({"ie":1,"const":{"name":1,"us":[]}}));
         emit(json!({"axiom":{"isUnsafe":false,"levelParams":[],"name":2,"type":1}}));
         for id in 3..=4098 {
-            emit(json!({"in":id,"str":{"pre":0,"str":format!("proof{id}")}}));
+            emit(json!({"in":id,"str":{"pre":1,"str":format!("proof{id}")}}));
             emit(json!({"ie":id-1,"const":{"name":id-1,"us":[]}}));
             emit(json!({"thm":{"all":[id],"levelParams":[],"name":id,"type":1,"value":id-1}}));
         }
@@ -551,11 +551,13 @@ fn proofs_advance_on_an_open_stream_and_late_failure_blocks_publication() {
           b"{\"in\":4099,\"str\":{\"pre\":0,\"str\":\"bad\"}}\n{\"thm\":{\"all\":[4099],\"levelParams\":[],\"name\":4099,\"type\":1,\"value\":0}}\n"] {
             let mut rows=data.clone();
             rows.extend_from_slice(tail);
-            // The first worker cannot start its job until another worker has
-            // checked the 128th. The writer has to keep publishing throughout.
-            let (tx, rx) = std::sync::mpsc::channel();
-            PAUSE_FIRST.set(Some(rx));
-            LATER_DONE.set(Some(tx));
+            // All proofs have the same parent. Stall its first worker until
+            // another worker has checked a proof beyond the first 127.
+            if parallelism::available() > 1 {
+                let (tx, rx) = std::sync::mpsc::channel();
+                PAUSE_FIRST.set(Some(rx));
+                LATER_DONE.set(Some(tx));
+            }
             LAST_VERIFIED.set(0);
             let eof=Cell::new(false);
             let mut input=Input{rows:&rows,eof:&eof,progress:vec![]};

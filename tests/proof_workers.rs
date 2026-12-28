@@ -57,7 +57,6 @@ fn chain_from(first_name: u32, forward_reference: bool, padding: usize) -> Vec<u
         emit(json!({"thm":{"all":[name],"levelParams":[],"name":name,"type":1,"value":slot}}));
         previous = name;
     }
-    assert!(data.len() >= 1 << 20);
     data
 }
 
@@ -66,36 +65,35 @@ fn parallel_proofs_respect_source_order_and_input_offset() {
     let mut file = fixture_file("proof-workers");
     let prefix = b"skip these bytes before checking\n";
     for (first_name, forward_reference, padding) in [
-        (3, false, 448),
+        (3, false, 0),
+        (3, true, 0),
         (3, false, 4096),
         (3, true, 4096),
         (2054, false, 4096),
         (2054, true, 4096),
     ] {
         let data = chain_from(first_name, forward_reference, padding);
-        let parallel_size = data.len() >= 8 << 20;
-        assert_eq!(parallel_size, padding == 4096);
         let mut output = Vec::new();
-        let serial = Run::new(false).check(&mut Cursor::new(&data), &mut output);
+        let reference = Run::new(false).check(&mut Cursor::new(&data), &mut output);
         let expected: Value = serde_json::from_slice(&output).unwrap();
-        assert_eq!(serial == Outcome::Accept, !forward_reference);
+        assert_eq!(reference == Outcome::Accept, !forward_reference);
         assert!(matches!(
-            serial,
+            reference,
             Outcome::Accept | Outcome::Reject | Outcome::Decline
         ));
         file.set_len(0).unwrap();
         // A large offset cannot change the logical layout of the export.
-        let base = if parallel_size { 0 } else { 8 << 20 };
+        let base = if padding == 0 { 1 << 24 } else { 0 };
         file.seek(SeekFrom::Start(base)).unwrap();
         file.write_all(prefix).unwrap();
         file.write_all(&data).unwrap();
-        for workers in [2, 4] {
+        for workers in [1, 2, 4] {
             file.seek(SeekFrom::Start(base + prefix.len() as u64))
                 .unwrap();
             output.clear();
             assert_eq!(
                 Run::new(false).check_file_parallel(&mut file, &mut output, workers),
-                serial
+                reference
             );
             let actual: Value = serde_json::from_slice(&output).unwrap();
             // Include the complete logical ledger for positive and negative inputs.
@@ -109,8 +107,7 @@ fn automatic_file_workers_preserve_the_reader_position_contracts() {
     let data = theorem_chain(false, 4096);
     let mut file = fixture_file("auto-workers");
     file.write_all(&data).unwrap();
-    // An ordinary file check always checks the complete export, even when
-    // enough of it remains after this offset to qualify for parallel work.
+    // An ordinary file check always reads from the start of the export.
     file.seek(SeekFrom::Start(1)).unwrap();
     let mut default = Vec::new();
     assert_eq!(
