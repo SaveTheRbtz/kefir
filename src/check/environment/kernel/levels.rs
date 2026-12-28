@@ -406,8 +406,8 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     ) -> R<T> {
         drop(buffer);
         if let Err(error) = self.b.release(reserved) {
-            // As with scratch_finish, preserve an existing internal operation
-            // error; otherwise an internal cleanup failure dominates decline.
+            // Preserve the first internal error. A cleanup error takes
+            // precedence over a resource decline.
             let internal = matches!(result, Err(KErr::Resource(e)) if
                 e.failure_report().outcome == crate::resource::failure::FailureOutcome::InternalError);
             if !internal {

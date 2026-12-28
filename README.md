@@ -29,6 +29,9 @@ Time and instructions sum completed checks. ± gives the 95% confidence interval
 [Revisions, coverage and counters](scripts/bench/README.md#zen-3-comparison)
 <!-- zen3:end -->
 
+See the [newer Arena and Navier–Stokes measurements](scripts/bench/README.md#native-graph-storage)
+for the switch to mimalloc and simpler graph storage.
+
 On [Intel Linux](scripts/bench/README.md#intel-linux), `a2c696d` matched all 514
 [Arena results](https://github.com/leanprover/lean-kernel-arena/actions/runs/52196526819).
 Four fresh checks of the suite took **73.34 ± 5.91 s** on eight logical CPUs.

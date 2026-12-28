@@ -637,8 +637,7 @@ def main():
     parser.add_argument("--cache-stats", action="store_true",
                         help="include per-export cache counts and suite totals from a cache-stats build")
     parser.add_argument("--allow-accounting-changes", action="store_true",
-                        help="record work and capacity changes and allow pinned profile transitions "
-                             "(17 to 18 or 21–25, or published 21 to local 21–25 for --arena-514)")
+                        help="record work and capacity changes and allow known resource profile transitions")
     parser.add_argument("--output", type=Path, help="write the summary and per-case counts as JSON")
     args = parser.parse_args()
     if args.interval_ms is not None:

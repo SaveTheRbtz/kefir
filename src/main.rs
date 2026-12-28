@@ -61,28 +61,7 @@ fn main() {
     std::process::exit(run_main());
 }
 
-/// Fix glibc's mmap threshold at its initial default and disable
-/// its dynamic adjustment, so peak RSS does not depend on which large blocks
-/// were freed earlier. Memory layout only: no verdict, charge or report
-/// field depends on it, so a failed call (return 0) is ignored.
-#[cfg(all(target_os = "linux", target_env = "gnu"))]
-fn pin_glibc_mmap_threshold() {
-    use std::os::raw::c_int;
-    // glibc `malloc.h`: M_MMAP_THRESHOLD.
-    const M_MMAP_THRESHOLD: c_int = -3;
-    unsafe extern "C" {
-        fn mallopt(param: c_int, value: c_int) -> c_int;
-    }
-    // SAFETY: `mallopt` is the platform C library's documented tuning call;
-    // it takes two integers, retains no pointer and is called once, before
-    // any checker thread exists.
-    let _ = unsafe { mallopt(M_MMAP_THRESHOLD, 128 * 1024) };
-}
-#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
-fn pin_glibc_mmap_threshold() {}
-
 fn run_main() -> i32 {
-    pin_glibc_mmap_threshold();
     // No raw panic payload or attacker-controlled string reaches stderr.
     std::panic::set_hook(Box::new(|_| {}));
     let setup = catch_unwind(|| {

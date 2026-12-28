@@ -23,93 +23,16 @@ const EMPTY: Info = Info {
     whnf: NONE,
 };
 
-// Grow the contiguous prefix geometrically up to one 16 MiB chunk.
-// Additional chunks never move earlier rows. The retention policy is
-// independent of the storage geometry.
+// A row ID addresses a 16 MiB block and its offset. Only the last block
+// grows. All completed blocks keep their original storage.
 const SPAN: usize = (16 << 20) / bytes::<Row>();
-
-#[derive(Default)]
-struct Rows {
-    first: Vec<Row>,
-    spill: Vec<Vec<Row>>,
-    len: Id,
-    limit: Id,
-}
-
-impl Rows {
-    #[cold]
-    #[inline(never)]
-    fn grow(&mut self, b: &mut Budget, reserved: &mut u64) -> R<()> {
-        debug_assert_eq!(self.len, self.limit);
-        if (self.len as usize) >= SPAN {
-            return self.add_chunk(b, reserved);
-        }
-        let next = logical(self.first.len() + 1);
-        let extra = next - self.first.len();
-        charge_bytes(b, reserved, extra * bytes::<Row>())?;
-        self.first
-            .try_reserve_exact(extra)
-            .map_err(|_| alloc_failed())?;
-        self.limit = next as Id;
-        Ok(())
-    }
-
-    fn add_chunk(&mut self, b: &mut Budget, reserved: &mut u64) -> R<()> {
-        room(b, reserved, &mut self.spill, 1)?;
-        charge_bytes(b, reserved, SPAN * bytes::<Row>())?;
-        let mut next = Vec::new();
-        next.try_reserve_exact(SPAN).map_err(|_| alloc_failed())?;
-        self.spill.push(next);
-        self.limit += SPAN as Id;
-        Ok(())
-    }
-
-    #[cold]
-    fn spilled(&self, x: usize) -> &Row {
-        let i = x - self.first.len();
-        &self.spill[i / SPAN][i % SPAN]
-    }
-
-    #[cold]
-    fn spilled_mut(&mut self, x: usize) -> &mut Row {
-        let i = x - self.first.len();
-        &mut self.spill[i / SPAN][i % SPAN]
-    }
-
-    #[inline(always)]
-    fn push(&mut self, row: Row) {
-        debug_assert!(self.len < self.limit);
-        self.spill.last_mut().unwrap_or(&mut self.first).push(row);
-        self.len += 1;
-    }
-}
-
-impl std::ops::Index<usize> for Rows {
-    type Output = Row;
-    #[inline(always)]
-    fn index(&self, x: usize) -> &Row {
-        if x < self.first.len() {
-            &self.first[x]
-        } else {
-            self.spilled(x)
-        }
-    }
-}
-impl std::ops::IndexMut<usize> for Rows {
-    #[inline(always)]
-    fn index_mut(&mut self, x: usize) -> &mut Row {
-        if x < self.first.len() {
-            &mut self.first[x]
-        } else {
-            self.spilled_mut(x)
-        }
-    }
-}
 
 #[derive(Default)]
 pub(super) struct Heap {
     pub(super) masks: Vec<[u32; 3]>,
-    rows: Rows,
+    rows: Vec<Vec<Row>>,
+    row_count: Id,
+    row_limit: Id,
     edges: Vec<Id>,
     pub(super) envs: Vec<(u32, Id)>,
     // Only entries strictly below next_local are active. Reuse the
@@ -123,6 +46,31 @@ pub(super) struct Heap {
     pub(super) code: Vec<u32>,
     pub(super) source: Exact,
     pub(super) equal_pairs: [Map<(Id, Id), ()>; 3],
+}
+
+impl Heap {
+    #[cold]
+    fn grow_rows(&mut self, b: &mut Budget, reserved: &mut u64) -> R<()> {
+        let index = self.row_count as usize / SPAN;
+        if index == self.rows.len() {
+            room(b, reserved, &mut self.rows, 1)?;
+            self.rows.push(Vec::new());
+        }
+        let extra = (self.row_count as usize).clamp(4, SPAN);
+        room(b, reserved, &mut self.rows[index], extra)?;
+        self.row_limit += extra as Id;
+        Ok(())
+    }
+
+    #[inline]
+    fn row(&self, id: Id) -> &Row {
+        &self.rows[id as usize / SPAN][id as usize % SPAN]
+    }
+
+    #[inline]
+    fn row_mut(&mut self, id: Id) -> &mut Row {
+        &mut self.rows[id as usize / SPAN][id as usize % SPAN]
+    }
 }
 
 // A single directory serves both stores. It tests the whole hash
@@ -346,24 +294,24 @@ impl Heap {
 impl Dag<'_, '_, '_, '_> {
     #[inline]
     pub(super) fn node(&self, x: Id) -> Node {
-        self.h.rows[x as usize].node
+        self.h.row(x).node
     }
 
     #[inline]
     pub(super) fn info(&self, x: Id) -> Info {
-        self.h.rows[x as usize].info
+        self.h.row(x).info
     }
 
     #[inline]
     pub(super) fn info_mut(&mut self, x: Id) -> &mut Info {
-        &mut self.h.rows[x as usize].info
+        &mut self.h.row_mut(x).info
     }
 
     // No in-progress marker. A nested proof can occupy this position
     // while we compare. Preserve that equation and spill the next one.
     #[inline]
     pub(super) fn record_first(&mut self, hi: Id, receipt: u32) -> bool {
-        let row = &mut self.h.rows[hi as usize];
+        let row = self.h.row_mut(hi);
         if let Node::App(_, _, first) = &mut row.node
             && (*first == NONE || *first == receipt)
         {
@@ -385,19 +333,20 @@ impl Dag<'_, '_, '_, '_> {
 
     #[inline]
     fn publish(&mut self, entry: Option<(u32, usize, u32)>, node: Node) -> R<Id> {
-        let id = self.h.rows.len;
+        let id = self.h.row_count;
         if id >= TYPED_BIT - 1 {
             return no();
         }
-        if id == self.h.rows.limit {
-            self.h.rows.grow(self.k.b, &mut self.reserved)?;
+        if id == self.h.row_limit {
+            self.h.grow_rows(self.k.b, &mut self.reserved)?;
         }
         if let Some((owner, at, hash)) = entry {
             self.h
                 .index
                 .insert(owner, at, hash, id + 1, self.k.b, &mut self.reserved)?;
         }
-        self.h.rows.push(Row { node, info: EMPTY });
+        self.h.rows[id as usize / SPAN].push(Row { node, info: EMPTY });
+        self.h.row_count += 1;
         Ok(id)
     }
 
@@ -759,7 +708,7 @@ impl Dag<'_, '_, '_, '_> {
             return self.flat_call(
                 head,
                 args,
-                CallKey::for_join(self.h.rows.len, head, &[], args),
+                CallKey::for_join(self.h.row_count, head, &[], args),
             );
         }
         self.join(head, before, Tail::Input(args))
@@ -780,7 +729,7 @@ impl Dag<'_, '_, '_, '_> {
     fn flat_call(&mut self, head: Id, args: &[Id], key: CallKey) -> R<Id> {
         debug_assert!(
             key == CallKey::collect(head, &[], args)
-                || (key.newest + 1 == self.h.rows.len && args.last() == Some(&key.newest))
+                || (key.newest + 1 == self.h.row_count && args.last() == Some(&key.newest))
         );
         self.intern_call(head, Args::default(), Tail::Input(args), Some(key))
     }
@@ -809,7 +758,7 @@ impl Dag<'_, '_, '_, '_> {
         let len = before.len + suffix.len() as u32;
         self.k.steps_by(u64::from(len) + 1)?;
         let prefix = self.slice(before);
-        let next = self.h.rows.len;
+        let next = self.h.row_count;
         cache_event!(FlatCall, lookup(key.is_some()));
         let key = key.unwrap_or_else(|| CallKey::for_join(next, head, prefix, suffix));
         let adjacent = key.newest + 1;
@@ -1096,74 +1045,41 @@ mod tests {
     use super::*;
 
     #[test]
-    fn row_growth_charges_only_the_allocated_prefix() {
-        let mut stored = Stored::default();
+    fn row_blocks_keep_prior_values_and_reserve_before_inserting() {
+        let mut h = Heap::default();
         let mut b = Budget::new();
-        let rows = &mut stored.h.rows;
-        for i in 0..4097 {
-            if i == rows.limit {
-                rows.grow(&mut b, &mut stored.reserved).unwrap();
+        let mut reserved = 0;
+        for i in 0..2 * SPAN {
+            if h.row_count == h.row_limit {
+                h.grow_rows(&mut b, &mut reserved).unwrap();
             }
-            rows.push(Row {
-                node: Node::Small(i, 0),
+            h.rows[i / SPAN].push(Row {
+                node: Node::Small(i as Id, 0),
                 info: EMPTY,
             });
+            h.row_count += 1;
+            if i == SPAN - 1 {
+                h.row_mut(4).info.remember(0);
+            }
         }
-        assert_eq!(stored.reserved, 8192 * bytes::<Row>() as u64);
-        assert_eq!(b.snapshot().live_capacity_bytes, stored.reserved);
-    }
-
-    #[test]
-    fn spilled_rows_preserve_prefix_and_charge_each_chunk() {
-        // Exercise the spill boundary with a four-row prefix.
-        let mut stored = Stored::default();
-        let mut b = Budget::new();
-        let rows = &mut stored.h.rows;
-        let row = |i| Row {
-            node: Node::Small(i, 0),
-            info: EMPTY,
-        };
-        rows.grow(&mut b, &mut stored.reserved).unwrap();
-        for i in 0..4 {
-            rows.push(row(i));
-        }
-        let grant = (SPAN * bytes::<Row>() + 4 * bytes::<Vec<Row>>()) as u64;
-        let spare = crate::resource::profile::MANAGED_LIVE_BYTES - stored.reserved - grant + 1;
-        b.reserve(spare).unwrap();
+        let block_bytes = (SPAN * bytes::<Row>()) as u64;
+        assert_eq!(reserved, 2 * block_bytes + 4 * bytes::<Vec<Row>>() as u64);
+        assert_eq!(b.snapshot().live_capacity_bytes, reserved);
+        let hold = b.remaining_storage() - block_bytes + 1;
+        b.reserve(hold).unwrap();
         assert!(matches!(
-            rows.add_chunk(&mut b, &mut stored.reserved),
+            h.grow_rows(&mut b, &mut reserved),
             Err(KErr::Resource(ResourceError::Storage))
         ));
-        assert_eq!(rows.len, 4);
-        assert!(rows.spill.is_empty());
-        // Like other failed attempts, the owner holds any partial charge
-        // until cleanup. Retry on a fresh graph with the full grant.
-        let mut stored = Stored::default();
-        let mut b = Budget::new();
-        let rows = &mut stored.h.rows;
-        rows.grow(&mut b, &mut stored.reserved).unwrap();
-        for i in 0..4 {
-            rows.push(row(i));
+        assert_eq!(h.row_count, h.row_limit);
+        b.release(hold).unwrap();
+        h.grow_rows(&mut b, &mut reserved).unwrap();
+        assert_eq!(h.rows.len(), 3);
+        assert_eq!(reserved, 3 * block_bytes + 4 * bytes::<Vec<Row>>() as u64);
+        assert_eq!(h.row(4).info.known(), 0);
+        for i in [0, 3, 4, SPAN - 1, SPAN, 2 * SPAN - 1] {
+            assert!(h.row(i as Id).node == Node::Small(i as Id, 0));
         }
-        let first = rows.first.as_ptr();
-        let before = stored.reserved;
-        rows.add_chunk(&mut b, &mut stored.reserved).unwrap();
-        assert_eq!(stored.reserved - before, grant);
-        for i in 0..SPAN as Id {
-            rows.push(row(i + 4));
-        }
-        rows[4].info.remember(0);
-        rows.add_chunk(&mut b, &mut stored.reserved).unwrap();
-        rows.push(row(4 + SPAN as Id));
-        assert_eq!(rows.first.as_ptr(), first);
-        assert_eq!(rows[4].info.known(), 0);
-        for i in [0, 3, 4, SPAN + 3, SPAN + 4] {
-            assert!(rows[i].node == Node::Small(i as u32, 0));
-        }
-        assert_eq!(
-            stored.reserved - before,
-            grant + (SPAN * bytes::<Row>()) as u64
-        );
     }
 
     #[test]
@@ -1189,14 +1105,14 @@ mod tests {
                     assert_eq!(d.apps_from(prefix, span.after(split as u32)).unwrap(), call);
                 }
             }
-            let entry = d.h.rows.len;
+            let entry = d.h.row_count;
             let edges = d.h.edges.len();
             let bounds = d.k.limit;
             d.k.limit_total(d.k.steps + 3);
             let denied = d.apps(f, &[z, y, x]);
             d.k.restore_limit(bounds);
             assert!(matches!(denied, Err(KErr::Abort)));
-            assert_eq!(entry, d.h.rows.len);
+            assert_eq!(entry, d.h.row_count);
             assert_eq!(edges, d.h.edges.len());
             assert_eq!(d.apps(f, &[z, y, x]).unwrap(), entry);
         });
@@ -1241,14 +1157,14 @@ mod tests {
             // Allow the base scan, but not a failed comparison under
             // the same hash. No payload may escape the interrupted call.
             let start = d.k.steps;
-            let before = (d.h.rows.len, d.h.edges.len());
+            let before = (d.h.row_count, d.h.edges.len());
             let bounds = d.k.limit;
             d.k.limit_total(start + 3);
             let denied = d.apps(f, &[y, x]);
             d.k.restore_limit(bounds);
             assert!(matches!(denied, Err(KErr::Abort)));
             assert_eq!(d.k.steps - start, 5);
-            assert_eq!((d.h.rows.len, d.h.edges.len()), before);
+            assert_eq!((d.h.row_count, d.h.edges.len()), before);
             let fyx = d.apps(f, &[y, x]).unwrap();
             assert_ne!(fyx, fxy);
             d.info_mut(fxy).remember(t);
@@ -1317,7 +1233,7 @@ mod tests {
             // Mimic an allocator returning more than the logical request.
             d.h.edges.try_reserve_exact(8).unwrap();
             let y = d.fresh(t).unwrap();
-            let before = (d.h.rows.len, d.reserved);
+            let before = (d.h.row_count, d.reserved);
             let remaining =
                 crate::resource::profile::MANAGED_LIVE_BYTES - d.k.b.snapshot().live_capacity_bytes;
             d.k.b.reserve(remaining).unwrap();
@@ -1325,7 +1241,7 @@ mod tests {
                 d.apps(f, &[y]),
                 Err(KErr::Resource(ResourceError::Storage))
             ));
-            assert_eq!((d.h.rows.len, d.reserved), before);
+            assert_eq!((d.h.row_count, d.reserved), before);
             assert_eq!(d.h.edges.as_slice(), &[x; 4]);
             assert_eq!(d.edge_limit, 4);
             d.k.b.release(remaining).unwrap();

@@ -391,6 +391,56 @@ past the start. Across all 514 Arena exports the checkpoint build used
 903.53 ± 0.14 billion before checkpointing (three runs). These are
 95% Student intervals for repeated runs of each optimized binary.
 
+### Native graph storage
+
+Across three pairs of full Arena runs on Zen 3, the combined allocator,
+cache and graph changes cut check time from 18.57 ± 0.05 seconds on
+`8276635` to **17.03 ± 0.40 seconds**, a paired reduction of 8.3% ± 2.4
+percentage points. Both binaries matched all 514 reports and exits,
+allowing for the accounting change. The new build checked Navier–Stokes
+in 15.35 ± 0.56 seconds with a peak working set of 13.55 ± 0.15 GiB.
+On Intel, Arena retired **883.67 ± 0.05 billion user instructions**
+against 903.51 ± 0.37 billion on `8276635`. These comparisons use
+automatic parallelism and a 16 GiB managed limit. They are separate
+from the multi-repository release table.
+
+Switching only the CLI allocator on `8276635` from the Windows system
+heap to static mimalloc reduced Navier–Stokes from 24.80 ± 1.31 to
+15.27 ± 0.11 seconds on Zen 3. Peak working set rose from 12.99 ± 0.01
+to 13.57 ± 0.12 GiB. Disabling purging took 15.17 ± 0.21 seconds and
+14.80 ± 0.05 GiB. Keep the default purge policy and ordinary
+[`Vec<Group>` pages](../../src/check/environment/kernel/dag/directory.rs).
+
+The isolated row layout prototypes kept mimalloc and worker policy
+fixed. Each Intel run checked all 514 exports. Each
+Windows run accepted all 747,561 Navier–Stokes declarations.
+
+| Row storage | Intel Arena, billion user instructions | Zen 3 Navier–Stokes, seconds |
+| --- | ---: | ---: |
+| Separate first block and spill blocks | 905.36 ± 0.01 | 15.06 ± 0.06 |
+| Single growing vector | 845.76 ± 0.16 | 23.60 ± 6.69 |
+| Mapped column | 861.71 ± 1.77 | 19.08 ± 0.35 |
+| Uniform 16 MiB blocks | 883.69 ± 0.13 | 15.22 ± 0.13 |
+
+Intervals in this section are 95% Student intervals over two Intel or
+three Windows repetitions of each PGO + fat LTO binary unless noted.
+They exclude retraining variation. The growing vector added 192 MiB
+to the Windows managed peak.
+A separate mapped-column trace recorded 103,948 calls to `VirtualFree`
+through resolution, totaling 3.18 seconds across threads. Uniform
+blocks bound growth while keeping one lookup path for every row.
+
+Fresh snapshots used 905.62 ± 0.05 billion instructions with the
+original row layout. Across six Windows pairs they cost 0.24 ± 0.24
+seconds more than reusing handles. Keep the bounded snapshot list.
+
+Under 16 GiB, Fermat still declined with independent index growth.
+In single diagnostics with the same table layout, time handling reader
+shortages fell from 6.85 seconds to 11 milliseconds with cooperative
+reclamation. The earlier ownership model finally refused a 128-byte
+directory allocation. The new one refused 32 KiB. Both exhausted
+capacity after decoding the input.
+
 ### Reproducing the measurements
 
 The [collector](windows/collect.py) expects a staged release on a quiet,
@@ -409,8 +459,9 @@ axioms. Flush the instrumented MSVC training driver with
 using the matching `llvm-profdata` and rebuild the regular checker with
 `-Cprofile-use`. Keep the resulting
 `bin/hostworkers-<key>-rust1.95.0-msvc-znver3-o3-fat-pgo.exe` and its
-same-stem JSON build receipt together. The `builds` entries in the release
-measurements document the receipt fields.
+same-stem JSON build receipt together. Set the receipt's `allocator`
+to `mimalloc 3.3.2 (static)` after checking the linked binary. The
+archived system-heap builds use their original revision 25 receipts.
 
 Place inputs under `exports/<group>/<case>.ndjson`. Stage the entire
 [Arena publication](evidence/arena-514.json) in `exports/arena`.
