@@ -36,8 +36,8 @@ pub(crate) struct Lane {
 
 impl Lane {
     fn add(&mut self, x: &Self) {
-        self.id = self.id.max(x.id);
-        self.assigned = self.assigned.max(x.assigned);
+        self.id = x.id;
+        self.assigned += x.assigned;
         self.delivered += x.delivered;
         self.superseded += x.superseded;
         self.consumed += x.consumed;
@@ -81,7 +81,7 @@ pub(crate) struct Refusal {
 #[derive(Default)]
 struct Local {
     report: Report,
-    // A prefix length identifies a publication, even if its storage is reused.
+    // The last declaration ordinal identifies a publication across drains.
     consumed: Vec<usize>,
 }
 
@@ -94,9 +94,13 @@ pub(crate) fn update(f: impl FnOnce(&mut Report)) {
     LOCAL.with_borrow_mut(|s| f(&mut s.report));
 }
 
-pub(crate) fn lane<T>(slot: &T, f: impl FnOnce(&mut Lane)) {
-    // The slot lives until every lane joins. Its address stays internal.
-    update(|s| f(s.lanes.entry(std::ptr::from_ref(slot).addr()).or_default()));
+pub(crate) fn lane(id: usize, f: impl FnOnce(&mut Lane)) {
+    update(|s| {
+        f(s.lanes.entry(id).or_insert_with(|| Lane {
+            id,
+            ..Lane::default()
+        }))
+    });
 }
 
 pub(crate) fn consume(end: usize) {
@@ -140,8 +144,7 @@ impl Report {
     }
 
     pub(super) fn json(&self) -> serde_json::Value {
-        let mut lanes: Vec<_> = self.lanes.values().collect();
-        lanes.sort_by_key(|l| l.id);
+        let lanes: Vec<_> = self.lanes.values().collect();
         let tail = self
             .last_judgment
             .zip(self.last_publication)
@@ -207,22 +210,22 @@ pub(crate) fn task<T>(f: impl FnOnce() -> T) -> T {
 
 // Record intervals only after unlocking. In particular TLS initialization
 // and allocating a new lane row never extend a measured critical section.
-pub(crate) fn lock<'a, T, S>(
-    slot: &'a S,
+pub(crate) fn lock<'a, T>(
+    slot: usize,
     mutex: &'a std::sync::Mutex<T>,
     field: fn(&mut Lane) -> &mut Lock,
 ) -> Option<impl std::ops::DerefMut<Target = T> + 'a> {
-    struct Guard<'a, T, S> {
+    struct Guard<'a, T> {
         guard: std::sync::MutexGuard<'a, T>,
-        _timer: Timer<'a, S>,
+        _timer: Timer,
     }
-    struct Timer<'a, S> {
-        slot: &'a S,
+    struct Timer {
+        slot: usize,
         field: fn(&mut Lane) -> &mut Lock,
         begin: Instant,
         acquired: Instant,
     }
-    impl<S> Drop for Timer<'_, S> {
+    impl Drop for Timer {
         fn drop(&mut self) {
             let held = self.acquired.elapsed();
             lane(self.slot, |s| {
@@ -233,13 +236,13 @@ pub(crate) fn lock<'a, T, S>(
             });
         }
     }
-    impl<T, S> std::ops::Deref for Guard<'_, T, S> {
+    impl<T> std::ops::Deref for Guard<'_, T> {
         type Target = T;
         fn deref(&self) -> &T {
             &self.guard
         }
     }
-    impl<T, S> std::ops::DerefMut for Guard<'_, T, S> {
+    impl<T> std::ops::DerefMut for Guard<'_, T> {
         fn deref_mut(&mut self) -> &mut T {
             &mut self.guard
         }

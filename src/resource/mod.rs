@@ -110,6 +110,7 @@ struct Shared {
     bytes: AtomicU64,
     work: AtomicU64,
     exhausted: AtomicBool,
+    deferred: AtomicBool,
     start: (Progress, Snapshot),
     // Only the reader waits. A worker short of space can leave its
     // current judgment unfinished. Weak handles avoid a cycle with workers.
@@ -849,6 +850,7 @@ impl Budget {
             bytes: AtomicU64::new(self.remaining_storage()),
             work: AtomicU64::new(self.remaining_work()),
             exhausted: AtomicBool::new(false),
+            deferred: AtomicBool::new(false),
             start: (prefix, self.snapshot),
             owners: Mutex::new(owners),
             waiting: AtomicBool::new(false),
@@ -886,13 +888,6 @@ impl Budget {
         owners.push(Arc::downgrade(&owner) as Weak<dyn Reclaim>);
         Ok(owner)
     }
-    pub(crate) fn unwatch(&mut self) {
-        if let Some(pool) = &self.shared {
-            *pool.owners.lock().unwrap() = Vec::new();
-        }
-        self.return_spare();
-    }
-
     pub(crate) fn return_spare(&mut self) {
         if self.spare != 0
             && let Some(pool) = &self.shared
@@ -911,8 +906,18 @@ impl Budget {
         }
     }
 
-    pub(crate) fn is_worker(&self) -> bool {
+    // Only a concurrent attempt can be retried with more memory.
+    pub(crate) fn defer_storage(&self) -> bool {
+        if self.worker {
+            self.shared.as_ref().unwrap().deferred.store(true, Relaxed);
+        }
         self.worker
+    }
+
+    pub(crate) fn deferred(&self) -> bool {
+        self.shared
+            .as_ref()
+            .is_some_and(|pool| pool.deferred.load(Relaxed))
     }
 
     // A physical shortage can belong to different tasks under different
@@ -1068,7 +1073,6 @@ fn reader_scratch_returns_to_the_same_pool_at_any_fork_depth() {
     reader.reserve(available).unwrap();
     assert!(owner.0.lock().unwrap().is_none());
     reader.release(available).unwrap();
-    reader.unwatch();
     reader.close().unwrap();
     assert!(reader.conflict().is_none());
 }
@@ -1106,7 +1110,6 @@ fn a_running_worker_can_release_space_to_a_waiting_reader() {
     });
     reader.release(bytes).unwrap();
     reader.merge(worker).unwrap();
-    reader.unwatch();
     reader.close().unwrap();
     assert_eq!(reader.conflict(), None);
 }

@@ -268,6 +268,7 @@ impl Job {
 }
 #[derive(Default)]
 pub(super) struct Pending {
+    base: usize,
     // Buckets select an earlier job. Reuse requires the full original type,
     // declaration kind and ordered universe parameters to match.
     statements: Vec<u32>,
@@ -290,6 +291,13 @@ fn u32len(n: usize) -> Result<u32, ResourceError> {
     u32::try_from(n).map_err(|_| ResourceError::Storage)
 }
 impl Pending {
+    pub(super) fn since(base: usize) -> Self {
+        Self {
+            base,
+            ..Self::default()
+        }
+    }
+
     /// Original expression IDs enter the stream once. When both requested
     /// roots were already present, the first job that could see them often
     /// owns the original proof. Its job remains available after a bucket is
@@ -393,7 +401,10 @@ impl Pending {
         // The original frontier is already in the repair watermark. Store
         // its delta once so a worker never has to read the preceding job
         // (which can be completing on another core) to size a proof split.
-        let previous = self.jobs.last().map_or(0, |job| job.mark.expression_end());
+        let previous = self
+            .jobs
+            .last()
+            .map_or(self.base, |job| job.mark.expression_end());
         let fresh_rows = u32len(expr_end)?
             .checked_sub(u32len(previous)?)
             .ok_or(ResourceError::Invariant)?;
@@ -478,10 +489,18 @@ impl Pending {
                 }
                 #[cfg(feature = "cache-stats")]
                 crate::cache_stats::scheduler::update(|s| s.storage_retries += 1);
-                let mut single = Worker::new(1, b.child());
-                self.execute(source, decoder, &mut single, &[index as u32])?;
-                single.retire_graph()?;
-                b.merge(single.b)?;
+                // This is now the only active judgment. Use the input's own
+                // ledger so a real limit has a declaration and exact costs.
+                let mut single = Worker::new(1, std::mem::replace(b, Budget::new()));
+                let result = self.execute(source, decoder, &mut single, &[index as u32]);
+                *b = single.b;
+                result?;
+                if let Err(error) = single.retention.retire(b) {
+                    let job = &self.jobs[index];
+                    let kind = declaration_kind(&job.request(source)?)?;
+                    failure = Some(job.problem(index, kind, Some(error.failure_report())));
+                    break;
+                }
                 if let Some(problem) = single.failure {
                     failure = Some(problem);
                     break;
@@ -632,7 +651,8 @@ impl Pending {
                 }
                 Ok(Some(reason)) => super::validation::Admission::negative(reason, decoder).err(),
                 Err(error)
-                    if worker.b.is_worker() && error == ResourceError::Storage.failure_report() =>
+                    if error == ResourceError::Storage.failure_report()
+                        && worker.b.defer_storage() =>
                 {
                     // The failed attempt is already retired and fully charged.
                     // Later judgments can still finish on the original input.

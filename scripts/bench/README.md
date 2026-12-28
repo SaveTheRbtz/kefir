@@ -80,16 +80,20 @@ reservations, including the reader’s spare of up to one input buffer. A graph
 released before the input grows contributes only while it is live. Resident
 memory also depends on which pages are touched and on unmanaged allocations.
 
-The reader and workers can release parked evaluator caches. Only the reader
-waits for running workers to return space. Each successful judgment keeps its
-completion slot even if its cache is gone. After the workers finish, only
-unfinished storage refusals before the first failure get one exclusive attempt,
-in source order. Both attempts count toward the work limit. Owners post work
-in blocks of 4,096 units or on larger charges. Joins include partial blocks.
+The reader and workers can release idle evaluator caches. Only the reader
+waits for running workers to return space. If a worker still runs out, the
+reader pauses input, lets outstanding checks finish and releases its own
+caches. Subsequent universe checks walk their requested roots. They never
+need to reconstruct a summary of every expression in the file.
 
-If the shared budget is exhausted, `resource.concurrent` reports progress and
-counters from just before the first publication. At that point no later
-declaration can be counted as verified.
+Only unfinished storage refusals before the first failure get one exclusive
+attempt, in source order. A verified judgment stays complete. Both attempts
+count toward the work limit. Workers post work in blocks of 4,096 units or
+on larger charges. Joins include partial blocks.
+
+A shared limit reports `resource.concurrent` with progress from just before
+the current parallel interval. The pool closes before any exclusive attempt.
+A proof that still cannot fit reports `resource.storage` at its declaration.
 
 ## Arena virtual time and elapsed time
 

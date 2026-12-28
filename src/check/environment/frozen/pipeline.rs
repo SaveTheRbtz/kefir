@@ -11,7 +11,7 @@ macro_rules! lock {
     ($slot:expr, $metric:ident) => {{
         #[cfg(feature = "cache-stats")]
         {
-            scheduler::lock($slot, &$slot.inbox, |l| &mut l.$metric)
+            scheduler::lock($slot.id, &$slot.inbox, |l| &mut l.$metric)
         }
         #[cfg(not(feature = "cache-stats"))]
         {
@@ -82,12 +82,16 @@ struct Mailbox {
 }
 
 struct Slot {
+    #[cfg(feature = "cache-stats")]
+    id: usize,
     inbox: Mutex<Mailbox>,
 }
 
 impl Slot {
-    fn new(lanes: usize, b: Budget) -> Self {
+    fn new(lanes: usize, b: Budget, _id: usize) -> Self {
         Self {
+            #[cfg(feature = "cache-stats")]
+            id: _id,
             inbox: Mutex::new(Mailbox {
                 worker: Some(Box::new(Worker::new(lanes, b))),
                 ..Default::default()
@@ -176,7 +180,7 @@ fn run(slot: Arc<Slot>, #[cfg(test)] pause: Option<std::sync::mpsc::Receiver<()>
         #[cfg(feature = "cache-stats")]
         {
             if delivered {
-                scheduler::consume(view.jobs.jobs.len());
+                scheduler::consume(view.jobs.jobs.last()?.ordinal as usize);
             }
             let jobs = &w.assigned.as_slice()[w.next..];
             let n = w.fork_end.saturating_sub(w.next).min(jobs.len());
@@ -186,7 +190,7 @@ fn run(slot: Arc<Slot>, #[cfg(test)] pause: Option<std::sync::mpsc::Receiver<()>
             } else {
                 0
             };
-            scheduler::lane(slot.as_ref(), |l| {
+            scheduler::lane(slot.id, |l| {
                 l.consumed += u64::from(delivered);
                 l.max_pending = l.max_pending.max(jobs.len());
                 l.max_ready = l.max_ready.max(ready);
@@ -301,7 +305,7 @@ impl Pipeline {
             .unwrap_or(name);
         let lanes = self.lanes.len();
         let cost = u64::from(job.fresh_rows) + 1;
-        let total = job.mark.expression_end() as u64 + end as u64;
+        let total = (job.mark.expression_end() - jobs.base) as u64 + end as u64;
         let id = self.assign(parent, cost, total, b)?;
         let lane = &mut self.lanes[id];
         // Charge the logical publication independently of input chunking.
@@ -315,15 +319,13 @@ impl Pipeline {
                 lane.assigned.truncate(old);
                 return None;
             }
-            let slot = b.watch(|budget| Slot::new(lanes, budget)).ok()?;
+            let slot = b.watch(|budget| Slot::new(lanes, budget, id)).ok()?;
             #[cfg(all(
                 feature = "cache-stats",
                 target_os = "linux",
                 target_pointer_width = "64"
             ))]
             scheduler::region(Arc::as_ptr(&slot), size_of::<Slot>());
-            #[cfg(feature = "cache-stats")]
-            scheduler::lane(slot.as_ref(), |l| l.id = id);
             lane.slot = Some(slot);
         }
         self.published = end;
@@ -387,8 +389,7 @@ impl Pipeline {
             #[cfg(feature = "cache-stats")]
             {
                 scheduler::publication(published);
-                scheduler::lane(slot.as_ref(), |l| {
-                    l.assigned = lane.assigned.len();
+                scheduler::lane(slot.id, |l| {
                     l.delivered += 1;
                     l.superseded += u64::from(retired.is_some());
                 });
@@ -428,7 +429,6 @@ impl Pipeline {
         decoder: &Decoder,
         b: &mut Budget,
     ) -> Option<Option<Problem>> {
-        b.unwatch();
         #[cfg(all(
             feature = "cache-stats",
             target_os = "linux",
@@ -448,6 +448,8 @@ impl Pipeline {
             bytes += Self::LANE_BYTES as u64 + lane.assigned.allocation();
             let Some(slot) = lane.slot else { continue };
             bytes += Self::SLOT_BYTES;
+            #[cfg(feature = "cache-stats")]
+            scheduler::lane(slot.id, |l| l.assigned += lane.assigned.len());
             #[cfg(all(
                 feature = "cache-stats",
                 target_os = "linux",
@@ -468,9 +470,10 @@ impl Pipeline {
             b.merge(w.b)?;
         }
         b.release(bytes).ok()?;
-        let result = jobs.resolve(self.published, failure, env, decoder, b)?;
+        // No writers remain. Release the shared pool, including any
+        // spare capacity returned by the last lane, before checking gaps.
         b.close()?;
-        Some(result)
+        jobs.resolve(self.published, failure, env, decoder, b)
     }
 }
 

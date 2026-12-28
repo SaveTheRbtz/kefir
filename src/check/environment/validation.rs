@@ -24,7 +24,7 @@ mod unsafe_candidate;
 use crate::syntax::levels::OriginalScopeSummary;
 
 pub(crate) struct State {
-    scope_summary: OriginalScopeSummary,
+    scope_summary: Option<OriginalScopeSummary>,
     environment: Environment<'static>,
     retention: super::kernel::Retention,
     theorem_judgments: theorem_judgments::RootJudgments,
@@ -37,7 +37,7 @@ pub(crate) struct State {
 const _: [(); 1208
     + size_of::<super::kernel::Retention>()
     + size_of::<theorem_judgments::RootJudgments>()
-    + size_of::<OriginalScopeSummary>()] = [(); size_of::<State>()];
+    + size_of::<Option<OriginalScopeSummary>>()] = [(); size_of::<State>()];
 pub(super) fn unsupported() -> FailureReport {
     FailureReport {
         outcome: FailureOutcome::Decline,
@@ -288,7 +288,7 @@ impl State {
                         eligible.then_some(axiom_policy),
                         &self.environment,
                         work,
-                        Some(&mut self.scope_summary),
+                        self.scope_summary.as_mut(),
                     )?
                 else {
                     // Reusing the typing premise still requires session cleanup,
@@ -344,7 +344,7 @@ impl State {
     pub(crate) fn new(budget: &mut Budget) -> Result<Self, ResourceError> {
         budget.charge_work(1)?; // prepay flat final owner retirement
         Ok(Self {
-            scope_summary: OriginalScopeSummary::default(),
+            scope_summary: Some(OriginalScopeSummary::default()),
             environment: Environment::default(),
             retention: super::kernel::Retention::default(),
             theorem_judgments: theorem_judgments::RootJudgments::default(),
@@ -551,12 +551,16 @@ impl State {
         }
         Ok((self.checked, self.axioms.encoded()))
     }
-    // Stream completion calls this on EOF and early justified rejection; the
-    // later State retirement is idempotent. No semantic cache enters Complete.
+    // Release reader caches before resolving the current prefix. After
+    // pressure, check universe coverage from the requested roots. Rebuilding
+    // a summary of every previous expression would pin the same bytes again.
     pub(super) fn retire_retention(&mut self, budget: &mut Budget) -> Result<(), ResourceError> {
         let retained = self.retention.retire(budget);
         let judgments = self.theorem_judgments.retire(budget);
-        let summary = std::mem::take(&mut self.scope_summary).retire(budget);
+        let summary = self
+            .scope_summary
+            .take()
+            .map_or(Ok(()), |s| s.retire(budget));
         super::kernel::select_cleanup([retained, judgments, summary])
     }
     pub(crate) fn retire(mut self, budget: &mut Budget) -> Result<(), ResourceError> {

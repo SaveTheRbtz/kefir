@@ -26,6 +26,16 @@ fn hash_source(a: u32, b: u32, c: u32) -> u32 {
     }
 }
 
+impl ContextRow {
+    fn new(key: [u32; 4], result: u32) -> Self {
+        Self {
+            pair: u64::from(key[1]) | (u64::from(key[2]) << 32),
+            instance: key[3],
+            result,
+        }
+    }
+}
+
 impl Exact {
     /// Double at half load, or three quarters from `MEMO_DENSE` onward,
     /// so a vacancy remains for migration and probing.
@@ -116,8 +126,8 @@ impl Exact {
         })
     }
     /// Reuse the vacant slot from this key's probe in the current attempt.
-    /// Entries are never removed or moved without a resize during an attempt.
-    /// A filled vacancy or a resize therefore needs the ordinary insertion.
+    /// Slots never become vacant without a resize. A filled vacancy or a
+    /// resize needs the ordinary insertion, including after a nested call.
     #[inline]
     pub(super) fn insert_probed(
         &mut self,
@@ -140,6 +150,19 @@ impl Exact {
             self.insert(vacancy.key, v, b, reserved)
         }
     }
+    // Only the directory holds entry IDs. At the cache limit replace one
+    // occupied home slot or skip the hint. Never open a gap in a probe chain.
+    fn replace_home(&mut self, key: [u32; 4], result: u32) {
+        let mask = (self.slots.len() - 1) as u32;
+        let slot = &mut self.slots[(key[0] & mask) as usize];
+        if *slot != NONE {
+            let id = *slot & mask;
+            self.entries[id as usize] = ContextRow::new(key, result);
+            *slot = (key[0] & !mask) | id;
+            cache_event!(Evaluation, evict());
+        }
+    }
+
     fn insert(&mut self, k: [u32; 4], v: u32, b: &mut Budget, reserved: &mut u64) -> R<()> {
         // A nested evaluation may already have published this key.
         // Replacing its value must succeed even at the growth boundary.
@@ -154,7 +177,14 @@ impl Exact {
                     Probe::Vacant(at) if self.entries.base().len() < Self::grow_at(size) => {
                         break at;
                     }
-                    Probe::Vacant(_) => {}
+                    Probe::Vacant(_) => {
+                        if self.slots.allocation() + self.entries.allocation()
+                            >= crate::resource::profile::CACHE_BYTES_PER_SESSION
+                        {
+                            self.replace_home(k, v);
+                            return Ok(());
+                        }
+                    }
                 }
             }
             let next = size.checked_mul(2).ok_or(ResourceError::Counter)?;
@@ -175,11 +205,7 @@ impl Exact {
         let size = self.slots.base().len();
         let id = self.entries.base().len();
         debug_assert!(id < Self::grow_at(size) && id < self.entries.capacity());
-        self.entries.push(ContextRow {
-            pair: u64::from(key[1]) | (u64::from(key[2]) << 32),
-            instance: key[3],
-            result: val,
-        });
+        self.entries.push(ContextRow::new(key, val));
         self.slots[at] = (key[0] & !((size - 1) as u32)) | id as u32;
         cache_event!(
             Evaluation,
@@ -480,6 +506,27 @@ mod evaluation_tests {
         assert_eq!(memo.entries.len(), 8);
         assert_eq!(b.snapshot().live_capacity_bytes, hold + reserved);
     }
+    #[test]
+    fn replacing_a_home_slot_keeps_wrapped_entries_reachable() {
+        let mut memo = Exact::default();
+        let mut b = Budget::new();
+        let mut reserved = 0;
+        memo.grow_to(32, &mut b, &mut reserved).unwrap();
+        let key = |i| [31, i, 0, NONE];
+        for i in 0..16 {
+            memo.insert(key(i), i, &mut b, &mut reserved).unwrap();
+        }
+        memo.replace_home([8, 0, 0, 0], 17); // Empty home. No room to append.
+        assert_eq!(memo.slots[8], NONE);
+        memo.replace_home(key(16), 16);
+        assert!(matches!(memo.locate(&key(7)), Probe::Vacant(_)));
+        for i in (0..=16).filter(|&i| i != 7) {
+            assert!(matches!(memo.locate(&key(i)), Probe::Found(id)
+                if memo.entries[id as usize].result == i));
+        }
+        assert_eq!(memo.entries.len(), 16);
+    }
+
     #[test]
     fn equal_fingerprints_still_compare_the_full_key() {
         let mut memo = Exact::default();
