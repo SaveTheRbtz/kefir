@@ -1,5 +1,5 @@
 //! A lane owns a deterministic cache history. Independent successors
-//! can run on other threads without taking the cache or its owner lock.
+//! can run on other threads. The mailbox only protects the handoff.
 //! Each publication supersedes an unread view, including all unseen indices.
 use super::*;
 #[cfg(feature = "cache-stats")]
@@ -8,14 +8,14 @@ use rayon_core::Scope;
 use std::sync::{Arc, Mutex};
 
 macro_rules! lock {
-    ($slot:expr, $mutex:ident, $metric:ident) => {{
+    ($slot:expr, $metric:ident) => {{
         #[cfg(feature = "cache-stats")]
         {
-            scheduler::lock($slot, &$slot.$mutex, |l| &mut l.$metric)
+            scheduler::lock($slot, &$slot.inbox, |l| &mut l.$metric)
         }
         #[cfg(not(feature = "cache-stats"))]
         {
-            $slot.$mutex.lock().ok()
+            $slot.inbox.lock().ok()
         }
     }};
 }
@@ -74,33 +74,74 @@ impl View {
 
 #[derive(Default)]
 struct Mailbox {
-    active: bool,
+    // A queued task has no ownership. Only a running check takes this box.
+    worker: Option<Box<Worker>>,
+    failed: bool,
     latest: Option<Arc<View>>,
     assigned: Column<'static, u32>,
 }
 
 struct Slot {
     inbox: Mutex<Mailbox>,
-    owner: Mutex<Worker>,
+}
+
+impl Slot {
+    fn new(lanes: usize, b: Budget) -> Self {
+        Self {
+            inbox: Mutex::new(Mailbox {
+                worker: Some(Box::new(Worker::new(lanes, b, Column::default()))),
+                ..Default::default()
+            }),
+        }
+    }
 }
 
 impl crate::resource::Reclaim for Slot {
-    fn reclaim(&self) -> Result<(), ResourceError> {
-        lock!(self, owner, reclaim)
+    fn reclaim(&self) -> Result<bool, ResourceError> {
+        let mut inbox = lock!(self, reclaim).ok_or(ResourceError::Invariant)?;
+        if inbox.failed {
+            return Err(ResourceError::Invariant);
+        }
+        let Some(mut w) = inbox.worker.take() else {
+            return Ok(false);
+        };
+        let queued = inbox.latest.take();
+        drop(inbox);
+        #[cfg(feature = "cache-stats")]
+        scheduler::lane(self, |l| l.discarded += u64::from(queued.is_some()));
+        drop(queued);
+        w.displace()?;
+        lock!(self, reclaim)
             .ok_or(ResourceError::Invariant)?
-            .displace()
+            .worker = Some(w);
+        Ok(true)
+    }
+}
+
+// A failed task or panic must wake a waiting reader. The join also
+// checks that every borrowed worker was returned successfully.
+struct Running<'a> {
+    slot: &'a Slot,
+    worker: Option<Box<Worker>>,
+}
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        if let Some(w) = &self.worker {
+            let mut inbox = self.slot.inbox.lock().unwrap_or_else(|e| e.into_inner());
+            inbox.failed = true;
+            w.b.parked();
+        }
     }
 }
 
 #[derive(Default)]
 struct Lane {
     load: u64,
+    deferred: bool,
     assigned: Column<'static, u32>,
     slot: Option<Arc<Slot>>,
 }
 
-// Publication never waits on an active graph. The only other caller
-// taking the ownership lock is a reader that ran out of physical memory.
 fn run(slot: Arc<Slot>, #[cfg(test)] pause: Option<std::sync::mpsc::Receiver<()>>) -> Option<()> {
     #[cfg(feature = "cache-stats")]
     let _flush = crate::cache_stats::Worker;
@@ -110,24 +151,30 @@ fn run(slot: Arc<Slot>, #[cfg(test)] pause: Option<std::sync::mpsc::Receiver<()>
             .recv_timeout(std::time::Duration::from_secs(10))
             .unwrap();
     }
-    let mut worker = lock!(slot.as_ref(), owner, owner)?;
-    let w = &mut *worker;
+    let mut active = Running {
+        slot: &slot,
+        worker: None,
+    };
+    let mut inbox = lock!(slot.as_ref(), take)?;
+    if inbox.worker.as_ref().is_none_or(|w| w.b.displaced()) {
+        // The reader reclaimed a queued graph before this task started.
+        return Some(());
+    }
+    active.worker = inbox.worker.take();
     let mut current = None;
     loop {
-        let mut inbox = lock!(slot.as_ref(), inbox, take)?;
+        let w = active.worker.as_deref_mut()?;
         let latest = inbox.latest.take();
-        if latest.is_none() && current.is_none() {
-            inbox.active = false;
-            return Some(());
-        }
-        if w.b.displaced() {
+        if w.b.displaced() || (latest.is_none() && current.is_none()) {
+            inbox.worker = active.worker.take();
+            inbox.worker.as_ref()?.b.parked();
             drop(inbox);
             #[cfg(feature = "cache-stats")]
             scheduler::lane(slot.as_ref(), |l| {
                 l.discarded += u64::from(latest.is_some())
             });
-            continue;
-        };
+            return Some(());
+        }
         if latest.is_some() {
             std::mem::swap(&mut w.assigned, &mut inbox.assigned);
         }
@@ -162,6 +209,7 @@ fn run(slot: Arc<Slot>, #[cfg(test)] pause: Option<std::sync::mpsc::Receiver<()>
         } else if w.next < w.assigned.len() {
             current = Some(view);
         }
+        inbox = lock!(slot.as_ref(), take)?;
     }
 }
 
@@ -189,7 +237,8 @@ impl Pipeline {
     const VIEW_BYTES: usize = size_of::<View>() + 2 * size_of::<usize>();
     const WRITER_BYTES: usize = Self::VIEW_BYTES + size_of::<Arc<View>>();
     const SLOT_BYTES: u64 =
-        (size_of::<Slot>() + 2 * size_of::<usize>() + 2 * Self::VIEW_BYTES) as u64;
+        (size_of::<Slot>() + size_of::<Worker>() + 2 * size_of::<usize>() + 2 * Self::VIEW_BYTES)
+            as u64;
     const LANE_BYTES: usize = size_of::<Lane>()
         + size_of::<Arc<dyn crate::resource::Reclaim>>()
         + 2 * size_of::<Arc<View>>();
@@ -279,12 +328,7 @@ impl Pipeline {
                 lane.assigned.truncate(old);
                 return None;
             }
-            let slot = b
-                .watch(|budget| Slot {
-                    inbox: Mutex::default(),
-                    owner: Mutex::new(Worker::new(lanes, budget, Column::default())),
-                })
-                .ok()?;
+            let slot = b.watch(|budget| Slot::new(lanes, budget)).ok()?;
             #[cfg(all(
                 feature = "cache-stats",
                 target_os = "linux",
@@ -296,7 +340,7 @@ impl Pipeline {
             lane.slot = Some(slot);
         }
         self.published = end;
-        self.dirty = true;
+        self.dirty |= !lane.deferred;
         Some(())
     }
 
@@ -333,7 +377,7 @@ impl Pipeline {
         }
         let view = View::publish(&mut self.views, jobs, env, decoder)?;
         for lane in &mut self.lanes {
-            if !lane.assigned.unpublished() {
+            if lane.deferred || !lane.assigned.unpublished() {
                 continue;
             }
             let slot = lane.slot.as_ref()?;
@@ -341,14 +385,21 @@ impl Pipeline {
             #[cfg(feature = "cache-stats")]
             let published;
             let (idle, retired) = {
-                let mut state = lock!(slot.as_ref(), inbox, publish)?;
+                let mut state = lock!(slot.as_ref(), publish)?;
+                if state.failed {
+                    return None;
+                }
+                if state.worker.as_ref().is_some_and(|w| w.b.displaced()) {
+                    lane.deferred = true;
+                    continue;
+                }
                 lane.assigned.freeze_into(&mut state.assigned)?;
                 let old = state.latest.replace(next);
                 #[cfg(feature = "cache-stats")]
                 {
                     published = std::time::Instant::now();
                 }
-                (!std::mem::replace(&mut state.active, true), old)
+                (state.worker.is_some() && old.is_none(), old)
             };
             #[cfg(feature = "cache-stats")]
             {
@@ -425,10 +476,10 @@ impl Pipeline {
             scheduler::region(Arc::as_ptr(slot), 0);
             let slot = Arc::get_mut(slot)?;
             let inbox = slot.inbox.get_mut().ok()?;
-            if inbox.active || inbox.latest.is_some() {
+            if inbox.failed || inbox.latest.is_some() {
                 return None;
             }
-            let w = slot.owner.get_mut().ok()?;
+            let w = inbox.worker.as_mut()?;
             if !w.b.displaced() && w.next != lane.assigned.len() {
                 return None;
             }
@@ -436,7 +487,12 @@ impl Pipeline {
         }
         for lane in pending {
             let Some(slot) = lane.slot else { continue };
-            let mut w = Arc::try_unwrap(slot).ok()?.owner.into_inner().ok()?;
+            let mut w = Arc::try_unwrap(slot)
+                .ok()?
+                .inbox
+                .into_inner()
+                .ok()?
+                .worker?;
             cache_event!(Displaced, lookup(!w.b.displaced()));
             if w.b.displaced() {
                 w.b.resume();
@@ -516,14 +572,10 @@ fn pressure_preserves_the_cold_prefix_and_its_scheduling_and_resource_history() 
         let mut b = Budget::new();
         b.share(1).unwrap();
         let pinned = b.snapshot().live_capacity_bytes;
-        let slot = b
-            .watch(|budget| Slot {
-                inbox: Mutex::default(),
-                owner: Mutex::new(Worker::new(2, budget, Column::default())),
-            })
-            .unwrap();
+        let slot = b.watch(|budget| Slot::new(2, budget)).unwrap();
         {
-            let mut w = slot.owner.lock().unwrap();
+            let mut inbox = slot.inbox.lock().unwrap();
+            let w = inbox.worker.as_mut().unwrap();
             w.b.reserve(64).unwrap();
             w.b.release(64).unwrap();
             w.b.charge_work(saved).unwrap();
@@ -545,8 +597,10 @@ fn pressure_preserves_the_cold_prefix_and_its_scheduling_and_resource_history() 
         let mut w = Arc::try_unwrap(slot)
             .ok()
             .unwrap()
-            .owner
+            .inbox
             .into_inner()
+            .unwrap()
+            .worker
             .unwrap();
         assert!(w.b.displaced());
         assert_eq!((w.next, w.fork_end), (2, 4));
@@ -571,5 +625,67 @@ fn pressure_preserves_the_cold_prefix_and_its_scheduling_and_resource_history() 
         );
         b.close().unwrap();
         assert_eq!(b.conflict(), None);
+    }
+}
+
+#[test]
+fn queued_work_can_be_reclaimed_without_waiting_for_an_active_lane() {
+    let mut reader = Budget::new();
+    reader.share(2).unwrap();
+    let queued = reader.watch(|b| Slot::new(2, b)).unwrap();
+    let busy = reader.watch(|b| Slot::new(2, b)).unwrap();
+    let active = busy.inbox.lock().unwrap().worker.take().unwrap();
+    {
+        let mut inbox = queued.inbox.lock().unwrap();
+        inbox.worker.as_mut().unwrap().b.reserve(128).unwrap();
+        inbox.latest = Some(Arc::new(View {
+            jobs: Pending::default(),
+            env: Environment::default(),
+            source: Decoder::empty_view(),
+        }));
+    }
+
+    // The busy lane is visited first. A queued task has yet to get a CPU.
+    let free = reader.remaining_storage();
+    reader.reserve(free).unwrap();
+    reader.release(free).unwrap();
+    assert!(!active.b.displaced());
+    run(queued.clone(), None).unwrap();
+    let inbox = queued.inbox.lock().unwrap();
+    assert!(inbox.latest.is_none());
+    assert!(inbox.worker.as_ref().unwrap().b.displaced());
+}
+
+#[test]
+fn a_running_graph_can_yield_or_fail_while_the_reader_is_waiting() {
+    use crate::resource::Reclaim;
+    for fail in [false, true] {
+        let mut reader = Budget::new();
+        reader.share(1).unwrap();
+        let slot = reader.watch(|b| Slot::new(1, b)).unwrap();
+        let mut active = Running {
+            slot: &slot,
+            worker: slot.inbox.lock().unwrap().worker.take(),
+        };
+        let w = active.worker.as_mut().unwrap();
+        w.b.reserve(128).unwrap();
+        let free = reader.remaining_storage();
+        let request = std::thread::spawn(move || reader.reserve(free));
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !w.b.yield_to_reader() {
+            assert!(std::time::Instant::now() < until);
+            std::thread::yield_now();
+        }
+        if fail {
+            drop(active);
+            assert_eq!(request.join().unwrap(), Err(ResourceError::Invariant));
+            assert_eq!(slot.reclaim(), Err(ResourceError::Invariant));
+        } else {
+            w.displace().unwrap();
+            // Refunding enough bytes wakes the reader immediately, before
+            // the task returns its box and before it can be reclaimed.
+            assert_eq!(request.join().unwrap(), Ok(()));
+            slot.inbox.lock().unwrap().worker = active.worker.take();
+        }
     }
 }

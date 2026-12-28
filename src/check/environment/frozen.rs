@@ -493,7 +493,7 @@ impl Pending {
         worker.lane.set_stack_base(&anchor);
         let end = worker.next + jobs.len();
         while let Some((&index, rest)) = jobs.split_first() {
-            if worker.b.displaced() {
+            if worker.b.yield_to_reader() {
                 break;
             }
             if worker.next < worker.fork_end {

@@ -32,7 +32,6 @@ pub(crate) struct Lane {
     pub max_ready: usize,
     pub publish: Lock,
     pub take: Lock,
-    pub owner: Lock,
     pub reclaim: Lock,
 }
 
@@ -48,7 +47,6 @@ impl Lane {
         self.max_ready = self.max_ready.max(x.max_ready);
         self.publish.add(&x.publish);
         self.take.add(&x.take);
-        self.owner.add(&x.owner);
         self.reclaim.add(&x.reclaim);
     }
 }

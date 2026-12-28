@@ -506,6 +506,9 @@ impl<'e, 'w, 'rows> Kernel<'e, 'w, 'rows> {
     fn flush_steps(&mut self, pending: u64) -> R<()> {
         self.b.charge_work(pending)?;
         self.charged = self.steps;
+        if self.b.yield_to_reader() {
+            return Err(ResourceError::Storage.into());
+        }
         self.fast_step_limit = self
             .limit
             .min(self.charged.saturating_add(CHARGE_BLOCK - 1));

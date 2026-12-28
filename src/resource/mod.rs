@@ -3,7 +3,7 @@
 use std::mem::size_of;
 
 use std::sync::{
-    Arc,
+    Arc, Condvar, Mutex,
     atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
 };
 
@@ -111,19 +111,43 @@ struct Shared {
     work: AtomicU64,
     exhausted: AtomicBool,
     start: (Progress, Snapshot),
+    // The only waiter is the reader. Provisional checks can always
+    // unwind to a cold boundary, and never wait for one another.
+    requested: AtomicU64,
+    changed: Mutex<bool>,
+    ready: Condvar,
 }
 
 // The reader may need the memory held by a provisional proof. Only a
 // failed reservation can ask an owner to relinquish its private graph.
 pub(crate) trait Reclaim: Send + Sync {
-    fn reclaim(&self) -> Result<(), ResourceError>;
+    fn reclaim(&self) -> Result<bool, ResourceError>;
 }
 
 impl Shared {
+    // Mark a request claimed without hiding its size from other refunds.
+    const CLAIMED: u64 = 1 << 63;
     fn decline(&self, error: ResourceError) -> ResourceError {
         self.exhausted.store(true, Relaxed);
         error
     }
+    // A worker checks in after making its loan available under the lane
+    // lock. The reader never holds this signal lock while visiting lanes.
+    fn signal(&self) {
+        if self.requested.load(Relaxed) != 0 {
+            *self.changed.lock().unwrap() = true;
+            self.ready.notify_one();
+        }
+    }
+
+    fn refund(&self, bytes: u64) {
+        let free = self.bytes.fetch_add(bytes, Relaxed) + bytes;
+        let wanted = self.requested.load(Relaxed) & !Self::CLAIMED;
+        if wanted != 0 && free >= wanted {
+            self.signal();
+        }
+    }
+
     fn take(&self, bytes: u64) -> Result<u64, u64> {
         self.bytes
             .fetch_update(Relaxed, Relaxed, |free| free.checked_sub(bytes))
@@ -416,21 +440,66 @@ impl Budget {
             return Err(ResourceError::Storage);
         }
         let pool = self.shared.as_ref().ok_or(ResourceError::Invariant)?;
-        // The input cannot be replayed. Never wait with a publication lock.
-        // Reclaim only as many private owners as the request needs.
-        if extra <= self.remaining_storage() - u64::from(self.spare) {
-            while let Some(owner) = self.owners.pop() {
-                owner.reclaim()?;
-                match pool.take(extra) {
-                    Ok(free) => return Ok(free),
-                    Err(_free) => {
-                        #[cfg(feature = "cache-stats")]
-                        self.refusal("storage", extra, _free, u64::from(self.spare));
-                    }
+        if extra > self.remaining_storage() - u64::from(self.spare) {
+            return Err(pool.decline(ResourceError::Storage));
+        }
+        // First look for parked graphs, including those with queued work.
+        // Announce pressure only if every remaining graph is executing.
+        // Scan again after announcing so a racing return cannot be lost.
+        let mut waiting = false;
+        let result = 'reserve: loop {
+            if let Ok(free) = pool.take(extra) {
+                break Ok(free);
+            }
+            for i in (0..self.owners.len()).rev() {
+                match self.owners[i].reclaim() {
+                    Ok(false) => continue,
+                    Err(e) => break 'reserve Err(e),
+                    Ok(true) => drop(self.owners.swap_remove(i)),
+                }
+                if let Ok(free) = pool.take(extra) {
+                    break 'reserve Ok(free);
                 }
             }
+            if self.owners.is_empty() {
+                break Err(pool.decline(ResourceError::Storage));
+            }
+            if waiting {
+                let changed = pool.changed.lock().unwrap();
+                *pool.ready.wait_while(changed, |v| !*v).unwrap() = false;
+            }
+            waiting = true;
+            pool.requested.store(extra, Relaxed);
+        };
+        pool.requested.store(0, Relaxed);
+        result
+    }
+
+    pub(crate) fn parked(&self) {
+        if let Some(pool) = &self.shared {
+            pool.signal();
         }
-        Err(pool.decline(ResourceError::Storage))
+    }
+
+    // Check only at judgment or work-block boundaries. One volunteer
+    // per request, even if many evaluators reach a checkpoint together.
+    pub(crate) fn yield_to_reader(&mut self) -> bool {
+        if self.role == Role::Provisional
+            && let Some(pool) = &self.shared
+        {
+            let wanted = pool.requested.load(Relaxed);
+            if wanted != 0
+                && wanted & Shared::CLAIMED == 0
+                && pool.bytes.load(Relaxed) < wanted
+                && pool
+                    .requested
+                    .compare_exchange(wanted, wanted | Shared::CLAIMED, Relaxed, Relaxed)
+                    .is_ok()
+            {
+                self.role = Role::Displaced;
+            }
+        }
+        self.displaced()
     }
 
     /// Upper bounds for a private span that cannot interleave other charges.
@@ -476,7 +545,7 @@ impl Budget {
                 self.spare = refund as u32;
             } else {
                 self.spare = 0;
-                pool.bytes.fetch_add(refund, Relaxed);
+                pool.refund(refund);
             }
         }
         Ok(())
@@ -818,6 +887,9 @@ impl Budget {
             work: AtomicU64::new(self.remaining_work()),
             exhausted: AtomicBool::new(false),
             start: (prefix, self.snapshot),
+            requested: AtomicU64::new(0),
+            changed: Mutex::new(false),
+            ready: Condvar::new(),
         }));
         #[cfg(all(
             feature = "cache-stats",
@@ -889,8 +961,7 @@ impl Budget {
         {
             return Err(ResourceError::Invariant);
         }
-        pool.bytes
-            .fetch_add(self.snapshot.live_capacity_bytes, Relaxed);
+        pool.refund(self.snapshot.live_capacity_bytes);
         let refund = (self.work_bound - PARTIAL).saturating_sub(saved.work_charged);
         pool.work.fetch_add(refund, Relaxed);
         self.work_bound -= refund;
@@ -993,13 +1064,14 @@ fn nested_work_adds_without_summing_scratch_peaks() {
 fn reader_scratch_returns_to_the_same_pool_at_any_fork_depth() {
     struct Owner(std::sync::Mutex<Option<Budget>>);
     impl Reclaim for Owner {
-        fn reclaim(&self) -> Result<(), ResourceError> {
+        fn reclaim(&self) -> Result<bool, ResourceError> {
             self.0
                 .lock()
                 .unwrap()
                 .take()
                 .unwrap()
                 .displace(Snapshot::default())
+                .map(|()| true)
         }
     }
     fn nested(b: &mut Budget, depth: usize, bytes: u64) {
