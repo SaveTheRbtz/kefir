@@ -5,16 +5,25 @@ mod nested;
 pub(super) use nested::RestoredMetadata;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct RuleInputs {
+    pub minor: std::num::NonZeroU32,
+    /// One-based position in the constructor fields of the recursive argument.
+    pub self_field: Option<std::num::NonZeroU32>,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct NullaryRule {
     pub constructor: NameId,
     pub rhs: ExprId,
     pub num_fields: u32,
+    /// Built by the checked RHS generator and published after exact export matching.
+    pub inputs: Option<RuleInputs>,
 }
 pub(crate) struct NullaryMetadata<'a> {
     pub family: NameId,
     pub recursor: NameId,
     pub k: bool,
     pub elimination: EliminationPermissions,
+    pub explicit_permissions: Option<InductivePermissions>,
     /// Derived by the checked constructor pass, never copied from export metadata.
     pub nonrecursive: bool,
     /// Derived term-telescope counts, supplied only after exact signature/RHS checks.
@@ -29,8 +38,12 @@ pub(crate) struct ConstructorView {
     pub index: u32,
 }
 pub(crate) struct RecursorView<'a> {
+    /// Validated range in the committed rule table for graph-local handles.
+    pub(super) rule_span: Span,
     pub family: NameId,
     pub k: bool,
+    pub data_major: bool,
+    pub eta: bool,
     /// Block parameters, all motives and all minors, excluding indices/major.
     pub common_prefix: u32,
     /// Parameters of the target constructor, which may differ for restored helpers.
@@ -40,37 +53,23 @@ pub(crate) struct RecursorView<'a> {
 }
 /// Borrowed committed family metadata; no additional retained field plan.
 pub(crate) struct InductiveView<'a> {
-    pub nonrecursive: bool,
+    /// Validated range in the committed rule table for graph-local handles.
+    pub(super) rule_span: Span,
     pub permissions: InductivePermissions,
     pub num_params: u32,
     pub num_indices: u32,
     pub constructors: &'a [NullaryRule],
 }
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(size_of::<RecursorView<'_>>() == 40);
+const _: () = assert!(size_of::<RecursorView<'_>>() == 48);
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(size_of::<InductiveView<'_>>() == 32);
-
-#[derive(Clone, Copy)]
-pub(super) struct ConstructorRecord {
-    slot: u32,
-    family: NameId,
-    index: u32,
-}
-#[derive(Clone, Copy)]
-pub(super) struct FamilyRecord {
-    slot: u32,
-    primary: u32,
-}
-#[cfg(target_pointer_width = "64")]
-const _: () = assert!(size_of::<FamilyRecord>() == 8);
+const _: () = assert!(size_of::<InductiveView<'_>>() == 40);
 
 #[derive(Clone, Copy)]
 pub(super) struct RecursorRecord {
     slot: u32,
     family: NameId,
     rules: Span,
-    nonrecursive: bool,
     permissions: InductivePermissions,
     num_params: u32,
     num_indices: u32,
@@ -78,11 +77,9 @@ pub(super) struct RecursorRecord {
     constructor_params: u32,
 }
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(size_of::<ConstructorRecord>() == 12);
-#[cfg(target_pointer_width = "64")]
 const _: () = assert!(size_of::<RecursorRecord>() == 36);
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(size_of::<NullaryRule>() == 12);
+const _: () = assert!(size_of::<NullaryRule>() == 20);
 
 /// Collected while validating the family result and recursor motive.
 /// Prop-only elimination still admits checked equations in format 3.1.0.
@@ -114,6 +111,43 @@ impl InductivePermissions {
     const K: u8 = 4;
     const ETA: u8 = 8;
     const PROJECTIONS: u8 = 16;
+    // Format 3.2.0 keeps constructor layouts for small recursors, with
+    // no associated reduction equations. Legacy recursors always have rules.
+    const NO_IOTA: u8 = 32;
+    const DATA_MAJOR: u8 = 64;
+
+    pub(super) fn with_data_major(self, proven: bool) -> Self {
+        Self(self.0 | (u8::from(proven) * Self::DATA_MAJOR))
+    }
+
+    pub(super) fn data_major(self) -> bool {
+        self.0 & Self::DATA_MAJOR != 0
+    }
+
+    pub(super) fn renovation(
+        elimination: EliminationPermissions,
+        k: bool,
+        projections: bool,
+        eta: bool,
+    ) -> Self {
+        Self(
+            elimination.0
+                | (u8::from(k) * Self::K)
+                | (u8::from(eta) * Self::ETA)
+                | (u8::from(projections) * Self::PROJECTIONS)
+                | (u8::from(!elimination.has_large_elim()) * Self::NO_IOTA),
+        )
+    }
+
+    // The nested helper computes only when both the outer block
+    // and the previously checked major family permit computation.
+    pub(super) fn restrict_iota(self, major: Self) -> Self {
+        Self(self.0 | (major.0 & Self::NO_IOTA))
+    }
+
+    fn has_iota(self) -> bool {
+        self.0 & Self::NO_IOTA == 0
+    }
 
     pub(super) fn legacy(
         elimination: EliminationPermissions,
@@ -132,7 +166,7 @@ impl InductivePermissions {
         )
     }
 
-    fn k(self) -> bool {
+    pub(super) fn k(self) -> bool {
         self.0 & Self::K != 0
     }
 
@@ -145,13 +179,7 @@ impl InductivePermissions {
     }
 }
 
-impl<'a> InductiveView<'a> {
-    pub(crate) fn projection_constructor(&self) -> Option<&'a NullaryRule> {
-        self.permissions
-            .has_projections()
-            .then(|| &self.constructors[0])
-    }
-}
+impl<'a> InductiveView<'a> {}
 
 fn same_parameters(
     left: &[NameId],
@@ -171,7 +199,7 @@ fn same_parameters(
     Ok(())
 }
 
-impl Environment {
+impl<'source> Environment<'source> {
     fn staged_slot(
         &self,
         name: NameId,
@@ -183,7 +211,7 @@ impl Environment {
         let encoded = self
             .by_name
             .get(key)
-            .copied()
+            .map(|slot| slot.load(std::sync::atomic::Ordering::Relaxed))
             .ok_or(ResourceError::Invariant)?;
         let slot = encoded.checked_sub(1).ok_or(ResourceError::Invariant)?;
         let entry = self
@@ -193,6 +221,7 @@ impl Environment {
         if slot < self.committed
             || entry.kind != StoredKind::Signature(kind)
             || entry.value.is_some()
+            || !matches!(entry.payload, Payload::None)
             || entry.safety != Safety::Safe
         {
             return Err(ResourceError::Invariant);
@@ -210,7 +239,7 @@ impl Environment {
         metadata: NullaryMetadata<'_>,
         names: &Names,
         b: &mut Budget,
-    ) -> Result<PreparedCommit<'_>, ResourceError> {
+    ) -> Result<PreparedCommit<'_, 'source>, ResourceError> {
         self.prepare_inductive_commit(phase, std::slice::from_ref(&metadata), names, b)
     }
 
@@ -224,7 +253,7 @@ impl Environment {
         metadata: &[NullaryMetadata<'_>],
         names: &Names,
         b: &mut Budget,
-    ) -> Result<PreparedCommit<'_>, ResourceError> {
+    ) -> Result<PreparedCommit<'_, 'source>, ResourceError> {
         self.check_visibility(phase.before(), Some(phase))?;
         self.require_public_stage()?;
         let old = self.stage.ok_or(ResourceError::Invariant)?;
@@ -269,15 +298,7 @@ impl Environment {
         if self
             .recursors
             .last()
-            .is_some_and(|row| row.slot as usize >= recursor_start)
-            || self
-                .constructors
-                .last()
-                .is_some_and(|row| row.slot as usize >= constructor_start)
-            || self
-                .families
-                .last()
-                .is_some_and(|row| row.slot as usize >= family_start)
+            .is_some_and(|row| row.slot as usize >= family_start)
         {
             return Err(ResourceError::Invariant);
         }
@@ -291,6 +312,7 @@ impl Environment {
                 || recursor as usize != recursor_start + member
                 || m.num_params != first.num_params
                 || (m.k && (families != 1 || m.rules.len() != 1))
+                || m.explicit_permissions.is_some_and(|p| p.k() != m.k)
             {
                 return Err(ResourceError::Invariant);
             }
@@ -328,7 +350,10 @@ impl Environment {
                     b,
                 )?;
                 if slot as usize != constructor_start + constructor_offset + index
-                    || rule.rhs.slot() >= old.expression_end
+                    || (m
+                        .explicit_permissions
+                        .is_none_or(InductivePermissions::has_iota)
+                        && rule.rhs.slot() >= old.expression_end)
                     || (m.k && rule.num_fields != 0)
                 {
                     return Err(ResourceError::Invariant);
@@ -336,18 +361,8 @@ impl Environment {
             }
             constructor_offset += m.rules.len(); // bounded by checked total count
         }
-        let constructor_end = self
-            .constructors
-            .len()
-            .checked_add(count)
-            .ok_or(ResourceError::Counter)?;
         let recursor_end = self
             .recursors
-            .len()
-            .checked_add(families)
-            .ok_or(ResourceError::Counter)?;
-        let family_end = self
-            .families
             .len()
             .checked_add(families)
             .ok_or(ResourceError::Counter)?;
@@ -359,48 +374,48 @@ impl Environment {
         // Every span and primary index below fits before any logical append.
         span(self.rules.len(), count)?;
         u32::try_from(recursor_end).map_err(|_| ResourceError::Counter)?;
-        b.grow_vec(&mut self.constructors, constructor_end)?;
-        b.grow_vec(&mut self.recursors, recursor_end)?;
-        b.grow_vec(&mut self.rules, rule_end)?;
-        b.grow_vec(&mut self.families, family_end)?;
+        self.recursors.grow(b, recursor_end)?;
+        self.rules.grow(b, rule_end)?;
+        let entries = self.entries.owned()?;
+        let recursors = self.recursors.owned()?;
+        let stored_rules = self.rules.owned()?;
         // No fallible operation follows the first append. These rows remain
         // invisible if PreparedCommit is abandoned instead of publishing once.
         constructor_offset = 0;
         for (member, m) in metadata.iter().enumerate() {
             for index in 0..m.rules.len() {
-                self.constructors.push(ConstructorRecord {
-                    slot: (constructor_start + constructor_offset + index) as u32,
-                    family: m.family,
-                    index: index as u32,
-                });
+                entries[constructor_start + constructor_offset + index].payload =
+                    Payload::Constructor {
+                        family: m.family,
+                        index: index as u32,
+                    };
             }
             let rules = Span {
-                offset: self.rules.len() as u32,
+                offset: stored_rules.len() as u32,
                 len: m.rules.len() as u32,
             };
-            self.rules.extend_from_slice(m.rules);
-            let primary = self.recursors.len() as u32;
-            self.recursors.push(RecursorRecord {
+            stored_rules.extend_from_slice(m.rules);
+            let primary = recursors.len() as u32;
+            entries[recursor_start + member].payload = Payload::Recursor { index: primary };
+            recursors.push(RecursorRecord {
                 slot: (recursor_start + member) as u32,
                 family: m.family,
                 rules,
-                nonrecursive: m.nonrecursive,
-                permissions: InductivePermissions::legacy(
-                    m.elimination,
-                    m.k,
-                    m.nonrecursive,
-                    m.num_indices,
-                    m.rules,
-                ),
+                permissions: m.explicit_permissions.unwrap_or_else(|| {
+                    InductivePermissions::legacy(
+                        m.elimination,
+                        m.k,
+                        m.nonrecursive,
+                        m.num_indices,
+                        m.rules,
+                    )
+                }),
                 num_params: m.num_params,
                 num_indices: m.num_indices,
                 common_prefix,
                 constructor_params: m.num_params,
             });
-            self.families.push(FamilyRecord {
-                slot: (family_start + member) as u32,
-                primary,
-            });
+            entries[family_start + member].payload = Payload::Inductive { primary };
             constructor_offset += m.rules.len();
         }
         Ok(PreparedCommit {
@@ -421,7 +436,11 @@ impl Environment {
             return Err(ResourceError::Invariant);
         }
         let key = names.summary(name, b)?.canonical as usize;
-        let encoded = self.by_name.get(key).copied().unwrap_or(0);
+        let encoded = self
+            .by_name
+            .get(key)
+            .map(|slot| slot.load(std::sync::atomic::Ordering::Relaxed))
+            .unwrap_or(0);
         if encoded == 0 || encoded as usize > before {
             return Ok(None);
         }
@@ -443,14 +462,13 @@ impl Environment {
         if self.entries[slot as usize].kind != StoredKind::Signature(SignatureKind::Inductive) {
             return Ok(None);
         }
-        b.charge_work(u64::from(self.families.len().checked_ilog2().unwrap_or(0)) + 2)?;
-        let index = self
-            .families
-            .binary_search_by_key(&slot, |row| row.slot)
-            .map_err(|_| ResourceError::Invariant)?;
+        b.charge_work(2)?;
+        let Payload::Inductive { primary } = self.entries[slot as usize].payload else {
+            return Err(ResourceError::Invariant);
+        };
         let record = self
             .recursors
-            .get(self.families[index].primary as usize)
+            .get(primary as usize)
             .ok_or(ResourceError::Invariant)?;
         if record.slot as usize >= before
             || names.summary(record.family, b)?.canonical != names.summary(name, b)?.canonical
@@ -458,7 +476,7 @@ impl Environment {
             return Err(ResourceError::Invariant);
         }
         Ok(Some(InductiveView {
-            nonrecursive: record.nonrecursive,
+            rule_span: record.rules,
             permissions: record.permissions,
             num_params: record.num_params,
             num_indices: record.num_indices,
@@ -479,21 +497,37 @@ impl Environment {
         let Some(slot) = self.computation_slot(name, before, names, b)? else {
             return Ok(None);
         };
-        b.charge_work(u64::from(self.recursors.len().checked_ilog2().unwrap_or(0)) + 2)?;
-        let Ok(index) = self
-            .recursors
-            .binary_search_by_key(&slot, |record| record.slot)
-        else {
+        b.charge_work(2)?;
+        let Payload::Recursor { index } = self.entries[slot as usize].payload else {
             return Ok(None);
         };
-        let record = &self.recursors[index];
+        let record = self
+            .recursors
+            .get(index as usize)
+            .ok_or(ResourceError::Invariant)?;
+        if record.slot != slot {
+            return Err(ResourceError::Invariant);
+        }
         Ok(Some(RecursorView {
+            // A retained view must have exactly the authority of the borrowed
+            // slice, including an empty range for a recursor without iota.
+            rule_span: if record.permissions.has_iota() {
+                record.rules
+            } else {
+                Span::default()
+            },
             family: record.family,
             k: record.permissions.k(),
+            data_major: record.permissions.data_major(),
+            eta: record.permissions.has_eta(),
             common_prefix: record.common_prefix,
             constructor_params: record.constructor_params,
             num_indices: record.num_indices,
-            rules: view(&self.rules, record.rules)?,
+            rules: if record.permissions.has_iota() {
+                view(&self.rules, record.rules)?
+            } else {
+                &[]
+            },
         }))
     }
     /// Constructor identity is exact structured-name lookup, not display text.
@@ -507,80 +541,191 @@ impl Environment {
         let Some(slot) = self.computation_slot(name, before, names, b)? else {
             return Ok(None);
         };
-        b.charge_work(u64::from(self.constructors.len().checked_ilog2().unwrap_or(0)) + 2)?;
-        let Ok(index) = self
-            .constructors
-            .binary_search_by_key(&slot, |record| record.slot)
-        else {
-            return Ok(None);
-        };
-        let record = &self.constructors[index];
+        b.charge_work(1)?;
         let entry = self
             .entries
             .get(slot as usize)
             .ok_or(ResourceError::Invariant)?;
+        let Payload::Constructor { family, index } = entry.payload else {
+            return Ok(None);
+        };
         Ok(Some(ConstructorView {
             name: entry.name,
-            family: record.family,
-            index: record.index,
+            family,
+            index,
         }))
     }
     /// Called by the State owner also after failed/abandoned staging. No metadata
     /// row must be visited to reclaim its flat capacities.
     pub(crate) fn retire(self, b: &mut Budget) -> Result<(), ResourceError> {
-        let capacities = [
-            (
-                self.entries.capacity(),
-                crate::resource::charged::bytes::<Template>(),
-            ),
-            (
-                self.by_name.capacity(),
-                crate::resource::charged::bytes::<u32>(),
-            ),
-            (
-                self.names.capacity(),
-                crate::resource::charged::bytes::<NameId>(),
-            ),
-            (self.hints.capacity(), 1),
-            (
-                self.constructors.capacity(),
-                crate::resource::charged::bytes::<ConstructorRecord>(),
-            ),
-            (
-                self.recursors.capacity(),
-                crate::resource::charged::bytes::<RecursorRecord>(),
-            ),
-            (
-                self.families.capacity(),
-                crate::resource::charged::bytes::<FamilyRecord>(),
-            ),
-            (
-                self.rules.capacity(),
-                crate::resource::charged::bytes::<NullaryRule>(),
-            ),
-            (
-                self.no_rule.capacity(),
-                crate::resource::charged::bytes::<u64>(),
-            ),
-        ];
-        let bytes = capacities
-            .into_iter()
-            .try_fold(0usize, |sum, (count, width)| {
-                count
-                    .checked_mul(width)
-                    .and_then(|n| sum.checked_add(n))
-                    .ok_or(ResourceError::Counter)
-            })?;
+        let bytes = self.entries.allocation()
+            + self.by_name.allocation()
+            + self.names.allocation()
+            + self.hints.allocation()
+            + self.recursors.allocation()
+            + self.rules.allocation();
         drop(self);
-        b.release(bytes as u64)
+        b.release(bytes)
     }
 }
 
 // Charged sizes (64-bit layout) of this module's stored types.
 crate::resource::charged::charged! {
-    ConstructorRecord => 12,
-    FamilyRecord => 8,
     RecursorRecord => 36,
-    NullaryRule => 12,
+    NullaryRule => 20,
     NullaryMetadata<'_> => 40,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::syntax::names::Component;
+
+    #[test]
+    fn direct_metadata_respects_the_frontier_and_the_original_primary() {
+        // Storage only. Stand in for an atomically published block and a
+        // helper recursor with a different parameter count for the same family.
+        let mut b = Budget::new();
+        let mut names = Names::new(&mut b).unwrap();
+        let mut env = Environment::default();
+        let [family, constructor, primary, helper] = ["T", "mk", "rec", "helper"].map(|s| {
+            names
+                .append(NameId::ANONYMOUS, Component::String(s), &mut b)
+                .unwrap()
+        });
+        env.entries.grow(&mut b, 4).unwrap();
+        env.recursors.grow(&mut b, 2).unwrap();
+        for (name, kind, payload) in [
+            (
+                family,
+                SignatureKind::Inductive,
+                Payload::Inductive { primary: 0 },
+            ),
+            (
+                constructor,
+                SignatureKind::Constructor,
+                Payload::Constructor { family, index: 0 },
+            ),
+            (
+                primary,
+                SignatureKind::Recursor,
+                Payload::Recursor { index: 0 },
+            ),
+            (
+                helper,
+                SignatureKind::Recursor,
+                Payload::Recursor { index: 1 },
+            ),
+        ] {
+            let key = names.summary(name, &mut b).unwrap().canonical as usize;
+            let index = env.by_name.owned().unwrap();
+            index.grow(&mut b, key + 1).unwrap();
+            while index.len() <= key {
+                index.push(std::sync::atomic::AtomicU32::new(0));
+            }
+            index[key].store(
+                env.entries.len() as u32 + 1,
+                std::sync::atomic::Ordering::Relaxed,
+            );
+            env.entries.owned().unwrap().push(Template {
+                name,
+                type_slot: 0,
+                value: None,
+                parameters: Span::default(),
+                all: Span::default(),
+                payload,
+                kind: StoredKind::Signature(kind),
+                safety: Safety::Safe,
+            });
+        }
+        for (slot, num_params) in [(2, 3), (3, 7)] {
+            env.recursors.owned().unwrap().push(RecursorRecord {
+                slot,
+                family,
+                rules: Span::default(),
+                permissions: InductivePermissions(0),
+                num_params,
+                num_indices: 0,
+                common_prefix: 0,
+                constructor_params: 0,
+            });
+        }
+        assert!(
+            env.constructor(constructor, 0, &names, &mut b)
+                .unwrap()
+                .is_none()
+        );
+        env.committed = 4;
+        assert!(
+            env.constructor(constructor, 1, &names, &mut b)
+                .unwrap()
+                .is_none()
+        );
+        assert!(env.inductive(family, 2, &names, &mut b).is_err());
+        assert_eq!(
+            env.constructor(constructor, 3, &names, &mut b)
+                .unwrap()
+                .unwrap()
+                .family,
+            family
+        );
+        assert!(env.recursor(helper, 3, &names, &mut b).unwrap().is_none());
+        assert!(env.recursor(helper, 4, &names, &mut b).unwrap().is_some());
+        for end in [3, 4] {
+            assert_eq!(
+                env.inductive(family, end, &names, &mut b)
+                    .unwrap()
+                    .unwrap()
+                    .num_params,
+                3
+            );
+        }
+        // A small recursor keeps its constructor layout for projection
+        // checks. Neither it nor a large helper over that major has iota.
+        env.rules.grow(&mut b, 1).unwrap();
+        env.rules.owned().unwrap().push(NullaryRule {
+            constructor,
+            rhs: ExprId::from_stored_original(0),
+            num_fields: 2,
+            inputs: None,
+        });
+        let small = InductivePermissions::renovation(
+            EliminationPermissions::new(false, false),
+            false,
+            true,
+            true,
+        );
+        let large = InductivePermissions::renovation(
+            EliminationPermissions::new(true, false),
+            false,
+            false,
+            false,
+        );
+        for (row, permissions) in env
+            .recursors
+            .owned()
+            .unwrap()
+            .range_mut(0)
+            .unwrap()
+            .iter_mut()
+            .zip([small, large.restrict_iota(small)])
+        {
+            row.rules = Span { offset: 0, len: 1 };
+            row.permissions = permissions;
+        }
+        let view = env.inductive(family, 4, &names, &mut b).unwrap().unwrap();
+        assert_eq!(view.constructors[0].num_fields, 2);
+        assert_eq!(view.rule_span.len, 1);
+        for name in [primary, helper] {
+            let rec = env.recursor(name, 4, &names, &mut b).unwrap().unwrap();
+            assert!(rec.rules.is_empty());
+            assert_eq!(rec.rule_span.len, 0);
+        }
+        env.recursors.owned().unwrap()[1].permissions = large;
+        let rec = env.recursor(helper, 4, &names, &mut b).unwrap().unwrap();
+        assert_eq!(rec.rules.len(), 1);
+        assert_eq!(rec.rule_span.len, 1);
+        env.entries.owned().unwrap()[3].payload = Payload::Recursor { index: 0 };
+        assert!(env.recursor(helper, 4, &names, &mut b).is_err());
+    }
 }

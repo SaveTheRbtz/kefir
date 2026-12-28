@@ -4,6 +4,7 @@
 use super::constant_use::{ConstantUse, UseError};
 use super::*;
 use crate::decode::primitive_decode::inductives::{Request as Group, Span as GroupSpan};
+#[cfg(test)]
 use crate::syntax::expressions::ExprKind;
 use crate::syntax::{expressions::Expressions, levels::Levels, names::Component};
 mod manifest;
@@ -34,7 +35,7 @@ const _: () = assert!(size_of::<LetPayload>() == 20);
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(size_of::<Name>() == 24);
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub(super) struct Certificate([u32; 10]);
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(size_of::<Certificate>() == 40);
@@ -89,12 +90,25 @@ fn slice<T>(values: &[T], span: GroupSpan) -> Result<&[T], ResourceError> {
         )
         .ok_or(ResourceError::Invariant)
 }
-impl Environment {
-    pub(super) fn checked_le_name(&self) -> Option<NameId> {
-        let slot = self.predicates.0[2].checked_sub(1)?;
-        self.entries.get(slot as usize).map(|entry| entry.name)
+// Only the family type varies. Every caller still checks the whole
+// group, ordered parameters, flags and dependency closure in its own pin.
+pub(super) fn matches_pprod_320(
+    family: &crate::decode::primitive_decode::inductives::Inductive,
+    e: &Expressions,
+    l: &Levels,
+    n: &Names,
+    b: &mut Budget,
+) -> Result<bool, ResourceError> {
+    if family.renovation.is_none()
+        || !matches!(l.profile(), crate::check::rules::RuleProfile::LeanExport320)
+        || !matching::name(19, family.name, n, b)?
+    {
+        return Ok(false);
     }
+    matching::expression(manifest::PPROD_320, family.ty, e, l, n, b)
+}
 
+impl Environment<'_> {
     pub(super) fn prepare_predicate_definition(
         &self,
         request: &Request<'_>,
@@ -207,6 +221,17 @@ impl Environment {
             return Ok(next);
         };
         let ctor_mask = words(ctor_lo, ctor_hi);
+        if let Some(flags) = family.renovation {
+            let structure = ctor_mask.count_ones() == 1;
+            if flags.impredicative()
+                || flags.k()
+                || !flags.large()
+                || flags.projections() != structure
+                || flags.eta() != structure
+            {
+                return Ok(next);
+            }
+        }
         if family.is_unsafe
             || family.is_reflexive
             || family.is_recursive != (header >> 17 & 1 != 0)
@@ -214,7 +239,8 @@ impl Environment {
             || family.num_indices != meta >> 8 & 255
             || family.num_nested != meta >> 16 & 255
             || !scope(scopes, slice(request.names, family.parameters)?, n, b)?
-            || !matching::expression(ty, family.ty, e, l, n, b)?
+            || !(matching::expression(ty, family.ty, e, l, n, b)?
+                || (code == 19 && matches_pprod_320(family, e, l, n, b)?))
         {
             return Ok(next);
         }
@@ -335,7 +361,7 @@ impl Environment {
     }
 }
 
-impl Environment {
+impl Environment<'_> {
     /// Identify a certified operation before deciding how to expose operands.
     /// The result belongs to this exact committed environment and use scope;
     /// it is not a transferable certificate or permission to skip operand typing.
@@ -352,7 +378,11 @@ impl Environment {
         }
         self.check_visibility(site.before, None)?;
         let canonical = names.summary(site.name, budget)?.canonical as usize;
-        let encoded = self.by_name.get(canonical).copied().unwrap_or(0);
+        let encoded = self
+            .by_name
+            .get(canonical)
+            .map(|slot| slot.load(std::sync::atomic::Ordering::Relaxed))
+            .unwrap_or(0);
         let equality = if encoded != 0 && encoded == self.predicates.0[1] {
             true
         } else if encoded != 0 && encoded == self.predicates.0[2] {
@@ -376,8 +406,9 @@ impl Environment {
         Ok(Some(equality))
     }
 
-    /// Same-owner committed arithmetic authority. No signature/auxiliary phase
-    /// or generated declaration can query or mint these original referents.
+    /// During inductive formation only an earlier, committed definition from
+    /// the exact Nat arithmetic manifest can reduce. The staged signatures
+    /// themselves supply no computation.
     pub(crate) fn natural_arithmetic_kind(
         &self,
         site: &ConstantUse<'_>,
@@ -386,12 +417,9 @@ impl Environment {
         budget: &mut Budget,
     ) -> Result<Option<crate::check::natural::Operation>, UseError> {
         use crate::check::natural::Operation;
-        if site.formation.is_some() {
-            return Ok(None);
-        }
-        self.check_visibility(site.before, None)?;
-        let division = self.certified_division_slot(site.before, None)?;
-        let modulus = self.certified_modulus_slot(site.before, None)?;
+        self.check_visibility(site.before, site.formation)?;
+        let division = self.certified_division_slot(site.before, site.formation)?;
+        let modulus = self.certified_modulus_slot(site.before, site.formation)?;
         if self.predicates.0[6..10] == [0; 4]
             && division.is_none()
             && modulus.is_none()
@@ -400,13 +428,26 @@ impl Environment {
             return Ok(None);
         }
         let canonical = names.summary(site.name, budget)?.canonical as usize;
-        let encoded = self.by_name.get(canonical).copied().unwrap_or(0);
+        let encoded = self
+            .by_name
+            .get(canonical)
+            .map(|slot| slot.load(std::sync::atomic::Ordering::Relaxed))
+            .unwrap_or(0);
         if encoded == 0 || encoded as usize > site.before || encoded > self.committed {
             return Ok(None);
         }
         let old = self.predicates.0[6..10]
             .iter()
             .position(|&slot| slot == encoded);
+        if site.formation.is_some()
+            && (old.is_none()
+                || self.stage.is_some_and(|stage| stage.auxiliary.is_some())
+                || self
+                    .natural_type_slot(site.before, site.formation, site.expression_end, budget)?
+                    .is_none())
+        {
+            return Ok(None);
+        }
         let operation = old
             .map(|index| {
                 [
@@ -440,41 +481,6 @@ impl Environment {
         Ok(Some(operation))
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn natural_arithmetic_result(
-        &self,
-        site: &ConstantUse<'_>,
-        left: ExprKind<'_>,
-        right: ExprKind<'_>,
-        levels: &Levels,
-        names: &Names,
-        budget: &mut Budget,
-    ) -> Result<Option<crate::check::natural::Digits>, UseError> {
-        let Some(operation) = self.natural_arithmetic_kind(site, levels, names, budget)? else {
-            return Ok(None);
-        };
-        let number = |kind, budget: &mut Budget| -> Result<Option<&[u8]>, ResourceError> {
-            match kind {
-                ExprKind::Natural(bytes) => Ok(Some(bytes)),
-                ExprKind::Constant(name, []) if matching::name(18, name, names, budget)? => {
-                    Ok(Some(b"0"))
-                }
-                _ => Ok(None),
-            }
-        };
-        let Some(left) = number(left, budget)? else {
-            return Ok(None);
-        };
-        let Some(right) = number(right, budget)? else {
-            return Ok(None);
-        };
-        match crate::check::natural::arithmetic(operation, left, right, budget) {
-            Ok(digits) => Ok(Some(digits)),
-            Err(crate::check::natural::Error::Unsupported) => Err(UseError::LiteralArithmetic),
-            Err(crate::check::natural::Error::Resource(error)) => Err(error.into()),
-        }
-    }
-
     /// Full-exposure primitive over two already checked canonical Nat literals.
     /// Authority is the retained committed slot, never this name by itself.
     /// No staging, theorem-copy or cross-environment authority is introduced.
@@ -484,54 +490,108 @@ impl Environment {
         let name = self.predicates.0[if answer { 4 } else { 3 }];
         (name != 0).then_some(NameId(name))
     }
-    pub(crate) fn natural_predicate_result(
-        &self,
-        site: &ConstantUse<'_>,
-        left: ExprKind<'_>,
-        right: ExprKind<'_>,
-        levels: &Levels,
-        names: &Names,
-        budget: &mut Budget,
-    ) -> Result<Option<NameId>, UseError> {
-        let Some(equality) = self.natural_predicate_kind(site, levels, names, budget)? else {
-            return Ok(None);
-        };
-        // The completed dependency closure includes exact Nat/zero. Constant
-        // spelling alone is never enough: this is after the committed predicate
-        // slot and all of its dependency bits have been established.
-        let number = |kind, budget: &mut Budget| -> Result<Option<&[u8]>, ResourceError> {
-            match kind {
-                ExprKind::Natural(bytes) => Ok(Some(bytes)),
-                ExprKind::Constant(name, []) if matching::name(18, name, names, budget)? => {
-                    Ok(Some(b"0"))
-                }
-                _ => Ok(None),
-            }
-        };
-        let Some(left) = number(left, budget)? else {
-            return Ok(None);
-        };
-        let Some(right) = number(right, budget)? else {
-            return Ok(None);
-        };
-        let work = left
-            .len()
-            .checked_add(right.len())
-            .and_then(|x| x.checked_add(4))
-            .ok_or(ResourceError::Counter)?;
-        budget.charge_work(u64::try_from(work).map_err(|_| ResourceError::Counter)?)?;
-        // Store invariant: ASCII decimal digits, no leading zero except zero.
-        // Same-length lexical order is numeric order; no parser or allocation.
-        let order = left.len().cmp(&right.len()).then_with(|| left.cmp(right));
-        let answer = if equality {
-            order.is_eq()
-        } else {
-            !order.is_gt()
-        };
-        let name = self.predicates.0[if answer { 4 } else { 3 }];
-        if name == 0 {
-            return Err(ResourceError::Invariant.into());
-        }
-        Ok(Some(NameId(name)))
-    }
+}
+
+#[test]
+fn inductive_arithmetic_reads_only_an_earlier_certificate_in_the_live_scope() {
+    use crate::check::natural::Operation;
+    use crate::syntax::levels::LevelId;
+
+    // Storage test. Supply the two certificates directly so this tests the
+    // consumer independently of the prelude matcher that issues them.
+    let mut b = Budget::new();
+    let mut names = Names::new(&mut b).unwrap();
+    let levels = Levels::new(&mut b).unwrap();
+    let [add, family] = ["add", "Family"].map(|s| {
+        names
+            .append(NameId::ANONYMOUS, Component::String(s), &mut b)
+            .unwrap()
+    });
+    let mut expressions = Expressions::default();
+    let ty = expressions
+        .append(ExprKind::Sort(LevelId::ZERO), &levels, &names, &mut b)
+        .unwrap();
+    let mut env = Environment::default();
+    env.publish_validated(
+        &Request {
+            kind: Kind::Definition,
+            name: add,
+            parameters: &[],
+            ty,
+            value: Some(ty),
+            all: &[add],
+            safety: Safety::Safe,
+            hint: None,
+        },
+        &names,
+        &mut b,
+    )
+    .unwrap();
+    env.natural.0[0] = env.committed;
+    env.natural.0[4] = ty.slot();
+    env.predicates.0[6] = env.committed;
+
+    let group = [family];
+    let signature = || SignatureInput {
+        kind: SignatureKind::Inductive,
+        name: family,
+        parameters: &[],
+        ty,
+        all: &group,
+    };
+    let site = |phase: Formation, name| ConstantUse {
+        name,
+        arguments: &[],
+        parameters: &[],
+        before: phase.before(),
+        formation: Some(phase),
+        mode: constant_use::Mode::Safe,
+        expression_end: expressions.len(),
+        level_end: levels.len(),
+    };
+    let query = |env: &Environment<'_>, use_site: ConstantUse<'_>, budget: &mut Budget| {
+        env.natural_arithmetic_kind(&use_site, &levels, &names, budget)
+    };
+    let checkpoint = env.signature_stage_checkpoint().unwrap();
+    let aux = env
+        .begin_auxiliary_stage(
+            expressions.len(),
+            levels.len(),
+            &expressions,
+            &levels,
+            &mut b,
+        )
+        .unwrap();
+    let aux = env
+        .stage_signature(aux, signature(), &names, &mut b)
+        .unwrap();
+    assert_eq!(query(&env, site(aux, add), &mut b), Ok(None));
+    env.retire_signature_stage(checkpoint, aux, &names, &mut b)
+        .unwrap();
+
+    let empty = env
+        .begin_stage(expressions.len(), levels.len(), &mut b)
+        .unwrap();
+    assert_eq!(query(&env, site(empty, add), &mut b), Ok(None));
+    let live = env
+        .stage_signature(empty, signature(), &names, &mut b)
+        .unwrap();
+    let stale = Err(UseError::Resource(ResourceError::Invariant));
+    assert_eq!(aux.before(), live.before());
+    assert_eq!(query(&env, site(aux, add), &mut b), stale);
+    assert_eq!(query(&env, site(empty, add), &mut b), stale);
+    assert_eq!(
+        query(&env, site(live, add), &mut b),
+        Ok(Some(Operation::Add))
+    );
+    let mut invalid = site(live, add);
+    invalid.level_end += 1;
+    assert_eq!(query(&env, invalid, &mut b), stale);
+    let mut invalid = site(live, add);
+    invalid.expression_end += 1;
+    assert_eq!(query(&env, invalid, &mut b), stale);
+    // Even a slot match cannot promote a private signature.
+    env.predicates.0[6] = live.before() as u32;
+    assert_eq!(query(&env, site(live, family), &mut b), Ok(None));
+    assert_eq!(query(&env, site(live, add), &mut b), Ok(None));
 }

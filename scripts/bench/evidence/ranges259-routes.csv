@@ -1,0 +1,77 @@
+case,arm,image,period,total,samples,symbol
+perf/magma-list-pair-n21,3710,e0a6b5db2e3c1d495de396a2be687bb2523b304996a9fa8cea7186c5973acb08,400009,34875,4698,kefir::check::environment::kernel::eval::<impl kefir::check::environment::kernel::Kernel>::eval_inner
+perf/magma-list-pair-n21,3710,e0a6b5db2e3c1d495de396a2be687bb2523b304996a9fa8cea7186c5973acb08,400009,34875,4096,kefir::check::environment::kernel::eval::<impl kefir::check::environment::kernel::Kernel>::source_miss
+perf/magma-list-pair-n21,3710,e0a6b5db2e3c1d495de396a2be687bb2523b304996a9fa8cea7186c5973acb08,400009,34875,2997,kefir::check::environment::kernel::eval::<impl kefir::check::environment::kernel::Kernel>::apply_admitted
+perf/magma-list-pair-n21,3710,e0a6b5db2e3c1d495de396a2be687bb2523b304996a9fa8cea7186c5973acb08,400009,34875,2979,kefir::check::environment::kernel::table::<impl kefir::check::environment::kernel::Exact>::source_recipe
+perf/magma-list-pair-n21,3710,e0a6b5db2e3c1d495de396a2be687bb2523b304996a9fa8cea7186c5973acb08,400009,34875,2473,kefir::check::environment::kernel::values::<impl kefir::check::environment::kernel::Kernel>::cell
+perf/magma-list-pair-n21,3710,e0a6b5db2e3c1d495de396a2be687bb2523b304996a9fa8cea7186c5973acb08,400009,34875,1566,kefir::check::environment::kernel::defeq::delta::<impl kefir::check::environment::kernel::Kernel>::unfold_value
+perf/magma-list-pair-n21,3710,e0a6b5db2e3c1d495de396a2be687bb2523b304996a9fa8cea7186c5973acb08,400009,34875,1176,kefir::check::environment::kernel::values::<impl kefir::check::environment::kernel::Kernel>::extend_neutral
+perf/magma-list-pair-n21,3710,e0a6b5db2e3c1d495de396a2be687bb2523b304996a9fa8cea7186c5973acb08,400009,34875,1115,kefir::check::environment::kernel::values::<impl kefir::check::environment::kernel::Kernel>::intern_closure
+perf/magma-list-pair-n21,3710,e0a6b5db2e3c1d495de396a2be687bb2523b304996a9fa8cea7186c5973acb08,400009,34875,1080,kefir::check::environment::kernel::eval::<impl kefir::check::environment::kernel::Kernel>::eval
+perf/magma-list-pair-n21,3710,e0a6b5db2e3c1d495de396a2be687bb2523b304996a9fa8cea7186c5973acb08,400009,34875,967,kefir::check::environment::kernel::eval::<impl kefir::check::environment::kernel::Kernel>::whnf
+perf/magma-list-pair-n21,3710,e0a6b5db2e3c1d495de396a2be687bb2523b304996a9fa8cea7186c5973acb08,400009,34875,948,kefir::check::environment::kernel::derived::<impl kefir::check::environment::kernel::Kernel>::instantiate_template
+perf/magma-list-pair-n21,3710,e0a6b5db2e3c1d495de396a2be687bb2523b304996a9fa8cea7186c5973acb08,400009,34875,945,kefir::check::environment::kernel::spines::Spines::append
+perf/magma-list-pair-n21,3710,e0a6b5db2e3c1d495de396a2be687bb2523b304996a9fa8cea7186c5973acb08,400009,34875,932,kefir::check::environment::kernel::eval::<impl kefir::check::environment::kernel::Kernel>::whnf_core
+perf/magma-list-pair-n21,3710,e0a6b5db2e3c1d495de396a2be687bb2523b304996a9fa8cea7186c5973acb08,400009,34875,879,kefir::check::environment::kernel::table::<impl kefir::check::environment::kernel::Exact>::insert_probed
+perf/magma-list-pair-n21,3710,e0a6b5db2e3c1d495de396a2be687bb2523b304996a9fa8cea7186c5973acb08,400009,34875,750,kefir::check::environment::kernel::eval::<impl kefir::check::environment::kernel::Kernel>::thunk_general
+perf/magma-list-pair-n21,3710,e0a6b5db2e3c1d495de396a2be687bb2523b304996a9fa8cea7186c5973acb08,400009,34875,667,kefir::check::environment::kernel::eval::<impl kefir::check::environment::kernel::Kernel>::append_neutral
+perf/magma-list-pair-n21,3710,e0a6b5db2e3c1d495de396a2be687bb2523b304996a9fa8cea7186c5973acb08,400009,34875,622,kefir::check::environment::kernel::node_index::NodeIndex::grow
+perf/magma-list-pair-n21,3710,e0a6b5db2e3c1d495de396a2be687bb2523b304996a9fa8cea7186c5973acb08,400009,34875,573,kefir::check::environment::kernel::values::<impl kefir::check::environment::kernel::Kernel>::push
+perf/magma-list-pair-n21,3710,e0a6b5db2e3c1d495de396a2be687bb2523b304996a9fa8cea7186c5973acb08,400009,34875,5412,other
+perf/magma-list-pair-n21,3760,fcc5c0f81a5c6ba56f822810d9da538b95d8b0b5c90470662dde0209b674f250,400009,98257,7924,kefir::check::environment::kernel::dag::Dag::eval_protected
+perf/magma-list-pair-n21,3760,fcc5c0f81a5c6ba56f822810d9da538b95d8b0b5c90470662dde0209b674f250,400009,98257,6826,kefir::check::environment::kernel::dag::Dag::evaluate_source
+perf/magma-list-pair-n21,3760,fcc5c0f81a5c6ba56f822810d9da538b95d8b0b5c90470662dde0209b674f250,400009,98257,5045,kefir::check::environment::kernel::dag::Dag::read
+perf/magma-list-pair-n21,3760,fcc5c0f81a5c6ba56f822810d9da538b95d8b0b5c90470662dde0209b674f250,400009,98257,4645,kefir::check::environment::kernel::eval::<impl kefir::check::environment::kernel::Kernel>::eval_inner
+perf/magma-list-pair-n21,3760,fcc5c0f81a5c6ba56f822810d9da538b95d8b0b5c90470662dde0209b674f250,400009,98257,4252,kefir::check::environment::kernel::dag::heap::<impl kefir::check::environment::kernel::dag::Dag>::flat_call
+perf/magma-list-pair-n21,3760,fcc5c0f81a5c6ba56f822810d9da538b95d8b0b5c90470662dde0209b674f250,400009,98257,4061,kefir::check::environment::kernel::eval::<impl kefir::check::environment::kernel::Kernel>::source_miss
+perf/magma-list-pair-n21,3760,fcc5c0f81a5c6ba56f822810d9da538b95d8b0b5c90470662dde0209b674f250,400009,98257,3981,kefir::check::environment::kernel::dag::heap::<impl kefir::check::environment::kernel::dag::Dag>::publish
+perf/magma-list-pair-n21,3760,fcc5c0f81a5c6ba56f822810d9da538b95d8b0b5c90470662dde0209b674f250,400009,98257,3783,kefir::check::environment::kernel::dag::heap::<impl kefir::check::environment::kernel::dag::Dag>::push
+perf/magma-list-pair-n21,3760,fcc5c0f81a5c6ba56f822810d9da538b95d8b0b5c90470662dde0209b674f250,400009,98257,3774,kefir::check::environment::kernel::dag::heap::<impl kefir::check::environment::kernel::dag::Dag>::captured_slots
+perf/magma-list-pair-n21,3760,fcc5c0f81a5c6ba56f822810d9da538b95d8b0b5c90470662dde0209b674f250,400009,98257,3287,kefir::check::environment::kernel::dag::reduce::<impl kefir::check::environment::kernel::dag::Dag>::head_loop
+perf/magma-list-pair-n21,3760,fcc5c0f81a5c6ba56f822810d9da538b95d8b0b5c90470662dde0209b674f250,400009,98257,3154,kefir::check::environment::kernel::table::<impl kefir::check::environment::kernel::Exact>::source_recipe
+perf/magma-list-pair-n21,3760,fcc5c0f81a5c6ba56f822810d9da538b95d8b0b5c90470662dde0209b674f250,400009,98257,3066,kefir::check::environment::kernel::dag::heap::<impl kefir::check::environment::kernel::dag::Dag>::slot
+perf/magma-list-pair-n21,3760,fcc5c0f81a5c6ba56f822810d9da538b95d8b0b5c90470662dde0209b674f250,400009,98257,2936,kefir::check::environment::kernel::eval::<impl kefir::check::environment::kernel::Kernel>::apply_admitted
+perf/magma-list-pair-n21,3760,fcc5c0f81a5c6ba56f822810d9da538b95d8b0b5c90470662dde0209b674f250,400009,98257,2579,kefir::check::environment::kernel::values::<impl kefir::check::environment::kernel::Kernel>::cell
+perf/magma-list-pair-n21,3760,fcc5c0f81a5c6ba56f822810d9da538b95d8b0b5c90470662dde0209b674f250,400009,98257,2462,kefir::check::environment::kernel::table::<impl kefir::check::environment::kernel::Exact>::grow_to
+perf/magma-list-pair-n21,3760,fcc5c0f81a5c6ba56f822810d9da538b95d8b0b5c90470662dde0209b674f250,400009,98257,1785,kefir::check::environment::kernel::dag::Dag::open_body
+perf/magma-list-pair-n21,3760,fcc5c0f81a5c6ba56f822810d9da538b95d8b0b5c90470662dde0209b674f250,400009,98257,1646,kefir::check::environment::kernel::dag::heap::Rows::spilled
+perf/magma-list-pair-n21,3760,fcc5c0f81a5c6ba56f822810d9da538b95d8b0b5c90470662dde0209b674f250,400009,98257,1486,kefir::check::environment::kernel::defeq::delta::<impl kefir::check::environment::kernel::Kernel>::unfold_value
+perf/magma-list-pair-n21,3760,fcc5c0f81a5c6ba56f822810d9da538b95d8b0b5c90470662dde0209b674f250,400009,98257,31565,other
+perf/gf3-matrix-product,3710,e0a6b5db2e3c1d495de396a2be687bb2523b304996a9fa8cea7186c5973acb08,400009,10203,3971,num_bigint::biguint::BigUint::new
+perf/gf3-matrix-product,3710,e0a6b5db2e3c1d495de396a2be687bb2523b304996a9fa8cea7186c5973acb08,400009,10203,3221,kefir::check::natural::arithmetic::binary_arithmetic
+perf/gf3-matrix-product,3710,e0a6b5db2e3c1d495de396a2be687bb2523b304996a9fa8cea7186c5973acb08,400009,10203,383,num_bigint::biguint::shift::biguint_shr2
+perf/gf3-matrix-product,3710,e0a6b5db2e3c1d495de396a2be687bb2523b304996a9fa8cea7186c5973acb08,400009,10203,309,num_bigint::biguint::addition::<impl core::ops::arith::Add<&num_bigint::biguint::BigUint> for num_bigint::biguint::BigUint>::add
+perf/gf3-matrix-product,3710,e0a6b5db2e3c1d495de396a2be687bb2523b304996a9fa8cea7186c5973acb08,400009,10203,302,num_bigint::biguint::multiplication::mac3
+perf/gf3-matrix-product,3710,e0a6b5db2e3c1d495de396a2be687bb2523b304996a9fa8cea7186c5973acb08,400009,10203,214,num_bigint::biguint::bits::<impl core::ops::bit::BitOr<&num_bigint::biguint::BigUint> for num_bigint::biguint::BigUint>::bitor
+perf/gf3-matrix-product,3710,e0a6b5db2e3c1d495de396a2be687bb2523b304996a9fa8cea7186c5973acb08,400009,10203,156,num_bigint::biguint::bits::<impl core::ops::bit::BitXor<&num_bigint::biguint::BigUint> for num_bigint::biguint::BigUint>::bitxor
+perf/gf3-matrix-product,3710,e0a6b5db2e3c1d495de396a2be687bb2523b304996a9fa8cea7186c5973acb08,400009,10203,96,num_bigint::biguint::bits::<impl core::ops::bit::BitAnd<&num_bigint::biguint::BigUint> for num_bigint::biguint::BigUint>::bitand
+perf/gf3-matrix-product,3710,e0a6b5db2e3c1d495de396a2be687bb2523b304996a9fa8cea7186c5973acb08,400009,10203,91,"alloc::vec::Vec<T,A>::resize"
+perf/gf3-matrix-product,3710,e0a6b5db2e3c1d495de396a2be687bb2523b304996a9fa8cea7186c5973acb08,400009,10203,63,kefir::check::environment::kernel::eval::<impl kefir::check::environment::kernel::Kernel>::eval_inner
+perf/gf3-matrix-product,3710,e0a6b5db2e3c1d495de396a2be687bb2523b304996a9fa8cea7186c5973acb08,400009,10203,49,num_bigint::biguint::convert::<impl num_traits::Num for num_bigint::biguint::BigUint>::from_str_radix
+perf/gf3-matrix-product,3710,e0a6b5db2e3c1d495de396a2be687bb2523b304996a9fa8cea7186c5973acb08,400009,10203,44,kefir::check::environment::kernel::eval::<impl kefir::check::environment::kernel::Kernel>::source_miss
+perf/gf3-matrix-product,3710,e0a6b5db2e3c1d495de396a2be687bb2523b304996a9fa8cea7186c5973acb08,400009,10203,40,num_bigint::biguint::convert::from_radix_digits_be
+perf/gf3-matrix-product,3710,e0a6b5db2e3c1d495de396a2be687bb2523b304996a9fa8cea7186c5973acb08,400009,10203,40,mi_theap_page_update_stats
+perf/gf3-matrix-product,3710,e0a6b5db2e3c1d495de396a2be687bb2523b304996a9fa8cea7186c5973acb08,400009,10203,35,_mi_theap_page_reclaim
+perf/gf3-matrix-product,3710,e0a6b5db2e3c1d495de396a2be687bb2523b304996a9fa8cea7186c5973acb08,400009,10203,34,kefir::check::environment::kernel::eval::<impl kefir::check::environment::kernel::Kernel>::whnf_core
+perf/gf3-matrix-product,3710,e0a6b5db2e3c1d495de396a2be687bb2523b304996a9fa8cea7186c5973acb08,400009,10203,33,_mi_arenas_page_abandon
+perf/gf3-matrix-product,3710,e0a6b5db2e3c1d495de396a2be687bb2523b304996a9fa8cea7186c5973acb08,400009,10203,33,mi_malloc_generic_from_page.constprop.0
+perf/gf3-matrix-product,3710,e0a6b5db2e3c1d495de396a2be687bb2523b304996a9fa8cea7186c5973acb08,400009,10203,1089,other
+perf/gf3-matrix-product,3760,fcc5c0f81a5c6ba56f822810d9da538b95d8b0b5c90470662dde0209b674f250,400009,10203,3976,num_bigint::biguint::BigUint::new
+perf/gf3-matrix-product,3760,fcc5c0f81a5c6ba56f822810d9da538b95d8b0b5c90470662dde0209b674f250,400009,10203,3202,kefir::check::natural::arithmetic::binary_arithmetic
+perf/gf3-matrix-product,3760,fcc5c0f81a5c6ba56f822810d9da538b95d8b0b5c90470662dde0209b674f250,400009,10203,387,num_bigint::biguint::shift::biguint_shr2
+perf/gf3-matrix-product,3760,fcc5c0f81a5c6ba56f822810d9da538b95d8b0b5c90470662dde0209b674f250,400009,10203,303,num_bigint::biguint::addition::<impl core::ops::arith::Add<&num_bigint::biguint::BigUint> for num_bigint::biguint::BigUint>::add
+perf/gf3-matrix-product,3760,fcc5c0f81a5c6ba56f822810d9da538b95d8b0b5c90470662dde0209b674f250,400009,10203,301,num_bigint::biguint::multiplication::mac3
+perf/gf3-matrix-product,3760,fcc5c0f81a5c6ba56f822810d9da538b95d8b0b5c90470662dde0209b674f250,400009,10203,215,num_bigint::biguint::bits::<impl core::ops::bit::BitOr<&num_bigint::biguint::BigUint> for num_bigint::biguint::BigUint>::bitor
+perf/gf3-matrix-product,3760,fcc5c0f81a5c6ba56f822810d9da538b95d8b0b5c90470662dde0209b674f250,400009,10203,156,num_bigint::biguint::bits::<impl core::ops::bit::BitXor<&num_bigint::biguint::BigUint> for num_bigint::biguint::BigUint>::bitxor
+perf/gf3-matrix-product,3760,fcc5c0f81a5c6ba56f822810d9da538b95d8b0b5c90470662dde0209b674f250,400009,10203,103,num_bigint::biguint::bits::<impl core::ops::bit::BitAnd<&num_bigint::biguint::BigUint> for num_bigint::biguint::BigUint>::bitand
+perf/gf3-matrix-product,3760,fcc5c0f81a5c6ba56f822810d9da538b95d8b0b5c90470662dde0209b674f250,400009,10203,91,"alloc::vec::Vec<T,A>::resize"
+perf/gf3-matrix-product,3760,fcc5c0f81a5c6ba56f822810d9da538b95d8b0b5c90470662dde0209b674f250,400009,10203,51,num_bigint::biguint::convert::<impl num_traits::Num for num_bigint::biguint::BigUint>::from_str_radix
+perf/gf3-matrix-product,3760,fcc5c0f81a5c6ba56f822810d9da538b95d8b0b5c90470662dde0209b674f250,400009,10203,50,kefir::check::environment::kernel::eval::<impl kefir::check::environment::kernel::Kernel>::source_miss
+perf/gf3-matrix-product,3760,fcc5c0f81a5c6ba56f822810d9da538b95d8b0b5c90470662dde0209b674f250,400009,10203,45,kefir::check::environment::kernel::eval::<impl kefir::check::environment::kernel::Kernel>::eval_inner
+perf/gf3-matrix-product,3760,fcc5c0f81a5c6ba56f822810d9da538b95d8b0b5c90470662dde0209b674f250,400009,10203,41,mi_theap_page_update_stats
+perf/gf3-matrix-product,3760,fcc5c0f81a5c6ba56f822810d9da538b95d8b0b5c90470662dde0209b674f250,400009,10203,39,num_bigint::biguint::convert::from_radix_digits_be
+perf/gf3-matrix-product,3760,fcc5c0f81a5c6ba56f822810d9da538b95d8b0b5c90470662dde0209b674f250,400009,10203,38,_mi_arenas_page_abandon
+perf/gf3-matrix-product,3760,fcc5c0f81a5c6ba56f822810d9da538b95d8b0b5c90470662dde0209b674f250,400009,10203,36,[unknown]
+perf/gf3-matrix-product,3760,fcc5c0f81a5c6ba56f822810d9da538b95d8b0b5c90470662dde0209b674f250,400009,10203,36,mi_arena_try_find_abandoned_visit
+perf/gf3-matrix-product,3760,fcc5c0f81a5c6ba56f822810d9da538b95d8b0b5c90470662dde0209b674f250,400009,10203,30,kefir::check::environment::kernel::eval::<impl kefir::check::environment::kernel::Kernel>::whnf_core
+perf/gf3-matrix-product,3760,fcc5c0f81a5c6ba56f822810d9da538b95d8b0b5c90470662dde0209b674f250,400009,10203,1103,other

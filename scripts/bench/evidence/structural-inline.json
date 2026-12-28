@@ -1,0 +1,94 @@
+{
+  "binary_sha256": {
+    "C": "ce055a042cf8ee71046a73fa2c29e0b55fe69f5ef6835110c4d918d197fec635",
+    "E": "be41d65e98ca47ef11257aaba87730216ea740598a7f3b4c95f7defd7b422691"
+  },
+  "manifest_sha256": {
+    "C": "765d2338404d00a737bce7412fb5e7f65ac7dd85d7335478ace68f1b1cf9b3b8",
+    "E": "dc6890cbaa870cdc0b3138fc3252223473b2f02504e1a143ec00388855d72fb8"
+  },
+  "stats_binary_sha256": "7785bf19eae4b5b954051dbe0e6bce503338ee2c3b310628cbf8f4c68c46a512",
+  "profile": "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
+  "input_sha256": {
+    "grid-256-1": "c499821fc75b1b3e8440a37c777fff8f20bbbeac7db0bd9e5c6fdcebf4ff0a12",
+    "grid-256-128": "879966d491fb4e6544dafee88d06b1b2b85c3529751ed9da3f11c6b02b317176",
+    "grid-32-128": "2f6590e0c262f0f02b8578414fba6d667ed2b374a51192115f1a17edc95a3fca",
+    "grid-32-2048": "87e1614cc9d7a1234be96b4374bc239ab5f7278ea651f0d1c92334b54629b4eb",
+    "grid-32-512": "a5aac667d51221b731f7a54ff0c6670942d2e1c28b373687118d55409f72bd64",
+    "grid-64-1-shared": "a25e7c9bc43c67ea5e685e44f6d664f0b801a260cde8bd5b5f2c91b973a26154",
+    "grid-64-1": "80f8e2dac41a5f5a48f9c2813162286c254b0af238771218437783817dc76961",
+    "grid-64-128": "e019fa5861e70e98e8bc7a6d578a5936a5d5dfa21e9ee8b0d558c6f3299a8671",
+    "grid-64-2": "c32c7c986d53f2520ed53f0fce1cda991b821e30eaeb23f754400fc6b5114a02",
+    "grid-64-512-bad": "e4a3a95e6154c7851365036bcd77d9ab7ccccc26ec1317be29bcb77d7879cd92",
+    "grid-64-512-shared": "f41e23ff501b13c34eb9287ff0ccc9a90760f18f9706af19beeb43a44615d8fa",
+    "grid-64-512": "9ed637edbe103b995bc4374d43fdbb3493051419556680da5a40acfde64a3857"
+  },
+  "structural_pairs": {
+    "grid-256-1": {
+      "admissions": 118480,
+      "capacity_rejections": 9854,
+      "evictions": 0,
+      "hits": 0,
+      "misses": 128334,
+      "peak_bytes": 1179648,
+      "peak_entries": 118480,
+      "peak_slots": 131072
+    },
+    "grid-32-128": {
+      "admissions": 0,
+      "capacity_rejections": 0,
+      "evictions": 0,
+      "hits": 0,
+      "misses": 0,
+      "peak_bytes": 0,
+      "peak_entries": 0,
+      "peak_slots": 0
+    },
+    "grid-64-1": {
+      "admissions": 5454,
+      "capacity_rejections": 0,
+      "evictions": 0,
+      "hits": 0,
+      "misses": 5454,
+      "peak_bytes": 1179648,
+      "peak_entries": 5454,
+      "peak_slots": 131072
+    },
+    "grid-64-1-shared": {
+      "admissions": 8200,
+      "capacity_rejections": 0,
+      "evictions": 0,
+      "hits": 12,
+      "misses": 8200,
+      "peak_bytes": 1179648,
+      "peak_entries": 8200,
+      "peak_slots": 131072
+    },
+    "grid-64-128": {
+      "admissions": 698112,
+      "capacity_rejections": 0,
+      "evictions": 0,
+      "hits": 0,
+      "misses": 698112,
+      "peak_bytes": 1179648,
+      "peak_entries": 5454,
+      "peak_slots": 131072
+    },
+    "grid-64-2": {
+      "admissions": 10908,
+      "capacity_rejections": 0,
+      "evictions": 0,
+      "hits": 0,
+      "misses": 10908,
+      "peak_bytes": 1179648,
+      "peak_entries": 5454,
+      "peak_slots": 131072
+    }
+  },
+  "E_wasm_sha256": "0ca64fbd2c09a638d220a3e9173aea28479630faf5f6c8b5a0f57b274002dc02",
+  "csv_sha256": {
+    "structural-inline.csv": "519442404150376085d06381c6c95af1371af9f595371435727fd8a0402efa4c",
+    "structural-arena.csv": "a1c5611b9f9b7fcf92b38779a9b5c725579e9048570b80a8f9846f0ffc38a2b6"
+  },
+  "generator_sha256": "8db59be8d401d9a61c8e0f272108a5a58f1ae217babb1d0bb8afc3d5cac6252b"
+}

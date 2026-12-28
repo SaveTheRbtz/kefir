@@ -1,9 +1,12 @@
 //! Checked functional-recursive specialization. All handles are owner-local.
 use super::*;
 use crate::check::environment::CheckednessMint;
+
+use crate::check::environment::nullary::RuleInputs;
 use crate::syntax::expressions::binding::{Abstraction, Binding};
 use crate::syntax::levels::{LevelId, LevelZero};
 use crate::syntax::local_context::{CheckedTy, FreeId};
+mod minor;
 mod opened_telescope;
 mod templates;
 pub(super) use templates::{ConstructorInput, FamilyInput, Templates};
@@ -71,6 +74,12 @@ pub(super) struct Scratch {
     pub recursive: bool,
     pub reflexive: bool,
     pub large_fields: bool,
+    pub explicit_impredicativity: Option<bool>,
+    pub renovation_field_mismatch: bool,
+    // Single derivation only. Set immediately before the corresponding
+    // failed family/constructor return, never inferred from failure alone.
+    pub disjoint_sorts: bool,
+    pub negative_domain: bool,
     pub parameters: usize,
     pub indices: usize,
     pub result: Option<LevelId>,
@@ -116,7 +125,6 @@ fn binder(work: &mut Working<'_>, ty: ExprId, path: ReductionPath) -> Result<Bin
         // Every caller has formation in this scope, from a type check or
         // inversion of a checked telescope opened with exact-domain locals.
         CheckedTy::checked(ty, CheckednessMint::mint()),
-        None,
         NameId::ANONYMOUS,
         BinderInfo::Default,
         work.expressions,
@@ -226,6 +234,83 @@ fn application_binders(
     Ok(f)
 }
 impl Scratch {
+    // Only the IH telescope changes. The original field has already passed
+    // raw uniformity, typing and positivity. The export selects between two
+    // derived spellings, both subject to full recursor and rule matching.
+    pub(super) fn select_ih_domain(
+        &mut self,
+        work: &mut Working<'_>,
+        recursor: ExprId,
+        scope: Scope<'_>,
+        environment: &Environment,
+    ) -> Result<(), Stop> {
+        use crate::check::environment::constant_use::{ConstantUse, UseError};
+        let [binder] = self.recursive_binders.as_mut_slice() else {
+            return Ok(());
+        };
+        if self.parameters != 0
+            || self.indices != 0
+            || self.constructors.len() != 1
+            || self.fields.len() != 1
+            || self.fields[0].telescope.len != 1
+            || binder.ty != binder.generated_ty
+        {
+            return Ok(());
+        }
+        let ExprKind::App(partial, _) = kind(work, binder.ty)? else {
+            return Ok(());
+        };
+        let ExprKind::App(head, first) = kind(work, partial)? else {
+            return Ok(());
+        };
+        let ExprKind::Constant(name, []) = kind(work, head)? else {
+            return Ok(());
+        };
+        let ExprKind::Pi(_, _, after_motive, _) = kind(work, recursor)? else {
+            return Ok(());
+        };
+        let ExprKind::Pi(_, minor, _, _) = kind(work, after_motive)? else {
+            return Ok(());
+        };
+        let ExprKind::Pi(_, _, after_field, _) = kind(work, minor)? else {
+            return Ok(());
+        };
+        let ExprKind::Pi(_, ih, _, _) = kind(work, after_field)? else {
+            return Ok(());
+        };
+        let ExprKind::Pi(_, domain, _, _) = kind(work, ih)? else {
+            return Ok(());
+        };
+        if !matches(work, first, domain)? {
+            return Ok(());
+        }
+        let site = ConstantUse {
+            name,
+            arguments: &[],
+            parameters: scope.parameters,
+            before: scope.before,
+            formation: scope.formation,
+            mode: scope.mode,
+            expression_end: scope.expression_end,
+            level_end: scope.level_end,
+        };
+        let body = match environment.delta_candidate(site, work.levels, work.names, work.budget) {
+            Ok(Some(candidate)) => candidate.body,
+            Err(UseError::Resource(error)) => return Err(error.into()),
+            _ => return Ok(()),
+        };
+        // With no outer locals, two beta steps on this closed definition
+        // return the first argument unchanged, without substitution.
+        if let ExprKind::Lambda(_, _, inner, _) = kind(work, body)?
+            && let ExprKind::Lambda(_, _, result, _) = kind(work, inner)?
+            && matches!(kind(work, result)?, ExprKind::Bound(1))
+            && no_block(work, first, &self.family_set)?
+        {
+            binder.generated_ty = first;
+        }
+        Ok(())
+    }
+
     pub(super) fn retire(mut self, work: &mut Working<'_>, success: bool) -> Result<(), Stop> {
         // Allocation order is family parameters/indices, all constructor fields,
         // then motive/minors. Every successful exit leaves that order in reverse.
@@ -403,6 +488,11 @@ impl Scratch {
                     h.compare_universes(result, first.result)
                 })?;
                 if equal != crate::syntax::levels::UniverseComparison::Equal {
+                    let a = work.levels.get(first.result, work.budget)?;
+                    let b = work.levels.get(result, work.budget)?;
+                    self.disjoint_sorts = (a.zero() == LevelZero::Zero
+                        && b.positive() == LevelPositive::Proven)
+                        || (b.zero() == LevelZero::Zero && a.positive() == LevelPositive::Proven);
                     return Err(Stop::Unsupported);
                 }
             } else {
@@ -473,10 +563,6 @@ impl Scratch {
             .map(|f| f.indices.len)
             .ok_or(ResourceError::Invariant)
     }
-    #[allow(
-        clippy::let_and_return,
-        reason = "test-only observer omitted from public source"
-    )]
     pub(super) fn constructors<T: Templates>(
         &mut self,
         work: &mut Working<'_>,
@@ -503,22 +589,30 @@ impl Scratch {
                     let ExprKind::Pi(_, domain, body, _) = kind(work, current)? else {
                         return Err(Stop::Unsupported);
                     };
-                    let domain_path = work.check_type(domain, false, path, scope, environment)?;
+                    // The complete constructor checked above includes this
+                    // domain. Invert its Pi only while all preceding locals
+                    // have their exact original types and no path advanced.
+                    // This parameter still has to pass the comparison below.
+                    let domain_path = if identical_parameters && path == ReductionPath::start() {
+                        path
+                    } else {
+                        work.check_type(domain, false, path, scope, environment)?
+                    };
                     generated_domain(work, environment, domain)?;
                     // Both domains have been checked before positive comparison.
                     let incoming = domain_path.maximum(parameter.path);
-                    let height = work.with_normalization(scope, environment, |session| {
-                        if session.structurally_identical(domain, parameter.ty)? {
-                            Ok(0)
-                        } else {
-                            identical_parameters = false;
-                            let result = session
-                                .compare(domain, incoming, parameter.ty, incoming)
-                                .map(|(a, b)| a.height.max(b.height));
-                            result
-                        }
-                    })?;
-                    path = incoming.after_height(height)?;
+                    path = if domain != parameter.ty && !matches(work, domain, parameter.ty)? {
+                        identical_parameters = false;
+                        work.compare_checked_types(
+                            domain,
+                            parameter.ty,
+                            incoming,
+                            scope,
+                            environment,
+                        )?
+                    } else {
+                        incoming
+                    };
                     current = substitute(work, body, parameter.expression)?;
                 }
                 // Later field exposure advances the ordinary path. Opening the
@@ -533,50 +627,33 @@ impl Scratch {
                     // formed domain under its original prefix. Each substitution
                     // above uses the checked family local at the same domain,
                     // or an earlier fresh field local of its exact opened type.
-                    let recovered = if formed_prefix {
+                    let sort = if formed_prefix {
                         let field = CheckedTy::checked(domain, CheckednessMint::mint());
                         work.formed_field_sort(field, scope, environment)?
                     } else {
-                        None
+                        work.formation_sort(domain, scope, environment)?
                     };
-                    let positive = match recovered {
-                        Some(sort) => Some(sort),
-                        None => work.try_formation_sort(domain, scope, environment)?,
+                    let within_result = match self.explicit_impredicativity {
+                        Some(true) => true,
+                        Some(false) => work.levels.with_helpers(work.names, work.budget, |h| {
+                            h.renovation_dominates(result_level, sort)
+                        })?,
+                        None => {
+                            work.levels.with_helpers(work.names, work.budget, |h| {
+                                h.dominates(result_level, sort)
+                            })? || work.levels.get(result_level, work.budget)?.zero()
+                                == LevelZero::Zero
+                        }
                     };
-                    let sort = if let Some(sort) = positive {
-                        // Independently bounded positive engine; incoming
-                        // ordinary path is preserved, not reset or synthesized.
-                        sort
-                    } else {
-                        let inferred = work.infer_at(domain, path, scope, environment)?;
-                        let head =
-                            work.expose_checked(inferred.ty, inferred.path, scope, environment)?;
-                        let ExprKind::Sort(sort) = kind(work, head.expression)? else {
-                            return Err(Stop::Unsupported);
-                        };
-                        path = head.path;
-                        sort
-                    };
-                    // Ordered D OR Z: interruption of D cannot select the Z branch.
-                    // Total decision: NonZero declines; it
-                    // asserts no positivity of anything.
-                    if !work.levels.with_helpers(work.names, work.budget, |h| {
-                        h.dominates(result_level, sort)
-                    })? && work.levels.get(result_level, work.budget)?.zero() != LevelZero::Zero
-                    {
+                    if !within_result {
+                        self.renovation_field_mismatch =
+                            self.explicit_impredicativity == Some(false);
                         return Ok(false);
                     }
                     let generated_ty = generated_domain(work, environment, domain)?;
                     let prop = work.levels.get(sort, work.budget)?.zero();
-                    let exposed = work.expose_checked(domain, path, scope, environment)?;
-                    let Some(classified) = self.recursive_field(
-                        work,
-                        domain,
-                        exposed.expression,
-                        exposed.path,
-                        scope,
-                        environment,
-                    )?
+                    let Some(classified) =
+                        self.recursive_field(work, domain, path, scope, environment)?
                     else {
                         return Ok(false);
                     };
@@ -636,11 +713,12 @@ impl Scratch {
                     if arguments.len() != self.parameters + indices {
                         return Err(Stop::Unsupported);
                     };
-                    if work
-                        .try_formation_sort(current, scope, environment)?
-                        .is_none()
-                    {
-                        work.infer_at(current, path, scope, environment)?;
+                    // The same inversion reaches the result. Field locals
+                    // carry the original opened types, never their WHNFs.
+                    // No sort or inferred type is consumed at this site.
+                    let formed_result = formed_prefix && path == ReductionPath::start();
+                    if !formed_result {
+                        work.formation_sort(current, scope, environment)?;
                     }
                     for &index in &arguments[self.parameters..] {
                         push(work, &mut self.results, index)?;
@@ -689,34 +767,48 @@ impl Scratch {
         &mut self,
         work: &mut Working<'_>,
         domain: ExprId,
-        root: ExprId,
         mut path: ReductionPath,
         scope: Scope<'_>,
         environment: &Environment,
     ) -> Result<Option<RecursiveField>, Stop> {
         let start =
             u32::try_from(self.recursive_binders.len()).map_err(|_| ResourceError::Counter)?;
-        let exposed_free = no_block(work, root, &self.family_set)?;
-        let raw_pi = matches!(kind(work, domain)?, ExprKind::Pi(..));
-        if !self.recursive || (raw_pi && !self.reflexive) {
-            // The raw pass excluded block-named projections. On these checked
-            // domains the membership scan therefore detects family constants.
-            let raw_occurs = if domain == root {
-                !exposed_free
-            } else {
-                !no_block(work, domain, &self.family_set)?
-            };
-            self.recursive |= raw_occurs;
-            self.reflexive |= raw_pi && raw_occurs;
+        // The field is already checked. Earlier constants cannot refer to
+        // this block and opened locals have no bodies. Absence suffices for
+        // positivity without deriving any fact about the reduced head.
+        let plain = |path| RecursiveField {
+            family: 0,
+            indices: None,
+            telescope: FieldSpan { start, len: 0 },
+            path,
+        };
+        if no_block(work, domain, &self.family_set)? {
+            return Ok(Some(plain(path)));
         }
-        if exposed_free {
-            return Ok(Some(RecursiveField {
-                family: 0,
-                indices: None,
-                telescope: FieldSpan { start, len: 0 },
-                path,
-            }));
+        // Raw validation excluded block-named projections. Preserve raw
+        // metadata even if reduction discards every family occurrence.
+        self.recursive = true;
+        self.reflexive |= matches!(kind(work, domain)?, ExprKind::Pi(..));
+        let exposed = work.expose_checked(domain, path, scope, environment)?;
+        path = exposed.path;
+        let root = exposed.expression;
+        if root != domain && no_block(work, root, &self.family_set)? {
+            return Ok(Some(plain(path)));
         }
+        self.exposed_occurrence(work, root, path, scope, environment, start)
+    }
+
+    // The caller has completed exposure and found a family occurrence in
+    // the returned syntax. A missing committed head still cannot reject.
+    fn exposed_occurrence(
+        &mut self,
+        work: &mut Working<'_>,
+        root: ExprId,
+        mut path: ReductionPath,
+        scope: Scope<'_>,
+        environment: &Environment,
+        start: u32,
+    ) -> Result<Option<RecursiveField>, Stop> {
         let original = root;
         let mut root = root;
         while let ExprKind::Pi(_, domain, body, _) = kind(work, root)? {
@@ -724,6 +816,14 @@ impl Scratch {
             let exposed = work.expose_checked(domain, path, scope, environment)?;
             path = exposed.path;
             if !no_block(work, exposed.expression, &self.family_set)? {
+                // A family directly to the left of this arrow is a completed
+                // positivity violation. Other occurrences retain the fallback.
+                if let ExprKind::Constant(name, _) = kind(work, exposed.expression)? {
+                    self.negative_domain = self
+                        .family_set
+                        .find(name, work.names, work.budget)?
+                        .is_some();
+                }
                 return Ok(None);
             }
             let generated_ty = generated_domain(work, environment, domain)?;
@@ -873,13 +973,26 @@ impl Scratch {
         let fields = self.fields(index)?;
         close_by(work, body, fields.len(), |k| fields[k].binder, lambda, &[])
     }
-    // One expanded block, with an immutable scratch telescope and one syntax arena.
+    // Ordinary and mutual rules need only their bodies. Avoid preparing
+    // an extra vector if no second constructor can share the domains.
+    pub(super) fn with_rule_bodies<R>(
+        &self,
+        work: &mut Working<'_>,
+        run: impl FnOnce(&mut Working<'_>, &mut RuleDomains<'_>) -> Result<R, Stop>,
+    ) -> Result<R, Stop> {
+        if self.constructors.len() < 2 {
+            return run(work, &mut RuleDomains::new(self, &[]));
+        }
+        self.with_rule_domains(work, run)
+    }
+
+    // A nested block also shares these domains with its generated rule types.
     // Outer domain k depends only on the first k outer binder IDs. Later fields
     // do not enter its abstraction even when they occur in the generated body.
     pub(super) fn with_rule_domains<R>(
         &self,
         work: &mut Working<'_>,
-        run: impl FnOnce(&mut Working<'_>, &RuleDomains<'_>) -> Result<R, Stop>,
+        run: impl FnOnce(&mut Working<'_>, &mut RuleDomains<'_>) -> Result<R, Stop>,
     ) -> Result<R, Stop> {
         let mut domains = Vec::new();
         let mut ids = Vec::new();
@@ -905,13 +1018,7 @@ impl Scratch {
         let result = (|| {
             retired?;
             prepared?;
-            run(
-                work,
-                &RuleDomains {
-                    scratch: self,
-                    domains: &domains,
-                },
-            )
+            run(work, &mut RuleDomains::new(self, &domains))
         })();
         let domain_bytes = domains.capacity() as u64 * 4;
         drop(domains);
@@ -1072,21 +1179,13 @@ impl Scratch {
         )?;
         self.close_rule(work, result, indices.len(), |k| indices[k], false, &[])
     }
-    pub(super) fn rhs(
-        &self,
-        work: &mut Working<'_>,
-        recursor: NameId,
-        index: usize,
-    ) -> Result<ExprId, Stop> {
-        self.rhs_with_domains(work, recursor, index, &[])
-    }
     fn rhs_with_domains(
         &self,
         work: &mut Working<'_>,
         recursor: NameId,
         index: usize,
         domains: &[ExprId],
-    ) -> Result<ExprId, Stop> {
+    ) -> Result<(ExprId, Option<RuleInputs>), Stop> {
         let member = self.constructor_member(index)?;
         if !same(
             work.names,
@@ -1097,11 +1196,37 @@ impl Scratch {
             return Err(ResourceError::Invariant.into());
         }
         let base = self.parameters + self.indices;
-        let mut body = self.binders[base + self.families.len() + index].expression;
+        let minor_offset = self.families.len() + index;
+        let mut body = self.binders[base + minor_offset].expression;
         for field in self.fields(index)? {
             body = append(work, ExprKind::App(body, field.binder.expression))?;
         }
-        if self.fields(index)?.iter().any(|field| field.recursive != 0) {
+        let mut occurrences = self
+            .fields(index)?
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| f.recursive != 0);
+        let first = occurrences.next();
+        let recursive = first.is_some();
+        // This exact generated IH is a neutral application of this recursor
+        // at its own universes and the same parameters, motives and minors.
+        let self_field = match first {
+            Some((i, f))
+                if self.families.len() == 1
+                    && self.indices == 0
+                    && f.recursive == 1
+                    && f.indices.len == 0
+                    && f.telescope.len == 0
+                    && occurrences.next().is_none() =>
+            {
+                u32::try_from(i)
+                    .ok()
+                    .and_then(|i| i.checked_add(1))
+                    .and_then(std::num::NonZeroU32::new)
+            }
+            _ => None,
+        };
+        if recursive {
             let mut universes = Vec::new();
             // Scope: this one RHS, fixed checked block and locals. Only completed
             // syntactic prefixes are shared; these are not cached rule templates.
@@ -1152,14 +1277,26 @@ impl Scratch {
             result?;
         }
         let fields = self.fields(index)?;
-        self.close_rule(
+        let expr = self.close_rule(
             work,
             body,
             fields.len(),
             |k| fields[k].binder,
             true,
             domains,
-        )
+        )?;
+        // The RHS generator selected the minor above, applied each field once,
+        // and appended an induction hypothesis only in the recursive branch.
+        // Parameters and all motives precede minors, also for a mutual block.
+        let inputs = if recursive && self_field.is_none() {
+            None
+        } else {
+            u32::try_from(self.parameters + minor_offset)
+                .ok()
+                .and_then(std::num::NonZeroU32::new)
+                .map(|minor| RuleInputs { minor, self_field })
+        };
+        Ok((expr, inputs))
     }
     /// Closed type of an owned generated rule; checked independently before
     /// restoration, then restored alongside its RHS for public rechecking.
@@ -1187,54 +1324,61 @@ impl Scratch {
             domains,
         )
     }
+}
+
+pub(super) struct RuleDomains<'a> {
+    scratch: &'a Scratch,
+    domains: &'a [ExprId],
+    verified: bool,
+}
+impl<'a> RuleDomains<'a> {
+    fn new(scratch: &'a Scratch, domains: &'a [ExprId]) -> Self {
+        Self {
+            scratch,
+            domains,
+            verified: false,
+        }
+    }
+
     pub(super) fn recheck(
-        &self,
+        &mut self,
         work: &mut Working<'_>,
         rhs: ExprId,
         index: usize,
         scope: Scope<'_>,
         environment: &Environment,
     ) -> Result<(), Stop> {
-        let base = self.parameters + self.indices;
-        let applied = application_binders(work, rhs, &self.binders[..self.parameters])?;
-        let mut applied = application_binders(work, applied, &self.binders[base..])?;
-        for field in self.fields(index)? {
+        let s = self.scratch;
+        let base = s.parameters + s.indices;
+        let applied = application_binders(work, rhs, &s.binders[..s.parameters])?;
+        let mut applied = application_binders(work, applied, &s.binders[base..])?;
+        for field in s.fields(index)? {
             applied = append(work, ExprKind::App(applied, field.binder.expression))?;
         }
-        let member = self.constructor_member(index)?;
+        let member = s.constructor_member(index)?;
         let expected = apply(
             work,
-            self.binders[base + member].expression,
-            self.constructor_results(index)?,
+            s.binders[base + member].expression,
+            s.constructor_results(index)?,
         )?;
-        let expected = append(work, ExprKind::App(expected, self.constructors[index]))?;
+        let expected = append(work, ExprKind::App(expected, s.constructors[index]))?;
         // Exact exported schema matching remains separate. This internal typed
         // check uses conversion only after expected itself has checked Sort.
         // No required artifact pass is omitted, and failure proves nothing.
-        if opened_telescope::check(work, rhs, applied, expected, scope, environment)?
+        if opened_telescope::check(work, rhs, applied, expected, scope, environment, self)?
             || work.check_formation_rule(applied, expected, scope, environment)?
         {
             return Ok(());
         }
-        let actual = work.infer_at(applied, ReductionPath::start(), scope, environment)?;
-        if !matches(work, actual.ty, expected)? {
-            return Err(ResourceError::Invariant.into());
-        }
-        Ok(())
+        Err(Stop::Unsupported)
     }
-}
 
-pub(super) struct RuleDomains<'a> {
-    scratch: &'a Scratch,
-    domains: &'a [ExprId],
-}
-impl RuleDomains<'_> {
     pub(super) fn rhs(
         &self,
         work: &mut Working<'_>,
         recursor: NameId,
         index: usize,
-    ) -> Result<ExprId, Stop> {
+    ) -> Result<(ExprId, Option<RuleInputs>), Stop> {
         self.scratch
             .rhs_with_domains(work, recursor, index, self.domains)
     }
@@ -1268,9 +1412,7 @@ pub(super) fn completed_neutral_family(
     let ExprKind::Free(local) = kind(work, major)? else {
         return Ok(NeutralFamily::NotProven);
     };
-    if work.context.get(local, work.budget)?.value().is_some() {
-        return Ok(NeutralFamily::NotProven);
-    }
+    work.context.get(local, work.budget)?;
     let mut root = head.expression;
     let mut arguments = 0usize;
     while let ExprKind::App(function, _) = kind(work, root)? {

@@ -2,273 +2,221 @@
 
 use super::*;
 
-impl<'e, 'w> Kernel<'e, 'w> {
-    /// The name selects a supplier. Only its committed issuer bit, original
-    /// source, matching parameters and full lexical comparison authorize reuse.
-    pub(super) fn checked_equation_body(&mut self, theorem: NameId) -> R<Option<(ExprId, ExprId)>> {
-        let Some(parent) = self.names.prefix_with_string(theorem, "eq_1", self.b)? else {
-            return Ok(None);
-        };
-        let Some(sig) = self.env.lookup(parent, self.before, self.names, self.b)? else {
-            return Ok(None);
-        };
-        let (Some(slot), Some(root)) = (sig.slot, sig.value) else {
-            return Ok(None);
-        };
-        if sig.kind != StoredKind::Ordinary(Kind::Definition)
-            || !self.env.entries[slot as usize].checked_original_judgment
-            || sig.parameters.len() != self.params.len()
-        {
-            return Ok(None);
+// These are kernel constant and universe-instance IDs, never value IDs.
+pub(super) struct ListLiteral {
+    pub(super) element: u32,
+    pub(super) convert: u32,
+    pub(super) nil: (u32, u32),
+    pub(super) cons: (u32, u32),
+    pub(super) array: Option<(u32, u32)>,
+    pub(super) wrap: u32,
+}
+impl<'e, 'w> Kernel<'e, 'w, '_> {
+    #[inline]
+    pub(super) fn inference_instance(
+        &mut self,
+        n: NameId,
+        ls: &[LevelId],
+        li: u32,
+        check: bool,
+    ) -> R<(u32, u32)> {
+        let ci = self.const_info(n)?;
+        if check {
+            let env = self.env;
+            env.check_use(
+                &ConstantUse {
+                    name: n,
+                    arguments: ls,
+                    parameters: self.params,
+                    before: self.before,
+                    formation: self.formation,
+                    mode: self.mode,
+                    expression_end: self.expression_end,
+                    level_end: self.level_end,
+                },
+                self.levels,
+                self.names,
+                self.b,
+            )
+            .or_else(|e| match e {
+                UseError::Resource(e) => Err(e.into()),
+                _ => no(),
+            })?;
         }
-        self.b.charge_work(self.params.len() as u64)?;
-        if sig.parameters != self.params {
-            return Ok(None);
+        // Common universe lists stay on the stack. Rare longer lists
+        // use a charged temporary buffer without a fixed arity cap.
+        if ls.len() != self.const_view(ci)?.params.len() {
+            return no();
         }
-        let mut id = root;
-        for depth in 0..=source_judgments::DEPTH {
-            let node = self.exprs.get(id, self.b)?;
-            if node.is_application() {
-                if sig.safety == Safety::Safe
-                    && !self.levels.has_raw_imax_rebuild()
-                    && let TypeSource::Original(ty) = sig.ty
-                {
-                    self.equation_carrier = self.original_pi_carrier(ty, depth)?;
-                }
-                return Ok(Some((root, id)));
-            }
-            let ExprKind::Lambda(_, _, body, _) = node.kind(self.exprs, self.levels, self.b)?
-            else {
-                break;
-            };
-            id = body;
+        if ls.len() > LEVEL_ARGS {
+            let cli = self.wide_instance(ci, ls, li)?;
+            return Ok((ci, cli));
         }
-        Ok(None)
+        let mut buf = [LevelId::ZERO; LEVEL_ARGS];
+        for (slot, &l) in buf.iter_mut().zip(ls) {
+            *slot = self.canonical_substitution(l, li)?;
+        }
+        let levels = &buf[..ls.len()];
+        let cli = self.intern_li(ci, levels)?;
+        Ok((ci, cli))
     }
 
-    // Inversion of the producer's completed original Pi formation establishes
-    // a type at the terminal expression under these exact syntactic domains.
-    // The consumer still has to reconstruct that full context on a hit.
-    fn original_pi_carrier(&mut self, ty: ExprId, depth: usize) -> R<Option<(ExprId, ExprId)>> {
-        let mut id = ty;
-        self.b.charge_work(1 + depth as u64)?;
-        for _ in 0..depth {
-            let n = self.exprs.get(id, self.b)?;
-            let ExprKind::Pi(_, _, body, _) = n.kind(self.exprs, self.levels, self.b)? else {
-                return Ok(None);
-            };
-            id = body;
-        }
-        let n = self.exprs.get(id, self.b)?;
-        Ok((n.is_application() && n.loose_range() != 0 && !n.has_free()).then_some((ty, id)))
+    pub(super) fn byte_symbols(&mut self) -> R<[NameId; 7]> {
+        self.env
+            .byte_symbols(self.before, self.formation, self.names, self.b)?
+            .ok_or(KErr::Abort)
     }
 
-    /// Some means the direct constant has this exact original type and ordered
-    /// identity arguments. The payload says whether its checked source can
-    /// discharge formation. Every theorem still checks its current proof body.
-    pub(super) fn checked_alias_source(&mut self, request: &Request<'_>) -> R<Option<bool>> {
-        let Some(body) = request.value else {
-            return Ok(None);
+    // Both certificates specify List.{0}. The optional Array constructor
+    // distinguishes ByteArray.mk (Array.mk ..) from String.ofList.
+    fn list_literal(
+        &mut self,
+        [element, convert, nil, cons, wrap]: [NameId; 5],
+        array: Option<NameId>,
+    ) -> R<ListLiteral> {
+        let zero = self.canon_level(LevelId::ZERO)?;
+        let mut at_zero = |name| -> R<_> {
+            let ci = self.const_info(name)?;
+            Ok((ci, self.intern_li(ci, &[zero])?))
         };
-        if !matches!(request.kind, Kind::Definition | Kind::Theorem)
-            || body.slot() as usize >= self.expression_end
-            || request.ty.slot() as usize >= self.expression_end
-        {
-            return Ok(None);
-        }
-        let node = self.exprs.get(body, self.b)?;
-        let ExprKind::Constant(name, arguments) = node.kind(self.exprs, self.levels, self.b)?
-        else {
-            return Ok(None);
-        };
-        let site = ConstantUse {
-            name,
-            arguments,
-            parameters: self.params,
-            before: self.before,
-            formation: None,
-            mode: self.mode,
-            expression_end: self.expression_end,
-            level_end: self.level_end,
-        };
-        let signature = match self.env.check_use(&site, self.levels, self.names, self.b) {
-            Ok(s) => s,
-            Err(UseError::Resource(e)) => return Err(e.into()),
-            Err(_) => return Ok(None),
-        };
-        let Some(slot) = signature.slot else {
-            return Ok(None);
-        };
-        if signature.kind != StoredKind::Ordinary(request.kind)
-            || signature.ty != TypeSource::Original(request.ty)
-            || signature.parameters.len() != self.params.len()
-        {
-            return Ok(None);
-        }
-        // check_use proved arity. Prepay the extra identity comparisons once.
-        self.b.charge_work(arguments.len() as u64)?;
-        for ((&level, &formal), &caller) in
-            arguments.iter().zip(signature.parameters).zip(self.params)
-        {
-            if formal != caller
-                || level.slot() as usize >= self.level_end
-                || !matches!(self.levels.get(level, self.b)?.kind(), LevelKind::Param(n) if n == formal)
-            {
-                return Ok(None);
-            }
-        }
-        Ok(Some(
-            request.kind == Kind::Definition
-                || self.env.entries[slot as usize].checked_original_judgment,
-        ))
+        Ok(ListLiteral {
+            nil: at_zero(nil)?,
+            cons: at_zero(cons)?,
+            array: array.map(at_zero).transpose()?,
+            element: self.const_info(element)?,
+            convert: self.const_info(convert)?,
+            wrap: self.const_info(wrap)?,
+        })
     }
 
-    /// The matcher proved that the alias and its supplier share the original
-    /// statement and ordered formals. Every effective formal must preserve its
-    /// sole decoded handle, so substitution preserves even compound levels in
-    /// this statement. The memo key remains the real constant and instance.
-    pub(super) fn seed_alias_type(&mut self, body: ExprId, expected: u32) -> R<()> {
-        if self.params.is_empty() || self.levels.has_raw_imax_rebuild() {
-            return Ok(());
-        }
-        let value = self.eval(body, 0, 0)?;
-        let Val::Const { ci, li, spine: 0 } = self.vals[value as usize] else {
-            return Ok(());
-        };
-        if li == 0 || self.const_type.contains_key(&(ci, li)) {
-            return Ok(());
-        }
-        let params = self.const_view(ci)?.params;
-        if params.len() != self.li_levels(li).len() {
-            return Err(ResourceError::Invariant.into());
-        }
-        self.b.charge_work(
-            (params.len() as u64)
-                .checked_mul(Levels::DECODED_PARAM_SEARCH_WORK)
-                .ok_or(ResourceError::Counter)?,
-        )?;
-        for (i, &formal) in params.iter().enumerate() {
-            let canonical = self.names.summary(formal, self.b)?.canonical;
-            if !self
-                .levels
-                .unique_decoded_param(canonical, self.li_levels(li)[i])
-            {
-                return Ok(());
-            }
-        }
-        map_put(
+    pub(super) fn byte_expansion(&mut self, bytes: &[u8]) -> R<ListLiteral> {
+        let [_, uint, convert, nil, cons, array, wrap] = self.byte_symbols()?;
+        self.b.charge_work(bytes.len() as u64)?;
+        self.list_literal([uint, convert, nil, cons, wrap], Some(array))
+    }
+
+    pub(super) fn string_expansion(&mut self, bytes: &'w [u8]) -> R<(&'w str, ListLiteral)> {
+        let env = self.env;
+        let Some(symbols) = env.string_symbols(
+            self.before,
+            self.formation,
+            self.expression_end,
+            self.exprs,
+            self.levels,
             self.b,
-            &mut self.reserved,
-            &mut self.const_type,
-            (ci, li),
-            expected,
-        )?;
-        Ok(())
+        )?
+        else {
+            return no();
+        };
+        self.b.charge_work(2 * bytes.len() as u64 + 32)?;
+        let Ok(text) = std::str::from_utf8(bytes) else {
+            return no();
+        };
+
+        Ok((text, self.list_literal(symbols, None)?))
     }
 
     pub(super) fn canon(&mut self, n: NameId) -> R<u32> {
         Ok(self.names.summary(n, self.b)?.canonical)
     }
-    // Stable ci/name identity is owned by the retained graph. Borrowed views
-    // belong only to this attempt and are resolved on demand through the same
-    // visible-safe-constant lookup. A missing view grants no result.
+    // A constant owns indices into the same append-only prefix as its graph.
     pub(super) fn const_info(&mut self, n: NameId) -> R<u32> {
         let canon = self.canon(n)?;
-        if let Some(&ci) = self.const_by_canon.get(&canon) {
+        if let Some(&ci) = cache_get!(ConstByCanon, self.graph.const_by_canon, &canon) {
             return Ok(ci);
         }
         let info = self.read_const_info(n, canon)?;
-        let ci = u32::try_from(self.constant_slots.len()).map_err(|_| ResourceError::Counter)?;
-        let at = u32::try_from(self.consts.len()).map_err(|_| ResourceError::Counter)?;
-        room(self.b, &mut self.reserved, &mut self.constant_slots, 1)?;
-        self.constant_slots.push(ConstantSlot {
-            name: n,
-            epoch: 0,
-            view: NONE,
-        });
-        room(self.b, &mut self.reserved, &mut self.consts, 1)?;
-        self.consts.push(info);
-        self.constant_slots[ci as usize].view = at;
-        self.constant_slots[ci as usize].epoch = self.constant_epoch;
-        map_put(
+        let ci = u32::try_from(self.graph.consts.len()).map_err(|_| ResourceError::Counter)?;
+        room(self.b, &mut self.reserved, &mut self.graph.consts, 1)?;
+        self.graph.consts.push(info);
+        cache_map_put!(
+            ConstByCanon,
             self.b,
             &mut self.reserved,
-            &mut self.const_by_canon,
+            &mut self.graph.const_by_canon,
             canon,
             ci,
         )?;
         Ok(ci)
     }
     #[inline(always)]
-    pub(super) fn const_view(&mut self, ci: u32) -> R<&CInfo<'e>> {
-        // Construction invariant: in epoch1 each completed insertion appends
-        // stable slot and dense view at the same index. Partial insertion
-        // errors terminate the attempt. Only restore separates these indices
-        // and it always installs epoch>=2; overflow discards the snapshot.
-        if self.constant_epoch == 1 {
-            return self
-                .consts
-                .get(ci as usize)
-                .ok_or(KErr::Resource(ResourceError::Invariant));
-        }
-        let slot = *self
-            .constant_slots
+    pub(super) fn const_view(&mut self, ci: u32) -> R<&CInfo> {
+        let info = self
+            .graph
+            .consts
             .get(ci as usize)
             .ok_or(ResourceError::Invariant)?;
-        if slot.epoch == self.constant_epoch {
-            return Ok(&self.consts[slot.view as usize]);
+        #[cfg(feature = "cache-stats")]
+        if self.graph.constant_epoch != 1 {
+            cache_event!(Views, lookup(info.epoch == self.graph.constant_epoch));
         }
-        self.load_const_view(ci, slot.name)
+        if info.epoch != self.graph.constant_epoch {
+            return self.refresh_view(ci);
+        }
+        Ok(&self.graph.consts[ci as usize])
     }
+    // An increasing declaration frontier preserves a committed signature.
+    // Natural recognizers belong to the current attempt.
+    // Quotient descriptors can additionally depend on its private schema.
     #[cold]
-    fn load_const_view(&mut self, ci: u32, name: NameId) -> R<&CInfo<'e>> {
-        let canon = self.canon(name)?;
-        let info = self.read_const_info(name, canon)?;
-        let at = u32::try_from(self.consts.len()).map_err(|_| ResourceError::Counter)?;
-        room(self.b, &mut self.reserved, &mut self.consts, 1)?;
-        self.consts.push(info);
-        // Only completed lookup/allocation publishes a current-attempt view.
-        self.constant_slots[ci as usize].view = at;
-        self.constant_slots[ci as usize].epoch = self.constant_epoch;
-        Ok(&self.consts[at as usize])
+    fn refresh_view(&mut self, ci: u32) -> R<&CInfo> {
+        if self.graph.consts[ci as usize].quot().is_some() {
+            let info = &self.graph.consts[ci as usize];
+            self.graph.consts[ci as usize] = self.read_const_info(info.name, info.canon)?;
+        } else {
+            let row = &mut self.graph.consts[ci as usize];
+            row.natop = 0;
+            row.natpred = 0;
+            row.epoch = self.graph.constant_epoch;
+        }
+        Ok(&self.graph.consts[ci as usize])
     }
     #[inline(always)]
-    pub(super) fn const_view_mut(&mut self, ci: u32) -> R<&mut CInfo<'e>> {
-        // The same completed-insertion invariant as const_view permits the
-        // cold index; restored epochs hydrate and then use their stamped view.
-        if self.constant_epoch == 1 {
-            return self
-                .consts
-                .get_mut(ci as usize)
-                .ok_or(KErr::Resource(ResourceError::Invariant));
-        }
+    pub(super) fn const_view_mut(&mut self, ci: u32) -> R<&mut CInfo> {
         self.const_view(ci)?;
-        let at = self.constant_slots[ci as usize].view;
-        Ok(&mut self.consts[at as usize])
+        Ok(&mut self.graph.consts[ci as usize])
     }
-    fn read_const_info(&mut self, n: NameId, canon: u32) -> R<CInfo<'e>> {
+    fn read_const_info(&mut self, n: NameId, canon: u32) -> R<CInfo> {
         let env = self.env;
         let Some(sig) = env.lookup_visible(n, self.before, self.formation, self.names, self.b)?
         else {
             return no();
         };
-        if sig.safety != Safety::Safe {
+        // Match check_use even on the short-instance path. Unsafe graphs
+        // are private, so these entries cannot be restored in a safe graph.
+        if self.mode == Mode::Safe && sig.safety != Safety::Safe {
             return no();
         }
         let ty = match sig.ty {
             TypeSource::Original(t) => Some(t),
-            // Validated quotient schemas, built by the caller only on demand.
+            // Explicit schemas belong to the current private checking session.
+            // Ordinary checks can also read a structurally confirmed original.
             TypeSource::Quotient(role) => match self.quot_types {
                 Some(q) => Some(q[role.index()]),
+                // A staged consumer can use an older committed quotient. Its
+                // closed descriptor was compared with the independently built
+                // schema. Those types use only parameters, zero and (in 3.2)
+                // max(1, u). Structural comparison distinguishes max from
+                // imax, so an unrelated raw imax cannot affect a confirmed
+                // descriptor. A staged role has no such slot.
+                None if sig.slot.is_some_and(|slot| (slot as usize) < env.len())
+                    && self.mode == Mode::Safe
+                    && let Some(ty) =
+                        self.env.quotient.as_ref().and_then(|package| {
+                            package.original_type(role, self.expression_end)
+                        }) =>
+                {
+                    Some(ty)
+                }
                 None => {
-                    self.wants_quot = true;
+                    self.graph.wants_quot = true;
                     None
                 }
             },
             TypeSource::Auxiliary(slot) => {
                 // Only this live phase's checked signature supplies a type.
                 // Its template and level pools are immutable until this
-                // query retires. const_type evaluates it at the use's levels.
+                // query retires. The graph instantiates it at the use's levels.
                 if self.checked_context.is_none() || self.formation.is_none() {
                     return no();
                 }
@@ -291,8 +239,7 @@ impl<'e, 'w> Kernel<'e, 'w> {
                 Some(Hint::Opaque) | None => (0, 0),
                 Some(Hint::Regular(bytes)) => {
                     let mut h = 0u32;
-                    // A height outside u32 is not a Lean hint: decline, as
-                    // the ordinary route does.
+                    // Lean hint heights must fit in u32.
                     for &d in bytes {
                         if !d.is_ascii_digit() {
                             return no();
@@ -315,43 +262,60 @@ impl<'e, 'w> Kernel<'e, 'w> {
             }
             _ => None,
         };
+        let entry = env
+            .entries
+            .get(sig.slot.ok_or(ResourceError::Invariant)? as usize)
+            .ok_or(ResourceError::Invariant)?;
         let mut info = CInfo {
             name: sig.name,
             canon,
             ty,
-            value: sig.value,
-            params: sig.parameters,
-            delta,
-            rec: None,
-            ctor: None,
-            ind: None,
+            params: entry.parameters,
+            epoch: self.graph.constant_epoch,
             natop: 0,
             natpred: 0,
-            quot: match sig.kind {
-                StoredKind::Quotient(role) => Some(role),
-                _ => None,
+            nonproof: u16::MAX,
+            body: Body::Plain {
+                value: sig.value,
+                delta,
             },
         };
         match sig.kind {
+            // While the quartet is being checked, earlier roles are
+            // signatures only. No eliminator computes until commit.
+            StoredKind::Quotient(role)
+                if sig.slot.is_some_and(|slot| (slot as usize) < env.len()) =>
+            {
+                info.body = Body::Quot(role);
+            }
             StoredKind::Signature(SignatureKind::Recursor) => {
                 if let Some(r) = env.recursor(n, self.before.min(env.len()), self.names, self.b)? {
-                    info.rec = Some(Rec {
+                    info.body = Body::Rec(Rec {
                         family: self.canon(r.family)?,
                         k: r.k,
                         eta: r.num_indices == 0
                             && r.rules.len() == 1
-                            && env
-                                .inductive(
+                            && if matches!(
+                                self.levels.profile(),
+                                crate::check::rules::RuleProfile::LeanExport320
+                            ) {
+                                // For a restored helper this is the auxiliary
+                                // permission, not the prior target family's eta.
+                                r.eta
+                            } else {
+                                env.inductive(
                                     r.family,
                                     self.before.min(env.len()),
                                     self.names,
                                     self.b,
                                 )?
-                                .is_some_and(|i| i.permissions.has_eta()),
+                                .is_some_and(|i| i.permissions.has_eta())
+                            },
                         common: r.common_prefix,
                         cparams: r.constructor_params,
                         nidx: r.num_indices,
-                        rules: r.rules,
+                        data_major: r.data_major,
+                        rules: r.rule_span,
                     });
                 }
             }
@@ -359,17 +323,16 @@ impl<'e, 'w> Kernel<'e, 'w> {
                 if let Some(c) =
                     env.constructor(n, self.before.min(env.len()), self.names, self.b)?
                 {
-                    info.ctor = Some((self.canon(c.family)?, c.index));
+                    info.body = Body::Ctor((self.canon(c.family)?, c.index));
                 }
             }
             StoredKind::Signature(SignatureKind::Inductive) => {
                 if let Some(i) = env.inductive(n, self.before.min(env.len()), self.names, self.b)? {
-                    info.ind = Some(Ind {
+                    info.body = Body::Ind(Ind {
                         nparams: i.num_params,
                         nidx: i.num_indices,
-                        nonrecursive: i.nonrecursive,
                         permissions: i.permissions,
-                        ctors: i.constructors,
+                        ctors: i.rule_span,
                     });
                 }
             }
@@ -377,42 +340,8 @@ impl<'e, 'w> Kernel<'e, 'w> {
         }
         Ok(info)
     }
-    pub(super) fn const_type(&mut self, ci: u32, li: u32) -> R<u32> {
-        if let Some(&v) = self.const_type.get(&(ci, li)) {
-            return Ok(v);
-        }
-        let Some(ty) = self.const_view(ci)?.ty else {
-            return no();
-        };
-        let v = self.eval(ty, 0, li)?;
-        map_put(
-            self.b,
-            &mut self.reserved,
-            &mut self.const_type,
-            (ci, li),
-            v,
-        )?;
-        Ok(v)
-    }
-    pub(super) fn const_body(&mut self, ci: u32, li: u32) -> R<u32> {
-        if let Some(&v) = self.const_body.get(&(ci, li)) {
-            return Ok(v);
-        }
-        let Some(body) = self.const_view(ci)?.value else {
-            return no();
-        };
-        let v = self.eval(body, 0, li)?;
-        map_put(
-            self.b,
-            &mut self.reserved,
-            &mut self.const_body,
-            (ci, li),
-            v,
-        )?;
-        Ok(v)
-    }
     pub(super) fn nat_ctors(&mut self) -> R<Option<(u32, u32, u32)>> {
-        if let Some(c) = self.nat_ctors {
+        if let Some(c) = self.graph.nat_ctors {
             return Ok(Some(c));
         }
         let env = self.env;
@@ -431,23 +360,8 @@ impl<'e, 'w> Kernel<'e, 'w> {
             self.const_info(zero)?,
             self.const_info(succ)?,
         );
-        self.nat_ctors = Some(c);
+        self.graph.nat_ctors = Some(c);
         Ok(Some(c))
-    }
-    pub(super) fn nat_type(&mut self) -> R<u32> {
-        if self.nat_type != NONE {
-            return Ok(self.nat_type);
-        }
-        let Some((nat, _, _)) = self.nat_ctors()? else {
-            return no();
-        };
-        let v = self.push(Val::Const {
-            ci: nat,
-            li: 0,
-            spine: 0,
-        })?;
-        self.nat_type = v;
-        Ok(v)
     }
     pub(super) fn natop(&mut self, ci: u32) -> R<Option<crate::check::natural::Operation>> {
         use crate::check::natural::Operation;
@@ -537,6 +451,208 @@ impl<'e, 'w> Kernel<'e, 'w> {
             _ => None,
         })
     }
+}
+#[test]
+fn retained_constants_follow_the_committed_prefix_but_forget_local_probes() {
+    use crate::syntax::names::Component;
 
-    // ---------- evaluation ----------
+    let mut b = Budget::new();
+    let mut names = Names::new(&mut b).unwrap();
+    let [f, g] = ["f", "g"].map(|s| {
+        names
+            .append(NameId::ANONYMOUS, Component::String(s), &mut b)
+            .unwrap()
+    });
+    let mut levels = Levels::new(&mut b).unwrap();
+    let mut exprs = Expressions::default();
+    let body = exprs
+        .append(ExprKind::Sort(LevelId::ZERO), &levels, &names, &mut b)
+        .unwrap();
+    let successor = levels
+        .append(LevelKind::Succ(LevelId::ZERO), &names, &mut b)
+        .unwrap();
+    let ty = exprs
+        .append(ExprKind::Sort(successor), &levels, &names, &mut b)
+        .unwrap();
+    let mut env = Environment::default();
+    let publish = |env: &mut Environment<'_>, name, b: &mut Budget| {
+        env.publish_validated(
+            &Request {
+                kind: Kind::Definition,
+                name,
+                parameters: &[],
+                ty,
+                value: Some(body),
+                all: &[name],
+                safety: Safety::Safe,
+                hint: Some(Hint::Abbrev),
+            },
+            &names,
+            b,
+        )
+        .unwrap();
+    };
+    publish(&mut env, f, &mut b);
+    let mut scope = Scope {
+        formation: None,
+        parameters: &[],
+        before: env.len(),
+        mode: Mode::Safe,
+        expression_end: exprs.len(),
+        level_end: levels.len(),
+    };
+    let mut lane = Lane::default();
+    let mut keep = Retention::default();
+    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+    k.levels.start_graph().unwrap();
+    k.init().unwrap();
+    let ci = k.const_info(f).unwrap();
+    let row = k.const_view_mut(ci).unwrap();
+    row.natop = 1;
+    row.natpred = 1;
+    keep.capture(&mut k).unwrap();
+    drop(k);
+    levels.end_graph(&mut b).unwrap();
+    keep.publish();
+
+    publish(&mut env, g, &mut b);
+    scope.before = env.len();
+    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+    k.levels.start_graph().unwrap();
+    assert!(keep.restore(&mut k).unwrap());
+    assert_eq!(k.const_info(f).unwrap(), ci);
+    assert_ne!(k.const_info(g).unwrap(), ci);
+    assert_ne!(k.graph.consts[ci as usize].epoch, k.graph.constant_epoch);
+    let row = k.const_view(ci).unwrap();
+    assert_eq!((row.natop, row.natpred), (0, 0));
+    assert_eq!((row.ty, row.value()), (Some(ty), Some(body)));
+    assert_eq!(k.graph.consts[ci as usize].epoch, k.graph.constant_epoch);
+    keep.capture(&mut k).unwrap();
+    drop(k);
+    levels.end_graph(&mut b).unwrap();
+    keep.publish();
+
+    scope.expression_end -= 1;
+    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+    k.levels.start_graph().unwrap();
+    assert!(!keep.restore(&mut k).unwrap());
+    assert!(k.graph.consts.is_empty());
+}
+
+#[test]
+fn retained_quotient_uses_the_current_descriptor() {
+    use crate::syntax::names::Component;
+    use std::num::NonZeroU8;
+
+    let mut b = Budget::new();
+    let mut names = Names::new(&mut b).unwrap();
+    let ids = ["Q", "type", "make", "lift", "induction", "u", "v"].map(|s| {
+        names
+            .append(NameId::ANONYMOUS, Component::String(s), &mut b)
+            .unwrap()
+    });
+    let mut levels = Levels::new(&mut b).unwrap();
+    // An unrelated raw imax is present before either descriptor is
+    // queried. Only confirmation of this particular role may unlock it.
+    let u = levels
+        .append(LevelKind::Param(ids[5]), &names, &mut b)
+        .unwrap();
+    let one = levels
+        .append(LevelKind::Succ(LevelId::ZERO), &names, &mut b)
+        .unwrap();
+    let raw = levels
+        .append(LevelKind::IMax(u, one), &names, &mut b)
+        .unwrap();
+    levels.observe_input_imax(raw).unwrap();
+    assert!(levels.has_raw_imax_rebuild());
+    let mut exprs = Expressions::default();
+    let ty = exprs
+        .append(ExprKind::Sort(LevelId::ZERO), &levels, &names, &mut b)
+        .unwrap();
+    let mut env = Environment::default();
+    let first = QuotientRole::Type;
+    let later = QuotientRole::Lift;
+    env.quotient = Some(super::super::quotient::Package {
+        names: ids,
+        seen: NonZeroU8::new(first.mask()).unwrap(),
+        descriptors: [ty.slot(); 4],
+    });
+    let mut stage = env.begin_stage(exprs.len(), levels.len(), &mut b).unwrap();
+    for role in [
+        first,
+        QuotientRole::Constructor,
+        later,
+        QuotientRole::Induction,
+    ] {
+        stage = env.stage_quotient(stage, role, &names, &mut b).unwrap();
+        if role == later {
+            // Even with all four templates, only the current prefix is
+            // visible. Its staged lift can be typed but cannot compute.
+            let scope = Scope {
+                formation: Some(stage),
+                parameters: &[],
+                before: stage.before(),
+                mode: Mode::Safe,
+                expression_end: exprs.len(),
+                level_end: levels.len(),
+            };
+            let mut lane = Lane::default();
+            let mut k =
+                Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+            k.quot_types = Some([ty; 4]);
+            k.init().unwrap();
+            let lift = k.const_info(ids[later.index() + 1]).unwrap();
+            assert_eq!(k.const_view(lift).unwrap().ty, Some(ty));
+            assert_eq!(k.const_view(lift).unwrap().quot(), None);
+            let hidden = ids[QuotientRole::Induction.index() + 1];
+            assert!(matches!(k.const_info(hidden), Err(KErr::Unsupported)));
+            let reserved = k.reserved;
+            drop(k);
+            b.release(reserved).unwrap();
+        }
+    }
+    env.prepare_quotient_commit(stage, &mut b).unwrap().commit();
+
+    let scope = Scope {
+        formation: None,
+        parameters: &[],
+        before: env.len(),
+        mode: Mode::Safe,
+        expression_end: exprs.len(),
+        level_end: levels.len(),
+    };
+    let mut keep = Retention::default();
+    let mut lane = Lane::default();
+    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+    k.levels.start_graph().unwrap();
+    k.init().unwrap();
+    let ci = k.const_info(ids[later.index() + 1]).unwrap();
+    assert!(k.const_view(ci).unwrap().ty.is_none());
+    assert_eq!(k.const_view(ci).unwrap().quot(), Some(later));
+    assert!(k.graph.wants_quot);
+    keep.capture(&mut k).unwrap();
+    drop(k);
+    levels.end_graph(&mut b).unwrap();
+    keep.publish();
+
+    // Confirmation changes authority even without a new declaration.
+    env.quotient.as_mut().unwrap().seen = NonZeroU8::new(first.mask() | later.mask()).unwrap();
+    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+    k.levels.start_graph().unwrap();
+    assert!(keep.restore(&mut k).unwrap());
+    k.before = 0;
+    assert!(matches!(k.const_view(ci), Err(KErr::Unsupported)));
+    assert_ne!(k.graph.consts[ci as usize].epoch, k.graph.constant_epoch);
+    k.before = scope.before;
+    assert_eq!(k.const_view(ci).unwrap().ty, Some(ty));
+    // A previous lookup may still need an explicit schema on retry.
+    assert!(k.graph.wants_quot);
+
+    // No graph created with private schema IDs may be published.
+    k.quot_types = Some([ty; 4]);
+    keep.capture(&mut k).unwrap();
+    drop(k);
+    levels.end_graph(&mut b).unwrap();
+    keep.publish();
+    assert!(!keep.has_published_graph());
 }

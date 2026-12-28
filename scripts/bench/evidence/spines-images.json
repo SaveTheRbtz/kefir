@@ -1,0 +1,114 @@
+{
+  "compiler": "rustc 1.95.0 x86_64-unknown-linux-gnu",
+  "cpu": "Intel Core i5-10210U",
+  "build": "--synthetic, native O3, fat LTO, 1 codegen unit, overflow checks, short-graph-hash,large-graph-cache, auto workers",
+  "cases": "0dd088221d2a36ce0479ee4652ca35a09a16cb97",
+  "policy": "allow-all-declared-axioms",
+  "allocator": [
+    [
+      "MIMALLOC_PURGE_DELAY",
+      "-1"
+    ],
+    [
+      "MIMALLOC_ARENA_EAGER_COMMIT",
+      "1"
+    ],
+    [
+      "MIMALLOC_ALLOW_THP",
+      "2"
+    ]
+  ],
+  "allocator_sha256": "a8a042fa7aae55b92c3007a0572173a28a3e1a85f9eb1bd431d4037982b610fc",
+  "parent": "44b420528b9eb2a746c7350175f1e215fa4ff49b",
+  "diagnostics": {
+    "census": "b9a1576c69bcf7585419968eb6b3d9b23c97fda10d2de0719cf340ad84da95e5",
+    "exclusive": "c072d033df0a9c5755ed5284c00b192df022c77757373d2cbd1e92c607fc0f2e",
+    "exposure": "e5a4c382ae3859291fe881032e5b17ed2494b23b0a3102008b7f1af6361bcd14",
+    "reach": "712da8a199fed3a9332b71ed27b541aa06d07639f86baa000af42936974c4ada",
+    "forecast": "cad7606f1237ccf6f5fd564d6d9ebeb11cb2f0cc5f9c6ffa050f995b3b3425d4"
+  },
+  "images": {
+    "base": {
+      "sha256": "ad5a3b86c29816968fdff58a5264d86489f3ad43d2afbf6297d087d982e28a72",
+      "manifest": "115a152432ba4195e370da78fb110c2dddb9be336eca757e06f8e963a71b116e",
+      "differential": 354,
+      "policy": 310,
+      "cli": 6
+    },
+    "both": {
+      "sha256": "d543fe09ed308713588533a6696c3f3707d04e11eb3e1b788c7f8941636e00b1",
+      "manifest": "ccd8abdd8243a335dead5b384621d5b6465ab25511a34ec2cf545cad91cb6a25",
+      "differential": 354,
+      "policy": 310,
+      "cli": 6
+    },
+    "dense": {
+      "sha256": "6638158b0757fd32c67a93ec98be66a9789fd39f2c4ef589178d1936767cd29d",
+      "manifest": "0fb6a18d882bc080deb9adea73242a57a61e0285dcd3d871cde37059252e11e3",
+      "differential": 354,
+      "policy": 310,
+      "cli": 6
+    },
+    "ends": {
+      "sha256": "1173a00fdd8658128c840898b1397803e7714ac0a0f221794c65492d072190d2",
+      "manifest": "4b52039658f0f77efc346711d2a4201d12c215ab368f5a348d4a6d17b05e50aa",
+      "differential": 354,
+      "policy": 310,
+      "cli": 6
+    },
+    "half": {
+      "sha256": "7b73cd3ac1fbb043e1322b420d55d0a0acfcf2b78b3a671c261531ba73643a96",
+      "manifest": "5e0b784afd742217dad7256794231bdab574c80909b7692c5af6c1d61e8f161f",
+      "differential": 354,
+      "policy": 310,
+      "cli": 6
+    },
+    "handles": {
+      "sha256": "3bfe7d42160213271639c616de7ee61152a2c47b3374b0577d05c3e50ca5d0d1",
+      "manifest": "081e35e60cb3ac8b6a40721a515cb8489fdff196f3ec82167e77db4b7e670b7b",
+      "differential": 354,
+      "policy": 310,
+      "cli": 6
+    },
+    "side": {
+      "sha256": "d4da7617bbdee6ed2e38a89a9766f152a7b318c4e7567a02e07ca038eb1167c2",
+      "manifest": "e52ccf8e8aa2a22f99cdb8817d71c21dcd29644ebb1084e250a655044a882870",
+      "differential": 354,
+      "policy": 310,
+      "cli": 6
+    },
+    "step": {
+      "sha256": "532a9b8e4fafcc142982286da2a0618cab56347e85cae905aefce5d0db2c25fa",
+      "manifest": "ba738c6350671ff886dc6e3262275d8450b7e6ac5916fefbc8df5db04057080f",
+      "differential": 354,
+      "policy": 310,
+      "cli": 6,
+      "wasm": "d0e3a2c772df8978879579ef47658c9817371aa9d92b040b063bf6a37ed6df9a",
+      "wasm_checks": 9
+    },
+    "stride": {
+      "sha256": "c16fd61dde9cb0a202995efb7e9a99872cdfcb4bf47b6b7ccdfadff9853b4b36",
+      "manifest": "1e4bc029089f0ea048d1713f2c8cd988f82c59e7e3fec2751f4aca14798a83bd",
+      "differential": 354,
+      "policy": 310,
+      "cli": 6
+    },
+    "three": {
+      "sha256": "2f5cd92f7db83b5b54f26629df807d847280cc75741d5be5c05130cb2cb445c0",
+      "manifest": "d9b970f81d13ad3e1e17021407c57e47bb98ce40c37df663f19bc51f22417586",
+      "differential": 354,
+      "policy": 310,
+      "cli": 6
+    },
+    "ahead": {
+      "sha256": "d81dfc70c4cdab05ded7e26e281be8bede93af6ebf1ebd13529fcb0350ebbf66",
+      "manifest": "837d240e1d03a8ae6ba515fdc3a0784f5a63948e0b2593bf8fa04ae02e517ad1",
+      "differential": 354,
+      "policy": 310,
+      "cli": 6,
+      "wasm": "f1ace5a0627033941484fc150a93d5fae3fd72ed9eaa49e030a277a9789066d0",
+      "wasm_checks": 9
+    }
+  },
+  "parent_image_source": "eda896780bba0c79eb167cd86aefc573bdb0ab80"
+}

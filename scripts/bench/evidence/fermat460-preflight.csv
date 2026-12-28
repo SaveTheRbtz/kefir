@@ -1,0 +1,9 @@
+batch,attempt,preflight_cpus,result
+contention1,1,0.016665511004028147,outside plan
+contention1r,1,0.039994588576698346,qualified
+contention2,1,0.11665657007160339,outside plan
+contention2r,1,0.006665752143387378,qualified
+idle1,1,0.810,busy
+idle1,2,0.03666152487093638,qualified
+idle2,1,0.056660015606291504,outside plan
+idle2r,1,0.0066657936805393685,qualified

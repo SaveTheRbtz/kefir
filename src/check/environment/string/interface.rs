@@ -15,8 +15,8 @@ fn role(name: NameId, names: &Names, b: &mut Budget) -> Result<Option<usize>, Re
 
 struct Shape<'a, 'b> {
     e: &'a Expressions,
-    l: &'a Levels,
-    n: &'a Names,
+    l: &'a Levels<'a>,
+    n: &'a Names<'a>,
     b: &'b mut Budget,
 }
 impl<'a> Shape<'a, '_> {
@@ -27,7 +27,7 @@ impl<'a> Shape<'a, '_> {
         Ok(self.n.summary(a, self.b)?.canonical == self.n.summary(c, self.b)?.canonical)
     }
     fn named(&mut self, name: NameId, index: usize) -> Result<bool, ResourceError> {
-        matching::name(manifest::REFERENT_NAMES[ROOTS[index]], name, self.n, self.b)
+        MANIFEST.name(manifest::REFERENT_NAMES[ROOTS[index]], name, self.n, self.b)
     }
     fn parameter(&mut self, level: LevelId, parameter: NameId) -> Result<bool, ResourceError> {
         let LevelKind::Param(name) = self.l.get(level, self.b)?.kind() else {
@@ -194,7 +194,7 @@ fn parameters(names: &[NameId], span: Span) -> Result<&[NameId], ResourceError> 
         .ok_or(ResourceError::Invariant)
 }
 
-impl Environment {
+impl Environment<'_> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn prepare_string_interface_definition(
         &self,

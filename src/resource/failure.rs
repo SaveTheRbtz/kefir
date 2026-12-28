@@ -27,6 +27,11 @@ pub(crate) struct FailureReport {
     pub outcome: FailureOutcome,
     pub code: &'static str,
 }
+/// No individual declaration owns an aggregate resource refusal.
+pub(crate) const CONCURRENT: FailureReport = FailureReport {
+    outcome: FailureOutcome::Decline,
+    code: "resource.concurrent",
+};
 impl ResourceError {
     /// Map only the typed semantic cause, without allocation, budget mutation,
     /// diagnostic mode or message parsing. Accept/reject are unrepresentable.

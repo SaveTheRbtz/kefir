@@ -66,6 +66,7 @@ impl Rows {
             names: Buffer::default(),
             start: Point::default(),
             peak: 0,
+            // Runtime covers startup until the first explicit bucket switch.
             active: 2,
             finished: false,
             unavailable: !fixed_charged,
@@ -134,7 +135,6 @@ impl Rows {
         let next = match bucket {
             Bucket::Input => Some(0),
             Bucket::Report => Some(1),
-            Bucket::Runtime => Some(2),
             Bucket::Declaration => self
                 .declarations
                 .len()

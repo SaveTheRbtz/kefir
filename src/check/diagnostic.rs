@@ -1,11 +1,11 @@
 //! Bounded read-only term rendering for tests and introspection builds.
 //! No access here evaluates, normalizes, reduces, checks, or charges semantic work.
-use crate::check::delayed::environment::{EnvId, Environment};
 use crate::syntax::expressions::{BinderInfo, ExprId, ExprKind, Expressions};
 use crate::syntax::levels::{LevelId, LevelKind, Levels, NameId};
 use crate::syntax::local_context::LocalContext;
 use crate::syntax::names::{DiagnosticComponent, Names};
 use std::fmt::{self, Write};
+#[cfg(target_pointer_width = "64")]
 use std::mem::size_of;
 
 const MAX_OUTPUT: usize = 16_384;
@@ -64,8 +64,8 @@ const _: () = assert!(size_of::<Rendered>() <= MAX_OUTPUT + 16);
 #[derive(Clone, Copy)]
 pub(crate) struct Sources<'a> {
     pub expressions: &'a Expressions,
-    pub levels: &'a Levels,
-    pub names: &'a Names,
+    pub levels: &'a Levels<'a>,
+    pub names: &'a Names<'a>,
     pub locals: Option<&'a LocalContext>,
 }
 impl Rendered {
@@ -207,15 +207,13 @@ enum Node {
     Expression(ExprId),
     Level(LevelId),
     Local(u32),
-    Environment(EnvId),
 }
 
 struct Printer<'a> {
     expressions: &'a Expressions,
-    levels: &'a Levels,
-    names: &'a Names,
+    levels: &'a Levels<'a>,
+    names: &'a Names<'a>,
     locals: Option<&'a LocalContext>,
-    environments: Option<&'a Environment>,
     limits: Limits,
     output: Output,
     flags: Truncated,
@@ -231,10 +229,9 @@ const _: () = assert!(size_of::<Printer<'static>>() <= 32 * 1024);
 impl<'a> Printer<'a> {
     fn new(
         expressions: &'a Expressions,
-        levels: &'a Levels,
-        names: &'a Names,
+        levels: &'a Levels<'a>,
+        names: &'a Names<'a>,
         locals: Option<&'a LocalContext>,
-        environments: Option<&'a Environment>,
         limits: Limits,
     ) -> Self {
         Self {
@@ -242,7 +239,6 @@ impl<'a> Printer<'a> {
             levels,
             names,
             locals,
-            environments,
             limits,
             output: Output::new(usize::from(limits.bytes)),
             flags: Truncated::default(),
@@ -278,9 +274,6 @@ impl<'a> Printer<'a> {
             }
             Node::Local(id) => {
                 let _ = write!(self.output, "%l{id}");
-            }
-            Node::Environment(id) => {
-                let _ = write!(self.output, "%v{}", id.diagnostic_slot());
             }
         }
     }
@@ -447,6 +440,9 @@ impl<'a> Printer<'a> {
                 let _ = self.output.token(number);
                 let _ = self.output.token(b"\n");
             }
+            ExprKind::ByteArray(_) => {
+                let _ = self.output.token(b"byteArray\n");
+            }
             ExprKind::String(text) => {
                 let _ = self.output.token(b"string ");
                 // Installation validated the whole payload. Decode only the
@@ -508,11 +504,11 @@ impl<'a> Printer<'a> {
     fn render_local(&mut self, id: u32, depth: u32) {
         self.reference(Node::Local(id));
         let _ = self.output.token(b" = ");
-        let Some((local, active)) = self.locals.and_then(|locals| locals.diagnostic_get(id)) else {
+        let Some(local) = self.locals.and_then(|locals| locals.diagnostic_get(id)) else {
             let _ = self.output.token(b"<local-unavailable>\n");
             return;
         };
-        let _ = write!(self.output, "local active={active} name=");
+        let _ = write!(self.output, "local active=true name=");
         self.name(local.name());
         let _ = write!(
             self.output,
@@ -520,67 +516,8 @@ impl<'a> Printer<'a> {
             binder_info(local.annotation())
         );
         self.reference(Node::Expression(local.ty()));
-        if let Some(value) = local.value() {
-            let _ = self.output.token(b" value=");
-            self.schedule(Node::Expression(value), depth.saturating_add(1));
-        }
         self.push(Node::Expression(local.ty()), depth.saturating_add(1));
         let _ = self.output.token(b"\n");
-    }
-
-    fn render_environment(&mut self, id: EnvId, depth: u32) {
-        self.reference(Node::Environment(id));
-        let _ = self.output.token(b" = environment [");
-        let Some(environments) = self.environments else {
-            let _ = self.output.token(b"<environment-unavailable>]\n");
-            return;
-        };
-        let Ok(len) = environments.diagnostic_len(id) else {
-            let _ = self.output.token(b"<invalid-environment>]\n");
-            return;
-        };
-        let edge_limit = usize::try_from(len)
-            .unwrap_or(usize::MAX)
-            .min(self.variadic_edges_remaining);
-        let mut rendered = 0;
-        for index in 0..edge_limit {
-            if index != 0 {
-                let _ = self.output.token(b", ");
-            }
-            let _ = write!(self.output, "#{index}=");
-            match environments.diagnostic_lookup(id, index as u32) {
-                Ok(binding) => self.reference(Node::Expression(ExprId::diagnostic_from_slot(
-                    binding.slot(),
-                ))),
-                Err(_) => {
-                    let _ = self.output.token(b"<invalid-binding>");
-                }
-            }
-            if self.output.truncated {
-                return;
-            }
-            rendered += 1;
-        }
-        self.variadic_edges_remaining -= rendered;
-        if rendered < usize::try_from(len).unwrap_or(usize::MAX) {
-            self.flags.edges = true;
-            if rendered != 0 {
-                let _ = self.output.token(b", ");
-            }
-            let _ = self.output.token(b"...<bindings-limit>");
-        }
-        let _ = self.output.token(b"]\n");
-        if self.output.truncated {
-            return;
-        }
-        for index in (0..rendered).rev() {
-            if let Ok(binding) = environments.diagnostic_lookup(id, index as u32) {
-                self.push(
-                    Node::Expression(ExprId::diagnostic_from_slot(binding.slot())),
-                    depth.saturating_add(1),
-                );
-            }
-        }
     }
 
     fn finish(mut self) -> Rendered {
@@ -607,7 +544,6 @@ impl<'a> Printer<'a> {
                 Node::Expression(id) => self.render_expression(id, depth),
                 Node::Level(id) => self.render_level(id, depth),
                 Node::Local(id) => self.render_local(id, depth),
-                Node::Environment(id) => self.render_environment(id, depth),
             }
         }
         if self.flags.nodes && !self.output.truncated {
@@ -632,7 +568,6 @@ pub(crate) fn term(root: ExprId, sources: Sources<'_>, limits: Limits) -> Render
         sources.levels,
         sources.names,
         sources.locals,
-        None,
         limits,
     );
     let _ = printer.output.token(b"root=");
@@ -647,36 +582,11 @@ pub(crate) fn name(root: NameId, sources: Sources<'_>, limits: Limits) -> Render
         sources.levels,
         sources.names,
         sources.locals,
-        None,
         limits,
     );
     let _ = printer.output.token(b"name=");
     printer.name(root);
     let _ = printer.output.token(b"\n");
-    printer.finish()
-}
-
-pub(crate) fn delayed(
-    root: ExprId,
-    environment: EnvId,
-    sources: Sources<'_>,
-    environments: &Environment,
-    limits: Limits,
-) -> Rendered {
-    let mut printer = Printer::new(
-        sources.expressions,
-        sources.levels,
-        sources.names,
-        sources.locals,
-        Some(environments),
-        limits,
-    );
-    let _ = printer.output.token(b"root=delayed(expression=");
-    printer.reference(Node::Expression(root));
-    let _ = printer.output.token(b", environment=");
-    printer.schedule(Node::Environment(environment), 0);
-    printer.push(Node::Expression(root), 0);
-    let _ = printer.output.token(b")\n");
     printer.finish()
 }
 
@@ -692,5 +602,4 @@ const _: () = {
     let _ = Rendered::truncation;
     let _ = term;
     let _ = name;
-    let _ = delayed;
 };

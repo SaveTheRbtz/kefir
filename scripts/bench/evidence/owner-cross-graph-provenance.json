@@ -1,0 +1,362 @@
+{
+  "base_revision": "3aa5be2",
+  "base_inventory": "f012a46fff9c8bf81d586fc28083f56799c1fd54326ab69bef142ec72f2bd994",
+  "focus_build_command": "RUSTFLAGS=\"-C target-cpu=native\" cargo build --offline --locked --release -j2 --features cache-stats,large-graph-cache,short-graph-hash",
+  "run": "IN=<original-prefix> KEFIR_OWNER_FOCUS=<selected-sites-file> KEFIR_OWNER_MODE=shape|control|thread|tsc LD_PRELOAD=<libmimalloc.so> MIMALLOC_PURGE_DELAY=-1 MIMALLOC_ARENA_EAGER_COMMIT=1 MIMALLOC_ALLOW_THP=2 kefir --single-pass --proof-threads=1",
+  "sampling": "On one Intel worker, original name * 0x9e3779b9 top three bits zero selects accepted private theorems. Every eligible successful theorem/definition can supply a prior donor. A new owner epoch is minted on actual non-restore, and an owner address is used only to carry the same epoch across actual restore. A donor must finish before the unmodified consumer and have strictly smaller visible declaration ordinal. Each fresh run is verified against the released signed report and all original native theorem step totals. Every target call is identical across tiers on source slot, raw environment, universe instance and both step endpoints.",
+  "witness": "Exact words (full equality after hash lookup) including original program and all current level parameter names, recursively represented runtime universe expressions, source read bindings and their existing type annotations, typed local identities under bijective renaming, and a result restricted to the input free locals. Monomorphic natural zero included. The same-slot condition is necessary for this algorithm only. A distinct representable consumer without a prior matching witness is not proof of semantic uniqueness.",
+  "exposure": "The focus census admits every historical use of exactly the 158/149 source IDs needed for the measured cross-epoch question. Both focus/rare passes recorded zero dictionary refusals. Encoding still limits traversal to 96 elementary visits, 512 accumulated words before the next visit and 32 universe replacements. Misses from forcing, unrepresented terms, or differing parameters remain unresolved. This single-worker pair cannot quantify cross-worker duplication.",
+  "pricing": "Cross-graph source eligibility and unresolved service use the focus campaign. The positive match estimate uses the rare campaign. Each has two opposing clock/control order blocks. A raw paid union counts overlapping recursive intervals once. Subtract the immediate clock calibration per outer interval and the three clock reads of each enclosed observed call. Divide calibrated thread time by the same complete selected theorem CPU with site clocks disabled. Independent fenced RDTSCP ratios use the eligible-site union; same-clock whole thread CPU assesses observer overhead at each density. CPU fractions price observed service; building a key and reconstructing a value would cost additional time. The disjoint partition gives matching intervals first priority, then unrepresentable intervals, then remaining represented consumer service.",
+  "uncertainty": "Within each prefix, 16 equal-count consecutive source-order theorem blocks. Combine both physical repetitions within each block, then resample the 16 blocks with replacement; seed 36047, 2,000 replicates, sorted indices 49 and 1949. Intervals describe windows, not independent complete Arena runs.",
+  "signed": {
+    "cases": 18,
+    "accept": 8,
+    "reject": 10,
+    "receipt_sha256": "193a0d341b5db95f04b65f388c0cac0ecd8142d1ef2f1d62aa9cd9c69458fd42"
+  },
+  "windows": {
+    "cslib32": {
+      "input_sha256": "87c7c0f7ae8587f0842e2b289c3467cd163c01888ff633da909620bad4bd7e30",
+      "public_semantic_receipt": "e8181cb16e961b8072d8317768ada620e6d6fbf5b0ff33d0f6196395961c4322",
+      "selected_theorems": 484,
+      "sum_theorem_steps": 1600925,
+      "actual_source_slots_with_earlier_owner": 158,
+      "actual_source_slots_with_matching_result": 17,
+      "matching_result_shape": {
+        "value_visits": 184,
+        "spine_visits": 118,
+        "level_visits": 65,
+        "applied_constant": 66
+      },
+      "stages": {
+        "typed": {
+          "checker_sha256": "bba96f1501734844eb7aec1538e96a568338b28cba8b775bbf1a91aab0ee7969",
+          "source_manifest": "0fccb5f9086c9c46ecb0ad4a76b28a502e90178e348dc20e42abe7e0330d2339",
+          "embedded": "sha256:a6214405056d63b1eeea2b0b9cb3076e3cdf943bf607e17bc0858664ee70efc3",
+          "exact_theorem_steps": 484,
+          "dictionary_estimated_peak_bytes": 201326592,
+          "refused_dictionary_keys": 80909,
+          "mask_counts": {
+            "open": 43223,
+            "1": 19264,
+            "2": 18560,
+            "0": 30253,
+            "8": 8708,
+            "9": 30242,
+            "3": 1651,
+            "5": 1606,
+            "7": 1605,
+            "4": 66,
+            "6": 66
+          },
+          "files": {
+            "cslib32-owner-typed-1-shape.json": {
+              "receipt_sha256": "41147bfb13481c0e1c64d39fc4e38e1175eb60a729204177a16456f442319e48",
+              "raw_tape_sha256": "2f3d0e0bf9c070cbdfc8e80cf4bcd7be21969380eaacbe876f915193e1ddd32b",
+              "selection": 43223
+            }
+          }
+        },
+        "focus": {
+          "checker_sha256": "463c0c161fca883c7c78e78e4b7430dba71e64a414df8effe46302764b26ca14",
+          "source_manifest": "782352cda2281f049cf13578a63fd724772dc0d0e4a8f71ed828696723bf8a5f",
+          "embedded": "sha256:3904bf56076d4c58413dea55a0b83affa6552ff1df697709fb7f84511873ec8a",
+          "exact_theorem_steps": 484,
+          "dictionary_estimated_peak_bytes": 60168784,
+          "refused_dictionary_keys": 0,
+          "mask_counts": {
+            "open": 8708,
+            "0": 8708,
+            "1": 5227,
+            "2": 5037,
+            "8": 8708,
+            "9": 8697,
+            "3": 623,
+            "5": 578,
+            "7": 577,
+            "4": 66,
+            "6": 66
+          },
+          "files": {
+            "cslib32-owner-focus-1-control.json": {
+              "receipt_sha256": "4b28a7cc59b8a2b4d7cdb4802d5cd9e99370c91ea1d8436acf3f9982725ffde0",
+              "raw_tape_sha256": "97e83bc6abb581bab2b206edd6cce85c2d0981610d70e14db657ffce1a96e4d1",
+              "selection": 8708
+            },
+            "cslib32-owner-focus-1-shape.json": {
+              "receipt_sha256": "731febffaaff987895fd54c84133a0f424a0b75f8097a69b1fb817f17e5f5fbe",
+              "raw_tape_sha256": "03c4e1baee73cb5f449927f9207f4b4048ea6d1e785ccfaec79b221a9e528770",
+              "selection": 8708
+            },
+            "cslib32-owner-focus-1-thread.json": {
+              "receipt_sha256": "fb35fda415471565f72f05f96130ac2f098745765b92a1403f31cae2befcf4bb",
+              "raw_tape_sha256": "7554bf83aa3baef8ddaa48b463509f7e07d1cd1f1f43defcefa799a9f52cd0f7",
+              "selection": 8708
+            },
+            "cslib32-owner-focus-1-tsc.json": {
+              "receipt_sha256": "fcf4ff5b4a2be8d31da430a09f7aacaefc5f6350804f4daea1a8084fe5aaa076",
+              "raw_tape_sha256": "26f68f407692f4a445f4775ef23502aab33ae5133fe7e16c3919e632ee2ea80c",
+              "selection": 8708
+            },
+            "cslib32-owner-focus-2-control.json": {
+              "receipt_sha256": "41f33be4fbfeef5633900e14f9c06a9db139430f6a7086cce38c086841b50a9d",
+              "raw_tape_sha256": "95937e24c851b9e0bb0c65f4394fe4302adaa23a7f4c907981278d85839f36a1",
+              "selection": 8708
+            },
+            "cslib32-owner-focus-2-thread.json": {
+              "receipt_sha256": "b84e0b77dde7fa9e0b2063d040b252ad09b8bca0fa325270b25053fc54afdcab",
+              "raw_tape_sha256": "264c1f6c7e3bb8d9c3415dade9a434f843db8beea7bc97b965753ec0faf11a0a",
+              "selection": 8708
+            },
+            "cslib32-owner-focus-2-tsc.json": {
+              "receipt_sha256": "890b536a1a9bba7fa52b5d6ceeed647c21a470920996d3f05559f1cafc854c3f",
+              "raw_tape_sha256": "ffed6c674bb552db4132aec5a2a581c5463c03ccd007540a0b4b40f93857dcb1",
+              "selection": 8708
+            }
+          }
+        },
+        "rare": {
+          "checker_sha256": "463c0c161fca883c7c78e78e4b7430dba71e64a414df8effe46302764b26ca14",
+          "source_manifest": "782352cda2281f049cf13578a63fd724772dc0d0e4a8f71ed828696723bf8a5f",
+          "embedded": "sha256:3904bf56076d4c58413dea55a0b83affa6552ff1df697709fb7f84511873ec8a",
+          "exact_theorem_steps": 484,
+          "dictionary_estimated_peak_bytes": 491008,
+          "refused_dictionary_keys": 0,
+          "mask_counts": {
+            "open": 66,
+            "0": 66,
+            "1": 66,
+            "2": 66,
+            "3": 66,
+            "4": 66,
+            "5": 66,
+            "6": 66,
+            "7": 65,
+            "8": 66,
+            "9": 66
+          },
+          "files": {
+            "cslib32-owner-rare-1-control.json": {
+              "receipt_sha256": "8b1e6f0edb1a497104d66a8eb23e9dc44ee51902122f5a88fc90fca5f2c4f678",
+              "raw_tape_sha256": "cac6b8a3ac167b84e1cf40fc1c5e99bc405b832608adc3a8c15317f84cbb4e08",
+              "selection": 66
+            },
+            "cslib32-owner-rare-1-shape.json": {
+              "receipt_sha256": "0766674c1d7703ea9c5a58342506c31a4ab89b13c7864a5b0842cebbbefb63fa",
+              "raw_tape_sha256": "e230ed330fc77aff074188b9c8678ad0ae7ca4e626cd984cd0276120e4c9935b",
+              "selection": 66
+            },
+            "cslib32-owner-rare-1-thread.json": {
+              "receipt_sha256": "6837806fd0f836abf703857df8844f3903c598ff2fba240b47e781b2bbb11199",
+              "raw_tape_sha256": "91fdb7cab2a7dd06606a30f4a7a05bea249216bb27ebe29668a1bd2ebc9e5256",
+              "selection": 66
+            },
+            "cslib32-owner-rare-1-tsc.json": {
+              "receipt_sha256": "1f557cdf291236b33bd065520c3cadf92c5a0a80e212e26068839a169b8e73bb",
+              "raw_tape_sha256": "2f5e43dac85eaffccf45d536a3feb5d9639b6a88806ebed329d64893908b2e01",
+              "selection": 66
+            },
+            "cslib32-owner-rare-2-control.json": {
+              "receipt_sha256": "561a12e13690bc6336491bccd1a02340197866da956eb62d9e65ada978a59f93",
+              "raw_tape_sha256": "f92bbf2ad9df8c15284630c8eb1cf7535e9209233c86a052a762e61d10e9222b",
+              "selection": 66
+            },
+            "cslib32-owner-rare-2-thread.json": {
+              "receipt_sha256": "42731f570ee7da146f5ec9d4d097c2645c64c5cf843f8de557849f362caaaefd",
+              "raw_tape_sha256": "e70308986a06067abece467ab689ae2f132e0dab7d8c6d2a25201570c8d8c318",
+              "selection": 66
+            },
+            "cslib32-owner-rare-2-tsc.json": {
+              "receipt_sha256": "97e4c6c8f58d686e17ce9b81254bd4c4800aa41d7f415e5517c246745088973d",
+              "raw_tape_sha256": "2d0440f0728efabf5c3e9ece849bcae63dc44ca710f246820cfc7fd8e736432b",
+              "selection": 66
+            }
+          }
+        }
+      }
+    },
+    "mathlib64": {
+      "input_sha256": "116b399925c8b934098d67eea4d68028b420184972191bc42430e05a5cc9de10",
+      "public_semantic_receipt": "0fed19b8c3d0a8b08b2cbc0a292d72066c78eeddf1cba90f083d7f4ac18f618b",
+      "selected_theorems": 1271,
+      "sum_theorem_steps": 2736694,
+      "actual_source_slots_with_earlier_owner": 149,
+      "actual_source_slots_with_matching_result": 15,
+      "matching_result_shape": {
+        "value_visits": 153,
+        "spine_visits": 89,
+        "level_visits": 40,
+        "applied_constant": 64
+      },
+      "stages": {
+        "typed": {
+          "checker_sha256": "bba96f1501734844eb7aec1538e96a568338b28cba8b775bbf1a91aab0ee7969",
+          "source_manifest": "0fccb5f9086c9c46ecb0ad4a76b28a502e90178e348dc20e42abe7e0330d2339",
+          "embedded": "sha256:a6214405056d63b1eeea2b0b9cb3076e3cdf943bf607e17bc0858664ee70efc3",
+          "exact_theorem_steps": 1271,
+          "dictionary_estimated_peak_bytes": 201326560,
+          "refused_dictionary_keys": 496063,
+          "mask_counts": {
+            "open": 92718,
+            "0": 61404,
+            "1": 28036,
+            "2": 26799,
+            "9": 61380,
+            "8": 14452,
+            "3": 3627,
+            "5": 3494,
+            "7": 3491,
+            "4": 66,
+            "6": 64
+          },
+          "files": {
+            "mathlib64-owner-typed-1-shape.json": {
+              "receipt_sha256": "a1e9f78b23b13982eac44baa59c8816ba1519cd20145bdfed570fda02d6d7539",
+              "raw_tape_sha256": "b413436bb363f79b84ae2d8da43eab1d06c77b8bf977017e71576ad08abdcea4",
+              "selection": 92718
+            }
+          }
+        },
+        "focus": {
+          "checker_sha256": "463c0c161fca883c7c78e78e4b7430dba71e64a414df8effe46302764b26ca14",
+          "source_manifest": "782352cda2281f049cf13578a63fd724772dc0d0e4a8f71ed828696723bf8a5f",
+          "embedded": "sha256:3904bf56076d4c58413dea55a0b83affa6552ff1df697709fb7f84511873ec8a",
+          "exact_theorem_steps": 1271,
+          "dictionary_estimated_peak_bytes": 108908112,
+          "refused_dictionary_keys": 0,
+          "mask_counts": {
+            "open": 14452,
+            "0": 14452,
+            "1": 10316,
+            "2": 10019,
+            "8": 14452,
+            "9": 14428,
+            "3": 1025,
+            "5": 1007,
+            "7": 1004,
+            "4": 66,
+            "6": 64
+          },
+          "files": {
+            "mathlib64-owner-focus-1-control.json": {
+              "receipt_sha256": "dd58a9ee28dde3d7c899fbd934377dec4f646868ef871e79fd690d0be1c73ebb",
+              "raw_tape_sha256": "79dc95287d147460110475149e706b0e6d7a9545d300f3a303a1989d1bb7b8be",
+              "selection": 14452
+            },
+            "mathlib64-owner-focus-1-shape.json": {
+              "receipt_sha256": "6932ea209a9b40912e915c33d3e9170a19aa604c18a3dc7fbdc89805d4728dd2",
+              "raw_tape_sha256": "0aa3d13514f15c7395810f20463eb06fcc3c9205a2d6968aa44532ddcbed6783",
+              "selection": 14452
+            },
+            "mathlib64-owner-focus-1-thread.json": {
+              "receipt_sha256": "3fc9c7d15205efea30c6aae8ad845975c833a7174a9f15ffe489fd789e55d045",
+              "raw_tape_sha256": "a39944727bf83ffcc7bbbcc774a0336df594f71f0be7006a17a6e1eda47a2a76",
+              "selection": 14452
+            },
+            "mathlib64-owner-focus-1-tsc.json": {
+              "receipt_sha256": "1d26d9e9500ef7d9decd2230af74694822db930b9bc10949e4d1828b95034ffa",
+              "raw_tape_sha256": "6fd2fb91e31519f0302bd09efe0160d91c6bce20d7fccbeebed686648c9a525f",
+              "selection": 14452
+            },
+            "mathlib64-owner-focus-2-control.json": {
+              "receipt_sha256": "37aa4055bea30570d84f022153f347684e9503f10f4de9ba03243f70bc814ba0",
+              "raw_tape_sha256": "ff36f8337d7b6af66727c979a590f37f7159a20ffadb225327697431fc88f84a",
+              "selection": 14452
+            },
+            "mathlib64-owner-focus-2-thread.json": {
+              "receipt_sha256": "f5466b2a0890e93a8664a6d1782cc70dd26998ff5d96b3b86ff3ae38d8aa9631",
+              "raw_tape_sha256": "6e2704de8e94531b6126044d566b101b55d13df8d735f7a1dc31c8831c3557eb",
+              "selection": 14452
+            },
+            "mathlib64-owner-focus-2-tsc.json": {
+              "receipt_sha256": "3735c4adabf998ef5149e292dc45bb04b4c1eb71e7b4347b91ece78ec11e867a",
+              "raw_tape_sha256": "b56f111ec8c859a6dd388c269322c8b71612091b643b25d0572bc7710bea5607",
+              "selection": 14452
+            }
+          }
+        },
+        "rare": {
+          "checker_sha256": "463c0c161fca883c7c78e78e4b7430dba71e64a414df8effe46302764b26ca14",
+          "source_manifest": "782352cda2281f049cf13578a63fd724772dc0d0e4a8f71ed828696723bf8a5f",
+          "embedded": "sha256:3904bf56076d4c58413dea55a0b83affa6552ff1df697709fb7f84511873ec8a",
+          "exact_theorem_steps": 1271,
+          "dictionary_estimated_peak_bytes": 4262528,
+          "refused_dictionary_keys": 0,
+          "mask_counts": {
+            "open": 64,
+            "0": 64,
+            "1": 64,
+            "2": 64,
+            "3": 64,
+            "4": 64,
+            "5": 64,
+            "6": 64,
+            "7": 61,
+            "8": 64,
+            "9": 63
+          },
+          "files": {
+            "mathlib64-owner-rare-1-control.json": {
+              "receipt_sha256": "25d89223b427b7ede58aa96cd7f9019f474dfa8954cf82fa310a6dfd887b1f6a",
+              "raw_tape_sha256": "1d7bbf0fd783fcf70248457bd0b9523c9a92a4fe30e161b0448dd7ad5aa755e3",
+              "selection": 64
+            },
+            "mathlib64-owner-rare-1-shape.json": {
+              "receipt_sha256": "d2d23dc20c9239800c9a4995223764e7be68d294b00b8db55abfbc44b458f99b",
+              "raw_tape_sha256": "93c9fc8e4c2ba91ec892010e649f6f0bdf9033781341523a84714081eeeacd12",
+              "selection": 64
+            },
+            "mathlib64-owner-rare-1-thread.json": {
+              "receipt_sha256": "75b27f745b40f60ba983c7375c5245ba882244f8158d40dfbd961f68ae3f468e",
+              "raw_tape_sha256": "d9c39c3fe6c0cc9b919340372bf2433b3abd67658fb21e26c48ce8e65a669fe3",
+              "selection": 64
+            },
+            "mathlib64-owner-rare-1-tsc.json": {
+              "receipt_sha256": "e5b2b68dc884ad3f5d083487564fdc3a7eb77ce68057c29a634c04d277e3899d",
+              "raw_tape_sha256": "a44a8c21f69d41bb3400d678016fef68d1dbc36dac9869f9f336fc138f70d1c8",
+              "selection": 64
+            },
+            "mathlib64-owner-rare-2-control.json": {
+              "receipt_sha256": "eb4a42da5618cc5654765dc5c96092d481466e184ef5cefb607ae59fbbb33fc0",
+              "raw_tape_sha256": "fbefd1d749b0bd26242e67c7b2149ebf67aee696b35926ed9a8613612b9da745",
+              "selection": 64
+            },
+            "mathlib64-owner-rare-2-thread.json": {
+              "receipt_sha256": "9f727d4ba20e8d3e517342eb284627aaaf2414fb264481fb7c67f2abe3c1579b",
+              "raw_tape_sha256": "7e26965c73f21a11331e06ec8bb7af42bd0433d586118f6395ae0a246986a394",
+              "selection": 64
+            },
+            "mathlib64-owner-rare-2-tsc.json": {
+              "receipt_sha256": "ed82d5c9abaade90fef2bdb15e39f000cf778be77cdf386099ff555b25ecdc47",
+              "raw_tape_sha256": "8816da4fad523e9e8c5a8ad44213b06b81d8e603528bc5fa8c8c9e83a10fb320",
+              "selection": 64
+            }
+          }
+        }
+      }
+    }
+  },
+  "artifacts_sha256": {
+    "owner-cross-graph-blocks.csv": "f9b4b362582a0883bd5cb5bd535cf166d5ef35636c78f004a036c04ebdb8f511",
+    "owner-focused-observer.patch": "e326823fa17378fc7270b25e6c5850059ec20b667d061235dad4f1cfbb0bd891",
+    "owner-design.json": "0507674bd55802d0fab84ffe82a08c3d3ee8e83c33c0966ed2652ce706cc4ddb",
+    "replay_owner_cross_graph.py": "2a779ff347f6a78bdc63a38167a5d3059f417ba3139199fd42b8baa29d75dc04",
+    "stage_owner_focus.py": "b941827868a508ef5ea9de1cb747e00ca9b3d4ea27215a508f788c58e3120a75",
+    "select_owner_matches.py": "0d852a2d79a46b178b8f292097c37100a7391a540bea03d609b6c235447a5918",
+    "owner_head_history.py": "8aa4930035b2265934c2491c626826c13cb964e62823264eccb3bc6ed85690c5",
+    "cslib32-owner-head-history.json": "d78bbae5ab713ede2fbc748800df15e7c9fed2e9ad5a279ff66ccd3446f9d1e1",
+    "mathlib64-owner-head-history.json": "cdfea5c2aae06851be5fada7a586f310d86c5fb02e8abc60bd6404209faa5033"
+  },
+  "source_identity_counterexample": {
+    "paid_steps": 238,
+    "source": 134,
+    "expression": "(#3 #1)",
+    "earlier_ordinal": 499,
+    "earlier_theorem": "ite_self",
+    "earlier_family": "Eq",
+    "later_ordinal": 6699,
+    "later_theorem": "Std.DTreeMap.Internal.Impl.balanceL.match_1.congr_eq_1",
+    "later_family": "HEq"
+  },
+  "recompute": "Per window, cohort and clock, sum the rows across repetitions within each of the 16 blocks. For a CPU share use the sum of ticks minus outer and nested calibrations over the sum of control_ns. For observer overhead use whole_ns over control_ns minus one. Compute each ratio again on each bootstrap draw before taking the percentiles documented above. Shape rows have step units and TSC rows have cycle units."
+}

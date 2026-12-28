@@ -1,0 +1,21 @@
+{
+  "context": "i5-10210U/8lp/rust-native-fat-lto-synthetic-pgo-mimalloc/278-direct/discover",
+  "target": "evaluation and reduction",
+  "yardstick": "pgo-init-std-2pmu-v1",
+  "scores": [
+    {
+      "state": "53a8a15c5d00386934f804238aea52005e27ad29e4be12511ec8ea90e047052b",
+      "image": "bfb0e352b1610d2475fe9d4613b2aef433fff2cf440ede9cdcdf30e38c508d4d",
+      "correct": true,
+      "seconds": 21.151360442047007,
+      "score": 22.63173652677687
+    },
+    {
+      "state": "080ce289c307d4c257fcf8de3d2261ecec0c9bf82a390cc5ddcf7b4087b93689",
+      "image": "b1b00be3c32a27d8a9f79ed5288ba0ab5e9f5093a7f31cc40be685110f51f1d7",
+      "correct": true,
+      "seconds": 20.457443656865507,
+      "score": 22.851749447849986
+    }
+  ]
+}

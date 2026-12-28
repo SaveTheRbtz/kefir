@@ -1,0 +1,3 @@
+arm,exe_sha256,shortfall_min_cpu_s,shortfall_max_cpu_s,first_worker_s,first_mathlib_worker_s,shortfall_before_workers_cpu_s,shortfall_first_worker_to_mathlib_cpu_s,shortfall_after_mathlib_start_cpu_s,worker_samples,source_miss,eval_leaf_miss
+A,ae7072bd05de08344e6c2cb129d7600d5efbc6c5e8984fa254d7d0242dcb8107,52.574167127,52.575938074,10.772267,34.988403,35.428533,7.444538,9.702864,43073,10662,2214
+I,9129cc805c35603428b31fa4ff763a05be697341f3a6ed63218713a2e1cbc65c,51.821946495,51.851375781,10.963437,36.712388,34.905449,7.819591,9.12634,42340,10246,2037

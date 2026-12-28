@@ -5,66 +5,24 @@ pub(crate) struct Emergency {
     bytes: Vec<u8>,
     attempted: bool,
 }
-#[derive(Debug)]
-pub(crate) enum AttemptError {
-    MissingBuffer,
-    AlreadyAttempted,
-    #[allow(
-        dead_code,
-        reason = "Preserve the concrete reporting failure for diagnostics and regression inspection"
-    )]
-    Encoding(crate::report::failure_envelope::Error),
-    #[allow(
-        dead_code,
-        reason = "Preserve the concrete reporting failure for diagnostics and regression inspection"
-    )]
-    Acceptance(crate::report::failure_envelope::acceptance::Failure),
-    #[allow(
-        dead_code,
-        reason = "Preserve the concrete reporting failure for diagnostics and regression inspection"
-    )]
-    Transport(std::io::Error),
-}
-impl AttemptError {
-    /// No failure of reporting is a proof verdict, even after complete bytes
-    /// escaped but the final flush failed. The consumer must preserve mismatch.
-    #[allow(
-        dead_code,
-        reason = "Retained for component regressions and explicit internal inspection"
-    )]
-    pub(crate) fn exit_code(&self) -> u8 {
-        3
-    }
-}
-/// Terminal emergency attempt only: the owner must have selected the cause and
-/// established identities, and no bytes may previously have escaped on output.
-/// Failure returns execution error; never call again or publish another report.
+/// Called on bootstrap failure before any output. Only a complete write
+/// returns an exit code. A partial write consumes the attempt too.
 pub(crate) fn attempt(
     emergency: Option<&mut Emergency>,
     envelope: &crate::report::failure_envelope::Envelope<'_>,
     output: &mut impl std::io::Write,
-) -> Result<u8, AttemptError> {
-    let emergency = emergency.ok_or(AttemptError::MissingBuffer)?;
+) -> Option<u8> {
+    let emergency = emergency?;
     if std::mem::replace(&mut emergency.attempted, true) {
-        return Err(AttemptError::AlreadyAttempted);
+        return None;
     }
     let prepared = envelope
         .prepare(
             crate::report::failure_envelope::Terminal::new(),
             &mut emergency.bytes,
         )
-        .map_err(AttemptError::Encoding)?;
-    prepared.publish(output).map_err(AttemptError::Transport)
-}
-impl Emergency {
-    #[allow(
-        dead_code,
-        reason = "Component retirement witness; terminal run teardown drops the owner"
-    )]
-    pub(crate) fn retire(self, budget: &mut Budget) -> Result<(), ResourceError> {
-        drop(self);
-        budget.release(profile::EMERGENCY_BYTES)
-    }
+        .ok()?;
+    prepared.publish(output).ok()
 }
 pub(crate) struct Storage {
     ordinary: Vec<u8>,
@@ -80,21 +38,17 @@ impl Storage {
     pub(crate) fn publish_acceptance(
         &mut self,
         complete: crate::check::environment::validation::stream::Complete,
-        identities: Option<crate::report::failure_envelope::Identities>,
+        identities: crate::report::failure_envelope::Identities,
         detail: crate::report::failure_envelope::Detail,
         budget: &mut Budget,
         output: &mut impl std::io::Write,
-    ) -> Result<u8, AttemptError> {
+    ) -> Option<u8> {
         use crate::report::failure_envelope::{Envelope, Frozen, Terminal, acceptance};
         use crate::resource::failure::{FailureOutcome, FailureReport};
         if std::mem::replace(&mut self.emergency.attempted, true) {
-            if let Err(error) = complete.retire(budget) {
-                return Err(AttemptError::Acceptance(acceptance::Failure {
-                    encoding: None,
-                    retirement: Some(error),
-                }));
-            }
-            return Err(AttemptError::AlreadyAttempted);
+            // Retirement is mandatory even when no report can be written.
+            complete.retire(budget).ok()?;
+            return None;
         }
         let snapshot = budget.snapshot();
         let frozen = Frozen {
@@ -112,11 +66,8 @@ impl Storage {
             &mut self.ordinary,
             budget,
         ) {
-            Ok(prepared) => prepared.publish(output).map_err(AttemptError::Transport),
+            Ok(prepared) => prepared.publish(output).ok(),
             Err(error) => {
-                if identities.is_none() {
-                    return Err(AttemptError::Acceptance(error));
-                }
                 let mut failure = FailureReport {
                     outcome: FailureOutcome::InternalError,
                     code: "internal.output",
@@ -139,8 +90,8 @@ impl Storage {
                 };
                 let prepared = fallback
                     .prepare(Terminal::new(), &mut self.emergency.bytes)
-                    .map_err(AttemptError::Encoding)?;
-                prepared.publish(output).map_err(AttemptError::Transport)
+                    .ok()?;
+                prepared.publish(output).ok()
             }
         }
     }
@@ -173,21 +124,20 @@ impl Storage {
     pub(crate) fn publish_failure(
         &mut self,
         envelope: &crate::report::failure_envelope::Envelope<'_>,
-        budget: Option<&mut Budget>,
+        budget: &mut Budget,
         output: &mut impl std::io::Write,
-    ) -> Result<crate::resource::failure::FailureOutcome, AttemptError> {
+    ) -> Option<crate::resource::failure::FailureOutcome> {
         use crate::report::failure_envelope::{Envelope, Error, Terminal};
         use crate::resource::failure::{FailureOutcome, FailureReport};
         if std::mem::replace(&mut self.emergency.attempted, true) {
-            return Err(AttemptError::AlreadyAttempted);
+            return None;
         }
         // An ordinary decline with requested detail first attempts
         // complete retained rows in the ordinary buffer. Any mandatory encoding
         // failure or row unavailability falls through below; rows never reach
         // the emergency envelope and never change the decline.
         #[cfg(feature = "introspection")]
-        if let Some(budget) = budget
-            && matches!(envelope.failure.outcome, FailureOutcome::Decline)
+        if matches!(envelope.failure.outcome, FailureOutcome::Decline)
             && matches!(
                 envelope.detail,
                 crate::report::failure_envelope::Detail::Unavailable
@@ -198,7 +148,7 @@ impl Storage {
             return prepared
                 .publish(output)
                 .map(|_| FailureOutcome::Decline)
-                .map_err(AttemptError::Transport);
+                .ok();
         }
         #[cfg(not(feature = "introspection"))]
         let _ = budget;
@@ -206,8 +156,7 @@ impl Storage {
             Ok(prepared) => prepared
                 .publish(output)
                 .map(|_| envelope.failure.outcome)
-                .map_err(AttemptError::Transport),
-            Err(Error::IdentityMissing) => Err(AttemptError::Encoding(Error::IdentityMissing)),
+                .ok(),
             Err(Error::InvalidEnvelope | Error::Output) => {
                 // No bytes escaped: only the completed emergency envelope may
                 // now be published. It cannot inherit invalid optional fields.
@@ -226,31 +175,13 @@ impl Storage {
                 };
                 let prepared = fallback
                     .prepare(Terminal::new(), &mut self.emergency.bytes)
-                    .map_err(AttemptError::Encoding)?;
+                    .ok()?;
                 prepared
                     .publish(output)
                     .map(|_| FailureOutcome::InternalError)
-                    .map_err(AttemptError::Transport)
+                    .ok()
             }
         }
-    }
-    #[allow(
-        dead_code,
-        reason = "Retained for component regressions and explicit internal inspection"
-    )]
-    pub(crate) fn emergency(&mut self) -> &mut Emergency {
-        &mut self.emergency
-    }
-    /// The ledger must be the same one used at bootstrap. Call only after all
-    /// borrowed encoded/prepared reports have been consumed or abandoned.
-    /// Dropping without retirement leaves a conservative charge, never more fuel.
-    #[allow(
-        dead_code,
-        reason = "Component retirement witness; terminal run teardown drops the owner"
-    )]
-    pub(crate) fn retire(self, budget: &mut Budget) -> Result<(), ResourceError> {
-        drop(self);
-        budget.release(profile::REPORT_BYTES + profile::EMERGENCY_BYTES)
     }
 }
 fn allocate(bytes: u64, budget: &mut Budget) -> Result<Vec<u8>, ResourceError> {
@@ -267,8 +198,8 @@ fn allocate(bytes: u64, budget: &mut Budget) -> Result<Vec<u8>, ResourceError> {
     // Both fixed bootstrap buffers are nonempty semantic allocations. The
     // event follows allocator success, never budget denial or allocation failure.
     budget.observe(Event::Allocations, 1);
-    // Capacity equality establishes that resize cannot allocate, and that the
-    // eventual release matches the owned requested layout. An unusual allocator
+    // Capacity equality ensures the charged layout covers the entire buffer
+    // and that resize cannot allocate. An unusual allocator
     // exposing excess capacity cannot continue under an understated ledger.
     if result.capacity() != len {
         drop(result);

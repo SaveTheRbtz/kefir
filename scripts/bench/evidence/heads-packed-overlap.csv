@@ -1,0 +1,17 @@
+run_id,series,block,arm,peak_s,peak_rss_kib,active,active_100ms_either_side,last,second,third,gap_s,other_cpu_s
+229b182fa1a74aeaad42bffbe4bfbf33,paired-free,1,A,94.6009,9250508,cedar mathlib,cedar mathlib,perf/grind-ring-5,init,perf/magma-string-n4,0.2132,46.53954999999996
+7350223cb98146ebb6c87f38cebc2962,paired-free,1,B,97.2006,9332004,cedar mathlib,mathlib,perf/grind-ring-5,perf/magma-string-pair-n9,perf/magma-string-n4,0.2128,74.88872300000003
+9afbb6ece1ce481699f35aedd7832b09,paired-free,2,A,117.3001,9453880,con-leche mathlib,con-leche mathlib,init,perf/grind-ring-5,perf/magma-string-n4,0.2084,52.21043599999996
+633d4a720c804a578ce2db3f2c3c6b6c,paired-free,2,B,98.7038,9383736,cedar mathlib,cedar mathlib,init,perf/grind-ring-5,perf/magma-string-n4,0.0743,91.992433
+5c107818b05d45778563f86fd0c40a7b,paired-free,3,A,69.4028,8838864,mathlib navier-stokes-euler,mathlib navier-stokes-euler,perf/grind-ring-5,init,perf/magma-string-n4,0.0409,38.298914999999965
+18cd1a2b4c2347f3aa210b0184cf2f3c,paired-free,3,B,113.2003,9236760,con-leche mathlib,mathlib,perf/grind-ring-5,perf/magma-string-pair-n9,perf/magma-string-n4,0.0974,42.73342200000002
+46f4a5fbb37f4f049c5048035a4b8fae,paired-free,4,A,76.8012,9216164,mathlib navier-stokes-euler,mathlib navier-stokes-euler,perf/grind-ring-5,init,perf/magma-string-n4,0.0612,78.85294799999997
+1ff4fc182bee4696bc5a44152751e646,paired-free,4,B,73.4001,8903240,mathlib navier-stokes-euler,mathlib navier-stokes-euler,perf/grind-ring-5,perf/magma-string-pair-n9,perf/magma-string-n4,0.1201,67.12541599999997
+5b11d07fcd914502acd8138c67cc74ff,paired,1,A,126.2008,9019608,con-leche mathlib,con-leche mathlib,perf/grind-ring-5,init,perf/magma-string-n4,0.0257,120.88701500000025
+6a98e70e40ea4d9392a45a14be67a29d,paired,1,B,98.6001,9357124,cedar mathlib,cedar mathlib,perf/grind-ring-5,perf/magma-string-n4,perf/magma-string-pair-n9,0.2686,61.528417000000104
+efc50247bed547009709ba2e1a637021,paired,2,A,122.5004,9038044,con-leche mathlib,con-leche mathlib,perf/grind-ring-5,init,perf/magma-string-n4,0.1536,84.81899099999987
+64d00fab5f854353aedb6345c3276e9d,paired,2,B,126.3005,9226396,con-leche mathlib,mathlib,perf/grind-ring-5,init,perf/magma-string-n4,0.0912,108.62349900000004
+527dfddb75624395a60f1de0150d0f17,paired,3,A,114.4001,9343276,con-leche mathlib,con-leche mathlib,perf/grind-ring-5,perf/magma-string-n4,init,0.2232,21.2373859999999
+db81184dee7b4c25a4ab8495af8639d0,paired,3,B,114.9001,9286780,con-leche mathlib,con-leche mathlib,perf/grind-ring-5,init,perf/magma-string-n4,0.2148,55.64346299999977
+033c8d05fe0f4ff39836b08e274de6e2,paired,4,A,96.9002,9457116,cedar mathlib,cedar mathlib,perf/grind-ring-5,init,perf/magma-string-n4,0.2721,67.974019
+11f9c8de9c804894b506b5e23e0d2876,paired,4,B,93.0004,9274516,cedar mathlib,cedar mathlib,perf/grind-ring-5,perf/magma-string-n4,perf/magma-string-pair-n9,0.2415,32.17437400000006

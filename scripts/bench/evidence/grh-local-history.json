@@ -1,0 +1,44 @@
+{
+  "purpose": "Partial trace of comparison collection on original GRH. A later build caused the exclusive runner to yield. No terminal outcome or production timing.",
+  "image": "1B2CED4EE05EAC1597A722F029BC5E2C2C423C7CE663C672A689BA6A453271AD",
+  "input": "5ea74b912147c5c93cc2b6d70cc727cf908df2f62ac6a20480a3fa02f6be244e",
+  "flags": "--single-pass --axiom-policy=allow-all-declared-axioms",
+  "created": "2026-12-13T05:08:54.8916787Z",
+  "limit": 103079215104,
+  "snapshots": [
+    {
+      "utc": "2026-12-13T05:50:42.9478731Z",
+      "threads": 2,
+      "cpu_s": 7913.3125,
+      "private_bytes": 21493829632,
+      "peak_workingset_bytes": 28346089472
+    },
+    {
+      "utc": "2026-12-13T05:56:57.0188756Z",
+      "threads": 2,
+      "cpu_s": 8286.796875,
+      "private_bytes": 21496639488,
+      "peak_workingset_bytes": 28346089472
+    },
+    {
+      "utc": "2026-12-13T06:04:44.5338923Z",
+      "threads": 2,
+      "cpu_s": 8753.078125,
+      "private_bytes": 21495447552,
+      "peak_workingset_bytes": 28346089472
+    }
+  ],
+  "observations": [
+    "rollback mark=677024705 length=1065214335 escaped=2913630 lets=894330 lists=531945 bytes=10768 progress=Progress { input_bytes: 61570595788, records: 1080769508, checked_declarations: 1468418 }",
+    "region tick=1 start=677821979 before=683064965 after=678091397 levels=59224 lists=66170 locals=137098 progress=Progress { input_bytes: 61570595788, records: 1080769508, checked_declarations: 1468418 }",
+    "region tick=2 start=677821979 before=679140432 after=678093170 levels=84299 lists=97560 locals=138414 progress=Progress { input_bytes: 61570595788, records: 1080769508, checked_declarations: 1468418 }",
+    "region tick=4 start=677821979 before=679145128 after=678096743 levels=133986 lists=167479 locals=140895 progress=Progress { input_bytes: 61570595788, records: 1080769508, checked_declarations: 1468418 }",
+    "region tick=8 start=677821979 before=679152164 after=678106191 levels=232393 lists=307984 locals=145900 progress=Progress { input_bytes: 61570595788, records: 1080769508, checked_declarations: 1468418 }",
+    "region tick=16 start=677821979 before=679433296 after=678386440 levels=477762 lists=648138 locals=292829 progress=Progress { input_bytes: 61570595788, records: 1080769508, checked_declarations: 1468418 }",
+    "region tick=32 start=677821979 before=679730163 after=678680801 levels=924491 lists=1273388 locals=449858 progress=Progress { input_bytes: 61570595788, records: 1080769508, checked_declarations: 1468418 }",
+    "region tick=64 start=677821979 before=685008877 after=679541571 levels=951511 lists=1310712 locals=904251 progress=Progress { input_bytes: 61570595788, records: 1080769508, checked_declarations: 1468418 }",
+    "region tick=128 start=677821979 before=691381769 after=684412044 levels=6667278 lists=9018225 locals=3500175 progress=Progress { input_bytes: 61570595788, records: 1080769508, checked_declarations: 1468418 }",
+    "driver scope=1001875 original=677024705 initial=677821979 rows=744930861 active=observe chain=7 progress=Progress { input_bytes: 61570595788, records: 1080769508, checked_declarations: 1468418 }",
+    "region tick=256 start=677821979 before=760467270 after=717162363 levels=38497124 lists=47966924 locals=21707066 progress=Progress { input_bytes: 61570595788, records: 1080769508, checked_declarations: 1468418 }"
+  ]
+}

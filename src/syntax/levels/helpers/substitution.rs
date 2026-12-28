@@ -62,6 +62,7 @@ impl Map {
     #[inline(always)]
     pub(super) fn get(&self, a: u32, budget: &mut Budget) -> Result<Option<Entry>, ResourceError> {
         if self.entries.is_empty() {
+            cache_event!(LevelTemplates, lookup(false));
             return Ok(None);
         }
         let key = Entry {
@@ -70,6 +71,7 @@ impl Map {
             value: 0,
         };
         let e = self.entries[Self::position(&self.entries, key, budget)?];
+        cache_event!(LevelTemplates, lookup(e.hash != 0));
         Ok((e.hash != 0).then_some(e))
     }
 
@@ -91,6 +93,14 @@ impl Map {
         let slot = Self::position(&self.entries, key, budget)?;
         if self.entries[slot].hash == 0 {
             self.used += 1;
+            cache_event!(
+                LevelTemplates,
+                admit(
+                    self.used,
+                    self.entries.len(),
+                    self.entries.capacity() as u64 * 12
+                )
+            );
         } else if self.entries[slot].value != value {
             // A completed immutable query cannot acquire another result.
             return Err(ResourceError::Invariant);
@@ -136,15 +146,15 @@ struct Frame {
 }
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(size_of::<Frame>() == 12);
-pub(crate) struct Substitution<'h, 'a, N, const CACHED: bool = true> {
-    h: &'h mut Helpers<'a, N>,
+pub(crate) struct Substitution<'h, 'a, 'rows, N, const CACHED: bool = true> {
+    h: &'h mut Helpers<'a, 'rows, N>,
     source_end: usize,
     existing_end: usize,
     parameters: Map,
     completed: Map,
     frames: Vec<Frame>,
 }
-impl Levels {
+impl Levels<'_> {
     /// Caller obligations: parameters are unique by exact name and their ordered
     /// replacements are scope-valid; every source belongs to the original
     /// template frontier covered identity argument. source_end is
@@ -158,7 +168,7 @@ impl Levels {
         parameters: &[NameId],
         replacements: &[LevelId],
         b: &mut Budget,
-        body: impl FnOnce(&mut Substitution<'_, '_, N>) -> Result<T, ResourceError>,
+        body: impl FnOnce(&mut Substitution<'_, '_, '_, N>) -> Result<T, ResourceError>,
     ) -> Result<T, ResourceError> {
         self.with_substitution_mode::<N, T, true>(
             names,
@@ -176,7 +186,7 @@ impl Levels {
         parameters: &[NameId],
         replacements: &[LevelId],
         b: &mut Budget,
-        body: impl FnOnce(&mut Substitution<'_, '_, N, CACHED>) -> Result<T, ResourceError>,
+        body: impl FnOnce(&mut Substitution<'_, '_, '_, N, CACHED>) -> Result<T, ResourceError>,
     ) -> Result<T, ResourceError> {
         self.with_helpers(names, b, |h| {
             h.budget.charge_work(3)?;
@@ -212,7 +222,7 @@ impl Levels {
         })
     }
 }
-impl<N: LevelNames, const CACHED: bool> Substitution<'_, '_, N, CACHED> {
+impl<N: LevelNames, const CACHED: bool> Substitution<'_, '_, '_, N, CACHED> {
     fn cached(&self) -> bool {
         CACHED
     }

@@ -22,6 +22,47 @@ macro_rules! eprintln {
     }};
 }
 
+#[cfg(feature = "cache-stats")]
+pub mod cache_stats;
+
+// Drop the whole expression in production, including occupancy calculations.
+macro_rules! cache_event {
+    ($cache:ident, $method:ident($($arg:expr),* $(,)?)) => {
+        #[cfg(feature = "cache-stats")]
+        $crate::cache_stats::Cache::$cache.$method($($arg),*);
+    };
+}
+
+// These are ordinary full-key HashMap probes and insertions in every build.
+macro_rules! cache_get {
+    ($id:ident, $table:expr, $key:expr $(,)?) => {{
+        let table = &$table;
+        let result = table.get($key);
+        cache_event!($id, lookup(result.is_some()));
+        result
+    }};
+}
+
+macro_rules! cache_map_put {
+    ($id:ident,$budget:expr,$reserved:expr,$table:expr,$key:expr,$value:expr $(,)?) => {{
+        #[cfg(feature = "cache-stats")]
+        {
+            let (budget, reserved, table, key, value) =
+                (&mut *$budget, &mut *$reserved, &mut *$table, $key, $value);
+            let old = table.len();
+            let result = map_put(budget, reserved, table, key, value);
+            if result.is_ok() && table.len() != old {
+                $crate::cache_stats::Cache::$id.admit(table.len(), table.capacity(), 0);
+            }
+            result
+        }
+        #[cfg(not(feature = "cache-stats"))]
+        {
+            map_put($budget, $reserved, $table, $key, $value)
+        }
+    }};
+}
+
 mod run;
 pub use run::{AxiomPolicy, InputError, Run};
 mod candidate_identity {

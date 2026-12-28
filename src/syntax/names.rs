@@ -2,6 +2,7 @@
 //! Canonical identity is name equality only, never declaration installation or
 //! level-scope authority. Every handle and ledger belongs to one originating run.
 use crate::resource::{Budget, ResourceError, STRUCTURE_DEPTH};
+use crate::syntax::column::Column;
 use crate::syntax::levels::{LevelNames, NameId, NameSummary, OrderedLevelNames};
 use std::cmp::Ordering;
 use std::hash::Hasher;
@@ -42,15 +43,24 @@ impl From<ResourceError> for NameError {
 
 #[derive(Clone, Copy, Default)]
 struct Name {
-    tag: u32, // 0 anonymous, 1 number, 2 string; this is also component order.
+    depth_tag: u32,
     prefix: u32,
     canonical: u32,
     offset: u32,
     len: u32,
-    depth: u32,
+}
+const _: () = assert!(STRUCTURE_DEPTH <= u32::MAX >> 2);
+impl Name {
+    fn depth(self) -> u32 {
+        self.depth_tag >> 2
+    }
+    // 0 anonymous, 1 number, 2 string. This is also component order.
+    fn tag(self) -> u32 {
+        self.depth_tag & 3
+    }
 }
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(size_of::<Name>() == 24);
+const _: () = assert!(size_of::<Name>() == 20);
 
 #[derive(Clone, Copy, Default)]
 struct Entry {
@@ -60,21 +70,40 @@ struct Entry {
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(size_of::<Entry>() == 16);
 
-/// Raw nodes remain distinct; the canonical table references the first raw
-/// representative of each exact structured name. That representative's slot is
+/// Raw nodes remain distinct. The first representative of an exact name
+/// is either the first child of its canonical prefix or has an index entry.
+/// The two cases are disjoint. That representative's slot is
 /// its canonical id. Append preserves all existing nodes; discard_since removes
 /// only a generated suffix with no surviving references. Retained-root compaction
 /// still requires remapping this table separately.
 /// These flat stores own their charged capacities until the run ledger is
 /// retired; dropping Names is not permission to reuse that ledger's live count.
-pub(crate) struct Names {
-    nodes: Vec<Name>,
-    bytes: Vec<u8>,
+#[derive(Default)]
+pub(crate) struct Names<'a> {
+    // Published copies own only immutable handles to these columns.
+    nodes: Column<'a, Name>,
+    bytes: Column<'a, u8>,
+    // Only the decoder changes canonical-child links and probe clusters.
+    // The decoder always owns an entry for the anonymous name.
+    // An index-free view is read-only, including during proof repairs.
+    first_child: Vec<u32>,
+    published: usize,
     entries: Vec<Entry>,
-    unique: usize,
+    indexed: usize,
 }
 
-impl Names {
+impl<'a> Names<'a> {
+    // Both ordinary workers and displaced workers use the same immutable
+    // prefix. A later spelling must neither match nor cost work to scan.
+    pub(crate) fn borrow_prefix(&self, end: usize) -> Result<Names<'_>, ResourceError> {
+        Ok(Names {
+            nodes: self.nodes.prefix(end)?,
+            bytes: self.bytes.prefix(self.byte_end(end)?)?,
+            published: end,
+            ..Default::default()
+        })
+    }
+
     /// Optional diagnostics read exact validated components without semantic
     /// lookup events or work charges. The returned bytes borrow this table.
     #[cfg(feature = "introspection")]
@@ -83,7 +112,7 @@ impl Names {
         id: NameId,
     ) -> Result<Option<(NameId, DiagnosticComponent<'_>)>, ResourceError> {
         let name = self.get(id)?;
-        Ok(match name.tag {
+        Ok(match name.tag() {
             0 if id == NameId::ANONYMOUS => None,
             1 => Some((
                 NameId(name.prefix),
@@ -107,12 +136,11 @@ impl Names {
     ) -> Result<Option<NameId>, ResourceError> {
         b.observe(crate::resource::Event::TableLookups, 1);
         let n = self.get(id)?;
-        Ok((n.tag != 0).then_some(NameId(n.prefix)))
+        Ok((n.tag() != 0).then_some(NameId(n.prefix)))
     }
     pub(crate) fn len(&self) -> usize {
         self.nodes.len()
     }
-
     /// Read the existing canonical component index without creating a raw name.
     /// This supplies name identity only; callers must still check declaration
     /// visibility and authority. Component bytes obey the append contract.
@@ -127,7 +155,18 @@ impl Names {
             Component::String(s) => (2, s.as_bytes()),
         };
         b.charge_work(bytes.len() as u64 + 1)?;
-        let prefix = self.get(prefix)?.canonical;
+        let p = self.get(prefix)?;
+        if self.first_child.is_empty() {
+            return self.find_frozen(p.canonical, tag, bytes, b);
+        }
+        let first = self.first_child[p.canonical as usize];
+        if first == 0 {
+            return Ok(None);
+        }
+        if self.matches_first(first, tag, bytes, b)? {
+            return Ok(Some(NameId(first)));
+        }
+        let prefix = p.canonical;
         if self.entries.is_empty() {
             return Ok(None);
         }
@@ -156,8 +195,16 @@ impl Names {
         b: &mut Budget,
     ) -> Result<(), ResourceError> {
         b.charge_work(1)?;
-        if end == 0 || end > self.nodes.len() {
+        if end == 0 || end < self.published || end > self.nodes.len() {
             return Err(ResourceError::Invariant);
+        }
+        if self.first_child.is_empty() {
+            // A repair can retire its session only at the original cut.
+            return if end == self.published && end == self.nodes.len() {
+                Ok(())
+            } else {
+                Err(ResourceError::Invariant)
+            };
         }
         while self.nodes.len() > end {
             b.charge_work(1)?;
@@ -167,17 +214,24 @@ impl Names {
                 // Descending removal has already discarded every duplicate and
                 // descendant of this first representative. Its prefix survives.
                 let prefix = self.get(NameId(n.prefix))?.canonical;
-                b.charge_work(n.len as u64 + 1)?;
-                let hash = Self::hash(prefix, n.tag, self.payload(n));
-                let slot = self.position(hash, prefix, n.tag, self.payload(n), b)?;
-                if self.entries[slot].name as usize != id || self.unique == 0 {
-                    return Err(ResourceError::Invariant);
+                let first = &mut self.first_child[prefix as usize];
+                if *first as usize == id {
+                    // The other children were appended later and are gone.
+                    *first = 0;
+                } else {
+                    b.charge_work(n.len as u64 + 1)?;
+                    let hash = Self::hash(prefix, n.tag(), self.payload(n));
+                    let slot = self.position(hash, prefix, n.tag(), self.payload(n), b)?;
+                    if self.entries[slot].name as usize != id || self.indexed == 0 {
+                        return Err(ResourceError::Invariant);
+                    }
+                    self.remove_entry(slot, b)?;
+                    self.indexed -= 1;
                 }
-                self.remove_entry(slot, b)?;
-                self.unique -= 1;
             }
             self.bytes.truncate(n.offset as usize);
-            self.nodes.pop();
+            self.nodes.truncate(id);
+            self.first_child.pop();
         }
         Ok(())
     }
@@ -216,26 +270,6 @@ impl Names {
         self.entries[hole] = Entry::default();
         Ok(())
     }
-    /// Exact suffix lookup for a known spelling. Reading a header suffices
-    /// for a tag or length mismatch. The name owns its immutable payload.
-    pub(crate) fn prefix_with_string(
-        &self,
-        id: NameId,
-        suffix: &str,
-        b: &mut Budget,
-    ) -> Result<Option<NameId>, ResourceError> {
-        b.observe(crate::resource::Event::TableLookups, 1);
-        let n = self.get(id)?;
-        let compare = n.tag == 2 && n.len as usize == suffix.len();
-        b.charge_work(1 + if compare { u64::from(n.len) } else { 0 })?;
-        match n.tag {
-            0..=2 => {
-                Ok((compare && self.payload(n) == suffix.as_bytes()).then_some(NameId(n.prefix)))
-            }
-            _ => Err(ResourceError::Invariant),
-        }
-    }
-
     /// Exact raw prefix/component view; anonymous is the sole absent component.
     pub(crate) fn view(
         &self,
@@ -246,7 +280,7 @@ impl Names {
         b.observe(crate::resource::Event::TableLookups, 1);
         let n = self.get(id)?;
         b.charge_work(n.len as u64 + 1)?;
-        Ok(match n.tag {
+        Ok(match n.tag() {
             0 => None,
             1 => Some((NameId(n.prefix), Component::Number(self.payload(n)))),
             2 => Some((
@@ -260,14 +294,48 @@ impl Names {
     }
     pub(crate) fn new(b: &mut Budget) -> Result<Self, ResourceError> {
         b.charge_work(1)?;
-        let mut nodes = Vec::new();
-        b.grow_vec(&mut nodes, 1)?;
+        let mut nodes = Column::default();
+        let mut first_child = Vec::new();
+        nodes.grow(b, 1)?;
+        b.grow_vec(&mut first_child, 1)?;
         nodes.push(Name::default());
+        first_child.push(0);
         Ok(Self {
             nodes,
-            bytes: Vec::new(),
-            entries: Vec::new(),
-            unique: 0,
+            first_child,
+            ..Default::default()
+        })
+    }
+
+    pub(crate) fn freeze_into(&mut self, view: &mut Names<'static>) -> Option<()> {
+        if self.first_child.is_empty() {
+            return None;
+        }
+        self.nodes.freeze_into(&mut view.nodes)?;
+        // The cut is monotone, even if publishing a later column fails.
+        self.published = self.nodes.len();
+        self.bytes.freeze_into(&mut view.bytes)
+    }
+    fn byte_end(&self, end: usize) -> Result<usize, ResourceError> {
+        let last = self
+            .nodes
+            .get(end.checked_sub(1).ok_or(ResourceError::Invariant)?)
+            .ok_or(ResourceError::Invariant)?;
+        (last.offset as usize)
+            .checked_add(last.len as usize)
+            .ok_or(ResourceError::Counter)
+    }
+
+    /// Restrict both immutable columns to a proof's original frontier.
+    /// Only inductive validation generates names. Repairs check safe
+    /// theorems and definitions, so they need no private suffix or index.
+    pub(crate) fn sealed_prefix(&self, end: usize) -> Result<Names<'static>, ResourceError> {
+        let bytes = self.bytes.sealed_prefix(self.byte_end(end)?)?;
+        Ok(Names {
+            nodes: self.nodes.sealed_prefix(end)?,
+            bytes,
+            published: end,
+            ..Default::default()
         })
     }
 
@@ -287,7 +355,53 @@ impl Names {
     fn payload(&self, n: Name) -> &[u8] {
         // Construction checks this span before append. Storage is append-only;
         // a name never references record-buffer memory or an uncommitted prefix.
-        &self.bytes[n.offset as usize..n.offset as usize + n.len as usize]
+        self.bytes
+            .range(n.offset as usize..n.offset as usize + n.len as usize)
+            .expect("component payload was checked before publication")
+    }
+
+    // Frozen proof workers normally only resolve raw handles. A spelling
+    // lookup must never observe the decoder's live index. Search canonical
+    // representatives in this snapshot, charging the bounded scan up front.
+    #[cold]
+    fn find_frozen(
+        &self,
+        prefix: u32,
+        tag: u32,
+        bytes: &[u8],
+        b: &mut Budget,
+    ) -> Result<Option<NameId>, ResourceError> {
+        b.charge_work(self.nodes.len() as u64)?;
+        for i in 1..self.nodes.len() {
+            let n = self.nodes[i];
+            if n.canonical as usize == i
+                && n.tag() == tag
+                && n.len as usize == bytes.len()
+                && self.get(NameId(n.prefix))?.canonical == prefix
+            {
+                b.charge_work(bytes.len() as u64 + 1)?;
+                if self.payload(n) == bytes {
+                    return Ok(Some(NameId(n.canonical)));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    fn matches_first(
+        &self,
+        first: u32,
+        tag: u32,
+        bytes: &[u8],
+        b: &mut Budget,
+    ) -> Result<bool, ResourceError> {
+        b.charge_work(1)?;
+        let n = self.get(NameId(first))?;
+        if n.tag() != tag || n.len as usize != bytes.len() {
+            return Ok(false);
+        }
+        b.charge_work(bytes.len() as u64 + 1)?;
+        Ok(self.payload(n) == bytes)
     }
 
     fn hash(prefix: u32, tag: u32, bytes: &[u8]) -> u64 {
@@ -322,7 +436,7 @@ impl Names {
             if entry.hash == hash {
                 let n = self.get(NameId(entry.name))?;
                 let p = self.get(NameId(n.prefix))?;
-                if p.canonical == prefix && n.tag == tag && n.len as usize == bytes.len() {
+                if p.canonical == prefix && n.tag() == tag && n.len as usize == bytes.len() {
                     b.charge_work(bytes.len() as u64 + 1)?;
                     if self.payload(n) == bytes {
                         return Ok(slot);
@@ -384,6 +498,9 @@ impl Names {
         component: Component<'_>,
         b: &mut Budget,
     ) -> Result<NameId, NameError> {
+        if self.first_child.is_empty() {
+            return Err(ResourceError::Invariant.into());
+        }
         let (tag, bytes) = match component {
             Component::Number(n) => (1, n),
             Component::String(s) => (2, s.as_bytes()),
@@ -399,10 +516,8 @@ impl Names {
             return Err(NameError::InvalidNumber);
         }
         let p = self.get(prefix)?;
-        let depth = p.depth.checked_add(1).ok_or(ResourceError::Counter)?;
-        if crate::resource::traced!("names.limit", (depth, STRUCTURE_DEPTH), {
-            depth > STRUCTURE_DEPTH
-        }) {
+        let depth = p.depth().checked_add(1).ok_or(ResourceError::Counter)?;
+        if depth > STRUCTURE_DEPTH {
             return Err(ResourceError::StructureDepth.into());
         }
         let len = u32::try_from(bytes.len()).map_err(|_| NameError::NumericRange)?;
@@ -411,48 +526,59 @@ impl Names {
             .len()
             .checked_add(bytes.len())
             .ok_or(ResourceError::Counter)?;
-        crate::resource::traced!("names.slot_limit", end, {
-            u32::try_from(end).map_err(|_| ResourceError::Storage)
-        })?;
-        let slot = crate::resource::traced!("names.slot_limit", self.nodes.len(), {
-            u32::try_from(self.nodes.len()).map_err(|_| ResourceError::Storage)
-        })?;
-        let hash = Self::hash(p.canonical, tag, bytes);
-        let mut position = if self.entries.is_empty() {
-            None
+        u32::try_from(end).map_err(|_| ResourceError::Storage)?;
+        let slot = u32::try_from(self.nodes.len()).map_err(|_| ResourceError::Storage)?;
+        // A canonical prefix indexes its first child directly. Only
+        // later, distinct children need a hash bucket.
+        let first = self.first_child[p.canonical as usize];
+        let (canonical, insert) = if first == 0 {
+            (slot, None)
+        } else if self.matches_first(first, tag, bytes, b)? {
+            (first, None)
         } else {
-            Some(self.position(hash, p.canonical, tag, bytes, b)?)
+            let hash = Self::hash(p.canonical, tag, bytes);
+            let mut position = if self.entries.is_empty() {
+                None
+            } else {
+                Some(self.position(hash, p.canonical, tag, bytes, b)?)
+            };
+            let existing = position
+                .filter(|pos| self.entries[*pos].hash != 0)
+                .map(|pos| self.entries[pos].name);
+            if existing.is_none() && self.indexed + 1 > self.entries.len() / 4 * 3 {
+                self.grow_index(b)?;
+                position = Some(self.position(hash, p.canonical, tag, bytes, b)?);
+            }
+            let position = position.ok_or(ResourceError::Invariant)?;
+            (
+                existing.unwrap_or(slot),
+                existing.is_none().then_some((position, hash)),
+            )
         };
-        let existing = position
-            .filter(|pos| self.entries[*pos].hash != 0)
-            .map(|pos| self.entries[pos].name);
-        if existing.is_none() && self.unique + 1 > self.entries.len() / 4 * 3 {
-            self.grow_index(b)?;
-            position = Some(self.position(hash, p.canonical, tag, bytes, b)?);
-        }
-        let position = position.ok_or(ResourceError::Invariant)?;
         let required = self
             .nodes
             .len()
             .checked_add(1)
             .ok_or(ResourceError::Counter)?;
-        b.grow_vec(&mut self.nodes, required)?;
-        b.grow_vec(&mut self.bytes, end)?;
-        let canonical = existing.unwrap_or(slot);
+        self.nodes.grow(b, required)?;
+        b.grow_vec(&mut self.first_child, required)?;
+        self.bytes.grow(b, end)?;
         let offset = self.bytes.len() as u32;
         self.bytes.extend_from_slice(bytes);
         self.nodes.push(Name {
-            tag,
+            depth_tag: (depth << 2) | tag,
             prefix: prefix.0,
             canonical,
             offset,
             len,
-            depth,
         });
+        self.first_child.push(0);
         // All failure points precede simultaneous raw/canonical publication.
-        if existing.is_none() {
+        if first == 0 {
+            self.first_child[p.canonical as usize] = slot;
+        } else if let Some((position, hash)) = insert {
             self.entries[position] = Entry { hash, name: slot };
-            self.unique += 1;
+            self.indexed += 1;
         }
         Ok(NameId(slot))
     }
@@ -460,10 +586,6 @@ impl Names {
     /// Root-to-leaf lexicographic order, never canonical-id order.
     /// No memo is created; both temporary paths are released before returning.
     /// Panics require whole-run discard, never reuse of an unwound ledger.
-    #[allow(
-        dead_code,
-        reason = "Retained for component regressions and explicit internal inspection"
-    )]
     pub(crate) fn compare(
         &self,
         a: NameId,
@@ -483,11 +605,11 @@ impl Names {
             for (a, c) in left.iter().rev().zip(right.iter().rev()) {
                 b.charge_work(1)?;
                 let (x, y) = (self.get(*a)?, self.get(*c)?);
-                let tag = x.tag.cmp(&y.tag);
+                let tag = x.tag().cmp(&y.tag());
                 if tag != Ordering::Equal {
                     return Ok(tag);
                 }
-                if x.tag == 1 && x.len != y.len {
+                if x.tag() == 1 && x.len != y.len {
                     return Ok(x.len.cmp(&y.len));
                 }
                 b.charge_work(u64::from(x.len.min(y.len)) + 1)?;
@@ -505,10 +627,6 @@ impl Names {
         result
     }
 
-    #[allow(
-        dead_code,
-        reason = "Name ordering component uses this path scratch; production integration is pending"
-    )]
     fn path(
         &self,
         mut id: NameId,
@@ -531,17 +649,17 @@ impl Names {
     }
 }
 
-impl LevelNames for Names {
+impl LevelNames for Names<'_> {
     fn raw_summary(&self, id: NameId) -> Result<NameSummary, ResourceError> {
         let n = self.get(id)?;
         Ok(NameSummary {
             canonical: n.canonical,
-            depth: n.depth,
+            depth: n.depth(),
         })
     }
 }
 
-impl OrderedLevelNames for Names {
+impl OrderedLevelNames for Names<'_> {
     fn compare_names(
         &self,
         a: NameId,
@@ -566,6 +684,247 @@ fn release<T: Copy + crate::resource::charged::Charged>(
 
 // Charged sizes (64-bit layout) of this module's stored types.
 crate::resource::charged::charged! {
-    Name => 24,
+    Name => 20,
     Entry => 16,
+}
+
+#[cfg(test)]
+mod prefix_tests {
+    use super::*;
+    #[test]
+    fn sealed_names_share_rows_but_hide_later_children_and_aliases() {
+        let mut b = Budget::new();
+        let mut names = Names::new(&mut b).unwrap();
+        let root = NameId::ANONYMOUS;
+        let a = names.append(root, Component::String("A"), &mut b).unwrap();
+        let alias = names.append(root, Component::String("A"), &mut b).unwrap();
+        let mut early = Names::default();
+        names.freeze_into(&mut early).unwrap();
+        assert!(early.first_child.is_empty() && early.entries.is_empty());
+        assert_eq!(early.nodes.as_ptr(), names.nodes.as_ptr());
+        assert_eq!(early.bytes.as_ptr(), names.bytes.as_ptr());
+        assert!(early.append(a, Component::String("X"), &mut b).is_err());
+        assert_eq!(
+            early.discard_since(1, &mut b),
+            Err(ResourceError::Invariant)
+        );
+        assert!(early.freeze_into(&mut Names::default()).is_none());
+
+        // The first child mutates only the writer's own link. Its alias
+        // and a differently tagged child exercise both canonical indexes.
+        let n = names
+            .append(alias, Component::Number(b"42"), &mut b)
+            .unwrap();
+        let m = names.append(a, Component::String("42"), &mut b).unwrap();
+        let copy = names.append(a, Component::Number(b"42"), &mut b).unwrap();
+        let mut later = Names::default();
+        names.freeze_into(&mut later).unwrap();
+        let cut = names.len();
+        assert_eq!(later.get(copy).unwrap().canonical, n.0);
+        assert_eq!(later.compare(n, copy, &mut b).unwrap(), Ordering::Equal);
+        assert!(
+            matches!(later.view(n,&mut b),Ok(Some((parent,Component::Number(b"42")))) if parent == alias)
+        );
+        for (tag, child) in [(Component::Number(b"42"), n), (Component::String("42"), m)] {
+            let mut original = Budget::new();
+            assert_eq!(early.find_component(a, tag, &mut original).unwrap(), None);
+            assert_eq!(
+                later.find_component(alias, tag, &mut b).unwrap(),
+                Some(child)
+            );
+            assert!(early.resolve_slot(child.0, &mut b).is_err());
+            for source in [&later, &names] {
+                let mut check = Budget::new();
+                let limited = source.borrow_prefix(early.len()).unwrap();
+                assert_eq!(limited.find_component(a, tag, &mut check).unwrap(), None);
+                assert_eq!(
+                    check.snapshot().work_charged,
+                    original.snapshot().work_charged
+                );
+            }
+        }
+        // Grow past the initial row, byte and hash capacities, then roll
+        // the private suffix back while both readers are still alive.
+        for i in 0..64 {
+            names
+                .append(alias, Component::String(&format!("v{i}")), &mut b)
+                .unwrap();
+        }
+        assert_eq!(later.nodes.as_ptr(), names.nodes.as_ptr());
+        assert_eq!(later.bytes.as_ptr(), names.bytes.as_ptr());
+        assert_eq!(
+            later
+                .find_component(a, Component::String("v0"), &mut b)
+                .unwrap(),
+            None
+        );
+        names.discard_since(cut, &mut b).unwrap();
+        assert_eq!(
+            names
+                .find_component(a, Component::String("42"), &mut b)
+                .unwrap(),
+            Some(m)
+        );
+        assert_eq!(
+            names.discard_since(cut - 1, &mut b),
+            Err(ResourceError::Invariant)
+        );
+        drop(later);
+        assert_eq!(
+            early
+                .find_component(root, Component::String("A"), &mut b)
+                .unwrap(),
+            Some(a)
+        );
+        drop(early);
+        // Dropping the last reader never makes published slots writable.
+        assert_eq!(
+            names.discard_since(cut - 1, &mut b),
+            Err(ResourceError::Invariant)
+        );
+        assert_eq!(
+            names
+                .find_component(alias, Component::Number(b"42"), &mut b)
+                .unwrap(),
+            Some(n)
+        );
+        assert_eq!(
+            names.append(a, Component::String("reuse"), &mut b).unwrap(),
+            NameId(cut as u32)
+        );
+    }
+
+    #[test]
+    fn repeated_publication_has_no_new_storage_charges() {
+        let mut b = Budget::new();
+        let mut names = Names::new(&mut b).unwrap();
+        let root = NameId::ANONYMOUS;
+        for label in ["", "name"] {
+            let id = names
+                .append(root, Component::String(label), &mut b)
+                .unwrap();
+            let before = b.snapshot().live_capacity_bytes;
+            let mut one = Names::default();
+            names.freeze_into(&mut one).unwrap();
+            let mut two = Names::default();
+            names.freeze_into(&mut two).unwrap();
+            assert_eq!(
+                two.find_component(root, Component::String(label), &mut b)
+                    .unwrap(),
+                Some(id)
+            );
+            assert!(
+                matches!(one.view(id,&mut b),Ok(Some((_,Component::String(value)))) if value == label)
+            );
+            drop((one, two));
+            assert_eq!(b.snapshot().live_capacity_bytes, before);
+        }
+    }
+
+    #[test]
+    fn adjacent_children_and_aliases_survive_suffix_reuse() {
+        let mut b = Budget::new();
+        let mut names = Names::new(&mut b).unwrap();
+        let root = NameId::ANONYMOUS;
+        let a = names.append(root, Component::String("a"), &mut b).unwrap();
+        let ab = names.append(a, Component::String("b"), &mut b).unwrap();
+        assert!(names.entries.is_empty());
+        let alias = names.append(root, Component::String("a"), &mut b).unwrap();
+        let again = names.append(alias, Component::String("b"), &mut b).unwrap();
+        assert_eq!(names.get(again).unwrap().canonical, ab.0);
+        assert!(names.entries.is_empty());
+        let other = names
+            .append(again, Component::Number(b"1"), &mut b)
+            .unwrap();
+        assert_eq!(
+            names
+                .find_component(ab, Component::Number(b"1"), &mut b)
+                .unwrap(),
+            Some(other)
+        );
+        assert_eq!(
+            names
+                .find_component(again, Component::String("1"), &mut b)
+                .unwrap(),
+            None
+        );
+        assert!(names.entries.is_empty());
+        let next = names.append(ab, Component::String("1"), &mut b).unwrap();
+        assert_eq!(names.indexed, 1);
+        assert_eq!(
+            names
+                .find_component(again, Component::String("1"), &mut b)
+                .unwrap(),
+            Some(next)
+        );
+        names.discard_since(ab.0 as usize, &mut b).unwrap();
+        assert_eq!(names.indexed, 0);
+        assert_eq!(
+            names
+                .find_component(a, Component::String("b"), &mut b)
+                .unwrap(),
+            None
+        );
+        assert_eq!(names.append(a, Component::String("c"), &mut b).unwrap(), ab);
+        assert_eq!(
+            names
+                .find_component(a, Component::String("c"), &mut b)
+                .unwrap(),
+            Some(ab)
+        );
+    }
+
+    #[test]
+    fn visible_components_and_raw_handles_follow_the_prefix() {
+        let mut budget = Budget::new();
+        let mut names = Names::new(&mut budget).unwrap();
+        let root = NameId::ANONYMOUS;
+        let a = names
+            .append(root, Component::String("A"), &mut budget)
+            .unwrap();
+        let alias = names
+            .append(root, Component::String("A"), &mut budget)
+            .unwrap();
+        let n = names
+            .append(alias, Component::Number(b"42"), &mut budget)
+            .unwrap();
+        let complete = names.len();
+        let mut view = names.borrow_prefix(complete).unwrap();
+        assert_eq!(
+            view.find_component(a, Component::Number(b"42"), &mut budget)
+                .unwrap(),
+            Some(n)
+        );
+        assert!(
+            matches!(view.view(n,&mut budget),Ok(Some((p,Component::Number(b"42")))) if p==alias)
+        );
+        let earlier = view.borrow_prefix(alias.0 as usize).unwrap();
+        assert_eq!(
+            earlier
+                .find_component(root, Component::String("A"), &mut budget)
+                .unwrap(),
+            Some(a)
+        );
+        assert!(
+            earlier
+                .find_component(a, Component::Number(b"42"), &mut budget)
+                .unwrap()
+                .is_none()
+        );
+        assert!(earlier.resolve_slot(alias.0, &mut budget).is_err());
+        assert!(
+            earlier
+                .find_component(alias, Component::Number(b"42"), &mut budget)
+                .is_err()
+        );
+        assert!(earlier.borrow_prefix(complete).is_err());
+        assert!(names.borrow_prefix(0).is_err());
+        assert!(names.borrow_prefix(complete + 1).is_err());
+        assert!(
+            view.append(root, Component::String("new"), &mut budget)
+                .is_err()
+        );
+        assert!(view.discard_since(1, &mut budget).is_err());
+        assert_eq!(names.len(), complete);
+    }
 }

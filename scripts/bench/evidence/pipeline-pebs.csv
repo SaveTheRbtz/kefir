@@ -1,0 +1,169 @@
+arm,group,site,samples,total
+A,suite,eval_new,3666,10244
+A,suite,derive_miss,789,10244
+A,suite,open_body,415,10244
+A,suite,eval_protected,408,10244
+A,suite,captured_binder,389,10244
+A,suite,push,312,10244
+A,suite,equal,298,10244
+A,suite,read,235,10244
+A,suite,source_miss,233,10244
+A,suite,mi_malloc,208,10244
+A,suite,subst_parametric,205,10244
+A,suite,check_here,196,10244
+A,Worker,eval_new,3665,9210
+A,Worker,derive_miss,788,9210
+A,Worker,open_body,415,9210
+A,Worker,eval_protected,408,9210
+A,Worker,captured_binder,389,9210
+A,Worker,equal,298,9210
+A,Worker,push,281,9210
+A,Worker,read,235,9210
+A,Worker,subst_parametric,205,9210
+A,Worker,mi_malloc,178,9210
+A,Worker,mk,156,9210
+A,Worker,run,156,9210
+A,Checker,check_here,196,1034
+A,Checker,source_miss,98,1034
+A,Checker,cell,94,1034
+A,Checker,check_root_scope_with_summary,91,1034
+A,Checker,{{closure}},78,1034
+A,Checker,extend_neutral,70,1034
+A,Checker,apply_admitted,58,1034
+A,Checker,append_general,57,1034
+A,Checker,probe_key,44,1034
+A,Checker,check,34,1034
+A,Checker,intern_closure,31,1034
+A,Checker,push,31,1034
+A,mathlib Worker,eval_new,2154,4933
+A,mathlib Worker,derive_miss,439,4933
+A,mathlib Worker,open_body,198,4933
+A,mathlib Worker,eval_protected,193,4933
+A,mathlib Worker,captured_binder,162,4933
+A,mathlib Worker,subst_parametric,153,4933
+A,mathlib Worker,equal,148,4933
+A,mathlib Worker,push,137,4933
+A,mathlib Worker,mi_malloc,118,4933
+A,mathlib Worker,read,105,4933
+A,mathlib Worker,canon_level,98,4933
+A,mathlib Worker,delta,79,4933
+A,mathlib Checker,check_here,92,267
+A,mathlib Checker,check_root_scope_with_summary,46,267
+A,mathlib Checker,{{closure}},39,267
+A,mathlib Checker,append_general,31,267
+A,mathlib Checker,check,17,267
+A,mathlib Checker,mi_malloc,13,267
+A,mathlib Checker,operator delete[](void*),3,267
+A,mathlib Checker,inference_instance,2,267
+A,mathlib Checker,_mi_theap_realloc_zero,2,267
+A,mathlib Checker,_mi_page_malloc_zero,2,267
+A,mathlib Checker,matches,2,267
+A,mathlib Checker,const_info,2,267
+A,cslib Worker,eval_new,799,1767
+A,cslib Worker,derive_miss,165,1767
+A,cslib Worker,captured_binder,92,1767
+A,cslib Worker,open_body,69,1767
+A,cslib Worker,equal,53,1767
+A,cslib Worker,eval_protected,50,1767
+A,cslib Worker,push,46,1767
+A,cslib Worker,run,39,1767
+A,cslib Worker,subst_parametric,38,1767
+A,cslib Worker,mi_malloc,38,1767
+A,cslib Worker,canon_level,35,1767
+A,cslib Worker,read,34,1767
+A,std Worker,eval_new,80,288
+A,std Worker,open_body,22,288
+A,std Worker,derive_miss,18,288
+A,std Worker,captured_binder,17,288
+A,std Worker,run,16,288
+A,std Worker,equal,13,288
+A,std Worker,eval_protected,13,288
+A,std Worker,push,12,288
+A,std Worker,read,11,288
+A,std Worker,append_neutral,7,288
+A,std Worker,probe_key,7,288
+A,std Worker,delta,5,288
+D,suite,eval_new,3311,9966
+D,suite,derive_miss,730,9966
+D,suite,flat_call,418,9966
+D,suite,open_body,415,9966
+D,suite,captured_binder,394,9966
+D,suite,equal,357,9966
+D,suite,eval_protected,322,9966
+D,suite,push,291,9966
+D,suite,subst_parametric,235,9966
+D,suite,source_miss,224,9966
+D,suite,read,223,9966
+D,suite,probe_key,193,9966
+D,Worker,eval_new,3310,8936
+D,Worker,derive_miss,728,8936
+D,Worker,flat_call,418,8936
+D,Worker,open_body,415,8936
+D,Worker,captured_binder,394,8936
+D,Worker,equal,357,8936
+D,Worker,eval_protected,322,8936
+D,Worker,push,260,8936
+D,Worker,subst_parametric,235,8936
+D,Worker,read,223,8936
+D,Worker,mi_malloc,150,8936
+D,Worker,run,148,8936
+D,Checker,check_here,184,1030
+D,Checker,check_root_scope_with_summary,106,1030
+D,Checker,cell,96,1030
+D,Checker,source_miss,78,1030
+D,Checker,{{closure}},72,1030
+D,Checker,extend_neutral,69,1030
+D,Checker,apply_admitted,68,1030
+D,Checker,probe_key,57,1030
+D,Checker,append_general,42,1030
+D,Checker,check,37,1030
+D,Checker,mi_malloc,35,1030
+D,Checker,push,31,1030
+D,mathlib Worker,eval_new,2017,4811
+D,mathlib Worker,derive_miss,386,4811
+D,mathlib Worker,equal,194,4811
+D,mathlib Worker,open_body,190,4811
+D,mathlib Worker,flat_call,180,4811
+D,mathlib Worker,captured_binder,180,4811
+D,mathlib Worker,subst_parametric,160,4811
+D,mathlib Worker,eval_protected,152,4811
+D,mathlib Worker,read,117,4811
+D,mathlib Worker,push,115,4811
+D,mathlib Worker,mi_malloc,91,4811
+D,mathlib Worker,compile_piece,88,4811
+D,mathlib Checker,check_here,94,270
+D,mathlib Checker,check_root_scope_with_summary,57,270
+D,mathlib Checker,{{closure}},35,270
+D,mathlib Checker,append_general,22,270
+D,mathlib Checker,mi_malloc,19,270
+D,mathlib Checker,check,19,270
+D,mathlib Checker,eval_inner,6,270
+D,mathlib Checker,infer_inner,3,270
+D,mathlib Checker,[unknown],2,270
+D,mathlib Checker,_mi_theap_realloc_zero,1,270
+D,mathlib Checker,append_neutral,1,270
+D,mathlib Checker,const_info,1,270
+D,cslib Worker,eval_new,711,1709
+D,cslib Worker,derive_miss,140,1709
+D,cslib Worker,flat_call,93,1709
+D,cslib Worker,captured_binder,88,1709
+D,cslib Worker,open_body,66,1709
+D,cslib Worker,equal,58,1709
+D,cslib Worker,subst_parametric,55,1709
+D,cslib Worker,push,51,1709
+D,cslib Worker,mi_malloc,46,1709
+D,cslib Worker,run,44,1709
+D,cslib Worker,eval_protected,40,1709
+D,cslib Worker,read,35,1709
+D,std Worker,eval_new,73,290
+D,std Worker,derive_miss,25,290
+D,std Worker,flat_call,20,290
+D,std Worker,push,18,290
+D,std Worker,captured_binder,17,290
+D,std Worker,open_body,16,290
+D,std Worker,eval_protected,14,290
+D,std Worker,source_miss,11,290
+D,std Worker,equal,9,290
+D,std Worker,read,8,290
+D,std Worker,run,7,290
+D,std Worker,probe_key,7,290

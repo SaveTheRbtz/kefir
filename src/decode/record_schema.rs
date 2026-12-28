@@ -1,4 +1,4 @@
-//! lean4export 3.1.0 field vocabularies, from the pinned format.
+//! lean4export field vocabularies, from the pinned formats.
 //! These describe syntax, never checkedness. References require the subsequent
 //! prior-table lookup before publication; a matching shape cannot install anything.
 
@@ -13,6 +13,7 @@ pub(crate) enum Shape {
     Natural,
     String,
     NaturalString,
+    ByteString,
     Boolean,
     Reference(Table),
     List(Table),
@@ -47,6 +48,7 @@ pub(crate) enum Object {
     Quotient,
     InductiveGroup,
     Inductive,
+    Inductive320,
     Constructor,
     Recursor,
     Rule,
@@ -106,7 +108,7 @@ impl Object {
                 b"bvar" => Natural, b"sort" => Reference(L), b"const" => Shape::Object(Object::Constant),
                 b"app" => Shape::Object(Object::App), b"lam" => Shape::Object(Object::Binder), b"forallE" => Shape::Object(Object::Binder),
                 b"letE" => Shape::Object(Object::Let), b"proj" => Shape::Object(Object::Projection),
-                b"natVal" => NaturalString, b"strVal" => String, b"mdata" => Shape::Object(Object::Metadata),
+                b"natVal" => NaturalString, b"strVal" => String, b"byteArrayVal" => ByteString, b"mdata" => Shape::Object(Object::Metadata),
                 b"axiom" => Shape::Object(Object::Axiom), b"def" => Shape::Object(Object::Definition),
                 b"thm" => Shape::Object(Object::Theorem), b"opaque" => Shape::Object(Object::Opaque),
                 b"quot" => Shape::Object(Object::Quotient), b"inductive" => Shape::Object(Object::InductiveGroup),
@@ -153,6 +155,9 @@ impl Object {
             Self::Inductive => {
                 fields![b"name" => Reference(N), b"levelParams" => List(N), b"type" => Reference(E), b"numParams" => Natural, b"numIndices" => Natural, b"all" => List(N), b"ctors" => List(N), b"numNested" => Natural, b"isRec" => Boolean, b"isUnsafe" => Boolean, b"isReflexive" => Boolean]
             }
+            Self::Inductive320 => {
+                fields![b"name" => Reference(N), b"levelParams" => List(N), b"type" => Reference(E), b"numParams" => Natural, b"numIndices" => Natural, b"all" => List(N), b"ctors" => List(N), b"numNested" => Natural, b"isRec" => Boolean, b"isUnsafe" => Boolean, b"isImpredicative" => Boolean, b"isK" => Boolean, b"hasProjections" => Boolean, b"hasEta" => Boolean, b"hasLargeElim" => Boolean]
+            }
             Self::Constructor => {
                 fields![b"name" => Reference(N), b"levelParams" => List(N), b"type" => Reference(E), b"induct" => Reference(N), b"cidx" => Natural, b"numParams" => Natural, b"numFields" => Natural, b"isUnsafe" => Boolean]
             }
@@ -182,6 +187,14 @@ impl Object {
     }
     /// These are known forbidden fields, not unsupported extensions.
     pub(crate) fn prohibited(self, key: &[u8]) -> bool {
-        self == Self::Axiom && key == b"value"
+        match self {
+            Self::Axiom => key == b"value",
+            Self::Inductive => matches!(
+                key,
+                b"isImpredicative" | b"isK" | b"hasProjections" | b"hasEta" | b"hasLargeElim"
+            ),
+            Self::Inductive320 => key == b"isReflexive",
+            _ => false,
+        }
     }
 }

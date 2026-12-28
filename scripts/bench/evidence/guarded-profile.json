@@ -1,0 +1,88 @@
+[
+  {
+    "revision": "a452e32",
+    "cases": 278,
+    "binary": "7f6ffad7e38f7a64800d21e3f8640dac002b065f9ed3e6f11222a2e13bd1a537",
+    "wall_s": 159.367337,
+    "cycle_period": 43000019,
+    "phase_samples": {
+      "Other": 4040,
+      "Validate": 281,
+      "Syntax": 1550,
+      "Infer": 9719,
+      "Compare": 6099,
+      "Evaluate": 18388,
+      "Decode": 432,
+      "Kernel": 6232,
+      "Reduce": 385,
+      "Batch": 18,
+      "Normalize": 5
+    },
+    "cycle_samples": 47149,
+    "with_callers": 44694,
+    "search": "::kernel::parallel::",
+    "found": 0
+  },
+  {
+    "revision": "b9e24ab",
+    "cases": 278,
+    "binary": "82ea53ac3ef0f98ee820f0fd78171fbb5fe2ada7fe606f5ef61c50fc42cc8c3f",
+    "wall_s": 178.863938,
+    "cycle_period": 43000019,
+    "phase_samples": {
+      "Decode": 409,
+      "Other": 4166,
+      "Compare": 6021,
+      "Kernel": 6402,
+      "Validate": 294,
+      "Syntax": 1517,
+      "Evaluate": 18626,
+      "Infer": 9930,
+      "Reduce": 418,
+      "Normalize": 6,
+      "Batch": 14
+    },
+    "cycle_samples": 47803,
+    "with_callers": 45331,
+    "search": "::kernel::parallel::",
+    "found": 0,
+    "scheduled_s": 1146.126319,
+    "gap_with_ready_s": 209.635555,
+    "shortfall_s": 75.14963,
+    "by_cpu_s": {
+      "0": 146.249823,
+      "1": 149.264712,
+      "2": 140.456114,
+      "3": 144.715896,
+      "4": 138.674433,
+      "5": 131.457757,
+      "6": 152.828262,
+      "7": 142.479322
+    },
+    "largest_shortfall": {
+      "start_s": 6.442222,
+      "end_s": 13.359906,
+      "shortfall_s": 37.99407,
+      "busiest": [
+        {
+          "name": "cslib",
+          "tid": 24,
+          "role": "Checker",
+          "run_s": 6.898803
+        },
+        {
+          "name": "mathlib",
+          "tid": 21,
+          "role": "Checker",
+          "run_s": 6.887491
+        },
+        {
+          "name": "perf/magma-list-pair-n21",
+          "tid": 57,
+          "role": "Checker",
+          "run_s": 2.994
+        }
+      ]
+    }
+  }
+]

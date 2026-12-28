@@ -6,7 +6,7 @@ use crate::syntax::expressions::{ExprKind, Expressions};
 use crate::syntax::levels::{LevelKind, Levels};
 use crate::syntax::names::Component;
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
 // Minimum committed frontier, original Nat/zero/succ names, original zero type.
 pub(super) struct Certificate(pub(super) [u32; 5]);
 #[cfg(target_pointer_width = "64")]
@@ -39,7 +39,7 @@ fn family_type(
         _ => Ok(false),
     }
 }
-impl Environment {
+impl Environment<'_> {
     /// Caller has finished all group derivation, exact export matching
     /// and generated rule checks. This fixed manifest inspection adds no semantic
     /// authority to a shape that has merely decoded or reached a private phase.
@@ -151,6 +151,20 @@ impl Environment {
         expressions: &Expressions,
         b: &mut Budget,
     ) -> Result<Option<ExprId>, ResourceError> {
+        self.natural_type_slot(before, formation, expression_end, b)?
+            .map(|slot| expressions.resolve_slot(slot, b))
+            .transpose()
+    }
+
+    /// Literal typing and arithmetic use the same committed Nat certificate.
+    /// A staged inductive may consume it but cannot supply it.
+    pub(super) fn natural_type_slot(
+        &self,
+        before: usize,
+        formation: Option<Formation>,
+        expression_end: usize,
+        b: &mut Budget,
+    ) -> Result<Option<u32>, ResourceError> {
         self.check_visibility(before, formation)?;
         b.charge_work(1)?;
         let certificate = self.natural;
@@ -180,11 +194,11 @@ impl Environment {
         }
         // Resolve only the retained original slot. In particular, neither the
         // current name index nor any staged declaration supplies this authority.
-        Ok(Some(expressions.resolve_slot(certificate.0[4], b)?))
+        Ok(Some(certificate.0[4]))
     }
 }
 
-impl Environment {
+impl Environment<'_> {
     /// Same committed manifest and original-store premises as literal typing.
     /// This is only identity recognition; exact application arity and universes
     /// remain the consuming head rule's responsibility.

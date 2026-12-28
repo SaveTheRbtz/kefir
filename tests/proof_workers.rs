@@ -1,0 +1,1034 @@
+#![cfg(unix)]
+
+use kefir::{Outcome, Run};
+use serde_json::{Value, json};
+use std::fs::{File, remove_file};
+use std::io::{Cursor, Seek, SeekFrom, Write};
+use std::path::Path;
+
+// Keep the seekable fixture in Cargo's test directory. Unlink before writing
+// so that even an interrupted test releases its data when the last fd closes.
+fn fixture_file(name: &str) -> File {
+    let path =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("kefir-{name}-{}", std::process::id()));
+    let file = File::create_new(&path).unwrap();
+    remove_file(path).unwrap();
+    file
+}
+
+// Every theorem has a different proof. Padding changes the read boundaries.
+fn theorem_chain(forward_reference: bool, padding: usize) -> Vec<u8> {
+    chain_from(3, forward_reference, padding)
+}
+
+fn proposition_and_proof() -> Vec<u8> {
+    let mut data = Vec::new();
+    let mut emit = |row: Value| writeln!(data, "{row}").unwrap();
+    emit(
+        json!({"meta":{"exporter":{"name":"test","version":"1"},"format":{"version":"3.1.0"},"lean":{"version":"test","githash":"0".repeat(40)}}}),
+    );
+    emit(json!({"ie":0,"sort":0}));
+    emit(json!({"in":1,"str":{"pre":0,"str":"P"}}));
+    emit(json!({"axiom":{"isUnsafe":false,"levelParams":[],"name":1,"type":0}}));
+    emit(json!({"in":2,"str":{"pre":0,"str":"p"}}));
+    emit(json!({"ie":1,"const":{"name":1,"us":[]}}));
+    emit(json!({"axiom":{"isUnsafe":false,"levelParams":[],"name":2,"type":1}}));
+    data
+}
+
+fn chain_from(first_name: u32, forward_reference: bool, padding: usize) -> Vec<u8> {
+    let mut data = proposition_and_proof();
+    let mut emit = |row: Value| writeln!(data, "{row}").unwrap();
+    let padding = "x".repeat(padding);
+    for name in 3..=2054 {
+        emit(json!({"in":name,"str":{"pre":0,"str":format!("t{name}{padding}")}}));
+    }
+    // With the largest name installed first, a forward reference is
+    // inside the reader's name index. Only its binding came later.
+    let mut previous = 2;
+    let order = (first_name..=2054).chain(3..first_name);
+    for (slot, name) in (2..).zip(order) {
+        let proof = if forward_reference && name == 1030 {
+            name + 1
+        } else {
+            previous
+        };
+        emit(json!({"ie":slot,"const":{"name":proof,"us":[]}}));
+        emit(json!({"thm":{"all":[name],"levelParams":[],"name":name,"type":1,"value":slot}}));
+        previous = name;
+    }
+    data
+}
+
+#[test]
+fn parallel_proofs_respect_source_order_and_input_offset() {
+    let mut file = fixture_file("proof-workers");
+    let prefix = b"skip these bytes before checking\n";
+    for (first_name, forward_reference, padding) in [
+        (3, false, 0),
+        (3, true, 0),
+        (3, false, 4096),
+        (3, true, 4096),
+        (2054, false, 4096),
+        (2054, true, 4096),
+    ] {
+        let data = chain_from(first_name, forward_reference, padding);
+        let mut output = Vec::new();
+        let reference = Run::new(false).check(&mut Cursor::new(&data), &mut output);
+        let expected: Value = serde_json::from_slice(&output).unwrap();
+        assert_eq!(reference == Outcome::Accept, !forward_reference);
+        assert!(matches!(
+            reference,
+            Outcome::Accept | Outcome::Reject | Outcome::Decline
+        ));
+        file.set_len(0).unwrap();
+        // A large offset cannot change the logical layout of the export.
+        let base = if padding == 0 { 1 << 24 } else { 0 };
+        file.seek(SeekFrom::Start(base)).unwrap();
+        file.write_all(prefix).unwrap();
+        file.write_all(&data).unwrap();
+        for workers in [1, 2, 4] {
+            file.seek(SeekFrom::Start(base + prefix.len() as u64))
+                .unwrap();
+            output.clear();
+            assert_eq!(
+                Run::new(false).check_file_parallel(&mut file, &mut output, workers),
+                reference
+            );
+            let actual: Value = serde_json::from_slice(&output).unwrap();
+            // Include the complete logical ledger for positive and negative inputs.
+            assert_eq!(actual, expected);
+        }
+    }
+}
+
+#[test]
+fn automatic_file_workers_preserve_the_reader_position_contracts() {
+    let data = theorem_chain(false, 4096);
+    let mut file = fixture_file("auto-workers");
+    file.write_all(&data).unwrap();
+    // An ordinary file check always reads from the start of the export.
+    file.seek(SeekFrom::Start(1)).unwrap();
+    let mut default = Vec::new();
+    assert_eq!(
+        Run::new(false).check_file(&mut file, &mut default),
+        Outcome::Accept
+    );
+    file.rewind().unwrap();
+    let mut explicit = Vec::new();
+    let available = std::thread::available_parallelism().map_or(1, |n| n.get());
+    assert_eq!(
+        Run::new(false).check_file_parallel(&mut file, &mut explicit, available),
+        Outcome::Accept
+    );
+    assert_eq!(default, explicit);
+    file.rewind().unwrap();
+    let prefix = b"skip before checking\n";
+    file.write_all(prefix).unwrap();
+    file.write_all(&data).unwrap();
+    file.seek(SeekFrom::Start(prefix.len() as u64)).unwrap();
+    let mut streaming = Vec::new();
+    assert_eq!(
+        Run::new(false).check_file_single_pass(&mut file, &mut streaming),
+        Outcome::Accept
+    );
+    assert_eq!(streaming, explicit);
+}
+
+#[cfg(feature = "introspection")]
+#[test]
+fn detailed_reports_match_for_files_and_streams() {
+    let mut file = fixture_file("detailed");
+    for (proof, outcome) in [
+        (42, Outcome::Accept),
+        (0, Outcome::Reject),
+        (41, Outcome::InputError),
+    ] {
+        // The proof has a sparse export ID. Its slot follows the two axiom types.
+        let mut data = proposition_and_proof();
+        writeln!(data, "{}", json!({"ie":42,"const":{"name":2,"us":[]}})).unwrap();
+        writeln!(data, "{}", json!({"in":3,"str":{"pre":0,"str":"t"}})).unwrap();
+        writeln!(
+            data,
+            "{}",
+            json!({"thm":{"all":[3],"levelParams":[],"name":3,"type":1,"value":proof}})
+        )
+        .unwrap();
+        let mut expected = Vec::new();
+        let result = Run::new(true).check(&mut data.as_slice(), &mut expected);
+        let report: Value = serde_json::from_slice(&expected).unwrap();
+        assert_eq!(result, outcome, "{report}");
+        if outcome == Outcome::Accept {
+            assert_eq!(report["detail"], "complete");
+            assert_eq!(
+                report["declarations"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|row| row["bucket"] == "declaration")
+                    .count(),
+                3
+            );
+        }
+        file.rewind().unwrap();
+        file.set_len(0).unwrap();
+        file.write_all(&data).unwrap();
+        let mut actual = Vec::new();
+        assert_eq!(Run::new(true).check_file(&mut file, &mut actual), outcome);
+        assert_eq!(actual, expected);
+    }
+}
+
+#[test]
+fn serial_and_parallel_universe_coverage_handles_aliases_and_overflow() {
+    let mut data = theorem_chain(false, 4096);
+    let mut emit = |row: Value| writeln!(data, "{row}").unwrap();
+    // The first fifteen distinct parameters fit in the coordinator's mask.
+    // Later parameters still need the ordinary universe-scope traversal.
+    for i in 0..18 {
+        let name = 2055 + 2 * i;
+        emit(json!({"in":name,"str":{"pre":0,"str":format!("u{i}")}}));
+        emit(json!({"in":name+1,"str":{"pre":0,"str":format!("A{i}")}}));
+        emit(json!({"il":i+1,"param":name}));
+        emit(json!({"ie":2054+i,"sort":i+1}));
+        emit(json!({"axiom":{"isUnsafe":false,"levelParams":[name],"name":name+1,"type":2054+i}}));
+    }
+    emit(json!({"in":2091,"str":{"pre":0,"str":"u0"}}));
+    emit(json!({"in":2092,"str":{"pre":0,"str":"last"}}));
+    emit(json!({"il":19,"max":[1,18]}));
+    // The high-memory serial checker starts its summary at 65,536 original
+    // rows. Reuse high slots with both covered and out-of-table parameters.
+    for slot in 2072..65_534 {
+        writeln!(data, r#"{{"ie":{slot},"sort":0}}"#).unwrap();
+    }
+    writeln!(data, r#"{{"ie":65534,"sort":1}}"#).unwrap();
+    writeln!(data, r#"{{"ie":65535,"sort":19}}"#).unwrap();
+    writeln!(
+        data,
+        "{}",
+        json!({"axiom":{"isUnsafe":false,"levelParams":[2055],"name":2092,"type":65534}})
+    )
+    .unwrap();
+    writeln!(
+        data,
+        "{}",
+        json!({"in":2093,"str":{"pre":0,"str":"lastCheck"}})
+    )
+    .unwrap();
+    let end = data.len();
+    let mut file = fixture_file("proof-universes");
+    for (root, params, valid) in [
+        (65534, vec![2091], true),
+        (65534, vec![2089], false),
+        (65535, vec![2091, 2089], true),
+        (65535, vec![2091], false),
+        (65535, vec![2055, 2091, 2089], false),
+    ] {
+        data.truncate(end);
+        writeln!(
+            data,
+            "{}",
+            json!({"axiom":{"isUnsafe":false,"levelParams":params,"name":2093,"type":root}})
+        )
+        .unwrap();
+        let mut output = Vec::new();
+        let outcome = Run::new(false).check(&mut Cursor::new(&data), &mut output);
+        assert_eq!(outcome == Outcome::Accept, valid);
+        file.rewind().unwrap();
+        file.set_len(0).unwrap();
+        file.write_all(&data).unwrap();
+        file.rewind().unwrap();
+        let expected: Value = serde_json::from_slice(&output).unwrap();
+        output.clear();
+        assert_eq!(
+            Run::new(false).check_file_parallel(&mut file, &mut output, 4),
+            outcome
+        );
+        let actual: Value = serde_json::from_slice(&output).unwrap();
+        for field in ["code", "location", "checked_declarations", "assumed_axioms"] {
+            assert_eq!(actual[field], expected[field]);
+        }
+    }
+}
+
+#[cfg(feature = "cache-stats")]
+#[test]
+fn cache_statistics_follow_joined_workers_and_preserve_the_verdict() {
+    use std::process::Command;
+    let mut file = fixture_file("cache-stats");
+    file.write_all(&theorem_chain(false, 4096)).unwrap();
+    let mut run = |threads: usize, stats: bool| {
+        file.rewind().unwrap();
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_kefir"));
+        cmd.stdin(file.try_clone().unwrap())
+            .env("IN", "/dev/stdin")
+            .arg(format!("--proof-threads={threads}"));
+        if stats {
+            cmd.arg("--cache-stats");
+        }
+        cmd.output().unwrap()
+    };
+    for threads in [1, 2] {
+        let normal = run(threads, false);
+        let observed = run(threads, true);
+        assert!(normal.status.success() && observed.status.success());
+        assert_eq!(normal.stdout, observed.stdout);
+        assert!(normal.stderr.is_empty());
+        let report: Value = serde_json::from_slice(&observed.stderr).unwrap();
+        assert_eq!(report["cache_stats_version"], 1);
+        let scheduler = &report["scheduler"];
+        let n = |field: &str| scheduler[field].as_u64().unwrap();
+        assert!(scheduler["refusals"].as_array().unwrap().is_empty());
+        assert_eq!(n("rechecked"), 0);
+        assert!(n("consumed") > 0 && n("consumed") <= n("snapshots"));
+        assert!(n("reused") < n("snapshots"));
+        assert!(scheduler["tail_ns"].is_u64());
+        if threads == 1 {
+            assert_eq!(n("consumed"), n("snapshots"));
+            assert_eq!(n("reader_pool_ns"), 0);
+        }
+        let lanes = scheduler["lanes"].as_array().unwrap();
+        assert!(!lanes.is_empty());
+        for row in lanes {
+            let v = |field: &str| row[field].as_u64().unwrap();
+            assert_eq!(
+                v("delivered"),
+                v("superseded") + v("discarded") + v("consumed")
+            );
+            assert_eq!(row["publish"]["calls"], v("delivered"));
+            assert!(v("assigned") >= v("max_pending") && v("max_pending") >= v("max_ready"));
+            assert!(v("max_ready") > 0);
+        }
+        let rows = report["caches"].as_object().unwrap();
+        assert!(rows["managed_storage"]["peak_bytes"].as_u64().unwrap() > 0);
+        assert!(rows["worker_graphs"]["hits"].as_u64().unwrap() > 0);
+        assert_eq!(rows["worker_graphs"]["misses"], 0);
+        for key in ["managed_storage", "work_charges"] {
+            assert!(rows[key]["hits"].as_u64().unwrap() > 0);
+            assert!(rows[key]["misses"].as_u64().unwrap() > 0);
+        }
+        for required in [
+            "committed_producers",
+            "computed_naturals",
+            "retained_graph",
+            "evaluation_memo",
+            "independent_sources",
+            "interned_graph_nodes",
+            "const_by_canon",
+            "binding_substitutions",
+        ] {
+            assert!(rows[required]["hits"].is_u64() && rows[required]["misses"].is_u64());
+        }
+        assert!(rows["retained_graph"]["capacity_rejections"].is_u64());
+        assert!(rows["independent_sources"].get("admissions").is_none());
+        assert!(rows["const_by_canon"]["peak_entries"].is_u64());
+        assert!(rows["const_by_canon"].get("peak_bytes").is_none());
+        assert!(rows["interned_graph_nodes"]["peak_bytes"].is_u64());
+        for row in rows.values() {
+            assert!(row["hits"].is_u64() && row["misses"].is_u64());
+        }
+        let probes =
+            |k: &str| rows[k]["hits"].as_u64().unwrap() + rows[k]["misses"].as_u64().unwrap();
+        assert!(probes("committed_producers") + probes("proof_statement_donors") > 0);
+        if threads == 1 {
+            // Scope has been established even when there are no workers.
+            assert!(rows["independent_attempt"]["hits"].as_u64().unwrap() > 0);
+        }
+        if threads == 2 && std::thread::available_parallelism().is_ok_and(|n| n.get() >= 2) {
+            assert!(probes("proof_statement_donors") > 2000);
+            // A matching verdict alone cannot tell whether the worker
+            // actually completed any proofs in the value graph.
+            assert!(rows["independent_attempt"]["hits"].as_u64().unwrap() > 0);
+        }
+    }
+}
+
+#[cfg(feature = "cache-stats")]
+#[test]
+fn a_cached_definition_cannot_certify_a_theorem_with_the_same_roots() {
+    use std::process::Command;
+
+    let mut data = proposition_and_proof();
+    let mut emit = |row: Value| writeln!(data, "{row}").unwrap();
+    for name in 3..=6 {
+        emit(json!({"in":name,"str":{"pre":0,"str":format!("t{name}")}}));
+    }
+    // Check enough nested identities on p : P to activate the index.
+    emit(json!({"ie":2,"const":{"name":2,"us":[]}}));
+    emit(json!({"ie":3,"bvar":0}));
+    emit(json!({"ie":4,"lam":{"binderInfo":"default","body":3,"name":0,"type":1}}));
+    let mut proof = 2;
+    for i in 5..5 + 1024 {
+        emit(json!({"ie":i,"app":{"fn":4,"arg":proof}}));
+        proof = i;
+    }
+    emit(json!({"thm":{"all":[3],"levelParams":[],"name":3,"type":1,"value":proof}}));
+    // P : Prop is a valid definition. The second copy must hit the index.
+    for name in [4, 5] {
+        emit(
+            json!({"def":{"all":[name],"hints":"abbrev","levelParams":[],"name":name,
+                            "safety":"safe","type":0,"value":1}}),
+        );
+    }
+    // A theorem may repeat the proof of P. It cannot assert Prop itself.
+    for (ty, value, outcome, hits) in [(1, proof, "accept", 2), (0, 1, "reject", 1)] {
+        let mut file = fixture_file("producer-kind");
+        file.write_all(&data).unwrap();
+        let last = json!({"thm":{"all":[6],"levelParams":[],"name":6,"type":ty,"value":value}});
+        writeln!(file, "{last}").unwrap();
+        file.rewind().unwrap();
+        #[cfg(feature = "introspection")]
+        {
+            let diagnostic = Command::new(env!("CARGO_BIN_EXE_kefir"))
+                .stdin(file.try_clone().unwrap())
+                .env("IN", "/dev/stdin")
+                .args(["--single-pass", "--declarations", "--cache-stats"])
+                .output()
+                .unwrap();
+            let stats: Value = serde_json::from_slice(&diagnostic.stderr).unwrap();
+            assert_eq!(stats["caches"]["committed_producers"]["hits"], hits);
+            let report: Value = serde_json::from_slice(&diagnostic.stdout).unwrap();
+            assert_eq!(report["outcome"], outcome);
+            file.rewind().unwrap();
+        }
+        let result = Command::new(env!("CARGO_BIN_EXE_kefir"))
+            .stdin(file)
+            .env("IN", "/dev/stdin")
+            .args(["--single-pass", "--proof-threads=1", "--cache-stats"])
+            .output()
+            .unwrap();
+        let report: Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(report["outcome"], outcome, "{report}");
+        let stats: Value = serde_json::from_slice(&result.stderr).unwrap();
+        let source_hits = stats["caches"]["original_proof_frontiers"]["hits"]
+            .as_u64()
+            .unwrap();
+        let lookup_hits = stats["caches"]["committed_producers"]["hits"]
+            .as_u64()
+            .unwrap();
+        // Both definitions reuse rows that were already visible to the
+        // first theorem. Only the matching theorem has that earliest owner.
+        if cfg!(any(
+            target_os = "linux",
+            all(windows, target_pointer_width = "64")
+        )) {
+            assert_eq!(source_hits, u64::from(ty == 1));
+            assert_eq!(lookup_hits, 0);
+        } else {
+            assert_eq!(lookup_hits, hits);
+        }
+    }
+}
+
+#[cfg(feature = "cache-stats")]
+#[test]
+fn repeated_original_proofs_keep_their_earliest_obligation() {
+    use std::process::Command;
+
+    let mut file = fixture_file("proof-frontiers");
+    for invalid_first_proof in [false, true] {
+        let mut data = theorem_chain(invalid_first_proof, 4096);
+        for index in 0..32 {
+            let name = 2055 + index;
+            // Each earlier proof became visible immediately before its theorem.
+            // The statement bucket now points at a later, different proof.
+            let proof = 1029 + index;
+            writeln!(
+                data,
+                "{}",
+                json!({"in": name, "str": {"pre": 0, "str": format!("copy{index}")}})
+            )
+            .unwrap();
+            writeln!(data, "{}", json!({"thm": {"all":[name], "levelParams":[], "name":name, "type":1, "value":proof}})).unwrap();
+        }
+        file.rewind().unwrap();
+        file.set_len(0).unwrap();
+        file.write_all(&data).unwrap();
+        let mut run = |threads| {
+            file.rewind().unwrap();
+            Command::new(env!("CARGO_BIN_EXE_kefir"))
+                .stdin(file.try_clone().unwrap())
+                .env("IN", "/dev/stdin")
+                .args([
+                    "--single-pass",
+                    "--cache-stats",
+                    &format!("--proof-threads={threads}"),
+                ])
+                .output()
+                .unwrap()
+        };
+        let serial = run(1);
+        let workers = run(4);
+        assert_eq!(serial.status.success(), !invalid_first_proof);
+        assert_eq!(workers.status, serial.status);
+        let actual: Value = serde_json::from_slice(&workers.stdout).unwrap();
+        let expected: Value = serde_json::from_slice(&serial.stdout).unwrap();
+        for key in [
+            "outcome",
+            "code",
+            "location",
+            "checked_declarations",
+            "assumed_axioms",
+        ] {
+            assert_eq!(actual[key], expected[key]);
+        }
+        if !invalid_first_proof {
+            let stats: Value = serde_json::from_slice(&workers.stderr).unwrap();
+            assert_eq!(stats["caches"]["original_proof_frontiers"]["hits"], 32);
+        }
+    }
+}
+
+#[test]
+fn a_decision_lemma_name_only_schedules_the_proof() {
+    // A user can declare an unrelated axiom with this spelling. Its third
+    // argument must still be checked at the admitting declaration's frontier.
+    let mut data = theorem_chain(false, 4096);
+    let mut emit = |row: Value| writeln!(data, "{row}").unwrap();
+    emit(json!({"in":2055,"str":{"pre":0,"str":"of_decide_eq_true"}}));
+    emit(json!({"in":2056,"str":{"pre":0,"str":"test"}}));
+    for id in 2054..=2056 {
+        let body = if id == 2054 { 1 } else { id - 1 };
+        emit(json!({"ie":id,"forallE":{"binderInfo":"default","body":body,"name":0,"type":1}}));
+    }
+    emit(json!({"axiom":{"isUnsafe":false,"levelParams":[],"name":2055,"type":2056}}));
+    emit(json!({"ie":2057,"const":{"name":2055,"us":[]}}));
+    for id in 2058..=2059 {
+        emit(json!({"ie":id,"app":{"fn":id-1,"arg":2}}));
+    }
+    let mut file = fixture_file("decision-lemma");
+    for (arg, verdict) in [(2, Outcome::Accept), (1, Outcome::Reject)] {
+        file.rewind().unwrap();
+        file.set_len(0).unwrap();
+        file.write_all(&data).unwrap();
+        writeln!(file, "{}", json!({"ie":2060,"app":{"fn":2059,"arg":arg}})).unwrap();
+        writeln!(
+            file,
+            "{}",
+            json!({"thm":{"all":[2056],"levelParams":[],"name":2056,"type":1,"value":2060}})
+        )
+        .unwrap();
+        for n in [1, 3, 8] {
+            file.rewind().unwrap();
+            let mut output = Vec::new();
+            let result = Run::new(false).check_file_parallel(&mut file, &mut output, n);
+            assert_eq!(result, verdict, "{}", String::from_utf8_lossy(&output));
+        }
+    }
+}
+
+#[test]
+fn a_later_proof_still_needs_the_universes_of_its_discarded_let() {
+    let mut data = theorem_chain(false, 4096);
+    let mut file = fixture_file("proof-covered-let");
+    // P is slot 1, and slot 2 is p : P. The same proof appears twice,
+    // using u only in the discarded let. v is unrelated.
+    for row in [
+        json!({"in":2055,"str":{"pre":0,"str":"u"}}),
+        json!({"in":2056,"str":{"pre":0,"str":"v"}}),
+        json!({"in":2057,"str":{"pre":0,"str":"first"}}),
+        json!({"in":2058,"str":{"pre":0,"str":"second"}}),
+        json!({"il":1,"param":2055}),
+        json!({"il":2,"succ":1}),
+        json!({"ie":2054,"sort":1}),
+        json!({"ie":2055,"sort":2}),
+        json!({"ie":2056,"letE":{"body":2,"name":0,"nondep":false,"type":2055,"value":2054}}),
+        json!({"thm":{"all":[2057],"name":2057,"levelParams":[2055],"type":1,"value":2056}}),
+    ] {
+        writeln!(data, "{row}").unwrap();
+    }
+    let end = data.len();
+    for (params, verdict) in [
+        (vec![2056, 2055], Outcome::Accept),
+        (vec![2056], Outcome::Reject),
+    ] {
+        data.truncate(end);
+        writeln!(
+            data,
+            "{}",
+            json!({"thm":{"all":[2058],"name":2058,"levelParams":params,"type":1,"value":2056}})
+        )
+        .unwrap();
+        let mut output = Vec::new();
+        assert_eq!(
+            Run::new(false).check(&mut Cursor::new(&data), &mut output),
+            verdict
+        );
+        let serial: Value = serde_json::from_slice(&output).unwrap();
+        file.rewind().unwrap();
+        file.set_len(0).unwrap();
+        file.write_all(&data).unwrap();
+        file.rewind().unwrap();
+        output.clear();
+        assert_eq!(
+            Run::new(false).check_file_parallel(&mut file, &mut output, 4),
+            verdict
+        );
+        let parallel: Value = serde_json::from_slice(&output).unwrap();
+        for key in ["code", "location", "checked_declarations", "assumed_axioms"] {
+            assert_eq!(serial[key], parallel[key]);
+        }
+    }
+}
+
+#[test]
+fn a_failed_stage_cannot_hide_an_earlier_proof_in_the_same_read() {
+    let (prefix, rest) = include_str!("prop_fields.ndjson")
+        .split_once(r#"{"inductive":"#)
+        .unwrap();
+    let block = rest
+        .lines()
+        .next()
+        .unwrap()
+        .replace(r#""nfields":2"#, r#""nfields":1"#);
+    for (ty, body, failed) in [(0, 1, "3"), (1, 0, "2")] {
+        let def = json!({"def":{"all":[5],"hints":"abbrev","levelParams":[],"name":5,
+            "safety":"safe","type":ty,"value":body}});
+        let input = format!("{prefix}{def}\n{{\"inductive\":{block}\n");
+        // The same bytes can also arrive in two reads, separated at the
+        // declaration boundary. Both the verdict and ledger must agree.
+        let split = input.find(r#"{"inductive":"#).unwrap();
+        let mut reference = None;
+        for cut in [split, input.len()] {
+            use std::io::Read;
+            let (a, b) = input.as_bytes().split_at(cut);
+            let mut report = Vec::new();
+            let verdict = Run::new(false).check(&mut a.chain(b), &mut report);
+            assert_eq!(verdict, Outcome::Reject);
+            let result: Value = serde_json::from_slice(&report).unwrap();
+            assert_eq!(result["location"]["declaration"], failed);
+            assert_eq!(reference.get_or_insert(result.clone()), &result);
+        }
+    }
+}
+
+#[test]
+fn a_pipe_keeps_the_earliest_failed_proof_and_its_input_position() {
+    use std::os::fd::OwnedFd;
+    let mut input = proposition_and_proof();
+    for i in 3..9 {
+        writeln!(
+            input,
+            "{}",
+            json!({"in":i,"str":{"pre":0,"str":format!("t{i}")}})
+        )
+        .unwrap();
+    }
+    writeln!(input, "{}", json!({"ie":2,"const":{"name":2,"us":[]}})).unwrap();
+    let mut through_first_failure = 0;
+    for i in 3..9 {
+        let proof = if i == 4 || i == 7 { 0 } else { 2 };
+        writeln!(
+            input,
+            "{}",
+            json!({"thm":{"all":[i],"levelParams":[],"name":i,"type":1,"value":proof}})
+        )
+        .unwrap();
+        if i == 4 {
+            through_first_failure = input.len()
+        }
+    }
+    input.extend_from_slice(b"{malformed}\n");
+    let mut first = None;
+    for n in [1, 2, 4, 2, 1] {
+        let (r, mut w) = std::io::pipe().unwrap();
+        w.write_all(&input).unwrap();
+        drop(w);
+        let mut pipe = File::from(OwnedFd::from(r));
+        let mut out = Vec::new();
+        let outcome = Run::new(false).check_file_parallel(&mut pipe, &mut out, n);
+        let doc: Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(outcome, Outcome::Reject, "{doc}");
+        assert_eq!(doc["location"]["declaration"], "4");
+        assert_eq!(doc["checked_declarations"], "3");
+        assert_eq!(
+            doc["accounting"]["input_bytes"],
+            through_first_failure.to_string()
+        );
+        assert_eq!(&out, first.get_or_insert_with(|| out.clone()));
+    }
+}
+
+#[test]
+fn pooled_regular_files_have_independent_verdicts_and_ledgers() {
+    let mut prefix = proposition_and_proof();
+    writeln!(prefix, "{}", json!({"in":3,"str":{"pre":0,"str":"t"}})).unwrap();
+    writeln!(prefix, "{}", json!({"ie":2,"const":{"name":2,"us":[]}})).unwrap();
+    let run = |i: usize, n: usize| {
+        let mut file = fixture_file(&format!("pooled-{i}-{n}"));
+        file.write_all(&prefix).unwrap();
+        let body = if i.is_multiple_of(3) { 0 } else { 2 };
+        writeln!(
+            file,
+            "{}",
+            json!({"thm":{"all":[3],"levelParams":[],"name":3,"type":1,"value":body}})
+        )
+        .unwrap();
+        let mut out = Vec::new();
+        file.rewind().unwrap();
+        let mut run = Run::new(false);
+        let verdict = if n == 1 {
+            run.check_file_parallel(&mut file, &mut out, 1)
+        } else {
+            run.check_file(&mut file, &mut out)
+        };
+        assert_eq!(
+            verdict,
+            if body == 0 {
+                Outcome::Reject
+            } else {
+                Outcome::Accept
+            }
+        );
+        out
+    };
+    let reference: Vec<_> = (0..17).map(|i| run(i, 1)).collect();
+    std::thread::scope(|s| {
+        for (i, expected) in reference.iter().enumerate() {
+            let run = &run;
+            s.spawn(move || assert_eq!(&run(i, 0), expected));
+        }
+    });
+}
+
+#[test]
+fn a_definition_of_a_proposition_cannot_serve_as_a_theorem_of_prop() {
+    let mut file = fixture_file("theorem-formation");
+    for version in ["3.1.0", "3.2.0"] {
+        let mut input = String::from_utf8(proposition_and_proof())
+            .unwrap()
+            .replace("3.1.0", version)
+            .into_bytes();
+        // The definition P : Prop and the proof p : P both check. Reusing
+        // the exact roots of the definition as a theorem must fail because
+        // Prop itself has type Sort 1. No conversion failure is involved.
+        for row in [
+            json!({"in":3,"str":{"pre":0,"str":"D"}}),
+            json!({"in":4,"str":{"pre":0,"str":"ok"}}),
+            json!({"in":5,"str":{"pre":0,"str":"bad"}}),
+            json!({"ie":2,"const":{"name":2,"us":[]}}),
+            json!({"def":{"all":[3],"hints":"abbrev","levelParams":[],"name":3,
+                          "safety":"safe","type":0,"value":1}}),
+            json!({"thm":{"all":[4],"levelParams":[],"name":4,"type":1,"value":2}}),
+        ] {
+            writeln!(input, "{row}").unwrap();
+        }
+        let valid = input.len();
+        let bad = json!({"thm":{"all":[5],"levelParams":[],"name":5,"type":0,"value":1}});
+        writeln!(input, "{bad}").unwrap();
+        let rejected = input.len();
+        input.extend_from_slice(b"{malformed}\n");
+
+        for end in [valid, rejected, input.len()] {
+            file.rewind().unwrap();
+            file.set_len(0).unwrap();
+            file.write_all(&input[..end]).unwrap();
+            for threads in [1, 4] {
+                file.rewind().unwrap();
+                let mut out = Vec::new();
+                let result = Run::new(false).check_file_parallel(&mut file, &mut out, threads);
+                let report: Value = serde_json::from_slice(&out).unwrap();
+                if end == valid {
+                    assert_eq!(result, Outcome::Accept, "{report}");
+                } else {
+                    assert_eq!(result, Outcome::Reject, "{report}");
+                    assert_eq!(report["code"], "checking.failed");
+                    assert_eq!(report["location"]["declaration"], "5");
+                    assert_eq!(report["declaration_kind"], "thm");
+                    assert_eq!(report["checked_declarations"], "4");
+                    assert_eq!(report["accounting"]["input_bytes"], rejected.to_string());
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_heavy_lane_can_fork_without_changing_the_report_at_a_read_boundary() {
+    use std::io::Read;
+    use std::process::Command;
+
+    // One namespace. Warm up with f^512 p, then check f^1536 p.
+    // Its successors either use old subterms or introduce fresh roots.
+    let mut prefix = proposition_and_proof();
+    let mut emit = |row: Value| writeln!(prefix, "{row}").unwrap();
+    emit(json!({"in":3,"str":{"pre":0,"str":"f"}}));
+    emit(json!({"ie":2,"forallE":{"name":0,"type":1,"body":1,"binderInfo":"default"}}));
+    emit(json!({"axiom":{"isUnsafe":false,"levelParams":[],"name":3,"type":2}}));
+    emit(json!({"ie":3,"const":{"name":3,"us":[]}}));
+    emit(json!({"ie":4,"const":{"name":2,"us":[]}}));
+    for i in 5..=1540 {
+        emit(json!({"ie":i,"app":{"fn":3,"arg":i-1}}));
+    }
+    emit(json!({"in":4,"str":{"pre":1,"str":"warm"}}));
+    emit(json!({"thm":{"all":[4],"levelParams":[],"name":4,"type":1,"value":516}}));
+    let mut file = fixture_file("continuations");
+    for (fresh, invalid) in [(false, 0), (true, 0), (true, 7), (true, 6)] {
+        let mut data = prefix.clone();
+        let mut boundary = 0;
+        for id in 5..=8 {
+            let mut emit = |row: Value| writeln!(data, "{row}").unwrap();
+            emit(json!({"in":id,"str":{"pre":1,"str":format!("t{id}")}}));
+            let mut value = 1545 - id;
+            if fresh && id > 5 {
+                value = 1535 + id;
+                let arg = if invalid != 0 && id >= invalid { 0 } else { 4 };
+                emit(json!({"ie":value,"app":{"fn":3,"arg":arg}}));
+            }
+            emit(json!({"thm":{"all":[id],"levelParams":[],"name":id,"type":1,"value":value}}));
+            if id == 6 {
+                boundary = data.len();
+            }
+        }
+        file.rewind().unwrap();
+        file.set_len(0).unwrap();
+        file.write_all(&data).unwrap();
+        let mut expected = None;
+        for threads in [1, 4] {
+            file.rewind().unwrap();
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_kefir"));
+            cmd.stdin(file.try_clone().unwrap())
+                .env("IN", "/dev/stdin")
+                .arg(format!("--proof-threads={threads}"));
+            if cfg!(feature = "cache-stats") {
+                cmd.arg("--cache-stats");
+            }
+            let out = cmd.output().unwrap();
+            let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+            if invalid == 0 {
+                assert_eq!(doc["outcome"], "accept");
+            } else {
+                assert_eq!(doc["outcome"], "reject");
+                assert_eq!(doc["location"]["declaration"], invalid.to_string());
+            }
+            if cfg!(feature = "cache-stats") {
+                let stats: Value = serde_json::from_slice(&out.stderr).unwrap();
+                let forks = &stats["caches"]["stolen_declaration_branch"];
+                let attempts = forks["hits"].as_u64().unwrap() + forks["misses"].as_u64().unwrap();
+                assert_eq!(attempts, u64::from(fresh));
+            }
+            assert_eq!(
+                &out.stdout,
+                expected.get_or_insert_with(|| out.stdout.clone())
+            );
+        }
+        let (a, b) = data.split_at(boundary);
+        let mut output = Vec::new();
+        Run::new(false).check(&mut a.chain(b), &mut output);
+        assert_eq!(output, expected.unwrap());
+    }
+}
+
+#[test]
+fn both_application_premises_must_finish_in_the_original_scope() {
+    // merge : P → P → P. Both halves are closed.
+    let mut data = proposition_and_proof();
+    let mut emit = |row: Value| writeln!(data, "{row}").unwrap();
+    emit(json!({"ie":2,"const":{"name":2,"us":[]}}));
+    emit(json!({"in":3,"str":{"pre":0,"str":"merge"}}));
+    for (id, body) in [(3, 1), (4, 3)] {
+        emit(json!({"ie":id,"forallE":{"name":0,"type":1,"body":body,"binderInfo":"default"}}));
+    }
+    emit(json!({"axiom":{"isUnsafe":false,"levelParams":[],"name":3,"type":4}}));
+    emit(json!({"ie":5,"const":{"name":3,"us":[]}}));
+    emit(json!({"in":4,"str":{"pre":0,"str":"root"}}));
+    // select : ∀ Q : Prop, Q → Q → P. With Q = P → P, the second
+    // domain has to travel as an original expression, not a constant.
+    emit(json!({"in":5,"str":{"pre":0,"str":"select"}}));
+    emit(json!({"ie":6,"bvar":0}));
+    emit(json!({"ie":7,"bvar":1}));
+    for (id, ty, body) in [(8, 7, 1), (9, 6, 8), (10, 0, 9), (11, 0, 3)] {
+        emit(json!({"ie":id,"forallE":{"name":0,"type":ty,"body":body,"binderInfo":"default"}}));
+    }
+    emit(json!({"axiom":{"isUnsafe":false,"levelParams":[],"name":5,"type":10}}));
+    emit(json!({"ie":12,"const":{"name":5,"us":[]}}));
+    // consume : Prop → P → P. The same syntax can have two obligations.
+    emit(json!({"in":6,"str":{"pre":0,"str":"consume"}}));
+    emit(json!({"axiom":{"isUnsafe":false,"levelParams":[],"name":6,"type":11}}));
+    emit(json!({"ie":13,"const":{"name":6,"us":[]}}));
+    emit(json!({"ie":14,"forallE":{"name":0,"type":0,"body":1,"binderInfo":"default"}}));
+    // Each codomain reads one of the last two arguments. Replacing it
+    // with a dummy would change the type of the complete application.
+    for (id, ty, body) in [(15, 1, 7), (16, 0, 15), (17, 0, 6), (18, 1, 17)] {
+        emit(json!({"ie":id,"forallE":{"name":0,"type":ty,"body":body,"binderInfo":"default"}}));
+    }
+    for (name, label, ty, id) in [(7, "returnsFirst", 16, 19), (8, "returnsSecond", 18, 20)] {
+        emit(json!({"in":name,"str":{"pre":0,"str":label}}));
+        emit(json!({"axiom":{"isUnsafe":false,"levelParams":[],"name":name,"type":ty}}));
+        emit(json!({"ie":id,"const":{"name":name,"us":[]}}));
+    }
+    // Two independent balanced trees of mandatory applications.
+    let mut nodes = vec![2; 8192];
+    let mut next = 21;
+    let mut apply = |f, a| {
+        let id = next;
+        emit(json!({"ie":id,"app":{"fn":f,"arg":a}}));
+        next += 1;
+        id
+    };
+    while nodes.len() > 2 {
+        nodes = nodes
+            .chunks_exact(2)
+            .map(|pair| {
+                let half = apply(5, pair[0]);
+                apply(half, pair[1])
+            })
+            .collect();
+    }
+    let select = apply(12, 3);
+    let l = apply(5, nodes[0]);
+    let r = apply(5, nodes[1]);
+    // Different parents share one required judgment. Its failure must
+    // invalidate the entire tree even if every other branch succeeds.
+    let bad = apply(5, 1);
+    let diamond = (apply(l, nodes[1]), apply(l, 2));
+    let invalid = (apply(bad, nodes[1]), apply(bad, 2));
+    let finish = |f, left, right, binder| {
+        let mut input = data.clone();
+        writeln!(input, "{}", json!({"ie":next,"app":{"fn":f,"arg":left}})).unwrap();
+        writeln!(
+            input,
+            "{}",
+            json!({"ie":next+1,"app":{"fn":next,"arg":right}})
+        )
+        .unwrap();
+        let (ty, term) = if let Some(domain) = binder {
+            writeln!(input,"{}",json!({"ie":next+2,"lam":{"name":0,"type":domain,"body":next+1,"binderInfo":"default"}})).unwrap();
+            (if domain == 1 { 3 } else { 14 }, next + 2)
+        } else {
+            (1, next + 1)
+        };
+        writeln!(
+            input,
+            "{}",
+            json!({"thm":{"all":[4],"levelParams":[],"name":4,"type":ty,"value":term}})
+        )
+        .unwrap();
+        input
+    };
+
+    let mut file = fixture_file("arguments");
+    for (f, left, right, binder, expected, split) in [
+        (5, nodes[0], nodes[1], None, "accept", true),
+        (5, nodes[0], nodes[0], None, "accept", false),
+        (5, 1, nodes[1], None, "reject", true),
+        (5, nodes[0], 1, None, "reject", true),
+        (13, 1, 1, None, "reject", false),
+        (19, 1, nodes[1], None, "accept", false),
+        (19, 3, nodes[1], None, "reject", false),
+        (20, nodes[0], 1, None, "accept", false),
+        (20, nodes[0], 3, None, "reject", false),
+        (select, l, r, None, "accept", true),
+        (select, l, nodes[1], None, "reject", true),
+        (5, diamond.0, diamond.1, None, "accept", true),
+        (5, invalid.0, invalid.1, None, "reject", true),
+        // The same #0 is a proof in one branch and a proposition in the other.
+        (5, nodes[0], 6, Some(1), "accept", true),
+        (5, nodes[0], 6, Some(0), "reject", true),
+    ] {
+        check_premises(
+            &mut file,
+            &finish(f, left, right, binder),
+            expected,
+            split,
+            left == diamond.0 || left == invalid.0,
+        );
+    }
+}
+
+#[test]
+fn a_compact_proof_can_expose_a_second_premise_during_inference() {
+    // f : P → P, cases : (P → P) → ((P → P) → P) → P.
+    // Each let reuses f^n #0 with a different binding. The syntax is
+    // linear, but the number of distinct applications is quadratic.
+    let mut file = fixture_file("compact-premises");
+    for (n, bad) in [(8, false), (384, false), (384, true)] {
+        let mut data = proposition_and_proof();
+        let mut emit = |row: Value| writeln!(data, "{row}").unwrap();
+        for (i, s) in [(3, "f"), (4, "cases"), (5, "proof")] {
+            emit(json!({"in":i,"str":{"pre":0,"str":s}}));
+        }
+        for (id, ty, body) in [(2, 1, 1), (3, 2, 1), (4, 3, 1), (5, 2, 4)] {
+            emit(
+                json!({"ie":id,"forallE":{"name":0,"type":ty,"body":body,"binderInfo":"default"}}),
+            );
+        }
+        for (name, ty, id) in [(3, 2, 6), (4, 5, 7)] {
+            emit(json!({"axiom":{"isUnsafe":false,"levelParams":[],"name":name,"type":ty}}));
+            emit(json!({"ie":id,"const":{"name":name,"us":[]}}));
+        }
+        emit(json!({"ie":8,"const":{"name":2,"us":[]}}));
+        emit(json!({"ie":9,"bvar":0}));
+        for i in 10..10 + n {
+            emit(json!({"ie":i,"app":{"fn":6,"arg":i-1}}));
+        }
+        let mut body = 9;
+        for i in 10 + n..10 + 2 * n {
+            emit(json!({"ie":i,"letE":{"name":0,"type":1,"value":9+n,"body":body,"nondep":false}}));
+            body = i;
+        }
+        // The right lambda returns h p or, incorrectly, h. Its #0 has
+        // a different type from #0 in the interrupted left branch.
+        emit(json!({"ie":body+1,"app":{"fn":9,"arg":8}}));
+        for (i, ty, b) in [
+            (body + 2, 1, body),
+            (body + 3, 2, if bad { 9 } else { body + 1 }),
+        ] {
+            emit(json!({"ie":i,"lam":{"name":0,"type":ty,"body":b,"binderInfo":"default"}}));
+        }
+        emit(json!({"ie":body+4,"app":{"fn":7,"arg":body+2}}));
+        emit(json!({"ie":body+5,"app":{"fn":body+4,"arg":body+3}}));
+        emit(json!({"thm":{"all":[5],"levelParams":[],"name":5,"type":1,"value":body+5}}));
+        check_premises(
+            &mut file,
+            &data,
+            if bad { "reject" } else { "accept" },
+            n > 8,
+            false,
+        );
+    }
+}
+
+fn check_premises(file: &mut File, data: &[u8], expected: &str, split: bool, diamond: bool) {
+    let size = data.len();
+    file.set_len(0).unwrap();
+    file.rewind().unwrap();
+    file.write_all(data).unwrap();
+    let mut first = None;
+    for threads in [1, 4] {
+        file.rewind().unwrap();
+        let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_kefir"));
+        cmd.stdin(file.try_clone().unwrap())
+            .env("IN", "/dev/stdin")
+            .arg(format!("--proof-threads={threads}"));
+        if cfg!(feature = "cache-stats") {
+            cmd.arg("--cache-stats");
+        }
+        let out = cmd.output().unwrap();
+        let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(doc["outcome"], expected, "{doc}");
+        assert_eq!(&out.stdout, first.get_or_insert_with(|| out.stdout.clone()));
+        if cfg!(feature = "cache-stats") {
+            let report: Value = serde_json::from_slice(&out.stderr).unwrap();
+            let forks = &report["caches"]["independent_argument_fork"];
+            if diamond && std::thread::available_parallelism().is_ok_and(|n| n.get() >= 4) {
+                assert_eq!(report["caches"]["independent_shared_premise"]["hits"], 1);
+                assert!(forks["hits"].as_u64().unwrap() + forks["misses"].as_u64().unwrap() >= 2);
+            }
+            let hits = forks["hits"].as_u64().unwrap();
+            let misses = forks["misses"].as_u64().unwrap();
+            let steps = &report["caches"]["independent_argument_steps"];
+            let stolen = steps["hits"].as_u64().unwrap();
+            if threads == 1 {
+                assert_eq!(stolen, 0);
+            }
+            assert_eq!(stolen + steps["misses"].as_u64().unwrap() > 0, split);
+            assert_eq!(hits + misses > 0, split, "{expected} ({size} bytes)");
+            assert_eq!(
+                misses > 0,
+                split && expected == "reject",
+                "{expected} ({size} bytes)"
+            );
+        }
+    }
+}

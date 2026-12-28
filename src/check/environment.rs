@@ -24,11 +24,11 @@ impl CheckednessMint {
 }
 
 mod annotations;
+mod certification;
 mod constant_use;
 mod finite;
 pub(crate) mod kernel;
-pub(crate) use finite::{FiniteRequest, Referent as FiniteReferent};
-pub(crate) mod instantiation;
+
 mod native_natural;
 pub(crate) mod natural;
 mod predicates;
@@ -37,13 +37,14 @@ mod string;
 mod unsafe_candidate;
 use crate::decode::primitive_decode::quotients::Role as QuotientRole;
 mod nullary;
-use nullary::{ConstructorRecord, FamilyRecord, RecursorRecord};
+use nullary::RecursorRecord;
 pub(crate) use nullary::{
     EliminationPermissions, InductivePermissions, NullaryMetadata, NullaryRule,
 };
 
 pub(crate) mod normalization;
 
+mod frozen;
 pub(crate) mod validation;
 
 /// Internal storage kinds are not input declaration kinds or axiom policy.
@@ -105,10 +106,9 @@ impl Formation {
 struct AuxiliaryTemplates {
     expression_end: u32,
     level_end: NonZeroU32,
-    readback: bool,
 }
 #[cfg(target_pointer_width = "64")]
-const _: [(); 12] = [(); size_of::<Option<AuxiliaryTemplates>>()];
+const _: [(); 8] = [(); size_of::<Option<AuxiliaryTemplates>>()];
 #[derive(Clone, Copy)]
 struct Stage {
     phase: Formation,
@@ -116,11 +116,11 @@ struct Stage {
     level_end: u32,
     auxiliary: Option<AuxiliaryTemplates>,
 }
-struct PreparedCommit<'a> {
-    environment: &'a mut Environment,
+struct PreparedCommit<'a, 'source> {
+    environment: &'a mut Environment<'source>,
     natural: natural::Certificate,
 }
-impl PreparedCommit<'_> {
+impl PreparedCommit<'_, '_> {
     /// The caller has completed exact matching, rule checks and scratch cleanup.
     /// A dropped token leaves the stage private; commit performs no fallible work.
     fn with_natural(mut self, natural: natural::Certificate) -> Self {
@@ -138,32 +138,34 @@ impl PreparedCommit<'_> {
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(size_of::<Formation>() == 8);
 #[cfg(target_pointer_width = "64")]
-const _: [(); 28] = [(); size_of::<Option<Stage>>()];
+const _: [(); 24] = [(); size_of::<Option<Stage>>()];
 
 #[derive(Clone, Copy, Default, Eq, PartialEq)]
 struct Span {
     offset: u32,
     len: u32,
 }
+// Only ordinary declarations carry unfolding hints. A checked inductive
+// signature can use the same space to identify its computation data.
 #[derive(Clone, Copy)]
-enum StoredHint {
+enum Payload {
     None,
     Opaque,
     Abbrev,
     Regular(Span),
+    Constructor { family: NameId, index: u32 },
+    Inductive { primary: u32 },
+    Recursor { index: u32 },
 }
 #[derive(Clone, Copy)]
 struct Template {
-    // A definition certifies its checked open application body. A theorem
-    // certifies completed original proposition formation. Readers match kind.
-    checked_original_judgment: bool,
     name: NameId,
     // Interpreted only with kind: original slot, or inert quotient payload.
     type_slot: u32,
     value: Option<ExprId>,
     parameters: Span,
     all: Span,
-    hint: StoredHint,
+    payload: Payload,
     kind: StoredKind,
     safety: Safety,
 }
@@ -174,22 +176,23 @@ const _: () = assert!(size_of::<Template>() == 48);
 /// publication. `publish_validated` is private to this module and its validator child;
 /// no public or crate-wide raw-request installer exists. Storage-only unit tests
 /// bypass validation explicitly; the validator child establishes supported typing.
-/// Committed entries are fully checked. Inductive stages have checked-signature
+/// A serial run installs checked entries. In a parallel file run, ordinary
+/// proof obligations can remain provisional until every worker has verified its
+/// original frontier. A failed obligation discards that run before publication.
+/// Inductive stages have checked-signature
 /// authority; the unsafe-body phase alone also exposes its full candidate.
 /// All retained roots are original decoded syntax.
 /// State owns failure poisoning and retires every capacity, including abandoned
 /// staging suffixes. No staged candidate grants an ordinary installed fact or
 /// a safe-mode premise; signature staging grants no computation.
 #[derive(Default)]
-pub(crate) struct Environment {
-    entries: Vec<Template>,
-    by_name: Vec<u32>, // 0 absent; declaration slot + 1 otherwise
-    names: Vec<NameId>,
-    hints: Vec<u8>,
-    constructors: Vec<ConstructorRecord>,
-    recursors: Vec<RecursorRecord>,
-    families: Vec<FamilyRecord>,
-    rules: Vec<NullaryRule>,
+pub(crate) struct Environment<'source> {
+    entries: crate::syntax::column::Column<'source, Template>,
+    by_name: crate::syntax::column::Column<'source, std::sync::atomic::AtomicU32>, // 0 absent; declaration slot + 1 otherwise
+    names: crate::syntax::column::Column<'source, NameId>,
+    hints: crate::syntax::column::Column<'source, u8>,
+    recursors: crate::syntax::column::Column<'source, RecursorRecord>,
+    rules: crate::syntax::column::Column<'source, NullaryRule>,
     natural: natural::Certificate,
     native_natural: native_natural::Certificate,
     predicates: predicates::Certificate,
@@ -200,46 +203,21 @@ pub(crate) struct Environment {
     committed: u32,
     epoch: u32,
     stage: Option<Stage>,
-    /// Run-lifetime "no rule" memo: one bit per canonical name key,
-    /// covering `by_name`. A set bit means a full-allowance derivation of that
-    /// constant found no rule; it only withholds an optional derivation, and
-    /// no result, equality or failure is concluded from it. Scope: this run's
-    /// environment, all declarations, attempts and modes; bits are never
-    /// cleared, so a stale bit (a retired staged name) costs speed only.
-    no_rule: Vec<std::sync::atomic::AtomicU64>,
 }
-// Nine Vec headers (the last the no-rule memo) and the phase/frontier
-// state retain only original roots.
-// Fixed certificates include the160-byte remaining-Nat certificate, for 744 bytes
-// total. Entry layout remains48bytes; no per-declaration stage/certificate field.
+// Six columns can own the decoder's storage or borrow a worker's
+// prefix.
 #[cfg(target_pointer_width = "64")]
-const _: [(); 864] = [(); size_of::<Environment>()];
+const _: [(); 1128] = [(); size_of::<Environment>()];
 // Preparation-only, same-owner checkpoint minted before begin_stage. It cannot
 // authorize publication or generated-root lookup; it only bounds retirement.
 struct SignatureStageCheckpoint {
-    metadata: [usize; 4],
+    metadata: [usize; 2],
     committed: u32,
     epoch: u32,
 }
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(size_of::<SignatureStageCheckpoint>() == 40);
-impl Environment {
-    /// Whether the memo records no rule for canonical name `canon`.
-    pub(crate) fn no_rule(&self, canon: u32) -> bool {
-        use std::sync::atomic::Ordering::Relaxed;
-        self.no_rule
-            .get(canon as usize / 64)
-            .is_some_and(|w| w.load(Relaxed) >> (canon % 64) & 1 == 1)
-    }
-    /// Record no rule for `canon`; a name outside `by_name` is not recorded.
-    pub(crate) fn set_no_rule(&self, canon: u32) {
-        use std::sync::atomic::Ordering::Relaxed;
-        // One checking thread at a time owns the environment; a load and a
-        // store (not a read-modify-write) suffice.
-        if let Some(w) = self.no_rule.get(canon as usize / 64) {
-            w.store(w.load(Relaxed) | 1 << (canon % 64), Relaxed);
-        }
-    }
+const _: () = assert!(size_of::<SignatureStageCheckpoint>() == 24);
+impl Environment<'_> {
     pub(crate) fn len(&self) -> usize {
         self.committed as usize
     }
@@ -266,12 +244,16 @@ impl Environment {
         b: &mut Budget,
     ) -> Result<Option<ConstantSignature<'_>>, ResourceError> {
         // Counts a requested environment lookup even when subsequent
-        // work/visibility/origin checks fail. Dense-index reads are not events.
+        // work/visibility/origin checks fail. Column-index reads are not events.
         b.observe(Event::EnvironmentLookups, 1);
         b.charge_work(1)?;
         self.check_visibility(before, formation)?;
         let key = names.summary(name, b)?.canonical as usize;
-        let encoded = self.by_name.get(key).copied().unwrap_or(0);
+        let encoded = self
+            .by_name
+            .get(key)
+            .map(|slot| slot.load(std::sync::atomic::Ordering::Relaxed))
+            .unwrap_or(0);
         if encoded == 0 || encoded as usize > before {
             return Ok(None);
         }
@@ -297,11 +279,14 @@ impl Environment {
             value: entry.value,
             all: view(&self.names, entry.all)?,
             safety: entry.safety,
-            hint: match entry.hint {
-                StoredHint::None => None,
-                StoredHint::Opaque => Some(Hint::Opaque),
-                StoredHint::Abbrev => Some(Hint::Abbrev),
-                StoredHint::Regular(span) => Some(Hint::Regular(view(&self.hints, span)?)),
+            hint: match entry.payload {
+                Payload::None
+                | Payload::Constructor { .. }
+                | Payload::Inductive { .. }
+                | Payload::Recursor { .. } => None,
+                Payload::Opaque => Some(Hint::Opaque),
+                Payload::Abbrev => Some(Hint::Abbrev),
+                Payload::Regular(span) => Some(Hint::Regular(view(&self.hints, span)?)),
             },
         }))
     }
@@ -351,7 +336,13 @@ impl Environment {
         b: &mut Budget,
     ) -> Result<(), ResourceError> {
         let key = names.summary(request.name, b)?.canonical as usize;
-        if self.by_name.get(key).copied().unwrap_or(0) != 0 {
+        if self
+            .by_name
+            .get(key)
+            .map(|slot| slot.load(std::sync::atomic::Ordering::Relaxed))
+            .unwrap_or(0)
+            != 0
+        {
             return Err(ResourceError::Invariant);
         }
         let needed = self
@@ -359,9 +350,7 @@ impl Environment {
             .len()
             .checked_add(1)
             .ok_or(ResourceError::Counter)?;
-        let encoded = crate::resource::traced!("environment.slot_limit", needed, {
-            u32::try_from(needed).map_err(|_| ResourceError::Storage)
-        })?;
+        let encoded = u32::try_from(needed).map_err(|_| ResourceError::Storage)?;
         let parameters = span(self.names.len(), request.parameters.len())?;
         let all = span(
             self.names
@@ -391,11 +380,10 @@ impl Environment {
             .and_then(|n| n.checked_add(index_end - self.by_name.len()))
             .ok_or(ResourceError::Counter)?;
         b.charge_work(copied as u64 + 1)?;
-        b.grow_vec(&mut self.entries, needed)?;
-        b.grow_vec(&mut self.by_name, index_end)?;
-        b.grow_vec(&mut self.names, name_end)?;
-        b.grow_vec(&mut self.hints, hint_end)?;
-        b.grow_vec(&mut self.no_rule, index_end.div_ceil(64))?;
+        self.entries.grow(b, needed)?;
+        self.by_name.grow(b, index_end)?;
+        self.names.grow(b, name_end)?;
+        self.hints.grow(b, hint_end)?;
         let type_slot = match (request.kind, request.ty) {
             (StoredKind::Quotient(a), TypeSource::Quotient(b)) if a == b => 0,
             (StoredKind::Signature(_), TypeSource::Auxiliary(slot))
@@ -412,7 +400,6 @@ impl Environment {
             _ => return Err(ResourceError::Invariant),
         };
         let entry = Template {
-            checked_original_judgment: false,
             name: request.name,
             type_slot,
             value: request.value,
@@ -420,21 +407,24 @@ impl Environment {
             all,
             kind: request.kind,
             safety: request.safety,
-            hint: match request.hint {
-                None => StoredHint::None,
-                Some(Hint::Opaque) => StoredHint::Opaque,
-                Some(Hint::Abbrev) => StoredHint::Abbrev,
-                Some(Hint::Regular(_)) => StoredHint::Regular(hint_span),
+            payload: match request.hint {
+                None => Payload::None,
+                Some(Hint::Opaque) => Payload::Opaque,
+                Some(Hint::Abbrev) => Payload::Abbrev,
+                Some(Hint::Regular(_)) => Payload::Regular(hint_span),
             },
         };
-        self.by_name.resize(index_end, 0);
-        self.no_rule
-            .resize_with(index_end.div_ceil(64), Default::default);
-        self.names.extend_from_slice(request.parameters);
-        self.names.extend_from_slice(request.all);
-        self.hints.extend_from_slice(bytes);
-        self.entries.push(entry);
-        self.by_name[key] = encoded;
+        while self.by_name.len() < index_end {
+            self.by_name.push(std::sync::atomic::AtomicU32::new(0));
+        }
+        self.names.owned()?.extend_from_slice(request.parameters);
+        self.names.owned()?.extend_from_slice(request.all);
+        self.hints.owned()?.extend_from_slice(bytes);
+        self.entries.owned()?.push(entry);
+        // Jobs only read slots at or below their captured declaration frontier.
+        // The channel publishes all preceding stores. A new slot filled
+        // during this read cannot name a declaration in that prefix.
+        self.by_name[key].store(encoded, std::sync::atomic::Ordering::Relaxed);
         Ok(())
     }
     fn check_visibility(
@@ -526,7 +516,6 @@ impl Environment {
                 .ok()
                 .and_then(NonZeroU32::new)
                 .ok_or(ResourceError::Invariant)?,
-            readback: false,
         };
         let phase = self.begin_stage(expression_end, level_end, b)?;
         self.stage
@@ -597,12 +586,7 @@ impl Environment {
             return Err(ResourceError::Invariant);
         }
         Ok(SignatureStageCheckpoint {
-            metadata: [
-                self.constructors.len(),
-                self.recursors.len(),
-                self.families.len(),
-                self.rules.len(),
-            ],
+            metadata: [self.recursors.len(), self.rules.len()],
             committed: self.committed,
             epoch: self.epoch,
         })
@@ -632,16 +616,10 @@ impl Environment {
         if self.entries[committed..].iter().any(|entry| {
             !matches!(entry.kind, StoredKind::Signature(_))
                 || entry.value.is_some()
-                || !matches!(entry.hint, StoredHint::None)
+                || !matches!(entry.payload, Payload::None)
         }) || checkpoint.committed != self.committed
             || checkpoint.epoch >= phase.epoch.get()
-            || checkpoint.metadata
-                != [
-                    self.constructors.len(),
-                    self.recursors.len(),
-                    self.families.len(),
-                    self.rules.len(),
-                ]
+            || checkpoint.metadata != [self.recursors.len(), self.rules.len()]
         {
             return Err(ResourceError::Invariant);
         }
@@ -651,31 +629,32 @@ impl Environment {
             .map_or(self.names.len(), |entry| entry.parameters.offset as usize);
         for (offset, entry) in self.entries[committed..].iter().enumerate() {
             let key = names.summary(entry.name, b)?.canonical as usize;
-            let slot = self.by_name.get_mut(key).ok_or(ResourceError::Invariant)?;
-            if *slot as usize != committed + offset + 1 {
+            let slot = self.by_name.get(key).ok_or(ResourceError::Invariant)?;
+            if slot.load(std::sync::atomic::Ordering::Relaxed) as usize != committed + offset + 1 {
                 return Err(ResourceError::Invariant);
             }
-            *slot = 0;
+            slot.store(0, std::sync::atomic::Ordering::Relaxed);
         }
-        self.entries.truncate(committed);
-        self.names.truncate(name_end);
+        self.entries.owned()?.truncate(committed);
+        self.names.owned()?.truncate(name_end);
         self.stage = None;
         Ok(())
     }
 }
 fn span(offset: usize, len: usize) -> Result<Span, ResourceError> {
     let end = offset.checked_add(len).ok_or(ResourceError::Counter)?;
-    crate::resource::traced!("environment.slot_limit", end, {
-        u32::try_from(end).map_err(|_| ResourceError::Storage)
-    })?;
+    u32::try_from(end).map_err(|_| ResourceError::Storage)?;
     Ok(Span {
         offset: offset as u32,
         len: len as u32,
     })
 }
-fn view<T>(store: &[T], span: Span) -> Result<&[T], ResourceError> {
+fn view<'a, T>(
+    store: &'a crate::syntax::column::Column<'_, T>,
+    span: Span,
+) -> Result<&'a [T], ResourceError> {
     store
-        .get(span.offset as usize..span.offset as usize + span.len as usize)
+        .range(span.offset as usize..span.offset as usize + span.len as usize)
         .ok_or(ResourceError::Invariant)
 }
 

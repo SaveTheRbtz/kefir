@@ -1,0 +1,21 @@
+{
+  "context": "i5-10210U/8lp/rust-native-fat-lto-synthetic-pgo-mimalloc/278-direct/duo2-discoverval",
+  "target": "verified",
+  "yardstick": "pgo-init-std-2pmu-v1",
+  "scores": [
+    {
+      "state": "53a8a15c5d00386934f804238aea52005e27ad29e4be12511ec8ea90e047052b",
+      "image": "560c30eb85f611142e3aa93d15e0d3a9a1b12c9c795f437d6162a0b5a70cbea8",
+      "correct": true,
+      "seconds": 20.4111519070575,
+      "score": 22.6318992159793
+    },
+    {
+      "state": "061567b689ed0bdea8e23661837c197c3aedc0eb072087e6b5d95c53f7042308",
+      "image": "1474d0c6e1a75bf60580a3f2da63d15e55be06ef000ab863b095c0527dfbdafb",
+      "correct": true,
+      "seconds": 20.352137594949454,
+      "score": 22.602438709967636
+    }
+  ]
+}

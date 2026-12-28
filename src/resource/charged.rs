@@ -51,5 +51,6 @@ charged! {
     [u32; 5] => 20,
     (u32, u32) => 8,
     (u32, u32, u32) => 12,
+    std::sync::atomic::AtomicU32 => 4,
     std::sync::atomic::AtomicU64 => 8,
 }

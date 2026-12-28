@@ -1,0 +1,20 @@
+{
+  "binary_sha256": {
+    "L": "a8e76e4efcf1a47c7c4d99b4dba1554aeca8736f6d17daf2b42ca15f8f3f898d",
+    "M": "e10fe60c418666b1d4159a97b5e320afd1daa7f89cce492e534c986e7a78c84d",
+    "N": "58a9e2649534cbef59aa82e79cd582b25df3e77b1c6b1758639906eccc18b0ba"
+  },
+  "source_inventory_sha256": {
+    "L": "0fbc124f44754595e8e898fa7aad139b6e31d146bb0e7b846542cb9703c54d86",
+    "M": "8bb9685500a102237954ef93eb8ff50fe958539353a1832c4454425d97aaeffb",
+    "N": "244b9b43c9254405fa810974574714de38675808d97ea4e7f40acd23e32cc49f"
+  },
+  "csv_sha256": {
+    "local-slots.csv": "7ff4a78aad51459742da1c41da149434e7dbfe0def1341c8a7468396e6e17aa8",
+    "payload-counters.csv": "93e8aac2d9af3b4d10fe8f3a721c7e5fdb03de855893356b1286085b37933160",
+    "payload-arena.csv": "5b48effb6122e31c461ebfbe0e87d7c21f602fd91f19928a136016b227524e6b",
+    "payload-charges.csv": "b4dabfeb49e4de1fdfb70af42f8b54f7ba84d776fbe4af90eba6917a14ff34b5",
+    "sequence-stamps.csv": "f6b37ad7aa6e952e12e1f92496d16ebdb9ac15459ffc017fd69574dcae2fca6c",
+    "sequence-retention.csv": "82e1af99c1867f908d3e675810d14444cd6c436bc4402e1d45c167432c0e5d9d"
+  }
+}

@@ -1,0 +1,3 @@
+case,kind,threads,work,managed,runs,words,apps,projs,binders,repeat_app,repeat_proj,repeat_binder,repeat_words,across_domain,hits,multi
+std,definition,8,1666234403,1857381056,1512353,17588368,2286309,461325,1264652,63759,0,5095,232896,0,61880,6634
+std,signature,8,1666234403,1857381056,2077011,23100474,3556990,72,758556,136441,0,3218,471759,135942,122839,14760

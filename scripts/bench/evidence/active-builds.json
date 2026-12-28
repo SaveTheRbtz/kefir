@@ -1,0 +1,24 @@
+{
+  "binary_sha256": {
+    "A": "3326a9ed55567341d11185c5ddc76d3988e26a7ed4ee110dd85a68147b68a4ea",
+    "J": "f7f66deb74ff54f2d6d2b0ed83af749c8e22e26a9e79fa9ed57737383038ffae",
+    "K": "32ff78f0a94d3e475bcacf6439c7dcb3319b8459a270e117bf72af2257808cd1"
+  },
+  "source_inventory_sha256": "2642264173b23b41fb419de93151a5c4c19041578fbba3e78e4b292d8d3c1a19",
+  "generator_sha256": "9221b282a7c91d54357f16ab546b3c8b5774c8033c381c87c6dfd1e100ed9b6a",
+  "active_wasm_sha256": "9517f3e798d94092ef72396b8c383061c6e70f0bdee0d8c8820adb44b5f8b1d6",
+  "forced_collection_sha256": "c0b78824020097c9e255eb8d89c8487e722d35ec962fe7874522ae1629d6fa5d",
+  "differential_cases": 354,
+  "csv_sha256": {
+    "active-arena.csv": "a254e429bc854c943a28bc7016c43a0e75e6230bc954aa396ad84e0b8c0a1f45",
+    "active-controls.csv": "d0661219a8da459f8050991988fbe7e7a42e37337ae0ee5d5f3ab9a02e94560b",
+    "active-cumulative.csv": "a7fc394fe6fd14a5293bb80c82d093d79656d0955f9984b9840b46d7c4b5d32d",
+    "stack-frequency.csv": "6e32a14297e7758f36d90def91c7e2d2e00da7b0ec18ba816851b6d719ff551b",
+    "stack-zen.csv": "dc343c94412a25d86eeac645fbef89c2c09209ec7b974334498f394fd91a0b4f",
+    "active-zen.csv": "5d1e27a3a2524459493ba7468b226c8a34c3db8603a92bc462dbd2a6e52ee1f4",
+    "ns-active.csv": "7ba3b572a077301b009f0b565750bbb9a509715653fb5b4f9691a47123c28863",
+    "ns-active-timeline.csv": "556084f1a9c55b1cf5c266176fe1b837bb739ce315b1b5420e6e004413e64469",
+    "ns-collection.csv": "d544e69d11f1269c92cd158e6b0f5d590fd2825e3a103e980c06d406a8c9d01d",
+    "ns-collection-timeline.csv": "c83644696d822a01b636a331d84fbe7fe17f09d11dc1f3eb79baa7c470318925"
+  }
+}

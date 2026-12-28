@@ -44,7 +44,12 @@ const _: () = assert!(size_of::<Request<'_>>() == 32);
 impl Decoder {
     /// Only imported ordinals enter here. Generated names have no serialized ID.
     pub(super) fn imported_name_slot(&self, ordinal: u32) -> Result<u32, ResourceError> {
-        let [start, len] = self.name_gap;
+        Self::name_slot(self.name_gap, ordinal)
+    }
+
+    // The dense reader borrows the expression store exclusively.
+    // Only the gap, fixed for the duration of a run, affects this map.
+    pub(super) fn name_slot([start, len]: [u32; 2], ordinal: u32) -> Result<u32, ResourceError> {
         if ordinal < start {
             Ok(ordinal)
         } else {

@@ -1,0 +1,130 @@
+pub(crate) fn available() -> usize {
+    #[cfg(windows)]
+    if let Some(cpus) = windows_process_cpus() {
+        return cpus;
+    }
+    std::thread::available_parallelism().map_or(1, |count| count.get())
+}
+
+#[cfg(windows)]
+fn windows_process_cpus() -> Option<usize> {
+    use windows_sys::Win32::System::Threading::{
+        GetActiveProcessorCount, GetActiveProcessorGroupCount, GetCurrentProcess,
+        GetProcessAffinityMask, GetProcessGroupAffinity,
+    };
+
+    // SAFETY: Both calls take no arguments. The process pseudo-handle stays
+    // valid throughout this query and needs no CloseHandle.
+    let (process, group_count) = unsafe { (GetCurrentProcess(), GetActiveProcessorGroupCount()) };
+    let single_group = || {
+        let mut process_mask = 0;
+        let mut system_mask = 0;
+        // SAFETY: Both outputs point to initialized, writable pointer-sized words.
+        let ok = unsafe { GetProcessAffinityMask(process, &mut process_mask, &mut system_mask) };
+        (ok != 0 && process_mask != 0).then(|| process_mask.count_ones() as usize)
+    };
+    if group_count <= 1 {
+        return single_group();
+    }
+
+    // A process mask covers one group. On a multi-group system first ask
+    // which groups the process belongs to, then count only those groups.
+    let mut groups = Vec::new();
+    groups.try_reserve_exact(usize::from(group_count)).ok()?;
+    groups.resize(usize::from(group_count), 0);
+    let mut used = group_count;
+    // SAFETY: groups has room for the number of u16 entries supplied in used.
+    if unsafe { GetProcessGroupAffinity(process, &mut used, groups.as_mut_ptr()) } == 0 {
+        return None;
+    }
+    if used == 1 {
+        return single_group();
+    }
+    let cpus = groups
+        .get(..usize::from(used))?
+        .iter()
+        .try_fold(0usize, |total, &group| {
+            // SAFETY: group is an identifier returned for this process by Windows.
+            let active = unsafe { GetActiveProcessorCount(group) };
+            (active != 0).then_some(())?;
+            total.checked_add(active as usize)
+        })?;
+    (cpus != 0).then_some(cpus)
+}
+
+// The pool schedules runnable work, never semantic reservations. In particular
+// limiting execution threads must not repartition already assigned judgments.
+use rayon_core::{Scope, ThreadPool, ThreadPoolBuilder};
+use std::cell::Cell;
+use std::sync::OnceLock;
+
+fn build(n: usize) -> Option<ThreadPool> {
+    ThreadPoolBuilder::new()
+        .num_threads(n)
+        .start_handler(|_| WORKER.set(true))
+        .stack_size(crate::check::environment::kernel::CHECK_STACK)
+        .build()
+        .ok()
+}
+
+pub(super) fn pool() -> Option<&'static ThreadPool> {
+    static POOL: OnceLock<Option<ThreadPool>> = OnceLock::new();
+    POOL.get_or_init(|| build(available())).as_ref()
+}
+
+thread_local! {
+    static WORKER: Cell<bool> = const { Cell::new(false) };
+}
+
+// Only pool workers have the checker's stack and can offer a premise
+// to a thief. Inline execution must never enter a caller-owned Rayon pool.
+pub(crate) fn join<A: Send, B: Send>(
+    a: impl FnOnce() -> A + Send,
+    b: impl FnOnce() -> B + Send,
+) -> (A, B) {
+    if WORKER.get() {
+        #[cfg(feature = "cache-stats")]
+        let b = move || crate::cache_stats::scheduler::task(b);
+        rayon_core::join(a, b)
+    } else {
+        (a(), b())
+    }
+}
+
+pub(crate) fn scope<R>(threads: usize, f: impl FnOnce(Option<&Scope<'_>>) -> R) -> R {
+    if threads <= 1 {
+        return f(None);
+    }
+    let limited;
+    let team = if threads < available() {
+        limited = build(threads - 1);
+        limited.as_ref()
+    } else {
+        pool()
+    };
+    match team {
+        Some(p) => p.in_place_scope(|s| f(Some(s))),
+        None => f(None),
+    }
+}
+
+#[cfg(all(
+    any(feature = "introspection", feature = "cache-stats"),
+    target_os = "linux",
+    target_pointer_width = "64"
+))]
+pub(crate) fn clock_ns(clock: i32) -> Option<u64> {
+    unsafe extern "C" {
+        fn clock_gettime(clock: i32, ts: *mut [i64; 2]) -> i32;
+    }
+    let mut ts = [0; 2];
+    // SAFETY: Linux LP64 timespec has two signed longs. The call
+    // initializes this local object and retains no pointer.
+    if unsafe { clock_gettime(clock, &mut ts) } != 0 {
+        return None;
+    }
+    u64::try_from(ts[0])
+        .ok()?
+        .checked_mul(1_000_000_000)?
+        .checked_add(u64::try_from(ts[1]).ok()?)
+}

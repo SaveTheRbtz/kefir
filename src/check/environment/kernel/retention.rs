@@ -3,180 +3,16 @@
 //! No TLS, borrowed metadata, ambient parameter slice or private staging escapes.
 use super::*;
 
-struct Owned {
-    constant_slots: Vec<ConstantSlot>,
-    constant_epoch: u32,
-    // This hint only schedules a fresh isolated retry after ordinary checking
-    // fails. Restored positive caches may bypass the lookup that first set it.
-    wants_quot: bool,
-    const_by_canon: Map<u32, u32>,
-    vals: Vec<Val>,
-    meta: Vec<Meta>,
-    type_cache: TypePages,
-    cells: Vec<Cell>,
-    envs: Vec<EnvNode>,
-    locals: Vec<u32>,
-    linsts: Vec<LInst>,
-    linst_levels: Vec<LevelId>,
-    linst_index: Map<u64, u32>,
-    nats: Vec<NatLit>,
-    let_marks: Vec<u64>,
-    memo: Exact,
-    clo_index: Lossy<(u32, u32, u32, u32, u32, u32), u32>,
-    env_index: NodeIndex,
-    env_lossy: Lossy<EnvKey, u32>,
-    infer_cache: Map<(u32, u32, u32), (u32, bool)>,
-    const_type: Map<(u32, u32), u32>,
-    const_body: Map<(u32, u32), u32>,
-    absent: Map<u32, u64>,
-    arg_proof_status: Map<(u32, u32), bool>,
-    rule_rhs: Map<(u32, u32, u32), u32>,
-    level_subst: Map<(u32, u32), LevelId>,
-    canon_of: Map<u32, LevelId>,
-    level_index: Map<(u8, u32, u32), LevelId>,
-    succ_of: Map<u32, LevelId>,
-    eq_ok: Lossy<(u32, u32), ()>,
-    val_index: Lossy<(u32, u32, u32, u32, u32), u32>,
-    cell_index: Lossy<(u32, u32, u32), u32>,
-    local_index: Map<(u32, u32), u32>,
-    str_expansion: Map<u32, u32>,
-    scratch: Vec<Scratch>,
-    source_support: Map<u32, u64>,
-    read_environments: Map<(u64, [u32; 16]), u32>,
-    wide_read_environments: Map<read_wide::RepresentativeKey, u32>,
-    read_plans: Map<u32, Option<[u64; 4]>>,
-    large_read_nodes: Map<(u32, u32, u32), u32>,
-    large_read_types: Map<read_large::LargeReadKey, u32>,
-    alpha_types: Map<AlphaKey, (u32, [u32; 8])>,
-    rename_ids: Map<(u32, [u32; 8], [u32; 8]), u32>,
-    renamed_values: Map<(u32, u32), u32>,
-    renamed_spines: Map<(u32, u32), u32>,
-    renamed_envs: Map<(u32, u64, u32), u32>,
-    nat_type: u32,
-    nat_ctors: Option<(u32, u32, u32)>,
-    derived: derived::Kept,
-}
-impl Owned {
-    fn take(k: &mut Kernel<'_, '_>) -> Self {
-        Self {
-            constant_slots: std::mem::take(&mut k.constant_slots),
-            constant_epoch: k.constant_epoch,
-            wants_quot: k.wants_quot,
-            const_by_canon: std::mem::take(&mut k.const_by_canon),
-            vals: std::mem::take(&mut k.vals),
-            meta: std::mem::take(&mut k.meta),
-            type_cache: std::mem::take(&mut k.type_cache),
-            cells: std::mem::take(&mut k.cells),
-            envs: std::mem::take(&mut k.envs),
-            locals: std::mem::take(&mut k.locals),
-            linsts: std::mem::take(&mut k.linsts),
-            linst_levels: std::mem::take(&mut k.linst_levels),
-            linst_index: std::mem::take(&mut k.linst_index),
-            nats: std::mem::take(&mut k.nats),
-            let_marks: std::mem::take(&mut k.let_marks),
-            memo: std::mem::take(&mut k.memo),
-            clo_index: std::mem::take(&mut k.clo_index),
-            env_index: std::mem::take(&mut k.env_index),
-            env_lossy: std::mem::take(&mut k.env_lossy),
-            infer_cache: std::mem::take(&mut k.infer_cache),
-            const_type: std::mem::take(&mut k.const_type),
-            const_body: std::mem::take(&mut k.const_body),
-            absent: std::mem::take(&mut k.absent),
-            arg_proof_status: std::mem::take(&mut k.arg_proof_status),
-            rule_rhs: std::mem::take(&mut k.rule_rhs),
-            level_subst: std::mem::take(&mut k.level_subst),
-            canon_of: std::mem::take(&mut k.canon_of),
-            level_index: std::mem::take(&mut k.level_index),
-            succ_of: std::mem::take(&mut k.succ_of),
-            eq_ok: std::mem::take(&mut k.eq_ok),
-            val_index: std::mem::take(&mut k.val_index),
-            cell_index: std::mem::take(&mut k.cell_index),
-            local_index: std::mem::take(&mut k.local_index),
-            str_expansion: std::mem::take(&mut k.str_expansion),
-            scratch: std::mem::take(&mut k.scratch),
-            source_support: std::mem::take(&mut k.source_support),
-            read_environments: std::mem::take(&mut k.read_environments),
-            wide_read_environments: std::mem::take(&mut k.wide_read_environments),
-            read_plans: std::mem::take(&mut k.read_plans),
-            large_read_nodes: std::mem::take(&mut k.large_read_nodes),
-            large_read_types: std::mem::take(&mut k.large_read_types),
-            alpha_types: std::mem::take(&mut k.alpha_types),
-            rename_ids: std::mem::take(&mut k.rename_ids),
-            renamed_values: std::mem::take(&mut k.renamed_values),
-            renamed_spines: std::mem::take(&mut k.renamed_spines),
-            renamed_envs: std::mem::take(&mut k.renamed_envs),
-            nat_type: k.nat_type,
-            nat_ctors: k.nat_ctors,
-            derived: k.derived.take_kept(),
-        }
-    }
-    fn install(self, k: &mut Kernel<'_, '_>) {
-        k.constant_slots = self.constant_slots;
-        // start checks overflow before ownership transfer; old view stamps are stale.
-        k.constant_epoch = self.constant_epoch + 1;
-        k.wants_quot |= self.wants_quot;
-        k.const_by_canon = self.const_by_canon;
-        k.vals = self.vals;
-        k.meta = self.meta;
-        k.type_cache = self.type_cache;
-        k.cells = self.cells;
-        k.envs = self.envs;
-        k.locals = self.locals;
-        k.linsts = self.linsts;
-        k.linst_levels = self.linst_levels;
-        k.linst_index = self.linst_index;
-        k.nats = self.nats;
-        k.let_marks = self.let_marks;
-        k.memo = self.memo;
-        k.clo_index = self.clo_index;
-        k.env_index = self.env_index;
-        k.env_lossy = self.env_lossy;
-        k.infer_cache = self.infer_cache;
-        k.const_type = self.const_type;
-        k.const_body = self.const_body;
-        k.absent = self.absent;
-        k.arg_proof_status = self.arg_proof_status;
-        k.rule_rhs = self.rule_rhs;
-        k.level_subst = self.level_subst;
-        k.canon_of = self.canon_of;
-        k.level_index = self.level_index;
-        k.succ_of = self.succ_of;
-        k.eq_ok = self.eq_ok;
-        k.val_index = self.val_index;
-        k.cell_index = self.cell_index;
-        k.local_index = self.local_index;
-        k.str_expansion = self.str_expansion;
-        k.scratch = self.scratch;
-        k.source_support = self.source_support;
-        k.read_environments = self.read_environments;
-        k.wide_read_environments = self.wide_read_environments;
-        k.read_plans = self.read_plans;
-        k.large_read_nodes = self.large_read_nodes;
-        k.large_read_types = self.large_read_types;
-        k.alpha_types = self.alpha_types;
-        k.rename_ids = self.rename_ids;
-        k.renamed_values = self.renamed_values;
-        k.renamed_spines = self.renamed_spines;
-        k.renamed_envs = self.renamed_envs;
-        k.nat_type = self.nat_type;
-        k.nat_ctors = self.nat_ctors;
-        k.derived.install_kept(self.derived);
-    }
-}
-
 struct Snapshot {
-    state: Owned,
+    raw_imax_rebuild: bool,
+    graph: GraphState,
     levels: Vec<crate::syntax::levels::Level>,
-    base: usize,
+    source_level_end: usize,
+    source_expression_end: usize,
     before: usize,
     // Payload only. The persistent one-slot allocation belongs to Retention.
     reserved: u64,
 }
-
-const QUOTA: u64 = 20 << 20;
-
-// Constant-size reachability evidence in test binaries only; no production
-// state, event, charge or per-declaration telemetry is added.
 
 /// At most one exclusive attempt can borrow this State-owned container.
 /// Construction invariant: slot capacity/length are at most one; a populated
@@ -184,18 +20,11 @@ const QUOTA: u64 = 20 << 20;
 /// The header stays charged while empty; payload charges move with its graph.
 #[derive(Default)]
 pub(in crate::check::environment) struct Retention {
-    graph: GraphRetention,
-    source: SourceJudgments,
-}
-
-#[derive(Default)]
-pub(super) struct GraphRetention {
     slot: Vec<Snapshot>,
     published: bool,
-    checked_judgment: bool,
 }
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(size_of::<Retention>() == 176);
+const _: () = assert!(size_of::<Retention>() == 32);
 
 /// Evaluate every cleanup first. An internal failure dominates a resource
 /// decline, matching the existing attempt/session cleanup selection.
@@ -216,113 +45,35 @@ pub(in crate::check::environment) fn select_cleanup<const N: usize>(
 
 fn retire_snapshot(snapshot: Snapshot, budget: &mut Budget) -> Result<(), ResourceError> {
     let bytes = snapshot.reserved;
-    // All other retained elements have constant-time destruction. Big literal
-    // digit buffers need one deallocation per literal, charged once by count.
-    let work = budget.charge_work(snapshot.state.nats.len() as u64 + 1);
+    // Each literal has constant-time destruction, including the boxed
+    // magnitude and digit buffer of a computed natural. Charge per literal.
+    let work = budget.charge_work(snapshot.graph.nats.len() as u64 + 1);
     drop(snapshot);
     let release = budget.release(bytes);
     select_cleanup([work, release])
 }
 
-fn release(k: &mut Kernel<'_, '_>, bytes: u64) -> R<()> {
-    let remaining = k
-        .reserved
-        .checked_sub(bytes)
-        .ok_or(ResourceError::Invariant)?;
-    k.b.release(bytes)?;
-    k.reserved = remaining;
-    Ok(())
-}
-fn drop_vec<T: crate::resource::charged::Charged>(k: &mut Kernel<'_, '_>, values: Vec<T>) -> R<()> {
-    let bytes = if values.is_empty() {
-        0
-    } else {
-        logical(values.len()) * crate::resource::charged::bytes::<T>()
-    };
-    drop(values);
-    release(k, bytes as u64)
-}
-pub(super) fn drop_map<K, V>(k: &mut Kernel<'_, '_>, values: Map<K, V>) -> R<()>
-where
-    (K, V): crate::resource::charged::Charged,
-{
-    let bytes = if values.is_empty() {
-        0
-    } else {
-        map_bytes::<K, V>(logical(values.len()))
-    };
-    drop(values);
-    release(k, bytes as u64)
-}
-fn index_charge<K: LossyKey, V: Copy>(index: &Lossy<K, V>) -> usize
-where
-    Option<(NonZeroU32, K, V)>: crate::resource::charged::Charged,
-{
-    index.size * Lossy::<K, V>::SLOT
-}
-
-fn drop_lossy<K: LossyKey, V: Copy>(k: &mut Kernel<'_, '_>, values: Lossy<K, V>) -> R<()>
-where
-    Option<(NonZeroU32, K, V)>: crate::resource::charged::Charged,
-{
-    let bytes = index_charge(&values);
-    drop(values);
-    release(k, bytes as u64)
-}
-
 impl Retention {
-    pub(super) fn stores_for_attempt(&mut self) -> (&mut GraphRetention, &mut SourceJudgments) {
-        (&mut self.graph, &mut self.source)
+    #[cfg(test)]
+    pub(super) fn has_published_graph(&self) -> bool {
+        self.published
     }
 
-    pub(super) fn record_checked_judgment(&mut self, checked: bool) {
-        self.graph.checked_judgment = checked;
-    }
-
-    pub(in crate::check::environment) fn take_checked_judgment(&mut self) -> bool {
-        std::mem::take(&mut self.graph.checked_judgment)
-    }
-
-    pub(super) fn abandon_source_judgments(&mut self) {
-        self.graph.checked_judgment = false;
-        self.source.abandon();
-    }
-
-    pub(super) fn eligible(
-        k: &Kernel<'_, '_>,
-        request: &Request<'_>,
-        quotient_retry: bool,
-    ) -> bool {
-        !quotient_retry
+    pub(super) fn eligible(k: &Kernel<'_, '_, '_>, request: &Request<'_>) -> bool {
+        k.quot_types.is_none()
             && k.formation.is_none()
             && k.checked_context.is_none()
             && k.mode == Mode::Safe
             && request.safety == Safety::Safe
             && matches!(request.kind, Kind::Definition | Kind::Theorem)
-            && k.levels.len() == k.level_end
     }
 
     /// Called only after session cleanup, publication and checked-count update.
     /// No allocation, charge or other fallible operation follows installation.
     pub(in crate::check::environment) fn publish(&mut self) {
-        self.source.publish();
-        self.graph.published = !self.graph.slot.is_empty();
+        self.published = !self.slot.is_empty();
     }
 
-    /// Idempotent terminal retirement, including early justified rejection.
-    /// Drop every owner before selecting errors; a resource failure proves no
-    /// negative and can never leave enough state to resume checking.
-    pub(in crate::check::environment) fn retire(
-        &mut self,
-        budget: &mut Budget,
-    ) -> Result<(), ResourceError> {
-        let graph = self.graph.retire(budget);
-        let judgments = self.source.retire(budget);
-        select_cleanup([graph, judgments])
-    }
-}
-
-impl GraphRetention {
     fn allocate_header(&mut self, budget: &mut Budget) -> Result<(), ResourceError> {
         if self.slot.capacity() == 1 {
             return Ok(());
@@ -348,7 +99,7 @@ impl GraphRetention {
         Ok(())
     }
 
-    pub(super) fn restore(&mut self, k: &mut Kernel<'_, '_>) -> R<bool> {
+    pub(super) fn restore(&mut self, k: &mut Kernel<'_, '_, '_>) -> R<bool> {
         if k.reserved != 0
             || self.slot.len() > 1
             || self.slot.capacity() > 1
@@ -358,136 +109,94 @@ impl GraphRetention {
         }
         self.published = false; // clear before any fallible work or ownership move
         let Some(snapshot) = self.slot.pop() else {
+            cache_event!(Graph, lookup(false));
             return Ok(false);
         };
-        if snapshot.base != k.level_end
+        if snapshot.source_expression_end > k.expression_end
+            || snapshot.source_level_end > k.level_end
+            || snapshot.raw_imax_rebuild != k.levels.has_raw_imax_rebuild()
             || snapshot.before > k.before
-            || snapshot.state.constant_epoch == u32::MAX
+            || snapshot.graph.constant_epoch == u32::MAX
         {
+            cache_event!(Graph, lookup(false));
+            cache_event!(Graph, evict());
             retire_snapshot(snapshot, k.b)?;
             return Ok(false);
         }
         let Snapshot {
-            state,
+            mut graph,
             levels,
-            base,
-            before: _,
             reserved,
+            ..
         } = snapshot;
-        k.reserved = reserved;
-        // Same State means the same syntax/name origin. Root universe scope was
-        // checked by validation before entry. Exact explicit levels and typed
-        // bindings, not ambient parameter-list positions, key retained facts.
-        k.steps_by(levels.len() as u64)?;
-        k.levels.restore_retained_nodes(base, &levels, k.b)?;
-        drop_vec(k, levels)?;
-        state.install(k);
-        // Taking the graph ends its old attempt. Replayed generated levels
-        // remain values only; subst_end stays the original source frontier.
+        // The graph owns its generated level handles independently of the
+        // decoder. Transfer its charged allocation without copying any rows.
+        k.reserved = reserved
+            .checked_sub(crate::syntax::levels::Level::allocation_bytes(
+                levels.capacity(),
+            ))
+            .ok_or(ResourceError::Invariant)?;
+        k.levels.restore_graph(levels)?;
+        // The epoch was checked above. A reused constant must be
+        // validated in the new declaration's visibility frontier.
+        graph.constant_epoch += 1;
+        k.graph = graph;
+        cache_event!(Graph, lookup(true));
+        // The substitution frontier remains the original source frontier.
+        // Restoring generated rows grants no additional input scope.
         Ok(true)
     }
 
-    pub(super) fn capture(&mut self, k: &mut Kernel<'_, '_>) -> R<()> {
-        if !k.natural_store.is_empty()
-            || k.markers != 0
-            || !k.binders.is_empty()
-            || !k.free_values.is_empty()
-            || k.quot_types.is_some()
-        {
+    pub(super) fn capture(&mut self, k: &mut Kernel<'_, '_, '_>) -> R<()> {
+        if !k.natural_store.is_empty() || k.quot_types.is_some() || k.checked_context.is_some() {
             return Ok(());
         }
         if !self.slot.is_empty() || self.published {
             return Err(ResourceError::Invariant.into());
         }
-        let base = k.level_end;
-        let count = k
-            .levels
-            .len()
-            .checked_sub(base)
-            .ok_or(ResourceError::Invariant)?;
-        let level_bytes = if count == 0 {
-            0
-        } else {
-            logical(count) * crate::resource::charged::bytes::<crate::syntax::levels::Level>()
-        };
-        // Borrowed metadata and speculative/failed-route receipts never escape.
-        let views = std::mem::take(&mut k.consts);
-        drop_vec(k, views)?;
-        let failures = std::mem::take(&mut k.args_fail);
-        drop_map(k, failures)?;
-        let comparisons = std::mem::take(&mut k.level_eq);
-        drop_map(k, comparisons)?;
-        let syntax = std::mem::take(&mut k.syn_ok);
-        drop_lossy(k, syntax)?;
-        let markers = std::mem::take(&mut k.marker_vals);
-        drop_map(k, markers)?;
-        // Only positive rule trees travel with the graph.
-        k.keep_trees()?;
-        // Count the persistent header exactly once, even before its allocation.
+
+        let level_bytes = k.levels.graph_bytes();
+        // Count each live allocation once. Future growth must be admitted
+        // against the budget when it happens, even in a restored graph.
         let footprint = k
             .reserved
-            .saturating_add(level_bytes as u64)
+            .saturating_add(level_bytes)
             .saturating_add(crate::resource::charged::bytes::<Snapshot>() as u64);
-        if footprint > QUOTA {
-            let need = footprint - QUOTA;
-            // Construction indexes point into the owned graph. No graph edge
-            // points back into an index, and a miss grants no typing judgment.
-            let sizes = [
-                index_charge(&k.val_index),
-                index_charge(&k.cell_index),
-                index_charge(&k.clo_index),
-                index_charge(&k.env_lossy),
-            ];
-            let single = sizes
-                .iter()
-                .enumerate()
-                .filter(|(_, size)| **size as u64 >= need)
-                .min_by_key(|(_, size)| **size)
-                .map(|(index, _)| index);
-            macro_rules! discard {
-                ($field:ident) => {{
-                    let old = std::mem::take(&mut k.$field);
-                    drop_lossy(k, old)?;
-                }};
-            }
-            match single {
-                Some(0) => discard!(val_index),
-                Some(1) => discard!(cell_index),
-                Some(2) => discard!(clo_index),
-                Some(3) => discard!(env_lossy),
-                Some(_) => return Err(ResourceError::Invariant.into()),
-                None if sizes.iter().map(|&size| size as u64).sum::<u64>() >= need => {
-                    discard!(val_index);
-                    discard!(cell_index);
-                    discard!(clo_index);
-                    discard!(env_lossy);
-                }
-                None => return Ok(()),
-            }
+        // Keep room for another working set of this size. A graph that
+        // cannot grow alongside its replacement should be retired now.
+        if footprint > crate::resource::profile::CACHE_BYTES_PER_SESSION
+            || !k.b.has_storage_headroom(footprint)
+        {
+            cache_event!(Graph, capacity_rejection());
+            return Ok(());
         }
         self.allocate_header(k.b)?;
-        k.steps_by(count as u64)?;
-        let mut levels = Vec::new();
-        if count != 0 {
-            room(k.b, &mut k.reserved, &mut levels, count)?;
-            levels.extend_from_slice(k.levels.retained_nodes_since(base)?);
-        }
+        k.reserved = k
+            .reserved
+            .checked_add(level_bytes)
+            .ok_or(ResourceError::Counter)?;
+        let levels = k.levels.take_graph()?;
         // No semantic operation may use k after this take; only attempt cleanup
         // follows. Every retained reference is original or inside this graph.
-        let state = Owned::take(k);
+        let graph = std::mem::take(&mut k.graph);
         let reserved = std::mem::replace(&mut k.reserved, 0);
+        cache_event!(Graph, admit(1, 1, reserved));
         self.slot.push(Snapshot {
-            state,
+            raw_imax_rebuild: k.levels.has_raw_imax_rebuild(),
+            graph,
             levels,
-            base,
+            source_level_end: k.level_end,
+            source_expression_end: k.expression_end,
             before: k.before,
             reserved,
         });
         Ok(())
     }
 
-    fn retire(&mut self, budget: &mut Budget) -> Result<(), ResourceError> {
-        self.checked_judgment = false;
+    pub(in crate::check::environment) fn retire(
+        &mut self,
+        budget: &mut Budget,
+    ) -> Result<(), ResourceError> {
         self.published = false;
         let mut slot = std::mem::take(&mut self.slot);
         let header = (slot.capacity() * crate::resource::charged::bytes::<Snapshot>()) as u64;
@@ -516,5 +225,67 @@ impl GraphRetention {
 
 // Charged sizes (64-bit layout) of this module's stored types.
 crate::resource::charged::charged! {
-    Snapshot => 1880,
+    Snapshot => 432 + crate::resource::charged::bytes::<dag::Stored>(),
+}
+
+#[test]
+fn level_comparisons_expire_with_the_generated_rows() {
+    let mut b = Budget::new();
+    let names = Names::new(&mut b).unwrap();
+    let mut levels = Levels::new(&mut b).unwrap();
+    let zero = LevelId::ZERO;
+    let one = levels
+        .append(LevelKind::Succ(zero), &names, &mut b)
+        .unwrap();
+    let exprs = Expressions::default();
+    let env = Environment::default();
+    let scope = Scope {
+        formation: None,
+        parameters: &[],
+        before: env.len(),
+        mode: Mode::Safe,
+        expression_end: exprs.len(),
+        level_end: levels.len(),
+    };
+    let mut lane = Lane::default();
+    let mut keep = Retention::default();
+
+    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+    k.levels.start_graph().unwrap();
+    k.init().unwrap();
+    let generated = k
+        .levels
+        .append(LevelKind::Max(one, zero), k.names, k.b)
+        .unwrap();
+    assert!(k.level_eq(generated, one).unwrap());
+    assert!(!k.level_eq(generated, zero).unwrap());
+    keep.capture(&mut k).unwrap();
+    drop(k);
+    levels.end_graph(&mut b).unwrap();
+    keep.publish();
+
+    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+    k.levels.start_graph().unwrap();
+    assert!(keep.restore(&mut k).unwrap());
+    assert_eq!(k.graph.level_eq.len(), 2);
+    assert!(k.level_eq(one, generated).unwrap());
+    assert!(!k.level_eq(zero, generated).unwrap());
+    keep.capture(&mut k).unwrap();
+    drop(k);
+    levels.end_graph(&mut b).unwrap();
+    keep.publish();
+    keep.retire(&mut b).unwrap();
+
+    // The next graph owns the same numerical slot, now denoting zero.
+    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+    k.levels.start_graph().unwrap();
+    assert!(!keep.restore(&mut k).unwrap());
+    k.init().unwrap();
+    let other = k
+        .levels
+        .append(LevelKind::Max(zero, zero), k.names, k.b)
+        .unwrap();
+    assert_eq!(generated, other);
+    assert!(!k.level_eq(one, other).unwrap());
+    assert!(k.level_eq(zero, other).unwrap());
 }

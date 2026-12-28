@@ -1,0 +1,35 @@
+stage,symbol,count,total,image,period
+before,kefir::run::Run::check_here,16503,40179,eab20c8cf77ffd95637aa539652a6abca8d28475735668771775377dc3023931,1538011
+before,kefir::syntax::expressions::binding::<impl kefir::syntax::expressions::Expressions>::bind_validated_mode,2203,40179,eab20c8cf77ffd95637aa539652a6abca8d28475735668771775377dc3023931,1538011
+before,kefir::syntax::levels::helpers::substitution::scope::OriginalScopeSummary::propagate,2069,40179,eab20c8cf77ffd95637aa539652a6abca8d28475735668771775377dc3023931,1538011
+before,kefir::decode::primitive_decode::ordinary_session::Working::check_root_scope_with_summary,1576,40179,eab20c8cf77ffd95637aa539652a6abca8d28475735668771775377dc3023931,1538011
+before,infer::<impl Kernel>::infer_miss,890,40179,eab20c8cf77ffd95637aa539652a6abca8d28475735668771775377dc3023931,1538011
+before,kefir::check::environment::validation::schema_match::matches,798,40179,eab20c8cf77ffd95637aa539652a6abca8d28475735668771775377dc3023931,1538011
+before,kefir::check::environment::validation::schema_match::memo::Memo::insert,765,40179,eab20c8cf77ffd95637aa539652a6abca8d28475735668771775377dc3023931,1538011
+before,kefir::syntax::expressions::Expressions::append_general,734,40179,eab20c8cf77ffd95637aa539652a6abca8d28475735668771775377dc3023931,1538011
+before,[unknown],715,40179,eab20c8cf77ffd95637aa539652a6abca8d28475735668771775377dc3023931,1538011
+before,kefir::syntax::expressions::binding::Memo::position,703,40179,eab20c8cf77ffd95637aa539652a6abca8d28475735668771775377dc3023931,1538011
+before,eval::<impl Kernel>::eval_inner,671,40179,eab20c8cf77ffd95637aa539652a6abca8d28475735668771775377dc3023931,1538011
+before,kefir::check::environment::validation::schema_match::memo::Memo::contains,575,40179,eab20c8cf77ffd95637aa539652a6abca8d28475735668771775377dc3023931,1538011
+before,kefir::decode::primitive_decode::typed::<impl kefir::decode::primitive_decode::Decoder>::typed_decode::{{closure}},556,40179,eab20c8cf77ffd95637aa539652a6abca8d28475735668771775377dc3023931,1538011
+before,kefir::syntax::expressions::SyntaxSpan::range_application,517,40179,eab20c8cf77ffd95637aa539652a6abca8d28475735668771775377dc3023931,1538011
+before,kefir::resource::Budget::grow_vec,417,40179,eab20c8cf77ffd95637aa539652a6abca8d28475735668771775377dc3023931,1538011
+before,kefir::syntax::expressions::Expressions::append,393,40179,eab20c8cf77ffd95637aa539652a6abca8d28475735668771775377dc3023931,1538011
+before,other,10094,40179,eab20c8cf77ffd95637aa539652a6abca8d28475735668771775377dc3023931,1538011
+after,dag::Dag::eval_new,70005,255682,eab20c8cf77ffd95637aa539652a6abca8d28475735668771775377dc3023931,1538011
+after,dag::typing::<impl dag::Dag>::derive_uncached,19434,255682,eab20c8cf77ffd95637aa539652a6abca8d28475735668771775377dc3023931,1538011
+after,dag::heap::<impl dag::Dag>::flat_call,15530,255682,eab20c8cf77ffd95637aa539652a6abca8d28475735668771775377dc3023931,1538011
+after,dag::compare::<impl dag::Dag>::equal,14696,255682,eab20c8cf77ffd95637aa539652a6abca8d28475735668771775377dc3023931,1538011
+after,levels::<impl Kernel>::subst_parametric,8097,255682,eab20c8cf77ffd95637aa539652a6abca8d28475735668771775377dc3023931,1538011
+after,dag::heap::<impl dag::Dag>::captured_slots,7952,255682,eab20c8cf77ffd95637aa539652a6abca8d28475735668771775377dc3023931,1538011
+after,kefir::syntax::levels::helpers::Helpers<N>::attempt,5476,255682,eab20c8cf77ffd95637aa539652a6abca8d28475735668771775377dc3023931,1538011
+after,dag::program::<impl dag::Dag>::compile_piece,5387,255682,eab20c8cf77ffd95637aa539652a6abca8d28475735668771775377dc3023931,1538011
+after,[unknown],5204,255682,eab20c8cf77ffd95637aa539652a6abca8d28475735668771775377dc3023931,1538011
+after,dag::heap::<impl dag::Dag>::push,5170,255682,eab20c8cf77ffd95637aa539652a6abca8d28475735668771775377dc3023931,1538011
+after,dag::Dag::read,5082,255682,eab20c8cf77ffd95637aa539652a6abca8d28475735668771775377dc3023931,1538011
+after,dag::reduce::<impl dag::Dag>::delta,5061,255682,eab20c8cf77ffd95637aa539652a6abca8d28475735668771775377dc3023931,1538011
+after,dag::Dag::open_body,4065,255682,eab20c8cf77ffd95637aa539652a6abca8d28475735668771775377dc3023931,1538011
+after,eval::<impl Kernel>::eval_inner,3359,255682,eab20c8cf77ffd95637aa539652a6abca8d28475735668771775377dc3023931,1538011
+after,dag::reduce::<impl dag::Dag>::head_loop,3145,255682,eab20c8cf77ffd95637aa539652a6abca8d28475735668771775377dc3023931,1538011
+after,dag::Dag::evaluate_source,2854,255682,eab20c8cf77ffd95637aa539652a6abca8d28475735668771775377dc3023931,1538011
+after,other,75165,255682,eab20c8cf77ffd95637aa539652a6abca8d28475735668771775377dc3023931,1538011

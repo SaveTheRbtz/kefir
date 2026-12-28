@@ -1,0 +1,317 @@
+{
+  "image": "d81dfc70c4cdab05ded7e26e281be8bede93af6ebf1ebd13529fcb0350ebbf66",
+  "run": "7439ed1f85f74e9ca9f656bc8d2b1389",
+  "records": 291271,
+  "depth": {
+    "12": 9781,
+    "13": 10754,
+    "4": 15048,
+    "17": 11848,
+    "11": 9229,
+    "18": 11790,
+    "8": 7191,
+    "6": 5644,
+    "29": 6001,
+    "27": 7493,
+    "15": 11348,
+    "10": 8710,
+    "7": 6800,
+    "1": 13581,
+    "21": 11940,
+    "33": 3636,
+    "3": 7209,
+    "9": 7811,
+    "5": 5683,
+    "2": 4964,
+    "14": 10950,
+    "24": 9280,
+    "25": 8624,
+    "16": 11419,
+    "22": 11443,
+    "19": 11786,
+    "26": 8214,
+    "32": 4000,
+    "20": 12762,
+    "30": 5102,
+    "23": 9888,
+    "28": 6856,
+    "31": 4473,
+    "34": 13
+  },
+  "sets": {
+    "-": 29390,
+    "iq": 43269,
+    "i": 71138,
+    "ei": 41296,
+    "eiq": 66426,
+    "eq": 27253,
+    "e": 3243,
+    "q": 9256
+  },
+  "closest": {
+    "-": 29390,
+    "q": 55621,
+    "i": 75087,
+    "e": 131173
+  },
+  "eval_request": {
+    "infer_inner": 27283,
+    "binders": 12150,
+    "check_expr": 4978,
+    "unfold_value": 41896,
+    "defeq_with": 24417,
+    "joint_telescope": 1416,
+    "lazy_delta": 5412,
+    "infer_value": 3587,
+    "spines": 1712,
+    "missing": 3827,
+    "defeq_slow": 302,
+    "{{closure}}": 394,
+    "infer_arguments": 7667,
+    "proj_structs": 182,
+    "arg_is_proof_with_type": 2628,
+    "spine_type": 100,
+    "proj_type": 42,
+    "prop_status": 102,
+    "eta": 79,
+    "expose_stuck_projection": 3,
+    "pi_like": 1,
+    "expose_natural_successors": 4,
+    "unit_like": 35,
+    "rename_value": 1
+  },
+  "comparison": {
+    "spines": 13766,
+    "binders": 14093,
+    "unfold_value": 49742,
+    "defeq_with": 35037,
+    "lazy_delta": 12467,
+    "syn_eq": 9067,
+    "{{closure}}": 1257,
+    "arg_is_proof_with_type": 4305,
+    "begin_argument_congruence": 72,
+    "defeq_slow": 3991,
+    "marker": 318,
+    "proj_structs": 272,
+    "bounded_support": 156,
+    "compare_positions": 500,
+    "env_congruent": 111,
+    "struct_eta": 282,
+    "visibly_distinct": 288,
+    "eta": 122,
+    "nat_succ": 30,
+    "unit_like": 277,
+    "same_cells": 35,
+    "quick": 7,
+    "expose_natural_successors": 8,
+    "expose_stuck_projection": 1
+  },
+  "leaf": [
+    [
+      "small_application",
+      40005
+    ],
+    [
+      "infer_inner",
+      34189
+    ],
+    [
+      "thunk_general",
+      29274
+    ],
+    [
+      "eval",
+      15739
+    ],
+    [
+      "[unknown]",
+      14845
+    ],
+    [
+      "check_expr",
+      13486
+    ],
+    [
+      "spines",
+      9264
+    ],
+    [
+      "check_here",
+      7913
+    ],
+    [
+      "eval_inner",
+      7183
+    ],
+    [
+      "defeq_with",
+      6845
+    ]
+  ],
+  "retired_loads": {
+    "std": {
+      "period": {
+        "mem_load_retired.l2_miss": 2053,
+        "mem_load_retired.l3_miss": 2053
+      },
+      "events": {
+        "mem_load_retired.l2_miss": {
+          "n": 132726,
+          "pcs": [
+            [
+              "thunk_general+0x1c5",
+              4645
+            ],
+            [
+              "small_application+0x8f1",
+              4470
+            ],
+            [
+              "syn_eq+0xf5",
+              3515
+            ],
+            [
+              "eval+0x340",
+              3135
+            ],
+            [
+              "check_expr+0x1be",
+              2572
+            ],
+            [
+              "spines+0x5b2",
+              1912
+            ],
+            [
+              "small_application+0x152",
+              1597
+            ],
+            [
+              "small_application+0x354",
+              1590
+            ]
+          ]
+        },
+        "mem_load_retired.l3_miss": {
+          "n": 53463,
+          "pcs": [
+            [
+              "small_application+0x8f1",
+              3681
+            ],
+            [
+              "thunk_general+0x1c5",
+              3522
+            ],
+            [
+              "eval+0x340",
+              2436
+            ],
+            [
+              "check_expr+0x1be",
+              1769
+            ],
+            [
+              "syn_eq+0xf5",
+              1713
+            ],
+            [
+              "spines+0x5b2",
+              1467
+            ],
+            [
+              "infer_miss+0x1c0b",
+              1251
+            ],
+            [
+              "thunk_general+0xb0d",
+              1215
+            ]
+          ]
+        }
+      }
+    },
+    "init": {
+      "period": {
+        "mem_load_retired.l2_miss": 2053,
+        "mem_load_retired.l3_miss": 2053
+      },
+      "events": {
+        "mem_load_retired.l2_miss": {
+          "n": 74050,
+          "pcs": [
+            [
+              "thunk_general+0x1c5",
+              2709
+            ],
+            [
+              "small_application+0x8f1",
+              2640
+            ],
+            [
+              "eval+0x340",
+              1712
+            ],
+            [
+              "syn_eq+0xf5",
+              1651
+            ],
+            [
+              "check_expr+0x1be",
+              1638
+            ],
+            [
+              "spines+0x5b2",
+              1068
+            ],
+            [
+              "cell+0x7a",
+              996
+            ],
+            [
+              "infer_inner+0xa4be",
+              980
+            ]
+          ]
+        },
+        "mem_load_retired.l3_miss": {
+          "n": 29889,
+          "pcs": [
+            [
+              "small_application+0x8f1",
+              2281
+            ],
+            [
+              "thunk_general+0x1c5",
+              2113
+            ],
+            [
+              "eval+0x340",
+              1320
+            ],
+            [
+              "check_expr+0x1be",
+              1114
+            ],
+            [
+              "infer_miss+0x1c0b",
+              922
+            ],
+            [
+              "spines+0x5b2",
+              906
+            ],
+            [
+              "thunk_general+0xb0d",
+              809
+            ],
+            [
+              "syn_eq+0xf5",
+              710
+            ]
+          ]
+        }
+      }
+    }
+  }
+}

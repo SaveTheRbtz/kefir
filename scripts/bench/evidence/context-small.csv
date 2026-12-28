@@ -1,0 +1,6 @@
+policy,arm,cases,work,hits,misses,evictions,replays,additional_replays_at,fewer_replays_at,highest_work_change_pct,case,max_managed_bytes
+control,A,271,192077153724577,4531157,2598484,927319,338,,,0.0,,808221472
+xor,B,271,192077154024751,4535224,2600231,926050,339,bugs/rec-missing-ih,,8.1072,bugs/rec-missing-ih,808225312
+add,C,271,192077153725341,4534330,2591980,918756,338,,,0.19161,perf/prop-struct-projections,808220192
+fold,D,271,192077153733018,4532083,2593536,920464,338,,,0.25831,perf/prop-struct-projections,808220192
+multiply,E,271,192077153979214,4531720,2600750,931741,339,bugs/rec-missing-ih,,8.11453,bugs/rec-missing-ih,808220192

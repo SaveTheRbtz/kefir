@@ -1,0 +1,1691 @@
+{
+  "job_limit_bytes": 2147483648,
+  "managed_limit_bytes": 1610612736,
+  "launcher_sha256": "0942b4cf9970cc75b9a1563e2d6788ba4f051382b92e952d231ea97eb1e1b3ce",
+  "build": "x86_64-pc-windows-gnu znver3 thin LTO, 1 worker, growth stacks, diagnostic limits",
+  "runs": {
+    "A": {
+      "image_sha256": "787eaeb4328c24797193a45561abf2615c8d6da85f1a6b75bf7de0a49cf30ae4",
+      "unstripped_sha256": "c7006d3a73a9657c3be5ebf7c70f3381c560196e8ef05a824c3ea8ea28d25484",
+      "manifest_sha256": "ff9ac20c80e54e08d523b72cb268401b678ef4e2b9f141ecf7da403db2131a00",
+      "results": {
+        "strict": {
+          "input_sha256": "c7594750486651feeafeead6ea7706c6871b50465923bf39188fcc22df608fc9",
+          "exit": 2,
+          "observed_s": 57.2566213,
+          "job_peak_bytes": 1611231232,
+          "report": {
+            "protocol": "kefir-result-1",
+            "outcome": "decline",
+            "code": "resource.storage",
+            "specification": "sha256:edd0bd3ff41f9f941cdc08b5ab3355a94f91373ec9ed19a8e528020a824b8414",
+            "build": "sha256:14ba42d33433a1a59cc79a02952cad37e71276c79a6e6032ad688fca4c52f895",
+            "resource_profile": "sha256:7ec2797c9c67af5ad65631f5d126231985421adc94c11e1341673dca9c827bc7",
+            "checked_declarations": "89846",
+            "accounting": {
+              "input_bytes": "1069088596",
+              "records": "19847855",
+              "work_charged": "5689613508",
+              "peak_live_capacity_bytes": "1601916459"
+            },
+            "declaration_kind": "thm",
+            "location": {
+              "record": "19847855",
+              "declaration": "89847"
+            },
+            "detail": "not_requested"
+          },
+          "events_sha256": "e6aca3c1e656e8a72eac7193192c55fc8f7a2ea939828c3bfb0645b109e33050",
+          "events": {
+            "rows": 83
+          },
+          "final_growths": 64,
+          "last_growth": {
+            "before": 85983232,
+            "after": 87031808,
+            "length": 85983232,
+            "declaration": 89846,
+            "work": 5664187352,
+            "live": 1601394723
+          },
+          "inclusive_stacks": {
+            "ordinary_session::inference::driver::run": 64,
+            "normalization::machine::Machine::advance_with_plans": 52,
+            "reduce_with_cache": 48,
+            "binding::plan::replay_mode": 33
+          }
+        },
+        "wrong-final": {
+          "input_sha256": "25f5ddb39bd2ec2d7f5836236a14356dee5d6ad4cd85a421fae0eceeb7248633",
+          "exit": 1,
+          "observed_s": 42.0308863,
+          "job_peak_bytes": 1020805120,
+          "report": {
+            "protocol": "kefir-result-1",
+            "outcome": "reject",
+            "code": "checking.failed",
+            "specification": "sha256:edd0bd3ff41f9f941cdc08b5ab3355a94f91373ec9ed19a8e528020a824b8414",
+            "build": "sha256:14ba42d33433a1a59cc79a02952cad37e71276c79a6e6032ad688fca4c52f895",
+            "resource_profile": "sha256:7ec2797c9c67af5ad65631f5d126231985421adc94c11e1341673dca9c827bc7",
+            "checked_declarations": "89846",
+            "declaration_kind": "thm",
+            "location": {
+              "record": "19847855",
+              "declaration": "89847"
+            },
+            "accounting": {
+              "input_bytes": "1069088596",
+              "records": "19847855",
+              "work_charged": "3777527131",
+              "peak_live_capacity_bytes": "1031364715"
+            },
+            "detail": "not_requested"
+          },
+          "events_sha256": "69de6cfcf29582a0a750b01d15443e4c20e71628c6b1369250f3333684c8d285",
+          "events": {
+            "rows": 33
+          },
+          "final_growths": 14,
+          "last_growth": {
+            "before": 33554432,
+            "after": 34603008,
+            "length": 33554432,
+            "declaration": 89846,
+            "work": 3388602746,
+            "live": 707987235
+          }
+        }
+      }
+    },
+    "E": {
+      "image_sha256": "288de0f37f6fee2f5b96601568c86b697d13de74094bce19951111a3d631f4ab",
+      "unstripped_sha256": "9f5bf25441f5ab30573ee32532629e0b473cc2013edeab98d3aa48d04dcd8dda",
+      "manifest_sha256": "f6f984c0e3bc9253c06bccdf17dabc82a01dcb0440c388a76f7be4349084f90e",
+      "results": {
+        "strict": {
+          "input_sha256": "c7594750486651feeafeead6ea7706c6871b50465923bf39188fcc22df608fc9",
+          "exit": 2,
+          "observed_s": 55.3826742,
+          "job_peak_bytes": 1612414976,
+          "report": {
+            "protocol": "kefir-result-1",
+            "outcome": "decline",
+            "code": "resource.storage",
+            "specification": "sha256:5298b58fc20f065bbb5bdbdefb010385f3634d2e85ed5159e70e6a2d41ad9f66",
+            "build": "sha256:1041da98b34c5d576d15a0f1e0b022f8ee642389e81f611166f4e36ded76c6bb",
+            "resource_profile": "sha256:7ec2797c9c67af5ad65631f5d126231985421adc94c11e1341673dca9c827bc7",
+            "checked_declarations": "89846",
+            "accounting": {
+              "input_bytes": "1069088596",
+              "records": "19847855",
+              "work_charged": "5686598829",
+              "peak_live_capacity_bytes": "1603096107"
+            },
+            "declaration_kind": "thm",
+            "location": {
+              "record": "19847855",
+              "declaration": "89847"
+            },
+            "detail": "not_requested"
+          },
+          "events_sha256": "5575841f2d5fcb0d984cb13e0f9a7ff0aed0574d6971ec02175d2b639aa6ee4e",
+          "events": {
+            "rows": 83,
+            "driver": 1,
+            "rollback": 1
+          },
+          "final_growths": 64,
+          "last_growth": {
+            "before": 85983232,
+            "after": 87031808,
+            "length": 85983232,
+            "declaration": 89846,
+            "work": 5661172673,
+            "live": 1602574371
+          },
+          "last_rollback": "rollback mark=19143381 length=87031808 escaped=1960050 lets=181 lists=1066308 bytes=1 progress=Progress { input_bytes: 1069088596, records: 19847855, checked_declarations: 89846 }",
+          "last_driver": "driver scope=93140 original=19143381 initial=19260121 rows=86369922 active=compare chain=12 walks=24 progress=Progress { input_bytes: 1069088596, records: 19847855, checked_declarations: 89846 }",
+          "inclusive_stacks": {
+            "ordinary_session::inference::driver::run": 64,
+            "normalization::machine::Machine::advance_with_plans": 52,
+            "reduce_with_cache": 48,
+            "binding::plan::replay_mode": 33
+          }
+        },
+        "wrong-final": {
+          "input_sha256": "25f5ddb39bd2ec2d7f5836236a14356dee5d6ad4cd85a421fae0eceeb7248633",
+          "exit": 1,
+          "observed_s": 40.5254455,
+          "job_peak_bytes": 1020813312,
+          "report": {
+            "protocol": "kefir-result-1",
+            "outcome": "reject",
+            "code": "checking.failed",
+            "specification": "sha256:5298b58fc20f065bbb5bdbdefb010385f3634d2e85ed5159e70e6a2d41ad9f66",
+            "build": "sha256:1041da98b34c5d576d15a0f1e0b022f8ee642389e81f611166f4e36ded76c6bb",
+            "resource_profile": "sha256:7ec2797c9c67af5ad65631f5d126231985421adc94c11e1341673dca9c827bc7",
+            "checked_declarations": "89846",
+            "declaration_kind": "thm",
+            "location": {
+              "record": "19847855",
+              "declaration": "89847"
+            },
+            "accounting": {
+              "input_bytes": "1069088596",
+              "records": "19847855",
+              "work_charged": "3777527131",
+              "peak_live_capacity_bytes": "1031364715"
+            },
+            "detail": "not_requested"
+          },
+          "events_sha256": "24cdb4058b7441120dee41dc66fa0d7e9b0ff34f079325bebd370ae3095bcd79",
+          "events": {
+            "rows": 33
+          },
+          "final_growths": 14,
+          "last_growth": {
+            "before": 33554432,
+            "after": 34603008,
+            "length": 33554432,
+            "declaration": 89846,
+            "work": 3388602746,
+            "live": 707987235
+          }
+        }
+      }
+    },
+    "F": {
+      "image_sha256": "0d8eb8a68fc895d181e3fd5ab18b9ab3029a61462e746017a79c20a7e93e9993",
+      "unstripped_sha256": "fcbbe5094bda1cb5a6f3017e552e6ff1f4be14637106d1a745de820546bee984",
+      "manifest_sha256": "f8bfd64d83e4a39376b3eecc0619b30409396742b4f3f718aa0d6b0fc601af62",
+      "results": {
+        "strict": {
+          "input_sha256": "c7594750486651feeafeead6ea7706c6871b50465923bf39188fcc22df608fc9",
+          "exit": 2,
+          "observed_s": 56.7257739,
+          "job_peak_bytes": 1612414976,
+          "report": {
+            "protocol": "kefir-result-1",
+            "outcome": "decline",
+            "code": "resource.storage",
+            "specification": "sha256:970a982539cd216282577de604bfa209ef75b1c1c447945fc9435bc3d32bc79e",
+            "build": "sha256:148a6a276dad0b66baab46653a04836bc7dd2cfe303f63b7fbc6949e7f04a878",
+            "resource_profile": "sha256:7ec2797c9c67af5ad65631f5d126231985421adc94c11e1341673dca9c827bc7",
+            "checked_declarations": "89846",
+            "accounting": {
+              "input_bytes": "1069088596",
+              "records": "19847855",
+              "work_charged": "5686598829",
+              "peak_live_capacity_bytes": "1603096107"
+            },
+            "declaration_kind": "thm",
+            "location": {
+              "record": "19847855",
+              "declaration": "89847"
+            },
+            "detail": "not_requested"
+          },
+          "events_sha256": "acb07797d60945117137fb0bdbad45c754fd0d9e56372915bbe793abe77adea8",
+          "events": {
+            "rows": 83,
+            "driver": 19,
+            "rollback": 1
+          },
+          "final_growths": 64,
+          "last_growth": {
+            "before": 85983232,
+            "after": 87031808,
+            "length": 85983232,
+            "declaration": 89846,
+            "work": 5661172673,
+            "live": 1602574371
+          },
+          "last_rollback": "rollback mark=19143381 length=87031808 escaped=1960050 lets=181 lists=1066308 bytes=1 progress=Progress { input_bytes: 1069088596, records: 19847855, checked_declarations: 89846 }",
+          "last_driver": "driver owners=ICCCCCCCCCCCC scope=93140 original=19143381 initial=19260121 rows=86375031 active=compare chain=12 walks=24 progress=Progress { input_bytes: 1069088596, records: 19847855, checked_declarations: 89846 }",
+          "inclusive_stacks": {
+            "ordinary_session::inference::driver::run": 64,
+            "normalization::machine::Machine::advance_with_plans": 52,
+            "reduce_with_cache": 48,
+            "binding::plan::replay_mode": 33
+          }
+        },
+        "wrong-final": {
+          "input_sha256": "25f5ddb39bd2ec2d7f5836236a14356dee5d6ad4cd85a421fae0eceeb7248633",
+          "exit": 1,
+          "observed_s": 40.6520544,
+          "job_peak_bytes": 1020858368,
+          "report": {
+            "protocol": "kefir-result-1",
+            "outcome": "reject",
+            "code": "checking.failed",
+            "specification": "sha256:970a982539cd216282577de604bfa209ef75b1c1c447945fc9435bc3d32bc79e",
+            "build": "sha256:148a6a276dad0b66baab46653a04836bc7dd2cfe303f63b7fbc6949e7f04a878",
+            "resource_profile": "sha256:7ec2797c9c67af5ad65631f5d126231985421adc94c11e1341673dca9c827bc7",
+            "checked_declarations": "89846",
+            "declaration_kind": "thm",
+            "location": {
+              "record": "19847855",
+              "declaration": "89847"
+            },
+            "accounting": {
+              "input_bytes": "1069088596",
+              "records": "19847855",
+              "work_charged": "3777527131",
+              "peak_live_capacity_bytes": "1031364715"
+            },
+            "detail": "not_requested"
+          },
+          "events_sha256": "778ad7eabafec5179a2dfda0a8eb130edb50fed3736da3de411c8e76363627c6",
+          "events": {
+            "rows": 33,
+            "driver": 6
+          },
+          "final_growths": 14,
+          "last_growth": {
+            "before": 33554432,
+            "after": 34603008,
+            "length": 33554432,
+            "declaration": 89846,
+            "work": 3388602746,
+            "live": 707987235
+          },
+          "last_driver": "driver owners=ICCCCCCCCC scope=93140 original=19143381 initial=19145055 rows=31730837 active=compare chain=9 walks=0 progress=Progress { input_bytes: 1069088596, records: 19847855, checked_declarations: 89846 }"
+        }
+      }
+    },
+    "G": {
+      "image_sha256": "2a463d2d857a21329b338493633f021ebcb8fb2771d6579912a4c0a66a9680ca",
+      "unstripped_sha256": "e27ed71e411bef964cc7b192f8b5a7c6eef98c061fc745bcfe7dff4fbf5d342f",
+      "manifest_sha256": "4bd8000c7340b8af292b8835def66b563da5b297ebf5b3a9b753029141a9effd",
+      "results": {
+        "strict": {
+          "input_sha256": "c7594750486651feeafeead6ea7706c6871b50465923bf39188fcc22df608fc9",
+          "exit": 2,
+          "observed_s": 350.9332106,
+          "job_peak_bytes": 1162072064,
+          "report": {
+            "protocol": "kefir-result-1",
+            "outcome": "decline",
+            "code": "resource.storage",
+            "specification": "sha256:d22199e4c5a46f5c6f4cbc108eadd3a584fa6f413c11914e6510debc20b66c5f",
+            "build": "sha256:8c58ec7f18958b7b3318b97f9baf7d20a60467a6e10aa6134ed0d7632495b767",
+            "resource_profile": "sha256:7ec2797c9c67af5ad65631f5d126231985421adc94c11e1341673dca9c827bc7",
+            "checked_declarations": "89846",
+            "accounting": {
+              "input_bytes": "1069088596",
+              "records": "19847855",
+              "work_charged": "40543849769",
+              "peak_live_capacity_bytes": "1153876011"
+            },
+            "declaration_kind": "thm",
+            "location": {
+              "record": "19847855",
+              "declaration": "89847"
+            },
+            "detail": "not_requested"
+          },
+          "events_sha256": "e2fec3ebadc35f1b4425f03e477f46f025a8c6b36b56efeb9acd760f01276dc8",
+          "events": {
+            "rows": 20,
+            "region": 1337
+          },
+          "final_growths": 1,
+          "last_growth": {
+            "before": 19922944,
+            "after": 20971520,
+            "length": 19922944,
+            "declaration": 89846,
+            "work": 3628664412,
+            "live": 480417571
+          },
+          "final_collection_attempts": {
+            "collected": 1337
+          },
+          "final_collections": {
+            "rows_reclaimed": 1402142357,
+            "maximum_before": 20741808,
+            "maximum_live": 432796,
+            "first": {
+              "status": "collected",
+              "before": 20309972,
+              "after": 19261429,
+              "start": 19260121,
+              "depth": 1,
+              "chain": 11,
+              "locals": 233,
+              "owners": "ICCCCCCCCCCC",
+              "checked": 89846,
+              "work": 3638250607
+            },
+            "last": {
+              "status": "collected",
+              "before": 20741808,
+              "after": 19692333,
+              "start": 19260121,
+              "depth": 1,
+              "chain": 6,
+              "locals": 284080,
+              "owners": "ICCCCCC",
+              "checked": 89846,
+              "work": 40117233837
+            },
+            "crossings": []
+          }
+        },
+        "wrong-final": {
+          "input_sha256": "25f5ddb39bd2ec2d7f5836236a14356dee5d6ad4cd85a421fae0eceeb7248633",
+          "exit": 1,
+          "observed_s": 40.989018099999996,
+          "job_peak_bytes": 1020772352,
+          "report": {
+            "protocol": "kefir-result-1",
+            "outcome": "reject",
+            "code": "checking.failed",
+            "specification": "sha256:d22199e4c5a46f5c6f4cbc108eadd3a584fa6f413c11914e6510debc20b66c5f",
+            "build": "sha256:8c58ec7f18958b7b3318b97f9baf7d20a60467a6e10aa6134ed0d7632495b767",
+            "resource_profile": "sha256:7ec2797c9c67af5ad65631f5d126231985421adc94c11e1341673dca9c827bc7",
+            "checked_declarations": "89846",
+            "declaration_kind": "thm",
+            "location": {
+              "record": "19847855",
+              "declaration": "89847"
+            },
+            "accounting": {
+              "input_bytes": "1069088596",
+              "records": "19847855",
+              "work_charged": "3785347773",
+              "peak_live_capacity_bytes": "1031364715"
+            },
+            "detail": "not_requested"
+          },
+          "events_sha256": "2c57aadc16629954012d4250df2fb43361ba4c823798b2a700eb8864edd29b23",
+          "events": {
+            "rows": 20,
+            "region": 28
+          },
+          "final_growths": 1,
+          "last_growth": {
+            "before": 19922944,
+            "after": 20971520,
+            "length": 19922944,
+            "declaration": 89846,
+            "work": 3051474625,
+            "live": 480876419
+          },
+          "final_collection_attempts": {
+            "collected": 28
+          },
+          "final_collections": {
+            "rows_reclaimed": 29361830,
+            "maximum_before": 20199050,
+            "maximum_live": 5613,
+            "first": {
+              "status": "collected",
+              "before": 20194858,
+              "after": 19146363,
+              "start": 19145055,
+              "depth": 1,
+              "chain": 11,
+              "locals": 233,
+              "owners": "ICCCCCCCCCCC",
+              "checked": 89846,
+              "work": 3058093967
+            },
+            "last": {
+              "status": "collected",
+              "before": 20199050,
+              "after": 19150668,
+              "start": 19145055,
+              "depth": 1,
+              "chain": 11,
+              "locals": 2879,
+              "owners": "ICCCCCCCCCCC",
+              "checked": 89846,
+              "work": 3771155575
+            },
+            "crossings": []
+          }
+        }
+      }
+    },
+    "T": {
+      "image_sha256": "cdbbe3e49154b3ec859984ede3beee022dd09c3ba807fb1de08c69702517b087",
+      "unstripped_sha256": "b3ceae358120e24ba11c7b68743488fa609e6f5bb19488b043d0633bd7d92c70",
+      "manifest_sha256": "e5977cb7014994cb64900c4c56a0bb656ad96040ded60cc6cbf984bcb06878e6",
+      "results": {
+        "strict": {
+          "input_sha256": "c7594750486651feeafeead6ea7706c6871b50465923bf39188fcc22df608fc9",
+          "exit": 2,
+          "observed_s": 496.7460225,
+          "job_peak_bytes": 1161789440,
+          "report": {
+            "protocol": "kefir-result-1",
+            "outcome": "decline",
+            "code": "resource.storage",
+            "specification": "sha256:dca8a54a72ac2d2f10e14df000aab6507d00f152134bb200c639f9290ef4ab26",
+            "build": "sha256:7b74e720a70a1efc7968ce8bc85deefd91853db55bbab8b076f976b67dce7f6f",
+            "resource_profile": "sha256:7ec2797c9c67af5ad65631f5d126231985421adc94c11e1341673dca9c827bc7",
+            "checked_declarations": "89846",
+            "accounting": {
+              "input_bytes": "1069088596",
+              "records": "19847855",
+              "work_charged": "40380327329",
+              "peak_live_capacity_bytes": "1152843819"
+            },
+            "declaration_kind": "thm",
+            "location": {
+              "record": "19847855",
+              "declaration": "89847"
+            },
+            "detail": "not_requested"
+          },
+          "events_sha256": "c1f03d1b33eb6837ad4492e1fb5538f12f8808114abb5789f2f061d2c0dbf22a",
+          "events": {
+            "rows": 20,
+            "grow": 38,
+            "region": 1337
+          },
+          "final_growths": 1,
+          "last_growth": {
+            "before": 19922944,
+            "after": 20971520,
+            "length": 19922944,
+            "declaration": 89846,
+            "work": 3628623458,
+            "live": 480413603
+          },
+          "last_growth_attempts": [
+            {
+              "name": "kefir::syntax::levels::LevelId",
+              "size": 67108864,
+              "live": 714891971,
+              "checked": 89846
+            },
+            {
+              "name": "kefir::syntax::local_context::Local",
+              "size": 4194304,
+              "live": 748482755,
+              "checked": 89846
+            },
+            {
+              "name": "kefir::syntax::levels::Level",
+              "size": 402653184,
+              "live": 750190635,
+              "checked": 89846
+            },
+            {
+              "name": "kefir::syntax::levels::LevelId",
+              "size": 134217728,
+              "live": 951672451,
+              "checked": 89846
+            },
+            {
+              "name": "kefir::syntax::local_context::Local",
+              "size": 8388608,
+              "live": 1020116995,
+              "checked": 89846
+            },
+            {
+              "name": "kefir::syntax::levels::Level",
+              "size": 805306368,
+              "live": 1024492811,
+              "checked": 89846
+            }
+          ],
+          "final_collection_attempts": {
+            "collected": 1337
+          },
+          "final_collections": {
+            "rows_reclaimed": 1402142357,
+            "maximum_before": 20741808,
+            "maximum_live": 432796,
+            "first": {
+              "status": "collected",
+              "before": 20309972,
+              "after": 19261429,
+              "start": 19260121,
+              "depth": 1,
+              "chain": 11,
+              "locals": 233,
+              "owners": "ICCCCCCCCCCC",
+              "checked": 89846,
+              "work": 3638222276,
+              "levels": 20079,
+              "lists": 637665,
+              "lets": 22888,
+              "bytes": 1151,
+              "live": 480869155,
+              "peak": 1117661099
+            },
+            "last": {
+              "status": "collected",
+              "before": 20741808,
+              "after": 19692333,
+              "start": 19260121,
+              "depth": 1,
+              "chain": 6,
+              "locals": 284080,
+              "owners": "ICCCCCC",
+              "checked": 89846,
+              "work": 39954035320,
+              "levels": 16767292,
+              "lists": 24792813,
+              "lets": 74068,
+              "bytes": 1151,
+              "live": 1024492531,
+              "peak": 1152843819
+            },
+            "crossings": [],
+            "levels": {
+              "max_observed": 16767292,
+              "drops": 1,
+              "first_drop": [
+                [
+                  180462,
+                  20079
+                ]
+              ],
+              "largest_drop": [
+                180462,
+                20079
+              ]
+            },
+            "lists": {
+              "max_observed": 24792813,
+              "drops": 1,
+              "first_drop": [
+                [
+                  865375,
+                  637665
+                ]
+              ],
+              "largest_drop": [
+                865375,
+                637665
+              ]
+            },
+            "lets": {
+              "max_observed": 74068,
+              "drops": 1,
+              "first_drop": [
+                [
+                  23311,
+                  22888
+                ]
+              ],
+              "largest_drop": [
+                23311,
+                22888
+              ]
+            },
+            "locals": {
+              "max_observed": 284080,
+              "drops": 1,
+              "first_drop": [
+                [
+                  2879,
+                  233
+                ]
+              ],
+              "largest_drop": [
+                2879,
+                233
+              ]
+            },
+            "live": {
+              "max_observed": 1024979523,
+              "drops": 682,
+              "first_drop": [
+                [
+                  481668803,
+                  481546515
+                ]
+              ],
+              "largest_drop": [
+                487520963,
+                486401155
+              ]
+            }
+          }
+        },
+        "wrong-final": {
+          "input_sha256": "25f5ddb39bd2ec2d7f5836236a14356dee5d6ad4cd85a421fae0eceeb7248633",
+          "exit": 1,
+          "observed_s": 41.8658843,
+          "job_peak_bytes": 1021263872,
+          "report": {
+            "protocol": "kefir-result-1",
+            "outcome": "reject",
+            "code": "checking.failed",
+            "specification": "sha256:dca8a54a72ac2d2f10e14df000aab6507d00f152134bb200c639f9290ef4ab26",
+            "build": "sha256:7b74e720a70a1efc7968ce8bc85deefd91853db55bbab8b076f976b67dce7f6f",
+            "resource_profile": "sha256:7ec2797c9c67af5ad65631f5d126231985421adc94c11e1341673dca9c827bc7",
+            "checked_declarations": "89846",
+            "declaration_kind": "thm",
+            "location": {
+              "record": "19847855",
+              "declaration": "89847"
+            },
+            "accounting": {
+              "input_bytes": "1069088596",
+              "records": "19847855",
+              "work_charged": "3785877487",
+              "peak_live_capacity_bytes": "1031364715"
+            },
+            "detail": "not_requested"
+          },
+          "events_sha256": "f60177693575c15e99f4f08302763f7b81049ed7c751d844758195e24504e9e5",
+          "events": {
+            "rows": 20,
+            "grow": 24,
+            "region": 28
+          },
+          "final_growths": 1,
+          "last_growth": {
+            "before": 19922944,
+            "after": 20971520,
+            "length": 19922944,
+            "declaration": 89846,
+            "work": 3051433323,
+            "live": 480872451
+          },
+          "last_growth_attempts": [
+            {
+              "name": "kefir::syntax::levels::Level",
+              "size": 6291456,
+              "live": 747375035,
+              "checked": 77854
+            },
+            {
+              "name": "kefir::syntax::names::Name",
+              "size": 25165824,
+              "live": 524312371,
+              "checked": 80142
+            },
+            {
+              "name": "u32",
+              "size": 4194304,
+              "live": 536893875,
+              "checked": 80144
+            },
+            {
+              "name": "u32",
+              "size": 8388608,
+              "live": 547754683,
+              "checked": 88119
+            },
+            {
+              "name": "u16",
+              "size": 67502080,
+              "live": 677680267,
+              "checked": 88296
+            },
+            {
+              "name": "kefir::syntax::levels::Level",
+              "size": 6291456,
+              "live": 483053195,
+              "checked": 89846
+            }
+          ],
+          "final_collection_attempts": {
+            "collected": 28
+          },
+          "final_collections": {
+            "rows_reclaimed": 29361830,
+            "maximum_before": 20199050,
+            "maximum_live": 5613,
+            "first": {
+              "status": "collected",
+              "before": 20194858,
+              "after": 19146363,
+              "start": 19145055,
+              "depth": 1,
+              "chain": 11,
+              "locals": 233,
+              "owners": "ICCCCCCCCCCC",
+              "checked": 89846,
+              "work": 3058065636,
+              "levels": 19905,
+              "lists": 637517,
+              "lets": 22885,
+              "bytes": 1150,
+              "live": 480869155,
+              "peak": 1031364715
+            },
+            "last": {
+              "status": "collected",
+              "before": 20199050,
+              "after": 19150668,
+              "start": 19145055,
+              "depth": 1,
+              "chain": 11,
+              "locals": 2879,
+              "owners": "ICCCCCCCCCCC",
+              "checked": 89846,
+              "work": 3771681008,
+              "levels": 180288,
+              "lists": 865227,
+              "lets": 23308,
+              "bytes": 1150,
+              "live": 486399699,
+              "peak": 1031364715
+            },
+            "crossings": [],
+            "levels": {
+              "max_observed": 180288,
+              "drops": 1,
+              "first_drop": [
+                [
+                  180288,
+                  19905
+                ]
+              ],
+              "largest_drop": [
+                180288,
+                19905
+              ]
+            },
+            "lists": {
+              "max_observed": 865227,
+              "drops": 1,
+              "first_drop": [
+                [
+                  865227,
+                  637517
+                ]
+              ],
+              "largest_drop": [
+                865227,
+                637517
+              ]
+            },
+            "lets": {
+              "max_observed": 23308,
+              "drops": 1,
+              "first_drop": [
+                [
+                  23308,
+                  22885
+                ]
+              ],
+              "largest_drop": [
+                23308,
+                22885
+              ]
+            },
+            "locals": {
+              "max_observed": 2879,
+              "drops": 1,
+              "first_drop": [
+                [
+                  2879,
+                  233
+                ]
+              ],
+              "largest_drop": [
+                2879,
+                233
+              ]
+            },
+            "live": {
+              "max_observed": 486486595,
+              "drops": 12,
+              "first_drop": [
+                [
+                  481668803,
+                  481553235
+                ]
+              ],
+              "largest_drop": [
+                481668803,
+                481553235
+              ]
+            }
+          }
+        }
+      }
+    },
+    "I": {
+      "image_sha256": "98e1cc51ca2e5af6a0a541791da3563eb2a591002c705ed774b9a450a2ba7e4d",
+      "unstripped_sha256": "8101acd15eea8c5074058973c2498b5c82bdc60d37633255e1b39ae3930c26b3",
+      "manifest_sha256": "52c22972035f65ee88e5bed0824764fa68968207a38835fd393f95c677b13a68",
+      "results": {
+        "wrong-final": {
+          "input_sha256": "25f5ddb39bd2ec2d7f5836236a14356dee5d6ad4cd85a421fae0eceeb7248633",
+          "exit": 1,
+          "observed_s": 53.945242199999996,
+          "job_peak_bytes": 1021480960,
+          "report": {
+            "protocol": "kefir-result-1",
+            "outcome": "reject",
+            "code": "checking.failed",
+            "specification": "sha256:9d07f818caac09e17f2c7ad3e6eff6a21ec145c6a4dd2d37c5543b46207b3968",
+            "build": "sha256:b6a411481a2bc3a3db2456beaf751ab4ea14d63b7915df3a631f8136476d09c3",
+            "resource_profile": "sha256:7ec2797c9c67af5ad65631f5d126231985421adc94c11e1341673dca9c827bc7",
+            "checked_declarations": "89846",
+            "declaration_kind": "thm",
+            "location": {
+              "record": "19847855",
+              "declaration": "89847"
+            },
+            "accounting": {
+              "input_bytes": "1069088596",
+              "records": "19847855",
+              "work_charged": "3785877487",
+              "peak_live_capacity_bytes": "1031364715"
+            },
+            "detail": "not_requested"
+          },
+          "events_sha256": "581aa27abfc4743333fa59eb63bfc0a1d39626ae3f495c1f8c0e97650277069c",
+          "events": {
+            "rows": 20,
+            "grow": 24,
+            "region": 28
+          },
+          "final_growths": 1,
+          "last_growth": {
+            "before": 19922944,
+            "after": 20971520,
+            "length": 19922944,
+            "declaration": 89846,
+            "work": 3051433323,
+            "live": 480872451
+          },
+          "last_growth_attempts": [
+            {
+              "name": "kefir::syntax::levels::Level",
+              "size": 6291456,
+              "live": 747375035,
+              "checked": 77854
+            },
+            {
+              "name": "kefir::syntax::names::Name",
+              "size": 25165824,
+              "live": 524312371,
+              "checked": 80142
+            },
+            {
+              "name": "u32",
+              "size": 4194304,
+              "live": 536893875,
+              "checked": 80144
+            },
+            {
+              "name": "u32",
+              "size": 8388608,
+              "live": 547754683,
+              "checked": 88119
+            },
+            {
+              "name": "u16",
+              "size": 67502080,
+              "live": 677680267,
+              "checked": 88296
+            },
+            {
+              "name": "kefir::syntax::levels::Level",
+              "size": 6291456,
+              "live": 483053195,
+              "checked": 89846
+            }
+          ],
+          "final_collection_attempts": {
+            "collected": 28
+          },
+          "final_collections": {
+            "rows_reclaimed": 29361830,
+            "maximum_before": 20199050,
+            "maximum_live": 5613,
+            "first": {
+              "status": "collected",
+              "before": 20194858,
+              "after": 19146363,
+              "start": 19145055,
+              "depth": 1,
+              "chain": 11,
+              "locals": 233,
+              "owners": "ICCCCCCCCCCC",
+              "checked": 89846,
+              "work": 3058065636,
+              "levels": 19905,
+              "lists": 637517,
+              "lets": 22885,
+              "bytes": 1150,
+              "live": 480869155,
+              "peak": 1031364715
+            },
+            "last": {
+              "status": "collected",
+              "before": 20199050,
+              "after": 19150668,
+              "start": 19145055,
+              "depth": 1,
+              "chain": 11,
+              "locals": 2879,
+              "owners": "ICCCCCCCCCCC",
+              "checked": 89846,
+              "work": 3771681008,
+              "levels": 180288,
+              "lists": 865227,
+              "lets": 23308,
+              "bytes": 1150,
+              "live": 486399699,
+              "peak": 1031364715
+            },
+            "crossings": [],
+            "levels": {
+              "max_observed": 180288,
+              "drops": 1,
+              "first_drop": [
+                [
+                  180288,
+                  19905
+                ]
+              ],
+              "largest_drop": [
+                180288,
+                19905
+              ]
+            },
+            "lists": {
+              "max_observed": 865227,
+              "drops": 1,
+              "first_drop": [
+                [
+                  865227,
+                  637517
+                ]
+              ],
+              "largest_drop": [
+                865227,
+                637517
+              ]
+            },
+            "lets": {
+              "max_observed": 23308,
+              "drops": 1,
+              "first_drop": [
+                [
+                  23308,
+                  22885
+                ]
+              ],
+              "largest_drop": [
+                23308,
+                22885
+              ]
+            },
+            "locals": {
+              "max_observed": 2879,
+              "drops": 1,
+              "first_drop": [
+                [
+                  2879,
+                  233
+                ]
+              ],
+              "largest_drop": [
+                2879,
+                233
+              ]
+            },
+            "live": {
+              "max_observed": 486486595,
+              "drops": 12,
+              "first_drop": [
+                [
+                  481668803,
+                  481553235
+                ]
+              ],
+              "largest_drop": [
+                481668803,
+                481553235
+              ]
+            }
+          }
+        }
+      }
+    },
+    "J": {
+      "image_sha256": "4166c53671716be42450cb1ed50b4b0926653c098230fb570fd3e57c8909a7b9",
+      "unstripped_sha256": "50d9694d8fdcba86eccd6406e410fa5251ee3bcf6f9a7a8002fc91e0a85d1398",
+      "manifest_sha256": "54596ab13e308da9889c3a08108a5beb9ad50d63ec393c82d3b284c0a8167994",
+      "results": {
+        "wrong-final": {
+          "input_sha256": "25f5ddb39bd2ec2d7f5836236a14356dee5d6ad4cd85a421fae0eceeb7248633",
+          "exit": 1,
+          "observed_s": 56.806208999999996,
+          "job_peak_bytes": 1021288448,
+          "report": {
+            "protocol": "kefir-result-1",
+            "outcome": "reject",
+            "code": "checking.failed",
+            "specification": "sha256:bc214edfa22e339b1071390a799fcd137a06b8523c2f792be82edf4de51a00f4",
+            "build": "sha256:05a6d115eec30a1e1970548f47c06350628151e1cc61aa4829da56c219625f17",
+            "resource_profile": "sha256:7ec2797c9c67af5ad65631f5d126231985421adc94c11e1341673dca9c827bc7",
+            "checked_declarations": "89846",
+            "declaration_kind": "thm",
+            "location": {
+              "record": "19847855",
+              "declaration": "89847"
+            },
+            "accounting": {
+              "input_bytes": "1069088596",
+              "records": "19847855",
+              "work_charged": "3786072097",
+              "peak_live_capacity_bytes": "1031364715"
+            },
+            "detail": "not_requested"
+          },
+          "events_sha256": "e4b01b9a7cd7439d7433166a556eccc4574ad9825b58573e1b8a212642628a75",
+          "events": {
+            "rows": 20,
+            "grow": 24,
+            "region": 28
+          },
+          "final_growths": 1,
+          "last_growth": {
+            "before": 19922944,
+            "after": 20971520,
+            "length": 19922944,
+            "declaration": 89846,
+            "work": 3051433323,
+            "live": 480872451
+          },
+          "last_growth_attempts": [
+            {
+              "name": "kefir::syntax::levels::Level",
+              "size": 6291456,
+              "live": 747375035,
+              "checked": 77854
+            },
+            {
+              "name": "kefir::syntax::names::Name",
+              "size": 25165824,
+              "live": 524312371,
+              "checked": 80142
+            },
+            {
+              "name": "u32",
+              "size": 4194304,
+              "live": 536893875,
+              "checked": 80144
+            },
+            {
+              "name": "u32",
+              "size": 8388608,
+              "live": 547754683,
+              "checked": 88119
+            },
+            {
+              "name": "u16",
+              "size": 67502080,
+              "live": 677680267,
+              "checked": 88296
+            },
+            {
+              "name": "kefir::syntax::levels::Level",
+              "size": 6291456,
+              "live": 483060875,
+              "checked": 89846
+            }
+          ],
+          "final_collection_attempts": {
+            "collected": 28
+          },
+          "final_collections": {
+            "rows_reclaimed": 29362370,
+            "maximum_before": 20199134,
+            "maximum_live": 5560,
+            "first": {
+              "status": "collected",
+              "before": 20194858,
+              "after": 19146356,
+              "start": 19145055,
+              "depth": 1,
+              "chain": 11,
+              "locals": 233,
+              "owners": "ICCCCCCCCCCC",
+              "checked": 89846,
+              "work": 3058065636,
+              "levels": 19905,
+              "lists": 637517,
+              "lets": 22885,
+              "bytes": 1150,
+              "live": 480869155,
+              "peak": 1031364715
+            },
+            "last": {
+              "status": "collected",
+              "before": 20198998,
+              "after": 19150615,
+              "start": 19145055,
+              "depth": 1,
+              "chain": 11,
+              "locals": 2879,
+              "owners": "ICCCCCCCCCCC",
+              "checked": 89846,
+              "work": 3771998028,
+              "levels": 180288,
+              "lists": 865227,
+              "lets": 23308,
+              "bytes": 1150,
+              "live": 486395155,
+              "peak": 1031364715
+            },
+            "crossings": [],
+            "levels": {
+              "max_observed": 180288,
+              "drops": 1,
+              "first_drop": [
+                [
+                  180288,
+                  19905
+                ]
+              ],
+              "largest_drop": [
+                180288,
+                19905
+              ]
+            },
+            "lists": {
+              "max_observed": 865227,
+              "drops": 1,
+              "first_drop": [
+                [
+                  865227,
+                  637517
+                ]
+              ],
+              "largest_drop": [
+                865227,
+                637517
+              ]
+            },
+            "lets": {
+              "max_observed": 23308,
+              "drops": 1,
+              "first_drop": [
+                [
+                  23308,
+                  22885
+                ]
+              ],
+              "largest_drop": [
+                23308,
+                22885
+              ]
+            },
+            "locals": {
+              "max_observed": 2879,
+              "drops": 1,
+              "first_drop": [
+                [
+                  2879,
+                  233
+                ]
+              ],
+              "largest_drop": [
+                2879,
+                233
+              ]
+            },
+            "live": {
+              "max_observed": 486485571,
+              "drops": 12,
+              "first_drop": [
+                [
+                  481668291,
+                  481552723
+                ]
+              ],
+              "largest_drop": [
+                481668291,
+                481552723
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  "interrupted": {
+    "I": {
+      "image_sha256": "98e1cc51ca2e5af6a0a541791da3563eb2a591002c705ed774b9a450a2ba7e4d",
+      "event_sha256": "d459c9dabd57a9916e9e987a52e887f3d92d6f0bb74b2dc73b00fd7c754e3502",
+      "reason": "yielded to another build before final verdict",
+      "collections": 3390,
+      "cumulative_removed": 3785635680,
+      "max_live": 1123249,
+      "last": {
+        "status": "collected",
+        "before": 21936973,
+        "after": 20383370,
+        "start": 19260121,
+        "depth": 1,
+        "chain": 17,
+        "locals": 769409,
+        "owners": "ICCCCCCCCCCCCCCCCC",
+        "checked": 89846,
+        "work": 105846514680,
+        "levels": 640383,
+        "lists": 1549275,
+        "lets": 154610,
+        "bytes": 1151,
+        "live": 599544467,
+        "peak": 1117661099
+      },
+      "levels_max": 1545047,
+      "largest_level_drop": [
+        1545047,
+        30848
+      ]
+    },
+    "P": {
+      "image_sha256": "35b13f08ec74c4e0b217254fd70b1bdb3640ee4bcc26c6219dde34c1efeb36f4",
+      "event_sha256": "b57570ee629f0e7126486b972f63208910d211089fb781afa10d3124ee1bb0b0",
+      "reason": "yielded to another build before final verdict",
+      "collections": 1221,
+      "cumulative_removed": 1280471654,
+      "max_live": 390966,
+      "last": {
+        "status": "collected",
+        "before": 20700363,
+        "after": 19651087,
+        "start": 19260121,
+        "depth": 1,
+        "chain": 12,
+        "locals": 259590,
+        "owners": "ICCCCCCCCCCCC",
+        "checked": 89846,
+        "work": 36321703398,
+        "levels": 554686,
+        "lists": 1420652,
+        "lets": 69540,
+        "bytes": 1151,
+        "live": 554601731,
+        "peak": 1117661099
+      },
+      "levels_max": 1068001,
+      "largest_level_drop": [
+        1068001,
+        20119
+      ]
+    },
+    "I-long": {
+      "reason": "100-minute diagnostic deadline without a terminal verdict",
+      "image_sha256": "98e1cc51ca2e5af6a0a541791da3563eb2a591002c705ed774b9a450a2ba7e4d",
+      "event_sha256": "6c52555231e36377a808776ab4d657c4baf5d0e3abcb728e403c0039a284acd2",
+      "input_sha256": "c7594750486651feeafeead6ea7706c6871b50465923bf39188fcc22df608fc9",
+      "collections": 7225,
+      "max_live": 5530712,
+      "max_level_count": 7093167,
+      "max_list_count": 10496512,
+      "peak_managed_observed": 1117661099,
+      "first": {
+        "status": "collected",
+        "before": 20309972,
+        "after": 19261429,
+        "start": 19260121,
+        "depth": 1,
+        "chain": 11,
+        "locals": 233,
+        "owners": "ICCCCCCCCCCC",
+        "checked": 89846,
+        "work": 3638222276,
+        "levels": 20079,
+        "lists": 637665,
+        "lets": 22888,
+        "bytes": 1151,
+        "live": 480869155,
+        "peak": 1117661099
+      },
+      "last": {
+        "status": "collected",
+        "before": 31963412,
+        "after": 24790833,
+        "start": 19260121,
+        "depth": 1,
+        "chain": 7,
+        "locals": 3562523,
+        "owners": "ICCCCCCC",
+        "checked": 89846,
+        "work": 500686639531,
+        "levels": 3863709,
+        "lists": 6060428,
+        "lets": 339329,
+        "bytes": 1151,
+        "live": 1009966883,
+        "peak": 1117661099
+      },
+      "last_growth_attempts": [
+        {
+          "name": "kefir::syntax::levels::LevelId",
+          "size": 33554432,
+          "live": 683660099,
+          "checked": 89846
+        },
+        {
+          "name": "[u32;",
+          "size": 10485760,
+          "live": 751869907,
+          "checked": 89846
+        },
+        {
+          "name": "kefir::syntax::local_context::Local",
+          "size": 67108864,
+          "live": 757112963,
+          "checked": 89846
+        },
+        {
+          "name": "kefir::syntax::levels::Level",
+          "size": 201326592,
+          "live": 791159715,
+          "checked": 89846
+        },
+        {
+          "name": "kefir::syntax::levels::LevelId",
+          "size": 67108864,
+          "live": 925968387,
+          "checked": 89846
+        }
+      ],
+      "crossings": [
+        {
+          "reused_threshold": 2147483648,
+          "cumulative_rows_reclaimed": 2147767465,
+          "event_index": 2048,
+          "examined_suffix_rows": 1735918,
+          "retained_suffix_rows": 687410,
+          "event": {
+            "status": "collected",
+            "before": 20996039,
+            "after": 19947531,
+            "start": 19260121,
+            "depth": 1,
+            "chain": 14,
+            "locals": 438099,
+            "owners": "ICCCCCCCCCCCCCC",
+            "checked": 89846,
+            "work": 59788885987,
+            "levels": 504073,
+            "lists": 1358545,
+            "lets": 101409,
+            "bytes": 1151,
+            "live": 571524611,
+            "peak": 1117661099
+          }
+        },
+        {
+          "reused_threshold": 4294967296,
+          "cumulative_rows_reclaimed": 4295040034,
+          "event_index": 3698,
+          "examined_suffix_rows": 3028225,
+          "retained_suffix_rows": 1270892,
+          "event": {
+            "status": "collected",
+            "before": 22288346,
+            "after": 20531013,
+            "start": 19260121,
+            "depth": 1,
+            "chain": 9,
+            "locals": 871051,
+            "owners": "ICCCCCCCCC",
+            "checked": 89846,
+            "work": 120148833334,
+            "levels": 54637,
+            "lists": 729931,
+            "lets": 166994,
+            "bytes": 1151,
+            "live": 599668611,
+            "peak": 1117661099
+          }
+        },
+        {
+          "reused_threshold": 8589934592,
+          "cumulative_rows_reclaimed": 8591882029,
+          "event_index": 5403,
+          "examined_suffix_rows": 5933120,
+          "retained_suffix_rows": 2466322,
+          "event": {
+            "status": "collected",
+            "before": 25193241,
+            "after": 21726443,
+            "start": 19260121,
+            "depth": 1,
+            "chain": 7,
+            "locals": 1720610,
+            "owners": "ICCCCCCC",
+            "checked": 89846,
+            "work": 240515648351,
+            "levels": 346047,
+            "lists": 1158029,
+            "lets": 241961,
+            "bytes": 1151,
+            "live": 734331715,
+            "peak": 1117661099
+          }
+        },
+        {
+          "reused_threshold": 17179869184,
+          "cumulative_rows_reclaimed": 17186689345,
+          "event_index": 7126,
+          "examined_suffix_rows": 12176958,
+          "retained_suffix_rows": 5280351,
+          "event": {
+            "status": "collected",
+            "before": 31437079,
+            "after": 24540472,
+            "start": 19260121,
+            "depth": 1,
+            "chain": 10,
+            "locals": 3423787,
+            "owners": "ICCCCCCCCCC",
+            "checked": 89846,
+            "work": 481207832307,
+            "levels": 2563935,
+            "lists": 4240366,
+            "lets": 333250,
+            "bytes": 1151,
+            "live": 1009886659,
+            "peak": 1117661099
+          }
+        }
+      ],
+      "cumulative_removed": 17882986088,
+      "levels_drops": 86,
+      "suffix_local_visits_per_walk": 8233983319,
+      "active_local_upper_bound": 462465113,
+      "term_visits_before": 30253793078,
+      "term_survivors_summed": 12370806990
+    },
+    "J-long": {
+      "reason": "100-minute diagnostic deadline without a terminal verdict",
+      "image_sha256": "4166c53671716be42450cb1ed50b4b0926653c098230fb570fd3e57c8909a7b9",
+      "event_sha256": "bee1396baa54a8d7c320ec6bfd38cdc5caa0785c5293a1e828527f4003bb0e39",
+      "input_sha256": "c7594750486651feeafeead6ea7706c6871b50465923bf39188fcc22df608fc9",
+      "collections": 7407,
+      "max_live": 5845372,
+      "max_level_count": 7429653,
+      "max_list_count": 11012845,
+      "peak_managed_observed": 1117661099,
+      "first": {
+        "status": "collected",
+        "before": 20309972,
+        "after": 19261422,
+        "start": 19260121,
+        "depth": 1,
+        "chain": 11,
+        "locals": 233,
+        "owners": "ICCCCCCCCCCC",
+        "checked": 89846,
+        "work": 3638222276,
+        "levels": 20079,
+        "lists": 637665,
+        "lets": 22888,
+        "bytes": 1151,
+        "live": 480869155,
+        "peak": 1117661099
+      },
+      "last": {
+        "status": "collected",
+        "before": 32642507,
+        "after": 25105493,
+        "start": 19260121,
+        "depth": 1,
+        "chain": 12,
+        "locals": 3769990,
+        "owners": "ICCCCCCCCCCCC",
+        "checked": 89846,
+        "work": 529759541539,
+        "levels": 5119144,
+        "lists": 7769669,
+        "lets": 350239,
+        "bytes": 1151,
+        "live": 1025466051,
+        "peak": 1117661099
+      },
+      "last_growth_attempts": [
+        {
+          "name": "kefir::syntax::levels::LevelId",
+          "size": 33554432,
+          "live": 683472931,
+          "checked": 89846
+        },
+        {
+          "name": "[u32;",
+          "size": 10485760,
+          "live": 750335715,
+          "checked": 89846
+        },
+        {
+          "name": "kefir::syntax::local_context::Local",
+          "size": 67108864,
+          "live": 755868803,
+          "checked": 89846
+        },
+        {
+          "name": "kefir::syntax::levels::Level",
+          "size": 201326592,
+          "live": 790407843,
+          "checked": 89846
+        },
+        {
+          "name": "kefir::syntax::levels::LevelId",
+          "size": 67108864,
+          "live": 924412139,
+          "checked": 89846
+        }
+      ],
+      "crossings": [
+        {
+          "reused_threshold": 2147483648,
+          "cumulative_rows_reclaimed": 2147760982,
+          "event_index": 2048,
+          "examined_suffix_rows": 1737077,
+          "retained_suffix_rows": 688194,
+          "event": {
+            "status": "collected",
+            "before": 20997198,
+            "after": 19948315,
+            "start": 19260121,
+            "depth": 1,
+            "chain": 15,
+            "locals": 438235,
+            "owners": "ICCCCCCCCCCCCCCC",
+            "checked": 89846,
+            "work": 59794141476,
+            "levels": 508740,
+            "lists": 1377914,
+            "lets": 101689,
+            "bytes": 1151,
+            "live": 571262659,
+            "peak": 1117661099
+          }
+        },
+        {
+          "reused_threshold": 4294967296,
+          "cumulative_rows_reclaimed": 4296457402,
+          "event_index": 3709,
+          "examined_suffix_rows": 2994594,
+          "retained_suffix_rows": 1251461,
+          "event": {
+            "status": "collected",
+            "before": 22254715,
+            "after": 20511582,
+            "start": 19260121,
+            "depth": 1,
+            "chain": 13,
+            "locals": 872051,
+            "owners": "ICCCCCCCCCCCCC",
+            "checked": 89846,
+            "work": 120145575421,
+            "levels": 310568,
+            "lists": 1112834,
+            "lets": 167389,
+            "bytes": 1151,
+            "live": 599283539,
+            "peak": 1117661099
+          }
+        },
+        {
+          "reused_threshold": 8589934592,
+          "cumulative_rows_reclaimed": 8593029191,
+          "event_index": 5429,
+          "examined_suffix_rows": 5871772,
+          "retained_suffix_rows": 2431368,
+          "event": {
+            "status": "collected",
+            "before": 25131893,
+            "after": 21691489,
+            "start": 19260121,
+            "depth": 1,
+            "chain": 10,
+            "locals": 1720565,
+            "owners": "ICCCCCCCCCC",
+            "checked": 89846,
+            "work": 240520438660,
+            "levels": 1409981,
+            "lists": 2642675,
+            "lets": 242892,
+            "bytes": 1151,
+            "live": 717148963,
+            "peak": 1117661099
+          }
+        },
+        {
+          "reused_threshold": 17179869184,
+          "cumulative_rows_reclaimed": 17183139281,
+          "event_index": 7164,
+          "examined_suffix_rows": 11997432,
+          "retained_suffix_rows": 5156972,
+          "event": {
+            "status": "collected",
+            "before": 31257553,
+            "after": 24417093,
+            "start": 19260121,
+            "depth": 1,
+            "chain": 6,
+            "locals": 3423267,
+            "owners": "ICCCCCC",
+            "checked": 89846,
+            "work": 480849415763,
+            "levels": 5636417,
+            "lists": 8498764,
+            "lets": 335011,
+            "bytes": 1151,
+            "live": 1008923411,
+            "peak": 1117661099
+          }
+        }
+      ],
+      "cumulative_removed": 18930117862,
+      "levels_drops": 88,
+      "suffix_local_visits_per_walk": 8818260082,
+      "active_local_upper_bound": 474393989,
+      "term_visits_before": 32069443259,
+      "term_survivors_summed": 13139325397
+    }
+  }
+}

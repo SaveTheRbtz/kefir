@@ -1,25 +1,43 @@
 //! Typed literal interface and stronger exact String/Char certification.
 //! Prepared matching evidence gains authority only at successful installation.
+use super::certification::{Encoding, Manifest};
 use super::*;
 use crate::syntax::expressions::Expressions;
 use crate::syntax::levels::Levels;
 use crate::syntax::names::Component;
-use std::cmp::Ordering;
 mod division_mask;
 mod group;
 mod interface;
 mod manifest;
-mod matching;
 mod modulus_mask;
+pub(super) mod renovation;
+
+static MANIFEST: Manifest = Manifest {
+    encoding: Encoding::String,
+    utf8: &manifest::UTF8_BYTES,
+    sequences: &manifest::SEQUENCES,
+    words: &manifest::SEQUENCE_WORDS,
+    names: &manifest::NAMES,
+    referents: &manifest::REFERENT_NAMES,
+    levels: &manifest::LEVELS,
+    expressions: &manifest::EXPRESSIONS,
+};
+
+static BYTE_MANIFEST: Manifest = Manifest {
+    encoding: Encoding::Byte,
+    ..MANIFEST
+};
 
 /// One immutable Environment retains two separate authorities over the same
 /// original role slots: checked public typing signatures, and exact pinned
 /// closures for stronger interpretation. Partial masks/slots authorize neither.
 /// Each completed frontier covers its own full witness and committed visibility.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, Eq, PartialEq)]
 pub(super) struct Certificate {
     masks: [[u32; manifest::MASK_WORDS]; PIN_COUNT],
     slots: [u32; 7],
+    byte_slots: [u32; 7],
+    byte_frontier: u32,
     frontier: u32,
     interface_mask: u32,
     interface_frontier: u32,
@@ -29,11 +47,31 @@ pub(super) struct Certificate {
     modulus_frontier: u32,
 }
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(size_of::<Certificate>() == 212);
+const _: () = assert!(size_of::<Certificate>() == 296);
 // Zero-based referent indices in the generated inventory, in retained-slot order:
 // String, String.ofList, List, List.nil, List.cons, Char, Char.ofNat.
 const ROOTS: [usize; 7] = [34, 288, 23, 274, 100, 6, 290];
-const PIN_COUNT: usize = 3;
+const BYTE_PIN: usize = 3;
+const PIN_COUNT: usize = 4;
+
+// Only the byte pin uses these bits. Manifest dependency
+// and closure masks contain only referents and never inspect this tag.
+const BYTE_WORD: usize = manifest::MASK_WORDS - 1;
+const _: () = assert!(manifest::REFERENTS <= 32 * manifest::MASK_WORDS - 2);
+const _: () = assert!(manifest::BYTE_REVISIONS.len() == manifest::DECLARATIONS.len());
+
+fn select_byte_revision(word: &mut u32, index: usize) -> bool {
+    let revision = manifest::BYTE_REVISIONS[index];
+    if revision == 0 {
+        return true;
+    }
+    let current = *word >> 30;
+    if current != 0 && current != revision {
+        return false;
+    }
+    *word |= revision << 30;
+    true
+}
 
 impl Certificate {
     /// Exact whole original declaration facts only. Scope is this Environment's
@@ -55,20 +93,28 @@ impl Certificate {
         mask: u32,
         internal: &[u32; manifest::MASK_WORDS],
     ) -> Result<bool, ResourceError> {
-        let expected = manifest::DEPENDENCY_MASKS
-            .get(mask.checked_sub(1).ok_or(ResourceError::Invariant)? as usize)
-            .ok_or(ResourceError::Invariant)?;
-        Ok(expected
-            .iter()
-            .zip(self.masks[pin])
-            .zip(internal)
-            .all(|((&required, present), &own)| required & !(present | own) == 0))
+        certification::dependencies(
+            &manifest::DEPENDENCY_MASKS,
+            mask,
+            &self.masks[pin],
+            internal,
+        )
     }
     fn insert(&mut self, pin: usize, referent: usize, slot: u32) -> Result<(), ResourceError> {
         if pin >= PIN_COUNT || referent >= manifest::REFERENTS || slot == 0 {
             return Err(ResourceError::Invariant);
         }
         self.masks[pin][referent / 32] |= 1 << (referent % 32);
+        // This coherent 3.2.0 pin cannot certify String, division or modulus.
+        if pin == BYTE_PIN {
+            if let Some(i) = manifest::BYTE_ROLES[..7]
+                .iter()
+                .position(|&id| id as usize == referent)
+            {
+                self.byte_slots[i] = slot;
+            }
+            return Ok(());
+        }
         if referent == division_mask::ROOT {
             if self.division_slot != 0 && self.division_slot != slot {
                 return Err(ResourceError::Invariant);
@@ -92,6 +138,15 @@ impl Certificate {
     fn finish(&mut self, after: u32) -> Result<(), ResourceError> {
         if after == 0 {
             return Err(ResourceError::Invariant);
+        }
+        if self.byte_frontier == 0
+            && self.byte_slots.iter().all(|&s| s != 0 && s <= after)
+            && self.masks[BYTE_PIN]
+                .iter()
+                .zip(manifest::BYTE_CORE)
+                .all(|(&got, need)| got & need == need)
+        {
+            self.byte_frontier = after;
         }
         // A complete pin-specific Nat.div closure precedes String.ofList in
         // both pinned exports. It has its own publication frontier; partial
@@ -153,7 +208,49 @@ impl Certificate {
     }
 }
 
-impl Environment {
+impl Environment<'_> {
+    /// Only a committed complete constructor closure at this
+    /// prefix may supply these exact names. A visible reader must belong
+    /// to that same pin, including its transitive dependencies. A missing
+    /// reader is harmless because it cannot be used in this prefix.
+    pub(super) fn byte_symbols(
+        &self,
+        before: usize,
+        formation: Option<Formation>,
+        names: &Names,
+        b: &mut Budget,
+    ) -> Result<Option<[NameId; 7]>, ResourceError> {
+        self.check_visibility(before, formation)?;
+        let cert = &self.string;
+        if formation.is_some() || cert.byte_frontier == 0 || before < cert.byte_frontier as usize {
+            return Ok(None);
+        }
+        b.charge_work(9)?;
+        let mut result = [NameId::ANONYMOUS; 7];
+        for (target, slot) in result.iter_mut().zip(cert.byte_slots) {
+            if slot == 0 || slot > cert.byte_frontier || slot > self.committed {
+                return Err(ResourceError::Invariant);
+            }
+            *target = self
+                .entries
+                .get(slot as usize - 1)
+                .ok_or(ResourceError::Invariant)?
+                .name;
+        }
+        for (reader, &id) in ["size", "getAsNat!"]
+            .into_iter()
+            .zip(&manifest::BYTE_ROLES[7..])
+        {
+            if !cert.exact_referent(BYTE_PIN, id + 1)?
+                && let Some(name) = names.find_component(result[0], Component::String(reader), b)?
+                && self.lookup(name, before, names, b)?.is_some()
+            {
+                return Ok(None);
+            }
+        }
+        Ok(Some(result))
+    }
+
     /// Exact original root, published only after one complete pin-specific
     /// Nat.mod closure. A partial or mixed pin cannot authorize interpretation.
     pub(super) fn certified_modulus_slot(
@@ -205,76 +302,29 @@ impl Environment {
     }
 }
 
-fn bytes(start: u32, len: u32) -> Result<&'static [u8], ResourceError> {
-    let end = (start as usize)
-        .checked_add(len as usize)
-        .ok_or(ResourceError::Counter)?;
-    manifest::UTF8_BYTES
-        .get(start as usize..end)
-        .ok_or(ResourceError::Invariant)
-}
-fn last(expected: u32, actual: Component<'_>) -> Result<Ordering, ResourceError> {
-    let [_, tag, a, c] = *manifest::NAMES
-        .get(expected.checked_sub(1).ok_or(ResourceError::Invariant)? as usize)
-        .ok_or(ResourceError::Invariant)?;
-    match (tag, actual) {
-        (0, Component::String(value)) => Ok(bytes(a, c)?.cmp(value.as_bytes())),
-        (0, Component::Number(_)) => Ok(Ordering::Less),
-        (1, Component::String(_)) => Ok(Ordering::Greater),
-        (1, Component::Number(value)) => {
-            let actual = std::str::from_utf8(value)
-                .ok()
-                .and_then(|s| s.parse::<u64>().ok());
-            // Canonical decimal names outside u64 exceed every numeric name
-            // in this finite manifest. They cannot match by truncation.
-            Ok(actual.map_or(Ordering::Less, |value| {
-                (u64::from(a) | (u64::from(c) << 32)).cmp(&value)
-            }))
-        }
-        _ => Err(ResourceError::Invariant),
-    }
-}
 fn candidate(actual: NameId, n: &Names, b: &mut Budget) -> Result<Option<usize>, ResourceError> {
-    let Some((_, component)) = n.view(actual, b)? else {
-        return Ok(None);
-    };
-    let length = match component {
-        Component::String(s) => s.len(),
-        Component::Number(s) => s.len(),
-    };
-    // Nine binary-search comparisons suffice for 380 entries; charge their
-    // possible input-byte work together, before inspecting component contents.
-    b.charge_work(
-        (length as u64)
-            .checked_add(1)
-            .and_then(|n| n.checked_mul(10))
-            .ok_or(ResourceError::Counter)?,
-    )?;
-    let (mut low, mut high) = (0, manifest::REFERENT_NAMES.len());
-    while low < high {
-        let middle = low + (high - low) / 2;
-        if last(
-            manifest::REFERENT_NAMES[manifest::LOOKUP_ORDER[middle] as usize],
-            component,
-        )? == Ordering::Less
-        {
-            low = middle + 1;
-        } else {
-            high = middle;
+    MANIFEST.candidate(actual, n, b, Some(&manifest::LEGACY_LOOKUP))
+}
+// Preserve the lookup order and logical work of the 3.1.0 inventory.
+// The extra pin and its matching cost belong only to 3.2.0.
+fn profile_candidate(
+    actual: NameId,
+    n: &Names,
+    l: &Levels,
+    b: &mut Budget,
+) -> Result<Option<usize>, ResourceError> {
+    match l.profile() {
+        crate::check::rules::RuleProfile::LeanExport310 => candidate(actual, n, b),
+        crate::check::rules::RuleProfile::LeanExport320 => {
+            MANIFEST.candidate(actual, n, b, Some(&manifest::LOOKUP_ORDER))
         }
     }
-    while let Some(&referent) = manifest::LOOKUP_ORDER.get(low) {
-        let expected = manifest::REFERENT_NAMES[referent as usize];
-        b.charge_work(length as u64 + 1)?;
-        if last(expected, component)? != Ordering::Equal {
-            break;
-        }
-        if matching::name(expected, actual, n, b)? {
-            return Ok(Some(referent as usize));
-        }
-        low += 1;
+}
+fn declaration_count(l: &Levels) -> u64 {
+    match l.profile() {
+        crate::check::rules::RuleProfile::LeanExport310 => manifest::LEGACY_DECLARATIONS as u64,
+        crate::check::rules::RuleProfile::LeanExport320 => manifest::DECLARATIONS.len() as u64,
     }
-    Ok(None)
 }
 // Each immutable whole-declaration row belongs to exactly one referent. Preserve
 // manifest row order so per-pin matching sees precisely the original alternatives.
@@ -308,25 +358,7 @@ const fn alternative_index() -> [[u16; PIN_COUNT]; manifest::REFERENTS] {
 }
 static REFERENT_ALTERNATIVES: [[u16; PIN_COUNT]; manifest::REFERENTS] = alternative_index();
 
-fn names(
-    expected: u32,
-    actual: &[NameId],
-    n: &Names,
-    b: &mut Budget,
-) -> Result<bool, ResourceError> {
-    let expected = matching::sequence(expected)?;
-    if expected.len() != actual.len() {
-        return Ok(false);
-    }
-    for (&expected, &actual) in expected.iter().zip(actual) {
-        if !matching::name(expected, actual, n, b)? {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
-impl Environment {
+impl Environment<'_> {
     /// Called only for an original declaration after successful ordinary
     /// validation and session cleanup. The returned copy remains private until
     /// the same declaration is installed; theorem-copy never calls this path.
@@ -352,15 +384,16 @@ impl Environment {
             Kind::Theorem => 4,
             _ => return Ok(previous),
         };
-        let Some(referent) = candidate(request.name, n, b)? else {
+        let Some(referent) = profile_candidate(request.name, n, l, b)? else {
             return Ok(previous);
         };
         let expected_name = manifest::REFERENT_NAMES[referent];
+        let pins_for_profile = renovation::pins(l.profile(), referent);
         let Some(value) = request.value else {
             return Err(ResourceError::Invariant);
         };
         let mut next = previous;
-        b.charge_work(manifest::DECLARATIONS.len() as u64 + 24)?;
+        b.charge_work(declaration_count(l) + 24)?;
         for alternative in REFERENT_ALTERNATIVES[referent] {
             if alternative == 0 {
                 continue;
@@ -372,7 +405,7 @@ impl Environment {
             if row[0] != expected_name || row[1] != kind {
                 continue;
             }
-            let pins = manifest::ALTERNATIVE_PIN_MASKS[index];
+            let pins = manifest::ALTERNATIVE_PIN_MASKS[index] & pins_for_profile;
             let mut eligible = 0;
             for pin in 0..PIN_COUNT {
                 if pins & (1 << pin) != 0
@@ -384,14 +417,19 @@ impl Environment {
             if eligible == 0 {
                 continue;
             }
-            let metadata = matching::sequence(row[8])?;
+            let metadata = MANIFEST.sequence(row[8])?;
             if (kind == 3 && metadata != [0, 0]) || (kind == 4 && !metadata.is_empty()) {
                 return Err(ResourceError::Invariant);
             }
-            if !names(row[2], request.parameters, n, b)?
-                || !names(row[5], request.all, n, b)?
-                || !matching::expression(row[3], request.ty, e, l, n, b)?
-                || !matching::expression(row[4], value, e, l, n, b)?
+            let matcher = if eligible == (1 << BYTE_PIN) {
+                &BYTE_MANIFEST
+            } else {
+                &MANIFEST
+            };
+            if !MANIFEST.names(row[2], request.parameters, n, b)?
+                || !MANIFEST.names(row[5], request.all, n, b)?
+                || !matcher.expression(row[3], request.ty, e, l, n, b)?
+                || !matcher.expression(row[4], value, e, l, n, b)?
             {
                 continue;
             }
@@ -400,7 +438,10 @@ impl Environment {
                 .checked_add(1)
                 .ok_or(ResourceError::Counter)?;
             for pin in 0..PIN_COUNT {
-                if eligible & (1 << pin) != 0 {
+                if eligible & (1 << pin) != 0
+                    && (pin != BYTE_PIN
+                        || select_byte_revision(&mut next.masks[pin][BYTE_WORD], index))
+                {
                     next.insert(pin, referent, slot)?;
                 }
             }
@@ -414,7 +455,7 @@ impl Environment {
     }
 }
 
-impl Environment {
+impl Environment<'_> {
     /// Retained committed handles only. Neither a current name lookup nor a
     /// staging signature can lend authority to String literal interpretation.
     pub(crate) fn string_type(
@@ -492,7 +533,7 @@ impl Environment {
     }
 }
 
-impl Environment {
+impl Environment<'_> {
     /// Same certificate scope as String typing. These are retained committed
     /// identities, never names discovered in an unvalidated current group.
     #[allow(clippy::too_many_arguments)]

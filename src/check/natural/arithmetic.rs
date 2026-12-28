@@ -26,6 +26,10 @@ enum Action {
     Add,
     Mul,
     Pow(u32),
+    SingleBit(u64),
+    ShiftedPower { zeros: u64, exponent: u32 },
+    SquareWord(u32, u32),
+    ScalarWord(u32, u32),
     Sub,
     Div(u32),
     Mod(u32),
@@ -36,6 +40,7 @@ enum Action {
     Lor,
     Xor,
     ShiftLeft(usize),
+    ShiftSecondLeft(usize),
     ShiftRight(usize),
 }
 
@@ -64,7 +69,12 @@ fn parse_plan(len: usize) -> Result<(u64, u64), Error> {
     plans::parse(d)
 }
 
-fn operation_plan(op: Operation, a: &BigUint, b: &BigUint) -> Result<(Action, u64, u64), Error> {
+fn operation_plan(
+    op: Operation,
+    a: &BigUint,
+    b: &BigUint,
+    budget: &mut Budget,
+) -> Result<(Action, u64, u64), Error> {
     let (ab, bb) = (a.bits(), b.bits());
     let bounded_left = || {
         let m = ab.div_ceil(32);
@@ -151,8 +161,25 @@ fn operation_plan(op: Operation, a: &BigUint, b: &BigUint) -> Result<(Action, u6
                 return Ok((Action::Zero, 32, 32));
             }
             if ab.checked_add(bb).ok_or(ResourceError::Counter)? > SCALAR_FORMAT_BITS + 1 {
-                let (bytes, work) =
-                    plans::multiply(plans::add(&[ab.div_ceil(32), bb.div_ceil(32)])?)?;
+                // A nonzero operand is a power of two exactly when all bits
+                // below the leading one are zero. Prepay both scans even on
+                // a miss, then use the same bounds as an explicit shift.
+                let digits = plans::add(&[ab.div_ceil(32), bb.div_ceil(32), 4])?;
+                budget.charge_work(plans::mul(&[64, digits])?)?;
+                let shift = |n| usize::try_from(n).map_err(|_| Error::Unsupported);
+                let action = if b.trailing_zeros() == Some(bb - 1) {
+                    Some(Action::ShiftLeft(shift(bb - 1)?))
+                } else if a.trailing_zeros() == Some(ab - 1) {
+                    Some(Action::ShiftSecondLeft(shift(ab - 1)?))
+                } else {
+                    None
+                };
+                if let Some(action) = action {
+                    // Both the source and result fit in digits portable limbs.
+                    let n = plans::mul(&[2, digits])?;
+                    return Ok((action, plans::mul(&[48, n])?, plans::mul(&[64, n])?));
+                }
+                let (bytes, work) = plans::multiply_operands(ab.div_ceil(32), bb.div_ceil(32))?;
                 return Ok((Action::Mul, bytes, work));
             }
             // The shorter operand has <=1008 bits, hence <=32 limbs even
@@ -194,28 +221,52 @@ fn operation_plan(op: Operation, a: &BigUint, b: &BigUint) -> Result<(Action, u6
             let bits = ab
                 .checked_mul(u64::from(exponent))
                 .ok_or(ResourceError::Counter)?;
-            if bits > SCALAR_FORMAT_BITS {
-                let n = plans::add(&[bits.div_ceil(32), 1])?;
-                let (bytes, work) = plans::multiply(n)?;
-                let products = 2 * u64::from(u32::BITS - exponent.leading_zeros()) + 1;
+            // Write a = odd * 2^zeros. Finding the first nonzero digit
+            // may scan the entire base, even if we use the general plan.
+            if ab > u64::from(u64::BITS) {
+                budget.charge_work(ab.div_ceil(32))?;
+            }
+            let zeros = a.trailing_zeros().ok_or(ResourceError::Invariant)?;
+            if zeros == ab - 1 {
+                // set_bit on zero allocates one vector and fills the gap.
+                // The checked product above bounds the bit index.
+                let bit = bits - u64::from(exponent);
+                let limbs = bit / 32 + 1;
                 return Ok((
-                    Action::Pow(exponent),
-                    plans::add(&[plans::mul(&[96, n])?, bytes])?,
-                    plans::add(&[
-                        plans::mul(&[products, work])?,
-                        plans::mul(&[64, plans::add(&[n, 1])?, plans::add(&[n, 1])?, products])?,
-                    ])?,
+                    Action::SingleBit(bit),
+                    plans::mul(&[48, limbs + 4])?,
+                    plans::mul(&[64, limbs + 4])?,
                 ));
             }
+            let shift = if bits > SCALAR_FORMAT_BITS { zeros } else { 0 };
+            let power_bits = (ab - shift) * u64::from(exponent);
+            if power_bits > SCALAR_FORMAT_BITS {
+                if let Ok(base) = u32::try_from(a) {
+                    // Each square is priced at its own prefix width. Set bits
+                    // then multiply by the original single-word factor.
+                    let (bytes, work) = plans::wide_scalar_power(ab, exponent)?;
+                    return Ok((Action::SquareWord(base, exponent), bytes, work));
+                }
+                let (bytes, work) = plans::wide_base_power(ab, exponent)?;
+                return Ok((Action::Pow(exponent), bytes, work));
+            }
             // Each intermediate denotes a power whose exponent is <=exponent;
-            // each multiplication's factor bit lengths sum to <=bits. Thus the
+            // each multiplication's factor bit lengths sum to <=power_bits. Thus the
             // same <=32-shorter-limb bound holds throughout the library loop.
-            let m = bits.div_ceil(32);
+            let m = power_bits.div_ceil(32);
             let width = u64::from(u32::BITS - exponent.leading_zeros());
+            let bytes = 96 * (m + 1);
+            let work = 64 * (m + 2).pow(2) * (2 * width + 1);
+            if shift == 0 {
+                return Ok((Action::Pow(exponent), bytes, work));
+            }
+            // The small power and the shifted result can coexist. Cover
+            // the input and output shifts at their full portable widths.
+            let limbs = ab.div_ceil(32) + bits.div_ceil(32) + 4;
             Ok((
-                Action::Pow(exponent),
-                96 * (m + 1),
-                64 * (m + 2).pow(2) * (2 * width + 1),
+                Action::ShiftedPower { zeros, exponent },
+                plans::add(&[bytes, plans::mul(&[48, limbs])?])?,
+                plans::add(&[work, plans::mul(&[64, limbs])?])?,
             ))
         }
         Operation::Div => {
@@ -271,44 +322,6 @@ fn reserve_more(bytes: u64, reserved: &mut u64, b: &mut Budget) -> Result<(), Re
     Ok(())
 }
 
-/// Inputs are canonical decimal payloads from Expressions. The caller already
-/// established exact committed operation authority and checked Nat operands.
-/// No backend miss is a negative comparison. Every result retains the complete
-/// precharged reservation until append/caller retirement, as successor does.
-pub(crate) fn arithmetic(
-    op: Operation,
-    left: &[u8],
-    right: &[u8],
-    b: &mut Budget,
-) -> Result<Digits, Error> {
-    let (left_bytes, left_work) = parse_plan(left.len())?;
-    let (right_bytes, right_work) = parse_plan(right.len())?;
-    let mut reserved = 0;
-    b.charge_work(plans::add(&[left_work, right_work])?)?;
-    reserve_more(plans::add(&[left_bytes, right_bytes])?, &mut reserved, b)?;
-    let result = (|| {
-        let a = BigUint::parse_bytes(left, 10).ok_or(ResourceError::Invariant)?;
-        let z = BigUint::parse_bytes(right, 10).ok_or(ResourceError::Invariant)?;
-        let (action, bytes, work) = operation_plan(op, &a, &z)?;
-        b.charge_work(work)?;
-        reserve_more(bytes, &mut reserved, b)?;
-        let value = apply(action, &a, &z);
-        let bits = value.bits();
-        let (bytes, work) = plans::format(bits)?;
-        b.charge_work(work)?;
-        reserve_more(bytes, &mut reserved, b)?;
-        Ok(value.to_str_radix(10))
-    })();
-    // All parsed/working BigUints have dropped before releasing their capacity.
-    match result {
-        Ok(text) => Ok(Digits { text, reserved }),
-        Err(error) => {
-            b.release(reserved)?;
-            Err(error)
-        }
-    }
-}
-
 fn apply(action: Action, a: &BigUint, z: &BigUint) -> BigUint {
     match action {
         Action::Zero => BigUint::ZERO,
@@ -318,6 +331,16 @@ fn apply(action: Action, a: &BigUint, z: &BigUint) -> BigUint {
         Action::Add => a + z,
         Action::Mul => a * z,
         Action::Pow(exponent) => a.pow(exponent),
+        Action::ShiftedPower { zeros, exponent } => {
+            (a >> zeros).pow(exponent) << (zeros * u64::from(exponent))
+        }
+        Action::SquareWord(base, exponent) => square_power(base, exponent),
+        Action::ScalarWord(base, exponent) => scalar_power(base as usize, exponent),
+        Action::SingleBit(bit) => {
+            let mut value = BigUint::ZERO;
+            value.set_bit(bit, true);
+            value
+        }
         Action::Sub => a - z,
         Action::Div(divisor) => a.clone() / divisor,
         Action::Mod(divisor) => a % divisor,
@@ -336,6 +359,7 @@ fn apply(action: Action, a: &BigUint, z: &BigUint) -> BigUint {
         Action::Lor => a | z,
         Action::Xor => a ^ z,
         Action::ShiftLeft(n) => a << n,
+        Action::ShiftSecondLeft(n) => z << n,
         Action::ShiftRight(n) => a >> n,
     }
 }
@@ -354,6 +378,14 @@ enum Magnitude {
 impl BinaryNat {
     pub(crate) fn small(value: u64) -> Self {
         Self(Magnitude::Small(value))
+    }
+    /// Values up to the scalar formatter boundary used to stay resident
+    /// as decimal digits. Keep that lifetime for binary intermediates.
+    pub(crate) fn fits_scalar_format(&self) -> bool {
+        match &self.0 {
+            Magnitude::Small(_) => true,
+            Magnitude::Big(n) => n.bits() <= SCALAR_FORMAT_BITS,
+        }
     }
     pub(crate) fn as_small(&self) -> Option<u64> {
         match self.0 {
@@ -432,38 +464,17 @@ pub(crate) fn binary_arithmetic(
         let a = left.operand();
         let z = right.operand();
         let (ab, bb) = (a.bits(), z.bits());
-        let product_bits = ab.checked_mul(u64::try_from(z.as_ref()).unwrap_or(u64::MAX));
-        let value = if op == Operation::Pow
-            && ab > 1
-            && ab <= 32
-            && product_bits.is_some_and(|n| n > SCALAR_FORMAT_BITS)
-            && !operation_plan(op, &a, &z).is_ok_and(|(_, space, work)| {
-                b.has_work_headroom(work) && b.has_storage_headroom(space)
-            })
-            && let Ok(exponent) = u32::try_from(z.as_ref())
-        {
-            let factor = u32::try_from(a.as_ref()).map_err(|_| ResourceError::Invariant)?;
-            if let Ok((space, work)) = plans::wide_scalar_power(ab, exponent)
-                && b.has_work_headroom(work)
-                && b.has_storage_headroom(space)
-            {
-                b.charge_work(work)?;
-                reserve_more(space, &mut scratch, b)?;
-                square_power(factor, exponent)
-            } else {
-                // The final width dominates each scalar step and the bounded
-                // planning pass. No square from the refused plan was run.
-                let limbs = (ab * u64::from(exponent)).div_ceil(32);
-                b.charge_work(plans::mul(&[64, limbs + 4, u64::from(exponent) + 1])?)?;
-                reserve_more(plans::mul(&[64, limbs + 4])?, &mut scratch, b)?;
-                scalar_power(factor as usize, exponent)
-            }
-        } else {
+        // Subtraction compares equal-width operands while choosing between
+        // zero and a difference. Borrowed operands have no parsing charge.
+        if op == Operation::Sub && ab == bb && ab > 64 {
+            b.charge_work(ab.div_ceil(32))?;
+        }
+        let value = {
             let asymmetric = op == Operation::Mul
                 && ab.min(bb) > 0
                 && ab.min(bb) <= 1024
                 && ab.max(bb) > SCALAR_FORMAT_BITS;
-            let (action, space, work) = if asymmetric {
+            let plan = if asymmetric {
                 // The shorter operand has at most 32 portable digits. This
                 // selects a schoolbook leaf even for an asymmetric wide pair.
                 let s = plans::add(&[ab.div_ceil(32), bb.div_ceil(32)])?;
@@ -471,9 +482,29 @@ pub(crate) fn binary_arithmetic(
                     plans::mul(&[128, ab.min(bb).div_ceil(32) + 2, s + 4])?,
                     plans::mul(&[1024, s + 16])?,
                 ])?;
-                (Action::Mul, plans::mul(&[576, s + 16])?, work)
+                Ok((Action::Mul, plans::mul(&[576, s + 16])?, work))
             } else {
-                operation_plan(op, &a, &z)?
+                operation_plan(op, &a, &z, b)
+            };
+            // For a wide word power, repeated digit multiplication trades
+            // CPU time for a smaller reservation when the square plan cannot fit.
+            let (action, space, work) = if op == Operation::Pow
+                && ab > 1
+                && ab <= 32
+                && let Ok(exponent) = u32::try_from(z.as_ref())
+                && ab * u64::from(exponent) > SCALAR_FORMAT_BITS
+                && !plan.as_ref().is_ok_and(|(_, space, work)| {
+                    b.has_work_headroom(*work) && b.has_storage_headroom(*space)
+                }) {
+                let base = u32::try_from(a.as_ref()).map_err(|_| ResourceError::Invariant)?;
+                let limbs = (ab * u64::from(exponent)).div_ceil(32);
+                (
+                    Action::ScalarWord(base, exponent),
+                    plans::mul(&[64, limbs + 4])?,
+                    plans::mul(&[64, limbs + 4, u64::from(exponent) + 1])?,
+                )
+            } else {
+                plan?
             };
             b.charge_work(work)?;
             reserve_more(space, &mut scratch, b)?;
@@ -577,23 +608,48 @@ fn separated_product(
             next = pos + width;
             let start = (pos / 32) as usize;
             let shift = pos % 32;
-            let mut carry = 0;
-            let mut end = start;
             #[cfg(target_pointer_width = "64")]
-            let short_digits = digits.iter().copied();
+            append_shifted_words(&mut out[start..], digits, shift as u32);
             #[cfg(target_pointer_width = "32")]
-            let short_digits = short.iter_u32_digits();
-            for word in short_digits {
-                let part = (u64::from(word) << shift) | carry;
-                out[end] |= part as u32;
-                carry = part >> 32;
-                end += 1;
-            }
-            if carry != 0 {
-                out[end] |= carry as u32
+            {
+                let mut carry = 0;
+                let mut end = start;
+                let short_digits = short.iter_u32_digits();
+                for word in short_digits {
+                    let part = (u64::from(word) << shift) | carry;
+                    out[end] |= part as u32;
+                    carry = part >> 32;
+                    end += 1;
+                }
+                if carry != 0 {
+                    out[end] |= carry as u32
+                }
             }
             bits &= bits - 1;
         }
     }
     Ok(Some(BigUint::new(out)))
 }
+
+/// Earlier disjoint placements can share the first output word. Every later
+/// word starts past the previous placement; its two source limbs determine it.
+#[cfg(target_pointer_width = "64")]
+fn append_shifted_words(output: &mut [u32], digits: &[u32], shift: u32) {
+    output[0] |= digits[0] << shift;
+    let n = digits.len();
+    if shift == 0 {
+        output[1..n].copy_from_slice(&digits[1..]);
+    } else {
+        let reverse = u32::BITS - shift;
+        for (dst, pair) in output[1..n].iter_mut().zip(digits.windows(2)) {
+            *dst = (pair[1] << shift) | (pair[0] >> reverse);
+        }
+        let carry = digits[n - 1] >> reverse;
+        if carry != 0 {
+            output[n] = carry;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

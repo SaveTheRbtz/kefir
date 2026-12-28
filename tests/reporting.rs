@@ -1,0 +1,70 @@
+use kefir::{Outcome, Run};
+use std::io::{self, Write};
+
+const HEADER: &str = r#"{"meta":{"exporter":{"name":"example","version":"1"},"format":{"version":"3.1.0"},"lean":{"version":"v","githash":"0000000000000000000000000000000000000000"}}}
+"#;
+
+#[test]
+fn validate_provenance_even_when_no_declarations_follow() {
+    for (header, outcome, code) in [
+        (
+            HEADER.replace("example", r"caf\u00e9"),
+            Outcome::Accept,
+            "checked",
+        ),
+        (
+            HEADER.replace("githash", "hash"),
+            Outcome::InputError,
+            "input.metadata",
+        ),
+        (
+            HEADER.replace("\"example\"", "42"),
+            Outcome::InputError,
+            "input.metadata",
+        ),
+        (
+            HEADER.replace("3.1.0", "3.1.1"),
+            Outcome::Decline,
+            "support.format",
+        ),
+        (
+            HEADER.replace("\"name\"", r#""name":"x","na\u006de""#),
+            Outcome::InputError,
+            "input.duplicate_key",
+        ),
+    ] {
+        let mut output = Vec::new();
+        let result = Run::new(false).check(&mut header.as_bytes(), &mut output);
+        let report: serde_json::Value = serde_json::from_slice(&output).unwrap();
+        assert_eq!(result, outcome, "{report}");
+        assert_eq!(report["code"], code, "{report}");
+    }
+}
+
+#[test]
+fn a_partial_write_is_never_retried_as_another_report() {
+    #[derive(Default)]
+    struct Partial(usize);
+    impl Write for Partial {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0 += 1;
+            if self.0 == 1 {
+                Ok(bytes.len().min(1))
+            } else {
+                Err(io::Error::other("broken output"))
+            }
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    // Exercise the success encoder and the failure encoder.
+    for mut input in [HEADER.as_bytes(), b"{}\n"] {
+        let mut run = Run::new(false);
+        let mut output = Partial::default();
+        assert_eq!(run.check(&mut input, &mut output), Outcome::InternalError);
+        assert_eq!(run.report_panic(&mut output), Outcome::InternalError);
+        assert_eq!(run.check(&mut input, &mut output), Outcome::InternalError);
+        assert_eq!(output.0, 2);
+    }
+}

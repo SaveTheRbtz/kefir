@@ -1,0 +1,35 @@
+{
+  "tables": [
+    "::_mm_movemask_epi8",
+    "::kernel::node_index::",
+    "::kernel::table::",
+    "hashbrown::"
+  ],
+  "binding": [
+    "::ekey",
+    "::env_at",
+    "::env_push",
+    "::evaluation_read_key",
+    "::insert_read_environment",
+    "::insert_wide_read_environment",
+    "::intern_env",
+    "::known_support",
+    "::packed_bindings",
+    "::ready_function_bindings",
+    "::representative_read_key",
+    "::source_eval_key",
+    "::source_support",
+    "::sparse_read_key",
+    "::values::capture",
+    "::wide_evaluation_read_key"
+  ],
+  "conversion": [
+    "::defeq_with"
+  ],
+  "open": [
+    "::check_expr",
+    "::eval_memoized",
+    "::infer_miss",
+    "::thunk_general"
+  ]
+}

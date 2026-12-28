@@ -155,6 +155,18 @@ impl IdIndex {
         !self.frozen && u64::from(number) == self.prefix && self.prefix == self.next_slot
     }
 
+    /// Commit a contiguous sequence that started with next_dense(first).
+    /// Every row was appended at its own ordinal and was allowed to refer
+    /// only to lower ordinals. No callback or other admission can intervene.
+    pub(crate) fn insert_dense_run(&mut self, first: u32, end: u32) -> Result<(), IndexError> {
+        if !self.next_dense(first) || end <= first {
+            return Err(IndexError::SlotOrder);
+        }
+        self.prefix = u64::from(end);
+        self.next_slot = self.prefix;
+        Ok(())
+    }
+
     pub(crate) fn insert_dense(&mut self, number: u32, slot: u32) -> Result<(), IndexError> {
         if !self.next_dense(number) || number != slot {
             return Err(IndexError::SlotOrder);
@@ -216,9 +228,7 @@ impl IdIndex {
         let (stored_key, len) = if let Some(number) = key.number {
             (number, 0)
         } else {
-            let len = crate::resource::traced!("identifiers.slot_limit", key.digits.len(), {
-                u32::try_from(key.digits.len()).map_err(|_| ResourceError::Storage)
-            })?;
+            let len = u32::try_from(key.digits.len()).map_err(|_| ResourceError::Storage)?;
             let end = self
                 .digits
                 .len()

@@ -1,5 +1,5 @@
-//! Completed exact pairs, scoped to a single schema match over immutable stores.
-//! Full ordered keys are compared on hits. No pending/negative entry is stored.
+//! Exact ordered obligations discovered in one schema traversal.
+//! No entry is an equality judgment or visible outside this traversal.
 use super::Pair;
 use crate::resource::{Budget, ResourceError};
 use std::hash::Hasher;
@@ -54,29 +54,39 @@ fn position(slots: &[Key], key: Key, budget: &mut Budget) -> Result<usize, Resou
     Err(ResourceError::Invariant)
 }
 impl Memo {
-    pub(super) fn contains(&self, key: Key, budget: &mut Budget) -> Result<bool, ResourceError> {
+    /// Claim an obligation on its first visit. Reuse the vacant slot
+    /// unless growth changes the table. A hit never triggers growth.
+    pub(super) fn discover(
+        &mut self,
+        key: Key,
+        budget: &mut Budget,
+    ) -> Result<bool, ResourceError> {
         if self.slots.is_empty() {
             budget.charge_work(self.used as u64 + 1)?;
-            Ok(self.inline[..self.used].contains(&key))
+            if self.inline[..self.used].contains(&key) {
+                return Ok(false);
+            }
+            if self.used < self.inline.len() {
+                self.inline[self.used] = key;
+                self.used += 1;
+                return Ok(true);
+            }
         } else {
-            Ok(self.slots[position(&self.slots, key, budget)?] == key)
+            let i = position(&self.slots, key, budget)?;
+            if self.slots[i] == key {
+                return Ok(false);
+            }
+            if self.used < self.slots.len() / 2 {
+                self.slots[i] = key;
+                self.used += 1;
+                return Ok(true);
+            }
         }
-    }
-    pub(super) fn insert(&mut self, key: Key, budget: &mut Budget) -> Result<(), ResourceError> {
-        if self.slots.is_empty() && self.used < 8 {
-            self.inline[self.used] = key;
-            self.used += 1;
-            return Ok(());
-        }
-        if self.slots.is_empty() || self.used >= self.slots.len() / 2 {
-            self.grow(budget)?;
-        }
+        self.grow(budget)?;
         let i = position(&self.slots, key, budget)?;
-        if self.slots[i].kind == 0 {
-            self.slots[i] = key;
-            self.used += 1;
-        }
-        Ok(())
+        self.slots[i] = key;
+        self.used += 1;
+        Ok(true)
     }
     fn grow(&mut self, budget: &mut Budget) -> Result<(), ResourceError> {
         let cap = self
@@ -115,4 +125,68 @@ fn release(slots: Vec<Key>, budget: &mut Budget) -> Result<(), ResourceError> {
     let bytes = slots.capacity() * crate::resource::charged::bytes::<Key>();
     drop(slots);
     budget.release(bytes as u64)
+}
+
+#[cfg(test)]
+#[test]
+fn growth_refusals_leave_the_last_complete_table_charged() {
+    let key = |left| Key {
+        kind: 1,
+        left,
+        right: 1,
+    };
+    for count in [8, 16] {
+        let mut b = Budget::new();
+        let available = b.remaining_storage();
+        let mut memo = Memo::default();
+        for i in 0..count {
+            assert!(memo.discover(key(i), &mut b).unwrap());
+        }
+        let spare = b.remaining_storage();
+        b.reserve(spare).unwrap();
+        // Even at the growth threshold, a repeated obligation needs no space.
+        for i in 0..count {
+            assert!(!memo.discover(key(i), &mut b).unwrap());
+        }
+        assert!(matches!(
+            memo.discover(key(count), &mut b),
+            Err(ResourceError::Storage)
+        ));
+        b.release(spare).unwrap();
+        assert!(memo.discover(key(count), &mut b).unwrap());
+        for i in 0..=count {
+            assert!(!memo.discover(key(i), &mut b).unwrap());
+        }
+        memo.retire(&mut b).unwrap();
+        assert_eq!(b.remaining_storage(), available);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn interrupted_rehash_releases_the_replacement() {
+    let mut memo = Memo::default();
+    let mut b = Budget::new();
+    let available = b.remaining_storage();
+    for left in 0..8 {
+        assert!(
+            memo.discover(
+                Key {
+                    kind: 2,
+                    left,
+                    right: 0
+                },
+                &mut b
+            )
+            .unwrap()
+        );
+    }
+    // Enough for allocation, clearing 32 slots and two probes. The eight
+    // pending insertions cannot finish, even without hash collisions.
+    b.charge_work(b.remaining_work() - (1 + 33 + 2)).unwrap();
+    assert!(matches!(memo.grow(&mut b), Err(ResourceError::Work)));
+    assert!(memo.slots.is_empty());
+    assert_eq!(memo.used, 8);
+    memo.retire(&mut b).unwrap();
+    assert_eq!(b.remaining_storage(), available);
 }

@@ -6,21 +6,36 @@ external proof checker for Lean 4.
 kefir checks Lean developments without trusting Lean's own kernel, and aims to do
 it with as little memory and as few instructions as possible. It reads
 declarations exported by [lean4export](https://github.com/leanprover/lean4export)
-(format 3.1.0) and checks every type and proof itself, including inductive types
-and their recursors, which it re-derives rather than taking from the export.
+(formats 3.1.0 and 3.2.0). It checks every type and proof and re-derives
+inductive types and their recursors from the declarations.
 
-![Mathlib: peak memory against instructions for every checker on the Lean Kernel Arena](images/kefir-pareto-mathlib-public-20261208-0014.png)
+<!-- zen3:start -->
+## Zen 3 benchmarks
 
-On the [Lean Kernel Arena](https://arena.lean-lang.org) results of 2026-12-08
-(arena `7ef9802f`, kefir `9c69e55`), kefir has the lowest peak memory of any checker
-on Mathlib, Navier–Stokes, CSLib, Cedar, Std and Init, and is on the
-memory–instruction Pareto frontier for each of them. On con-leche, gruszka uses both
-less memory and fewer instructions. On Reachability, lazylean uses less memory and
-more instructions. kefir is not the fastest: on Mathlib, alien, nano-lean and gruszka
-execute about 5.3×, 4.8× and 3.8× fewer instructions, with 9.9×, 4.6× and 1.7×
-kefir's peak memory. Current standings are on the Arena.
+Ryzen 9 5900X · Windows · PGO + fat LTO · `5d6894e`
 
-![Memory–instruction Pareto frontiers for the seven library inputs and Reachability](images/kefir-pareto-eight-inputs-public-20261208-0014.png)
+| Workload | Completed / tested | Check time (s) | Instructions (billions) | Peak RAM (GiB) |
+| --- | ---: | ---: | ---: | ---: |
+| Arena | 514/514 | **25.1 ± 0.2** | 1,037.8 ± 0.5 | 5.14 |
+| GRH | 1/1 | **1,665.0** | 23,292.8 | 49.93 |
+| [Fermat’s Last Theorem](https://github.com/anthropics/fermats-last-theorem) | 1/1 | **797.2** | 11,927.0 | 13.88 |
+| [Alpoge](https://github.com/AndrewVSutherland/alpoge-anon-claude) | 56/56 | **487.7** | 13,620.7 | 8.07 |
+| [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) (`2da6d19`) | 136/137 | **372.2** | 8,962.2 | 8.09 |
+| [anthropics/formal-math](https://github.com/anthropics/formal-math/tree/6bb031d7ecd6f25331359cd20e5d4333f389da9b) (`1b9a59a`) | 10/10 | **64.0 ± 0.2** | 1,306.5 ± 0.5 | 5.89 |
+| Navier–Stokes | 1/1 | **19.4 ± 0.4** | 537.7 ± 7.0 | 8.42 |
+| Other Lean projects | 2/2 | **28.9 ± 2.5** | 1,018.2 ± 101.7 | 7.53 |
+
+Time and instructions sum completed checks. ± gives the 95% confidence interval.
+[Revisions, coverage and counters](scripts/bench/README.md#zen-3-comparison)
+<!-- zen3:end -->
+
+On [Intel Linux](scripts/bench/README.md#intel-linux), `035ce75` matched all 514
+[Arena results](https://github.com/leanprover/lean-kernel-arena/actions/runs/52196526819).
+Four fresh checks of the suite took **67.06 ± 3.06 s** on eight logical CPUs.
+Two separate runs measured **875.72 ± 7.57 billion user instructions**
+(95% intervals).
+The [public leaderboard](https://arena.lean-lang.org/) measures upstream
+Kefir on Arena’s own runners.
 
 Acceptance is relative to the axioms the report lists. It does not establish that
 a theorem states the intended claim or that its assumptions are justified.
@@ -71,43 +86,31 @@ answers mean, and how it computes.
 
 ### How it computes
 
-- **An evaluator does most of the work.** Instead of substituting arguments
-  into terms, kefir evaluates a term together with an environment of values,
-  unfolds a definition only when its value is needed, and reuses the result of
-  evaluating the same term in the same environment. This evaluator only ever
-  confirms; when it cannot finish, the declaration is re-checked by a separate
-  substitution-based checker, which can also reject.
-- **Variables under binders are reused.** Going under a binder, the evaluator
-  names the new variable by its type and binder depth, so the same binder met
-  again yields the same variable and the work done under it is found again.
-- **Proof arguments are not compared.** When two applications of the same
-  function are compared, an argument whose type is a proposition is skipped,
-  since any two proofs of a proposition are equal. Which arguments are proofs
-  is read once from the function's type and cached.
-- **Structures are split before they are reduced.** A recursor applied to a
-  value of a single-constructor structure can fire on that value's projections
-  without first reducing the value.
-- **Hot definitions get derived rules.** When one definition has been unfolded
-  32 times while checking a declaration, kefir derives rules from its body of
-  the form "if these arguments are these constructors, the call is this field,
-  this argument or this recursive call", and applies them instead of unfolding
-  while they match. Nothing is keyed by name.
-- **Work carries over between declarations, within 20 MiB.** Lean's kernel
-  starts each declaration with empty caches. kefir keeps up to 20 MiB of
-  evaluator state from one declaration to the next, and recognizes a theorem
-  whose statement and proof repeat one already checked.
-- **Caches are small and forgetful.** Most caches are fixed-size tables of at
-  most 2¹⁹ slots that overwrite on collision, so a large input pays memory only
-  where kefir must remember exactly. Every cache states which results it holds
-  and where they remain valid.
-- **Input streams through.** Each declaration is checked as soon as its record
-  is read, and the working storage for checking it is released afterwards.
-  The export's text is never held whole; each decoded expression is kept as
-  one compact 16-byte row for the rest of the run.
+- **One value graph checks every judgment.** Declarations, generated
+  inductive rules and quotient signatures use the same evaluator. It
+  unfolds definitions on demand and can resume interrupted reductions,
+  argument comparisons and application checks within a proof.
+- **Binders preserve sharing.** In shallow scopes the graph identifies a
+  variable by its type and its rank among binders of that type. An unrelated
+  binder leaves the identities used by cached judgments intact. Deep scopes
+  use absolute positions.
+- **Proofs can compare equal without evaluating their bodies.** The checker
+  first establishes that they prove the same proposition. For a computing
+  eliminator it must also account for the argument that drives reduction.
+- **Generated rules retain their exact syntax.** When the checker opens a
+  family type, it reduces the outer head and preserves the syntax beneath
+  it. A recursor must still match the generated rule.
+- **Verified work carries over.** The checker recognizes repeated theorem
+  statements and proofs. A worker can keep its graph if the actual storage
+  fits the session cache limit and leaves room for another graph of that size.
+- **Proofs start while input arrives.** Each proof sees only the declarations
+  available at its original position. Workers share the immutable input
+  rows and keep their own temporary values. Acceptance waits for the end
+  of input and every proof.
 
 ## Build and run
 
-Input is lean4export NDJSON, format 3.1.0. Requires Rust 1.95.0 or newer. Under
+Input is lean4export NDJSON, version 3.1.0 or 3.2.0. Requires Rust 1.95.0 or newer. Under
 rustup, `rust-toolchain.toml` selects 1.95.0, the version kefir is tested and measured
 with; the JSON report's build identity records the compiler actually used. Then:
 
@@ -116,10 +119,61 @@ cargo build --release --locked
 IN=path/to/export.ndjson ./target/release/kefir
 ```
 
+On Linux and 64-bit Windows, regular files and pipes use the same streaming
+checker. By default it uses the CPUs available to the process. Concurrent
+file checks in one process share a worker pool. `--proof-threads=N` limits
+execution, including `1` for a single thread.
+
+Each check shares one memory budget. Released space is immediately reusable.
+If graphs compete for the last bytes, Kefir can drop a private graph and
+rebuild its proof sequence once from the input already in memory.
+[How memory limits and work charges are calculated](scripts/bench/README.md#accounting)
+
+`Run::check_file` starts regular files at byte zero.
+`Run::check_file_single_pass` and `Run::check_file_parallel` start at the
+current position. Pipes always start at the current position. Detailed
+declaration reports and targets without stable mappings check declarations
+in order. They use the same streaming decoder and source identifiers.
+
+The [value graph](scripts/bench/PERFORMANCE-SHARING.md#what-can-a-second-worker-verify)
+can divide an application into independent checks. Each reader decodes
+records in order and shares an immutable snapshot with workers before
+reading more input. Workers can check proofs while the reader continues.
+Every required check must succeed, including those that finish after
+their consumers.
+
 For a build tuned to the machine it runs on, use
 `RUSTFLAGS="-C target-cpu=native" cargo build --release --locked`.
-The Lean Kernel Arena uses this target-native command for its native entry.
 The ordinary build above remains the reference build.
+
+For a profile-guided native build, the following command generates its own
+training exports. It needs Python 3.9 or newer and the Rust LLVM tools.
+Run it from the repository root.
+
+```sh
+rustup component add llvm-tools-preview
+KEFIR_PGO_FEATURES=short-graph-hash \
+  scripts/pgo/build.sh --synthetic
+IN=path/to/export.ndjson ./target/pgo/kefir --single-pass
+```
+
+The generated workload exercises dependent functions, universe instantiation,
+finite inductives and their recursors, proof comparison and rejection. The
+command trains the same checker with one thread and then with the CPUs
+available to the process.
+`KEFIR_PGO_PROOF_THREADS=N` limits its worker count, and `1` selects
+serial-only training. To train on your own exports, pass their paths to
+`scripts/pgo/build.sh`. The script builds for the current CPU and
+writes the checker to `target/pgo/kefir` (under `CARGO_TARGET_DIR` when set).
+`KEFIR_PGO_FEATURES` selects Cargo features for both build stages and defaults
+to the standard feature set. To select a training axiom policy, pass the CLI's
+`--axiom-policy=...` as the first argument.
+
+Generated PGO builds use fat LTO during training and final compilation.
+Set `CARGO_PROFILE_RELEASE_LTO` to choose another Cargo setting for both
+stages. Across two paired full Arena runs on the i5-10210U, fat LTO retired
+1.494% fewer instructions (95% CI 1.487–1.501% fewer). Wall time changed
+by −0.93% (95% CI −2.65% to +0.81%).
 
 The CLI reads the file named by `IN` and writes its JSON report to stdout.
 It does not elaborate Lean source or run tactics. The same checker is available
@@ -127,10 +181,15 @@ in process through `Run::new(false).check(reader, writer)`.
 
 | Exit | Outcome |
 | --- | --- |
-| 0 | Accept: the complete supported input checked successfully |
-| 1 | Reject: an implemented check established invalidity |
-| 2 | Decline: support, policy or resource limits prevented accepting or rejecting |
+| 0 | The checker accepted the complete input |
+| 1 | The checker rejected the input |
+| 2 | The checker declined due to support, policy or resource limits |
 | 3 | Input error or internal failure, distinguished by the report's diagnostic code |
+
+For Arena runs, `--reject-malformed-literals` also returns exit 1 for
+confirmed malformed string and byte array literals in complete 3.2 records
+of at most 4 KiB. The JSON outcome stays `input_error`. The default exit
+for these inputs is 3.
 
 ### Axiom policy
 
@@ -166,12 +225,17 @@ code through. A trap, an engine-stack overflow or any other host failure exits 3
 never a verdict. The wasm build can address at most 4 GiB of memory. An input
 that needs more ends with an internal failure (exit 3), never a verdict.
 
+Build with the Cargo feature `cache-stats` and pass `--cache-stats` to the
+checker to write per-cache hits, misses and capacity measurements to stderr.
+The [Arena benchmark guide](scripts/bench/README.md#cache-efficiency) describes
+how to aggregate these counters over an export corpus.
+
 ## Resource limits
 
 Resource budgets are part of checking and are fixed in this release. Exhausting a budget
 declines; it never accepts or rejects.
 
-- **Stack:** checking runs on one thread with a 2 GiB stack reservation. This is address
+- **Stack:** each native checking thread reserves a 2 GiB stack. This is address
   space, used only as deep recursion needs it. The evaluator tracks its own stack use and
   gives up an attempt before the end of the reservation.
 - **Storage:** up to 16 GiB of managed live storage, plus fixed limits on input size,

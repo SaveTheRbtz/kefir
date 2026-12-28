@@ -34,7 +34,7 @@ fn capture_result(
     }
     let rule = match result {
         Ok(Admission::Duplicate) => Rule::Publication,
-        Ok(Admission::TypeMismatch) => Rule::ExportMatch,
+        Ok(Admission::TypeMismatch | Admission::RenovationMismatch) => Rule::ExportMatch,
         Err(_) if expected_ordinal.is_some_and(|expected| expected != ordinal) => {
             Rule::DeclarationPolicy
         }
@@ -75,7 +75,7 @@ fn capture_result(
             Identity::expression(IdentityRole::Type, request.ty),
         ],
         invariant,
-        delayed: None,
+
         mismatch: None,
         sources: Sources {
             expressions,
@@ -169,6 +169,7 @@ impl State {
         decoder: &mut Decoder,
         budget: &mut Budget,
     ) -> Result<Admission, FailureReport> {
+        self.guard_byte_readers(decoder, budget)?;
         budget
             .charge_work(1)
             .map_err(ResourceError::failure_report)?;
@@ -201,7 +202,7 @@ impl State {
         } else {
             let eq = self.eq_signature(names[0], decoder, budget)?;
             let Some((ty, ctor, parameter, ctor_parameter)) = eq else {
-                return Ok(Admission::TypeMismatch);
+                return Admission::profile_dependent_mismatch(decoder);
             };
             let mut matched = false;
             let negative = decoder
@@ -235,7 +236,7 @@ impl State {
                 return Err(ResourceError::Invariant.failure_report());
             }
             if !matched {
-                return Ok(Admission::TypeMismatch);
+                return Admission::profile_dependent_mismatch(decoder);
             }
             for &name in &names[1..5] {
                 if self
@@ -248,23 +249,51 @@ impl State {
                 }
             }
         }
+        let mut rigid_descriptor = false;
         let mut matched = false;
         let negative = decoder
             .declaration_session(budget, |work| {
                 matched = matches_descriptor(work, &names, request)?;
+                if !matched
+                    && request.role == Role::Type
+                    && matches!(
+                        work.levels.profile(),
+                        crate::check::rules::RuleProfile::LeanExport320
+                    )
+                {
+                    // The fixed Quot type descriptor always starts with a Pi.
+                    rigid_descriptor = matches!(
+                        work.expressions.get(request.ty, work.budget)?.kind(
+                            work.expressions,
+                            work.levels,
+                            work.budget
+                        )?,
+                        crate::syntax::expressions::ExprKind::Constant(..)
+                    );
+                }
                 Ok(())
             })
             .map_err(|e| e.failure_report())?;
         if negative.is_some() {
             return Err(ResourceError::Invariant.failure_report());
         }
-        if !matched {
+        if rigid_descriptor {
             return Ok(Admission::TypeMismatch);
+        }
+        if !matched {
+            return Admission::profile_dependent_mismatch(decoder);
         }
         let seen = NonZeroU8::new(old.map_or(0, |p| p.seen.get()) | request.role.mask())
             .ok_or_else(|| ResourceError::Invariant.failure_report())?;
+        let mut descriptors = old.map_or([0; 4], |p| p.descriptors);
+        descriptors[request.role.index()] = request.ty.slot();
+        let confirmed = Package {
+            names,
+            seen,
+            descriptors,
+        };
         if old.is_none() {
-            self.environment.quotient = Some(Package { names, seen });
+            self.environment.quotient = Some(confirmed);
             let (_, levels, expressions) = decoder.syntax();
             let (expression_end, level_end) = (expressions.len(), levels.len());
             let mut phase = self
@@ -293,7 +322,7 @@ impl State {
             budget.observe(Event::DeclarationsInstalled, 4);
         } else {
             // Confirmation installs nothing and changes no stored signature.
-            self.environment.quotient = Some(Package { names, seen });
+            self.environment.quotient = Some(confirmed);
         }
         self.checked = next;
         budget.checked_declarations(next);

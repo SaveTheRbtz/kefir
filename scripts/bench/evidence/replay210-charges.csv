@@ -1,0 +1,5 @@
+case,work_before,work_after,bytes_before,bytes_after
+perf/beta-ladder,6333931,6341113,3782260,3782260
+perf/proj-applied-struct-arg-bad,29914226,3909809,335184726,24019798
+perf/proj-applied-struct-bad,29925657,3903090,335183286,24018358
+perf/unfold-before-literal-bad,29656789,3701965,335164092,23995068

@@ -88,7 +88,7 @@ impl Axioms {
         }
         let start = self.bytes.len();
         let end = start.checked_add(size).ok_or(ResourceError::Counter)?;
-        if crate::resource::traced!("axiom_report.limit", (end, ALLOWANCE), { end > ALLOWANCE }) {
+        if end > ALLOWANCE {
             return Err(ResourceError::Report);
         }
         // One encoded-span charge covers initialization and writing, with the

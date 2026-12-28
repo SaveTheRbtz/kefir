@@ -1,0 +1,794 @@
+{
+  "helper_groups": {
+    "whole_conversion": [
+      "defeq",
+      "defeq_types",
+      "defeq_with",
+      "defeq_inner",
+      "defeq_slow"
+    ],
+    "delta_loop": [
+      "lazy_delta"
+    ],
+    "unfold_one": [
+      "unfold_value",
+      "unfold",
+      "expose_stuck_projection",
+      "expose_shared_argument"
+    ],
+    "eliminators": [
+      "iota",
+      "iota_args",
+      "quot_reduce",
+      "proj",
+      "proj_type",
+      "proj_structs"
+    ],
+    "primitive_values": [
+      "nat_reduce",
+      "nat_reduce_in",
+      "nat_reduce_candidate",
+      "reduce_modular_powers",
+      "compare_before_natural_reduction",
+      "expand_str",
+      "str_type",
+      "nat_succ",
+      "expose_natural_successors"
+    ],
+    "eta": [
+      "eta",
+      "struct_eta",
+      "unit_like"
+    ],
+    "proof_classification": [
+      "is_proof",
+      "infer_value",
+      "prop_status",
+      "is_prop_type",
+      "arg_is_proof_with_type",
+      "arg_is_proof"
+    ],
+    "universe": [
+      "same_levels",
+      "level_eq",
+      "imax",
+      "canon_level",
+      "subst_level"
+    ]
+  },
+  "arms": [
+    {
+      "id": "external-conversion",
+      "description": "outer conversion delegated",
+      "unchanged_delegated_groups": [
+        "whole_conversion",
+        "delta_loop",
+        "unfold_one",
+        "eliminators",
+        "primitive_values",
+        "eta",
+        "proof_classification",
+        "universe"
+      ],
+      "declared_before_repricing": true
+    },
+    {
+      "id": "typed-spine",
+      "description": "typed spine integrated",
+      "unchanged_delegated_groups": [
+        "delta_loop",
+        "unfold_one",
+        "eliminators",
+        "primitive_values",
+        "eta",
+        "proof_classification",
+        "universe"
+      ],
+      "declared_before_repricing": true
+    },
+    {
+      "id": "incremental-delta",
+      "description": "incremental delta integrated",
+      "unchanged_delegated_groups": [
+        "unfold_one",
+        "eliminators",
+        "primitive_values",
+        "eta",
+        "proof_classification",
+        "universe"
+      ],
+      "declared_before_repricing": true
+    },
+    {
+      "id": "typed-value-inference",
+      "description": "typed value inference integrated",
+      "unchanged_delegated_groups": [
+        "unfold_one",
+        "eliminators",
+        "primitive_values",
+        "eta",
+        "universe"
+      ],
+      "declared_before_repricing": true
+    },
+    {
+      "id": "one-step-unfold",
+      "description": "delta and one-step unfolding integrated",
+      "unchanged_delegated_groups": [
+        "eliminators",
+        "primitive_values",
+        "eta",
+        "universe"
+      ],
+      "declared_before_repricing": false
+    },
+    {
+      "id": "ordinary-eliminators",
+      "description": "delta and ordinary eliminators integrated",
+      "unchanged_delegated_groups": [
+        "primitive_values",
+        "eta",
+        "universe"
+      ],
+      "declared_before_repricing": false
+    }
+  ],
+  "resampling": {
+    "unit": "Per major library, 16 source-ordered strata blocks from ordinal/4096 grouped by floor(16*index/(max_index+1)); remaining libraries use 16 blocks of alphabetically ordered files. For each stratum, choose sixteen full blocks with replacement per replicate. Reweight that stratum to each prior measurement of completed service.",
+    "source_ordinal": "Kernel.before, committed declaration ordinal",
+    "seed": 987322,
+    "rng": "Python random.Random(seed).choices(range(16),k=16), stratum order below, then replicate order. Sorting percentiles uses zero-index order statistics 44 and 1754.",
+    "draws": 1800,
+    "scope": "Within-corpus source-order heterogeneity. The two completed-CPU censuses are sensitivity arms, not two independent statistical replicates. A later corpus, different PGO build, allocator or architecture can change these rates."
+  },
+  "prior_service_budgets": [
+    {
+      "run": "7133ee111f224a00bb5489aad7d04cc9",
+      "sha256": "3e7b804f23cee3f78f45936c908380c85d2ebd7923c178df35879c9ce8b77496",
+      "total_checker_child_cpu_s": 1228.825075,
+      "completed_private_cpu_s": 1134.496459371,
+      "cpu_outside_completed_attempts_s": 94.32861562900007,
+      "target_logical_cpus": 8,
+      "target_elapsed_s": 60,
+      "target_total_cpu_s": 480,
+      "remaining_private_cpu_budget_s": 385.67138437099993
+    },
+    {
+      "run": "d0a04c92f2804e6a8237327b93b30795",
+      "sha256": "7a23d2fa1db87d17da4604dddbb1cc1cd16bfa0139f321b69b941a491d6c770e",
+      "total_checker_child_cpu_s": 1245.2550020000008,
+      "completed_private_cpu_s": 1143.8497512,
+      "cpu_outside_completed_attempts_s": 101.40525080000089,
+      "target_logical_cpus": 8,
+      "target_elapsed_s": 60,
+      "target_total_cpu_s": 480,
+      "remaining_private_cpu_budget_s": 378.5947491999991
+    }
+  ],
+  "strata_in_rng_order": [
+    "mathlib",
+    "cslib",
+    "navier-stokes-euler",
+    "cedar",
+    "con-leche",
+    "std",
+    "init",
+    "remaining"
+  ],
+  "clock": {
+    "id": "CLOCK_THREAD_CPUTIME_ID",
+    "initial_phase": "1+(u32 tid * 2654435761 mod 2^32) mod period per worker",
+    "selection": "one POSIX timer signal per scheduled CPU period, capturing the full active semantic group mask; failed attempts excluded from the sample denominator. Same-group nesting, overlaps between different helpers and inlined helpers are counted once in a union."
+  },
+  "arena_commit": "0dd088221d2a36ce0479ee4652ca35a09a16cb97",
+  "corpus_manifest_sha256": "0237bdfe757f2dcc530ed99c9ee1e7ae92e81ace03f13da1e44656b782004ff9",
+  "stock_commit": "80cc89dae52b44c11ea5493a282dbd690dd27848",
+  "stock_production_elf_sha256": "69071691e8bcf1c046e4a35a9326c1463f0ed5c5dad53eba1b95469c969bc27b",
+  "stock_release_inventory_sha256": "7963ec26deb0e6ff9749a7b327ca261d5a654a24246b11e22f97522ffc3d2c13",
+  "instrumented_elf_sha256": "189d655aa26d39768dfacdfe06b745f98f32cac3ad5621f0386b8b669f285659",
+  "instrumented_source_inventory_sha256": "66d19245259ef0733ec6a774f076d95a8b8e7af074352e3372b1096f5284cad3",
+  "study": {
+    "time_source": "The handler reads the mask of active functions on its own thread at delivery. Include only samples within completed private attempts. A nested call with several active bits contributes once to each applicable union.",
+    "known_uncertainty": "Signal delays, the instrumentation itself and changes in demand can all affect this estimate. The two previous CPU budgets reweight both observations of the same inputs.",
+    "second_period_question": "Does the lower endpoint for incremental-delta exceed the remaining CPU budget under both weight sets at 5.033 ms? The first cadence informed this choice.",
+    "overruns": "Upper assigns lost ticks to the helper union and adds all CPU from files with no ticks. Lower assigns both to affected work. Possible ticks lost outside the interval are spread evenly over the source groups of that library or assigned to its group for small files.",
+    "weights": "For each stratum sum hits, recorded ticks and all overruns. Multiply the fraction (hits or hits plus overruns) / (ticks plus overruns) by the weight less the weight of files without samples. Add unsampled file weight to the upper assignment. Sum CPU seconds over strata. Each list follows prior_service_budgets order."
+  },
+  "observations": [
+    {
+      "period_ns": 3109000,
+      "run": "9b1729cbbff140fbac43bd0c69261bb6",
+      "raw_sha256": "4fd45dd5cbb722ede323d27a1fe041b3453e621ed246ede30f58cd47ede5a397",
+      "input_recheck_sha256": "b5fed43cabee1a4dd3034c0f5cc490806a206ab2d9aa2c9592112fd51f93a829",
+      "wall_s": 168.88274831604213,
+      "child_cpu_s": 1255.182652,
+      "coverage": {
+        "cases": 278,
+        "outcomes": {
+          "accept": 162,
+          "reject": 116
+        },
+        "worker_affinity": "0,1,2,3,4,5,6,7",
+        "file_scheduling": {
+          "foreground_jobs": 2,
+          "background_jobs": 6
+        },
+        "public_census_differences": [],
+        "completed": 1466315,
+        "steps": 14742104758,
+        "cpu_ns": 1157188097326,
+        "lost_including_exterior": 9,
+        "ticks": 371505
+      },
+      "weights_s": {
+        "mathlib": [
+          [
+            599.492146113,
+            603.4455830100001
+          ],
+          [
+            0,
+            0
+          ]
+        ],
+        "cslib": [
+          [
+            193.55444152,
+            193.12746774000001
+          ],
+          [
+            0,
+            0
+          ]
+        ],
+        "navier-stokes-euler": [
+          [
+            129.587864316,
+            130.001235484
+          ],
+          [
+            0,
+            0
+          ]
+        ],
+        "cedar": [
+          [
+            63.472746385,
+            63.627173687
+          ],
+          [
+            0,
+            0
+          ]
+        ],
+        "con-leche": [
+          [
+            62.425674621000006,
+            62.78797110000001
+          ],
+          [
+            0,
+            0
+          ]
+        ],
+        "std": [
+          [
+            41.467511466000005,
+            42.467871597000006
+          ],
+          [
+            0,
+            0
+          ]
+        ],
+        "init": [
+          [
+            22.152920555,
+            23.555605696
+          ],
+          [
+            0,
+            0
+          ]
+        ],
+        "remaining": [
+          [
+            22.343154395000003,
+            24.836842886000003
+          ],
+          [
+            0.033035244,
+            0.04093224100000003
+          ]
+        ]
+      },
+      "model_columns": [
+        "arm",
+        "budget",
+        "low_fixed_s",
+        "high_fixed_s",
+        "lower_source95_s",
+        "upper_source95_s",
+        "necessary_speedup_at_low",
+        "overhead_at_equality_percent"
+      ],
+      "models": [
+        [
+          "external-conversion",
+          1,
+          709.8273,
+          709.8879,
+          696.795,
+          717.5215,
+          null,
+          76.3314
+        ],
+        [
+          "external-conversion",
+          2,
+          716.2763,
+          716.3449,
+          702.7373,
+          724.0116,
+          null,
+          78.9763
+        ],
+        [
+          "typed-spine",
+          1,
+          557.317,
+          557.3776,
+          541.644,
+          568.0814,
+          null,
+          29.7387
+        ],
+        [
+          "typed-spine",
+          2,
+          562.775,
+          562.8436,
+          546.1786,
+          573.6152,
+          null,
+          31.6965
+        ],
+        [
+          "incremental-delta",
+          1,
+          405.6519,
+          405.7125,
+          391.0977,
+          416.4825,
+          null,
+          2.7414
+        ],
+        [
+          "incremental-delta",
+          2,
+          410.0963,
+          410.1648,
+          394.4727,
+          420.9783,
+          null,
+          4.2932
+        ],
+        [
+          "typed-value-inference",
+          1,
+          353.211,
+          353.2716,
+          338.4199,
+          364.057,
+          24.0689,
+          -4.1547
+        ],
+        [
+          "typed-value-inference",
+          2,
+          357.3599,
+          357.4285,
+          341.2817,
+          368.1422,
+          37.0378,
+          -2.6999
+        ],
+        [
+          "one-step-unfold",
+          1,
+          274.1851,
+          274.2457,
+          260.9494,
+          284.0393,
+          7.7167,
+          -12.9588
+        ],
+        [
+          "one-step-unfold",
+          2,
+          277.5595,
+          277.628,
+          263.173,
+          287.5352,
+          8.5741,
+          -11.663
+        ],
+        [
+          "ordinary-eliminators",
+          1,
+          92.4427,
+          92.5033,
+          86.9905,
+          99.7322,
+          3.5537,
+          -28.1395
+        ],
+        [
+          "ordinary-eliminators",
+          2,
+          93.4204,
+          93.489,
+          87.6266,
+          101.3206,
+          3.6835,
+          -27.1484
+        ]
+      ]
+    },
+    {
+      "period_ns": 5033000,
+      "run": "ca006bb97d97468b92979cd3016fa37a",
+      "raw_sha256": "bbb5c98998370458618d3fef512a0804db9c5538d98c1567ed964243b1012c9a",
+      "input_recheck_sha256": "ae449e51c644f15bb96a005a09a60ce3447e2a792892b46f83187e01f1724b73",
+      "wall_s": 168.5433988099685,
+      "child_cpu_s": 1252.481929,
+      "coverage": {
+        "cases": 278,
+        "outcomes": {
+          "accept": 162,
+          "reject": 116
+        },
+        "worker_affinity": "0,1,2,3,4,5,6,7",
+        "file_scheduling": {
+          "foreground_jobs": 2,
+          "background_jobs": 6
+        },
+        "public_census_differences": [],
+        "completed": 1466315,
+        "steps": 14742104758,
+        "cpu_ns": 1154354892333,
+        "lost_including_exterior": 2,
+        "ticks": 228950
+      },
+      "weights_s": {
+        "mathlib": [
+          [
+            599.492146113,
+            603.4455830100001
+          ],
+          [
+            0,
+            0
+          ]
+        ],
+        "cslib": [
+          [
+            193.55444152,
+            193.12746774000001
+          ],
+          [
+            0,
+            0
+          ]
+        ],
+        "navier-stokes-euler": [
+          [
+            129.587864316,
+            130.001235484
+          ],
+          [
+            0,
+            0
+          ]
+        ],
+        "cedar": [
+          [
+            63.472746385,
+            63.627173687
+          ],
+          [
+            0,
+            0
+          ]
+        ],
+        "con-leche": [
+          [
+            62.425674621000006,
+            62.78797110000001
+          ],
+          [
+            0,
+            0
+          ]
+        ],
+        "std": [
+          [
+            41.467511466000005,
+            42.467871597000006
+          ],
+          [
+            0,
+            0
+          ]
+        ],
+        "init": [
+          [
+            22.152920555,
+            23.555605696
+          ],
+          [
+            0,
+            0
+          ]
+        ],
+        "remaining": [
+          [
+            22.343154395000003,
+            24.836842886000003
+          ],
+          [
+            0.05174953500000002,
+            0.06587487899999998
+          ]
+        ]
+      },
+      "model_columns": [
+        "arm",
+        "budget",
+        "low_fixed_s",
+        "high_fixed_s",
+        "lower_source95_s",
+        "upper_source95_s",
+        "necessary_speedup_at_low",
+        "overhead_at_equality_percent"
+      ],
+      "models": [
+        [
+          "external-conversion",
+          1,
+          709.3266,
+          709.3883,
+          696.5533,
+          717.0028,
+          null,
+          76.1238
+        ],
+        [
+          "external-conversion",
+          2,
+          715.7835,
+          715.8594,
+          702.2809,
+          723.535,
+          null,
+          78.7702
+        ],
+        [
+          "typed-spine",
+          1,
+          555.4439,
+          555.5055,
+          539.9274,
+          565.9693,
+          null,
+          29.319
+        ],
+        [
+          "typed-spine",
+          2,
+          560.8842,
+          560.96,
+          544.6157,
+          571.4947,
+          null,
+          31.2693
+        ],
+        [
+          "incremental-delta",
+          1,
+          404.5619,
+          404.6236,
+          389.1439,
+          415.0294,
+          null,
+          2.588
+        ],
+        [
+          "incremental-delta",
+          2,
+          408.985,
+          409.0609,
+          392.1015,
+          419.5535,
+          null,
+          4.1355
+        ],
+        [
+          "typed-value-inference",
+          1,
+          352.0634,
+          352.125,
+          337.0704,
+          362.1194,
+          23.2811,
+          -4.2953
+        ],
+        [
+          "typed-value-inference",
+          2,
+          356.1919,
+          356.2678,
+          339.3805,
+          366.3155,
+          35.1589,
+          -2.8442
+        ],
+        [
+          "one-step-unfold",
+          1,
+          273.3344,
+          273.3961,
+          259.9476,
+          282.9137,
+          7.6659,
+          -13.0448
+        ],
+        [
+          "one-step-unfold",
+          2,
+          276.6939,
+          276.7697,
+          261.8879,
+          286.3691,
+          8.5098,
+          -11.7512
+        ],
+        [
+          "ordinary-eliminators",
+          1,
+          92.4501,
+          92.5117,
+          86.7566,
+          99.9685,
+          3.5538,
+          -28.139
+        ],
+        [
+          "ordinary-eliminators",
+          2,
+          93.4395,
+          93.5153,
+          87.4689,
+          101.4717,
+          3.6836,
+          -27.147
+        ]
+      ]
+    }
+  ],
+  "single_worker_3109000_ns": {
+    "cslib32": {
+      "input": "87c7c0f7ae8587f0842e2b289c3467cd163c01888ff633da909620bad4bd7e30",
+      "public": "a687eb88b08c06480b334c9929e573b64bb20ebd620397f2605b43b3ed992b74",
+      "cpu_s_by_run": [
+        {
+          "ordinary": 0.98343,
+          "off": 0.9848789999999998,
+          "sampled": 1.0048260000000002,
+          "scopes": 1.0161279999999997
+        },
+        {
+          "off": 0.985141,
+          "scopes": 0.9923470000000005,
+          "ordinary": 0.9705719999999998,
+          "sampled": 0.9999140000000004
+        },
+        {
+          "scopes": 1.0385539999999986,
+          "sampled": 0.9987950000000012,
+          "off": 0.9782030000000006,
+          "ordinary": 0.9778959999999994
+        },
+        {
+          "sampled": 1.0015729999999987,
+          "ordinary": 0.9785810000000001,
+          "scopes": 0.9988660000000014,
+          "off": 0.9849840000000007
+        }
+      ],
+      "order": [
+        [
+          "ordinary",
+          "off",
+          "sampled",
+          "scopes"
+        ],
+        [
+          "off",
+          "scopes",
+          "ordinary",
+          "sampled"
+        ],
+        [
+          "scopes",
+          "sampled",
+          "off",
+          "ordinary"
+        ],
+        [
+          "sampled",
+          "ordinary",
+          "scopes",
+          "off"
+        ]
+      ]
+    },
+    "mathlib64": {
+      "input": "116b399925c8b934098d67eea4d68028b420184972191bc42430e05a5cc9de10",
+      "public": "0494a7f1638816ce4d702e7e372c9ed52cc6dbca5a01551dad1f97669c2dd9f1",
+      "cpu_s_by_run": [
+        {
+          "ordinary": 1.7749539999999993,
+          "off": 1.7838670000000008,
+          "sampled": 1.8244229999999995,
+          "scopes": 1.8171180000000007
+        },
+        {
+          "off": 1.9482979999999976,
+          "scopes": 1.9985199999999992,
+          "ordinary": 1.874989000000003,
+          "sampled": 2.0557269999999974
+        },
+        {
+          "scopes": 1.8121209999999999,
+          "sampled": 1.822203,
+          "off": 1.7834170000000005,
+          "ordinary": 1.7752329999999992
+        },
+        {
+          "sampled": 1.9365100000000002,
+          "ordinary": 1.8090860000000006,
+          "scopes": 1.8822510000000001,
+          "off": 1.8556620000000006
+        }
+      ],
+      "order": [
+        [
+          "ordinary",
+          "off",
+          "sampled",
+          "scopes"
+        ],
+        [
+          "off",
+          "scopes",
+          "ordinary",
+          "sampled"
+        ],
+        [
+          "scopes",
+          "sampled",
+          "off",
+          "ordinary"
+        ],
+        [
+          "sampled",
+          "ordinary",
+          "scopes",
+          "off"
+        ]
+      ]
+    }
+  },
+  "blocks_sha256": "ddb624112fdd606965a365486e275ec571976b0bd76b6143a18bb02060aa1a88"
+}

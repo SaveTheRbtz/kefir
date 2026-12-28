@@ -14,7 +14,7 @@ pub(crate) struct Failure {
 /// rows. Diagnostic rendering never changes checking or retries output.
 pub(crate) fn prepare<'a>(
     complete: Complete,
-    identities: Option<Identities>,
+    identities: Identities,
     detail: Detail,
     terminal: Terminal,
     output: &'a mut [u8],
@@ -36,11 +36,7 @@ pub(crate) fn prepare<'a>(
     // exists. A partial encoding or cleanup failure cannot expose acceptance.
     let retirement = complete.retire(budget).err();
     match (encoded, retirement) {
-        (Ok((bytes, terminal_charge)), None) => Ok(Prepared {
-            bytes,
-            exit,
-            terminal_charge,
-        }),
+        (Ok(bytes), None) => Ok(Prepared { bytes, exit }),
         (encoded, retirement) => Err(Failure {
             encoding: encoded.err(),
             retirement,
@@ -50,14 +46,13 @@ pub(crate) fn prepare<'a>(
 #[allow(clippy::too_many_arguments)]
 fn encode<'a>(
     complete: &Complete,
-    identities: Option<Identities>,
+    identities: Identities,
     frozen: Frozen,
     detail: Detail,
     terminal: Terminal,
     output: &'a mut [u8],
     budget: &mut Budget,
-) -> Result<(&'a [u8], u64), Error> {
-    let ids = identities.ok_or(Error::IdentityMissing)?;
+) -> Result<&'a [u8], Error> {
     let fragments = if complete.rejection().is_none() {
         complete.axioms()
     } else {
@@ -66,9 +61,7 @@ fn encode<'a>(
     let charge = profile::EMERGENCY_BYTES
         .checked_add(fragments.len() as u64)
         .ok_or(Error::Output)?;
-    crate::resource::traced!("terminal.acceptance", (terminal.remaining, charge), {
-        terminal.remaining.checked_sub(charge).ok_or(Error::Output)
-    })?;
+    terminal.charge(charge)?;
     // Construction invariant: Axioms prepares valid complete UTF-8 JSON fragments
     // and commits only validated assumptions. No input bytes are accepted here.
     let limit = output.len().min(profile::REPORT_BYTES as usize);
@@ -76,7 +69,8 @@ fn encode<'a>(
         bytes: &mut output[..limit],
         used: 0,
     };
-    write(&mut b, ids, frozen, fragments, complete.rejection()).map_err(|_| Error::Output)?;
+    write(&mut b, identities, frozen, fragments, complete.rejection())
+        .map_err(|_| Error::Output)?;
     #[cfg(feature = "introspection")]
     if complete.rejection().is_none() && matches!(detail, Detail::Unavailable) {
         const PREFIX: &[u8] = b",\"detail\":\"complete\",\"declarations\":";
@@ -99,7 +93,7 @@ fn encode<'a>(
             b.used = start + size;
             b.write_str("}\n").map_err(|_| Error::Output)?;
             let used = b.used;
-            return Ok((&output[..used], charge));
+            return Ok(&output[..used]);
         }
     }
     #[cfg(not(feature = "introspection"))]
@@ -110,7 +104,7 @@ fn encode<'a>(
     };
     writeln!(b, ",\"detail\":\"{detail}\"}}").map_err(|_| Error::Output)?;
     let used = b.used;
-    Ok((&output[..used], charge))
+    Ok(&output[..used])
 }
 fn write(
     b: &mut Buffer<'_>,

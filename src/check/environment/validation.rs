@@ -1,4 +1,4 @@
-//! Initial /15 ordinary validation. No whole-input verdict or public API.
+//! Admit declarations and keep the checked prefix in source order.
 use super::Environment;
 use crate::check::environment::normalization::{Mode, Scope};
 use crate::decode::primitive_decode::{
@@ -14,7 +14,6 @@ use crate::resource::{
 #[cfg(target_pointer_width = "64")]
 use std::mem::size_of;
 
-mod copied_proposition;
 mod inductives;
 mod quotients;
 mod schema_match;
@@ -22,18 +21,23 @@ pub(crate) mod stream;
 mod theorem_judgments;
 mod unsafe_candidate;
 
+use crate::syntax::levels::OriginalScopeSummary;
+
 pub(crate) struct State {
-    environment: Environment,
+    scope_summary: OriginalScopeSummary,
+    environment: Environment<'static>,
     retention: super::kernel::Retention,
-    theorem_judgments: theorem_judgments::RootCaches,
+    theorem_judgments: theorem_judgments::RootJudgments,
     axioms: Axioms,
     checked: u64,
     failure: Option<FailureReport>,
 }
 // Declaration entries remain unchanged.
 #[cfg(target_pointer_width = "64")]
-const _: [(); 1120 + size_of::<theorem_judgments::RootCaches>()] = [(); size_of::<State>()];
-fn unsupported() -> FailureReport {
+const _: [(); 1240
+    + size_of::<theorem_judgments::RootJudgments>()
+    + size_of::<OriginalScopeSummary>()] = [(); size_of::<State>()];
+pub(super) fn unsupported() -> FailureReport {
     FailureReport {
         outcome: FailureOutcome::Decline,
         code: "support.semantic",
@@ -61,10 +65,19 @@ fn capture_ordinary(
         return;
     }
     let rules: &[Rule] = match error {
+        Stop::Judgment(Negative::RenovationInductiveMismatch) => &[Rule::ConstructorValidation],
         Stop::Judgment(
-            Negative::ExpectedSort | Negative::ExpectedPi | Negative::ExpectedProposition,
+            Negative::ExpectedSort
+            | Negative::ExpectedPi
+            | Negative::ExpectedProposition
+            | Negative::RenovationRigidNonSort,
         ) => &[Rule::Formation, Rule::Inference],
-        Stop::Judgment(Negative::TypeMismatch) => &[Rule::Inference, Rule::Conversion],
+        Stop::Judgment(
+            Negative::TypeMismatch
+            | Negative::RenovationSortMismatch
+            | Negative::RenovationRigidTypeMismatch
+            | Negative::RenovationConcreteMismatch,
+        ) => &[Rule::Inference, Rule::Conversion],
         Stop::Judgment(
             Negative::DuplicateUniverseParameter
             | Negative::UnknownUniverseParameter
@@ -73,17 +86,19 @@ fn capture_ordinary(
         | Stop::Scope(_) => &[Rule::DeclarationPolicy],
         Stop::Judgment(
             Negative::MissingConstant
+            | Negative::RenovationLiteralCarrier
             | Negative::UnsafeReference
             | Negative::UniverseArity
-            | Negative::InvalidProjection,
+            | Negative::RenovationProjectionFamily
+            | Negative::RenovationProjectionField
+            | Negative::RenovationProjectionForbidden,
         )
         | Stop::Inference(_) => &[Rule::Inference],
         Stop::Normalization(HeadError::Unsupported) | Stop::Observation(HeadError::Unsupported) => {
             &[Rule::Inference, Rule::UnsupportedReduction]
         }
         Stop::Normalization(_) | Stop::Observation(_) | Stop::Expression(_) => &[Rule::Inference],
-        Stop::Copy(_) => &[Rule::Formation],
-        Stop::Unsupported | Stop::ProbeYield => &[Rule::Inference],
+        Stop::Unsupported => &[Rule::Inference],
         Stop::Resource(_) => &[Rule::Inference],
     };
     let identities = [
@@ -103,7 +118,7 @@ fn capture_ordinary(
         rules,
         identities,
         invariant: None,
-        delayed: None,
+
         mismatch,
         sources: Sources {
             expressions: work.expressions,
@@ -173,7 +188,7 @@ fn capture_ordinary_result(
         rules: &[rule],
         identities: &identities,
         invariant,
-        delayed: None,
+
         mismatch: None,
         sources: Sources {
             expressions,
@@ -188,26 +203,163 @@ pub(crate) enum Admission {
     Installed,
     Duplicate,
     TypeMismatch,
+    /// A completed format-3.2.0 permission or exact export check failed.
+    RenovationMismatch,
 }
-impl State {
-    pub(crate) fn new(budget: &mut Budget) -> Result<Self, ResourceError> {
-        budget.charge_work(1)?; // prepay flat final owner retirement
-        Ok(Self {
-            environment: Environment::default(),
-            retention: super::kernel::Retention::default(),
-            theorem_judgments: theorem_judgments::RootCaches::new(),
-            axioms: Axioms::default(),
-            checked: 0,
-            failure: None,
-        })
+impl Admission {
+    /// This owner has a legacy negative but its evidence can read rules that
+    /// are still unqualified for the renovation profile.
+    fn profile_dependent_mismatch(decoder: &Decoder) -> Result<Self, FailureReport> {
+        if matches!(
+            decoder.syntax().1.profile(),
+            crate::check::rules::RuleProfile::LeanExport320
+        ) {
+            Err(FailureReport {
+                outcome: FailureOutcome::Decline,
+                code: "support.semantic",
+            })
+        } else {
+            Ok(Self::TypeMismatch)
+        }
     }
-    pub(crate) fn check_with_axiom_policy(
+    pub(super) fn negative(negative: Negative, decoder: &Decoder) -> Result<Self, FailureReport> {
+        match negative {
+            Negative::RenovationInductiveMismatch => Err(ResourceError::Invariant.failure_report()),
+            Negative::RenovationSortMismatch
+            | Negative::RenovationRigidTypeMismatch
+            | Negative::RenovationConcreteMismatch
+            | Negative::RenovationProjectionForbidden
+            | Negative::RenovationProjectionFamily
+            | Negative::RenovationProjectionField
+            | Negative::RenovationLiteralCarrier
+            | Negative::RenovationRigidNonSort => Ok(Admission::RenovationMismatch),
+            Negative::ExpectedProposition
+            | Negative::DuplicateUniverseParameter
+            | Negative::UnknownUniverseParameter
+            | Negative::OpenDeclaration
+            | Negative::MissingConstant
+            | Negative::UnsafeReference
+            | Negative::UniverseArity => Ok(Admission::TypeMismatch),
+            Negative::ExpectedSort | Negative::ExpectedPi | Negative::TypeMismatch => {
+                Admission::profile_dependent_mismatch(decoder)
+            }
+        }
+    }
+}
+
+impl State {
+    fn check_declaration(
         &mut self,
         request: &Request<'_>,
         ordinal: u64,
         decoder: &mut Decoder,
         budget: &mut Budget,
         axiom_policy: crate::AxiomPolicy,
+        pending: Option<&mut super::frozen::Pending>,
+    ) -> Result<Option<Admission>, FailureReport> {
+        let (_, levels, expressions) = decoder.syntax();
+        let expression_end = expressions.len();
+        let level_end = levels.len();
+        let before = self.environment.len();
+        let mode = if request.kind == Kind::Axiom && request.safety == Safety::Unsafe {
+            Mode::Unsafe
+        } else {
+            Mode::Safe
+        };
+        let scope = Scope {
+            formation: None,
+            parameters: request.parameters,
+            before,
+            mode,
+            expression_end,
+            level_end,
+        };
+        // Original decoded roots only. This State is paired with the stream's
+        // single Decoder throughout; generated/staged requests never enter here.
+        let mut producer_key = None;
+        let root_work_before = budget.snapshot().work_charged;
+        let check = |work: &mut Working<'_>| {
+            let result = (|| {
+                let eligible = super::kernel::eligible(request, &scope);
+                let theorem_judgments::Obligation::Check(scoped, key) =
+                    self.theorem_judgments.obligation(
+                        request,
+                        eligible.then_some(axiom_policy),
+                        &self.environment,
+                        work,
+                        Some(&mut self.scope_summary),
+                    )?
+                else {
+                    // Reusing the typing premise still requires session cleanup,
+                    // certificate preparation and publication of this declaration.
+                    return Ok(());
+                };
+                producer_key = key;
+                if eligible
+                    && let Some(jobs) = pending
+                    && matches!(request.kind, Kind::Theorem | Kind::Definition)
+                    && request.safety == Safety::Safe
+                    && request.all == [request.name]
+                    && request.value.is_some()
+                {
+                    jobs.submit(&self.environment, work, expression_end, ordinal, scoped)?;
+                    producer_key = None;
+                    return Ok(());
+                }
+                super::kernel::check(
+                    &self.environment,
+                    scoped,
+                    &scope,
+                    work,
+                    Some(&mut self.retention),
+                )
+            })();
+            #[cfg(feature = "introspection")]
+            if let Err(stop) = result {
+                capture_ordinary(work, request, stop, request.ty, request.value, None);
+            }
+            result
+        };
+        let formation_negative = decoder
+            .declaration_session(budget, check)
+            .map_err(|error| error.failure_report())?;
+        // A captured negative is usable only after all session cleanup succeeds.
+        // It never installs this declaration or enables further semantic checking.
+        if let Some(negative) = formation_negative {
+            return Admission::negative(negative, decoder).map(Some);
+        }
+        let root_work = budget
+            .snapshot()
+            .work_charged
+            .saturating_sub(root_work_before);
+        self.theorem_judgments
+            .prepare(producer_key, root_work, &self.environment, budget)
+            .map_err(ResourceError::failure_report)?;
+        Ok(None)
+    }
+}
+
+impl State {
+    pub(crate) fn new(budget: &mut Budget) -> Result<Self, ResourceError> {
+        budget.charge_work(1)?; // prepay flat final owner retirement
+        Ok(Self {
+            scope_summary: OriginalScopeSummary::default(),
+            environment: Environment::default(),
+            retention: super::kernel::Retention::default(),
+            theorem_judgments: theorem_judgments::RootJudgments::default(),
+            axioms: Axioms::default(),
+            checked: 0,
+            failure: None,
+        })
+    }
+    pub(super) fn check_with_axiom_policy(
+        &mut self,
+        request: &Request<'_>,
+        ordinal: u64,
+        decoder: &mut Decoder,
+        budget: &mut Budget,
+        axiom_policy: crate::AxiomPolicy,
+        pending: Option<&mut super::frozen::Pending>,
     ) -> Result<Admission, FailureReport> {
         if let Some(failure) = self.failure {
             return Err(failure);
@@ -216,20 +368,10 @@ impl State {
         budget.begin_declaration(ordinal, request.name, decoder.syntax().0);
         #[cfg(feature = "introspection")]
         let expected_ordinal = self.checked.checked_add(1);
-        let mut result = self.check_inner(request, ordinal, decoder, budget, axiom_policy);
+        let mut result = self.check_inner(request, ordinal, decoder, budget, axiom_policy, pending);
         if matches!(result, Ok(Admission::Installed)) {
             // All fallible checks, session rollback, publication and checked-count
             // updates completed. This phase flip cannot allocate or fail.
-            if self.retention.take_checked_judgment() {
-                // check_inner installed this singleton and committed its checked count.
-                let entry = self
-                    .environment
-                    .entries
-                    .last_mut()
-                    .expect("installed declaration");
-                debug_assert_eq!(entry.name, request.name);
-                entry.checked_original_judgment = true;
-            }
             self.retention.publish();
         } else if let Err(cleanup) = self.retention.retire(budget) {
             let cleanup = cleanup.failure_report();
@@ -249,13 +391,33 @@ impl State {
         capture_ordinary_result(&result, request, ordinal, expected_ordinal, decoder, budget);
         budget.switch_bucket(crate::resource::Bucket::Input);
         self.failure = match result {
-            Ok(Admission::Duplicate | Admission::TypeMismatch) => {
+            Ok(Admission::Duplicate | Admission::TypeMismatch | Admission::RenovationMismatch) => {
                 Some(ResourceError::Invariant.failure_report())
             }
             _ => result.as_ref().err().copied(),
         };
         result
     }
+    /// A reader introduced after a literal escaped in a definition could
+    /// otherwise reduce without ever forcing its argument. Recheck the current
+    /// committed prefix before any new judgment, including theorem reuse.
+    fn guard_byte_readers(
+        &self,
+        decoder: &Decoder,
+        budget: &mut Budget,
+    ) -> Result<(), FailureReport> {
+        if decoder.syntax().2.has_byte_literal()
+            && self
+                .environment
+                .byte_symbols(self.environment.len(), None, decoder.syntax().0, budget)
+                .map_err(ResourceError::failure_report)?
+                .is_none()
+        {
+            return Err(unsupported());
+        }
+        Ok(())
+    }
+
     fn check_inner(
         &mut self,
         request: &Request<'_>,
@@ -263,7 +425,9 @@ impl State {
         decoder: &mut Decoder,
         budget: &mut Budget,
         axiom_policy: crate::AxiomPolicy,
+        pending: Option<&mut super::frozen::Pending>,
     ) -> Result<Admission, FailureReport> {
+        self.guard_byte_readers(decoder, budget)?;
         budget
             .charge_work(1)
             .map_err(ResourceError::failure_report)?;
@@ -277,7 +441,7 @@ impl State {
         if (request.kind == Kind::Axiom) != request.value.is_none() {
             return Err(unsupported());
         }
-        let (names, levels, expressions) = decoder.syntax();
+        let names = decoder.syntax().0;
         // Policy permits an attempt only. Checkedness still comes from all
         // ordinary validation below; no policy state is installed or cached.
         if axiom_policy == crate::AxiomPolicy::ExcludeNativeMarked
@@ -305,272 +469,11 @@ impl State {
         if request.kind == Kind::Definition && request.safety == Safety::Unsafe {
             return self.check_unsafe_candidate(request, next, decoder, budget);
         }
-        let expression_end = expressions.len();
-        let level_end = levels.len();
-        let before = self.environment.len();
-        let mode = if request.kind == Kind::Axiom && request.safety == Safety::Unsafe {
-            Mode::Unsafe
-        } else {
-            Mode::Safe
-        };
-        let scope = || Scope {
-            formation: None,
-            parameters: request.parameters,
-            before,
-            mode,
-            expression_end,
-            level_end,
-        };
-        // Original decoded roots only. This State is paired with the stream's
-        // single Decoder throughout; generated/staged requests never enter here.
-        let raw_imax_rebuild = levels.has_raw_imax_rebuild();
-        let root_key = if raw_imax_rebuild {
-            None
-        } else {
-            self.theorem_judgments.key(request, axiom_policy)
-        };
-        let mut producer_key = root_key;
-        let root_work_before = budget.snapshot().work_charged;
-        let witness = |work: &mut Working<'_>, bound_naturals| {
-            if raw_imax_rebuild {
-                return Ok(super::kernel::Witness::Inconclusive);
-            }
-            super::kernel::different_theorem(
-                &self.environment,
-                request,
-                &scope(),
-                work.names,
-                work.expressions,
-                work.levels,
-                work.budget,
-                bound_naturals,
-                work.session.lane,
-            )
-            .map_err(Stop::Normalization)
-        };
-        let ordinary = |work: &mut Working<'_>| {
-            #[cfg(feature = "introspection")]
-            let mut captured_roots = (request.ty, request.value);
-            #[cfg(feature = "introspection")]
-            let mut compared = None;
-            let result = (|| {
-                let (value, ty) = if request.kind == Kind::Theorem {
-                    let (value, ty) =
-                        work.copy_theorem(request.value.ok_or(Stop::Unsupported)?, request.ty)?;
-                    (Some(value), ty)
-                } else {
-                    (request.value, request.ty)
-                };
-                #[cfg(feature = "introspection")]
-                {
-                    captured_roots = (ty, value);
-                }
-                // Non-theorem roots are the originals checked above; only a
-                // theorem's generated copy needs its own scope check.
-                if request.kind == Kind::Theorem {
-                    if let Some(value) = value {
-                        work.check_root_scope(request.parameters, &[ty, value])?;
-                    } else {
-                        work.check_root_scope(request.parameters, &[ty])?;
-                    }
-                }
-                let sensitive_theorem = raw_imax_rebuild && request.kind == Kind::Theorem;
-                let original_path = if sensitive_theorem {
-                    work.check_type(
-                        request.ty,
-                        false,
-                        ReductionPath::start(),
-                        scope(),
-                        &self.environment,
-                    )?
-                } else {
-                    ReductionPath::start()
-                };
-                let mut checked_body = None;
-                if sensitive_theorem
-                    && let Some(head) = copied_proposition::constant_application(
-                        work,
-                        ty,
-                        scope(),
-                        &self.environment,
-                    )?
-                {
-                    let checked = work.infer_at(
-                        value.ok_or(Stop::Unsupported)?,
-                        ReductionPath::start(),
-                        scope(),
-                        &self.environment,
-                    )?;
-                    // Each independent judgment has enforced its own path limit.
-                    // Raw reflexivity adds no reduction step to their maximum.
-                    if checked.ty == ty || schema_match::nested_key(work, checked.ty, ty)? {
-                        return Ok(());
-                    }
-                    if copied_proposition::sort_against_rigid_proposition(
-                        work,
-                        checked.ty,
-                        head,
-                        original_path,
-                        checked.path,
-                        scope(),
-                        &self.environment,
-                    )? {
-                        return Err(Stop::Judgment(Negative::TypeMismatch));
-                    }
-                    checked_body = Some(checked);
-                }
-                let type_path = work
-                    .check_type(
-                        ty,
-                        request.kind == Kind::Theorem,
-                        ReductionPath::start(),
-                        scope(),
-                        &self.environment,
-                    )
-                    .map_err(|stop| {
-                        if sensitive_theorem {
-                            stop.copied_proposition_failure()
-                        } else {
-                            stop
-                        }
-                    })?
-                    .maximum(original_path);
-                if let Some(value) = value {
-                    let body_type = match checked_body {
-                        Some(checked) => checked,
-                        None => work.infer_at(
-                            value,
-                            ReductionPath::start(),
-                            scope(),
-                            &self.environment,
-                        )?,
-                    };
-                    let incoming = type_path.maximum(body_type.path);
-                    #[cfg(feature = "introspection")]
-                    {
-                        compared = Some(crate::report::failure_snapshot::Mismatch {
-                            expected: ty,
-                            actual: body_type.ty,
-                        });
-                    }
-                    work.compare_checked_types(
-                        body_type.ty,
-                        ty,
-                        incoming,
-                        scope(),
-                        &self.environment,
-                    )?;
-                }
-                Ok(())
-            })();
-            #[cfg(feature = "introspection")]
-            if let Err(error) = result {
-                capture_ordinary(
-                    work,
-                    request,
-                    error,
-                    captured_roots.0,
-                    captured_roots.1,
-                    compared,
-                );
-            }
-            result
-        };
-        let fast = |work: &mut Working<'_>, deferred: &mut bool| {
-            let result = (|| {
-                // The decoded roots themselves, before any route
-                // copies or evaluates them.
-                let kernel_scope = scope();
-                let eligible = !raw_imax_rebuild && super::kernel::eligible(request, &kernel_scope);
-                if eligible
-                    && self
-                        .theorem_judgments
-                        .completed_definition_scope(root_key, &self.environment, work.budget)
-                        .map_err(Stop::Resource)?
-                {
-                    producer_key = None;
-                    return Ok(());
-                }
-                let originals = [request.ty, request.value.unwrap_or(request.ty)];
-                work.check_input_scope(request.parameters, &originals)?;
-                // Isolated value-kernel trial: a completed positive check
-                // replaces the ordinary route; anything else falls through
-                // to it unchanged. Mandatory resource errors stay terminal.
-                if eligible {
-                    if self
-                        .theorem_judgments
-                        .lookup(root_key, &self.environment, work.budget)
-                        .map_err(Stop::Resource)?
-                    {
-                        producer_key = None; // a reused judgment is never a new producer
-                        // Only the repeated typing obligations of this same kind are discharged.
-                        // Session cleanup and all publication checks below
-                        // remain mandatory. Admitted axioms are monotonic
-                        // in this State, collected at every axiom install.
-                        return Ok(());
-                    }
-                    if super::kernel::check(
-                        &self.environment,
-                        request,
-                        &kernel_scope,
-                        work.names,
-                        work.expressions,
-                        work.levels,
-                        work.budget,
-                        Some(&mut self.retention),
-                        work.session.lane,
-                    )
-                    .map_err(Stop::Normalization)?
-                    {
-                        return Ok(());
-                    }
-                }
-                match witness(work, super::kernel::witness_probe_fits(work.budget))? {
-                    super::kernel::Witness::Different => {
-                        return Err(Stop::Judgment(Negative::TypeMismatch));
-                    }
-                    super::kernel::Witness::Deferred => {
-                        *deferred = true;
-                        work.begin_witness_probe();
-                    }
-                    super::kernel::Witness::Inconclusive => {}
-                }
-                ordinary(work)
-            })();
-            #[cfg(feature = "introspection")]
-            if let Err(stop) = result {
-                capture_ordinary(work, request, stop, request.ty, request.value, None);
-            }
-            result
-        };
-        let fallback = |work: &mut Working<'_>| {
-            let result = (|| {
-                if witness(work, false)? == super::kernel::Witness::Different {
-                    return Err(Stop::Judgment(Negative::TypeMismatch));
-                }
-                ordinary(work)
-            })();
-            #[cfg(feature = "introspection")]
-            if let Err(stop) = result {
-                capture_ordinary(work, request, stop, request.ty, request.value, None);
-            }
-            result
-        };
-        let formation_negative = decoder
-            .declaration_with_deferred_witness(budget, fast, fallback)
-            .map_err(|error| error.failure_report())?;
-        // A captured negative is usable only after all session cleanup succeeds.
-        // It never installs this declaration or enables further semantic checking.
-        if formation_negative.is_some() {
-            return Ok(Admission::TypeMismatch);
+        let result =
+            self.check_declaration(request, ordinal, decoder, budget, axiom_policy, pending)?;
+        if let Some(negative) = result {
+            return Ok(negative);
         }
-        let root_work = budget
-            .snapshot()
-            .work_charged
-            .saturating_sub(root_work_before);
-        self.theorem_judgments
-            .prepare(producer_key, root_work, &self.environment, budget)
-            .map_err(ResourceError::failure_report)?;
         // Original fields only. All generated syntax/locals/cache retirement
         // succeeded before publication; no fallible check follows insertion.
         let (names, levels, expressions) = decoder.syntax();
@@ -652,25 +555,14 @@ impl State {
     pub(super) fn retire_retention(&mut self, budget: &mut Budget) -> Result<(), ResourceError> {
         let retained = self.retention.retire(budget);
         let judgments = self.theorem_judgments.retire(budget);
-        super::kernel::select_cleanup([retained, judgments])
+        let summary = std::mem::take(&mut self.scope_summary).retire(budget);
+        super::kernel::select_cleanup([retained, judgments, summary])
     }
-    pub(crate) fn retire(self, budget: &mut Budget) -> Result<(), ResourceError> {
-        let Self {
-            environment,
-            mut retention,
-            theorem_judgments: mut judgments,
-            axioms,
-            ..
-        } = self;
-        let retained_release = retention.retire(budget);
-        let judgment_release = judgments.retire(budget);
-        let env_release = environment.retire(budget);
-        let axiom_release = axioms.retire(budget);
+    pub(crate) fn retire(mut self, budget: &mut Budget) -> Result<(), ResourceError> {
         super::kernel::select_cleanup([
-            retained_release,
-            judgment_release,
-            env_release,
-            axiom_release,
+            self.retire_retention(budget),
+            self.environment.retire(budget),
+            self.axioms.retire(budget),
         ])
     }
 }

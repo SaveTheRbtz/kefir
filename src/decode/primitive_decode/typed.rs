@@ -5,6 +5,7 @@ use serde::de::{DeserializeSeed, Deserializer, MapAccess, Visitor, value::MapAcc
 use std::{fmt, marker::PhantomData};
 mod fast;
 mod integrity;
+mod literal_error;
 use crate::decode::record_schema::Table;
 use serde::Deserialize;
 use serde_json::value::RawValue;
@@ -547,11 +548,40 @@ struct InductiveFields<'a> {
     f_is_rec: bool,
     #[serde(rename = "isUnsafe")]
     f_is_unsafe: bool,
-    #[serde(rename = "isReflexive")]
-    f_is_reflexive: bool,
+    #[serde(rename = "isReflexive", default, deserialize_with = "present_bool")]
+    f_is_reflexive: Option<bool>,
+    #[serde(rename = "isImpredicative", default, deserialize_with = "present_bool")]
+    f_is_impredicative: Option<bool>,
+    #[serde(rename = "isK", default, deserialize_with = "present_bool")]
+    f_is_k: Option<bool>,
+    #[serde(rename = "hasProjections", default, deserialize_with = "present_bool")]
+    f_has_projections: Option<bool>,
+    #[serde(rename = "hasEta", default, deserialize_with = "present_bool")]
+    f_has_eta: Option<bool>,
+    #[serde(rename = "hasLargeElim", default, deserialize_with = "present_bool")]
+    f_has_large_elim: Option<bool>,
 }
+fn present_bool<'de, D: Deserializer<'de>>(d: D) -> Result<Option<bool>, D::Error> {
+    bool::deserialize(d).map(Some)
+}
+
 impl Check for Inductive<'_> {
     fn check(&self, d: &Decoder, b: &mut Budget) -> Result<(), Cause> {
+        use crate::check::rules::RuleProfile::{LeanExport310, LeanExport320};
+        let flags = [
+            self.f_is_impredicative,
+            self.f_is_k,
+            self.f_has_projections,
+            self.f_has_eta,
+            self.f_has_large_elim,
+        ];
+        let valid = match d.levels.profile() {
+            LeanExport310 => self.f_is_reflexive.is_some() && flags.iter().all(Option::is_none),
+            LeanExport320 => self.f_is_reflexive.is_none() && flags.iter().all(Option::is_some),
+        };
+        if !valid {
+            return Err(Cause::InvalidRecord);
+        }
         self.f_name.check(Table::Name, d, b)?;
         for v in &self.f_level_params {
             v.check(Table::Name, d, b)?;
@@ -778,6 +808,8 @@ enum RootKey {
     NatVal,
     #[serde(rename = "strVal")]
     StrVal,
+    #[serde(rename = "byteArrayVal")]
+    ByteArrayVal,
     #[serde(rename = "mdata")]
     Metadata,
     #[serde(rename = "axiom")]
@@ -809,7 +841,11 @@ enum SyntaxPlan<'a> {
     Projection(Projection<'a>),
     NatVal(Cow<'a, str>),
     StrVal(Cow<'a, str>),
+    ByteArrayVal(Cow<'a, str>),
     Metadata(Metadata<'a>),
+}
+fn canonical_hex(text: &str) -> bool {
+    text.len().is_multiple_of(2) && text.bytes().all(|x| matches!(x, b'0'..=b'9' | b'a'..=b'f'))
 }
 impl SyntaxPlan<'_> {
     fn check(&self, d: &Decoder, b: &mut Budget) -> Result<(), Cause> {
@@ -846,6 +882,22 @@ impl SyntaxPlan<'_> {
                 }
             }
             Self::StrVal(_) => Ok(()),
+            Self::ByteArrayVal(text) => {
+                if !matches!(
+                    d.levels.profile(),
+                    crate::check::rules::RuleProfile::LeanExport320
+                ) {
+                    return Err(Cause::Unsupported(Unsupported::Record(
+                        DeclarationKind::Unknown,
+                    )));
+                }
+                b.charge_work(text.len() as u64).map_err(Cause::Resource)?;
+                if canonical_hex(text) {
+                    Ok(())
+                } else {
+                    Err(Cause::InvalidRecord)
+                }
+            }
             Self::Metadata(v) => v.check(d, b),
         }
     }
@@ -879,6 +931,7 @@ fn id_key(key: RootKey) -> Option<RootKey> {
         | RootKey::Let
         | RootKey::Projection
         | RootKey::NatVal
+        | RootKey::ByteArrayVal
         | RootKey::StrVal
         | RootKey::Metadata => RootKey::ExprId,
         _ => return None,
@@ -905,6 +958,7 @@ fn syntax_value<'de, M: MapAccess<'de>>(
         RootKey::Let => SyntaxPlan::Let(map.next_value()?),
         RootKey::Projection => SyntaxPlan::Projection(map.next_value()?),
         RootKey::NatVal => SyntaxPlan::NatVal(map.next_value()?),
+        RootKey::ByteArrayVal => SyntaxPlan::ByteArrayVal(map.next_value()?),
         RootKey::StrVal => SyntaxPlan::StrVal(map.next_value()?),
         RootKey::Metadata => SyntaxPlan::Metadata(map.next_value()?),
         _ => return Err(serde::de::Error::custom("record kind")),
@@ -994,7 +1048,7 @@ fn ordinary(
     fields: Ordinary<'_, '_>,
 ) -> Result<declarations::Fields, Cause> {
     let Ordinary {
-        name,
+        name: id,
         parameters,
         ty,
         value,
@@ -1003,22 +1057,9 @@ fn ordinary(
         kind,
         safety,
     } = fields;
-    let name = d
-        .names
-        .resolve_slot(name.slot()?, b)
-        .map_err(Cause::Resource)?;
-    // Only a theorem's value may name a proof row.
-    let ty = d
-        .expressions
-        .resolve_root(ty.slot()?, false, b)
-        .map_err(Cause::Resource)?;
-    let value = value
-        .map(|value| {
-            d.expressions
-                .resolve_root(value.slot()?, kind == declarations::Kind::Theorem, b)
-                .map_err(Cause::Resource)
-        })
-        .transpose()?;
+    let name = name(d, id, b)?;
+    let ty = expr(d, ty, b)?;
+    let value = value.map(|r| expr(d, r, b)).transpose()?;
     // Resolve every borrowed list before persistent scratch growth. The local
     // vectors are bounded by the record length (at least two input bytes per
     // element) and are covered by the live 256N parser reservation. This keeps
@@ -1196,7 +1237,7 @@ impl Decoder {
                 }
                 payload.check(self, b)?;
                 self.publish_syntax_plan(id, id_number, payload, s, b)
-                    .map(Parsed::Syntax)
+                    .map(|()| Parsed::Syntax)
                     .map_err(|failure| failure.cause)
             }
         }
@@ -1209,7 +1250,7 @@ impl Decoder {
         payload: SyntaxPlan<'_>,
         s: &mut Scratch,
         b: &mut Budget,
-    ) -> Result<Published, Failure> {
+    ) -> Result<(), Failure> {
         let mut p = Pending::default();
         macro_rules! r {
             ($v:expr,$t:ident) => {
@@ -1294,6 +1335,10 @@ impl Decoder {
                 p.kind = Some(Kind::NatVal);
                 p.component = Some(PendingComponent::Text(v));
             }
+            SyntaxPlan::ByteArrayVal(v) => {
+                p.kind = Some(Kind::ByteArrayVal);
+                p.component = Some(PendingComponent::Text(v));
+            }
             SyntaxPlan::StrVal(v) => {
                 p.kind = Some(Kind::StrVal);
                 p.component = Some(PendingComponent::Text(v));
@@ -1353,12 +1398,28 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for ObjectOnly<T> {
         d.deserialize_map(V(PhantomData))
     }
 }
+#[derive(Clone, Copy)]
 pub(super) struct DenseApp {
     function: u32,
     argument: u32,
     id: u32,
 }
 
+#[derive(Default)]
+pub(super) struct DenseRun {
+    pub(super) bytes: usize,
+    pub(super) count: u64,
+    /// The next canonical dense row needs scalar publication. An invalid
+    /// ID or forward reference instead belongs to the full record parser.
+    pub(super) refused: Option<(usize, DenseLine)>,
+}
+
+pub(super) enum DenseLine {
+    App(DenseApp),
+    Binder(DenseBinder),
+}
+
+#[derive(Clone, Copy)]
 pub(super) struct DenseBinder {
     id: u32,
     pi: bool,
@@ -1368,22 +1429,55 @@ pub(super) struct DenseBinder {
     info: BinderInfo,
 }
 
+pub(super) struct DenseName<'a> {
+    id: u32,
+    prefix: u32,
+    component: Component<'a>,
+}
+
 impl Decoder {
-    pub(super) fn dense_app(&self, window: &[u8]) -> Option<(usize, DenseApp)> {
-        let (len, app) = fast::app_line(window)?;
-        (self.expression_ids.next_dense(app.id) && app.function < app.id && app.argument < app.id)
-            .then_some((len, app))
+    // Only borrow a component from the frame if admission cannot grow
+    // the record buffer. Sparse names still use the exact ID resolver.
+    pub(super) fn dense_name<'a>(
+        &self,
+        window: &'a [u8],
+        room: usize,
+    ) -> Option<(usize, DenseName<'a>)> {
+        let (take, row) = fast::name_line(window)?;
+        (take <= room && self.name_ids.next_dense(row.id) && row.prefix < row.id)
+            .then_some((take, row))
     }
 
-    pub(super) fn dense_binder(&self, window: &[u8]) -> Option<(usize, DenseBinder)> {
-        let (len, binder) = fast::binder_line(window)?;
-        (self.expression_ids.next_dense(binder.id)
-            && self.name_ids.in_prefix(binder.name)
-            && binder.ty < binder.id
-            && binder.body < binder.id)
-            .then_some((len, binder))
+    pub(super) fn publish_dense_name(
+        &mut self,
+        row: DenseName<'_>,
+        line: &[u8],
+        scratch: &mut Scratch,
+        b: &mut Budget,
+    ) -> Result<(), Failure> {
+        self.metadata_seen = false;
+        let reserved = reservation(line, b).map_err(resource)?;
+        scratch.universes.clear();
+        let result = (|| {
+            b.observe(crate::resource::Event::TableLookups, 1);
+            let slot = self
+                .imported_name_slot(row.prefix)
+                .map_err(Cause::Resource)?;
+            b.observe(crate::resource::Event::TableLookups, 1);
+            let prefix = self.names.resolve_slot(slot, b).map_err(Cause::Resource)?;
+            let ordinal = self.append_imported_name(prefix, row.component, b)?;
+            self.name_ids
+                .insert_dense(row.id, ordinal)
+                .map_err(index_error)
+        })()
+        .map_err(|cause| match cause {
+            Cause::Resource(e) => resource(e),
+            other => integrity::failure(line, Some(self), other, b),
+        });
+        b.release(reserved).map_err(resource).and(result)
     }
-
+}
+impl Decoder {
     pub(super) fn publish_dense_binder(
         &mut self,
         binder: DenseBinder,
@@ -1405,37 +1499,13 @@ impl Decoder {
                 b.observe(crate::resource::Event::TableLookups, 1);
             }
             let name = self.names.resolve_slot(slot, b).map_err(Cause::Resource)?;
-            // One mode test per row: streaming rows take today's path.
-            if !self.expressions.is_renumbered() {
-                let ty = self
-                    .expressions
-                    .resolve_slot(binder.ty, b)
-                    .map_err(Cause::Resource)?;
-                let body = self
-                    .expressions
-                    .resolve_slot(binder.body, b)
-                    .map_err(Cause::Resource)?;
-                let kind = if binder.pi {
-                    ExprKind::Pi(name, ty, body, binder.info)
-                } else {
-                    ExprKind::Lambda(name, ty, body, binder.info)
-                };
-                let slot = self
-                    .expressions
-                    .append(kind, &self.levels, &self.names, b)
-                    .map_err(expression_error)?;
-                return self
-                    .expression_ids
-                    .insert_dense(binder.id, slot.slot())
-                    .map_err(index_error);
-            }
             let ty = self
                 .expressions
-                .resolve_export(binder.ty, b)
+                .resolve_slot(binder.ty, b)
                 .map_err(Cause::Resource)?;
             let body = self
                 .expressions
-                .resolve_export(binder.body, b)
+                .resolve_slot(binder.body, b)
                 .map_err(Cause::Resource)?;
             let kind = if binder.pi {
                 ExprKind::Pi(name, ty, body, binder.info)
@@ -1444,10 +1514,10 @@ impl Decoder {
             };
             let slot = self
                 .expressions
-                .append_export(binder.id, kind, &self.levels, &self.names, b)
+                .append(kind, &self.levels, &self.names, b)
                 .map_err(expression_error)?;
             self.expression_ids
-                .insert_dense(binder.id, self.expressions.index_slot(slot))
+                .insert_dense(binder.id, slot.slot())
                 .map_err(index_error)
         })();
         let result = result.map_err(|cause| match cause {
@@ -1457,7 +1527,115 @@ impl Decoder {
         b.release(reserved).map_err(resource).and(result)
     }
 
-    /// dense_app proved both references exist and that this ID is fresh.
+    /// Decode into the reserved tail in source order. Each successful push
+    /// makes exactly one more ID available to the next row. The first record
+    /// needing growth or diagnostics stays at the head of the input.
+    #[inline(never)]
+    pub(super) fn publish_dense_run(
+        &mut self,
+        window: &[u8],
+        line_room: usize,
+        scratch: &mut Scratch,
+        b: &mut Budget,
+    ) -> Result<DenseRun, Failure> {
+        let start = self.expressions.len() as u32;
+        if !self.expression_ids.next_dense(start) {
+            return Ok(DenseRun::default());
+        }
+        // Each line's scratch charge excludes its LF. No allocation can
+        // intervene until the span closes.
+        let room = if cfg!(feature = "introspection") {
+            0
+        } else {
+            (line_room as u64).min(b.remaining_storage() / SCRATCH_FACTOR + 1) as usize
+        };
+        let name = |id| {
+            if !self.name_ids.in_prefix(id) {
+                return None;
+            }
+            Self::name_slot(self.name_gap, id).ok().map(NameId)
+        };
+        let mut remaining = window;
+        let mut longest = 1;
+        let mut refused = None;
+        let next = self
+            .expressions
+            .append_resident_syntax(start, b, |span| {
+                loop {
+                    let take = if let Some((len, app)) = fast::app_line(remaining) {
+                        if len > room || !span.append(app.id, app.function, app.argument) {
+                            refused = Some((len, DenseLine::App(app)));
+                            break;
+                        }
+                        cache_event!(DenseAppRuns, lookup(app.id != start));
+                        len
+                    } else if let Some((len, row)) = fast::binder_line(remaining) {
+                        let Some(binder) = name(row.name) else { break };
+                        let admitted = len <= room
+                            && span.append_binder(
+                                row.id,
+                                binder,
+                                [row.ty, row.body],
+                                row.pi,
+                                row.info,
+                                &self.names,
+                            );
+                        cache_event!(DenseBinderRuns, lookup(admitted));
+                        if !admitted {
+                            refused = Some((len, DenseLine::Binder(row)));
+                            break;
+                        }
+                        len
+                    } else if let Some((len, id, index)) = fast::monomorphic_line(remaining) {
+                        let Some(constant) = name(index) else { break };
+                        if len > room || !span.append_monomorphic(id, constant, &self.names) {
+                            break;
+                        }
+                        len
+                    } else {
+                        break;
+                    };
+                    longest = longest.max(take);
+                    remaining = &remaining[take..];
+                }
+            })
+            .map_err(resource)?;
+        let count = self.commit_dense_run(start, next, longest, scratch, b)?;
+        // Only a fresh ID with existing operands can bypass the full parser.
+        let refused = refused.filter(|(_, row)| match row {
+            DenseLine::App(a) => a.id == next && a.function < next && a.argument < next,
+            DenseLine::Binder(d) => d.id == next && d.ty < next && d.body < next,
+        });
+        Ok(DenseRun {
+            bytes: window.len() - remaining.len(),
+            count,
+            refused,
+        })
+    }
+
+    fn commit_dense_run(
+        &mut self,
+        start: u32,
+        next: u32,
+        longest: usize,
+        scratch: &mut Scratch,
+        b: &mut Budget,
+    ) -> Result<u64, Failure> {
+        let count = u64::from(next - start);
+        if count != 0 {
+            let bytes = (longest - 1) as u64 * SCRATCH_FACTOR;
+            b.reserve(bytes).map_err(resource)?;
+            b.release(bytes).map_err(resource)?;
+            self.metadata_seen = false;
+            scratch.universes.clear();
+            self.expression_ids
+                .insert_dense_run(start, next)
+                .map_err(|_| resource(ResourceError::Invariant))?;
+        }
+        Ok(count)
+    }
+
+    /// publish_dense_run checked both references and the fresh ID.
     /// No intervening record can modify the index between recognition and commit.
     pub(super) fn publish_dense_app(
         &mut self,
@@ -1473,44 +1651,23 @@ impl Decoder {
         for _ in 0..3 {
             b.observe(crate::resource::Event::TableLookups, 1);
         }
-        // One mode test per row: streaming rows take today's path unchanged.
-        let result = if self.expressions.is_renumbered() {
-            (|| {
-                let f = self
-                    .expressions
-                    .resolve_export(app.function, b)
-                    .map_err(Cause::Resource)?;
-                let a = self
-                    .expressions
-                    .resolve_export(app.argument, b)
-                    .map_err(Cause::Resource)?;
-                let slot = self
-                    .expressions
-                    .append_application_export(app.id, f, a, b)
-                    .map_err(expression_error)?;
-                self.expression_ids
-                    .insert_dense(app.id, self.expressions.index_slot(slot))
-                    .map_err(index_error)
-            })()
-        } else {
-            (|| {
-                let f = self
-                    .expressions
-                    .resolve_slot(app.function, b)
-                    .map_err(Cause::Resource)?;
-                let a = self
-                    .expressions
-                    .resolve_slot(app.argument, b)
-                    .map_err(Cause::Resource)?;
-                let slot = self
-                    .expressions
-                    .append_application(f, a, b)
-                    .map_err(expression_error)?;
-                self.expression_ids
-                    .insert_dense(app.id, slot.slot())
-                    .map_err(index_error)
-            })()
-        };
+        let result = (|| {
+            let f = self
+                .expressions
+                .resolve_slot(app.function, b)
+                .map_err(Cause::Resource)?;
+            let a = self
+                .expressions
+                .resolve_slot(app.argument, b)
+                .map_err(Cause::Resource)?;
+            let slot = self
+                .expressions
+                .append_application(f, a, b)
+                .map_err(expression_error)?;
+            self.expression_ids
+                .insert_dense(app.id, slot.slot())
+                .map_err(index_error)
+        })();
         let result = result.map_err(|cause| match cause {
             Cause::Resource(e) => resource(e),
             other => integrity::failure(line, Some(self), other, b),
@@ -1539,16 +1696,27 @@ impl Decoder {
             Err(Cause::Resource(e)) => Err(resource(e)),
             Err(cause) => Err(integrity::failure(input, Some(self), cause, b)),
         };
+        // Inspect terminal input only while parser scratch is still reserved.
+        // A malformed string is invalid independently of its name prefix.
+        // A reference failure alone never supplies literal evidence.
+        if let Err(error) = &result {
+            self.malformed_literal = matches!(
+                self.levels.profile(),
+                crate::check::rules::RuleProfile::LeanExport320
+            ) && !error.observed.shape.duplicate
+                && literal_error::confirmed(input, error.cause);
+        }
         let released = b.release(reservation).map_err(resource);
         released.and(result)
     }
 }
+const SCRATCH_FACTOR: u64 = 256;
 fn reservation(input: &[u8], b: &mut Budget) -> Result<u64, ResourceError> {
     if input.is_empty() || input.len() > crate::resource::RECORD_BYTES {
         return Err(ResourceError::Invariant);
     }
     let n = (input.len() as u64)
-        .checked_mul(256)
+        .checked_mul(SCRATCH_FACTOR)
         .ok_or(ResourceError::Counter)?;
     b.reserve(n)?;
     Ok(n)
@@ -1606,10 +1774,9 @@ fn resolved_levels(d: &Decoder, refs: &Refs<'_>, b: &mut Budget) -> Result<Vec<L
 fn name(d: &Decoder, r: &Ref<'_>, b: &mut Budget) -> Result<NameId, Cause> {
     d.names.resolve_slot(r.slot()?, b).map_err(Cause::Resource)
 }
-/// A root of an inductive, quotient or recursor record: never a proof row
 fn expr(d: &Decoder, r: &Ref<'_>, b: &mut Budget) -> Result<ExprId, Cause> {
     d.expressions
-        .resolve_root(r.slot()?, false, b)
+        .resolve_slot(r.slot()?, b)
         .map_err(Cause::Resource)
 }
 fn numeric(n: &Nat<'_>) -> Result<u32, Cause> {
@@ -1664,7 +1831,19 @@ fn group(
             num_nested: numeric(&t.f_num_nested)?,
             is_recursive: t.f_is_rec,
             is_unsafe: t.f_is_unsafe,
-            is_reflexive: t.f_is_reflexive,
+            is_reflexive: t.f_is_reflexive.unwrap_or(false),
+            renovation: match d.levels.profile() {
+                crate::check::rules::RuleProfile::LeanExport310 => None,
+                crate::check::rules::RuleProfile::LeanExport320 => {
+                    Some(inductives::RenovationFlags::new(
+                        t.f_is_impredicative.ok_or(Cause::InvalidRecord)?,
+                        t.f_is_k.ok_or(Cause::InvalidRecord)?,
+                        t.f_has_projections.ok_or(Cause::InvalidRecord)?,
+                        t.f_has_eta.ok_or(Cause::InvalidRecord)?,
+                        t.f_has_large_elim.ok_or(Cause::InvalidRecord)?,
+                    ))
+                }
+            },
         };
         s.types.push(row);
     }
@@ -1719,7 +1898,7 @@ fn group(
 pub(super) fn header(
     input: &[u8],
     b: &mut Budget,
-) -> Result<crate::decode::export_header::Header, crate::decode::export_header::Failure> {
+) -> Result<crate::check::rules::RuleProfile, crate::decode::export_header::Failure> {
     use crate::decode::export_header as h;
     let blank = Findings::default();
     if input.is_empty() || input.len() > crate::resource::RECORD_BYTES || !framed(input) {
@@ -1741,18 +1920,19 @@ pub(super) fn header(
         let Plan::Header(meta) = plan else {
             return Err(Cause::Metadata);
         };
-        let fields = [
-            meta.f_exporter.f_name.as_bytes(),
-            meta.f_exporter.f_version.as_bytes(),
-            meta.f_lean.f_githash.as_bytes(),
-            meta.f_lean.f_version.as_bytes(),
-            meta.f_format.f_version.as_bytes(),
-        ];
-        h::Header::from_values(fields, b).map_err(|e| match e {
-            h::Cause::Resource(e) => Cause::Resource(e),
-            h::Cause::UnsupportedFormat => Cause::Unsupported(Unsupported::Field),
-            _ => Cause::Metadata,
-        })
+        // Only the verified format selects the rule profile. Charge all
+        // five decoded strings while they are borrowed from this record.
+        let version = meta.f_format.f_version.as_bytes();
+        let profile = crate::check::rules::RuleProfile::from_export_version(version)
+            .ok_or(Cause::Unsupported(Unsupported::Field))?;
+        // Decoding JSON escapes cannot increase the total byte length.
+        let bytes = meta.f_exporter.f_name.len()
+            + meta.f_exporter.f_version.len()
+            + meta.f_lean.f_githash.len()
+            + meta.f_lean.f_version.len()
+            + version.len();
+        b.charge_work(bytes as u64 + 1).map_err(Cause::Resource)?;
+        Ok(profile)
     })();
     let result = match parse {
         Ok(header) => Ok(header),

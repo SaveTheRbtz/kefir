@@ -1,0 +1,53 @@
+{
+  "context": "i5-10210U/8lp/rust-native-fat-lto-synthetic-pgo-mimalloc/278-direct/duo2-discover",
+  "runs": [
+    {
+      "state": "bd0dc2d47a091de9f4f333dacf8cb64a1b2676595e8eaca03703339bfb55c4af",
+      "run_id": "4c3abafc07374a918445232ae829a8de",
+      "seconds": 143.83841809106525,
+      "correct": true
+    },
+    {
+      "state": "53a8a15c5d00386934f804238aea52005e27ad29e4be12511ec8ea90e047052b",
+      "run_id": "40d5bb78d0314b70a0b3b3f4a7a167bc",
+      "seconds": 144.43973745102994,
+      "correct": true
+    },
+    {
+      "state": "53a8a15c5d00386934f804238aea52005e27ad29e4be12511ec8ea90e047052b",
+      "run_id": "4b210921872a4cdab7f039656d3bd2e3",
+      "seconds": 147.20400934503414,
+      "correct": true
+    },
+    {
+      "state": "bd0dc2d47a091de9f4f333dacf8cb64a1b2676595e8eaca03703339bfb55c4af",
+      "run_id": "450e4bf6624a403d846a22d41d11e745",
+      "seconds": 142.90912286401726,
+      "correct": true
+    },
+    {
+      "state": "53a8a15c5d00386934f804238aea52005e27ad29e4be12511ec8ea90e047052b",
+      "run_id": "bf6690121b43462488f440ef5f0f6e90",
+      "seconds": 144.98333905497566,
+      "correct": true
+    },
+    {
+      "state": "bd0dc2d47a091de9f4f333dacf8cb64a1b2676595e8eaca03703339bfb55c4af",
+      "run_id": "f2d855ae1d6a486f83c7e38bc7e85fee",
+      "seconds": 143.23387052607723,
+      "correct": true
+    },
+    {
+      "state": "bd0dc2d47a091de9f4f333dacf8cb64a1b2676595e8eaca03703339bfb55c4af",
+      "run_id": "c33fced91e644174ac4c035a445ee31d",
+      "seconds": 143.3191040219972,
+      "correct": true
+    },
+    {
+      "state": "53a8a15c5d00386934f804238aea52005e27ad29e4be12511ec8ea90e047052b",
+      "run_id": "be41ba9187db42118f44d286fb8e0eb5",
+      "seconds": 143.80815347703174,
+      "correct": true
+    }
+  ]
+}

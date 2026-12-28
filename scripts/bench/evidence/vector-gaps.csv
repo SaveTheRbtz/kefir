@@ -1,0 +1,13 @@
+start_s,end_s,shortfall_s,samples,busiest,top_site
+31.551196,34.534847,13.170328,1028,mathlib/Checker con-leche/Checker std/Checker,kefir::run::Run::check_here
+74.960136,77.718277,9.209583,1272,mathlib/Worker mathlib/Worker mathlib/Worker,kefir::check::environment::kernel::dag::Dag::eval_new
+5.852618,7.453532,6.043155,639,mathlib/Checker navier-stokes-euler/Checker cslib/Checker,kefir::run::Run::check_here
+14.267376,15.358451,3.170752,536,mathlib/Checker cslib/Checker navier-stokes-euler/Worker,kefir::run::Run::check_here
+36.422571,37.213498,2.055897,410,mathlib/Checker std/Worker con-leche/Checker,kefir::run::Run::check_here
+5.821186,5.849779,0.047345,13,navier-stokes-euler/Checker mathlib/Checker cslib/Checker,kefir::run::Run::check_here
+0.0,0.011266,0.03935,0,cslib/Checker mathlib/Checker navier-stokes-euler/Checker,
+5.734536,5.755969,0.036401,12,navier-stokes-euler/Checker mathlib/Checker cslib/Checker,kefir::run::Run::check_here
+5.647136,5.66737,0.029321,10,navier-stokes-euler/Checker mathlib/Checker cslib/Checker,kefir::check::environment::kernel::eval::<impl kefir::check::environment::kernel::Kernel>::source_miss
+5.804566,5.82023,0.027439,7,navier-stokes-euler/Checker mathlib/Checker cslib/Checker,kefir::resource::Budget::grow_vec
+5.68936,5.702082,0.024306,5,navier-stokes-euler/Checker mathlib/Checker cslib/Checker,kefir::check::environment::kernel::eval::<impl kefir::check::environment::kernel::Kernel>::source_miss
+5.767164,5.778686,0.021023,5,navier-stokes-euler/Checker mathlib/Checker cslib/Checker,kefir::check::environment::kernel::eval::<impl kefir::check::environment::kernel::Kernel>::source_miss

@@ -9,6 +9,7 @@ use std::hash::{Hash, Hasher};
 use std::mem::size_of;
 
 mod domination;
+mod exact;
 
 // Test-only phase witness: (U root, collection stage); no production state.
 
@@ -84,6 +85,7 @@ impl Seen {
         if !self.entries.is_empty() {
             let i = Self::position(&self.entries, key, b)?;
             if self.entries[i].hash != 0 {
+                cache_event!(UniverseWalk, lookup(true));
                 return Ok(false);
             }
             slot = Some(i);
@@ -115,6 +117,16 @@ impl Seen {
         }
         self.entries[slot.ok_or(ResourceError::Invariant)?] = key;
         self.used += 1;
+        cache_event!(UniverseWalk, lookup(false));
+        cache_event!(
+            UniverseWalk,
+            admit(
+                self.used,
+                self.entries.len(),
+                self.entries.capacity() as u64
+                    * crate::resource::charged::bytes::<SeenEntry>() as u64
+            )
+        );
         Ok(true)
     }
 }
@@ -140,8 +152,8 @@ fn frame<T: Copy + crate::resource::charged::Charged>(
     }
     Ok(())
 }
-struct Normalizer<'r, 'h, 'a, N> {
-    h: &'h mut Helpers<'a, N>,
+struct Normalizer<'r, 'h, 'a, 'rows, N> {
+    h: &'h mut Helpers<'a, 'rows, N>,
     source_end: usize,
     // Only completed N(source) values for this frozen prefix and this U request.
     // Neither this map nor any normalized handle escapes U. Names remain immutable.
@@ -160,9 +172,9 @@ enum Roots {
     Raw(LevelId),
     Results { start: usize, end: usize },
 }
-impl<N: OrderedLevelNames> Helpers<'_, N> {
-    /// Caller validates scope before U. The only decisive outcomes are completed
-    /// algorithmic Equal/NotEqual, not a declarative equality/inequality closure.
+impl<N: OrderedLevelNames> Helpers<'_, '_, N> {
+    /// The caller validates scope before U. For 3.1 the ordered comparison is
+    /// final. For 3.2 a failed match still needs the semantic comparison.
     /// A failed comparison poisons the enclosing helper operation, even if ignored.
     pub(crate) fn compare_universes(
         &mut self,
@@ -184,6 +196,15 @@ impl<N: OrderedLevelNames> Helpers<'_, N> {
     ) -> Result<UniverseComparison, ResourceError> {
         match self.levels.profile() {
             crate::check::rules::RuleProfile::LeanExport310 => self.compare_ordered(a, c, shared),
+            crate::check::rules::RuleProfile::LeanExport320 => {
+                if self.compare_ordered(a, c, shared)? == UniverseComparison::Equal
+                    || self.exact_levels(a, c, true)?
+                {
+                    Ok(UniverseComparison::Equal)
+                } else {
+                    Ok(UniverseComparison::NotEqual)
+                }
+            }
         }
     }
 
@@ -235,7 +256,7 @@ impl<N: OrderedLevelNames> Helpers<'_, N> {
         })
     }
 }
-impl<N: OrderedLevelNames> Normalizer<'_, '_, '_, N> {
+impl<N: OrderedLevelNames> Normalizer<'_, '_, '_, '_, N> {
     fn completed(&mut self, source: LevelId, result: LevelId) -> Result<(), ResourceError> {
         // Cross-request reuse lives only in the operation-scoped table
         // The per-request memo stays authoritative

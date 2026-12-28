@@ -1,0 +1,35 @@
+location,hits,image_pc,instruction
+_ZN5kefir5check11environment6kernel3dag3Dag8eval_new17h8c7b1499f7f2f97aE+0x2cf,350,0x12681f,jne 126840 <_ZN5kefir5check11environment6kernel3dag3Dag8eval_new17h8c7b1499f7f2f97aE+0x2f0>
+_ZN5kefir5check11environment6kernel3dag4heap61_$LT$impl$u20$kefir..check..environment..kernel..dag..Dag$GT$9flat_call17h1c6475e3c92059b5E+0x5ff,275,0x114d0f,"vpcmpeqd ymm0,ymm1,YMMWORD PTR [r9+rax*1]"
+_ZN5kefir5check11environment6kernel3dag3Dag8eval_new17h087dd1c7fe4d2418E+0x907,265,0x12f927,"cmp QWORD PTR [rax+rdx*1],r8"
+_ZN5kefir5check11environment6kernel3dag4heap61_$LT$impl$u20$kefir..check..environment..kernel..dag..Dag$GT$14captured_slots17h54e80ad1e0e44be4E+0x534,233,0x136f74,"vpcmpeqd ymm0,ymm1,YMMWORD PTR [rsi+rax*1]"
+_ZN5kefir5check11environment6kernel3dag3Dag8eval_new17h8c7b1499f7f2f97aE+0x1cc,214,0x12671c,jne 127709 <_ZN5kefir5check11environment6kernel3dag3Dag8eval_new17h8c7b1499f7f2f97aE+0x11b9>
+_ZN5kefir5check11environment6kernel3dag4heap61_$LT$impl$u20$kefir..check..environment..kernel..dag..Dag$GT$4push17he7175d9d6236d79dE+0xf3,197,0x13a293,"vpcmpeqd ymm1,ymm0,YMMWORD PTR [r10+rcx*1]"
+_ZN5kefir5check11environment6kernel3dag3Dag9open_body17h2625d0ea69a5e22fE+0x9a,186,0x1384da,jne 138641 <_ZN5kefir5check11environment6kernel3dag3Dag9open_body17h2625d0ea69a5e22fE+0x201>
+_ZN5kefir5check11environment6kernel4eval59_$LT$impl$u20$kefir..check..environment..kernel..Kernel$GT$11source_miss17h664837d3f509ad5aE+0x620,185,0x164c00,"vmovdqu ymm4,YMMWORD PTR [rax+r9*1]"
+_ZN5kefir5check11environment6kernel3dag3Dag8eval_new17h8c7b1499f7f2f97aE+0xf21,175,0x127471,"vpcmpeqd ymm0,ymm1,YMMWORD PTR [r14+rax*1]"
+_ZN5kefir5check11environment6kernel3dag7compare61_$LT$impl$u20$kefir..check..environment..kernel..dag..Dag$GT$5equal17h8592c7274e5810ffE+0x12fc,168,0x111d2c,"vmovdqu xmm1,XMMWORD PTR [rcx+rax*1]"
+_ZN5kefir5check11environment6kernel5table58_$LT$impl$u20$kefir..check..environment..kernel..Exact$GT$9probe_key17ha83c99629cdee9a6E+0x10d,158,0x1d674d,"vmovdqu ymm4,YMMWORD PTR [r15+rcx*1]"
+_ZN5kefir5check11environment6kernel3dag3Dag9open_body17h2625d0ea69a5e22fE+0x3b9,135,0x1387f9,"cmp QWORD PTR [rax+rsi*1],r14"
+_ZN5kefir5check11environment6kernel3dag6typing61_$LT$impl$u20$kefir..check..environment..kernel..dag..Dag$GT$15derive_uncached17h821b76b782240638E+0x603,121,0x1160e3,jne 116108 <_ZN5kefir5check11environment6kernel3dag6typing61_$LT$impl$u20$kefir..check..environment..kernel..dag..Dag$GT$15derive_uncached17h821b76b782240638E+0x628>
+_ZN5kefir5check11environment6kernel6values59_$LT$impl$u20$kefir..check..environment..kernel..Kernel$GT$4cell17h04a27da09110a02aE+0x80,113,0x24eb40,"mov r10d,DWORD PTR [r11+r15*8+0x4]"
+_ZN5kefir5check11environment6kernel3dag3Dag8eval_new17h087dd1c7fe4d2418E+0x122,110,0x12f142,"mov r8d,DWORD PTR [rcx+rdi*1+0x8]"
+_ZN5kefir3run3Run10check_here17ha6aa9670052cd124E+0x16e3,108,0x19aa63,"mov r9d,DWORD PTR [rdx+rsi*1+0x8]"
+_ZN5kefir5check11environment6kernel3dag3Dag8eval_new17h087dd1c7fe4d2418E+0x626,107,0x12f646,"cmp QWORD PTR [rax+rdx*1],r8"
+_ZN5kefir5check11environment6kernel3dag3Dag14eval_protected17hd77e6283bb9ebb1eE+0x169,106,0x28fe79,"vmovdqu ymm4,YMMWORD PTR [r15+r10*1]"
+_ZN5kefir5check11environment6kernel4eval59_$LT$impl$u20$kefir..check..environment..kernel..Kernel$GT$14append_neutral17heb55bf2b3b059908E+0x555,96,0x1632b5,"mov ecx,DWORD PTR [rax+rdi*8]"
+_ZN5kefir5check11environment6kernel6levels59_$LT$impl$u20$kefir..check..environment..kernel..Kernel$GT$16subst_parametric17h2ace4ee1af61a2d1E+0x5d0,95,0x160790,"vmovdqu xmm2,XMMWORD PTR [rdx+rax*1]"
+_ZN5kefir5check11environment6kernel3dag3Dag8eval_new17h8c7b1499f7f2f97aE+0x1c8,89,0x126718,"cmp QWORD PTR [rdi+rsi*1],r9"
+_ZN5kefir5check11environment6kernel3dag3Dag8eval_new17h087dd1c7fe4d2418E+0x6cc,88,0x12f6ec,"mov esi,DWORD PTR [rax+rcx*1+0x8]"
+_ZN5kefir5check11environment6kernel3dag3Dag8eval_new17h8c7b1499f7f2f97aE+0x13a,87,0x12668a,"mov esi,DWORD PTR [rcx+rsi*1+0x8]"
+_ZN5kefir5check11environment6kernel3dag3Dag8eval_new17h8c7b1499f7f2f97aE+0x66b,83,0x126bbb,"mov ecx,DWORD PTR [rdx+r10*8-0x4]"
+_ZN5kefir5check11environment6kernel3dag3Dag4read17hdc64fea26166a228E+0xb5,76,0x189e65,jne 189f31 <_ZN5kefir5check11environment6kernel3dag3Dag4read17hdc64fea26166a228E+0x181>
+_ZN5kefir5check11environment6kernel3dag3Dag4read17hb140091d25f86a7bE+0x2e1,75,0x15c3a1,"cmp QWORD PTR [rax+rcx*1],r8"
+_ZN5kefir3run3Run10check_here17ha6aa9670052cd124E+0x3177,74,0x19c4f7,"mov rcx,QWORD PTR [r13+rax*1+0x0]"
+_ZN5kefir5check11environment6kernel6values59_$LT$impl$u20$kefir..check..environment..kernel..Kernel$GT$14intern_closure17hc79a6462568aabe5E+0xae,72,0x257bfe,"mov r10d,DWORD PTR [r8+rax*1]"
+_ZN5kefir5check11environment6kernel6values59_$LT$impl$u20$kefir..check..environment..kernel..Kernel$GT$4push17hcb2330c70ba405e4E+0xce,71,0x169bfe,"mov r13d,DWORD PTR [rcx+rdi*8]"
+_ZN5kefir5check11environment6kernel3dag3Dag8eval_new17h087dd1c7fe4d2418E+0x156,69,0x12f176,"mov r8d,DWORD PTR [rcx+rdi*1+0x8]"
+_ZN5kefir5check11environment6kernel3dag3Dag8eval_new17h8c7b1499f7f2f97aE+0x25b,68,0x1267ab,"mov esi,DWORD PTR [rax+rcx*1+0x8]"
+_ZN5kefir5check11environment6kernel3dag4heap61_$LT$impl$u20$kefir..check..environment..kernel..dag..Dag$GT$9flat_call17h1c6475e3c92059b5E+0x643,66,0x114d53,"cmp DWORD PTR [rax],0x3"
+_ZN5kefir5check11environment6kernel3dag3Dag8eval_new17h8c7b1499f7f2f97aE+0xa50,66,0x126fa0,"mov esi,DWORD PTR [rcx+rsi*1+0x8]"
+_ZN5kefir5check11environment6kernel6levels59_$LT$impl$u20$kefir..check..environment..kernel..Kernel$GT$16subst_parametric17h2ace4ee1af61a2d1E+0xbba,66,0x160d7a,"cmp r15d,DWORD PTR [rdx+rbx*4-0xc]"

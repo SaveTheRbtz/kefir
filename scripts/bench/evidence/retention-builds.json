@@ -1,0 +1,20 @@
+{
+ "A": {
+  "git_revision": "17db52a8f6a88fb9c0209b120f3647e885949baa",
+  "git_source_sha256": "63d52770d0087e67079b1203285e11a054dedfbc3c2f5caccfd454e9bef063c5",
+  "built_source_sha256": "e37ec8280f2b6cb716f21053aef682a3da732f60d787aa0a774499131975fef4",
+  "image_sha256": "d1e358de53d1f8057219be2214f286fbd0e36fd25bb8328810966b4879d2ab8a",
+  "files": 228,
+  "appended_cfg_test_sha256": "5bc25e2d6e9a8951b4dab0c8d5c1af21c1c915ff46859b116c1c7c7011f35ba1",
+  "recipe": "synthetic PGO fat LTO native O3 automatic workers"
+ },
+ "B": {
+  "git_revision": "05b7a346d3ebbe73789c4904ba63906504d62240",
+  "git_source_sha256": "e27c6391fe24195428155dd37c7e8080ddfcb19656a5481403f8b87d8de1db83",
+  "built_source_sha256": "531316a90e4f51183596feab14f63db82cc6639db5a2d3909ce32801deeb9616",
+  "image_sha256": "0a5f7612458ca033731a7e793db926b15923bcd2de76a6cb16e68da105702e0d",
+  "files": 228,
+  "appended_cfg_test_sha256": "5bc25e2d6e9a8951b4dab0c8d5c1af21c1c915ff46859b116c1c7c7011f35ba1",
+  "recipe": "synthetic PGO fat LTO native O3 automatic workers"
+ }
+}

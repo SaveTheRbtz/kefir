@@ -1,0 +1,21 @@
+{
+  "target": "graph interning table layout",
+  "yardstick": "O2 v1 reciprocal geometric mean total L2 fills per block",
+  "scores": [
+    {
+      "state": "53a8a15c5d00386934f804238aea52005e27ad29e4be12511ec8ea90e047052b",
+      "image": "3a5036d0d2dbd1faeb77f9df2b36c178b4adee5d5aa53540ef4bc11874ee06f2",
+      "score": 0.8261588656537067,
+      "seconds": 8.700587956933305,
+      "correct": true
+    },
+    {
+      "state": "061567b689ed0bdea8e23661837c197c3aedc0eb072087e6b5d95c53f7042308",
+      "image": "6923168efe0b094908090797bbf89a02f93b2776eddc3e7060028e2b1e6343d7",
+      "score": 0.8253435357086718,
+      "seconds": 8.688056321931072,
+      "correct": true
+    }
+  ],
+  "context": "i5-10210U/8lp/rust-native-fat-lto-synthetic-pgo-mimalloc/278-direct/duo2-discoverval"
+}

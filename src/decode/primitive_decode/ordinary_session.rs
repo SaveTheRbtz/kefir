@@ -1,16 +1,12 @@
 //! Ordinary original-template lifetime owner, not validation.
 use super::{Cause, Decoder, Failure};
 mod inference;
-// The inference region's checkedness-mint authority is re-exported so the
-// certificate constructors in crate::syntax::local_context can name the
-// token type without widening the private module itself.
-pub(crate) use self::inference::CheckednessMint;
 use crate::check::environment::{
     Environment,
-    normalization::{HeadError, Scope, full::Session},
+    normalization::{HeadError, Scope},
 };
 use crate::resource::failure::{FailureOutcome, FailureReport};
-use crate::resource::{Budget, ResourceError, SessionCacheBudget};
+use crate::resource::{Budget, ReductionPath, ResourceError};
 use crate::syntax::expressions::{ExprId, ExprKind, ExpressionError, Expressions};
 use crate::syntax::levels::{LevelId, Levels, NameId, ScopeError};
 use crate::syntax::local_context::LocalContext;
@@ -29,16 +25,24 @@ pub(crate) enum Negative {
     UnsafeReference,
     /// A visible constant applied with a universe instance of the wrong length.
     UniverseArity,
-    InvalidProjection,
+
     TypeMismatch,
+    /// Exact block contradiction, consumed only by inductive validation.
+    RenovationInductiveMismatch,
+    RenovationSortMismatch,
+    RenovationConcreteMismatch,
+    RenovationProjectionForbidden,
+    RenovationProjectionFamily,
+    RenovationProjectionField,
+    RenovationRigidNonSort,
+    RenovationRigidTypeMismatch,
+    RenovationLiteralCarrier,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Stop {
     Judgment(Negative),
     Resource(ResourceError),
-    Copy(crate::check::theorem_copy::Error),
     Unsupported,
-    ProbeYield,
     Normalization(HeadError),
     Scope(ScopeError),
     Expression(ExpressionError),
@@ -67,25 +71,9 @@ impl Stop {
         })
     }
 
-    /// Full checking of a copied statement is a sufficient proposition probe.
-    /// Only the completed sort test directly answers the proposition query.
-    pub(crate) fn copied_proposition_failure(self) -> Self {
-        match self.completed_negative() {
-            Some(Negative::ExpectedProposition) | None => self,
-            Some(_) => Self::Unsupported,
-        }
-    }
-
     fn report(self) -> FailureReport {
         match self {
-            Self::Resource(error)
-            | Self::Copy(crate::check::theorem_copy::Error::Resource(error)) => {
-                error.failure_report()
-            }
-            Self::Copy(crate::check::theorem_copy::Error::NumericRange) => FailureReport {
-                outcome: FailureOutcome::Decline,
-                code: "support.numeric_range",
-            },
+            Self::Resource(error) => error.failure_report(),
             Self::Normalization(error) | Self::Inference(error) | Self::Observation(error) => {
                 normalization_report(error)
             }
@@ -101,7 +89,7 @@ impl Stop {
             // Positive-only clients cannot publish a negative. Declaration
             // completion consumes this separately after successful retirement.
             Self::Judgment(_) => Self::Unsupported.report(),
-            Self::Unsupported | Self::ProbeYield => FailureReport {
+            Self::Unsupported => FailureReport {
                 outcome: FailureOutcome::Decline,
                 code: "support.semantic",
             },
@@ -163,24 +151,6 @@ enum SelectedSource {
 }
 
 impl Interrupted {
-    fn trial_inconclusive(&self) -> bool {
-        self.cleanup.is_none()
-            && self.operation.is_some()
-            && [self.operation, self.owned_work]
-                .into_iter()
-                .flatten()
-                .all(|stop| {
-                    matches!(
-                        stop,
-                        Stop::Unsupported
-                            | Stop::ProbeYield
-                            | Stop::Normalization(HeadError::Unsupported)
-                            | Stop::Inference(HeadError::Unsupported)
-                            | Stop::Observation(HeadError::Unsupported)
-                    )
-                })
-    }
-
     fn completed_negative(&self) -> Option<Negative> {
         if self.cleanup.is_some() {
             return None;
@@ -255,7 +225,6 @@ impl Interrupted {
 /// One reference keeps Working within its existing stack-size bound.
 pub(crate) struct WorkSession<'a> {
     pub(crate) lane: &'a mut crate::check::environment::kernel::Lane,
-    caches: SessionCacheBudget,
 }
 
 /// Internal checking work must not export generated handles through captured
@@ -266,20 +235,14 @@ pub(crate) struct WorkSession<'a> {
 /// owner cannot detect an ignored error from a raw store exposed below.
 /// This type supplies no checkedness and no environment installer.
 pub(crate) struct Working<'a> {
-    pub names: &'a mut Names,
-    pub levels: &'a mut Levels,
+    pub names: &'a mut Names<'static>,
+    pub levels: &'a mut Levels<'static>,
     pub expressions: &'a mut Expressions,
     pub context: &'a mut LocalContext,
     pub budget: &'a mut Budget,
     original_expressions: usize,
     original_levels: usize,
     pub(crate) session: &'a mut WorkSession<'a>,
-    // Maximum charged work at the next ordinary dispatcher boundary. The
-    // mandatory budget still admits and charges each complete operation.
-    probe_deadline: u64,
-    // One declaration-wide admission limit for the optional closed-value
-    // comparison route. Exhaustion falls through to the established driver.
-    value_force_calls: u32,
     // Pre-staging authority: set only by `with_pre_staging_sorts`,
     // which the inductive validators call around their pre-staging family
     // typing. While set, a formation-free positive Sort query may use the
@@ -308,13 +271,6 @@ impl Working<'_> {
     pub(crate) fn pre_staging_sorts(&self) -> bool {
         self.pre_staging_sorts
     }
-    pub(crate) fn begin_witness_probe(&mut self) {
-        self.probe_deadline = self.budget.snapshot().work_charged.saturating_add(1 << 20);
-        // The separate closed-value evaluator has its own force schedule.
-        // Leave it to the full ordinary fallback after an inconclusive probe.
-        self.value_force_calls = u32::MAX;
-    }
-
     /// Only the nested validator records its owned cleanup at callback exit.
     /// After this call it may retire further owners, but must perform no checking
     /// or publication. The Environment retires before callback exit in all cases.
@@ -326,46 +282,10 @@ impl Working<'_> {
     }
     // The inference machine uses this complete atom rule under its own failure
     // owner. It does not skip a checking premise or install a scope fact.
-    fn infer_atom_rule(&mut self, root: ExprId) -> Result<ExprId, Stop> {
-        self.budget.charge_work(1).map_err(Stop::Resource)?;
-        let kind = self
-            .expressions
-            .get(root, self.budget)
-            .map_err(Stop::Resource)?
-            .kind(self.expressions, self.levels, self.budget)
-            .map_err(Stop::Resource)?;
-        match kind {
-            ExprKind::Sort(level) => {
-                let successor = self
-                    .levels
-                    .append(
-                        crate::syntax::levels::LevelKind::Succ(level),
-                        self.names,
-                        self.budget,
-                    )
-                    .map_err(Stop::Resource)?;
-                self.expressions
-                    .append(
-                        ExprKind::Sort(successor),
-                        self.levels,
-                        self.names,
-                        self.budget,
-                    )
-                    .map_err(Stop::Expression)
-            }
-            ExprKind::Free(id) => self
-                .context
-                .get(id, self.budget)
-                .map(|local| local.ty())
-                .map_err(Stop::Resource),
-            ExprKind::Bound(_) => Err(Stop::Resource(ResourceError::Invariant)),
-            _ => Err(Stop::Unsupported),
-        }
-    }
     /// Establish declaration-root closedness and exact universe coverage only.
     /// Call once over the complete type/value root set before their semantic
-    /// checking, after theorem-local copying when applicable. This is neither
-    /// inference nor permission to install an entry or normalize unchecked terms.
+    /// checking. This does not infer a type, install an entry or authorize
+    /// normalization of unchecked terms.
     /// All roots and parameters belong to this run. Scope scratch is call-local;
     /// no checkedness marker or cached scope fact survives the operation.
     pub(crate) fn check_root_scope(
@@ -373,13 +293,28 @@ impl Working<'_> {
         parameters: &[NameId],
         roots: &[ExprId],
     ) -> Result<(), Stop> {
+        self.check_root_scope_with_summary(parameters, roots, None)
+    }
+    fn check_root_scope_with_summary(
+        &mut self,
+        parameters: &[NameId],
+        roots: &[ExprId],
+        summary: Option<&mut crate::syntax::levels::OriginalScopeSummary>,
+    ) -> Result<(), Stop> {
         if let Some(error) = self.owned_failure {
             return Err(error);
         }
         self.owned_failure = Some(Stop::Resource(ResourceError::Invariant));
         let result = self
             .expressions
-            .check_scope(self.levels, self.names, parameters, roots, self.budget)
+            .check_original_coverage(
+                self.levels,
+                self.names,
+                parameters,
+                roots,
+                self.budget,
+                summary,
+            )
             .map_err(Stop::Scope);
         self.owned_failure = result.as_ref().err().copied();
         result
@@ -388,14 +323,22 @@ impl Working<'_> {
     /// decoded type/body of a declaration, inductive family or constructor.
     /// A completed loose-variable, free-local or undeclared-parameter failure
     /// there is a property of the export and rejects. Roots built by kefir
-    /// (copies, recursors, rules, nested auxiliaries) must use
+    /// (recursors, rules, nested auxiliaries) must use
     /// `check_root_scope`, where the same failure is our defect and declines.
     pub(crate) fn check_input_scope(
         &mut self,
         parameters: &[NameId],
         roots: &[ExprId],
     ) -> Result<(), Stop> {
-        match self.check_root_scope(parameters, roots) {
+        self.check_input_scope_with_summary(parameters, roots, None)
+    }
+    pub(crate) fn check_input_scope_with_summary(
+        &mut self,
+        parameters: &[NameId],
+        roots: &[ExprId],
+        summary: Option<&mut crate::syntax::levels::OriginalScopeSummary>,
+    ) -> Result<(), Stop> {
+        match self.check_root_scope_with_summary(parameters, roots, summary) {
             Err(Stop::Scope(ScopeError::OpenExpression(_))) => {
                 self.owned_failure = Some(Stop::Judgment(Negative::OpenDeclaration));
                 Err(Stop::Judgment(Negative::OpenDeclaration))
@@ -423,85 +366,8 @@ impl Working<'_> {
             other => other,
         }
     }
-    /// Own one fixed-permission normalization region inside this declaration.
-    /// The caller still supplies checked roots and validated environment entries;
-    /// scope frontiers must equal this owner's original decoded frontiers.
-    /// Generated results may be used only before the enclosing ordinary session
-    /// retires. Every optional table must share `caches`; never reset its ledger.
-    pub(crate) fn with_normalization<T>(
-        &mut self,
-        scope: Scope<'_>,
-        environment: &Environment,
-        work: impl FnOnce(&mut Session<'_>) -> Result<T, HeadError>,
-    ) -> Result<T, Stop> {
-        if let Some(error) = self.owned_failure {
-            return Err(error);
-        }
-        // Poison before callback entry: even an externally caught unwind cannot
-        // make this declaration complete or resume another owned operation.
-        self.owned_failure = Some(Stop::Resource(ResourceError::Invariant));
-        let result = if scope.expression_end != self.original_expressions
-            || scope.level_end != self.original_levels
-            || environment
-                .check_scope(
-                    scope.before,
-                    scope.formation,
-                    scope.expression_end,
-                    scope.level_end,
-                )
-                .is_err()
-        {
-            Err(Stop::Resource(ResourceError::Invariant))
-        } else {
-            scope
-                .with_cache(
-                    environment,
-                    self.expressions,
-                    self.levels,
-                    self.names,
-                    self.context,
-                    &mut self.session.caches,
-                    self.budget,
-                    work,
-                )
-                .map_err(Stop::Normalization)
-        };
-        self.owned_failure = result.as_ref().err().copied();
-        result
-    }
-    /// Both roots must belong to the original decoded prefix. The copy helper
-    /// completes value then type and retires all of its own transient scratch.
-    pub(crate) fn copy_theorem(
-        &mut self,
-        value: ExprId,
-        ty: ExprId,
-    ) -> Result<(ExprId, ExprId), Stop> {
-        if let Some(error) = self.owned_failure {
-            return Err(error);
-        }
-        let result = self.copy_theorem_inner(value, ty);
-        if let Err(error) = result {
-            self.owned_failure = Some(error);
-        }
-        result
-    }
-    fn copy_theorem_inner(&mut self, value: ExprId, ty: ExprId) -> Result<(ExprId, ExprId), Stop> {
-        if value.slot() as usize >= self.original_expressions
-            || ty.slot() as usize >= self.original_expressions
-        {
-            return Err(Stop::Resource(ResourceError::Invariant));
-        }
-        crate::check::theorem_copy::copy(
-            self.names,
-            self.levels,
-            self.expressions,
-            value,
-            ty,
-            self.budget,
-        )
-        .map_err(Stop::Copy)
-    }
 }
+
 impl Decoder {
     /// Only declaration admission may consume a completed negative. On success,
     /// all session storage has retired; no generated handle is returned.
@@ -509,33 +375,6 @@ impl Decoder {
         &mut self,
         budget: &mut Budget,
         work: impl FnOnce(&mut Working<'_>) -> Result<(), Stop>,
-    ) -> Result<Option<Negative>, Interrupted> {
-        self.ordinary_session_inner(budget, work, true)
-    }
-    /// A trial may yield to the full independent algorithm only after clean
-    /// retirement. The fallback must itself finish the original declaration
-    /// or return a typed failure. A missed witness supplies no conclusion.
-    pub(crate) fn declaration_with_deferred_witness(
-        &mut self,
-        budget: &mut Budget,
-        work: impl FnOnce(&mut Working<'_>, &mut bool) -> Result<(), Stop>,
-        fallback: impl FnOnce(&mut Working<'_>) -> Result<(), Stop>,
-    ) -> Result<Option<Negative>, Interrupted> {
-        let mut deferred = false;
-        match self.declaration_session(budget, |w| work(w, &mut deferred)) {
-            Err(error) if deferred && error.trial_inconclusive() => {}
-            result => return result,
-        }
-        self.failure = None;
-        #[cfg(feature = "introspection")]
-        budget.clear_trial_failure();
-        self.declaration_session(budget, fallback)
-    }
-    fn ordinary_session_inner(
-        &mut self,
-        budget: &mut Budget,
-        work: impl FnOnce(&mut Working<'_>) -> Result<(), Stop>,
-        allow_negative: bool,
     ) -> Result<Option<Negative>, Interrupted> {
         if self.failure.is_some() {
             return Err(Interrupted {
@@ -562,7 +401,6 @@ impl Decoder {
         })?;
         let mut session = WorkSession {
             lane: &mut self.lane,
-            caches: SessionCacheBudget::default(),
         };
         let mut working = Working {
             names: &mut self.names,
@@ -573,8 +411,6 @@ impl Decoder {
             original_expressions: expression_end,
             original_levels: level_end,
             session: &mut session,
-            probe_deadline: u64::MAX,
-            value_force_calls: 0,
             pre_staging_sorts: false,
             owned_failure: None,
             owned_cleanup: None,
@@ -608,7 +444,7 @@ impl Decoder {
                 budget.ensure_failure_invariant(Invariant::Unavailable);
             }
         }
-        if allow_negative && let Some(negative) = interrupted.completed_negative() {
+        if let Some(negative) = interrupted.completed_negative() {
             self.failure = None; // The declaration owner must terminate; no generated handles escape.
             return Ok(Some(negative));
         }
@@ -617,5 +453,35 @@ impl Decoder {
         }
         self.failure = None;
         Ok(None)
+    }
+}
+
+#[test]
+fn session_retires_generated_levels_before_reporting_the_operation() {
+    use crate::syntax::levels::LevelKind;
+    for cause in [
+        Stop::Unsupported,
+        Stop::Judgment(Negative::TypeMismatch),
+        Stop::Resource(ResourceError::ReductionPath),
+    ] {
+        let mut budget = Budget::new();
+        let mut decoder = Decoder::new(&mut budget).unwrap();
+        let start = decoder.levels.len();
+        let result = decoder.declaration_session(&mut budget, |work| {
+            work.levels
+                .append(LevelKind::Succ(LevelId::ZERO), work.names, work.budget)
+                .unwrap();
+            assert!(work.levels.len() > start);
+            Err(cause)
+        });
+        assert_eq!(decoder.levels.len(), start);
+        match cause {
+            Stop::Judgment(kind) => assert_eq!(result, Ok(Some(kind))),
+            _ => {
+                let error = result.unwrap_err();
+                assert_eq!(error.operation, Some(cause));
+                assert_eq!(error.cleanup, None);
+            }
+        }
     }
 }
