@@ -1,0 +1,6 @@
+run_id,case,total_cycle_samples,source_samples,template_samples,open_body,derive_uncached,read,compile_node,other
+ecd2dffc84f140348eb4029a6734e027,all,47535,4469,6727,3119,2636,778,157,37
+ecd2dffc84f140348eb4029a6734e027,mathlib,22785,2130,4242,1978,1670,470,100,24
+ecd2dffc84f140348eb4029a6734e027,cslib,8270,938,1242,553,484,161,37,7
+ecd2dffc84f140348eb4029a6734e027,navier-stokes-euler,4865,505,793,327,369,79,13,5
+ecd2dffc84f140348eb4029a6734e027,std,1816,204,120,70,32,16,2,0

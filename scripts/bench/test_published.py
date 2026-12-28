@@ -176,6 +176,39 @@ class Published(unittest.TestCase):
         self.assertEqual(fields["C"], supports["A"])
         traversal = self.assert_arena_runs("traversal", arms="ABC", order="ACB", direct=True)
         self.assertEqual(supports["B"], traversal["A"])
+        control = self.assert_arena_runs("display-order")
+        display = self.assert_arena_runs("display")
+        self.assertEqual(traversal["C"], control["A"])
+        self.assertEqual(traversal["C"], display["A"])
+        formals = self.assert_arena_runs("formals", direct=True)
+        self.assertEqual(display["B"], formals["A"])
+
+    def assert_display_screens(self, read, runs):
+        screens = read("screens")
+        programs = {}
+        for t in screens:
+            if t["arm"] == "baseline":
+                self.assertEqual(t["build_inputs_sha256"], runs[0]["build_inputs_sha256"])
+            self.assertGreaterEqual(float(t["min_coverage_pct"]), 95)
+            self.assertEqual(programs.setdefault(t["arm"], t["binary_sha256"]), t["binary_sha256"])
+        for experiment, case in {(t["experiment"], t["case"]) for t in screens}:
+            group = [r for r in screens if (r["experiment"], r["case"]) == (experiment, case)]
+            first = [t["arm"] for t in group if t["pair"] == "1"]
+            self.assertGreater(len(first), 1)
+            self.assertEqual(first[0], "baseline")
+            self.assertEqual([r["arm"] for r in group], first + first[::-1])
+        generated = read("synthetic")
+        self.assertEqual(len({r["input_sha256"] for r in generated}), 5)
+        for r in generated:
+            self.assertEqual(r["binary_sha256"], programs[r["arm"]])
+            self.assertGreaterEqual(float(r["min_coverage_pct"]), 95)
+        self.assertCountEqual([(r["case"], r["pair"], r["arm"]) for r in generated],
+                              [(k, p, a) for k in {r["case"] for r in generated}
+                               for p in "1234" for a in ("baseline", "source", "prefix")])
+        checks = read("fixtures")
+        self.assertEqual(len({t["input_sha256"] for t in checks}), 64)
+        for t in checks:
+            self.assertEqual(t["outcome"] == "accept", t["mutation"] == "none")
 
     def assert_support_rebuilds(self, read, runs, images, cases):
         rebuilds = read("rebuilds")
@@ -541,11 +574,14 @@ class Published(unittest.TestCase):
                 self.assertLessEqual(int(row["discarded"]), int(row["binders"]))
                 self.assertLessEqual(int(row["binders"]) + int(row["surplus"]), int(row["operands"]))
                 self.assertLessEqual(int(row["omitted"]) + int(row["forwarded"]), int(row["branches"]))
-        elif experiment in ("fields", "supports", "traversal"):
+        elif experiment in ("fields", "supports", "traversal", "display-order", "display", "formals"):
             previous, last_arm = {
                 "fields": ("maxima", "C"),
                 "supports": ("fields", "C"),
                 "traversal": ("supports", "B"),
+                "display-order": ("traversal", "C"),
+                "display": ("traversal", "C"),
+                "formals": ("display", "B"),
             }[experiment]
             with (arena.PINNED_RESULTS.parent / f"arena-514-{previous}-exports.csv").open(newline="") as f:
                 for old in csv.DictReader(f):
@@ -621,6 +657,42 @@ class Published(unittest.TestCase):
             self.assertGreater(float(row["verification_s"]), 0)
         stress = [r for r in exports if r["name"].startswith("perf/")]
         self.assertEqual(len(stress), 54)
+        if experiment == "formals":
+            overlap, = read("overlap")
+            self.assertEqual(overlap["trial"], "2")
+            self.assertEqual([r["trial"] for r in direct_runs], ["1", "3", "4", "5"])
+            self.assertEqual(overlap["binary_sha256"], images["B"])
+            self.assertEqual(int(overlap["matched"]), len(cases))
+            self.assertNotIn(overlap["run_id"], [r["run_id"] for r in runs + direct_runs])
+            for row, sample in zip(runs, read("resident"), strict=True):
+                self.assertEqual(sample["run_id"], row["run_id"])
+                parts = ("mathlib", "cslib", "cedar", "magma", "other")
+                peak = int(row["peak_kib"])
+                self.assertEqual(sum(int(sample[p + "_kib"]) for p in parts), peak)
+                self.assertLessEqual(int(sample["other_peak_kib"]), peak)
+                self.assertGreaterEqual(int(sample["other_peak_kib"]), peak - int(sample["magma_kib"]))
+            self.assert_worker_overlap(read, "traversal")
+            for row in exports:
+                self.assertEqual(row["managed_A"], row["managed_B"])
+                self.assertLessEqual(int(row["work_B"]), int(row["work_A"]))
+        if experiment in ("display-order", "display"):
+            for row in exports:
+                self.assertEqual(row["work_A"], row["work_B"])
+                self.assertEqual(row["managed_A"], row["managed_B"])
+        if experiment == "display":
+            self.assert_display_screens(read, runs)
+            frontend = read("frontend")
+            self.assertCountEqual([(r["arm"], r["pair"], r["group"]) for r in frontend],
+                                  [(a, i, g) for a in "AB" for i in "1234" for g in ("SMT", "supply")])
+            for row in frontend:
+                self.assertEqual(row["binary_sha256"], images[row["arm"]])
+                self.assertGreaterEqual(float(row["min_coverage_pct"]), 95)
+                self.assertEqual(row["case"], "std")
+                if row["group"] == "SMT":
+                    self.assertLessEqual(int(row["single_thread_ticks"]), int(row["reference_ticks"]))
+                else:
+                    self.assertGreater(int(row["retired_slots"]), 0)
+                    self.assertGreater(int(row["undelivered_slots"]), 0)
         if experiment == "traversal":
             self.assert_traversal(read, by_name, images)
             self.assert_worker_overlap(read, "supports")
@@ -673,7 +745,7 @@ class Published(unittest.TestCase):
                 magma = by_name["perf/magma-list-pair-n21"]
                 self.assertEqual(magma[trial["arm"] + trial["pair"]], row["magma_user_ins"])
         if experiment in ("natural-descent", "graph-appends", "equation-retry", "binding-filter",
-                          "dense-reader", "typed-arguments", "binder-pairs", "data-results", "maxima", "fields", "supports", "traversal"):
+                          "dense-reader", "typed-arguments", "binder-pairs", "data-results", "maxima", "fields", "supports", "traversal", "formals"):
             samples = read("sampling")
             current = [r for r in runs if r["arm"] == arms[-1]]
             for row, run in zip(samples, current, strict=True):
@@ -721,7 +793,7 @@ class Published(unittest.TestCase):
                     self.assertEqual(rebuilds[0][key], rebuilds[1][key])
         worker_trace = experiment in ("proof-majors", "natural-window", "natural-descent",
                                       "graph-appends", "equation-retry", "binding-filter",
-                                      "dense-reader", "typed-arguments", "binder-pairs", "data-results", "maxima", "fields", "supports", "traversal")
+                                      "dense-reader", "typed-arguments", "binder-pairs", "data-results", "maxima", "fields", "supports", "traversal", "formals")
         if worker_trace or experiment == "quotient-sequences":
             traces = read("phases")
             expected = ["A", "C"] if experiment == "quotient-sequences" else [arms[-1]]
@@ -737,7 +809,7 @@ class Published(unittest.TestCase):
                 self.assertLess(float(row["team_start_s"]), float(row["team_end_s"]))
                 self.assertLessEqual(float(row["team_end_s"]), float(row["elapsed_s"]))
                 if experiment in ("binding-filter", "dense-reader", "typed-arguments",
-                                  "binder-pairs", "data-results", "maxima", "fields", "supports", "traversal"):
+                                  "binder-pairs", "data-results", "maxima", "fields", "supports", "traversal", "formals"):
                     service = sum(float(row[f"before_{kind}_s"]) for kind in ("run", "ready", "other"))
                     self.assertLessEqual(service, float(row["team_start_s"]))
                     checker = int(row["before_check_here_samples"])

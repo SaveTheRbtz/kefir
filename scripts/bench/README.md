@@ -10,7 +10,8 @@ accounting mode records each change in charged work or peak managed capacity.
 ## Current Arena suite
 
 The [December 27, 2026 publication at 22:51 UTC](https://github.com/leanprover/lean-kernel-arena/actions/runs/52179805855)
-contains **514 exports**. The [pinned reference](evidence/arena-514.json)
+contains **514 exports** at [`2c1a9450`](https://github.com/leanprover/lean-kernel-arena/commit/2c1a9450204a53fb49a15d32725f036e224f717c).
+The [pinned reference](evidence/arena-514.json)
 records each input hash, the upstream Kefir revision, expected reports
 and exit codes.
 
@@ -25,7 +26,7 @@ The same reference data appeared at [21:58](https://github.com/leanprover/lean-k
 [08:48](https://github.com/leanprover/lean-kernel-arena/actions/runs/52081737079)
 and [00:57 UTC](https://github.com/leanprover/lean-kernel-arena/actions/runs/52032793062).
 
-All three builds in the comparison below and the direct runs for
+The earlier three-build comparison and direct runs for
 `812b181` used the 21:58 UTC reference. The 18:50 UTC reference covers
 the earlier runs for `a71a382`, `9be461d`, `c437407` and `e11e3d9`, the
 intermediate build `9168e46` and the direct runs for `7f7c63d`.
@@ -39,7 +40,7 @@ and the direct runs for `33253c9` used 17:58 UTC. The counter runs for
 The [live suite](https://arena.lean-lang.org/) is labeled **In progress**.
 Arena [tags rounds by date](https://github.com/leanprover/lean-kernel-arena/tags).
 The latest closed round is [2026-12](https://arena.lean-lang.org/round/2026-12/).
-The [input headers](evidence/arena-514-traversal-exports.csv) specify format 3.2.0
+The [input headers](evidence/arena-514-formals-exports.csv) specify format 3.2.0
 in 505 files and 3.1.0 in nine. Use `meta.format.version` to select
 the checking rules. For example, 36 files from exporters labeled 3.1.0
 actually use format 3.2.0.
@@ -50,39 +51,44 @@ competition permits either verdict.
 
 ### Intel Linux
 
-On an i5-10210U with eight logical CPUs, [`812b181`](https://github.com/SaveTheRbtz/kefir/commit/812b181ef671c5a4abe81062cb4f1760a989a5d6)
+On an i5-10210U with eight logical CPUs, [`2535a1b`](https://github.com/SaveTheRbtz/kefir/commit/2535a1b03dcf224cd3957dbbcff58096dae53cce)
 matched **514/514** published results on every run under the accounting
 policy below. Both series used the same native O3 binary with synthetic
 PGO, fat LTO and mimalloc.
 
 | Four runs each | Elapsed (s) | User instructions (billions) | Peak RSS (GiB) | Median RSS (GiB) |
 | --- | ---: | ---: | ---: | ---: |
-| [Direct](evidence/arena-514-traversal-direct.csv) | **56.77 ± 1.27** | — | — | — |
-| [perf and RSS sampling](evidence/arena-514-traversal-runs.csv) | 58.57 ± 0.82 | 723.6718 ± 0.0003 | 5.15 ± 0.57 | 3.22 ± 0.04 |
+| [Direct](evidence/arena-514-formals-direct.csv) | **56.56 ± 1.46** | — | — | — |
+| [perf and RSS sampling](evidence/arena-514-formals-runs.csv) | 59.14 ± 1.55 | 722.2292 ± 0.0004 | 5.19 ± 0.56 | 3.25 ± 0.04 |
 
-[Reusing binding paths and batching universe checks](PERFORMANCE-TARGET.md#where-did-the-checker-save-instructions)
-saved **2.6496 ± 0.0010 billion** user instructions against `a71a382`.
-Elapsed time changed by −0.25 ± 0.80 s and peak RSS by 0.35 ± 0.53 GiB
-in the paired runs. [Per-export counts](evidence/arena-514-traversal-exports.csv) include
-all negative cases.
+[Reusing the universe summary](PERFORMANCE-TARGET.md#which-lookups-can-the-checker-skip)
+saved **0.5691 ± 0.0018 billion** user instructions against `798d7e3`.
+The paired change in time was 1.03 ± 2.56 s and in peak
+RSS 0.46 ± 0.44 GiB. [Per-export counts](evidence/arena-514-formals-exports.csv)
+include all negative cases.
 
-The direct runs spent another **18.08 ± 0.41 s** verifying input hashes
-before the timer started. Verification and checking together took
-**74.86 ± 0.97 s**.
-Each run checked every proof from scratch. Other work occupied
-0.26 ± 0.23 logical CPUs on average. Only two of four runs met the
-[quiet-host limit](PERFORMANCE.md), so the series describes a shared host.
+Each process checked its proof from scratch. The direct runs spent
+**18.52 ± 0.69 s** verifying input hashes before the timer started.
+Verification and checking together took **75.08 ± 1.72 s**.
+Other work occupied 0.26 ± 0.18 logical CPUs on average.
+One of four runs met the [quiet-host limit](PERFORMANCE.md).
+
+Trial 2 overlapped a scan of the Windows benchmark package.
+We retained [that run](evidence/arena-514-formals-overlap.csv) separately and
+repeated it as trial 5. The first four runs, including the scan, averaged
+**57.89 ± 5.29 s**. The direct row uses trials 1, 3, 4 and 5.
 
 Intervals are two-sided 95% Student intervals for fixed binaries on a
 shared host. Direct runs selected workers automatically. Sampled runs
-(arm C in the CSV) used eight workers per checker. The sampler summed
-resident memory across concurrent processes at a target interval of 100 ms. Peak and
-median summarize that series per run. The [longest sampling gap](evidence/arena-514-traversal-sampling.csv)
-lasted 604.7 ms during run two. That run’s sampled peak came 12 seconds later.
-Sampling can miss short peaks. Linux and Windows
-instruction counters differ in scope.
+(arm B in the CSV) used eight workers per checker. The sampler summed
+resident memory across concurrent processes every 100 ms when scheduled.
+The [longest sampling gap](evidence/arena-514-formals-sampling.csv) lasted 1207.6 ms
+in run 3, ending 5.79 s before the measured peak. The sampler can miss
+short peaks. Linux and Windows instruction counters
+differ in scope.
 
-Previous direct runs include [`a71a382`](evidence/arena-514-supports-direct.csv),
+Previous direct runs include [`812b181`](evidence/arena-514-traversal-direct.csv),
+[`a71a382`](evidence/arena-514-supports-direct.csv),
 [`9be461d`](evidence/arena-514-fields-direct.csv),
 [`c437407`](evidence/arena-514-maxima-direct.csv),
 [`e11e3d9`](evidence/arena-514-data-results-direct.csv),

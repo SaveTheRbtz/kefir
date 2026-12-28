@@ -1,41 +1,150 @@
 # What would get Intel Arena under ten seconds?
 
-On `812b181`, [514 fresh checks](README.md#current-arena-suite) took
-**56.77 ± 1.27 seconds** without a profiler or memory sampler.
-The checker used 407.57 ± 5.19 CPU-seconds, with other work occupying
-0.26 ± 0.23 logical CPUs on average. At that service cost, perfect use
-of eight CPUs would still take 50.95 ± 0.65 seconds. The ten-second
-target allows 80 CPU-seconds. That requires cutting CPU time by
-80.37 ± 0.25% even with perfect occupancy. These runs averaged 7.18 ± 0.21
-logical CPUs running the checker.
+On `2535a1b`, [514 fresh checks](README.md#current-arena-suite) took
+**56.56 ± 1.46 seconds** without a profiler or memory sampler.
+The checker used 405.37 ± 3.35 CPU-seconds and averaged 7.17 ± 0.14 busy
+logical CPUs. At that processing rate even perfect use of all eight CPUs
+would take **50.67 ± 0.42 seconds**. The ten-second target requires
+80.26 ± 0.16% less CPU time at full occupancy.
 
-Mathlib, CSLib and Arena Euler used 528.8452 ± 0.0010 billion
-instructions together, 73.07805 ± 0.00012% of the suite total.
-Mathlib finished last in all [four sampled runs](evidence/arena-514-traversal-runs.csv)
-of this build. It ran alone for the final 19.18 ± 0.74 seconds.
-We first observed its workers after 32.45 ± 0.95 seconds. Mathlib had
-already used 26.22 ± 0.55 CPU-seconds by then.
+Mathlib, CSLib and Arena Euler used 527.5193 ± 0.0002 billion instructions
+together, 73.040430 ± 0.000037% of the total. Mathlib finished last in all
+[four counter runs](evidence/arena-514-formals-runs.csv). Its workers first
+appeared after 31.83 ± 1.29 s. By then Mathlib had consumed
+26.15 ± 0.74 CPU-seconds. It ran alone for the final 17.98 ± 0.65 s.
 
-In a [separate Proofiler trace](evidence/arena-514-traversal-phases.csv),
-Mathlib’s eight workers ran for 20.16–22.83 CPU-seconds each and spent
-27.44 CPU-seconds ready to run in total. Across all exports the four
-physical cores supplied 103.78–106.13 CPU-seconds each, summing both
-hardware threads. Before Mathlib launched its team, the
-shortfall in runnable checker threads was 22.77 CPU-seconds.
-The trace omits the end of four threads, leaving at most 7.72 ms of
-unobserved CPU time.
+In [one Proofiler trace](evidence/arena-514-formals-phases.csv), the Mathlib
+checker ran for 25.56 s before dispatch and spent 5.25 s
+ready to run. Its eight workers each used 21.11–23.89 CPU-seconds.
+Across the suite the four physical cores supplied 105.44–109.03 CPU-seconds
+each, counting both hardware threads. While other exports were still running,
+Mathlib workers accumulated 35.27 s of [runnable time](evidence/arena-514-formals-ready.csv),
+including 25.44 s when all eight CPUs were running checkers.
+After the other exports finished, the corresponding totals were
+7.45 s and 0.00 s. These are sums across workers.
+They overlap and cannot be subtracted from elapsed time.
 
-[Mathlib workers and other exports](evidence/arena-514-traversal-ready.csv) ran concurrently
-for 7.34 seconds. Of the 27.44 seconds workers spent ready,
-26.51 fell in the overlap, including 23.19 while Kefir occupied
-all eight logical CPUs. The remaining 0.93 came after other exports
-finished. These are sums across workers, measured in one trace.
+On those workers, `eval_new` and its inlined code accounted for
+6,767 of 21,476 instruction samples (31.5%) and
+6,290 of 19,894 cycle samples. This identifies a place to study
+repeated substitutions. It gives no estimate of how much can be removed.
 
-Before launch, the Mathlib reader ran for 25.24 seconds and was
-runnable for 5.82 seconds. Of 2,857 cycle samples in that interval,
-389 landed in `check_here` and 738 in `publish_dense_run`. In the worker
-phase `eval_new` and its inlined code accounted for 6,850 of 21,493 instruction
-samples (31.9%). These samples locate work in one trace.
+## Which lookups can the checker skip?
+
+We ran each pair of executables in the orders AB, BA, BA and AB.
+Each run started 514 fresh processes. The table gives B minus A over
+four pairs with two-sided 95% Student intervals. The intervals describe
+the measured binaries with native O3, synthetic PGO, fat LTO and mimalloc.
+
+| Change | Mathlib (G) | CSLib (G) | All instructions (G) | Elapsed (s) | Peak RSS (GiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [Lookup order alone, control](evidence/arena-514-display-order-runs.csv) | −0.5439 ± 0.0011 | −0.1315 ± 0.0003 | −0.8746 ± 0.0015 | −1.34 ± 8.36 | −0.08 ± 0.30 |
+| [Lookup order and reset](evidence/arena-514-display-runs.csv) | −0.5428 ± 0.0015 | −0.1313 ± 0.0004 | −0.8729 ± 0.0021 | 1.68 ± 5.19 | 0.01 ± 0.95 |
+| [Universe parameters](evidence/arena-514-formals-runs.csv) | −0.3088 ± 0.0015 | −0.1534 ± 0.0003 | −0.5691 ± 0.0018 | 1.03 ± 2.56 | 0.46 ± 0.44 |
+
+G means billions of retired user instructions. In the first two pairs
+of builds, A is `812b181`. A variable lookup can use a binding already
+present in the [lexical display](../../src/check/environment/kernel/dag/heap.rs).
+A miss still checks the numeric bound. Both paths charge the full
+logical distance for a valid lookup. The [control](evidence/arena-514-display-order-exports.csv)
+changes the order alone. A regression test showed that after resuming
+the same evaluator, resetting the root alone let an empty scope return
+a parent from the previous graph. The release (`798d7e3`) clears the
+cached depth as well. All [verdicts, work charges and managed peaks](evidence/arena-514-display-exports.csv)
+matched the baseline. The 54 stress tests together used
+0.265 ± 0.016 million more instructions.
+
+The final comparison starts at `798d7e3`. The [universe summary](../../src/syntax/levels/helpers/substitution/scope.rs)
+assigns each canonical name one bit. If the number of bits equals the
+number of parameters, each name must be known and distinct. The checker
+can verify covered roots without allocating a duplicate table. It checks
+closedness in order and returns to the ordered walk at the first uncovered
+root to preserve which error comes first. Tests include distinct wire IDs for
+the same name, repeated untracked names and competing invalid roots.
+
+In `2535a1b`, [charged work](evidence/arena-514-formals-exports.csv)
+fell on 19 inputs and stayed constant on the rest. That saved
+32,857,090 work units. All managed peaks stayed constant.
+The 54 stress tests together used 4.065 ± 0.129 million more instructions.
+All published results matched. An incomplete summary can still add work
+before the ordered walk, which can matter near a resource limit.
+
+The increase in [simultaneous RSS](evidence/arena-514-formals-resident.csv)
+was 0.458 ± 0.439 GiB. The process checking `perf/magma-list-pair-n21`
+contributed to three of the four peaks on the new build and none on the
+previous one. At the respective peak timestamps its contribution rose by
+0.417 ± 0.443 GiB. Subtracting that process at *every* sample and finding
+each maximum again leaves a difference of 0.041 ± 0.203 GiB. This locates
+the overlap. The experiment cannot tell how the other processes would
+have run in its absence.
+
+A separate [Std experiment](evidence/arena-514-display-frontend.csv)
+used four pairs of user-mode hardware counter groups per build. With
+the change to binding lookup, the estimated frontend share went from
+29.59 ± 0.41% to 29.18 ± 0.24% of slots. Retiring went from 36.84 ± 0.43%
+to 36.78 ± 0.21%. For this four-wide Intel core we divided undelivered
+and retired slots by twice the cycles times (1 + single-thread ticks /
+reference ticks). The tick ratio comes from the adjacent run of the
+same image. This approximation assumes similar sibling activity between
+runs. It cannot separate backend stalls from speculation losses.
+
+### What happens when the checker tries to skip building a proof?
+
+In the [earlier Mathlib worker profile](evidence/arena-514-traversal-phases.csv)
+we classified the two `eval_new` bodies by following their calls from
+the original declaration. Of 6,372 cycle samples in this function,
+4,242 landed in the code for substituting into typed expressions.
+After skipping nested calls to the same function, [1,978 of those
+samples](evidence/arena-514-display-callers.csv) had `open_body` as
+the nearest visible caller and 1,670 had `derive_uncached`. This makes
+repeated instantiation inside checking a better target than the
+initial read alone. Inlining limits how precisely these samples can
+identify the operation responsible.
+
+Following the [source comparison in Lean-meat](https://github.com/adelardw/lean-meat/blob/d06de69aa3ba8db4e4be0b826d1610c677e81aea/src/walk.rs#L1028-L1066),
+we tried checking an application against its expected type after opening
+matching binders. A match still requires checking every argument. On a
+miss, the first version checked the entire application as usual. The
+second kept earlier judgments and checked the unresolved argument against
+its instantiated domain.
+
+[Two mirrored blocks per pilot](evidence/arena-514-display-screens.csv)
+used native O2 builds of `812b181`. Each cell gives the relative change
+in retired user instructions against its own control, with a 95% Student
+interval. These small screens measure fixed images. The full-suite comparisons
+above used separately trained release builds.
+
+| Trial | Std | CSLib |
+| --- | ---: | ---: |
+| Restart at the application | 1.1189 ± 0.0040% | 1.2565 ± 0.0004% |
+| Keep the checked prefix | 2.3450 ± 0.0022% | 2.1863 ± 0.0018% |
+| Look for reusable domains after a changed argument | 0.0993 ± 0.0009% | 0.1107 ± 0.0014% |
+| Also reuse matching domain judgments | 0.0608 ± 0.0003% | 0.0703 ± 0.0013% |
+| Prove distinct formal names by counting bits | −0.1481 ± 0.0014% | −0.1766 ± 0.0008% |
+| Group the two valid identity-substitution cases | −0.0266 ± 0.0013% | −0.1548 ± 0.0009% |
+
+For the last row, only a typed identity substitution may reuse an original
+expression. An earlier prototype could return the vacant marker as a
+value on an empty lookup in the private API. A regression test caught it.
+The measured version in the table checks for vacancy. It remains a pilot.
+
+A [diagnostic build](evidence/arena-514-display-demand.csv) ran the
+ordinary check even after success. The 3,874 matches on Std accounted
+for only 0.026% of ordinary steps in the measured proof bodies. On
+CSLib, 11,835 matches accounted for 0.034%. Trying the direct path
+already used more steps than checking those bodies normally.
+[Four blocks of generated cases](evidence/arena-514-display-synthetic.csv)
+also favored the control. At eight nested calls the two versions added
+7.917 ± 0.002% and 8.034 ± 0.001% instructions. The three builds agreed
+on [64 checks](evidence/arena-514-display-fixtures.csv), including
+16 accepts, 12 rejections and 36 semantic declines. Declines supply no
+evidence of successful checking.
+
+A separate experiment shared `f #i` across binder depths when `f`
+was closed over term variables and the selected binding was identical.
+Recording the eligible operand cost 0.3896 ± 0.0005% more
+instructions on Std. Using the new key raised the total increase to
+0.7547 ± 0.0025%. We kept the original representation.
 
 ## Where did the checker save instructions?
 
