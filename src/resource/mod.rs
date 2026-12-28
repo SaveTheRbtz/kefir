@@ -833,16 +833,20 @@ impl Budget {
     const POOL_BYTES: u64 =
         (std::mem::size_of::<Shared>() + 2 * std::mem::size_of::<usize>()) as u64;
 
-    pub(crate) fn watch(&mut self, owner: Arc<dyn Reclaim>) -> Result<Self, ResourceError> {
+    pub(crate) fn watch<T: Reclaim + 'static>(
+        &mut self,
+        build: impl FnOnce(Self) -> T,
+    ) -> Result<Arc<T>, ResourceError> {
         // The owner table is preallocated and charged by the pipeline.
         if self.owners.len() == self.owners.capacity() {
             return Err(ResourceError::Invariant);
         }
-        self.owners.push(owner);
-        Ok(Self {
+        let owner = Arc::new(build(Self {
             role: Role::Provisional,
             ..self.child()
-        })
+        }));
+        self.owners.push(owner.clone());
+        Ok(owner)
     }
     pub(crate) fn unwatch(&mut self) {
         self.owners = Vec::new();
@@ -874,18 +878,30 @@ impl Budget {
         self.role == Role::Displaced
     }
 
-    // The owner has dropped all of its storage. Its prefix must be
-    // reconstructed with exactly the original cache history. Charge that
-    // sequence once, even if physical contention interrupted it.
-    pub(crate) fn discard(self) -> Result<(), ResourceError> {
+    /// The graph is gone. Undo only the charges since its cold start.
+    /// Posted work excludes the private partial block, which can straddle
+    /// the checkpoint. Repeated eviction before resumption is a no-op.
+    pub(crate) fn displace(&mut self, saved: Snapshot) -> Result<(), ResourceError> {
         let pool = self.shared.as_ref().ok_or(ResourceError::Invariant)?;
-        if !self.tentative() {
+        if !self.tentative()
+            || saved.live_capacity_bytes != 0
+            || saved.work_charged > self.snapshot.work_charged
+        {
             return Err(ResourceError::Invariant);
         }
         pool.bytes
             .fetch_add(self.snapshot.live_capacity_bytes, Relaxed);
-        pool.work.fetch_add(self.work_bound - PARTIAL, Relaxed);
+        let refund = (self.work_bound - PARTIAL).saturating_sub(saved.work_charged);
+        pool.work.fetch_add(refund, Relaxed);
+        self.work_bound -= refund;
+        self.snapshot = saved;
+        self.role = Role::Displaced;
         Ok(())
+    }
+
+    pub(crate) fn resume(&mut self) {
+        debug_assert!(self.displaced());
+        self.role = Role::Required;
     }
 
     // A physical shortage can belong to different tasks under different
@@ -978,7 +994,12 @@ fn reader_scratch_returns_to_the_same_pool_at_any_fork_depth() {
     struct Owner(std::sync::Mutex<Option<Budget>>);
     impl Reclaim for Owner {
         fn reclaim(&self) -> Result<(), ResourceError> {
-            self.0.lock().unwrap().take().unwrap().discard()
+            self.0
+                .lock()
+                .unwrap()
+                .take()
+                .unwrap()
+                .displace(Snapshot::default())
         }
     }
     fn nested(b: &mut Budget, depth: usize, bytes: u64) {
@@ -994,8 +1015,10 @@ fn reader_scratch_returns_to_the_same_pool_at_any_fork_depth() {
 
     let mut reader = Budget::new();
     reader.share(24).unwrap();
-    let owner = Arc::new(Owner(Default::default()));
-    let mut lane = reader.watch(owner.clone()).unwrap();
+    let owner = reader
+        .watch(|b| Owner(std::sync::Mutex::new(Some(b))))
+        .unwrap();
+    let mut lane = owner.0.lock().unwrap().take().unwrap();
     let available = reader.remaining_storage();
     let free = || lane.shared.as_ref().unwrap().bytes.load(Relaxed);
     for size in [1024, 512, 1024] {

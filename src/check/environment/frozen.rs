@@ -599,11 +599,13 @@ impl Pending {
                         // worth of work, never more than another prefix.
                         let count = cost.div_ceil(start).min(worker.next as u64);
                         worker.fork_end = worker.next + count as usize;
-                        // Pick up declarations published during the long proof.
-                        // Reconstruction already has the complete assignment.
-                        if worker.b.tentative() {
-                            return Some(());
-                        }
+                    }
+                    if !worker.retention.has_published_graph() && !worker.b.displaced() {
+                        worker.checkpoint()?;
+                    }
+                    // Pick up declarations published during the long proof.
+                    if worker.next < worker.fork_end && worker.b.tentative() {
+                        return Some(());
                     }
                     continue;
                 }
@@ -720,7 +722,17 @@ pub(super) struct Problem {
     pub(super) kind: DeclarationKind,
     pub(super) error: Option<FailureReport>,
 }
+// Only the current graph can influence the next judgment. Retired
+// graphs leave work and a peak, but no reusable values or local IDs.
+#[derive(Default)]
+struct Checkpoint {
+    next: usize,
+    fork_end: usize,
+    charges: crate::resource::Snapshot,
+}
+
 struct Worker {
+    cold: Checkpoint,
     lanes: usize,
     assigned: Column<'static, u32>,
     next: usize,
@@ -734,6 +746,7 @@ struct Worker {
 impl Worker {
     fn new(lanes: usize, b: Budget, assigned: Column<'static, u32>) -> Self {
         Self {
+            cold: Checkpoint::default(),
             lanes,
             b,
             assigned,
@@ -750,7 +763,19 @@ impl Worker {
         self.b.merge(later.b, self.b.snapshot().live_capacity_bytes)
     }
 
-    fn discard(self) -> Result<(), ResourceError> {
+    fn checkpoint(&mut self) -> Option<()> {
+        // An empty retention slot can still own its allocation header.
+        self.retire_graph()?;
+        self.cold = Checkpoint {
+            next: self.next,
+            fork_end: self.fork_end,
+            charges: self.b.snapshot(),
+        };
+        debug_assert_eq!(self.cold.charges.live_capacity_bytes, 0);
+        Some(())
+    }
+
+    fn displace(&mut self) -> Result<(), ResourceError> {
         if self
             .failure
             .and_then(|p| p.error)
@@ -758,8 +783,11 @@ impl Worker {
         {
             return Err(ResourceError::Invariant);
         }
-        drop(self.retention);
-        self.b.discard()
+        self.retention = Default::default();
+        self.next = self.cold.next;
+        self.fork_end = self.cold.fork_end;
+        self.failure = None;
+        self.b.displace(self.cold.charges)
     }
 
     fn retire_graph(&mut self) -> Option<()> {

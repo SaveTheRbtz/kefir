@@ -85,12 +85,14 @@ are active, the reader can reuse returned capacity up to the size of
 one input buffer per run. It reserves only the difference when it needs
 more. It returns the spare before a blocking read or reconstruction.
 Workers return every released byte immediately, including at nested forks.
-On contention the reader has priority. A displaced owner
-drops its graph. Once other graphs retire, the same checker rebuilds just
-the affected sequences using the original immutable input and job slots.
-Rebuilding from the start of that sequence reproduces its cache history.
-An owner can be displaced only once. Its provisional work is replaced by
-the exact charge for the completed sequence. Physical work may be higher.
+On contention the reader has priority. Whenever a verified declaration
+leaves no graph to reuse, the owner saves its next job, outstanding fork
+range and resource counters. A displaced owner drops its graph and keeps
+that checkpoint. Once the other graphs retire, the checker processes
+displaced lanes in order, rebuilding only the suffix since each checkpoint.
+If the first graph was still active, that suffix can be the entire lane.
+The checkpoint preserves the earlier peak and work. The rebuilt suffix
+is charged once even when it executes twice.
 Use [the profiling counters](#cache-efficiency) to measure overlap and rebuilds.
 
 If the logical peak or total work exceeds the budget, `resource.concurrent` reports the
