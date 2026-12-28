@@ -1,17 +1,32 @@
 //! Typed literal interface and stronger exact String/Char certification.
 //! Prepared matching evidence gains authority only at successful installation.
+use super::certification::{Encoding, Manifest};
 use super::*;
 use crate::syntax::expressions::Expressions;
 use crate::syntax::levels::Levels;
 use crate::syntax::names::Component;
-use std::cmp::Ordering;
 mod division_mask;
 mod group;
 mod interface;
 mod manifest;
-mod matching;
 mod modulus_mask;
-mod renovation;
+pub(super) mod renovation;
+
+static MANIFEST: Manifest = Manifest {
+    encoding: Encoding::String,
+    utf8: &manifest::UTF8_BYTES,
+    sequences: &manifest::SEQUENCES,
+    words: &manifest::SEQUENCE_WORDS,
+    names: &manifest::NAMES,
+    referents: &manifest::REFERENT_NAMES,
+    levels: &manifest::LEVELS,
+    expressions: &manifest::EXPRESSIONS,
+};
+
+static BYTE_MANIFEST: Manifest = Manifest {
+    encoding: Encoding::Byte,
+    ..MANIFEST
+};
 
 /// One immutable Environment retains two separate authorities over the same
 /// original role slots: checked public typing signatures, and exact pinned
@@ -78,14 +93,12 @@ impl Certificate {
         mask: u32,
         internal: &[u32; manifest::MASK_WORDS],
     ) -> Result<bool, ResourceError> {
-        let expected = manifest::DEPENDENCY_MASKS
-            .get(mask.checked_sub(1).ok_or(ResourceError::Invariant)? as usize)
-            .ok_or(ResourceError::Invariant)?;
-        Ok(expected
-            .iter()
-            .zip(self.masks[pin])
-            .zip(internal)
-            .all(|((&required, present), &own)| required & !(present | own) == 0))
+        certification::dependencies(
+            &manifest::DEPENDENCY_MASKS,
+            mask,
+            &self.masks[pin],
+            internal,
+        )
     }
     fn insert(&mut self, pin: usize, referent: usize, slot: u32) -> Result<(), ResourceError> {
         if pin >= PIN_COUNT || referent >= manifest::REFERENTS || slot == 0 {
@@ -289,80 +302,8 @@ impl Environment<'_> {
     }
 }
 
-fn bytes(start: u32, len: u32) -> Result<&'static [u8], ResourceError> {
-    let end = (start as usize)
-        .checked_add(len as usize)
-        .ok_or(ResourceError::Counter)?;
-    manifest::UTF8_BYTES
-        .get(start as usize..end)
-        .ok_or(ResourceError::Invariant)
-}
-fn last(expected: u32, actual: Component<'_>) -> Result<Ordering, ResourceError> {
-    let [_, tag, a, c] = *manifest::NAMES
-        .get(expected.checked_sub(1).ok_or(ResourceError::Invariant)? as usize)
-        .ok_or(ResourceError::Invariant)?;
-    match (tag, actual) {
-        (0, Component::String(value)) => Ok(bytes(a, c)?.cmp(value.as_bytes())),
-        (0, Component::Number(_)) => Ok(Ordering::Less),
-        (1, Component::String(_)) => Ok(Ordering::Greater),
-        (1, Component::Number(value)) => {
-            let actual = std::str::from_utf8(value)
-                .ok()
-                .and_then(|s| s.parse::<u64>().ok());
-            // Canonical decimal names outside u64 exceed every numeric name
-            // in this finite manifest. They cannot match by truncation.
-            Ok(actual.map_or(Ordering::Less, |value| {
-                (u64::from(a) | (u64::from(c) << 32)).cmp(&value)
-            }))
-        }
-        _ => Err(ResourceError::Invariant),
-    }
-}
 fn candidate(actual: NameId, n: &Names, b: &mut Budget) -> Result<Option<usize>, ResourceError> {
-    candidate_in(actual, n, b, &manifest::LEGACY_LOOKUP)
-}
-fn candidate_in(
-    actual: NameId,
-    n: &Names,
-    b: &mut Budget,
-    order: &[u32],
-) -> Result<Option<usize>, ResourceError> {
-    let Some((_, component)) = n.view(actual, b)? else {
-        return Ok(None);
-    };
-    let length = match component {
-        Component::String(s) => s.len(),
-        Component::Number(s) => s.len(),
-    };
-    // Nine binary-search comparisons suffice for both inventories; charge their
-    // possible input-byte work together, before inspecting component contents.
-    b.charge_work(
-        (length as u64)
-            .checked_add(1)
-            .and_then(|n| n.checked_mul(10))
-            .ok_or(ResourceError::Counter)?,
-    )?;
-    let (mut low, mut high) = (0, order.len());
-    while low < high {
-        let middle = low + (high - low) / 2;
-        if last(manifest::REFERENT_NAMES[order[middle] as usize], component)? == Ordering::Less {
-            low = middle + 1;
-        } else {
-            high = middle;
-        }
-    }
-    while let Some(&referent) = order.get(low) {
-        let expected = manifest::REFERENT_NAMES[referent as usize];
-        b.charge_work(length as u64 + 1)?;
-        if last(expected, component)? != Ordering::Equal {
-            break;
-        }
-        if matching::name(expected, actual, n, b)? {
-            return Ok(Some(referent as usize));
-        }
-        low += 1;
-    }
-    Ok(None)
+    MANIFEST.candidate(actual, n, b, Some(&manifest::LEGACY_LOOKUP))
 }
 // Preserve the lookup order and logical work of the 3.1.0 inventory.
 // The extra pin and its matching cost belong only to 3.2.0.
@@ -375,7 +316,7 @@ fn profile_candidate(
     match l.profile() {
         crate::check::rules::RuleProfile::LeanExport310 => candidate(actual, n, b),
         crate::check::rules::RuleProfile::LeanExport320 => {
-            candidate_in(actual, n, b, &manifest::LOOKUP_ORDER)
+            MANIFEST.candidate(actual, n, b, Some(&manifest::LOOKUP_ORDER))
         }
     }
 }
@@ -416,24 +357,6 @@ const fn alternative_index() -> [[u16; PIN_COUNT]; manifest::REFERENTS] {
     result
 }
 static REFERENT_ALTERNATIVES: [[u16; PIN_COUNT]; manifest::REFERENTS] = alternative_index();
-
-fn names(
-    expected: u32,
-    actual: &[NameId],
-    n: &Names,
-    b: &mut Budget,
-) -> Result<bool, ResourceError> {
-    let expected = matching::sequence(expected)?;
-    if expected.len() != actual.len() {
-        return Ok(false);
-    }
-    for (&expected, &actual) in expected.iter().zip(actual) {
-        if !matching::name(expected, actual, n, b)? {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
 
 impl Environment<'_> {
     /// Called only for an original declaration after successful ordinary
@@ -494,19 +417,19 @@ impl Environment<'_> {
             if eligible == 0 {
                 continue;
             }
-            let metadata = matching::sequence(row[8])?;
+            let metadata = MANIFEST.sequence(row[8])?;
             if (kind == 3 && metadata != [0, 0]) || (kind == 4 && !metadata.is_empty()) {
                 return Err(ResourceError::Invariant);
             }
-            let expression = if eligible == (1 << BYTE_PIN) {
-                matching::byte_expression
+            let matcher = if eligible == (1 << BYTE_PIN) {
+                &BYTE_MANIFEST
             } else {
-                matching::expression
+                &MANIFEST
             };
-            if !names(row[2], request.parameters, n, b)?
-                || !names(row[5], request.all, n, b)?
-                || !expression(row[3], request.ty, e, l, n, b)?
-                || !expression(row[4], value, e, l, n, b)?
+            if !MANIFEST.names(row[2], request.parameters, n, b)?
+                || !MANIFEST.names(row[5], request.all, n, b)?
+                || !matcher.expression(row[3], request.ty, e, l, n, b)?
+                || !matcher.expression(row[4], value, e, l, n, b)?
             {
                 continue;
             }

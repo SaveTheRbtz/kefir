@@ -24,6 +24,7 @@ impl CheckednessMint {
 }
 
 mod annotations;
+mod certification;
 mod constant_use;
 mod finite;
 pub(crate) mod kernel;

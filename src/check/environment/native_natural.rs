@@ -1,14 +1,24 @@
 //! Exact remaining Nat operation certificates. Prepared evidence
 //! is inert until successful original installation; pin masks never mix.
+use super::certification::{Encoding, Manifest};
 use super::*;
 use crate::{
     check::rules::RuleProfile,
-    syntax::{expressions::Expressions, levels::Levels, names::Component},
+    syntax::{expressions::Expressions, levels::Levels},
 };
-use std::cmp::Ordering;
 mod group;
 mod manifest;
-mod matching;
+
+static MANIFEST: Manifest = Manifest {
+    encoding: Encoding::Natural,
+    utf8: &manifest::UTF8_BYTES,
+    sequences: &manifest::SEQUENCES,
+    words: &manifest::SEQUENCE_WORDS,
+    names: &manifest::NAMES,
+    referents: &manifest::REFERENT_NAMES,
+    levels: &manifest::LEVELS,
+    expressions: &manifest::EXPRESSIONS,
+};
 
 const PIN_COUNT: usize = manifest::PIN_CLOSURE_MASKS.len();
 
@@ -41,14 +51,12 @@ impl Certificate {
         mask: u32,
         internal: &[u32; manifest::MASK_WORDS],
     ) -> Result<bool, ResourceError> {
-        let expected = manifest::DEPENDENCY_MASKS
-            .get(mask.checked_sub(1).ok_or(ResourceError::Invariant)? as usize)
-            .ok_or(ResourceError::Invariant)?;
-        Ok(expected
-            .iter()
-            .zip(self.masks[pin])
-            .zip(internal)
-            .all(|((&required, present), &own)| required & !(present | own) == 0))
+        certification::dependencies(
+            &manifest::DEPENDENCY_MASKS,
+            mask,
+            &self.masks[pin],
+            internal,
+        )
     }
     fn insert(&mut self, pin: usize, referent: usize, slot: u32) -> Result<(), ResourceError> {
         if pin >= PIN_COUNT || referent >= manifest::REFERENTS || slot == 0 {
@@ -108,89 +116,6 @@ impl Certificate {
         Ok(Some([Gcd, Land, Lor, Xor, ShiftLeft, ShiftRight][i]))
     }
 }
-fn bytes(start: u32, len: u32) -> Result<&'static [u8], ResourceError> {
-    let end = (start as usize)
-        .checked_add(len as usize)
-        .ok_or(ResourceError::Counter)?;
-    manifest::UTF8_BYTES
-        .get(start as usize..end)
-        .ok_or(ResourceError::Invariant)
-}
-fn last(expected: u32, actual: Component<'_>) -> Result<Ordering, ResourceError> {
-    let [_, tag, a, c] = *manifest::NAMES
-        .get(expected.checked_sub(1).ok_or(ResourceError::Invariant)? as usize)
-        .ok_or(ResourceError::Invariant)?;
-    match (tag, actual) {
-        (0, Component::String(value)) => Ok(bytes(a, c)?.cmp(value.as_bytes())),
-        (0, Component::Number(_)) => Ok(Ordering::Less),
-        (1, Component::String(_)) => Ok(Ordering::Greater),
-        (1, Component::Number(value)) => {
-            let actual = std::str::from_utf8(value)
-                .ok()
-                .and_then(|s| s.parse::<u64>().ok());
-            // Canonical decimal names outside u64 exceed every numeric name
-            // in this finite manifest. They cannot match by truncation.
-            Ok(actual.map_or(Ordering::Less, |value| {
-                (u64::from(a) | (u64::from(c) << 32)).cmp(&value)
-            }))
-        }
-        _ => Err(ResourceError::Invariant),
-    }
-}
-fn candidate(actual: NameId, n: &Names, b: &mut Budget) -> Result<Option<usize>, ResourceError> {
-    let Some((_, component)) = n.view(actual, b)? else {
-        return Ok(None);
-    };
-    let length = match component {
-        Component::String(s) => s.len(),
-        Component::Number(s) => s.len(),
-    };
-    // Charge the binary-search bound before inspecting component contents.
-    b.charge_work(
-        (length as u64)
-            .checked_add(1)
-            .and_then(|n| n.checked_mul(manifest::REFERENTS.ilog2().max(9) as u64 + 1))
-            .ok_or(ResourceError::Counter)?,
-    )?;
-    let (mut low, mut high) = (0, manifest::REFERENT_NAMES.len());
-    while low < high {
-        let middle = low + (high - low) / 2;
-        if last(manifest::REFERENT_NAMES[middle], component)? == Ordering::Less {
-            low = middle + 1;
-        } else {
-            high = middle;
-        }
-    }
-    while let Some(&expected) = manifest::REFERENT_NAMES.get(low) {
-        b.charge_work(length as u64 + 1)?;
-        if last(expected, component)? != Ordering::Equal {
-            break;
-        }
-        if matching::name(expected, actual, n, b)? {
-            return Ok(Some(low));
-        }
-        low += 1;
-    }
-    Ok(None)
-}
-fn names(
-    expected: u32,
-    actual: &[NameId],
-    n: &Names,
-    b: &mut Budget,
-) -> Result<bool, ResourceError> {
-    let expected = matching::sequence(expected)?;
-    if expected.len() != actual.len() {
-        return Ok(false);
-    }
-    for (&expected, &actual) in expected.iter().zip(actual) {
-        if !matching::name(expected, actual, n, b)? {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
 fn inherited_shape(
     string: &super::string::Certificate,
     alternative: usize,
@@ -234,7 +159,7 @@ impl Environment<'_> {
             Kind::Axiom => 5,
             _ => return Ok(previous),
         };
-        let Some(referent) = candidate(request.name, n, b)? else {
+        let Some(referent) = MANIFEST.candidate(request.name, n, b, None)? else {
             return Ok(previous);
         };
         let expected_name = manifest::REFERENT_NAMES[referent];
@@ -268,23 +193,23 @@ impl Environment<'_> {
                 continue;
             }
             if !matches!(profile, RuleProfile::LeanExport310) || !inherited_shape(string, index)? {
-                let metadata = matching::sequence(row[8])?;
+                let metadata = MANIFEST.sequence(row[8])?;
                 if (kind == 3 && metadata != [0, 0])
                     || (kind == 4 && !metadata.is_empty())
                     || (kind == 5 && metadata != [1, 0])
                 {
                     return Err(ResourceError::Invariant);
                 }
-                if !names(row[2], request.parameters, n, b)?
-                    || !names(row[5], request.all, n, b)?
-                    || !matching::expression(row[3], request.ty, e, l, n, b)?
+                if !MANIFEST.names(row[2], request.parameters, n, b)?
+                    || !MANIFEST.names(row[5], request.all, n, b)?
+                    || !MANIFEST.expression(row[3], request.ty, e, l, n, b)?
                 {
                     continue;
                 }
                 match (row[4], request.value) {
                     (0, None) if kind == 5 => {}
                     (expected, Some(value)) if kind != 5 && expected != 0 => {
-                        if !matching::expression(expected, value, e, l, n, b)? {
+                        if !MANIFEST.expression(expected, value, e, l, n, b)? {
                             continue;
                         }
                     }

@@ -27,7 +27,7 @@ impl<'a> Shape<'a, '_> {
         Ok(self.n.summary(a, self.b)?.canonical == self.n.summary(c, self.b)?.canonical)
     }
     fn named(&mut self, name: NameId, index: usize) -> Result<bool, ResourceError> {
-        matching::name(manifest::REFERENT_NAMES[ROOTS[index]], name, self.n, self.b)
+        MANIFEST.name(manifest::REFERENT_NAMES[ROOTS[index]], name, self.n, self.b)
     }
     fn parameter(&mut self, level: LevelId, parameter: NameId) -> Result<bool, ResourceError> {
         let LevelKind::Param(name) = self.l.get(level, self.b)?.kind() else {

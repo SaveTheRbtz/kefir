@@ -23,7 +23,7 @@ pub(super) fn pins(profile: RuleProfile, referent: usize) -> u32 {
     arithmetic | (1 << super::BYTE_PIN)
 }
 
-pub(super) fn matches_family(name: u32, flags: RenovationFlags) -> bool {
+pub(in super::super) fn matches_family(name: u32, flags: RenovationFlags) -> bool {
     // Numerals are indices in manifest::NAMES, not Lean export identifiers.
     let (impredicative, k, structure, large) = match name {
         // Add, And, Decidable, HAdd, HSub, LE, LT, OfNat, PProd, PUnit, Sub.
@@ -45,7 +45,7 @@ pub(super) fn matches_family(name: u32, flags: RenovationFlags) -> bool {
         && flags.large() == large
 }
 
-pub(super) fn removed_rules(profile: RuleProfile, name: u32) -> bool {
+pub(in super::super) fn removed_rules(profile: RuleProfile, name: u32) -> bool {
     // These recursors always eliminate into Prop in the matched closure.
     matches!(profile, RuleProfile::LeanExport320) && matches!(name, 372 | 373)
 }
