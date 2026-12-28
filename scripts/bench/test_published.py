@@ -65,9 +65,18 @@ class Published(unittest.TestCase):
         self.assertEqual(sum(r["exit_code"] == 1 for r in refs.values()), 241)
         self.assertEqual(sum(json.loads(r["stdout"])["outcome"] == "input_error"
                              for r in refs.values()), 16)
-        for revision in arena.PUBLICATIONS_514:
+        for revision, (native, digest) in arena.PUBLICATIONS_514.items():
             data["meta"]["git_revision"] = revision
-            self.assertEqual(arena.workload(data, arena_514=True)[0], cases)
+            data["checkers"][0]["rev"] = native
+            if digest == arena.ORACLE_514:
+                self.assertEqual(arena.workload(data, arena_514=True)[0], cases)
+            else:
+                # Even the matching native revision cannot authenticate a
+                # different generation's reports with identical verdicts.
+                with self.assertRaisesRegex(ValueError, "pinned"):
+                    arena.workload(data, arena_514=True)
+        data["meta"]["git_revision"] = arena.ARENA_514
+        data["checkers"][0]["rev"] = arena.KEFIR_514
         # A subset must not let a change to an unselected report slip past.
         refs["mathlib"]["exit_code"] = 2
         with self.assertRaisesRegex(ValueError, "pinned"):

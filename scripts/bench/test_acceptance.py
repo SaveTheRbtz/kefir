@@ -45,13 +45,24 @@ class AcceptanceTests(unittest.TestCase):
         for arm in acceptance.ARMS:
             run = block["trials"][0][arm]
             run.update(arena=arena.ARENA_514, cases=len(cases), resource_profile=arena.STANDARD_PROFILES[21],
-                       reference=dict(oracle_sha256=pin),
+                       reference=dict(revision=arena.KEFIR_514, oracle_sha256=pin),
                        outcomes=dict(accept=273, reject=225, input_error=16))
             run["results"] = [
                 dict(name=c["name"], outcome=json.loads(refs[c["name"]]["stdout"])["outcome"],
                      exit_code=refs[c["name"]]["exit_code"], seconds=run["elapsed_seconds"]/len(cases),
                      counts={}, accounting_changes={}) for c in cases]
         self.assertEqual(acceptance.summarize([block])["cases"], 514)
+        old = deepcopy(block)
+        revision = "2c1a9450204a53fb49a15d32725f036e224f717c"
+        native, digest = arena.PUBLICATIONS_514[revision]
+        for arm in acceptance.ARMS:
+            old["trials"][0][arm].update(arena=revision, reference=dict(revision=native, oracle_sha256=digest))
+        with self.assertRaisesRegex(ValueError, "514 published"):
+            acceptance.summarize([old])
+        old["corpus"] = digest
+        self.assertEqual(acceptance.summarize([old])["cases"], 514)
+        with self.assertRaisesRegex(ValueError, "corpus"):
+            acceptance.summarize([block, old])
         with self.assertRaisesRegex(ValueError, "corpus"):
             acceptance.summarize([block, batch(2, [0])])
         for arm in acceptance.ARMS:

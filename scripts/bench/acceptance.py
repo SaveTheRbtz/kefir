@@ -121,9 +121,10 @@ def load_ok(run):
 
 
 def inputs(data):
-    if data["meta"]["git_revision"] in arena.PUBLICATIONS_514:
+    revision = data["meta"]["git_revision"]
+    if revision in arena.PUBLICATIONS_514:
         cases, refs = arena.workload(data, arena_514=True)
-        return cases, refs, arena.ORACLE_514
+        return cases, refs, arena.PUBLICATIONS_514[revision][1]
     cases, refs = arena.workload(data)
     members = sorted((c["name"], c["size"], c["sha256"]) for c in cases)
     if data["meta"]["git_revision"] != PIN or sha256(json.dumps(members).encode()).hexdigest() != CORPUS:
@@ -142,7 +143,7 @@ def measure(args):
     paths = {name: (args.builds / name / "pgo/kefir").resolve(strict=True) for name in ARMS}
     options = argparse.Namespace(
         baseline=paths["baseline"], checker=paths["candidate"], exports=args.exports,
-        allow_accounting_changes=True, proof_threads=None, single_pass=False, arena_514=corpus == arena.ORACLE_514,
+        allow_accounting_changes=True, proof_threads=None, single_pass=False, arena_514=corpus != CORPUS,
         jobs=None, foreground_jobs=args.foreground_jobs, pairs=args.pairs,
         candidate_first=args.candidate_first, also=[], concurrency=[], system_events="",
         allocator_env=args.allocator_env, baseline_allocator_env=args.allocator_env)
@@ -178,7 +179,7 @@ def measure(args):
         raise ValueError("load outside plan, retained the whole batch for diagnostics only")
 
 
-def check_run(run, build, reference, published):
+def check_run(run, build, reference, published, corpus):
     if run["build_id"] != build["build_id"] or run["checker_sha256"] != build["image"]:
         raise ValueError("wrong build for this run")
     if (run["counts"] or run.get("system_counters") or run.get("trace_pids")
@@ -188,10 +189,11 @@ def check_run(run, build, reference, published):
     config = ("arena", "environment", "cpus", "jobs", "file_scheduling", "resource_profile", "load_condition")
     if published:
         observed = {r["name"]: (r["outcome"], r.get("exit_code")) for r in run["results"]}
-        if (run["arena"] not in arena.PUBLICATIONS_514 or run["cases"] != 514
+        receipt = run.get("reference", {})
+        if (arena.PUBLICATIONS_514.get(run["arena"]) != (receipt.get("revision"), corpus)
+                or receipt.get("oracle_sha256") != corpus or run["cases"] != 514
                 or len(run["results"]) != len(published) or observed != published
                 or run["outcomes"] != {"accept": 273, "reject": 225, "input_error": 16}
-                or run.get("reference", {}).get("oracle_sha256") != arena.ORACLE_514
                 or run["resource_profile"] != arena.STANDARD_PROFILES[21]):
             raise ValueError("expected all 514 published Arena results")
     elif run["arena"] != PIN or run["cases"] != 278 or run["outcomes"] != {"accept": 162, "reject": 116}:
@@ -214,7 +216,10 @@ def summarize(batches):
         raise ValueError("expected at least one fresh pair per build")
     first = batches[0]
     published = None
-    if first["corpus"] == arena.ORACLE_514:
+    if first["corpus"] != CORPUS:
+        if first["corpus"] not in {digest for _, digest in arena.PUBLICATIONS_514.values()}:
+            raise ValueError("corpus differs from the pinned Arena exports")
+        # All supported 514-case publications agree on outcomes and exits.
         _, refs = arena.workload(json.loads(arena.PINNED_RESULTS.read_bytes()), arena_514=True)
         published = {name: (json.loads(r["stdout"])["outcome"], r["exit_code"]) for name, r in refs.items()}
     anchor = first["builds"]["baseline"]
@@ -227,7 +232,7 @@ def summarize(batches):
     samples = {key: [] for key in ("elapsed_seconds", "child_cpu_seconds", "rival_cpu_seconds", "other_busy_cpus")}
     fixed = []
     for batch in batches:
-        if batch["corpus"] != first["corpus"] or batch["corpus"] not in (CORPUS, arena.ORACLE_514):
+        if batch["corpus"] != first["corpus"]:
             raise ValueError("corpus differs from the pinned Arena exports")
         if not batch["eligible"] or not 0 <= batch["preflight_cpus"] <= limit:
             raise ValueError("batch outside the planned load")
@@ -250,7 +255,7 @@ def summarize(batches):
                 if not r["run_id"] or r["run_id"] in seen_runs:
                     raise ValueError("a run appears more than once")
                 seen_runs.add(r["run_id"])
-                check_run(r, b, reference, published)
+                check_run(r, b, reference, published, batch["corpus"])
                 if results(r) != expected[arm]:
                     raise ValueError("verdict or resource accounting changed within an arm")
         blocks = [tuple(t[k] for k in ARMS) for t in trials]

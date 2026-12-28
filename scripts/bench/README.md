@@ -9,15 +9,23 @@ accounting mode records each change in charged work or peak managed capacity.
 
 ## Current Arena suite
 
-The [December 27, 2026 publication at 22:51 UTC](https://github.com/leanprover/lean-kernel-arena/actions/runs/52179805855)
-contains **514 exports** at [`2c1a9450`](https://github.com/leanprover/lean-kernel-arena/commit/2c1a9450204a53fb49a15d32725f036e224f717c).
+The [December 28, 2026 publication at 00:52 UTC](https://github.com/leanprover/lean-kernel-arena/actions/runs/52196526819)
+contains **514 exports** at [`e8b02c1f`](https://github.com/leanprover/lean-kernel-arena/commit/e8b02c1f3f76e789d8c0d0f0fde427a822c5d1a7).
 The [pinned reference](evidence/arena-514.json)
 records each input hash, the upstream Kefir revision, expected reports
 and exit codes.
 
 <details>
-<summary>Which Arena publications have identical inputs and expected results?</summary>
+<summary>Which earlier results are comparable?</summary>
 
+All 514 inputs, exit codes and judgments match the December 27 suite.
+Upstream Kefir changed from [`b1c5c6f`](https://github.com/dmitrykorolev/kefir/commit/b1c5c6f914f63ece694f7fd2178b4175ad4130a6)
+to [`c6872b9`](https://github.com/dmitrykorolev/kefir/commit/c6872b9d46423ae1b7c4e3d22aab07bb970e36c0).
+Charged work changed on 443 inputs and peak managed capacity on 73.
+The runner verifies each publication against its own upstream reports.
+
+The runs for `798d7e3` and `2535a1b` used the
+[December 27 reference at 22:51](https://github.com/leanprover/lean-kernel-arena/actions/runs/52179805855).
 The same reference data appeared at [21:58](https://github.com/leanprover/lean-kernel-arena/actions/runs/52176743319),
 [18:50](https://github.com/leanprover/lean-kernel-arena/actions/runs/52151763506),
 [17:58](https://github.com/leanprover/lean-kernel-arena/actions/runs/52146691278),
@@ -126,7 +134,7 @@ load between series. [Median RAM and details](#zen-3-comparison)
 ### Running the checks
 
 To reproduce the suite, check out [Lean Kernel Arena at
-`2c1a9450`](https://github.com/leanprover/lean-kernel-arena/tree/2c1a9450204a53fb49a15d32725f036e224f717c)
+`e8b02c1f`](https://github.com/leanprover/lean-kernel-arena/tree/e8b02c1f3f76e789d8c0d0f0fde427a822c5d1a7)
 next to Kefir. Follow its prerequisites and run `uv run lka.py build-test --cache`
 there. The commands below use `target/arena-514/exports` for the resulting
 NDJSON tree. From the Kefir checkout, run
@@ -184,7 +192,7 @@ elapsed times do not establish a speedup.
 
 The new checker agreed with 277 historical outcomes. On `corner-cases/eta-ctor`,
 Arena allowed either verdict. The historical checker rejected declaration
-six. Both the branch and [current upstream](https://github.com/dmitrykorolev/kefir/tree/b1c5c6f914f63ece694f7fd2178b4175ad4130a6)
+six. Both the branch and [the upstream build tested then](https://github.com/dmitrykorolev/kefir/tree/b1c5c6f914f63ece694f7fd2178b4175ad4130a6)
 accepted all six declarations with no axioms on the original 9,234 bytes
 and rejected `bugs/eta-ctor-alias`. For these three runs only, we checked
 that one case against the upstream acceptance report. The standard runner

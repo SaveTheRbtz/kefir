@@ -346,6 +346,8 @@ def published_arena(spec, publication, proof_threads=None):
     """Collect the current branch without attempting 3.2 on the historical fork."""
     require(spec["budget"] == 16, "Expected a 16 GiB checker")
     cases, refs = arena.workload(publication, arena_514=True)
+    corpus = publication["meta"]["git_revision"]
+    revision, oracle = arena.PUBLICATIONS_514[corpus]
     exports = HERE / "exports"
     arena.verify_inputs(cases, exports)
     for case in cases:
@@ -356,8 +358,8 @@ def published_arena(spec, publication, proof_threads=None):
     for block in range(4):
         path = HERE / f"arena514-{spec['key']}-{proof_threads or 'auto'}-{block}.json"
         meta = dict(task="arena514", block=block, budget=16, revision=spec["revision"],
-                    binary=info["sha256"], source=spec["manifest"], corpus=publication["meta"]["git_revision"],
-                    reference=arena.KEFIR_514, oracle_sha256=arena.ORACLE_514, proof_threads=proof_threads)
+                    binary=info["sha256"], source=spec["manifest"], corpus=corpus,
+                    reference=revision, oracle_sha256=oracle, proof_threads=proof_threads)
         fresh = not path.exists()
         if fresh:
             require(room() >= 40 * GIB, "Insufficient memory for Arena")

@@ -39,22 +39,29 @@ STANDARD_PROFILES = {
 
 # Published native Kefir hashes its execution policy into profile 21.
 # Pin that oracle separately from this branch's numeric profile.
-ARENA_514 = "2c1a9450204a53fb49a15d32725f036e224f717c"
-# Older runs used the same inputs, exit codes and reports.
-PUBLICATIONS_514 = (
-    ARENA_514,
-    "c062d9265a171b14e0503dbc524d0a7874f70dab",
-    "0f1680bcad10a23170495b412e58374c0470fdc4",
-    "0c37df23febf9602028bf5be22fa23fa67ec452b",
-    "adb6c8a60368338cd1d504b712803cb010c30feb",
-    "fbf9880c0f0548da8b88c4e699aa30db9246af17",
-    "8701363daf6ca24f796b85b1892dfa4da3a4c3ee",
-    "a159e694f30351fd951c10bf65782698e3edbd1c",
-)
+ARENA_514 = "e8b02c1f3f76e789d8c0d0f0fde427a822c5d1a7"
 PINNED_RESULTS = Path(__file__).parent / "evidence/arena-514.json"
-KEFIR_514 = "b1c5c6f914f63ece694f7fd2178b4175ad4130a6"
+KEFIR_514 = "c6872b9d46423ae1b7c4e3d22aab07bb970e36c0"
 PROFILE_514 = "sha256:1867a8106fb96df97012fcc306cc49b5fd5c90f4c016c6b6f5f47fa7de0f5ada"
-ORACLE_514 = "427931638078ccb4cab30fd6a281d182b2cd67217007a2a14defc73cad38d0f3"
+ORACLE_514 = "ed3ccaee828de4aee45ddd81e68629013ec3f3a30ba2bbf4d5e127b391a3119b"
+
+# Both generations used the same inputs, profiles and judgments. Keep
+# the exact native reports (including accounting) tied to each publication.
+_DEC27 = (
+    "b1c5c6f914f63ece694f7fd2178b4175ad4130a6",
+    "427931638078ccb4cab30fd6a281d182b2cd67217007a2a14defc73cad38d0f3",
+)
+PUBLICATIONS_514 = {
+    ARENA_514: (KEFIR_514, ORACLE_514),
+    "2c1a9450204a53fb49a15d32725f036e224f717c": _DEC27,
+    "c062d9265a171b14e0503dbc524d0a7874f70dab": _DEC27,
+    "0f1680bcad10a23170495b412e58374c0470fdc4": _DEC27,
+    "0c37df23febf9602028bf5be22fa23fa67ec452b": _DEC27,
+    "adb6c8a60368338cd1d504b712803cb010c30feb": _DEC27,
+    "fbf9880c0f0548da8b88c4e699aa30db9246af17": _DEC27,
+    "8701363daf6ca24f796b85b1892dfa4da3a4c3ee": _DEC27,
+    "a159e694f30351fd951c10bf65782698e3edbd1c": _DEC27,
+}
 
 
 def verify_514(arena, inputs, refs):
@@ -66,7 +73,7 @@ def verify_514(arena, inputs, refs):
              refs[name]["exit_code"], refs[name]["stdout"])
             for name, case in sorted(inputs.items())]
     digest = hashlib.sha256(json.dumps(rows, separators=(",", ":")).encode()).hexdigest()
-    if arena["meta"]["git_revision"] not in PUBLICATIONS_514 or native != [KEFIR_514] or digest != ORACLE_514:
+    if len(native) != 1 or PUBLICATIONS_514.get(arena["meta"]["git_revision"]) != (native[0], digest):
         raise ValueError("expected the pinned 514-export Arena and native Kefir reference")
 
 
@@ -477,7 +484,8 @@ def measure(args, cases, refs, events, binary_hash, arena):
                    counts=counts, accounting_changed=sum(bool(r["accounting_changes"]) for r in results),
                    minimum_coverage_percent={e: min(r["coverage_percent"][e] for r in results) for e in events})
     if getattr(args, "arena_514", False):
-        summary["reference"] = dict(revision=KEFIR_514, oracle_sha256=ORACLE_514,
+        revision, oracle = PUBLICATIONS_514[summary["arena"]]
+        summary["reference"] = dict(revision=revision, oracle_sha256=oracle,
                                     resource_profile=PROFILE_514, reject_malformed_literals=True)
         summary["arena_verdicts"] = Counter(("accept", "reject")[r["exit_code"]] for r in results)
     if getattr(args, "interval_ms", None):

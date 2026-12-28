@@ -294,8 +294,8 @@ def published_arena(data, members, *, automatic=False):
         expected[name] = (case["sha256"], ref["exit_code"], report["outcome"], report["code"])
     check(data["task"] == "arena514" and data["budget"] == 16
           and data["bytes"] == sum(c["size"] for c in cases)
-          and data["corpus"] in arena.PUBLICATIONS_514 and data["reference"] == arena.KEFIR_514
-          and data["oracle_sha256"] == arena.ORACLE_514 and data["reference_profile"] == arena.PROFILE_514
+          and arena.PUBLICATIONS_514.get(data["corpus"]) == (data["reference"], data["oracle_sha256"])
+          and data["reference_profile"] == arena.PROFILE_514
           and data["resource_profile"] == arena.STANDARD_PROFILES[21]
           and data["classifications"] == {"accept": 273, "reject": 225, "input_error": 16}
           and data["verdicts"] == {"accept": 273, "reject": 241}, "wrong Arena reference")
