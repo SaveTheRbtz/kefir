@@ -331,7 +331,10 @@ impl<T> Column<'_, T> {
         drop(self);
         b.release(bytes)
     }
-    pub(crate) fn freeze(&mut self, _: &mut Budget) -> Option<Column<'static, T>>
+    pub(crate) fn unpublished(&self) -> bool {
+        self.owner.as_ref().is_some_and(|o| self.len > o.cut)
+    }
+    pub(crate) fn freeze(&mut self) -> Option<Column<'static, T>>
     where
         T: 'static,
     {
@@ -569,7 +572,7 @@ mod tests {
         input.grow(&mut b, 1024).unwrap();
         input.extend(0..1024);
         assert!(input.repair_prefix(512, &mut b).is_err());
-        let frozen = input.freeze(&mut b).unwrap();
+        let frozen = input.freeze().unwrap();
         assert_eq!(frozen.allocation(), 0);
         let baseline = b.snapshot().live_capacity_bytes;
         let mut a = frozen.repair_prefix(512, &mut b).unwrap();
@@ -612,7 +615,7 @@ mod tests {
         a.grow(&mut b, 4).unwrap();
         a.extend_from_slice(&[1, 2, 3, 4]);
         let old = a.as_ptr();
-        let prefix = a.freeze(&mut b).unwrap();
+        let prefix = a.freeze().unwrap();
         std::thread::scope(|s| {
             let h = s.spawn(|| {
                 for _ in 0..1024 {

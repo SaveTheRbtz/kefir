@@ -79,10 +79,9 @@ const _: () = assert!(size_of::<Entry>() == 16);
 /// These flat stores own their charged capacities until the run ledger is
 /// retired; dropping Names is not permission to reuse that ledger's live count.
 pub(crate) struct Names<'a> {
-    prefix: Option<(&'a Names<'a>, usize)>,
     // Published copies own only immutable handles to these columns.
-    nodes: Column<'static, Name>,
-    bytes: Column<'static, u8>,
+    nodes: Column<'a, Name>,
+    bytes: Column<'a, u8>,
     // Only the decoder changes canonical-child links and probe clusters.
     // The decoder always owns an entry for the anonymous name.
     // An index-free view is read-only, including during proof repairs.
@@ -92,28 +91,20 @@ pub(crate) struct Names<'a> {
     indexed: usize,
 }
 
-/// A view borrows the original storage and its canonical index. A prefix
-/// of a prefix can only narrow what the first view made visible.
-impl<'a> TryFrom<(&'a Names<'a>, usize)> for Names<'a> {
-    type Error = ResourceError;
-    fn try_from((names, end): (&'a Names<'a>, usize)) -> Result<Self, Self::Error> {
-        if end == 0 || end > names.len() {
-            return Err(ResourceError::Invariant);
-        }
-        let owner = names.prefix.map_or(names, |(source, _)| source);
-        Ok(Self {
-            prefix: Some((owner, end)),
-            nodes: Column::default(),
-            bytes: Column::default(),
+impl<'a> Names<'a> {
+    // Both ordinary workers and displaced workers use the same immutable
+    // prefix. A later spelling must neither match nor cost work to scan.
+    pub(crate) fn borrow_prefix(&self, end: usize) -> Result<Names<'_>, ResourceError> {
+        Ok(Names {
+            nodes: self.nodes.prefix(end)?,
+            bytes: self.bytes.prefix(self.byte_end(end)?)?,
             first_child: Vec::new(),
-            published: 0,
+            published: end,
             entries: Vec::new(),
             indexed: 0,
         })
     }
-}
 
-impl<'a> Names<'a> {
     /// Optional diagnostics read exact validated components without semantic
     /// lookup events or work charges. The returned bytes borrow this table.
     #[cfg(feature = "introspection")]
@@ -149,9 +140,7 @@ impl<'a> Names<'a> {
         Ok((n.tag() != 0).then_some(NameId(n.prefix)))
     }
     pub(crate) fn len(&self) -> usize {
-        self.prefix
-            .as_ref()
-            .map_or(self.nodes.len(), |(_, end)| *end)
+        self.nodes.len()
     }
     /// Read the existing canonical component index without creating a raw name.
     /// This supplies name identity only; callers must still check declaration
@@ -162,16 +151,6 @@ impl<'a> Names<'a> {
         component: Component<'_>,
         b: &mut Budget,
     ) -> Result<Option<NameId>, ResourceError> {
-        if let Some((source, end)) = &self.prefix {
-            if prefix.0 as usize >= *end {
-                return Err(ResourceError::Invariant);
-            }
-            // The immutable index returns the first raw representative. A
-            // later first occurrence did not exist in this declaration prefix.
-            return Ok(source
-                .find_component(prefix, component, b)?
-                .filter(|n| (n.0 as usize) < *end));
-        }
         let (tag, bytes) = match component {
             Component::Number(n) => (1, n),
             Component::String(s) => (2, s.as_bytes()),
@@ -329,20 +308,18 @@ impl<'a> Names<'a> {
             published: 0,
             entries: Vec::new(),
             indexed: 0,
-            prefix: None,
         })
     }
 
-    pub(crate) fn freeze(&mut self, b: &mut Budget) -> Option<Names<'static>> {
+    pub(crate) fn freeze(&mut self) -> Option<Names<'static>> {
         if self.first_child.is_empty() {
             return None;
         }
-        let nodes = self.nodes.freeze(b)?;
+        let nodes = self.nodes.freeze()?;
         // The cut is monotone, even if publishing a later column fails.
         self.published = self.nodes.len();
-        let bytes = self.bytes.freeze(b)?;
+        let bytes = self.bytes.freeze()?;
         Some(Names {
-            prefix: None,
             nodes,
             bytes,
             first_child: Vec::new(),
@@ -352,20 +329,22 @@ impl<'a> Names<'a> {
         })
     }
 
-    /// Restrict both immutable columns to a proof's original frontier.
-    /// Only inductive validation generates names. Repairs check safe
-    /// theorems and definitions, so they need no private suffix or index.
-    pub(crate) fn sealed_prefix(&self, end: usize) -> Result<Names<'static>, ResourceError> {
+    fn byte_end(&self, end: usize) -> Result<usize, ResourceError> {
         let last = self
             .nodes
             .get(end.checked_sub(1).ok_or(ResourceError::Invariant)?)
             .ok_or(ResourceError::Invariant)?;
-        let byte_end = (last.offset as usize)
+        (last.offset as usize)
             .checked_add(last.len as usize)
-            .ok_or(ResourceError::Counter)?;
-        let bytes = self.bytes.sealed_prefix(byte_end)?;
+            .ok_or(ResourceError::Counter)
+    }
+
+    /// Restrict both immutable columns to a proof's original frontier.
+    /// Only inductive validation generates names. Repairs check safe
+    /// theorems and definitions, so they need no private suffix or index.
+    pub(crate) fn sealed_prefix(&self, end: usize) -> Result<Names<'static>, ResourceError> {
+        let bytes = self.bytes.sealed_prefix(self.byte_end(end)?)?;
         Ok(Names {
-            prefix: None,
             nodes: self.nodes.sealed_prefix(end)?,
             bytes,
             first_child: Vec::new(),
@@ -376,13 +355,10 @@ impl<'a> Names<'a> {
     }
 
     fn get(&self, id: NameId) -> Result<Name, ResourceError> {
-        let slot = id.0 as usize;
-        let nodes = match self.prefix {
-            Some((_, end)) if slot >= end => return Err(ResourceError::Invariant),
-            Some((source, _)) => &source.nodes,
-            None => &self.nodes,
-        };
-        nodes.get(slot).copied().ok_or(ResourceError::Invariant)
+        self.nodes
+            .get(id.0 as usize)
+            .copied()
+            .ok_or(ResourceError::Invariant)
     }
 
     pub(crate) fn resolve_slot(&self, slot: u32, b: &mut Budget) -> Result<NameId, ResourceError> {
@@ -394,11 +370,7 @@ impl<'a> Names<'a> {
     fn payload(&self, n: Name) -> &[u8] {
         // Construction checks this span before append. Storage is append-only;
         // a name never references record-buffer memory or an uncommitted prefix.
-        let bytes = self
-            .prefix
-            .as_ref()
-            .map_or(&self.bytes, |(source, _)| &source.bytes);
-        bytes
+        self.bytes
             .range(n.offset as usize..n.offset as usize + n.len as usize)
             .expect("component payload was checked before publication")
     }
@@ -741,7 +713,7 @@ mod prefix_tests {
         let root = NameId::ANONYMOUS;
         let a = names.append(root, Component::String("A"), &mut b).unwrap();
         let alias = names.append(root, Component::String("A"), &mut b).unwrap();
-        let mut early = names.freeze(&mut b).unwrap();
+        let mut early = names.freeze().unwrap();
         assert!(early.first_child.is_empty() && early.entries.is_empty());
         assert_eq!(early.nodes.as_ptr(), names.nodes.as_ptr());
         assert_eq!(early.bytes.as_ptr(), names.bytes.as_ptr());
@@ -750,7 +722,7 @@ mod prefix_tests {
             early.discard_since(1, &mut b),
             Err(ResourceError::Invariant)
         );
-        assert!(early.freeze(&mut b).is_none());
+        assert!(early.freeze().is_none());
 
         // The first child mutates only the writer's own link. Its alias
         // and a differently tagged child exercise both canonical indexes.
@@ -759,7 +731,7 @@ mod prefix_tests {
             .unwrap();
         let m = names.append(a, Component::String("42"), &mut b).unwrap();
         let copy = names.append(a, Component::Number(b"42"), &mut b).unwrap();
-        let later = names.freeze(&mut b).unwrap();
+        let later = names.freeze().unwrap();
         let cut = names.len();
         assert_eq!(later.get(copy).unwrap().canonical, n.0);
         assert_eq!(later.compare(n, copy, &mut b).unwrap(), Ordering::Equal);
@@ -767,14 +739,22 @@ mod prefix_tests {
             matches!(later.view(n,&mut b),Ok(Some((parent,Component::Number(b"42")))) if parent == alias)
         );
         for (tag, child) in [(Component::Number(b"42"), n), (Component::String("42"), m)] {
-            assert_eq!(early.find_component(a, tag, &mut b).unwrap(), None);
+            let mut original = Budget::new();
+            assert_eq!(early.find_component(a, tag, &mut original).unwrap(), None);
             assert_eq!(
                 later.find_component(alias, tag, &mut b).unwrap(),
                 Some(child)
             );
             assert!(early.resolve_slot(child.0, &mut b).is_err());
-            let limited = Names::try_from((&later, early.len())).unwrap();
-            assert_eq!(limited.find_component(a, tag, &mut b).unwrap(), None);
+            for source in [&later, &names] {
+                let mut check = Budget::new();
+                let limited = source.borrow_prefix(early.len()).unwrap();
+                assert_eq!(limited.find_component(a, tag, &mut check).unwrap(), None);
+                assert_eq!(
+                    check.snapshot().work_charged,
+                    original.snapshot().work_charged
+                );
+            }
         }
         // Grow past the initial row, byte and hash capacities, then roll
         // the private suffix back while both readers are still alive.
@@ -837,8 +817,8 @@ mod prefix_tests {
                 .append(root, Component::String(label), &mut b)
                 .unwrap();
             let before = b.snapshot().live_capacity_bytes;
-            let one = names.freeze(&mut b).unwrap();
-            let two = names.freeze(&mut b).unwrap();
+            let one = names.freeze().unwrap();
+            let two = names.freeze().unwrap();
             assert_eq!(
                 two.find_component(root, Component::String(label), &mut b)
                     .unwrap(),
@@ -920,7 +900,7 @@ mod prefix_tests {
             .append(alias, Component::Number(b"42"), &mut budget)
             .unwrap();
         let complete = names.len();
-        let mut view = Names::try_from((&names, complete)).unwrap();
+        let mut view = names.borrow_prefix(complete).unwrap();
         assert_eq!(
             view.find_component(a, Component::Number(b"42"), &mut budget)
                 .unwrap(),
@@ -929,7 +909,7 @@ mod prefix_tests {
         assert!(
             matches!(view.view(n,&mut budget),Ok(Some((p,Component::Number(b"42")))) if p==alias)
         );
-        let earlier = Names::try_from((&view, alias.0 as usize)).unwrap();
+        let earlier = view.borrow_prefix(alias.0 as usize).unwrap();
         assert_eq!(
             earlier
                 .find_component(root, Component::String("A"), &mut budget)
@@ -948,9 +928,9 @@ mod prefix_tests {
                 .find_component(alias, Component::Number(b"42"), &mut budget)
                 .is_err()
         );
-        assert!(Names::try_from((&earlier, complete)).is_err());
-        assert!(Names::try_from((&names, 0)).is_err());
-        assert!(Names::try_from((&names, complete + 1)).is_err());
+        assert!(earlier.borrow_prefix(complete).is_err());
+        assert!(names.borrow_prefix(0).is_err());
+        assert!(names.borrow_prefix(complete + 1).is_err());
         assert!(
             view.append(root, Component::String("new"), &mut budget)
                 .is_err()

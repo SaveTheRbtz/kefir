@@ -6,7 +6,6 @@ use rayon_core::Scope;
 use std::sync::{Arc, Mutex};
 
 struct View {
-    assigned: Column<'static, u32>,
     jobs: Pending,
     env: Environment<'static>,
     source: Decoder,
@@ -14,7 +13,7 @@ struct View {
 #[derive(Default)]
 struct Mailbox {
     active: bool,
-    latest: Option<Box<View>>,
+    latest: Option<(Arc<View>, Column<'static, u32>)>,
 }
 
 struct Slot {
@@ -57,7 +56,7 @@ fn run(slot: Arc<Slot>, #[cfg(test)] pause: Option<std::sync::mpsc::Receiver<()>
     let mut owner = slot.owner.lock().ok()?;
     loop {
         let mut inbox = slot.inbox.lock().ok()?;
-        let Some(view) = inbox.latest.take() else {
+        let Some((view, assigned)) = inbox.latest.take() else {
             inbox.active = false;
             return Some(());
         };
@@ -65,14 +64,14 @@ fn run(slot: Arc<Slot>, #[cfg(test)] pause: Option<std::sync::mpsc::Receiver<()>
         let Some(worker) = owner.as_mut() else {
             continue;
         };
-        let indices = view.assigned.as_slice().get(worker.next..)?;
+        let indices = assigned.as_slice().get(worker.next..)?;
         view.jobs.worker(
             indices.iter().map(|&i| i as usize),
             &view.env,
             &view.source,
             worker,
         )?;
-        worker.next = view.assigned.len();
+        worker.next = assigned.len();
         if worker.b.displaced() {
             owner.take()?.discard().ok()?;
         }
@@ -84,25 +83,33 @@ pub(in crate::check::environment) struct Pipeline {
     lanes: Vec<Lane>,
     published: usize,
     largest: u64,
+    dirty: bool,
 }
 
 impl Pipeline {
+    pub(in crate::check::environment) fn has_pending(&self) -> bool {
+        self.dirty
+    }
     pub(in crate::check::environment) fn complete(&self, jobs: &Pending) -> bool {
         self.published == jobs.jobs.len()
     }
 
-    // Each active lane has at most a current and a pending view.
-    const SLOT_BYTES: u64 =
-        (size_of::<Slot>() + 16 + size_of::<Worker>() + 2 * size_of::<View>()) as u64;
+    // One assignment per running lane, one in its inbox, one under
+    // construction. Each may pin a distinct version, including the Arc header.
+    const VIEW_BYTES: usize = size_of::<View>() + 2 * size_of::<usize>();
+    const ASSIGNMENT_BYTES: usize = Self::VIEW_BYTES + size_of::<Column<'static, u32>>();
+    const SLOT_BYTES: u64 = (size_of::<Slot>()
+        + 2 * size_of::<usize>()
+        + size_of::<Worker>()
+        + Self::VIEW_BYTES
+        + Self::ASSIGNMENT_BYTES) as u64;
 
     const LANE_BYTES: usize = size_of::<Lane>() + size_of::<Arc<dyn crate::resource::Reclaim>>();
 
     pub(in crate::check::environment) fn offer(
         &mut self,
-        scope: Option<&Scope<'_>>,
         jobs: &mut Pending,
-        env: &mut Environment,
-        decoder: &mut Decoder,
+        decoder: &Decoder,
         b: &mut Budget,
     ) -> Option<()> {
         let end = jobs.jobs.len();
@@ -118,7 +125,7 @@ impl Pipeline {
             // The producer can hold one new view while replacing a pending one.
             let bytes = n
                 .checked_mul(Self::LANE_BYTES)?
-                .checked_add(size_of::<View>())? as u64;
+                .checked_add(Self::ASSIGNMENT_BYTES)? as u64;
             b.reserve(bytes).ok()?;
             if self.lanes.try_reserve_exact(n).is_err() {
                 b.release(bytes).ok()?;
@@ -158,6 +165,43 @@ impl Pipeline {
                 .min_by_key(|(_, lane)| lane.load)?
                 .0
         };
+        let lane = &mut self.lanes[id];
+        lane.load += cost;
+        // Charge the logical publication independently of input chunking.
+        b.charge_work(1).ok()?;
+        let old = lane.assigned.len();
+        append(&mut lane.assigned, u32::try_from(self.published).ok()?, b).ok()?;
+        if lane.slot.is_none() {
+            if b.reserve(Self::SLOT_BYTES).is_err() {
+                lane.assigned.truncate(old);
+                return None;
+            }
+            let slot = Arc::new(Slot {
+                inbox: Mutex::default(),
+                owner: Mutex::default(),
+            });
+            let budget = b.watch(slot.clone()).ok()?;
+            *slot.owner.lock().ok()? = Some(Box::new(Worker::new(lanes, budget)));
+            lane.slot = Some(slot);
+        }
+        self.published = end;
+        self.dirty = true;
+        Some(())
+    }
+
+    /// Publish one immutable snapshot to all lanes with new work. An active
+    /// lane can consume it without a wakeup. No lane waits for another.
+    pub(in crate::check::environment) fn dispatch(
+        &mut self,
+        scope: Option<&Scope<'_>>,
+        jobs: Option<&mut Pending>,
+        env: &mut Environment,
+        decoder: &mut Decoder,
+    ) -> Option<()> {
+        if !std::mem::take(&mut self.dirty) {
+            return Some(());
+        }
+        let jobs = jobs?;
         jobs.advance();
         #[cfg(test)]
         if let Some(done) = crate::run::LATER_DONE.take() {
@@ -174,72 +218,51 @@ impl Pipeline {
                 crate::run::LATER_DONE.set(Some(done));
             }
         }
-        let lane = &mut self.lanes[id];
-        lane.load += cost;
-        // Seal every dependency before publishing the queue entry. If
-        // reservation fails the previous prefix still resolves normally.
         let jobs = Pending {
-            jobs: jobs.jobs.freeze(b)?,
-            authorities: jobs.authorities.freeze(b)?,
+            jobs: jobs.jobs.freeze()?,
+            authorities: jobs.authorities.freeze()?,
             ..Default::default()
         };
-        let env = env.freeze(b)?;
-        let source = decoder.freeze(b)?;
-        let old = lane.assigned.len();
-        append(&mut lane.assigned, u32::try_from(self.published).ok()?, b).ok()?;
-        if lane.slot.is_none() {
-            if b.reserve(Self::SLOT_BYTES).is_err() {
-                lane.assigned.truncate(old);
-                return None;
+        let env = env.freeze()?;
+        let source = decoder.freeze()?;
+        let view = Arc::new(View { jobs, env, source });
+        for lane in &mut self.lanes {
+            if !lane.assigned.unpublished() {
+                continue;
             }
-            let slot = Arc::new(Slot {
-                inbox: Mutex::default(),
-                owner: Mutex::default(),
-            });
-            let budget = b.watch(slot.clone()).ok()?;
-            *slot.owner.lock().ok()? = Some(Box::new(Worker::new(lanes, budget)));
-            lane.slot = Some(slot);
-        }
-        let Some(assigned) = lane.assigned.freeze(b) else {
-            lane.assigned.truncate(old);
-            return None;
-        };
-        let slot = lane.slot.as_ref()?;
-        let view = Box::new(View {
-            assigned,
-            jobs,
-            env,
-            source,
-        });
-        let (idle, retired) = {
-            let mut state = slot.inbox.lock().ok()?;
-            (
-                !std::mem::replace(&mut state.active, true),
-                state.latest.replace(view),
-            )
-        };
-        // Releasing a snapshot can drop many column handles and free its box.
-        drop(retired);
-        if idle {
-            let slot = Arc::clone(slot);
-            #[cfg(test)]
-            let pause = crate::run::PAUSE_FIRST.take();
-            let task = move || {
-                run(
-                    slot,
-                    #[cfg(test)]
-                    pause,
+            let assignment = (Arc::clone(&view), lane.assigned.freeze()?);
+            let slot = lane.slot.as_ref()?;
+            let (idle, retired) = {
+                let mut state = slot.inbox.lock().ok()?;
+                (
+                    !std::mem::replace(&mut state.active, true),
+                    state.latest.replace(assignment),
                 )
             };
-            if let Some(scope) = scope {
-                scope.spawn(move |_| {
-                    task();
-                });
-            } else {
-                task()?;
+            // The last reference can release every column in the snapshot.
+            drop(retired);
+            if idle {
+                let slot = Arc::clone(slot);
+                #[cfg(test)]
+                let pause = (lane.assigned[0] == 0)
+                    .then(|| crate::run::PAUSE_FIRST.take())
+                    .flatten();
+                let task = move || {
+                    run(
+                        slot,
+                        #[cfg(test)]
+                        pause,
+                    )
+                };
+                if let Some(scope) = scope {
+                    scope.spawn(move |_| {
+                        task();
+                    });
+                } else {
+                    task()?;
+                }
             }
         }
-        self.published = end;
         Some(())
     }
 
@@ -255,7 +278,7 @@ impl Pipeline {
         let mut bytes = if self.lanes.is_empty() {
             0
         } else {
-            size_of::<View>() as u64
+            Self::ASSIGNMENT_BYTES as u64
         };
         let lanes = self.lanes.len();
         let pinned = b.snapshot().live_capacity_bytes;

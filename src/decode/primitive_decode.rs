@@ -593,13 +593,13 @@ const _: () = assert!(std::mem::size_of::<PendingComponent>() == 24);
 const _: () = assert!(std::mem::size_of::<Pending>() == 88);
 
 impl Decoder {
-    pub(crate) fn freeze(&mut self, b: &mut Budget) -> Option<Self> {
-        // Only expression publication requires work and a nonempty source.
+    pub(crate) fn freeze(&mut self) -> Option<Self> {
+        // Only expression publication requires a nonempty source.
         // Do that first so a refused offer cannot seal unrelated suffixes.
-        let expressions = self.expressions.freeze(b)?;
+        let expressions = self.expressions.freeze()?;
         Some(Self::from_syntax(
-            self.names.freeze(b)?,
-            self.levels.freeze(b)?,
+            self.names.freeze()?,
+            self.levels.freeze()?,
             expressions,
             self.name_gap,
         ))
@@ -645,7 +645,7 @@ mod repair_tests {
             d.levels.len(),
             d.levels.original_scope(),
         );
-        let early = d.freeze(&mut b).unwrap();
+        let early = d.freeze().unwrap();
 
         // Later rows overlap the private level and expression suffixes
         // and set the global imax marker.
@@ -670,7 +670,7 @@ mod repair_tests {
             .expressions
             .append(ExprKind::Sort(imax), &d.levels, &d.names, &mut b)
             .unwrap();
-        let late = d.freeze(&mut b).unwrap();
+        let late = d.freeze().unwrap();
         assert!(late.levels.has_raw_imax_rebuild());
 
         for source in [&early, &late, &d] {
@@ -766,13 +766,13 @@ mod repair_tests {
         d.levels
             .append(LevelKind::Succ(LevelId::ZERO), &d.names, &mut b)
             .unwrap();
-        assert!(d.freeze(&mut b).is_none());
+        assert!(d.freeze().is_none());
         d.levels.discard_since(1, &mut b).unwrap();
         d.names.discard_since(1, &mut b).unwrap();
         d.expressions
             .append(ExprKind::Sort(LevelId::ZERO), &d.levels, &d.names, &mut b)
             .unwrap();
-        let src = d.freeze(&mut b).unwrap();
+        let src = d.freeze().unwrap();
         let mark = src.expressions.watermark();
         let scope = src.levels.original_scope();
         let repair = |b: &mut Budget| src.repair(mark, 1, 1, scope, b);

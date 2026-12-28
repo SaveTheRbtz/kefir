@@ -549,6 +549,37 @@ fn a_later_proof_still_needs_the_universes_of_its_discarded_let() {
 }
 
 #[test]
+fn a_failed_stage_cannot_hide_an_earlier_proof_in_the_same_read() {
+    let (prefix, rest) = include_str!("prop_fields.ndjson")
+        .split_once(r#"{"inductive":"#)
+        .unwrap();
+    let block = rest
+        .lines()
+        .next()
+        .unwrap()
+        .replace(r#""nfields":2"#, r#""nfields":1"#);
+    for (ty, body, failed) in [(0, 1, "3"), (1, 0, "2")] {
+        let def = json!({"def":{"all":[5],"hints":"abbrev","levelParams":[],"name":5,
+            "safety":"safe","type":ty,"value":body}});
+        let input = format!("{prefix}{def}\n{{\"inductive\":{block}\n");
+        // The same bytes can also arrive in two reads, separated at the
+        // declaration boundary. Both the verdict and ledger must agree.
+        let split = input.find(r#"{"inductive":"#).unwrap();
+        let mut reference = None;
+        for cut in [split, input.len()] {
+            use std::io::Read;
+            let (a, b) = input.as_bytes().split_at(cut);
+            let mut report = Vec::new();
+            let verdict = Run::new(false).check(&mut a.chain(b), &mut report);
+            assert_eq!(verdict, Outcome::Reject);
+            let result: Value = serde_json::from_slice(&report).unwrap();
+            assert_eq!(result["location"]["declaration"], failed);
+            assert_eq!(reference.get_or_insert(result.clone()), &result);
+        }
+    }
+}
+
+#[test]
 fn a_pipe_keeps_the_earliest_failed_proof_and_its_input_position() {
     use std::os::fd::OwnedFd;
     let mut input = proposition_and_proof();

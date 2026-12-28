@@ -268,7 +268,7 @@ impl Nodes {
     ) -> Result<(), ResourceError> {
         Err(ResourceError::Invariant)
     }
-    pub(in crate::syntax::expressions) fn freeze(&mut self, _: &mut Budget) -> Option<Self> {
+    pub(in crate::syntax::expressions) fn freeze(&mut self) -> Option<Self> {
         None
     }
 }

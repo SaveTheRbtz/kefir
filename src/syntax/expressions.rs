@@ -1499,14 +1499,14 @@ crate::resource::charged::charged! {
 }
 
 impl Expressions {
-    pub(crate) fn freeze(&mut self, b: &mut Budget) -> Option<Self> {
+    pub(crate) fn freeze(&mut self) -> Option<Self> {
         Some(Self {
-            nodes: self.nodes.freeze(b)?,
-            extra_bases: self.extra_bases.freeze(b)?,
-            extra_operands: self.extra_operands.freeze(b)?,
-            level_lists: self.level_lists.freeze(b)?,
-            lets: self.lets.freeze(b)?,
-            bytes: self.bytes.freeze(b)?,
+            nodes: self.nodes.freeze()?,
+            extra_bases: self.extra_bases.freeze()?,
+            extra_operands: self.extra_operands.freeze()?,
+            level_lists: self.level_lists.freeze()?,
+            lets: self.lets.freeze()?,
+            bytes: self.bytes.freeze()?,
             first_byte_literal: self.first_byte_literal,
         })
     }
@@ -1573,7 +1573,7 @@ mod repair_tests {
             .unwrap();
         let mark = src.watermark();
         let future = src.append_hex(b"ff", &mut b).unwrap();
-        let frozen = src.freeze(&mut b).unwrap();
+        let frozen = src.freeze().unwrap();
         let baseline = b.snapshot().live_capacity_bytes;
         let mut repair = frozen.repair_prefix(mark, &mut b).unwrap();
         assert!(std::ptr::eq(&src.nodes[0], &repair.nodes[0]));
@@ -1633,7 +1633,7 @@ mod repair_tests {
         let mut src = Expressions::default();
         src.append_hex(b"00", &mut b).unwrap();
         let mark = src.watermark();
-        let frozen = src.freeze(&mut b).unwrap();
+        let frozen = src.freeze().unwrap();
         let before = b.snapshot().live_capacity_bytes;
         assert!(
             frozen

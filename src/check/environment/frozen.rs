@@ -469,7 +469,7 @@ impl Pending {
                 break;
             }
             let authority = self.authorities.get(job.authority as usize)?;
-            let names = Names::try_from((syntax.0, job.name_end as usize)).ok()?;
+            let names = syntax.0.borrow_prefix(job.name_end as usize).ok()?;
             levels
                 .advance_original(job.level_end as usize, syntax.1, job.universes)
                 .ok()?;
@@ -567,17 +567,17 @@ impl<'source> Environment<'source> {
 }
 
 impl Environment<'_> {
-    fn freeze(&mut self, b: &mut Budget) -> Option<Environment<'static>> {
+    fn freeze(&mut self) -> Option<Environment<'static>> {
         if self.stage.is_some() {
             return None;
         }
         Some(Environment {
-            entries: self.entries.freeze(b)?,
-            by_name: self.by_name.freeze(b)?,
-            names: self.names.freeze(b)?,
-            hints: self.hints.freeze(b)?,
-            recursors: self.recursors.freeze(b)?,
-            rules: self.rules.freeze(b)?,
+            entries: self.entries.freeze()?,
+            by_name: self.by_name.freeze()?,
+            names: self.names.freeze()?,
+            hints: self.hints.freeze()?,
+            recursors: self.recursors.freeze()?,
+            rules: self.rules.freeze()?,
             epoch: self.epoch,
             committed: self.committed,
             ..Default::default()
@@ -685,7 +685,7 @@ r#"{"def":{"all":[1],"hints":"abbrev","levelParams":[],"name":1,"safety":"safe",
                 .unwrap();
             let mut checked = false;
             while !checked {
-                let next = stream.next_ignoring_syntax(&mut b, |item, decoder, b| {
+                let next = stream.next(&mut b, |item, decoder, b| {
                     let Item::Declaration(req) = item else {
                         return Ok(());
                     };
@@ -699,7 +699,7 @@ r#"{"def":{"all":[1],"hints":"abbrev","levelParams":[],"name":1,"safety":"safe",
                                 .map_err(Stop::Resource)
                         })
                         .unwrap();
-                    let frozen = decoder.freeze(b).unwrap();
+                    let frozen = decoder.freeze().unwrap();
                     let mut lane = Budget::new();
                     // With a schema request the next step must construct
                     // the schema. This environment has no quotient package.

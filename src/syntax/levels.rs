@@ -515,12 +515,12 @@ impl Levels<'static> {
         self.end_graph(b).and(self.nodes.retire_repair(b))
     }
 
-    pub(crate) fn freeze(&mut self, b: &mut crate::resource::Budget) -> Option<Self> {
+    pub(crate) fn freeze(&mut self) -> Option<Self> {
         if self.graph.is_some() {
             return None;
         }
         Some(Self {
-            nodes: self.nodes.freeze(b)?,
+            nodes: self.nodes.freeze()?,
             scope: self.scope,
             graph: None,
         })

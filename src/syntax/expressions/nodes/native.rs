@@ -13,13 +13,13 @@ pub(in crate::syntax::expressions) struct Nodes {
 }
 
 impl Nodes {
-    pub(in crate::syntax::expressions) fn freeze(&mut self, b: &mut Budget) -> Option<Self> {
+    pub(in crate::syntax::expressions) fn freeze(&mut self) -> Option<Self> {
         if self.rows.is_empty() || self.tail.is_some() {
             return None;
         }
-        b.charge_work(1).ok()?;
+
         Some(Self {
-            rows: self.rows.freeze(b)?,
+            rows: self.rows.freeze()?,
             tail: None,
         })
     }
@@ -133,12 +133,11 @@ mod tests {
         grow(&mut budget, &mut writer, CHUNK).unwrap();
         writer.push(row(7));
         let original = writer.rows.as_ptr();
-        let mut reader = writer.freeze(&mut child).unwrap();
-        assert!(child.snapshot().live_capacity_bytes < 1024);
+        let mut reader = writer.freeze().unwrap();
         let base = reader.rows.as_ptr();
         assert_eq!(base, original);
         assert_eq!(base, writer.rows.as_ptr());
-        assert!(reader.freeze(&mut child).is_none());
+        assert!(reader.freeze().is_none());
         assert!(grow(&mut child, &mut reader, 2).is_err());
         assert!(catch_unwind(AssertUnwindSafe(|| writer.truncate(0))).is_err());
         std::thread::scope(|s| {
@@ -164,23 +163,16 @@ mod tests {
     #[test]
     fn small_store_reuses_one_mapping_and_respects_each_frontier() {
         let mut budget = Budget::new();
-        let mut child = Budget::new();
         let mut writer = Nodes::default();
-        assert!(writer.freeze(&mut child).is_none());
+        assert!(writer.freeze().is_none());
         grow(&mut budget, &mut writer, 1).unwrap();
         writer.push(row(1));
         let original = writer.rows.as_ptr();
-        let old = writer.freeze(&mut child).unwrap();
-        let first = child.snapshot();
-        assert_eq!(first.peak_live_capacity_bytes, 0);
+        let old = writer.freeze().unwrap();
         assert_eq!(original, old.rows.as_ptr());
         grow(&mut budget, &mut writer, 9).unwrap();
         writer.push(row(2));
-        let new = writer.freeze(&mut child).unwrap();
-        assert_eq!(
-            child.snapshot().live_capacity_bytes,
-            first.live_capacity_bytes
-        );
+        let new = writer.freeze().unwrap();
         assert_eq!(old.rows.as_ptr(), new.rows.as_ptr());
         assert!(old.get(1).is_none());
         assert_eq!(new[1].header, 2);

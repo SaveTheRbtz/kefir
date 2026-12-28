@@ -104,28 +104,26 @@ impl<'r, 'd, R: Read, E: Copy> Stream<'r, 'd, R, E> {
         };
         std::num::NonZeroU64::new(record)
     }
-    /// Production and decoder-bench ignore syntax callbacks. Consume only
-    /// eligible applications, binders and names here. Other records reach next().
-    pub(crate) fn next_ignoring_syntax(
-        &mut self,
-        b: &mut Budget,
-        consume: impl FnOnce(Item<'_>, &mut Decoder, &mut Budget) -> Result<(), E>,
-    ) -> Result<Next<()>, Failure<E>> {
+    /// Consume only complete resident syntax. This cannot block for input.
+    pub(crate) fn skip_syntax(&mut self, b: &mut Budget) {
         if self.decoded_records != 0
             && self.failure.is_none()
             && self.decoder.failure.is_none()
             && !self.ended
+            && let Err(error) = self.consume_dense_syntax(b)
         {
-            let result = self.consume_dense_syntax(b);
-            if let Err(error) = result {
-                self.failure = Some(error);
-                return Err(error);
-            }
+            // Like a scalar parse failure this is terminal. next() reports it.
+            self.failure = Some(error);
         }
-        self.next(b, |item, decoder, budget| match item {
-            Item::Syntax => Ok(()),
-            other => consume(other, decoder, budget),
-        })
+    }
+
+    /// The next frame can require a read, including on a pipe with no EOF.
+    pub(crate) fn may_read(&self) -> bool {
+        !self.framer.window().contains(&b'\n')
+    }
+
+    pub(crate) fn decoder(&mut self) -> &mut Decoder {
+        self.decoder
     }
 
     fn consume_dense_syntax(&mut self, b: &mut Budget) -> Result<(), Failure<E>> {
@@ -480,12 +478,10 @@ mod run_tests {
             }
         }
         let failure = loop {
-            let next = if runs {
-                s.next_ignoring_syntax(&mut b, |_, _, _| Ok(()))
-            } else {
-                s.next(&mut b, |_, _, _| Ok(()))
-            };
-            match next {
+            if runs {
+                s.skip_syntax(&mut b);
+            }
+            match s.next(&mut b, |_, _, _| Ok(())) {
                 Ok(Next::End) => break None,
                 Err(error) => break Some(error),
                 _ => (),

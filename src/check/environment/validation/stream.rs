@@ -225,10 +225,31 @@ pub(crate) fn check_with_axiom_policy<R: Read>(
     budget.switch_bucket(crate::resource::Bucket::Input);
     let mut pipeline = super::super::frozen::Pipeline::default();
     let mut result = crate::run::parallelism::scope(schedule.unwrap_or(1), |scope| {
-        loop {
+        let invariant = || ResourceError::Invariant.failure_report();
+        let result = loop {
             // This is evidence for this callback only, never the preceding record.
             kind = None;
-            let next = stream.next_ignoring_syntax(budget, |item, decoder, budget| {
+            stream.skip_syntax(budget);
+            if pipeline.has_pending() && stream.may_read() {
+                pipeline
+                    .dispatch(
+                        scope,
+                        pending.as_mut(),
+                        &mut state.environment,
+                        stream.decoder(),
+                    )
+                    .ok_or_else(|| Mapped::Consumer(invariant()))?;
+            }
+            let next = stream.next(budget, |item, decoder, budget| {
+                // Publish before opening a private stage. A failing stage
+                // cannot be included in a snapshot for earlier judgments.
+                if matches!(&item, Item::Quotient(_) | Item::Inductive(_))
+                    || matches!(&item, Item::Declaration(r) if r.safety == super::Safety::Unsafe)
+                {
+                    pipeline
+                        .dispatch(scope, pending.as_mut(), &mut state.environment, decoder)
+                        .ok_or_else(invariant)?;
+                }
                 let declaration_kind = match &item {
                     Item::Declaration(request) => Some(match request.kind {
                         Kind::Axiom => DeclarationKind::Axiom,
@@ -266,7 +287,7 @@ pub(crate) fn check_with_axiom_policy<R: Read>(
                         && let Some(jobs) = pending.as_mut()
                     {
                         pipeline
-                            .offer(scope, jobs, &mut state.environment, decoder, budget)
+                            .offer(jobs, decoder, budget)
                             .ok_or_else(super::unsupported)?;
                     }
                     if admission != Admission::Installed {
@@ -302,7 +323,18 @@ pub(crate) fn check_with_axiom_policy<R: Read>(
                     break Err(error.facts());
                 }
             }
-        }
+        };
+        // A malformed line or a rejected declaration may end the stream
+        // before the next read. Earlier proofs still decide precedence.
+        pipeline
+            .dispatch(
+                scope,
+                pending.as_mut(),
+                &mut state.environment,
+                stream.decoder(),
+            )
+            .ok_or_else(|| Mapped::Consumer(invariant()))?;
+        result
     });
     let mut records = stream.decoded_records();
     let mut input_bytes = stream.admitted_bytes();
@@ -438,7 +470,7 @@ pub(in crate::check::environment) fn with_theorem_fixture<T>(
     let mut ordinal = 0;
     let mut verdict = None;
     while verdict.is_none() {
-        let next = stream.next_ignoring_syntax(&mut b, |item, decoder, b| {
+        let next = stream.next(&mut b, |item, decoder, b| {
             if matches!(item, Item::Syntax) {
                 return Ok(());
             }
