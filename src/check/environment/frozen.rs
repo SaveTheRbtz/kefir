@@ -106,26 +106,33 @@ impl Completion {
     }
 }
 
+// The mapped column starts on a page boundary. With a 112-byte stride,
+// job starts cycle through 0, 48, 32 and 16 modulo 64. Bytes 48..64
+// always lie on a line entirely inside this job.
+#[repr(C)]
 struct Job {
-    result: Completion,
-    reuse_formation: bool,
     bytes: u64,
     record: u64,
     ordinal: u64,
-    mark: crate::syntax::expressions::Watermark,
     before: u32,
-    expr_end: u32,
+    fresh_rows: u32,
     level_end: u32,
     name_end: u32,
     index_end: u32,
     labels: u32,
     hints: u32,
     authority: u32,
+    result: Completion,
+    reuse_formation: bool,
     universes: OriginalUniverseScope,
     name: NameId,
     ty: ExprId,
     body: ExprId,
+    mark: crate::syntax::expressions::Watermark,
 }
+
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(std::mem::offset_of!(Job, result) == 56);
 
 charged! {
     Job => 112,
@@ -146,7 +153,7 @@ impl Job {
             parameters: req.parameters,
             before: self.before as usize,
             mode: Mode::Safe,
-            expression_end: self.expr_end as usize,
+            expression_end: self.mark.expression_end(),
             level_end: self.level_end as usize,
         }
     }
@@ -262,15 +269,6 @@ fn u32len(n: usize) -> Result<u32, ResourceError> {
     u32::try_from(n).map_err(|_| ResourceError::Storage)
 }
 impl Pending {
-    // Publication and graph splitting use the same deterministic estimate.
-    // Each full block of fresh input can open one more independent premise.
-    fn fresh_rows(&self, index: usize) -> Option<u64> {
-        let before = index.checked_sub(1).map_or(0, |i| self.jobs[i].expr_end);
-        Some(u64::from(
-            self.jobs.get(index)?.expr_end.checked_sub(before)?,
-        ))
-    }
-
     /// Original expression IDs enter the stream once. When both requested
     /// roots were already present, the first job that could see them often
     /// owns the original proof. Its job remains available after a bucket is
@@ -282,8 +280,12 @@ impl Pending {
         budget: &mut Budget,
     ) -> Result<bool, ResourceError> {
         let body = request.value.ok_or(ResourceError::Invariant)?;
-        let newest = request.ty.slot().max(body.slot());
-        if self.jobs.last().is_none_or(|job| job.expr_end <= newest) {
+        let newest = request.ty.slot().max(body.slot()) as usize;
+        if self
+            .jobs
+            .last()
+            .is_none_or(|job| job.mark.expression_end() <= newest)
+        {
             return Ok(false);
         }
         let work = u64::from(self.jobs.len().ilog2()) + 3 + request.parameters.len() as u64;
@@ -294,7 +296,7 @@ impl Pending {
         let first = self
             .jobs
             .as_slice()
-            .partition_point(|job| job.expr_end <= newest);
+            .partition_point(|job| job.mark.expression_end() <= newest);
         let older = self.jobs.get(first).ok_or(ResourceError::Invariant)?;
         let same = if older.ty == request.ty && older.body == body {
             let original = older.request(env).ok_or(ResourceError::Invariant)?;
@@ -319,7 +321,10 @@ impl Pending {
         let levels = &*work.levels;
         let mark = work.expressions.watermark();
         let b = &mut *work.budget;
-        if env.stage.is_some() || env.len() != env.entries.len() {
+        if env.stage.is_some()
+            || env.len() != env.entries.len()
+            || mark.expression_end() != expr_end
+        {
             return Err(ResourceError::Invariant);
         }
         if self.jobs.len() == 128 && self.statements.is_empty() {
@@ -364,27 +369,34 @@ impl Pending {
             append(&mut self.authorities, current, b)?;
         }
         let authority = u32len(self.authorities.len() - 1)?;
+        // The original frontier is already in the repair watermark. Store
+        // its delta once so a worker never has to read the preceding job
+        // (which can be completing on another core) to size a proof split.
+        let previous = self.jobs.last().map_or(0, |job| job.mark.expression_end());
+        let fresh_rows = u32len(expr_end)?
+            .checked_sub(u32len(previous)?)
+            .ok_or(ResourceError::Invariant)?;
         append(
             &mut self.jobs,
             Job {
-                result: Completion::default(),
-                reuse_formation,
                 bytes: b.progress().input_bytes,
                 record: b.progress().records,
-                mark,
                 ordinal,
                 before: u32len(env.len())?,
-                expr_end: u32len(expr_end)?,
+                fresh_rows,
                 level_end: u32len(levels.len())?,
                 name_end: u32len(names.len())?,
                 index_end: u32len(env.by_name.len())?,
                 labels: u32len(env.names.len())?,
                 hints: u32len(env.hints.len())?,
                 authority,
+                result: Completion::default(),
+                reuse_formation,
                 universes: levels.original_scope(),
                 name: request.name,
                 ty: request.ty,
                 body: request.value.ok_or(ResourceError::Invariant)?,
+                mark,
             },
             b,
         )?;
@@ -481,7 +493,7 @@ impl Pending {
             .ok()?;
             last_authority = Some(job.authority);
             let scope = job.scope(&request);
-            let width = (1 + self.fresh_rows(index)? / kernel::CHARGE_BLOCK)
+            let width = (1 + u64::from(job.fresh_rows) / kernel::CHARGE_BLOCK)
                 .min(worker.lanes.max(2) as u64) as usize;
             let attempt = kernel::frozen_declaration(
                 &env,

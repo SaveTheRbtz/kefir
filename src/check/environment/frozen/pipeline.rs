@@ -198,9 +198,9 @@ impl Pipeline {
         // Count each new source row and each obligation once. Unlike
         // queue length this estimate is independent of completion order.
         let lanes = self.lanes.len();
-        let cost = jobs.fresh_rows(self.published)? + 1;
+        let cost = u64::from(job.fresh_rows) + 1;
         self.largest = self.largest.max(cost);
-        let total = u64::from(job.expr_end) + end as u64;
+        let total = job.mark.expression_end() as u64 + end as u64;
         let mean = total.div_ceil(self.lanes.len() as u64);
         let id = if self.lanes[id].load + cost <= mean + self.largest {
             id

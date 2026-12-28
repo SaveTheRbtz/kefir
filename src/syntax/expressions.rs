@@ -808,6 +808,12 @@ pub(crate) struct Watermark {
     bytes: usize,
 }
 
+impl Watermark {
+    pub(crate) fn expression_end(&self) -> usize {
+        self.nodes
+    }
+}
+
 impl Expressions {
     /// Optional diagnostics inspect immutable validated storage without touching
     /// semantic lookup events or fuel. This grants no scope or checking fact.
