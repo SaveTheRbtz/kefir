@@ -10,8 +10,7 @@ from math_modules import local_path
 
 
 def coverage(directory, jobs):
-    trials = (json.loads(file.read_bytes()) for file in (directory / "runs").glob("*.json"))
-    return compiled_modules(jobs, trials, build_receipts(directory))
+    return compiled_modules(jobs, build_receipts(directory))
 
 
 def receipt_dir(directory, job):

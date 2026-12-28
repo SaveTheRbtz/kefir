@@ -15,7 +15,7 @@ with patch.object(sys, "path", [str(Path(__file__).parent / "windows"), *sys.pat
     import math_export
     import math_library
     import math_modules as modules
-    import math_snapshot
+    import math_suite as suite
     import math_update
     from math_prepare import (AINTLIB, AINTLIB_TREE, TREE, HeadroomError, Workspace, build_batches, checkout_aintlib,
                               restore_patch_bytes)
@@ -51,37 +51,45 @@ class Sources(unittest.TestCase):
                     restore_patch_bytes(path, blob)
                 self.assertEqual(path.read_bytes(), modified)
 
-    def test_queue_bounds_each_pending_build_and_skips_completed_pairs(self):
-        # The measurement and download drivers require Windows and Python 3.14.
-        with (patch.dict(sys.modules, {"collect": Mock(), "math_download": Mock()}),
-              patch.object(sys, "path", [str(Path(__file__).parent / "windows"), *sys.path])):
-            import math_suite as suite
+    def test_queue_bounds_each_pending_build_and_skips_completed_inputs(self):
 
         jobs = {name: dict(solution_module=f"OAI.{name}", config=f"ComparatorChallenges/{name}.json")
                 for name in ("A", "B", "C")}
-        graph = {job["solution_module"]: set() for job in jobs.values()}
+        graph = {"OAI.A": set(), "OAI.C": set()}
         with (TemporaryDirectory() as root,
               patch.object(suite, "HERE", Path(root)),
-              patch.object(suite, "complete", side_effect=lambda name, *_: name == "B"),
+              patch.object(suite, "inventory", return_value={"math": dict.fromkeys(jobs, "sha")}),
+              patch.object(suite, "release", return_value={16: (dict(revision="rev", manifest="code"),
+                                                                 "exe", dict(sha256="bin"))}),
               patch("math_prepare.Workspace") as factory,
               patch.object(modules, "parse_graph", return_value=(graph, graph)),
               patch.object(modules, "retire", return_value={}),
               patch.object(math_export, "solution") as export,
-              patch.object(suite, "check") as check,
+              patch.object(suite, "record") as check,
               patch("builtins.print")):
-            self.workspace(factory.return_value, Path(root), "A", "C")
-            export.return_value.__enter__.return_value = ("path", "sha", "source")
-            suite.generated(jobs, {}, mathlib_only=True, batch_size=4)
+            root = Path(root)
+            source = self.workspace(factory.return_value, root, "A", "C")
+            (root / "results").mkdir()
+            completed = root / "results/B-0.json"
+            case = dict(group="math", task="B", revision="rev", source="code", binary="bin",
+                        input="sha", block=0, budget=16, report={"outcome": "accept"})
+            completed.write_text(json.dumps(case))
+            checks = suite.pending_checks(root, jobs)
+            self.assertEqual(checks.keys(), {"A", "C"})
+            export.return_value.__enter__.return_value = (completed, "sha", source)
+            suite.generated({n: jobs[n] for n in checks}, checks=checks, batch_size=4)
+            self.assertCountEqual([call.args[2] for call in check.call_args_list], ["A", "C"])
+            self.assertTrue(all(call.args[1] == "math" and call.args[4]["export"] == source
+                                for call in check.call_args_list))
+            completed.write_text(json.dumps(dict(case, input="changed")))
+            with self.assertRaises(RuntimeError):
+                suite.pending_checks(root, jobs)
             self.assertEqual(math_builds.coverage(Path(root), jobs), {"OAI.A", "OAI.C"})
         calls = factory.return_value.build.call_args_list
         self.assertCountEqual([c.args[0] for c in calls], [["A.json"], ["C.json"]])
         self.assertTrue(all(c.kwargs == {"batch_size": 4} for c in calls))
-        self.assertEqual(check.call_count, 2)
 
     def test_headroom_stop_retires_the_group_and_leaves_its_root_pending(self):
-        with (patch.dict(sys.modules, {"collect": Mock(), "math_download": Mock()}),
-              patch.object(sys, "path", [str(Path(__file__).parent / "windows"), *sys.path])):
-            import math_suite as suite
 
         jobs = {key: dict(solution_module=f"OAI.{key}", config=None) for key in ("A", "B")}
         graph = {"OAI.A": {"OAI.Shared"}, "OAI.B": {"OAI.Shared"}, "OAI.Shared": set()}
@@ -96,7 +104,7 @@ class Sources(unittest.TestCase):
             self.workspace(work, Path(tmp))
             work.build_module.side_effect = HeadroomError("stopped")
             with self.assertRaises(HeadroomError):
-                suite.generated(jobs, None, full=True, batch_size=4, compile_only=jobs)
+                suite.generated(jobs, full=True, batch_size=4)
             work.build_module.assert_called_once()
             retire.assert_called_once_with(work, modules.schedule(jobs, graph, packages)[0], apply=True)
             self.assertEqual(retire.call_args.args[1]["retire"], ["OAI.A"])
@@ -105,7 +113,7 @@ class Sources(unittest.TestCase):
             retire.reset_mock()
             work.build_module.side_effect = OSError("child state unknown")
             with self.assertRaisesRegex(OSError, "child state unknown"):
-                suite.generated(jobs, None, full=True, compile_only=jobs)
+                suite.generated(jobs, full=True)
             retire.assert_not_called()
 
     def test_only_a_confirmed_watchdog_stop_allows_artifact_removal(self):
@@ -137,9 +145,6 @@ class Sources(unittest.TestCase):
             self.assertNotIsInstance(failure.exception, HeadroomError)
 
     def test_downloads_need_local_builds_and_shared_modules_compile_once(self):
-        with (patch.dict(sys.modules, {"collect": Mock(), "math_download": Mock()}),
-              patch.object(sys, "path", [str(Path(__file__).parent / "windows"), *sys.path])):
-            import math_suite as suite
         jobs = {n: dict(config=f"ComparatorChallenges/{n}.json", solution_module=mod)
                 for n, mod in (("A", "OAI.Shared"), ("B", "OAI.Shared"), ("C", "OAI.Other"))}
         graph = {"OAI.Shared": set()}
@@ -149,22 +154,23 @@ class Sources(unittest.TestCase):
               patch.object(modules, "parse_graph", return_value=(graph, graph)),
               patch.object(modules, "retire", return_value={}),
               patch.object(math_export, "solution") as export,
-              patch.object(suite, "check") as check,
+              patch.object(suite, "record") as check,
               patch("builtins.print")):
             root = Path(tmp)
-            receipt = self.workspace(factory.return_value, root, "Shared")
-            (root / "runs").mkdir()
-            (root / "runs/A.json").write_text(json.dumps(dict(task="A", input="1"*64)))
-            row = dict(task="C", config=jobs["C"]["config"], corpus=math_cases.REVISION, export=receipt)
-            (root / "runs/C.json").write_text(json.dumps(row))
+            work = factory.return_value
+            self.workspace(work, root, "Shared", "Other")
+            math_builds.compile_root(root, work, "C", jobs["C"], None, 4)
+            work.build.reset_mock()
+            (root / "results").mkdir()
+            (root / "results/A-0.json").write_text(json.dumps(dict(task="A", input="1"*64)))
             missing = math_builds.pending(root, jobs)
             self.assertEqual(set(missing), {"A", "B"})
-            suite.generated(missing, None, full=True, batch_size=4, compile_only=missing)
+            suite.generated(missing, full=True, batch_size=4)
             factory.return_value.build.assert_called_once()
             check.assert_not_called()
             export.assert_not_called()
             self.assertFalse(math_builds.pending(root, jobs))
-            file, = (root / "source-builds").glob("*.json")
+            file = root / "source-builds/A.json"
             corrupt = dict(json.loads(file.read_bytes()), module="OAI.Other")
             file.write_text(json.dumps(corrupt))
             with self.assertRaises(ValueError):
@@ -250,9 +256,6 @@ class Sources(unittest.TestCase):
                 math_builds.coverage(folder / revision, jobs)
 
     def test_update_compiles_into_a_separate_directory_without_exporting(self):
-        with (patch.dict(sys.modules, {"collect": Mock(), "math_download": Mock()}),
-              patch.object(sys, "path", [str(Path(__file__).parent / "windows"), *sys.path])):
-            import math_suite as suite
         jobs = {"X": dict(config="ComparatorChallenges/X.json", solution_module="OAI.X")}
         graph = {"OAI.X": set()}
         with (TemporaryDirectory() as tmp,
@@ -265,7 +268,7 @@ class Sources(unittest.TestCase):
             work = Mock(revision=math_update.Update.revision, full=False)
             receipt = self.workspace(work, root, "X")
             work.receipt.write_text(json.dumps(dict(receipt, math=work.revision)))
-            suite.generated(jobs, None, source_workspace=work, compile_only=jobs, batch_size=32)
+            suite.generated(jobs, source_workspace=work, batch_size=32)
             work.build.assert_called_once()
             export.assert_not_called()
             self.assertEqual(math_update.pending(root, jobs, {"OAI.X"}, set(), work.revision), {})
@@ -284,27 +287,11 @@ class Sources(unittest.TestCase):
             self.assertEqual(math_builds.pending(directory, jobs), {})
             self.assertFalse((directory / "runs").exists())
 
-    def test_snapshot_keeps_library_builds_out_of_checker_trials(self):
-        with TemporaryDirectory() as tmp:
-            root, work = Path(tmp), Mock()
-            self.workspace(work, root, "Extra")
-            job = dict(config=None, solution_module="OAI.Extra")
-            math_builds.compile_root(root, work, "library-001", job, None, 4)
-            (root / "images.json").write_text(json.dumps({"B": {"revision": "b" * 40}}))
-            (root / "runs").mkdir()
-            run = dict(task="A", input="1"*64, size=123, report={"outcome": "accept"})
-            (root / "runs/A.json").write_text(json.dumps(run))
-            snapshot = math_snapshot.snapshot(root)
-            self.assertEqual(snapshot["trials"], [run])
-            self.assertEqual(snapshot["source_builds"]["library-001"]["module"], "OAI.Extra")
-            (root / "library-builds").rename(root / "source-builds")
+            (directory / "library-builds").rename(directory / "source-builds")
             with self.assertRaisesRegex(ValueError, "Misplaced"):
-                math_snapshot.snapshot(root)
+                math_cases.build_receipts(directory)
 
-    def test_all_includes_library_and_sources_of_completed_downloads(self):
-        with (patch.dict(sys.modules, {"collect": Mock(), "math_download": Mock()}),
-              patch.object(sys, "path", [str(Path(__file__).parent / "windows"), *sys.path])):
-            import math_suite as suite
+    def test_compile_all_still_builds_the_sources_of_downloads_and_library_roots(self):
 
         catalog = Path(__file__).parent / "windows"
         jobs = math_cases.names(catalog / "jobs.csv")
@@ -316,15 +303,14 @@ class Sources(unittest.TestCase):
               patch.object(suite, "HERE", Path(tmp)),
               patch.object(suite, "names", return_value=jobs),
               patch.object(suite, "read", return_value=published),
-              patch.object(suite, "images", return_value={}),
-              patch.object(suite, "complete", return_value=True),
+              patch.object(suite, "pending_checks", return_value={n: Mock() for n in jobs if n not in published}),
               patch.object(math_builds, "pending", side_effect=[jobs | library, {}]),
               patch.object(suite, "generated") as generate,
-              patch.object(sys, "argv", ["math_suite.py", "--all", "--full"])):
+              patch.object(sys, "argv", ["math_suite.py", tmp, "--full"])):
             suite.main()
         generate.assert_called_once()
         self.assertEqual(generate.call_args.args[0], jobs | library)
-        unmeasured = generate.call_args.kwargs["compile_only"]
+        unmeasured = generate.call_args.args[0].keys() - generate.call_args.kwargs["checks"].keys()
         self.assertEqual(unmeasured, published.keys() | library.keys())
         self.assertEqual(len({jobs[n]["solution_module"] for n in unmeasured if n in jobs}), 23)
 

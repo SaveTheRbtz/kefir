@@ -70,7 +70,7 @@ def updated_jobs(work, jobs):
 
 
 def pending(directory, jobs, invalid, old, revision):
-    direct = compiled_modules(jobs, [], build_receipts(directory / revision), revision=revision)
+    direct = compiled_modules(jobs, build_receipts(directory / revision), revision=revision)
     built = (old - invalid) | direct
     return {k: j for k, j in jobs.items() if j["solution_module"] not in built}
 
@@ -108,7 +108,7 @@ def main():
 
     missing = outstanding()
     if missing and args.action != "audit":
-        generated(missing, None, source_workspace=work, compile_only=missing,
+        generated(missing, source_workspace=work,
                   batch_size=1 if args.single else 32)
         missing = outstanding()
     check(not missing, f"Missing {len(missing)} source builds: {sorted(missing)[:12]}")

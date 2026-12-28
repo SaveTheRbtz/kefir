@@ -88,44 +88,23 @@ class ProcessTrace(unittest.TestCase):
             self.assertIsNone(result["instructions"])
             self.assertNotIn("case_instructions", result)
 
-    def test_training_inputs_follow_the_selected_build(self):
-        runner = self.collect
-        with (TemporaryDirectory() as tmp, patch.object(runner, "ROOT", Path(tmp)),
-              patch.object(runner, "HERE", Path(tmp) / "experiment")):
-            def stage(directory, data):
-                directory.mkdir(parents=True, exist_ok=True)
-                valid = directory / "training.ndjson"
-                invalid = directory / "invalid.ndjson"
-                valid.write_bytes(data)
-                invalid.write_bytes(b"invalid")
-                return dict(training_sha256=runner.arena.digest(valid).upper(),
-                            invalid_sha256=runner.arena.digest(invalid).upper())
-
-            shared = stage(runner.ROOT, b"control")
-            runner.verify_training({}, shared)
-            key = "a" * 12
-            directory = runner.HERE / "training" / key
-            changed = stage(directory, b"candidate")
-            pins = {"training.ndjson": changed["training_sha256"].lower(),
-                    "invalid.ndjson": changed["invalid_sha256"].lower()}
-            spec = dict(key=key, training=pins)
-            runner.verify_training(spec, changed)
-            with self.assertRaisesRegex(RuntimeError, "Incomplete"):
-                runner.verify_training(dict(spec, training={}), shared)
-            # A stale build and its own matching inputs must still fail.
-            stage(directory, b"control")
-            with self.assertRaisesRegex(RuntimeError, "Unexpected training"):
-                runner.verify_training(spec, shared)
-            with self.assertRaisesRegex(RuntimeError, "training.ndjson"):
-                runner.verify_training(spec, changed)
-            stage(directory, b"candidate")
-            (directory / "invalid.ndjson").unlink()
-            with self.assertRaises(FileNotFoundError):
-                runner.verify_training(spec, changed)
+    def test_training_must_match_both_receipt_and_generator(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            valid, invalid = root / "training.ndjson", root / "invalid.ndjson"
+            valid.write_bytes(b"positive")
+            invalid.write_bytes(b"negative")
+            pins = dict(training_sha256=collect.arena.digest(valid), invalid_sha256=collect.arena.digest(invalid))
+            with patch.object(collect, "TRAINING", pins):
+                collect.verify_training(root, pins)
+                with self.assertRaisesRegex(RuntimeError, "training.ndjson"):
+                    collect.verify_training(root, dict(pins, training_sha256="0"*64))
+                invalid.write_bytes(b"different")
+                matching = dict(pins, invalid_sha256=collect.arena.digest(invalid))
+                with self.assertRaisesRegex(RuntimeError, "invalid.ndjson"):
+                    collect.verify_training(root, matching)
 
     def test_grh_only_uses_96_gib_and_keeps_a_timeout_on_resume(self):
-        with self.assertRaisesRegex(RuntimeError, "GRH"):
-            collect.measure("grh", [], None, True)
         with (TemporaryDirectory() as folder, patch("builtins.print"),
               patch.object(collect, "room", return_value=104 << 30) as free,
               patch.object(collect, "measure", return_value=dict(status="timeout", limit_s=7200)) as run):

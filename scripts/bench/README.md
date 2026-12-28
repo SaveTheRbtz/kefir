@@ -350,6 +350,18 @@ py -3 -B -m windows.collect "%RELEASE%"
 py -3 -B zen3.py "%RELEASE%\results"
 ```
 
+For OpenAI source builds, use a scratch copy of `scripts/bench` on drive D
+with Python 3.14. The [build driver](windows/math_suite.py) sends temporary
+exports directly to the same collector. Only validated build receipts
+count toward source coverage. Omitting the release path compiles the proofs
+without measuring them.
+
+```bat
+set "PYTHONPATH=%CD%"
+py -3 -B windows\math_prepare.py prepare --full
+py -3 -B windows\math_suite.py --full "%RELEASE%"
+```
+
 Run `python3 -B scripts/bench/zen3.py` without arguments to verify the
 committed table locally. [Earlier measurements](https://github.com/SaveTheRbtz/kefir/blob/a18cd3299eb444917df8e0ae4d3b2dd48b8a5564/scripts/bench/README.md#zen-3-comparison)
 use different revisions and input sets.

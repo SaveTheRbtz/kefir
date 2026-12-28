@@ -16,11 +16,16 @@ import time
 import arena
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parent
 GIB = 1 << 30
 PERIOD = 0.05
 GRH_TIMEOUT = 2 * 60 * 60
 K32 = ct.WinDLL("kernel32", use_last_error=True) if os.name == "nt" else None
+TRAINING = {
+    "training_sha256": "9dda1b88af239bc1bdcb4292aa3141be54f577bfc3c34b8238f9ca08cf35a488",
+    "invalid_sha256": "f18502a63c3414b3866f4095cd58bbdec1af22e76da4fca9deb473bc714f01c6",
+}
+PROFILES = {16: arena.STANDARD_PROFILES[25],
+            96: "sha256:b12b608ee324120c222efbd9405517b2e7fd804aaf01c9d474bd51b8c45b3b35"}
 NATIVE = {
     "ns": "26f0c44e978c3069112027a76ac5bf2a9a157829a504e5b0dc62804152481877",
     "grh": "5ea74b912147c5c93cc2b6d70cc727cf908df2f62ac6a20480a3fa02f6be244e",
@@ -202,25 +207,13 @@ def count(meter, targets, cases=None):
     return result
 
 
-def verify_training(spec, receipt, root=None):
-    # Older comparisons trained every build on one shared pair. When
-    # comparing generators, pin the intended inputs independently of the
-    # build receipt so reusing an old profile cannot pass as a new trial.
-    files = {"training.ndjson": "training_sha256", "invalid.ndjson": "invalid_sha256"}
-    directory = root or ROOT
-    if "training" in spec:
-        pins = spec["training"]
-        require(isinstance(pins, dict) and pins.keys() == files.keys(), "Incomplete training inputs")
-        directory = HERE / "training" / spec["key"]
-        for name, field in files.items():
-            require(pins[name] == receipt[field].lower(), f"Unexpected training input: {name}")
-    for name, field in files.items():
-        path = directory / name
-        require(arena.digest(path) == receipt[field].lower(), str(path))
+def verify_training(root, info):
+    for key, expected in TRAINING.items():
+        path = root / (key.removesuffix("_sha256") + ".ndjson")
+        require(info[key].lower() == arena.digest(path) == expected, f"Unexpected training input: {path}")
 
 
-def image(spec, root=None):
-    root = root or ROOT
+def image(spec, root):
     key = spec["key"]
     directory = root / ("kefir-workers-" + key)
     manifest = directory / "release-manifest.json"
@@ -235,7 +228,7 @@ def image(spec, root=None):
                     features=[],
                     overflow_checks=True, allocator="Windows system")
     require(all(info[k] == v for k, v in expected.items()), info)
-    verify_training(spec, info, root)
+    verify_training(root, info)
     for file, field in ((exe, "sha256"),
                         (directory.with_name(directory.name + ".tar.gz"), "source_archive_sha256")):
         require(arena.digest(file) == info[field].lower(), str(file))
@@ -278,12 +271,10 @@ def save_schedule(directory, start, end, cases, targets, counters):
                                         **{key: counters[key] for key in fields}))
 
 
-def measure(task, cases, exe, original=False, *, service=None, timeline=None):
+def measure(task, cases, exe, *, service=None, timeline=None):
     published = task == "arena"
-    require(task != "grh" or not original, "GRH runs on the branch only")
     options = ["--axiom-policy=allow-all-declared-axioms"]
     if published:
-        require(not original, "Arena 514 requires the current checker")
         options.append("--reject-malformed-literals")
     watcher = Monitor(GRH_TIMEOUT, service) if task == "grh" else Monitor()
     collector = HERE / ("timeline.exe" if timeline else "instructions.exe")
@@ -318,26 +309,18 @@ def measure(task, cases, exe, original=False, *, service=None, timeline=None):
             raise watcher.error
         targets, reports, peaks = zip(*jobs)
         counters = count(meter, targets, cases if published else None)
-    if len(watcher.usage) == len(cases):
-        usage = {case["name"]: watcher.usage[case["name"]] for case in cases}
-        counters.update(cpu_s=fsum(v["cpu_s"] for v in usage.values()),
-                        read_bytes=sum(v["read_bytes"] for v in usage.values()))
-        if published:
-            counters["case_usage"] = usage
-    profiles = {r["resource_profile"] for r in reports}
-    require(len(profiles) == 1, "Multiple resource profiles")
-    profile = profiles.pop()
-    if task == "grh":
-        require(profile == "sha256:b12b608ee324120c222efbd9405517b2e7fd804aaf01c9d474bd51b8c45b3b35", profile)
-    elif published:
-        require(profile in arena.LOCAL_PROFILES_514, profile)
+    require(len(watcher.usage) == len(cases), "Missing process statistics")
+    counters.update(cpu_s=fsum(v["cpu_s"] for v in watcher.usage.values()),
+                    read_bytes=sum(v["read_bytes"] for v in watcher.usage.values()))
+    profile = PROFILES[96 if task == "grh" else 16]
+    require(all(r["resource_profile"] == profile for r in reports), "Unexpected resource profile")
+    if published:
+        counters["case_usage"] = watcher.usage
         counters["native_reports"] = {c["name"]: r for c, r in zip(cases, reports, strict=True)}
         counters["case_exits"] = watcher.exits
         for case, report in zip(cases, reports, strict=True):
             arena.compare_report(case["name"], report, case["reference"],
                                  published=True, allow_accounting_changes=True)
-    else:
-        require(profile == arena.STANDARD_PROFILES[17 if original else 25], profile)
     stamps, rss = zip(*watcher.samples)
     gaps = [b-a for a,b in zip([start, *stamps], [*stamps, end])]
     # A maximum across distinct per-process peaks is not the batch peak.
@@ -403,12 +386,12 @@ def record(output, group, name, cases, meta, spec, exe, info, timeline=None):
             save(path.with_suffix(".service"), service)
 
 
-def campaign(root, timeline=None):
+def release(root, timeline=None):
     require(ct.sizeof(ct.c_void_p) == 8, "Use 64-bit Python")
     require(arena.available_cpus() == os.cpu_count(), "Expected all processors")
     require(not any(k.startswith(("KEFIR_", "LLVM_PROFILE_")) for k in os.environ), "Unexpected profile settings")
     specs = read(root / "specs.json")
-    require(len(specs) == 2 and {s["budget"] for s in specs} == {16, 96}
+    require(len(specs) == len(PROFILES) and {s["budget"] for s in specs} == PROFILES.keys()
             and len({s["revision"] for s in specs}) == 1, "Expected one revision at both budgets")
     images = {s["budget"]: (s, *image(s, root)) for s in specs}
     output = root / "results"
@@ -418,6 +401,12 @@ def campaign(root, timeline=None):
             path = output / f"build{budget}.json"
             require(not path.exists() or read(path) == info, "Mixed builds")
             save(path, info)
+    return images
+
+
+def campaign(root, timeline=None):
+    images = release(root, timeline)
+    output = root / "results"
     for group, tasks in inventory().items():
         if timeline and group != "arena":
             continue

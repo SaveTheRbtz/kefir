@@ -10,7 +10,7 @@ import re
 import arena
 from variation import sample
 from windows import math_cases
-from windows.collect import GIB, GRH_TIMEOUT, inventory, read, require
+from windows.collect import GIB, GRH_TIMEOUT, PROFILES, TRAINING, inventory, read, require
 
 HERE = Path(__file__).resolve().parent
 EVIDENCE = HERE / "evidence/zen3.json"
@@ -24,12 +24,6 @@ LABELS = {
     "fermat": "[Fermat’s Last Theorem](https://github.com/anthropics/fermats-last-theorem)",
     "alpoge": "[Alpoge](https://github.com/AndrewVSutherland/alpoge-anon-claude)",
     "short-grh": "[Other Lean projects](https://github.com/lsernau/grh-lean)",
-}
-PROFILES = {16: arena.STANDARD_PROFILES[25],
-            96: "sha256:b12b608ee324120c222efbd9405517b2e7fd804aaf01c9d474bd51b8c45b3b35"}
-TRAINING = {
-    "training_sha256": "9dda1b88af239bc1bdcb4292aa3141be54f577bfc3c34b8238f9ca08cf35a488",
-    "invalid_sha256": "f18502a63c3414b3866f4095cd58bbdec1af22e76da4fca9deb473bc714f01c6",
 }
 
 
