@@ -274,133 +274,85 @@ This checks a stream with all declared axioms allowed. The collector checks for 
 
 ## Zen 3 comparison
 
-Measurements use a Ryzen 9 5900X on Windows. Train separate native PGO
-builds with fat LTO for the 16 GiB profile and the 96 GiB GRH profile.
-Require 104 GiB available before GRH, keep 8 GiB free during checking
-and stop at two hours. Keep export production and training outside the
-timed run. Use the ordinary [ETW collector](windows/instructions.cpp)
-for instruction counts and a separate diagnostic build for timelines.
+The [release measurements](evidence/zen3.json) record a single checker revision
+on a Windows Ryzen 9 5900X. The two binaries were trained independently.
+Both use Rust 1.95.0 for MSVC, `znver3`, optimization level 3, one codegen
+unit, fat LTO, overflow checking and the Windows system allocator.
+The final builds have no instrumentation features. Only GRH uses a
+96 GiB managed budget and a two-hour timeout. Every other input uses 16 GiB.
 
-The [previous measurements and input inventory](https://github.com/SaveTheRbtz/kefir/blob/a18cd3299eb444917df8e0ae4d3b2dd48b8a5564/scripts/bench/README.md#zen-3-comparison)
-describe the earlier images in the original comparison.
+The README adds elapsed time and retired instructions across successful
+checks in each complete pass. For Arena, success means agreement with the
+reference, including rejections. Each row uses the same inputs throughout.
+A single observation has no interval. Repeated observations show the mean
+and a two-sided 95% Student interval for repeat runs of those binaries.
 
-<details>
-<summary>Earlier images and paired measurements</summary>
+Windows counts instructions at context switches with ETW. Each case is
+identified by PID and process lifetime. Lost events, gaps and incomplete
+process coverage invalidate a count. Arena memory is the largest simultaneous
+sum of process working sets sampled at 50 ms intervals. Short peaks can fall
+between samples. Single processes use the Windows working set high-water
+mark. Peak RAM across a repository is the maximum over all completed checks.
 
-<!-- zen3:start -->
-Ryzen 9 5900X · Windows · PGO + fat LTO · Percent change from `1f97d53` in parentheses
+### Coverage
 
-| Workload | Wall time (s) | Instructions (T) | Peak RAM (GiB) | Median RAM (GiB) |
-| --- | ---: | ---: | ---: | ---: |
-| Arena (514, auto) | **25.1** | 1.038 | 5.14 | 2.69 |
-| Arena (514, 8 workers) | **27.3** | 1.007 | 4.67 | 2.89 |
-| Arena (278) | **21.7** (−93%) | 0.944 (−74%) | 8.48 (+228%) | 3.12 (+112%) |
-| Navier–Stokes | **19.4** (−94%) | 0.538 (−76%) | 8.42 (+248%) | 2.55 (+93%) |
-| GRH | **1,665.0** | 23.293 | 49.93 | 14.65 |
-| [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) | **527.9** (−85%) | 0.074 (−49%) | 2.41 (+617%) | 0.42 (+233%) |
+The first release checks cover all 514 Arena exports, all ten formal-math
+exports, Navier–Stokes, both short GRH proofs and 28 of the 456 OpenAI configurations.
+The OpenAI set contains 27 [prebuilt solutions](windows/published.json) and
+`PartitionConsistency`. The published `EffectiveZilberPink` export has
+changed, so the earlier repository total covers different input bytes.
+Longer checks and source exports are still in progress.
 
-Both builds tested 186 of 456 OpenAI exports. For the 179 both accepted, time is the total. Instructions and RAM are per-export means.
+Across four runs, Arena averaged 15.90 ± 0.39 active logical CPUs and
+4.56 ± 0.36 GiB median sampled working set. Navier–Stokes averaged
+6.42 ± 0.10 CPUs and 6.82 ± 0.04 GiB. Its time rose from the earlier
+19.4 ± 0.4 s to 25.3 ± 0.8 s and peak working set rose from 8.42 to
+12.99 GiB. The two short GRH checks together rose from 28.9 ± 2.5 to
+58.9 ± 15.9 s. These are separate release campaigns.
 
-<details>
-<summary>Measured builds, coverage and 95% confidence intervals</summary>
+### Reproducing the measurements
 
-| Workload | Build | Result | Runs | Wall time (s) | Instructions (T) | Peak RAM (GiB) | Median RAM (GiB) |
-| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| Arena (514, auto) | `5d6894e` | 514/514 | 4 | 25.1 ± 0.2 | 1.038 ± 0.001 | 5.14 ± 0.10 | 2.69 ± 0.04 |
-| Arena (514, 8 workers) | `5d6894e` | 514/514 | 4 | 27.3 ± 0.1 | 1.007 ± 0.001 | 4.67 ± 0.15 | 2.89 ± 0.04 |
-| Arena (278) | `1b9a59a` | 278/278 | 4 | 21.7 ± 0.4 | 0.944 ± <0.001 | 8.48 ± 0.16 | 3.12 ± 0.13 |
-| Navier–Stokes | `5d6894e` | accept | 4 | 19.4 ± 0.4 | 0.538 ± 0.007 | 8.42 ± 0.08 | 2.55 ± 0.06 |
-| GRH | `5d6894e` | accept | 1 | 1,665.0 | 23.293 | 49.93 | 14.65 |
-| [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) | `0d6f6db` | 179/186 accepted by both | 1 | 527.9 | 0.074 | 2.41 | 0.42 |
+The [collector](windows/collect.py) expects a staged release on a quiet,
+exclusive Windows host. Each entry in `specs.json` gives the Git `revision`,
+`budget` in GiB, SHA-256 `manifest` of `release-manifest.json` and its
+12-character `key`. Keep the source in `kefir-workers-<key>` beside its
+`.tar.gz` archive. For the 96 GiB image change only `MANAGED_LIVE_BYTES`
+and refresh that source hash in the manifest.
 
-OpenAI source builds cover 185/449 solution modules and 120/512 additional library roots.
+Generate `training.ndjson` and `invalid.ndjson` with
+[the synthetic generator](../pgo/workload.py) and scale 2048.
+Build with `-Cprofile-generate -Cllvm-args=--instrprof-atomic-counter-update-all`.
+Run both inputs with one worker and with all processors, excluding native-marked
+axioms. Flush the instrumented MSVC training driver with
+`__llvm_profile_write_file` before process exit. Merge the four profiles
+using the matching `llvm-profdata` and rebuild the regular checker with
+`-Cprofile-use`. Keep the resulting
+`bin/hostworkers-<key>-rust1.95.0-msvc-znver3-o3-fat-pgo.exe` and its
+same-stem JSON build receipt together. The `builds` entries in the release
+measurements document the receipt fields.
 
-Values are means ± 95% CI. One run has no interval. Percentages compare unrounded means. GRH runs only on the branch with a two-hour limit and 96 GiB. Other checks use 16 GiB.
+Place inputs under `exports/<group>/<case>.ndjson`. Stage the entire
+[Arena publication](evidence/arena-514.json) in `exports/arena`.
+Other groups can be added as exports become available. Verify the names
+and digests against the [OpenAI catalog](windows/jobs.csv),
+[prebuilt proofs](windows/published.json), [formal-math catalog](windows/formal-math.csv),
+[source exports](windows/source-inputs.csv) and [MIT solutions](windows/mit-solutions.csv).
+An OpenAI export outside the pinned set requires a matching JSON source receipt.
 
-[Arena 514](evidence/zen3-arena-514-auto.json) · [Per-export counters](evidence/zen3-arena-514-auto.csv) · [Eight workers](evidence/zen3-arena-514.json) · [Per-export counters](evidence/zen3-arena-514.csv) · [Arena 278, NS and GRH](evidence/zen3.json) · [OpenAI math](evidence/zen3-math.json)
+In an elevated x64 developer prompt, set `RELEASE` to the staged directory.
+The runner checks for at least 104 GiB free for GRH and 40 GiB elsewhere.
+It records a timeout separately and resumes completed measurements by identity.
 
-</details>
-<!-- zen3:end -->
+```bat
+cd scripts\bench
+cl /nologo /O2 /std:c++17 /EHsc /Fe:windows\instructions.exe windows\instructions.cpp advapi32.lib ole32.lib
+py -3 -B -m windows.collect "%RELEASE%"
+py -3 -B zen3.py "%RELEASE%\results"
+```
 
-For the [value graph](evidence/graph-zen.csv), the parent is `17db52a` and the candidate is `2da6d19`.
-These are fresh pairs on Windows with a 16 GiB budget. The run includes
-both shorter GRH proofs. The main GRH benchmark was skipped. Its earlier result stays in
-the [comparison with the original revision](#zen-3-comparison).
-Rows appear as pairs finish. Each pass sums the checks both builds completed.
-
-<!-- paired:start -->
-**OpenAI math** · 137 of 456 configurations tested (27 published, 110 built from source).
-Both builds accepted **136 of 137**, including ERH, abc and Schanuel.
-Total time for those checks was **418.91 → 372.19 s** (one pass).
-
-| Workload | Paired / total | Both passed | Passes | Parent → candidate (s) | Paired change [95% CI] |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Arena | 1/1 | 1 | 4 | 37.87 → 28.42 | −24.96% [−25.81, −24.09] |
-| Navier–Stokes | 1/1 | 1 | 4 | 31.09 → 24.58 | −20.95% [−21.89, −20.00] |
-| openai/math | 137/456 | 136 | 1 | 418.91 → 372.19 | — |
-| anthropics/formal-math | 10/10 | 9 | 4 | 195.84 → 47.11 | −75.94% [−76.58, −75.29] |
-| lsernau/grh-lean | 2/2 | 2 | 2 | 43.04 → 39.85 | −7.41% [−16.53, +2.71] |
-| anthropics/fermats-last-theorem | 1/1 | 0 | 0 | — | — |
-| AndrewVSutherland/alpoge-anon-claude | 56/56 | 6 | 1 | 137.90 → 122.88 | — |
-
-<details><summary>Changed outcomes (51)</summary>
-
-- anthropics/formal-math / formal-lattices-papers2to4 (decline → accept)
-- AndrewVSutherland/alpoge-anon-claude / 01-BombieriLangConjectureProvedB (decline → accept)
-- AndrewVSutherland/alpoge-anon-claude / 01-LangSilvermanConjectureProved (decline → accept)
-- AndrewVSutherland/alpoge-anon-claude / 01-ShafarevichVarietiesProvedA (decline → accept)
-- AndrewVSutherland/alpoge-anon-claude / 01-ShafarevichVarietiesProvedB (decline → accept)
-- AndrewVSutherland/alpoge-anon-claude / 01-SzpiroConjectureSharpProvedF (decline → accept)
-- AndrewVSutherland/alpoge-anon-claude / 01-TorsionConjectureProved (decline → accept)
-- AndrewVSutherland/alpoge-anon-claude / 02-AbcInequalityRelativeProvedB (decline → accept)
-- AndrewVSutherland/alpoge-anon-claude / 02-BogomolovMiyaokaYauProved (decline → accept)
-- AndrewVSutherland/alpoge-anon-claude / 02-EffectiveFaltingsProved (decline → accept)
-- AndrewVSutherland/alpoge-anon-claude / 02-EffectiveShafarevichProved (decline → accept)
-- AndrewVSutherland/alpoge-anon-claude / 02-SharpMordellConjectureProved (decline → accept)
-- AndrewVSutherland/alpoge-anon-claude / 03-EffectiveMordellProved (decline → accept)
-- AndrewVSutherland/alpoge-anon-claude / 03-EffectiveMordellSharpProvedA (decline → accept)
-- AndrewVSutherland/alpoge-anon-claude / 03-EffectiveRidoutProved (decline → accept)
-- AndrewVSutherland/alpoge-anon-claude / 03-ErdosSzemerediProved (decline → accept)
-- AndrewVSutherland/alpoge-anon-claude / 03-FueterPolyaExplicitProved (decline → accept)
-- AndrewVSutherland/alpoge-anon-claude / 03-HeightConjectureProved (decline → accept)
-- AndrewVSutherland/alpoge-anon-claude / 03-SkolemPositivityProved (decline → accept)
-- AndrewVSutherland/alpoge-anon-claude / 03-SkolemProblemProved (decline → accept)
-- AndrewVSutherland/alpoge-anon-claude / 03-UniformMordellCountSharpProvedC (decline → accept)
-- AndrewVSutherland/alpoge-anon-claude / 04-BombieriLangHeightsProvedA (decline → accept)
-- AndrewVSutherland/alpoge-anon-claude / 04-BombieriLangHypersurfaceProved (decline → accept)
-- AndrewVSutherland/alpoge-anon-claude / 04-SerreUniformityQuestionProvedWB (decline → accept)
-- AndrewVSutherland/alpoge-anon-claude / 04-UniformBombieriLangProved (decline → accept)
-- AndrewVSutherland/alpoge-anon-claude / 05-BombieriLangConjectureProvedA (decline → accept)
-- AndrewVSutherland/alpoge-anon-claude / 05-BombieriLangHeightsProvedC (decline → accept)
-- AndrewVSutherland/alpoge-anon-claude / 05-EffectiveFaltingsCosetsProved (decline → accept)
-- AndrewVSutherland/alpoge-anon-claude / 05-FueterPolyaConjectureProvedB (decline → accept)
-- AndrewVSutherland/alpoge-anon-claude / 05-SzpiroConjectureProvedA (decline → accept)
-- AndrewVSutherland/alpoge-anon-claude / 06-EffectiveMordellSharpProvedB (decline → accept)
-- AndrewVSutherland/alpoge-anon-claude / 06-SerreUniformityQuestionProvedWA (decline → accept)
-- AndrewVSutherland/alpoge-anon-claude / 06-VojtaConjectureProved (decline → accept)
-- AndrewVSutherland/alpoge-anon-claude / 07-FueterPolyaConjectureProvedA (decline → accept)
-- AndrewVSutherland/alpoge-anon-claude / 07-PolynomialValuesProvedA (decline → accept)
-- AndrewVSutherland/alpoge-anon-claude / 07-PolynomialValuesProvedB (decline → accept)
-- AndrewVSutherland/alpoge-anon-claude / 07-SerreUniformityQuestionProvedWD (decline → accept)
-- AndrewVSutherland/alpoge-anon-claude / 08-SerreUniformityQuestionProvedWC (decline → accept)
-- AndrewVSutherland/alpoge-anon-claude / 08-UniformMordellCountProved (decline → accept)
-- AndrewVSutherland/alpoge-anon-claude / 08-UniformMordellCountSharpProvedM (decline → accept)
-- AndrewVSutherland/alpoge-anon-claude / 09-BombieriLangHeightsProvedD (decline → accept)
-- AndrewVSutherland/alpoge-anon-claude / 10-SzpiroConjectureProvedB (decline → accept)
-- AndrewVSutherland/alpoge-anon-claude / 10-SzpiroConjectureSharpProvedQ (decline → accept)
-- AndrewVSutherland/alpoge-anon-claude / 11-AbcInequalityRationalsProved (decline → accept)
-- AndrewVSutherland/alpoge-anon-claude / 11-ClassGroupsAndFieldsProved (decline → accept)
-- AndrewVSutherland/alpoge-anon-claude / 11-EffectiveRothProved (decline → accept)
-- AndrewVSutherland/alpoge-anon-claude / 11-EffectiveSubspaceProved (decline → accept)
-- AndrewVSutherland/alpoge-anon-claude / 11-MordellPlaneCurvesProved (decline → accept)
-- AndrewVSutherland/alpoge-anon-claude / 12-FourTermEquationProvedA (decline → accept)
-- AndrewVSutherland/alpoge-anon-claude / 13-AbcInequalityFieldsProved (decline → accept)
-- AndrewVSutherland/alpoge-anon-claude / 13-AbcInequalityRelativeProvedA (decline → accept)
-
-</details>
-<!-- paired:end -->
-
-</details>
+Run `python3 -B scripts/bench/zen3.py` without arguments to verify the
+committed table locally. [Earlier measurements](https://github.com/SaveTheRbtz/kefir/blob/a18cd3299eb444917df8e0ae4d3b2dd48b8a5564/scripts/bench/README.md#zen-3-comparison)
+use different revisions and input sets.
 
 ## Earlier experiments
 

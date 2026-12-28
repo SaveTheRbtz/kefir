@@ -21,7 +21,7 @@ def images():
     for key, original in (("current16", False), ("original16", True)):
         spec = specs[key]
         require(spec["budget"] == 16 and original == (spec["revision"] == FORK), key)
-        exe, receipt = image(spec, original)
+        exe, receipt = image(spec)
         require(receipt["source_archive_sha256"].lower() == spec["archive"], key)
         builds[key] = spec, exe, receipt
     return builds

@@ -1,5 +1,6 @@
-"""Run a full Windows comparison under the benchmark host's exclusive lease."""
+"""Measure staged exports with one release under an exclusive Windows host lease."""
 import argparse
+import csv
 import ctypes as ct
 from collections import Counter
 from datetime import datetime, timezone
@@ -19,12 +20,10 @@ ROOT = HERE.parent
 GIB = 1 << 30
 PERIOD = 0.05
 GRH_TIMEOUT = 2 * 60 * 60
-K32 = ct.WinDLL("kernel32", use_last_error=True)
+K32 = ct.WinDLL("kernel32", use_last_error=True) if os.name == "nt" else None
 NATIVE = {
-    "ns": ("navier-stokes-alpoge-buckmaster", 7856803652,
-           "26f0c44e978c3069112027a76ac5bf2a9a157829a504e5b0dc62804152481877"),
-    "grh": ("grh", 61570595788,
-            "5ea74b912147c5c93cc2b6d70cc727cf908df2f62ac6a20480a3fa02f6be244e"),
+    "ns": "26f0c44e978c3069112027a76ac5bf2a9a157829a504e5b0dc62804152481877",
+    "grh": "5ea74b912147c5c93cc2b6d70cc727cf908df2f62ac6a20480a3fa02f6be244e",
 }
 CODES = {"accept": 0, "reject": 1, "decline": 2}
 
@@ -203,12 +202,12 @@ def count(meter, targets, cases=None):
     return result
 
 
-def verify_training(spec, receipt):
+def verify_training(spec, receipt, root=None):
     # Older comparisons trained every build on one shared pair. When
     # comparing generators, pin the intended inputs independently of the
     # build receipt so reusing an old profile cannot pass as a new trial.
     files = {"training.ndjson": "training_sha256", "invalid.ndjson": "invalid_sha256"}
-    directory = ROOT
+    directory = root or ROOT
     if "training" in spec:
         pins = spec["training"]
         require(isinstance(pins, dict) and pins.keys() == files.keys(), "Incomplete training inputs")
@@ -220,48 +219,53 @@ def verify_training(spec, receipt):
         require(arena.digest(path) == receipt[field].lower(), str(path))
 
 
-def image(spec, original):
+def image(spec, root=None):
+    root = root or ROOT
     key = spec["key"]
-    directory = ROOT / ("kefir-workers-" + key)
+    directory = root / ("kefir-workers-" + key)
     manifest = directory / "release-manifest.json"
-    require(arena.digest(manifest) == spec["manifest"], "Manifest changed")
+    require(arena.digest(manifest) == spec["manifest"] and key == spec["manifest"][:12], "Manifest changed")
     for path, digest in read(manifest)["files"].items():
         require(arena.digest(directory / path) == digest, path)
     name = f"hostworkers-{key}-rust1.95.0-msvc-znver3-o3-fat-pgo"
-    exe = ROOT / "bin" / (name + ".exe")
+    exe = root / "bin" / (name + ".exe")
     info = read(exe.with_suffix(".json"))
     expected = dict(source_manifest_id=key, mode="pgo", lto="fat", cpu="znver3",
                     target="x86_64-pc-windows-msvc", codegen_units=1, opt_level=3,
                     features=[],
                     overflow_checks=True, allocator="Windows system")
     require(all(info[k] == v for k, v in expected.items()), info)
-    verify_training(spec, info)
+    verify_training(spec, info, root)
     for file, field in ((exe, "sha256"),
                         (directory.with_name(directory.name + ".tar.gz"), "source_archive_sha256")):
         require(arena.digest(file) == info[field].lower(), str(file))
     require(len(info["profile_sha256"]) == 64, "Missing training profile")
     profile = (directory / "src/resource/profile.rs").read_text()
     require(f'MANAGED_LIVE_BYTES: u64 = {spec["budget"] * GIB};' in profile, "Budget")
-    info.pop("symbol_dir")
+    info.pop("symbol_dir", None)
     return exe, info
 
 
-def inputs(task):
-    if task == "arena":
-        files = HERE / "cases.json"
-        cases = read(files)
-        require(len(cases) == len({c["name"] for c in cases}) == 278, "Wrong Arena suite")
-        require(Counter(c["outcome"] for c in cases) == {"accept": 162, "reject": 116}, "Verdicts")
-        for c in cases:
-            c["path"] = HERE / "exports" / (c["name"] + ".ndjson")
-        digest = arena.digest(files)
-    else:
-        name, size, digest = NATIVE[task]
-        cases = [dict(name=name, size=size, sha256=digest, path=ROOT / "inputs" / (name + ".ndjson"))]
-    for case in cases:
-        path = case["path"]
-        require(path.stat().st_size == case["size"] and arena.digest(path) == case["sha256"], str(path))
-    return cases, digest
+def inventory():
+    from windows import math_cases
+
+    def records(name):
+        with (HERE / name).open(newline="") as f:
+            return list(csv.DictReader(f))
+
+    pins = {r["case"]: r["sha256"] for r in records("source-inputs.csv")}
+    prepared = read(HERE / "published.json")
+    pins.update({name: r["sha256"] for name, r in prepared.items()})
+    jobs = math_cases.names(HERE / "jobs.csv")
+    result = {"arena": {"arena514": None}, "math": {n: pins.get(n) for n in jobs},
+              "formal": {r["case"]: pins[r["case"]] for r in records("formal-math.csv")}}
+    for name, digest in NATIVE.items():
+        result[name] = {name: digest}
+    for r in records("mit-solutions.csv"):
+        group = {"lsernau/grh-lean": "short-grh", "anthropics/fermats-last-theorem": "fermat",
+                 "AndrewVSutherland/alpoge-anon-claude": "alpoge"}[r["repo"]]
+        result.setdefault(group, {})[r["case"]] = r["sha256"]
+    return result
 
 
 def save_schedule(directory, start, end, cases, targets, counters):
@@ -274,11 +278,12 @@ def save_schedule(directory, start, end, cases, targets, counters):
                                         **{key: counters[key] for key in fields}))
 
 
-def measure(task, cases, exe, original, *, service=None, published=False, timeline=None):
+def measure(task, cases, exe, original=False, *, service=None, timeline=None):
+    published = task == "arena"
     require(task != "grh" or not original, "GRH runs on the branch only")
     options = ["--axiom-policy=allow-all-declared-axioms"]
     if published:
-        require(task == "arena" and not original, "Arena 514 requires the current checker")
+        require(not original, "Arena 514 requires the current checker")
         options.append("--reject-malformed-literals")
     watcher = Monitor(GRH_TIMEOUT, service) if task == "grh" else Monitor()
     collector = HERE / ("timeline.exe" if timeline else "instructions.exe")
@@ -312,12 +317,12 @@ def measure(task, cases, exe, original, *, service=None, published=False, timeli
         if watcher.error:
             raise watcher.error
         targets, reports, peaks = zip(*jobs)
-        counters = count(meter, targets, cases if task == "arena" else None)
+        counters = count(meter, targets, cases if published else None)
     if len(watcher.usage) == len(cases):
         usage = {case["name"]: watcher.usage[case["name"]] for case in cases}
         counters.update(cpu_s=fsum(v["cpu_s"] for v in usage.values()),
                         read_bytes=sum(v["read_bytes"] for v in usage.values()))
-        if task == "arena":
+        if published:
             counters["case_usage"] = usage
     profiles = {r["resource_profile"] for r in reports}
     require(len(profiles) == 1, "Multiple resource profiles")
@@ -328,24 +333,15 @@ def measure(task, cases, exe, original, *, service=None, published=False, timeli
         require(profile in arena.LOCAL_PROFILES_514, profile)
         counters["native_reports"] = {c["name"]: r for c, r in zip(cases, reports, strict=True)}
         counters["case_exits"] = watcher.exits
-    else:
-        require(profile == arena.STANDARD_PROFILES[17 if original else 25], profile)
-    different = []
-    for case, report in zip(cases, reports):
-        if published:
+        for case, report in zip(cases, reports, strict=True):
             arena.compare_report(case["name"], report, case["reference"],
                                  published=True, allow_accounting_changes=True)
-        elif task == "arena":
-            for key in ("specification", "build", "resource_profile"):
-                report.pop(key)
-            for key in ("work_charged", "peak_live_capacity_bytes"):
-                report["accounting"].pop(key)
-            if report != case["report"]:
-                different.append(case["name"])
+    else:
+        require(profile == arena.STANDARD_PROFILES[17 if original else 25], profile)
     stamps, rss = zip(*watcher.samples)
     gaps = [b-a for a,b in zip([start, *stamps], [*stamps, end])]
     # A maximum across distinct per-process peaks is not the batch peak.
-    peak = max(rss) if task == "arena" else peaks[0]
+    peak = max(rss) if published else peaks[0]
     require(peak >= max(rss), "Inconsistent Windows high-water mark")
     if timeline:
         save_schedule(timeline, start_tick, end_tick, cases, targets, counters)
@@ -353,111 +349,90 @@ def measure(task, cases, exe, original, *, service=None, published=False, timeli
                 median=statistics.median(rss),
                 samples=len(rss), period=PERIOD, max_gap=max(gaps), jobs=workers, file_scheduling="shared",
                 options=options, resource_profile=profile, outcomes=Counter(r["outcome"] for r in reports),
-                report=reports[0] if task != "arena" else None, mismatches=different, **counters)
+                report=None if published else reports[0], **counters)
 
 
-def published_arena(spec, publication, timeline=None):
-    """Collect the current branch without attempting 3.2 on the historical fork."""
-    require(spec["budget"] == 16, "Expected a 16 GiB checker")
-    cases, refs = arena.workload(publication, arena_514=True)
-    corpus = publication["meta"]["git_revision"]
-    revision, oracle = arena.PUBLICATIONS_514[corpus]
-    exports = HERE / "exports"
-    arena.verify_inputs(cases, exports)
-    for case in cases:
-        case["path"] = exports / (case["name"] + ".ndjson")
-        case["reference"] = refs[case["name"]]
-    exe, info = image(spec, False)
-    names = refs.keys()
-    for block in range(1 if timeline else 4):
-        path = timeline / "run.json" if timeline else HERE / f"arena514-{spec['key']}-shared-{block}.json"
-        meta = dict(task="arena514", block=block, budget=16, revision=spec["revision"],
-                    binary=info["sha256"], source=spec["manifest"], corpus=corpus,
-                    reference=revision, oracle_sha256=oracle, proof_threads=None)
-        fresh = timeline is not None or not path.exists()
-        if fresh:
-            require(room() >= 40 * GIB, "Insufficient memory for Arena")
-            print(now(), "start Arena", block, flush=True)
-            row = measure("arena", cases, exe, False, published=True, timeline=timeline)
-        else:
-            row = read(path)
-            require(meta.items() <= row.items(), "Conflicting Arena 514 receipt")
-            for name in names:
-                require(row["case_exits"][name] == refs[name]["exit_code"], name)
-                arena.compare_report(name, row["native_reports"][name], refs[name],
-                                     published=True, allow_accounting_changes=True)
-        require(row["file_scheduling"] == "shared" and row["jobs"] == min(arena.available_cpus(), len(cases)),
-                "Conflicting Arena schedule")
-        require(row["matched"] == len(cases) and row["case_usage"].keys() == names
-                and row["case_instructions"].keys() == names and row["resource_profile"] in arena.LOCAL_PROFILES_514
-                and row["trace_lost"] == row["buffers_lost"] == row["gaps"] == 0
-                and sum(row["case_instructions"].values()) == row["instructions"],
-                "Incomplete Arena counters")
-        if fresh:
-            save(path, dict(row, **meta, diagnostic=timeline is not None))
+def prepare(exports, group, name, pin):
+    if group == "arena":
+        cases, refs = arena.workload(read(arena.PINNED_RESULTS), arena_514=True)
+        arena.verify_inputs(cases, exports)
+        for case in cases:
+            case.update(path=exports / (case["name"] + ".ndjson"), reference=refs[case["name"]])
+        return cases, dict(input=arena.digest(arena.PINNED_RESULTS), corpus=arena.ARENA_514,
+                           reference=arena.KEFIR_514, oracle_sha256=arena.ORACLE_514)
+    path = exports / (name + ".ndjson")
+    digest = arena.digest(path)
+    meta = dict(input=digest)
+    if pin is None:
+        from windows import math_cases
+        source = read(path.with_suffix(".json"))
+        require(group == "math" and source["name"] == name and source["sha256"] == digest, name)
+        math_cases.verify_export(source["export"])
+        meta["export"] = source["export"]
+    else:
+        require(digest == pin, path)
+    return [dict(name=name, path=path, size=path.stat().st_size, sha256=digest)], meta
 
 
-def main(publication=None, timeline=None):
+def record(output, group, name, cases, meta, spec, exe, info, timeline=None):
+    budget = 96 if group == "grh" else 16
+    require(spec["budget"] == budget, name)
+    blocks = 4 if not timeline and group in ("arena", "ns", "formal", "short-grh") else 1
+    for block in range(blocks):
+        path = timeline / "run.json" if timeline else output / f"{name}-{block}.json"
+        stamp = dict(task=name, group=group, block=block, budget=budget, revision=spec["revision"],
+                     binary=info["sha256"], source=spec["manifest"], proof_threads=None,
+                     logical_cpus=os.cpu_count(), bytes=sum(c["size"] for c in cases), **meta)
+        if path.exists():
+            previous = read(path)
+            require(stamp.items() <= previous.items(), f"Conflicting receipt for {name}")
+            if previous.get("status") != "timeout":
+                require(previous["jobs"] == min(arena.available_cpus(), len(cases)), "Conflicting schedule")
+            continue
+        require(room() >= (104 if budget == 96 else 40) * GIB, "Insufficient free memory")
+        print(now(), "start", name, block, flush=True)
+        service = [] if group == "grh" else None
+        row = measure(group, cases, exe, service=service, timeline=timeline)
+        if row.get("status") != "timeout":
+            require(row["jobs"] == min(arena.available_cpus(), len(cases)), "Unexpected scheduler width")
+            if row["instructions"] is None:
+                save(path.with_suffix(".gap"), dict(row, **stamp))
+                raise RuntimeError(f"Missing counters for {name}")
+        save(path, dict(row, **stamp))
+        if service:
+            save(path.with_suffix(".service"), service)
+
+
+def campaign(root, timeline=None):
     require(ct.sizeof(ct.c_void_p) == 8, "Use 64-bit Python")
-    for k in os.environ:
-        require(not k.startswith(("KEFIR_", "LLVM_PROFILE_")), "Unexpected checker environment " + k)
-    specs = read(HERE / "revs.json")
-    if publication is not None:
-        return published_arena(specs["current16"], read(publication), timeline)
-    for task in ("ns", "arena", "grh"):
-        budget = 96 if task == "grh" else 16
-        names = ("current96",) if task == "grh" else ("current16", "original16")
-        images = {name: image(specs[name], name.startswith("original")) for name in names}
-        print(now(), "checking inputs", task, flush=True)
-        cases, digest = inputs(task)
-        stopped = set()
-        for i, reverse in enumerate([False, True, True, False]):
-            for name in names[::-1] if reverse else names:
-                if name in stopped:
-                    continue
-                spec = specs[name]
-                path = HERE / f"{task}-{spec['key']}-shared-{i}.json"
-                if path.exists():
-                    prev = read(path)
-                    require(prev["input"] == digest and prev["source"] == spec["manifest"]
-                            and prev["binary"] == images[name][1]["sha256"], "Conflicting result")
-                    if prev.get("status") == "timeout":
-                        stopped.add(name)
-                    continue
-                exe, info = images[name]
-                while room() < (104 if task == "grh" else 40) * GIB:
-                    print(now(), "waiting for memory", task, room(), flush=True)
-                    time.sleep(15)
-                print(now(), "start", task, name, i, flush=True)
-                service = [] if task == "grh" else None
-                result = measure(task, cases, exe, name.startswith("original"), service=service)
-                result.update(source=spec["manifest"], binary=info["sha256"], input=digest,
-                              budget=budget, task=task, block=i, revision=spec["revision"])
-                timed_out = result.get("status") == "timeout"
-                if timed_out:
-                    stopped.add(name)
-                    result["cancelled"] = 3 - i
-                save(path, result)
-                if service:
-                    # Keep partial observations out of the scored receipt and
-                    # snapshot.py's input glob. The sampler has already joined.
-                    folder = HERE / "service"
-                    folder.mkdir(exist_ok=True)
-                    save(folder / path.name, service)
-                if timed_out:
-                    print(now(), path.name, "timeout", result["limit_s"], flush=True)
-                    continue
-                print(now(), path.name, result["seconds"], result["instructions"], result["outcomes"],
-                      result["mismatches"][:3], flush=True)
+    require(arena.available_cpus() == os.cpu_count(), "Expected all processors")
+    require(not any(k.startswith(("KEFIR_", "LLVM_PROFILE_")) for k in os.environ), "Unexpected profile settings")
+    specs = read(root / "specs.json")
+    require(len(specs) == 2 and {s["budget"] for s in specs} == {16, 96}
+            and len({s["revision"] for s in specs}) == 1, "Expected one revision at both budgets")
+    images = {s["budget"]: (s, *image(s, root)) for s in specs}
+    output = root / "results"
+    if not timeline:
+        output.mkdir(exist_ok=True)
+        for budget, (_, _, info) in images.items():
+            path = output / f"build{budget}.json"
+            require(not path.exists() or read(path) == info, "Mixed builds")
+            save(path, info)
+    for group, tasks in inventory().items():
+        if timeline and group != "arena":
+            continue
+        exports = root / "exports" / group
+        for name, pin in tasks.items():
+            if group != "arena" and not (exports / (name + ".ndjson")).exists():
+                print("No staged input for", name)
+                continue
+            cases, meta = prepare(exports, group, name, pin)
+            record(output, group, name, cases, meta, *images[96 if group == "grh" else 16], timeline)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--arena-514", type=Path, metavar="REFERENCE",
-                        help="measure the 514 exports with current16 only")
-    parser.add_argument("--timeline", type=Path, metavar="DIRECTORY",
-                        help="record one separate Arena scheduling diagnostic with timeline.exe")
+    parser.add_argument("root", type=Path, help="release directory with specs.json, binaries and exports")
+    parser.add_argument("--timeline", type=Path, help="record only an Arena diagnostic in this new directory")
     args = parser.parse_args()
-    if args.timeline and not args.arena_514:
-        parser.error("--timeline requires --arena-514")
-    main(args.arena_514, args.timeline)
+    campaign(args.root.resolve(), args.timeline)

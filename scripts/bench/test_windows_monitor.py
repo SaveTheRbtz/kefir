@@ -1,61 +1,58 @@
 """Exercise the Windows process counter layout and sampling cadence on any host."""
 import ctypes as ct
-from importlib.util import module_from_spec, spec_from_file_location
-import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+from windows import collect
+
 
 class ProcessTrace(unittest.TestCase):
     def setUp(self):
-        spec = spec_from_file_location("collect", Path(__file__).parent / "windows/collect.py")
-        self.collect = module_from_spec(spec)
-        with patch.object(ct, "WinDLL", create=True):
-            spec.loader.exec_module(self.collect)
+        self.collect = collect
+        self.enterContext(patch.object(collect, "K32", Mock()))
 
-    def test_published_arena_uses_one_release_and_checks_the_reference_before_launch(self):
-        runner = self.collect
-        data = runner.read(runner.arena.PINNED_RESULTS)
-        spec = dict(budget=16, revision="branch", key="key", manifest="source")
-        _, refs = runner.arena.workload(data, arena_514=True)
-        profile = runner.arena.STANDARD_PROFILES[21]
-        row = dict(jobs=min(runner.arena.available_cpus(), 514), file_scheduling="shared",
-                   matched=514, case_usage=dict.fromkeys(refs, {}), case_instructions=dict.fromkeys(refs, 1),
-                   instructions=514, resource_profile=profile, trace_lost=0, buffers_lost=0, gaps=0,
-                   native_reports={n: dict(json.loads(r["stdout"]), resource_profile=profile)
-                                   for n, r in refs.items()},
-                   case_exits={n: r["exit_code"] for n, r in refs.items()})
-        with (TemporaryDirectory() as directory, patch.object(runner, "HERE", Path(directory)),
-              patch.object(runner.arena, "verify_inputs") as verify, patch("builtins.print"),
-              patch.object(runner, "room", return_value=64 << 30),
-              patch.object(runner, "image", return_value=("current", {"sha256": "x"})),
-              patch.object(runner, "measure", return_value=row) as run):
-            runner.save(runner.HERE / "arena514-key-auto-0.json", {"file_scheduling": "archived"})
-            runner.published_arena(spec, data)
-            runner.published_arena(spec, data)
+    def test_arena_is_verified_and_diagnostic_output_is_separate(self):
+        spec = dict(budget=16, revision="branch", manifest="source")
+        with (TemporaryDirectory() as directory, patch("builtins.print"),
+              patch.object(collect.arena, "verify_inputs") as verify,
+              patch.object(collect, "room", return_value=64 << 30),
+              patch.object(collect, "measure", return_value=dict(
+                  jobs=min(collect.arena.available_cpus(), 514), instructions=2)) as run):
+            folder = Path(directory)
+            cases, meta = collect.prepare(folder, "arena", "arena514", None)
+            verify.assert_called_once_with(cases, folder)
+            self.assertEqual(len(cases), 514)
+            self.assertTrue(all("reference" in case for case in cases))
+            args = folder, "arena", "arena514", cases, meta, spec, "current", {"sha256": "x"}
+            collect.record(*args)
+            collect.record(*args)
             self.assertEqual(run.call_count, 4)
-            self.assertEqual(verify.call_count, 2)
-            for call in run.call_args_list:
-                self.assertEqual(call.args[2:], ("current", False))
-                self.assertTrue(call.kwargs["published"])
-                self.assertEqual(len(call.args[1]), 514)
-            diagnostic = runner.HERE / "diagnostic"
+            diagnostic = folder / "diagnostic"
             diagnostic.mkdir()
-            runner.published_arena(spec, data, timeline=diagnostic)
+            collect.record(*args, timeline=diagnostic)
             self.assertEqual(run.call_count, 5)
             self.assertEqual(run.call_args.kwargs["timeline"], diagnostic)
-            self.assertTrue(runner.read(diagnostic / "run.json")["diagnostic"])
-            self.assertFalse(runner.read(runner.HERE / "arena514-key-shared-0.json")["diagnostic"])
-            runner.save(runner.HERE / "arena514-key-shared-0.json",
-                        dict(runner.read(runner.HERE / "arena514-key-shared-0.json"), jobs=[2, 22]))
-            with self.assertRaisesRegex(RuntimeError, "Conflicting Arena schedule"):
-                runner.published_arena(spec, data)
-            data["tests"][0]["sha256"] = "stale"
-            with self.assertRaisesRegex(ValueError, "pinned"):
-                runner.published_arena(spec, data)
+            self.assertTrue((diagnostic / "run.json").is_file())
+            self.assertEqual(len(list(folder.glob("arena514-*.json"))), 4)
+            spec["manifest"] = "different"
+            with self.assertRaisesRegex(RuntimeError, "Conflicting receipt"):
+                collect.record(*args)
+
+    def test_single_export_requires_exact_bytes(self):
+        with TemporaryDirectory() as directory:
+            directory = Path(directory)
+            path = directory / "ns.ndjson"
+            path.write_bytes(b"first")
+            pin = collect.arena.digest(path)
+            cases, meta = collect.prepare(directory, "ns", "ns", pin)
+            self.assertEqual(meta["input"], pin)
+            self.assertEqual(cases[0]["size"], 5)
+            path.write_bytes(b"second")
+            with self.assertRaises(RuntimeError):
+                collect.prepare(directory, "ns", "ns", pin)
 
     def test_schedule_preserves_exact_lifetimes_across_reused_process_ids(self):
         runner = self.collect
@@ -126,33 +123,25 @@ class ProcessTrace(unittest.TestCase):
             with self.assertRaises(FileNotFoundError):
                 runner.verify_training(spec, changed)
 
-    def test_only_grh_skips_the_fork(self):
-        runner = self.collect
+    def test_grh_only_uses_96_gib_and_keeps_a_timeout_on_resume(self):
         with self.assertRaisesRegex(RuntimeError, "GRH"):
-            runner.measure("grh", [], None, True)
-        builds = {name: dict(key=name, manifest=name, revision=name)
-                  for name in ("original16", "current16", "current96")}
-
-        def measure(task, cases, exe, original, *, service):
-            self.assertEqual(original, exe == "original16")
-            if task == "grh":
-                return dict(status="timeout", limit_s=7200)
-            return dict(seconds=1, instructions=1, outcomes={}, mismatches=[])
-
-        with (TemporaryDirectory() as directory, patch.object(runner, "HERE", Path(directory)),
-              patch.dict(runner.os.environ, {}, clear=True), patch("builtins.print"),
-              patch.object(runner, "room", return_value=128 << 30),
-              patch.object(runner, "image", side_effect=lambda spec, _: (spec["key"], {"sha256": "x"})),
-              patch.object(runner, "inputs", return_value=([], "hash")),
-              patch.object(runner, "measure", side_effect=measure) as run):
-            runner.save(runner.HERE / "revs.json", builds)
-            runner.main()
-            runner.main()  # Resuming must also respect the timeout.
-            pair = ["current16", "original16"]
-            order = pair + pair[::-1] + pair[::-1] + pair
-            self.assertEqual([(c.args[0], c.args[2]) for c in run.call_args_list],
-                             [(task, name) for task in ("ns", "arena") for name in order]
-                             + [("grh", "current96")])
+            collect.measure("grh", [], None, True)
+        with (TemporaryDirectory() as folder, patch("builtins.print"),
+              patch.object(collect, "room", return_value=104 << 30) as free,
+              patch.object(collect, "measure", return_value=dict(status="timeout", limit_s=7200)) as run):
+            spec = dict(budget=16, manifest="source", revision="branch")
+            args = Path(folder), "grh", "grh", [dict(size=12)], dict(input="x"), spec, "exe", {"sha256": "y"}
+            with self.assertRaisesRegex(RuntimeError, "grh"):
+                collect.record(*args)
+            spec["budget"] = 96
+            free.return_value -= 1
+            with self.assertRaisesRegex(RuntimeError, "Insufficient"):
+                collect.record(*args)
+            free.return_value += 1
+            collect.record(*args)
+            collect.record(*args)
+            run.assert_called_once()
+            self.assertEqual(collect.read(Path(folder) / "grh-0.json")["limit_s"], 7200)
 
     def test_cumulative_cpu_and_reads(self):
         def times(handle, *fields):

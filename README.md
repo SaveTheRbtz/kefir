@@ -12,18 +12,15 @@ inductive types and their recursors from the declarations.
 <!-- zen3:start -->
 ## Zen 3 benchmarks
 
-Ryzen 9 5900X · Windows · PGO + fat LTO · `5d6894e`
+Ryzen 9 5900X · Windows · PGO + fat LTO · `a2c696d`
 
 | Workload | Completed / tested | Check time (s) | Instructions (billions) | Peak RAM (GiB) |
 | --- | ---: | ---: | ---: | ---: |
-| Arena | 514/514 | **25.1 ± 0.2** | 1,037.8 ± 0.5 | 5.14 |
-| GRH | 1/1 | **1,665.0** | 23,292.8 | 49.93 |
-| [Fermat’s Last Theorem](https://github.com/anthropics/fermats-last-theorem) | 1/1 | **797.2** | 11,927.0 | 13.88 |
-| [Alpoge](https://github.com/AndrewVSutherland/alpoge-anon-claude) | 56/56 | **487.7** | 13,620.7 | 8.07 |
-| [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) (`2da6d19`) | 136/137 | **372.2** | 8,962.2 | 8.09 |
-| [anthropics/formal-math](https://github.com/anthropics/formal-math/tree/6bb031d7ecd6f25331359cd20e5d4333f389da9b) (`1b9a59a`) | 10/10 | **64.0 ± 0.2** | 1,306.5 ± 0.5 | 5.89 |
-| Navier–Stokes | 1/1 | **19.4 ± 0.4** | 537.7 ± 7.0 | 8.42 |
-| Other Lean projects | 2/2 | **28.9 ± 2.5** | 1,018.2 ± 101.7 | 7.53 |
+| Arena | 514/514 | **19.4 ± 0.6** | 1,073.4 ± 17.7 | 8.85 |
+| [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) | 28/28 | **102.0** | 3,194.7 | 6.73 |
+| [anthropics/formal-math](https://github.com/anthropics/formal-math/tree/6bb031d7ecd6f25331359cd20e5d4333f389da9b) | 10/10 | **42.8** | 1,216.3 | 10.24 |
+| Navier–Stokes | 1/1 | **25.3 ± 0.8** | 597.4 ± 14.4 | 12.99 |
+| [Other Lean projects](https://github.com/lsernau/grh-lean) | 2/2 | **58.9 ± 15.9** | 1,160.7 ± 92.4 | 13.52 |
 
 Time and instructions sum completed checks. ± gives the 95% confidence interval.
 [Revisions, coverage and counters](scripts/bench/README.md#zen-3-comparison)
