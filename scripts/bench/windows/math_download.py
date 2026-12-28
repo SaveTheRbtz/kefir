@@ -31,7 +31,7 @@ def download(name, spec, directory):
 
 @contextmanager
 def fetch(name, spec, directory, lean):
-    """Keep only the compressed input after the pair, even on an exception."""
+    """Release the expanded export after checking, even on an exception."""
     if shutil.disk_usage(directory).free < 32 << 30:
         raise OSError("Keep 32 GiB free on drive D before extraction")
     archive = download(name, spec, directory)

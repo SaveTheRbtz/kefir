@@ -20,7 +20,7 @@ LABELS = {
     "ns": "Navier–Stokes",
     "grh": "GRH",
     "formal": "[anthropics/formal-math](https://github.com/anthropics/formal-math/tree/6bb031d7ecd6f25331359cd20e5d4333f389da9b)",
-    "math": f"[openai/math](https://github.com/openai/math/tree/{math_cases.REVISION}/lean)",
+    "math": "[openai/math](https://github.com/openai/math/tree/main/lean)",
     "fermat": "[Fermat’s Last Theorem](https://github.com/anthropics/fermats-last-theorem)",
     "alpoge": "[Alpoge](https://github.com/AndrewVSutherland/alpoge-anon-claude)",
     "short-grh": "[Other Lean projects](https://github.com/lsernau/grh-lean)",
@@ -176,11 +176,14 @@ def render(data):
         seconds = [r[0] for r in runs]
         insn = [r[1] / 1e9 if r[1] else None for r in runs]
         peak = f"{max(r[2] for r in runs)/GIB:.2f}" if runs else "—"
-        timeout = any("status" in row for blocks in tasks.values() for row in blocks.values())
-        duration = "timeout" if timeout else estimate(seconds)
+        if not passed and len(tasks) == 1:
+            task, = tasks.values()
+            row = next(iter(task.values()))
+            reason = row.get("status") or row["report"]["outcome"]
+            coverage += f" ({reason})"
         order = 0 if group == "arena" else 2 if group == "short-grh" else 1
         rows.append((order, -fsum(seconds) / max(1, len(seconds)),
-                     f"| {LABELS[group]} | {coverage} | **{duration}** | {estimate(insn)} | {peak} |"))
+                     f"| {LABELS[group]} | {coverage} | **{estimate(seconds)}** | {estimate(insn)} | {peak} |"))
     footer = ["", "Time and instructions sum completed checks. ± gives the 95% confidence interval.",
               "[Revisions, coverage and counters](scripts/bench/README.md#zen-3-comparison)"]
     return "\n".join(header + [row for _, _, row in sorted(rows)] + footer)

@@ -17,9 +17,12 @@ Ryzen 9 5900X · Windows · PGO + fat LTO · `a2c696d`
 | Workload | Completed / tested | Check time (s) | Instructions (billions) | Peak RAM (GiB) |
 | --- | ---: | ---: | ---: | ---: |
 | Arena | 514/514 | **19.4 ± 0.6** | 1,073.4 ± 17.7 | 8.85 |
-| [openai/math](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean) | 28/28 | **102.0** | 3,194.7 | 6.73 |
-| [anthropics/formal-math](https://github.com/anthropics/formal-math/tree/6bb031d7ecd6f25331359cd20e5d4333f389da9b) | 10/10 | **42.8** | 1,216.3 | 10.24 |
+| [Alpoge](https://github.com/AndrewVSutherland/alpoge-anon-claude) | 55/56 | **481.6** | 13,546.1 | 13.77 |
+| [openai/math](https://github.com/openai/math/tree/main/lean) | 29/29 | **103.4** | 3,240.1 | 6.73 |
+| [anthropics/formal-math](https://github.com/anthropics/formal-math/tree/6bb031d7ecd6f25331359cd20e5d4333f389da9b) | 10/10 | **42.2 ± 0.8** | 1,210.4 ± 6.4 | 10.24 |
 | Navier–Stokes | 1/1 | **25.3 ± 0.8** | 597.4 ± 14.4 | 12.99 |
+| GRH | 0/1 (decline) | **—** | — | — |
+| [Fermat’s Last Theorem](https://github.com/anthropics/fermats-last-theorem) | 0/1 (decline) | **—** | — | — |
 | [Other Lean projects](https://github.com/lsernau/grh-lean) | 2/2 | **58.9 ± 15.9** | 1,160.7 ± 92.4 | 13.52 |
 
 Time and instructions sum completed checks. ± gives the 95% confidence interval.
@@ -108,9 +111,8 @@ answers mean, and how it computes.
 
 ## Build and run
 
-Input is lean4export NDJSON, version 3.1.0 or 3.2.0. Requires Rust 1.95.0 or newer. Under
-rustup, `rust-toolchain.toml` selects 1.95.0, the version kefir is tested and measured
-with; the JSON report's build identity records the compiler actually used. Then:
+Use Rust 1.95.0 or newer. The repository pins 1.95.0 for rustup users.
+Build the checker and point `IN` at a lean4export NDJSON file.
 
 ```sh
 cargo build --release --locked
@@ -157,11 +159,8 @@ writes the checker to `target/pgo/kefir` (under `CARGO_TARGET_DIR` when set).
 to the standard feature set. To select a training axiom policy, pass the CLI's
 `--axiom-policy=...` as the first argument.
 
-Generated PGO builds use fat LTO during training and final compilation.
-Set `CARGO_PROFILE_RELEASE_LTO` to choose another Cargo setting for both
-stages. Across two paired full Arena runs on the i5-10210U, fat LTO retired
-1.494% fewer instructions (95% CI 1.487–1.501% fewer). Wall time changed
-by −0.93% (95% CI −2.65% to +0.81%).
+Synthetic PGO builds default to fat LTO during training and final compilation.
+`CARGO_PROFILE_RELEASE_LTO` applies to both stages.
 
 The CLI reads the file named by `IN` and writes its JSON report to stdout.
 It does not elaborate Lean source or run tactics. The same checker is available
@@ -196,10 +195,10 @@ does not identify the policy.
 
 ### WebAssembly
 
-kefir also builds for `wasm32-wasip1` and runs under Node.js's WASI on one thread.
-It checks with the same code and charges the same resource budgets as the native
-build, so its reports differ only in the build identity. It needs the target's
-standard library and Node.js 24 (tested with 24.16):
+kefir runs on one thread under Node.js's WASI. It uses the same resource
+limits as the native checker, but charges can differ because it checks
+declarations in source order. To run it, install Node.js and the Rust
+standard library for `wasm32-wasip1`.
 
 ```sh
 rustup target add wasm32-wasip1
@@ -220,8 +219,7 @@ how to aggregate these counters over an export corpus.
 
 ## Resource limits
 
-Resource budgets are part of checking and are fixed in this release. Exhausting a budget
-declines; it never accepts or rejects.
+The checker declines when it exhausts a resource budget.
 
 - **Stack:** each native checking thread reserves a 2 GiB stack. This is address
   space, used only as deep recursion needs it. The evaluator tracks its own stack use and

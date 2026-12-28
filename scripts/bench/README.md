@@ -296,12 +296,17 @@ mark. Peak RAM across a repository is the maximum over all completed checks.
 
 ### Coverage
 
-The first release checks cover all 514 Arena exports, all ten formal-math
-exports, Navier–Stokes, both short GRH proofs and 28 of the 456 OpenAI configurations.
-The OpenAI set contains 27 [prebuilt solutions](windows/published.json) and
-`PartitionConsistency`. The published `EffectiveZilberPink` export has
-changed, so the earlier repository total covers different input bytes.
-Longer checks and source exports are still in progress.
+The README counts the exports actually tested. Each of the 514 Arena cases,
+ten formal-math exports, Navier–Stokes and two short GRH proofs has four
+observations. The larger repository sweeps have one observation per input.
+
+The OpenAI set covers 29 of [456 configurations](windows/jobs.csv), including
+27 [prebuilt solutions](windows/published.json), `PartitionConsistency`
+and a fresh export of `LogBrunnMinkowski`.
+The catalog targets [`0a7d702`](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean).
+The [published EffectiveZilberPink export](https://math.mit.edu/~drew/zilber-pink/)
+now comes from `d8a83e9`. Both coverage and input bytes differ from the earlier
+137-case sweep.
 
 Across four runs, Arena averaged 15.90 ± 0.39 active logical CPUs and
 4.56 ± 0.36 GiB median sampled working set. Navier–Stokes averaged
@@ -309,6 +314,37 @@ Across four runs, Arena averaged 15.90 ± 0.39 active logical CPUs and
 19.4 ± 0.4 s to 25.3 ± 0.8 s and peak working set rose from 8.42 to
 12.99 GiB. The two short GRH checks together rose from 28.9 ± 2.5 to
 58.9 ± 15.9 s. These are separate release campaigns.
+
+### Resource declines
+
+GRH, Fermat and Alpoge's `02-SharpMordellConjectureProved` completed on
+[the previous release](https://github.com/SaveTheRbtz/kefir/blob/a18cd3299eb444917df8e0ae4d3b2dd48b8a5564/README.md#zen-3-benchmarks).
+All three returned `resource.concurrent` on `a2c696d` after reading their inputs.
+Their working sets peaked at 78.38, 14.65 and 13.81 GiB respectively. The
+[accounting rules](#accounting) distinguish these measurements from managed
+capacity. Alpoge's total covers the 55 successful checks. A repository with
+no completed checks has no timing or instruction total.
+
+Separate Windows runs with cache counters and allocation logging found
+the following refusals while reconstructing proof lanes. The job index
+is zero-based. Each observation is from one diagnostic run.
+
+| Input | Lanes retained | Job index | Requested bytes | Available bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Fermat | 0/24 | 739,057 | 2,652,897,280 | 1,580,180,712 |
+| SharpMordell | 23/24 | 197,004 | 5,337,251,840 | 3,630,156,141 |
+
+Both requests match consecutive doublings of the
+[source evaluation cache](../../src/check/environment/kernel/table.rs).
+Intel diagnostics using 24 logical lanes confirmed the allocation site
+for both inputs. The request includes space for replacing existing entries.
+
+The [GRH process samples](evidence/zen3-grh.csv) show 10.58 active CPUs
+on average until the read counter reached the input length, 1.55 afterward
+and 1.00 over the final 28 minutes. The CSV aggregates one-second observations
+in minute intervals from the end, splitting at the read boundary. Time starts
+at the first sample. These observations establish a long serial tail.
+They cannot identify which proof or allocation caused it.
 
 ### Reproducing the measurements
 

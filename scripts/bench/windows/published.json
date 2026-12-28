@@ -130,6 +130,7 @@
     "sha256": "7348eb4f140f19bc0bb851c42f5110a79d123c7215ba7d428b50a462bb5f5de0"
   },
   "EffectiveZilberPink": {
+    "revision": "d8a83e95f2784780115951f4e26343f0de305676",
     "url": "https://math.mit.edu/~drew/zilber-pink/exports/EffectiveZilberPink.solution.ndjson.zst",
     "compressed_bytes": 596927118,
     "sha256": "18efc65b3565c1260761fedb5255c4e976b33db2b7a799b87a6402af27d1eb81"

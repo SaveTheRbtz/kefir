@@ -50,6 +50,11 @@ class Publish(unittest.TestCase):
         self.assertEqual(zen3.totals({"a": {0: dict(accepted(40), outcomes={"decline": 1})}}), (0, []))
         self.assertEqual(zen3.estimate([3.5]), "3.5")
         self.assertEqual(zen3.estimate([900, None]), "—")
+        for row in self.data["runs"]:
+            if row["group"] == "ns":
+                row["outcomes"] = {"decline": 1}
+                row["report"].update(outcome="decline", code="resource.concurrent")
+        self.assertIn("| Navier–Stokes | 0/1 (decline) | **—** | — | — |", zen3.render(self.data))
 
     def test_changed_inputs_or_outcomes_do_not_count_as_repeats(self):
         for key in ("input", "report_sha256"):
