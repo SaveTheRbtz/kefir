@@ -9,16 +9,6 @@ declarations exported by [lean4export](https://github.com/leanprover/lean4export
 (formats 3.1.0 and 3.2.0). It checks every type and proof and re-derives
 inductive types and their recursors from the declarations.
 
-On a Ryzen 9 5900X running Windows, kefir matched all 514 expected
-**Arena** verdicts in **17.03 ± 0.40 s** and checked **Navier–Stokes**
-in **15.35 ± 0.56 s**.
-The [latest Zen 3 measurements](scripts/bench/README.md#native-graph-storage)
-show means and 95% confidence intervals over three runs per workload
-with mimalloc, PGO and fat LTO.
-
-<details>
-<summary>Earlier Zen 3 results across all repositories, including instructions and peak RAM</summary>
-
 <!-- zen3:start -->
 ## Zen 3 benchmarks
 
@@ -39,11 +29,8 @@ Time and instructions sum completed checks. ± gives the 95% confidence interval
 [Revisions, coverage and counters](scripts/bench/README.md#zen-3-comparison)
 <!-- zen3:end -->
 
-SharpMordell, the one Alpoge proof that declined in this run,
-[passed both follow-up checks](scripts/bench/README.md#follow-up-on-table-growth).
-Fermat still exceeded the 16 GiB budget.
-
-</details>
+See the [newer Arena and Navier–Stokes measurements](scripts/bench/README.md#native-graph-storage)
+for the switch to mimalloc and simpler graph storage.
 
 On [Intel Linux](scripts/bench/README.md#intel-linux), `a2c696d` matched all 514
 [Arena results](https://github.com/leanprover/lean-kernel-arena/actions/runs/52196526819).
