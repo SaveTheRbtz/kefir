@@ -78,8 +78,14 @@ thread_local! {
     static READER: RefCell<Option<Arc<ThreadPool>>> = const { RefCell::new(None) };
 }
 
-pub(crate) fn enabled() -> bool {
-    READER.with_borrow(Option::is_some)
+/// An external reader executes one branch itself. Pooled readers already
+/// occupy one of the team's threads.
+pub(crate) fn reader_width() -> usize {
+    READER.with_borrow(|team| {
+        team.as_ref().map_or(1, |pool| {
+            pool.current_num_threads() + usize::from(!WORKER.get())
+        })
+    })
 }
 
 // An evaluator running in our pool can offer the second premise to a

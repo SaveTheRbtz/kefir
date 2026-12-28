@@ -956,6 +956,17 @@ pub(super) fn name_line(input: &[u8]) -> Option<(usize, DenseName<'_>)> {
     ))
 }
 
+/// The empty universe list needs no side storage or level resolution.
+pub(super) fn monomorphic_line(input: &[u8]) -> Option<(usize, u32, u32)> {
+    let mut c = Cursor::new(input);
+    c.literal(br#"{"const":{"name":"#)?;
+    let name = c.natural_with_value()?.1;
+    c.literal(br#","us":[]},"ie":"#)?;
+    let id = c.natural_with_value()?.1;
+    c.literal(b"}\n")?;
+    Some((input.len() - c.remaining.len(), id, name))
+}
+
 #[inline(always)]
 fn constant<'a, R>(input: &'a [u8], found: impl FnOnce(Plan<'a>) -> R) -> Option<R> {
     let mut c = Cursor::new(input);

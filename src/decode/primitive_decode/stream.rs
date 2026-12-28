@@ -37,6 +37,7 @@ pub(crate) struct Stream<'r, 'd, R: Read, E> {
     framer: Framer<'r, R>,
     decoder: &'d mut Decoder,
     body_scratch: Scratch,
+    parser_width: usize,
     parallel: Option<Window>,
     decoded_records: u64,
     ended: bool,
@@ -73,6 +74,7 @@ impl<'r, 'd, R: Read, E: Copy> Stream<'r, 'd, R, E> {
             framer: Framer::new(reader, b)?,
             decoder,
             body_scratch: Scratch::default(),
+            parser_width: 1,
             parallel: None,
             decoded_records: 0,
             ended: false,
@@ -129,6 +131,9 @@ impl<'r, 'd, R: Read, E: Copy> Stream<'r, 'd, R, E> {
     fn consume_dense_syntax(&mut self, b: &mut Budget) -> Result<(), Failure<E>> {
         loop {
             let window = self.framer.window();
+            if self.parser_width > 1 && self.parallel.is_none() && Window::eligible(window) {
+                self.parallel = Some(Window::new(self.parser_width));
+            }
             let prepared = match &mut self.parallel {
                 None => Ok(None),
                 Some(cache) => cache.publish(
@@ -251,11 +256,8 @@ impl<'r, 'd, R: Read, E: Copy> Stream<'r, 'd, R, E> {
             if self.decoded_records == 0 {
                 let profile = super::typed::header(line, b).map_err(Failure::Header)?;
                 self.decoder.levels.set_profile(profile);
-                if !cfg!(feature = "introspection")
-                    && crate::run::parallelism::enabled()
-                    && !self.decoder.expressions.is_renumbered()
-                {
-                    self.parallel = Some(Window::new());
+                if !cfg!(feature = "introspection") && !self.decoder.expressions.is_renumbered() {
+                    self.parser_width = crate::run::parallelism::reader_width();
                 }
                 self.decoded_records = 1;
                 b.decoded_records(1);
@@ -440,14 +442,14 @@ mod run_tests {
         limit: Limit,
         runs: bool,
     ) -> (Progress, Snapshot, usize, Option<Failure<()>>) {
-        decode_with_window(input, limit, runs, false)
+        decode_with_window(input, limit, runs, 1)
     }
 
     fn decode_with_window(
         input: &str,
         limit: Limit,
         runs: bool,
-        prepare: bool,
+        width: usize,
     ) -> (Progress, Snapshot, usize, Option<Failure<()>>) {
         let mut reader = input.as_bytes();
         let mut b = Budget::new();
@@ -464,9 +466,7 @@ mod run_tests {
         }
         // Exercise the same ordered merge even in builds where diagnostic
         // observation keeps production on its single-record path.
-        if prepare {
-            s.parallel = Some(Window::new());
-        }
+        s.parser_width = width;
         let used = b.snapshot();
         match limit {
             Limit::None => (),
@@ -505,12 +505,12 @@ mod run_tests {
     fn prepared_windows_match_scalar_across_chunks_and_error_boundaries() {
         let data = generate(2200);
         for limit in [Limit::None, Limit::Work, Limit::Storage, Limit::Scratch] {
-            assert_eq!(
-                decode_with_window(&data, limit, true, true),
-                decode(&data, limit, false)
-            );
+            let expected = decode(&data, limit, false);
+            for width in [2, 3, 7, 32] {
+                assert_eq!(decode_with_window(&data, limit, true, width), expected);
+            }
         }
-        // Both halves may contain later well-formed records. They cannot
+        // Other partitions may contain later well-formed records. They cannot
         // hide an earlier malformed line or supply its forward reference.
         let mut input = generate(1100);
         let mut tail = String::new();
@@ -521,6 +521,11 @@ mod run_tests {
             r#"{"forallE":{"binderInfo":"default","body":0,"name":0,"type":0},"ie":1101}"#,
             r#"{"ie":1101,"lam":{"binderInfo":"default","body":1100,"name":0,"type":1}}"#,
             r#"{"ie":1101,"lam":{"binderInfo":"default","body":1100,"name":1,"type":1}}"#,
+            r#"{"const":{"name":0,"us":[]},"ie":1101}"#,
+            r#"{"const":{"name":1,"us":[]},"ie":1101}"#,
+            r#"{"const":{"name":0,"us":[0]},"ie":1101}"#,
+            r#"{"const":{"name":00,"us":[]},"ie":1101}"#,
+            r#"{"const":{"name":0,"us":[]},"ie":1099}"#,
             r#"{"app":{"arg":1102,"fn":0},"ie":1101}"#,
             r#"{"app":{"arg":0,"fn":0},"ie":1099}"#,
             r#"{"app":{"arg":0,"fn":00},"ie":1101}"#,
@@ -530,12 +535,33 @@ mod run_tests {
             writeln!(input, "{line}").unwrap();
             input.push_str(&tail);
             assert_eq!(
-                decode_with_window(&input, Limit::None, true, true),
+                decode_with_window(&input, Limit::None, true, 7),
                 decode(&input, Limit::None, false),
                 "{line}"
             );
             input.truncate(len);
         }
+    }
+
+    #[test]
+    fn consecutive_prepared_windows_merge_in_order() {
+        let mut data = PREFIX.to_owned();
+        for id in 1..=4000 {
+            match id % 5 {
+                0 => writeln!(data, r#"{{"const":{{"name":0,"us":[]}},"ie":{id}}}"#),
+                1 => writeln!(data, r#"{{"const":{{"name":0,"us":[0]}},"ie":{id}}}"#),
+                _ => writeln!(data, r#"{{"app":{{"arg":{},"fn":0}},"ie":{id}}}"#, id - 1),
+            }
+            .unwrap();
+        }
+        let scalar = decode(&data, Limit::None, false);
+        assert_eq!(scalar.2, 4001);
+        assert_eq!(scalar.3, None);
+        crate::run::parallelism::scope(3, |_| {
+            for width in [3, 8, 23] {
+                assert_eq!(decode_with_window(&data, Limit::None, true, width), scalar);
+            }
+        });
     }
 
     #[test]
