@@ -125,8 +125,8 @@ file checks in one process share a worker pool. `--proof-threads=N` limits
 execution, including `1` for a single thread.
 
 Each check shares one memory budget. Released space is immediately reusable.
-If graphs compete for the last bytes, Kefir can drop a private graph and
-rebuild its proof sequence once from the input already in memory.
+Under pressure Kefir can drop a private graph. To rebuild it, the checker
+repeats only the jobs since that worker last had an empty graph.
 [How memory limits and work charges are calculated](scripts/bench/README.md#accounting)
 
 For library callers, `Run::check_file` rewinds regular files. `Run::check`

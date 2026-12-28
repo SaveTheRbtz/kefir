@@ -336,10 +336,10 @@ is zero-based. Each observation is from one diagnostic run.
 | Fermat | 0/24 | 739,057 | 2,652,897,280 | 1,580,180,712 |
 | SharpMordell | 23/24 | 197,004 | 5,337,251,840 | 3,630,156,141 |
 
-Both requests match consecutive doublings of the
-[source evaluation cache](../../src/check/environment/kernel/table.rs).
+Both requests matched consecutive doublings of the
+[source evaluation cache at that revision](https://github.com/SaveTheRbtz/kefir/blob/a2c696d/src/check/environment/kernel/table.rs).
 Intel diagnostics using 24 logical lanes confirmed the allocation site
-for both inputs. The request includes space for replacing existing entries.
+for both inputs. Each request included space for replacing existing entries.
 
 The [GRH process samples](evidence/zen3-grh.csv) show 10.58 active CPUs
 on average until the read counter reached the input length, 1.55 afterward
@@ -347,6 +347,45 @@ and 1.00 over the final 28 minutes. The CSV aggregates one-second observations
 in minute intervals from the end, splitting at the read boundary. Time starts
 at the first sample. These observations establish a long serial tail.
 They cannot identify which proof or allocation caused it.
+
+### Follow-up on table growth
+
+The [exact cache](../../src/check/environment/kernel/table.rs) now grows
+two columns in place on Linux and 64-bit Windows. Each additional bucket
+needs four directory bytes plus room for ¾ of a 20-byte entry. The two
+growth steps above therefore need 1,216 and 2,432 MiB of additional
+capacity, down from 2,530 and 5,090 MiB. Splitting the directory still
+visits every bucket.
+
+On Zen 3, two PGO + fat LTO checks of SharpMordell at `41cfceb` accepted all
+253,363 declarations with identical accounting and a 2.19 GiB managed
+peak. The decisive change was [cancelling a certified Nat successor
+against an addition](../../src/check/environment/kernel/dag/compare.rs).
+Limiting the cache alone still let the graph exceed 200 million rows.
+
+The same binary still declined Fermat under 16 GiB. Separate diagnostics
+on the same input isolated the remaining pressure.
+Job 739,057 grew the directory to 134,217,728 buckets, then ran out of
+room for another 512 MiB of application operands. A 1,024-partition
+`hashbrown` table and an extendible Swiss table also declined, even with
+requests of just 2,228,240 and 17,424 bytes respectively. Restricting
+cache admission to costly evaluations and growing operands in 16 MiB
+increments still left 88 million rows and 258 million operands at job
+715,052 before an equality cache ran out of space. Each is a single
+observation. Changing the table alone did not make this proof fit.
+
+In one Fermat run all 24 lanes lost their graphs. Twelve had checkpoints
+covering 260,235 jobs. Only the first lane resumed before the decline.
+It skipped 14,696 of its 20,159 completed jobs and repeated 5,463.
+These checks are separate from the [release table](../../README.md#zen-3-benchmarks).
+
+Forcing eviction on all eight Intel lanes after checking Std and CSLib
+preserved the verdict, assumptions, work and managed peak on both inputs.
+CSLib kept 208,431 of 426,087 jobs across six lanes. Std had no checkpoint
+past the start. Across all 514 Arena exports the checkpoint build used
+903.56 ± 0.07 billion user instructions (two runs), compared with
+903.53 ± 0.14 billion before checkpointing (three runs). These are
+95% Student intervals for repeated runs of each optimized binary.
 
 ### Reproducing the measurements
 
