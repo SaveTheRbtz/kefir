@@ -384,10 +384,7 @@ impl Decoder {
             });
         }
         self.failure = Some(Failure {
-            observed: crate::decode::record_references::CheckedShape {
-                shape: Default::default(),
-                missing_reference: false,
-            },
+            observed: Default::default(),
             cause: Cause::Resource(ResourceError::Invariant),
         });
         let name_end = self.names.len();

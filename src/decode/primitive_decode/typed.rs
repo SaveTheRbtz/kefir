@@ -1255,7 +1255,7 @@ impl Decoder {
         macro_rules! r {
             ($v:expr,$t:ident) => {
                 $v.resolved(Table::$t).map_err(|cause| Failure {
-                    observed: empty(),
+                    observed: Findings::default(),
                     cause,
                 })?
             };
@@ -1296,7 +1296,7 @@ impl Decoder {
                 p.kind = Some(Kind::Constant);
                 p.refs[0] = Some(r!(v.f_name, Name));
                 let universes = resolved_levels(self, &v.f_us, b).map_err(|cause| Failure {
-                    observed: empty(),
+                    observed: Findings::default(),
                     cause,
                 })?;
                 b.grow_vec(&mut s.universes, universes.len())
@@ -1351,7 +1351,7 @@ impl Decoder {
         }
         p.id = Some(id.bytes());
         p.id_number = id_number;
-        self.publish(p, empty(), &s.universes, b)
+        self.publish(p, Findings::default(), &s.universes, b)
     }
 }
 
@@ -1683,7 +1683,7 @@ impl Decoder {
     ) -> Result<Parsed, Failure> {
         if input.is_empty() || input.len() > crate::resource::RECORD_BYTES || !framed(input) {
             return Err(Failure {
-                observed: empty(),
+                observed: Findings::default(),
                 cause: Cause::Framing,
             });
         }
@@ -1703,7 +1703,7 @@ impl Decoder {
             self.malformed_literal = matches!(
                 self.levels.profile(),
                 crate::check::rules::RuleProfile::LeanExport320
-            ) && !error.observed.shape.duplicate
+            ) && !error.observed.duplicate
                 && literal_error::confirmed(input, error.cause);
         }
         let released = b.release(reservation).map_err(resource);
@@ -1945,16 +1945,14 @@ pub(super) fn header(
             let cause = match f.cause {
                 Cause::Framing => h::Cause::Framing,
                 Cause::Resource(e) => h::Cause::Resource(e),
-                Cause::Unsupported(_)
-                    if f.observed.shape.extension || f.observed.shape.unknown_record =>
-                {
+                Cause::Unsupported(_) if f.observed.extension || f.observed.unknown_record => {
                     h::Cause::UnsupportedField
                 }
                 Cause::Unsupported(_) => h::Cause::UnsupportedFormat,
                 _ => h::Cause::Metadata,
             };
             Err(h::Failure {
-                observed: f.observed.shape,
+                observed: f.observed,
                 cause,
             })
         }

@@ -417,9 +417,7 @@ impl Environment<'_> {
         budget: &mut Budget,
     ) -> Result<Option<crate::check::natural::Operation>, UseError> {
         use crate::check::natural::Operation;
-        self.check_visibility(site.before, site.formation)?;
-        let division = self.certified_division_slot(site.before, site.formation)?;
-        let modulus = self.certified_modulus_slot(site.before, site.formation)?;
+        let [division, modulus] = self.certified_arithmetic_slots(site.before, site.formation)?;
         if self.predicates.0[6..10] == [0; 4]
             && division.is_none()
             && modulus.is_none()

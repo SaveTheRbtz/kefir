@@ -165,10 +165,10 @@ impl<E> Failure<E> {
                 if repeated_metadata {
                     facts.input.insert(InputFinding::Metadata);
                 }
-                if failure.observed.shape.duplicate {
+                if failure.observed.duplicate {
                     facts.input.insert(InputFinding::DuplicateKey);
                 }
-                if failure.observed.shape.field {
+                if failure.observed.field {
                     facts.input.insert(InputFinding::Field);
                 }
                 if failure.observed.missing_reference {
@@ -181,8 +181,8 @@ impl<E> Failure<E> {
                     Cause::InvalidRecord => {
                         // Decoder construction guarantees one of the three
                         // underlying validation facts for this aggregate cause.
-                        if !failure.observed.shape.duplicate
-                            && !failure.observed.shape.field
+                        if !failure.observed.duplicate
+                            && !failure.observed.field
                             && !failure.observed.missing_reference
                         {
                             facts.stop = Some(StopReason::resource(ResourceError::Invariant));

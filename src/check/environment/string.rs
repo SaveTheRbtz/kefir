@@ -5,11 +5,9 @@ use super::*;
 use crate::syntax::expressions::Expressions;
 use crate::syntax::levels::Levels;
 use crate::syntax::names::Component;
-mod division_mask;
 mod group;
 mod interface;
 mod manifest;
-mod modulus_mask;
 pub(super) mod renovation;
 
 static MANIFEST: Manifest = Manifest {
@@ -28,23 +26,38 @@ static BYTE_MANIFEST: Manifest = Manifest {
     ..MANIFEST
 };
 
+/// One independently certified Nat operation in the String manifest.
+#[derive(Clone, Copy, Default, Eq, PartialEq)]
+struct ArithmeticRoot {
+    slot: u32,
+    frontier: u32,
+}
+
+type Mask = [u32; manifest::MASK_WORDS];
+
+fn complete(present: &[Mask], pins: &[Mask]) -> bool {
+    present.iter().zip(pins).any(|(got, need)| {
+        got.iter()
+            .zip(need)
+            .all(|(&word, &bits)| word & bits == bits)
+    })
+}
+
 /// One immutable Environment retains two separate authorities over the same
 /// original role slots: checked public typing signatures, and exact pinned
 /// closures for stronger interpretation. Partial masks/slots authorize neither.
 /// Each completed frontier covers its own full witness and committed visibility.
 #[derive(Clone, Copy, Default, Eq, PartialEq)]
 pub(super) struct Certificate {
-    masks: [[u32; manifest::MASK_WORDS]; PIN_COUNT],
+    masks: [Mask; PIN_COUNT],
     slots: [u32; 7],
     byte_slots: [u32; 7],
     byte_frontier: u32,
     frontier: u32,
     interface_mask: u32,
     interface_frontier: u32,
-    division_slot: u32,
-    division_frontier: u32,
-    modulus_slot: u32,
-    modulus_frontier: u32,
+    division: ArithmeticRoot,
+    modulus: ArithmeticRoot,
 }
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(size_of::<Certificate>() == 296);
@@ -115,24 +128,21 @@ impl Certificate {
             }
             return Ok(());
         }
-        if referent == division_mask::ROOT {
-            if self.division_slot != 0 && self.division_slot != slot {
-                return Err(ResourceError::Invariant);
+        // Zero-based referent indices, like ROOTS above.
+        let target = match referent {
+            110 => &mut self.division.slot,
+            262 => &mut self.modulus.slot,
+            _ => {
+                let Some(index) = ROOTS.iter().position(|&id| id == referent) else {
+                    return Ok(());
+                };
+                &mut self.slots[index]
             }
-            self.division_slot = slot;
+        };
+        if *target != 0 && *target != slot {
+            return Err(ResourceError::Invariant);
         }
-        if referent == modulus_mask::ROOT {
-            if self.modulus_slot != 0 && self.modulus_slot != slot {
-                return Err(ResourceError::Invariant);
-            }
-            self.modulus_slot = slot;
-        }
-        if let Some(index) = ROOTS.iter().position(|&root| root == referent) {
-            if self.slots[index] != 0 && self.slots[index] != slot {
-                return Err(ResourceError::Invariant);
-            }
-            self.slots[index] = slot;
-        }
+        *target = slot;
         Ok(())
     }
     fn finish(&mut self, after: u32) -> Result<(), ResourceError> {
@@ -148,55 +158,20 @@ impl Certificate {
         {
             self.byte_frontier = after;
         }
-        // A complete pin-specific Nat.div closure precedes String.ofList in
-        // both pinned exports. It has its own publication frontier; partial
-        // masks from either pin and a pending root alone grant no authority.
-        if self.division_frontier == 0
-            && self
-                .masks
-                .iter()
-                .zip(division_mask::CLOSURES)
-                .any(|(present, required)| {
-                    present
-                        .iter()
-                        .zip(required)
-                        .all(|(&present, required)| present & required == required)
-                })
-        {
-            if self.division_slot == 0 || self.division_slot > after {
-                return Err(ResourceError::Invariant);
+        // Each operation needs its own entire closure in a single pin.
+        for (root, pins) in [
+            (&mut self.division, &manifest::DIV_CLOSURE_MASKS),
+            (&mut self.modulus, &manifest::MOD_CLOSURE_MASKS),
+        ] {
+            if root.frontier == 0 && complete(&self.masks, pins) {
+                if root.slot == 0 || root.slot > after {
+                    return Err(ResourceError::Invariant);
+                }
+                root.frontier = after;
             }
-            self.division_frontier = after;
         }
-        if self.modulus_frontier == 0
-            && self
-                .masks
-                .iter()
-                .zip(modulus_mask::CLOSURES)
-                .any(|(present, required)| {
-                    present
-                        .iter()
-                        .zip(required)
-                        .all(|(&present, required)| present & required == required)
-                })
-        {
-            if self.modulus_slot == 0 || self.modulus_slot > after {
-                return Err(ResourceError::Invariant);
-            }
-            self.modulus_frontier = after;
-        }
-        if self
-            .masks
-            .iter()
-            // Only the two String/Char pins certify the String interpretation.
-            .zip(manifest::PIN_CLOSURE_MASKS[..2].iter().copied())
-            .any(|(present, required)| {
-                present
-                    .iter()
-                    .zip(required)
-                    .all(|(&present, required)| present & required == required)
-            })
-        {
+        // Only the first two pins certify the String interpretation.
+        if complete(&self.masks, &manifest::PIN_CLOSURE_MASKS[..2]) {
             if self.slots.iter().any(|&slot| slot == 0 || slot > after) {
                 return Err(ResourceError::Invariant);
             }
@@ -251,54 +226,26 @@ impl Environment<'_> {
         Ok(Some(result))
     }
 
-    /// Exact original root, published only after one complete pin-specific
-    /// Nat.mod closure. A partial or mixed pin cannot authorize interpretation.
-    pub(super) fn certified_modulus_slot(
+    /// Return Nat.div and Nat.mod only at their own committed frontiers.
+    pub(super) fn certified_arithmetic_slots(
         &self,
         before: usize,
         formation: Option<Formation>,
-    ) -> Result<Option<u32>, ResourceError> {
+    ) -> Result<[Option<u32>; 2], ResourceError> {
         self.check_visibility(before, formation)?;
-        if formation.is_some()
-            || self.string.modulus_frontier == 0
-            || before < self.string.modulus_frontier as usize
-        {
-            return Ok(None);
-        }
-        let slot = self.string.modulus_slot;
-        if self.string.modulus_frontier > self.committed
-            || slot == 0
-            || slot > self.string.modulus_frontier
-            || slot as usize > before
-        {
-            return Err(ResourceError::Invariant);
-        }
-        Ok(Some(slot))
-    }
-
-    /// The caller checks ordinary constant use. This only exposes the original
-    /// committed slot after one complete exact pin closure has been published.
-    pub(super) fn certified_division_slot(
-        &self,
-        before: usize,
-        formation: Option<Formation>,
-    ) -> Result<Option<u32>, ResourceError> {
-        self.check_visibility(before, formation)?;
-        if formation.is_some()
-            || self.string.division_frontier == 0
-            || before < self.string.division_frontier as usize
-        {
-            return Ok(None);
-        }
-        let slot = self.string.division_slot;
-        if self.string.division_frontier > self.committed
-            || slot == 0
-            || slot > self.string.division_frontier
-            || slot as usize > before
-        {
-            return Err(ResourceError::Invariant);
-        }
-        Ok(Some(slot))
+        let visible = |ArithmeticRoot { slot, frontier }| {
+            if formation.is_some() || frontier == 0 || before < frontier as usize {
+                return Ok(None);
+            }
+            if frontier > self.committed || slot == 0 || slot > frontier {
+                return Err(ResourceError::Invariant);
+            }
+            Ok(Some(slot))
+        };
+        Ok([
+            visible(self.string.division)?,
+            visible(self.string.modulus)?,
+        ])
     }
 }
 
@@ -565,4 +512,29 @@ impl Environment<'_> {
         }
         Ok(Some(names))
     }
+}
+
+#[test]
+fn arithmetic_closures_need_one_pin_and_keep_separate_frontiers() {
+    let mut cert = Certificate::default();
+    cert.insert(0, 110, 1).unwrap();
+    cert.insert(0, 262, 2).unwrap();
+    let mut div = manifest::DIV_CLOSURE_MASKS[0];
+    let bit = 1 << div[0].trailing_zeros();
+    div[0] &= !bit;
+    cert.masks[0] = div;
+    cert.masks[1][0] = bit;
+    cert.finish(3).unwrap();
+    assert_eq!(cert.division.frontier, 0);
+    cert.masks[0][0] |= bit;
+    cert.finish(4).unwrap();
+    assert_eq!(cert.division.frontier, 4);
+    assert_eq!(cert.modulus.frontier, 0);
+    for (word, mask) in cert.masks[0].iter_mut().zip(manifest::MOD_CLOSURE_MASKS[0]) {
+        *word |= mask;
+    }
+    cert.finish(5).unwrap();
+    assert_eq!(cert.division.frontier, 4);
+    assert_eq!(cert.modulus.frontier, 5);
+    assert!(cert.insert(0, 110, 3).is_err());
 }

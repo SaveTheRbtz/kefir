@@ -8,7 +8,7 @@ use serde::de::SeqAccess;
 use std::collections::HashSet;
 
 struct State<'a> {
-    observed: CheckedShape,
+    observed: Findings,
     decoder: Option<&'a Decoder>,
     interrupted: Option<Cause>,
     metadata: bool,
@@ -21,7 +21,7 @@ pub(super) fn failure(
     b: &mut Budget,
 ) -> Failure {
     let mut state = State {
-        observed: empty(),
+        observed: Findings::default(),
         decoder: decoder.as_deref(),
         interrupted: None,
         metadata: false,
@@ -32,17 +32,17 @@ pub(super) fn failure(
         Err(c) => c,
         Ok(()) if state.metadata && state.decoder.is_some() => Cause::Metadata,
         Ok(())
-            if state.observed.shape.field
-                || state.observed.shape.duplicate
+            if state.observed.field
+                || state.observed.duplicate
                 || state.observed.missing_reference =>
         {
             Cause::InvalidRecord
         }
         Ok(()) if state.duplicate_id => Cause::DuplicateId,
-        Ok(()) if state.observed.shape.unknown_record => {
+        Ok(()) if state.observed.unknown_record => {
             Cause::Unsupported(Unsupported::Record(DeclarationKind::Unknown))
         }
-        Ok(()) if state.observed.shape.extension => Cause::Unsupported(Unsupported::Field),
+        Ok(()) if state.observed.extension => Cause::Unsupported(Unsupported::Field),
         Ok(()) => initial,
     };
     let observed = state.observed;
@@ -58,14 +58,14 @@ pub(super) fn failure(
 /// needs this gate before a payload may be preserved. Publishes nothing.
 pub(super) fn validate_payload(input: &[u8], depth: usize, b: &mut Budget) -> Result<(), Cause> {
     let mut state = State {
-        observed: empty(),
+        observed: Findings::default(),
         decoder: None,
         interrupted: None,
         metadata: false,
         duplicate_id: false,
     };
     walk(input, Some(Shape::JsonObject), depth, &mut state, b)?;
-    if state.observed.shape.duplicate || state.observed.shape.field {
+    if state.observed.duplicate || state.observed.field {
         return Err(Cause::InvalidRecord);
     }
     match input.first().copied() {
@@ -110,7 +110,7 @@ fn walk(
                 (false, Some(Shape::Objects(o))) => (None, Some(Shape::Object(o)), false),
                 (false, None) => (None, None, false),
                 _ => {
-                    s.observed.shape.field = true;
+                    s.observed.field = true;
                     (None, None, false)
                 }
             };
@@ -182,7 +182,7 @@ fn walk(
                 _ => false,
             };
             if !valid {
-                s.observed.shape.field = true;
+                s.observed.field = true;
             }
             if valid
                 && let Some(Shape::Reference(table)) = shape
@@ -233,7 +233,7 @@ impl<'de> Visitor<'de> for Container<'_, '_> {
                 serde::de::Error::custom("work budget")
             })?;
             if !keys.insert(key.clone()) {
-                self.state.observed.shape.duplicate = true;
+                self.state.observed.duplicate = true;
             }
             let shape = if let Some(schema) = self.schema {
                 if schema == Object::Root && key == "meta" {
@@ -252,9 +252,9 @@ impl<'de> Visitor<'de> for Container<'_, '_> {
                     Some(shape)
                 } else {
                     if schema.prohibited(key.as_bytes()) {
-                        self.state.observed.shape.field = true;
+                        self.state.observed.field = true;
                     } else {
-                        self.state.observed.shape.extension = true;
+                        self.state.observed.extension = true;
                         root_extension = true;
                     }
                     None
@@ -284,12 +284,12 @@ impl<'de> Visitor<'de> for Container<'_, '_> {
         }
         if let Some(schema) = self.schema {
             if let Some(required) = schema.required() {
-                self.state.observed.shape.field |= seen != required;
+                self.state.observed.field |= seen != required;
             } else {
                 let (valid, unknown) =
                     crate::decode::record_validation::root_fields(seen, root_extension);
-                self.state.observed.shape.field |= !valid;
-                self.state.observed.shape.unknown_record |= unknown;
+                self.state.observed.field |= !valid;
+                self.state.observed.unknown_record |= unknown;
                 if valid
                     && !unknown
                     && let Some(d) = self.state.decoder
@@ -332,7 +332,7 @@ impl<'de> Visitor<'de> for Container<'_, '_> {
             }
         }
         if self.pair && count != 2 {
-            self.state.observed.shape.field = true;
+            self.state.observed.field = true;
         }
         Ok(())
     }

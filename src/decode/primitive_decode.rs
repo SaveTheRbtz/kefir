@@ -4,8 +4,7 @@
 //! Other shapes receive grammar/schema/prior-reference checks before this slice
 //! declines them; no semantic checking is implied.
 use crate::decode::identifiers::{IdIndex, IndexError};
-use crate::decode::record_references::{CheckedShape, Resolved};
-use crate::decode::record_validation::Findings;
+use crate::decode::record_validation::{Findings, Resolved};
 use crate::resource::{Budget, ResourceError};
 use crate::syntax::expressions::{BinderInfo, ExprId, ExprKind, ExpressionError, Expressions};
 use crate::syntax::levels::{LevelId, LevelKind, Levels, NameId};
@@ -60,18 +59,12 @@ impl DeclarationKind {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Failure {
     /// Observed input errors must not be lost when cause is a later decline.
-    pub observed: CheckedShape,
+    pub observed: Findings,
     pub cause: Cause,
-}
-fn empty() -> CheckedShape {
-    CheckedShape {
-        shape: Findings::default(),
-        missing_reference: false,
-    }
 }
 fn resource(error: ResourceError) -> Failure {
     Failure {
-        observed: empty(),
+        observed: Findings::default(),
         cause: Cause::Resource(error),
     }
 }
@@ -310,18 +303,18 @@ impl Decoder {
     fn publish(
         &mut self,
         pending: Pending<'_>,
-        observed: CheckedShape,
+        observed: Findings,
         universes: &[LevelId],
         b: &mut Budget,
     ) -> Result<(), Failure> {
         let fail = |cause| Failure { observed, cause };
-        if observed.shape.duplicate || observed.shape.field || observed.missing_reference {
+        if observed.duplicate || observed.field || observed.missing_reference {
             return Err(fail(Cause::InvalidRecord));
         }
         let kind = pending.kind.ok_or_else(|| {
-            fail(Cause::Unsupported(if observed.shape.unknown_record {
+            fail(Cause::Unsupported(if observed.unknown_record {
                 Unsupported::Record(DeclarationKind::Unknown)
-            } else if observed.shape.extension {
+            } else if observed.extension {
                 Unsupported::Field
             } else {
                 Unsupported::Record(pending.unsupported_kind)
@@ -346,7 +339,7 @@ impl Decoder {
             Some(number) => index.insert_canonical_u32(id, number, slot, b),
             None => index.insert(id, slot, b),
         };
-        if observed.shape.extension || observed.shape.unknown_record {
+        if observed.extension || observed.unknown_record {
             return Err(fail(Cause::Unsupported(Unsupported::Field)));
         }
         // Complete, duplicate-free schema validation guarantees these captured

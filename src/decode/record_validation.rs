@@ -1,11 +1,20 @@
 //! Structural observations; never semantic authority.
-use crate::decode::record_schema::Object;
+use crate::decode::record_schema::{Object, Table};
+
+/// A slot in the decoder's already admitted prefix.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Resolved {
+    pub table: Table,
+    pub slot: u32,
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Findings {
     pub duplicate: bool,
     pub field: bool,
     pub extension: bool,
     pub unknown_record: bool,
+    pub missing_reference: bool,
 }
 // The root vocabulary is fixed by record_schema, not by input order. Classify
 // its known tag using its spelling, avoiding coupling table IDs to enum ordinals.
