@@ -77,6 +77,7 @@ struct Mailbox {
     // A queued task has no ownership. Only a running check takes this box.
     worker: Option<Box<Worker>>,
     failed: bool,
+    retiring: bool,
     latest: Option<Arc<View>>,
     assigned: Column<'static, u32>,
 }
@@ -106,14 +107,25 @@ impl crate::resource::Reclaim for Slot {
         if inbox.failed {
             return Err(ResourceError::Invariant);
         }
+        if inbox.retiring {
+            return Ok(false);
+        }
         let Some(w) = &mut inbox.worker else {
             return Ok(false);
         };
         if w.retention.has_published_graph() {
             let mut cache = std::mem::take(&mut w.retention);
             let mut storage = w.b.take_storage();
+            // The reader must see an in-flight release as busy until its
+            // bytes are back. The worker can already take another job.
+            inbox.retiring = true;
             drop(inbox);
-            cache.retire(&mut storage)?;
+            let result = cache.retire(&mut storage);
+            lock!(self, reclaim)
+                .ok_or(ResourceError::Invariant)?
+                .retiring = false;
+            caller.parked();
+            result?;
             caller.merge(storage).ok_or(ResourceError::Invariant)?;
             cache_event!(Graph, evict());
         }
@@ -234,9 +246,8 @@ impl Pipeline {
     const SLOT_BYTES: u64 =
         (size_of::<Slot>() + size_of::<Worker>() + 2 * size_of::<usize>() + 2 * Self::VIEW_BYTES)
             as u64;
-    const LANE_BYTES: usize = size_of::<Lane>()
-        + size_of::<std::sync::Weak<dyn crate::resource::Reclaim>>()
-        + 2 * size_of::<Arc<View>>();
+    const LANE_BYTES: usize =
+        size_of::<Lane>() + size_of::<crate::resource::Owner>() + 2 * size_of::<Arc<View>>();
 
     fn assign(&mut self, parent: NameId, cost: u64, total: u64, b: &mut Budget) -> Option<usize> {
         let lanes = self.lanes.len();
@@ -323,7 +334,7 @@ impl Pipeline {
                 lane.assigned.truncate(old);
                 return None;
             }
-            let slot = b.watch(|budget| Slot::new(lanes, budget, id)).ok()?;
+            let slot = b.watch(id, |budget| Slot::new(lanes, budget, id)).ok()?;
             #[cfg(all(
                 feature = "cache-stats",
                 target_os = "linux",
@@ -478,10 +489,7 @@ impl Pipeline {
         // A lane's reservation now covers at most one pending job index.
         let pending = if b.deferred() { lanes } else { 0 };
         let scratch = (pending * size_of::<u32>()) as u64;
-        b.release(bytes - scratch).ok()?;
-        if pending > 0 {
-            b.retire_lanes()?;
-        }
+        b.retire_lanes(bytes - scratch)?;
         let resolve = || jobs.resolve(self.published, failure, env, decoder, b, pending);
         // A retry may leave the reader for a pool thread, including when
         // checking a pipe. Flush that thread's counters before returning.

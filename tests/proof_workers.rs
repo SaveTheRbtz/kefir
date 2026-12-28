@@ -299,6 +299,7 @@ fn cache_statistics_follow_joined_workers_and_preserve_the_verdict() {
         let rows = report["caches"].as_object().unwrap();
         assert!(rows["managed_storage"]["peak_bytes"].as_u64().unwrap() > 0);
         assert_eq!(n("storage_retries"), 0);
+        assert_eq!(n("storage_isolated"), 0);
         for key in ["managed_storage", "work_charges"] {
             assert!(rows[key]["hits"].as_u64().unwrap() > 0);
             assert!(rows[key]["misses"].as_u64().unwrap() > 0);

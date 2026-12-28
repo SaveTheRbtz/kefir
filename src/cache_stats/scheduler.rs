@@ -58,6 +58,7 @@ pub(crate) struct Report {
     pub reader_pool_ns: u64,
     pub reader_drain_ns: u64,
     pub storage_retries: u64,
+    pub storage_isolated: u64,
     pub refusals: Vec<Refusal>,
     #[serde(skip)]
     last_publication: Option<Instant>,
@@ -125,6 +126,7 @@ impl Report {
             self.reader_pool_ns += x.reader_pool_ns;
             self.reader_drain_ns += x.reader_drain_ns;
             self.storage_retries += x.storage_retries;
+            self.storage_isolated += x.storage_isolated;
             self.refusals.extend(x.refusals);
             self.last_publication = self.last_publication.max(x.last_publication);
             self.last_judgment = self.last_judgment.max(x.last_judgment);

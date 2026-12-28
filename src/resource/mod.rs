@@ -3,7 +3,7 @@
 use std::mem::size_of;
 
 use std::sync::{
-    Arc, Condvar, Mutex, Weak,
+    Arc, Condvar, Mutex, OnceLock, Weak,
     atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
 };
 
@@ -104,6 +104,8 @@ pub(crate) struct Progress {
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(size_of::<Progress>() == 24);
 
+pub(crate) type Owner = OnceLock<Weak<dyn Reclaim>>;
+
 // Each successful reservation observes the simultaneous usage at its
 // atomic debit. Owners merge these observations without another atomic.
 struct Shared {
@@ -114,7 +116,7 @@ struct Shared {
     start: (Progress, Snapshot),
     // Only the reader waits. A worker short of space can leave its
     // current judgment unfinished. Weak handles avoid a cycle with workers.
-    owners: Mutex<Vec<Weak<dyn Reclaim>>>,
+    owners: Vec<Owner>,
     waiting: AtomicBool,
     changed: Mutex<bool>,
     ready: Condvar,
@@ -452,16 +454,16 @@ impl Budget {
             if let Ok(free) = pool.take(extra) {
                 return Ok(free);
             }
-            let owners = pool.owners.lock().map_err(|_| ResourceError::Invariant)?;
+            // Each lane registers once. No registry lock spans a callback,
+            // even when two workers are freeing different graphs.
             let mut busy = false;
-            for owner in owners.iter().rev() {
+            for owner in pool.owners.iter().rev().filter_map(OnceLock::get) {
                 let slot = owner.upgrade().ok_or(ResourceError::Invariant)?;
                 busy |= !slot.reclaim(self)?;
                 if let Ok(free) = pool.take(extra) {
                     return Ok(free);
                 }
             }
-            drop(owners);
             if self.worker {
                 return Err(ResourceError::Storage);
             }
@@ -843,6 +845,7 @@ impl Budget {
         owners
             .try_reserve_exact(lanes)
             .map_err(|_| ResourceError::Allocation)?;
+        owners.resize_with(lanes, OnceLock::new);
         self.reserve(Self::POOL_BYTES)?;
         // The reader has installed the first provisional declaration.
         let mut prefix = self.progress;
@@ -853,7 +856,7 @@ impl Budget {
             exhausted: AtomicBool::new(false),
             deferred: AtomicBool::new(false),
             start: (prefix, self.snapshot),
-            owners: Mutex::new(owners),
+            owners,
             waiting: AtomicBool::new(false),
             changed: Mutex::new(false),
             ready: Condvar::new(),
@@ -874,16 +877,15 @@ impl Budget {
 
     pub(crate) fn watch<T: Reclaim + 'static>(
         &mut self,
+        lane: usize,
         build: impl FnOnce(Self) -> T,
     ) -> Result<Arc<T>, ResourceError> {
         // The owner table is preallocated and charged by the pipeline.
         let pool = self.shared.as_ref().ok_or(ResourceError::Invariant)?;
-        let mut owners = pool.owners.lock().map_err(|_| ResourceError::Invariant)?;
-        if owners.len() == owners.capacity() {
-            return Err(ResourceError::Invariant);
-        }
+        let slot = pool.owners.get(lane).ok_or(ResourceError::Invariant)?;
         let owner = Arc::new(build(self.child()));
-        owners.push(Arc::downgrade(&owner) as Weak<dyn Reclaim>);
+        slot.set(Arc::downgrade(&owner) as Weak<dyn Reclaim>)
+            .map_err(|_| ResourceError::Invariant)?;
         Ok(owner)
     }
     pub(crate) fn return_spare(&mut self) {
@@ -908,10 +910,12 @@ impl Budget {
 
     // After all lanes join, their weak handles no longer own reclaimable
     // caches. Keep the same physical and work limits for outstanding proofs.
-    pub(crate) fn retire_lanes(&mut self) -> Option<()> {
+    pub(crate) fn retire_lanes(&mut self, bytes: u64) -> Option<()> {
+        if let Some(pool) = &mut self.shared {
+            Arc::get_mut(pool)?.owners = Vec::new();
+        }
+        self.release(bytes).ok()?;
         self.return_spare();
-        let pool = Arc::get_mut(self.shared.as_mut()?)?;
-        *pool.owners.get_mut().ok()? = Vec::new();
         Some(())
     }
 
@@ -1054,7 +1058,7 @@ fn reader_scratch_returns_to_the_same_pool_at_any_fork_depth() {
     let mut reader = Budget::new();
     reader.share(24).unwrap();
     let owner = reader
-        .watch(|b| Owner(std::sync::Mutex::new(Some(b))))
+        .watch(0, |b| Owner(std::sync::Mutex::new(Some(b))))
         .unwrap();
     let mut lane = owner.0.lock().unwrap().take().unwrap();
     let available = reader.remaining_storage();
@@ -1078,6 +1082,16 @@ fn reader_scratch_returns_to_the_same_pool_at_any_fork_depth() {
     reader.reserve(available).unwrap();
     assert!(owner.0.lock().unwrap().is_none());
     reader.release(available).unwrap();
+    // A slot cannot be registered twice. Retiring the lane registry
+    // returns its backing storage even when no retry follows.
+    assert!(
+        reader
+            .watch(0, |_| Owner(std::sync::Mutex::new(None)))
+            .is_err()
+    );
+    drop(owner);
+    reader.retire_lanes(0).unwrap();
+    assert_eq!(reader.shared.as_ref().unwrap().owners.capacity(), 0);
     reader.close().unwrap();
     assert!(reader.conflict().is_none());
 }
@@ -1097,7 +1111,7 @@ fn a_running_worker_can_release_space_to_a_waiting_reader() {
     reader.share(1).unwrap();
     let mut worker = None;
     let _owner = reader
-        .watch(|mut b| {
+        .watch(0, |mut b| {
             b.reserve(1).unwrap();
             worker = Some(b);
             Active(tx)

@@ -462,7 +462,7 @@ impl Pending {
         }
         Ok(())
     }
-    // After publication, only the holes in the verified prefix need work.
+    #[cfg(test)]
     pub(super) fn verified_prefix(&self) -> usize {
         let verified = self
             .jobs
@@ -470,7 +470,6 @@ impl Pending {
             .iter()
             .take_while(|j| j.result.verified())
             .count();
-        #[cfg(test)]
         crate::run::LAST_VERIFIED.set(verified);
         verified
     }
@@ -486,10 +485,9 @@ impl Pending {
         lanes: usize,
     ) -> Option<Option<Problem>> {
         let mut end = failure.map_or(published, |p| p.index);
-        let mut cursor = self.verified_prefix();
-        if cursor > end || (cursor < end && lanes == 0 && b.conflict().is_none()) {
-            return None;
-        }
+        #[cfg(test)]
+        self.verified_prefix();
+        let mut cursor = 0;
         let mut ready = Vec::new();
         ready.try_reserve_exact(lanes).ok()?;
         while cursor < end && b.conflict().is_none() {
@@ -497,19 +495,34 @@ impl Pending {
             // its final size. Only a refusal with no peers is conclusive.
             ready.clear();
             let mut free = b.remaining_storage();
+            let mut next = end;
             for i in cursor..end {
                 let need = self.jobs[i].result.need()?;
-                if need == 0 || (!ready.is_empty() && need > free) {
+                if need == 0 {
+                    continue;
+                }
+                if lanes == 0 {
+                    return None;
+                }
+                if !ready.is_empty() && need > free {
+                    next = next.min(i);
                     continue;
                 }
                 ready.push(i as u32);
                 free = free.saturating_sub(need);
                 if ready.len() == lanes || free < Completion::UNIT {
+                    next = next.min(i + 1);
                     break;
                 }
             }
+            if ready.is_empty() {
+                break;
+            }
             #[cfg(feature = "cache-stats")]
-            crate::cache_stats::scheduler::update(|s| s.storage_retries += ready.len() as u64);
+            crate::cache_stats::scheduler::update(|s| {
+                s.storage_retries += ready.len() as u64;
+                s.storage_isolated += u64::from(ready.len() == 1);
+            });
             let mut branch = Worker::new(lanes, b.child());
             self.independent(source, decoder, &mut branch, &ready)?;
             b.merge(branch.b)?;
@@ -517,15 +530,23 @@ impl Pending {
                 end = problem.index;
                 failure = Some(problem);
             }
-            if cursor < end && ready.len() == 1 && !self.jobs[cursor].result.verified() {
-                let job = &self.jobs[cursor];
-                let kind = declaration_kind(&job.request(source)?)?;
-                failure =
-                    Some(job.problem(cursor, kind, Some(ResourceError::Storage.failure_report())));
+            // Only the jobs we just ran could have changed. Resume at
+            // the earliest skipped, unfinished or unexamined slot.
+            cursor = next;
+            for &index in &ready {
+                let i = index as usize;
+                if i >= end || self.jobs[i].result.verified() {
+                    continue;
+                }
+                if ready.len() == 1 {
+                    let job = &self.jobs[i];
+                    let kind = declaration_kind(&job.request(source)?)?;
+                    failure =
+                        Some(job.problem(i, kind, Some(ResourceError::Storage.failure_report())));
+                    end = i;
+                }
+                cursor = cursor.min(i);
                 break;
-            }
-            while cursor < end && self.jobs[cursor].result.verified() {
-                cursor += 1;
             }
         }
         drop(ready);

@@ -193,7 +193,9 @@ scheduling and excludes unmanaged memory. In `managed_storage` and
 successful updates to the shared counter. Storage counts nonzero reservations
 only. Work includes partial blocks posted during joins. Graph evictions count
 released caches. `scheduler.storage_retries` counts additional attempts.
-One unfinished proof can contribute both a shared and an exclusive retry.
+`scheduler.storage_isolated` counts those scheduled without another retry.
+A proof running alone can still use multiple CPUs. A single gap might
+contribute both a shared and an isolated attempt.
 
 ## Proof timelines
 
