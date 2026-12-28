@@ -86,10 +86,67 @@ impl<'a, 'r> ScopedRequest<'a, 'r> {
     }
 }
 
-#[derive(Clone, Copy)]
+use std::sync::atomic::{AtomicU8, Ordering};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Attempt {
+    Verified,
+    Strategy,
+    Storage,
+    Work,
+}
+
+// Each job has exactly one worker. One byte records the first
+// attempt and whether there was enough work to consider partitioning it.
+// A retry is never a positive verdict. Only the owner may resolve it after
+// the readers leave.
+#[derive(Default)]
+struct Completion(AtomicU8);
+impl Completion {
+    const VERIFIED: u8 = 1;
+    const EXPENSIVE: u8 = 8;
+
+    fn record(&self, attempt: Attempt, expensive: bool) -> Option<()> {
+        let state = match attempt {
+            Attempt::Verified => Self::VERIFIED,
+            Attempt::Strategy => 2,
+            Attempt::Storage => 3,
+            Attempt::Work => 4,
+        };
+        let flag = if expensive && attempt != Attempt::Verified {
+            Self::EXPENSIVE
+        } else {
+            0
+        };
+        self.0
+            .compare_exchange(0, state | flag, Ordering::Release, Ordering::Relaxed)
+            .ok()?;
+        Some(())
+    }
+    fn verified(&self) -> bool {
+        self.0.load(Ordering::Acquire) == Self::VERIFIED
+    }
+    fn retry(&self) -> Option<(Attempt, bool)> {
+        let state = self.0.load(Ordering::Acquire);
+        let reason = match state & !Self::EXPENSIVE {
+            2 => Attempt::Strategy,
+            3 => Attempt::Storage,
+            4 => Attempt::Work,
+            _ => return None,
+        };
+        Some((reason, state & Self::EXPENSIVE != 0))
+    }
+    fn repaired(&self) -> Option<()> {
+        self.retry()?;
+        self.0.store(Self::VERIFIED, Ordering::Release);
+        Some(())
+    }
+}
+
 struct Job {
+    result: Completion,
     reflection: Option<std::num::NonZeroU32>,
-    formed_by: Option<std::num::NonZeroU32>,
+    reuse_formation: bool,
     ordinal: u64,
     mark: crate::syntax::expressions::Watermark,
     before: u32,
@@ -105,18 +162,13 @@ struct Job {
     ty: ExprId,
     body: ExprId,
 }
-struct Miss {
-    index: u32,
-    expensive: bool,
-}
-type WorkerResult = (crate::resource::Snapshot, Vec<Miss>);
-type WorkerHandle<'scope> = std::thread::ScopedJoinHandle<'scope, Option<WorkerResult>>;
+type WorkerHandle<'scope> =
+    std::thread::ScopedJoinHandle<'scope, Option<crate::resource::Snapshot>>;
 charged! {
     Job => 104,
-    Miss => 8,
     Authorities => 920,
     OriginalUniverseScope => 2064,
-    WorkerResult => 48,
+    crate::resource::Snapshot => 24,
     WorkerHandle<'_> => 24,
 }
 impl Job {
@@ -284,19 +336,6 @@ impl Lanes {
             i = self.next[j];
             Some(j)
         }))
-    }
-    // After every worker has joined the links are dead. Reuse them to
-    // identify the owner of each miss during reverse sequential replay.
-    fn into_owners(mut self, workers: &[WorkerResult]) -> Option<Vec<u32>> {
-        if !self.heads.is_empty() {
-            self.next.fill(0);
-            for (lane, (_, misses)) in workers.iter().enumerate() {
-                for miss in misses {
-                    *self.next.get_mut(miss.index as usize)? = lane as u32;
-                }
-            }
-        }
-        Some(self.next)
     }
 }
 
@@ -549,7 +588,7 @@ impl Pending {
         let slot = (request.ty.slot().wrapping_mul(0x9e37_79b9) >> 16) as usize;
         // A dependency always points backwards. A later body may assume its
         // earlier formation only if the complete batch eventually checks.
-        let mut formed_by = None;
+        let mut reuse_formation = false;
         if let Some(donor) = self
             .statements
             .get(slot)
@@ -568,7 +607,11 @@ impl Pending {
                         cache_event!(Donors, lookup(true));
                         return Ok(());
                     }
-                    formed_by = Some(donor);
+                    // get() above proved that the donor is already in the
+                    // append-only prefix. The worker needs only that fact.
+                    // Its formation premise remains conditional on the
+                    // complete set of jobs succeeding, including the donor.
+                    reuse_formation = true;
                 }
             }
         }
@@ -576,7 +619,7 @@ impl Pending {
             cache_event!(Donors, lookup(true));
             return Ok(());
         }
-        cache_event!(Donors, lookup(formed_by.is_some()));
+        cache_event!(Donors, lookup(reuse_formation));
         b.charge_work((bytes::<Authorities>() + bytes::<OriginalUniverseScope>()) as u64)?;
         let reflection = if reflection(request, names, levels, work.expressions, b)? {
             self.reflections = self
@@ -598,8 +641,9 @@ impl Pending {
         append(
             &mut self.jobs,
             Job {
+                result: Completion::default(),
                 reflection,
-                formed_by,
+                reuse_formation,
                 mark,
                 ordinal,
                 before: u32len(env.len())?,
@@ -668,9 +712,12 @@ impl Pending {
         } else {
             self.jobs.len().checked_add(n)?
         };
-        let control = links
-            .checked_mul(bytes::<u32>())?
-            .checked_add(n.checked_mul(bytes::<WorkerResult>() + bytes::<WorkerHandle<'_>>())?)?;
+        let control =
+            links
+                .checked_mul(bytes::<u32>())?
+                .checked_add(n.checked_mul(
+                    bytes::<crate::resource::Snapshot>() + bytes::<WorkerHandle<'_>>(),
+                )?)?;
         let control = u64::try_from(control).ok()?;
         b.reserve(control).ok()?;
         let result = self.verify_partition(env, decoder, policy, n, threads, b);
@@ -688,8 +735,8 @@ impl Pending {
         b: &mut Budget,
     ) -> Option<bool> {
         let order = self.plan(decoder.syntax(), n, b)?;
-        let mut workers = Vec::<WorkerResult>::new();
-        workers.try_reserve_exact(n).ok()?;
+        let mut peak = 0u64;
+        let mut work = 0u64;
         let syntax = decoder.syntax();
         let lanes = &order;
         std::thread::scope(|scope| {
@@ -718,44 +765,35 @@ impl Pending {
             }
             for handle in handles {
                 if let Some(result) = handle.join().ok().flatten() {
-                    workers.push(result);
+                    peak = peak.checked_add(result.peak_live_capacity_bytes)?;
+                    work = work.checked_add(result.work_charged)?;
                 } else {
                     complete = false;
                 }
             }
             complete.then_some(())
         })?;
-        let (mut peak, mut work, mut missed) = (0u64, 0u64, 0usize);
-        for (budget, indices) in workers.iter() {
-            peak = peak.checked_add(budget.peak_live_capacity_bytes)?;
-            work = work.checked_add(budget.work_charged)?;
-            missed += indices.len();
-        }
         b.charge_work(work).ok()?;
         b.reserve(peak).ok()?;
         b.release(peak).ok()?;
-        if missed == 0 {
+        drop(order);
+        b.charge_work(self.jobs.len() as u64).ok()?;
+        let first = self.verified_prefix();
+        if first == self.jobs.len() {
             return Some(true);
         }
-        let capacity = workers.iter().try_fold(0u64, |sum, (_, v)| {
-            sum.checked_add(v.capacity() as u64 * bytes::<Miss>() as u64)
-        })?;
-        if n > 1 {
-            b.charge_work(self.jobs.len() as u64 + missed as u64).ok()?;
-        }
-        let owners = order.into_owners(&workers)?;
-        b.reserve(capacity).ok()?;
         let checked = b.progress().checked_declarations;
-        let completed = self.repair(&mut workers, &owners, env, decoder, policy, threads, b);
+        let completed = self.repair(first, env, decoder, policy, threads, b);
         b.checked_declarations(checked);
-        b.release(capacity).ok()?;
         completed
     }
-    #[allow(clippy::too_many_arguments)]
+    fn verified_prefix(&self) -> usize {
+        self.jobs.iter().take_while(|j| j.result.verified()).count()
+    }
+
     fn repair(
         &self,
-        workers: &mut [WorkerResult],
-        owners: &[u32],
+        first: usize,
         source: &Environment,
         decoder: &mut Decoder,
         policy: crate::AxiomPolicy,
@@ -763,17 +801,12 @@ impl Pending {
         b: &mut Budget,
     ) -> Option<bool> {
         let mut env = Environment::default();
-        for (index, job) in self.jobs.iter().enumerate().rev() {
-            let owner = if workers.len() == 1 {
-                0
-            } else {
-                owners[index] as usize
-            };
-            let last = &mut workers[owner].1;
-            if last.last().map(|m| m.index) != Some(u32::try_from(index).ok()?) {
+        for index in (first..self.jobs.len()).rev() {
+            let job = &self.jobs[index];
+            if job.result.verified() {
                 continue;
             }
-            let miss = last.pop()?;
+            let (_, expensive) = job.result.retry()?;
             let authority = self.authorities.get(job.authority as usize)?;
             let universes = self.universes.get(job.universes as usize)?;
             // All workers have joined. Visit frontiers in reverse order.
@@ -794,7 +827,7 @@ impl Pending {
             // The restored prefix ends just before the current declaration.
             // Read its own mark from the source row matched by job.request.
             let raw_imax_rebuild = source.raw_universe(job.before);
-            if !raw_imax_rebuild && miss.expensive && threads > 1 {
+            if !raw_imax_rebuild && expensive && threads > 1 {
                 let scope = Scope {
                     formation: None,
                     parameters: request.parameters,
@@ -813,10 +846,11 @@ impl Pending {
                     threads,
                     b,
                 )? {
+                    job.result.repaired()?;
                     continue;
                 }
             }
-            if !super::validation::State::verify_original_declaration(
+            if super::validation::State::verify_original_declaration(
                 &env,
                 &request,
                 raw_imax_rebuild,
@@ -824,12 +858,16 @@ impl Pending {
                 decoder,
                 b,
                 policy,
-            )? {
+            )
+            .ok()?
+            .is_some()
+            {
                 return Some(false);
             }
+            job.result.repaired()?;
         }
         env.retire(b).ok()?;
-        Some(workers.iter().all(|(_, v)| v.is_empty()))
+        Some(true)
     }
     fn worker(
         &self,
@@ -837,7 +875,7 @@ impl Pending {
         source: &Environment,
         syntax: (&Names, &Levels, &Expressions),
         mut b: Budget,
-    ) -> Option<WorkerResult> {
+    ) -> Option<crate::resource::Snapshot> {
         let anchor = 0u8;
         let mut env = Environment::default();
         let mut levels = Levels::worker();
@@ -846,7 +884,6 @@ impl Pending {
         let mut retention = kernel::Retention::default();
         let mut lane = kernel::Lane::default();
         lane.set_stack_base(&anchor);
-        let mut missed = Vec::new();
         for index in indices {
             let job = &self.jobs[index];
             let authority = self.authorities.get(job.authority as usize)?;
@@ -892,15 +929,12 @@ impl Pending {
                 expression_end: job.expr_end as usize,
                 level_end: job.level_end as usize,
             };
-            if job.formed_by.is_some_and(|v| v.get() as usize > index) {
-                return None;
-            }
             // Optional results from earlier jobs can exhaust this worker's
             // private allowance. Retry this exact declaration once with the
             // graph retired. The source, scope and remaining work are identical.
             let mut retry_cold = retention.has_published_graph();
             let start = b.snapshot().work_charged;
-            let checked = loop {
+            let attempt = loop {
                 // Job::request recovered both exact roots and the original
                 // parameter slice from the job's own committed entry.
                 match kernel::frozen_declaration(
@@ -913,40 +947,32 @@ impl Pending {
                     &mut b,
                     &mut retention,
                     &mut lane,
-                    job.formed_by.is_some(),
+                    job.reuse_formation,
                 ) {
-                    Ok(checked) => break checked,
+                    Ok(true) => break Attempt::Verified,
+                    Ok(false) => break Attempt::Strategy,
                     Err(e) if e == ResourceError::Storage.into() && retry_cold => {
                         retention.retire(&mut b).ok()?;
                         retry_cold = false;
                     }
-                    // A single operation can exceed this lane's work share
-                    // and fit the owner’s remaining budget. Keep the charges
-                    // for the attempt and send the original obligation through
-                    // the same ordered repair as a storage miss.
-                    Err(e)
-                        if e == ResourceError::Storage.into()
-                            || e == ResourceError::Work.into() =>
-                    {
-                        break false;
-                    }
+                    Err(e) if e == ResourceError::Storage.into() => break Attempt::Storage,
+                    Err(e) if e == ResourceError::Work.into() => break Attempt::Work,
                     Err(_) => return None,
                 }
             };
-            if checked {
+            if attempt == Attempt::Verified {
                 retention.take_checked_judgment();
                 retention.publish();
             } else {
                 retention.retire(&mut b).ok()?;
-                let miss = Miss {
-                    index: u32::try_from(index).ok()?,
-                    expensive: b.snapshot().work_charged - start >= kernel::MAX_STEPS,
-                };
-                append(&mut missed, miss, &mut b).ok()?;
             }
+            job.result.record(
+                attempt,
+                b.snapshot().work_charged - start >= kernel::MAX_STEPS,
+            )?;
         }
         retention.retire(&mut b).ok()?;
-        Some((b.snapshot(), missed))
+        Some(b.snapshot())
     }
 }
 impl<'source> Environment<'source> {
@@ -998,6 +1024,27 @@ mod tests {
     use crate::syntax::names::Component;
 
     #[test]
+    fn unassigned_slots_are_not_repairs_and_retries_are_not_successes() {
+        let results: [Completion; 4] = Default::default();
+        let prefix = || results.iter().take_while(|r| r.verified()).count();
+        results[3].record(Attempt::Verified, true).unwrap();
+        assert_eq!(prefix(), 0);
+        assert_eq!(results[0].repaired(), None);
+        results[0].record(Attempt::Verified, false).unwrap();
+        assert_eq!(prefix(), 1);
+        for (slot, reason) in results[1..3].iter().zip([Attempt::Work, Attempt::Storage]) {
+            slot.record(reason, true).unwrap();
+            assert_eq!(slot.retry(), Some((reason, true)));
+            assert_eq!(slot.record(Attempt::Verified, false), None);
+        }
+        results[2].repaired().unwrap();
+        assert_eq!(prefix(), 1);
+        results[1].repaired().unwrap();
+        assert_eq!(prefix(), 4);
+        assert_eq!(results[1].repaired(), None);
+    }
+
+    #[test]
     fn pressure_restores_complementary_ranges_even_on_boundary_ties() {
         let mut b = Budget::new();
         let mut names = Names::new(&mut b).unwrap();
@@ -1011,8 +1058,9 @@ mod tests {
                 assert_eq!(pending.lanes(4), 1);
             }
             pending.jobs.push(Job {
+                result: Completion::default(),
                 reflection: None,
-                formed_by: None,
+                reuse_formation: false,
                 ordinal: i + 1,
                 mark,
                 before: 0,
@@ -1089,12 +1137,13 @@ mod tests {
         let mut pending = Pending::default();
         for (i, body) in [later, later, body, c, d, d, a].into_iter().enumerate() {
             pending.jobs.push(Job {
+                result: Completion::default(),
                 reflection: if i == 4 {
                     std::num::NonZeroU32::new(1)
                 } else {
                     None
                 },
-                formed_by: None,
+                reuse_formation: false,
                 ordinal: i as u64 + 1,
                 mark: xs.watermark(),
                 before: 0,
@@ -1143,7 +1192,7 @@ mod tests {
     }
 
     #[test]
-    fn namespace_partition_preserves_frontiers_and_retry_ownership() {
+    fn namespace_partition_preserves_frontiers_and_unique_ownership() {
         const JOBS: usize = 9;
         for n in [1, 2, 3, 4, 8, JOBS] {
             for mask in 0..(1usize << JOBS) {
@@ -1166,29 +1215,16 @@ mod tests {
                 }
                 let order = Lanes::build(&mut weights, keys, n, |i| Some(jobs[i])).unwrap();
                 let mut owners = [None; JOBS];
-                let mut workers = Vec::new();
                 for lane in 0..n {
                     let mut last = None;
-                    let mut misses = Vec::new();
                     for index in order.assigned(lane, JOBS) {
-                        if index % 2 == 0 {
-                            misses.push(Miss {
-                                index: index as u32,
-                                expensive: false,
-                            });
-                        }
                         assert!(last < Some(index));
                         last = Some(index);
                         assert!(owners[index].replace(lane).is_none());
                     }
-                    workers.push((Budget::new().snapshot(), misses));
                 }
-                let repair = order.into_owners(&workers).unwrap();
                 for (i, owner) in owners.into_iter().enumerate() {
                     assert!(owner.is_some());
-                    if i % 2 == 0 {
-                        assert_eq!(owner, Some(repair[i] as usize));
-                    }
                     if let Some(r) = jobs[i].1 {
                         assert_eq!(owner, Some((r.get() as usize - 1) % n));
                     }
