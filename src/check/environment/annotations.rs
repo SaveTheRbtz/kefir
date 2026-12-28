@@ -75,7 +75,11 @@ impl Environment<'_> {
         budget.charge_work(1)?;
         self.check_visibility(before, None)?;
         let key = names.summary(name, budget)?.canonical as usize;
-        let encoded = self.by_name.get(key).copied().unwrap_or(0);
+        let encoded = self
+            .by_name
+            .get(key)
+            .map(|slot| slot.load(std::sync::atomic::Ordering::Relaxed))
+            .unwrap_or(0);
         Ok(encoded != 0 && encoded as usize <= before && self.annotation_identity[slot] == encoded)
     }
 }

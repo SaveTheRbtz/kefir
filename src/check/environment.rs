@@ -205,7 +205,7 @@ impl Template {
 #[derive(Default)]
 pub(crate) struct Environment<'source> {
     entries: crate::syntax::column::Column<'source, Template>,
-    by_name: crate::syntax::column::Column<'source, u32>, // 0 absent; declaration slot + 1 otherwise
+    by_name: crate::syntax::column::Column<'source, std::sync::atomic::AtomicU32>, // 0 absent; declaration slot + 1 otherwise
     names: crate::syntax::column::Column<'source, NameId>,
     hints: crate::syntax::column::Column<'source, u8>,
     recursors: crate::syntax::column::Column<'source, RecursorRecord>,
@@ -231,7 +231,7 @@ pub(crate) struct Environment<'source> {
 // Six columns can own the decoder's storage or borrow a worker's
 // prefix. The no-rule memo stays private to each environment.
 #[cfg(target_pointer_width = "64")]
-const _: [(); 1104] = [(); size_of::<Environment>()];
+const _: [(); 1152] = [(); size_of::<Environment>()];
 // Preparation-only, same-owner checkpoint minted before begin_stage. It cannot
 // authorize publication or generated-root lookup; it only bounds retirement.
 struct SignatureStageCheckpoint {
@@ -287,12 +287,16 @@ impl Environment<'_> {
         b: &mut Budget,
     ) -> Result<Option<ConstantSignature<'_>>, ResourceError> {
         // Counts a requested environment lookup even when subsequent
-        // work/visibility/origin checks fail. Dense-index reads are not events.
+        // work/visibility/origin checks fail. Column-index reads are not events.
         b.observe(Event::EnvironmentLookups, 1);
         b.charge_work(1)?;
         self.check_visibility(before, formation)?;
         let key = names.summary(name, b)?.canonical as usize;
-        let encoded = self.by_name.get(key).copied().unwrap_or(0);
+        let encoded = self
+            .by_name
+            .get(key)
+            .map(|slot| slot.load(std::sync::atomic::Ordering::Relaxed))
+            .unwrap_or(0);
         if encoded == 0 || encoded as usize > before {
             return Ok(None);
         }
@@ -375,7 +379,13 @@ impl Environment<'_> {
         b: &mut Budget,
     ) -> Result<(), ResourceError> {
         let key = names.summary(request.name, b)?.canonical as usize;
-        if self.by_name.get(key).copied().unwrap_or(0) != 0 {
+        if self
+            .by_name
+            .get(key)
+            .map(|slot| slot.load(std::sync::atomic::Ordering::Relaxed))
+            .unwrap_or(0)
+            != 0
+        {
             return Err(ResourceError::Invariant);
         }
         let needed = self
@@ -413,10 +423,10 @@ impl Environment<'_> {
             .and_then(|n| n.checked_add(index_end - self.by_name.len()))
             .ok_or(ResourceError::Counter)?;
         b.charge_work(copied as u64 + 1)?;
-        b.grow_vec(self.entries.owned()?, needed)?;
-        b.grow_vec(self.by_name.owned()?, index_end)?;
-        b.grow_vec(self.names.owned()?, name_end)?;
-        b.grow_vec(self.hints.owned()?, hint_end)?;
+        self.entries.grow(b, needed)?;
+        self.by_name.grow(b, index_end)?;
+        self.names.grow(b, name_end)?;
+        self.hints.grow(b, hint_end)?;
         b.grow_vec(&mut self.no_rule, index_end.div_ceil(64))?;
         let type_slot = match (request.kind, request.ty) {
             (StoredKind::Quotient(a), TypeSource::Quotient(b)) if a == b => 0,
@@ -449,14 +459,19 @@ impl Environment<'_> {
                 Some(Hint::Regular(_)) => Payload::Regular(hint_span),
             },
         };
-        self.by_name.owned()?.resize(index_end, 0);
+        while self.by_name.len() < index_end {
+            self.by_name.push(std::sync::atomic::AtomicU32::new(0));
+        }
         self.no_rule
             .resize_with(index_end.div_ceil(64), Default::default);
         self.names.owned()?.extend_from_slice(request.parameters);
         self.names.owned()?.extend_from_slice(request.all);
         self.hints.owned()?.extend_from_slice(bytes);
         self.entries.owned()?.push(entry);
-        self.by_name.owned()?[key] = encoded;
+        // Jobs only read slots at or below their captured declaration frontier.
+        // The channel publishes all preceding stores. A new slot filled
+        // during this read cannot name a declaration in that prefix.
+        self.by_name[key].store(encoded, std::sync::atomic::Ordering::Relaxed);
         Ok(())
     }
     fn check_visibility(
@@ -662,15 +677,11 @@ impl Environment<'_> {
             .map_or(self.names.len(), |entry| entry.parameters.offset as usize);
         for (offset, entry) in self.entries[committed..].iter().enumerate() {
             let key = names.summary(entry.name, b)?.canonical as usize;
-            let slot = self
-                .by_name
-                .owned()?
-                .get_mut(key)
-                .ok_or(ResourceError::Invariant)?;
-            if *slot as usize != committed + offset + 1 {
+            let slot = self.by_name.get(key).ok_or(ResourceError::Invariant)?;
+            if slot.load(std::sync::atomic::Ordering::Relaxed) as usize != committed + offset + 1 {
                 return Err(ResourceError::Invariant);
             }
-            *slot = 0;
+            slot.store(0, std::sync::atomic::Ordering::Relaxed);
         }
         self.entries.owned()?.truncate(committed);
         self.names.owned()?.truncate(name_end);
@@ -686,9 +697,12 @@ fn span(offset: usize, len: usize) -> Result<Span, ResourceError> {
         len: len as u32,
     })
 }
-fn view<T>(store: &[T], span: Span) -> Result<&[T], ResourceError> {
+fn view<'a, T>(
+    store: &'a crate::syntax::column::Column<'_, T>,
+    span: Span,
+) -> Result<&'a [T], ResourceError> {
     store
-        .get(span.offset as usize..span.offset as usize + span.len as usize)
+        .range(span.offset as usize..span.offset as usize + span.len as usize)
         .ok_or(ResourceError::Invariant)
 }
 

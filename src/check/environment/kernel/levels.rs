@@ -480,7 +480,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             .env
             .by_name
             .get(info.canon as usize)
-            .and_then(|v| v.checked_sub(1))
+            .and_then(|v| v.load(std::sync::atomic::Ordering::Relaxed).checked_sub(1))
         else {
             return Ok(None);
         };

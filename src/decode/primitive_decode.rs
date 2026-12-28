@@ -637,3 +637,35 @@ pub(crate) mod stream;
 const _: () = assert!(std::mem::size_of::<PendingComponent>() == 24);
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<Pending>() == 88);
+
+impl Decoder {
+    pub(crate) fn freeze(&mut self, b: &mut Budget) -> Option<Self> {
+        Some(Self {
+            lane: Default::default(),
+            names: self.names.freeze(b)?,
+            levels: self.levels.freeze(b)?,
+            expressions: self.expressions.freeze(b)?,
+            name_ids: IdIndex::new(true),
+            name_gap: self.name_gap,
+            level_ids: IdIndex::new(true),
+            expression_ids: IdIndex::new(false),
+            failure: None,
+            metadata_seen: false,
+            malformed_literal: false,
+        })
+    }
+}
+
+impl Decoder {
+    pub(crate) fn reserve_source(&mut self, b: &mut Budget) -> Option<()> {
+        self.expressions.reserve_source(b)
+    }
+    pub(crate) fn thaw(&mut self) -> Option<()> {
+        self.expressions.thaw()
+    }
+    pub(crate) fn restore_publication(&mut self, b: &mut Budget) -> Option<()> {
+        self.names.restore_publication(b).ok()?;
+        self.levels.restore_publication(b).ok()?;
+        self.expressions.restore_publication(b).ok()
+    }
+}

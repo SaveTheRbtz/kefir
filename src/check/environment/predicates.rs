@@ -382,7 +382,11 @@ impl Environment<'_> {
         }
         self.check_visibility(site.before, None)?;
         let canonical = names.summary(site.name, budget)?.canonical as usize;
-        let encoded = self.by_name.get(canonical).copied().unwrap_or(0);
+        let encoded = self
+            .by_name
+            .get(canonical)
+            .map(|slot| slot.load(std::sync::atomic::Ordering::Relaxed))
+            .unwrap_or(0);
         let equality = if encoded != 0 && encoded == self.predicates.0[1] {
             true
         } else if encoded != 0 && encoded == self.predicates.0[2] {
@@ -428,7 +432,11 @@ impl Environment<'_> {
             return Ok(None);
         }
         let canonical = names.summary(site.name, budget)?.canonical as usize;
-        let encoded = self.by_name.get(canonical).copied().unwrap_or(0);
+        let encoded = self
+            .by_name
+            .get(canonical)
+            .map(|slot| slot.load(std::sync::atomic::Ordering::Relaxed))
+            .unwrap_or(0);
         if encoded == 0 || encoded as usize > site.before || encoded > self.committed {
             return Ok(None);
         }

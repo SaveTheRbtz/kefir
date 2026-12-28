@@ -370,3 +370,15 @@ mod tests {
         exercise!(native);
     }
 }
+#[cfg(not(any(target_os = "linux", all(windows, target_pointer_width = "64"))))]
+impl Nodes {
+    pub(in crate::syntax::expressions) fn reserve_source(&mut self, _: &mut Budget) -> Option<()> {
+        None
+    }
+    pub(in crate::syntax::expressions) fn freeze(&mut self, _: &mut Budget) -> Option<Self> {
+        None
+    }
+    pub(in crate::syntax::expressions) fn thaw(&mut self) -> Option<()> {
+        None
+    }
+}

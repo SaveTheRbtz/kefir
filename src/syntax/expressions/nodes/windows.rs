@@ -27,7 +27,9 @@ impl Region {
             base: NonNull::new(ptr.cast())?,
             rows: capacity,
         };
-        region.resize(0, rows).ok()?;
+        if rows > 0 {
+            region.resize(0, rows).ok()?;
+        }
         Some(region)
     }
 
@@ -44,9 +46,20 @@ impl Region {
             }
             return Ok(());
         }
+        self.commit(old, rows)
+    }
+
+    /// Only the streaming producer may commit new suffix pages. Decommit
+    /// still requires an exclusive borrow of the entire reservation.
+    pub(super) fn commit(&self, old: usize, rows: usize) -> Result<(), ResourceError> {
+        if rows <= old || rows > self.rows {
+            return Err(ResourceError::Storage);
+        }
         let start = self.base.as_ptr().wrapping_add(old);
         // SAFETY: this nonempty suffix fits wholly in our reservation.
-        // Committing it neither moves nor invalidates the existing prefix.
+        // A small producer can grow within a partially occupied page.
+        // MEM_COMMIT preserves any page already committed, including the
+        // prefix of such a page, and never moves the reservation.
         let ptr =
             unsafe { VirtualAlloc(start.cast(), (rows - old) * ROW, MEM_COMMIT, PAGE_READWRITE) };
         if ptr.is_null() {

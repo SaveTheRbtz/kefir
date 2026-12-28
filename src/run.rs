@@ -466,6 +466,9 @@ impl Run {
             Err(error) => return Ok(self.emit(error.failure_report(), None, None, output)),
         };
         decoder.set_stack_base(&stack_anchor);
+        if self.proof_threads > 1 && decoder.reserve_source(&mut self.budget).is_none() {
+            return Err(Restart);
+        }
         if let Some(hint) = hint {
             // A refused reservation leaves the decoder streaming; release
             // needs the opt-in and a disk-backed temporary directory
@@ -555,4 +558,84 @@ impl Run {
             output,
         )
     }
+}
+
+#[cfg(test)]
+std::thread_local! {
+    pub(crate) static LAST_VERIFIED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+#[test]
+fn proofs_advance_on_an_open_stream_and_late_failure_blocks_publication() {
+    use serde_json::json;
+    use std::cell::Cell;
+    use std::io::{self, Read, Write};
+    // No file, seek, size, clock, polling, or EOF until the producer
+    // observes progress after two separate stretches of additional input.
+    struct Input<'a> {
+        rows: &'a [u8],
+        eof: &'a Cell<bool>,
+        progress: Vec<usize>,
+    }
+    impl Read for Input<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let verified = LAST_VERIFIED.get();
+            if verified > self.progress.last().copied().unwrap_or(0) {
+                self.progress.push(verified);
+            }
+            if self.rows.is_empty() {
+                assert!(self.progress.len() >= 2, "{:?}", self.progress);
+                self.eof.set(true);
+            }
+            self.rows.read(buf)
+        }
+    }
+    struct Output<'a>(&'a Cell<bool>, Vec<u8>);
+    impl Write for Output<'_> {
+        fn write(&mut self, v: &[u8]) -> io::Result<usize> {
+            assert!(self.0.get(), "premature report");
+            self.1.write(v)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    std::thread::Builder::new().stack_size(crate::check::environment::kernel::CHECK_STACK).spawn(||{
+        let mut data=Vec::new();
+        let mut emit=|row| writeln!(&mut data,"{row}").unwrap();
+        emit(json!({"meta":{"exporter":{"name":"test","version":"1"},"format":{"version":"3.1.0"},"lean":{"version":"test","githash":"0".repeat(40)}}}));
+        emit(json!({"ie":0,"sort":0}));
+        emit(json!({"in":1,"str":{"pre":0,"str":"P"}}));
+        emit(json!({"axiom":{"isUnsafe":false,"levelParams":[],"name":1,"type":0}}));
+        emit(json!({"in":2,"str":{"pre":0,"str":"p"}}));
+        emit(json!({"ie":1,"const":{"name":1,"us":[]}}));
+        emit(json!({"axiom":{"isUnsafe":false,"levelParams":[],"name":2,"type":1}}));
+        for id in 3..=4098 {
+            emit(json!({"in":id,"str":{"pre":0,"str":format!("proof{id}")}}));
+            emit(json!({"ie":id-1,"const":{"name":id-1,"us":[]}}));
+            emit(json!({"thm":{"all":[id],"levelParams":[],"name":id,"type":1,"value":id-1}}));
+        }
+        for tail in [b"".as_slice(),b"{malformed}\n",
+          b"{\"in\":4099,\"str\":{\"pre\":0,\"str\":\"bad\"}}\n{\"thm\":{\"all\":[4099],\"levelParams\":[],\"name\":4099,\"type\":1,\"value\":0}}\n"] {
+            let mut rows=data.clone();
+            rows.extend_from_slice(tail);
+            LAST_VERIFIED.set(0);
+            let eof=Cell::new(false);
+            let mut input=Input{rows:&rows,eof:&eof,progress:vec![]};
+            let mut output=Output(&eof,Vec::new());
+            let mut run=Run::new(false);
+            run.proof_threads=4;
+            let result=run.check_here(&mut input,None,&mut output);
+            assert!(input.progress.len()>=2,"{:?}",input.progress);
+            if tail.is_empty() {
+                assert!(matches!(result,Ok(Outcome::Accept)));
+                assert_eq!(LAST_VERIFIED.get(),4096);
+                assert!(!output.1.is_empty());
+            } else {
+                assert!(result.is_err());
+                assert!(output.1.is_empty());
+            }
+        }
+    }).unwrap().join().unwrap();
 }

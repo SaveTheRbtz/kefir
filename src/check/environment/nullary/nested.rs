@@ -187,8 +187,8 @@ impl<'source> Environment<'source> {
         span(self.rules.len(), count)?;
         u32::try_from(self.entries.len()).map_err(|_| ResourceError::Counter)?;
         u32::try_from(recursor_end).map_err(|_| ResourceError::Counter)?;
-        b.grow_vec(self.recursors.owned()?, recursor_end)?;
-        b.grow_vec(self.rules.owned()?, rule_end)?;
+        self.recursors.grow(b, recursor_end)?;
+        self.rules.grow(b, rule_end)?;
         let entries = self.entries.owned()?;
         let recursors = self.recursors.owned()?;
         let stored_rules = self.rules.owned()?;

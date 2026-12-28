@@ -85,7 +85,7 @@ impl Environment<'_> {
             for entry in self
                 .entries
                 .owned()?
-                .get_mut(from..)
+                .range_mut(from)
                 .ok_or(ResourceError::Invariant)?
             {
                 entry.marks |= super::RAW_UNIVERSE;

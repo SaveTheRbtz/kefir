@@ -770,11 +770,11 @@ pub(crate) struct Expressions {
     // One base per 16 nodes; each escaped node stores its exact local ordinal.
     // Append publishes all three owners together, and suffix rollback retires
     // them together. No identity, binder/context/declaration authority is added.
-    extra_bases: Vec<u32>,
-    extra_operands: Vec<u32>,
-    level_lists: Vec<LevelId>,
-    lets: Vec<[u32; 5]>,
-    bytes: Vec<u8>,
+    extra_bases: crate::syntax::column::Column<'static, u32>,
+    extra_operands: crate::syntax::column::Column<'static, u32>,
+    level_lists: crate::syntax::column::Column<'static, LevelId>,
+    lets: crate::syntax::column::Column<'static, [u32; 5]>,
+    bytes: crate::syntax::column::Column<'static, u8>,
     byte_literal_seen: bool,
     /// Renumbered mode; None in streaming mode.
     renumber: Option<Box<renumber::Plan>>,
@@ -1090,7 +1090,9 @@ impl Expressions {
         // descriptor word fits inline. Its complete reservation therefore needs
         // directory capacity, but no escaped-operand capacity.
         match self.renumber.as_deref_mut() {
-            None => budget.grow_vec(&mut self.extra_bases, nodes.div_ceil(OPERAND_BLOCK))?,
+            None => self
+                .extra_bases
+                .grow(budget, nodes.div_ceil(OPERAND_BLOCK))?,
             Some(plan) => {
                 budget.grow_logical::<u32>(
                     &mut plan.bases_logical,
@@ -1103,8 +1105,8 @@ impl Expressions {
                     .map_err(|_| ResourceError::Allocation)?;
             }
         }
-        budget.grow_vec(&mut self.level_lists, levels)?;
-        budget.grow_vec(&mut self.bytes, bytes)?;
+        self.level_lists.grow(budget, levels)?;
+        self.bytes.grow(budget, bytes)?;
         Ok(())
     }
     pub(crate) fn watermark(&self) -> Watermark {
@@ -1298,8 +1300,8 @@ impl Expressions {
             return false;
         };
         self.nodes = nodes;
-        self.extra_bases = bases;
-        self.extra_operands = operands;
+        self.extra_bases = bases.into();
+        self.extra_operands = operands.into();
         self.renumber = Some(Box::new(plan));
         true
     }
@@ -1468,7 +1470,9 @@ impl Expressions {
         budget: &mut Budget,
     ) -> Result<(), ResourceError> {
         let Some(plan) = self.renumber.as_deref_mut() else {
-            return budget.grow_vec(&mut self.extra_bases, required.div_ceil(OPERAND_BLOCK));
+            return self
+                .extra_bases
+                .grow(budget, required.div_ceil(OPERAND_BLOCK));
         };
         budget.grow_logical::<u32>(
             &mut plan.bases_logical,
@@ -1491,7 +1495,7 @@ impl Expressions {
         let physical = self.extra_operands.len();
         let Some(plan) = self.renumber.as_deref_mut() else {
             let required = physical.checked_add(1).ok_or(ResourceError::Counter)?;
-            return budget.grow_vec(&mut self.extra_operands, required);
+            return self.extra_operands.grow(budget, required);
         };
         let required = plan
             .operands(physical)
@@ -1632,7 +1636,7 @@ impl Expressions {
         } else {
             self.prepare_append::<false>(facts, budget)?
         };
-        budget.grow_vec(&mut self.bytes, offset as usize + count as usize)?;
+        self.bytes.grow(budget, offset as usize + count as usize)?;
         self.byte_literal_seen = true;
         let nibble = |x: u8| (x & 15) + 9 * (x >> 6);
         self.bytes.extend(
@@ -1979,10 +1983,8 @@ impl Expressions {
         )?;
         match kind {
             ExprKind::Constant(_, args) => {
-                budget.grow_vec(
-                    &mut self.level_lists,
-                    fields[1] as usize + fields[2] as usize,
-                )?;
+                self.level_lists
+                    .grow(budget, fields[1] as usize + fields[2] as usize)?;
                 self.level_lists.extend_from_slice(args);
             }
             ExprKind::Let(name, ty, value, body, nondep) => {
@@ -1991,7 +1993,7 @@ impl Expressions {
                     .len()
                     .checked_add(1)
                     .ok_or(ResourceError::Counter)?;
-                budget.grow_vec(&mut self.lets, required)?;
+                self.lets.grow(budget, required)?;
                 self.lets
                     .push([name.0, ty.0, value.0, body.0, u32::from(nondep)]);
             }
@@ -2009,7 +2011,7 @@ impl Expressions {
                 } else {
                     (fields[0], fields[1])
                 };
-                budget.grow_vec(&mut self.bytes, offset as usize + count as usize)?;
+                self.bytes.grow(budget, offset as usize + count as usize)?;
                 self.bytes.extend_from_slice(literal);
             }
             _ => {}
@@ -2128,12 +2130,16 @@ fn new_span(start: usize, len: usize) -> Result<(u32, u32), ExpressionError> {
     ))
 }
 
-fn span<T>(values: &[T], start: u32, len: u32) -> Result<&[T], ResourceError> {
+fn span<'a, T>(
+    values: &'a crate::syntax::column::Column<'_, T>,
+    start: u32,
+    len: u32,
+) -> Result<&'a [T], ResourceError> {
     let end = (start as usize)
         .checked_add(len as usize)
         .ok_or(ResourceError::Invariant)?;
     values
-        .get(start as usize..end)
+        .range(start as usize..end)
         .ok_or(ResourceError::Invariant)
 }
 
@@ -2146,6 +2152,41 @@ crate::resource::charged::charged! {
     (NameId, ExprId, BinderInfo) => 12,
     (ExprId, bool) => 8,
     (ExprId, u32, bool) => 12,
+}
+
+impl Expressions {
+    pub(crate) fn reserve_source(&mut self, b: &mut Budget) -> Option<()> {
+        if self.renumber.is_some() {
+            return None;
+        }
+        self.nodes.reserve_source(b)
+    }
+    pub(crate) fn freeze(&mut self, b: &mut Budget) -> Option<Self> {
+        if self.renumber.is_some() || self.contradicted.load(std::sync::atomic::Ordering::Relaxed) {
+            return None;
+        }
+        Some(Self {
+            nodes: self.nodes.freeze(b)?,
+            extra_bases: self.extra_bases.freeze(b)?,
+            extra_operands: self.extra_operands.freeze(b)?,
+            level_lists: self.level_lists.freeze(b)?,
+            lets: self.lets.freeze(b)?,
+            bytes: self.bytes.freeze(b)?,
+            byte_literal_seen: self.byte_literal_seen,
+            ..Default::default()
+        })
+    }
+    pub(crate) fn thaw(&mut self) -> Option<()> {
+        self.nodes.thaw()
+    }
+    pub(crate) fn restore_publication(&mut self, b: &mut Budget) -> Result<(), ResourceError> {
+        self.extra_bases.restore(b)?;
+        self.extra_operands.restore(b)?;
+        self.level_lists.restore(b)?;
+        self.lets.restore(b)?;
+        self.bytes.restore(b)?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -2284,7 +2325,7 @@ mod neutral_shape_tests {
         store.append(binder, &levels, &names, &mut b).unwrap();
         assert_eq!(store.extra_operands.len(), 1);
         nodes::grow(&mut b, &mut store.nodes, 4 * OPERAND_BLOCK).unwrap();
-        b.grow_vec(&mut store.extra_bases, 4).unwrap();
+        store.extra_bases.grow(&mut b, 4).unwrap();
         let start = store.len() as u32;
         let next = store
             .append_resident_syntax(start, &mut b, |span| {
@@ -2295,7 +2336,7 @@ mod neutral_shape_tests {
             })
             .unwrap();
         assert_eq!(next, 51);
-        assert_eq!(store.extra_bases, [0, 0, 1, 1]);
+        assert_eq!(store.extra_bases.range(0..4).unwrap(), [0, 0, 1, 1]);
         let id = store.append(binder, &levels, &names, &mut b).unwrap();
         assert_eq!(
             store
@@ -2356,7 +2397,7 @@ mod neutral_shape_tests {
         };
         let (a, z, wide, far) = (var(0), var(31), var(32), var(65535));
         nodes::grow(&mut b, &mut store.nodes, 2 * OPERAND_BLOCK).unwrap();
-        b.grow_vec(&mut store.extra_bases, 2).unwrap();
+        store.extra_bases.grow(&mut b, 2).unwrap();
         // Compare a packed interval, its extension, loss of its lower
         // bound, and a range too large to pack.
         let mut pair = |x: ExprId, y: ExprId| {
@@ -2385,7 +2426,9 @@ mod neutral_shape_tests {
         }
         let i = store.len();
         nodes::grow(&mut b, &mut store.nodes, i + 3).unwrap();
-        b.grow_vec(&mut store.extra_bases, (i + 3).div_ceil(OPERAND_BLOCK))
+        store
+            .extra_bases
+            .grow(&mut b, (i + 3).div_ceil(OPERAND_BLOCK))
             .unwrap();
         let start = i as u32;
         let end = store

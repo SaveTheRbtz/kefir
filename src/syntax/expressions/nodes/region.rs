@@ -1,8 +1,9 @@
 //! Address-space reservation for node storage (Linux).
 //!
 //! Streaming extends one anonymous mapping with mremap. The mapping
-//! can move, so every row access starts from the current base. Renumbered
-//! stores reserve their entire range up front and never move.
+//! can move, so every row access starts from the current base. Before
+//! publishing a prefix, temporarily extend the reservation to the whole
+//! addressable range. Renumbered stores reserve up front and never move.
 //!
 //! Without release the mapping is anonymous. With release it is a private
 //! (copy-on-write) mapping of a sparse file that only this process can reach:
@@ -201,18 +202,34 @@ impl Region {
         })
     }
 
-    /// Resize the anonymous streaming array without reserving the whole
-    /// profile up front. No row borrows survive an exclusive store borrow.
+    /// Only the concurrent streaming mode needs stable addresses. Keep
+    /// charging occupied chunks as before. Never truncate a partial page.
+    pub(super) fn publication_limit() -> Option<usize> {
+        let limit = crate::resource::profile::MANAGED_LIVE_BYTES / ROW as u64;
+        let rows = usize::try_from(limit.min(1 << 32)).ok()?;
+        std::alloc::Layout::array::<StoredExpression>(rows).ok()?;
+        (rows != 0 && rows.is_multiple_of(super::CHUNK)).then_some(rows)
+    }
+
+    /// Resize only under exclusive ownership of the anonymous mapping.
+    /// A store promoted from the heap for a short publication can have
+    /// sub-page capacity. The OS owns whole pages even then.
     pub(super) fn resize(&mut self, old: usize, rows: usize) -> Result<(), ResourceError> {
-        if self.file.is_some() || old != self.rows() || rows == 0 {
+        let physical = |n: usize| {
+            n.checked_mul(ROW)
+                .and_then(|n| n.checked_next_multiple_of(self.page))
+                .filter(|&n| n <= isize::MAX as usize)
+                .ok_or(ResourceError::Allocation)
+        };
+        if self.file.is_some() || physical(old)? != self.bytes || rows == 0 {
             return Err(ResourceError::Invariant);
         }
-        let bytes = std::alloc::Layout::array::<StoredExpression>(rows)
-            .map_err(|_| ResourceError::Allocation)?
-            .size();
-        debug_assert!(bytes.is_multiple_of(self.page));
+        let bytes = physical(rows)?;
+        if bytes == self.bytes {
+            return Ok(());
+        }
         // SAFETY: the old range is our entire anonymous mapping. Resizing
-        // is by whole chunks, hence whole pages. MAYMOVE lets the kernel
+        // is by whole pages. MAYMOVE lets the kernel
         // choose a new address. On failure the old range remains valid.
         let ptr = unsafe { mremap(self.base.as_ptr().cast(), self.bytes, bytes, MREMAP_MAYMOVE) };
         if ptr as isize == -1 {

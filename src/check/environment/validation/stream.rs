@@ -99,7 +99,7 @@ impl Rejection {
 }
 // Includes the exact Nat.div/Nat.mod frontiers.
 #[cfg(target_pointer_width = "64")]
-const _: [(); 1400
+const _: [(); 1448
     + std::mem::size_of::<super::super::raw_universe::Reachability>()
     + std::mem::size_of::<super::theorem_judgments::RootJudgments>()
     + std::mem::size_of::<Option<super::OriginalScopeSummary>>()] =
@@ -228,75 +228,102 @@ pub(crate) fn check_with_axiom_policy<R: Read>(
     }
     let mut attempted = 0u64;
     let mut rejection = None;
-    let mut kind;
+    let mut kind = None;
     budget.switch_bucket(crate::resource::Bucket::Input);
-    let result = loop {
-        // This is evidence for this callback only, never the preceding record.
-        kind = None;
-        let next = stream.next_ignoring_syntax(budget, |item, decoder, budget| {
-            let declaration_kind = match &item {
-                Item::Declaration(request) => Some(match request.kind {
-                    Kind::Axiom => DeclarationKind::Axiom,
-                    Kind::Definition => DeclarationKind::Definition,
-                    Kind::Theorem => DeclarationKind::Theorem,
-                    Kind::Opaque => DeclarationKind::Opaque,
-                }),
-                Item::Inductive(_) => Some(DeclarationKind::Inductive),
-                Item::Quotient(_) => Some(DeclarationKind::Quotient),
-                Item::Syntax => None,
-            };
-            if let Some(declaration_kind) = declaration_kind {
-                attempted = attempted
-                    .checked_add(1)
-                    .ok_or_else(|| ResourceError::Counter.failure_report())?;
-                kind = Some(declaration_kind);
-                let admission = match item {
-                    Item::Declaration(request) => state.check_with_axiom_policy(
-                        &request,
-                        attempted,
-                        decoder,
-                        budget,
-                        axiom_policy,
-                        pending.as_mut(),
-                    )?,
-                    Item::Inductive(request) => {
-                        state.check_inductive(&request, attempted, decoder, budget)?
-                    }
-                    Item::Quotient(request) => {
-                        state.check_quotient(&request, attempted, decoder, budget)?
-                    }
-                    Item::Syntax => return Err(ResourceError::Invariant.failure_report()),
+    let result = std::thread::scope(|scope| {
+        let mut pipeline = super::super::frozen::Pipeline::new(scope, proof_threads);
+        let result = loop {
+            // This is evidence for this callback only, never the preceding record.
+            kind = None;
+            let next = stream.next_ignoring_syntax(budget, |item, decoder, budget| {
+                let declaration_kind = match &item {
+                    Item::Declaration(request) => Some(match request.kind {
+                        Kind::Axiom => DeclarationKind::Axiom,
+                        Kind::Definition => DeclarationKind::Definition,
+                        Kind::Theorem => DeclarationKind::Theorem,
+                        Kind::Opaque => DeclarationKind::Opaque,
+                    }),
+                    Item::Inductive(_) => Some(DeclarationKind::Inductive),
+                    Item::Quotient(_) => Some(DeclarationKind::Quotient),
+                    Item::Syntax => None,
                 };
-                if admission != Admission::Installed {
-                    rejection = Some(Rejection {
-                        record: std::num::NonZeroU64::new(budget.progress().records)
-                            .ok_or_else(|| ResourceError::Invariant.failure_report())?,
-                        declaration: std::num::NonZeroU64::new(attempted)
-                            .ok_or_else(|| ResourceError::Counter.failure_report())?,
-                        kind: declaration_kind,
-                    });
+                if let Some(declaration_kind) = declaration_kind {
+                    attempted = attempted
+                        .checked_add(1)
+                        .ok_or_else(|| ResourceError::Counter.failure_report())?;
+                    kind = Some(declaration_kind);
+                    let admission = match item {
+                        Item::Declaration(request) => state.check_with_axiom_policy(
+                            &request,
+                            attempted,
+                            decoder,
+                            budget,
+                            axiom_policy,
+                            pending.as_mut(),
+                        )?,
+                        Item::Inductive(request) => {
+                            state.check_inductive(&request, attempted, decoder, budget)?
+                        }
+                        Item::Quotient(request) => {
+                            state.check_quotient(&request, attempted, decoder, budget)?
+                        }
+                        Item::Syntax => return Err(ResourceError::Invariant.failure_report()),
+                    };
+                    if admission == Admission::Installed
+                        && let Some(batch) = pending.as_mut()
+                    {
+                        pipeline
+                            .offer(batch, &mut state.environment, decoder, budget, false)
+                            .ok_or_else(super::unsupported)?;
+                    }
+                    if admission != Admission::Installed {
+                        rejection = Some(Rejection {
+                            record: std::num::NonZeroU64::new(budget.progress().records)
+                                .ok_or_else(|| ResourceError::Invariant.failure_report())?,
+                            declaration: std::num::NonZeroU64::new(attempted)
+                                .ok_or_else(|| ResourceError::Counter.failure_report())?,
+                            kind: declaration_kind,
+                        });
+                    }
+                }
+                Ok(())
+            });
+            match next {
+                Ok(Next::End) => break Ok(()),
+                Ok(Next::Item(())) if rejection.is_some() => break Ok(()),
+                Ok(Next::Header | Next::Item(())) => (),
+                Err(error) => {
+                    #[cfg(feature = "introspection")]
+                    if !matches!(error, Failure::Consumer(_)) {
+                        capture(
+                            budget,
+                            stream.diagnostic_syntax(),
+                            &[crate::report::failure_snapshot::Rule::Decode],
+                            None,
+                        );
+                    }
+                    break Err(error.facts());
                 }
             }
-            Ok(())
-        });
-        match next {
-            Ok(Next::End) => break Ok(()),
-            Ok(Next::Item(())) if rejection.is_some() => break Ok(()),
-            Ok(Next::Header | Next::Item(())) => (),
-            Err(error) => {
-                #[cfg(feature = "introspection")]
-                if !matches!(error, Failure::Consumer(_)) {
-                    capture(
-                        budget,
-                        stream.diagnostic_syntax(),
-                        &[crate::report::failure_snapshot::Rule::Decode],
-                        None,
-                    );
-                }
-                break Err(error.facts());
-            }
+        };
+        if result.is_ok()
+            && rejection.is_none()
+            && let Some(batch) = pending.as_mut()
+            && (pipeline
+                .offer(
+                    batch,
+                    &mut state.environment,
+                    stream.decoder(),
+                    budget,
+                    true,
+                )
+                .is_none()
+                || pipeline.finish(batch, stream.decoder(), budget).is_none())
+        {
+            return Err(Mapped::Consumer(super::unsupported()));
         }
-    };
+        result
+    });
     let records = stream.decoded_records();
     let input_bytes = stream.admitted_bytes();
     let record = stream.failure_record();

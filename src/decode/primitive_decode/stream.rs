@@ -77,6 +77,10 @@ impl<'r, 'd, R: Read, E: Copy> Stream<'r, 'd, R, E> {
             failure: None,
         })
     }
+    pub(crate) fn decoder(&mut self) -> &mut Decoder {
+        self.decoder
+    }
+
     pub(crate) fn admitted_bytes(&self) -> u64 {
         self.framer.admitted_bytes()
     }

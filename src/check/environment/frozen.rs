@@ -7,6 +7,8 @@
 //! in source order so they can reuse entries before the graph is retired.
 //! Placement never changes which declarations a job can see.
 use super::*;
+use crate::syntax::column::Column;
+mod pipeline;
 use crate::check::environment::normalization::{Mode, Scope};
 use crate::decode::primitive_decode::Decoder;
 use crate::decode::primitive_decode::declarations::{Hint, Kind, Request};
@@ -15,6 +17,7 @@ use crate::resource::charged::{bytes, charged};
 use crate::syntax::expressions::Expressions;
 use crate::syntax::levels::OriginalScopeSummary;
 use crate::syntax::levels::{Levels, OriginalUniverseScope};
+pub(in crate::check::environment) use pipeline::Pipeline;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Authorities {
@@ -150,28 +153,30 @@ impl Job {
 }
 #[derive(Default)]
 pub(super) struct Pending {
+    outstanding: Option<Vec<Miss>>,
+    start: usize,
     // Buckets select an earlier job. Reuse requires the full original type,
     // declaration kind and ordered universe parameters to match.
     statements: Vec<u32>,
     #[cfg(feature = "cache-stats")]
     occupied_statements: usize,
-    jobs: Vec<Job>,
+    jobs: Column<'static, Job>,
     reflections: u32,
-    authorities: Vec<Authorities>,
-    universes: Vec<OriginalUniverseScope>,
+    authorities: Column<'static, Authorities>,
+    universes: Column<'static, OriginalUniverseScope>,
 }
-fn append<T: crate::resource::charged::Charged>(
-    vec: &mut Vec<T>,
+fn append<T: crate::resource::charged::Charged + Copy>(
+    vec: &mut Column<'static, T>,
     value: T,
     b: &mut Budget,
 ) -> Result<(), ResourceError> {
     let len = vec.len().checked_add(1).ok_or(ResourceError::Counter)?;
-    b.grow_vec(vec, len)?;
+    vec.grow(b, len)?;
     vec.push(value);
     Ok(())
 }
-fn snapshot<T: crate::resource::charged::Charged + PartialEq>(
-    vec: &mut Vec<T>,
+fn snapshot<T: crate::resource::charged::Charged + Copy + PartialEq>(
+    vec: &mut Column<'static, T>,
     value: T,
     b: &mut Budget,
 ) -> Result<u32, ResourceError> {
@@ -285,30 +290,15 @@ impl Lanes {
             Some(j)
         }))
     }
-    // After every worker has joined the links are dead. Reuse them to
-    // identify the owner of each miss during reverse sequential replay.
-    fn into_owners(mut self, workers: &[WorkerResult]) -> Option<Vec<u32>> {
-        if !self.heads.is_empty() {
-            self.next.fill(0);
-            for (lane, (_, misses)) in workers.iter().enumerate() {
-                for miss in misses {
-                    *self.next.get_mut(miss.index as usize)? = lane as u32;
-                }
-            }
-        }
-        Some(self.next)
-    }
 }
 
 impl Pending {
-    fn lanes(&self, threads: usize) -> usize {
-        if self.jobs.len() < 2048 {
-            1
-        } else {
-            threads.min(self.jobs.len())
-        }
+    fn earlier(&self) -> &[Job] {
+        &self.jobs.as_slice()[..self.start]
     }
-
+    fn batch(&self) -> &[Job] {
+        &self.jobs.as_slice()[self.start..]
+    }
     fn plan(
         &self,
         syntax: (&Names, &Levels, &Expressions),
@@ -321,12 +311,12 @@ impl Pending {
             _ => {}
         }
         let scratch = self
-            .jobs
+            .batch()
             .len()
             .checked_next_power_of_two()?
             .checked_mul(bytes::<u64>())? as u64;
         if !b.has_storage_headroom(scratch)
-            || !kernel::Retention::fits_source(self.jobs.last()?.expr_end, n, b)
+            || !kernel::Retention::fits_source(self.batch().last()?.expr_end, n, b)
         {
             return self.by_range(n, b);
         }
@@ -340,7 +330,7 @@ impl Pending {
     // outlives its graph. Use the same complementary ranges as the source
     // schedule and keep decision lemmas strided by their original rank.
     fn by_range(&self, n: usize, b: &mut Budget) -> Option<Lanes> {
-        let jobs = self.jobs.len();
+        let jobs = self.batch().len();
         if jobs > END as usize {
             return None;
         }
@@ -351,13 +341,15 @@ impl Pending {
         let mut next = Vec::new();
         next.try_reserve_exact(jobs).ok()?;
         next.resize(jobs, END);
-        let cost = |j: &Job| u128::from(j.expr_end) + u128::from(j.ordinal) * 32;
-        let total = cost(self.jobs.last()?);
+        let frontier = |j: &Job| u128::from(j.expr_end) + u128::from(j.ordinal) * 32;
+        let base = self.earlier().last().map_or(0, frontier);
+        let cost = |j: &Job| frontier(j) - base;
+        let total = cost(self.batch().last()?);
         let parts = n.checked_mul(2)?;
         let mut part = parts - 1;
         let threshold = |i: usize| total * i as u128 / parts as u128;
         let mut start = threshold(part);
-        for (i, j) in self.jobs.iter().enumerate().rev() {
+        for (i, j) in self.batch().iter().enumerate().rev() {
             while cost(j) < start {
                 part -= 1;
                 start = threshold(part);
@@ -416,8 +408,8 @@ impl Pending {
         let width = scratch.len() as u64;
         let bucket =
             |name: NameId| ((u64::from(name.0.wrapping_mul(0x9e37_79b9)) * width) >> 32) as usize;
-        let mut start = 0;
-        for (i, j) in self.jobs.iter().enumerate() {
+        let mut start = self.earlier().last().map_or(0, |j| j.expr_end);
+        for (i, j) in self.batch().iter().enumerate() {
             let limit = j.expr_end.checked_sub(start)?;
             start = j.expr_end;
             if j.reflection.is_some() {
@@ -426,7 +418,7 @@ impl Pending {
             if scratch[keys[i] as usize] as u32 == 1
                 && let Some(name) = Self::body_head(j.body, limit, levels, xs, b).ok()?
                 && let Some(prior) = ((scratch[bucket(name)] >> 32) as usize).checked_sub(1)
-                && self.jobs[prior].name == name
+                && self.batch()[prior].name == name
             {
                 keys[i] = keys[prior];
             }
@@ -442,7 +434,7 @@ impl Pending {
         n: usize,
         b: &mut Budget,
     ) -> Option<Lanes> {
-        let len = self.jobs.len();
+        let len = self.batch().len();
         let buckets = len.checked_next_power_of_two()?;
         if len > END as usize {
             return None;
@@ -459,10 +451,17 @@ impl Pending {
                 .checked_add(u64::from(j.expr_end))
         };
         let weight = |i: usize| {
-            let prior = if i == 0 { 0 } else { cost(&self.jobs[i - 1])? };
-            cost(&self.jobs[i])?.checked_sub(prior)
+            let prior = match i
+                .checked_sub(1)
+                .map(|j| &self.batch()[j])
+                .or_else(|| self.earlier().last())
+            {
+                Some(j) => cost(j)?,
+                None => 0,
+            };
+            cost(&self.batch()[i])?.checked_sub(prior)
         };
-        for j in &self.jobs {
+        for j in self.batch() {
             if j.reflection.is_some() {
                 keys.push(0);
                 continue;
@@ -476,7 +475,7 @@ impl Pending {
         self.group_singletons(&mut keys, &mut weights, levels, xs, b)?;
         weights.fill(0);
         for (i, &key) in keys.iter().enumerate() {
-            if self.jobs[i].reflection.is_some() {
+            if self.batch()[i].reflection.is_some() {
                 continue;
             }
             let amount = weight(i)?;
@@ -487,7 +486,7 @@ impl Pending {
             *sum = sum.checked_add(amount)?;
         }
         Lanes::build(&mut weights, keys, n, |i| {
-            Some((weight(i)?, self.jobs[i].reflection))
+            Some((weight(i)?, self.batch()[i].reflection))
         })
     }
 }
@@ -513,7 +512,10 @@ impl Pending {
             return Ok(false);
         }
         budget.charge_work(work)?;
-        let first = self.jobs.partition_point(|job| job.expr_end <= newest);
+        let first = self
+            .jobs
+            .as_slice()
+            .partition_point(|job| job.expr_end <= newest);
         let older = self.jobs.get(first).ok_or(ResourceError::Invariant)?;
         let same = if older.ty == request.ty && older.body == body {
             let original = older.request(env).ok_or(ResourceError::Invariant)?;
@@ -636,126 +638,50 @@ impl Pending {
         Ok(())
     }
     pub(super) fn verify(
-        self,
+        mut self,
         env: &Environment,
         decoder: &mut Decoder,
         policy: crate::AxiomPolicy,
         threads: usize,
         b: &mut Budget,
     ) -> bool {
-        let allocation = self.statements.capacity() as u64 * bytes::<u32>() as u64
-            + self.jobs.capacity() as u64 * bytes::<Job>() as u64
-            + self.authorities.capacity() as u64 * bytes::<Authorities>() as u64
-            + self.universes.capacity() as u64 * bytes::<OriginalUniverseScope>() as u64;
-        let checked = self.verify_all(env, decoder, policy, threads, b);
+        let allocation = self.allocation();
+        let checked = if self.jobs.is_empty() {
+            Some(true)
+        } else {
+            self.outstanding
+                .take()
+                .and_then(|review| self.resolve(review, env, decoder, policy, threads, b))
+        };
         drop(self);
         b.release(allocation).is_ok() && checked == Some(true)
     }
-    fn verify_all(
-        &self,
-        env: &Environment,
-        decoder: &mut Decoder,
-        policy: crate::AxiomPolicy,
-        threads: usize,
-        b: &mut Budget,
-    ) -> Option<bool> {
-        if self.jobs.is_empty() {
-            return Some(true);
-        }
-        let n = self.lanes(threads);
-        let links = if n == 1 {
-            0
-        } else {
-            self.jobs.len().checked_add(n)?
-        };
-        let control = links
-            .checked_mul(bytes::<u32>())?
-            .checked_add(n.checked_mul(bytes::<WorkerResult>() + bytes::<WorkerHandle<'_>>())?)?;
-        let control = u64::try_from(control).ok()?;
-        b.reserve(control).ok()?;
-        let result = self.verify_partition(env, decoder, policy, n, threads, b);
-        b.release(control).ok()?;
-        result
+    pub(super) fn allocation(&self) -> u64 {
+        self.statements.capacity() as u64 * bytes::<u32>() as u64
+            + self.jobs.capacity() as u64 * bytes::<Job>() as u64
+            + self.authorities.capacity() as u64 * bytes::<Authorities>() as u64
+            + self.universes.capacity() as u64 * bytes::<OriginalUniverseScope>() as u64
     }
-
-    fn verify_partition(
+    fn resolve(
         &self,
-        env: &Environment,
+        mut misses: Vec<Miss>,
+        source: &Environment,
         decoder: &mut Decoder,
         policy: crate::AxiomPolicy,
-        n: usize,
         threads: usize,
         b: &mut Budget,
     ) -> Option<bool> {
-        let order = self.plan(decoder.syntax(), n, b)?;
-        let mut workers = Vec::<WorkerResult>::new();
-        workers.try_reserve_exact(n).ok()?;
-        let syntax = decoder.syntax();
-        let lanes = &order;
-        std::thread::scope(|scope| {
-            let mut handles = Vec::new();
-            handles.try_reserve_exact(n).ok()?;
-            let mut complete = true;
-            for id in 0..n {
-                let Some(budget) = b.worker_budget(n as u64) else {
-                    complete = false;
-                    break;
-                };
-                let handle = std::thread::Builder::new()
-                    .stack_size(kernel::CHECK_STACK)
-                    .spawn_scoped(scope, move || {
-                        #[cfg(feature = "cache-stats")]
-                        let _flush = crate::cache_stats::Worker;
-                        self.worker(lanes.assigned(id, self.jobs.len()), env, syntax, budget)
-                    })
-                    .ok();
-                if let Some(handle) = handle {
-                    handles.push(handle);
-                } else {
-                    complete = false;
-                    break;
-                }
-            }
-            for handle in handles {
-                if let Some(result) = handle.join().ok().flatten() {
-                    workers.push(result);
-                } else {
-                    complete = false;
-                }
-            }
-            complete.then_some(())
-        })?;
-        let (mut peak, mut work, mut missed) = (0u64, 0u64, 0usize);
-        for (budget, indices) in workers.iter() {
-            peak = peak.checked_add(budget.peak_live_capacity_bytes)?;
-            work = work.checked_add(budget.work_charged)?;
-            missed += indices.len();
-        }
-        b.charge_work(work).ok()?;
-        b.reserve(peak).ok()?;
-        b.release(peak).ok()?;
-        if missed == 0 {
-            return Some(true);
-        }
-        let capacity = workers.iter().try_fold(0u64, |sum, (_, v)| {
-            sum.checked_add(v.capacity() as u64 * bytes::<Miss>() as u64)
-        })?;
-        if n > 1 {
-            b.charge_work(self.jobs.len() as u64 + missed as u64).ok()?;
-        }
-        let owners = order.into_owners(&workers)?;
-        b.reserve(capacity).ok()?;
         let checked = b.progress().checked_declarations;
-        let completed = self.repair(&mut workers, &owners, env, decoder, policy, threads, b);
+        let allocation = (misses.capacity() * size_of::<Miss>()) as u64;
+        let completed = self.repair(&mut misses, source, decoder, policy, threads, b);
         b.checked_declarations(checked);
-        b.release(capacity).ok()?;
+        drop(misses);
+        b.release(allocation).ok()?;
         completed
     }
-    #[allow(clippy::too_many_arguments)]
     fn repair(
         &self,
-        workers: &mut [WorkerResult],
-        owners: &[u32],
+        misses: &mut Vec<Miss>,
         source: &Environment,
         decoder: &mut Decoder,
         policy: crate::AxiomPolicy,
@@ -763,17 +689,9 @@ impl Pending {
         b: &mut Budget,
     ) -> Option<bool> {
         let mut env = Environment::default();
-        for (index, job) in self.jobs.iter().enumerate().rev() {
-            let owner = if workers.len() == 1 {
-                0
-            } else {
-                owners[index] as usize
-            };
-            let last = &mut workers[owner].1;
-            if last.last().map(|m| m.index) != Some(u32::try_from(index).ok()?) {
-                continue;
-            }
-            let miss = last.pop()?;
+        while let Some(miss) = misses.pop() {
+            let index = miss.index as usize;
+            let job = self.jobs.get(index)?;
             let authority = self.authorities.get(job.authority as usize)?;
             let universes = self.universes.get(job.universes as usize)?;
             // All workers have joined. Visit frontiers in reverse order.
@@ -829,24 +747,31 @@ impl Pending {
             }
         }
         env.retire(b).ok()?;
-        Some(workers.iter().all(|(_, v)| v.is_empty()))
+        Some(true)
     }
     fn worker(
         &self,
         indices: impl Iterator<Item = usize>,
         source: &Environment,
         syntax: (&Names, &Levels, &Expressions),
-        mut b: Budget,
-    ) -> Option<WorkerResult> {
+        worker: &mut Worker,
+    ) -> Option<()> {
+        let Worker {
+            b,
+            lane,
+            retention,
+            missed,
+            no_rule,
+        } = worker;
         let anchor = 0u8;
-        let mut env = Environment::default();
+        let mut env = Environment {
+            no_rule: std::mem::take(no_rule),
+            ..Environment::default()
+        };
         let mut levels = Levels::worker();
         let mut last_universes = None;
         let mut last_authority = None;
-        let mut retention = kernel::Retention::default();
-        let mut lane = kernel::Lane::default();
         lane.set_stack_base(&anchor);
-        let mut missed = Vec::new();
         for index in indices {
             let job = &self.jobs[index];
             let authority = self.authorities.get(job.authority as usize)?;
@@ -864,13 +789,13 @@ impl Pending {
                             source,
                             job,
                             (last_authority != Some(job.authority)).then_some(authority),
-                            &mut b,
+                            b,
                         )
                     });
                 match advance {
                     Ok(()) => break,
                     Err(ResourceError::Storage) if previous_graph => {
-                        retention.retire(&mut b).ok()?;
+                        retention.retire(b).ok()?;
                         previous_graph = false;
                     }
                     Err(_) => return None,
@@ -910,14 +835,14 @@ impl Pending {
                     &names,
                     syntax.2,
                     &mut levels,
-                    &mut b,
-                    &mut retention,
-                    &mut lane,
+                    b,
+                    retention,
+                    lane,
                     job.formed_by.is_some(),
                 ) {
                     Ok(checked) => break checked,
                     Err(e) if e == ResourceError::Storage.into() && retry_cold => {
-                        retention.retire(&mut b).ok()?;
+                        retention.retire(b).ok()?;
                         retry_cold = false;
                     }
                     // A single operation can exceed this lane's work share
@@ -937,16 +862,17 @@ impl Pending {
                 retention.take_checked_judgment();
                 retention.publish();
             } else {
-                retention.retire(&mut b).ok()?;
+                retention.retire(b).ok()?;
                 let miss = Miss {
                     index: u32::try_from(index).ok()?,
                     expensive: b.snapshot().work_charged - start >= kernel::MAX_STEPS,
                 };
-                append(&mut missed, miss, &mut b).ok()?;
+                b.grow_vec(missed, missed.len() + 1).ok()?;
+                missed.push(miss);
             }
         }
-        retention.retire(&mut b).ok()?;
-        Some((b.snapshot(), missed))
+        *no_rule = env.no_rule;
+        Some(())
     }
 }
 impl<'source> Environment<'source> {
@@ -992,6 +918,32 @@ impl<'source> Environment<'source> {
     }
 }
 
+impl Environment<'_> {
+    fn freeze(&mut self, b: &mut Budget) -> Option<Environment<'static>> {
+        if self.stage.is_some() {
+            return None;
+        }
+        Some(Environment {
+            entries: self.entries.freeze(b)?,
+            by_name: self.by_name.freeze(b)?,
+            names: self.names.freeze(b)?,
+            hints: self.hints.freeze(b)?,
+            recursors: self.recursors.freeze(b)?,
+            rules: self.rules.freeze(b)?,
+            epoch: self.epoch,
+            committed: self.committed,
+            ..Default::default()
+        })
+    }
+}
+struct Worker {
+    b: Budget,
+    lane: kernel::Lane,
+    retention: kernel::Retention,
+    missed: Vec<Miss>,
+    no_rule: Vec<std::sync::atomic::AtomicU64>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1007,9 +959,7 @@ mod tests {
         let mark = Expressions::default().watermark();
         let mut pending = Pending::default();
         for i in 0..2048 {
-            if i == 2047 {
-                assert_eq!(pending.lanes(4), 1);
-            }
+            pending.jobs.grow(&mut b, pending.jobs.len() + 1).unwrap();
             pending.jobs.push(Job {
                 reflection: None,
                 formed_by: None,
@@ -1029,7 +979,6 @@ mod tests {
                 body: ExprId::from_stored_original(0),
             });
         }
-        assert_eq!(pending.lanes(4), 4);
         let levels = Levels::new(&mut b).unwrap();
         let xs = Expressions::default();
         let normal = pending.plan((&names, &levels, &xs), 4, &mut b).unwrap();
@@ -1049,6 +998,7 @@ mod tests {
             } else {
                 pending
                     .jobs
+                    .as_slice()
                     .partition_point(|j| cost(j) < total * i as u128 / 8)
             }
         };
@@ -1088,6 +1038,7 @@ mod tests {
         );
         let mut pending = Pending::default();
         for (i, body) in [later, later, body, c, d, d, a].into_iter().enumerate() {
+            pending.jobs.grow(&mut b, pending.jobs.len() + 1).unwrap();
             pending.jobs.push(Job {
                 reflection: if i == 4 {
                     std::num::NonZeroU32::new(1)
@@ -1183,12 +1134,15 @@ mod tests {
                     }
                     workers.push((Budget::new().snapshot(), misses));
                 }
-                let repair = order.into_owners(&workers).unwrap();
+                let repair = pipeline::merge_misses(workers, &mut Budget::new()).unwrap();
+                assert!(
+                    repair
+                        .iter()
+                        .map(|m| m.index as usize)
+                        .eq((0..JOBS).step_by(2))
+                );
                 for (i, owner) in owners.into_iter().enumerate() {
                     assert!(owner.is_some());
-                    if i % 2 == 0 {
-                        assert_eq!(owner, Some(repair[i] as usize));
-                    }
                     if let Some(r) = jobs[i].1 {
                         assert_eq!(owner, Some((r.get() as usize - 1) % n));
                     }
@@ -1207,8 +1161,11 @@ mod tests {
         let key = names.summary(future, &mut budget).unwrap().canonical as usize;
         let mut source = Environment::default();
         let index = source.by_name.owned().unwrap();
-        index.resize(key + 2, 0);
-        index[key] = 1;
+        index.grow(&mut budget, key + 2).unwrap();
+        while index.len() < key + 2 {
+            index.push(std::sync::atomic::AtomicU32::new(0));
+        }
+        index[key].store(1, std::sync::atomic::Ordering::Relaxed);
         // The decoder has since published the first declaration. Even an
         // in-bounds name now resolving to it must still look absent here.
         let reader = Environment {

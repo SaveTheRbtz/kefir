@@ -192,12 +192,16 @@ impl Expressions {
                 // Delay overwriting the directory until the source cursor
                 // has passed every row that could still read the old base.
                 if dst.is_multiple_of(OPERAND_BLOCK) {
-                    self.extra_bases[dst / OPERAND_BLOCK - 1] = base;
+                    if self.extra_bases[dst / OPERAND_BLOCK - 1] != base {
+                        self.extra_bases[dst / OPERAND_BLOCK - 1] = base;
+                    }
                     base = extra as u32;
                 }
             }
         }
-        if !dst.is_multiple_of(OPERAND_BLOCK) {
+        // A partial block that began before the cut already has its
+        // immutable base. Do not acquire a mutable reference to it.
+        if !dst.is_multiple_of(OPERAND_BLOCK) && self.extra_bases[dst / OPERAND_BLOCK] != base {
             self.extra_bases[dst / OPERAND_BLOCK] = base;
         }
         self.nodes.truncate(dst);
