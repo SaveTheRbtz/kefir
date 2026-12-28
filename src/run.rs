@@ -319,18 +319,20 @@ impl Run {
         // One physical thread executes the same reservations, domains and
         // retries inline. Detailed attribution tracks one declaration at
         // a time. Portable targets lack a mapped prefix.
-        let schedule = (cfg!(any(
+        let defer = cfg!(any(
             target_os = "linux",
             all(windows, target_pointer_width = "64")
-        )) && !self.requested)
-            .then_some(self.proof_threads);
-        let result = stream::check_with_axiom_policy(
-            reader,
-            &mut decoder,
-            &mut self.budget,
-            self.axiom_policy,
-            schedule,
-        );
+        )) && !self.requested;
+        let threads = if defer { self.proof_threads } else { 1 };
+        let result = parallelism::with_team(threads, || {
+            stream::check_with_axiom_policy(
+                reader,
+                &mut decoder,
+                &mut self.budget,
+                self.axiom_policy,
+                defer,
+            )
+        });
         let malformed_literal = decoder.malformed_literal;
         drop(decoder); // remaining completion owns only report bytes and flat retirement
         match result {

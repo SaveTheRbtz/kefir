@@ -2,6 +2,7 @@
 //! can use its cache or spend its allowance. A thief takes both together.
 //! Each publication supersedes an unread view, including all unseen indices.
 use super::*;
+use crate::resource::Snapshot;
 use rayon_core::Scope;
 use std::sync::{Arc, Mutex};
 
@@ -15,10 +16,11 @@ struct Slot {
     idle: Option<Box<Worker>>,
     latest: Option<Box<View>>,
 }
+#[derive(Default)]
 struct Lane {
     load: u64,
     assigned: Column<'static, u32>,
-    slot: Arc<Mutex<Slot>>,
+    slot: Option<Arc<Mutex<Slot>>>,
 }
 
 // Publication and the transition to idle use the same short critical section.
@@ -58,8 +60,9 @@ fn run(
 #[derive(Default)]
 pub(in crate::check::environment) struct Pipeline {
     lanes: Vec<Lane>,
-    allowance: Option<(Budget, u64)>,
-    space: u64,
+    start: Option<Snapshot>,
+    active: usize,
+    failure: Option<Problem>,
     published: usize,
     largest: u64,
 }
@@ -69,45 +72,19 @@ impl Pipeline {
         self.published == jobs.jobs.len()
     }
 
-    fn start(&mut self, b: &mut Budget) -> Option<()> {
-        // Use the same logical partitions for all physical pool sizes on this
-        // host. No running time, queue depth or cache hit can change ownership.
-        let n = crate::run::parallelism::available();
-        // One current and one waiting prefix per lane, plus the producer.
-        let bytes = size_of::<Lane>()
-            + size_of::<Mutex<Slot>>()
-            + size_of::<Worker>()
-            + 16
-            + 2 * size_of::<View>();
-        self.space = n.checked_mul(bytes)?.checked_add(size_of::<View>())? as u64;
-        b.reserve(self.space).ok()?;
-        if self.lanes.try_reserve_exact(n).is_err() {
-            b.release(self.space).ok()?;
-            return None;
-        }
-        let (allowance, prior) = b.fork()?;
-        let new_worker = || {
-            Some(Worker {
-                b: allowance.worker_budget(n as u64)?,
-                next: 0,
-                failure: None,
-                lane: Default::default(),
-                retention: Default::default(),
-            })
-        };
-        for _ in 0..n {
-            let worker = new_worker()?;
-            self.lanes.push(Lane {
-                load: 0,
-                assigned: Default::default(),
-                slot: Arc::new(Mutex::new(Slot {
-                    idle: Some(Box::new(worker)),
-                    latest: None,
-                })),
-            });
-        }
-        self.allowance = Some((allowance, prior));
-        Some(())
+    // Each active lane has at most a current and a pending view.
+    const SLOT_BYTES: u64 =
+        (size_of::<Mutex<Slot>>() + 16 + size_of::<Worker>() + 2 * size_of::<View>()) as u64;
+
+    // If another interval of the same reader growth would not fit, return
+    // unused loans before reading more. Only the reader ledger controls
+    // this boundary. Observing a racing worker here would change verdicts.
+    pub(in crate::check::environment) fn needs_credit(&self, b: &Budget) -> bool {
+        self.start.is_some_and(|start| {
+            let now = b.snapshot();
+            now.peak_live_capacity_bytes - start.live_capacity_bytes > b.remaining_storage()
+                || now.work_charged - start.work_charged > b.remaining_work()
+        })
     }
 
     pub(in crate::check::environment) fn offer(
@@ -126,7 +103,18 @@ impl Pipeline {
             return None;
         }
         if self.lanes.is_empty() {
-            self.start(b)?
+            // Stable logical ownership even with fewer execution threads.
+            let n = crate::run::parallelism::available();
+            // The producer can hold one new view while replacing a pending one.
+            let bytes = n
+                .checked_mul(size_of::<Lane>())?
+                .checked_add(size_of::<View>())? as u64;
+            b.reserve(bytes).ok()?;
+            if self.lanes.try_reserve_exact(n).is_err() {
+                b.release(bytes).ok()?;
+                return None;
+            }
+            self.lanes.resize_with(n, Lane::default);
         }
         let job = jobs.jobs.last()?;
         let name = job.name;
@@ -144,11 +132,8 @@ impl Pipeline {
         // the mean. A single namespace can then feed the entire pool.
         // Count each new source row and each obligation once. Unlike
         // queue length this estimate is independent of completion order.
-        let before = self
-            .published
-            .checked_sub(1)
-            .map_or(0, |i| jobs.jobs[i].expr_end);
-        let cost = u64::from(job.expr_end.checked_sub(before)?) + 1;
+        let lanes = self.lanes.len();
+        let (cost, width) = jobs.demand(self.published, lanes)?;
         self.largest = self.largest.max(cost);
         let total = u64::from(job.expr_end) + end as u64;
         let mean = total.div_ceil(self.lanes.len() as u64);
@@ -178,6 +163,7 @@ impl Pipeline {
                 crate::run::LATER_DONE.set(Some(done));
             }
         }
+        let borrowers = lanes - self.active;
         let lane = &mut self.lanes[id];
         lane.load += cost;
         // Seal every dependency before publishing the queue entry. If
@@ -191,10 +177,34 @@ impl Pipeline {
         let source = decoder.freeze(b)?;
         let old = lane.assigned.len();
         append(&mut lane.assigned, u32::try_from(self.published).ok()?, b).ok()?;
+        // A lane borrows only when it has a job. Preserve credit for the
+        // reader and other potential borrowers. A declined demand can use
+        // all unspent credit in source order after the loans are returned.
+        if lane.slot.is_none() {
+            if b.reserve(Self::SLOT_BYTES).is_err() {
+                lane.assigned.truncate(old);
+                return None;
+            }
+            self.start.get_or_insert_with(|| b.begin_overlap());
+            let worker = Worker {
+                lanes,
+                b: b.lend(width, borrowers + width),
+                next: old,
+                failure: None,
+                lane: Default::default(),
+                retention: Default::default(),
+            };
+            lane.slot = Some(Arc::new(Mutex::new(Slot {
+                idle: Some(Box::new(worker)),
+                latest: None,
+            })));
+            self.active += 1;
+        }
         let Some(assigned) = lane.assigned.freeze(b) else {
             lane.assigned.truncate(old);
             return None;
         };
+        let slot = lane.slot.as_ref()?;
         let view = Box::new(View {
             assigned,
             jobs,
@@ -202,13 +212,13 @@ impl Pipeline {
             source,
         });
         let (idle, retired) = {
-            let mut state = lane.slot.lock().ok()?;
+            let mut state = slot.lock().ok()?;
             (state.idle.take(), state.latest.replace(view))
         };
         // Releasing a snapshot can drop many column handles and free its box.
         drop(retired);
         if let Some(worker) = idle {
-            let slot = Arc::clone(&lane.slot);
+            let slot = Arc::clone(slot);
             #[cfg(test)]
             let pause = crate::run::PAUSE_FIRST.take();
             let task = move || {
@@ -231,43 +241,53 @@ impl Pipeline {
         Some(())
     }
 
-    // Called after the scope drains. Combine in lane order. Check the slots
-    // themselves for completion, even when no task reported a failure.
+    // The scope has joined. Return actual charges in lane order, retiring
+    // optional graphs and preserving job slots and their verified prefix.
+    pub(in crate::check::environment) fn settle(&mut self, b: &mut Budget) -> Option<bool> {
+        let Some(prior) = self.start.take() else {
+            return Some(self.failure.is_none());
+        };
+        for lane in &mut self.lanes {
+            let Some(slot) = lane.slot.take() else {
+                continue;
+            };
+            let slot = Arc::try_unwrap(slot).ok()?.into_inner().ok()?;
+            let mut w = slot.idle?;
+            if w.next != lane.assigned.len() || slot.latest.is_some() {
+                return None;
+            }
+            w.retention.retire(&mut w.b).ok()?;
+            if let Some(problem) = w.failure
+                && self.failure.is_none_or(|x| problem.index < x.index)
+            {
+                self.failure = Some(problem);
+            }
+            b.reclaim(w.b)?;
+        }
+        b.end_overlap(prior);
+        b.release(Self::SLOT_BYTES * self.active as u64).ok()?;
+        self.active = 0;
+        Some(self.failure.is_none())
+    }
+
     pub(in crate::check::environment) fn finish(
         mut self,
         jobs: Pending,
         env: &Environment,
-        decoder: &mut Decoder,
+        decoder: &Decoder,
         b: &mut Budget,
     ) -> Option<Option<Problem>> {
-        let mut failure = None;
-        if let Some((mut child, prior)) = self.allowance.take() {
-            let mut account = |w: &mut Worker| {
-                w.retention.retire(&mut w.b).ok()?;
-                if let Some(problem) = w.failure
-                    && failure.is_none_or(|x: Problem| problem.index < x.index)
-                {
-                    failure = Some(problem);
-                }
-                let usage = w.b.snapshot();
-                child.charge_work(usage.work_charged).ok()?;
-                child.reserve(usage.peak_live_capacity_bytes).ok()
-            };
-            for lane in self.lanes.drain(..) {
-                let slot = Arc::try_unwrap(lane.slot).ok()?.into_inner().ok()?;
-                let mut w = slot.idle?;
-                if w.next != lane.assigned.len() || slot.latest.is_some() {
-                    return None;
-                }
-                account(&mut w)?;
-                let bytes = lane.assigned.allocation();
-                drop((lane.assigned, w));
-                b.release(bytes).ok()?;
-            }
-            drop(self.lanes);
-            b.release(self.space).ok()?;
-            b.join((child, prior))?;
+        self.settle(b)?;
+        let mut bytes = if self.lanes.is_empty() {
+            0
+        } else {
+            size_of::<View>() as u64
+        };
+        for lane in &self.lanes {
+            bytes += size_of::<Lane>() as u64 + lane.assigned.allocation();
         }
-        jobs.resolve(self.published, failure, env, decoder, b)
+        drop(self.lanes);
+        b.release(bytes).ok()?;
+        jobs.resolve(self.published, self.failure, env, decoder, b)
     }
 }

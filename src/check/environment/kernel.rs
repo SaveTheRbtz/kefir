@@ -830,7 +830,7 @@ fn attempt(
         mut formation_proven,
         source,
     } = frozen.unwrap_or_default();
-    let fork = source.map(|(s, blocks)| (s, scope, blocks));
+    let fork = source.map(|(s, width)| (s, scope, width));
     let request = scoped.request();
     k.quot_types = quot_types;
     let retain =

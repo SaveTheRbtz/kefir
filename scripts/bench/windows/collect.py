@@ -325,13 +325,13 @@ def measure(task, cases, exe, original, *, service=None, published=False, timeli
     require(len(profiles) == 1, "Multiple resource profiles")
     profile = profiles.pop()
     if task == "grh":
-        require(profile == "sha256:2938878e90300054cc046bf50b857dfa6e6d6cb48dd6905c2f901b4f5e4a7a83", profile)
+        require(profile == "sha256:3dd43c004682d6a48348ae70275ce05efb46a423a6eccd750f42e5e761013fea", profile)
     elif published:
         require(profile in arena.LOCAL_PROFILES_514, profile)
         counters["native_reports"] = {c["name"]: r for c, r in zip(cases, reports, strict=True)}
         counters["case_exits"] = watcher.exits
     else:
-        require(profile == arena.STANDARD_PROFILES[17 if original else 18], profile)
+        require(profile == arena.STANDARD_PROFILES[17 if original else 23], profile)
     different = []
     for case, report in zip(cases, reports):
         if published:

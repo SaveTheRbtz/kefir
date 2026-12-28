@@ -193,14 +193,16 @@ and reports before selecting cases, even when you pass `--case`.
 Use `--events ''` for a separate wall-time run without perf.
 
 The accounting switch compares published revision 21 with local revision
-21 or 22. For the earlier revision 17 oracle it permits local 18, 21 and 22.
+21–23. For the earlier revision 17 oracle it permits local 18 and 21–23.
 All use the 16 GiB standard limit. Revision 18 charges expression growth
 by chunk. Revision 21 raises expression and context depth to 98,304 and
 refines the cost of wide arithmetic. Revision 22 charges a single graph
 evaluator. Staged inductive and quotient checks count fresh head rewrites
 within a query and carry the count through the telescope. Reusing a cached
 head charges lookup work. Independent proof graphs use the global work
-bound. Compare charges for repeatability within a revision. Keep outcomes,
+bound. Revision 23 gives active proof lanes disjoint allowances, returns
+unused capacity under reader pressure and combines overlapping peaks.
+Compare charges for repeatability within a revision. Keep outcomes,
 locations, diagnostics and all remaining report fields fixed across revisions,
 apart from the build and specification identifiers.
 

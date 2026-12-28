@@ -1,4 +1,4 @@
-//! Initial /15 ordinary validation. No whole-input verdict or public API.
+//! Admit declarations and keep the checked prefix in source order.
 use super::Environment;
 use crate::check::environment::normalization::{Mode, Scope};
 use crate::decode::primitive_decode::{
@@ -23,12 +23,8 @@ mod unsafe_candidate;
 
 use crate::syntax::levels::OriginalScopeSummary;
 
-// A serial stream builds its first table by scanning the preceding original
-// rows. Small exports can check their declaration roots directly.
-const SERIAL_SCOPE_MIN_EXPRESSIONS: usize = 1 << 16;
-
 pub(crate) struct State {
-    scope_summary: Option<OriginalScopeSummary>,
+    scope_summary: OriginalScopeSummary,
     environment: Environment<'static>,
     retention: super::kernel::Retention,
     theorem_judgments: theorem_judgments::RootJudgments,
@@ -40,7 +36,7 @@ pub(crate) struct State {
 #[cfg(target_pointer_width = "64")]
 const _: [(); 1240
     + size_of::<theorem_judgments::RootJudgments>()
-    + size_of::<Option<OriginalScopeSummary>>()] = [(); size_of::<State>()];
+    + size_of::<OriginalScopeSummary>()] = [(); size_of::<State>()];
 pub(super) fn unsupported() -> FailureReport {
     FailureReport {
         outcome: FailureOutcome::Decline,
@@ -291,9 +287,7 @@ impl State {
                         eligible.then_some(axiom_policy),
                         &self.environment,
                         work,
-                        self.scope_summary.as_mut().filter(|_| {
-                            pending.is_some() || expression_end >= SERIAL_SCOPE_MIN_EXPRESSIONS
-                        }),
+                        Some(&mut self.scope_summary),
                     )?
                 else {
                     // Reusing the typing premise still requires session cleanup,
@@ -349,7 +343,7 @@ impl State {
     pub(crate) fn new(budget: &mut Budget) -> Result<Self, ResourceError> {
         budget.charge_work(1)?; // prepay flat final owner retirement
         Ok(Self {
-            scope_summary: None,
+            scope_summary: OriginalScopeSummary::default(),
             environment: Environment::default(),
             retention: super::kernel::Retention::default(),
             theorem_judgments: theorem_judgments::RootJudgments::default(),
@@ -561,32 +555,14 @@ impl State {
     pub(super) fn retire_retention(&mut self, budget: &mut Budget) -> Result<(), ResourceError> {
         let retained = self.retention.retire(budget);
         let judgments = self.theorem_judgments.retire(budget);
-        let summary = self
-            .scope_summary
-            .take()
-            .map_or(Ok(()), |s| s.retire(budget));
+        let summary = std::mem::take(&mut self.scope_summary).retire(budget);
         super::kernel::select_cleanup([retained, judgments, summary])
     }
-    pub(crate) fn retire(self, budget: &mut Budget) -> Result<(), ResourceError> {
-        let Self {
-            environment,
-            mut retention,
-            scope_summary,
-            theorem_judgments: mut judgments,
-            axioms,
-            ..
-        } = self;
-        let summary_release = scope_summary.map_or(Ok(()), |s| s.retire(budget));
-        let retained_release = retention.retire(budget);
-        let judgment_release = judgments.retire(budget);
-        let env_release = environment.retire(budget);
-        let axiom_release = axioms.retire(budget);
+    pub(crate) fn retire(mut self, budget: &mut Budget) -> Result<(), ResourceError> {
         super::kernel::select_cleanup([
-            retained_release,
-            judgment_release,
-            summary_release,
-            env_release,
-            axiom_release,
+            self.retire_retention(budget),
+            self.environment.retire(budget),
+            self.axioms.retire(budget),
         ])
     }
 }

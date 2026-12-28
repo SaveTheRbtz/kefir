@@ -155,10 +155,9 @@ impl Dag<'_, '_, '_, '_> {
         &mut self,
         pair: [Goal; 2],
         locals: u32,
-        blocks: usize,
+        width: usize,
         local: &mut Option<Id>,
     ) -> R<Vec<Goal>> {
-        let width = (blocks + 1).min(crate::run::parallelism::available().max(2));
         let mut jobs = Vec::new();
         room(self.k.b, &mut self.scratch_bytes, &mut jobs, width)?;
         jobs.extend(pair);
@@ -223,7 +222,7 @@ impl Dag<'_, '_, '_, '_> {
         let names = self.k.names;
         let exprs = self.k.exprs;
         let universe = self.k.levels.original_scope();
-        let (mut child, prior) = self.k.b.fork().ok_or(ResourceError::Invariant)?;
+        let (mut child, prior) = self.k.b.fork(right.len(), jobs.len());
         let mut pending = 0;
         #[cfg(feature = "cache-stats")]
         let owner = std::thread::current().id();
@@ -372,10 +371,10 @@ impl Dag<'_, '_, '_, '_> {
                 *formed = true;
             }
             let mut local = None;
-            if let Some((source, scope, blocks)) = self.fork
+            if let Some((source, scope, width)) = self.fork
                 && let Some(pair) = self.children(v, env, expected, &mut local)?
             {
-                let plan = self.plan(pair, env, blocks, &mut local)?;
+                let plan = self.plan(pair, env, width, &mut local)?;
                 return self.discharge(&plan, local, env, (statement, entered), source, scope);
             }
             let value = self.eval(v, env, NONE)?;

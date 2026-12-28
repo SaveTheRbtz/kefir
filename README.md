@@ -124,6 +124,8 @@ checker. By default it uses the CPUs available to the process. Concurrent
 file checks in one process share a worker pool. `--proof-threads=N` limits
 execution, including `1` for a single thread. Work assignments and resource
 allowances stay with each sequence of proofs when another thread takes over.
+Workers borrow capacity when they receive their first proof. Under pressure
+the reader collects unused capacity and resumes at the next record.
 
 `Run::check_file` starts regular files at byte zero.
 `Run::check_file_single_pass` and `Run::check_file_parallel` start at the

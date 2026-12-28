@@ -258,6 +258,15 @@ fn u32len(n: usize) -> Result<u32, ResourceError> {
     u32::try_from(n).map_err(|_| ResourceError::Storage)
 }
 impl Pending {
+    // Publication and graph splitting use the same deterministic estimate.
+    // Each full block of fresh input can open one more independent premise.
+    fn demand(&self, index: usize, lanes: usize) -> Option<(u64, usize)> {
+        let before = index.checked_sub(1).map_or(0, |i| self.jobs[i].expr_end);
+        let fresh = u64::from(self.jobs.get(index)?.expr_end.checked_sub(before)?);
+        let width = (1 + fresh / kernel::CHARGE_BLOCK).min(lanes.max(2) as u64);
+        Some((fresh + 1, width as usize))
+    }
+
     /// Original expression IDs enter the stream once. When both requested
     /// roots were already present, the first job that could see them often
     /// owns the original proof. Its job remains available after a bucket is
@@ -467,7 +476,7 @@ impl Pending {
     ) -> Option<Option<Problem>> {
         let job = self.jobs.get(index)?;
         let reason = job.result.retry()?;
-        let mut scratch = b.worker_budget(1)?;
+        let (mut scratch, prior) = b.fork(1, 1);
         let budget = &mut scratch;
         let result = match decoder.repair(
             job.mark,
@@ -499,15 +508,14 @@ impl Pending {
                     }
                     Err(e) => Err(e.failure_report()),
                 };
-                private.retire_repair(budget).ok()?;
-                result
+                private
+                    .retire_repair(budget)
+                    .map_err(ResourceError::failure_report)
+                    .and(result)
             }
             Err(e) => Err(e.failure_report()),
         };
-        let usage = scratch.snapshot();
-        b.charge_work(usage.work_charged).ok()?;
-        b.reserve(usage.peak_live_capacity_bytes).ok()?;
-        b.release(usage.peak_live_capacity_bytes).ok()?;
+        b.join((scratch, prior))?;
         if matches!(result, Ok(None)) {
             job.result.repaired()?;
             return Some(None);
@@ -529,6 +537,7 @@ impl Pending {
         let Worker {
             failure,
             next: _,
+            lanes,
             b,
             lane,
             retention,
@@ -560,6 +569,7 @@ impl Pending {
             // A storage refusal retires this lane's retained state. Retry
             // once in resolution, when the other lanes have returned their
             // allowances and this job can use the remaining file budget.
+            let (_, width) = self.demand(index, *lanes)?;
             let attempt = match kernel::frozen_declaration(
                 &env,
                 ScopedRequest(&request),
@@ -571,13 +581,7 @@ impl Pending {
                 retention,
                 lane,
                 job.reuse_formation,
-                // Offer a new work unit only after a full block of fresh input.
-                {
-                    let start = index.checked_sub(1).map_or(0, |i| self.jobs[i].expr_end);
-                    let blocks =
-                        u64::from(job.expr_end.saturating_sub(start)) / kernel::CHARGE_BLOCK;
-                    (blocks > 0).then_some((syntax.1, blocks as usize))
-                },
+                (width > 1).then_some((syntax.1, width)),
             ) {
                 Ok(kernel::Attempt::Checked) => Attempt::Verified,
                 Ok(kernel::Attempt::Rejected(reason)) => {
@@ -699,6 +703,7 @@ impl Problem {
 }
 
 struct Worker {
+    lanes: usize,
     next: usize,
     failure: Option<Problem>,
     b: Budget,

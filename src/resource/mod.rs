@@ -135,15 +135,6 @@ impl Budget {
         }
     }
 
-    pub(crate) fn worker_budget(&self, n: u64) -> Option<Self> {
-        let mut out = Self::new();
-        out.work_limit = self.work_limit.checked_sub(self.snapshot.work_charged)? / n;
-        out.storage_limit = self
-            .storage_limit
-            .checked_sub(self.snapshot.live_capacity_bytes)?
-            / n;
-        Some(out)
-    }
     pub(crate) fn progress(&self) -> Progress {
         self.progress
     }
@@ -663,30 +654,56 @@ crate::resource::charged::charged! {
 }
 
 impl Budget {
-    // Split the remaining allowance before either branch starts. Peaks can
-    // overlap within this fork, never with an earlier, completed phase.
-    pub(crate) fn fork(&mut self) -> Option<(Self, u64)> {
-        let child = self.worker_budget(2)?;
+    // A split owns disjoint credit. Count only the peaks that can actually
+    // overlap, and return all unused credit after joining the owners.
+    pub(crate) fn begin_overlap(&mut self) -> Snapshot {
+        let prior = self.snapshot;
+        self.snapshot.peak_live_capacity_bytes = prior.live_capacity_bytes;
+        prior
+    }
+
+    pub(crate) fn lend(&mut self, part: usize, total: usize) -> Self {
+        assert!(part > 0 && part <= total);
+        let share = |free: u64| ((u128::from(free) * part as u128) / total as u128) as u64;
+        let mut child = Self::new();
+        child.work_limit = share(self.remaining_work());
+        // A later borrower overlaps the same interval. Keep the reader's
+        // peak covered even if some of that memory has since been freed.
+        child.storage_limit = share(self.storage_limit - self.snapshot.peak_live_capacity_bytes);
         self.work_limit -= child.work_limit;
         self.storage_limit -= child.storage_limit;
-        let prior = std::mem::replace(
-            &mut self.snapshot.peak_live_capacity_bytes,
-            self.snapshot.live_capacity_bytes,
-        );
-        Some((child, prior))
+        child
     }
-    pub(crate) fn join(&mut self, (child, prior): (Self, u64)) -> Option<()> {
+
+    pub(crate) fn reclaim(&mut self, child: Self) -> Option<()> {
         self.work_limit = self.work_limit.checked_add(child.work_limit)?;
         self.storage_limit = self.storage_limit.checked_add(child.storage_limit)?;
         self.charge_work(child.snapshot.work_charged).ok()?;
+        let peak = self
+            .snapshot
+            .peak_live_capacity_bytes
+            .checked_add(child.snapshot.peak_live_capacity_bytes)?;
+        if peak > self.storage_limit {
+            return None;
+        }
+        self.snapshot.peak_live_capacity_bytes = peak;
+        Some(())
+    }
+
+    pub(crate) fn end_overlap(&mut self, prior: Snapshot) {
         self.snapshot.peak_live_capacity_bytes = self
             .snapshot
             .peak_live_capacity_bytes
-            .checked_add(child.snapshot.peak_live_capacity_bytes)?
-            .max(prior);
-        if self.snapshot.peak_live_capacity_bytes > self.storage_limit {
-            return None;
-        }
+            .max(prior.peak_live_capacity_bytes);
+    }
+
+    pub(crate) fn fork(&mut self, part: usize, total: usize) -> (Self, Snapshot) {
+        let prior = self.begin_overlap();
+        (self.lend(part, total), prior)
+    }
+    pub(crate) fn join(&mut self, (child, prior): (Self, Snapshot)) -> Option<()> {
+        self.reclaim(child)?;
+        self.end_overlap(prior);
         Some(())
     }
 }
@@ -697,7 +714,7 @@ fn disjoint_forks_add_work_and_only_overlap_concurrent_peaks() {
     b.reserve(100).unwrap();
     b.release(90).unwrap();
     for (size, peak) in [(20, 100), (120, 140), (30, 140)] {
-        let (mut other, prior) = b.fork().unwrap();
+        let (mut other, prior) = b.fork(1, 2);
         other.reserve(size).unwrap();
         other.release(size).unwrap();
         other.charge_work(3).unwrap();
@@ -709,4 +726,45 @@ fn disjoint_forks_add_work_and_only_overlap_concurrent_peaks() {
     }
     assert_eq!(b.snapshot().work_charged, 30);
     assert_eq!(b.snapshot().live_capacity_bytes, 10);
+}
+
+#[test]
+fn late_loans_cover_prior_peaks_and_return_unused_credit() {
+    for reverse in [false, true] {
+        let mut b = Budget::new();
+        b.storage_limit = 300;
+        b.work_limit = 90;
+        b.reserve(250).unwrap();
+        b.release(250).unwrap();
+        let prior = b.begin_overlap();
+        let mut first = b.lend(1, 3);
+        assert_eq!(
+            (first.remaining_storage(), first.remaining_work()),
+            (100, 30)
+        );
+        b.reserve(190).unwrap();
+        b.release(190).unwrap();
+        let mut later = b.lend(1, 2);
+        assert_eq!((later.remaining_storage(), later.remaining_work()), (5, 30));
+        assert_eq!(later.reserve(6), Err(ResourceError::Storage));
+        assert_eq!(b.charge_work(31), Err(ResourceError::Work));
+        first.charge_work(7).unwrap();
+        later.charge_work(4).unwrap();
+        b.charge_work(1).unwrap();
+        for mut child in if reverse {
+            [later, first]
+        } else {
+            [first, later]
+        } {
+            let bytes = child.remaining_storage();
+            child.reserve(bytes).unwrap();
+            child.release(bytes).unwrap();
+            b.reclaim(child).unwrap();
+        }
+        b.end_overlap(prior);
+        assert_eq!(b.snapshot().peak_live_capacity_bytes, 295);
+        assert_eq!((b.remaining_storage(), b.remaining_work()), (300, 78));
+        b.charge_work(78).unwrap();
+        b.reserve(300).unwrap();
+    }
 }
