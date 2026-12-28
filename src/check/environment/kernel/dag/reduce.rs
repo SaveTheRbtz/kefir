@@ -2,6 +2,8 @@
 //! for type authorization. Successful steps keep every application's raw form.
 use super::*;
 
+use super::descent::Descent;
+
 impl Args {
     #[inline]
     pub(super) fn after(self, n: u32) -> Self {
@@ -23,7 +25,7 @@ impl Args {
 
 impl<'w> Dag<'_, '_, 'w, '_> {
     #[inline]
-    fn reduced(&mut self) -> R<()> {
+    pub(super) fn reduced(&mut self) -> R<()> {
         self.k.b.observe(crate::resource::Event::Reductions, 1);
         if self.k.checked_context.is_some() {
             self.k.formation_path = self.k.formation_path.after_reduction()?;
@@ -41,6 +43,7 @@ impl<'w> Dag<'_, '_, 'w, '_> {
             return Ok(v);
         }
         self.k.enter()?;
+        let start_steps = self.k.steps;
         let (mut cur, mut hops) = match self.frame() {
             Some(&Frame::Reduce {
                 root,
@@ -56,6 +59,12 @@ impl<'w> Dag<'_, '_, 'w, '_> {
                     return Ok(v);
                 }
                 let h = self.core(cur)?;
+                if matches!(self.descent, Descent::Found { .. })
+                    && let Some(next) = self.descend(h)?
+                {
+                    cur = next;
+                    continue;
+                }
                 let Some(next) = self.delta(h)? else {
                     return Ok(h);
                 };
@@ -85,6 +94,9 @@ impl<'w> Dag<'_, '_, 'w, '_> {
         // Only a direct request replaces the program with its WHNF.
         self.info_mut(t).whnf = result;
         self.k.b.observe(Event::NormalizationCacheInsertions, 1);
+        if matches!(self.descent, Descent::Seeking) && self.k.steps - start_steps > ARGS_BUDGET {
+            self.try_descent(t)?;
+        }
         Ok(result)
     }
     // The first walk already linked reduced heads to their unfoldings.
@@ -1173,6 +1185,49 @@ fn nat_fixture_prefix() -> String {
         .replace(r#""Chain""#, r#""Nat""#)
         .replace(r#""end""#, r#""zero""#)
         .replace(r#""add""#, r#""succ""#)
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+#[test]
+fn matching_the_zero_case_is_insufficient_for_structural_indexing() {
+    // first : Parcel → Nat → Switch always returns the left field.
+    // This satisfies the zero equation, but a Switch cannot be a tail.
+    let input = nat_fixture_prefix().replace("3.1.0", "3.2.0")
+        .replace(
+            r#""ctors":[30],"isRec":false,"isReflexive":false"#,
+            r#""ctors":[30],"isRec":false,"isImpredicative":false,"isK":false,"hasProjections":true,"hasEta":true,"hasLargeElim":true"#,
+        ).replace(
+            r#""isReflexive":false"#,
+            r#""isImpredicative":false,"isK":false,"hasProjections":false,"hasEta":false,"hasLargeElim":true"#,
+        )
+        + r#"{"in":43,"str":{"pre":0,"str":"first"}}
+{"in":44,"str":{"pre":0,"str":"test"}}
+{"ie":135,"forallE":{"binderInfo":"default","name":0,"type":104,"body":3}}
+{"ie":136,"forallE":{"binderInfo":"default","name":0,"type":83,"body":135}}
+{"ie":137,"proj":{"idx":0,"struct":4,"typeName":29}}
+{"ie":138,"lam":{"binderInfo":"default","name":0,"type":104,"body":137}}
+{"ie":139,"lam":{"binderInfo":"default","name":0,"type":83,"body":138}}
+{"def":{"all":[43],"hints":"abbrev","levelParams":[],"name":43,"safety":"safe","type":136,"value":139}}
+{"ie":140,"const":{"name":43,"us":[]}}
+{"ie":141,"app":{"fn":26,"arg":9}}
+{"thm":{"all":[44],"levelParams":[],"name":44,"type":141,"value":133}}
+"#;
+    with_projection_fixture(&input, [140, 90, 5, 9], |d, [first, ctor, x, y]| {
+        let pair = d.apps(ctor, &[x, y]).unwrap();
+        let zero = d.small(0).unwrap();
+        let term = d.apps(first, &[pair, zero]).unwrap();
+        d.infer(term).unwrap();
+        d.whnf(pair).unwrap();
+        d.whnf(zero).unwrap();
+        assert_eq!(d.whnf(term).unwrap(), x);
+        let mark = d.next_local;
+        d.try_descent(term).unwrap();
+        assert!(matches!(d.descent, Descent::Tried));
+        assert_eq!(d.next_local, mark);
+        let one = d.small(1).unwrap();
+        let other = d.apps(first, &[pair, one]).unwrap();
+        assert_eq!(d.whnf(other).unwrap(), x);
+    });
 }
 
 #[cfg(all(test, not(target_family = "wasm")))]

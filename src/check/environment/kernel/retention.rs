@@ -121,7 +121,8 @@ fn retire_snapshot(snapshot: Snapshot, budget: &mut Budget) -> Result<(), Resour
 }
 
 impl Retention {
-    pub(in crate::check::environment) fn has_published_graph(&self) -> bool {
+    #[cfg(test)]
+    pub(super) fn has_published_graph(&self) -> bool {
         self.published
     }
 

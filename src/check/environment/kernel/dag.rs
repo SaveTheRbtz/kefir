@@ -18,6 +18,7 @@ use super::*;
 
 mod apart;
 mod compare;
+mod descent;
 mod directory;
 mod heap;
 mod program;
@@ -454,6 +455,7 @@ struct Dag<'k, 'e, 'w, 'r> {
     // Per subject and instantiated record (including verification mode),
     // keep the last field index and the constructor Pi at that field.
     projection_prefix: Map<(Id, Id), (u32, Id)>,
+    descent: descent::Descent,
     // An unfinished congruence can justify one more attempt at the
     // equation that would otherwise restart an entire declaration.
     uncertain: bool,
@@ -562,6 +564,7 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
             display: Display::default(),
             projection_prefix: Map::default(),
             suspended: Vec::new(),
+            descent: descent::Descent::default(),
             uncertain: false,
             preserve_syntax: false,
             finishing: false,

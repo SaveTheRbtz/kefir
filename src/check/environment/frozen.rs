@@ -505,7 +505,7 @@ impl Pending {
         let mut levels = Levels::worker();
         let mut last_authority = None;
         lane.set_stack_base(&anchor);
-        'jobs: for index in indices {
+        for index in indices {
             if failure.is_some() {
                 break;
             }
@@ -531,58 +531,49 @@ impl Pending {
                 expression_end: job.expr_end as usize,
                 level_end: job.level_end as usize,
             };
-            // Optional results from earlier jobs can exhaust this worker's
-            // private allowance. Retry this exact declaration once with the
-            // graph retired. The source, scope and remaining work are identical.
-            let mut retry_cold = retention.has_published_graph();
-            let attempt = loop {
-                // Job::request recovered both exact roots and the original
-                // parameter slice from the job's own committed entry.
-                match kernel::frozen_declaration(
-                    &env,
-                    ScopedRequest(&request),
-                    &scope,
-                    &names,
-                    syntax.2,
-                    &mut levels,
-                    b,
-                    retention,
-                    lane,
-                    job.reuse_formation,
-                    // Offer a new work unit only after a full block of fresh input.
-                    {
-                        let start = index.checked_sub(1).map_or(0, |i| self.jobs[i].expr_end);
-                        let blocks =
-                            u64::from(job.expr_end.saturating_sub(start)) / kernel::CHARGE_BLOCK;
-                        (blocks > 0).then_some((syntax.1, blocks as usize))
-                    },
-                ) {
-                    Ok(kernel::Attempt::Checked) => break Attempt::Verified,
-                    Ok(kernel::Attempt::Rejected(_)) => {
-                        // Leave the obligation unverified. Resolution still
-                        // checks every earlier job before selecting this one.
-                        retention.retire(b).ok()?;
-                        *failure = Some(job.problem(index, declaration_kind(&request)?, None));
-                        break 'jobs;
-                    }
-                    Ok(kernel::Attempt::Miss) => break Attempt::Strategy,
-                    Err(super::normalization::HeadError::Unsupported) => {
-                        retention.retire(b).ok()?;
-                        *failure = Some(job.problem(
-                            index,
-                            declaration_kind(&request)?,
-                            Some(super::validation::unsupported()),
-                        ));
-                        break 'jobs;
-                    }
-                    Err(e) if e == ResourceError::Storage.into() && retry_cold => {
-                        retention.retire(b).ok()?;
-                        retry_cold = false;
-                    }
-                    Err(e) if e == ResourceError::Storage.into() => break Attempt::Storage,
-                    Err(e) if e == ResourceError::Work.into() => break Attempt::Work,
-                    Err(_) => return None,
+            // A storage refusal retires this lane's retained state. Retry
+            // once in resolution, when the other lanes have returned their
+            // allowances and this job can use the remaining file budget.
+            let attempt = match kernel::frozen_declaration(
+                &env,
+                ScopedRequest(&request),
+                &scope,
+                &names,
+                syntax.2,
+                &mut levels,
+                b,
+                retention,
+                lane,
+                job.reuse_formation,
+                // Offer a new work unit only after a full block of fresh input.
+                {
+                    let start = index.checked_sub(1).map_or(0, |i| self.jobs[i].expr_end);
+                    let blocks =
+                        u64::from(job.expr_end.saturating_sub(start)) / kernel::CHARGE_BLOCK;
+                    (blocks > 0).then_some((syntax.1, blocks as usize))
+                },
+            ) {
+                Ok(kernel::Attempt::Checked) => Attempt::Verified,
+                Ok(kernel::Attempt::Rejected(_)) => {
+                    // Leave the obligation unverified. Resolution still
+                    // checks every earlier job before selecting this one.
+                    retention.retire(b).ok()?;
+                    *failure = Some(job.problem(index, declaration_kind(&request)?, None));
+                    break;
                 }
+                Ok(kernel::Attempt::Miss) => Attempt::Strategy,
+                Err(super::normalization::HeadError::Unsupported) => {
+                    retention.retire(b).ok()?;
+                    *failure = Some(job.problem(
+                        index,
+                        declaration_kind(&request)?,
+                        Some(super::validation::unsupported()),
+                    ));
+                    break;
+                }
+                Err(e) if e == ResourceError::Storage.into() => Attempt::Storage,
+                Err(e) if e == ResourceError::Work.into() => Attempt::Work,
+                Err(_) => return None,
             };
             if attempt == Attempt::Verified {
                 retention.publish();
