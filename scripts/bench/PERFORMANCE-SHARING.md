@@ -420,3 +420,248 @@ CPU-seconds respectively, even with the other readers. Over each entire
 recording that shortage cost 67.98–67.99 and 71.48–71.50 CPU-seconds.
 These ranges bound missing exit times, rounded outwards. Repeated
 timing uncertainty belongs to the untraced runs above.
+
+## Can a stalled proof block publication?
+
+A proof can hold up acceptance while later proofs finish. The
+[first streaming version](https://github.com/SaveTheRbtz/kefir/tree/9bc5551/src/check/environment/frozen)
+required every worker to acknowledge each interval before the reader
+could reuse its storage. Even an empty assignment needed an answer.
+The [next experiment](https://github.com/SaveTheRbtz/kefir/compare/9bc5551...35f325d) removed that rendezvous.
+
+The [checker](../../src/check/environment/frozen/pipeline.rs) now publishes
+one obligation at a time on Linux and 64-bit Windows. Files and pipes use the
+same path. The writer appends to stable storage. Each job keeps its original
+visibility limits, universe scope and authority. The mutable name interning
+index stays with the writer. A later declaration can fill an atomic name slot,
+but a reader still checks its original frontier before using the entry.
+
+A lane owns a deterministic sequence of jobs, a private evaluator and a
+resource allowance. The declaration's immediate namespace selects the lane.
+A free pool thread can steal a runnable lane together with its cache and
+allowance. A busy lane retains only its current view and the newest pending
+view, which spans all unseen indices. Workers write results in the original
+slots. The reader advances the verified prefix lazily. Neither a late result
+nor a missing worker can justify acceptance.
+
+Workers can [retry a declaration](../../src/check/environment/frozen.rs)
+against its original prefix with a private writable suffix while other lanes
+continue. Tasks needing more resources or a large split may wait for lane
+budgets to return. Final resolution follows input order. Earlier failures
+restore the diagnostic position. Work already spent remains charged. The
+checker never rewinds the export for a diagnostic.
+
+Concurrent regular file checks in one process share the same pool for
+reading, [decoding applications and binders](../../src/decode/primitive_decode/typed/parallel.rs)
+and checking proofs. Two disjoint portions of resident input can prepare
+rows and their metadata. The reader validates proposals in order, including
+crossing references, and handles other records directly. A pipe can block
+on a separate reader stack. An exceptionally large proof can use a separate
+scoped team for its internal dependencies. The Arena harness still launches
+one process per export.
+
+An [open-stream test](../../src/run.rs) holds the first proof until proof
+128 finishes and observes verification progress twice before EOF. The
+[pipe tests](../../tests/proof_workers.rs) cover competing failures and
+check the reported position and charges with different thread limits.
+An earlier [short-read test](https://github.com/SaveTheRbtz/kefir/commit/37a5a43)
+measured 0.95 ± 0.11 ms from the first write to rejection of a malformed
+line after three valid declarations, including launch. The previous reader
+had no report by 250 ms in any of four alternating pairs. Both withheld
+acceptance of valid input until EOF.
+
+### Does faster publication mean less work?
+
+Use [the 514-export receipts](evidence/frontiers.csv) for end-to-end
+comparisons. Each run checked all exports from scratch on eight Intel
+logical CPUs with automatic proof workers. Every run produced 273 accepts,
+225 rejections and 16 input errors. The table reports means and two-sided
+95% Student intervals across runs of each fixed image. They exclude
+retraining variation. Host contention varied, so use instruction counts
+and check the individual wall times before inferring a speedup. RSS is the
+peak simultaneous sum sampled every 100 ms.
+
+| Version | Runs | Elapsed (s) | Instructions (B) | CPUs active | Peak RSS (GiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Production at 37a5a43 | 2 | 69.79 ± 17.86 | 722.4388 ± 0.0096 | 6.40 ± 2.20 | 5.57 ± 2.61 |
+| Direct slots with OnceLock | 2 | 62.71 ± 35.22 | 722.4868 ± 0.0029 | 6.95 ± 2.29 | 5.05 ± 0.71 |
+| Direct slots in existing space | 2 | 66.99 ± 6.50 | 722.4372 ± 0.0015 | 6.65 ± 1.66 | 4.64 ± 6.17 |
+| Streaming 15009 | 2 | 81.14 ± 26.51 | 827.7807 ± 0.0047 | 6.40 ± 0.98 | 8.17 ± 1.39 |
+| Growing window | 2 | 68.39 ± 24.08 | 759.6684 ± 0.0024 | 7.05 ± 2.12 | 8.17 ± 1.48 |
+| Every nth job | 2 | 77.87 ± 17.90 | 864.1525 ± 0.0415 | 7.14 ± 0.80 | 8.21 ± 7.29 |
+| Shared pull | 2 | 74.11 ± 31.97 | 848.3354 ± 16.1961 | 7.35 ± 2.25 | 7.30 ± 0.85 |
+| Broad namespace | 2 | 70.18 ± 19.78 | 766.6935 ± 0.0238 | 6.73 ± 0.92 | 8.08 ± 0.78 |
+| Two choices | 2 | 78.73 ± 28.73 | 834.6268 ± 0.0649 | 6.87 ± 0.91 | 7.76 ± 0.11 |
+| Immediate namespace | 2 | 67.58 ± 2.48 | 768.9581 ± 0.0104 | 7.15 ± 0.23 | 7.34 ± 0.09 |
+| Shared pool | 2 | 93.71 ± 62.97 | 949.1465 ± 5.8597 | 6.34 ± 3.82 | 8.16 ± 0.33 |
+| Bounded checker | 2 | 156.27 ± 46.91 | 1673.0257 ± 0.0223 | 6.83 ± 1.72 | 8.45 ± 1.36 |
+| Credit checked inferences | 2 | 129.09 ± 52.23 | 1317.6625 ± 0.0725 | 6.47 ± 1.15 | 6.48 ± 0.80 |
+| Reduce before comparing | 2 | 186.91 ± 57.23 | 2000.9712 ± 0.0504 | 6.66 ± 1.48 | 7.84 ± 2.19 |
+| Streaming with ordered retries | 2 | 75.15 ± 17.12 | 848.3547 ± 1.9981 | 7.10 ± 0.67 | 7.75 ± 3.38 |
+| Resume interrupted judgments | 2 | 74.79 ± 24.40 | 847.3386 ± 0.4215 | 7.05 ± 1.10 | 7.75 ± 1.32 |
+| Check independent arguments in the pool | 2 | 70.95 ± 24.66 | 848.1681 ± 4.5183 | 7.30 ± 1.87 | 7.52 ± 2.17 |
+| Reopen checked binders in the pool | 2 | 73.02 ± 19.54 | 850.7624 ± 5.0057 | 7.15 ± 1.32 | 7.85 ± 2.68 |
+
+The [streaming checker](https://github.com/SaveTheRbtz/kefir/commit/662225b)
+processed a pipe without waiting for EOF. It eliminated whole-file replay.
+The [resumption change](https://github.com/SaveTheRbtz/kefir/commit/5b6c6d5)
+kept interrupted comparison, reduction and application prefixes within the
+same graph. At [the first parallel argument revision](https://github.com/SaveTheRbtz/kefir/commit/5ca943f)
+the suite spent **17.76 ± 0.69% more instructions** than the direct slots
+in [627d6bf](https://github.com/SaveTheRbtz/kefir/commit/627d6bf). These
+are two differences paired by trial number. The timings do not resolve
+a speedup. Mathlib alone added 54.07 ± 4.72 billion instructions. A
+single stress case, `perf/grind-field-kernel-cancel`, added 17.3008 ±
+0.0001 billion. All 20 of its final theorems exhausted the first attempt
+and repeated work in separate cold checks. A namespace-only change kept
+all 20 stalls, even when one lane owned those proofs.
+
+Progress must measure completed obligations. One experimental version
+let a diagnostic probe displace a pending positive check and declined
+at Mathlib declaration 655,441. Restoring the order of those attempts
+let the check finish with the same initial allowance. Exclude incomplete
+runs from speed comparisons.
+
+### What can a second worker verify?
+
+The [graph checker](../../src/check/environment/kernel/dag/typing.rs)
+first checks the statement. For an application at the proof root it can
+infer the function prefix once and dispatch two independent arguments.
+Both Pi bodies must provably ignore their most recent binder. The second
+domain must have an exact spelling in the published input. The worker
+reopens matching binders under the original scope and checks its own
+argument in private storage. Only the judgment crosses the join.
+Repeated syntax at an identical domain needs a single check. The same
+syntax at two domains needs both checks.
+
+The [argument counters](evidence/frontiers-arguments.csv) come from
+separate release builds with cache statistics, one observation per
+library. The first version required closed terms and charged setup for
+a name-sized private index. It split no calls in these libraries. The
+second version accepts matching open prefixes, omits the index in the
+child and considers a split after one accounting block of fresh expression
+rows. The comparison changes all three conditions together.
+
+| Library | Both premises succeeded | Inconclusive pair | Graph successes | General checks completed after a graph miss |
+|---|---:|---:|---:|---:|
+| Std | 39 | 0 | 104,760 | 238 |
+| CSLib | 85 | 0 | 425,852 | 200 |
+| Mathlib | 304 | 5 | 731,438 | 502 |
+
+A pair can succeed before the comparison with the expected result.
+An inconclusive pair cannot reject the proof. The two versions had the
+same graph and general completion counts. Coverage remains limited to
+a small fraction of the applications. The general checker still supplies
+essential cases. The split-lambda test caught a separate attempted shortcut
+in recovery. Opening a local with a convertible expected type in place of
+the written annotation accepted a negative fixture. Keep the annotation
+and its existing dependency until the owner publishes completion.
+
+### Should comparison wait for reduction?
+
+The [local probes](evidence/frontiers-probes.csv) include two expensive
+negative cases and a positive recursive computation. To separate comparison
+order from code layout, a [second experiment](evidence/frontiers-policy.csv)
+used a single native release image without PGO. Each policy paid for the
+same thread-local selector. The eight policies ran once forward and once in reverse.
+All checked Std and rejected both invalid inputs. These are user instructions
+on Std in billions, with 95% Student intervals for two trials.
+
+| Policy | Instructions (B) |
+|---|---:|
+| Bounded comparison | 40.95 ± 0.30 |
+| Skip probes on reduced heads | 40.95 ± 0.66 |
+| Use identical verified proof types | 40.95 ± 0.56 |
+| Delay the first uncertain comparison | 41.16 ± 0.03 |
+| Reduce nonrigid heads first | 71.77 ± 0.05 |
+| Allow only outer probes | 78.05 ± 0.10 |
+| Suspend after a short probe | 91.251 ± 0.002 |
+| Postpone every probe until the final attempt | 98.71 ± 0.04 |
+
+Reducing first can destroy a common head that would have closed a comparison.
+A delayed probe can then pay for both reductions and the original comparison.
+Retain bounded comparison and resume a partially checked prefix only when the
+operation and all its inputs match.
+
+### Should only idle workers start the second branch?
+
+The [fork experiment](evidence/frontiers-idle.csv) used two balanced proof
+trees of 65,536 leaves under a binary function on proofs. The negative twin
+passed a proposition in place of a proof in the left subtree. A diagnostic
+build ran each policy four times with one thread and four times with four.
+For a valid input every policy used exactly 21,545,710 work units. A stolen
+branch supplied its result at the join without starting again.
+
+On the invalid twin, waiting for left success always used 32,703,419 units.
+Running both premises always used 33,130,675. Offering the second branch
+only to a thief used the lower amount inline and the higher amount in all
+four parallel trials. A timing-dependent difference of 427,256 units could
+change a resource verdict near the limit. Keep logical ownership fixed.
+A worker can steal the mandatory check. A race cannot decide its charge.
+
+### Where did workers wait?
+
+[Proofiler traces of Std](evidence/frontiers-traces.csv) separate sleeping
+from runnable delay and actual execution. Each row is one diagnostic run,
+sometimes concurrent with compilation. Durations summed across threads
+can exceed elapsed time. The worker start delay in the full-suite CSV
+uses a separate 100 ms sampler, so zero there means a team was already
+visible at the first sample. Where the reader runs inside the pool, the
+worker columns include its time. The trace groups all eight pool threads
+by their actual scheduled spans. There is no separate reader measurement.
+
+| Std trace | Reader running (s) | Workers running (s) | Workers waiting (s) | Workers runnable (s) | Busiest / mean |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Streaming 15009 | 2.22 | 15.28 | 11.01 | 1.75 | 1.20 |
+| Growing window | 2.18 | 14.44 | 3.82 | 1.86 | 1.10 |
+| Every nth job | 2.52 | 17.10 | 1.63 | 1.59 | 1.09 |
+| Shared pull | 2.84 | 18.33 | 0.77 | 5.81 | 1.06 |
+| Broad namespace | 1.71 | 9.16 | 5.70 | 0.13 | 3.46 |
+| Two choices | 2.37 | 15.98 | 1.39 | 0.81 | 1.08 |
+| Immediate namespace | 2.38 | 14.01 | 2.84 | 3.65 | 1.14 |
+| Shared pool | 3.05 | 17.56 | 3.87 | 23.27 | 1.52 |
+| Bounded checker | — | 39.21 | 6.99 | 2.69 | 1.15 |
+| Credit checked inferences | — | 31.16 | 8.21 | 19.23 | 1.25 |
+| Reduce before comparing | — | 56.73 | 14.55 | 38.80 | 1.25 |
+| Streaming with ordered retries | — | 22.72 | 29.56 | 106.62 | 1.61 |
+| Resume interrupted judgments | — | 23.47 | 23.88 | 98.40 | 1.67 |
+| Check independent arguments in the pool | — | 23.26 | 16.80 | 38.79 | 1.60 |
+| Reopen checked binders in the pool | — | 20.03 | 17.85 | 29.82 | 1.81 |
+
+[Unwrapped checks of Std](evidence/frontiers-std.csv) used the same
+optimized binaries with no profiling process. In each series the order
+alternated forward and backward for four runs per image. The shared pull
+counter gave four different logical work totals and four different peak
+charges. In that trial each physical worker owned a cache. The order of arrivals
+changed which earlier judgments a proof reused. Every fixed assignment repeated both
+charges. The physical scheduling order may vary. A public resource decision
+must remain reproducible.
+
+### Reproducing the comparison
+
+Use the [pinned inputs](README.md) and build each version with
+`scripts/pgo/build.sh --synthetic`, native O3, one code generation unit,
+fat LTO and `KEFIR_PGO_FEATURES=short-graph-hash,large-graph-cache`.
+Train with `KEFIR_PGO_PROOF_THREADS=auto`. Run `scripts/bench/arena.py`
+with `--arena-514`, the exports and checker, `--events instructions:u,cycles:u`
+and `--allow-accounting-changes`. Leave job and proof counts automatic.
+Use the same mimalloc preload with purge delay −1, arena eager commit 1
+and THP setting 2. Compare each export's charges with the first trial of
+its own build. Use the images and run IDs in the receipts to distinguish
+the following controls.
+
+* The split and shared queues used the same checker. Removing the limit
+  of two large inputs changed time by +0.33 ± 9.82 s and instructions by
+  −0.00031 ± 0.00075 billion across four pairs. The first Mathlib worker
+  observation came 18.82 ± 5.72 s later under higher reader concurrency.
+* Each one-split pair prepared the same prefix around half the file.
+  The control held execution until EOF. The second arm launched early.
+  The copied version duplicated payloads, the segmented version shared
+  prefixes with separate tails and the dense version used stable contiguous
+  addresses. Use two valid pairs per build. One setup pair inherited the
+  hold flag in both arms and is excluded.
+* The continuous versions first promoted the initial expression array
+  into a mapping, then reserved it before reading. Both limited the writer
+  to two outstanding intervals. The window version allowed an extra
+  interval per proof lane. The adaptive version grew its planning interval
+  with the input seen. Both still needed acknowledgments.

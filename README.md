@@ -85,11 +85,10 @@ answers mean, and how it computes.
 
 ### How it computes
 
-- **Proofs reuse calculations in a value graph.** In both serial and parallel
-  checks, kefir stores a term with its environment, unfolds definitions on
-  demand and reuses checked types and comparisons. If the graph cannot
-  finish, the general checker checks the original proof. Only a completed
-  check can authorize a declaration.
+- **Proofs reuse a value graph.** The checker unfolds definitions on demand.
+  Within a check it can resume interrupted reductions, comparisons and
+  application checks. If the graph cannot finish, a general check handles
+  the remaining obligations. Only a complete check authorizes a declaration.
 - **Variables under binders are reused.** In a shallow ordinary scope, the
   evaluator names a new variable by its type and the number of open binders
   of that same type. Adding a binder of another type preserves the identities
@@ -144,10 +143,10 @@ declaration reports and targets without stable mappings check declarations
 in order. On Linux, `--single-pass` also skips the optional pre-scan for
 large regular files with detailed reports.
 
-When one expensive declaration remains, the checker can use the same
-worker budget to [divide checks within the proof](scripts/bench/PERFORMANCE-PARALLEL.md#can-one-scheduler-handle-both-arguments-and-binders).
-It assigns arguments and bindings automatically. Every worker must succeed
-before the team can certify the declaration.
+The [value graph](scripts/bench/PERFORMANCE-SHARING.md#what-can-a-second-worker-verify)
+can split independent arguments while checking a proof. Both arguments
+must pass. A large unresolved proof can also use a [dedicated team](scripts/bench/PERFORMANCE-PARALLEL.md#can-one-scheduler-handle-both-arguments-and-binders)
+after other workers finish.
 
 For a build tuned to the machine it runs on, use
 `RUSTFLAGS="-C target-cpu=native" cargo build --release --locked`.
