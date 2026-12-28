@@ -156,7 +156,7 @@ impl Store {
 impl Kernel<'_, '_, '_> {
     /// Input IDs name earlier completed naturals in this graph (NONE denotes zero).
     /// Only the payload reservation is evictable. Table growth stays with the graph.
-    pub(super) fn store_product(&mut self, recipe: Recipe) -> R<u32> {
+    pub(super) fn product_id(&mut self, recipe: Recipe) -> R<u32> {
         let before = self.reserved;
         let r = computed_nat(
             recipe.op,
@@ -168,20 +168,19 @@ impl Kernel<'_, '_, '_> {
         // Compact intermediates can travel with the graph like source
         // digits. Recording recipes for them would prevent retention
         // and turn long chains into recursive cache fills.
-        if !matches!(&r, NatLit::Computed(n, _) if !n[0].fits_scalar_format()) {
-            return self.nat(r);
-        }
         let bytes = self.reserved - before;
-        let id = self.nats.len() as u32;
-        let v = self.nat(r)?;
-        self.remember_natural(id, recipe, bytes, NONE)?;
-        Ok(v)
+        let id = self.store_nat(r)?;
+        if matches!(&self.nats[id as usize], NatLit::Computed(n, _) if !n[0].fits_scalar_format()) {
+            self.remember_natural(id, recipe, bytes, NONE)?;
+        }
+        Ok(id)
+    }
+    pub(super) fn store_product(&mut self, recipe: Recipe) -> R<u32> {
+        let id = self.product_id(recipe)?;
+        self.push(Val::Nat(id))
     }
     pub(super) fn adjacent_computed(&mut self, id: u32, op: Operation) -> R<u32> {
-        let one = self.nat(NatLit::Small(1))?;
-        let Val::Nat(right) = self.vals[one as usize] else {
-            return Err(ResourceError::Invariant.into());
-        };
+        let right = self.store_nat(NatLit::Small(1))?;
         self.store_product(Recipe {
             op,
             left: id,

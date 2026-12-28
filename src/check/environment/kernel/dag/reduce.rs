@@ -29,9 +29,15 @@ impl Dag<'_, '_, '_, '_> {
             return Ok(v);
         }
         self.k.enter()?;
-        let mut hops = 0u64;
+        let (mut cur, mut hops) = match self.frame() {
+            Some(&Frame::Reduce {
+                root,
+                current,
+                hops,
+            }) if root == t => (current, hops),
+            _ => (t, 0),
+        };
         let r = (|| -> R<Id> {
-            let mut cur = t;
             loop {
                 let v = self.info(cur).normal();
                 if v != NONE {
@@ -49,7 +55,17 @@ impl Dag<'_, '_, '_, '_> {
                 cur = next;
             }
         })();
+        let checkpoint = if matches!(r, Err(KErr::Abort)) && cur != t {
+            self.suspend(Frame::Reduce {
+                root: t,
+                current: cur,
+                hops,
+            })
+        } else {
+            Ok(())
+        };
         self.k.leave();
+        checkpoint?;
         let result = r?;
         if hops > 1 {
             self.remember_path(t, result, hops)?;
@@ -813,7 +829,61 @@ impl Dag<'_, '_, '_, '_> {
     }
 }
 impl Dag<'_, '_, '_, '_> {
-    fn small_operand(&mut self, x: Id) -> R<Option<u64>> {
+    // Keep word arithmetic allocation-free. On overflow continue with the
+    // already reduced operands. Both representations use the same charged
+    // digit store and replay recipes, independent of graph row numbers.
+    fn natural_id(&mut self, t: Id) -> R<u32> {
+        let value = match self.node(t) {
+            Node::Wide(i) => return Ok(i),
+            Node::Small(a, b) => NatLit::Small(a as u64 | ((b as u64) << 32)),
+            Node::Lit(e) => {
+                let (true, bytes) = self.conv_literal(e)? else {
+                    return no();
+                };
+                self.k.steps_by(bytes.len() as u64)?;
+                parse_nat(bytes, self.k.b, &mut self.k.reserved)?
+            }
+            _ => return no(),
+        };
+        self.k.store_nat(value)
+    }
+
+    pub(super) fn natural_order(&mut self, x: Id, y: Id) -> R<std::cmp::Ordering> {
+        if let (Node::Small(a, b), Node::Small(c, d)) = (self.node(x), self.node(y)) {
+            return Ok((b, a).cmp(&(d, c)));
+        }
+        let (x, y) = (self.natural_id(x)?, self.natural_id(y)?);
+        self.k.observe_pair(x, y)?;
+        compare_naturals(
+            nat_literal(&self.k.nats, x),
+            nat_literal(&self.k.nats, y),
+            self.k.b,
+        )
+    }
+
+    pub(super) fn arithmetic(&mut self, op: Operation, x: Id, y: Id) -> R<Id> {
+        if op == Operation::Gcd {
+            self.k.steps_by(129)?;
+        }
+        if let (Node::Small(a, b), Node::Small(c, d)) = (self.node(x), self.node(y))
+            && let Some(n) = nat_small(
+                op,
+                &NatLit::Small(a as u64 | ((b as u64) << 32)),
+                &NatLit::Small(c as u64 | ((d as u64) << 32)),
+            )
+        {
+            return self.small(n);
+        }
+        let (left, right) = (self.natural_id(x)?, self.natural_id(y)?);
+        self.k.observe_pair(left, right)?;
+        let id = self.k.product_id(Recipe { op, left, right })?;
+        match self.k.nats[id as usize] {
+            NatLit::Small(n) => self.small(n),
+            _ => self.mk(Node::Wide(id)),
+        }
+    }
+
+    fn natural_operand(&mut self, x: Id) -> R<Option<Id>> {
         let Some((_, z, s)) = self.k.nat_ctors()? else {
             return Ok(None);
         };
@@ -824,10 +894,14 @@ impl Dag<'_, '_, '_, '_> {
             let w = self.whnf(v)?;
             let (h, args) = self.parts(w);
             match self.node(h) {
-                Node::Small(a, b) if args.len == 0 => {
-                    return Ok(n.checked_add(a as u64 | ((b as u64) << 32)));
+                Node::Small(..) | Node::Wide(_) | Node::Lit(_) if args.len == 0 => {
+                    if n == 0 {
+                        return Ok(Some(h));
+                    }
+                    let count = self.small(n)?;
+                    return self.arithmetic(Operation::Add, h, count).map(Some);
                 }
-                Node::Const(ci, 0) if ci == z && args.len == 0 => return Ok(Some(n)),
+                Node::Const(ci, 0) if ci == z && args.len == 0 => return self.small(n).map(Some),
                 Node::Const(ci, 0) if ci == s && args.len == 1 => {
                     v = self.arg(args, 0);
                     n = n.checked_add(1).ok_or(ResourceError::Counter)?;
@@ -847,25 +921,25 @@ impl Dag<'_, '_, '_, '_> {
             return Ok(None);
         }
         let b = self.arg(args, 1);
-        if matches!(self.node(b), Node::Var(..)) {
+        // Even applied to arguments, a local head cannot reveal a numeral.
+        if matches!(self.node(self.parts(b).0), Node::Var(..)) {
             return Ok(None);
         }
-        let Some(x) = self.small_operand(self.arg(args, 0))? else {
+        let Some(x) = self.natural_operand(self.arg(args, 0))? else {
             return Ok(None);
         };
-        let Some(y) = self.small_operand(b)? else {
+        let Some(y) = self.natural_operand(b)? else {
             return Ok(None);
         };
         if let Some(op) = op {
-            if op == crate::check::natural::Operation::Gcd {
-                self.k.steps_by(129)?
-            }
-            let Some(result) = nat_small(op, &NatLit::Small(x), &NatLit::Small(y)) else {
-                return no();
-            };
-            self.small(result).map(Some)
+            self.arithmetic(op, x, y).map(Some)
         } else {
-            let v = if pred == Some(true) { x == y } else { x <= y };
+            let order = self.natural_order(x, y)?;
+            let v = if pred == Some(true) {
+                order.is_eq()
+            } else {
+                !order.is_gt()
+            };
             let Some(name) = self.k.env.natural_predicate_constructor(v) else {
                 return no();
             };
@@ -928,7 +1002,7 @@ fn graph_checks_theorem(input: &str) -> bool {
             let checked = crate::check::environment::frozen::ScopedRequest::for_test(
                 req, k.names, k.levels, k.exprs, k.b,
             );
-            let result = super::run(&mut k, checked, false).unwrap();
+            let result = super::run(&mut k, checked, &mut false).unwrap();
             assert_eq!(k.depth, 0);
             result
         },
@@ -1046,6 +1120,7 @@ fn nat_rec_preserves_function_valued_ih_and_extra_argument() {
 fn aliases_share_a_completed_whnf_without_overwriting_code() {
     with_empty(|d| {
         let ty = d.mk(Node::Sort(LevelId::ZERO)).unwrap();
+        d.info_mut(ty).reduction = ty;
         // Only applications and constants can own a delta link.
         let aliases = (0..64)
             .map(|_| {
@@ -1067,7 +1142,11 @@ fn aliases_share_a_completed_whnf_without_overwriting_code() {
         for &x in &aliases {
             assert_eq!(d.info(x).normal(), NONE);
         }
+        // The first probe completed nine links. A fresh traversal needs
+        // 128 steps including backfill. The resumed walk fits in 119.
+        d.k.limit_total(d.k.steps + 119);
         assert_eq!(d.whnf(aliases[0]).unwrap(), ty);
+        d.k.restore_bounds(saved);
         assert_eq!(d.info(aliases[20]).whnf, code);
         let start = d.k.steps;
         for &x in &aliases {

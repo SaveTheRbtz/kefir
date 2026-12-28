@@ -2,9 +2,9 @@
 //! Submission is provisional. All jobs must either check at their captured
 //! frontiers or be replayed through the ordinary declaration checker.
 //!
-//! Each job owns its completion. A worker can prove the judgment or leave
-//! an explicit retry. Neither seeing a later result nor a worker exiting
-//! constitutes evidence for an unfinished job.
+//! Each job owns its completion. A worker can prove the judgment, report
+//! a contradiction at its source position or leave an explicit retry.
+//! A later result cannot discharge an earlier obligation.
 use super::*;
 use crate::syntax::column::Column;
 mod pipeline;
@@ -178,6 +178,21 @@ charged! {
 
 }
 impl Job {
+    fn problem(
+        &self,
+        index: usize,
+        kind: DeclarationKind,
+        error: Option<FailureReport>,
+    ) -> Problem {
+        Problem {
+            index,
+            ordinal: self.ordinal,
+            record: self.record,
+            bytes: self.bytes,
+            kind,
+            error,
+        }
+    }
     fn request<'a>(&self, source: &'a Environment) -> Option<Request<'a>> {
         let e = *source.entries.get(self.before as usize)?;
         let StoredKind::Ordinary(kind @ (Kind::Theorem | Kind::Definition)) = e.kind else {
@@ -527,18 +542,12 @@ impl Pending {
             job.result.repaired()?;
             return Some(None);
         }
-        Some(Some(Problem {
-            index,
-            ordinal: job.ordinal,
-            record: job.record,
-            bytes: job.bytes,
-            kind: match req.kind {
-                Kind::Theorem => DeclarationKind::Theorem,
-                Kind::Definition => DeclarationKind::Definition,
-                _ => return None,
-            },
-            error: result.err(),
-        }))
+        let kind = match req.kind {
+            Kind::Theorem => DeclarationKind::Theorem,
+            Kind::Definition => DeclarationKind::Definition,
+            _ => return None,
+        };
+        Some(Some(job.problem(index, kind, result.err())))
     }
     fn worker(
         &self,
@@ -565,7 +574,7 @@ impl Pending {
         let mut last_universes = None;
         let mut last_authority = None;
         lane.set_stack_base(&anchor);
-        for index in indices {
+        'jobs: for index in indices {
             if failure.is_some() {
                 break;
             }
@@ -634,6 +643,13 @@ impl Pending {
                     job.reuse_formation,
                 ) {
                     Ok(kernel::Attempt::Checked) => break Attempt::Verified,
+                    Ok(kernel::Attempt::NotProposition) => {
+                        // Leave the obligation unverified. Resolution still
+                        // checks every earlier job before selecting this one.
+                        retention.retire(b).ok()?;
+                        *failure = Some(job.problem(index, DeclarationKind::Theorem, None));
+                        break 'jobs;
+                    }
                     Ok(kernel::Attempt::Miss) => break Attempt::Strategy,
                     // An unproductive attempt can be much more expensive
                     // cold. Resolve these in order so an earlier failure

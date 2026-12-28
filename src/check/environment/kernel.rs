@@ -1,10 +1,11 @@
-//! Positive-only value kernel, with bounded retention.
+//! Value kernel with bounded retention.
 //!
 //! A completed check establishes that the declaration’s type is a sort
 //! (a proposition for theorems) and its value has that type. A miss or
 //! yield settles nothing. The caller still owns the original declaration.
-//! Only the independent checker can reject. Mandatory budget errors stay
-//! terminal.
+//! A theorem whose checked statement has a direct, nonzero sort fails
+//! formation. Other negatives need the independent checker. Mandatory
+//! budget errors stay terminal.
 //!
 //! Scope: exact graph/source/environment/universe identities in one attempt,
 //! or the same State's completed retained graph. Borrowed views
@@ -237,6 +238,9 @@ pub(crate) enum KErr {
     /// A completed contradiction in a fresh 3.2 theorem-body witness.
     /// Outside that isolated judgment it conveys no decision.
     Refuted,
+    /// Only the root theorem formation check in the value graph can issue
+    /// this contradiction. It carries no handles through graph retirement.
+    NotProposition,
     Unsupported,
     /// A different part closed without validating a required premise.
     FailedPremise,
@@ -1664,10 +1668,11 @@ pub(crate) fn eligible(request: &Request<'_>, scope: &Scope<'_>) -> bool {
     request.safety == Safety::Safe && scope.mode == Mode::Safe && scope.formation.is_none()
 }
 
-/// Outcome of a positive-only declaration check.
+/// Declaration outcome after charging the attempt and retiring its scratch.
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum Attempt {
     Checked,
+    NotProposition,
     Miss,
     // A replay stopped making progress. The ordinary checker
     // can try a mismatch now and resume the positive route if inconclusive.
@@ -1982,7 +1987,7 @@ fn attempt(
     let mut k = Kernel::new_in(environment, names, exprs, levels, budget, scope, lane);
     #[cfg(feature = "introspection")]
     let begin = markers::start();
-    let (scoped, formation_proven) = match trial {
+    let (scoped, mut formation_proven) = match trial {
         Trial::Serial { scoped, .. } => (scoped, false),
         Trial::Frozen {
             formation_proven,
@@ -2044,7 +2049,7 @@ fn attempt(
             use crate::decode::primitive_decode::ordinary_session::WITNESS_PROBE_WORK;
             let saved = k.deadline;
             k.deadline = k.steps.saturating_add(WITNESS_PROBE_WORK).min(saved);
-            let result = dag::run(&mut k, scoped, formation_proven);
+            let result = dag::run(&mut k, scoped, &mut formation_proven);
             let stalled = k.deadline < saved && k.steps > k.deadline;
             let probe = stalled
                 && request.kind == Kind::Theorem
@@ -2057,8 +2062,8 @@ fn attempt(
                 Err(KErr::StepLimit) if stalled && !probe => false,
                 other => other?,
             };
-            // A miss falls through to the full ordinary check. Both attempts
-            // pay for their work, and use the same publication boundary.
+            // Continue from the first unfinished premise. Both phases
+            // share the same work ledger and publication boundary.
             cache_event!(DagSteps, score(verified, k.steps - start.0));
             cache_event!(
                 DagTime,
@@ -2086,20 +2091,6 @@ fn attempt(
         };
         let checked_alias = alias_source == Some(true);
         if checked_alias && request.kind == Kind::Definition {
-            return Ok(());
-        }
-        if retain
-            && !formation_proven
-            && request.kind == Kind::Theorem
-            && alias_source.is_none()
-            && request.all == [request.name]
-            && let Some(value) = request.value
-            && let Some(level) = k.joint_telescope(request.ty, value, 0, 0)?
-        {
-            if !k.is_zero(level)? {
-                return no();
-            }
-            checked_original_judgment = true;
             return Ok(());
         }
         if !checked_alias && !formation_proven {
@@ -2236,6 +2227,8 @@ fn attempt(
     finished.map(|(ok, quotient)| {
         let answer = if ok {
             Attempt::Checked
+        } else if matches!(result, Err(KErr::NotProposition)) {
+            Attempt::NotProposition
         } else if yielded {
             Attempt::Yield
         } else {

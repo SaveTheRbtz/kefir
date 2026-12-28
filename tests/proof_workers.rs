@@ -595,3 +595,55 @@ fn pooled_regular_files_have_independent_verdicts_and_ledgers() {
         }
     });
 }
+
+#[test]
+fn a_definition_of_a_proposition_cannot_serve_as_a_theorem_of_prop() {
+    let mut file = fixture_file("theorem-formation");
+    for version in ["3.1.0", "3.2.0"] {
+        let mut input = String::from_utf8(proposition_and_proof())
+            .unwrap()
+            .replace("3.1.0", version)
+            .into_bytes();
+        // The definition P : Prop and the proof p : P both check. Reusing
+        // the exact roots of the definition as a theorem must fail because
+        // Prop itself has type Sort 1. No conversion failure is involved.
+        for row in [
+            json!({"in":3,"str":{"pre":0,"str":"D"}}),
+            json!({"in":4,"str":{"pre":0,"str":"ok"}}),
+            json!({"in":5,"str":{"pre":0,"str":"bad"}}),
+            json!({"ie":2,"const":{"name":2,"us":[]}}),
+            json!({"def":{"all":[3],"hints":"abbrev","levelParams":[],"name":3,
+                          "safety":"safe","type":0,"value":1}}),
+            json!({"thm":{"all":[4],"levelParams":[],"name":4,"type":1,"value":2}}),
+        ] {
+            writeln!(input, "{row}").unwrap();
+        }
+        let valid = input.len();
+        let bad = json!({"thm":{"all":[5],"levelParams":[],"name":5,"type":0,"value":1}});
+        writeln!(input, "{bad}").unwrap();
+        let rejected = input.len();
+        input.extend_from_slice(b"{malformed}\n");
+
+        for end in [valid, rejected, input.len()] {
+            file.rewind().unwrap();
+            file.set_len(0).unwrap();
+            file.write_all(&input[..end]).unwrap();
+            for threads in [1, 4] {
+                file.rewind().unwrap();
+                let mut out = Vec::new();
+                let result = Run::new(false).check_file_parallel(&mut file, &mut out, threads);
+                let report: Value = serde_json::from_slice(&out).unwrap();
+                if end == valid {
+                    assert_eq!(result, Outcome::Accept, "{report}");
+                } else {
+                    assert_eq!(result, Outcome::Reject, "{report}");
+                    assert_eq!(report["code"], "checking.failed");
+                    assert_eq!(report["location"]["declaration"], "5");
+                    assert_eq!(report["declaration_kind"], "thm");
+                    assert_eq!(report["checked_declarations"], "4");
+                    assert_eq!(report["accounting"]["input_bytes"], rejected.to_string());
+                }
+            }
+        }
+    }
+}

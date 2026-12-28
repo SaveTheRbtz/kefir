@@ -28,57 +28,6 @@ fn original_body_matches(
 }
 
 impl<'e, 'w> Kernel<'e, 'w, '_> {
-    /// Form the advertised Pi and check the lambda under the same fresh local.
-    /// Both binders must name the very same original domain in this context.
-    pub(super) fn joint_telescope(
-        &mut self,
-        ty: ExprId,
-        term: ExprId,
-        env: u32,
-        depth: u8,
-    ) -> R<Option<LevelId>> {
-        if depth == 16 {
-            return Ok(None);
-        }
-        let t = self.exprs.get(ty, self.b)?;
-        let q = self.exprs.get(term, self.b)?;
-        let Some((domain, cod)) = t.pi_operands(self.exprs, self.b)? else {
-            return Ok(None);
-        };
-        let Some((other, body)) = q.lambda_operands(self.exprs, self.b)? else {
-            return Ok(None);
-        };
-        if domain != other {
-            return Ok(None);
-        }
-        self.enter()?;
-        let result = (|| {
-            let dt = self.infer(domain, env, 0, true)?;
-            let u = self.sort_of(dt)?;
-            let dv = self.eval(domain, env, 0)?;
-            let x = self.open_local(dv)?;
-            let child = (|| {
-                let inner = self.env_push(env, x, dv)?;
-                let scope = self.enter_lexical(env, inner, domain, None, (term, q), true);
-                let pair: R<LevelId> = (|| {
-                    if let Some(v) = self.joint_telescope(cod, body, inner, depth + 1)? {
-                        return Ok(v);
-                    }
-                    let st = self.infer(cod, inner, 0, true)?;
-                    let v = self.sort_of(st)?;
-                    let expected = self.eval(cod, inner, 0)?;
-                    self.check_expr(body, expected, inner)?;
-                    Ok(v)
-                })();
-                self.lexical.cursor = scope;
-                pair
-            })();
-            self.close_local();
-            self.imax(u, child?).map(Some)
-        })();
-        self.leave();
-        result
-    }
     pub(super) fn sort_of(&mut self, ty: u32) -> R<LevelId> {
         if let Val::Sort(l) = self.vals[ty as usize] {
             return Ok(l);

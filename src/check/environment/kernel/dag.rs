@@ -8,9 +8,9 @@
 //! retain their exact substitution and never authorize original syntax.
 //!
 //! Workers keep IDs private. Each graph travels with the constant and
-//! universe stores those IDs address. A stopped search leaves the whole
-//! declaration to the ordinary checker. Completed children can survive
-//! only if that checker succeeds and normal publication follows.
+//! universe stores those IDs address. The statement can be established
+//! before the body. Only a completed declaration permits publication
+//! of retained subderivations.
 //!
 //! See heap for structural identity, typing for the two inference modes,
 //! reduce for head reduction and compare for exact conversion receipts.
@@ -61,6 +61,7 @@ enum Node {
     Proj(u32, u32, Id),
     Ascribed(Id, Id), // A substitution that preserves a declared type.
     Small(u32, u32),  // Low and high halves of a machine natural.
+    Wide(u32),        // Computed natural in the kernel's literal store.
     Lit(ExprId),
 }
 
@@ -406,6 +407,33 @@ impl Default for Display {
     }
 }
 
+// Save the next unfinished step only when a bounded probe yields.
+// A slot is local to this attempt and call depth. A different operation
+// may replace it. Only exact immutable inputs can consume it.
+#[derive(Clone, Copy)]
+enum Frame {
+    Empty,
+    Reduce {
+        root: Id,
+        current: Id,
+        hops: u64,
+    },
+    Compare {
+        left: Args,
+        right: Args,
+        next: u32,
+    },
+    Apply {
+        root: Id,
+        args: Args,
+        verify: bool,
+        next: u32,
+        ty: Id,
+        pending: Option<Scope>,
+    },
+}
+crate::resource::charged::charged! { Frame => 40 }
+
 struct Dag<'k, 'e, 'w, 'r> {
     k: &'k mut Kernel<'e, 'w, 'r>,
     h: heap::Heap,
@@ -430,17 +458,18 @@ struct Dag<'k, 'e, 'w, 'r> {
     // Absolute deadline shared by the probes of one mandatory equation.
     finishing: u64,
 
+    suspended: Vec<Frame>,
     misses: Map<(Id, Id), u32>,
     scratch_bytes: u64,
 }
 pub(super) fn run(
     k: &mut Kernel<'_, '_, '_>,
     scoped: ScopedRequest<'_, '_>,
-    formed: bool,
+    formed: &mut bool,
 ) -> R<bool> {
     let depth = k.depth;
     let mut dag = Dag::new(k);
-    let result = dag.resume().and_then(|()| {
+    let result = dag.restore_graph().and_then(|()| {
         let mark = dag.next_local;
         let checked = dag.declaration(scoped, formed);
         if dag.next_local != mark {
@@ -471,6 +500,7 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
             successor_deadline: 0,
             display: Display::default(),
             projection_prefix: Map::default(),
+            suspended: Vec::new(),
             uncertain: false,
             finishing: 0,
 
@@ -480,7 +510,29 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
     }
 
     // Move the payload reservation without releasing it to the allocator.
-    fn resume(&mut self) -> R<()> {
+    #[inline]
+    fn frame(&self) -> Option<&Frame> {
+        self.suspended.get(self.k.depth as usize)
+    }
+
+    #[cold]
+    fn suspend(&mut self, frame: Frame) -> R<()> {
+        let depth = self.k.depth as usize;
+        if depth >= self.suspended.len() {
+            let extra = depth + 1 - self.suspended.len();
+            room(
+                self.k.b,
+                &mut self.scratch_bytes,
+                &mut self.suspended,
+                extra,
+            )?;
+            self.suspended.resize(depth + 1, Frame::Empty);
+        }
+        self.suspended[depth] = frame;
+        Ok(())
+    }
+
+    fn restore_graph(&mut self) -> R<()> {
         self.k.reserved = self
             .k
             .reserved
@@ -498,6 +550,7 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
     }
 
     fn finish(&mut self, mut result: R<()>, depth: u32) -> R<bool> {
+        drop(std::mem::take(&mut self.suspended));
         drop(std::mem::take(&mut self.misses));
         drop(std::mem::take(&mut self.projection_prefix));
         self.k.b.release(std::mem::take(&mut self.scratch_bytes))?;
@@ -514,7 +567,9 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
         // can be retained only after the ordinary evaluator proves the
         // entire declaration. No in-progress obligation is ever published.
         let error = match result {
-            Ok(()) | Err(KErr::Unsupported) => {
+            // A symbolic comparison may settle the goal when the literal
+            // backend cannot represent an operand. Resource errors still win.
+            Ok(()) | Err(KErr::Unsupported | KErr::LiteralArithmetic) => {
                 if let Some(total) = self.k.reserved.checked_add(state.reserved) {
                     self.k.reserved = total;
                     self.k.dag_graph = state;
@@ -1201,7 +1256,7 @@ fn saturated_display_wraps_and_drops_discarded_paths() {
         assert_eq!(d.slot(root, n - 1).unwrap(), zero);
 
         assert!(matches!(d.finish(Err(KErr::Abort), 0), Err(KErr::Abort)));
-        d.resume().unwrap();
+        d.restore_graph().unwrap();
         // Root zero is the empty environment. Neither a cached parent
         // nor a binding from the discarded graph exists there.
         assert_eq!(d.ancestor(0, 0).unwrap(), 0);
@@ -1346,7 +1401,7 @@ fn with_empty(check: impl FnOnce(&mut Dag<'_, '_, '_, '_>)) {
     k.init().unwrap();
     let mut dag = Dag::new(&mut k);
     check(&mut dag);
-    let bytes = dag.reserved;
+    let bytes = dag.reserved + dag.scratch_bytes;
     drop(dag);
     k.b.release(bytes).unwrap();
 }
@@ -1502,8 +1557,9 @@ fn restored_judgments_respect_captured_universe_parameters() {
     k.levels.start_graph().unwrap();
     k.init().unwrap();
     let mut d = Dag::new(&mut k);
-    d.resume().unwrap();
-    assert!(d.joint(expected, value, 0, false).unwrap().is_some());
+    d.restore_graph().unwrap();
+    d.check_roots(expected, value, Kind::Definition, &mut false)
+        .unwrap();
     let original = d.eval(lam, 0, NONE).unwrap();
     let t = d.infer(original).unwrap();
     let p = d.eval(prop, 0, NONE).unwrap();
@@ -1523,7 +1579,7 @@ fn restored_judgments_respect_captured_universe_parameters() {
     d.k.params = &more_params;
     d.k.levels.start_graph().unwrap();
     assert!(owner.stores_for_attempt().0.restore(d.k).unwrap());
-    d.resume().unwrap();
+    d.restore_graph().unwrap();
     assert_eq!(d.eval(lam, 0, NONE).unwrap(), original);
     assert_eq!(d.info(original).ty(), t);
     assert_eq!(d.reserved, payload);
@@ -1533,7 +1589,7 @@ fn restored_judgments_respect_captured_universe_parameters() {
 
     // The restored lambda ignores its operand. The already checked
     // universe scope of the application cannot authorize a bad argument.
-    d.resume().unwrap();
+    d.restore_graph().unwrap();
     assert_eq!(d.eval(prop, 0, NONE).unwrap(), p);
     let other = d.eval(bad_call, 0, NONE).unwrap();
     assert_ne!(other, original);
@@ -1551,7 +1607,7 @@ fn restored_judgments_respect_captured_universe_parameters() {
     assert_eq!(d.k.b.snapshot().live_capacity_bytes, parked);
     assert_eq!(d.k.dag_graph.reserved, discarded);
     assert!(!owner.has_published_graph());
-    d.resume().unwrap();
+    d.restore_graph().unwrap();
     assert_eq!(d.info(other).ty(), NONE);
     assert!(matches!(d.infer(other), Err(KErr::Unsupported)));
     assert!(matches!(d.finish(Err(KErr::Abort), 0), Err(KErr::Abort)));
@@ -1569,7 +1625,7 @@ fn shrinking_prefix_retires_the_entire_graph_and_charge() {
         let base = d.k.b.snapshot().live_capacity_bytes - d.k.reserved;
         d.k.before = 1;
         d.k.levels.start_graph().unwrap();
-        d.resume().unwrap();
+        d.restore_graph().unwrap();
         let t = d.mk(Node::Sort(LevelId::ZERO)).unwrap();
         d.infer(t).unwrap();
         assert!(d.finish(Ok(()), 0).unwrap());
@@ -1674,7 +1730,7 @@ fn repeated_conflicts_promote_uncovered_source_work_to_exact_storage() {
     let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
     k.init().unwrap();
     let mut d = Dag::new(&mut k);
-    d.resume().unwrap();
+    d.restore_graph().unwrap();
     let t = d.mk(Node::Sort(LevelId::ZERO)).unwrap();
     let wrong = d.fresh(t).unwrap();
     let pair = u64::from(prop.slot()) | (1 << 63);
@@ -1708,7 +1764,7 @@ fn repeated_conflicts_promote_uncovered_source_work_to_exact_storage() {
     assert_eq!(d.h.contexts.probe::<false>(key, NONE, slot), Some(t));
     assert_eq!(d.cached(other, 0, NONE), Some(t));
     assert!(d.finish(Ok(()), 0).unwrap());
-    d.resume().unwrap();
+    d.restore_graph().unwrap();
     assert_eq!(d.conflict_work, 0);
     assert_eq!(d.eval(prop, 0, NONE).unwrap(), t);
     assert!(matches!(d.finish(Err(KErr::Abort), 0), Err(KErr::Abort)));
@@ -1768,14 +1824,18 @@ fn restored_formals_can_move_but_constant_actuals_cannot() {
             let mut k = Kernel::new_in(env, names, exprs, &mut levels, b, scope, &mut lane);
             k.levels.start_graph().unwrap();
             k.init().unwrap();
-            assert!(run(&mut k, first, false).unwrap());
+            assert!(run(&mut k, first, &mut false).unwrap());
             owner.stores_for_attempt().0.capture(&mut k).unwrap();
             k.levels.end_graph(k.b).unwrap();
             owner.publish();
             k.params = next.parameters;
             k.levels.start_graph().unwrap();
             assert!(owner.stores_for_attempt().0.restore(&mut k).unwrap());
-            assert_eq!(run(&mut k, second, false).unwrap(), expected, "row {slot}");
+            assert_eq!(
+                run(&mut k, second, &mut false).unwrap(),
+                expected,
+                "row {slot}"
+            );
             assert_eq!(k.depth, 0);
             assert!(!owner.has_published_graph());
             let bytes = k.reserved;

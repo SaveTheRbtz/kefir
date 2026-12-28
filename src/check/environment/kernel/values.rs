@@ -921,10 +921,15 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     /// Every retained Big payload comes from reserved `parse_nat` or `nat_pred` construction.
     /// Operand observations borrow this append-only store. The byte
     /// reservation remains in `self.reserved` until this attempt retires.
-    pub(super) fn nat(&mut self, n: NatLit) -> R<u32> {
+    pub(super) fn store_nat(&mut self, n: NatLit) -> R<u32> {
         let id = self.nats.len() as u32;
         room(self.b, &mut self.reserved, &mut self.nats, 1)?;
         self.nats.push(n);
+        Ok(id)
+    }
+
+    pub(super) fn nat(&mut self, n: NatLit) -> R<u32> {
+        let id = self.store_nat(n)?;
         self.push(Val::Nat(id))
     }
 

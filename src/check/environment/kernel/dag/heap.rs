@@ -532,6 +532,7 @@ impl Dag<'_, '_, '_, '_> {
             Node::Let(t, s) => (t, fingerprint([6, t, s.body.slot(), s.env, s.li])),
             Node::Proj(ci, i, x) => (x, fingerprint([7, ci, i, x])),
             Node::Lit(e) => (0, fingerprint([8, e.slot()])),
+            Node::Wide(i) => (0, fingerprint([13, i])),
             Node::Small(a, b) => (0, fingerprint([11, a, b])),
             Node::Ascribed(ty, x) => (ty.max(x), fingerprint([12, ty, x])),
             // Applications must compare the actual edges, never their offsets.

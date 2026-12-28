@@ -82,6 +82,26 @@ impl Example {
 }
 
 #[test]
+fn word_overflow_continues_in_the_same_graph() {
+    let mut case = Example::new();
+    let boundary = case.push(Natural(b"18446744073709551616"));
+    let next = case.push(Natural(b"18446744073709551617"));
+    case.run(|d| {
+        let boundary = d.eval(boundary, 0, NONE).unwrap();
+        let next = d.eval(next, 0, NONE).unwrap();
+        let [one, two, exp, max] = [1, 2, 64, u64::MAX].map(|n| d.small(n).unwrap());
+        let pow = d.arithmetic(Operation::Pow, two, exp).unwrap();
+        let sum = d.arithmetic(Operation::Add, max, one).unwrap();
+        assert!(d.equal(sum, pow, Compared::Terms).unwrap());
+        assert!(d.equal(boundary, pow, Compared::Terms).unwrap());
+        assert!(!d.equal(pow, next, Compared::Terms).unwrap());
+        assert!(d.natural_order(max, pow).unwrap().is_lt());
+        assert_eq!(d.arithmetic(Operation::Sub, pow, one).unwrap(), max);
+        assert_eq!(d.arithmetic(Operation::Mod, next, pow).unwrap(), one);
+    });
+}
+
+#[test]
 fn word_boundary_is_the_same_for_originals_and_templates() {
     let mut case = Example::new();
     let last = case.push(Natural(b"18446744073709551615"));
@@ -522,7 +542,7 @@ fn named_delta_owns_closed_operands_per_universe_instance() {
             }
             assert_ne!(d.info(low).whnf, d.info(high).whnf);
             assert!(d.finish(Ok(()), 0).unwrap());
-            d.resume().unwrap();
+            d.restore_graph().unwrap();
         }
         let wrong = d.fresh(high_ty).unwrap();
         let bad = d.apps(low, &[wrong]).unwrap();
@@ -592,7 +612,7 @@ fn interrupted_named_delta_never_publishes_partial_code() {
         d.k.b.release(hold).unwrap();
         assert_eq!(d.k.b.snapshot().live_capacity_bytes, live);
         assert!(d.finish(Ok(()), 0).unwrap());
-        d.resume().unwrap();
+        d.restore_graph().unwrap();
         let result = d.delta(call).unwrap().unwrap();
         assert_eq!(result, d.apps(g, &[p]).unwrap());
         assert_eq!(d.cached_delta(call), result);
@@ -614,7 +634,7 @@ fn interrupted_named_delta_never_publishes_partial_code() {
         assert_eq!(d.info(h).whnf, tag);
         assert_eq!(d.k.depth, 0);
         assert!(d.finish(Ok(()), 0).unwrap());
-        d.resume().unwrap();
+        d.restore_graph().unwrap();
         let other = d.delta(next).unwrap().unwrap();
         assert_eq!(other, d.apps(g, &[q]).unwrap());
         assert_ne!(other, result);
@@ -691,7 +711,7 @@ fn named_binders_keep_exact_sparse_captures_and_verify_unused_operands() {
             assert_eq!(d.slot(l.env, 1).unwrap(), 0);
             assert_eq!(d.slot(l.env, 2).unwrap(), x);
             assert!(d.finish(Ok(()), 0).unwrap());
-            d.resume().unwrap();
+            d.restore_graph().unwrap();
         }
         let invalid = d.apps(h, &[sink, p, g, q]).unwrap();
         assert!(matches!(d.check(invalid, sort), Err(KErr::Unsupported)));
@@ -742,7 +762,7 @@ fn retained_sparse_lambda_matches_a_compiled_domain_without_rebuilding_its_scope
         let required = d.apps(g, &[typed]).unwrap();
         let h = d.fresh(required).unwrap();
         assert!(d.finish(Ok(()), 0).unwrap());
-        d.resume().unwrap();
+        d.restore_graph().unwrap();
 
         // Change B. The program must read A and C from the checked prefix,
         // excluding h, and reuse the original environment without copying.
@@ -1171,7 +1191,7 @@ fn signature_prefix_checks_the_exposed_dependent_tail() {
         let at = address(d.info(ty).whnf).unwrap();
         assert_eq!(d.h.code[at].count_ones(), 1);
         assert!(d.finish(Ok(()), 0).unwrap());
-        d.resume().unwrap();
+        d.restore_graph().unwrap();
         let partial = d.apps(f, &[pq]).unwrap();
         assert_eq!(d.infer(partial).unwrap(), pq);
         let bad = d.apps(f, &[pq, y]).unwrap();
@@ -1250,15 +1270,21 @@ fn joint_check_needs_only_the_terminal_sort() {
     let body = case.push(Lambda(n, x, x, Explicit));
     let proof = case.push(Lambda(n, prop, body, Explicit));
     case.run(|d| {
-        let tail_sort = d.joint(high, high_value, 0, false).unwrap().unwrap();
-        assert!(d.k.level_eq(tail_sort, one).unwrap());
-        assert!(!d.k.is_zero(tail_sort).unwrap());
+        d.check_roots(high, high_value, Kind::Definition, &mut false)
+            .unwrap();
+        let mut formed = false;
+        assert!(matches!(
+            d.check_roots(high, high_value, Kind::Theorem, &mut formed),
+            Err(KErr::NotProposition)
+        ));
+        assert!(!formed);
         let ty = d.eval(high, 0, NONE).unwrap();
         let exact = d.infer(ty).unwrap();
         let level = d.sort_of(exact).unwrap();
         assert!(d.k.level_eq(level, two).unwrap());
-        let result = d.joint(theorem, proof, 0, false).unwrap().unwrap();
-        assert!(d.k.is_zero(result).unwrap());
+        d.check_roots(theorem, proof, Kind::Theorem, &mut formed)
+            .unwrap();
+        assert!(formed);
     });
 }
 
@@ -1284,17 +1310,22 @@ fn paired_binders_preserve_the_depth_limit_and_require_prop() {
     case.run(|d| {
         // A : Sort u, x : A ⊢ x : A. Without a constraint on u this
         // is a valid definition but cannot be classified as a theorem.
-        let tail = d.joint(ty, value, 0, false).unwrap().unwrap();
-        assert!(!d.k.is_zero(tail).unwrap());
+        assert!(matches!(
+            d.check_roots(ty, value, Kind::Theorem, &mut false),
+            Err(KErr::NotProposition)
+        ));
+        d.check_roots(ty, value, Kind::Definition, &mut false)
+            .unwrap();
         d.k.depth = MAX_DEPTH - 1;
         assert!(matches!(
-            d.joint(ty, value, 0, true),
+            d.check_roots(ty, value, Kind::Definition, &mut true),
             Err(KErr::Unsupported)
         ));
         assert_eq!(d.k.depth, MAX_DEPTH - 1);
         assert_eq!(d.next_local, 0);
         d.k.depth = 0;
-        assert!(d.joint(ty, value, 0, true).unwrap().is_some());
+        d.check_roots(ty, value, Kind::Definition, &mut true)
+            .unwrap();
     });
 }
 
@@ -1680,7 +1711,7 @@ fn protected_beta_never_discharges_a_discarded_source_argument() {
                 assert_eq!(d.eval(bad, env, 0).unwrap(), x);
             }
             assert!(d.finish(Ok(()), 0).unwrap());
-            d.resume().unwrap();
+            d.restore_graph().unwrap();
             for protect in [protected, !protected, protected] {
                 d.conflict_work = if protect { CONTEXTS as u64 } else { 0 };
                 let original = d.eval(bad, env, NONE).unwrap();
@@ -1784,7 +1815,7 @@ fn open_result_preserves_binding_order_and_ignores_the_unchecked_tail() {
         let end = at + 1 + (u32::BITS - d.h.code[at].leading_zeros()) as usize;
         assert_eq!(d.h.code[end - 3], OPEN);
         assert!(d.finish(Ok(()), 0).unwrap());
-        d.resume().unwrap();
+        d.restore_graph().unwrap();
 
         let suffix = d.fresh(p).unwrap();
         let bad = d.apps(f, &[p, y, q, suffix]).unwrap();
@@ -2027,7 +2058,7 @@ fn failed_first_visit_has_no_result_and_forces_an_exact_retry() {
         // The mark is retained even after an unsupported graph attempt.
         // The original evaluation still has to run to completion.
         assert!(!d.finish(Err(KErr::Unsupported), 0).unwrap());
-        d.resume().unwrap();
+        d.restore_graph().unwrap();
         d.conflict_work = CONTEXTS as u64;
         let id = d.eval(app, env, NONE).unwrap();
         assert_eq!(d.cached(app, env, NONE), Some(id));
@@ -2043,7 +2074,7 @@ fn failed_first_visit_has_no_result_and_forces_an_exact_retry() {
 fn protected_bits_survive_direct_growth_and_graph_ownership_transfer() {
     with_empty(|d| {
         d.k.levels.start_graph().unwrap();
-        d.resume().unwrap();
+        d.restore_graph().unwrap();
         let mut owner = Retention::default();
         let bucket = CONTEXTS - 1;
         let before = d.k.b.snapshot();
@@ -2070,7 +2101,7 @@ fn protected_bits_survive_direct_growth_and_graph_ownership_transfer() {
         owner.publish();
         d.k.levels.start_graph().unwrap();
         assert!(owner.stores_for_attempt().0.restore(d.k).unwrap());
-        d.resume().unwrap();
+        d.restore_graph().unwrap();
         assert!(
             !d.h.contexts
                 .first_protected(bucket + CONTEXTS, d.k.b, &mut d.reserved)
@@ -2629,5 +2660,63 @@ fn a_typed_let_can_read_a_previous_binder_without_forcing_its_value() {
         // The original ill-typed value still has to check against Prop.
         let raw = d.eval(skip, env, NONE).unwrap();
         assert!(matches!(d.infer(raw), Err(KErr::Unsupported)));
+    });
+}
+
+#[test]
+fn a_suspended_application_needs_the_same_verified_prefix() {
+    let mut case = Example::new();
+    let prop = case.push(Sort(LevelId::ZERO));
+    let mut ty = prop;
+    for _ in 0..16 {
+        ty = case.push(Pi(NameId::ANONYMOUS, prop, ty, Explicit));
+    }
+    case.run(|d| {
+        let p = d.eval(prop, 0, NONE).unwrap();
+        let root = d.eval(ty, 0, NONE).unwrap();
+        let head = d.fresh(root).unwrap();
+        let mut values = [p; 16];
+        for v in &mut values {
+            *v = d.fresh(p).unwrap();
+        }
+        let call = d.apps(head, &values).unwrap();
+        let args = d.parts(call).1;
+        let saved = d.k.bounds;
+        d.k.limit_total(d.k.steps + 7);
+        assert!(matches!(
+            d.applied_tail::<true>(root, args),
+            Err(KErr::Abort)
+        ));
+        d.k.restore_bounds(saved);
+        assert!(matches!(
+            d.frame(),
+            Some(Frame::Apply {
+                verify: true,
+                next: 1..,
+                ..
+            })
+        ));
+        assert_eq!(d.info(call).ty(), NONE);
+        assert_eq!(d.applied_tail::<true>(root, args).unwrap(), p);
+        values[0] = p;
+        let bad = d.apps(head, &values).unwrap();
+        let args = d.parts(bad).1;
+        assert!(d.applied_tail::<true>(root, args).is_err());
+        // Even an exact argument span reached under a prior typing
+        // assumption supplies no evidence about the omitted prefix.
+        d.suspend(Frame::Apply {
+            root,
+            args,
+            verify: false,
+            next: 15,
+            ty: p,
+            pending: Some(Scope {
+                body: prop,
+                li: NONE,
+                env: 0,
+            }),
+        })
+        .unwrap();
+        assert!(d.applied_tail::<true>(root, args).is_err());
     });
 }

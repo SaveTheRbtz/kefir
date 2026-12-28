@@ -114,6 +114,9 @@ impl<'w> Dag<'_, '_, 'w, '_> {
             match (self.node(a), self.node(b)) {
                 (Node::Sort(x), Node::Sort(y)) => return self.k.level_eq(x, y),
                 (Node::Small(..), Node::Small(..)) => return Ok(false),
+                (Node::Wide(_), Node::Wide(_) | Node::Lit(_)) | (Node::Lit(_), Node::Wide(_)) => {
+                    return Ok(self.natural_order(a, b)?.is_eq());
+                }
                 (Node::Lit(x), Node::Lit(y)) => {
                     let (nat, xs) = self.conv_literal(x)?;
                     let (other, ys) = self.conv_literal(y)?;
@@ -152,7 +155,12 @@ impl<'w> Dag<'_, '_, 'w, '_> {
                 proofs = false;
                 if !matches!(
                     self.node(a),
-                    Node::Sort(_) | Node::Lit(_) | Node::Small(..) | Node::Pi(..) | Node::Fun(..)
+                    Node::Sort(_)
+                        | Node::Lit(_)
+                        | Node::Small(..)
+                        | Node::Wide(_)
+                        | Node::Pi(..)
+                        | Node::Fun(..)
                 ) && (self.info(a).known() != NONE || !self.nonproof_prefix(a)?)
                 {
                     let ty = self.known(a)?;
@@ -163,7 +171,11 @@ impl<'w> Dag<'_, '_, 'w, '_> {
                 }
             }
 
-            let (x, y) = (self.core(a)?, self.core(b)?);
+            let x = self.core(a)?;
+            if x == b {
+                return Ok(true);
+            }
+            let y = self.core(b)?;
             if a != x || b != y {
                 a = x;
                 b = y;
@@ -431,28 +443,43 @@ impl<'w> Dag<'_, '_, 'w, '_> {
             return Ok(true);
         }
         debug_assert_eq!(xs.len, ys.len);
-        self.k.steps_by(u64::from(xs.len))?;
-        for i in 0..xs.len {
-            // Conversion can grow the edge array. Retain only immutable IDs.
-            let (x, y) = (self.arg(xs, i), self.arg(ys, i));
-            if x == y {
-                continue;
+        let mut next = match self.frame() {
+            Some(&Frame::Compare { left, right, next }) if (xs, ys) == (left, right) => next,
+            _ => 0,
+        };
+        self.k.steps_by(u64::from(xs.len - next))?;
+        let result = (|| {
+            for i in next..xs.len {
+                next = i;
+                // Conversion can grow the edge array. Retain only immutable IDs.
+                let (x, y) = (self.arg(xs, i), self.arg(ys, i));
+                if x == y {
+                    continue;
+                }
+                let tx = self.info(x).ty();
+                let mode = if tx == NONE || self.info(y).ty() != tx {
+                    Compared::Terms
+                } else if matches!(self.node(tx), Node::Sort(_)) {
+                    Compared::Types
+                } else if self.conv_prop(tx)? {
+                    continue;
+                } else {
+                    Compared::NonProof
+                };
+                if !self.equal(x, y, mode)? {
+                    return Ok(false);
+                }
             }
-            let tx = self.info(x).ty();
-            let mode = if tx == NONE || self.info(y).ty() != tx {
-                Compared::Terms
-            } else if matches!(self.node(tx), Node::Sort(_)) {
-                Compared::Types
-            } else if self.conv_prop(tx)? {
-                continue;
-            } else {
-                Compared::NonProof
-            };
-            if !self.equal(x, y, mode)? {
-                return Ok(false);
-            }
+            Ok(true)
+        })();
+        if matches!(result, Err(KErr::Abort)) && next != 0 {
+            self.suspend(Frame::Compare {
+                left: xs,
+                right: ys,
+                next,
+            })?;
         }
-        Ok(true)
+        result
     }
 
     fn conv_eta(&mut self, lam: Id, domain: Id, other: Id) -> R<bool> {
@@ -549,7 +576,7 @@ impl<'w> Dag<'_, '_, 'w, '_> {
             }
         }
     }
-    fn conv_literal(&mut self, e: ExprId) -> R<(bool, &'w [u8])> {
+    pub(super) fn conv_literal(&mut self, e: ExprId) -> R<(bool, &'w [u8])> {
         let exprs = self.k.exprs;
         match exprs
             .get(e, self.k.b)?
@@ -674,7 +701,7 @@ fn dependent_congruence_transports_only_equal_prefixes() {
     assert!(d.h.equal_pairs[1].contains_key(&(a, b)));
     assert_eq!(d.whnf(b).unwrap(), b);
     assert!(d.finish(Ok(()), 0).unwrap());
-    d.resume().unwrap();
+    d.restore_graph().unwrap();
     assert_eq!(d.apps(f, &[p, y]).unwrap(), b);
     for mode in [Compared::Types, Compared::NonProof, Compared::Terms] {
         d.k.limit_total(d.k.steps + 1);
@@ -735,7 +762,7 @@ fn dependent_congruence_transports_only_equal_prefixes() {
     assert!(d.equal(pi, fun, Compared::Terms).unwrap());
     assert!(d.h.equal_pairs[2].contains_key(&pair));
     assert!(d.finish(Ok(()), 0).unwrap());
-    d.resume().unwrap();
+    d.restore_graph().unwrap();
     for mode in [Compared::Types, Compared::Terms] {
         d.k.limit_total(d.k.steps + 1);
         assert!(d.equal(pi, fun, mode).unwrap());
@@ -778,7 +805,7 @@ fn dependent_congruence_transports_only_equal_prefixes() {
     assert!(d.h.equal_pairs[2].contains_key(&(alias, lam)));
     assert_eq!(d.info(lam).reduction, TYPED_BIT | (g << 2) | 2);
     assert!(d.finish(Ok(()), 0).unwrap());
-    d.resume().unwrap();
+    d.restore_graph().unwrap();
     for operand in [g, alias] {
         d.k.limit_total(d.k.steps + 1);
         assert!(d.equal(operand, lam, Compared::Terms).unwrap());
@@ -862,4 +889,33 @@ fn data_results_require_universal_positivity() {
     assert_eq!(d.nonproof_result(Some(low)).unwrap(), 1);
     assert_eq!(d.nonproof_result(None).unwrap(), 0);
     assert!(d.finish(Ok(()), 0).unwrap());
+}
+
+#[cfg(test)]
+#[test]
+fn resume_only_the_exact_interrupted_argument_pair() {
+    with_empty(|d| {
+        let p = d.mk(Node::Sort(LevelId::ZERO)).unwrap();
+        let t = d.infer(p).unwrap();
+        let proxy = d.mk(Node::Ascribed(t, p)).unwrap();
+        let head = d.fresh(t).unwrap();
+        let span = |d: &mut Dag<'_, '_, '_, '_>, first, last| {
+            let mut args = [p; 64];
+            args[0] = first;
+            args[63] = last;
+            let app = d.apps(head, &args).unwrap();
+            d.parts(app).1
+        };
+        let x = span(d, p, p);
+        let y = span(d, p, proxy);
+        let other = span(d, t, proxy);
+        let saved = d.k.bounds;
+        d.k.limit_total(d.k.steps + 64);
+        assert!(matches!(d.conv_span(x, y), Err(KErr::Abort)));
+        d.k.restore_bounds(saved);
+        assert!(!d.conv_span(x, other).unwrap());
+        d.k.limit_total(d.k.steps + 16);
+        assert!(d.conv_span(x, y).unwrap());
+        d.k.restore_bounds(saved);
+    })
 }

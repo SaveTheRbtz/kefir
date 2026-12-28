@@ -604,6 +604,9 @@ impl Ordinary<'_> {
                     } else {
                         match positive(work, scoped, axiom_policy.is_none())? {
                             Attempt::Checked => return Ok(()),
+                            Attempt::NotProposition => {
+                                return Err(Stop::Judgment(Negative::ExpectedProposition));
+                            }
                             Attempt::Yield => retry = Some(scoped),
                             Attempt::Miss => {}
                         }

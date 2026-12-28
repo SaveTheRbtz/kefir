@@ -14,7 +14,11 @@ enum Codomain {
 }
 
 impl Dag<'_, '_, '_, '_> {
-    pub(super) fn declaration(&mut self, scoped: ScopedRequest<'_, '_>, formed: bool) -> R<()> {
+    pub(super) fn declaration(
+        &mut self,
+        scoped: ScopedRequest<'_, '_>,
+        formed: &mut bool,
+    ) -> R<()> {
         let request = scoped.request();
         debug_assert!(Retention::eligible(self.k, request));
         let Some(value) = request.value else {
@@ -29,39 +33,21 @@ impl Dag<'_, '_, '_, '_> {
         {
             return no();
         }
-        // Only a literal pair of binders can share a frame.
-        if let Some(tail) = self.joint(request.ty, value, 0, formed)? {
-            if !formed && request.kind == Kind::Theorem && !self.k.is_zero(tail)? {
-                return no();
-            }
-            return Ok(());
-        }
-        let ty = self.eval(request.ty, 0, NONE)?;
-        // A formation donor in the same all-or-nothing batch has the very
-        // same statement, parameter list and declaration kind. Its premise
-        // includes the theorem's Prop restriction. It says nothing about RHS.
-        if !formed {
-            let tt = self.infer(ty)?;
-            let u = self.sort_of(tt)?;
-            if request.kind == Kind::Theorem && !self.k.is_zero(u)? {
-                return no();
-            }
-        }
-        let rhs = self.eval(value, 0, NONE)?;
-        self.check(rhs, ty)
+        self.check_roots(request.ty, value, request.kind, formed)
     }
 
-    // Only the theorem restriction consumes this result. Under a matched
-    // Pi and lambda, imax(domain, codomain) is zero exactly when the
-    // codomain sort is zero. Return the terminal sort or a placeholder
-    // for an already formed statement. Never memoize it as the Pi's sort.
-    pub(super) fn joint(
+    // A matched Pi and lambda share one local. The statement is a
+    // proposition exactly when the last codomain has sort zero, since
+    // imax(u, v) is identically zero iff v is. Never cache that terminal
+    // sort as the type of the whole telescope.
+    pub(super) fn check_roots(
         &mut self,
         mut t: ExprId,
         mut v: ExprId,
-        mut env: u32,
-        formed: bool,
-    ) -> R<Option<LevelId>> {
+        kind: Kind,
+        formed: &mut bool,
+    ) -> R<()> {
+        let mut env = 0;
         let mark = self.next_local;
         let mut entered = 0;
         let result = (|| {
@@ -84,7 +70,7 @@ impl Dag<'_, '_, '_, '_> {
                 self.k.enter()?;
                 entered += 1;
                 let d = self.eval(dom, env, NONE)?;
-                if !formed {
+                if !*formed {
                     let dt = self.infer(d)?;
                     self.sort_of(dt)?;
                 }
@@ -93,19 +79,24 @@ impl Dag<'_, '_, '_, '_> {
                 t = cod;
                 v = body;
             }
-            if entered == 0 {
-                return Ok(None);
-            }
             let expected = self.eval(t, env, NONE)?;
-            let tail = if formed {
-                LevelId::ZERO
-            } else {
-                let wt = self.infer(expected)?;
-                self.sort_of(wt)?
-            };
+            if !*formed {
+                let ty = self.infer(expected)?;
+                let sort = self.sort_of(ty)?;
+                if kind == Kind::Theorem && !self.k.is_zero(sort)? {
+                    // Only a completed direct sort judgment refutes formation.
+                    // A failed conversion supplies no negative evidence.
+                    if !self.uncertain && matches!(self.node(ty), Node::Sort(_)) {
+                        return Err(KErr::NotProposition);
+                    }
+                    return no();
+                }
+                // No graph IDs escape. This premise belongs to these exact
+                // roots for the rest of this attempt, even if the body stalls.
+                *formed = true;
+            }
             let value = self.eval(v, env, NONE)?;
-            self.check(value, expected)?;
-            Ok(Some(tail))
+            self.check(value, expected)
         })();
         self.next_local = mark;
         for _ in 0..entered {
@@ -226,9 +217,14 @@ impl Dag<'_, '_, '_, '_> {
             // already spent. Short probes keep their usual allowance
             // after this deadline. An outer limit always takes priority.
             self.finishing = self.k.steps.saturating_mul(2);
-            drop(std::mem::take(&mut self.misses));
-            drop(std::mem::take(&mut self.projection_prefix));
-            self.k.b.release(std::mem::take(&mut self.scratch_bytes))?;
+            // The interrupted probe may have left frames for this equation.
+            if self.suspended.is_empty() {
+                drop(std::mem::take(&mut self.misses));
+                drop(std::mem::take(&mut self.projection_prefix));
+                self.k.b.release(std::mem::take(&mut self.scratch_bytes))?;
+            } else {
+                self.misses.clear();
+            }
             let r = self.equal(actual, expected, Compared::Types);
             self.finishing = 0;
             if r? {
@@ -247,7 +243,7 @@ impl Dag<'_, '_, '_, '_> {
                 self.inferred_sort(succ)?
             }
             Node::Const(ci, li) => self.signature_type(ci, li)?,
-            Node::Small(..) => {
+            Node::Small(..) | Node::Wide(_) => {
                 let Some((nat, _, _)) = self.k.nat_ctors()? else {
                     return no();
                 };
@@ -527,50 +523,73 @@ impl Dag<'_, '_, '_, '_> {
     }
 
     // The whole call, including this suffix, was charged by applied_type.
-    pub(super) fn applied_tail<const VERIFY: bool>(&mut self, mut ty: Id, args: Args) -> R<Id> {
-        let mut pending = None;
-        for i in 0..args.len {
-            let (domain, range) = match pending.take() {
-                Some(pi) => pi,
-                None => self.function_type(ty)?,
-            };
-            let arg = self.arg(args, i);
-            if VERIFY {
-                self.check(arg, domain)?;
-            }
-            // Carry the next literal Pi through the loop without allocating
-            // its intermediate node. A synthetic Fun instead computes the
-            // intrinsic type of the body and cannot take this shortcut.
-            if i + 1 < args.len
-                && let Codomain::Source(s) = range
-            {
-                let row = self.k.exprs.get(s.body, self.k.b)?;
-                if let Some((dom, body)) = row.pi_operands(self.k.exprs, self.k.b)? {
-                    let env = if !row.has_loose_bvars() {
-                        0
-                    } else {
-                        self.extend_for_body(s.env, arg, row)?
-                    };
-                    let domain = if VERIFY {
-                        self.eval(dom, env, s.li)?
-                    } else {
-                        NONE
-                    };
-                    pending = Some((
-                        domain,
-                        Codomain::Source(Scope {
+    pub(super) fn applied_tail<const VERIFY: bool>(&mut self, root: Id, args: Args) -> R<Id> {
+        let (mut next, mut ty, mut pending) = match self.frame() {
+            Some(&Frame::Apply {
+                root: r,
+                args: a,
+                verify,
+                next,
+                ty,
+                pending,
+            }) if (r, a, verify) == (root, args, VERIFY) => (next, ty, pending),
+            _ => (0, root, None),
+        };
+        let result = (|| {
+            for i in next..args.len {
+                next = i;
+                let (domain, range) = match pending {
+                    Some(s) => (ty, Codomain::Source(s)),
+                    None => self.function_type(ty)?,
+                };
+                let arg = self.arg(args, i);
+                if VERIFY {
+                    self.check(arg, domain)?;
+                }
+                // Carry the next literal Pi through the loop without allocating
+                // its intermediate node. A synthetic Fun instead computes the
+                // intrinsic type of the body and cannot take this shortcut.
+                if i + 1 < args.len
+                    && let Codomain::Source(s) = range
+                {
+                    let row = self.k.exprs.get(s.body, self.k.b)?;
+                    if let Some((dom, body)) = row.pi_operands(self.k.exprs, self.k.b)? {
+                        let env = if !row.has_loose_bvars() {
+                            0
+                        } else {
+                            self.extend_for_body(s.env, arg, row)?
+                        };
+                        let domain = if VERIFY {
+                            self.eval(dom, env, s.li)?
+                        } else {
+                            NONE
+                        };
+                        ty = domain;
+                        pending = Some(Scope {
                             body,
                             env,
                             li: s.li,
-                        }),
-                    ));
-                    continue;
+                        });
+                        continue;
+                    }
                 }
+                ty = self.open_codomain(range, arg)?;
+                pending = None;
             }
-            ty = self.open_codomain(range, arg)?;
+            debug_assert!(pending.is_none());
+            Ok(ty)
+        })();
+        if matches!(result, Err(KErr::Abort)) && next != 0 {
+            self.suspend(Frame::Apply {
+                root,
+                args,
+                verify: VERIFY,
+                next,
+                ty,
+                pending,
+            })?;
         }
-        debug_assert!(pending.is_none());
-        Ok(ty)
+        result
     }
 
     fn projected_type<const VERIFY: bool>(&mut self, sci: u32, index: u32, x: Id) -> R<Id> {
@@ -756,10 +775,24 @@ fn original_judgments_require_every_operand_even_with_cached_results() {
         assert_eq!(d.whnf(app).unwrap(), h);
         d.next_local = mark;
     }
-    assert!(d.joint(prop_family, ok_lambda, 0, false).unwrap().is_some());
-    assert!(d.joint(prop_family, wrong_value, 0, false).is_err());
-    assert!(d.joint(prop_family, wrong_value, 0, true).is_err());
-    assert!(d.joint(broken, unchecked, 0, false).is_err());
+    d.check_roots(prop_family, ok_lambda, Kind::Definition, &mut false)
+        .unwrap();
+    let mut formed = false;
+    assert!(
+        d.check_roots(prop_family, wrong_value, Kind::Definition, &mut formed)
+            .is_err()
+    );
+    assert!(formed);
+    assert!(
+        d.check_roots(prop_family, wrong_value, Kind::Definition, &mut formed)
+            .is_err()
+    );
+    let mut broken_formed = false;
+    assert!(
+        d.check_roots(broken, unchecked, Kind::Definition, &mut broken_formed)
+            .is_err()
+    );
+    assert!(!broken_formed);
     assert_eq!(mark, d.next_local);
     assert_eq!(d.k.depth, 0);
     let pi = d.eval(family, 0, NONE).unwrap();
@@ -785,7 +818,7 @@ fn original_judgments_require_every_operand_even_with_cached_results() {
     assert_eq!(d.info(identity).ty(), NONE);
     assert_eq!(d.info(identity).known(), NONE);
     assert!(d.finish(Ok(()), 0).unwrap());
-    d.resume().unwrap();
+    d.restore_graph().unwrap();
     // Rechecking this exact judgment must not build the synthetic Pi
     // or expose the expectation as an intrinsic type or normal form.
     d.check(identity, plain).unwrap();
@@ -895,7 +928,7 @@ fn original_judgments_require_every_operand_even_with_cached_results() {
     fn check(d: &mut Dag<'_, '_, '_, '_>, request: &Request<'_>, formed: bool) -> R<()> {
         let k = &mut d.k;
         let scoped = ScopedRequest::for_test(request, k.names, k.levels, k.exprs, k.b);
-        d.declaration(scoped, formed)
+        d.declaration(scoped, &mut { formed })
     }
     check(&mut d, &request, false).unwrap();
     request.value = Some(bad_let);
@@ -907,7 +940,7 @@ fn original_judgments_require_every_operand_even_with_cached_results() {
     request.kind = Kind::Theorem;
     assert!(matches!(
         check(&mut d, &request, false),
-        Err(KErr::Unsupported)
+        Err(KErr::NotProposition)
     ));
     let guarded = d.fresh(p).unwrap();
     assert_eq!(d.info(guarded).ty(), NONE);
