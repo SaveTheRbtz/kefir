@@ -168,25 +168,12 @@ pub(super) struct Stored {
     h: heap::Heap,
     reserved: u64,
     next_local: u32,
-    edge_limit: u32,
 }
 crate::resource::charged::charged! {
     Vec<u64> => 24,
     Vec<Id> => 24,
 }
 
-// A direct context entry is the entire input triple and a graph handle.
-// The upper/lower halves of pair never truncate a source or capture. In
-// particular NONE and zero are distinct instances, and graph ID zero is
-// valid. The hash only chooses a row. Use the same placement across targets
-// since replacement changes the amount of work and the resource trace.
-#[derive(Clone, Copy)]
-struct ContextRow {
-    pair: u64,
-    instance: u32,
-    result: Id,
-}
-crate::resource::charged::charged! { ContextRow => 16 }
 const VACANT: ContextRow = ContextRow {
     pair: 0,
     instance: 0,
@@ -431,9 +418,6 @@ struct Dag<'k, 'e, 'w, 'r> {
     source_levels: usize,
     reserved: u64,
     next_local: u32,
-    // Largest edge end covered by both managed and physical capacity.
-    // A span's end cannot exceed u32::MAX, even on a 64-bit host.
-    edge_limit: u32,
     conflict_work: u64,
     display: Display,
     // Per subject and instantiated record (including verification mode),
@@ -543,7 +527,6 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
             h: heap::Heap::default(),
             reserved: 0,
             next_local: 0,
-            edge_limit: 0,
             conflict_work: 0,
             display: Display::default(),
             projection_prefix: Map::default(),
@@ -591,7 +574,6 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
         self.h = state.h;
         self.reserved = state.reserved;
         self.next_local = state.next_local;
-        self.edge_limit = state.edge_limit;
         self.conflict_work = 0;
         self.display.root = 0;
         self.display.depth = 0;
@@ -610,7 +592,6 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
             h: std::mem::take(&mut self.h),
             reserved: std::mem::take(&mut self.reserved),
             next_local: std::mem::take(&mut self.next_local),
-            edge_limit: std::mem::take(&mut self.edge_limit),
         };
         // Only a fully verified graph can cross a declaration boundary.
         let error = match result {

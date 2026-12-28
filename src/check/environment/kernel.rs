@@ -57,12 +57,16 @@ enum Probe {
 #[derive(Default)]
 struct Exact {
     slots: Column<'static, u32>,
-    entries: Column<'static, MemoSlot>,
+    entries: Column<'static, ContextRow>,
 }
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-struct MemoSlot {
-    key: [u32; 4],
-    val: u32,
+// Both source caches store exactly the expression and its captured
+// environment, the universe instance and the resulting graph identity.
+// The directory can recover each hash from these fields during growth.
+#[derive(Clone, Copy)]
+struct ContextRow {
+    pair: u64,
+    instance: u32,
+    result: u32,
 }
 /// A source hit always names a published value. A miss owns its
 /// encoded key until the caller can publish the completed evaluation.
@@ -915,7 +919,7 @@ crate::resource::charged::charged! {
     ((u32, u32), (u32, u32)) => 16,
     ((u32, u32), u32) => 12,
     CInfo => 60,
-    MemoSlot => 20,
+    ContextRow => 16,
 }
 
 #[cfg(test)]

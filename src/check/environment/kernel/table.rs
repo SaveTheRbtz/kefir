@@ -50,7 +50,10 @@ impl Exact {
             while hits != 0 {
                 let word = lanes[hits.trailing_zeros() as usize];
                 let id = word & mask as u32;
-                if self.entries.base()[id as usize].key == *key {
+                let row = self.entries.base()[id as usize];
+                if row.pair == u64::from(key[1]) | (u64::from(key[2]) << 32)
+                    && row.instance == key[3]
+                {
                     return Probe::Found(id);
                 }
                 hits &= hits - 1;
@@ -102,7 +105,7 @@ impl Exact {
             0
         } else {
             match self.locate(&k) {
-                Probe::Found(id) => return MemoProbe::Hit(self.entries.base()[id as usize].val),
+                Probe::Found(id) => return MemoProbe::Hit(self.entries.base()[id as usize].result),
                 Probe::Vacant(index) => index,
             }
         };
@@ -145,7 +148,7 @@ impl Exact {
             if size != 0 {
                 match self.locate(&k) {
                     Probe::Found(id) => {
-                        self.entries[id as usize].val = v;
+                        self.entries[id as usize].result = v;
                         return Ok(());
                     }
                     Probe::Vacant(at) if self.entries.base().len() < Self::grow_at(size) => {
@@ -172,7 +175,11 @@ impl Exact {
         let size = self.slots.base().len();
         let id = self.entries.base().len();
         debug_assert!(id < Self::grow_at(size) && id < self.entries.capacity());
-        self.entries.push(MemoSlot { key, val });
+        self.entries.push(ContextRow {
+            pair: u64::from(key[1]) | (u64::from(key[2]) << 32),
+            instance: key[3],
+            result: val,
+        });
         self.slots[at] = (key[0] & !((size - 1) as u32)) | id as u32;
         cache_event!(
             Evaluation,
@@ -192,7 +199,7 @@ impl Exact {
         self.slots.resize(size, NONE);
         let slots = &mut self.slots[0..];
         for (id, row) in self.entries.base().iter().enumerate() {
-            let hash = row.key[0];
+            let hash = hash_source(row.pair as u32, (row.pair >> 32) as u32, row.instance);
             let mut at = hash & mask & !7;
             while slots[at as usize] != NONE {
                 at = at.wrapping_add(1) & mask;
@@ -400,7 +407,7 @@ mod evaluation_tests {
         let slot = miss(&memo, edge as u32);
         memo.insert_probed(edge as u32, slot, &mut budget, &mut reserved)
             .unwrap();
-        assert_eq!(reserved - old, (MEMO_DENSE * 4 + edge * 20) as u64);
+        assert_eq!(reserved - old, (MEMO_DENSE * 4 + edge * 16) as u64);
         assert_eq!(budget.snapshot().live_capacity_bytes, reserved);
         if cfg!(any(
             target_os = "linux",
@@ -478,6 +485,9 @@ mod evaluation_tests {
         let mut memo = Exact::default();
         let mut b = Budget::new();
         let mut reserved = 0;
+        // These probes inject a synthetic fingerprint. Keep the directory
+        // fixed so rebuilds never replace it with the real hash.
+        memo.grow_to(256, &mut b, &mut reserved).unwrap();
         for i in 0..100 {
             let k = [NONE, NONE - i, i, NONE];
             memo.insert(k, i, &mut b, &mut reserved).unwrap();
@@ -485,13 +495,17 @@ mod evaluation_tests {
         for i in 0..100 {
             let k = [NONE, NONE - i, i, NONE];
             assert!(
-                matches!(memo.locate(&k), Probe::Found(id) if memo.entries[id as usize].val == i)
+                matches!(memo.locate(&k), Probe::Found(id) if memo.entries[id as usize].result == i)
             );
         }
-        assert!(matches!(
-            memo.locate(&[NONE, NONE - 100, 100, NONE]),
-            Probe::Vacant(_)
-        ));
+        // Alter each field separately, including the high capture bit.
+        for key in [
+            [NONE, NONE - 1, 0, NONE],
+            [NONE, NONE, 1 << 31, NONE],
+            [NONE, NONE, 0, 0],
+        ] {
+            assert!(matches!(memo.locate(&key), Probe::Vacant(_)));
+        }
     }
     #[test]
     fn lookup_starts_at_the_home_group_and_stops_at_the_first_vacancy() {
@@ -519,8 +533,8 @@ mod evaluation_tests {
 
     #[test]
     fn rebuild_preserves_ids_through_collisions_and_wraparound() {
-        // Pick a final group, alternating the hash bit that selects its
-        // upper and lower twins. Fill the group and overflow through zero.
+        // Fill the last group and overflow through zero in the first
+        // directory. All later rebuilds must preserve every ID.
         let mut memo = Exact::default();
         let mut b = Budget::new();
         let mut reserved = 0;
@@ -531,14 +545,12 @@ mod evaluation_tests {
             let n = Exact::grow_at(old);
             let mut i = 0u32;
             while rows.len() < n {
-                let tag = match i % 5 {
-                    0 => u32::MAX,
-                    1 => (old as u32) - 1,
-                    2 => 0,
-                    3 => (old as u32) * 2,
-                    _ => i.wrapping_mul(0x9e37_79b9),
-                };
-                let key = [tag, round, i, 0];
+                let hash = hash_source(round, i, NONE);
+                if round == 0 && hash & 63 < 56 {
+                    i += 1;
+                    continue;
+                }
+                let key = [hash, round, i, NONE];
                 let val = rows.len() as u32;
                 let Probe::Vacant(_) = memo.locate(&key) else {
                     panic!("duplicate input")

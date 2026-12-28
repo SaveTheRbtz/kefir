@@ -33,7 +33,7 @@ pub(super) struct Heap {
     rows: Vec<Vec<Row>>,
     row_count: Id,
     row_limit: Id,
-    edges: Vec<Id>,
+    edges: Column<'static, Id>,
     pub(super) envs: Vec<(u32, Id)>,
     // Only entries strictly below next_local are active. Reuse the
     // high-water allocation across derive/equal returns and graph handoffs.
@@ -108,40 +108,6 @@ fn fingerprint<const N: usize>(keys: [u32; N]) -> u32 {
         h = (h ^ x).wrapping_mul(0x9e37_79b1).rotate_left(11);
     }
     (h ^ (h >> 16)) & !ENV
-}
-
-// The complete append has already been reserved. Fixed lengths keep
-// common short spines inline without accessing any spare elements.
-#[inline(always)]
-fn append_operands(edges: &mut Vec<Id>, xs: &[Id]) {
-    debug_assert!(xs.len() <= edges.capacity() - edges.len());
-    match xs.len() {
-        1 => edges.extend_from_slice(&xs[..1]),
-        2 => edges.extend_from_slice(&xs[..2]),
-        3 => edges.extend_from_slice(&xs[..3]),
-        4 => edges.extend_from_slice(&xs[..4]),
-        5 => edges.extend_from_slice(&xs[..5]),
-        6 => edges.extend_from_slice(&xs[..6]),
-        7 => edges.extend_from_slice(&xs[..7]),
-        8 => edges.extend_from_slice(&xs[..8]),
-        _ => edges.extend_from_slice(xs),
-    }
-}
-
-#[cfg(test)]
-#[test]
-fn append_matches_slice_copy_across_widths_and_offsets() {
-    let ids: Vec<Id> = (0..40u32).map(|x| x.wrapping_mul(0x9e37_79b1)).collect();
-    for offset in 0..8 {
-        for width in 0..=32 {
-            let mut dst = Vec::with_capacity(offset + width);
-            let cap = dst.capacity();
-            dst.extend_from_slice(&ids[..offset]);
-            append_operands(&mut dst, &ids[offset..offset + width]);
-            assert_eq!(dst, ids[..offset + width]);
-            assert_eq!(dst.capacity(), cap);
-        }
-    }
 }
 
 // Fixed-width comparisons cover the entire span. Overlap is harmless.
@@ -651,7 +617,7 @@ impl Dag<'_, '_, '_, '_> {
 
     #[inline]
     pub(super) fn slice(&self, a: Args) -> &[Id] {
-        &self.h.edges[range(a)]
+        &self.h.edges.base()[range(a)]
     }
 
     #[inline]
@@ -749,7 +715,7 @@ impl Dag<'_, '_, '_, '_> {
     ) -> R<Id> {
         let suffix = match tail {
             Tail::Input(args) => args,
-            Tail::Span(span) => &self.h.edges[range(span)],
+            Tail::Span(span) => &self.h.edges.base()[range(span)],
         };
         debug_assert!(!suffix.is_empty());
         if suffix.len() > (NONE - before.len) as usize {
@@ -829,24 +795,27 @@ impl Dag<'_, '_, '_, '_> {
                     edges.len() as u32
                 };
                 let end = edges.len() + extra as usize;
-                debug_assert!(
-                    (self.edge_limit as usize) <= edges.capacity().min(logical(edges.len()))
-                );
-                if end > self.edge_limit as usize {
-                    if end > isize::MAX as usize / std::mem::size_of::<Id>() {
+                if end > edges.capacity() {
+                    if end > isize::MAX as usize / bytes::<Id>() {
                         return no();
                     }
-                    room(self.k.b, &mut self.reserved, edges, extra as usize)?;
-                    // Logical capacity only changes on a successful reservation.
-                    // Allocator excess alone can never authorize the next span.
-                    self.edge_limit = logical(end).min(edges.capacity()).min(NONE as usize) as u32;
+                    // Bound unused operands by one graph block. As with the
+                    // row store, a single wider request can claim its span.
+                    const BLOCK: usize = SPAN * bytes::<Row>() / bytes::<Id>();
+                    let next = logical(end).min(edges.capacity() + BLOCK).max(end);
+                    self.reserved += edges.grow_exact(self.k.b, next)?;
                 }
-                if !reuse && before.len != 0 {
-                    edges.extend_from_within(range(before));
+                let mut append = |span| {
+                    for i in range(span) {
+                        edges.push(edges[i]);
+                    }
+                };
+                if !reuse {
+                    append(before);
                 }
                 match tail {
-                    Tail::Span(a) => edges.extend_from_within(range(a)),
-                    Tail::Input(xs) => append_operands(edges, xs),
+                    Tail::Span(a) => append(a),
+                    Tail::Input(xs) => edges.extend_from_slice(xs),
                 }
                 Args { start, len }
             }
@@ -1224,14 +1193,12 @@ mod tests {
     }
 
     #[test]
-    fn failed_edge_charge_cannot_spend_allocator_slack() {
+    fn failed_edge_charge_preserves_existing_operands() {
         with_empty(|d| {
             let t = d.mk(Node::Sort(LevelId::ZERO)).unwrap();
             let f = d.fresh(t).unwrap();
             let x = d.fresh(t).unwrap();
             d.apps(f, &[x; 4]).unwrap();
-            // Mimic an allocator returning more than the logical request.
-            d.h.edges.try_reserve_exact(8).unwrap();
             let y = d.fresh(t).unwrap();
             let before = (d.h.row_count, d.reserved);
             let remaining =
@@ -1243,28 +1210,27 @@ mod tests {
             ));
             assert_eq!((d.h.row_count, d.reserved), before);
             assert_eq!(d.h.edges.as_slice(), &[x; 4]);
-            assert_eq!(d.edge_limit, 4);
+            assert_eq!(d.h.edges.capacity(), 4);
             d.k.b.release(remaining).unwrap();
             let call = d.apps(f, &[y]).unwrap();
-            assert_eq!(d.edge_limit, 8);
+            assert_eq!(d.h.edges.capacity(), 8);
             assert_eq!(d.slice(d.parts(call).1), &[y]);
         });
     }
 
     #[test]
-    fn edge_limit_tracks_logical_room_when_the_allocator_has_spare_capacity() {
+    fn operand_capacity_tracks_charged_growth() {
         with_empty(|d| {
             let t = d.mk(Node::Sort(LevelId::ZERO)).unwrap();
             let f = d.fresh(t).unwrap();
-            assert_eq!(d.edge_limit, 0);
+            assert_eq!(d.h.edges.capacity(), 0);
             let x = d.fresh(t).unwrap();
             d.apps(f, &[x]).unwrap();
-            d.h.edges.try_reserve_exact(1024).unwrap();
             for width in [1, 3, 2, 15, 9, 32, 8, 1, 32, 128] {
                 let x = d.fresh(t).unwrap();
                 let edges = vec![x; width];
                 let call = d.apps(f, &edges).unwrap();
-                assert_eq!(d.edge_limit as usize, logical(d.h.edges.len()));
+                assert_eq!(d.h.edges.capacity(), logical(d.h.edges.len()));
                 assert_eq!(d.slice(d.parts(call).1), edges.as_slice());
             }
         });

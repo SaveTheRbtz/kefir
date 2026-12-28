@@ -344,7 +344,15 @@ The [exact cache](../../src/check/environment/kernel/table.rs) grows its
 directory and dense entries independently in place on Linux and 64-bit
 Windows. At the two boundaries above, the directory alone needs another
 256 and 512 MiB respectively. Each new block of entries adds at most
-30 MiB. Rebuilding the directory visits every entry and preserves its ID.
+24 MiB. Rebuilding the directory regenerates hashes from the full keys.
+Application operands use the same column storage. Above one 16 MiB graph
+block, each expansion leaves less than a block of slack.
+
+In a separate Zen 3 diagnostic with all of Fermat's input resident,
+declaration 624,365 required 5,522,166,528 additional bytes, down from
+6,174,380,728 in a 32 GiB control. Both executions charged 2,435,294,647
+work units. The new 16 GiB check had 70,784,712 bytes to spare. The test
+stopped after this declaration and issued no verdict on the full proof.
 Growing both columns together previously needed 1,216 and 2,432 MiB.
 
 On Zen 3, two PGO + fat LTO checks of SharpMordell at `41cfceb` accepted all
