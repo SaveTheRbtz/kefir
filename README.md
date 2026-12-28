@@ -29,8 +29,8 @@ Time and instructions sum completed checks. ± gives the 95% confidence interval
 [Revisions, coverage and counters](scripts/bench/README.md#zen-3-comparison)
 <!-- zen3:end -->
 
-See the [newer Arena and Navier–Stokes measurements](scripts/bench/README.md#native-graph-storage)
-for the switch to mimalloc and simpler graph storage.
+[Newer runs of Arena, Navier–Stokes and SharpMordell](scripts/bench/README.md#native-graph-storage)
+measure the effect of cache eviction and smaller graph rows.
 
 On [Intel Linux](scripts/bench/README.md#intel-linux), `a2c696d` matched all 514
 [Arena results](https://github.com/leanprover/lean-kernel-arena/actions/runs/52196526819).

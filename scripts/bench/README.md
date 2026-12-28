@@ -69,7 +69,10 @@ python3 -B scripts/bench/variation.py --run target/instructions.json --clocks
 
 ### Accounting
 
-Revision 27 measures work performed and simultaneous managed capacity.
+The [Arena runner](https://github.com/leanprover/lean-kernel-arena/blob/master/lka.py)
+classifies a checker by exit status. Matching the exact cost of each
+execution was a Kefir requirement. Revision 27 measures work performed
+and simultaneous managed capacity.
 Compare verdicts, assumptions, input progress and diagnostics across runs.
 Keep `work_charged` and `peak_live_capacity_bytes` as measurements. Thread
 placement, cache reuse and overlapping allocations can change both. Near a
@@ -342,102 +345,60 @@ in minute intervals from the end, splitting at the read boundary. Time starts
 at the first sample. These observations establish a long serial tail.
 They cannot identify which proof or allocation caused it.
 
-### Follow-up on table growth
-
-The [exact cache](../../src/check/environment/kernel/table.rs) grows its
-directory and dense entries independently in place on Linux and 64-bit
-Windows. At the two boundaries above, the directory alone needs another
-256 and 512 MiB respectively. Each new block of entries adds at most
-24 MiB. Rebuilding the directory regenerates hashes from the full keys.
-Application operands use the same column storage. Above one 16 MiB graph
-block, each expansion leaves less than a block of slack.
-
-In a separate Zen 3 diagnostic with all of Fermat's input resident,
-declaration 624,365 required 5,522,166,528 additional bytes, down from
-6,174,380,728 in a 32 GiB control. Both executions charged 2,435,294,647
-work units. The new 16 GiB check had 70,784,712 bytes to spare. The test
-stopped after this declaration and issued no verdict on the full proof.
-Growing both columns together previously needed 1,216 and 2,432 MiB.
-
-On Zen 3, two PGO + fat LTO checks of SharpMordell at `41cfceb` accepted all
-253,363 declarations with identical accounting and a 2.19 GiB managed
-peak. The decisive change was [cancelling a certified Nat successor
-against an addition](../../src/check/environment/kernel/dag/compare.rs).
-Limiting the cache alone still let the graph exceed 200 million rows.
-
-The same binary still declined Fermat under 16 GiB. Separate diagnostics
-on the same input isolated the remaining pressure.
-Job 739,057 grew the directory to 134,217,728 buckets, then ran out of
-room for another 512 MiB of application operands. A 1,024-partition
-`hashbrown` table and an extendible Swiss table also declined, even with
-requests of just 2,228,240 and 17,424 bytes respectively. Restricting
-cache admission to costly evaluations and growing operands in 16 MiB
-increments still left 88 million rows and 258 million operands at job
-715,052 before an equality cache ran out of space. Each is a single
-observation. Changing the table alone did not make this proof fit.
-
-Before revision 27, one Fermat run lost all 24 worker graphs. Twelve had checkpoints
-covering 260,235 jobs. Only the first lane resumed before the decline.
-It skipped 14,696 of its 20,159 completed jobs and repeated 5,463.
-These checks are separate from the [release table](../../README.md#zen-3-benchmarks).
-
-Forcing eviction on all eight Intel lanes after checking Std and CSLib
-preserved the verdict, assumptions, work and managed peak on both inputs.
-CSLib kept 208,431 of 426,087 jobs across six lanes. Std had no checkpoint
-past the start. Across all 514 Arena exports the checkpoint build used
-903.56 ± 0.07 billion user instructions (two runs), compared with
-903.53 ± 0.14 billion before checkpointing (three runs). These are
-95% Student intervals for repeated runs of each optimized binary.
-
 ### Native graph storage
 
-Across three pairs of full Arena runs on Zen 3, the combined allocator,
-cache and graph changes cut check time from 18.57 ± 0.05 seconds on
-`8276635` to **17.03 ± 0.40 seconds**, a paired reduction of 8.3% ± 2.4
-percentage points. Both binaries matched all 514 reports and exits,
-allowing for the accounting change. The new build checked Navier–Stokes
-in 15.35 ± 0.56 seconds with a peak working set of 13.55 ± 0.15 GiB.
-On Intel, Arena retired **883.67 ± 0.05 billion user instructions**
-against 903.51 ± 0.37 billion on `8276635`. These comparisons use
-automatic parallelism and a 16 GiB managed limit. They are separate
-from the multi-repository release table.
+On Zen 3, `e02428b` checked all 514 Arena exports, all 747,561 declarations
+in Navier–Stokes and all 253,363 in SharpMordell. This is a focused test
+of [cache eviction and graph storage](#accounting), separate from the
+[repository sweep](../../README.md#zen-3-benchmarks).
 
-Switching only the CLI allocator on `8276635` from the Windows system
-heap to static mimalloc reduced Navier–Stokes from 24.80 ± 1.31 to
-15.27 ± 0.11 seconds on Zen 3. Peak working set rose from 12.99 ± 0.01
-to 13.57 ± 0.12 GiB. Disabling purging took 15.17 ± 0.21 seconds and
-14.80 ± 0.05 GiB. Keep the default purge policy and ordinary
-[`Vec<Group>` pages](../../src/check/environment/kernel/dag/directory.rs).
+| Workload | Time at `f53045b` (s) | Time at `e02428b` (s) | Instructions (billions) | Peak RAM (GiB) | Median RAM (GiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Arena | 20.03 ± 0.11 | **16.69 ± 0.30** | 1,044.3 ± 1.3 | 9.08 ± 0.29 | 5.22 ± 0.35 |
+| Navier–Stokes | 17.81 ± 0.54 | **15.08 ± 0.18** | 551.0 ± 0.7 | 12.94 ± 0.05 | 6.25 ± 0.04 |
+| SharpMordell | 8.94 ± 0.12 | **7.70 ± 0.15** | 370.0 ± 0.1 | 10.31 ± 0.04 | 4.92 ± 0.12 |
 
-The isolated row layout prototypes kept mimalloc and worker policy
-fixed. Each Intel run checked all 514 exports. Each
-Windows run accepted all 747,561 Navier–Stokes declarations.
+[Run data](evidence/graph-storage.csv) cover three checks per workload
+and build, with automatic parallelism, static mimalloc, PGO, fat LTO
+and a 16 GiB budget. The final three columns describe `e02428b`.
+Intervals are 95% Student intervals for repeated checks of fixed binaries.
+The CSV gives memory in bytes. Each revision identifies the matching
+production code. Source and binary digests identify the images measured
+before the test and documentation updates.
 
-| Row storage | Intel Arena, billion user instructions | Zen 3 Navier–Stokes, seconds |
-| --- | ---: | ---: |
-| Separate first block and spill blocks | 905.36 ± 0.01 | 15.06 ± 0.06 |
-| Single growing vector | 845.76 ± 0.16 | 23.60 ± 6.69 |
-| Mapped column | 861.71 ± 1.77 | 19.08 ± 0.35 |
-| Uniform 16 MiB blocks | 883.69 ± 0.13 | 15.22 ± 0.13 |
+The intermediate build `f53045b` solved a storage problem at a runtime
+cost. Before the change to operand storage, `148efb0` checked Arena in
+17.03 ± 0.36 seconds (two runs). On Intel Linux, `e02428b` used
+906.21 ± 0.02 billion user instructions for Arena, **2.56% more** than
+the old checkpoint build `4830594` at 883.61 ± 0.08 billion (two runs
+each). All 514 verdicts, exit codes and work charges matched.
 
-Intervals in this section are 95% Student intervals over two Intel or
-three Windows repetitions of each PGO + fat LTO binary unless noted.
-They exclude retraining variation. The growing vector added 192 MiB
-to the Windows managed peak.
-A separate mapped-column trace recorded 103,948 calls to `VirtualFree`
-through resolution, totaling 3.18 seconds across threads. Uniform
-blocks bound growth while keeping one lookup path for every row.
+One full Fermat check at `e02428b` passed declaration 855,210 and
+declined at 873,304. Peak managed capacity reached 17,179,869,180 bytes,
+four bytes short of 16 GiB. The longest interval with one busy CPU and
+no new input lasted 358 seconds. This run is excluded from timings of
+successful checks.
 
-Fresh snapshots used 905.62 ± 0.05 billion instructions with the
-original row layout. Across six Windows pairs they cost 0.24 ± 0.24
-seconds more than reusing handles. Keep the bounded snapshot list.
+### Follow-up on table growth
 
-Under 16 GiB, Fermat still declined with independent index growth.
-In single diagnostics with the same table layout, time handling reader
-shortages fell from 6.85 seconds to 11 milliseconds with cooperative
-reclamation. The earlier ownership model finally refused a 128-byte
-directory allocation. The new one refused 32 KiB. Both exhausted
-capacity after decoding the input.
+The [source index](../../src/check/environment/kernel/table.rs) now
+grows independently of its entries. It can replace hints once the graph
+outgrows the cache allowance. Keys still require an exact match.
+[Private columns](../../src/syntax/column.rs) start as ordinary vectors.
+On Linux and 64-bit Windows they move to stable storage when they grow
+past 64 KiB. Published syntax always has a stable address.
+
+A separate Zen 3 diagnostic isolated Fermat declaration 855,210. The
+graph needed 9,813,611,000 managed bytes at `f53045b`. With sparse
+annotations, bounded binding growth and a smaller index it needed
+8,625,220,036. Storing a reduction directly in the [value row](../../src/check/environment/kernel/dag/heap.rs)
+brought that to **8,457,447,916** at `aa164b3`. The last two runs created
+the same 147,200,438 rows. Only 45,709,065 needed a separate annotation
+in the final layout. These single measurements exclude input storage.
+
+[Earlier storage experiments](https://github.com/SaveTheRbtz/kefir/blob/f53045b/scripts/bench/README.md#follow-up-on-table-growth)
+cover the original allocation refusals, forced evictions, checkpoints,
+allocator choices and alternative row layouts.
 
 ### Reproducing the measurements
 
