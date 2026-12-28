@@ -11,25 +11,41 @@ struct View {
     env: Environment<'static>,
     source: Decoder,
 }
-struct Slot {
-    idle: Option<Box<Worker>>,
+#[derive(Default)]
+struct Mailbox {
+    active: bool,
     latest: Option<Box<View>>,
 }
+
+struct Slot {
+    inbox: Mutex<Mailbox>,
+    owner: Mutex<Option<Box<Worker>>>,
+}
+
+impl crate::resource::Reclaim for Slot {
+    fn reclaim(&self) -> Result<(), ResourceError> {
+        let worker = self
+            .owner
+            .lock()
+            .map_err(|_| ResourceError::Invariant)?
+            .take();
+        if let Some(w) = worker {
+            w.discard()?;
+        }
+        Ok(())
+    }
+}
+
 #[derive(Default)]
 struct Lane {
     load: u64,
     assigned: Column<'static, u32>,
-    slot: Option<Arc<Mutex<Slot>>>,
+    slot: Option<Arc<Slot>>,
 }
 
-// Publication and the transition to idle use the same short critical section.
-// No lock spans a judgment. If a task unwinds or stops, the missing owner
-// makes finish fail closed. Rayon propagates a panic after draining the scope.
-fn run(
-    slot: Arc<Mutex<Slot>>,
-    mut worker: Box<Worker>,
-    #[cfg(test)] pause: Option<std::sync::mpsc::Receiver<()>>,
-) -> Option<()> {
+// Publication never waits on an active graph. The only other caller
+// taking the ownership lock is a reader that ran out of physical memory.
+fn run(slot: Arc<Slot>, #[cfg(test)] pause: Option<std::sync::mpsc::Receiver<()>>) -> Option<()> {
     #[cfg(feature = "cache-stats")]
     let _flush = crate::cache_stats::Worker;
     #[cfg(test)]
@@ -38,21 +54,28 @@ fn run(
             .recv_timeout(std::time::Duration::from_secs(10))
             .unwrap();
     }
+    let mut owner = slot.owner.lock().ok()?;
     loop {
-        let mut state = slot.lock().ok()?;
-        let Some(view) = state.latest.take() else {
-            state.idle = Some(worker);
+        let mut inbox = slot.inbox.lock().ok()?;
+        let Some(view) = inbox.latest.take() else {
+            inbox.active = false;
             return Some(());
         };
-        drop(state);
+        drop(inbox);
+        let Some(worker) = owner.as_mut() else {
+            continue;
+        };
         let indices = view.assigned.as_slice().get(worker.next..)?;
         view.jobs.worker(
             indices.iter().map(|&i| i as usize),
             &view.env,
             &view.source,
-            &mut worker,
+            worker,
         )?;
         worker.next = view.assigned.len();
+        if worker.b.displaced() {
+            owner.take()?.discard().ok()?;
+        }
     }
 }
 
@@ -70,7 +93,9 @@ impl Pipeline {
 
     // Each active lane has at most a current and a pending view.
     const SLOT_BYTES: u64 =
-        (size_of::<Mutex<Slot>>() + 16 + size_of::<Worker>() + 2 * size_of::<View>()) as u64;
+        (size_of::<Slot>() + 16 + size_of::<Worker>() + 2 * size_of::<View>()) as u64;
+
+    const LANE_BYTES: usize = size_of::<Lane>() + size_of::<Arc<dyn crate::resource::Reclaim>>();
 
     pub(in crate::check::environment) fn offer(
         &mut self,
@@ -92,7 +117,7 @@ impl Pipeline {
             let n = crate::run::parallelism::available();
             // The producer can hold one new view while replacing a pending one.
             let bytes = n
-                .checked_mul(size_of::<Lane>())?
+                .checked_mul(Self::LANE_BYTES)?
                 .checked_add(size_of::<View>())? as u64;
             b.reserve(bytes).ok()?;
             if self.lanes.try_reserve_exact(n).is_err() {
@@ -100,7 +125,7 @@ impl Pipeline {
                 return None;
             }
             self.lanes.resize_with(n, Lane::default);
-            b.share().ok()?;
+            b.share(n).ok()?;
         }
         let job = jobs.jobs.last()?;
         let name = job.name;
@@ -167,18 +192,13 @@ impl Pipeline {
                 lane.assigned.truncate(old);
                 return None;
             }
-            let worker = Worker {
-                lanes,
-                b: b.child(),
-                next: old,
-                failure: None,
-                lane: Default::default(),
-                retention: Default::default(),
-            };
-            lane.slot = Some(Arc::new(Mutex::new(Slot {
-                idle: Some(Box::new(worker)),
-                latest: None,
-            })));
+            let slot = Arc::new(Slot {
+                inbox: Mutex::default(),
+                owner: Mutex::default(),
+            });
+            let budget = b.watch(slot.clone()).ok()?;
+            *slot.owner.lock().ok()? = Some(Box::new(Worker::new(lanes, budget)));
+            lane.slot = Some(slot);
         }
         let Some(assigned) = lane.assigned.freeze(b) else {
             lane.assigned.truncate(old);
@@ -192,19 +212,21 @@ impl Pipeline {
             source,
         });
         let (idle, retired) = {
-            let mut state = slot.lock().ok()?;
-            (state.idle.take(), state.latest.replace(view))
+            let mut state = slot.inbox.lock().ok()?;
+            (
+                !std::mem::replace(&mut state.active, true),
+                state.latest.replace(view),
+            )
         };
         // Releasing a snapshot can drop many column handles and free its box.
         drop(retired);
-        if let Some(worker) = idle {
+        if idle {
             let slot = Arc::clone(slot);
             #[cfg(test)]
             let pause = crate::run::PAUSE_FIRST.take();
             let task = move || {
                 run(
                     slot,
-                    worker,
                     #[cfg(test)]
                     pause,
                 )
@@ -221,36 +243,66 @@ impl Pipeline {
         Some(())
     }
 
-    // All graph work, including private judgments, has already finished.
     pub(in crate::check::environment) fn finish(
         self,
         jobs: Pending,
+        env: &Environment,
+        decoder: &Decoder,
         b: &mut Budget,
     ) -> Option<Option<Problem>> {
+        b.unwatch();
         let mut failure: Option<Problem> = None;
         let mut bytes = if self.lanes.is_empty() {
             0
         } else {
             size_of::<View>() as u64
         };
-        for lane in self.lanes {
-            bytes += size_of::<Lane>() as u64 + lane.assigned.allocation();
-            let Some(slot) = lane.slot else {
-                continue;
-            };
-            bytes += Self::SLOT_BYTES;
-            let slot = Arc::try_unwrap(slot).ok()?.into_inner().ok()?;
-            let mut w = slot.idle?;
-            if w.next != lane.assigned.len() || slot.latest.is_some() {
-                return None;
-            }
+        let lanes = self.lanes.len();
+        let pinned = b.snapshot().live_capacity_bytes;
+        let mut finish = |mut w: Worker, b: &mut Budget| {
             w.retire_graph()?;
             if let Some(problem) = w.failure
                 && failure.is_none_or(|x| problem.index < x.index)
             {
                 failure = Some(problem);
             }
-            b.merge(w.b)?;
+            b.merge(w.b, pinned)
+        };
+        let mut pending = self.lanes;
+        for lane in &mut pending {
+            bytes += Self::LANE_BYTES as u64 + lane.assigned.allocation();
+            let Some(slot) = lane.slot.take() else {
+                continue;
+            };
+            bytes += Self::SLOT_BYTES;
+            let slot = Arc::try_unwrap(slot).ok()?;
+            let inbox = slot.inbox.into_inner().ok()?;
+            if inbox.active || inbox.latest.is_some() {
+                return None;
+            }
+            if let Some(w) = slot.owner.into_inner().ok()? {
+                if w.next != lane.assigned.len() {
+                    return None;
+                }
+                cache_event!(Displaced, lookup(true));
+                finish(*w, b)?;
+                lane.assigned = Default::default();
+            }
+        }
+        // A forced eviction loses graph-local identities. Reconstruct only
+        // affected sequences, with all the available storage, at most once.
+        for lane in pending {
+            if !lane.assigned.is_empty() && b.conflict().is_none() {
+                cache_event!(Displaced, lookup(false));
+                let mut w = Worker::new(lanes, b.child());
+                jobs.worker(
+                    lane.assigned.as_slice().iter().map(|&i| i as usize),
+                    env,
+                    decoder,
+                    &mut w,
+                )?;
+                finish(w, b)?;
+            }
         }
         b.release(bytes).ok()?;
         b.close()?;

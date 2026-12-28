@@ -31,6 +31,7 @@ except ImportError:
 # All standard profiles have a 16 GiB cap. Revision 21 also raises the context
 # and expression depth limits from 65,536 to 98,304. Revision 22 accounts for graph-only
 # checking. Revision 23 lends credit to active lanes. Revision 24 shares capacity.
+# Revision 25 enforces the byte limit only against live reservations.
 STANDARD_PROFILES = {
     17: "sha256:071e4734f38fcfc62fa4b35684892a3b7f0289453ea88a149c481f8409a05ecc",
     18: "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
@@ -38,8 +39,9 @@ STANDARD_PROFILES = {
     22: "sha256:7cfb9c990a726f1b7e2f7676a6d6a680880ced1ffd80baf715ae44e3de2bb685",
     23: "sha256:4d263abe74be43f45a589aaa95f4ff49a6c26fbe84a322d6dbe0ba5c6532bebd",
     24: "sha256:e049bf2fe82b69879694e8f85465986f929ad766d65a541fb123a09a2bdd967c",
+    25: "sha256:e2ad0e60756a6e32bd6eba5821fc44869d7e7b2f2cc6e3331bc96bd88da09003",
 }
-LOCAL_PROFILES_514 = tuple(STANDARD_PROFILES[n] for n in (21, 22, 23, 24))
+LOCAL_PROFILES_514 = tuple(STANDARD_PROFILES[n] for n in (21, 22, 23, 24, 25))
 
 # Published native Kefir hashes its execution policy into profile 21.
 # Pin that oracle separately from this branch's numeric profile.
@@ -632,7 +634,7 @@ def main():
                         help="include per-export cache counts and suite totals from a cache-stats build")
     parser.add_argument("--allow-accounting-changes", action="store_true",
                         help="record work and capacity changes and allow pinned profile transitions "
-                             "(17 to 18 or 21–24, or published 21 to local 21–24 for --arena-514)")
+                             "(17 to 18 or 21–25, or published 21 to local 21–25 for --arena-514)")
     parser.add_argument("--output", type=Path, help="write the summary and per-case counts as JSON")
     args = parser.parse_args()
     if args.interval_ms is not None:

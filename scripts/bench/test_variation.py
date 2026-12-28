@@ -393,10 +393,10 @@ class VariationTests(unittest.TestCase):
             actual = dict(report, resource_profile=profile, location={"declaration": declaration})
             return arena.compare_report("one", actual, ref, published=True, allow_accounting_changes=True)
 
-        for revision in (21, 22, 23, 24):
+        for revision in (21, 22, 23, 24, 25):
             self.assertEqual(compare(arena.STANDARD_PROFILES[revision]), {})
         with self.assertRaisesRegex(ValueError, "report differs"):
-            compare(arena.STANDARD_PROFILES[24], 4)
+            compare(arena.STANDARD_PROFILES[25], 4)
         with self.assertRaisesRegex(ValueError, "report differs"):
             compare(arena.STANDARD_PROFILES[18])
 

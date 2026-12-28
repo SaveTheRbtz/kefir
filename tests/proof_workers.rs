@@ -277,6 +277,13 @@ fn cache_statistics_follow_joined_workers_and_preserve_the_verdict() {
         let report: Value = serde_json::from_slice(&observed.stderr).unwrap();
         assert_eq!(report["cache_stats_version"], 1);
         let rows = report["caches"].as_object().unwrap();
+        assert!(rows["managed_storage"]["peak_bytes"].as_u64().unwrap() > 0);
+        assert!(rows["worker_graphs"]["hits"].as_u64().unwrap() > 0);
+        assert_eq!(rows["worker_graphs"]["misses"], 0);
+        for key in ["managed_storage", "work_charges"] {
+            assert!(rows[key]["hits"].as_u64().unwrap() > 0);
+            assert!(rows[key]["misses"].as_u64().unwrap() > 0);
+        }
         for required in [
             "committed_producers",
             "computed_naturals",

@@ -124,11 +124,10 @@ checker. By default it uses the CPUs available to the process. Concurrent
 file checks in one process share a worker pool. `--proof-threads=N` limits
 execution, including `1` for a single thread.
 
-Each check has one managed budget. The reader and workers draw from it
-as needed. To keep results independent of thread timing, Kefir counts
-the peaks of potentially concurrent workers together. If the total exceeds
-the limit, `resource.concurrent` reports the prefix before parallel checking
-and leaves the failing declaration unspecified.
+Each check shares one memory budget. Released space is immediately reusable.
+If graphs compete for the last bytes, Kefir can drop a private graph and
+rebuild its proof sequence once from the input already in memory.
+[How memory limits and work charges are calculated](scripts/bench/README.md#accounting)
 
 `Run::check_file` starts regular files at byte zero.
 `Run::check_file_single_pass` and `Run::check_file_parallel` start at the

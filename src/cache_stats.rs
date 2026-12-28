@@ -6,6 +6,7 @@ use std::sync::Mutex;
 #[derive(Clone, Copy)]
 enum Measures {
     Probes,
+    Capacity,
     Entries,
     Bytes,
     Limited,
@@ -18,6 +19,9 @@ macro_rules! caches {
     };
 }
 caches! {
+    Displaced => "worker_graphs", Probes;
+    ManagedStorage => "managed_storage", Capacity;
+    WorkCharges => "work_charges", Probes;
     DenseBinderRuns => "resident_binders", Probes;
     DenseAppRuns => "resident_app_continuations", Probes;
     SourceProofs => "original_proof_frontiers", Probes;
@@ -150,6 +154,10 @@ impl Cache {
     }
 
     #[inline(always)]
+    pub(crate) fn peak(self, bytes: u64) {
+        self.change(|c| c.peak_bytes = c.peak_bytes.max(bytes));
+    }
+    #[inline(always)]
     pub(crate) fn admit(self, entries: usize, slots: usize, bytes: u64) {
         self.change(|c| {
             c.admissions = c.admissions.wrapping_add(1);
@@ -187,7 +195,8 @@ impl Drop for Worker {
 }
 
 /// Write one JSON line with process-wide counts from joined checker threads
-/// and the caller. Each peak describes the largest individual cache instance.
+/// and the caller. Cache peaks describe individual caches. Managed storage
+/// records the largest simultaneous reservation total within a single run.
 pub fn write(mut out: impl Write) -> std::io::Result<()> {
     flush();
     let snapshot = *TOTAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -199,6 +208,9 @@ pub fn write(mut out: impl Write) -> std::io::Result<()> {
             fields.remove("capacity_rejections");
         }
         match measures {
+            Measures::Capacity => {
+                fields.retain(|key, _| matches!(key.as_str(), "hits" | "misses" | "peak_bytes"))
+            }
             Measures::Probes => fields.retain(|key, _| key == "hits" || key == "misses"),
             Measures::Entries => {
                 fields.remove("peak_bytes");

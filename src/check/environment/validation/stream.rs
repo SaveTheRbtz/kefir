@@ -317,7 +317,7 @@ pub(crate) fn check_with_axiom_policy<R: Read>(
     // declaration. Work and storage include the attempted speculation.
     if let Some(jobs) = pending {
         let all_published = pipeline.complete(&jobs);
-        let resolved = pipeline.finish(jobs, budget);
+        let resolved = pipeline.finish(jobs, &state.environment, decoder, budget);
         match resolved {
             Some(None) if all_published || result.is_err() || rejection.is_some() => {}
             Some(Some(problem))
@@ -503,6 +503,31 @@ fn shared_exhaustion_has_no_racing_declaration_location() {
         check_with_axiom_policy(&mut reader, &mut decoder, &mut b, policy, Some(1)).unwrap();
     let cost = b.snapshot();
     assert_eq!(completed.checked(), 2);
+    // Leave exactly the logical cost, so reader scratch and worker
+    // graphs can compete even when the proof fits in isolation.
+    for threads in [1, 2, 4] {
+        let mut tight = Budget::new();
+        let memory = tight.remaining_storage();
+        let work = tight.remaining_work();
+        tight
+            .reserve(memory - cost.peak_live_capacity_bytes)
+            .unwrap();
+        tight.charge_work(work - cost.work_charged).unwrap();
+        let mut decoder = Decoder::new(&mut tight).unwrap();
+        let run = check_with_axiom_policy(
+            &mut &input[..],
+            &mut decoder,
+            &mut tight,
+            policy,
+            Some(threads),
+        )
+        .unwrap();
+        assert_eq!(run.checked(), 2);
+        assert!(run.rejection().is_none());
+        assert_eq!(tight.snapshot().peak_live_capacity_bytes, memory);
+        assert_eq!(tight.snapshot().work_charged, work);
+        assert_eq!(tight.conflict(), None);
+    }
     for (bytes, work) in [
         (cost.peak_live_capacity_bytes - 1, 0),
         (0, cost.work_charged - 1),

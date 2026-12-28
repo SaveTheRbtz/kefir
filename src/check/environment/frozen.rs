@@ -426,7 +426,9 @@ impl Pending {
         b: &mut Budget,
     ) -> Option<Option<Problem>> {
         self.advance();
-        if failure.map_or(published, |p| p.index) != self.verified {
+        // A definitive aggregate shortage can leave any number of gaps.
+        // Such a run cannot reach acceptance or a declaration verdict.
+        if b.conflict().is_none() && failure.map_or(published, |p| p.index) != self.verified {
             return None;
         }
         let allocation = self.statements.capacity() as u64 * bytes::<u32>() as u64
@@ -451,7 +453,7 @@ impl Pending {
         let mut last_authority = None;
         worker.lane.set_stack_base(&anchor);
         for index in indices {
-            if worker.failure.is_some() {
+            if worker.failure.is_some() || worker.b.displaced() {
                 break;
             }
             let job = &self.jobs[index];
@@ -512,7 +514,9 @@ impl Pending {
             };
             let error = match result {
                 Ok(None) => {
-                    job.result.verify()?;
+                    if worker.b.tentative() || !job.result.verified() {
+                        job.result.verify()?;
+                    }
                     continue;
                 }
                 Ok(Some(reason)) => super::validation::Admission::negative(reason, decoder).err(),
@@ -599,6 +603,28 @@ struct Worker {
 }
 
 impl Worker {
+    fn new(lanes: usize, b: Budget) -> Self {
+        Self {
+            lanes,
+            b,
+            next: 0,
+            failure: None,
+            lane: Default::default(),
+            retention: Default::default(),
+        }
+    }
+    fn discard(self) -> Result<(), ResourceError> {
+        if self
+            .failure
+            .and_then(|p| p.error)
+            .is_some_and(|e| e.outcome == crate::resource::failure::FailureOutcome::InternalError)
+        {
+            return Err(ResourceError::Invariant);
+        }
+        drop(self.retention);
+        self.b.discard()
+    }
+
     fn retire_graph(&mut self) -> Option<()> {
         // Dropping a retained graph charges its final literals. A failed
         // debit is already recorded against the entire shared run.

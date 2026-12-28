@@ -192,8 +192,10 @@ pass `--arena-514 --results PATH`. The runner checks all reference hashes
 and reports before selecting cases, even when you pass `--case`.
 Use `--events ''` for a separate wall-time run without perf.
 
+### Accounting
+
 The accounting switch compares published revision 21 with local revision
-21–24. For the earlier revision 17 oracle it permits local 18 and 21–24.
+21–25. For the earlier revision 17 oracle it permits local 18 and 21–25.
 All use the 16 GiB standard limit. Revision 18 charges expression growth
 by chunk. Revision 21 raises expression and context depth to 98,304 and
 refines the cost of wide arithmetic. Revision 22 charges a single graph
@@ -206,10 +208,26 @@ Revision 24 removes these loans. The reader and proof workers reserve
 space from one live counter and return it on release. Each owner charges
 work locally before the operation. It posts updates after 4,096 units
 or a larger single charge, leaving at most 4,095 units per owner unposted
-between updates. Joins check the exact sum, including every partial block. The managed peak includes the sum of the individual
-peaks of potentially concurrent owners, even on a single execution thread.
-For nested forks, only the peaks inside the fork overlap its child. If
-the live or logical total cannot fit, `resource.concurrent` reports the
+between updates. Joins check the exact sum, including every partial block.
+Revision 24 also checks the sum of independent peak capacities at joins.
+
+Revision 25 separates the reproducible limit from the running allocation
+counter. The reported `peak_live_capacity_bytes` is the capacity needed
+to run the reader, keep its completed input and check one worker sequence
+at a time. Take the larger of the reader peak and the retained input plus
+the largest private graph peak. For nested premises, the parent keeps the
+storage it holds at the fork while the child runs.
+
+The physical counter admits only reservations that fit alongside current
+live allocations. On contention the reader has priority. A displaced owner
+drops its graph. Once other graphs retire, the same checker rebuilds just
+the affected sequences using the original immutable input and job slots.
+Rebuilding from the start of that sequence reproduces its cache history.
+An owner can be displaced only once. Its provisional work is replaced by
+the exact charge for the completed sequence. Physical work may be higher.
+Use [the profiling counters](#cache-efficiency) to measure overlap and rebuilds.
+
+If the logical peak or total work exceeds the budget, `resource.concurrent` reports the
 reader counters at the first publication and counts only declarations
 verified before it. This excludes speculative charges from that report.
 There is no unique failing declaration to attribute the shortage to.
@@ -402,10 +420,20 @@ cargo build --release --features short-graph-hash,cache-stats
 IN=export.ndjson target/release/kefir --single-pass --cache-stats 2> cache.json
 ```
 
+Use `managed_storage.peak_bytes` for the actual high-water mark of live
+managed reservations, including brief overlaps. The profiler reads the
+balance returned by the reservation itself. This measurement varies with
+scheduling and excludes unmanaged memory. In `managed_storage` and
+`work_charges`, hits count successful local operations and misses count
+successful updates to the shared counter. Storage counts nonzero reservations
+only. Work includes partial blocks posted during joins. In `worker_graphs`,
+hits count workers that finished without eviction and misses count sequences
+reconstructed after memory contention.
+
 Use `independent_attempt` to count declaration attempts. A hit means
 the graph completed the verification. A miss can be a contradiction or
 an incomplete attempt. One declaration can require another attempt with a
-fresh graph, a quotient signature or a different resource allowance.
+fresh graph or a quotient signature.
 `independent_steps` and `independent_ns` split work between successful
 and unsuccessful attempts. These counters exclude private formation
 queries. Use a separate build without `cache-stats` for timing.
