@@ -1,4 +1,4 @@
-"""Recreate the finite-domain controls in PERFORMANCE-STUDIES.md from pinned Arena inputs."""
+"""Generate finite-domain controls from pinned Arena inputs."""
 
 import argparse
 from hashlib import sha256

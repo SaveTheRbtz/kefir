@@ -1,4 +1,4 @@
-"""Build the ordinary head-reduction controls in PERFORMANCE-STUDIES.md."""
+"""Generate equalities that take different reduction paths."""
 
 import argparse
 from hashlib import sha256

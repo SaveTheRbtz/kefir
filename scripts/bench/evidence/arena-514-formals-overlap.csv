@@ -1,2 +1,0 @@
-trial,revision,binary_sha256,run_id,matched,seconds,child_cpu_s,host_busy_cpu_s,verification_s
-2,2535a1b03dcf224cd3957dbbcff58096dae53cce,36e3e0e02dce490e774101eb105344614ce72c87e61e2eab882b30806eb1c128,5a84afb76bf74e6d99a35de81ed98eb3,514,62.756552,412.021698,479.42,18.414624

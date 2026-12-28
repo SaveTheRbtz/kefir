@@ -1,5 +1,0 @@
-name,arm,binary_sha256,earlier_retries,name_id,type_slot,graph_steps,ordinary_steps,restored,formation,completed,serial
-perf/magma-string-pair-n9,A,718a84f9c7c9fd4c3729b96b87d3a87f9c0708b45c2b23f832ecbb7f613357ce,61,13649,145363,16385,8647644,0,0,1,1
-perf/magma-string-pair-n9,B,f7d2c943e433f2dfc4cb74d33e397db1906ea7dbe6748f4031cb9add9568ecec,59,13649,145363,16385,8647644,0,0,1,1
-perf/loop-unfolded-once-bad,A,718a84f9c7c9fd4c3729b96b87d3a87f9c0708b45c2b23f832ecbb7f613357ce,18,8546,73906,1384,626154,0,0,0,1
-perf/loop-unfolded-once-bad,B,f7d2c943e433f2dfc4cb74d33e397db1906ea7dbe6748f4031cb9add9568ecec,18,8546,73906,1384,626154,0,0,0,1

@@ -105,8 +105,9 @@ answers mean, and how it computes.
   fits the session cache limit and leaves room for another graph of that size.
 - **Proofs start while input arrives.** Each proof sees only the declarations
   available at its original position. Workers share the immutable input
-  rows and keep their own temporary values. Acceptance waits for the end
-  of input and every proof.
+  rows and keep their own temporary values. A worker can split independent
+  [application checks](src/check/environment/kernel/dag/typing.rs) within
+  a proof. Acceptance waits for the end of input and every proof.
 
 ## Build and run
 
@@ -129,17 +130,10 @@ If graphs compete for the last bytes, Kefir can drop a private graph and
 rebuild its proof sequence once from the input already in memory.
 [How memory limits and work charges are calculated](scripts/bench/README.md#accounting)
 
-`Run::check_file` starts regular files at byte zero.
-`Run::check` and `Run::check_file_parallel` start at the current position. Pipes always start at the current position. Detailed
-declaration reports and targets without stable mappings check declarations
-in order. They use the same streaming decoder and source identifiers.
-
-The [value graph](scripts/bench/PERFORMANCE-SHARING.md#what-can-a-second-worker-verify)
-can divide an application into independent checks. Each reader decodes
-records in order and shares an immutable snapshot with workers before
-reading more input. Workers can check proofs while the reader continues.
-Every required check must succeed, including those that finish after
-their consumers.
+For library callers, `Run::check_file` rewinds regular files. `Run::check`
+and `Run::check_file_parallel` read from the current position. Pipes always
+start at the current position. Detailed declaration reports and platforms
+without stable mappings use the same decoder and check in source order.
 
 For a build tuned to the machine it runs on, use
 `RUSTFLAGS="-C target-cpu=native" cargo build --release --locked`.
