@@ -767,14 +767,12 @@ impl Dag<'_, '_, '_, '_> {
         if !rec.k {
             match self.node(h) {
                 Node::Var(..) | Node::Const(..) => {}
-                // A preceding eta step may have supplied this field. Like
-                // struct_ctor, use only its already established type. Never
-                // climb a chain of untyped projections. The new family and
-                // its field permissions are checked independently below.
+                // A typed substitution can expose a projected major, possibly
+                // applied, before its type is memoized. known derives the
+                // whole application under the usual depth and work limits.
+                // The result family must independently permit eta below.
                 Node::Proj(..)
-                    if major == h
-                        && rec.eta
-                        && self.info(major).known() != NONE
+                    if rec.eta
                         && matches!(
                             self.k.levels.profile(),
                             crate::check::rules::RuleProfile::LeanExport320
@@ -1545,6 +1543,37 @@ fn eta_reduction_of_a_proof_uses_the_checked_minor() {
             crate::Run::new(false).check(&mut std::io::Cursor::new(&input), &mut Vec::new());
         assert_eq!(outcome == crate::Outcome::Accept, expected);
         assert_eq!(graph_checks_theorem(&input), expected);
+    }
+
+    // A derived major can be a cold projection or a projected function
+    // applied to an argument. Change Box's field from Wrap to A → Wrap
+    // in the constructor, minor and computation rule together.
+    for applied in [false, true] {
+        let field = if applied { 4 } else { 2 };
+        let input = prefix.replace("RESULT", "1")
+            + &NESTED.replacen(
+                r#""name":0,"type":2}"#,
+                &format!(r#""name":0,"type":{field}}}"#),
+                3,
+            );
+        with_projection_fixture(&input, [1, 2, 25, 26], |d, [a, wrap, rec, bx]| {
+            let Node::Const(ci, _) = d.node(bx) else {
+                panic!()
+            };
+            let x = d.fresh(bx).unwrap();
+            let projection = d.mk(Node::Proj(ci, 0, x)).unwrap();
+            let major = if applied {
+                let arg = d.fresh(a).unwrap();
+                d.apps(projection, &[arg]).unwrap()
+            } else {
+                projection
+            };
+            let call = d.apps(rec, &[major]).unwrap();
+            assert_eq!(d.info(major).known(), NONE);
+            assert_eq!(d.whnf(call).unwrap(), a);
+            assert_eq!(d.info(major).ty(), NONE);
+            assert_eq!(d.infer(major).unwrap(), wrap);
+        });
     }
 }
 
