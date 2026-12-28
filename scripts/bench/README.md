@@ -59,6 +59,33 @@ competition permits either verdict.
 
 ### Intel Linux
 
+On an i5-10210U, both revisions matched all **514/514** results.
+[Four direct runs per build](evidence/frontiers-direct.csv) used
+each order twice. [Two separate counter runs per build](evidence/frontiers.csv)
+measured instructions and sampled memory. Each build used native O3,
+synthetic PGO, fat LTO, mimalloc and automatic workers.
+
+| Build | Direct elapsed (s) | Direct CPU (s) | User instructions (billions) | Peak RSS (GiB) | Median RSS (GiB) |
+|---|---:|---:|---:|---:|---:|
+| [Before streaming](https://github.com/SaveTheRbtz/kefir/commit/627d6bf) | 61.96 ± 8.58 | 421.09 ± 30.03 | 722.44 ± 0.00 | 4.64 ± 6.17 | 3.18 ± 0.41 |
+| [Streaming](https://github.com/SaveTheRbtz/kefir/commit/035ce75) | **67.06 ± 3.06** | 505.37 ± 4.72 | 875.72 ± 7.57 | 7.31 ± 2.89 | 3.90 ± 0.11 |
+
+The direct checks used 6.82 ± 0.49 and 7.54 ± 0.30 of eight logical CPUs on
+average. Other work used 0.60 ± 0.53 and 0.32 ± 0.29 respectively. The change
+in elapsed time was 8.90 ± 16.59% across pairs. CPU time changed by
+20.21 ± 9.24%. See the [streaming study](PERFORMANCE-SHARING.md#does-faster-publication-mean-less-work)
+for the coverage tradeoff and placement tests.
+
+Intervals are two-sided 95% Student intervals across repeated runs of
+fixed binaries on a shared host. Peak and median RSS summarize the
+simultaneous total across checker processes, sampled every 100 ms.
+Only two samples of each peak make the interval particularly wide.
+Direct runs timed fresh processes through the final report and exit.
+Input hash verification ran before each timer.
+
+<details>
+<summary>Earlier measurements and controls</summary>
+
 On an i5-10210U with eight logical CPUs, [`2535a1b`](https://github.com/SaveTheRbtz/kefir/commit/2535a1b03dcf224cd3957dbbcff58096dae53cce)
 matched **514/514** published results on every run under the accounting
 policy below. Both series used the same native O3 binary with synthetic
@@ -110,6 +137,8 @@ Previous direct runs include [`812b181`](evidence/arena-514-traversal-direct.csv
 and [`2d914db`](evidence/arena-514-universes-direct.csv).
 Earlier `5d6894e` measurements include [direct runs](evidence/arena-514-intel-direct.csv),
 [sampled runs](evidence/arena-514-intel-runs.csv) and [per-export results](evidence/arena-514-intel-exports.csv).
+
+</details>
 
 ### Zen 3 Windows
 

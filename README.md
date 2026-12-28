@@ -29,10 +29,11 @@ Time and instructions sum completed checks. ± gives the 95% confidence interval
 [Revisions, coverage and counters](scripts/bench/README.md#zen-3-comparison)
 <!-- zen3:end -->
 
-On [Intel Linux](scripts/bench/README.md#current-arena-suite), `2535a1b`
-matched all 514 results from the [December 27 Arena](https://github.com/leanprover/lean-kernel-arena/actions/runs/52179805855)
-in **56.56 ± 1.46 s** over four fresh runs. Four separate runs averaged
-**722.2292 ± 0.0004 billion user instructions**.
+On [Intel Linux](scripts/bench/README.md#intel-linux), `035ce75` matched all 514
+[Arena results](https://github.com/leanprover/lean-kernel-arena/actions/runs/52196526819).
+Four fresh checks of the suite took **67.06 ± 3.06 s** on eight logical CPUs.
+Two separate runs measured **875.72 ± 7.57 billion user instructions**
+(95% intervals).
 The [public leaderboard](https://arena.lean-lang.org/) measures upstream
 Kefir on Arena’s own runners.
 
@@ -144,9 +145,9 @@ in order. On Linux, `--single-pass` also skips the optional pre-scan for
 large regular files with detailed reports.
 
 The [value graph](scripts/bench/PERFORMANCE-SHARING.md#what-can-a-second-worker-verify)
-can split independent arguments while checking a proof. Both arguments
-must pass. A large unresolved proof can also use a [dedicated team](scripts/bench/PERFORMANCE-PARALLEL.md#can-one-scheduler-handle-both-arguments-and-binders)
-after other workers finish.
+can divide an application into independent checks. Workers use the same
+pool for decoding, proof checking and retries. Every required check must
+succeed, including those that finish after their consumers.
 
 For a build tuned to the machine it runs on, use
 `RUSTFLAGS="-C target-cpu=native" cargo build --release --locked`.

@@ -437,7 +437,13 @@ index stays with the writer. A later declaration can fill an atomic name slot,
 but a reader still checks its original frontier before using the entry.
 
 A lane owns a deterministic sequence of jobs, a private evaluator and a
-resource allowance. The declaration's immediate namespace selects the lane.
+resource allowance. The immediate namespace selects a preferred lane.
+Count one unit per new source expression and one per obligation. When the
+preferred lane would exceed the mean by more than the largest obligation
+seen, use the least loaded lane. Even if all names share one prefix, that
+lane's previous load is at most the old mean, and adding the next job
+preserves the bound. This estimates input volume. A short reduction can
+cost more than a long proof.
 A free pool thread can steal a runnable lane together with its cache and
 allowance. A busy lane retains only its current view and the newest pending
 view, which spans all unseen indices. Workers write results in the original
@@ -446,22 +452,25 @@ nor a missing worker can justify acceptance.
 
 Workers can [retry a declaration](../../src/check/environment/frozen.rs)
 against its original prefix with a private writable suffix while other lanes
-continue. Tasks needing more resources or a large split may wait for lane
-budgets to return. Final resolution follows input order. Earlier failures
-restore the diagnostic position. Work already spent remains charged. The
-checker never rewinds the export for a diagnostic.
+continue. Small misses retry locally. One reserved share handles stalled
+and expensive strategy misses in order. A worker borrows this share only
+when it is free. There is no dedicated recovery thread. If an attempt still
+needs more resources, the final pass can use the returned allowances. It
+walks the jobs in order, so an earlier error takes precedence over a later
+decoder error. All attempts count toward the budget.
 
 Concurrent regular file checks in one process share the same pool for
-reading, [decoding applications and binders](../../src/decode/primitive_decode/typed/parallel.rs)
-and checking proofs. Two disjoint portions of resident input can prepare
-rows and their metadata. The reader validates proposals in order, including
-crossing references, and handles other records directly. A pipe can block
-on a separate reader stack. An exceptionally large proof can use a separate
-scoped team for its internal dependencies. The Arena harness still launches
-one process per export.
+reading, [decoding records](../../src/decode/primitive_decode/typed/parallel.rs)
+and verifying proofs. The decoder divides resident input at complete lines
+and prepares applications, binders and monomorphic constants in disjoint
+ranges of one fixed scratch array. Workers can compute application metadata
+from the published prefix or a preceding local result. The reader resolves
+remaining references, checks resource limits and commits in order. It still
+decodes irregular records itself. A pipe can block on a separate reader
+stack. The Arena harness launches a process per export.
 
-An [open-stream test](../../src/run.rs) holds the first proof until proof
-128 finishes and observes verification progress twice before EOF. The
+An [open-stream test](../../src/run.rs) holds the first proof until a proof
+beyond the first 127 finishes and observes verification progress twice before EOF. The
 [pipe tests](../../tests/proof_workers.rs) cover competing failures and
 check the reported position and charges with different thread limits.
 An earlier [short-read test](https://github.com/SaveTheRbtz/kefir/commit/37a5a43)
@@ -501,6 +510,49 @@ peak simultaneous sum sampled every 100 ms.
 | Resume interrupted judgments | 2 | 74.79 ± 24.40 | 847.3386 ± 0.4215 | 7.05 ± 1.10 | 7.75 ± 1.32 |
 | Check independent arguments in the pool | 2 | 70.95 ± 24.66 | 848.1681 ± 4.5183 | 7.30 ± 1.87 | 7.52 ± 2.17 |
 | Reopen checked binders in the pool | 2 | 73.02 ± 19.54 | 850.7624 ± 5.0057 | 7.15 ± 1.32 | 7.85 ± 2.68 |
+| Decode mixed records across the pool | 2 | 73.82 ± 37.92 | 853.1650 ± 2.2808 | 7.13 ± 3.42 | 8.28 ± 8.17 |
+| Recurse and recover in the pool | 2 | 74.36 ± 29.03 | 854.6813 ± 4.5702 | 7.04 ± 1.45 | 7.92 ± 1.00 |
+| Plan recovery independently of placement | 2 | 74.12 ± 23.65 | 858.5975 ± 49.2833 | 7.07 ± 1.95 | 7.72 ± 3.33 |
+| Spread excess namespace work | 2 | 71.57 ± 30.58 | 868.3740 ± 6.0928 | 7.33 ± 3.08 | 8.39 ± 0.79 |
+| Expand certified strings in the graph | 2 | 67.46 ± 2.08 | 864.4150 ± 16.3968 | 7.67 ± 0.37 | 7.28 ± 1.12 |
+| Resolve cold stalls against their original prefix | 2 | 68.93 ± 4.35 | 857.8061 ± 9.9422 | 7.50 ± 1.49 | 7.72 ± 2.23 |
+| Check rigid roots and wide naturals in the graph | 2 | 68.67 ± 2.55 | 879.8710 ± 34.1336 | 7.62 ± 0.99 | 7.65 ± 1.95 |
+| Expand byte arrays and compare unit-like terms in the graph | 2 | 69.22 ± 1.34 | 871.5077 ± 8.7833 | 7.70 ± 0.04 | 7.81 ± 2.74 |
+| Compare inductive families against sorts directly | 2 | 67.61 ± 9.08 | 875.7163 ± 7.5654 | 7.69 ± 0.02 | 7.31 ± 2.89 |
+
+The [direct comparison](evidence/frontiers-direct.csv) ran `627d6bf` and
+`035ce75` in the order AB, BA, BA, AB. It used the same two images as
+the counter runs, with neither a profiler nor a memory sampler. Both
+used automatic workers. Direct time was **61.96 ± 8.58 s** before streaming
+and **67.06 ± 3.06 s** afterward. The mean relative change across pairs was
+8.90 ± 16.59%. CPU time changed by 20.21 ± 9.24%. Each export
+had exactly the same work and peak capacity as in its own counter runs.
+
+The new build retired **21.22 ± 1.05% more user instructions** than
+`627d6bf` in the counter runs. This comparison pairs the two trials by
+number. The direct measurements above provide the timing comparison.
+[Group the exports](evidence/frontiers-cost.csv) and the nine libraries
+account for 145.35 ± 7.52 billion of the 153.28 ± 7.57 billion extra
+instructions. Mathlib alone adds 75.33 ± 0.38 billion. All 54 stress
+cases combined add 7.26 ± 0.05 billion. These comparisons
+include differences in training
+and code layout as well as the changes to verification and scheduling.
+
+On the latest build, two counter runs used **7.69 ± 0.02 of 8 logical
+CPUs** on average. This is task CPU time divided by elapsed time. It
+includes runtime overhead and says little about an individual core or
+a single large proof. The [Std trace](evidence/frontiers-traces.csv)
+still shows the busiest pool thread using 1.33 times the mean CPU service
+in one diagnostic run.
+
+At the measured cost of 520.24 ± 71.54 CPU-seconds, even a perfect
+distribution over eight CPUs would take 65.03 ± 8.94 seconds. Ten seconds
+allows 80 CPU-seconds. Holding the service rate fixed, reaching the goal
+requires eliminating **84.62 ± 2.11%** of the work measured in CPU-seconds.
+Mathlib, CSLib and Navier–Stokes Euler used **73.67 ± 0.22%** of user
+instructions together. Optimizing only the 918 successful handoffs would
+leave the cost of decoding and the much more frequent graph successes.
+Measure both in those three libraries.
 
 The [streaming checker](https://github.com/SaveTheRbtz/kefir/commit/662225b)
 processed a pipe without waiting for EOF. It eliminated whole-file replay.
@@ -525,37 +577,193 @@ runs from speed comparisons.
 ### What can a second worker verify?
 
 The [graph checker](../../src/check/environment/kernel/dag/typing.rs)
-first checks the statement. For an application at the proof root it can
-infer the function prefix once and dispatch two independent arguments.
-Both Pi bodies must provably ignore their most recent binder. The second
-domain must have an exact spelling in the published input. The worker
-reopens matching binders under the original scope and checks its own
-argument in private storage. Only the judgment crosses the join.
-Repeated syntax at an identical domain needs a single check. The same
-syntax at two domains needs both checks.
+checks the statement, then infers the function prefix once. To split the
+last two arguments, the remaining Pi bodies must each ignore their latest
+binder. The resulting type must match the expectation. A failure to show
+this during planning leaves the ordinary application check available.
 
-The [argument counters](evidence/frontiers-arguments.csv) come from
-separate release builds with cache statistics, one observation per
-library. The first version required closed terms and charged setup for
-a name-sized private index. It split no calls in these libraries. The
-second version accepts matching open prefixes, omits the index in the
-child and considers a split after one accounting block of fresh expression
-rows. The comparison changes all three conditions together.
+The planner expands independent arguments recursively, bounded by available
+CPUs and fresh source rows. One domain can remain private to the parent.
+Every other branch needs an exact spelling of its domain in the input.
+It reopens the same checked binders with the original universe scope and
+authority. The parent can reuse a leaf only for the same term and expected
+domain in that context. Neither graph IDs nor speculative results escape.
 
-| Library | Both premises succeeded | Inconclusive pair | Graph successes | General checks completed after a graph miss |
+The [argument counters](evidence/frontiers-arguments.csv) use separate
+release builds with statistics enabled. Each library ran once per image.
+The closed-only planner found no splits. Reopening checked binders, omitting
+a private name index and considering a split after one block of new rows
+exposed 433 pairs. Recursive planning exposed four more. The table shows
+the recursive build before the change to inline placement.
+
+| Library | Pairs offered | Ran on another thread | Inconclusive pairs | Graph successes | General checks completed after a graph miss |
+|---|---:|---:|---:|---:|---:|
+| Std | 39 | 14 | 0 | 104,760 | 238 |
+| CSLib | 85 | 24 | 0 | 425,852 | 200 |
+| Mathlib | 313 | 79 | 5 | 731,438 | 502 |
+
+A fork is a pair of branches. Nested forks count separately. An
+inconclusive pair cannot reject the proof. The three versions completed
+the same numbers of graph and general checks. Shared leaves eliminated
+one check in the synthetic diamond and none in the eight candidate
+lookups on Mathlib. The general checker still supplied 940 successful
+checks across the three libraries.
+
+### Can one namespace use more than one core?
+
+Use [2,048 proofs under one name prefix](evidence/frontiers-namespace.csv),
+each applying an identity function 256 times. In six alternating pairs
+without a profiler, spreading the excess load reduced mean elapsed time
+from 79.58 ± 4.58 to 41.91 ± 0.74 ms. Mean active CPUs increased from
+2.13 ± 0.04 to 6.25 ± 0.14. CPU service also increased, from
+169.77 ± 9.30 to 262.05 ± 3.76 ms. Four further pairs with instruction
+counting used 601.38 ± 0.52 and 604.45 ± 5.11 million user instructions.
+Intervals are 95% Student intervals. The single inline pair is a control
+for correctness. The full Arena experiment does not establish the same
+wall-time improvement.
+
+### Which judgments still need a second evaluator?
+
+Count completed judgments at the same declaration frontier and name.
+Fewer handoffs alone can hide a failed attempt. These are single
+[diagnostic runs](evidence/frontiers-migration.csv) with counters on.
+Each column counts checks completed by the general evaluator after the
+graph was inconclusive. The same 1,263,029 roots entered the graph.
+
+| Change | Std | CSLib | Mathlib | Total |
 |---|---:|---:|---:|---:|
-| Std | 39 | 0 | 104,760 | 238 |
-| CSLib | 85 | 0 | 425,852 | 200 |
-| Mathlib | 304 | 5 | 731,438 | 502 |
+| Spread excess namespace work | 238 | 203 | 502 | 943 |
+| Expand certified strings on demand | 100 | 169 | 351 | 620 |
+| Probe stalled proofs in a private prefix | 100 | 169 | 351 | 620 |
+| Check rigid roots and large naturals | 59 | 125 | 293 | 477 |
+| Check byte arrays and unit-like equality | 59 | 125 | 293 | 477 |
 
-A pair can succeed before the comparison with the expected result.
-An inconclusive pair cannot reject the proof. The two versions had the
-same graph and general completion counts. Coverage remains limited to
-a small fraction of the applications. The general checker still supplies
-essential cases. The split-lambda test caught a separate attempted shortcut
-in recovery. Opening a local with a convertible expected type in place of
-the written annotation accepted a negative fixture. Keep the annotation
-and its existing dependency until the owner publishes completion.
+The graph took over all 466 of the missing judgments. An isolated trial
+removing the guard on repeated predecessors looked promising by count
+alone. Of the 56 handoffs that disappeared, just 25 reached a graph
+success. The other 31 became inconclusive in both value evaluators.
+Keep the guard. On Std, a separate trial comparing two projected fields
+after reducing their subjects still needed the same 59 general successes.
+
+To test deletion, bypass general verification on retained single
+declarations with bodies, including their serial retries. Leave ordinary
+checking available. Run the same inputs with one physical proof thread
+per file and compare verdicts and diagnostics with the pinned reference.
+These are [coverage tests](evidence/frontiers-coverage.csv), one run per
+input, with instrumentation and concurrent host work.
+
+| 505 non-library exports | Matched | Declined | Timed out at 90 s | General successes in completed runs |
+|---|---:|---:|---:|---:|
+| Before byte arrays and eta | 505 | 0 | 0 | 37 |
+| Same code with general verification bypassed | 476 | 28 | 1 | 0 |
+| After byte arrays and eta, recovery enabled | 505 | 0 | 0 | 14 |
+
+Eleven byte-array exports and nine eta exports declined in the deletion
+test. The graph now covers the 23 successful general judgments on those
+inputs. It resolves literal constructors only under a visible certificate.
+For records it checks the common type, eta permission and every dependent
+field before recording that the type is unit-like. Exact equality of
+function types permits applying both sides to the same fresh local.
+
+For [the nine libraries](evidence/frontiers-oracles.csv), the bypass
+used one proof thread per export. Init Prelude matched. Std, Init and
+Reachability hit the reduction path limit. CSLib and Mathlib timed out
+at 270 seconds. Cedar, Con Leche and Navier–Stokes Euler timed out at
+390 seconds. These deadlines were for diagnosis. Each timeout leaves
+the result unknown.
+
+[Repeat the bypass](evidence/frontiers-removal.csv) after both the graph
+changes and the removal of the original let scan. Select the 31 completed
+declines, keeping the same input bytes and inline placement. All 20 byte
+array and eta cases now check with zero graph misses. Ten remaining cases
+reach the reduction path limit. `perf/ite-taken-branch` is unsupported. The six earlier
+timeouts were outside this repeat.
+
+Together the nine libraries and 505 other exports used [918 successful
+general judgments](evidence/frontiers-replay.csv) on 20 exports after
+the byte-array and eta changes. Std, CSLib and Mathlib ran with automatic
+proof workers and the remaining 511 used inline checking. This tally
+combines placements and includes only successful general checks following
+a graph attempt. Other uses of the general evaluator and the ordinary
+checker are outside this count.
+
+The last recorded event for 733 judgments was a failed type comparison.
+That locates the handoff. It cannot explain what prevented the terms from
+matching. A guard on large predecessors accounted for another 125. The
+CSV groups these observations by export, with evaluator steps before and
+after the handoff. Start with Mathlib and Con Leche and trace the first
+unresolved pair inside each comparison.
+
+A graph miss alone can never justify rejection. The graph can now report
+a specific contradiction when the mandatory judgment establishes a
+non-proposition theorem, unequal universe sorts or a rigid local against
+a sort. Interrupted and speculative comparisons remain inconclusive.
+Keep general verification and ordinary checking until their surviving
+cases have direct graph tests, including invalid twins.
+
+### How much work does a failed proof repeat?
+
+A stalled cold check could repeat a long positive search before trying
+a bounded contradiction check. Give the latter the original declaration
+prefix, including its private scratch space. Return to positive checking
+if the negative check is inconclusive. An earlier definitive failure
+takes precedence over later retries.
+
+The [probe runs](evidence/frontiers-probes.csv) measured two attempts
+on each trained executable. User instructions in billions with 95%
+Student intervals fell from 5.295 ± 0.004 to 0.313 ± 0.001 for
+`perf/proj-applied-struct-arg-bad` and from 5.103 ± 0.003 to
+0.114 ± 0.004 for `perf/unfold-before-literal-bad`. Both rejected.
+The positive `perf/grind-field-kernel-cancel` used 45,458,783 work
+units after this change, up from 41,696,644. Work units describe the
+checker's resource ledger. Instructions measure execution on this CPU.
+
+A separate deletion removed a declaration retry for a let whose annotation
+and value were the same inductive family. A committed nullary inductive
+type and a sort have distinct rigid heads in either order. The ordinary
+checker now records that evidence during comparison. On `bugs/constlevels`,
+four alternating pairs took 3.56 ± 0.11 and 3.52 ± 0.04 million user
+instructions respectively (95% Student intervals). Keep this change for
+the simpler handling of invalid proofs.
+
+### What can move between workers?
+
+The [large-proof retry](../../src/check/environment/kernel/parallel.rs)
+gives each premise a logical owner. A consumer can proceed conditionally
+with a lazy reference to a written annotation or an earlier argument.
+Binders scope over their bodies and domains can refer only to earlier
+arguments. Nothing escapes until all partitions pass. The same pool can
+take another branch while joining a sibling. Readers no longer park on
+premise condition variables. A worker can still have to evaluate a shared
+argument in its own graph.
+
+An attempted shortcut in recovery used the expected domain in place of
+the written lambda annotation. It accepted a negative fixture. The
+regression test preserves the written annotation even when the expected
+domain is convertible.
+
+The [placement checks](evidence/frontiers-placements.csv) compare each
+export's logical work and peak managed bytes. In `open`, both normal runs
+and a process hosting all readers agreed. An inline run charged Mathlib
+110,794,372,951,068 work units instead of 140,107,071,125,670. Recovery
+still used the execution thread count to partition an expensive check.
+The `final` version chooses those partitions from the original reservation
+and changes only where the checks execute.
+
+Each placement ran the 514 exports from scratch. The automatic and inline
+checks used the release executable. The pooled driver linked the same
+trained library, opened each file independently and returned results in
+input order. Each digest covers the mapping from export name to the pair
+of work and peak charges, encoded as compact JSON with sorted keys.
+The selected version matched on all 514 in all three placements.
+This checks scheduling on the same host. Changing the available CPU count
+can change the plan.
+
+The full input still has to remain addressable. Later records may refer
+to any earlier expression. The writer bounds the number of queued views
+per lane, while retained syntax and job storage grow with the input.
+Reclaiming arbitrary old rows would need a last-use guarantee or backing
+storage.
 
 ### Should comparison wait for reduction?
 
@@ -627,6 +835,15 @@ by their actual scheduled spans. There is no separate reader measurement.
 | Resume interrupted judgments | — | 23.47 | 23.88 | 98.40 | 1.67 |
 | Check independent arguments in the pool | — | 23.26 | 16.80 | 38.79 | 1.60 |
 | Reopen checked binders in the pool | — | 20.03 | 17.85 | 29.82 | 1.81 |
+| Decode mixed records across the pool | — | 21.06 | 13.19 | 75.32 | 1.64 |
+| Recurse and recover in the pool | — | 20.60 | 3.96 | 77.60 | 1.33 |
+| Plan recovery independently of placement | — | 19.98 | 3.59 | 32.88 | 1.33 |
+| Spread excess namespace work | — | 20.49 | 3.58 | 24.85 | 1.28 |
+| Expand certified strings in the graph | — | 20.96 | 0.19 | 79.14 | 1.30 |
+| Resolve cold stalls against their original prefix | — | 21.31 | 18.44 | 66.18 | 1.71 |
+| Check rigid roots and wide naturals in the graph | — | 21.10 | 3.08 | 29.18 | 1.32 |
+| Expand byte arrays and compare unit-like terms in the graph | — | 21.05 | 3.19 | 26.79 | 1.27 |
+| Compare inductive families against sorts directly | — | 21.09 | 5.81 | 25.23 | 1.33 |
 
 [Unwrapped checks of Std](evidence/frontiers-std.csv) used the same
 optimized binaries with no profiling process. In each series the order
@@ -647,8 +864,27 @@ with `--arena-514`, the exports and checker, `--events instructions:u,cycles:u`
 and `--allow-accounting-changes`. Leave job and proof counts automatic.
 Use the same mimalloc preload with purge delay −1, arena eager commit 1
 and THP setting 2. Compare each export's charges with the first trial of
-its own build. Use the images and run IDs in the receipts to distinguish
-the following controls.
+its own build. Use the images and run IDs in the receipts to identify
+the measurements.
+
+The committed builds in the recent rows use these labels in the CSV files.
+
+| Label | Commit | Change |
+|---|---|---|
+| `decode` | [9227389](https://github.com/SaveTheRbtz/kefir/commit/9227389) | Mixed expression records |
+| `final` | [74776ee](https://github.com/SaveTheRbtz/kefir/commit/74776ee) | Placement-independent recovery |
+| `balance` | [c490fef](https://github.com/SaveTheRbtz/kefir/commit/c490fef) | Namespace placement |
+| `strings` | [85ce93d](https://github.com/SaveTheRbtz/kefir/commit/85ce93d) | Certified strings |
+| `recovery` | [1f34b54](https://github.com/SaveTheRbtz/kefir/commit/1f34b54) | Bounded contradiction check |
+| `graph` | [580aecf](https://github.com/SaveTheRbtz/kefir/commit/580aecf) | Rigid roots and wide naturals |
+| `unify` | [f5516fa](https://github.com/SaveTheRbtz/kefir/commit/f5516fa) | Byte arrays and eta |
+| `rigid` | [035ce75](https://github.com/SaveTheRbtz/kefir/commit/035ce75) | Sort versus inductive type |
+
+The `tree` control used recursive splitting before the placement fix. The
+`unguarded` control removed predecessor limits from `strings`. The deletion
+test bypassed general checking of retained single declarations with bodies,
+first on `graph` and again on `rigid`. Each diagnostic image had separate
+counters. Use its digest to join rows across diagnostic tables.
 
 * The split and shared queues used the same checker. Removing the limit
   of two large inputs changed time by +0.33 ± 9.82 s and instructions by
