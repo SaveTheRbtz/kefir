@@ -50,15 +50,9 @@ struct Mailbox {
     assigned: Column<'static, u32>,
 }
 
-#[derive(Default)]
-struct Consumer {
-    worker: Option<Box<Worker>>,
-    assigned: Column<'static, u32>,
-}
-
 struct Slot {
     inbox: Mutex<Mailbox>,
-    owner: Mutex<Consumer>,
+    owner: Mutex<Option<Box<Worker>>>,
 }
 
 impl crate::resource::Reclaim for Slot {
@@ -67,7 +61,6 @@ impl crate::resource::Reclaim for Slot {
             .owner
             .lock()
             .map_err(|_| ResourceError::Invariant)?
-            .worker
             .take();
         if let Some(w) = worker {
             w.discard()?;
@@ -94,28 +87,21 @@ fn run(slot: Arc<Slot>, #[cfg(test)] pause: Option<std::sync::mpsc::Receiver<()>
             .recv_timeout(std::time::Duration::from_secs(10))
             .unwrap();
     }
-    let mut consumer = slot.owner.lock().ok()?;
-    let Consumer { worker, assigned } = &mut *consumer;
+    let mut worker = slot.owner.lock().ok()?;
     loop {
         let mut inbox = slot.inbox.lock().ok()?;
         let Some(view) = inbox.latest.take() else {
             inbox.active = false;
             return Some(());
         };
-        // Return the old assignment handle for the next publication.
-        std::mem::swap(assigned, &mut inbox.assigned);
-        drop(inbox);
         let Some(w) = worker.as_mut() else {
+            drop(inbox);
             continue;
         };
-        let indices = assigned.as_slice().get(w.next..)?;
-        view.jobs.worker(
-            indices.iter().map(|&i| i as usize),
-            &view.env,
-            &view.source,
-            w,
-        )?;
-        w.next = assigned.len();
+        // Return the old assignment handle for the next publication.
+        std::mem::swap(&mut w.assigned, &mut inbox.assigned);
+        drop(inbox);
+        view.jobs.worker(&view.env, &view.source, w)?;
         if w.b.displaced() {
             worker.take()?.discard().ok()?;
         }
@@ -217,6 +203,8 @@ impl Pipeline {
         // Charge the logical publication independently of input chunking.
         b.charge_work(1).ok()?;
         let old = lane.assigned.len();
+        // Each successive job goes to exactly one lane. Only its owner
+        // can consume that lane's growing assignment prefix.
         append(&mut lane.assigned, u32::try_from(self.published).ok()?, b).ok()?;
         if lane.slot.is_none() {
             if b.reserve(Self::SLOT_BYTES).is_err() {
@@ -228,7 +216,8 @@ impl Pipeline {
                 owner: Mutex::default(),
             });
             let budget = b.watch(slot.clone()).ok()?;
-            slot.owner.lock().ok()?.worker = Some(Box::new(Worker::new(lanes, budget)));
+            *slot.owner.lock().ok()? =
+                Some(Box::new(Worker::new(lanes, budget, Column::default())));
             lane.slot = Some(slot);
         }
         self.published = end;
@@ -249,7 +238,9 @@ impl Pipeline {
             return Some(());
         }
         let jobs = jobs?;
-        jobs.advance();
+        // The open-stream test observes progress before the next read.
+        #[cfg(test)]
+        let verified = jobs.verified_prefix();
         #[cfg(test)]
         if let Some(done) = crate::run::LATER_DONE.take() {
             if jobs
@@ -259,7 +250,7 @@ impl Pipeline {
                 .skip(127)
                 .any(|job| job.result.verified())
             {
-                assert_eq!(jobs.verified, 0);
+                assert_eq!(verified, 0);
                 done.send(()).unwrap();
             } else {
                 crate::run::LATER_DONE.set(Some(done));
@@ -344,7 +335,7 @@ impl Pipeline {
             if inbox.active || inbox.latest.is_some() {
                 return None;
             }
-            if let Some(w) = slot.owner.into_inner().ok()?.worker {
+            if let Some(w) = slot.owner.into_inner().ok()? {
                 if w.next != lane.assigned.len() {
                     return None;
                 }
@@ -358,13 +349,8 @@ impl Pipeline {
         for lane in pending {
             if !lane.assigned.is_empty() && b.conflict().is_none() {
                 cache_event!(Displaced, lookup(false));
-                let mut w = Worker::new(lanes, b.child());
-                jobs.worker(
-                    lane.assigned.as_slice().iter().map(|&i| i as usize),
-                    env,
-                    decoder,
-                    &mut w,
-                )?;
+                let mut w = Worker::new(lanes, b.child(), lane.assigned);
+                jobs.worker(env, decoder, &mut w)?;
                 finish(w, b)?;
             }
         }

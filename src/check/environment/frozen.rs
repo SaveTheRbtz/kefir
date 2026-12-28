@@ -95,11 +95,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 #[derive(Default)]
 struct Completion(AtomicBool);
 impl Completion {
+    // Only the assigned lane writes this flag. Its owner lock serializes
+    // deliveries, and a displaced lane is rebuilt only after the join.
+    // The load detects a duplicate under that exclusive ownership.
     fn verify(&self) -> Option<()> {
-        self.0
-            .compare_exchange(false, true, Ordering::Release, Ordering::Relaxed)
-            .ok()
-            .map(drop)
+        if self.verified() {
+            return None;
+        }
+        self.0.store(true, Ordering::Release);
+        Some(())
     }
     fn verified(&self) -> bool {
         self.0.load(Ordering::Acquire)
@@ -246,7 +250,6 @@ impl Job {
 }
 #[derive(Default)]
 pub(super) struct Pending {
-    verified: usize,
     // Buckets select an earlier job. Reuse requires the full original type,
     // declaration kind and ordered universe parameters to match.
     statements: Vec<u32>,
@@ -418,29 +421,32 @@ impl Pending {
         }
         Ok(())
     }
-    fn advance(&mut self) {
-        while self
+    // No scheduling decision depends on a contiguous prefix. Read the
+    // flags once at resolution, after every writer has finished.
+    fn verified_prefix(&self) -> usize {
+        let verified = self
             .jobs
-            .get(self.verified)
-            .is_some_and(|j| j.result.verified())
-        {
-            self.verified += 1;
-        }
+            .as_slice()
+            .iter()
+            .take_while(|j| j.result.verified())
+            .count();
         #[cfg(test)]
-        crate::run::LAST_VERIFIED.set(self.verified);
+        crate::run::LAST_VERIFIED.set(verified);
+        verified
     }
     // The first unverified slot must be the first failed judgment.
     // This pass never executes a proof.
     fn resolve(
-        mut self,
+        self,
         published: usize,
         failure: Option<Problem>,
         b: &mut Budget,
     ) -> Option<Option<Problem>> {
-        self.advance();
         // A definitive aggregate shortage can leave any number of gaps.
         // Such a run cannot reach acceptance or a declaration verdict.
-        if b.conflict().is_none() && failure.map_or(published, |p| p.index) != self.verified {
+        if b.conflict().is_none()
+            && failure.map_or(published, |p| p.index) != self.verified_prefix()
+        {
             return None;
         }
         let allocation = self.statements.capacity() as u64 * bytes::<u32>() as u64
@@ -451,23 +457,22 @@ impl Pending {
         Some(failure)
     }
 
-    fn worker(
-        &self,
-        indices: impl Iterator<Item = usize>,
-        source: &Environment,
-        decoder: &Decoder,
-        worker: &mut Worker,
-    ) -> Option<()> {
+    fn worker(&self, source: &Environment, decoder: &Decoder, worker: &mut Worker) -> Option<()> {
         let syntax = decoder.syntax();
         let anchor = 0u8;
         let mut env = Environment::default();
         let mut levels = Levels::worker();
         let mut last_authority = None;
         worker.lane.set_stack_base(&anchor);
-        for index in indices {
+        let end = worker.assigned.len();
+        if worker.next > end {
+            return None;
+        }
+        for slot in worker.next..end {
             if worker.failure.is_some() || worker.b.displaced() {
                 break;
             }
+            let index = worker.assigned[slot] as usize;
             let job = &self.jobs[index];
             let request = job.request(source)?;
             // A refused shared reservation ends admission on every lane.
@@ -526,8 +531,9 @@ impl Pending {
             };
             let error = match result {
                 Ok(None) => {
-                    if worker.b.tentative() || !job.result.verified() {
-                        job.result.verify()?;
+                    // Only reconstruction may revisit a completed prefix.
+                    if job.result.verify().is_none() && worker.b.tentative() {
+                        return None;
                     }
                     continue;
                 }
@@ -537,6 +543,7 @@ impl Pending {
             worker.failure = Some(job.problem(index, declaration_kind(&request)?, error));
             break;
         }
+        worker.next = end;
         Some(())
     }
 }
@@ -605,6 +612,7 @@ pub(super) struct Problem {
 }
 struct Worker {
     lanes: usize,
+    assigned: Column<'static, u32>,
     next: usize,
     failure: Option<Problem>,
     b: Budget,
@@ -613,10 +621,11 @@ struct Worker {
 }
 
 impl Worker {
-    fn new(lanes: usize, b: Budget) -> Self {
+    fn new(lanes: usize, b: Budget, assigned: Column<'static, u32>) -> Self {
         Self {
             lanes,
             b,
+            assigned,
             next: 0,
             failure: None,
             lane: Default::default(),
