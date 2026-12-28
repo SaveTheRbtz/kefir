@@ -172,7 +172,7 @@ pub(super) struct Stored {
 crate::resource::charged::charged! {
     Vec<u64> => 24,
     Vec<Id> => 24,
-    Stored => 480,
+    Stored => 472,
 }
 
 // A direct context entry is the entire input triple and a graph handle.

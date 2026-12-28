@@ -271,6 +271,11 @@ impl<T> Column<'_, T> {
         assert!(n >= o.cut && o.cap > 0);
         self.len = n;
     }
+    /// Contiguous rows, excluding any private repair suffix.
+    #[inline]
+    pub(crate) fn base(&self) -> &[T] {
+        self.range(0..self.len).unwrap()
+    }
     pub(crate) fn as_slice(&self) -> &[T] {
         self.range(0..self.len()).unwrap()
     }
@@ -440,6 +445,37 @@ impl<T> Column<'_, T> {
         })
     }
 
+    /// Grow a private, contiguous store to an exact capacity. Return the
+    /// additional charge, including ownership on the first allocation.
+    /// A mapped column commits in place. A heap replacement must fit
+    /// alongside the old buffer until the allocator succeeds.
+    pub(crate) fn grow_exact(&mut self, b: &mut Budget, n: usize) -> Result<u64, ResourceError>
+    where
+        T: Charged,
+    {
+        let before = self.allocation();
+        self.grow_with(b, n, |b, old, extend| {
+            let moving = !cfg!(any(
+                target_os = "linux",
+                all(windows, target_pointer_width = "64")
+            ));
+            let overlap = if moving { old } else { 0 };
+            let charge = ((n - old + overlap) as u64)
+                .checked_mul(T::BYTES as u64)
+                .ok_or(ResourceError::Counter)?;
+            b.reserve(charge)?;
+            if let Err(e) = extend(n) {
+                b.release(charge)?;
+                return Err(e);
+            }
+            if moving {
+                b.release(old as u64 * T::BYTES as u64)?;
+            }
+            Ok(())
+        })?;
+        Ok(self.allocation() - before)
+    }
+
     /// An owning column can choose its charged growth law, while allocation,
     /// rollback and the publication boundary stay here.
     #[inline]
@@ -519,9 +555,22 @@ impl<T> Column<'_, T> {
         T: Copy,
     {
         self.truncate(n);
-        while self.len() < n {
-            self.push(x)
+        if self.len == n {
+            return;
         }
+        let owner = self.owner.as_mut().expect("allocated column");
+        if let Storage::Repair(v) = &mut owner.storage {
+            assert!(n - self.len <= v.capacity());
+            v.resize(n - self.len, x);
+            return;
+        }
+        assert!(n <= owner.cap);
+        // SAFETY: the writer exclusively owns the uninitialized suffix.
+        // Publish its length only after every new row is initialized.
+        for i in self.len..n {
+            unsafe { self.ptr.as_ptr().add(i).write(x) };
+        }
+        self.len = n;
     }
 }
 impl<T> Index<usize> for Column<'_, T> {
@@ -604,6 +653,10 @@ mod tests {
         a.extend_from_slice(&[42, 43]);
         z.grow(&mut b, 513).unwrap();
         z.push(97);
+        z.resize(516, 98);
+        assert_eq!(z.base(), &input.as_slice()[..512]);
+        assert_eq!(z.range(512..516), Some(&[97, 98, 98, 98][..]));
+        z.resize(513, 0);
         assert_eq!(
             a.allocation() + z.allocation() + baseline,
             b.snapshot().live_capacity_bytes

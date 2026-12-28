@@ -39,6 +39,7 @@ mod retention;
 mod table;
 pub(super) use retention::{Retention, select_cleanup};
 mod scratch;
+use crate::syntax::column::Column;
 use natural::*;
 use scratch::Scratch;
 use table::*;
@@ -59,20 +60,13 @@ enum Probe {
 /// instance and exact values at every binding that source reads.
 #[derive(Default)]
 struct Exact {
-    slots: Vec<u32>,
-    entries: MemoRows,
+    slots: Column<'static, u32>,
+    entries: Column<'static, MemoSlot>,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 struct MemoSlot {
     key: [u32; 4],
     val: u32,
-}
-/// The first full dense table keeps its rows when the directory doubles.
-/// Each part owns a contiguous range of insertion IDs.
-#[derive(Default)]
-struct MemoRows {
-    first: Vec<MemoSlot>,
-    overflow: Vec<MemoSlot>,
 }
 /// A source hit always names a published value. A miss owns its
 /// encoded key until the caller can publish the completed evaluation.
