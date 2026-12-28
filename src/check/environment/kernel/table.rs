@@ -37,9 +37,7 @@ impl Exact {
             size / 2
         }
     }
-    // There can be holes in a group after a split. Compare all matching
-    // fingerprints before taking the first available lane. A key in a
-    // following group is possible only after every earlier group fills.
+    // A key reaches the next group only after all earlier groups fill.
     #[inline(always)]
     fn locate(&self, key: &[u32; 4]) -> Probe {
         let mask = self.slots.base().len() - 1;
@@ -63,7 +61,6 @@ impl Exact {
             at = (at + 8) & mask;
         }
     }
-    const HOME: u32 = 1 << 31;
     #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
     #[inline(always)]
     fn masks(lanes: &[u32; 8], hash: u32, mask: u32) -> (u32, u32) {
@@ -73,8 +70,7 @@ impl Exact {
         unsafe {
             let block = _mm256_loadu_si256(lanes.as_ptr().cast());
             let different = _mm256_xor_si256(block, _mm256_set1_epi32(hash as i32));
-            let tags =
-                _mm256_andnot_si256(_mm256_set1_epi32((mask | Self::HOME) as i32), different);
+            let tags = _mm256_andnot_si256(_mm256_set1_epi32(mask as i32), different);
             let hits = _mm256_cmpeq_epi32(tags, _mm256_setzero_si256());
             let free = _mm256_cmpeq_epi32(block, _mm256_set1_epi32(-1));
             let matching = _mm256_andnot_si256(free, hits);
@@ -92,28 +88,12 @@ impl Exact {
         for (i, &word) in lanes.iter().enumerate() {
             if word == NONE {
                 free |= 1 << i;
-            } else if (word ^ hash) & !(mask | Self::HOME) == 0 {
+            } else if (word ^ hash) & !mask == 0 {
                 hits |= 1 << i;
             }
         }
         (hits, free)
     }
-    // The high bit marks an entry in its home group. The low bits index
-    // dense rows. The unused all-ones index distinguishes a vacant lane.
-    #[inline(always)]
-    fn word(hash: u32, id: u32, mask: u32, at: usize) -> u32 {
-        let home = (hash & mask) >> 3 == at as u32 >> 3;
-        (hash & !(mask | Self::HOME)) | id | ((home as u32) << 31)
-    }
-    fn migrate(&mut self, id: u32, mask: u32) {
-        let hash = self.entries.base()[id as usize].key[0];
-        let mut at = (hash & mask & !7) as usize;
-        while self.slots[at] != NONE {
-            at = (at + 1) & mask as usize;
-        }
-        self.slots[at] = Self::word(hash, id, mask, at);
-    }
-
     #[inline]
     pub(super) fn dag_source(&self, e: u32, env: u32, li: u32) -> MemoProbe {
         let k = [hash_source(e, env, li), e, env, li];
@@ -148,7 +128,7 @@ impl Exact {
         }
         let size = self.slots.base().len();
         if vacancy.size == size
-            && self.entries.base().len() < Self::grow_at(size)
+            && self.entries.base().len() < self.entries.capacity()
             && self.slots[vacancy.index] == NONE
         {
             self.publish(vacancy.index, vacancy.key, v);
@@ -158,19 +138,33 @@ impl Exact {
         }
     }
     fn insert(&mut self, k: [u32; 4], v: u32, b: &mut Budget, reserved: &mut u64) -> R<()> {
-        if self.entries.base().len() >= Self::grow_at(self.slots.base().len()) {
-            let size = self
-                .slots
-                .base()
-                .len()
-                .checked_mul(2)
-                .ok_or(ResourceError::Counter)?;
-            self.grow_to(size.max(LOSSY_START), b, reserved)?;
+        // A nested evaluation may already have published this key.
+        // Replacing its value must succeed even at the growth boundary.
+        let at = loop {
+            let size = self.slots.base().len();
+            if size != 0 {
+                match self.locate(&k) {
+                    Probe::Found(id) => {
+                        self.entries[id as usize].val = v;
+                        return Ok(());
+                    }
+                    Probe::Vacant(at) if self.entries.base().len() < Self::grow_at(size) => {
+                        break at;
+                    }
+                    Probe::Vacant(_) => {}
+                }
+            }
+            let next = size.checked_mul(2).ok_or(ResourceError::Counter)?;
+            self.grow_to(next.max(LOSSY_START), b, reserved)?;
+        };
+        let cap = self.entries.capacity();
+        if cap == self.entries.base().len() {
+            // One dense table's worth of entries at a time. A refusal
+            // leaves the rebuilt directory searchable with the old IDs.
+            let next = Self::grow_at(self.slots.base().len()).min(cap + Self::grow_at(MEMO_DENSE));
+            *reserved += self.entries.grow_exact(b, next)?;
         }
-        match self.locate(&k) {
-            Probe::Found(id) => self.entries[id as usize].val = v,
-            Probe::Vacant(at) => self.publish(at, k, v),
-        }
+        self.publish(at, k, v);
         Ok(())
     }
     #[inline]
@@ -179,7 +173,7 @@ impl Exact {
         let id = self.entries.base().len();
         debug_assert!(id < Self::grow_at(size) && id < self.entries.capacity());
         self.entries.push(MemoSlot { key, val });
-        self.slots[at] = Self::word(key[0], id as u32, (size - 1) as u32, at);
+        self.slots[at] = (key[0] & !((size - 1) as u32)) | id as u32;
         cache_event!(
             Evaluation,
             admit(
@@ -189,73 +183,21 @@ impl Exact {
             )
         );
     }
-    // Rebuild just the directory. Each key keeps its insertion index.
-    fn split_groups(&mut self, split: u32, mask: u32) {
-        // Each entry stored in its home group stays in the same lane
-        // or moves to its twin in the upper half. The directory still
-        // carries the distinguishing hash bit. Only displaced keys need
-        // a fresh probe, after both halves have received all home keys.
-        let (lo, hi) = self.slots[0..].split_at_mut(split as usize);
-        let n = self.entries.base().len();
-        // One extra row per displaced key fits the newly reserved half.
-        debug_assert!(self.entries.capacity() >= 2 * n);
-        for (low, high) in lo
-            .as_chunks_mut::<8>()
-            .0
-            .iter_mut()
-            .zip(hi.as_chunks_mut::<8>().0)
-        {
-            let words = *low;
-            if words.iter().copied().fold(u32::MAX, |a, b| a & b) & Self::HOME == 0 {
-                for word in words {
-                    if word & Self::HOME == 0 {
-                        self.entries.push(MemoSlot {
-                            key: [0; 4],
-                            val: word & (split - 1),
-                        });
-                    }
-                }
-            }
-            // Clear the split bit where it becomes part of the row index.
-            // Test the empty sentinel separately since it has both bits set.
-            for i in 0..8 {
-                let word = words[i];
-                low[i] = if word & (Self::HOME | split) == Self::HOME {
-                    word
-                } else {
-                    NONE
-                };
-                high[i] = if (word & (Self::HOME | split) == Self::HOME | split) & (word != NONE) {
-                    word & !split
-                } else {
-                    NONE
-                };
-            }
-        }
-        while self.entries.base().len() > n {
-            let last = self.entries.base().len() - 1;
-            let id = self.entries[last].val;
-            self.entries.truncate(last);
-            self.migrate(id, mask);
-        }
-    }
-
+    // Rebuild just the directory. The low bits index dense rows, the
+    // rest hold a fingerprint. NONE cannot occur below the load limit.
     fn grow_to(&mut self, size: usize, b: &mut Budget, reserved: &mut u64) -> R<()> {
-        // Keep the high bit available for HOME even with a larger budget.
-        if size > Self::HOME as usize {
-            return Err(ResourceError::Storage.into());
-        }
-        let mask = (size - 1) as u32;
-        // The attempt owns each successful extension, even if the other
-        // column cannot grow. Keep the initialized directory unchanged
-        // until both charges and allocations have succeeded.
-        *reserved += self.entries.grow_exact(b, Self::grow_at(size))?;
+        let mask = u32::try_from(size - 1).map_err(|_| ResourceError::Storage)?;
         *reserved += self.slots.grow_exact(b, size)?;
-        let old = self.slots.base().len();
+        self.slots.truncate(0);
         self.slots.resize(size, NONE);
-        if old != 0 {
-            debug_assert_eq!(size, 2 * old);
-            self.split_groups(old as u32, mask);
+        let slots = &mut self.slots[0..];
+        for (id, row) in self.entries.base().iter().enumerate() {
+            let hash = row.key[0];
+            let mut at = hash & mask & !7;
+            while slots[at as usize] != NONE {
+                at = at.wrapping_add(1) & mask;
+            }
+            slots[at as usize] = (hash & !mask) | id as u32;
         }
         Ok(())
     }
@@ -439,7 +381,7 @@ mod evaluation_tests {
     }
 
     #[test]
-    fn dense_growth_extends_both_columns_in_place() {
+    fn directory_growth_keeps_existing_rows_and_only_reserves_the_next_chunk() {
         let mut memo = Exact::default();
         let mut budget = Budget::new();
         let mut reserved = 0;
@@ -453,6 +395,10 @@ mod evaluation_tests {
         assert_eq!(memo.slots.len(), MEMO_DENSE);
         let bases = (memo.slots.as_ptr(), memo.entries.as_ptr());
         let old = reserved;
+        memo.grow_to(2 * MEMO_DENSE, &mut budget, &mut reserved)
+            .unwrap();
+        assert_eq!(reserved - old, (MEMO_DENSE * 4) as u64);
+        assert_eq!(memo.entries.capacity(), edge);
         let slot = miss(&memo, edge as u32);
         memo.insert_probed(edge as u32, slot, &mut budget, &mut reserved)
             .unwrap();
@@ -474,7 +420,7 @@ mod evaluation_tests {
 
     #[test]
     #[cfg(any(target_os = "linux", all(windows, target_pointer_width = "64")))]
-    fn directory_refusal_preserves_the_probed_table_and_its_charges() {
+    fn entry_refusal_after_directory_growth_preserves_all_keys_and_charges() {
         let mut memo = Exact::default();
         let mut b = Budget::new();
         let mut reserved = 0;
@@ -482,9 +428,7 @@ mod evaluation_tests {
             let slot = miss(&memo, i);
             memo.insert_probed(i, slot, &mut b, &mut reserved).unwrap();
         }
-        // Only the entries fit. The old directory must remain searchable
-        // and cleanup must own the extra rows.
-        let extra = 8 * crate::resource::charged::bytes::<MemoSlot>() as u64;
+        let extra = 16 * 4;
         let hold = b.remaining_storage() - extra;
         b.reserve(hold).unwrap();
         let old = reserved;
@@ -493,7 +437,7 @@ mod evaluation_tests {
             memo.insert_probed(8, slot, &mut b, &mut reserved),
             Err(KErr::Resource(ResourceError::Storage))
         ));
-        assert_eq!(memo.slots.len(), 16);
+        assert_eq!(memo.slots.len(), 32);
         assert_eq!(memo.entries.len(), 8);
         assert_eq!(reserved, old + extra);
         for i in 0..8 {
@@ -507,6 +451,30 @@ mod evaluation_tests {
         assert_eq!(b.snapshot().live_capacity_bytes, 0);
     }
 
+    #[test]
+    fn a_nested_update_at_capacity_needs_no_free_memory() {
+        let mut memo = Exact::default();
+        let mut b = Budget::new();
+        let mut reserved = 0;
+        let outer = miss(&memo, 0);
+        for i in 0..8 {
+            let slot = miss(&memo, i);
+            memo.insert_probed(i, slot, &mut b, &mut reserved).unwrap();
+        }
+        let hold = b.remaining_storage();
+        b.reserve(hold).unwrap();
+        memo.insert_probed(123, outer, &mut b, &mut reserved)
+            .unwrap();
+        assert!(matches!(memo.dag_source(0, 0, NONE), MemoProbe::Hit(123)));
+        let slot = miss(&memo, 8);
+        assert!(matches!(
+            memo.insert_probed(8, slot, &mut b, &mut reserved),
+            Err(KErr::Resource(ResourceError::Storage))
+        ));
+        assert_eq!(memo.slots.len(), 16);
+        assert_eq!(memo.entries.len(), 8);
+        assert_eq!(b.snapshot().live_capacity_bytes, hold + reserved);
+    }
     #[test]
     fn equal_fingerprints_still_compare_the_full_key() {
         let mut memo = Exact::default();
@@ -529,11 +497,13 @@ mod evaluation_tests {
     }
     #[test]
     fn lookup_starts_at_the_home_group_and_stops_at_the_first_vacancy() {
+        let mut b = Budget::new();
         // Cover every position in an eight-word group and wrap at
         // every distance. The hash tag also matches the empty marker.
         for start in 0..32 {
             let mut memo = Exact::default();
-            memo.grow_to(32, &mut Budget::new(), &mut 0).unwrap();
+            let mut reserved = 0;
+            memo.grow_to(32, &mut b, &mut reserved).unwrap();
             for i in 0..15 {
                 let key = [!31 | start, i, 0, 0];
                 let next = (((start & !7) + i) & 31) as usize;
@@ -541,24 +511,16 @@ mod evaluation_tests {
                 // A different tag skips whole groups of these entries.
                 let other = [start, i, 0, 0];
                 assert!(matches!(memo.locate(&other), Probe::Vacant(at) if at == next));
-                memo.publish(next, key, i);
+                memo.insert(key, i, &mut b, &mut reserved).unwrap();
                 assert!(matches!(memo.locate(&key), Probe::Found(id) if id == i));
             }
+            drop(memo);
+            b.release(reserved).unwrap();
         }
     }
 
     #[test]
-    fn directory_growth_never_overwrites_the_home_bit() {
-        let mut memo = Exact::default();
-        assert!(matches!(
-            memo.grow_to(Exact::HOME as usize + 1, &mut Budget::new(), &mut 0),
-            Err(KErr::Resource(ResourceError::Storage))
-        ));
-        assert!(memo.slots.is_empty());
-    }
-
-    #[test]
-    fn split_rechecks_displaced_hits_beyond_the_end_and_across_vacancies() {
+    fn rebuild_preserves_ids_through_collisions_and_wraparound() {
         // Pick a final group, alternating the hash bit that selects its
         // upper and lower twins. Fill the group and overflow through zero.
         let mut memo = Exact::default();
@@ -580,10 +542,10 @@ mod evaluation_tests {
                 };
                 let key = [tag, round, i, 0];
                 let val = rows.len() as u32;
-                let Probe::Vacant(index) = memo.locate(&key) else {
+                let Probe::Vacant(_) = memo.locate(&key) else {
                     panic!("duplicate input")
                 };
-                memo.publish(index, key, val);
+                memo.insert(key, val, &mut b, &mut reserved).unwrap();
                 rows.push(key);
                 i += 1;
             }

@@ -122,7 +122,7 @@
     "src/check/environment/kernel/natural_store/tests.rs": "60d315dfe134945e140827e3f790c64c3bcd06a0da6f02411b958b8b0e22a8fd",
     "src/check/environment/kernel/retention.rs": "480d089341fb8c0d5d497d2a66d4f8f413e6bf0d45857846e42893a7dbb60b26",
     "src/check/environment/kernel/scratch.rs": "c700f5513631a0a7ff08a62eb50022a05e29998d1875998738a0678ca2052998",
-    "src/check/environment/kernel/table.rs": "5d7ce43f248c0ca453996a2b2b959114340c431086c34db8737e6328f4427721",
+    "src/check/environment/kernel/table.rs": "6e7dc0cefc04b9d129b4491791f4e04baacef38c1ad9b58c725df6b995138739",
     "src/check/environment/native_natural.rs": "3fda7aac612e2a547d98f2d12a04b30b94ea84c2873d6674fb5a7ac0baecc28a",
     "src/check/environment/native_natural/group.rs": "bc8758cd88b72321f24cf49a560e6d7d9996e1613619d21916b487cb5cd55fff",
     "src/check/environment/native_natural/manifest.rs": "e8a9a1f911562dea4efa351a4eca7caeceead51602eedaa6acec4b2a5bb9481d",
