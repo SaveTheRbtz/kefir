@@ -137,60 +137,11 @@ impl From<UseError> for KErr {
     }
 }
 type R<T> = Result<T, KErr>;
-#[cfg_attr(feature = "introspection", track_caller)]
 fn no<T>() -> R<T> {
-    #[cfg(feature = "introspection")]
-    {
-        let here = std::panic::Location::caller();
-        probe::SITE.with(|c| c.set(Some(here)));
-    }
     Err(KErr::Unsupported)
 }
-
-/// Attribute exhaustion to its detection site. The coarse guard preserves its
-/// old `no` attribution; manual guards now report their own site instead of stale state.
-#[cfg_attr(feature = "introspection", track_caller)]
 fn step_limit<T>() -> R<T> {
-    #[cfg(feature = "introspection")]
-    {
-        let here = std::panic::Location::caller();
-        probe::SITE.with(|c| c.set(Some(here)));
-    }
     Err(KErr::StepLimit)
-}
-
-/// Attempt diagnostics (introspection builds only, `KEFIR_KERNEL_TRACE`).
-/// Everything here only reads counters the kernel already keeps: it forces no
-/// value, renders no name and charges nothing, so it cannot change a step
-/// count, budget charge or outcome.
-#[cfg(feature = "introspection")]
-mod probe {
-    use std::cell::Cell;
-    use std::panic::Location;
-    thread_local! {
-        /// The most recent incomplete-route site in this attempt. Caught
-        /// sub-attempts can leave a stale site when the escaping error did
-        /// not come from `no()` (e.g. a converted use error).
-        pub(super) static SITE: Cell<Option<&'static Location<'static>>> =
-            const { Cell::new(None) };
-        static ATTEMPT: Cell<u64> = const { Cell::new(0) };
-    }
-    pub(super) fn report(name: u32, result: &super::R<()>, steps: u64) {
-        let site = SITE.with(|c| c.take());
-        let n = ATTEMPT.with(|c| {
-            c.set(c.get() + 1);
-            c.get()
-        });
-        if std::env::var_os("KEFIR_KERNEL_TRACE").is_none() {
-            return;
-        }
-        let at = site.map_or(0, |l| l.line());
-        let ok = result.is_ok();
-        let error = result.as_ref().err();
-        eprintln!(
-            "KERNEL attempt={n} name={name} ok={ok} steps={steps} error={error:?} fallback_line={at}"
-        );
-    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -392,6 +343,28 @@ impl StackRange {
     }
 }
 
+// The entire reusable graph moves together. Environment authority, local
+// context, private quotient signatures and attempt limits stay with Kernel.
+#[derive(Default)]
+struct GraphState {
+    dag: dag::Stored,
+    consts: Vec<CInfo>,
+    constant_epoch: u32,
+    wants_quot: bool,
+    const_by_canon: Map<u32, u32>,
+    linsts: Vec<LInst>,
+    linst_levels: Vec<LevelId>,
+    linst_index: Map<u64, u32>,
+    nats: Vec<NatLit>,
+    level_subst: Map<(u32, u32), LevelId>,
+    level_eq: Map<(u32, u32), bool>,
+    canon_of: Map<u32, LevelId>,
+    level_index: Map<(u8, u32, u32), LevelId>,
+    succ_of: Map<u32, LevelId>,
+    scratch: Vec<Scratch>,
+    nat_ctors: Option<(u32, u32, u32)>,
+}
+
 pub(crate) struct Kernel<'e, 'w, 'rows> {
     env: &'e Environment<'e>,
     names: &'w Names<'w>,
@@ -406,25 +379,10 @@ pub(crate) struct Kernel<'e, 'w, 'rows> {
     expression_end: usize,
     level_end: usize,
     subst_end: usize,
-    dag_graph: dag::Stored,
-    consts: Vec<CInfo>,
-    constant_epoch: u32,
-    const_by_canon: Map<u32, u32>,
-    linsts: Vec<LInst>,
-    linst_levels: Vec<LevelId>,
-    linst_index: Map<u64, u32>,
-    nats: Vec<NatLit>,
+    graph: GraphState,
     natural_store: Store,
-    level_subst: Map<(u32, u32), LevelId>,
-    level_eq: Map<(u32, u32), bool>,
-    canon_of: Map<u32, LevelId>,
-    level_index: Map<(u8, u32, u32), LevelId>,
-    succ_of: Map<u32, LevelId>,
     quot_types: Option<[ExprId; 4]>,
-    wants_quot: bool,
     formation_path: ReductionPath,
-    nat_ctors: Option<(u32, u32, u32)>,
-    scratch: Vec<Scratch>,
     depth: u32,
     stack_range: StackRange,
     steps: u64,
@@ -461,25 +419,13 @@ impl<'e, 'w, 'rows> Kernel<'e, 'w, 'rows> {
             expression_end: scope.expression_end,
             level_end: scope.level_end,
             subst_end,
-            dag_graph: dag::Stored::default(),
-            consts: Vec::new(),
-            constant_epoch: 1,
-            const_by_canon: Map::default(),
-            linsts: Vec::new(),
-            linst_levels: Vec::new(),
-            linst_index: Map::default(),
-            nats: Vec::new(),
+            graph: GraphState {
+                constant_epoch: 1,
+                ..GraphState::default()
+            },
             natural_store: Store::default(),
-            level_subst: Map::default(),
-            level_eq: Map::default(),
-            canon_of: Map::default(),
-            level_index: Map::default(),
-            succ_of: Map::default(),
             quot_types: None,
-            wants_quot: false,
             formation_path: ReductionPath::start(),
-            nat_ctors: None,
-            scratch: Vec::new(),
             depth: 0,
             stack_range: StackRange::from_base(lane.stack_base),
             steps: 0,
@@ -504,8 +450,8 @@ impl<'e, 'w, 'rows> Kernel<'e, 'w, 'rows> {
             &mut self.reserved,
             64 * crate::resource::charged::bytes::<Scratch>(),
         )?;
-        room(self.b, &mut self.reserved, &mut self.linsts, 1)?;
-        self.linsts.push(LInst {
+        room(self.b, &mut self.reserved, &mut self.graph.linsts, 1)?;
+        self.graph.linsts.push(LInst {
             owner: InstanceOwner::Declared { ci: NONE, arity: 0 },
             start: 0,
             next: NONE,
@@ -792,7 +738,7 @@ pub(crate) fn formation(
         let result = dag::formation(&mut k, &mut input, source);
         let steps = k.steps - k.charged;
         let reserved = k.reserved;
-        let wants = k.wants_quot;
+        let wants = k.graph.wants_quot;
         let completed = k.formation_path;
         drop(k);
         let charge = budget.charge_work(steps);
@@ -916,6 +862,7 @@ fn attempt(
         );
         if result? { Ok(()) } else { no() }
     })();
+    let wants_quot = k.graph.wants_quot && quot_types.is_none();
     // Only a completed attempt may stage a snapshot. Publication belongs to
     // State, after all attempt/session cleanup and declaration installation.
     let result = match result {
@@ -927,7 +874,6 @@ fn attempt(
         }
         other => other,
     };
-    let wants_quot = k.wants_quot && quot_types.is_none();
     let steps = k.steps - k.charged;
     let reserved = k.reserved;
     #[cfg(feature = "introspection")]
@@ -940,8 +886,6 @@ fn attempt(
         k.steps,
         result.is_ok(),
     );
-    #[cfg(feature = "introspection")]
-    probe::report(request.name.0, &result, k.steps);
     drop(k);
     let charge = budget.charge_work(steps);
     let release = budget.release(reserved);

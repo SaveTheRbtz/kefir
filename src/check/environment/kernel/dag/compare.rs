@@ -334,7 +334,7 @@ impl<'w> Dag<'_, '_, 'w, '_> {
         if limit == u16::MAX {
             let ty = view.ty;
             limit = self.nonproof_result(ty)?;
-            self.k.consts[ci as usize].nonproof = limit;
+            self.k.graph.consts[ci as usize].nonproof = limit;
         }
         Ok(args.len < u32::from(limit))
     }

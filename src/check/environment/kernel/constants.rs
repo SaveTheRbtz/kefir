@@ -122,18 +122,18 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     // A constant owns indices into the same append-only prefix as its graph.
     pub(super) fn const_info(&mut self, n: NameId) -> R<u32> {
         let canon = self.canon(n)?;
-        if let Some(&ci) = cache_get!(ConstByCanon, self.const_by_canon, &canon) {
+        if let Some(&ci) = cache_get!(ConstByCanon, self.graph.const_by_canon, &canon) {
             return Ok(ci);
         }
         let info = self.read_const_info(n, canon)?;
-        let ci = u32::try_from(self.consts.len()).map_err(|_| ResourceError::Counter)?;
-        room(self.b, &mut self.reserved, &mut self.consts, 1)?;
-        self.consts.push(info);
+        let ci = u32::try_from(self.graph.consts.len()).map_err(|_| ResourceError::Counter)?;
+        room(self.b, &mut self.reserved, &mut self.graph.consts, 1)?;
+        self.graph.consts.push(info);
         cache_map_put!(
             ConstByCanon,
             self.b,
             &mut self.reserved,
-            &mut self.const_by_canon,
+            &mut self.graph.const_by_canon,
             canon,
             ci,
         )?;
@@ -142,38 +142,39 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     #[inline(always)]
     pub(super) fn const_view(&mut self, ci: u32) -> R<&CInfo> {
         let info = self
+            .graph
             .consts
             .get(ci as usize)
             .ok_or(ResourceError::Invariant)?;
         #[cfg(feature = "cache-stats")]
-        if self.constant_epoch != 1 {
-            cache_event!(Views, lookup(info.epoch == self.constant_epoch));
+        if self.graph.constant_epoch != 1 {
+            cache_event!(Views, lookup(info.epoch == self.graph.constant_epoch));
         }
-        if info.epoch != self.constant_epoch {
+        if info.epoch != self.graph.constant_epoch {
             return self.refresh_view(ci);
         }
-        Ok(&self.consts[ci as usize])
+        Ok(&self.graph.consts[ci as usize])
     }
     // An increasing declaration frontier preserves a committed signature.
     // Natural recognizers belong to the current attempt.
     // Quotient descriptors can additionally depend on its private schema.
     #[cold]
     fn refresh_view(&mut self, ci: u32) -> R<&CInfo> {
-        if self.consts[ci as usize].quot().is_some() {
-            let info = &self.consts[ci as usize];
-            self.consts[ci as usize] = self.read_const_info(info.name, info.canon)?;
+        if self.graph.consts[ci as usize].quot().is_some() {
+            let info = &self.graph.consts[ci as usize];
+            self.graph.consts[ci as usize] = self.read_const_info(info.name, info.canon)?;
         } else {
-            let row = &mut self.consts[ci as usize];
+            let row = &mut self.graph.consts[ci as usize];
             row.natop = 0;
             row.natpred = 0;
-            row.epoch = self.constant_epoch;
+            row.epoch = self.graph.constant_epoch;
         }
-        Ok(&self.consts[ci as usize])
+        Ok(&self.graph.consts[ci as usize])
     }
     #[inline(always)]
     pub(super) fn const_view_mut(&mut self, ci: u32) -> R<&mut CInfo> {
         self.const_view(ci)?;
-        Ok(&mut self.consts[ci as usize])
+        Ok(&mut self.graph.consts[ci as usize])
     }
     fn read_const_info(&mut self, n: NameId, canon: u32) -> R<CInfo> {
         let env = self.env;
@@ -209,7 +210,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
                     Some(ty)
                 }
                 None => {
-                    self.wants_quot = true;
+                    self.graph.wants_quot = true;
                     None
                 }
             },
@@ -271,7 +272,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             canon,
             ty,
             params: entry.parameters,
-            epoch: self.constant_epoch,
+            epoch: self.graph.constant_epoch,
             natop: 0,
             natpred: 0,
             nonproof: u16::MAX,
@@ -341,7 +342,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         Ok(info)
     }
     pub(super) fn nat_ctors(&mut self) -> R<Option<(u32, u32, u32)>> {
-        if let Some(c) = self.nat_ctors {
+        if let Some(c) = self.graph.nat_ctors {
             return Ok(Some(c));
         }
         let env = self.env;
@@ -360,7 +361,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             self.const_info(zero)?,
             self.const_info(succ)?,
         );
-        self.nat_ctors = Some(c);
+        self.graph.nat_ctors = Some(c);
         Ok(Some(c))
     }
     pub(super) fn natop(&mut self, ci: u32) -> R<Option<crate::check::natural::Operation>> {
@@ -522,11 +523,11 @@ fn retained_constants_follow_the_committed_prefix_but_forget_local_probes() {
     assert!(keep.restore(&mut k).unwrap());
     assert_eq!(k.const_info(f).unwrap(), ci);
     assert_ne!(k.const_info(g).unwrap(), ci);
-    assert_ne!(k.consts[ci as usize].epoch, k.constant_epoch);
+    assert_ne!(k.graph.consts[ci as usize].epoch, k.graph.constant_epoch);
     let row = k.const_view(ci).unwrap();
     assert_eq!((row.natop, row.natpred), (0, 0));
     assert_eq!((row.ty, row.value()), (Some(ty), Some(body)));
-    assert_eq!(k.consts[ci as usize].epoch, k.constant_epoch);
+    assert_eq!(k.graph.consts[ci as usize].epoch, k.graph.constant_epoch);
     keep.capture(&mut k).unwrap();
     drop(k);
     levels.end_graph(&mut b).unwrap();
@@ -536,7 +537,7 @@ fn retained_constants_follow_the_committed_prefix_but_forget_local_probes() {
     let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
     k.levels.start_graph().unwrap();
     assert!(!keep.restore(&mut k).unwrap());
-    assert!(k.consts.is_empty());
+    assert!(k.graph.consts.is_empty());
 }
 
 #[test]
@@ -629,7 +630,7 @@ fn retained_quotient_uses_the_current_descriptor() {
     let ci = k.const_info(ids[later.index() + 1]).unwrap();
     assert!(k.const_view(ci).unwrap().ty.is_none());
     assert_eq!(k.const_view(ci).unwrap().quot(), Some(later));
-    assert!(k.wants_quot);
+    assert!(k.graph.wants_quot);
     keep.capture(&mut k).unwrap();
     drop(k);
     levels.end_graph(&mut b).unwrap();
@@ -642,11 +643,11 @@ fn retained_quotient_uses_the_current_descriptor() {
     assert!(keep.restore(&mut k).unwrap());
     k.before = 0;
     assert!(matches!(k.const_view(ci), Err(KErr::Unsupported)));
-    assert_ne!(k.consts[ci as usize].epoch, k.constant_epoch);
+    assert_ne!(k.graph.consts[ci as usize].epoch, k.graph.constant_epoch);
     k.before = scope.before;
     assert_eq!(k.const_view(ci).unwrap().ty, Some(ty));
     // A previous lookup may still need an explicit schema on retry.
-    assert!(k.wants_quot);
+    assert!(k.graph.wants_quot);
 
     // No graph created with private schema IDs may be published.
     k.quot_types = Some([ty; 4]);

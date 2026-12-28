@@ -47,7 +47,7 @@ impl Dag<'_, '_, '_, '_> {
         let Some((family, _)) = self.k.const_view(cc)?.ctor() else {
             return Ok(());
         };
-        let Some(&ci) = cache_get!(ConstByCanon, self.k.const_by_canon, &family) else {
+        let Some(&ci) = cache_get!(ConstByCanon, self.k.graph.const_by_canon, &family) else {
             return Ok(());
         };
         let Some(ind) = self.k.const_view(ci)?.ind() else {

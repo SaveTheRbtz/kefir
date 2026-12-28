@@ -31,6 +31,15 @@ def branch_fixture(task="arena"):
 
 
 class ZenComparison(unittest.TestCase):
+    def test_retention_no_longer_requires_a_build_feature(self):
+        image = branch_fixture()["images"]["A"]
+        zen3.check_image(image, image["revision"])
+        image["features"] = ["short-graph-hash"]
+        zen3.check_image(image, image["revision"])
+        image["features"].append("cache-stats")
+        with self.assertRaisesRegex(ValueError, "unqualified build"):
+            zen3.check_image(image, image["revision"])
+
     def test_published_arena_reconciles_every_process_and_keeps_worker_counts_separate(self):
         path = zen3.BENCH / "evidence/zen3-arena-514"
         data = json.loads(path.with_suffix(".json").read_bytes())

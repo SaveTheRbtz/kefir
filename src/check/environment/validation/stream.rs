@@ -223,9 +223,7 @@ pub(crate) fn check_with_axiom_policy<R: Read>(
     let proof_threads = schedule.unwrap_or(1);
     // Only a forward stream owns a stable sequence of original source rows.
     // Private repairs create their own State without this summary.
-    if schedule.is_some() || cfg!(feature = "large-graph-cache") {
-        state.scope_summary = Some(super::OriginalScopeSummary::default());
-    }
+    state.scope_summary = Some(super::OriginalScopeSummary::default());
     let mut attempted = 0u64;
     let mut rejection = None;
     let mut kind = None;

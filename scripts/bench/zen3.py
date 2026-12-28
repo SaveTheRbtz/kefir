@@ -82,9 +82,11 @@ def check_breakdown(row, arena_names):
 
 
 def check_image(binary, rev):
+    # Archived receipts predate the single retention policy.
+    features = ([],) if rev == FORK else (["short-graph-hash"], ["short-graph-hash", "large-graph-cache"])
     check(binary["mode"] == "pgo" and binary["lto"] == "fat" and binary["opt_level"] == 3
           and binary["cpu"] == "znver3" and binary["profile_sha256"]
-          and binary["features"] == ([] if rev == FORK else ["short-graph-hash", "large-graph-cache"]),
+          and binary["features"] in features,
           "unqualified build")
     check(binary["codegen_units"] == 1 and binary["overflow_checks"]
           and binary["target"] == "x86_64-pc-windows-msvc"

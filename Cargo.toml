@@ -22,7 +22,6 @@ default = []
 introspection = []
 cache-stats = []
 short-graph-hash = []
-large-graph-cache = []
 
 [dependencies]
 rayon-core = "=1.13.0"

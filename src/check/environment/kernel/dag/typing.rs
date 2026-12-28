@@ -741,7 +741,7 @@ impl Dag<'_, '_, '_, '_> {
     fn signature_type(&mut self, ci: u32, li: u32) -> R<Id> {
         // Caller carries the same approved constant and instance as eval.
         // Rebinding constructor universes must preserve their full arity.
-        if li == NONE || li as usize >= self.k.linsts.len() {
+        if li == NONE || li as usize >= self.k.graph.linsts.len() {
             return no();
         }
         let arity = self.k.li_levels(li).len();
@@ -766,7 +766,7 @@ impl Dag<'_, '_, '_, '_> {
         if li == 0 || self.k.preserve_level_slots() {
             return Ok(li);
         }
-        let inst = self.k.linsts[li as usize];
+        let inst = self.k.graph.linsts[li as usize];
         let formals: &[NameId] = match &inst.owner {
             InstanceOwner::Singleton(name) => std::slice::from_ref(name),
             InstanceOwner::Pair(names) => names,
@@ -774,7 +774,7 @@ impl Dag<'_, '_, '_, '_> {
             InstanceOwner::Declared { .. } => return Ok(li),
         };
         for (offset, &formal) in formals.iter().enumerate() {
-            let level = self.k.linst_levels[inst.start as usize + offset];
+            let level = self.k.graph.linst_levels[inst.start as usize + offset];
             let actual = self.k.levels.get(level, self.k.b)?;
             if !matches!(actual.kind(), LevelKind::Param(name) if name == formal) {
                 return Ok(li);

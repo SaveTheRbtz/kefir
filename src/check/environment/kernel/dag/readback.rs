@@ -133,7 +133,7 @@ impl Readback {
             Node::Small(a, b) => {
                 self.natural(d.k.b, &NatLit::Small(u64::from(a) | (u64::from(b) << 32)))?
             }
-            Node::Wide(i) => self.natural(d.k.b, nat_literal(&d.k.nats, i))?,
+            Node::Wide(i) => self.natural(d.k.b, nat_literal(&d.k.graph.nats, i))?,
             Node::Fun(..) => return no(),
         };
         self.add(d, row)

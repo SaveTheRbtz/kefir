@@ -3,69 +3,9 @@
 //! No TLS, borrowed metadata, ambient parameter slice or private staging escapes.
 use super::*;
 
-struct Owned {
-    dag_graph: dag::Stored,
-    consts: Vec<CInfo>,
-    constant_epoch: u32,
-    wants_quot: bool,
-    const_by_canon: Map<u32, u32>,
-    linsts: Vec<LInst>,
-    linst_levels: Vec<LevelId>,
-    linst_index: Map<u64, u32>,
-    nats: Vec<NatLit>,
-    level_subst: Map<(u32, u32), LevelId>,
-    level_eq: Map<(u32, u32), bool>,
-    canon_of: Map<u32, LevelId>,
-    level_index: Map<(u8, u32, u32), LevelId>,
-    succ_of: Map<u32, LevelId>,
-    scratch: Vec<Scratch>,
-    nat_ctors: Option<(u32, u32, u32)>,
-}
-impl Owned {
-    fn take(k: &mut Kernel<'_, '_, '_>) -> Self {
-        Self {
-            dag_graph: std::mem::take(&mut k.dag_graph),
-            consts: std::mem::take(&mut k.consts),
-            constant_epoch: k.constant_epoch,
-            wants_quot: k.wants_quot,
-            const_by_canon: std::mem::take(&mut k.const_by_canon),
-            linsts: std::mem::take(&mut k.linsts),
-            linst_levels: std::mem::take(&mut k.linst_levels),
-            linst_index: std::mem::take(&mut k.linst_index),
-            nats: std::mem::take(&mut k.nats),
-            level_subst: std::mem::take(&mut k.level_subst),
-            level_eq: std::mem::take(&mut k.level_eq),
-            canon_of: std::mem::take(&mut k.canon_of),
-            level_index: std::mem::take(&mut k.level_index),
-            succ_of: std::mem::take(&mut k.succ_of),
-            scratch: std::mem::take(&mut k.scratch),
-            nat_ctors: k.nat_ctors,
-        }
-    }
-    fn install(self, k: &mut Kernel<'_, '_, '_>) {
-        // restore checked the epoch before transferring ownership.
-        k.dag_graph = self.dag_graph;
-        k.consts = self.consts;
-        k.constant_epoch = self.constant_epoch + 1;
-        k.wants_quot |= self.wants_quot;
-        k.const_by_canon = self.const_by_canon;
-        k.linsts = self.linsts;
-        k.linst_levels = self.linst_levels;
-        k.linst_index = self.linst_index;
-        k.nats = self.nats;
-        k.level_subst = self.level_subst;
-        k.level_eq = self.level_eq;
-        k.canon_of = self.canon_of;
-        k.level_index = self.level_index;
-        k.succ_of = self.succ_of;
-        k.scratch = self.scratch;
-        k.nat_ctors = self.nat_ctors;
-    }
-}
-
 struct Snapshot {
     raw_imax_rebuild: bool,
-    state: Owned,
+    graph: GraphState,
     levels: Vec<crate::syntax::levels::Level>,
     source_level_end: usize,
     source_expression_end: usize,
@@ -73,13 +13,6 @@ struct Snapshot {
     // Payload only. The persistent one-slot allocation belongs to Retention.
     reserved: u64,
 }
-
-// Both configurations charge the retained allocation to the live run budget.
-pub(super) const QUOTA: u64 = if cfg!(feature = "large-graph-cache") {
-    512 << 20
-} else {
-    20 << 20
-};
 
 /// At most one exclusive attempt can borrow this State-owned container.
 /// Construction invariant: slot capacity/length are at most one; a populated
@@ -114,7 +47,7 @@ fn retire_snapshot(snapshot: Snapshot, budget: &mut Budget) -> Result<(), Resour
     let bytes = snapshot.reserved;
     // Each literal has constant-time destruction, including the boxed
     // magnitude and digit buffer of a computed natural. Charge per literal.
-    let work = budget.charge_work(snapshot.state.nats.len() as u64 + 1);
+    let work = budget.charge_work(snapshot.graph.nats.len() as u64 + 1);
     drop(snapshot);
     let release = budget.release(bytes);
     select_cleanup([work, release])
@@ -183,7 +116,7 @@ impl Retention {
             || snapshot.source_level_end > k.level_end
             || snapshot.raw_imax_rebuild != k.levels.has_raw_imax_rebuild()
             || snapshot.before > k.before
-            || snapshot.state.constant_epoch == u32::MAX
+            || snapshot.graph.constant_epoch == u32::MAX
         {
             cache_event!(Graph, lookup(false));
             cache_event!(Graph, evict());
@@ -191,13 +124,10 @@ impl Retention {
             return Ok(false);
         }
         let Snapshot {
-            state,
+            mut graph,
             levels,
-            source_level_end: _,
-            source_expression_end: _,
-            before: _,
-            raw_imax_rebuild: _,
             reserved,
+            ..
         } = snapshot;
         // The graph owns its generated level handles independently of the
         // decoder. Transfer its charged allocation without copying any rows.
@@ -207,7 +137,10 @@ impl Retention {
             ))
             .ok_or(ResourceError::Invariant)?;
         k.levels.restore_graph(levels)?;
-        state.install(k);
+        // The epoch was checked above. A reused constant must be
+        // validated in the new declaration's visibility frontier.
+        graph.constant_epoch += 1;
+        k.graph = graph;
         cache_event!(Graph, lookup(true));
         // The substitution frontier remains the original source frontier.
         // Restoring generated rows grants no additional input scope.
@@ -223,18 +156,17 @@ impl Retention {
         }
 
         let level_bytes = k.levels.graph_bytes();
-        // Allow for the next independent growth of a graph table.
+        // Count each live allocation once. Future growth must be admitted
+        // against the budget when it happens, even in a restored graph.
         let footprint = k
             .reserved
-            .saturating_add(k.dag_graph.row_padding())
-            .saturating_add(k.dag_graph.replacement())
             .saturating_add(level_bytes)
-            // Exclude the spill directory header from the policy weight.
-            // allocate_header always charges the actual Snapshot.
-            .saturating_add(
-                (crate::resource::charged::bytes::<Snapshot>() - dag::Stored::SPILL_HEADER) as u64,
-            );
-        if footprint > QUOTA {
+            .saturating_add(crate::resource::charged::bytes::<Snapshot>() as u64);
+        // Keep room for another working set of this size. A graph that
+        // cannot grow alongside its replacement should be retired now.
+        if footprint > crate::resource::profile::CACHE_BYTES_PER_SESSION
+            || !k.b.has_storage_headroom(footprint)
+        {
             cache_event!(Graph, capacity_rejection());
             return Ok(());
         }
@@ -246,12 +178,12 @@ impl Retention {
         let levels = k.levels.take_graph()?;
         // No semantic operation may use k after this take; only attempt cleanup
         // follows. Every retained reference is original or inside this graph.
-        let state = Owned::take(k);
+        let graph = std::mem::take(&mut k.graph);
         let reserved = std::mem::replace(&mut k.reserved, 0);
         cache_event!(Graph, admit(1, 1, reserved));
         self.slot.push(Snapshot {
             raw_imax_rebuild: k.levels.has_raw_imax_rebuild(),
-            state,
+            graph,
             levels,
             source_level_end: k.level_end,
             source_expression_end: k.expression_end,
@@ -335,7 +267,7 @@ fn level_comparisons_expire_with_the_generated_rows() {
     let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
     k.levels.start_graph().unwrap();
     assert!(keep.restore(&mut k).unwrap());
-    assert_eq!(k.level_eq.len(), 2);
+    assert_eq!(k.graph.level_eq.len(), 2);
     assert!(k.level_eq(one, generated).unwrap());
     assert!(!k.level_eq(zero, generated).unwrap());
     keep.capture(&mut k).unwrap();

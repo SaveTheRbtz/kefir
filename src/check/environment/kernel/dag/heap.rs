@@ -23,29 +23,10 @@ const EMPTY: Info = Info {
     whnf: NONE,
 };
 
-// A retained graph must fit its rows, their next doubling and a nonempty
-// header under the quota. Keep the largest eligible power of two contiguous.
-// Only graphs that must retire can enter the segmented suffix. Match the
-// source arena's 16 MiB growth unit, or one prefix for smaller quotas.
-const FIRST: usize = 1 << ((retention::QUOTA - 1) / (2 * bytes::<Row>() as u64)).ilog2();
-const CHUNK: usize = (16 << 20) / bytes::<Row>();
-const SPAN: usize = if FIRST < CHUNK { FIRST } else { CHUNK };
-
-// The final doubling can be larger than a spill chunk. Many graphs
-// cross that boundary in their last declaration. Give them one chunk
-// first, keeping the entire prefix directly indexed. If it fills, finish
-// the doubling in one more allocation. Even if every growth copies, the
-// extra copy is smaller than FIRST and total copying stays below 2x.
-const HALF: usize = FIRST / 2;
-const PARTIAL: usize = HALF + SPAN;
-
-fn prefix_capacity(len: usize) -> usize {
-    if PARTIAL < FIRST && len == HALF {
-        PARTIAL
-    } else {
-        logical(len + 1)
-    }
-}
+// Grow the contiguous prefix geometrically up to one 16 MiB chunk.
+// Additional chunks never move earlier rows. The retention policy is
+// independent of the storage geometry.
+const SPAN: usize = (16 << 20) / bytes::<Row>();
 
 #[derive(Default)]
 struct Rows {
@@ -60,10 +41,10 @@ impl Rows {
     #[inline(never)]
     fn grow(&mut self, b: &mut Budget, reserved: &mut u64) -> R<()> {
         debug_assert_eq!(self.len, self.limit);
-        if (self.len as usize) >= FIRST {
+        if (self.len as usize) >= SPAN {
             return self.add_chunk(b, reserved);
         }
-        let next = prefix_capacity(self.first.len());
+        let next = logical(self.first.len() + 1);
         let extra = next - self.first.len();
         charge_bytes(b, reserved, extra * bytes::<Row>())?;
         self.first
@@ -142,54 +123,6 @@ pub(super) struct Heap {
     pub(super) code: Vec<u32>,
     pub(super) source: Exact,
     pub(super) equal_pairs: [Map<(Id, Id), ()>; 3],
-}
-
-impl Stored {
-    pub(in super::super) const SPILL_HEADER: usize = bytes::<Vec<Row>>() + 2 * bytes::<Id>();
-
-    // Retention prices each row store at a power of two. Charge
-    // the live budget only for capacity actually requested.
-    pub(in super::super) fn row_padding(&self) -> u64 {
-        if PARTIAL < FIRST && self.h.rows.limit as usize == PARTIAL {
-            (FIRST.saturating_sub(PARTIAL) * bytes::<Row>()) as u64
-        } else {
-            0
-        }
-    }
-
-    // Leave room for the largest single growth while deciding on retention.
-    // The actual growth remains independently charged by Directory / map_put.
-    pub(in super::super) fn replacement(&self) -> u64 {
-        // An arena vector charges the additional logical capacity on
-        // doubling. Hash tables charge the whole replacement. Count the
-        // next doubling even when there is room in this allocation.
-        fn grow<T: crate::resource::charged::Charged>(xs: &[T]) -> u64 {
-            logical(xs.len()) as u64 * crate::resource::charged::bytes::<T>() as u64
-        }
-        let h = &self.h;
-        // Spilled graphs outgrew the quota under the doubling policy.
-        // Keep that decision even if the smaller actual charge now fits.
-        if !h.rows.spill.is_empty() {
-            return retention::QUOTA;
-        }
-        let mut bytes =
-            (2 * h.source.slots.len() as u64 * Exact::SLOT as u64).max(h.contexts.replacement());
-        for pairs in &h.equal_pairs {
-            if !pairs.is_empty() {
-                bytes = bytes.max(2 * map_bytes::<(u32, u32), ()>(logical(pairs.len())) as u64);
-            }
-        }
-        // Adjacent applications and bindings have no directory entry.
-        // Size the next replacement from the actual slots.
-        bytes
-            .max(h.index.replacement_bytes())
-            .max(grow(&h.rows.first))
-            .max(grow(&h.envs))
-            .max(grow(&h.edges))
-            .max(grow(&h.code))
-            // locals grows only with domains and has the same element size.
-            .max(grow(&h.domains))
-    }
 }
 
 // A single directory serves both stores. It tests the whole hash
@@ -493,7 +426,7 @@ impl Dag<'_, '_, '_, '_> {
                 return false;
             };
             old == ci
-                && self.k.linsts[cli as usize].owner == owner
+                && self.k.graph.linsts[cli as usize].owner == owner
                 && self.k.li_levels(cli) == levels
         }) {
             Probe::Found(word) => Ok(word - 1),
@@ -515,7 +448,7 @@ impl Dag<'_, '_, '_, '_> {
             Node::Const(ci, li) => {
                 let hash = if li != 0
                     && matches!(
-                        self.k.linsts[li as usize].owner,
+                        self.k.graph.linsts[li as usize].owner,
                         InstanceOwner::Singleton(_) | InstanceOwner::Pair(_)
                     ) {
                     short_hash(ci, self.k.li_levels(li))
@@ -1163,51 +1096,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn retention_includes_the_next_growth_of_the_row_store() {
+    fn row_growth_charges_only_the_allocated_prefix() {
         let mut stored = Stored::default();
         let mut b = Budget::new();
+        let rows = &mut stored.h.rows;
         for i in 0..4097 {
-            if i == stored.h.rows.limit {
-                stored.h.rows.grow(&mut b, &mut stored.reserved).unwrap();
+            if i == rows.limit {
+                rows.grow(&mut b, &mut stored.reserved).unwrap();
             }
-            stored.h.rows.push(Row {
+            rows.push(Row {
                 node: Node::Small(i, 0),
                 info: EMPTY,
             });
         }
-        assert_eq!(stored.replacement(), 8192 * 32);
-        stored.h.edges.resize(65537, 0);
-        assert_eq!(stored.replacement(), 131072 * 4);
+        assert_eq!(stored.reserved, 8192 * bytes::<Row>() as u64);
+        assert_eq!(b.snapshot().live_capacity_bytes, stored.reserved);
     }
 
     #[test]
-    fn prefix_growth_preserves_the_retention_weight_and_copy_bound() {
-        let mut graph = Stored::default();
-        let mut capacity = 0;
-        let mut copied = 0;
-        while capacity < FIRST {
-            let next = prefix_capacity(capacity);
-            assert!(capacity < next && next <= FIRST);
-            if capacity == HALF {
-                assert_eq!(next, PARTIAL.min(FIRST));
-            }
-            copied += capacity;
-            assert!(copied < 2 * next);
-            graph.h.rows.limit = next as Id;
-            let actual = (next * bytes::<Row>()) as u64;
-            let weight = (logical(capacity + 1) * bytes::<Row>()) as u64;
-            assert_eq!(actual + graph.row_padding(), weight);
-            capacity = next;
-        }
-        assert_eq!(graph.row_padding(), 0);
-    }
-
-    #[test]
-    fn only_ineligible_graphs_spill_and_their_prefix_does_not_move() {
-        let prefix = FIRST as u64 * bytes::<Row>() as u64;
-        assert!(2 * prefix < retention::QUOTA);
-        assert!(4 * prefix >= retention::QUOTA);
-
+    fn spilled_rows_preserve_prefix_and_charge_each_chunk() {
         // Exercise the spill boundary with a four-row prefix.
         let mut stored = Stored::default();
         let mut b = Budget::new();
@@ -1253,7 +1160,10 @@ mod tests {
         for i in [0, 3, 4, SPAN + 3, SPAN + 4] {
             assert!(rows[i].node == Node::Small(i as u32, 0));
         }
-        assert_eq!(stored.replacement(), retention::QUOTA);
+        assert_eq!(
+            stored.reserved - before,
+            grant + (SPAN * bytes::<Row>()) as u64
+        );
     }
 
     #[test]
@@ -1382,12 +1292,12 @@ mod tests {
             let g = d.fresh(t).unwrap();
             let ga = d.apps_from(g, args).unwrap();
             assert_eq!(ga, g + 1);
-            let before = d.h.index.replacement_bytes();
+            let before = d.h.index.group_count();
             for i in 1..=512 {
                 let val = d.mk(Node::Small(i, 0)).unwrap();
                 d.apps(f, &[val, x]).unwrap();
             }
-            assert!(d.h.index.replacement_bytes() > before);
+            assert!(d.h.index.group_count() > before);
             assert_eq!(d.apps(f, &[x, y, x]).unwrap(), a);
             assert_eq!(d.apps_from(fx, args.after(1)).unwrap(), a);
             assert_eq!(d.apps_from(f, args).unwrap(), a);
@@ -1470,14 +1380,14 @@ mod tests {
             let t = d.mk(Node::Sort(LevelId::ZERO)).unwrap();
             let x = d.fresh(t).unwrap();
             let y = d.fresh(t).unwrap();
-            let before = d.h.index.replacement_bytes();
+            let before = d.h.index.group_count();
             let mut env = 0;
             for _ in 0..256 {
                 let parent = env;
                 env = d.push(parent, t).unwrap();
                 assert_eq!(env, parent + 1);
             }
-            assert_eq!(d.h.index.replacement_bytes(), before);
+            assert_eq!(d.h.index.group_count(), before);
             let end = env;
             for parent in 0..end {
                 let left = d.push(parent, x).unwrap();
@@ -1486,7 +1396,7 @@ mod tests {
                 assert_eq!(d.outer(left), parent);
                 assert_eq!(d.slot(right, 0).unwrap(), y);
             }
-            assert!(d.h.index.replacement_bytes() > before);
+            assert!(d.h.index.group_count() > before);
             for parent in 0..end {
                 assert_eq!(d.push(parent, t).unwrap(), parent + 1);
                 assert_eq!(d.push(parent, x).unwrap(), end + 2 * parent + 1);

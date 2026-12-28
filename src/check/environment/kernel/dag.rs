@@ -172,9 +172,7 @@ pub(super) struct Stored {
 crate::resource::charged::charged! {
     Vec<u64> => 24,
     Vec<Id> => 24,
-    Stored => 384 + Stored::SPILL_HEADER
-        + 2 * crate::resource::charged::bytes::<Vec<u64>>()
-        + crate::resource::charged::bytes::<Vec<Id>>(),
+    Stored => 480,
 }
 
 // A direct context entry is the entire input triple and a graph handle.
@@ -343,20 +341,6 @@ impl Contexts {
             )
         );
         displaced
-    }
-
-    fn replacement(&self) -> u64 {
-        let direct = if self.rows.len() == CONTEXTS {
-            0
-        } else {
-            ((2 * self.rows.len()).max(LOSSY_START)
-                * crate::resource::charged::bytes::<ContextRow>()) as u64
-        };
-        if self.protected.is_empty() {
-            direct.max(Self::BYTES)
-        } else {
-            direct
-        }
     }
 }
 
@@ -601,9 +585,9 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
         self.k.reserved = self
             .k
             .reserved
-            .checked_sub(self.k.dag_graph.reserved)
+            .checked_sub(self.k.graph.dag.reserved)
             .ok_or(ResourceError::Invariant)?;
-        let state = std::mem::take(&mut self.k.dag_graph);
+        let state = std::mem::take(&mut self.k.graph.dag);
         self.h = state.h;
         self.reserved = state.reserved;
         self.next_local = state.next_local;
@@ -633,7 +617,7 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
             Ok(()) => {
                 if let Some(total) = self.k.reserved.checked_add(state.reserved) {
                     self.k.reserved = total;
-                    self.k.dag_graph = state;
+                    self.k.graph.dag = state;
                     return Ok(true);
                 }
                 ResourceError::Counter.into()
@@ -1079,7 +1063,7 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
     // the scratch allocator already charged to this kernel attempt.
     #[cold]
     fn wide(&mut self, mut head: ExprId, suffix: &[u32], env: u32, li: u32) -> R<Id> {
-        let mut args = self.k.scratch.pop().unwrap_or_default();
+        let mut args = self.k.graph.scratch.pop().unwrap_or_default();
         args.clear();
         let r = (|| {
             self.k.scratch_room(&mut args, suffix.len())?;
@@ -1993,7 +1977,7 @@ fn restored_judgments_respect_captured_universe_parameters() {
     assert!(d.misses.is_empty());
     assert!(!owner.has_published_graph());
     assert_eq!(d.k.b.snapshot().live_capacity_bytes, parked - discarded);
-    assert_eq!(d.k.dag_graph.reserved, 0);
+    assert_eq!(d.k.graph.dag.reserved, 0);
     owner.retire(d.k.b).unwrap();
     d.k.levels.end_graph(d.k.b).unwrap();
 }
@@ -2019,7 +2003,7 @@ fn shrinking_prefix_retires_the_entire_graph_and_charge() {
         assert!(!owner.restore(d.k).unwrap());
         d.k.levels.end_graph(d.k.b).unwrap();
         owner.retire(d.k.b).unwrap();
-        assert_eq!(d.k.dag_graph.reserved, 0);
+        assert_eq!(d.k.graph.dag.reserved, 0);
         assert_eq!(d.k.b.snapshot().live_capacity_bytes, base);
     });
 }

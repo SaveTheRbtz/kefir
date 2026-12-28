@@ -232,7 +232,7 @@ def image(spec, original):
     info = read(exe.with_suffix(".json"))
     expected = dict(source_manifest_id=key, mode="pgo", lto="fat", cpu="znver3",
                     target="x86_64-pc-windows-msvc", codegen_units=1, opt_level=3,
-                    features=[] if original else ["short-graph-hash", "large-graph-cache"],
+                    features=[] if original else ["short-graph-hash"],
                     overflow_checks=True, allocator="Windows system")
     require(all(info[k] == v for k, v in expected.items()), info)
     verify_training(spec, info)

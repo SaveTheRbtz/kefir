@@ -507,7 +507,7 @@ fn level_reuse_keeps_the_raw_parent_and_the_exact_instance() {
         // Apply the mapping simultaneously. Resolving a parameter
         // inside a fresh parent must not publish it independently.
         assert_eq!(k.subst_level(same, swap).unwrap(), y);
-        assert!(!k.level_subst.contains_key(&(x.slot(), swap)));
+        assert!(!k.graph.level_subst.contains_key(&(x.slot(), swap)));
         // With no completed operands, a single iterative walk suffices.
         assert_eq!(k.subst_level(dependent, low).unwrap(), zero);
         assert_eq!(k.subst_level(x, unchanged).unwrap(), x);
@@ -2239,7 +2239,7 @@ fn failed_first_visit_has_no_result_and_forces_an_exact_retry() {
         let live = d.k.b.snapshot().live_capacity_bytes;
         assert!(!d.finish(Err(KErr::Unsupported), 0).unwrap());
         assert_eq!(d.k.b.snapshot().live_capacity_bytes, live - parked);
-        assert_eq!(d.k.dag_graph.reserved, 0);
+        assert_eq!(d.k.graph.dag.reserved, 0);
     });
 }
 
@@ -2424,9 +2424,12 @@ fn short_constant_misses_keep_formals_and_recheck_arity() {
         {
             let ci = d.k.const_info(name).unwrap();
             // Simulate a retained signature requiring a fresh view.
-            d.k.consts[ci as usize].epoch = d.k.constant_epoch.wrapping_sub(1);
+            d.k.graph.consts[ci as usize].epoch = d.k.graph.constant_epoch.wrapping_sub(1);
             let x = d.eval(choices[arity], 0, NONE).unwrap();
-            assert_eq!(d.k.consts[ci as usize].epoch, d.k.constant_epoch);
+            assert_eq!(
+                d.k.graph.consts[ci as usize].epoch,
+                d.k.graph.constant_epoch
+            );
             let expected = d.k.intern_li(ci, &[high, zero][..arity]).unwrap();
             assert_eq!(d.mk(Node::Const(ci, expected)).unwrap(), x);
             owners.push(expected);

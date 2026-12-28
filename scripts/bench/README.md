@@ -192,12 +192,17 @@ pass `--arena-514 --results PATH`. The runner checks all reference hashes
 and reports before selecting cases, even when you pass `--case`.
 Use `--events ''` for a separate wall-time run without perf.
 
-The accounting switch permits the published profile 21 and this branch's
-profile 21 to differ in how they identify execution policy. For the earlier
-reference it permits the pinned transition from revision 17 to 18 or 21.
-Revision 18 charges expression storage growth by chunk. Revision 21 also
-raises expression and local-context depth to 98,304 and refines the cost of
-wide arithmetic. Every accepted profile keeps the 16 GiB storage limit.
+The accounting switch compares published revision 21 with local revision
+21 or 22. For the earlier revision 17 oracle it permits local 18, 21 and 22.
+All use the 16 GiB standard limit. Revision 18 charges expression growth
+by chunk. Revision 21 raises expression and context depth to 98,304 and
+refines the cost of wide arithmetic. Revision 22 charges a single graph
+evaluator. Staged inductive and quotient checks count fresh head rewrites
+within a query and carry the count through the telescope. Reusing a cached
+head charges lookup work. Independent proof graphs use the global work
+bound. Compare charges for repeatability within a revision. Keep outcomes,
+locations, diagnostics and all remaining report fields fixed across revisions,
+apart from the build and specification identifiers.
 
 <details>
 <summary>How did the format upgrade affect the older 278 exports?</summary>
@@ -380,15 +385,17 @@ output. The default build compiles out the probes. Stdout retains the usual
 verdict, diagnostics, and resource ledger.
 
 ```sh
-cargo build --release --features short-graph-hash,large-graph-cache,cache-stats
+cargo build --release --features short-graph-hash,cache-stats
 IN=export.ndjson target/release/kefir --single-pass --cache-stats 2> cache.json
 ```
 
-To see how many declarations the value graph checked, look up
-`independent_attempt`. A hit means the graph completed the check.
-A miss means the attempt stopped. Both serial and parallel checks use the
-graph. A failed batch can add a serial replay for diagnostics.
-Use a separate build without `cache-stats` for timing.
+Use `independent_attempt` to count declaration attempts. A hit means
+the graph completed the verification. A miss can be a contradiction or
+an incomplete attempt. One declaration can require another attempt with a
+fresh graph, a quotient signature or a different resource allowance.
+`independent_steps` and `independent_ns` split work between successful
+and unsuccessful attempts. These counters exclude private formation
+queries. Use a separate build without `cache-stats` for timing.
 
 Look up `committed_producers` for repeated declaration checks. Since
 `9d396ee` this counter includes the judgments previously recorded in
@@ -410,22 +417,21 @@ existing result and excludes the initial touch when arithmetic creates it.
 The proof-donor index counts a matching formation, including complete body reuse.
 An inference hit must supply the requested checked or inferred judgment.
 Universe instances must match their owner and complete level vector.
-Open source checks include misses rejected by the initial tag comparison.
-An alpha-equivalent type counts as a hit after its local names are restored.
 
 For caches with measured insertions, the report includes admissions,
 evictions, and the largest observed entry count and slot capacity of one
 instance. An eviction displaces a resident entry inside a live table.
 Attempt teardown and generation resets end the instance. Byte peaks are
 reported where the checker owns a measured entry, payload or graph allocation.
-The retained graph and full-normalization tables also count admissions
-refused by their capacity limits. Tables that expose only probes report
-hits and misses. The direct thunk, leaf and read-key tables also report
-replacements and slot capacity. A binding plan counts as a hit when a
-completed plan was available on entry. Restored constant views count lookups
-in restored epochs. Counters sum across workers and across a serial replay in
-one checker process. The feature uses thread-local writes during checking
-and merges the counters once per worker, including on unwind.
+The retained graph also counts admissions refused by its capacity limit.
+The feature uses thread-local writes and merges the counters once per
+worker, including on unwind.
+
+In an introspection build, normalization counters track direct weak-head
+requests, immediate hits and completed insertions. The reductions counter
+tracks new head rewrites, including unfolds during comparison. Inference
+counts graph derivations. These measures describe work inside the evaluator.
+Use process counters to measure the full cost of a check.
 
 Use `scripts/bench/arena.py --cache-stats` to keep per-export counters and
 whole-corpus totals. The variation report weights each probe equally and
@@ -433,7 +439,7 @@ reports a hit-rate interval when every repetition in that arm observed
 requests. Compare `hits_plus_misses` alongside `hit_percent`. Repeating a
 cheap lookup can raise the hit rate while doing more work. The sum keeps
 the original units, including steps or nanoseconds for evaluator counters
-that split work by success and fallback. A counter introduced in a newer
+that split work by attempt outcome. A counter introduced in a newer
 build gets an estimate for that build alone.
 
 ## Confirm production wall time
@@ -762,11 +768,12 @@ billion on Mathlib. Every hash hit requires exact key equality.
 
 ## Evaluator memory budget
 
-Build with `--features large-graph-cache` to raise the per-checker limit on
-retained evaluator state from 20 MiB to 512 MiB. The checker builds this
-state while checking each export. Its numerical universe handles and proof
-judgments belong to that input's live environment. Each independent checker
-process can use the larger allowance.
+A worker retains a completed graph only when its allocated storage,
+generated levels and header fit the cache limit in the resource profile
+and leave enough room for a second working set of equal size. This is
+an admission check. Only allocated bytes count against the budget.
+Earlier measurements that specify `large-graph-cache` used a fixed
+512 MiB quota. Current builds use the same policy in every configuration.
 
 To measure parallel proofs, add `--proof-threads 4` to the benchmark
 command. Each checker process uses that many proof workers on eligible
@@ -838,7 +845,7 @@ component alongside the toolchain.
 
 ```sh
 RUSTUP_TOOLCHAIN=1.100.1 CARGO_PROFILE_RELEASE_OPT_LEVEL=2 \
-  KEFIR_PGO_PROOF_THREADS=8 KEFIR_PGO_FEATURES=short-graph-hash,large-graph-cache \
+  KEFIR_PGO_PROOF_THREADS=8 KEFIR_PGO_FEATURES=short-graph-hash \
   sh scripts/pgo/build.sh --synthetic
 ```
 
@@ -1135,7 +1142,7 @@ Use [four separate counter pairs](evidence/timeline-bucket.csv) per file to chec
 If a gap points to a worker, repeat the recording on that export using the optional `introspection` build on 64-bit Linux. Use the same features, allocator and thread policy as the original recording. For example, the native synthetic PGO experiment uses
 
 ```sh
-KEFIR_PGO_FEATURES=short-graph-hash,large-graph-cache,introspection \
+KEFIR_PGO_FEATURES=short-graph-hash,introspection \
   KEFIR_PGO_PROOF_THREADS=auto CARGO_TARGET_DIR="$PWD/target/probe" \
   sh scripts/pgo/build.sh --synthetic
 KEFIR_PROOF_SPANS=1 python3 -B scripts/bench/timeline.py record target/attempts \

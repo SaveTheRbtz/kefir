@@ -35,7 +35,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
 
     #[inline]
     fn subst_parametric(&mut self, l: LevelId, li: u32, kind: LevelKind) -> R<LevelId> {
-        if let Some(&r) = cache_get!(LevelSubst, self.level_subst, &(l.slot(), li)) {
+        if let Some(&r) = cache_get!(LevelSubst, self.graph.level_subst, &(l.slot(), li)) {
             return Ok(r);
         }
         self.substitute_new(l, li, kind)
@@ -55,7 +55,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             LevelSubst,
             self.b,
             &mut self.reserved,
-            &mut self.level_subst,
+            &mut self.graph.level_subst,
             (l.slot(), li),
             r,
         )?;
@@ -77,11 +77,11 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             if !node.has_param() {
                 return Ok(Some(id));
             }
-            if let Some(&raw) = cache_get!(LevelSubst, self.level_subst, &(id.slot(), li)) {
+            if let Some(&raw) = cache_get!(LevelSubst, self.graph.level_subst, &(id.slot(), li)) {
                 return Ok(Some(raw));
             }
             if matches!(node.kind(), LevelKind::Param(_))
-                && self.linsts[li as usize].owner.arity() <= LEVEL_ARGS as u32
+                && self.graph.linsts[li as usize].owner.arity() <= LEVEL_ARGS as u32
             {
                 return self.subst_template(id, li, node.kind()).map(Some);
             }
@@ -123,7 +123,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     }
 
     fn subst_template(&mut self, l: LevelId, li: u32, kind: LevelKind) -> R<LevelId> {
-        let inst = self.linsts[li as usize];
+        let inst = self.graph.linsts[li as usize];
         let params: &[NameId] = match &inst.owner {
             InstanceOwner::Declared { ci, .. } => {
                 let span = self.const_view(*ci)?.params;
@@ -135,8 +135,8 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         };
         // The instance store is immutable during substitution. Borrow this
         // disjoint field rather than copying an unbounded replacement list.
-        let args =
-            &self.linst_levels[inst.start as usize..(inst.start + inst.owner.arity()) as usize];
+        let args = &self.graph.linst_levels
+            [inst.start as usize..(inst.start + inst.owner.arity()) as usize];
         let names = self.names;
         // Match the bounded instance buffer. Wider mappings keep
         // the exact table to avoid an unbounded duplicate scan.
@@ -196,7 +196,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         {
             return Ok(l);
         }
-        if let Some(&c) = cache_get!(CanonOf, self.canon_of, &l.slot()) {
+        if let Some(&c) = cache_get!(CanonOf, self.graph.canon_of, &l.slot()) {
             return Ok(c);
         }
         let key = match self.levels.get(l, self.b)?.kind() {
@@ -206,14 +206,14 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             LevelKind::IMax(a, c) => (3, self.canon_level(a)?.slot(), self.canon_level(c)?.slot()),
             LevelKind::Param(n) => (4, self.canon(n)?, 0),
         };
-        let c = match cache_get!(LevelIndex, self.level_index, &key) {
+        let c = match cache_get!(LevelIndex, self.graph.level_index, &key) {
             Some(&c) => c,
             None => {
                 cache_map_put!(
                     LevelIndex,
                     self.b,
                     &mut self.reserved,
-                    &mut self.level_index,
+                    &mut self.graph.level_index,
                     key,
                     l
                 )?;
@@ -224,14 +224,14 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             CanonOf,
             self.b,
             &mut self.reserved,
-            &mut self.canon_of,
+            &mut self.graph.canon_of,
             l.slot(),
             c
         )?;
         Ok(c)
     }
     pub(super) fn succ(&mut self, l: LevelId) -> R<LevelId> {
-        if let Some(&r) = cache_get!(SuccOf, self.succ_of, &l.slot()) {
+        if let Some(&r) = cache_get!(SuccOf, self.graph.succ_of, &l.slot()) {
             return Ok(r);
         }
         let r = self.levels.append(LevelKind::Succ(l), self.names, self.b)?;
@@ -239,7 +239,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             SuccOf,
             self.b,
             &mut self.reserved,
-            &mut self.succ_of,
+            &mut self.graph.succ_of,
             l.slot(),
             r
         )?;
@@ -348,7 +348,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         } else {
             (c.slot(), a.slot())
         };
-        if let Some(&r) = cache_get!(LevelEq, self.level_eq, &key) {
+        if let Some(&r) = cache_get!(LevelEq, self.graph.level_eq, &key) {
             return Ok(r);
         }
         let names = self.names;
@@ -363,7 +363,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             LevelEq,
             self.b,
             &mut self.reserved,
-            &mut self.level_eq,
+            &mut self.graph.level_eq,
             key,
             r
         )?;
@@ -373,8 +373,8 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         Ok(self.levels.get(l, self.b)?.zero() == LevelZero::Zero)
     }
     pub(super) fn li_levels(&self, li: u32) -> &[LevelId] {
-        let inst = self.linsts[li as usize];
-        &self.linst_levels[inst.start as usize..(inst.start + inst.owner.arity()) as usize]
+        let inst = self.graph.linsts[li as usize];
+        &self.graph.linst_levels[inst.start as usize..(inst.start + inst.owner.arity()) as usize]
     }
     /// Cold overflow for the existing typed universe substitution. Both callers
     /// validate exact arity first. No instance is published until every level
@@ -423,15 +423,15 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         if li == 0 {
             return Ok(li);
         }
-        let old = self.linsts[li as usize].owner;
+        let old = self.graph.linsts[li as usize].owner;
         if self.same_instance_owner(old, self.instance_owner(ci, old.arity())?)? {
             return Ok(li);
         }
-        let inst = self.linsts[li as usize];
+        let inst = self.graph.linsts[li as usize];
         let (start, len) = (inst.start as usize, inst.owner.arity() as usize);
         if len <= LEVEL_ARGS {
             let mut buffer = [LevelId::ZERO; LEVEL_ARGS];
-            buffer[..len].copy_from_slice(&self.linst_levels[start..start + len]);
+            buffer[..len].copy_from_slice(&self.graph.linst_levels[start..start + len]);
             return self.intern_li(ci, &buffer[..len]);
         }
         self.rebind_wide_instance(ci, start, len)
@@ -443,7 +443,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         let result = (|| {
             room(self.b, &mut reserved, &mut buffer, len)?;
             self.steps_by(len as u64)?;
-            buffer.extend_from_slice(&self.linst_levels[start..start + len]);
+            buffer.extend_from_slice(&self.graph.linst_levels[start..start + len]);
             self.intern_li(ci, &buffer)
         })();
         self.finish_level_buffer(result, buffer, reserved)
@@ -469,9 +469,10 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     pub(super) fn instance_owner(&self, ci: u32, arity: u32) -> R<InstanceOwner> {
         if (1..=4).contains(&arity)
             && let Some(info) = self
+                .graph
                 .consts
                 .get(ci as usize)
-                .filter(|i| i.epoch == self.constant_epoch)
+                .filter(|i| i.epoch == self.graph.constant_epoch)
         {
             if arity <= 2 {
                 if let Some(owner) = self.short_owner(info.params, arity as usize)? {
@@ -556,7 +557,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             h.write_u32(l.slot());
         }
         let key = h.finish();
-        let mut cur = self.linst_index.get(&key).copied().unwrap_or(NONE);
+        let mut cur = self.graph.linst_index.get(&key).copied().unwrap_or(NONE);
         let head = cur;
         while cur != NONE {
             // The caller's initial span does not bound a collision chain.
@@ -565,7 +566,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             if levels.len() > LEVEL_ARGS {
                 self.steps_by(levels.len() as u64)?;
             }
-            let inst = self.linsts[cur as usize];
+            let inst = self.graph.linsts[cur as usize];
             if self.same_instance_owner(inst.owner, owner)? && self.li_levels(cur) == levels {
                 cache_event!(LinstIndex, lookup(true));
                 return Ok(cur);
@@ -573,17 +574,17 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             cur = inst.next;
         }
         cache_event!(LinstIndex, lookup(false));
-        let id = self.linsts.len() as u32;
-        let start = self.linst_levels.len() as u32;
+        let id = self.graph.linsts.len() as u32;
+        let start = self.graph.linst_levels.len() as u32;
         room(
             self.b,
             &mut self.reserved,
-            &mut self.linst_levels,
+            &mut self.graph.linst_levels,
             levels.len(),
         )?;
-        room(self.b, &mut self.reserved, &mut self.linsts, 1)?;
-        self.linst_levels.extend_from_slice(levels);
-        self.linsts.push(LInst {
+        room(self.b, &mut self.reserved, &mut self.graph.linsts, 1)?;
+        self.graph.linst_levels.extend_from_slice(levels);
+        self.graph.linsts.push(LInst {
             owner,
             start,
             next: head,
@@ -592,7 +593,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             LinstIndex,
             self.b,
             &mut self.reserved,
-            &mut self.linst_index,
+            &mut self.graph.linst_index,
             key,
             id
         )?;
@@ -603,7 +604,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         if a == c {
             return Ok(true);
         }
-        let (la, lc) = (self.linsts[a as usize], self.linsts[c as usize]);
+        let (la, lc) = (self.graph.linsts[a as usize], self.graph.linsts[c as usize]);
         if la.owner.arity() != lc.owner.arity() {
             return Ok(false);
         }
@@ -613,8 +614,8 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         for offset in 0..la.owner.arity() as usize {
             // Read stable handles before the mutating universe comparison;
             // no owned copies survive that operation.
-            let x = self.linst_levels[la.start as usize + offset];
-            let y = self.linst_levels[lc.start as usize + offset];
+            let x = self.graph.linst_levels[la.start as usize + offset];
+            let y = self.graph.linst_levels[lc.start as usize + offset];
             if !self.level_eq(x, y)? {
                 return Ok(false);
             }

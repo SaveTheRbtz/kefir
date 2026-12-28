@@ -28,7 +28,7 @@ CORPUS = "976172edd79b686fc0b223165e532ddbbe0453815b124725d232fa498afec321"
 SETTINGS = dict(CARGO_PROFILE_RELEASE_LTO="fat", CARGO_PROFILE_RELEASE_OPT_LEVEL="3",
                 CARGO_PROFILE_RELEASE_CODEGEN_UNITS="1", CARGO_INCREMENTAL="0",
                 KEFIR_PGO_TARGET_CPU="native", KEFIR_PGO_PROOF_THREADS="auto",
-                KEFIR_PGO_FEATURES="short-graph-hash,large-graph-cache")
+                KEFIR_PGO_FEATURES="short-graph-hash")
 
 
 def source_id(root):

@@ -98,9 +98,9 @@ impl Kernel<'_, '_, '_> {
     /// its payload reservation. The fixed pool-container bound is in `init`.
     #[inline]
     pub(super) fn recycle(&mut self, v: Scratch) -> Result<(), ResourceError> {
-        let n = self.scratch.len();
-        if n < 64 && n < self.scratch.capacity() {
-            self.scratch.push(v);
+        let n = self.graph.scratch.len();
+        if n < 64 && n < self.graph.scratch.capacity() {
+            self.graph.scratch.push(v);
             return Ok(());
         }
         self.recycle_slow(v)
@@ -109,8 +109,8 @@ impl Kernel<'_, '_, '_> {
     /// already-allocated pool slots need neither allocator nor release code.
     #[cold]
     fn recycle_slow(&mut self, v: Scratch) -> Result<(), ResourceError> {
-        if self.scratch.len() < 64 && spare(&mut self.scratch, 1).is_ok() {
-            self.scratch.push(v);
+        if self.graph.scratch.len() < 64 && spare(&mut self.graph.scratch, 1).is_ok() {
+            self.graph.scratch.push(v);
             return Ok(());
         }
         let bytes = (v.slots * crate::resource::charged::bytes::<u32>()) as u64;

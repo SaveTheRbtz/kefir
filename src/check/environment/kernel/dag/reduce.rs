@@ -745,7 +745,7 @@ impl Dag<'_, '_, '_, '_> {
         // exposed family can authorize eta after reduction.
         if !rec.k
             && !rec.eta
-            && let Some(&ci) = cache_get!(ConstByCanon, self.k.const_by_canon, &rec.family)
+            && let Some(&ci) = cache_get!(ConstByCanon, self.k.graph.const_by_canon, &rec.family)
             && !self
                 .k
                 .const_view(ci)?
@@ -891,7 +891,7 @@ impl Dag<'_, '_, '_, '_> {
         prop: bool,
     ) -> R<Option<Id>> {
         self.k.steps_by(u64::from(count))?;
-        let mut fields = self.k.scratch.pop().unwrap_or_default();
+        let mut fields = self.k.graph.scratch.pop().unwrap_or_default();
         fields.clear();
         let result = (|| {
             self.k.scratch_room(&mut fields, count as usize)?;
@@ -960,8 +960,8 @@ impl Dag<'_, '_, '_, '_> {
         let (x, y) = (self.natural_id(x)?, self.natural_id(y)?);
         self.k.observe_pair(x, y)?;
         compare_naturals(
-            nat_literal(&self.k.nats, x),
-            nat_literal(&self.k.nats, y),
+            nat_literal(&self.k.graph.nats, x),
+            nat_literal(&self.k.graph.nats, y),
             self.k.b,
         )
     }
@@ -982,7 +982,7 @@ impl Dag<'_, '_, '_, '_> {
         let (left, right) = (self.natural_id(x)?, self.natural_id(y)?);
         self.k.observe_pair(left, right)?;
         let id = self.k.product_id(Recipe { op, left, right })?;
-        match self.k.nats[id as usize] {
+        match self.k.graph.nats[id as usize] {
             NatLit::Small(n) => self.small(n),
             _ => self.mk(Node::Wide(id)),
         }

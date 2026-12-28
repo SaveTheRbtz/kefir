@@ -160,8 +160,8 @@ impl Kernel<'_, '_, '_> {
         let before = self.reserved;
         let r = computed_nat(
             recipe.op,
-            nat_literal(&self.nats, recipe.left),
-            nat_literal(&self.nats, recipe.right),
+            nat_literal(&self.graph.nats, recipe.left),
+            nat_literal(&self.graph.nats, recipe.right),
             self.b,
             &mut self.reserved,
         )?;
@@ -170,7 +170,8 @@ impl Kernel<'_, '_, '_> {
         // and turn long chains into recursive cache fills.
         let bytes = self.reserved - before;
         let id = self.store_nat(r)?;
-        if matches!(&self.nats[id as usize], NatLit::Computed(n, _) if !n[0].fits_scalar_format()) {
+        if matches!(&self.graph.nats[id as usize], NatLit::Computed(n, _) if !n[0].fits_scalar_format())
+        {
             self.remember_natural(id, recipe, bytes, NONE)?;
         }
         Ok(id)
@@ -178,9 +179,9 @@ impl Kernel<'_, '_, '_> {
     /// Operand observations borrow this append-only store. The byte
     /// reservation remains in `self.reserved` until this attempt retires.
     pub(super) fn store_nat(&mut self, n: NatLit) -> R<u32> {
-        let id = self.nats.len() as u32;
-        room(self.b, &mut self.reserved, &mut self.nats, 1)?;
-        self.nats.push(n);
+        let id = self.graph.nats.len() as u32;
+        room(self.b, &mut self.reserved, &mut self.graph.nats, 1)?;
+        self.graph.nats.push(n);
         Ok(id)
     }
     fn remember_natural(&mut self, id: u32, recipe: Recipe, bytes: u64, pin: u32) -> R<()> {
@@ -195,14 +196,14 @@ impl Kernel<'_, '_, '_> {
                 break;
             };
             cache_event!(Naturals, evict());
-            self.nats[entry.id as usize] = NatLit::Evicted(entry.recipe);
+            self.graph.nats[entry.id as usize] = NatLit::Evicted(entry.recipe);
             self.b.release(entry.bytes)?;
             self.reserved = self
                 .reserved
                 .checked_sub(entry.bytes)
                 .ok_or(ResourceError::Invariant)?;
         }
-        let NatLit::Computed(_, slot) = &mut self.nats[id as usize] else {
+        let NatLit::Computed(_, slot) = &mut self.graph.nats[id as usize] else {
             return Err(ResourceError::Invariant.into());
         };
         *slot = store.push(
@@ -223,16 +224,16 @@ impl Kernel<'_, '_, '_> {
         if id == NONE {
             return Ok(());
         }
-        if let NatLit::Evicted(recipe) = self.nats[id as usize] {
+        if let NatLit::Evicted(recipe) = self.graph.nats[id as usize] {
             cache_event!(Naturals, lookup(false));
             let old = self.reserved;
-            let value = replay(&self.nats, recipe, self.b, &mut self.reserved, 0)?;
+            let value = replay(&self.graph.nats, recipe, self.b, &mut self.reserved, 0)?;
             if !matches!(value, NatLit::Computed(..)) {
                 return Err(ResourceError::Invariant.into());
             }
-            self.nats[id as usize] = value;
+            self.graph.nats[id as usize] = value;
             self.remember_natural(id, recipe, self.reserved - old, pin)?;
-        } else if let NatLit::Computed(_, slot) = self.nats[id as usize]
+        } else if let NatLit::Computed(_, slot) = self.graph.nats[id as usize]
             && slot != NONE
         {
             // Witnesses and compact computed values have no recipe.

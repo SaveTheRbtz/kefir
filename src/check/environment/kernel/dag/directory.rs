@@ -37,7 +37,7 @@ fn find_eight(keys: &[u32; 8], target: u32) -> u32 {
 }
 
 #[derive(Default)]
-pub(super) struct Page {
+struct Page {
     groups: Vec<Group>,
     // Number of insertions before the next 3/4-load resize.
     remaining: usize,
@@ -56,12 +56,8 @@ impl Page {
         }
     }
 
-    pub(super) fn replacement_bytes(&self) -> u64 {
-        self.next_groups() as u64 * BYTES as u64
-    }
-
     #[inline]
-    pub(super) fn probe(&self, hash: u32, same: impl Fn(u32) -> bool) -> Probe {
+    fn probe(&self, hash: u32, same: impl Fn(u32) -> bool) -> Probe {
         if self.groups.is_empty() {
             cache_event!(Interned, lookup(false));
             return Probe::Vacant(0);
@@ -91,19 +87,18 @@ impl Page {
     }
 
     /// The caller has reserved the arena row and made no index changes
-    /// since the vacant probe. Return whether this insertion grew the page.
+    /// since the vacant probe.
     /// Six entries per group give a 3/4 load factor.
     #[inline(always)]
-    pub(super) fn insert(
+    fn insert(
         &mut self,
         mut at: usize,
         hash: u32,
         id: u32,
         b: &mut Budget,
         reserved: &mut u64,
-    ) -> R<bool> {
-        let exhausted = self.remaining == 0;
-        if exhausted {
+    ) -> R<()> {
+        if self.remaining == 0 {
             self.grow(b, reserved)?;
             at = Self::empty(&self.groups, hash);
         }
@@ -113,7 +108,7 @@ impl Page {
         g.hashes[at % 8] = hash;
         g.ids[at % 8] = id;
         self.remaining -= 1;
-        Ok(exhausted)
+        Ok(())
     }
 
     fn empty(groups: &[Group], hash: u32) -> usize {
@@ -172,7 +167,6 @@ crate::resource::charged::charged! { Page => 32 }
 #[derive(Default)]
 pub(super) struct Directory {
     pages: Vec<Page>,
-    replacement: u64,
     // Keep the charge identical in counter builds. Release builds never
     // update the two diagnostic totals on the probe or insertion path.
     #[cfg_attr(not(feature = "cache-stats"), allow(dead_code))]
@@ -186,10 +180,9 @@ impl Directory {
         (owner >> OWNER_BITS) as usize
     }
 
-    pub(super) fn replacement_bytes(&self) -> u64 {
-        self.replacement.max(
-            logical(self.pages.len()) as u64 * crate::resource::charged::bytes::<Page>() as u64,
-        )
+    #[cfg(test)]
+    pub(super) fn group_count(&self) -> usize {
+        self.pages.iter().map(|p| p.groups.len()).sum()
     }
 
     #[inline]
@@ -229,9 +222,7 @@ impl Directory {
         let page = &mut self.pages[i];
         #[cfg(feature = "cache-stats")]
         let old = page.groups.len();
-        if page.insert(at, hash, id, b, reserved)? {
-            self.replacement = self.replacement.max(page.replacement_bytes());
-        }
+        page.insert(at, hash, id, b, reserved)?;
         #[cfg(feature = "cache-stats")]
         {
             self.totals.0 += 1;
@@ -271,7 +262,7 @@ mod tests {
                     .unwrap();
             }
         }
-        let high = d.replacement_bytes();
+        let high = d.group_count();
         let before = d.pages[0].groups.len();
         for i in 161..=4096 {
             let Probe::Vacant(at) = d.probe(4096, hash, |_| false) else {
@@ -280,7 +271,7 @@ mod tests {
             d.insert(4096, at, hash, i, &mut b, &mut reserved).unwrap();
         }
         assert_eq!(d.pages[0].groups.len(), before);
-        assert!(d.replacement_bytes() > high);
+        assert!(d.group_count() > high);
         for i in 1..=160 {
             for owner in [4095, 4096, 32769] {
                 let value = owner + 100_000 * i;
@@ -352,7 +343,7 @@ mod tests {
             unreachable!()
         };
         // Leave one byte less than the replacement needs, then retry.
-        let next = index.replacement_bytes();
+        let next = (index.next_groups() * BYTES) as u64;
         assert_eq!(next, (1 << OWNER_BITS) * 8);
         let extra = crate::resource::profile::MANAGED_LIVE_BYTES - reserved - (next - 1);
         b.reserve(extra).unwrap();

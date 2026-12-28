@@ -86,35 +86,23 @@ answers mean, and how it computes.
 
 ### How it computes
 
-- **Proofs reuse a value graph.** The checker unfolds definitions on demand.
-  Within a check it can resume interrupted reductions, comparisons and
-  application checks. If the graph cannot finish, a general check handles
-  the remaining obligations. Only a complete check authorizes a declaration.
-- **Variables under binders are reused.** In a shallow ordinary scope, the
-  evaluator names a new variable by its type and the number of open binders
-  of that same type. Adding a binder of another type preserves the identities
-  used by cached judgments. Deeper or specialized scopes use absolute depths.
-- **Proof arguments are not compared.** When two applications of the same
-  function are compared, an argument whose type is a proposition is skipped,
-  since any two proofs of a proposition are equal. Which arguments are proofs
-  is read once from the function's type and cached.
-- **Structures are split before they are reduced.** A recursor applied to a
-  value of a single-constructor structure can fire on that value's projections
-  without first reducing the value.
-- **Hot definitions get derived rules.** When one definition has been unfolded
-  32 times while checking a declaration, kefir derives rules from its body of
-  the form "if these arguments are these constructors, the call is this field,
-  this argument or this recursive call", and applies them instead of unfolding
-  while they match. Nothing is keyed by name.
-- **Work carries over between declarations.** Lean's kernel
-  starts each declaration with empty caches. kefir keeps up to 20 MiB of
-  evaluator state from one declaration to the next (512 MiB with the
-  optional `large-graph-cache` feature), and recognizes a theorem
-  whose statement and proof repeat one already checked.
-- **Caches are small and forgetful.** Most caches are fixed-size tables of at
-  most 2¹⁹ slots that overwrite on collision, so a large input pays memory only
-  where kefir must remember exactly. Every cache states which results it holds
-  and where they remain valid.
+- **One value graph checks every judgment.** Declarations, generated
+  inductive rules and quotient signatures use the same evaluator. It
+  unfolds definitions on demand and can resume interrupted reductions,
+  argument comparisons and application checks within a proof.
+- **Binders preserve sharing.** In shallow scopes the graph identifies a
+  variable by its type and its rank among binders of that type. An unrelated
+  binder leaves the identities used by cached judgments intact. Deep scopes
+  use absolute positions.
+- **Proofs can compare equal without evaluating their bodies.** The checker
+  first establishes that they prove the same proposition. For a computing
+  eliminator it must also account for the argument that drives reduction.
+- **Generated rules retain their exact syntax.** When the checker opens a
+  family type, it reduces the outer head and preserves the syntax beneath
+  it. A recursor must still match the generated rule.
+- **Verified work carries over.** The checker recognizes repeated theorem
+  statements and proofs. A worker can keep its graph if the actual storage
+  fits the session cache limit and leaves room for another graph of that size.
 - **Proofs start while input arrives.** Each proof sees only the declarations
   available at its original position. Workers share the immutable input
   rows and keep their own temporary values. A failed check can retry one
@@ -159,7 +147,7 @@ Run it from the repository root.
 
 ```sh
 rustup component add llvm-tools-preview
-KEFIR_PGO_FEATURES=short-graph-hash,large-graph-cache \
+KEFIR_PGO_FEATURES=short-graph-hash \
   scripts/pgo/build.sh --synthetic
 IN=path/to/export.ndjson ./target/pgo/kefir --single-pass
 ```
