@@ -35,7 +35,6 @@ mod dag;
 pub(crate) use dag::Readback;
 mod levels;
 mod natural;
-mod parallel;
 mod retention;
 mod table;
 pub(super) use retention::{Retention, select_cleanup};
@@ -441,6 +440,18 @@ impl<'e, 'w, 'rows> Kernel<'e, 'w, 'rows> {
 
     // ---------- accounting ----------
 
+    /// All attempts pay their last partial work block and drop their
+    /// private allocations before returning capacity to the shared pool.
+    /// A retained graph has already transferred its charge to its owner.
+    fn retire(self) -> Result<(), ResourceError> {
+        drop(self.graph);
+        drop(self.natural_store);
+        select_cleanup([
+            self.b.charge_work(self.steps - self.charged),
+            self.b.release(self.reserved),
+        ])
+    }
+
     /// Reserve the scratch pool and seed the identity universe instance.
     fn init(&mut self) -> R<()> {
         // A fixed upper bound for the existing optional 64-entry pool itself.
@@ -740,14 +751,9 @@ pub(crate) fn formation(
         k.checked_context = Some(context);
         k.formation_path = *path;
         let result = dag::formation(&mut k, &mut input, source);
-        let steps = k.steps - k.charged;
-        let reserved = k.reserved;
         let wants = k.graph.wants_quot;
         let completed = k.formation_path;
-        drop(k);
-        let charge = budget.charge_work(steps);
-        let release = budget.release(reserved);
-        match finish_attempt(result.map(drop), charge, release, wants && types.is_none())? {
+        match finish_attempt(result.map(drop), k.retire(), wants && types.is_none())? {
             Attempt::Checked => {
                 *path = completed;
                 return result.map_err(|_| ResourceError::Invariant.into());
@@ -877,8 +883,6 @@ fn attempt(
         }
         other => other,
     };
-    let steps = k.steps - k.charged;
-    let reserved = k.reserved;
     #[cfg(feature = "introspection")]
     markers::finish(
         begin,
@@ -889,20 +893,11 @@ fn attempt(
         k.steps,
         result.is_ok(),
     );
-    drop(k);
-    let charge = budget.charge_work(steps);
-    let release = budget.release(reserved);
-    let cleanup = if graph_started {
-        levels.end_graph(budget)
-    } else {
-        Ok(())
-    };
-    let answer = finish_attempt(
-        result,
-        charge,
-        select_cleanup([release, cleanup]),
-        wants_quot,
-    )?;
+    let mut cleanup = k.retire();
+    if graph_started {
+        cleanup = select_cleanup([cleanup, levels.end_graph(budget)]);
+    }
+    let answer = finish_attempt(result, cleanup, wants_quot)?;
     // A fresh serial graph with the same authority would repeat this miss.
     // Repair can supply quotient types, discard a retained graph or retry
     // a split proof without partitioning.
@@ -912,12 +907,10 @@ fn attempt(
     Ok(answer)
 }
 
-/// All three operations have completed before selecting a failure. A cleanup
-/// internal error must dominate every support/resource decline.
+/// An internal error during cleanup must dominate a support or resource decline.
 fn finish_attempt(
     result: R<()>,
-    charge: Result<(), ResourceError>,
-    release: Result<(), ResourceError>,
+    cleanup: Result<(), ResourceError>,
     needs_quotient: bool,
 ) -> Result<Attempt, super::normalization::HeadError> {
     let operation = match result {
@@ -928,8 +921,7 @@ fn finish_attempt(
         .then_some(UseError::LiteralArithmetic.into());
     if let Some(error) = super::normalization::select_failure([
         operation,
-        charge.err().map(Into::into),
-        release.err().map(Into::into),
+        cleanup.err().map(Into::into),
         unsupported,
     ]) {
         return Err(error);

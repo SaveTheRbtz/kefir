@@ -227,22 +227,33 @@ impl Dag<'_, '_, '_, '_> {
         let owner = std::thread::current().id();
         let check_right = || {
             cache_event!(DagStolen, lookup(owner != std::thread::current().id()));
-            parallel::on_prefix(
-                env,
-                scope,
-                (names, source, exprs),
-                universe,
-                &mut child,
-                |k| {
-                    k.deadline = ARGUMENT_WORK;
-                    k.init()?;
-                    let mut d = Dag::new(k);
-                    let attempt = d
-                        .reopen(context)
-                        .and_then(|e| d.discharge(right, None, e, context, source, scope));
-                    if d.finish(attempt, 0)? { Ok(()) } else { no() }
-                },
-            )
+            #[cfg(feature = "cache-stats")]
+            let _flush = crate::cache_stats::Worker;
+            if env.stage.is_some() || env.entries.len() != env.len() {
+                return Err(ResourceError::Invariant.into());
+            }
+            let anchor = 0u8;
+            let mut lane = Lane::default();
+            lane.set_stack_base(&anchor);
+            let mut levels = Levels::worker();
+            levels.advance_original(scope.level_end, source, universe)?;
+            levels.start_graph()?;
+            let mut k =
+                Kernel::new_in(env, names, exprs, &mut levels, &mut child, scope, &mut lane);
+            k.deadline = ARGUMENT_WORK;
+            let result = k.init().and_then(|()| {
+                let mut d = Dag::new(&mut k);
+                let attempt = d
+                    .reopen(context)
+                    .and_then(|e| d.discharge(right, None, e, context, source, scope));
+                if d.finish(attempt, 0)? { Ok(()) } else { no() }
+            });
+            let operation = match result {
+                Err(KErr::Resource(e)) => Err(e),
+                _ => Ok(()),
+            };
+            select_cleanup([operation, k.retire(), levels.end_graph(&mut child)])?;
+            result
         };
         let (first, second) = crate::run::parallelism::join(
             || self.discharge(left, local, locals, context, source, scope),

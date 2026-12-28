@@ -8,7 +8,7 @@
 use super::*;
 use crate::syntax::column::Column;
 mod pipeline;
-use crate::check::environment::normalization::{Mode, Scope};
+use crate::check::environment::normalization::{HeadError, Mode, Scope, UseError};
 use crate::decode::primitive_decode::declarations::{Hint, Kind, Request};
 use crate::decode::primitive_decode::ordinary_session::{Negative, Stop, Working};
 use crate::decode::primitive_decode::{DeclarationKind, Decoder};
@@ -329,7 +329,7 @@ impl Pending {
         }
         let slot = (request.ty.slot().wrapping_mul(0x9e37_79b9) >> 16) as usize;
         // A dependency always points backwards. A later body may assume its
-        // earlier formation only if the complete batch eventually checks.
+        // earlier formation only if all published proofs eventually check.
         let mut reuse_formation = false;
         if let Some(donor) = self
             .statements
@@ -417,11 +417,6 @@ impl Pending {
         #[cfg(test)]
         crate::run::LAST_VERIFIED.set(self.verified);
     }
-    pub(super) fn allocation(&self) -> u64 {
-        self.statements.capacity() as u64 * bytes::<u32>() as u64
-            + self.jobs.allocation()
-            + self.authorities.allocation()
-    }
     // The first unverified slot must be the first failed judgment.
     // This pass never executes a proof.
     fn resolve(
@@ -434,7 +429,9 @@ impl Pending {
         if failure.map_or(published, |p| p.index) != self.verified {
             return None;
         }
-        let allocation = self.allocation();
+        let allocation = self.statements.capacity() as u64 * bytes::<u32>() as u64
+            + self.jobs.allocation()
+            + self.authorities.allocation();
         drop(self);
         b.release(allocation).ok()?;
         Some(failure)
@@ -448,7 +445,6 @@ impl Pending {
         worker: &mut Worker,
     ) -> Option<()> {
         let syntax = decoder.syntax();
-        use super::normalization::{HeadError, UseError};
         let anchor = 0u8;
         let mut env = Environment::default();
         let mut levels = Levels::worker();
@@ -459,6 +455,17 @@ impl Pending {
                 break;
             }
             let job = &self.jobs[index];
+            let request = job.request(source)?;
+            // A refused shared reservation ends admission on every lane.
+            // Report the gap without running the rest of a queued suffix.
+            if worker.b.conflict().is_some() {
+                worker.failure = Some(job.problem(
+                    index,
+                    declaration_kind(&request)?,
+                    Some(crate::resource::failure::CONCURRENT),
+                ));
+                break;
+            }
             let authority = self.authorities.get(job.authority as usize)?;
             let names = Names::try_from((syntax.0, job.name_end as usize)).ok()?;
             levels
@@ -471,7 +478,6 @@ impl Pending {
             )
             .ok()?;
             last_authority = Some(job.authority);
-            let request = job.request(source)?;
             let scope = job.scope(&request);
             let width = (1 + self.fresh_rows(index)? / kernel::CHARGE_BLOCK)
                 .min(worker.lanes.max(2) as u64) as usize;
