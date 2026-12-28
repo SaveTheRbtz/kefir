@@ -196,6 +196,8 @@ def check_run(run, build, reference, published, corpus):
             raise ValueError("expected all 514 published Arena results")
     elif run["arena"] != PIN or run["cases"] != 278 or run["outcomes"] != {"accept": 162, "reject": 116}:
         raise ValueError("expected the historical 278-export suite")
+    if published:
+        config = tuple(k for k in config if k != "resource_profile")
     if any(run[k] != reference[k] for k in config):
         raise ValueError("population, corpus or checker configuration changed")
     times = (run["elapsed_seconds"], run["child_cpu_seconds"])
@@ -204,7 +206,12 @@ def check_run(run, build, reference, published, corpus):
 
 
 def results(run):
-    return [(r["name"], r["outcome"], r["accounting_changes"]) for r in run["results"]]
+    # A repeated arm must keep its profile. Revision 27 permits only the
+    # two measured costs to vary with scheduling. Keep them in the receipts.
+    profile = run["resource_profile"]
+    ignore = arena.VARIABLE_COSTS if profile == arena.STANDARD_PROFILES[27] else ()
+    return profile, [(r["name"], r["outcome"], {k: v for k, v in r["accounting_changes"].items() if k not in ignore})
+                     for r in run["results"]]
 
 
 def summarize(batches):

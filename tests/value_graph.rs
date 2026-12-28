@@ -1,5 +1,8 @@
 #![cfg(unix)]
 
+mod common;
+use common::judgment;
+
 use serde_json::Value;
 use std::fs::{File, remove_file};
 use std::io::{Seek, Write};
@@ -47,9 +50,9 @@ fn check_jobs(input: &str, valid: bool, jobs: usize) -> (Value, Value) {
         assert_eq!(report["code"], "checking.failed");
         assert_eq!(report["declaration_kind"], "thm");
     }
-    // Physical placement may change neither the verdict nor the ledger.
-    assert_eq!(result.stdout, run(1).stdout);
-    assert_eq!(result.stdout, run(4).stdout);
+    let expected = judgment(&result.stdout);
+    assert_eq!(expected, judgment(&run(1).stdout));
+    assert_eq!(expected, judgment(&run(4).stdout));
     let mut stats = Value::Null;
     if cfg!(feature = "cache-stats") {
         stats = serde_json::from_slice(&result.stderr).unwrap();

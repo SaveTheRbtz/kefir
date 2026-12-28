@@ -303,7 +303,6 @@ impl Run {
             Err(error) => return self.emit(error.failure_report(), None, None, output),
         };
         decoder.set_stack_base(&stack_anchor);
-        // Thread limits only change where the same proof owners run.
         // Detailed attribution observes one declaration at a time.
         let schedule = (cfg!(any(
             target_os = "linux",

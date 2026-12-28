@@ -33,6 +33,7 @@ except ImportError:
 # checking. Revision 23 lends credit to active lanes. Revision 24 shares capacity.
 # Revision 25 enforces the byte limit only against live reservations.
 # Revision 26 charges temporary vectors as they grow and embeds retained state.
+# Revision 27 counts real overlaps and keeps charges across cache eviction.
 STANDARD_PROFILES = {
     17: "sha256:071e4734f38fcfc62fa4b35684892a3b7f0289453ea88a149c481f8409a05ecc",
     18: "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
@@ -42,8 +43,10 @@ STANDARD_PROFILES = {
     24: "sha256:e049bf2fe82b69879694e8f85465986f929ad766d65a541fb123a09a2bdd967c",
     25: "sha256:e2ad0e60756a6e32bd6eba5821fc44869d7e7b2f2cc6e3331bc96bd88da09003",
     26: "sha256:872ac8d7eba30b5f27c172e339af5305ff7df085245848d572cd7ea27940b1e3",
+    27: "sha256:b94bcc7e6c4f1571bf7585a29346b2df70a69c4541b16e6fa21ca0c6a5382f2b",
 }
-LOCAL_PROFILES_514 = tuple(STANDARD_PROFILES[n] for n in (21, 22, 23, 24, 25, 26))
+VARIABLE_COSTS = ("work_charged", "peak_live_capacity_bytes")
+LOCAL_PROFILES_514 = tuple(STANDARD_PROFILES[n] for n in (21, 22, 23, 24, 25, 26, 27))
 
 # Published native Kefir hashes its execution policy into profile 21.
 # Pin that oracle separately from this branch's numeric profile.
@@ -295,7 +298,7 @@ def compare_report(name, actual, reference, *, published, allow_accounting_chang
             and profile in allowed):
         expected["resource_profile"] = profile
     accounting_changes = {}
-    for field in ("work_charged", "peak_live_capacity_bytes"):
+    for field in VARIABLE_COSTS:
         previous = expected["accounting"][field]
         current = actual["accounting"][field]
         if current != previous:

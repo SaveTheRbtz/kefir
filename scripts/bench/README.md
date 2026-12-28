@@ -69,40 +69,27 @@ python3 -B scripts/bench/variation.py --run target/instructions.json --clocks
 
 ### Accounting
 
-Revision 26 charges temporary vectors as they grow and releases them
-at the end of the operation. The retained graph header lives in its owner.
-Each owner charges work
-before an operation and posts it in blocks of 4,096 units or on a larger
-charge. Joins include the last partial block. The logical limit is
-independent of which thread runs the proof.
+Revision 27 measures work performed and simultaneous managed capacity.
+Compare verdicts, assumptions, input progress and diagnostics across runs.
+Keep `work_charged` and `peak_live_capacity_bytes` as measurements. Thread
+placement, cache reuse and overlapping allocations can change both. Near a
+resource limit a run can decline where another finishes.
 
-The reported `peak_live_capacity_bytes` is the capacity needed
-to run the reader, keep its completed input and check one worker sequence
-at a time. Take the larger of the reader peak and the retained input plus
-the largest private graph peak. For nested premises, the parent keeps the
-storage it holds at the fork while the child runs.
+Each check has one storage limit. The reported peak includes all outstanding
+reservations, including the reader’s spare of up to one input buffer. A graph
+released before the input grows contributes only while it is live. Resident
+memory also depends on which pages are touched and on unmanaged allocations.
 
-The physical counter covers all live allocations. While proof workers
-are active, the reader can reuse returned capacity up to the size of
-one input buffer per run. It reserves only the difference when it needs
-more. It returns the spare before a blocking read or reconstruction.
-Workers return every released byte immediately, including at nested forks.
-On contention the reader reclaims parked graphs first. If it still needs
-capacity, it requests a release at a worker checkpoint. Displaced lanes
-keep their assignments without scheduling more tasks. When a verified declaration
-leaves no graph to reuse, the owner saves its next job, outstanding fork
-range and resource counters. A displaced owner drops its graph and keeps
-that checkpoint. Once the other graphs retire, the checker processes
-displaced lanes in order, rebuilding only the suffix since each checkpoint.
-If the first graph was still active, that suffix can be the entire lane.
-The checkpoint preserves the earlier peak and work. The rebuilt suffix
-is charged once even when it executes twice.
-Use [the profiling counters](#cache-efficiency) to measure overlap and rebuilds.
+The reader and workers can release parked evaluator caches. Only the reader
+waits for running workers to return space. Each successful judgment keeps its
+completion slot even if its cache is gone. After the workers finish, only
+unfinished storage refusals before the first failure get one exclusive attempt,
+in source order. Both attempts count toward the work limit. Owners post work
+in blocks of 4,096 units or on larger charges. Joins include partial blocks.
 
-If the logical peak or total work exceeds the budget, `resource.concurrent` reports the
-reader counters at the first publication and counts only declarations
-verified before it. This excludes speculative charges from that report.
-There is no unique failing declaration to attribute the shortage to.
+If the shared budget is exhausted, `resource.concurrent` reports progress and
+counters from just before the first publication. At that point no later
+declaration can be counted as verified.
 
 ## Arena virtual time and elapsed time
 
@@ -192,9 +179,9 @@ balance returned by the reservation itself. This measurement varies with
 scheduling and excludes unmanaged memory. In `managed_storage` and
 `work_charges`, hits count successful local operations and misses count
 successful updates to the shared counter. Storage counts nonzero reservations
-only. Work includes partial blocks posted during joins. In `worker_graphs`,
-hits count workers that finished without eviction and misses count sequences
-reconstructed after memory contention.
+only. Work includes partial blocks posted during joins. Graph evictions count
+released caches. `scheduler.storage_retries` counts unfinished judgments
+that received an exclusive attempt.
 
 ## Proof timelines
 
@@ -228,8 +215,8 @@ Keep raw traces local because they can contain paths and addresses.
 
 ### Scheduler observations
 
-Use the cache profiler to find work held behind a lane owner or time spent
-rebuilding a displaced graph. Use a separate uninstrumented build for timing.
+Use the cache profiler to find work held behind a lane owner and storage
+refusals. Use a separate uninstrumented build for timing.
 
 ```sh
 cargo build --locked --release --features cache-stats --bin kefir
@@ -245,8 +232,8 @@ running after the last publication. The interval ends at the last worker
 judgment, before process exit. Missing endpoints give no interval.
 
 The per-export `scheduler` entry in `summary.json` separates unique snapshots
-from deliveries to individual lanes. Each delivery was picked up, replaced
-or discarded. Queue depths sample the pending suffix and its independently
+from deliveries to individual lanes. Each delivery was picked up or replaced.
+Queue depths sample the pending suffix and its independently
 executable prefix at pickup. The two maxima can occur at different times.
 Lock acquisition includes time off CPU and timer overhead. Reader intervals
 count outermost proof tasks during admission, inline checking and pool drain.
@@ -255,9 +242,8 @@ proof branches.
 
 Refusals record the amount requested from the shared pool, the balance at
 the failed reservation and local spare credit. Storage uses bytes and work
-uses charged units. A retry can still succeed. Rebuild time covers revisited
-verified jobs on the executing thread, excluding first attempts. Thread CPU
-time is absent when unavailable. These counters merge at task boundaries.
+uses charged units. A retry can still succeed. These counters merge at task
+boundaries.
 
 On Linux hosts exposing the perf `cpu/mem-loads/` event, a cache profile
 also samples load data sources unless you request a different hardware
@@ -378,7 +364,7 @@ increments still left 88 million rows and 258 million operands at job
 715,052 before an equality cache ran out of space. Each is a single
 observation. Changing the table alone did not make this proof fit.
 
-In one Fermat run all 24 lanes lost their graphs. Twelve had checkpoints
+Before revision 27, one Fermat run lost all 24 worker graphs. Twelve had checkpoints
 covering 260,235 jobs. Only the first lane resumed before the decline.
 It skipped 14,696 of its 20,159 completed jobs and repeated 5,463.
 These checks are separate from the [release table](../../README.md#zen-3-benchmarks).

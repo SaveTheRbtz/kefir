@@ -56,6 +56,16 @@ class Publish(unittest.TestCase):
                 row["report"].update(outcome="decline", code="resource.concurrent")
         self.assertIn("| Navier–Stokes | 0/1 (decline) | **—** | — | — |", zen3.render(self.data))
 
+    def test_cost_variation_preserves_only_the_judgment_digest(self):
+        report = next(r["report"] for r in self.data["runs"] if r["group"] == "ns")
+        changed = deepcopy(report)
+        changed["accounting"]["peak_live_capacity_bytes"] = "100"
+        changed["accounting"]["work_charged"] = "200"
+        self.assertNotEqual(zen3.digest(report), zen3.digest(changed))
+        self.assertEqual(zen3.judgment(report), zen3.judgment(changed))
+        changed["accounting"]["records"] = "0"
+        self.assertNotEqual(zen3.judgment(report), zen3.judgment(changed))
+
     def test_changed_inputs_or_outcomes_do_not_count_as_repeats(self):
         for key in ("input", "report_sha256"):
             with self.assertRaisesRegex(RuntimeError, "Inconsistent"):

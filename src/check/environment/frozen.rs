@@ -90,23 +90,34 @@ impl<'a, 'r> ScopedRequest<'a, 'r> {
     }
 }
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 
 #[derive(Default)]
-struct Completion(AtomicBool);
+struct Completion(AtomicU8);
 impl Completion {
-    // A lane hands out disjoint slices of its own assignment prefix.
-    // Each slot still has a single writer. Reconstruction starts after
-    // every branch has joined. Detect duplicate publication by that owner.
+    // A worker owns a disjoint assignment. Only an unfinished storage
+    // refusal can pass to a second owner, after every branch has joined.
+    const NEEDS_SPACE: u8 = 1;
+    const VERIFIED: u8 = 2;
+
+    fn defer(&self) -> Option<()> {
+        if self.0.load(Ordering::Relaxed) != 0 {
+            return None;
+        }
+        self.0.store(Self::NEEDS_SPACE, Ordering::Release);
+        Some(())
+    }
+
     fn verify(&self) -> Option<()> {
         if self.verified() {
             return None;
         }
-        self.0.store(true, Ordering::Release);
+        self.0.store(Self::VERIFIED, Ordering::Release);
         Some(())
     }
+
     fn verified(&self) -> bool {
-        self.0.load(Ordering::Acquire)
+        self.0.load(Ordering::Acquire) == Self::VERIFIED
     }
 }
 
@@ -430,7 +441,7 @@ impl Pending {
     }
     // No scheduling decision depends on a contiguous prefix. Read the
     // flags once at resolution, after every writer has finished.
-    fn verified_prefix(&self) -> usize {
+    pub(super) fn verified_prefix(&self) -> usize {
         let verified = self
             .jobs
             .as_slice()
@@ -441,20 +452,44 @@ impl Pending {
         crate::run::LAST_VERIFIED.set(verified);
         verified
     }
-    // The first unverified slot must be the first failed judgment.
-    // This pass never executes a proof.
+    // Only an allocation that actually failed may need exclusive access.
+    // The first definitive failure rules out all work after its index.
     fn resolve(
         self,
         published: usize,
-        failure: Option<Problem>,
+        mut failure: Option<Problem>,
+        source: &Environment,
+        decoder: &Decoder,
         b: &mut Budget,
     ) -> Option<Option<Problem>> {
-        // A definitive aggregate shortage can leave any number of gaps.
-        // Such a run cannot reach acceptance or a declaration verdict.
-        if b.conflict().is_none()
-            && failure.map_or(published, |p| p.index) != self.verified_prefix()
-        {
-            return None;
+        let end = failure.map_or(published, |p| p.index);
+        if b.conflict().is_none() {
+            let first = self.verified_prefix();
+            if first > end {
+                return None;
+            }
+            for index in first..end {
+                let slot = &self.jobs[index].result;
+                if slot.verified() {
+                    continue;
+                }
+                if slot.0.load(Ordering::Acquire) != Completion::NEEDS_SPACE {
+                    return None;
+                }
+                #[cfg(feature = "cache-stats")]
+                crate::cache_stats::scheduler::update(|s| s.storage_retries += 1);
+                let mut single = Worker::new(1, b.child());
+                self.execute(source, decoder, &mut single, &[index as u32])?;
+                single.retire_graph()?;
+                b.merge(single.b)?;
+                if let Some(problem) = single.failure {
+                    failure = Some(problem);
+                    break;
+                }
+                if !slot.verified() {
+                    return None;
+                }
+            }
         }
         let allocation = self.statements.capacity() as u64 * bytes::<u32>() as u64
             + self.jobs.allocation()
@@ -493,7 +528,7 @@ impl Pending {
         worker.lane.set_stack_base(&anchor);
         let end = worker.next + jobs.len();
         while let Some((&index, rest)) = jobs.split_first() {
-            if worker.b.yield_to_reader() {
+            if worker.failure.is_some() {
                 break;
             }
             if worker.next < worker.fork_end {
@@ -507,26 +542,18 @@ impl Pending {
                 if ready == 0 {
                     continue;
                 }
-                let mut branch = Worker::new(worker.lanes, worker.b.child(), Column::default());
+                let mut branch = Worker::new(worker.lanes, worker.b.child());
                 self.independent(source, decoder, &mut branch, &jobs[..ready])?;
                 worker.join(branch)?;
                 worker.next += ready;
                 jobs = &jobs[ready..];
                 continue;
             }
-            if worker.failure.is_some() {
-                break;
-            }
             jobs = rest;
             worker.next += 1;
             let start = worker.b.snapshot().work_charged;
             let index = index as usize;
             let job = &self.jobs[index];
-            // Only a verified prefix is repeated work. An evicted lane can
-            // also contain new declarations that have never been started.
-            #[cfg(feature = "cache-stats")]
-            let _repeat = (!worker.b.tentative() && job.result.verified())
-                .then(crate::cache_stats::scheduler::Recheck::start);
             let request = job.request(source)?;
             // A refused shared reservation ends admission on every lane.
             // Report the gap without running the rest of a queued suffix.
@@ -552,7 +579,7 @@ impl Pending {
             last_authority = Some(job.authority);
             let scope = job.scope(&request);
             let width = (1 + u64::from(job.fresh_rows) / kernel::CHARGE_BLOCK)
-                .min(worker.lanes.max(2) as u64) as usize;
+                .min(worker.lanes as u64) as usize;
             let attempt = kernel::frozen_declaration(
                 &env,
                 ScopedRequest(&request),
@@ -564,7 +591,7 @@ impl Pending {
                 &mut worker.retention,
                 &mut worker.lane,
                 job.reuse_formation,
-                (syntax.1, width),
+                (worker.lanes > 1).then_some((syntax.1, width)),
             );
             if attempt != Ok(kernel::Attempt::Checked) {
                 worker.retire_graph()?;
@@ -586,30 +613,32 @@ impl Pending {
             crate::cache_stats::scheduler::judgment();
             let error = match result {
                 Ok(None) => {
-                    // Only reconstruction may revisit a completed prefix.
-                    if job.result.verify().is_none() && worker.b.tentative() {
-                        return None;
-                    }
+                    job.result.verify()?;
                     let cost = worker.b.snapshot().work_charged - start;
                     // A cold graph can spend its first block just populating
                     // shared entries, e.g. the first projection of a record.
-                    if start >= kernel::CHARGE_BLOCK && cost > start {
+                    if worker.lanes > 1 && start >= kernel::CHARGE_BLOCK && cost > start {
                         // The last proof alone outweighed the entire preceding
                         // lane. Offer one independent successor per prefix's
                         // worth of work, never more than another prefix.
                         let count = cost.div_ceil(start).min(worker.next as u64);
                         worker.fork_end = worker.next + count as usize;
                     }
-                    if !worker.retention.has_published_graph() && !worker.b.displaced() {
-                        worker.checkpoint();
-                    }
                     // Pick up declarations published during the long proof.
-                    if worker.next < worker.fork_end && worker.b.tentative() {
+                    if worker.next < worker.fork_end {
                         return Some(());
                     }
                     continue;
                 }
                 Ok(Some(reason)) => super::validation::Admission::negative(reason, decoder).err(),
+                Err(error)
+                    if worker.b.is_worker() && error == ResourceError::Storage.failure_report() =>
+                {
+                    // The failed attempt is already retired and fully charged.
+                    // Later judgments can still finish on the original input.
+                    job.result.defer()?;
+                    continue;
+                }
                 Err(error) => Some(error),
             };
             worker.failure = Some(job.problem(index, declaration_kind(&request)?, error));
@@ -634,12 +663,11 @@ impl Pending {
             return branch.retire_graph();
         }
         let (first, second) = jobs.split_at(jobs.len() / 2);
-        let mut sibling = Worker::new(branch.lanes, branch.b.child(), Column::default());
-        let parallel = branch.b.tentative();
+        let mut sibling = Worker::new(branch.lanes, branch.b.child());
         #[cfg(feature = "cache-stats")]
         let owner = std::thread::current().id();
-        let mut left = || self.independent(source, decoder, branch, first);
-        let mut right = || {
+        let left = || self.independent(source, decoder, branch, first);
+        let right = || {
             #[cfg(feature = "cache-stats")]
             let _flush = crate::cache_stats::Worker;
             cache_event!(
@@ -648,12 +676,7 @@ impl Pending {
             );
             self.independent(source, decoder, &mut sibling, second)
         };
-        let (a, b) = if parallel {
-            crate::run::parallelism::join(left, right)
-        } else {
-            // A displaced lane must fit with only one branch resident.
-            (left(), right())
-        };
+        let (a, b) = crate::run::parallelism::join(left, right);
         a?;
         b?;
         branch.join(sibling)
@@ -722,17 +745,7 @@ pub(super) struct Problem {
     pub(super) kind: DeclarationKind,
     pub(super) error: Option<FailureReport>,
 }
-// Only the current graph can influence the next judgment. Retired
-// graphs leave work and a peak, but no reusable values or local IDs.
-#[derive(Default)]
-struct Checkpoint {
-    next: usize,
-    fork_end: usize,
-    charges: crate::resource::Snapshot,
-}
-
 struct Worker {
-    cold: Checkpoint,
     lanes: usize,
     assigned: Column<'static, u32>,
     next: usize,
@@ -744,12 +757,11 @@ struct Worker {
 }
 
 impl Worker {
-    fn new(lanes: usize, b: Budget, assigned: Column<'static, u32>) -> Self {
+    fn new(lanes: usize, b: Budget) -> Self {
         Self {
-            cold: Checkpoint::default(),
             lanes,
             b,
-            assigned,
+            assigned: Column::default(),
             next: 0,
             fork_end: 0,
             failure: None,
@@ -760,32 +772,7 @@ impl Worker {
     fn join(&mut self, later: Self) -> Option<()> {
         // All failures in the earlier slice precede every later one.
         self.failure = self.failure.or(later.failure);
-        self.b.merge(later.b, self.b.snapshot().live_capacity_bytes)
-    }
-
-    fn checkpoint(&mut self) {
-        debug_assert!(!self.retention.has_published_graph());
-        self.cold = Checkpoint {
-            next: self.next,
-            fork_end: self.fork_end,
-            charges: self.b.snapshot(),
-        };
-        debug_assert_eq!(self.cold.charges.live_capacity_bytes, 0);
-    }
-
-    fn displace(&mut self) -> Result<(), ResourceError> {
-        if self
-            .failure
-            .and_then(|p| p.error)
-            .is_some_and(|e| e.outcome == crate::resource::failure::FailureOutcome::InternalError)
-        {
-            return Err(ResourceError::Invariant);
-        }
-        self.retention = Default::default();
-        self.next = self.cold.next;
-        self.fork_end = self.cold.fork_end;
-        self.failure = None;
-        self.b.displace(self.cold.charges)
+        self.b.merge(later.b)
     }
 
     fn retire_graph(&mut self) -> Option<()> {
@@ -808,10 +795,13 @@ mod tests {
     fn only_consecutive_successes_advance_the_prefix() {
         let results: [Completion; 4] = Default::default();
         let prefix = || results.iter().take_while(|r| r.verified()).count();
+        results[1].defer().unwrap();
+        assert_eq!(results[1].defer(), None);
         for (i, count) in [(3, 0), (0, 1), (2, 1), (1, 4)] {
             results[i].verify().unwrap();
             assert_eq!(prefix(), count);
             assert_eq!(results[i].verify(), None);
+            assert_eq!(results[i].defer(), None);
         }
     }
 

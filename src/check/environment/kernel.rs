@@ -494,9 +494,6 @@ impl<'e, 'w, 'rows> Kernel<'e, 'w, 'rows> {
     fn flush_steps(&mut self, pending: u64) -> R<()> {
         self.b.charge_work(pending)?;
         self.charged = self.steps;
-        if self.b.yield_to_reader() {
-            return Err(ResourceError::Storage.into());
-        }
         self.fast_step_limit = self
             .limit
             .min(self.charged.saturating_add(CHARGE_BLOCK - 1));
@@ -756,7 +753,7 @@ pub(super) fn frozen_declaration(
     retention: &mut Retention,
     lane: &mut Lane,
     formation_proven: bool,
-    source: (&Levels, usize),
+    source: Option<(&Levels, usize)>,
 ) -> Result<Attempt, super::normalization::HeadError> {
     let request = scoped.request();
     if !eligible(request, scope) || !matches!(request.kind, Kind::Theorem | Kind::Definition) {
@@ -784,7 +781,7 @@ pub(super) fn frozen_declaration(
 #[derive(Clone, Copy)]
 struct Frozen<'a> {
     formation_proven: bool,
-    source: (&'a Levels<'a>, usize),
+    source: Option<(&'a Levels<'a>, usize)>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -805,11 +802,9 @@ fn attempt(
     #[cfg(feature = "introspection")]
     let begin = markers::start();
     let mut formation_proven = frozen.is_some_and(|f| f.formation_proven);
-    let fork = frozen.map(
-        |Frozen {
-             source: (s, width), ..
-         }| (s, scope, width),
-    );
+    let fork = frozen
+        .and_then(|f| f.source)
+        .map(|(s, width)| (s, scope, width));
     let request = scoped.request();
     k.quot_types = quot_types;
     let retain =

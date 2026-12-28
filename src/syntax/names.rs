@@ -93,7 +93,7 @@ pub(crate) struct Names<'a> {
 }
 
 impl<'a> Names<'a> {
-    // Both ordinary workers and displaced workers use the same immutable
+    // Proof workers and exclusive retries use the same immutable
     // prefix. A later spelling must neither match nor cost work to scan.
     pub(crate) fn borrow_prefix(&self, end: usize) -> Result<Names<'_>, ResourceError> {
         Ok(Names {

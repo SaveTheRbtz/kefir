@@ -25,8 +25,8 @@ TRAINING = {
     "invalid_sha256": "f18502a63c3414b3866f4095cd58bbdec1af22e76da4fca9deb473bc714f01c6",
 }
 ALLOCATOR = "mimalloc 3.3.2 (static)"
-PROFILES = {16: arena.STANDARD_PROFILES[26],
-            96: "sha256:8cdd34624ddbe92deb065054fb127de7a06be062f3edcedc3b8a5987259cdbd6"}
+PROFILES = {16: arena.STANDARD_PROFILES[27],
+            96: "sha256:b08069a86ef78ce14f3afe2665c8bd5f91b5f9f34fc350e9bf89924e5480bca1"}
 NATIVE = {
     "ns": "26f0c44e978c3069112027a76ac5bf2a9a157829a504e5b0dc62804152481877",
     "grh": "5ea74b912147c5c93cc2b6d70cc727cf908df2f62ac6a20480a3fa02f6be244e",

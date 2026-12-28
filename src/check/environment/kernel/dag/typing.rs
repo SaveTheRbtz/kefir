@@ -183,11 +183,10 @@ impl Dag<'_, '_, '_, '_> {
         let names = self.k.names;
         let exprs = self.k.exprs;
         let universe = self.k.levels.original_scope();
-        let pinned = self.k.b.snapshot().live_capacity_bytes;
         let mut child = self.k.b.child();
         #[cfg(feature = "cache-stats")]
         let owner = std::thread::current().id();
-        let mut check_right = || {
+        let check_right = || {
             #[cfg(feature = "cache-stats")]
             let stolen = owner != std::thread::current().id();
             cache_event!(DagStolen, lookup(stolen));
@@ -221,19 +220,11 @@ impl Dag<'_, '_, '_, '_> {
             select_cleanup([operation, k.retire(), levels.end_graph(&mut child)])?;
             result
         };
-        let parallel = self.k.b.tentative();
-        let mut check_left = || self.discharge(left, locals, context, source, scope);
-        let (first, second) = if parallel {
-            crate::run::parallelism::join(check_left, check_right)
-        } else {
-            // Match the logical peak. Release the child before the parent grows.
-            let second = check_right();
-            (check_left(), second)
-        };
-        self.k
-            .b
-            .merge(child, pinned)
-            .ok_or(ResourceError::Invariant)?;
+        let (first, second) = crate::run::parallelism::join(
+            || self.discharge(left, locals, context, source, scope),
+            check_right,
+        );
+        self.k.b.merge(child).ok_or(ResourceError::Invariant)?;
         cache_event!(DagFork, lookup(first.is_ok() && second.is_ok()));
         if let Err(KErr::Resource(e)) = second {
             return Err(e.into());

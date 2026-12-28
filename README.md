@@ -74,8 +74,8 @@ answers mean, and how it computes.
 
 - **Decline is a verdict of its own.** An unsupported construct, an exhausted
   work or storage budget, or a computation kefir abandons ends in decline, never
-  in reject. Budgets are charged the same way in every build, so a given input
-  always gets the same verdict.
+  in reject. Scheduling and cache reuse affect resource use. Near a limit,
+  one run can finish while another declines.
 - **Rejections come from named rules.** Failing to show two terms equal proves
   nothing. kefir rejects only when a specific rule establishes a difference:
   two universes that compare unequal, a Sort against a function type, two
@@ -131,9 +131,9 @@ checker. By default it uses the CPUs available to the process. Concurrent
 file checks in one process share a worker pool. `--proof-threads=N` limits
 execution, including `1` for a single thread.
 
-Each check shares one memory budget. Released space is immediately reusable.
-Under pressure Kefir can drop a private graph. To rebuild it, the checker
-repeats only the jobs since that worker last had an empty graph.
+Workers share one memory budget per check. Under pressure Kefir releases
+idle evaluator caches. Verified declarations stay verified. A judgment
+that ran out of space can run once more with the other workers idle.
 [How memory limits and work charges are calculated](scripts/bench/README.md#accounting)
 
 For library callers, `Run::check_file` rewinds regular files. `Run::check`

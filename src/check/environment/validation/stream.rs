@@ -224,7 +224,8 @@ pub(crate) fn check_with_axiom_policy<R: Read>(
     let mut pipeline = super::super::frozen::Pipeline::default();
     #[cfg(feature = "cache-stats")]
     let reader = crate::cache_stats::scheduler::Reader::start();
-    let mut result = crate::run::parallelism::scope(schedule.unwrap_or(1), |scope| {
+    let threads = schedule.unwrap_or(1);
+    let mut result = crate::run::parallelism::scope(threads, |scope| {
         #[cfg(feature = "cache-stats")]
         let _admission = crate::cache_stats::scheduler::Reader::admitting(scope.is_some());
         let invariant = || ResourceError::Invariant.failure_report();
@@ -289,7 +290,7 @@ pub(crate) fn check_with_axiom_policy<R: Read>(
                         && let Some(jobs) = pending.as_mut()
                     {
                         pipeline
-                            .offer(jobs, decoder, budget)
+                            .offer(jobs, decoder, budget, threads)
                             .ok_or_else(super::unsupported)?;
                     }
                     if admission != Admission::Installed {
@@ -517,9 +518,10 @@ pub(in crate::check::environment) fn with_theorem_fixture<T>(
     test,
     any(target_os = "linux", all(windows, target_pointer_width = "64"))
 ))]
-#[test]
-fn shared_exhaustion_has_no_racing_declaration_location() {
-    let input = br#"{"meta":{"exporter":{"name":"test","version":"1"},"format":{"version":"3.1.0"},"lean":{"version":"test","githash":"0000000000000000000000000000000000000000"}}}
+mod pressure {
+    use super::super::super::frozen::{Pending, Pipeline};
+    use super::*;
+    const INPUT: &[u8] = br#"{"meta":{"exporter":{"name":"test","version":"1"},"format":{"version":"3.1.0"},"lean":{"version":"test","githash":"0000000000000000000000000000000000000000"}}}
 {"in":1,"str":{"pre":0,"str":"ns"}}
 {"in":2,"str":{"pre":1,"str":"a"}}
 {"in":3,"str":{"pre":1,"str":"b"}}
@@ -531,71 +533,117 @@ fn shared_exhaustion_has_no_racing_declaration_location() {
 {"ie":4,"lam":{"binderInfo":"default","name":0,"type":0,"body":1}}
 {"def":{"all":[3],"hints":"abbrev","levelParams":[],"name":3,"safety":"safe","type":2,"value":4}}
 "#;
-    let mut b = Budget::new();
-    let mut decoder = Decoder::new(&mut b).unwrap();
-    let mut reader = &input[..];
-    let policy = crate::AxiomPolicy::default();
-    let completed =
-        check_with_axiom_policy(&mut reader, &mut decoder, &mut b, policy, Some(1)).unwrap();
-    let cost = b.snapshot();
-    assert_eq!(completed.checked(), 2);
-    // Leave exactly the logical cost, so reader scratch and worker
-    // graphs can compete even when the proof fits in isolation.
-    for threads in [1, 2, 4] {
-        let mut tight = Budget::new();
-        let memory = tight.remaining_storage();
-        let work = tight.remaining_work();
-        tight
-            .reserve(memory - cost.peak_live_capacity_bytes)
-            .unwrap();
-        tight.charge_work(work - cost.work_charged).unwrap();
-        let mut decoder = Decoder::new(&mut tight).unwrap();
-        let run = check_with_axiom_policy(
-            &mut &input[..],
-            &mut decoder,
-            &mut tight,
-            policy,
-            Some(threads),
-        )
-        .unwrap();
-        assert_eq!(run.checked(), 2);
-        assert!(run.rejection().is_none());
-        assert_eq!(tight.snapshot().peak_live_capacity_bytes, memory);
-        assert_eq!(tight.snapshot().work_charged, work);
-        assert_eq!(tight.conflict(), None);
-    }
-    for (bytes, work) in [
-        (cost.peak_live_capacity_bytes - 1, 0),
-        (0, cost.work_charged - 1),
-    ] {
-        let mut prefix = None;
+
+    #[test]
+    fn shared_exhaustion_has_no_racing_declaration_location() {
         for threads in [1, 2, 4] {
+            let run = |b: &mut Budget| {
+                let mut decoder = Decoder::new(b).unwrap();
+                check_with_axiom_policy(
+                    &mut &INPUT[..],
+                    &mut decoder,
+                    b,
+                    crate::AxiomPolicy::default(),
+                    Some(threads),
+                )
+            };
             let mut b = Budget::new();
-            if bytes > 0 {
-                b.reserve(b.remaining_storage() - bytes).unwrap();
-            }
-            if work > 0 {
-                b.charge_work(b.remaining_work() - work).unwrap();
-            }
-            let mut decoder = Decoder::new(&mut b).unwrap();
-            let mut reader = &input[..];
-            let stopped =
-                check_with_axiom_policy(&mut reader, &mut decoder, &mut b, policy, Some(threads))
-                    .err()
-                    .unwrap();
-            assert_eq!(
-                stopped.selected(),
-                crate::resource::failure::CONCURRENT,
-                "{bytes} bytes / {work} work, {threads} threads: {stopped:?}"
-            );
+            assert_eq!(run(&mut b).unwrap().checked(), 2);
+            let work = b.snapshot().work_charged;
+
+            let mut exact = Budget::new();
+            exact.charge_work(exact.remaining_work() - work).unwrap();
+            let completed = run(&mut exact).unwrap();
+            assert_eq!(completed.checked(), 2);
+            assert!(completed.rejection().is_none());
+            assert_eq!(exact.remaining_work(), 0);
+            assert_eq!(exact.conflict(), None);
+
+            let mut short = Budget::new();
+            short
+                .charge_work(short.remaining_work() - work + 1)
+                .unwrap();
+            let stopped = run(&mut short).err().unwrap();
+            assert_eq!(stopped.selected(), crate::resource::failure::CONCURRENT);
             assert_eq!(stopped.checked, 0);
             assert!(
                 stopped.record.is_none() && stopped.declaration.is_none() && stopped.kind.is_none()
             );
+        }
+    }
+
+    // Leave the first proof without scratch, then allow its successor to finish.
+    // Force its cache out. Resolution may check the first proof exactly once,
+    // and trying to verify the already completed second slot would be an error.
+    #[test]
+    fn eviction_keeps_verified_jobs_and_resolves_the_earliest_gap() {
+        // In the last case both declarations are invalid. The earlier
+        // rejection must win even though the second attempt finished first.
+        let invalid = std::str::from_utf8(INPUT)
+            .unwrap()
+            .replace(r#""body":1"#, r#""body":0"#);
+        for (input, defer, rejected) in [
+            (INPUT, false, false),
+            (INPUT, true, false),
+            (invalid.as_bytes(), true, true),
+        ] {
+            let mut b = Budget::new();
+            let mut state = State::new(&mut b).unwrap();
+            let mut decoder = Decoder::new(&mut b).unwrap();
+            let mut reader = input;
+            let mut stream = Stream::<_, FailureReport>::new(&mut reader, &mut decoder, &mut b)
+                .ok()
+                .unwrap();
+            let mut pending = Pending::default();
+            let mut pipeline = Pipeline::default();
+            let mut ordinal = 0;
+            while ordinal < 2 {
+                let next = stream.next(&mut b, |item, decoder, b| {
+                    let Item::Declaration(r) = item else {
+                        return Ok(());
+                    };
+                    ordinal += 1;
+                    assert!(
+                        state.check_with_axiom_policy(
+                            &r,
+                            ordinal,
+                            decoder,
+                            b,
+                            crate::AxiomPolicy::default(),
+                            Some(&mut pending)
+                        )? == Admission::Installed
+                    );
+                    pipeline.offer(&mut pending, decoder, b, 1).unwrap();
+                    let hold = if defer && ordinal == 1 {
+                        b.remaining_storage()
+                    } else {
+                        0
+                    };
+                    b.reserve(hold).unwrap();
+                    pipeline
+                        .dispatch(None, Some(&mut pending), &mut state.environment, decoder)
+                        .unwrap();
+                    b.release(hold).unwrap();
+                    let before = pending.verified_prefix();
+                    assert_eq!(before, if defer { 0 } else { ordinal as usize });
+                    // Occupy the complete shared pool between declarations.
+                    let free = b.remaining_storage();
+                    b.reserve(free).unwrap();
+                    b.release(free).unwrap();
+                    assert_eq!(pending.verified_prefix(), before);
+                    Ok(())
+                });
+                assert!(matches!(next, Ok(Next::Header | Next::Item(()))));
+            }
+            stream.retire(&mut b).unwrap();
+            let problem = pipeline
+                .finish(pending, &state.environment, &decoder, &mut b)
+                .unwrap();
             assert_eq!(
-                prefix.get_or_insert(b.conflict().unwrap()),
-                &b.conflict().unwrap()
+                problem.map(|p| (p.ordinal, p.error)),
+                rejected.then_some((1, None))
             );
+            assert_eq!(b.conflict(), None);
         }
     }
 }

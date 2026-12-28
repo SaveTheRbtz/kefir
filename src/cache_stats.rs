@@ -20,7 +20,6 @@ macro_rules! caches {
     };
 }
 caches! {
-    Displaced => "worker_graphs", Probes;
     DeclarationStolen => "stolen_declaration_branch", Probes;
     ManagedStorage => "managed_storage", Capacity;
     WorkCharges => "work_charges", Probes;

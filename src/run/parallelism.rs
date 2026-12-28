@@ -52,8 +52,6 @@ fn windows_process_cpus() -> Option<usize> {
     (cpus != 0).then_some(cpus)
 }
 
-// The pool schedules runnable work, never semantic reservations. In particular
-// limiting execution threads must not repartition already assigned judgments.
 use rayon_core::{Scope, ThreadPool, ThreadPoolBuilder};
 use std::cell::Cell;
 use std::sync::OnceLock;

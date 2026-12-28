@@ -116,6 +116,18 @@ class AcceptanceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "order"):
             acceptance.summarize([a, b])
 
+    def test_only_execution_costs_may_vary_on_revision_27(self):
+        block = batch(1, [1, 2])
+        for trial in block["trials"]:
+            for arm in acceptance.ARMS:
+                trial[arm]["resource_profile"] = arena.STANDARD_PROFILES[27]
+        costs = block["trials"][1]["candidate"]["results"][0]["accounting_changes"]
+        costs.update(work_charged=[100, 99], peak_live_capacity_bytes=[40, 60])
+        acceptance.summarize([block])
+        costs.update(records=[8, 9])
+        with self.assertRaisesRegex(ValueError, "accounting"):
+            acceptance.summarize([block])
+
     def test_recheck_delivered_load_for_every_arm(self):
         loaded = batch(1, [0, 2], "contention")
         result = acceptance.summarize([loaded])["across_builds"]

@@ -27,7 +27,6 @@ pub(crate) struct Lane {
     pub delivered: u64,
     pub superseded: u64,
     pub consumed: u64,
-    pub discarded: u64,
     pub max_pending: usize,
     pub max_ready: usize,
     pub publish: Lock,
@@ -42,7 +41,6 @@ impl Lane {
         self.delivered += x.delivered;
         self.superseded += x.superseded;
         self.consumed += x.consumed;
-        self.discarded += x.discarded;
         self.max_pending = self.max_pending.max(x.max_pending);
         self.max_ready = self.max_ready.max(x.max_ready);
         self.publish.add(&x.publish);
@@ -59,9 +57,7 @@ pub(crate) struct Report {
     pub reader_inline_ns: u64,
     pub reader_pool_ns: u64,
     pub reader_drain_ns: u64,
-    pub rechecked: u64,
-    pub rebuild_ns: u64,
-    pub rebuild_cpu_ns: Option<u64>,
+    pub storage_retries: u64,
     pub refusals: Vec<Refusal>,
     #[serde(skip)]
     last_publication: Option<Instant>,
@@ -76,7 +72,7 @@ pub(crate) struct Report {
 #[derive(Serialize)]
 pub(crate) struct Refusal {
     pub resource: &'static str,
-    pub provisional: bool,
+    pub worker: bool,
     pub requested: u64,
     pub available: u64,
     pub local: u64,
@@ -124,11 +120,7 @@ impl Report {
             self.reader_inline_ns += x.reader_inline_ns;
             self.reader_pool_ns += x.reader_pool_ns;
             self.reader_drain_ns += x.reader_drain_ns;
-            self.rechecked += x.rechecked;
-            self.rebuild_ns += x.rebuild_ns;
-            if let Some(cpu) = x.rebuild_cpu_ns {
-                *self.rebuild_cpu_ns.get_or_insert(0) += cpu;
-            }
+            self.storage_retries += x.storage_retries;
             self.refusals.extend(x.refusals);
             self.last_publication = self.last_publication.max(x.last_publication);
             self.last_judgment = self.last_judgment.max(x.last_judgment);
@@ -263,63 +255,6 @@ pub(crate) fn lock<'a, T, S>(
             acquired: Instant::now(),
         },
     })
-}
-
-#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-fn thread_cpu() -> Option<u64> {
-    crate::run::parallelism::clock_ns(3) // CLOCK_THREAD_CPUTIME_ID
-}
-
-#[cfg(windows)]
-fn thread_cpu() -> Option<u64> {
-    use windows_sys::Win32::{
-        Foundation::FILETIME,
-        System::Threading::{GetCurrentThread, GetThreadTimes},
-    };
-    let mut start = FILETIME::default();
-    let mut end = FILETIME::default();
-    let mut kernel = FILETIME::default();
-    let mut user = FILETIME::default();
-    // SAFETY: The current thread pseudo-handle stays valid. Each FILETIME
-    // output is writable, distinct and needed only during this call.
-    let ok = unsafe {
-        GetThreadTimes(
-            GetCurrentThread(),
-            &mut start,
-            &mut end,
-            &mut kernel,
-            &mut user,
-        )
-    };
-    let ticks = |t: FILETIME| (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime);
-    (ok != 0).then(|| (ticks(kernel) + ticks(user)) * 100)
-}
-
-#[cfg(not(any(windows, all(target_os = "linux", target_pointer_width = "64"))))]
-fn thread_cpu() -> Option<u64> {
-    None
-}
-
-pub(crate) struct Recheck(Instant, Option<u64>);
-
-impl Recheck {
-    pub(crate) fn start() -> Self {
-        Self(Instant::now(), thread_cpu())
-    }
-}
-
-impl Drop for Recheck {
-    fn drop(&mut self) {
-        let cpu = self.1.zip(thread_cpu()).map(|(a, b)| b.saturating_sub(a));
-        let elapsed = self.0.elapsed();
-        update(|s| {
-            s.rechecked += 1;
-            s.rebuild_ns += ns(elapsed);
-            if let Some(cpu) = cpu {
-                *s.rebuild_cpu_ns.get_or_insert(0) += cpu;
-            }
-        });
-    }
 }
 
 // Only the local perf memory recorder requests addresses. They belong

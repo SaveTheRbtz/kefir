@@ -31,6 +31,13 @@ def digest(report):
     return hashlib.sha256(json.dumps(report, sort_keys=True).encode()).hexdigest()
 
 
+def judgment(report):
+    costs = report["accounting"].copy()
+    for key in arena.VARIABLE_COSTS:
+        require(int(costs.pop(key)) >= 0, key)
+    return dict(report, accounting=costs)
+
+
 def collect(folder):
     """Check native reports before removing repeated data and machine-local paths."""
     builds = {}
@@ -53,10 +60,12 @@ def collect(folder):
                     require(exits[name] == ref["exit_code"] and reports[name]["resource_profile"] == r["resource_profile"], name)
                     arena.compare_report(name, reports[name], ref, published=True, allow_accounting_changes=True)
                 r["report_sha256"] = digest(reports)
+                r["judgment_sha256"] = digest({k: judgment(v) for k, v in reports.items()})
             else:
                 report = r.pop("report")
                 require(report["resource_profile"] == r["resource_profile"], path)
                 r["report_sha256"] = digest(report)
+                r["judgment_sha256"] = digest(judgment(report))
                 r["report"] = {k: report[k] for k in ("outcome", "code", "checked_declarations", "accounting")}
         require(not r.pop("mismatches", []), path)
         r.pop("prior137", None)
@@ -120,6 +129,8 @@ def validate(data):
         require(r["file_scheduling"] == "shared" and r["proof_threads"] is None and r["options"] == flags
                 and r["logical_cpus"] == 24 and r["jobs"] == min(count, r["logical_cpus"])
                 and r["resource_profile"] == profiles[budget] and re.fullmatch("[a-f0-9]{64}", r["report_sha256"]), name)
+        if "judgment_sha256" in r:
+            require(re.fullmatch("[a-f0-9]{64}", r["judgment_sha256"]), name)
         require(isfinite(r["seconds"]) and r["seconds"] > 0 and 0 < r["median"] <= r["sampled_peak"] <= r["peak"]
                 and r["samples"] > 0 and r["bytes"] > 0 and r["cpu_s"] > 0, name)
         if r["instructions"] is not None:
@@ -143,7 +154,8 @@ def totals(tasks):
     """Sum the same successful inputs per complete pass. Never pool partial passes."""
     accepted = []
     for name, blocks in tasks.items():
-        signatures = {(r["input"], r.get("status"), r.get("report_sha256")) for r in blocks.values()}
+        signatures = {(r["input"], r.get("status"), r.get("judgment_sha256", r.get("report_sha256")))
+                      for r in blocks.values()}
         require(len(signatures) == 1, f"Inconsistent repeated check of {name}")
         row = next(iter(blocks.values()))
         if row.get("status") != "timeout" and (row["group"] == "arena" or row["outcomes"] == {"accept": 1}):
