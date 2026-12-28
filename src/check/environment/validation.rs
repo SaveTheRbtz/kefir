@@ -291,6 +291,18 @@ fn original_type_contradiction(
         _ => Ok(false),
     }
 }
+/// Convert a completed witness to the ordinary judgment. Only an
+/// interrupted natural-number observation requests the wider second pass.
+fn witness_result(witness: super::kernel::Witness) -> Result<bool, Negative> {
+    use super::kernel::Witness;
+    match witness {
+        Witness::Different => Err(Negative::TypeMismatch),
+        Witness::RenovationDifferent => Err(Negative::RenovationConcreteMismatch),
+        Witness::Deferred => Ok(true),
+        Witness::Inconclusive => Ok(false),
+    }
+}
+
 /// Validation has read-only access to its historical declaration prefix.
 /// Only the admitting stream can prepare certificates and publish a result.
 struct Ordinary<'a> {
@@ -337,9 +349,9 @@ impl Ordinary<'_> {
         let root_work_before = budget.snapshot().work_charged;
         let witness = |work: &mut Working<'_>, bound_naturals| {
             if raw_imax_rebuild {
-                return Ok(super::kernel::Witness::Inconclusive);
+                return Ok(false);
             }
-            super::kernel::different_theorem(
+            let result = super::kernel::different_theorem(
                 self.environment,
                 request,
                 &scope(),
@@ -350,7 +362,8 @@ impl Ordinary<'_> {
                 bound_naturals,
                 work.session.lane,
             )
-            .map_err(Stop::Normalization)
+            .map_err(Stop::Normalization)?;
+            witness_result(result).map_err(Stop::Judgment)
         };
         let allow_open = |levels: &crate::syntax::levels::Levels| {
             matches!(request.kind, Kind::Theorem | Kind::Definition)
@@ -552,16 +565,7 @@ impl Ordinary<'_> {
                         open_witness(work)?;
                         return Err(prior);
                     }
-                    match witness(work, false)? {
-                        super::kernel::Witness::Different => {
-                            return Err(Stop::Judgment(Negative::TypeMismatch));
-                        }
-                        super::kernel::Witness::RenovationDifferent => {
-                            return Err(Stop::Judgment(Negative::RenovationConcreteMismatch));
-                        }
-                        super::kernel::Witness::Deferred | super::kernel::Witness::Inconclusive => {
-                        }
-                    }
+                    witness(work, false)?;
                     return ordinary(work);
                 };
                 // The decoded roots themselves, before any route
@@ -612,16 +616,8 @@ impl Ordinary<'_> {
                         }
                     }
                 }
-                match witness(work, super::kernel::witness_probe_fits(work.budget))? {
-                    super::kernel::Witness::Different => {
-                        return Err(Stop::Judgment(Negative::TypeMismatch));
-                    }
-                    super::kernel::Witness::RenovationDifferent => {
-                        return Err(Stop::Judgment(Negative::RenovationConcreteMismatch));
-                    }
-                    super::kernel::Witness::Deferred => *deferred = true,
-                    super::kernel::Witness::Inconclusive => *deferred = retry.is_some(),
-                }
+                *deferred = witness(work, super::kernel::witness_probe_fits(work.budget))?
+                    || retry.is_some();
                 if *deferred {
                     work.begin_witness_probe();
                 }
@@ -733,7 +729,7 @@ impl State {
     pub(super) fn verify_original_declaration(
         env: &Environment,
         req: &Request<'_>,
-        raw_imax_rebuild: bool,
+        retained: Option<&mut super::kernel::Retention>,
         ordinal: u64,
         decoder: &mut Decoder,
         budget: &mut Budget,
@@ -750,9 +746,12 @@ impl State {
         let _span = super::kernel::repair_span(ordinal, req.name, decoder.syntax().0);
         budget.begin_declaration(ordinal, req.name, decoder.syntax().0);
         let result = Ordinary {
-            raw_imax_rebuild,
+            // Admission already excluded raw imax rebuilds. Only the
+            // original-positive kernel can stage a retained graph. Copied
+            // syntax and the private quotient-schema retry never use it.
+            raw_imax_rebuild: false,
             environment: env,
-            retention: &mut state.retention,
+            retention: retained.unwrap_or(&mut state.retention),
             theorem_judgments: &mut state.theorem_judgments,
             scope_summary: &mut state.scope_summary,
         }

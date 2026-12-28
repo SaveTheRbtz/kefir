@@ -281,6 +281,11 @@ impl Pipeline {
         if let Some((mut child, prior)) = self.allowance.take() {
             let mut account = |w: &mut Worker| {
                 w.retention.retire(&mut w.b).ok()?;
+                if let Some(problem) = w.failure
+                    && failure.is_none_or(|x: Problem| problem.index < x.index)
+                {
+                    failure = Some(problem);
+                }
                 let usage = w.b.snapshot();
                 child.charge_work(usage.work_charged).ok()?;
                 child.reserve(usage.peak_live_capacity_bytes).ok()
@@ -292,11 +297,6 @@ impl Pipeline {
                     return None;
                 }
                 account(&mut w)?;
-                if let Some(problem) = w.failure
-                    && failure.is_none_or(|x: Problem| problem.index < x.index)
-                {
-                    failure = Some(problem);
-                }
                 let bytes = lane.assigned.allocation();
                 drop((lane.assigned, w));
                 b.release(bytes).ok()?;

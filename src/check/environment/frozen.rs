@@ -229,6 +229,13 @@ impl Job {
         })
     }
 }
+// A cold ordered lane can preserve a positive graph on its own ledger.
+// All other private repairs retire every charge with their child ledger.
+enum Repair<'a> {
+    Isolated(usize),
+    Ordered(&'a mut kernel::Retention),
+}
+
 #[derive(Default)]
 pub(super) struct Pending {
     verified: usize,
@@ -461,7 +468,7 @@ impl Pending {
                 &req,
                 &env,
                 decoder,
-                if expensive { partitions } else { 1 },
+                Repair::Isolated(if expensive { partitions } else { 1 }),
                 b,
             )?;
             env.retire(b).ok()?;
@@ -487,18 +494,22 @@ impl Pending {
         req: &Request<'_>,
         env: &Environment,
         decoder: &Decoder,
-        partitions: usize,
+        pass: Repair<'_>,
         b: &mut Budget,
     ) -> Option<Option<Problem>> {
         let job = self.jobs.get(index)?;
         let universes = self.universes.get(job.universes as usize)?;
-        let mut scratch = b.worker_budget(1)?;
+        let mut scratch = None;
+        let (partitions, mut retained, budget) = match pass {
+            Repair::Isolated(n) => (n, None, scratch.insert(b.worker_budget(1)?)),
+            Repair::Ordered(owner) => (1, Some(owner), &mut *b),
+        };
         let result = match decoder.repair(
             job.mark,
             job.name_end as usize,
             job.level_end as usize,
             universes,
-            &mut scratch,
+            budget,
         ) {
             Ok(mut private) => {
                 let anchor = 0;
@@ -520,7 +531,7 @@ impl Pending {
                         private.syntax(),
                         previous,
                         partitions,
-                        &mut scratch,
+                        budget,
                     )
                 } else {
                     Some(false)
@@ -531,21 +542,31 @@ impl Pending {
                     Some(false) => super::validation::State::verify_original_declaration(
                         env,
                         req,
-                        false,
+                        retained.as_deref_mut(),
                         job.ordinal,
                         &mut private,
-                        &mut scratch,
+                        budget,
                     ),
                 };
-                private.retire_repair(&mut scratch).ok()?;
+                private.retire_repair(budget).ok()?;
                 outcome
             }
             Err(e) => Err(e.failure_report()),
         };
-        let usage = scratch.snapshot();
-        b.charge_work(usage.work_charged).ok()?;
-        b.reserve(usage.peak_live_capacity_bytes).ok()?;
-        b.release(usage.peak_live_capacity_bytes).ok()?;
+        if let Some(scratch) = scratch {
+            let usage = scratch.snapshot();
+            b.charge_work(usage.work_charged).ok()?;
+            b.reserve(usage.peak_live_capacity_bytes).ok()?;
+            b.release(usage.peak_live_capacity_bytes).ok()?;
+        }
+        if let Some(owner) = retained {
+            if matches!(result, Ok(None)) {
+                owner.take_checked_judgment();
+                owner.publish();
+            } else {
+                owner.retire(b).ok()?;
+            }
+        }
         if matches!(result, Ok(None)) {
             job.result.repaired()?;
             return Some(None);
@@ -625,6 +646,36 @@ impl Pending {
                 return None;
             }
             let request = job.request(source)?;
+            if recovery
+                && !retention.has_published_graph()
+                && job.result.retry()? == (Attempt::Stalled, false)
+            {
+                // Keep split-eligible jobs on the existing partitioned path.
+                // A cold positive replay can dwarf the ordinary mismatch
+                // proof. Use the same bounded trial and diagnostics as an
+                // isolated repair, at the exact original syntax watermark.
+                match self.repair(
+                    index,
+                    &request,
+                    &env,
+                    decoder,
+                    Repair::Ordered(retention),
+                    b,
+                )? {
+                    None => break,
+                    Some(p) if p.resource_miss() => break,
+                    // A decline (including an unqualified 3.2 difference)
+                    // cannot veto a positive check on the original roots.
+                    Some(p)
+                        if p.error.is_some_and(|e| {
+                            e.outcome == crate::resource::failure::FailureOutcome::Decline
+                        }) => {}
+                    Some(p) => {
+                        *failure = Some(p);
+                        break;
+                    }
+                }
+            }
             let scope = Scope {
                 formation: None,
                 parameters: request.parameters,
@@ -701,7 +752,8 @@ impl Pending {
             job.result.record(attempt, expensive)?;
             offered |= attempt.ordered_retry(expensive);
             if attempt == Attempt::Strategy && !expensive {
-                let problem = self.repair(index, &request, &env, decoder, 1, b)?;
+                let problem =
+                    self.repair(index, &request, &env, decoder, Repair::Isolated(1), b)?;
                 if let Some(p) = problem
                     && !p.resource_miss()
                 {
@@ -891,6 +943,75 @@ mod tests {
             results[3].repaired().unwrap();
             assert_eq!(first_retry(&mut next, results.iter()), None);
             assert_eq!(next, results.len());
+        }
+    }
+
+    #[cfg(any(target_os = "linux", all(windows, target_pointer_width = "64")))]
+    #[test]
+    fn cold_repair_distinguishes_a_rigid_contradiction_from_a_retry() {
+        use crate::decode::primitive_decode::{
+            Item,
+            stream::{Next, Stream},
+        };
+        // Under P : Prop, the body P has type Prop, not P. The 3.2
+        // checker must qualify the mismatch at the original roots.
+        for version in ["3.1.0", "3.2.0"] {
+            let input = r#"{"meta":{"exporter":{"name":"test","version":"1"},"format":{"version":"VERSION"},"lean":{"version":"test","githash":"0000000000000000000000000000000000000000"}}}
+{"in":1,"str":{"pre":0,"str":"bad"}}
+{"ie":0,"sort":0}
+{"ie":1,"bvar":0}
+{"ie":2,"forallE":{"binderInfo":"default","name":0,"type":0,"body":1}}
+{"ie":3,"lam":{"binderInfo":"default","name":0,"type":0,"body":1}}
+{"thm":{"name":1,"all":[1],"levelParams":[],"type":2,"value":3}}
+"#.replace("VERSION",version);
+            let mut reader = std::io::Cursor::new(input);
+            let mut b = Budget::new();
+            let mut decoder = Decoder::new(&mut b).unwrap();
+            decoder.reserve_source(&mut b).unwrap();
+            let mut stream = Stream::<_, FailureReport>::new(&mut reader, &mut decoder, &mut b)
+                .ok()
+                .unwrap();
+            let mut checked = false;
+            while !checked {
+                let next = stream.next_ignoring_syntax(&mut b, |item, decoder, b| {
+                    let Item::Declaration(req) = item else {
+                        return Ok(());
+                    };
+                    let env = Environment::default();
+                    let mut jobs = Pending::default();
+                    let end = decoder.syntax().2.len();
+                    decoder
+                        .declaration_session(b, |work| {
+                            let scoped = ScopedRequest::check(work, &req, None)?;
+                            jobs.submit(&env, work, end, 1, scoped)
+                                .map_err(Stop::Resource)
+                        })
+                        .unwrap();
+                    let frozen = decoder.freeze(b).unwrap();
+                    let mut lane = Budget::new();
+                    let mut owner = kernel::Retention::default();
+                    jobs.jobs[0].result.record(Attempt::Stalled, false).unwrap();
+                    let problem = jobs
+                        .repair(
+                            0,
+                            &req,
+                            &env,
+                            &frozen,
+                            Repair::Ordered(&mut owner),
+                            &mut lane,
+                        )
+                        .unwrap()
+                        .unwrap();
+                    assert_eq!(problem.ordinal, 1);
+                    assert!(problem.error.is_none());
+                    assert!(!jobs.jobs[0].result.verified());
+                    assert!(!owner.has_published_graph());
+                    assert_eq!(lane.snapshot().live_capacity_bytes, 0);
+                    checked = true;
+                    Ok(())
+                });
+                assert!(matches!(next, Ok(Next::Header | Next::Item(()))));
+            }
         }
     }
 
