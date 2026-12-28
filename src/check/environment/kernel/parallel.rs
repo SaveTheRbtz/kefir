@@ -1,128 +1,33 @@
-//! Split a long declaration into independent typing premises after the other
-//! declarations have joined. A worker replays just the enclosing binders and
-//! application spines in its own graph. Only original syntax crosses threads.
-//!
-//! The plan selects occurrences to decompose. It cannot certify any of them.
-//! Every lane traverses split occurrences in source order. Consumers
-//! can continue with an opaque suspension. Demanding its value waits
-//! for binder and split checks. In a resized team ordinary argument
-//! prefixes use bounded lookahead. A failed owner releases its waiters.
-//! Only a successful join can yield a positive result.
+//! Independent judgments of a large declaration. All original syntax
+//! belongs to the same frozen frontier. Only a full join can certify it.
 
 use super::*;
+#[cfg(test)]
 use crate::resource::Snapshot;
-use crate::resource::charged::{bytes, charged};
 
-type Handle<'s> = std::thread::ScopedJoinHandle<'s, (Snapshot, Option<bool>)>;
-charged! { Handle<'_> => 24, }
-
-// A milestone counts completed premises in SOURCE traversal order. An
-// earlier premise can never wait for a later one. No graph ID crosses
-// workers. A failure closes this owner's stream at its last success.
-#[derive(Default)]
-#[repr(align(64))]
-pub(super) struct Progress {
-    state: std::sync::Mutex<(u32, bool)>,
-    ready: std::sync::Condvar,
-}
-charged! { Progress => 64, }
-
-impl Progress {
-    fn publish(&self, n: u32) {
-        let mut state = self.state.lock().unwrap();
-        debug_assert!(n > state.0 && !state.1);
-        state.0 = n;
-        drop(state);
-        self.ready.notify_all();
+// A partition consumes the written annotations and arguments lazily in
+// its own scope. Such a computation is conditional on every earlier
+// premise, including ones assigned elsewhere. The direction is acyclic:
+// binders extend the environment only for their body, and a domain can
+// see only arguments to its left. Nothing from a partition is retained.
+// The join below is the only place a result can escape.
+fn fold(
+    ids: std::ops::Range<usize>,
+    task: &(impl Fn(usize) -> Option<(u64, u64, Option<bool>)> + Sync),
+) -> Option<(u64, u64, Option<bool>)> {
+    if ids.len() == 1 {
+        return task(ids.start);
     }
-
-    fn close(&self) {
-        self.state.lock().unwrap().1 = true;
-        self.ready.notify_all();
-    }
-
-    fn wait(&self, n: u32) -> R<()> {
-        let state = self.state.lock().unwrap();
-        let state = self
-            .ready
-            .wait_while(state, |state| state.0 < n && !state.1)
-            .unwrap();
-        if state.0 < n {
-            Err(KErr::FailedPremise)
-        } else {
-            Ok(())
-        }
-    }
-}
-
-// A failed worker, including a failure during setup, releases its readers.
-struct Publisher<'a>(&'a Progress);
-impl Drop for Publisher<'_> {
-    fn drop(&mut self) {
-        self.0.close();
-    }
-}
-
-// Each spine owner checks its own unsplit arguments. In sparse plans
-// consumers can work ahead for a single initial review window in private
-// graphs. Every lane crosses the same prefix before later obligations.
-// No result escapes before a successful join. A later prefix never
-// extends the first deadline and a failed owner wakes every reader.
-#[derive(Default)]
-pub(super) struct Prefix {
-    due: u64,
-    through: u32,
-}
-
-impl Prefix {
-    fn observe(&mut self, ticket: u32, steps: u64) {
-        debug_assert!(ticket > self.through);
-        if self.through == 0 {
-            self.due = steps.saturating_add(MAX_STEPS);
-        }
-        self.through = ticket;
-    }
-
-    pub(super) fn review(&mut self, team: Option<&[Progress]>, steps: u64) -> R<()> {
-        if self.through != 0 && steps >= self.due {
-            for lane in team.ok_or(ResourceError::Invariant)? {
-                lane.wait(self.through)?;
-            }
-            self.through = 0;
-        }
-        Ok(())
-    }
-}
-
-impl Kernel<'_, '_, '_> {
-    #[inline(never)]
-    pub(super) fn force_premise(
-        &mut self,
-        v: u32,
-        e: ExprId,
-        env: u32,
-        owner: u32,
-        ticket: u32,
-    ) -> R<u32> {
-        let team = self.progress.ok_or(ResourceError::Invariant)?;
-        if owner == NONE {
-            self.steps_by(team.len() as u64)?;
-            for lane in team {
-                lane.wait(ticket)?;
-            }
-        } else {
-            self.step()?;
-            team[owner as usize].wait(ticket)?;
-        }
-        // The promise is private, never interned or entered in the memo.
-        // Evaluate the original source with this lane's own bindings.
-        self.enter()?;
-        let result = self.eval(e, env, 0);
-        self.leave();
-        let value = result?;
-        self.vals[v as usize] = Val::Ind(value);
-        Ok(value)
-    }
+    let mid = ids.start + ids.len() / 2;
+    let (a, b) =
+        crate::run::parallelism::join(|| fold(ids.start..mid, task), || fold(mid..ids.end, task));
+    let (work, peak, left) = a?;
+    let (more, extra, right) = b?;
+    Some((
+        work.checked_add(more)?,
+        peak.checked_add(extra)?,
+        left.zip(right).map(|(a, b)| a && b),
+    ))
 }
 
 #[derive(Default)]
@@ -458,94 +363,31 @@ pub(in crate::check::environment) fn check_parts(
             return Some(false);
         }
         let workers = plan.workers;
-        let handles_bytes = (workers as u64).checked_mul(bytes::<Handle<'_>>() as u64)?;
-        let progress_bytes = (workers as u64).checked_mul(bytes::<Progress>() as u64)?;
-        let bookkeeping = handles_bytes.checked_add(progress_bytes)?;
-        // Every worker needs at least the immutable-prefix reader's bitmap.
-        let words = env.by_name.len().div_ceil(64).max(8) as u64;
-        let readers = words
-            .checked_mul(bytes::<std::sync::atomic::AtomicU64>() as u64)?
-            .checked_mul(workers as u64)?;
-        if !b.has_storage_headroom(bookkeeping.checked_add(readers)?)
-            || !b.has_work_headroom(workers as u64)
-        {
+        if !b.has_work_headroom(workers as u64) {
             return Some(false);
         }
-        b.reserve(bookkeeping).ok()?;
-        let plan = &plan;
-        let joined = (|| {
-            let mut progress = Vec::new();
-            progress.try_reserve_exact(workers).ok()?;
-            progress.resize_with(workers, Progress::default);
-            let progress = &progress[..];
-            let mut handles = Vec::<Handle<'_>>::new();
-            handles.try_reserve_exact(workers).ok()?;
-            b.worker_budget(workers as u64)?;
-            std::thread::scope(|s| {
-                let mut handles = handles;
-                let mut complete = true;
-                for id in 0..workers {
-                    let mut budget = b
-                        .worker_budget(workers as u64)
-                        .expect("unchanged parent budget");
-                    let lane = Part {
-                        plan,
-                        id,
-                        next: 0,
-                        ticket: 0,
-                        progress,
-                    };
-                    let start = std::thread::Builder::new()
-                        .stack_size(CHECK_STACK)
-                        .spawn_scoped(s, move || {
-                            let _publisher = Publisher(&progress[id]);
-                            let mut uncharged = 0;
-                            let outcome =
-                                lane.run(env, request, scope, syntax, &mut budget, &mut uncharged);
-                            let mut snapshot = budget.snapshot();
-                            if let Some(total) = snapshot.work_charged.checked_add(uncharged) {
-                                snapshot.work_charged = total;
-                                (snapshot, outcome)
-                            } else {
-                                (snapshot, None)
-                            }
-                        });
-                    match start {
-                        Ok(handle) => handles.push(handle),
-                        Err(_) => {
-                            for absent in &progress[id..] {
-                                absent.close();
-                            }
-                            complete = false;
-                            break;
-                        }
-                    }
-                }
-                let mut peak = Some(0u64);
-                let mut total = Some(0u64);
-                let mut valid = true;
-                for handle in handles {
-                    match handle.join() {
-                        Ok((snapshot, outcome)) => {
-                            total = total.and_then(|n| n.checked_add(snapshot.work_charged));
-                            peak =
-                                peak.and_then(|n| n.checked_add(snapshot.peak_live_capacity_bytes));
-                            valid &= outcome.is_some();
-                            complete &= outcome == Some(true);
-                        }
-                        Err(_) => valid = false,
-                    }
-                }
-                let charge = total.and_then(|work| b.charge_work(work).ok());
-                let peak = peak?;
-                b.reserve(peak).ok()?;
-                b.release(peak).ok()?;
-                charge?;
-                valid.then_some(complete)
-            })
-        })();
-        b.release(bookkeeping).ok()?;
-        joined
+        let task = |id| {
+            let mut budget = b.worker_budget(workers as u64)?;
+            let lane = Part {
+                plan: &plan,
+                id,
+                next: 0,
+            };
+            let mut uncharged = 0;
+            let outcome = lane.run(env, request, scope, syntax, &mut budget, &mut uncharged);
+            let snapshot = budget.snapshot();
+            Some((
+                snapshot.work_charged.checked_add(uncharged)?,
+                snapshot.peak_live_capacity_bytes,
+                outcome,
+            ))
+        };
+        let (total, peak, complete) = fold(0..workers, &task)?;
+        let charge = b.charge_work(total);
+        b.reserve(peak).ok()?;
+        b.release(peak).ok()?;
+        charge.ok()?;
+        complete
     })();
     let allocation = plan.marks.capacity();
     drop(plan);
@@ -557,8 +399,6 @@ struct Part<'a> {
     plan: &'a Plan,
     id: usize,
     next: usize,
-    ticket: u32,
-    progress: &'a [Progress],
 }
 
 // Both an application branch and a recovery partition see the exact same
@@ -568,10 +408,7 @@ pub(super) fn on_prefix(
     env: &Environment,
     scope: &Scope<'_>,
     (names, source, exprs): (&Names, &Levels, &Expressions),
-    (universes, progress): (
-        &crate::syntax::levels::OriginalUniverseScope,
-        Option<&[Progress]>,
-    ),
+    universes: &crate::syntax::levels::OriginalUniverseScope,
     b: &mut Budget,
     uncharged: &mut u64,
     check: impl FnOnce(&mut Kernel<'_, '_, '_>) -> R<()>,
@@ -592,7 +429,6 @@ pub(super) fn on_prefix(
     // work. Keep its private failure table, without a name-sized bitmap.
     k.no_rule = &[];
 
-    k.progress = progress;
     let result = check(&mut k);
     let pending = k.steps - k.charged;
     let reserved = k.reserved;
@@ -627,7 +463,7 @@ impl Part<'_> {
             env,
             scope,
             syntax,
-            (&syntax.1.original_scope(), Some(self.progress)),
+            &syntax.1.original_scope(),
             b,
             uncharged,
             |k| {
@@ -669,23 +505,15 @@ impl Part<'_> {
     // Split large, independent sites in source order. A small annotation
     // can still be expensive to reduce. Keep those sites on their stable
     // syntax owners so they do not steer consecutive large ones.
-    fn binder_owner(&mut self, e: ExprId) -> Option<usize> {
-        if !self.plan.resized {
-            return None;
-        }
-        if self.plan.marks[(e.slot() - self.plan.first) as usize] & DISTRIBUTE == 0 {
-            return Some(self.plan.owner(e));
+    fn binder_owner(&mut self, e: ExprId) -> usize {
+        if !self.plan.resized
+            || self.plan.marks[(e.slot() - self.plan.first) as usize] & DISTRIBUTE == 0
+        {
+            return self.plan.owner(e);
         }
         let owner = self.next;
         self.next = (self.next + 1) % self.plan.workers;
-        Some(owner)
-    }
-
-    // Count occurrences. Skipped application suffixes still occupy
-    // their slots, including when syntax is reached through several paths.
-    fn tick(&mut self) -> R<u32> {
-        self.ticket = self.ticket.checked_add(1).ok_or(KErr::Unsupported)?;
-        Ok(self.ticket)
+        owner
     }
 
     fn check(&mut self, k: &mut Kernel<'_, '_, '_>, e: ExprId, ty: u32, env: u32) -> R<()> {
@@ -701,18 +529,8 @@ impl Part<'_> {
         let result = (|| match k.exprs.get(e, k.b)?.kind(k.exprs, k.levels, k.b)? {
             ExprKind::Lambda(_, d, body, _) => {
                 let pi = k.pi_like(ty)?;
-                let owner = self.binder_owner(e);
-                let ticket = self.tick()?;
-                let dv = if let Some(id) = owner.filter(|&id| id != self.id) {
-                    k.push_fresh(
-                        Val::Await {
-                            e: d,
-                            env,
-                            owner: id as u32,
-                            ticket,
-                        },
-                        None,
-                    )?
+                let dv = if self.binder_owner(e) != self.id {
+                    k.thunk(d, env, 0)?
                 } else {
                     let dt = k.infer(d, env, 0, true)?;
                     k.sort_of(dt)?;
@@ -720,9 +538,6 @@ impl Part<'_> {
                     let pd = k.binder_dom(pi)?;
                     if !k.defeq_types(dv, pd)? {
                         return no();
-                    }
-                    if owner.is_some() {
-                        self.progress[self.id].publish(ticket);
                     }
                     dv
                 };
@@ -736,28 +551,14 @@ impl Part<'_> {
                 r
             }
             ExprKind::Let(_, t, v, body, _) => {
-                let owner = self.binder_owner(e);
-                let ticket = self.tick()?;
-                let (tv, vv) = if let Some(id) = owner.filter(|&id| id != self.id) {
-                    let promise = |e| Val::Await {
-                        e,
-                        env,
-                        owner: id as u32,
-                        ticket,
-                    };
-                    (
-                        k.push_fresh(promise(t), None)?,
-                        k.push_fresh(promise(v), None)?,
-                    )
+                let (tv, vv) = if self.binder_owner(e) != self.id {
+                    (k.thunk(t, env, 0)?, k.thunk(v, env, 0)?)
                 } else {
                     let tt = k.infer(t, env, 0, true)?;
                     k.sort_of(tt)?;
                     let tv = k.eval(t, env, 0)?;
                     k.check_expr(v, tv, env)?;
                     let vv = k.thunk(v, env, 0)?;
-                    if owner.is_some() {
-                        self.progress[self.id].publish(ticket);
-                    }
                     (tv, vv)
                 };
                 k.mark_let(vv)?;
@@ -780,7 +581,6 @@ impl Part<'_> {
         env: u32,
         own: bool,
     ) -> R<()> {
-        let owner = self.plan.owner(head) as u32;
         let mut args = k.scratch.pop().unwrap_or_default();
         args.clear();
         let r = (|| {
@@ -796,7 +596,6 @@ impl Part<'_> {
                 head = f;
             }
             if !own && last.is_none() {
-                self.skip(args.len())?;
                 return Ok(());
             }
             let mut fty = k.infer(head, env, 0, true)?;
@@ -804,7 +603,6 @@ impl Part<'_> {
                 let arg = ExprId::from_stored_original(slot);
                 let pi = k.pi_like(fty)?;
                 let split = self.plan.split(arg);
-                let prefix = last.is_some_and(|last| i > last);
                 if split || own {
                     let dom = k.binder_dom(pi)?;
                     if split {
@@ -813,37 +611,10 @@ impl Part<'_> {
                         k.check_expr(arg, dom, env)?;
                     }
                 }
-                let ticket = self.tick()?;
-                // Every lane traverses the entire prefix before the
-                // final split. The owner has checked each ordinary
-                // argument before publishing it. An advance by a
-                // non-owner certifies only its own earlier obligations.
-                if split || (prefix && (self.plan.resized || own)) {
-                    self.progress[self.id].publish(ticket);
-                }
                 if !own && last == Some(i) {
-                    self.skip(i)?;
                     return Ok(());
                 }
-                let val = if !split && prefix && self.plan.resized && !own {
-                    if k.prefix.through == 0 {
-                        k.steps_by(self.plan.workers as u64)?;
-                    }
-                    k.prefix.observe(ticket, k.steps);
-                    k.thunk(arg, env, 0)?
-                } else if own && !split {
-                    k.thunk(arg, env, 0)?
-                } else {
-                    k.push_fresh(
-                        Val::Await {
-                            e: arg,
-                            env,
-                            owner: if split { NONE } else { owner },
-                            ticket,
-                        },
-                        None,
-                    )?
-                };
+                let val = k.thunk(arg, env, 0)?;
                 fty = k.instantiate(pi, val)?;
             }
             if own && !k.defeq_types(fty, ty)? {
@@ -852,14 +623,6 @@ impl Part<'_> {
             Ok(())
         })();
         k.scratch_finish(r, [args])
-    }
-
-    fn skip(&mut self, count: usize) -> R<()> {
-        self.ticket = self
-            .ticket
-            .checked_add(u32::try_from(count).map_err(|_| KErr::Unsupported)?)
-            .ok_or(KErr::Unsupported)?;
-        Ok(())
     }
 }
 
@@ -1167,16 +930,12 @@ mod tests {
         assert!(before.work_charged < after.work_charged);
         if fault.is_empty() {
             use crate::resource::profile::{MANAGED_LIVE_BYTES, WORK_CHARGED};
-            let setup = len as u64
-                + workers as u64
-                    * (bytes::<Handle<'_>>()
-                        + bytes::<Progress>()
-                        + 8 * bytes::<std::sync::atomic::AtomicU64>()) as u64;
-            // No work left, a shortfall before launch, then just enough
-            // to start the team but too little to initialize a kernel.
+            // The plan owns the only shared allocation. Check a shortfall
+            // before planning, and a tiny leftover after partitioning.
+            let setup = len as u64;
             for (space, work, planned) in [
                 (setup, 0, false),
-                (setup - 1, WORK_CHARGED, true),
+                (setup - 1, WORK_CHARGED, false),
                 (setup, WORK_CHARGED, true),
             ] {
                 let mut low = Budget::new();
@@ -1208,126 +967,14 @@ mod tests {
     fn resized_team_requires_every_domain_and_shared_argument() {
         for workers in [2, 4] {
             for fault in ["", "early", "late", "let", "shared"] {
-                let first = rescued_telescope(fault, workers);
-                assert_eq!(
-                    first,
-                    rescued_telescope(fault, workers),
-                    "fault={fault} workers={workers}"
-                );
+                let check = |threads| {
+                    crate::run::parallelism::scope(threads, |_| rescued_telescope(fault, workers))
+                };
+                assert_eq!(check(1), check(workers), "fault={fault} workers={workers}");
             }
         }
     }
 
-    #[test]
-    fn closing_a_publisher_wakes_waiters_without_granting_the_missing_ticket() {
-        let gate = Progress::default();
-        std::thread::scope(|s| {
-            let reader = s.spawn(|| {
-                gate.wait(2).unwrap();
-                assert!(matches!(gate.wait(3), Err(KErr::FailedPremise)));
-            });
-            let publisher = Publisher(&gate);
-            gate.publish(2);
-            drop(publisher);
-            reader.join().unwrap();
-        });
-        assert!(gate.wait(1).is_ok());
-        assert!(gate.wait(3).is_err());
-    }
-
-    #[test]
-    fn a_missing_publisher_never_grants_an_argument_or_its_value() {
-        let mut b = Budget::new();
-        let names = Names::new(&mut b).unwrap();
-        let mut levels = Levels::new(&mut b).unwrap();
-        let mut exprs = Expressions::default();
-        let e = exprs
-            .append(Sort(LevelId::ZERO), &levels, &names, &mut b)
-            .unwrap();
-        let scope = Scope {
-            formation: None,
-            parameters: &[],
-            before: 0,
-            mode: Mode::Safe,
-            expression_end: exprs.len(),
-            level_end: levels.len(),
-        };
-        let env = Environment::default();
-        let mut lane = Lane::default();
-        let team = [Progress::default(), Progress::default()];
-        let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
-        k.init().unwrap();
-        k.progress = Some(&team);
-        team[0].publish(2);
-        team[1].publish(1);
-        team[1].close();
-        let pending = k
-            .push_fresh(
-                Val::Await {
-                    e,
-                    env: 0,
-                    owner: NONE,
-                    ticket: 2,
-                },
-                None,
-            )
-            .unwrap();
-        let before = k.vals.len();
-        assert!(matches!(k.force(pending), Err(KErr::FailedPremise)));
-        assert_eq!(k.vals.len(), before);
-        assert!(matches!(k.vals[pending as usize], Val::Await { .. }));
-        let passed = k
-            .push_fresh(
-                Val::Await {
-                    e,
-                    env: 0,
-                    owner: 1,
-                    ticket: 1,
-                },
-                None,
-            )
-            .unwrap();
-        k.mark_let(passed).unwrap();
-        assert!(k.let_bit(2 * u64::from(passed)));
-        let forced = k.force(passed).unwrap();
-        assert!(matches!(k.vals[forced as usize], Val::Sort(_)));
-        assert_eq!(k.force(passed).unwrap(), forced);
-        assert!(k.let_bit(2 * u64::from(passed)));
-
-        // A bulk charge crosses the review boundary. Account for it even
-        // though the second worker never finished the required argument.
-        k.prefix.observe(2, k.steps);
-        assert!(matches!(k.steps_by(MAX_STEPS), Err(KErr::FailedPremise)));
-        assert_eq!(k.charged, k.steps);
-    }
-
-    #[test]
-    fn later_prefixes_cannot_renew_a_pending_window() {
-        let team = [Progress::default(), Progress::default()];
-        let mut p = Prefix::default();
-        p.review(None, MAX_STEPS).unwrap();
-        p.observe(1, 10);
-        p.observe(2, MAX_STEPS);
-        team[0].publish(2);
-        team[0].close();
-        team[1].publish(1);
-        team[1].close();
-        p.review(Some(&team), MAX_STEPS + 9).unwrap();
-        assert!(matches!(
-            p.review(Some(&team), MAX_STEPS + 10),
-            Err(KErr::FailedPremise)
-        ));
-        let mut next = Prefix::default();
-        next.observe(1, 0);
-        next.review(Some(&team), MAX_STEPS).unwrap();
-        assert_eq!(next.through, 0);
-        next.observe(2, MAX_STEPS);
-        next.review(Some(&team), MAX_STEPS + 1).unwrap();
-    }
-
-    // g : (Q : Prop) -> Q -> Q -> Q. The first argument determines the
-    // type of the later ones. In the dense case both inner spines use
-    // the same syntax, so non-owners skip the whole tail twice.
     #[test]
     fn dependent_arguments_observe_the_correct_occurrence() {
         for sparse in [false, true] {

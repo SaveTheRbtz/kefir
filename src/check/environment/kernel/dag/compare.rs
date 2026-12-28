@@ -416,12 +416,7 @@ impl<'w> Dag<'_, '_, 'w, '_> {
         })();
         self.k.restore_bounds(saved);
         match result {
-            Err(
-                e @ (KErr::Resource(_)
-                | KErr::LiteralArithmetic
-                | KErr::StepLimit
-                | KErr::FailedPremise),
-            ) => Err(e),
+            Err(e @ (KErr::Resource(_) | KErr::LiteralArithmetic | KErr::StepLimit)) => Err(e),
             Err(KErr::Abort) if self.k.steps > self.k.limit => Err(KErr::Abort),
             _ if self.k.exhausted()? => step_limit(),
             Err(KErr::Abort) => {

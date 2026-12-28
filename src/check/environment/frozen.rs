@@ -101,6 +101,14 @@ enum Attempt {
     Work,
 }
 
+impl Attempt {
+    // Only these retries are terminal for the initial lane. A cheap
+    // strategy miss may still be executing a private repair there.
+    fn ordered_retry(self, expensive: bool) -> bool {
+        self == Self::Stalled || (self == Self::Strategy && expensive)
+    }
+}
+
 // The column stores rows without destructors. One byte records the first
 // attempt and whether there was enough work to consider partitioning it.
 // A retry is never a positive verdict. The lane may resolve it with private
@@ -421,7 +429,7 @@ impl Pending {
         failure: Option<Problem>,
         source: &Environment,
         decoder: &Decoder,
-        threads: usize,
+        partitions: usize,
         b: &mut Budget,
     ) -> Option<Option<Problem>> {
         self.advance();
@@ -453,7 +461,7 @@ impl Pending {
                 &req,
                 &env,
                 decoder,
-                if expensive { threads } else { 1 },
+                if expensive { partitions } else { 1 },
                 b,
             )?;
             env.retire(b).ok()?;
@@ -479,7 +487,7 @@ impl Pending {
         req: &Request<'_>,
         env: &Environment,
         decoder: &Decoder,
-        threads: usize,
+        partitions: usize,
         b: &mut Budget,
     ) -> Option<Option<Problem>> {
         let job = self.jobs.get(index)?;
@@ -495,7 +503,7 @@ impl Pending {
             Ok(mut private) => {
                 let anchor = 0;
                 private.set_stack_base(&anchor);
-                let split = if threads > 1 {
+                let split = if partitions > 1 {
                     let scope = Scope {
                         formation: None,
                         parameters: req.parameters,
@@ -511,7 +519,7 @@ impl Pending {
                         &scope,
                         private.syntax(),
                         previous,
-                        threads,
+                        partitions,
                         &mut scratch,
                     )
                 } else {
@@ -555,7 +563,9 @@ impl Pending {
         source: &Environment,
         decoder: &Decoder,
         worker: &mut Worker,
-    ) -> Option<()> {
+        recovery: bool,
+    ) -> Option<bool> {
+        let mut offered = false;
         let syntax = decoder.syntax();
         let Worker {
             failure,
@@ -603,6 +613,7 @@ impl Pending {
                         retention.retire(b).ok()?;
                         previous_graph = false;
                     }
+                    Err(ResourceError::Storage) if recovery => break 'jobs,
                     Err(_) => return None,
                 }
             }
@@ -641,11 +652,14 @@ impl Pending {
                     retention,
                     lane,
                     job.reuse_formation,
+                    recovery,
                     // Offer a new work unit only after a full block of fresh input.
-                    (u64::from(job.expr_end.saturating_sub(
-                        index.checked_sub(1).map_or(0, |i| self.jobs[i].expr_end),
-                    )) >= kernel::CHARGE_BLOCK)
-                        .then_some(syntax.1),
+                    {
+                        let start = index.checked_sub(1).map_or(0, |i| self.jobs[i].expr_end);
+                        let blocks =
+                            u64::from(job.expr_end.saturating_sub(start)) / kernel::CHARGE_BLOCK;
+                        (blocks > 0).then_some((syntax.1, blocks as usize))
+                    },
                 ) {
                     Ok(kernel::Attempt::Checked) => break Attempt::Verified,
                     Ok(kernel::Attempt::NotProposition) => {
@@ -675,8 +689,17 @@ impl Pending {
             } else {
                 retention.retire(b).ok()?;
             }
+            if recovery {
+                // A miss leaves the original retry intact. The ordered
+                // resolver can still use the entire post-join allowance.
+                if attempt == Attempt::Verified {
+                    job.result.repaired()?;
+                }
+                break;
+            }
             let expensive = b.snapshot().work_charged - start >= kernel::MAX_STEPS;
             job.result.record(attempt, expensive)?;
+            offered |= attempt.ordered_retry(expensive);
             if attempt == Attempt::Strategy && !expensive {
                 let problem = self.repair(index, &request, &env, decoder, 1, b)?;
                 if let Some(p) = problem
@@ -687,7 +710,7 @@ impl Pending {
             }
         }
         *no_rule = env.no_rule;
-        Some(())
+        Some(offered)
     }
 }
 impl<'source> Environment<'source> {
@@ -778,6 +801,46 @@ struct Worker {
     no_rule: Vec<std::sync::atomic::AtomicU64>,
 }
 
+// This lane follows a single monotone source cursor, independent of which
+// task lent it a view. A stale view can only cut the walk short. A failed
+// retry blocks later cold work until ordinary ordered resolution.
+struct Recovery {
+    worker: Worker,
+    blocked: bool,
+}
+
+fn first_retry<'a>(
+    next: &mut usize,
+    results: impl Iterator<Item = &'a Completion>,
+) -> Option<usize> {
+    for result in results.skip(*next) {
+        if !result.verified() {
+            let (reason, expensive) = result.retry()?;
+            return reason.ordered_retry(expensive).then_some(*next);
+        }
+        *next += 1;
+    }
+    None
+}
+
+impl Recovery {
+    fn advance(&mut self, jobs: &Pending, env: &Environment, decoder: &Decoder) -> Option<()> {
+        if self.blocked {
+            return Some(());
+        }
+        let results = || jobs.jobs.as_slice().iter().map(|job| &job.result);
+        while let Some(index) = first_retry(&mut self.worker.next, results()) {
+            jobs.worker(std::iter::once(index), env, decoder, &mut self.worker, true)?;
+            if !jobs.jobs[index].result.verified() {
+                self.blocked = true;
+                break;
+            }
+            self.worker.next += 1;
+        }
+        Some(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -802,6 +865,33 @@ mod tests {
         results[1].repaired().unwrap();
         assert_eq!(prefix(), 4);
         assert_eq!(results[1].repaired(), None);
+    }
+
+    #[test]
+    fn reordered_arrivals_cannot_bypass_an_earlier_obligation() {
+        for earlier in [Attempt::Strategy, Attempt::Storage, Attempt::Work] {
+            let results: [Completion; 4] = Default::default();
+            let mut next = 0;
+            results[3].record(Attempt::Strategy, true).unwrap();
+            results[2].record(Attempt::Stalled, false).unwrap();
+            results[1].record(earlier, false).unwrap();
+            // A still-running job and a failed predecessor both bar retries.
+            assert_eq!(first_retry(&mut next, results.iter()), None);
+            results[0].record(Attempt::Verified, false).unwrap();
+            assert_eq!(first_retry(&mut next, results.iter()), None);
+            assert_eq!(next, 1);
+            results[1].repaired().unwrap();
+            assert_eq!(first_retry(&mut next, results.iter()), Some(2));
+            // Even a stale view cannot rewind the cursor. Seeing the same
+            // unfinished job again gives no authority over the following one.
+            assert_eq!(first_retry(&mut next, results[..1].iter()), None);
+            assert_eq!(first_retry(&mut next, results.iter()), Some(2));
+            results[2].repaired().unwrap();
+            assert_eq!(first_retry(&mut next, results.iter()), Some(3));
+            results[3].repaired().unwrap();
+            assert_eq!(first_retry(&mut next, results.iter()), None);
+            assert_eq!(next, results.len());
+        }
     }
 
     #[test]

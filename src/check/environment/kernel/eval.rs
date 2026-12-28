@@ -98,14 +98,6 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
     fn force_recipe(&mut self, v: u32) -> R<u32> {
         let (e, env, li) = match self.vals[v as usize] {
             Val::Delayed { e, env, li } => (e, env, li),
-            Val::Await {
-                e,
-                env,
-                owner,
-                ticket,
-            } => {
-                return self.force_premise(v, e, env, owner, ticket);
-            }
             _ => return Err(ResourceError::Invariant.into()),
         };
         // Creating this suspension has already fixed the source, the normalized
@@ -128,7 +120,7 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             match self.vals[v as usize] {
                 Val::Ind(t) => v = t,
                 // Keep both unevaluated forms on the same out-of-line path.
-                Val::Delayed { .. } | Val::Await { .. } => v = self.force_recipe(v)?,
+                Val::Delayed { .. } => v = self.force_recipe(v)?,
                 _ => return Ok(v),
             }
         }

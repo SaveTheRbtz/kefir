@@ -435,7 +435,7 @@ enum Frame {
 crate::resource::charged::charged! { Frame => 40 }
 
 struct Dag<'k, 'e, 'w, 'r> {
-    fork: Option<(&'k Levels<'k>, &'k super::Scope<'k>)>,
+    fork: Option<(&'k Levels<'k>, &'k super::Scope<'k>, usize)>,
     k: &'k mut Kernel<'e, 'w, 'r>,
     h: heap::Heap,
     reserved: u64,
@@ -467,7 +467,7 @@ pub(super) fn run(
     k: &mut Kernel<'_, '_, '_>,
     scoped: ScopedRequest<'_, '_>,
     formed: &mut bool,
-    fork: Option<(&Levels, &super::Scope)>,
+    fork: Option<(&Levels, &super::Scope, usize)>,
 ) -> R<bool> {
     let depth = k.depth;
     let mut dag = Dag::new(k);

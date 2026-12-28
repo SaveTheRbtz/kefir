@@ -687,7 +687,7 @@ fn both_application_premises_must_finish_in_the_original_scope() {
         emit(json!({"ie":id,"const":{"name":name,"us":[]}}));
     }
     // Two independent balanced trees of mandatory applications.
-    let mut nodes = vec![2; 4096];
+    let mut nodes = vec![2; 8192];
     let mut next = 21;
     let mut apply = |f, a| {
         let id = next;
@@ -707,6 +707,11 @@ fn both_application_premises_must_finish_in_the_original_scope() {
     let select = apply(12, 3);
     let l = apply(5, nodes[0]);
     let r = apply(5, nodes[1]);
+    // Different parents share one required judgment. Its failure must
+    // invalidate the entire tree even if every other branch succeeds.
+    let bad = apply(5, 1);
+    let diamond = (apply(l, nodes[1]), apply(l, 2));
+    let invalid = (apply(bad, nodes[1]), apply(bad, 2));
     let finish = |f, left, right, binder| {
         let mut input = data.clone();
         writeln!(input, "{}", json!({"ie":next,"app":{"fn":f,"arg":left}})).unwrap();
@@ -744,6 +749,8 @@ fn both_application_premises_must_finish_in_the_original_scope() {
         (20, nodes[0], 3, None, "reject", false),
         (select, l, r, None, "accept", true),
         (select, l, nodes[1], None, "reject", true),
+        (5, diamond.0, diamond.1, None, "accept", true),
+        (5, invalid.0, invalid.1, None, "reject", true),
         // The same #0 is a proof in one branch and a proposition in the other.
         (5, nodes[0], 6, Some(1), "accept", true),
         (5, nodes[0], 6, Some(0), "reject", true),
@@ -768,14 +775,20 @@ fn both_application_premises_must_finish_in_the_original_scope() {
             if cfg!(feature = "cache-stats") {
                 let report: Value = serde_json::from_slice(&out.stderr).unwrap();
                 let forks = &report["caches"]["independent_argument_fork"];
+                if (left == diamond.0 || left == invalid.0)
+                    && std::thread::available_parallelism().is_ok_and(|n| n.get() >= 4)
+                {
+                    assert_eq!(report["caches"]["independent_shared_premise"]["hits"], 1);
+                    assert!(
+                        forks["hits"].as_u64().unwrap() + forks["misses"].as_u64().unwrap() >= 2
+                    );
+                }
+                let hits = forks["hits"].as_u64().unwrap();
+                let misses = forks["misses"].as_u64().unwrap();
+                assert_eq!(hits + misses > 0, split, "{f} {left} {right}");
                 assert_eq!(
-                    forks["hits"],
-                    u64::from(split && expected == "accept"),
-                    "{f} {left} {right}"
-                );
-                assert_eq!(
-                    forks["misses"],
-                    u64::from(split && expected == "reject"),
+                    misses > 0,
+                    split && expected == "reject",
                     "{f} {left} {right}"
                 );
             }

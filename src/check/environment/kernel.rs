@@ -242,8 +242,6 @@ pub(crate) enum KErr {
     /// this contradiction. It carries no handles through graph retirement.
     NotProposition,
     Unsupported,
-    /// A different part closed without validating a required premise.
-    FailedPremise,
     /// Exhaustion detected at an existing global step guard.
     StepLimit,
     LiteralArithmetic,
@@ -624,14 +622,6 @@ enum Val {
         e: ExprId,
         env: u32,
         li: u32,
-    },
-    /// A private split-check suspension. It cannot be evaluated until
-    /// the corresponding occurrence has passed its assigned check.
-    Await {
-        e: ExprId,
-        env: u32,
-        owner: u32,
-        ticket: u32,
     },
     /// Forced thunk: same meaning as the target value.
     Ind(u32),
@@ -1165,8 +1155,6 @@ pub(crate) struct Kernel<'e, 'w, 'rows> {
     steps: u64,
     deadline: u64,
     checked_at_review: Option<usize>,
-    progress: Option<&'w [parallel::Progress]>,
-    prefix: parallel::Prefix,
     charged: u64,
     reserved: u64,
     /// Cached min(bounds.total, bounds.arguments + span_work), saturated.
@@ -1338,8 +1326,6 @@ impl<'e, 'w, 'rows> Kernel<'e, 'w, 'rows> {
             steps: 0,
             deadline: MAX_STEPS,
             checked_at_review: None,
-            progress: None,
-            prefix: parallel::Prefix::default(),
             charged: 0,
             reserved: 0,
             limit: u64::MAX,
@@ -1556,7 +1542,6 @@ impl<'e, 'w, 'rows> Kernel<'e, 'w, 'rows> {
             .limit
             .min(self.charged.saturating_add(CHARGE_BLOCK - 1));
         self.val_index.review();
-        self.prefix.review(self.progress, self.steps)?;
         if self.exhausted()? {
             return step_limit();
         }
@@ -1935,7 +1920,8 @@ pub(super) fn frozen_declaration(
     retention: &mut Retention,
     lane: &mut Lane,
     formation_proven: bool,
-    source: Option<&Levels>,
+    recovery: bool,
+    source: Option<(&Levels, usize)>,
 ) -> Result<Attempt, super::normalization::HeadError> {
     let request = scoped.request();
     // Only original roots screened by Ordinary::check can become jobs.
@@ -1954,10 +1940,20 @@ pub(super) fn frozen_declaration(
         None,
         Some(retention),
         lane,
-        Trial::Frozen {
-            source,
-            formation_proven,
-            scoped,
+        if recovery {
+            // The frozen attempt yielded. Run the ordinary positive checker
+            // directly on the same originals, without writable session tails
+            // or private quotient schemas that could outlive their syntax.
+            Trial::Serial {
+                scoped,
+                repair: true,
+            }
+        } else {
+            Trial::Frozen {
+                source,
+                formation_proven,
+                scoped,
+            }
         },
     )?;
     Ok(ok)
@@ -1970,7 +1966,7 @@ enum Trial<'a, 'r> {
         repair: bool,
     },
     Frozen {
-        source: Option<&'a Levels<'a>>,
+        source: Option<(&'a Levels<'a>, usize)>,
         formation_proven: bool,
         scoped: ScopedRequest<'a, 'r>,
     },
@@ -1998,7 +1994,11 @@ fn attempt(
             formation_proven,
             scoped,
             source,
-        } => (scoped, formation_proven, source.map(|s| (s, scope))),
+        } => (
+            scoped,
+            formation_proven,
+            source.map(|(s, blocks)| (s, scope, blocks)),
+        ),
     };
     let request = scoped.request();
     k.quot_types = quot_types;
