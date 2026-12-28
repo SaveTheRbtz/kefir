@@ -146,7 +146,7 @@ if [ ! -e target/arena-514/exports ]; then
 fi
 python3 scripts/bench/arena.py --checker target/pgo/kefir \
   --exports target/arena-514/exports \
-  --allow-accounting-changes --foreground-jobs 3 --proof-threads 8 \
+  --allow-accounting-changes \
   --events instructions:u,cycles:u --output target/arena-514.json
 ```
 
@@ -157,7 +157,7 @@ with fat LTO and both graph features. The Intel runs used mimalloc through
 `MIMALLOC_ARENA_EAGER_COMMIT=1` and `MIMALLOC_ALLOW_THP=2`.
 
 The timer excludes SHA-256 verification. The runner starts a fresh process
-per export. Omit `--proof-threads 8` to let Kefir use all available CPUs.
+per export. Kefir chooses its proof team from the CPUs available to the process.
 The pinned results are the default. To check another copy of this publication,
 pass `--arena-514 --results PATH`. The runner checks all reference hashes
 and reports before selecting cases, even when you pass `--case`.
@@ -224,12 +224,10 @@ python3 scripts/bench/arena.py --checker target/pgo/kefir \
 ```
 
 Python 3.11 or later is required. `--case cedar` selects a local comparison.
-By default the runner uses the CPUs available to the process. Up to two
-large exports (8 MiB or larger) start at foreground priority. When small
-exports are available, remaining slots check them at background priority.
-Foreground slots also take small files once all large files have started.
-Use `--foreground-jobs N` to change the large-file limit while keeping
-the background queue. `--jobs N` instead fixes the total process count.
+The runner starts one file slot per available CPU, up to the number of files.
+Every free slot can take the next file in descending size order. A checker
+can start its own proof workers, so the number of runnable threads can exceed
+the CPU count. Use `--jobs N` for a controlled process count.
 
 Omit `--case` for the entire suite. `--events` uses Linux `perf stat` on each
 checker and its threads. Choose events available on the host. The JSON includes
@@ -418,7 +416,7 @@ Keep the host load in the report even when the machine seems quiet.
 ```sh
 python3 scripts/bench/arena.py --checker target/pgo/kefir \
   --exports target/arena-514/exports --results scripts/bench/evidence/arena-514.json \
-  --allow-accounting-changes --foreground-jobs 3 --events '' --output target/direct.json
+  --allow-accounting-changes --events '' --output target/direct.json
 python3 scripts/bench/variation.py --run target/direct.json
 ```
 
@@ -456,7 +454,7 @@ for n in 1 2 3 4; do
   for load in $conditions; do
     python3 "$runner" measure --builds "$out/build$n" --population "$load" \
       --exports target/arena-514/exports --results scripts/bench/evidence/arena-514.json \
-      --pairs 1 --foreground-jobs 3 --max-other-cpus 0.2 $run_order \
+      --pairs 1 --max-other-cpus 0.2 $run_order \
       --output "$out/$load$n.json"
   done
 done
@@ -540,16 +538,11 @@ An extra build inherits the host environment and can take its own
 allocator settings after the executable path, as `KEY=VALUE` arguments.
 
 To compare scheduling on one executable, pass it as both `--baseline`
-and `--checker`. Pick the scheduling question first.
-
-* `--baseline-foreground-jobs 2 --foreground-jobs 3` compares [two and
-  three large files at a time](PERFORMANCE-RETROSPECTIVE.md#what-did-a-third-reader-change)
-  with the same automatic proof workers. By default `--foreground-jobs`
-  applies to all arms.
-* `--jobs 2 --proof-threads 8 --concurrency candidate 4 8` compares two and
-  four checker processes with eight workers each. `--concurrency` also
-  accepts the name of any `--also` arm. Fixed process counts and
-  foreground limits are mutually exclusive for a given arm.
+and `--checker`. Use `--concurrency NAME FILES THREADS` to override the
+process and proof worker counts for one arm, including an `--also` arm.
+Keep controlled runs separate from measurements of the default policy.
+Reproducing the [older two-queue experiment](PERFORMANCE-RETROSPECTIVE.md#what-did-a-third-reader-change)
+requires the [archived runner](https://github.com/SaveTheRbtz/kefir/blob/8efc8e5/scripts/bench/arena.py).
 
 Omit `--case` to measure the whole suite. Its wall-time interval uses
 independent repetitions of the entire concurrent pool. Per-export intervals
@@ -1938,13 +1931,11 @@ Upstream builds and published exports do not count as Kefir measurements.
   either falls below 8 GiB and exclude that interrupted attempt.
 - For the [current 514 exports](#current-arena-suite), run the optimized
   branch four times. Verify every exit code and report, including the
-  input errors. The fixed-worker series uses eight proof workers per
-  checker and two foreground and 22 background file slots.
-- The historical comparison checks all 278 exports in Arena revision
-  `0dd088221d2a36ce0479ee4652ca35a09a16cb97` with [the ordinary file
-  scheduler](arena.py). Each export gets a new process. Start large files
-  first on two foreground workers. Keep the other 22 eligible for small
-  files at idle priority. Check the published Kefir reports, including the
+  input errors. Let every file slot take any export and leave proof worker
+  selection automatic. Keep the older split-queue measurements separate.
+- The historical comparison checked all 278 exports in Arena revision
+  `0dd088221d2a36ce0479ee4652ca35a09a16cb97` with two foreground slots
+  and 22 background slots. Check the published Kefir reports, including the
   30 cases where Arena allows either verdict. Permit only build, specification,
   resource profile and work or capacity differences as described above.
 - Use `--axiom-policy=allow-all-declared-axioms` throughout. Run each
@@ -2012,9 +2003,8 @@ It writes aggregate counts for checker processes only.
 
 For the current suite, stage `current16` as described below, the full 514
 exports in `exports/` and the [reference](evidence/arena-514.json). With the
-host lease, run `python -B collect.py --arena-514 arena-514.json --proof-threads 8`.
-Omit `--proof-threads 8` to collect a separate series with the default
-worker count. Each command records four complete runs. The older fork
+host lease, run `python -B collect.py --arena-514 arena-514.json`.
+This records four complete runs with the default worker count. The older fork
 cannot read the new export format.
 
 Keep the following files with the runner for the historical comparison.

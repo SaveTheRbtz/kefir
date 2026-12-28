@@ -1,6 +1,6 @@
 from io import BytesIO, StringIO
 import json
-from threading import Event
+from threading import Barrier
 import unittest
 from pathlib import Path
 from subprocess import CompletedProcess
@@ -28,7 +28,7 @@ class VariationTests(unittest.TestCase):
         rows = [dict(outcome="accept", resource_profile="p", accounting_changes={},
                      counts={"instructions": n}, coverage_percent={"instructions": 100})
                 for n in (6_000_000_000, 12_000_000_000)]
-        with (patch.object(arena, "run_files", return_value=(rows, 2, 0)),
+        with (patch.object(arena, "run_files", return_value=(rows, 2)),
               patch.object(arena, "monotonic", side_effect=(10, 12))):
             result = arena.measure(args, [], {}, ["instructions"], "build", {"meta": {"git_revision": "r"}})
         self.assertEqual(result["elapsed_seconds"], 2)
@@ -212,7 +212,7 @@ class VariationTests(unittest.TestCase):
         counts = {"instructions": 6_000_000_000, "task-clock": 1200}
         row = dict(outcome="accept", resource_profile="p", accounting_changes={}, counts=counts,
                    coverage_percent=dict.fromkeys(counts, 100), intervals=[{"counts": counts}])
-        with (patch.object(arena, "run_files", return_value=([row], 1, 0)),
+        with (patch.object(arena, "run_files", return_value=([row], 1)),
               patch.object(arena, "child_cpu_seconds", side_effect=(0, 0.01))):
             report = arena.measure(args, [], {}, list(counts), "build", {"meta": {"git_revision": "r"}})
         self.assertEqual(report["interval_ms"], 250)
@@ -320,7 +320,7 @@ class VariationTests(unittest.TestCase):
                                allocator_env=[], system_events="")
         row = dict(outcome="accept", counts={}, resource_profile="p", accounting_changes={})
         for host, expected in [((10, 13), 3), ((None, 13), None), ((10, None), None), ((10, 8), None)]:
-            with (patch.object(arena, "run_files", return_value=([row], 1, 0)),
+            with (patch.object(arena, "run_files", return_value=([row], 1)),
                   patch.object(arena, "host_busy_seconds", side_effect=host),
                   patch.object(arena, "child_cpu_seconds", side_effect=[9, 11])):
                 measured = arena.measure(args, [], {}, [], "build", {"meta": {"git_revision": "rev"}})
@@ -574,72 +574,23 @@ class VariationTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, r"first\.ndjson"):
                 arena.verify_inputs(cases, exports)
 
-    def test_file_scheduling_uses_the_available_cpus_and_preserves_input_order(self):
-        cases = [dict(size=8 << 20, i=0), dict(size=8 << 20, i=1)]
-        cases.extend(dict(size=1, i=i) for i in range(2, 31))
-        started = Event()
+    def test_free_slots_can_all_take_large_exports(self):
+        cases = [dict(size=1 << 30, i=i) for i in range(4)] + [dict(size=1, i=4)]
+        ready = Barrier(4, timeout=5)
 
-        def check(case, idle=False):
-            if idle:
-                self.assertLess(case["size"], 8 << 20)
-                started.set()
-            elif case["i"] < 2:
-                self.assertTrue(started.wait(5))
+        def check(case):
+            if case["i"] < 4:
+                ready.wait()
             return case["i"]
 
+        with patch.object(arena, "available_cpus", return_value=4):
+            self.assertEqual(arena.run_files(cases, None, check), (list(range(5)), 4))
+
+    def test_file_pool_is_bounded_by_cases_and_respects_explicit_jobs(self):
         with patch.object(arena, "available_cpus", return_value=24):
-            rows, foreground, background = arena.run_files(cases, None, check)
-            self.assertEqual((rows, foreground, background), (list(range(31)), 2, 22))
-            self.assertEqual(arena.run_files(cases[2:], None, lambda c: c["i"])[1:], (24, 0))
-            self.assertEqual(arena.run_files(cases, 3, lambda c: c["i"])[1:], (3, 0))
-        with patch.object(arena, "available_cpus", return_value=1):
-            self.assertEqual(arena.run_files(cases, None, lambda c: c["i"])[1:], (1, 0))
-
-    def test_empty_schedule_starts_no_workers(self):
-        self.assertEqual(arena.run_files([], None, None), ([], 0, 0))
-
-    def test_foreground_limit_preserves_idle_work_and_respects_available_cpus(self):
-        cases = [dict(size=8 << 20)] * 4 + [dict(size=1)] * 8
-
-        def check(case, idle=False):
-            if idle:
-                self.assertEqual(case["size"], 1)
-            return case
-
-        with patch.object(arena, "available_cpus", return_value=8):
-            self.assertEqual(arena.run_files(cases, None, check), (cases, 2, 6))
-            self.assertEqual(arena.run_files(cases, None, check, foreground_jobs=3), (cases, 3, 5))
-            self.assertEqual(arena.run_files(cases, None, check, foreground_jobs=10), (cases, 4, 4))
-        with patch.object(arena, "available_cpus", return_value=2):
-            self.assertEqual(arena.run_files(cases, None, check, foreground_jobs=3), (cases, 2, 0))
-
-    def test_pair_can_change_only_the_foreground_limit(self):
-        with TemporaryDirectory() as tmp:
-            checker = Path(tmp) / "checker"
-            checker.touch()
-            args = SimpleNamespace(checker=checker, baseline=checker, exports=Path(tmp), pairs=1,
-                                   allocator_env=[], baseline_allocator_env=[], candidate_first=True,
-                                   jobs=None, proof_threads=None, concurrency=[], also=[],
-                                   foreground_jobs=3, baseline_foreground_jobs=2)
-            with (patch.object(arena, "measure", side_effect=[run(9), run(10)]) as measure,
-                  patch.object(arena, "verify_inputs", return_value=0)):
-                arena.compare(args, [], {}, [], {})
-                options = [call.args[0] for call in measure.call_args_list]
-                self.assertEqual([(o.foreground_jobs, o.jobs, o.proof_threads) for o in options],
-                                 [(3, None, None), (2, None, None)])
-                args.concurrency = [["candidate", "4", "8"]]
-                with self.assertRaisesRegex(ValueError, "foreground limit"):
-                    arena.compare(args, [], {}, [], {})
-
-    def test_foreground_options_reject_invalid_or_conflicting_limits(self):
-        base = ["arena.py", "--exports", ".", "--results", ".", "--checker", "."]
-        for flags in (["--foreground-jobs", "0"], ["--baseline-foreground-jobs", "3"],
-                      ["--foreground-jobs", "2", "--jobs", "4"],
-                      ["--baseline", ".", "--baseline-foreground-jobs", "-1"]):
-            with (self.subTest(flags=flags), patch("sys.argv", base + flags),
-                  patch("sys.stderr", new_callable=StringIO) as errors, self.assertRaises(SystemExit)):
-                arena.main()
-            self.assertIn("foreground", errors.getvalue())
+            self.assertEqual(arena.run_files([2, 1], None, str), (["2", "1"], 2))
+            self.assertEqual(arena.run_files([2, 1], 1, str), (["2", "1"], 1))
+        self.assertEqual(arena.run_files([], None, None), ([], 0))
 
     def test_different_file_admission_cannot_be_pooled_as_repeats(self):
         fixed, auto = run(10), run(11)

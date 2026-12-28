@@ -14,7 +14,6 @@ from math import isfinite
 import os
 from pathlib import Path
 import platform
-import queue
 import signal
 import socket
 import subprocess
@@ -297,7 +296,7 @@ def compare_report(name, actual, reference, *, published, allow_accounting_chang
     return accounting_changes
 
 
-def check(case, reference, args, events, pool_start, background=False):
+def check(case, reference, args, events, pool_start):
     name = case["name"]
     interval = getattr(args, "interval_ms", None)
     command = [str(args.checker), "--axiom-policy=allow-all-declared-axioms"]
@@ -325,15 +324,14 @@ def check(case, reference, args, events, pool_start, background=False):
             if interval:
                 command[2:2] = ["-I", str(interval), "--summary"]
         start = monotonic()
-        flags = getattr(subprocess, "IDLE_PRIORITY_CLASS", 0) if background else 0
         if getattr(args, "trace_pids", False):
             # A timeline needs the actual checker PID, even when several
             # exports start concurrently. Keep the ordinary timer unchanged.
-            with subprocess.Popen(command, env=env, stdout=-1, stderr=-1, creationflags=flags) as child:
+            with subprocess.Popen(command, env=env, stdout=-1, stderr=-1) as child:
                 out, err = child.communicate()
                 run = subprocess.CompletedProcess(command, child.returncode, out, err)
         else:
-            run = subprocess.run(command, env=env, capture_output=True, creationflags=flags, pass_fds=perf_fds)
+            run = subprocess.run(command, env=env, capture_output=True, pass_fds=perf_fds)
         seconds = monotonic() - start
         if interval:
             run = interval_exit(run)
@@ -362,7 +360,7 @@ def check(case, reference, args, events, pool_start, background=False):
     if interval:
         row["intervals"] = samples
     if getattr(args, "trace_pids", False):
-        row.update(pid=child.pid, background=background)
+        row["pid"] = child.pid
         if "KEFIR_PROOF_SPANS" in env:
             row["attempts"] = [line.decode("utf-8") for line in run.stderr.splitlines()
                                if line.startswith(b"PROOF_SPAN ")]
@@ -406,55 +404,13 @@ def host_busy_seconds():
     return None
 
 
-def idle_file_worker():
-    # Linux scheduler policy is per thread and inherited by its child checker.
-    if hasattr(os, "SCHED_IDLE") and hasattr(os, "sched_setscheduler"):
-        try:
-            os.sched_setscheduler(0, os.SCHED_IDLE, os.sched_param(0))
-        except PermissionError:
-            pass
-
-
-def run_files(cases, jobs, check_one, *, foreground_jobs=None):
+def run_files(cases, jobs, check_one):
+    """Every free slot takes the next export. Return results in input order."""
     if not cases:
-        return [], 0, 0
-    if jobs is None:
-        cpus = min(available_cpus(), len(cases))
-        # A large checker can use every CPU after its serial input phase.
-        # Limit concurrent readers. Smaller exports stay eligible on idle CPUs.
-        large = sum(case["size"] >= 8 << 20 for case in cases)
-        limit = 2 if foreground_jobs is None else foreground_jobs
-        normal_jobs = min(limit, cpus, large) if large else cpus
-        idle_jobs = min(cpus - normal_jobs, len(cases) - large)
-    else:
-        normal_jobs, idle_jobs = jobs, 0
-    if not idle_jobs:
-        with ThreadPoolExecutor(max_workers=normal_jobs) as pool:
-            return list(pool.map(check_one, cases)), normal_jobs, 0
-
-    large_files, small_files = queue.SimpleQueue(), queue.SimpleQueue()
-    results = [None] * len(cases)
-    for index, case in enumerate(cases):
-        pending = large_files if case["size"] >= 8 << 20 else small_files
-        pending.put((index, case))
-
-    def drain(pending, idle=False):
-        for work in pending:
-            while True:
-                try:
-                    index, case = work.get_nowait()
-                except queue.Empty:
-                    break
-                results[index] = check_one(case, idle)
-
-    with ThreadPoolExecutor(normal_jobs) as normal, ThreadPoolExecutor(
-        idle_jobs, initializer=idle_file_worker
-    ) as idle:
-        work = [normal.submit(drain, (large_files, small_files)) for _ in range(normal_jobs)]
-        work.extend(idle.submit(drain, (small_files,), True) for _ in range(idle_jobs))
-        for future in work:
-            future.result()
-    return results, normal_jobs, idle_jobs
+        return [], 0
+    workers = min(len(cases), available_cpus() if jobs is None else jobs)
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        return list(pool.map(check_one, cases)), workers
 
 
 def measure(args, cases, refs, events, binary_hash, arena):
@@ -463,11 +419,10 @@ def measure(args, cases, refs, events, binary_hash, arena):
         cpu_start = child_cpu_seconds()
         start = monotonic()
 
-        def check_one(case, background=False):
-            return check(case, refs[case["name"]], args, events, start, background)
+        def check_one(case):
+            return check(case, refs[case["name"]], args, events, start)
 
-        results, normal, idle = run_files(cases, args.jobs, check_one,
-                                          foreground_jobs=getattr(args, "foreground_jobs", None))
+        results, workers = run_files(cases, args.jobs, check_one)
         elapsed = monotonic() - start
         cpu_end = child_cpu_seconds()
         host_end = host_busy_seconds()
@@ -479,7 +434,7 @@ def measure(args, cases, refs, events, binary_hash, arena):
         raise ValueError("resource profile changed across exports")
     summary = dict(run_id=uuid4().hex, arena=arena["meta"]["git_revision"], checker_sha256=binary_hash,
                    resource_profile=profiles.pop(),
-                   cases=len(results), jobs=normal + idle, single_pass=args.single_pass, proof_threads=args.proof_threads,
+                   cases=len(results), jobs=workers, single_pass=args.single_pass, proof_threads=args.proof_threads,
                    elapsed_seconds=elapsed, outcomes=Counter(r["outcome"] for r in results),
                    counts=counts, accounting_changed=sum(bool(r["accounting_changes"]) for r in results),
                    minimum_coverage_percent={e: min(r["coverage_percent"][e] for r in results) for e in events})
@@ -501,7 +456,7 @@ def measure(args, cases, refs, events, binary_hash, arena):
         summary["monotonic_start"] = start
         summary["checker_path"] = str(args.checker)
     if args.jobs is None:
-        summary["file_scheduling"] = dict(foreground_jobs=normal, background_jobs=idle)
+        summary["file_scheduling"] = "shared"
     if hasattr(os, "sched_getaffinity"):
         summary["cpus"] = ",".join(map(str, sorted(os.sched_getaffinity(0))))
     allocator = {k: v for k, v in os.environ.items() if allocator_key(k)}
@@ -547,8 +502,6 @@ def compare(args, cases, refs, events, arena, *, run_one=None):
     baseline = copy(args)
     baseline.checker = args.baseline.resolve(strict=True)
     baseline.allocator_env = args.baseline_allocator_env
-    if getattr(args, "baseline_foreground_jobs", None) is not None:
-        baseline.foreground_jobs = args.baseline_foreground_jobs
     arms = {"baseline": baseline, "candidate": copy(args)}
     for spec in args.also:
         if len(spec) < 2:
@@ -567,8 +520,6 @@ def compare(args, cases, refs, events, arena, *, run_one=None):
     for name, jobs, workers in args.concurrency:
         if name not in arms or name in configured:
             raise ValueError(f"unknown or repeated --concurrency arm: {name!r}")
-        if getattr(arms[name], "foreground_jobs", None) is not None:
-            raise ValueError(f"cannot combine a foreground limit with --concurrency for {name!r}")
         jobs, workers = int(jobs), int(workers)
         if jobs < 1 or workers < 1:
             raise ValueError("--concurrency requires positive job and proof-worker counts")
@@ -662,10 +613,6 @@ def main():
     parser.add_argument("--case", action="append", help="select a named case (default: full Arena)")
     parser.add_argument("--jobs", type=int,
                         help="fixed number of checker processes (default: use available CPUs)")
-    parser.add_argument("--foreground-jobs", type=int, metavar="N",
-                        help="limit simultaneous large files in the automatic schedule (default: 2)")
-    parser.add_argument("--baseline-foreground-jobs", type=int, metavar="N",
-                        help="override --foreground-jobs for the baseline only")
     parser.add_argument("--events", default="", help="comma-separated perf hardware events or task-clock")
     parser.add_argument("--interval-ms", type=int,
                         help="record per-check perf intervals, defaulting to both instruction clocks and task-clock")
@@ -694,11 +641,6 @@ def main():
         parser.error("--proof-threads must be positive")
     if args.jobs is not None and args.jobs < 1:
         parser.error("--jobs must be positive")
-    if args.baseline_foreground_jobs is not None and args.baseline is None:
-        parser.error("--baseline-foreground-jobs requires --baseline")
-    for limit in (args.foreground_jobs, args.baseline_foreground_jobs):
-        if limit is not None and (limit < 1 or args.jobs is not None):
-            parser.error("foreground limits must be positive and cannot be combined with --jobs")
     args.checker = args.checker.resolve(strict=True)
     events = args.events.split(",") if args.events else []
     arena = json.loads(args.results.read_bytes())

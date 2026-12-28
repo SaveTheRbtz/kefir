@@ -100,6 +100,7 @@ def groups(data, current=None, *, timeout_tasks=("grh",)):
     stops = {}
     seen = set()
     arena_names = None
+    schedules = {}
     for i, row in enumerate(data["trials"] + data.get("timeouts", [])):
         task, rev = row["task"], row["revision"]
         check(task in current and rev in (FORK, current[task]), "unexpected trial")
@@ -132,7 +133,12 @@ def groups(data, current=None, *, timeout_tasks=("grh",)):
         options = ["--axiom-policy=allow-all-declared-axioms"]
         if task != "arena" and rev != FORK:
             options.append("--single-pass")
-        check(row["options"] == options and row["jobs"] == ([2, 22] if task == "arena" else [1, 0]),
+        # Archived runs recorded separate foreground and background slots.
+        policy = row.get("file_scheduling")
+        check(policy in (None, "shared") and schedules.setdefault(task, policy) == policy,
+              "mixed file scheduling")
+        jobs = (24 if task == "arena" else 1) if policy else ([2, 22] if task == "arena" else [1, 0])
+        check(row["options"] == options and row["jobs"] == jobs,
               "different arguments or file scheduling")
         check(0 < row["median"] <= row["peak"] and row["samples"] >= 2, "invalid memory series")
         processes = 278 if task == "arena" else 1
@@ -314,6 +320,9 @@ def published_arena(data, members, *, automatic=False):
               "missing Zen 3 processors")
     else:
         options.append("--proof-threads=8")
+    policy = data.get("file_scheduling")
+    check(policy is None or (policy == "shared" and automatic), "wrong Arena policy")
+    jobs = data["cpu_count"] if policy else [2, 22]
     blocks = [{} for _ in trials]
     for member in members:
         name, block = member["name"], int(member["block"])
@@ -325,7 +334,8 @@ def published_arena(data, members, *, automatic=False):
         blocks[block - 1][name] = counts
     check(len(trials) == 4 and len(set(data["trial_sha256"])) == 4, "expected four Arena passes")
     for row, block in zip(trials, blocks):
-        check(row["options"] == options and row["jobs"] == [2, 22], "wrong Arena arguments")
+        check(row["options"] == options and row["jobs"] == jobs
+              and row.get("file_scheduling") == policy, "wrong Arena arguments")
         check(0 < row["median"] <= row["peak"] and row["samples"] > 2
               and isfinite(row["seconds"]) and row["seconds"] > 0, "invalid Arena observations")
         check(row["matched"] == len(cases) and block.keys() == expected.keys()

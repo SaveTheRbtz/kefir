@@ -22,7 +22,8 @@ class ProcessTrace(unittest.TestCase):
         spec = dict(budget=16, revision="branch", key="key", manifest="source")
         _, refs = runner.arena.workload(data, arena_514=True)
         profile = runner.arena.STANDARD_PROFILES[21]
-        row = dict(matched=514, case_usage=dict.fromkeys(refs, {}), case_instructions=dict.fromkeys(refs, 1),
+        row = dict(jobs=min(runner.arena.available_cpus(), 514), file_scheduling="shared",
+                   matched=514, case_usage=dict.fromkeys(refs, {}), case_instructions=dict.fromkeys(refs, 1),
                    instructions=514, resource_profile=profile, trace_lost=0, buffers_lost=0, gaps=0,
                    native_reports={n: dict(json.loads(r["stdout"]), resource_profile=profile)
                                    for n, r in refs.items()},
@@ -32,6 +33,7 @@ class ProcessTrace(unittest.TestCase):
               patch.object(runner, "room", return_value=64 << 30),
               patch.object(runner, "image", return_value=("current", {"sha256": "x"})),
               patch.object(runner, "measure", return_value=row) as run):
+            runner.save(runner.HERE / "arena514-key-auto-0.json", {"file_scheduling": "archived"})
             runner.published_arena(spec, data)
             runner.published_arena(spec, data)
             self.assertEqual(run.call_count, 4)
@@ -40,6 +42,10 @@ class ProcessTrace(unittest.TestCase):
                 self.assertEqual(call.args[2:], ("current", False))
                 self.assertTrue(call.kwargs["published"])
                 self.assertEqual(len(call.args[1]), 514)
+            runner.save(runner.HERE / "arena514-key-shared-0.json",
+                        dict(runner.read(runner.HERE / "arena514-key-shared-0.json"), jobs=[2, 22]))
+            with self.assertRaisesRegex(RuntimeError, "Conflicting Arena schedule"):
+                runner.published_arena(spec, data)
             data["tests"][0]["sha256"] = "stale"
             with self.assertRaisesRegex(ValueError, "pinned"):
                 runner.published_arena(spec, data)

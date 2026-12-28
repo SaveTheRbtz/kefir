@@ -19,7 +19,7 @@ def main():
         info.update(source=spec["manifest"], budget=spec["budget"], revision=spec["revision"])
         data["images"][receipt["sha256"]] = info
         for task in (("grh",) if spec["budget"] == 96 else ("arena", "ns")):
-            for path in sorted(HERE.glob(f"{task}-{spec['key']}-*.json")):
+            for path in sorted(HERE.glob(f"{task}-{spec['key']}-shared-*.json")):
                 row = read(path)
                 require(row["binary"] == receipt["sha256"], path)
                 if row.get("status") == "timeout":

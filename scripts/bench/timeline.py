@@ -84,7 +84,7 @@ def record_windows(directory, args):
         collect.require(meter.stdout.readline().strip() == "ready", "Cannot start ETW")
         watcher.thread.start()
         try:
-            target, report, peak = watcher.check(case, False, options.checker.resolve(strict=True), flags)
+            target, report, peak = watcher.check(case, options.checker.resolve(strict=True), flags)
         finally:
             watcher.stopped.set()
             watcher.thread.join()

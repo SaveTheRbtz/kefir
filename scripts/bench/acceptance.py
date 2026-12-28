@@ -135,8 +135,8 @@ def inputs(data):
 def measure(args):
     if args.output.exists():
         raise ValueError("choose a new batch file")
-    if args.pairs < 1 or args.foreground_jobs < 1 or not 0 < args.max_other_cpus <= 0.5:
-        raise ValueError("use positive pairs and foreground jobs and an unrelated CPU allowance in (0, 0.5]")
+    if args.pairs < 1 or not 0 < args.max_other_cpus <= 0.5:
+        raise ValueError("use positive pairs and an unrelated CPU allowance in (0, 0.5]")
     data = json.loads(args.results.read_bytes())
     cases, refs, corpus = inputs(data)
     builds = json.loads((args.builds / "builds.json").read_bytes())
@@ -144,7 +144,7 @@ def measure(args):
     options = argparse.Namespace(
         baseline=paths["baseline"], checker=paths["candidate"], exports=args.exports,
         allow_accounting_changes=True, proof_threads=None, single_pass=False, arena_514=corpus != CORPUS,
-        jobs=None, foreground_jobs=args.foreground_jobs, pairs=args.pairs,
+        jobs=None, pairs=args.pairs,
         candidate_first=args.candidate_first, also=[], concurrency=[], system_events="",
         allocator_env=args.allocator_env, baseline_allocator_env=args.allocator_env)
     condition = dict(population=args.population, max_other_cpus=args.max_other_cpus)
@@ -298,7 +298,6 @@ def main():
     bench.add_argument("--population", choices=("idle", "contention"), required=True)
     bench.add_argument("--pairs", type=int, default=2)
     bench.add_argument("--candidate-first", action="store_true")
-    bench.add_argument("--foreground-jobs", type=int, default=3)
     bench.add_argument("--allocator-env", type=arena.allocator_setting, action="append", default=[])
     bench.add_argument("--max-other-cpus", type=float, default=0.2)
     bench.add_argument("--output", type=Path, required=True)

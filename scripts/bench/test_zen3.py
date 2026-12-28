@@ -53,6 +53,15 @@ class ZenComparison(unittest.TestCase):
         self.assertNotIn("--proof-threads=8", current.runs[0]["options"])
         self.assertIn("--proof-threads=8", control.runs[0]["options"])
 
+    def test_shared_queue_cannot_be_pooled_with_archived_schedules(self):
+        data = fixture()
+        old = data["trials"][0]
+        current = dict(old, block=1, file_scheduling="shared", jobs=24)
+        zen3.groups(dict(data, trials=[current]))
+        for cases in ([old, current], [current, old], [dict(current, jobs=[2, 22])]):
+            with self.assertRaisesRegex(ValueError, "file scheduling"):
+                zen3.groups(dict(data, trials=cases))
+
     def test_per_export_counters_reconcile_with_the_complete_run(self):
         data = fixture()
         row = data["trials"][0]

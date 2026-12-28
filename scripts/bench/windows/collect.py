@@ -131,14 +131,13 @@ class Monitor:
             for child in self.live.copy().values():
                 child.kill()
 
-    def check(self, case, idle, exe, options):
+    def check(self, case, exe, options):
         if self.error:
             raise self.error
         args = [str(exe), *options]
         env = dict(os.environ, IN=str(case["path"]), LC_ALL="C")
-        flags = subprocess.IDLE_PRIORITY_CLASS if idle else 0
         start = qpc()
-        with subprocess.Popen(args, env=env, stdout=-1, stderr=-1, creationflags=flags) as child:
+        with subprocess.Popen(args, env=env, stdout=-1, stderr=-1) as child:
             self.live[child.pid] = child
             try:
                 if self.error:
@@ -265,27 +264,25 @@ def inputs(task):
     return cases, digest
 
 
-def measure(task, cases, exe, original, *, service=None, published=False, proof_threads=None):
+def measure(task, cases, exe, original, *, service=None, published=False):
     require(task != "grh" or not original, "GRH runs on the branch only")
     options = ["--axiom-policy=allow-all-declared-axioms"]
     if published:
         require(task == "arena" and not original, "Arena 514 requires the current checker")
         options.append("--reject-malformed-literals")
-        if proof_threads is not None:
-            options.append(f"--proof-threads={proof_threads}")
     if task != "arena" and not original:
         options.append("--single-pass")
     watcher = Monitor(GRH_TIMEOUT, service) if task == "grh" else Monitor()
     with subprocess.Popen([str(HERE / "instructions.exe")], stdin=-1, stdout=-1, text=True) as meter:
         require(meter.stdout.readline().strip() == "ready", "Cannot start instruction counters")
-        def check(case, idle=False):
-            return watcher.check(case, idle, exe, options)
+        def check(case):
+            return watcher.check(case, exe, options)
 
         when = now()
         start = time.monotonic()
         watcher.thread.start()
         try:
-            jobs, normal, idle = arena.run_files(cases, None, check)
+            jobs, workers = arena.run_files(cases, None, check)
             end = time.monotonic()
         except CheckTimeout as stopped:
             # Close the counter session without treating a partial run as a sample.
@@ -337,12 +334,12 @@ def measure(task, cases, exe, original, *, service=None, published=False, proof_
     require(peak >= max(rss), "Inconsistent Windows high-water mark")
     return dict(utc=when, seconds=end-start, peak=peak, sampled_peak=max(rss),
                 median=statistics.median(rss),
-                samples=len(rss), period=PERIOD, max_gap=max(gaps), jobs=[normal, idle],
+                samples=len(rss), period=PERIOD, max_gap=max(gaps), jobs=workers, file_scheduling="shared",
                 options=options, resource_profile=profile, outcomes=Counter(r["outcome"] for r in reports),
                 report=reports[0] if task != "arena" else None, mismatches=different, **counters)
 
 
-def published_arena(spec, publication, proof_threads=None):
+def published_arena(spec, publication):
     """Collect the current branch without attempting 3.2 on the historical fork."""
     require(spec["budget"] == 16, "Expected a 16 GiB checker")
     cases, refs = arena.workload(publication, arena_514=True)
@@ -356,15 +353,15 @@ def published_arena(spec, publication, proof_threads=None):
     exe, info = image(spec, False)
     names = refs.keys()
     for block in range(4):
-        path = HERE / f"arena514-{spec['key']}-{proof_threads or 'auto'}-{block}.json"
+        path = HERE / f"arena514-{spec['key']}-shared-{block}.json"
         meta = dict(task="arena514", block=block, budget=16, revision=spec["revision"],
                     binary=info["sha256"], source=spec["manifest"], corpus=corpus,
-                    reference=revision, oracle_sha256=oracle, proof_threads=proof_threads)
+                    reference=revision, oracle_sha256=oracle, proof_threads=None)
         fresh = not path.exists()
         if fresh:
             require(room() >= 40 * GIB, "Insufficient memory for Arena")
             print(now(), "start Arena", block, flush=True)
-            row = measure("arena", cases, exe, False, published=True, proof_threads=proof_threads)
+            row = measure("arena", cases, exe, False, published=True)
         else:
             row = read(path)
             require(meta.items() <= row.items(), "Conflicting Arena 514 receipt")
@@ -372,6 +369,8 @@ def published_arena(spec, publication, proof_threads=None):
                 require(row["case_exits"][name] == refs[name]["exit_code"], name)
                 arena.compare_report(name, row["native_reports"][name], refs[name],
                                      published=True, allow_accounting_changes=True)
+        require(row["file_scheduling"] == "shared" and row["jobs"] == min(arena.available_cpus(), len(cases)),
+                "Conflicting Arena schedule")
         require(row["matched"] == len(cases) and row["case_usage"].keys() == names
                 and row["case_instructions"].keys() == names and row["resource_profile"] == arena.STANDARD_PROFILES[21]
                 and row["trace_lost"] == row["buffers_lost"] == row["gaps"] == 0
@@ -381,13 +380,13 @@ def published_arena(spec, publication, proof_threads=None):
             save(path, dict(row, **meta))
 
 
-def main(publication=None, proof_threads=None):
+def main(publication=None):
     require(ct.sizeof(ct.c_void_p) == 8, "Use 64-bit Python")
     for k in os.environ:
         require(not k.startswith(("KEFIR_", "LLVM_PROFILE_")), "Unexpected checker environment " + k)
     specs = read(HERE / "revs.json")
     if publication is not None:
-        return published_arena(specs["current16"], read(publication), proof_threads)
+        return published_arena(specs["current16"], read(publication))
     for task in ("ns", "arena", "grh"):
         budget = 96 if task == "grh" else 16
         names = ("current96",) if task == "grh" else ("current16", "original16")
@@ -400,7 +399,7 @@ def main(publication=None, proof_threads=None):
                 if name in stopped:
                     continue
                 spec = specs[name]
-                path = HERE / f"{task}-{spec['key']}-{i}.json"
+                path = HERE / f"{task}-{spec['key']}-shared-{i}.json"
                 if path.exists():
                     prev = read(path)
                     require(prev["input"] == digest and prev["source"] == spec["manifest"]
@@ -439,8 +438,4 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--arena-514", type=Path, metavar="REFERENCE",
                         help="measure the 514 exports with current16 only")
-    parser.add_argument("--proof-threads", type=int, help="proof workers per 514 checker (default auto)")
-    args = parser.parse_args()
-    if args.proof_threads is not None and (not args.arena_514 or args.proof_threads < 1):
-        parser.error("--proof-threads needs --arena-514 and a positive count")
-    main(args.arena_514, args.proof_threads)
+    main(parser.parse_args().arena_514)
