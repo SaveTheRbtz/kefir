@@ -5,7 +5,7 @@ fn power_plan(a: &BigUint, e: &BigUint) -> Result<(Action, u64, u64), Error> {
 }
 
 #[test]
-fn exact_word_powers_match_both_public_arithmetic_paths() {
+fn exact_word_powers_match_arbitrary_precision() {
     for bit in [0, 1, 2, 7, 31, 32, 63] {
         let base = 1u64 << bit;
         for exponent in [0u32, 1, 2, 7, 31, 64, 256] {
@@ -23,16 +23,6 @@ fn exact_word_powers_match_both_public_arithmetic_paths() {
             assert_eq!(binary.operand().as_ref(), &expected);
             drop(binary);
             budget.release(retained).unwrap();
-            assert_eq!(budget.snapshot().live_capacity_bytes, 0);
-            let result = arithmetic(
-                Operation::Pow,
-                base.to_string().as_bytes(),
-                exponent.to_string().as_bytes(),
-                &mut budget,
-            )
-            .unwrap();
-            assert_eq!(result.as_bytes(), expected.to_str_radix(10).as_bytes());
-            result.retire(&mut budget).unwrap();
             assert_eq!(budget.snapshot().live_capacity_bytes, 0);
         }
     }

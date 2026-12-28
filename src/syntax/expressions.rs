@@ -5,14 +5,11 @@ use crate::resource::{Budget, EXPRESSION_DEPTH, ResourceError};
 use crate::syntax::levels::{LevelId, LevelNames, Levels, NameId};
 
 pub(crate) mod binding;
-mod compact;
 pub(crate) mod dense;
 mod nodes;
 mod renumber;
 mod shape;
 pub(crate) use renumber::Hint;
-
-pub(crate) mod reduction;
 
 /// A handle is meaningful only in its originating expression table and ledger.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -26,19 +23,6 @@ impl ExprId {
     }
     pub(crate) fn slot(self) -> u32 {
         self.0
-    }
-
-    /// The owner stored a term slot from this store, including generated
-    /// terms. Only for a root visit at a relocation boundary.
-    pub(crate) fn visit_stored(slot: &mut u32, visit: &mut dyn FnMut(&mut Self)) {
-        let mut id = Self(*slot);
-        visit(&mut id);
-        *slot = id.0;
-    }
-
-    #[cfg(feature = "introspection")]
-    pub(crate) fn diagnostic_from_slot(slot: u32) -> Self {
-        Self(slot)
     }
 }
 
@@ -143,8 +127,7 @@ pub(crate) struct Expression<'a> {
 }
 
 // Bits 4..7 hold a small operand or the ordinal of an escaped one.
-// Keep the escape bit beside the ordinal. The low nine bits now index
-// the neutral operand table directly and depth occupies the high bits.
+// Bit 8 marks an escaped operand. Application rows leave bits 4..8 clear.
 // raw_descriptor removes the packed operand bits and decodes depth.
 const STORED_ESCAPE: u32 = 1 << 8;
 const STORED_ORDINAL_SHIFT: u32 = 4;
@@ -243,7 +226,6 @@ impl StoredExpression {
     }
 
     fn finish_app(&mut self, x: Self, y: Self) {
-        self.header |= x.neutral_application_bits(y);
         if self.stored_depth() >= RANGE_ONLY_DEPTH && self.loose <= u16::MAX as u32 {
             // Application introduces no binder, so both children use the
             // same coordinates. A mask already supplies its own lower end.
@@ -307,90 +289,6 @@ impl StoredExpression {
             BoundReads::Mask(self.loose)
         }
     }
-    // Only applications lack a third operand. Their ordinal records the cost
-    // of building the neutral prefix, counting shared children per incoming
-    // edge. A suspended child or captured binder costs one unit. The escape
-    // bit records bound variables in function position within that prefix.
-    const MAX_NEUTRAL_COST: u32 = STORED_ORDINAL_MASK >> STORED_ORDINAL_SHIFT;
-    // Leave a carry bit above the cost. The sum of two live operands
-    // can have zero, one or two bound heads. Three means unknown.
-    const BOUND_HEAD: u32 = 2 * (Self::MAX_NEUTRAL_COST + 1);
-    const UNKNOWN_HEAD: u32 = 3 * Self::BOUND_HEAD;
-
-    const fn neutral_code(header: u32, argument: bool) -> u32 {
-        let ordinal = (header & STORED_ORDINAL_MASK) >> STORED_ORDINAL_SHIFT;
-        match header & TAG_MASK {
-            0 if argument => 0,
-            0 => Self::BOUND_HEAD,
-            6 if header & STORED_ESCAPE == 0 && ordinal <= 4 => 0,
-            3 if ordinal != 0 => {
-                ordinal
-                    | if header & STORED_ESCAPE != 0 {
-                        Self::BOUND_HEAD
-                    } else {
-                        0
-                    }
-            }
-            // A zero-ordinal application stays lazy in thunk_general.
-            // Lambdas and Pis capture the substitution without evaluating
-            // their bodies. Only arguments can stop the walk this way.
-            3..=5 if argument => 1,
-            _ => Self::UNKNOWN_HEAD,
-        }
-    }
-
-    // Only the tag, ordinal and escape bit affect neutral_code.
-    const NEUTRAL_MASK: u32 = STORED_BITS | TAG_MASK;
-    const fn neutral_codes(argument: bool) -> [u8; 512] {
-        let mut codes = [0; 512];
-        let mut i = 0;
-        while i < codes.len() {
-            let code = Self::neutral_code(i as u32, argument);
-            assert!(code <= Self::UNKNOWN_HEAD);
-            codes[i] = code as u8;
-            i += 1;
-        }
-        codes
-    }
-
-    fn neutral_operand(self, argument: bool) -> u8 {
-        const FUNCTION: [u8; 512] = StoredExpression::neutral_codes(false);
-        const ARGUMENT: [u8; 512] = StoredExpression::neutral_codes(true);
-        let table = if argument { &ARGUMENT } else { &FUNCTION };
-        table[(self.header & Self::NEUTRAL_MASK) as usize]
-    }
-
-    // The table includes the new application itself. A cost overflow
-    // or unknown head keeps the application lazy, with zero ordinal.
-    const fn neutral_sums() -> [u32; 256] {
-        assert!(2 * Self::UNKNOWN_HEAD <= u8::MAX as u32);
-        let mut sums = [0; 256];
-        let mut i = 0;
-        while i + 1 < Self::UNKNOWN_HEAD as usize {
-            let sum = i as u32 + 1;
-            let cost = sum & (Self::BOUND_HEAD - 1);
-            if cost <= Self::MAX_NEUTRAL_COST {
-                sums[i] = (cost << STORED_ORDINAL_SHIFT)
-                    | if sum >= Self::BOUND_HEAD {
-                        STORED_ESCAPE
-                    } else {
-                        0
-                    };
-            }
-            i += 1;
-        }
-        sums
-    }
-
-    fn neutral_application_bits(self, argument: Self) -> u32 {
-        const SUMS: [u32; 256] = StoredExpression::neutral_sums();
-        // Each code is at most UNKNOWN_HEAD. Even two unknown
-        // children fit in the byte already used by SUMS.
-        let index = self
-            .neutral_operand(false)
-            .wrapping_add(argument.neutral_operand(true));
-        SUMS[usize::from(index)]
-    }
 
     #[inline(always)]
     fn binding_summary(self) -> u64 {
@@ -412,9 +310,6 @@ impl StoredExpression {
         let tag = self.header & TAG_MASK;
         let flags = self.flags() & (FREE | PARAM | META);
         mix(mix(tag, flags), self.unpacked_loose())
-    }
-    fn fingerprint(&self) -> u32 {
-        mix(self.alpha_fingerprint(), self.depth())
     }
 }
 
@@ -463,9 +358,6 @@ impl Expression<'_> {
     // argument; callers must never exchange stores or origin identities.
     #[cfg_attr(not(debug_assertions), inline(always))]
     fn third(self, expressions: &Expressions) -> Result<u32, ResourceError> {
-        if self.tag() == 3 {
-            return Ok(0);
-        }
         if matches!(self.tag(), 4 | 5) {
             return self.body(expressions);
         }
@@ -528,11 +420,6 @@ impl Expression<'_> {
     fn flags(self) -> u32 {
         self.stored.flags()
     }
-    /// Necessary condition for exact syntactic identity including binder and
-    /// let labels, never semantic evidence.
-    pub(crate) fn syntax_fingerprint(self) -> u32 {
-        self.stored.fingerprint()
-    }
     /// Necessary condition for C1 alpha identity, never semantic evidence.
     pub(crate) fn alpha_fingerprint(self) -> u32 {
         self.stored.alpha_fingerprint()
@@ -545,14 +432,6 @@ impl Expression<'_> {
     }
     pub(crate) fn loose_range(self) -> u32 {
         self.stored.reads().range()
-    }
-    /// Conservative local binding positions for this immutable source row.
-    /// Universe instances, free locals and graph provenance have separate scope.
-    pub(crate) fn binding_mask(self) -> Option<u32> {
-        match self.stored.reads() {
-            BoundReads::Mask(bits) => Some(bits),
-            BoundReads::Range(_) => None,
-        }
     }
     /// For the support relation shared with inference, Free and metadata
     /// retain their existing conservative treatment. An exact short mask
@@ -594,25 +473,6 @@ impl Expression<'_> {
     #[inline(always)]
     pub(crate) fn is_application(self) -> bool {
         self.tag() == 3
-    }
-    /// Only sorts and constants use the kernel's leaf cache. A sort
-    /// also resolves one level slot when its operands are decoded.
-    #[inline]
-    pub(crate) fn leaf_lookups(self) -> Option<u64> {
-        match self.tag() {
-            2 => Some(2),
-            6 => Some(1),
-            _ => None,
-        }
-    }
-    pub(crate) fn neutral_application_reads(self) -> Option<u32> {
-        if self.tag() != 3 || self.stored.header & STORED_ORDINAL_MASK == 0 {
-            return None;
-        }
-        if self.stored.header & STORED_ESCAPE == 0 {
-            return Some(0);
-        }
-        self.plain_binding_mask()
     }
     /// Read the two inline operands when walking an application spine.
     /// A non-application is decoded by kind() at the head of the spine.
@@ -801,15 +661,6 @@ impl Expressions {
         }
         Self::inline_pair(row, index)
     }
-    // Raw-universe reachability must follow constants even on rows
-    // without a universe parameter. Expose only exact inline edges.
-    #[inline(always)]
-    pub(crate) fn raw_universe_operands(&self, index: usize) -> UniverseOperands {
-        match self.nodes.get(index) {
-            Some(&row) => Self::inline_pair(row, index),
-            None => UniverseOperands::Other,
-        }
-    }
     #[inline(always)]
     fn inline_pair(row: StoredExpression, index: usize) -> UniverseOperands {
         match row.header & TAG_MASK {
@@ -965,8 +816,6 @@ pub(crate) struct Watermark {
 }
 
 impl Expressions {
-    pub(crate) const CHUNK: usize = nodes::CHUNK;
-
     /// Optional diagnostics inspect immutable validated storage without touching
     /// semantic lookup events or fuel. This grants no scope or checking fact.
     #[cfg(feature = "introspection")]
@@ -979,64 +828,6 @@ impl Expressions {
             .raw_kind(self, |slot| levels.diagnostic_resolve_slot(slot))
     }
 
-    /// Debug-only scope assertion scratch. Flag value 4 is otherwise zero by every node
-    /// constructor. Exclusive access forbids semantic operations while marked.
-    /// Children strictly precede parents, so a reverse scan visits each reachable
-    /// node once and clears all marks even when membership fails. The lowest
-    /// discovered free-bearing slot bounds pending marks; the prefix below it
-    /// cannot contain an unvisited mark. No allocation,
-    /// recursion, semantic charge or extra retained field is introduced. A panic
-    /// in the caller-supplied membership check requires whole-run discard.
-    #[cfg(debug_assertions)]
-    pub(crate) fn debug_free_scope(
-        &mut self,
-        root: ExprId,
-        levels: &Levels,
-        active: impl Fn(u32) -> bool,
-    ) -> Result<bool, ResourceError> {
-        const MARK: u32 = 4;
-        if !self.raw_get(root)?.has_free() {
-            return Ok(true);
-        }
-        self.nodes[root.0 as usize].header |= MARK << FLAGS_SHIFT;
-        let mut valid = true;
-        let mut floor = root.0 as usize;
-        for index in (0..=root.0 as usize).rev() {
-            if index < floor {
-                break;
-            }
-            if (self.nodes[index].header >> FLAGS_SHIFT) & MARK == 0 {
-                continue;
-            }
-            self.nodes[index].header &= !(MARK << FLAGS_SHIFT);
-            let children = match self
-                .raw_get(ExprId(index as u32))?
-                .raw_kind(self, |slot| levels.debug_resolve_slot(slot))?
-            {
-                ExprKind::Free(id) => {
-                    valid &= active(id);
-                    [None; 3]
-                }
-                ExprKind::App(a, b) | ExprKind::Lambda(_, a, b, _) | ExprKind::Pi(_, a, b, _) => {
-                    [Some(a), Some(b), None]
-                }
-                ExprKind::Let(_, ty, value, body, _) => [Some(ty), Some(value), Some(body)],
-                ExprKind::Projection(_, _, child) => [Some(child), None, None],
-                ExprKind::MData(_, child) => [Some(child), None, None],
-                _ => [None; 3],
-            };
-            for child in children.into_iter().flatten() {
-                if child.0 as usize >= index {
-                    return Err(ResourceError::Invariant);
-                }
-                if self.raw_get(child)?.has_free() {
-                    self.nodes[child.0 as usize].header |= MARK << FLAGS_SHIFT;
-                    floor = floor.min(child.0 as usize);
-                }
-            }
-        }
-        Ok(valid)
-    }
     /// The physical end of the store, the frontier of every id below it. In
     /// renumbered mode it starts at the generated base: export rows decoded
     /// later take ids below it, which is sound because no frontier outlives
@@ -1051,65 +842,6 @@ impl Expressions {
                 .renumber
                 .as_deref()
                 .is_none_or(|plan| plan.exports() == 0)
-    }
-    /// Reserve the complete private String expansion before appending.
-    /// Failure can retain charged capacity but never changes logical lengths.
-    pub(crate) fn reserve_string_expansion(
-        &mut self,
-        scalars: usize,
-        budget: &mut Budget,
-    ) -> Result<(), ResourceError> {
-        let added = scalars
-            .checked_mul(4)
-            .and_then(|n| n.checked_add(8))
-            .ok_or(ResourceError::Counter)?;
-        // Logical rows, as a streaming store counts them.
-        let nodes = (self.nodes.len() - self.nodes.gap())
-            .checked_add(added)
-            .ok_or(ResourceError::Counter)?;
-        let physical = self
-            .nodes
-            .len()
-            .checked_add(added)
-            .ok_or(ResourceError::Counter)?;
-        let levels = self
-            .level_lists
-            .len()
-            .checked_add(2)
-            .ok_or(ResourceError::Counter)?;
-        let bytes = scalars
-            .checked_mul(7)
-            .and_then(|n| self.bytes.len().checked_add(n))
-            .ok_or(ResourceError::Counter)?;
-        // Ensure the compact side spans and node handles can represent the plan.
-        u32::try_from(physical).map_err(|_| ResourceError::Storage)?;
-        // The node array converts the physical length to its logical one.
-        u32::try_from(levels).map_err(|_| ResourceError::Storage)?;
-        u32::try_from(bytes).map_err(|_| ResourceError::Storage)?;
-        nodes::grow(budget, &mut self.nodes, physical)?;
-        // The String expansion caller publishes only constants with 0/1
-        // universe arguments, applications and natural literals: every third
-        // descriptor word fits inline. Its complete reservation therefore needs
-        // directory capacity, but no escaped-operand capacity.
-        match self.renumber.as_deref_mut() {
-            None => self
-                .extra_bases
-                .grow(budget, nodes.div_ceil(OPERAND_BLOCK))?,
-            Some(plan) => {
-                budget.grow_logical::<u32>(
-                    &mut plan.bases_logical,
-                    nodes.div_ceil(OPERAND_BLOCK),
-                    |_| Ok(()),
-                )?;
-                let blocks = physical.div_ceil(OPERAND_BLOCK);
-                self.extra_bases
-                    .try_reserve(blocks.saturating_sub(self.extra_bases.len()))
-                    .map_err(|_| ResourceError::Allocation)?;
-            }
-        }
-        self.level_lists.grow(budget, levels)?;
-        self.bytes.grow(budget, bytes)?;
-        Ok(())
     }
     pub(crate) fn watermark(&self) -> Watermark {
         Watermark {
@@ -1746,7 +1478,7 @@ impl Expressions {
         const UNION: u64 = (!0u64 << 32) | ((FLAGS_MASK as u64) << FLAGS_SHIFT);
         let inherited = (x.binding_summary() | y.binding_summary()) & UNION;
         let descriptor = Descriptor::new(3, BinderInfo::Default, depth + 1, 0, [a.0, b.0, 0]);
-        let summary = inherited | u64::from(descriptor.header | x.neutral_application_bits(y));
+        let summary = inherited | u64::from(descriptor.header);
         self.nodes.push(StoredExpression {
             header: summary as u32,
             fields: [a.0, b.0],
@@ -2222,7 +1954,7 @@ mod repair_tests {
     use crate::syntax::names::Names;
 
     #[test]
-    fn isolated_repair_survives_compaction_across_a_partial_operand_block() {
+    fn isolated_repair_crosses_a_partial_operand_block() {
         let mut b = Budget::new();
         let levels = Levels::new(&mut b).unwrap();
         let names = Names::new(&mut b).unwrap();
@@ -2250,7 +1982,7 @@ mod repair_tests {
         }
         let escaped = ExprKind::Constant(name, &[LevelId::ZERO; 21]);
         let new = repair.append(escaped, &levels, &names, &mut b).unwrap();
-        let mut root = repair
+        let root = repair
             .append(
                 ExprKind::Let(name, old, local, new, false),
                 &levels,
@@ -2258,11 +1990,6 @@ mod repair_tests {
                 &mut b,
             )
             .unwrap();
-        repair
-            .compact_suffix(mark.nodes, |visit| visit(&mut root), &mut b)
-            .unwrap();
-        repair.visit_levels(mark, &mut |id| id).unwrap();
-        assert_eq!(repair.len(), mark.nodes + 3);
         let ExprKind::Let(_, ty, value, body, _) = repair
             .raw_get(root)
             .unwrap()
@@ -2319,7 +2046,7 @@ mod repair_tests {
 }
 
 #[cfg(test)]
-mod neutral_shape_tests {
+mod storage_tests {
     use super::*;
 
     fn node(header: u32) -> StoredExpression {
@@ -2345,7 +2072,7 @@ mod neutral_shape_tests {
                     assert_eq!(view.depth(), depth);
                     assert_eq!(view.loose_range(), reads.range());
                     let masked = depth < RANGE_ONLY_DEPTH && matches!(reads, BoundReads::Mask(_));
-                    assert_eq!(view.binding_mask(), masked.then_some(1 << 31));
+                    assert_eq!(matches!(stored.reads(), BoundReads::Mask(_)), masked);
                     assert_eq!(
                         view.plain_binding_mask(),
                         (masked && flags & (FREE | META) == 0).then_some(1 << 31)
@@ -2400,21 +2127,6 @@ mod neutral_shape_tests {
     }
 
     #[test]
-    fn neutral_operand_uses_only_the_packed_tag_ordinal_and_escape() {
-        for index in 0..=StoredExpression::NEUTRAL_MASK {
-            for extra in [0, !(STORED_BITS | TAG_MASK)] {
-                let header = index | extra;
-                for argument in [false, true] {
-                    assert_eq!(
-                        u32::from(node(header).neutral_operand(argument)),
-                        StoredExpression::neutral_code(header, argument)
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
     fn adding_parents_preserves_the_logical_application() {
         use crate::syntax::names::Names;
         let mut b = Budget::new();
@@ -2430,6 +2142,8 @@ mod neutral_shape_tests {
             (d.header, d.fields)
         };
         let original = descriptor(&store, &mut b);
+        assert_eq!(original.1[2], 0);
+        assert_eq!(store.raw_get(child).unwrap().stored.header & STORED_BITS, 0);
         store.append_application(x, child, &mut b).unwrap();
         assert_eq!(descriptor(&store, &mut b), original);
         store.append_application(child, x, &mut b).unwrap();
@@ -2621,80 +2335,5 @@ mod neutral_shape_tests {
             Err(ResourceError::StructureDepth.into())
         );
         assert_eq!(store.len(), len);
-    }
-
-    #[test]
-    fn neutral_prefix_stops_at_a_lazy_argument() {
-        let constant = node(6);
-        // Once a child overflows the cost field it must stay suspended,
-        // even when an enclosing application has room for the child itself.
-        let full = node(3 | STORED_ORDINAL_MASK);
-        let lazy = node(3 | full.neutral_application_bits(constant));
-        assert_eq!(lazy.header, 3);
-        for arg in [lazy, node(4), node(5)] {
-            assert_eq!(
-                constant.neutral_application_bits(arg),
-                2 << STORED_ORDINAL_SHIFT
-            );
-            assert_eq!(arg.neutral_application_bits(constant), 0);
-            assert_eq!(
-                node(0).neutral_application_bits(arg),
-                STORED_ESCAPE | (2 << STORED_ORDINAL_SHIFT)
-            );
-            assert_eq!(full.neutral_application_bits(arg), 0);
-        }
-    }
-
-    #[test]
-    fn summed_neutral_costs_match_separate_child_flags() {
-        type Row = StoredExpression;
-        for i in 0..=Row::NEUTRAL_MASK {
-            let x = node(i);
-            let f = Row::neutral_code(x.header, false);
-            for j in 0..=Row::NEUTRAL_MASK {
-                let y = node(j);
-                let a = Row::neutral_code(y.header, true);
-                let cost = 1 + (f & Row::MAX_NEUTRAL_COST) + (a & Row::MAX_NEUTRAL_COST);
-                let expected = if f == Row::UNKNOWN_HEAD
-                    || a == Row::UNKNOWN_HEAD
-                    || cost > Row::MAX_NEUTRAL_COST
-                {
-                    0
-                } else {
-                    (cost << STORED_ORDINAL_SHIFT)
-                        | if (f | a) & Row::BOUND_HEAD != 0 {
-                            STORED_ESCAPE
-                        } else {
-                            0
-                        }
-                };
-                assert_eq!(x.neutral_application_bits(y), expected);
-            }
-        }
-    }
-
-    #[test]
-    fn neutral_applications_count_shared_children_and_bound_heads() {
-        let constant = node(6);
-        let bound = node(0);
-        let lambda = node(4);
-        assert_eq!(
-            constant.neutral_application_bits(bound),
-            1 << STORED_ORDINAL_SHIFT
-        );
-        assert_eq!(
-            bound.neutral_application_bits(constant),
-            STORED_ESCAPE | (1 << STORED_ORDINAL_SHIFT)
-        );
-        assert_eq!(lambda.neutral_application_bits(constant), 0);
-        let mut shared = constant;
-        for cost in [1, 3, 7, 15] {
-            let bits = shared.neutral_application_bits(shared);
-            assert_eq!(bits, cost << STORED_ORDINAL_SHIFT);
-            shared = node(3 | bits);
-        }
-        assert_eq!(shared.neutral_application_bits(shared), 0);
-        let unknown_constant = node(6 | STORED_ESCAPE);
-        assert_eq!(unknown_constant.neutral_application_bits(bound), 0);
     }
 }

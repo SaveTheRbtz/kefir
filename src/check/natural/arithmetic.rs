@@ -1,9 +1,6 @@
 //! Exact BigUint arithmetic with coarse size-dependent admission.
 use super::*;
 
-mod modular;
-pub(crate) use modular::{ModularOperand, modular_powers};
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Operation {
     Add,
@@ -323,44 +320,6 @@ fn reserve_more(bytes: u64, reserved: &mut u64, b: &mut Budget) -> Result<(), Re
     b.reserve(bytes)?;
     *reserved = total;
     Ok(())
-}
-
-/// Inputs are canonical decimal payloads from Expressions. The caller already
-/// established exact committed operation authority and checked Nat operands.
-/// No backend miss is a negative comparison. Every result retains the complete
-/// precharged reservation until append/caller retirement, as successor does.
-pub(crate) fn arithmetic(
-    op: Operation,
-    left: &[u8],
-    right: &[u8],
-    b: &mut Budget,
-) -> Result<Digits, Error> {
-    let (left_bytes, left_work) = parse_plan(left.len())?;
-    let (right_bytes, right_work) = parse_plan(right.len())?;
-    let mut reserved = 0;
-    b.charge_work(plans::add(&[left_work, right_work])?)?;
-    reserve_more(plans::add(&[left_bytes, right_bytes])?, &mut reserved, b)?;
-    let result = (|| {
-        let a = BigUint::parse_bytes(left, 10).ok_or(ResourceError::Invariant)?;
-        let z = BigUint::parse_bytes(right, 10).ok_or(ResourceError::Invariant)?;
-        let (action, bytes, work) = operation_plan(op, &a, &z, b)?;
-        b.charge_work(work)?;
-        reserve_more(bytes, &mut reserved, b)?;
-        let value = apply(action, &a, &z);
-        let bits = value.bits();
-        let (bytes, work) = plans::format(bits)?;
-        b.charge_work(work)?;
-        reserve_more(bytes, &mut reserved, b)?;
-        Ok(value.to_str_radix(10))
-    })();
-    // All parsed/working BigUints have dropped before releasing their capacity.
-    match result {
-        Ok(text) => Ok(Digits { text, reserved }),
-        Err(error) => {
-            b.release(reserved)?;
-            Err(error)
-        }
-    }
 }
 
 fn apply(action: Action, a: &BigUint, z: &BigUint) -> BigUint {

@@ -59,7 +59,7 @@ impl Queue {
             for key in &self.keys {
                 work.check_root_scope(parameters, &[key.root])
                     .map_err(generated_failure)?;
-                work.infer_at(key.root, ReductionPath::start(), scope(phase), environment)
+                work.check_term(key.root, scope(phase), environment)
                     .map_err(generated_failure)?;
             }
         }
@@ -75,7 +75,7 @@ impl Queue {
             formation: None,
         };
         for family in &self.families {
-            check_type(family.ty, prior, work, environment)?;
+            work.with_pre_staging_sorts(|work| check_type(family.ty, prior, work, environment))?;
         }
         let checkpoint = environment.signature_stage_checkpoint()?;
         let mut members = Vec::new();

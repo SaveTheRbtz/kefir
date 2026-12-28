@@ -84,9 +84,8 @@ pub(crate) struct Names<'a> {
     nodes: Column<'static, Name>,
     bytes: Column<'static, u8>,
     // Only the decoder changes canonical-child links and probe clusters.
-    // The decoder always owns an entry for the anonymous name. A repair
-    // has no index and a nonzero published cut. It can only copy aliases.
-    // Other index-free views are strictly read-only.
+    // The decoder always owns an entry for the anonymous name.
+    // An index-free view is read-only, including during proof repairs.
     first_child: Vec<u32>,
     published: usize,
     entries: Vec<Entry>,
@@ -222,12 +221,12 @@ impl<'a> Names<'a> {
             return Err(ResourceError::Invariant);
         }
         if self.first_child.is_empty() {
-            if self.published == 0 {
-                return Err(ResourceError::Invariant);
-            }
-            // Copied aliases share the original payload and canonical ID.
-            self.nodes.truncate(end);
-            return Ok(());
+            // A repair can retire its session only at the original cut.
+            return if end == self.published && end == self.nodes.len() {
+                Ok(())
+            } else {
+                Err(ResourceError::Invariant)
+            };
         }
         while self.nodes.len() > end {
             b.charge_work(1)?;
@@ -293,26 +292,6 @@ impl<'a> Names<'a> {
         self.entries[hole] = Entry::default();
         Ok(())
     }
-    /// Exact suffix lookup for a known spelling. Reading a header suffices
-    /// for a tag or length mismatch. The name owns its immutable payload.
-    pub(crate) fn prefix_with_string(
-        &self,
-        id: NameId,
-        suffix: &str,
-        b: &mut Budget,
-    ) -> Result<Option<NameId>, ResourceError> {
-        b.observe(crate::resource::Event::TableLookups, 1);
-        let n = self.get(id)?;
-        let compare = n.tag() == 2 && n.len as usize == suffix.len();
-        b.charge_work(1 + if compare { u64::from(n.len) } else { 0 })?;
-        match n.tag() {
-            0..=2 => {
-                Ok((compare && self.payload(n) == suffix.as_bytes()).then_some(NameId(n.prefix)))
-            }
-            _ => Err(ResourceError::Invariant),
-        }
-    }
-
     /// Exact raw prefix/component view; anonymous is the sole absent component.
     pub(crate) fn view(
         &self,
@@ -373,14 +352,10 @@ impl<'a> Names<'a> {
         })
     }
 
-    /// Repairs verify only safe theorems and definitions. Their sole source
-    /// of generated names is theorem copying. Keep the original payload and
-    /// canonical identities, with a private tail of fresh raw headers.
-    pub(crate) fn repair_prefix(
-        &self,
-        end: usize,
-        b: &mut Budget,
-    ) -> Result<Names<'static>, ResourceError> {
+    /// Restrict both immutable columns to a proof's original frontier.
+    /// Only inductive validation generates names. Repairs check safe
+    /// theorems and definitions, so they need no private suffix or index.
+    pub(crate) fn sealed_prefix(&self, end: usize) -> Result<Names<'static>, ResourceError> {
         let last = self
             .nodes
             .get(end.checked_sub(1).ok_or(ResourceError::Invariant)?)
@@ -391,17 +366,13 @@ impl<'a> Names<'a> {
         let bytes = self.bytes.sealed_prefix(byte_end)?;
         Ok(Names {
             prefix: None,
-            nodes: self.nodes.repair_prefix(end, b)?,
+            nodes: self.nodes.sealed_prefix(end)?,
             bytes,
             first_child: Vec::new(),
             published: end,
             entries: Vec::new(),
             indexed: 0,
         })
-    }
-
-    pub(crate) fn retire_repair(self, b: &mut Budget) -> Result<(), ResourceError> {
-        self.nodes.retire_repair(b)
     }
 
     fn get(&self, id: NameId) -> Result<Name, ResourceError> {
@@ -557,43 +528,6 @@ impl<'a> Names<'a> {
         }
         let old = std::mem::replace(&mut self.entries, replacement);
         release(old, b)
-    }
-
-    /// Copy an existing component under its copied parent. On a repair the
-    /// writer's indexes are unavailable. Exact parent identity, tag and bytes
-    /// establish that the original canonical ID and depth still apply.
-    pub(crate) fn append_copy(
-        &mut self,
-        source: NameId,
-        prefix: NameId,
-        component: Component<'_>,
-        b: &mut Budget,
-    ) -> Result<NameId, NameError> {
-        if !self.first_child.is_empty() {
-            return self.append(prefix, component, b);
-        }
-        let (tag, bytes) = match component {
-            Component::Number(n) => (1, n),
-            Component::String(s) => (2, s.as_bytes()),
-        };
-        if source.0 as usize >= self.published || source == NameId::ANONYMOUS {
-            return Err(ResourceError::Invariant.into());
-        }
-        let original = self.get(source)?;
-        if self.get(NameId(original.prefix))?.canonical != self.get(prefix)?.canonical
-            || !self.matches_first(source.0, tag, bytes, b)?
-        {
-            return Err(ResourceError::Invariant.into());
-        }
-        let slot = self.nodes.len();
-        let id = NameId(u32::try_from(slot).map_err(|_| ResourceError::Storage)?);
-        self.nodes
-            .grow(b, slot.checked_add(1).ok_or(ResourceError::Counter)?)?;
-        self.nodes.push(Name {
-            prefix: prefix.0,
-            ..original
-        });
-        Ok(id)
     }
 
     /// Component bytes are decoded UTF-8 or canonical decimal digits, not JSON.

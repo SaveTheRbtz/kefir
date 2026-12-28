@@ -11,7 +11,6 @@ use std::mem::take;
 mod memo;
 mod order;
 pub(crate) mod substitution;
-pub(crate) use memo::{SharedMemo, SharedTable};
 mod universe;
 pub(crate) use universe::UniverseComparison;
 

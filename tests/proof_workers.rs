@@ -238,25 +238,18 @@ fn cache_statistics_follow_joined_workers_and_preserve_the_verdict() {
             "computed_naturals",
             "retained_graph",
             "evaluation_memo",
-            "evaluated_leaves",
-            "infer_cache",
-            "leaf_results",
-            "nearby_thunks",
-            "negative_recursor_rules",
+            "independent_sources",
+            "interned_graph_nodes",
+            "const_by_canon",
             "binding_substitutions",
-            "full_normalization",
-            "weak_head_values",
         ] {
             assert!(rows[required]["hits"].is_u64() && rows[required]["misses"].is_u64());
         }
         assert!(rows["retained_graph"]["capacity_rejections"].is_u64());
-        assert!(rows["weak_head_values"].get("admissions").is_none());
-        assert!(rows["nearby_thunks"].get("peak_entries").is_none());
-        assert!(rows["nearby_thunks"]["peak_slots"].is_u64());
-        for name in ["evaluation_read_keys", "type_read_keys"] {
-            assert!(rows[name].get("peak_entries").is_none());
-            assert!(rows[name]["peak_slots"].is_u64());
-        }
+        assert!(rows["independent_sources"].get("admissions").is_none());
+        assert!(rows["const_by_canon"]["peak_entries"].is_u64());
+        assert!(rows["const_by_canon"].get("peak_bytes").is_none());
+        assert!(rows["interned_graph_nodes"]["peak_bytes"].is_u64());
         for row in rows.values() {
             assert!(row["hits"].is_u64() && row["misses"].is_u64());
         }

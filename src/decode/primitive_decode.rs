@@ -198,28 +198,22 @@ fn canonical_u32(digits: &[u8]) -> Option<u32> {
 impl Decoder {
     /// Check a deferred singleton at its original frontier. The source is a
     /// sealed publication (or its still-sealed producer), possibly covering
-    /// later declarations. Only private copies and reductions can append.
-    /// The caller sets the new lane's stack base and retires it on every exit.
+    /// later declarations. Only levels and expressions need private scratch.
+    /// The caller sets the new lane's stack base and retires both private stores.
     pub(crate) fn repair(
         &self,
         mark: crate::syntax::expressions::Watermark,
         name_end: usize,
         level_end: usize,
-        universes: &crate::syntax::levels::OriginalUniverseScope,
+        universes: crate::syntax::levels::OriginalUniverseScope,
         b: &mut Budget,
     ) -> Result<Self, ResourceError> {
-        let names = self.names.repair_prefix(name_end, b)?;
-        let levels = match self.levels.repair_prefix(level_end, universes, b) {
-            Ok(levels) => levels,
-            Err(error) => {
-                names.retire_repair(b)?;
-                return Err(error);
-            }
-        };
+        let names = self.names.sealed_prefix(name_end)?;
+        let levels = self.levels.repair_prefix(level_end, universes, b)?;
         let expressions = match self.expressions.repair_prefix(mark, b) {
             Ok(expressions) => expressions,
             Err(error) => {
-                levels.retire_repair(b).and(names.retire_repair(b))?;
+                levels.retire_repair(b)?;
                 return Err(error);
             }
         };
@@ -227,11 +221,9 @@ impl Decoder {
     }
 
     pub(crate) fn retire_repair(self, b: &mut Budget) -> Result<(), ResourceError> {
-        drop(self.lane);
         self.expressions
             .retire_repair(b)
             .and(self.levels.retire_repair(b))
-            .and(self.names.retire_repair(b))
     }
 
     /// Read-only original syntax access for the owning semantic validator.
@@ -464,11 +456,6 @@ impl Decoder {
                     .levels
                     .append(value, &self.names, b)
                     .map_err(|e| fail(Cause::Resource(e)))?;
-                if let LevelKind::Param(name) = value {
-                    self.levels
-                        .observe_decoded_param(name, level, &self.names, b)
-                        .map_err(|e| fail(Cause::Resource(e)))?;
-                }
                 if matches!(kind, Kind::IMax) {
                     self.levels
                         .observe_input_imax(level)
@@ -724,9 +711,6 @@ mod repair_tests {
             .levels
             .append(LevelKind::Param(parent), &d.names, &mut b)
             .unwrap();
-        d.levels
-            .observe_decoded_param(parent, u, &d.names, &mut b)
-            .unwrap();
         let value = d
             .expressions
             .append(ExprKind::Constant(child, &[u]), &d.levels, &d.names, &mut b)
@@ -739,8 +723,8 @@ mod repair_tests {
         );
         let early = d.freeze(&mut b).unwrap();
 
-        // Later rows shadow the slots that will be reused for the copy,
-        // invalidate the unique parameter and set the global imax marker.
+        // Later rows overlap the private level and expression suffixes
+        // and set the global imax marker.
         let future = d
             .names
             .append(root, Component::String("future"), &mut b)
@@ -748,9 +732,6 @@ mod repair_tests {
         let duplicate = d
             .levels
             .append(LevelKind::Param(alias), &d.names, &mut b)
-            .unwrap();
-        d.levels
-            .observe_decoded_param(alias, duplicate, &d.names, &mut b)
             .unwrap();
         let one = d
             .levels
@@ -766,47 +747,54 @@ mod repair_tests {
             .append(ExprKind::Sort(imax), &d.levels, &d.names, &mut b)
             .unwrap();
         let late = d.freeze(&mut b).unwrap();
-        assert!(!late.levels.unique_decoded_param(parent.0, u));
         assert!(late.levels.has_raw_imax_rebuild());
 
         for source in [&early, &late, &d] {
             let mut scratch = Budget::new();
             let mut r = source
-                .repair(mark, names, levels, &scope, &mut scratch)
+                .repair(mark, names, levels, scope, &mut scratch)
                 .unwrap();
-            assert!(r.levels.unique_decoded_param(parent.0, u));
             assert!(!r.levels.has_raw_imax_rebuild());
             assert!(r.names.resolve_slot(future.0, &mut scratch).is_err());
             assert!(r.levels.get(duplicate, &mut scratch).is_err());
             assert!(r.expressions.get(later, &mut scratch).is_err());
             assert!(r.names.discard_since(names - 1, &mut scratch).is_err());
             assert!(r.levels.discard_since(levels - 1, &mut scratch).is_err());
-            // None of a wrong tag, a different prefix or an out-of-cut
-            // source may furnish an existing canonical ID.
-            for (src, p, c) in [
-                (child, parent, Component::String("1")),
-                (child, root, Component::Number(b"1")),
-                (future, root, Component::String("future")),
-            ] {
-                assert!(r.names.append_copy(src, p, c, &mut scratch).is_err());
-            }
+            assert!(
+                r.names
+                    .append(root, Component::String("fresh"), &mut scratch)
+                    .is_err()
+            );
             let result = r.declaration_session(&mut scratch, |w| {
-                let (copied, ty) = w.copy_theorem(value, value)?;
-                assert_eq!(copied, ty);
-                assert_eq!(copied.slot(), later.slot());
-                let row = w.expressions.get(copied, w.budget).unwrap();
+                // The private suffix can shadow later writer IDs without a
+                // new name header or a second copy of the component payload.
+                let row = w.expressions.get(value, w.budget).unwrap();
                 let kind = row.kind(w.expressions, w.levels, w.budget).unwrap();
                 let ExprKind::Constant(name, us) = kind else {
-                    panic!("copied root must still be a constant")
+                    panic!("the original root must still be a constant")
                 };
-                assert_eq!(us, &[duplicate]);
-                assert_eq!(w.names.raw_summary(name).unwrap().canonical, child.0);
-                let Some((prefix, Component::Number(b"1"))) = w.names.view(name, w.budget).unwrap()
-                else {
-                    panic!("copied component lost its tag or payload")
-                };
-                assert_eq!(prefix, future);
-                assert_eq!(w.names.raw_summary(prefix).unwrap().canonical, parent.0);
+                assert_eq!(name, child);
+                assert_eq!(us, &[u]);
+                let part = w.names.view(name, w.budget).unwrap();
+                assert!(matches!(part, Some((p, Component::Number(b"1"))) if p == alias));
+                assert_eq!(w.names.raw_summary(alias).unwrap().canonical, parent.0);
+                let level = w
+                    .levels
+                    .append(LevelKind::Succ(u), w.names, w.budget)
+                    .unwrap();
+                assert_eq!(level, duplicate);
+                let args = [level];
+                let expected = ExprKind::Constant(name, &args);
+                let generated = w
+                    .expressions
+                    .append(expected, w.levels, w.names, w.budget)
+                    .unwrap();
+                assert_eq!(generated.slot(), later.slot());
+                let row = w.expressions.get(generated, w.budget).unwrap();
+                assert_eq!(
+                    row.kind(w.expressions, w.levels, w.budget).unwrap(),
+                    expected
+                );
                 assert_eq!(late.names.raw_summary(future).unwrap().canonical, future.0);
                 Ok(())
             });
@@ -821,7 +809,7 @@ mod repair_tests {
         drop((early, late));
         // The producer still owns a sealed prefix after all readers join.
         let live = b.snapshot().live_capacity_bytes;
-        d.repair(mark, names, levels, &scope, &mut b)
+        d.repair(mark, names, levels, scope, &mut b)
             .unwrap()
             .retire_repair(&mut b)
             .unwrap();
@@ -864,7 +852,7 @@ mod repair_tests {
         let src = d.freeze(&mut b).unwrap();
         let mark = src.expressions.watermark();
         let scope = src.levels.original_scope();
-        let repair = |b: &mut Budget| src.repair(mark, 1, 1, &scope, b);
+        let repair = |b: &mut Budget| src.repair(mark, 1, 1, scope, b);
         let mut scratch = Budget::new();
         let r = repair(&mut scratch).unwrap();
         let setup = scratch.snapshot().live_capacity_bytes;
@@ -878,7 +866,7 @@ mod repair_tests {
             assert_eq!(scratch.snapshot().live_capacity_bytes, occupied);
             scratch.release(occupied).unwrap();
         }
-        assert!(src.repair(mark, 1, 2, &scope, &mut scratch).is_err());
+        assert!(src.repair(mark, 1, 2, scope, &mut scratch).is_err());
         assert_eq!(scratch.snapshot().live_capacity_bytes, 0);
 
         // Setup fits but a subsequent private level allocation fails.

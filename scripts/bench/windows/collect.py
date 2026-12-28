@@ -327,7 +327,7 @@ def measure(task, cases, exe, original, *, service=None, published=False, timeli
     if task == "grh":
         require(profile == "sha256:2938878e90300054cc046bf50b857dfa6e6d6cb48dd6905c2f901b4f5e4a7a83", profile)
     elif published:
-        require(profile == arena.STANDARD_PROFILES[21], profile)
+        require(profile in arena.LOCAL_PROFILES_514, profile)
         counters["native_reports"] = {c["name"]: r for c, r in zip(cases, reports, strict=True)}
         counters["case_exits"] = watcher.exits
     else:
@@ -391,7 +391,7 @@ def published_arena(spec, publication, timeline=None):
         require(row["file_scheduling"] == "shared" and row["jobs"] == min(arena.available_cpus(), len(cases)),
                 "Conflicting Arena schedule")
         require(row["matched"] == len(cases) and row["case_usage"].keys() == names
-                and row["case_instructions"].keys() == names and row["resource_profile"] == arena.STANDARD_PROFILES[21]
+                and row["case_instructions"].keys() == names and row["resource_profile"] in arena.LOCAL_PROFILES_514
                 and row["trace_lost"] == row["buffers_lost"] == row["gaps"] == 0
                 and sum(row["case_instructions"].values()) == row["instructions"],
                 "Incomplete Arena counters")

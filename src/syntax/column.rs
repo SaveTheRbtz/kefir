@@ -274,10 +274,6 @@ impl<T> Column<'_, T> {
         // SAFETY: never covers exposed rows. Other handles see at most cut.
         Some(unsafe { std::slice::from_raw_parts_mut(self.ptr.as_ptr().add(i), self.len - i) })
     }
-    pub(crate) fn last_mut(&mut self) -> Option<&mut T> {
-        let i = self.len().checked_sub(1)?;
-        self.range_mut(i)?.first_mut()
-    }
     pub(crate) fn truncate(&mut self, n: usize) {
         if n >= self.len {
             if let Some(owner) = &mut self.owner

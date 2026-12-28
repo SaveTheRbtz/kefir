@@ -30,23 +30,6 @@ pub(crate) struct ExpressionSubstitution<'e, 's, 'h, 'a, 'rows, N, const CACHED:
     failure: Option<ExpressionError>,
 }
 impl Expressions {
-    /// Caller validates universe scope and the original-template frontier. No
-    /// generated source, environment change, binder/context/declaration change or
-    /// replacement-vector change is admitted during this operation. Loose/free
-    /// term variables are transported unchanged, never granted scope validity.
-    pub(crate) fn with_universe_substitution<N: LevelNames, T>(
-        &mut self,
-        levels: &mut Levels,
-        names: &N,
-        instance: Instance<'_>,
-        b: &mut Budget,
-        body: impl FnOnce(
-            &mut ExpressionSubstitution<'_, '_, '_, '_, '_, N>,
-        ) -> Result<T, ExpressionError>,
-    ) -> Result<T, ExpressionError> {
-        self.with_universe_substitution_mode::<N, T, true>(levels, names, instance, b, body)
-    }
-
     /// Template construction: reconstruct every surviving fresh
     /// expression and level independently. Reuse of old results is scoped to
     /// this operation and follows the rules of the owning syntax store.

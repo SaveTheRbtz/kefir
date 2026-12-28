@@ -1,7 +1,7 @@
 //! Checked functional-recursive specialization. All handles are owner-local.
 use super::*;
 use crate::check::environment::CheckednessMint;
-use crate::check::environment::normalization::full::ParameterEquality;
+
 use crate::check::environment::nullary::RuleInputs;
 use crate::syntax::expressions::binding::{Abstraction, Binding};
 use crate::syntax::levels::{LevelId, LevelZero};
@@ -125,7 +125,6 @@ fn binder(work: &mut Working<'_>, ty: ExprId, path: ReductionPath) -> Result<Bin
         // Every caller has formation in this scope, from a type check or
         // inversion of a checked telescope opened with exact-domain locals.
         CheckedTy::checked(ty, CheckednessMint::mint()),
-        None,
         NameId::ANONYMOUS,
         BinderInfo::Default,
         work.expressions,
@@ -602,20 +601,18 @@ impl Scratch {
                     generated_domain(work, environment, domain)?;
                     // Both domains have been checked before positive comparison.
                     let incoming = domain_path.maximum(parameter.path);
-                    let height = match work.compare_parameter_domains(
-                        domain,
-                        parameter.ty,
-                        incoming,
-                        scope,
-                        environment,
-                    )? {
-                        ParameterEquality::Identical => 0,
-                        ParameterEquality::Normalized(height) => {
-                            identical_parameters = false;
-                            height
-                        }
+                    path = if domain != parameter.ty && !matches(work, domain, parameter.ty)? {
+                        identical_parameters = false;
+                        work.compare_checked_types(
+                            domain,
+                            parameter.ty,
+                            incoming,
+                            scope,
+                            environment,
+                        )?
+                    } else {
+                        incoming
                     };
-                    path = incoming.after_height(height)?;
                     current = substitute(work, body, parameter.expression)?;
                 }
                 // Later field exposure advances the ordinary path. Opening the
@@ -630,29 +627,11 @@ impl Scratch {
                     // formed domain under its original prefix. Each substitution
                     // above uses the checked family local at the same domain,
                     // or an earlier fresh field local of its exact opened type.
-                    let recovered = if formed_prefix {
+                    let sort = if formed_prefix {
                         let field = CheckedTy::checked(domain, CheckednessMint::mint());
                         work.formed_field_sort(field, scope, environment)?
                     } else {
-                        None
-                    };
-                    let positive = match recovered {
-                        Some(sort) => Some(sort),
-                        None => work.try_formation_sort(domain, scope, environment)?,
-                    };
-                    let sort = if let Some(sort) = positive {
-                        // Independently bounded positive engine; incoming
-                        // ordinary path is preserved, not reset or synthesized.
-                        sort
-                    } else {
-                        let inferred = work.infer_at(domain, path, scope, environment)?;
-                        let head =
-                            work.expose_checked(inferred.ty, inferred.path, scope, environment)?;
-                        let ExprKind::Sort(sort) = kind(work, head.expression)? else {
-                            return Err(Stop::Unsupported);
-                        };
-                        path = head.path;
-                        sort
+                        work.formation_sort(domain, scope, environment)?
                     };
                     let within_result = match self.explicit_impredicativity {
                         Some(true) => true,
@@ -738,12 +717,8 @@ impl Scratch {
                     // carry the original opened types, never their WHNFs.
                     // No sort or inferred type is consumed at this site.
                     let formed_result = formed_prefix && path == ReductionPath::start();
-                    if !formed_result
-                        && work
-                            .try_formation_sort(current, scope, environment)?
-                            .is_none()
-                    {
-                        work.infer_at(current, path, scope, environment)?;
+                    if !formed_result {
+                        work.formation_sort(current, scope, environment)?;
                     }
                     for &index in &arguments[self.parameters..] {
                         push(work, &mut self.results, index)?;
@@ -1395,11 +1370,7 @@ impl<'a> RuleDomains<'a> {
         {
             return Ok(());
         }
-        let actual = work.infer_at(applied, ReductionPath::start(), scope, environment)?;
-        if !matches(work, actual.ty, expected)? {
-            return Err(ResourceError::Invariant.into());
-        }
-        Ok(())
+        Err(Stop::Unsupported)
     }
 
     pub(super) fn rhs(
@@ -1441,9 +1412,7 @@ pub(super) fn completed_neutral_family(
     let ExprKind::Free(local) = kind(work, major)? else {
         return Ok(NeutralFamily::NotProven);
     };
-    if work.context.get(local, work.budget)?.value().is_some() {
-        return Ok(NeutralFamily::NotProven);
-    }
+    work.context.get(local, work.budget)?;
     let mut root = head.expression;
     let mut arguments = 0usize;
     while let ExprKind::App(function, _) = kind(work, root)? {

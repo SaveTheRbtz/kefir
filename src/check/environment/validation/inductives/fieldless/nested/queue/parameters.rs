@@ -55,7 +55,6 @@ impl Parameters {
             work.budget.grow_vec(&mut self.locals, length)?;
             let id = work.context.enter_checked(
                 CheckedTy::checked(domain, CheckednessMint::mint()),
-                None,
                 name,
                 annotation,
                 work.expressions,

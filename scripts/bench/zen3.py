@@ -302,7 +302,7 @@ def published_arena(data, members, *, automatic=False):
           and data["bytes"] == sum(c["size"] for c in cases)
           and arena.PUBLICATIONS_514.get(data["corpus"]) == (data["reference"], data["oracle_sha256"])
           and data["reference_profile"] == arena.PROFILE_514
-          and data["resource_profile"] == arena.STANDARD_PROFILES[21]
+          and data["resource_profile"] in arena.LOCAL_PROFILES_514
           and data["classifications"] == {"accept": 273, "reject": 225, "input_error": 16}
           and data["verdicts"] == {"accept": 273, "reject": 241}, "wrong Arena reference")
     rev = data["revision"]

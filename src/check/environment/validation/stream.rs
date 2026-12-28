@@ -58,7 +58,7 @@ fn capture(
         rules,
         identities: &[],
         invariant,
-        delayed: None,
+
         mismatch: None,
         sources: Sources {
             expressions,
@@ -99,8 +99,7 @@ impl Rejection {
 }
 // Includes the exact Nat.div/Nat.mod frontiers.
 #[cfg(target_pointer_width = "64")]
-const _: [(); 1448
-    + std::mem::size_of::<super::super::raw_universe::Reachability>()
+const _: [(); 1280
     + std::mem::size_of::<super::theorem_judgments::RootJudgments>()
     + std::mem::size_of::<Option<super::OriginalScopeSummary>>()] =
     [(); std::mem::size_of::<Complete>()];
@@ -321,7 +320,7 @@ pub(crate) fn check_with_axiom_policy<R: Read>(
     // declaration. Work and storage include the attempted speculation.
     if let Some(jobs) = pending {
         let all_published = pipeline.complete(&jobs);
-        let resolved = pipeline.finish(jobs, &state.environment, decoder, proof_threads, budget);
+        let resolved = pipeline.finish(jobs, &state.environment, decoder, budget);
         match resolved {
             Some(None) if all_published || result.is_err() || rejection.is_some() => {}
             Some(Some(problem))
@@ -404,55 +403,6 @@ pub(crate) fn check_with_axiom_policy<R: Read>(
 }
 
 #[cfg(all(test, not(target_family = "wasm")))]
-#[test]
-fn split_lambdas_keep_the_annotation_during_conversion() {
-    use crate::check::environment::kernel::check_parts;
-
-    // In this fixture A (41) compares with B (43) and B compares with
-    // C (1), but comparing A with C gets stuck. In (fun x : A => x)
-    // checked against B -> C, x must still have type A in the body.
-    let fixture = include_str!("../../../../tests/conversion_order.ndjson");
-    let (prefix, _) = fixture.split_once("{\"thm\":").unwrap();
-    for (annotation, result, expected) in [(41, 43, true), (43, 1, true), (41, 1, false)] {
-        // The first shape cuts at the body. In the second, the two
-        // let chains hide enough distinct rows to require replanning
-        // with two separate annotation owners. In both, the body is x.
-        let direct = format!(
-            r#"{{"ie":51,"bvar":0}}
-{{"ie":52,"lam":{{"binderInfo":"default","body":51,"name":0,"type":{annotation}}}}}"#
-        );
-        let sparse = format!(
-            r#"{{"ie":51,"forallE":{{"binderInfo":"default","body":50,"name":0,"type":43}}}}
-{{"ie":52,"bvar":0}}
-{{"ie":53,"letE":{{"body":52,"name":0,"nondep":false,"type":0,"value":{annotation}}}}}
-{{"ie":54,"letE":{{"body":52,"name":0,"nondep":false,"type":0,"value":53}}}}
-{{"ie":55,"letE":{{"body":52,"name":0,"nondep":false,"type":0,"value":43}}}}
-{{"ie":56,"letE":{{"body":52,"name":0,"nondep":false,"type":0,"value":55}}}}
-{{"ie":57,"lam":{{"binderInfo":"default","body":52,"name":0,"type":54}}}}
-{{"ie":58,"lam":{{"binderInfo":"default","body":57,"name":0,"type":56}}}}"#
-        );
-        for (rows, ty, value) in [(direct, 50, 52), (sparse, 51, 58)] {
-            let input = format!(
-                r#"{prefix}{{"ie":50,"forallE":{{"binderInfo":"default","body":{result},"name":0,"type":43}}}}
-{rows}
-{{"thm":{{"all":[11],"levelParams":[],"name":11,"type":{ty},"value":{value}}}}}
-"#
-            );
-            let verdict = with_theorem_fixture(&input, |env, r, scope, decoder, b| {
-                check_parts(env, r, scope, decoder.syntax(), 0, 2, b)
-            });
-            assert_eq!(
-                verdict,
-                Some(expected),
-                "{annotation} -> {result}, row {value}"
-            );
-        }
-    }
-}
-
-// Admit the original declarations through the final theorem's prefix.
-// A consumer must explicitly choose which proof checker to exercise.
-#[cfg(all(test, not(target_family = "wasm")))]
 pub(in crate::check::environment) fn with_theorem_fixture<T>(
     input: &str,
     check: impl Fn(
@@ -504,6 +454,7 @@ pub(in crate::check::environment) fn with_theorem_fixture<T>(
                     None,
                 )?,
                 Item::Inductive(r) => state.check_inductive(&r, ordinal, decoder, b)?,
+                Item::Quotient(r) => state.check_quotient(&r, ordinal, decoder, b)?,
                 _ => unreachable!(),
             };
             assert!(admission == Admission::Installed);

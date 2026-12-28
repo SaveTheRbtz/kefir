@@ -48,13 +48,17 @@ fn check_jobs(input: &str, valid: bool, jobs: usize) -> (Value, Value) {
         assert_eq!(report["declaration_kind"], "thm");
     }
     // Physical placement may change neither the verdict nor the ledger.
-    // Failed graphs go directly to the independent judgment, never another
-    // graph pass or a whole-file restart.
     assert_eq!(result.stdout, run(1).stdout);
     assert_eq!(result.stdout, run(4).stdout);
     let mut stats = Value::Null;
     if cfg!(feature = "cache-stats") {
         stats = serde_json::from_slice(&result.stderr).unwrap();
+        // Axioms have no body, but formation now runs on the same graph.
+        let jobs = jobs
+            + input
+                .lines()
+                .filter(|row| row.starts_with(r#"{"axiom":"#))
+                .count();
         let attempts = &stats["caches"]["independent_attempt"];
         assert_eq!(attempts["hits"], jobs - usize::from(!valid), "{attempts}");
         assert_eq!(attempts["misses"], usize::from(!valid), "{attempts}");

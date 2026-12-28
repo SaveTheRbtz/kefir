@@ -1,5 +1,4 @@
 //! Term binding operations; no level reconstruction or typing judgment.
-pub(crate) mod plan;
 use super::{ExprId, ExprKind, ExpressionError, Expressions};
 use crate::resource::{Budget, ResourceError};
 use crate::syntax::levels::{LevelNames, Levels};
@@ -13,17 +12,9 @@ use std::mem::size_of;
 #[derive(Clone, Copy)]
 pub(crate) enum Binding<'a> {
     Instantiate(&'a [ExprId]),
-    /// Lazy nearest-binder lookup in one fixed immutable evaluation environment.
-    /// Every returned slot belongs to this expression store and is closed with
-    /// respect to bound variables; validate each demanded replacement below.
-    Environment {
-        len: u32,
-        lookup: &'a dyn Fn(u32, &mut Budget) -> Result<u32, ResourceError>,
-    },
     Abstract(&'a [u32]),
     AbstractDescending(DescendingIds<'a>),
     Lift(u32),
-    Lower(u32),
 }
 
 /// The private slice is strictly descending and has at most u32::MAX entries.
@@ -432,28 +423,8 @@ impl Expressions {
                                         .checked_sub(args.len() as u32)
                                         .ok_or(ResourceError::Invariant)?
                                 }
-                                Binding::Environment { len, lookup } if index >= offset => {
-                                    let relative = index - offset;
-                                    if relative < len {
-                                        let arg = self.resolve_slot(lookup(relative, b)?, b)?;
-                                        if self.get(arg, b)?.loose_range() != 0 {
-                                            return Err(ResourceError::Invariant.into());
-                                        }
-                                        s.result(arg, b)?;
-                                        continue;
-                                    }
-                                    index.checked_sub(len).ok_or(ResourceError::Invariant)?
-                                }
                                 Binding::Lift(n) if index >= offset => {
                                     index.checked_add(n).ok_or(ExpressionError::NumericRange)?
-                                }
-                                Binding::Lower(n) if index >= offset => {
-                                    let lowered =
-                                        index.checked_sub(n).ok_or(ResourceError::Invariant)?;
-                                    if lowered < offset {
-                                        return Err(ResourceError::Invariant.into());
-                                    }
-                                    lowered
                                 }
                                 _ => index,
                             };
@@ -667,16 +638,13 @@ fn unchanged_binding_keeps_validation_and_avoids_both_worklists() {
     for _ in 0..32 {
         root = e.append_application(root, x, &mut b).unwrap();
     }
-    let binding = Binding::Environment {
-        len: 1,
-        lookup: &|_, _| unreachable!("the only variable is below the cutoff"),
-    };
     // Make this operation's temporary peak observable above earlier growth.
     let headroom = b.snapshot().peak_live_capacity_bytes - b.snapshot().live_capacity_bytes;
     b.reserve(headroom).unwrap();
     let before = b.snapshot();
     assert_eq!(
-        e.bind(root, 1, binding, &levels, &names, &mut b).unwrap(),
+        e.bind(root, 1, Binding::Lift(1), &levels, &names, &mut b)
+            .unwrap(),
         root
     );
     let fast = b.snapshot();
@@ -684,20 +652,6 @@ fn unchanged_binding_keeps_validation_and_avoids_both_worklists() {
         fast.peak_live_capacity_bytes,
         before.peak_live_capacity_bytes
     );
-    // The plan's prevalidated path still goes through the frame machine.
-    e.get(root, &mut b).unwrap();
-    assert_eq!(
-        e.bind_validated_mode::<true, true>(root, 1, binding, &levels, &names, &mut b)
-            .unwrap(),
-        root
-    );
-    let slow = b.snapshot();
-    assert_eq!(
-        slow.work_charged - fast.work_charged,
-        fast.work_charged - before.work_charged + 2
-    );
-    assert!(slow.peak_live_capacity_bytes > fast.peak_live_capacity_bytes);
-    assert_eq!(slow.live_capacity_bytes, before.live_capacity_bytes);
     b.release(headroom).unwrap();
 
     // Even an unchanged root requires closed arguments and distinct free IDs.

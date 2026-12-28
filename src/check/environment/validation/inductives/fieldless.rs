@@ -37,7 +37,7 @@ fn capture_work(
         rules,
         identities,
         invariant: None,
-        delayed: None,
+
         mismatch: None,
         sources: Sources {
             expressions: work.expressions,
@@ -1237,21 +1237,20 @@ impl State {
             if negative == Some(Negative::UnknownUniverseParameter) {
                 return Ok(Admission::TypeMismatch);
             }
-            // A lambda expecting Sort u cannot take Sort u itself, whose
-            // inferred type is Sort (u+1). Inspect only the original family root.
-            if family.renovation.is_some() && negative == Some(Negative::TypeMismatch) {
-                let (_, levels, expressions) = decoder.syntax();
-                let kind =
-                    |id, b: &mut Budget| expressions.get(id, b)?.kind(expressions, levels, b);
-                if let ExprKind::App(function, argument) =
-                    kind(family.ty, budget).map_err(resource)?
-                    && let ExprKind::Lambda(_, domain, _, _) =
-                        kind(function, budget).map_err(resource)?
-                    && domain == argument
-                    && matches!(kind(domain, budget).map_err(resource)?, ExprKind::Sort(_))
-                {
-                    return Ok(Admission::RenovationMismatch);
-                }
+            // Only the original family was checked here. A failed search
+            // is never a witness, but a graph contradiction is conclusive.
+            if family.renovation.is_some()
+                && matches!(
+                    negative,
+                    Some(
+                        Negative::RenovationConcreteMismatch
+                            | Negative::RenovationSortMismatch
+                            | Negative::RenovationRigidTypeMismatch
+                            | Negative::RenovationRigidNonSort
+                    )
+                )
+            {
+                return Ok(Admission::RenovationMismatch);
             }
             if negative.is_some() || raw == RawConstructor::FieldMismatch {
                 return Admission::profile_dependent_mismatch(decoder);
@@ -1325,12 +1324,6 @@ impl State {
                 budget,
             )
             .map_err(resource)?;
-        {
-            let (names, levels, exprs) = decoder.syntax();
-            self.environment
-                .mark_stage_raw_universe(&mut self.raw_walk, names, exprs, levels, budget)
-                .map_err(resource)?;
-        }
         let token = self
             .environment
             .prepare_nullary_commit(

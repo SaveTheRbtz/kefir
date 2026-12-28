@@ -194,7 +194,7 @@ def check_run(run, build, reference, published, corpus):
                 or receipt.get("oracle_sha256") != corpus or run["cases"] != 514
                 or len(run["results"]) != len(published) or observed != published
                 or run["outcomes"] != {"accept": 273, "reject": 225, "input_error": 16}
-                or run["resource_profile"] != arena.STANDARD_PROFILES[21]):
+                or run["resource_profile"] not in arena.LOCAL_PROFILES_514):
             raise ValueError("expected all 514 published Arena results")
     elif run["arena"] != PIN or run["cases"] != 278 or run["outcomes"] != {"accept": 162, "reject": 116}:
         raise ValueError("expected the historical 278-export suite")

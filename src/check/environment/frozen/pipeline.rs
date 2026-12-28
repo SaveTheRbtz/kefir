@@ -3,7 +3,6 @@
 //! Each publication supersedes an unread view, including all unseen indices.
 use super::*;
 use rayon_core::Scope;
-use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 struct View {
@@ -22,20 +21,12 @@ struct Lane {
     slot: Arc<Mutex<Slot>>,
 }
 
-// Borrow the ordered lane only between batches. A missing owner means
-// another task is already advancing the prefix. No task waits for it.
-struct Ordered {
-    offered: AtomicBool,
-    owner: Mutex<Option<Box<Recovery>>>,
-}
-
 // Publication and the transition to idle use the same short critical section.
 // No lock spans a judgment. If a task unwinds or stops, the missing owner
 // makes finish fail closed. Rayon propagates a panic after draining the scope.
 fn run(
     slot: Arc<Mutex<Slot>>,
     mut worker: Box<Worker>,
-    recovery: Arc<Ordered>,
     #[cfg(test)] pause: Option<std::sync::mpsc::Receiver<()>>,
 ) -> Option<()> {
     #[cfg(feature = "cache-stats")]
@@ -54,32 +45,19 @@ fn run(
         };
         drop(state);
         let indices = view.assigned.as_slice().get(worker.next..)?;
-        let offered = view.jobs.worker(
+        view.jobs.worker(
             indices.iter().map(|&i| i as usize),
             &view.env,
             &view.source,
             &mut worker,
-            false,
         )?;
         worker.next = view.assigned.len();
-        // Just a wakeup hint. The final walk never consults it.
-        if offered {
-            recovery.offered.store(true, Ordering::Relaxed);
-        } else if !recovery.offered.load(Ordering::Relaxed) {
-            continue;
-        }
-        let owner = recovery.owner.lock().ok()?.take();
-        if let Some(mut owner) = owner {
-            owner.advance(&view.jobs, &view.env, &view.source)?;
-            *recovery.owner.lock().ok()? = Some(owner);
-        }
     }
 }
 
 #[derive(Default)]
 pub(in crate::check::environment) struct Pipeline {
     lanes: Vec<Lane>,
-    recovery: Option<Arc<Ordered>>,
     allowance: Option<(Budget, u64)>,
     space: u64,
     published: usize,
@@ -101,33 +79,22 @@ impl Pipeline {
             + size_of::<Worker>()
             + 16
             + 2 * size_of::<View>();
-        let extra = size_of::<View>() + size_of::<Recovery>() + size_of::<Ordered>() + 16;
-        self.space = n.checked_mul(bytes)?.checked_add(extra)? as u64;
+        self.space = n.checked_mul(bytes)?.checked_add(size_of::<View>())? as u64;
         b.reserve(self.space).ok()?;
         if self.lanes.try_reserve_exact(n).is_err() {
             b.release(self.space).ok()?;
             return None;
         }
         let (allowance, prior) = b.fork()?;
-        // Recovery is an additional logical owner, not an extra thread.
-        // Give every lane a disjoint share even when running synchronously.
         let new_worker = || {
             Some(Worker {
-                b: allowance.worker_budget(n as u64 + 1)?,
+                b: allowance.worker_budget(n as u64)?,
                 next: 0,
                 failure: None,
                 lane: Default::default(),
                 retention: Default::default(),
-                no_rule: Vec::new(),
             })
         };
-        self.recovery = Some(Arc::new(Ordered {
-            offered: AtomicBool::new(false),
-            owner: Mutex::new(Some(Box::new(Recovery {
-                worker: new_worker()?,
-                blocked: false,
-            }))),
-        }));
         for _ in 0..n {
             let worker = new_worker()?;
             self.lanes.push(Lane {
@@ -218,7 +185,6 @@ impl Pipeline {
         let jobs = Pending {
             jobs: jobs.jobs.freeze(b)?,
             authorities: jobs.authorities.freeze(b)?,
-            universes: jobs.universes.freeze(b)?,
             ..Default::default()
         };
         let env = env.freeze(b)?;
@@ -242,14 +208,12 @@ impl Pipeline {
         };
         if let Some(worker) = idle {
             let slot = Arc::clone(&lane.slot);
-            let recovery = Arc::clone(self.recovery.as_ref()?);
             #[cfg(test)]
             let pause = crate::run::PAUSE_FIRST.take();
             let task = move || {
                 run(
                     slot,
                     worker,
-                    recovery,
                     #[cfg(test)]
                     pause,
                 )
@@ -273,10 +237,8 @@ impl Pipeline {
         jobs: Pending,
         env: &Environment,
         decoder: &mut Decoder,
-        threads: usize,
         b: &mut Budget,
     ) -> Option<Option<Problem>> {
-        let partitions = self.lanes.len();
         let mut failure = None;
         if let Some((mut child, prior)) = self.allowance.take() {
             let mut account = |w: &mut Worker| {
@@ -302,27 +264,9 @@ impl Pipeline {
                 b.release(bytes).ok()?;
             }
             drop(self.lanes);
-            // Always finish the same sequence against the same reservation.
-            // Task timing can only change which prefixes ran before joining.
-            let mut recovery = Arc::try_unwrap(self.recovery.take()?)
-                .ok()?
-                .owner
-                .into_inner()
-                .ok()??;
-            recovery.advance(&jobs, env, decoder)?;
-            account(&mut recovery.worker)?;
-            drop(recovery);
             b.release(self.space).ok()?;
             b.join((child, prior))?;
         }
-        // A thread limit changes placement only. Inline verification must
-        // traverse the same partitions and reserve the same private budgets.
-        let pending = jobs.verified < self.published;
-        let resolve = || jobs.resolve(self.published, failure, env, decoder, partitions, b);
-        if pending && threads > 1 {
-            crate::run::parallelism::scope(threads, |_| resolve())
-        } else {
-            resolve()
-        }
+        jobs.resolve(self.published, failure, env, decoder, b)
     }
 }

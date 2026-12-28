@@ -1,6 +1,6 @@
 //! Private syntax components; ownership and validation boundaries remain in their owners.
 pub(crate) mod column;
-pub(crate) mod compact;
+
 pub(crate) mod expressions;
 pub(crate) mod hash;
 pub(crate) mod levels;

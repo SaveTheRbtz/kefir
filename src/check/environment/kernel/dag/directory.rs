@@ -92,7 +92,7 @@ impl Page {
 
     /// The caller has reserved the arena row and made no index changes
     /// since the vacant probe. Return whether this insertion grew the page.
-    /// At six entries per group this has the same 3/4 load as NodeIndex.
+    /// Six entries per group give a 3/4 load factor.
     #[inline(always)]
     pub(super) fn insert(
         &mut self,

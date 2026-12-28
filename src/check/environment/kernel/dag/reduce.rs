@@ -23,9 +23,21 @@ impl Args {
 
 impl<'w> Dag<'_, '_, 'w, '_> {
     #[inline]
+    fn reduced(&mut self) -> R<()> {
+        self.k.b.observe(crate::resource::Event::Reductions, 1);
+        if self.k.checked_context.is_some() {
+            self.k.formation_path = self.k.formation_path.after_reduction()?;
+        }
+        Ok(())
+    }
+
+    #[inline]
     pub(super) fn whnf(&mut self, t: Id) -> R<Id> {
+        use crate::resource::Event;
+        self.k.b.observe(Event::NormalizationCacheProbes, 1);
         let v = self.info(t).normal();
         if v != NONE {
+            self.k.b.observe(Event::NormalizationCacheHits, 1);
             return Ok(v);
         }
         self.k.enter()?;
@@ -72,6 +84,7 @@ impl<'w> Dag<'_, '_, 'w, '_> {
         }
         // Only a direct request replaces the program with its WHNF.
         self.info_mut(t).whnf = result;
+        self.k.b.observe(Event::NormalizationCacheInsertions, 1);
         Ok(result)
     }
     // The first walk already linked reduced heads to their unfoldings.
@@ -117,9 +130,16 @@ impl<'w> Dag<'_, '_, 'w, '_> {
             return Ok(None);
         };
         self.k.step()?;
-        // A definition has been independently formed. Expose its
-        // literal beta prefix directly, preserving ordered operands.
-        let result = if args.len != 0
+        // Certified binary arithmetic is an alternative to unfolding a
+        // definition. Keep its raw call visible until delta chooses this
+        // side: the other head may expose the same call, in which case
+        // congruence needs no recursive evaluation of the operands.
+        let result = if li == 0
+            && args.len == 2
+            && let Some(x) = self.nat_binary(ci, args)?
+        {
+            x
+        } else if args.len != 0
             && let Some((_, inner)) = self
                 .k
                 .exprs
@@ -145,6 +165,7 @@ impl<'w> Dag<'_, '_, 'w, '_> {
         if result == t {
             return no();
         }
+        self.reduced()?;
         if self.info(t).reduction == t {
             self.info_mut(t).reduction = TYPED_BIT | result;
         }
@@ -334,7 +355,7 @@ impl<'w> Dag<'_, '_, 'w, '_> {
                 let (h, args) = self.parts(cur);
                 let next = match self.node(h) {
                     Node::Ascribed(_, x) => self.apps_from(x, args)?,
-                    Node::Let(_, s) => {
+                    Node::Let(_, s, _) => {
                         let b = self.eval(s.body, s.env, s.li)?;
                         self.apps_from(b, args)?
                     }
@@ -363,6 +384,7 @@ impl<'w> Dag<'_, '_, 'w, '_> {
                 if next == cur {
                     return no();
                 }
+                self.reduced()?;
                 let v = self.info(next).core(next);
                 if v != NONE {
                     return Ok(v);
@@ -409,7 +431,7 @@ impl<'w> Dag<'_, '_, 'w, '_> {
 
     fn list_value(
         &mut self,
-        list: super::super::eval::ListLiteral,
+        list: super::super::constants::ListLiteral,
         values: impl DoubleEndedIterator<Item = u32>,
     ) -> R<Id> {
         let ty = self.mk(Node::Const(list.element, 0))?;
@@ -457,7 +479,7 @@ impl<'w> Dag<'_, '_, 'w, '_> {
     // A recursor branch receives the constructor fields followed by
     // the induction hypothesis. Construct the recursive call only when
     // the branch needs it, including an unsaturated branch that forwards
-    // the suffix. Major reduction and predecessor fuel are unchanged.
+    // the suffix. Major reduction obeys the enclosing work limits.
     fn recursive_branch(
         &mut self,
         m: Id,
@@ -507,49 +529,23 @@ impl<'w> Dag<'_, '_, 'w, '_> {
         self.apps_from(result, extra)
     }
 
-    // A large literal can be fuel that the branch never uses. Count
-    // actual large steps across the whole attempt. When the next call
-    // consumes the last predecessor, give that descent one argument
-    // probe's worth of work. An unrelated major can start a new probe
-    // but never restores the step count. This only decides when to
-    // defer to ordinary checking, never which rule applies.
+    // A successor consumes the same charged recursor step whether its
+    // major is a constructor or a literal. Only demand for the recursive
+    // argument can cause another step. The enclosing probe and declaration
+    // deadlines bound that work, including work between successive calls.
     pub(super) fn predecessor(&mut self, major: Id) -> R<Id> {
-        // All word-sized numerals have a Small node. Larger originals
-        // and arithmetic results follow the same descent limits.
-        let word = match self.node(major) {
-            Node::Small(0, 0) => return no(),
-            Node::Small(lo, hi) => Some(u64::from(lo) | (u64::from(hi) << 32)),
-            Node::Lit(_) | Node::Wide(_) => None,
-            _ => return no(),
-        };
-        if word.is_none_or(|x| x >= u64::BITS as u64) {
-            if self.large_successors == 0 {
-                return no();
+        match self.node(major) {
+            Node::Small(0, 0) => no(),
+            Node::Small(lo, hi) => self.small((u64::from(lo) | (u64::from(hi) << 32)) - 1),
+            Node::Lit(_) | Node::Wide(_) => {
+                let one = self.small(1)?;
+                self.arithmetic(Operation::Sub, major, one)
             }
-            if major != self.previous_pred {
-                self.successor_deadline = self.k.steps.saturating_add(ARGS_BUDGET);
-            } else if self.k.steps >= self.successor_deadline {
-                return no();
-            }
-            self.large_successors -= 1;
+            _ => no(),
         }
-        let pred = if let Some(x) = word {
-            self.small(x - 1)?
-        } else {
-            let one = self.small(1)?;
-            self.arithmetic(Operation::Sub, major, one)?
-        };
-        self.previous_pred = pred;
-        Ok(pred)
     }
 
     fn eliminate(&mut self, h: Id, ci: u32, li: u32, args: Args) -> R<Option<Id>> {
-        if li == 0
-            && args.len == 2
-            && let Some(x) = self.nat_binary(ci, args)?
-        {
-            return Ok(Some(x));
-        }
         match self.k.const_view(ci)?.body {
             Body::Rec(rec) => {
                 let at = rec
@@ -733,12 +729,8 @@ impl Dag<'_, '_, '_, '_> {
         if (major == original && (rec.k || rec.eta)) || self.major_constructor(major, rec.family)? {
             return Ok(major);
         }
-        // Under 3.2 a restored helper needs its own eta permission.
-        if renovation && !rec.k && !rec.eta {
-            return Ok(major);
-        }
-        // Restored recursor helpers can target an earlier family. As in the
-        // ordinary evaluator, the exposed family decides eta after reduction.
+        // A restored helper can target an earlier family. Only that
+        // exposed family can authorize eta after reduction.
         if !rec.k
             && !rec.eta
             && let Some(&ci) = cache_get!(ConstByCanon, self.k.const_by_canon, &rec.family)
@@ -750,7 +742,16 @@ impl Dag<'_, '_, '_, '_> {
         {
             return Ok(major);
         }
-        Ok(self.typed_major(major, rec)?.unwrap_or(major))
+        let Some(ctor) = self.typed_major(major, rec)? else {
+            return Ok(major);
+        };
+        // A 3.2 restored helper has no eta rule of its own. Only data
+        // majors reach here. Prove the argument replacement by the target
+        // family's eta, then let the caller apply the helper's checked iota.
+        if renovation && !rec.k && !rec.eta && !self.equal(major, ctor, Compared::Terms)? {
+            return Ok(major);
+        }
+        Ok(ctor)
     }
 
     #[inline]
@@ -763,69 +764,25 @@ impl Dag<'_, '_, '_, '_> {
     }
 
     fn typed_major(&mut self, major: Id, rec: Rec) -> R<Option<Id>> {
-        let (h, _) = self.parts(major);
+        let (h, args) = self.parts(major);
         if !rec.k {
             match self.node(h) {
-                Node::Var(..) | Node::Const(..) => {}
-                // A typed substitution can expose a projected major, possibly
-                // applied, before its type is memoized. known derives the
-                // whole application under the usual depth and work limits.
-                // The result family must independently permit eta below.
-                Node::Proj(..)
-                    if rec.eta
-                        && matches!(
-                            self.k.levels.profile(),
-                            crate::check::rules::RuleProfile::LeanExport320
-                        ) => {}
+                // A restored helper may receive a projection of another
+                // restored record. The target family must justify eta.
+                Node::Var(..) | Node::Const(..) | Node::Proj(..) => {}
+                // Substitution may expose an applied closure or a let.
+                // Derive its type without forcing the major. The result
+                // family must independently permit eta below.
+                Node::Ascribed(..) | Node::Let(..) if rec.eta => {}
+                Node::Lam(..) if rec.eta && args.len != 0 => {}
                 _ => return Ok(None),
             }
         }
         self.k.enter()?;
         let result = (|| {
-            let mt = self.known(major)?;
-            let ty = self.whnf(mt)?;
-            let (head, args) = self.parts(ty);
-            let Node::Const(ci, li) = self.node(head) else {
+            let Some((ty, ci, prefix, fields)) = self.major_prefix(major, rec)? else {
                 return Ok(None);
             };
-            let view = self.k.const_view(ci)?;
-            if view.canon != rec.family {
-                return Ok(None);
-            }
-            let Some(ind) = view.ind() else {
-                return Ok(None);
-            };
-            if ind.nparams.checked_add(ind.nidx) != Some(args.len) || rec.cparams != ind.nparams {
-                return Ok(None);
-            }
-            let rule = if rec.k {
-                let [rule] = rec.rules.rule_slice(self.k.env)? else {
-                    return Ok(None);
-                };
-                if rule.num_fields != 0 {
-                    return Ok(None);
-                }
-                *rule
-            } else {
-                if !ind.permissions.has_eta() || !ind.permissions.has_projections() || ind.nidx != 0
-                {
-                    return Ok(None);
-                }
-                let [rule] = ind.ctors.rule_slice(self.k.env)? else {
-                    return Ok(None);
-                };
-                *rule
-            };
-
-            // Rebind the actual family universes to the constructor. Only
-            // the family parameters, never its indices, are constructor inputs.
-            let cci = self.k.const_info(rule.constructor)?;
-            if !matches!(self.k.const_view(cci)?.ctor(), Some((parent,_)) if parent == rec.family) {
-                return Ok(None);
-            }
-            let cli = self.k.rebind_instance(cci, li)?;
-            let ctor = self.mk(Node::Const(cci, cli))?;
-            let prefix = self.apps_from(ctor, args.take(ind.nparams))?;
             let telescope = self.known(prefix)?;
             if rec.k {
                 // A field-free constructor may land at different indices.
@@ -836,15 +793,80 @@ impl Dag<'_, '_, '_, '_> {
             }
 
             let sort = self.known(ty)?;
-            let level = self.sort_of(sort)?;
+            // A stuck eliminator in a 3.1 family sort can block eta.
+            // This optional probe does not refute the application. Reduce
+            // the original major and let demanded premises decide it.
+            let w = if matches!(self.node(sort), Node::Sort(_)) {
+                sort
+            } else {
+                self.whnf(sort)?
+            };
+            let Node::Sort(level) = self.node(w) else {
+                return if self.k.levels.profile() == crate::check::rules::RuleProfile::LeanExport310
+                    && self.rigid(w)?
+                {
+                    Ok(None)
+                } else {
+                    no()
+                };
+            };
             let prop = self.k.is_zero(level)?;
-            if rule.num_fields == 0 {
+            if fields == 0 {
                 return Ok(Some(prefix));
             }
-            self.eta_major(major, ci, prefix, telescope, rule.num_fields, prop)
+            self.eta_major(major, ci, prefix, telescope, fields, prop)
         })();
         self.k.leave();
         result
+    }
+
+    // Both K reduction and a proof of stuckness need the same constructor
+    // at the exact universe and parameter instance of the major's type.
+    pub(super) fn major_prefix(&mut self, major: Id, rec: Rec) -> R<Option<(Id, u32, Id, u32)>> {
+        let mt = self.known(major)?;
+        let ty = self.whnf(mt)?;
+        let (head, args) = self.parts(ty);
+        let Node::Const(ci, li) = self.node(head) else {
+            return Ok(None);
+        };
+        let view = self.k.const_view(ci)?;
+        if view.canon != rec.family {
+            return Ok(None);
+        }
+        let Some(ind) = view.ind() else {
+            return Ok(None);
+        };
+        if ind.nparams.checked_add(ind.nidx) != Some(args.len) || rec.cparams != ind.nparams {
+            return Ok(None);
+        }
+        let rule = if rec.k {
+            let [rule] = rec.rules.rule_slice(self.k.env)? else {
+                return Ok(None);
+            };
+            if rule.num_fields != 0 {
+                return Ok(None);
+            }
+            *rule
+        } else {
+            if !ind.permissions.has_eta() || !ind.permissions.has_projections() || ind.nidx != 0 {
+                return Ok(None);
+            }
+            let [rule] = ind.ctors.rule_slice(self.k.env)? else {
+                return Ok(None);
+            };
+            *rule
+        };
+
+        // Rebind the actual family universes to the constructor. Only
+        // the family parameters, never its indices, are constructor inputs.
+        let cci = self.k.const_info(rule.constructor)?;
+        if !matches!(self.k.const_view(cci)?.ctor(), Some((parent,_)) if parent == rec.family) {
+            return Ok(None);
+        }
+        let cli = self.k.rebind_instance(cci, li)?;
+        let ctor = self.mk(Node::Const(cci, cli))?;
+        let prefix = self.apps_from(ctor, args.take(ind.nparams))?;
+        Ok(Some((ty, ci, prefix, rule.num_fields)))
     }
 
     fn eta_major(
@@ -996,7 +1018,29 @@ impl Dag<'_, '_, '_, '_> {
         if matches!(self.node(self.parts(b).0), Node::Var(..)) {
             return Ok(None);
         }
-        let Some(x) = self.natural_operand(self.arg(args, 0))? else {
+        let a = self.arg(args, 0);
+        // One successor can be exposed without demanding its predecessor.
+        // The next consumer may never use it. In a chain of increments
+        // natural_operand walks the predecessors on its own iterative loop.
+        if op == Some(Operation::Add)
+            && !matches!(self.node(a), Node::Small(..) | Node::Wide(_) | Node::Lit(_))
+        {
+            let Some(y) = self.natural_operand(b)? else {
+                return Ok(None);
+            };
+            match self.node(y) {
+                Node::Small(0, 0) => return Ok(Some(a)),
+                Node::Small(1, 0) => {
+                    let Some((_, _, s)) = self.k.nat_ctors()? else {
+                        return no();
+                    };
+                    let f = self.mk(Node::Const(s, 0))?;
+                    return self.apps(f, &[a]).map(Some);
+                }
+                _ => {}
+            }
+        }
+        let Some(x) = self.natural_operand(a)? else {
             return Ok(None);
         };
         let Some(y) = self.natural_operand(b)? else {
@@ -1026,7 +1070,7 @@ fn list_literals_keep_source_order_and_obey_the_step_limit() {
     with_empty(|d| {
         // Exercise construction in isolation. These stand-in heads have no
         // declarations, so the test never unfolds them or grants authority.
-        let list = || super::super::eval::ListLiteral {
+        let list = || super::super::constants::ListLiteral {
             element: 11,
             convert: 12,
             nil: (13, 0),
@@ -1042,13 +1086,13 @@ fn list_literals_keep_source_order_and_obey_the_step_limit() {
         assert_eq!(d.list_value(list(), std::iter::empty()).unwrap(), wrapped);
 
         let text = "\0é🦀";
-        let saved = d.k.bounds;
+        let saved = d.k.limit;
         d.k.limit_total(d.k.steps + 9);
         assert!(matches!(
             d.list_value(list(), text.chars().map(u32::from)),
             Err(KErr::Abort)
         ));
-        d.k.restore_bounds(saved);
+        d.k.restore_limit(saved);
         let result = d.list_value(list(), text.chars().map(u32::from)).unwrap();
         let (head, args) = d.parts(result);
         assert_eq!((head, args.len), (of_list, 1));
@@ -1064,7 +1108,7 @@ fn list_literals_keep_source_order_and_obey_the_step_limit() {
         assert_eq!(tail, empty);
         // ByteArray.mk takes Array.mk UInt8 xs, even for an empty xs.
         let array = d.mk(Node::Const(16, 0)).unwrap();
-        let bytes = || super::super::eval::ListLiteral {
+        let bytes = || super::super::constants::ListLiteral {
             array: Some((16, 0)),
             ..list()
         };
@@ -1089,37 +1133,6 @@ fn list_literals_keep_source_order_and_obey_the_step_limit() {
     });
 }
 
-#[cfg(test)]
-#[test]
-fn large_successors_bound_each_descent_and_the_whole_attempt() {
-    with_empty(|d| {
-        let major = d.small(100).unwrap();
-        let start = d.k.steps;
-        let old = d.k.limit;
-        let p = d.predecessor(major).unwrap();
-        d.k.steps_by(start + ARGS_BUDGET - 1 - d.k.steps).unwrap();
-        let q = d.predecessor(p).unwrap();
-        d.k.step().unwrap();
-        assert!(matches!(d.predecessor(q), Err(KErr::Unsupported)));
-        assert_eq!(d.k.limit, old);
-
-        // Starting afresh after the deadline does not replenish the
-        // shared step allowance. A small literal never spends it.
-        for _ in 2..u64::BITS {
-            assert_eq!(d.predecessor(major).unwrap(), p);
-        }
-        assert!(matches!(d.predecessor(major), Err(KErr::Unsupported)));
-        let small = d.small(63).unwrap();
-        d.predecessor(small).unwrap();
-    });
-    with_empty(|d| {
-        d.k.limit_total(d.k.steps + ARGS_BUDGET);
-        let mut reader = Dag::new(d.k);
-        let major = reader.small(64).unwrap();
-        assert!(matches!(reader.predecessor(major), Err(KErr::Unsupported)));
-    });
-}
-
 #[cfg(all(test, not(target_family = "wasm")))]
 fn graph_checks_theorem(input: &str) -> bool {
     crate::check::environment::validation::stream::with_theorem_fixture(
@@ -1129,7 +1142,7 @@ fn graph_checks_theorem(input: &str) -> bool {
             let universes = source.original_scope();
             let mut levels = Levels::worker();
             levels
-                .advance_original(scope.level_end, source, Some(&universes))
+                .advance_original(scope.level_end, source, universes)
                 .unwrap();
             assert!(levels.profile() == source.profile());
             levels.start_graph().unwrap();
@@ -1139,11 +1152,76 @@ fn graph_checks_theorem(input: &str) -> bool {
             let checked = crate::check::environment::frozen::ScopedRequest::for_test(
                 req, k.names, k.levels, k.exprs, k.b,
             );
-            let result = super::run(&mut k, checked, &mut false, None).unwrap();
+            let result = match super::run(&mut k, checked, &mut false, None) {
+                Ok(completed) => completed,
+                Err(KErr::Rejected(_)) => false,
+                Err(error) => panic!("unexpected interruption {error:?}"),
+            };
             assert_eq!(k.depth, 0);
             result
         },
     )
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+fn nat_fixture_prefix() -> String {
+    // The fixture's Chain group is precisely Nat, including the checked
+    // recursive equation. Rename it to admit literal majors as well.
+    let fixture = include_str!("../../../../../tests/recursor_fields.ndjson");
+    let (prefix, _) = fixture.split_once(r#"{"in":43,"#).unwrap();
+    prefix
+        .replace(r#""Chain""#, r#""Nat""#)
+        .replace(r#""end""#, r#""zero""#)
+        .replace(r#""add""#, r#""succ""#)
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+#[test]
+fn binary_call_meets_its_alias_before_arithmetic_or_descent() {
+    // Both definitions are checked. This local addition has no certificate:
+    // a demand must still use the ordinary recursive equation.
+    let input = nat_fixture_prefix()
+        + r#"{"in":43,"str":{"pre":0,"str":"plus"}}
+{"in":44,"str":{"pre":0,"str":"alias"}}
+{"in":45,"str":{"pre":0,"str":"test"}}
+{"ie":135,"forallE":{"binderInfo":"default","name":0,"type":104,"body":105}}
+{"ie":136,"lam":{"binderInfo":"default","name":0,"type":104,"body":104}}
+{"ie":137,"app":{"fn":106,"arg":8}}
+{"ie":138,"lam":{"binderInfo":"default","name":0,"type":104,"body":137}}
+{"ie":139,"lam":{"binderInfo":"default","name":0,"type":104,"body":138}}
+{"ie":140,"app":{"fn":132,"arg":136}}
+{"ie":141,"app":{"fn":140,"arg":4}}
+{"ie":142,"app":{"fn":141,"arg":139}}
+{"ie":143,"app":{"fn":142,"arg":8}}
+{"ie":144,"lam":{"binderInfo":"default","name":0,"type":104,"body":143}}
+{"ie":145,"lam":{"binderInfo":"default","name":0,"type":104,"body":144}}
+{"def":{"all":[43],"hints":{"regular":1},"levelParams":[],"name":43,"safety":"safe","type":135,"value":145}}
+{"ie":146,"const":{"name":43,"us":[]}}
+{"def":{"all":[44],"hints":"abbrev","levelParams":[],"name":44,"safety":"safe","type":135,"value":146}}
+{"ie":147,"const":{"name":44,"us":[]}}
+{"ie":148,"app":{"fn":26,"arg":9}}
+{"thm":{"all":[45],"levelParams":[],"name":45,"type":148,"value":133}}
+"#;
+    with_projection_fixture(&input, [146, 147, 104, 5], |d, [plus, alias, nat, flag]| {
+        let Node::Const(ci, 0) = d.node(plus) else {
+            panic!()
+        };
+        let [zero, one, huge] = [0, 1, 1_000_000].map(|n| d.small(n).unwrap());
+        let costly = d.apps(plus, &[one, huge]).unwrap();
+        let direct = d.apps(plus, &[costly, one]).unwrap();
+        let indirect = d.apps(alias, &[costly, one]).unwrap();
+        d.check(direct, nat).unwrap();
+        d.check(indirect, nat).unwrap();
+        assert!(d.equal(direct, indirect, Compared::NonProof).unwrap());
+        assert_eq!(d.info(costly).normal(), NONE);
+        assert_eq!(d.k.const_view(ci).unwrap().natop, 0); // still unqueried
+
+        let cheap = d.apps(plus, &[one, zero]).unwrap();
+        assert_eq!(d.whnf(cheap).unwrap(), one);
+        assert!(d.k.natop(ci).unwrap().is_none());
+        let bad = d.apps(plus, &[flag, zero]).unwrap();
+        assert!(d.check(bad, nat).is_err());
+    });
 }
 
 #[cfg(all(test, not(target_family = "wasm")))]
@@ -1152,14 +1230,7 @@ fn nat_rec_preserves_function_valued_ih_and_extra_argument() {
     use crate::{Outcome, Run};
     use std::io::Cursor;
 
-    // The fixture's Chain group is precisely Nat, including the checked
-    // recursive equation. Rename it to admit literal majors as well.
-    let fixture = include_str!("../../../../../tests/recursor_fields.ndjson");
-    let (prefix, _) = fixture.split_once(r#"{"in":43,"#).unwrap();
-    let prefix = prefix
-        .replace(r#""Chain""#, r#""Nat""#)
-        .replace(r#""end""#, r#""zero""#)
-        .replace(r#""add""#, r#""succ""#);
+    let prefix = nat_fixture_prefix();
     // Nat.rec (fun _ => Switch -> Switch) (fun x => x)
     //   (fun _ ih x => flipSwitch (ih x)) major flag
     // 132 is Nat.rec.{1}, 104 Nat, 29 Switch -> Switch and 26 switchProperty.
@@ -1186,23 +1257,52 @@ fn nat_rec_preserves_function_valued_ih_and_extra_argument() {
     // Test the graph directly so an ordinary replay cannot hide a miss.
     // The other branch really recurses. 9 is low and 5 is high, and proofs
     // 133 and 134 establish the property at low and high respectively.
-    // This minor does use its induction hypothesis. Check the last
-    // allowed step and the very next one without ordinary replay.
-    for (major, completed) in [
-        (2 * u64::BITS - 1, true),
-        (2 * u64::BITS, false),
-        (1_000_000, false),
-    ] {
+    // Demanded recursion can cross a machine word's worth of large
+    // successors. The same computation must stop under a small work limit.
+    for major in [127, 128] {
         let rows = SUFFIX
             .replace("MAJOR", &major.to_string())
             .replace("FLAG", "5")
             .replace("PROOF", if major % 2 == 1 { "133" } else { "134" });
-        assert_eq!(
-            graph_checks_theorem(&format!("{prefix}{rows}")),
-            completed,
-            "{major}"
-        );
+        let input = format!("{prefix}{rows}");
+        assert!(graph_checks_theorem(&input), "{major}");
+        with_projection_fixture(&input, [148], |d, [call]| {
+            d.infer(call).unwrap();
+            let saved = d.k.limit;
+            d.k.limit_total(d.k.steps + 128);
+            assert!(matches!(d.whnf(call), Err(KErr::Abort)));
+            d.k.restore_limit(saved);
+            assert_eq!(d.info(call).normal(), NONE);
+        });
     }
+    // Both recursive applications stay stuck on n. Their differing
+    // final argument needs more work than either speculative allowance.
+    let rows = SUFFIX
+        .replace("MAJOR", "0")
+        .replace("FLAG", "5")
+        .replace("PROOF", "134");
+    let input = format!("{prefix}{rows}").replace("3.1.0","3.2.0").replace(
+        r#""isReflexive":false"#,
+        r#""isImpredicative":false,"isK":false,"hasProjections":false,"hasEta":false,"hasLargeElim":true"#,
+    );
+    with_projection_fixture(
+        &input,
+        [3, 5, 9, 26, 104, 145],
+        |d, [switch, hi, lo, p, nat, rec]| {
+            let n = d.fresh(nat).unwrap();
+            let mut slow = hi;
+            for _ in 0..=8 * ARGS_BUDGET {
+                slow = d.mk(Node::Ascribed(switch, slow)).unwrap();
+            }
+            let [left, right, wrong] = [hi, slow, lo].map(|flag| {
+                let r = d.apps(rec, &[n, flag]).unwrap();
+                d.apps(p, &[r]).unwrap()
+            });
+            d.require_type_equal(left, right).unwrap();
+            assert!(d.require_type_equal(left, wrong).is_err());
+            assert_eq!(d.info(slow).ty(), NONE);
+        },
+    );
     let ignores_ih = SUFFIX.replace(r#""body":140"#, r#""body":137"#);
     // Hide the IH binder behind a let. The visible lambda prefix ends
     // after the predecessor, so both the recursive argument and flag
@@ -1274,10 +1374,10 @@ fn aliases_share_a_completed_whnf_without_overwriting_code() {
         }
         let code = TYPED_BIT | 21;
         d.info_mut(aliases[20]).whnf = code;
-        let saved = d.k.bounds;
+        let saved = d.k.limit;
         d.k.limit_total(d.k.steps + 10);
         assert!(matches!(d.whnf(aliases[0]), Err(KErr::Abort)));
-        d.k.restore_bounds(saved);
+        d.k.restore_limit(saved);
         for &x in &aliases {
             assert_eq!(d.info(x).normal(), NONE);
         }
@@ -1285,7 +1385,7 @@ fn aliases_share_a_completed_whnf_without_overwriting_code() {
         // 128 steps including backfill. The resumed walk fits in 119.
         d.k.limit_total(d.k.steps + 119);
         assert_eq!(d.whnf(aliases[0]).unwrap(), ty);
-        d.k.restore_bounds(saved);
+        d.k.restore_limit(saved);
         assert_eq!(d.info(aliases[20]).whnf, code);
         let start = d.k.steps;
         for &x in &aliases {
@@ -1306,10 +1406,10 @@ fn intermediate_cores_are_published_only_after_success() {
         let outer = d.mk(Node::Ascribed(ty, inner)).unwrap();
         let code = TYPED_BIT | 31;
         d.info_mut(value).whnf = code;
-        let saved = d.k.bounds;
+        let saved = d.k.limit;
         d.k.limit_total(d.k.steps + 1);
         assert!(matches!(d.core(outer), Err(KErr::Abort)));
-        d.k.restore_bounds(saved);
+        d.k.restore_limit(saved);
         for x in [outer, inner, value] {
             assert_eq!(d.info(x).core(x), NONE);
         }
@@ -1341,6 +1441,32 @@ fn intermediate_cores_are_published_only_after_success() {
         assert_eq!(d.core(wrapper).unwrap(), old);
         assert_eq!(d.cached_delta(old), value);
     })
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+#[test]
+fn stuck_quotient_lifts_finish_after_an_interrupted_argument() {
+    let input = include_str!("../../../../../tests/quotient_major.ndjson");
+    with_projection_fixture(
+        input,
+        [3, 87, 109, 121, 122],
+        |d, [prop, p, b, stuck, computes]| {
+            // The quotient lives in Prop. Distinct opaque proof majors are
+            // interchangeable here, but mk x would let the lift compute.
+            let (head, args) = d.parts(stuck);
+            let mut args = d.slice(args).to_vec();
+            let mut slow = p;
+            for _ in 0..=8 * ARGS_BUDGET {
+                slow = d.mk(Node::Ascribed(prop, slow)).unwrap();
+            }
+            args[0] = slow;
+            args[5] = b;
+            let other = d.apps(head, &args).unwrap();
+            d.require_type_equal(stuck, other).unwrap();
+            assert!(d.require_type_equal(stuck, computes).is_err());
+            assert_eq!(d.info(slow).ty(), NONE);
+        },
+    );
 }
 
 #[cfg(all(test, not(target_family = "wasm")))]
@@ -1467,15 +1593,22 @@ fn eta_reduction_of_a_proof_uses_the_checked_minor() {
 {"ie":23,"app":{"fn":21,"arg":22}}
 {"ie":24,"lam":{"binderInfo":"default","body":RESULT,"name":0,"type":1}}
 {"ie":25,"app":{"fn":23,"arg":24}}
-{"ie":26,"app":{"fn":25,"arg":6}}
-{"ie":27,"forallE":{"binderInfo":"default","body":26,"name":0,"type":1}}
-{"ie":28,"forallE":{"binderInfo":"default","body":27,"name":0,"type":2}}
-{"ie":29,"lam":{"binderInfo":"default","body":5,"name":0,"type":1}}
-{"ie":30,"lam":{"binderInfo":"default","body":29,"name":0,"type":2}}
-{"thm":{"all":[6],"levelParams":[],"name":6,"type":28,"value":30}}
+{"ie":26,"lam":{"binderInfo":"default","body":5,"name":0,"type":2}}
+{"ie":27,"app":{"fn":26,"arg":6}}
+{"ie":28,"letE":{"name":0,"type":2,"value":6,"body":5,"nondep":false}}
+{"ie":29,"app":{"fn":25,"arg":MAJOR}}
+{"ie":30,"forallE":{"binderInfo":"default","body":29,"name":0,"type":1}}
+{"ie":31,"forallE":{"binderInfo":"default","body":30,"name":0,"type":2}}
+{"ie":32,"lam":{"binderInfo":"default","body":5,"name":0,"type":1}}
+{"ie":33,"lam":{"binderInfo":"default","body":32,"name":0,"type":2}}
+{"thm":{"all":[6],"levelParams":[],"name":6,"type":31,"value":33}}
 "#;
-    assert!(graph_checks_theorem(&INPUT.replace("RESULT", "1")));
-    assert!(!graph_checks_theorem(&INPUT.replace("RESULT", "2")));
+    // The same major as a local, a beta redex and a let binding.
+    for major in ["6", "27", "28"] {
+        let input = INPUT.replace("MAJOR", major);
+        assert!(graph_checks_theorem(&input.replace("RESULT", "1")));
+        assert!(!graph_checks_theorem(&input.replace("RESULT", "2")));
+    }
 
     // Lift Wrap to Type. Two distinct neutrals of type Wrap (or
     // A → Wrap) coincide exactly when the field is a proof. Changing
@@ -1493,10 +1626,10 @@ fn eta_reduction_of_a_proof_uses_the_checked_minor() {
                 let x = d.fresh(ty).unwrap();
                 let y = d.fresh(ty).unwrap();
                 let mark = d.next_local;
-                let saved = d.k.bounds;
+                let saved = d.k.limit;
                 d.k.limit_total(d.k.steps);
                 assert!(matches!(d.equal(x, y, Compared::Terms), Err(KErr::Abort)));
-                d.k.restore_bounds(saved);
+                d.k.restore_limit(saved);
                 assert_eq!(d.next_local, mark);
                 assert_eq!(d.equal(x, y, Compared::Terms).unwrap(), proof);
                 assert!(!d.equal(x, other, Compared::Terms).unwrap());
@@ -1539,10 +1672,46 @@ fn eta_reduction_of_a_proof_uses_the_checked_minor() {
 "#;
     for (result, expected) in [("1", true), ("2", false)] {
         let input = prefix.replace("RESULT", result) + NESTED;
-        let outcome =
-            crate::Run::new(false).check(&mut std::io::Cursor::new(&input), &mut Vec::new());
-        assert_eq!(outcome == crate::Outcome::Accept, expected);
-        assert_eq!(graph_checks_theorem(&input), expected);
+        // 3.1 derives both families' eta permissions from their constructors.
+        let legacy = input.replace("3.2.0", "3.1.0").replace(
+            r#""hasEta":true,"hasLargeElim":true,"hasProjections":true,"isImpredicative":false,"isK":false"#,
+            r#""isReflexive":false"#,
+        );
+        for fixture in [input, legacy] {
+            let outcome =
+                crate::Run::new(false).check(&mut std::io::Cursor::new(&fixture), &mut Vec::new());
+            assert_eq!(outcome == crate::Outcome::Accept, expected);
+            assert_eq!(graph_checks_theorem(&fixture), expected);
+        }
+    }
+
+    // Lift the families and motives one universe for data elimination.
+    // A restored helper's own eta flag is clear. The target must permit
+    // eta on both a local w : Wrap and the projected b.1 : Wrap.
+    let target = (prefix.replace("RESULT", "1") + NESTED)
+        .replace(
+            r#"{"ie":0,"sort":0}"#,
+            r#"{"il":3,"succ":2}
+{"ie":0,"sort":2}"#,
+        )
+        .replace(r#""us":[2]"#, r#""us":[3]"#);
+    let disabled = target.replacen(r#""hasEta":true"#, r#""hasEta":false"#, 1);
+    for (input, allowed) in [(&target, true), (&disabled, false)] {
+        with_projection_fixture(input, [2, 21, 26], |d, [wrap, rec, bx]| {
+            let (Node::Const(ci, _), Node::Const(bi, _)) = (d.node(rec), d.node(bx)) else {
+                panic!()
+            };
+            let mut helper = d.k.const_view(ci).unwrap().rec().unwrap();
+            assert!(helper.data_major && !helper.k);
+            helper.eta = false;
+            let b = d.fresh(bx).unwrap();
+            let field = d.mk(Node::Proj(bi, 0, b)).unwrap();
+            for x in [d.fresh(wrap).unwrap(), field] {
+                let major = d.recursor_major(x, helper, true).unwrap();
+                assert_eq!(major != x, allowed);
+                assert_eq!(d.whnf(x).unwrap(), x);
+            }
+        });
     }
 
     // A derived major can be a cold projection or a projected function
@@ -1568,11 +1737,14 @@ fn eta_reduction_of_a_proof_uses_the_checked_minor() {
             } else {
                 projection
             };
-            let call = d.apps(rec, &[major]).unwrap();
-            assert_eq!(d.info(major).known(), NONE);
-            assert_eq!(d.whnf(call).unwrap(), a);
-            assert_eq!(d.info(major).ty(), NONE);
-            assert_eq!(d.infer(major).unwrap(), wrap);
+            let annotated = d.mk(Node::Ascribed(wrap, major)).unwrap();
+            for value in [major, annotated] {
+                let call = d.apps(rec, &[value]).unwrap();
+                assert_eq!(d.info(value).known(), NONE);
+                assert_eq!(d.whnf(call).unwrap(), a);
+                assert_eq!(d.info(value).ty(), NONE);
+                assert_eq!(d.infer(value).unwrap(), wrap);
+            }
         });
     }
 }
@@ -1589,7 +1761,7 @@ fn with_projection_fixture<const N: usize>(
         let universes = source.original_scope();
         let mut levels = Levels::worker();
         levels
-            .advance_original(scope.level_end, source, Some(&universes))
+            .advance_original(scope.level_end, source, universes)
             .unwrap();
         levels.start_graph().unwrap();
         let mut lane = Lane::default();
@@ -1665,15 +1837,13 @@ fn literal_field_does_not_authorize_the_subject() {
     use crate::{Outcome, Run};
     // 9 = low, 3 = Switch, 157 = low high (ill-typed), 133/134 prove
     // the property of low/high respectively. The middle argument is unused.
-    // The ordinary checker declines the stuck comparisons involving
-    // combine and the ill-typed application. Keep those outcomes exact.
     for (middle, index, proof, expected) in [
         (9, 1, 134, Outcome::Accept),
         (9, 1, 133, Outcome::Reject),
-        (9, 0, 134, Outcome::Decline),
+        (9, 0, 134, Outcome::Reject),
         (9, 2, 134, Outcome::Reject),
         (3, 1, 134, Outcome::Reject),
-        (157, 1, 134, Outcome::Decline),
+        (157, 1, 134, Outcome::Reject),
     ] {
         let input = literal_field_fixture(middle, index, proof);
         let public = Run::new(false).check(&mut std::io::Cursor::new(&input), &mut Vec::new());
@@ -1755,16 +1925,19 @@ fn literal_field_reopens_syntax_and_keeps_original_obligations() {
 
             // A failed probe is never a completed reduction.
             assert_eq!(d.demand_field(sci, 1, subject).unwrap(), Some(hi));
-            let saved = d.k.bounds;
+            let saved = d.k.limit;
             d.k.limit_total(d.k.steps);
             assert!(matches!(d.demand_field(sci, 1, subject), Err(KErr::Abort)));
-            d.k.restore_bounds(saved);
+            d.k.restore_limit(saved);
 
             // An error outside the selected field still blocks verification.
             let bad = d.apps(pack0, &[lo, invalid, hi]).unwrap();
             let projection = d.mk(Node::Proj(sci, 1, bad)).unwrap();
             assert_eq!(d.whnf(projection).unwrap(), hi);
-            assert!(matches!(d.infer(projection), Err(KErr::Unsupported)));
+            assert!(matches!(
+                d.infer(projection),
+                Err(KErr::Rejected(Negative::RenovationConcreteMismatch))
+            ));
             assert_eq!(d.info(projection).ty(), NONE);
             assert_eq!(d.info(bad).ty(), NONE);
             for x in [partial, half] {
@@ -1773,6 +1946,35 @@ fn literal_field_reopens_syntax_and_keeps_original_obligations() {
                 assert!(matches!(d.infer(p), Err(KErr::Unsupported)));
                 assert_eq!(d.info(p).ty(), NONE);
             }
+        },
+    );
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+#[test]
+fn stuck_projection_compares_the_complete_neutral_subject() {
+    let fixture = include_str!("../../../../../tests/recursor_fields.ndjson");
+    with_projection_fixture(
+        fixture,
+        [3, 5, 9, 26, 83, 84],
+        |d, [switch, hi, lo, at, parcel, make]| {
+            let Node::Const(ci, _) = d.node(parcel) else {
+                panic!()
+            };
+            // With f : Switch → Parcel, (f x).snd is stuck even when
+            // comparing x would exceed both speculative allowances.
+            let f = d.fresh(make).unwrap();
+            let mut slow = hi;
+            for _ in 0..=8 * ARGS_BUDGET {
+                slow = d.mk(Node::Ascribed(switch, slow)).unwrap();
+            }
+            let [left, right, wrong] = [hi, slow, lo].map(|arg| {
+                let receiver = d.apps(f, &[arg]).unwrap();
+                let field = d.mk(Node::Proj(ci, 1, receiver)).unwrap();
+                d.apps(at, &[field]).unwrap()
+            });
+            d.require_type_equal(left, right).unwrap();
+            assert!(d.require_type_equal(left, wrong).is_err());
         },
     );
 }
@@ -1804,10 +2006,10 @@ fn applied_projections_share_only_the_selected_operand() {
     assert!(graph_checks_theorem(&input));
     with_projection_fixture(&input, [5, 9, 140, 141, 142], |d, [hi, lo, x, p, first]| {
         let second = d.apps(p, &[hi]).unwrap();
-        let saved = d.k.bounds;
+        let saved = d.k.limit;
         d.k.limit_total(d.k.steps);
         assert!(matches!(d.whnf(first), Err(KErr::Abort)));
-        d.k.restore_bounds(saved);
+        d.k.restore_limit(saved);
         assert_eq!(d.info(p).whnf, NONE);
         assert_eq!(d.whnf(first).unwrap(), lo);
         // Selection records the unapplied lambda without publishing its WHNF.
@@ -1821,4 +2023,29 @@ fn applied_projections_share_only_the_selected_operand() {
         assert_eq!(d.whnf(p).unwrap(), tag ^ TYPED_BIT);
         assert_eq!(d.info(p).normal(), tag ^ TYPED_BIT);
     });
+
+    // On a neutral Parcel, the projected function cannot discard its
+    // argument. The chain outlasts both speculative allowances.
+    with_projection_fixture(
+        &input,
+        [3, 5, 9, 26, 83],
+        |d, [switch, hi, lo, at, parcel]| {
+            let Node::Const(ci, _) = d.node(parcel) else {
+                panic!()
+            };
+            let x = d.fresh(parcel).unwrap();
+            let p = d.mk(Node::Proj(ci, 0, x)).unwrap();
+            let mut slow = hi;
+            for _ in 0..=8 * ARGS_BUDGET {
+                slow = d.mk(Node::Ascribed(switch, slow)).unwrap();
+            }
+            let [left, right, wrong] = [hi, slow, lo].map(|arg| {
+                let value = d.apps(p, &[arg]).unwrap();
+                d.apps(at, &[value]).unwrap()
+            });
+            d.require_type_equal(left, right).unwrap();
+            assert!(d.require_type_equal(left, wrong).is_err());
+            assert_eq!(d.info(p).ty(), NONE);
+        },
+    );
 }

@@ -75,7 +75,7 @@ fn capture_result(
             Identity::expression(IdentityRole::Type, request.ty),
         ],
         invariant,
-        delayed: None,
+
         mismatch: None,
         sources: Sources {
             expressions,

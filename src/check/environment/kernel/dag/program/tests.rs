@@ -82,6 +82,37 @@ impl Example {
 }
 
 #[test]
+fn an_inferred_constant_codomain_does_not_check_an_argument() {
+    let mut c = Example::new();
+    let level = c
+        .levels
+        .append(LevelKind::Succ(LevelId::ZERO), &c.names, &mut c.budget)
+        .unwrap();
+    let prop = c.push(Sort(LevelId::ZERO));
+    let ty = c.push(Sort(level));
+    let v = c.push(Bound(0));
+    let id = c.push(Lambda(NameId::ANONYMOUS, ty, v, Explicit));
+    c.run(|d| {
+        let [id, prop, ty] = [id, prop, ty].map(|e| d.eval(e, 0, NONE).unwrap());
+        let fun = d.infer(id).unwrap();
+        // (fun (A : Type) => A) has constant result type Type. No
+        // observation of the supplied argument is needed to open it.
+        let saved = d.k.limit;
+        d.k.limit_total(d.k.steps);
+        assert_eq!(d.inst(fun, prop).unwrap(), ty);
+        d.k.restore_limit(saved);
+        assert_eq!(d.info(prop).ty(), NONE);
+        let valid = d.apps(id, &[prop]).unwrap();
+        let invalid = d.apps(id, &[ty]).unwrap();
+        assert_eq!(d.infer(valid).unwrap(), ty);
+        assert!(d.infer(invalid).is_err());
+        assert_eq!(d.info(invalid).ty(), NONE);
+        assert_eq!(d.whnf(fun).unwrap(), fun);
+        assert_eq!(d.inst(fun, prop).unwrap(), ty);
+    });
+}
+
+#[test]
 fn identical_payloads_need_the_same_literal_kind_and_a_visible_certificate() {
     let mut case = Example::new();
     case.levels
@@ -381,7 +412,10 @@ fn a_dropped_template_argument_still_needs_its_original_judgment() {
                 result.unwrap();
                 assert_eq!(d.info(d.arg(args, 0)).ty(), sort);
             } else {
-                assert!(matches!(result, Err(KErr::Unsupported)));
+                assert!(matches!(
+                    result,
+                    Err(KErr::Rejected(Negative::RenovationConcreteMismatch))
+                ));
                 assert_eq!(d.info(raw).ty(), NONE);
             }
         }
@@ -433,7 +467,10 @@ fn named_beta_compiles_open_calls_without_authorizing_source_arguments() {
             assert_eq!(d.info(h).normal(), NONE);
         }
         let invalid = d.apps(h, &[p, q]).unwrap();
-        assert!(matches!(d.check(invalid, sort), Err(KErr::Unsupported)));
+        assert!(matches!(
+            d.check(invalid, sort),
+            Err(KErr::Rejected(Negative::RenovationConcreteMismatch))
+        ));
         assert_eq!(d.info(invalid).ty(), NONE);
         let w = d.whnf(h).unwrap();
         assert!(matches!(d.node(w), Node::Lam(..)));
@@ -496,9 +533,6 @@ fn named_delta_owns_closed_operands_per_universe_instance() {
     let l = case
         .levels
         .append(LevelKind::Param(u), &case.names, &mut case.budget)
-        .unwrap();
-    case.levels
-        .observe_decoded_param(u, l, &case.names, &mut case.budget)
         .unwrap();
     let succ = case
         .levels
@@ -600,7 +634,10 @@ fn named_delta_owns_closed_operands_per_universe_instance() {
         }
         let wrong = d.fresh(high_ty).unwrap();
         let bad = d.apps(low, &[wrong]).unwrap();
-        assert!(matches!(d.check(bad, sort), Err(KErr::Unsupported)));
+        assert!(matches!(
+            d.check(bad, sort),
+            Err(KErr::Rejected(Negative::RenovationConcreteMismatch))
+        ));
         assert_eq!(d.info(bad).ty(), NONE);
     });
 }
@@ -643,10 +680,10 @@ fn interrupted_named_delta_never_publishes_partial_code() {
         // Stop at each step in turn, including partially emitted local code.
         // Once compilation can finish, its first reservation must be rejected.
         for allowance in 0..64 {
-            let saved = d.k.bounds;
+            let saved = d.k.limit;
             d.k.limit_total(d.k.steps + allowance);
             let result = d.delta(call);
-            d.k.restore_bounds(saved);
+            d.k.restore_limit(saved);
             assert_eq!(d.k.depth, 0);
             assert!(d.h.code.is_empty());
             assert_eq!(d.info(h).whnf, NONE);
@@ -679,10 +716,10 @@ fn interrupted_named_delta_never_publishes_partial_code() {
         d.check(next, sort).unwrap();
         assert_eq!(d.core(next).unwrap(), next);
         let words = d.h.code.len();
-        let saved = d.k.bounds;
+        let saved = d.k.limit;
         d.k.limit_total(d.k.steps + 2);
         let stopped = d.delta(next);
-        d.k.restore_bounds(saved);
+        d.k.restore_limit(saved);
         assert!(matches!(stopped, Err(KErr::Abort)));
         assert_eq!(d.cached_delta(next), NONE);
         assert_eq!(d.info(h).whnf, tag);
@@ -768,7 +805,10 @@ fn named_binders_keep_exact_sparse_captures_and_verify_unused_operands() {
             d.restore_graph().unwrap();
         }
         let invalid = d.apps(h, &[sink, p, g, q]).unwrap();
-        assert!(matches!(d.check(invalid, sort), Err(KErr::Unsupported)));
+        assert!(matches!(
+            d.check(invalid, sort),
+            Err(KErr::Rejected(Negative::RenovationConcreteMismatch))
+        ));
         assert_eq!(d.info(invalid).ty(), NONE);
     });
 }
@@ -835,7 +875,10 @@ fn retained_sparse_lambda_matches_a_compiled_domain_without_rebuilding_its_scope
         assert_ne!(original, typed);
         assert_eq!(d.info(original).ty(), NONE);
         let wrong = d.apps(f, &[g, c, b, a, h]).unwrap();
-        assert!(matches!(d.infer(wrong), Err(KErr::Unsupported)));
+        assert!(matches!(
+            d.infer(wrong),
+            Err(KErr::Rejected(Negative::RenovationConcreteMismatch))
+        ));
         assert_eq!(d.info(wrong).ty(), NONE);
     });
 }
@@ -860,8 +903,8 @@ fn signature_binder_captures_only_the_checked_prefix() {
         let f = d.fresh(ty).unwrap();
         let [p, r, q] = [(); 3].map(|_| d.fresh(sort).unwrap());
 
-        // Both calls stop inside the telescope. Use the ordinary evaluator's
-        // residual Pi as the independent oracle for h's exact sparse scope.
+        // Both calls stop inside the telescope. Use the uncompiled
+        // residual Pi to check h's exact sparse scope.
         let once = d.apps(f, &[p]).unwrap();
         d.infer(once).unwrap();
         let partial = d.apps(f, &[p, r, q]).unwrap();
@@ -889,7 +932,10 @@ fn signature_binder_captures_only_the_checked_prefix() {
         // Swapping A and C invalidates h. Reject before checking the new z.
         let zp = d.fresh(p).unwrap();
         let wrong = d.apps(f, &[q, r, p, h, zp]).unwrap();
-        assert!(matches!(d.infer(wrong), Err(KErr::Unsupported)));
+        assert!(matches!(
+            d.infer(wrong),
+            Err(KErr::Rejected(Negative::RenovationConcreteMismatch))
+        ));
         assert_eq!(d.info(wrong).ty(), NONE);
         assert_eq!(d.info(zp).ty(), NONE);
         assert!(!d.finish(Err(KErr::Unsupported), 0).unwrap());
@@ -952,7 +998,10 @@ fn flat_calls_match_the_entire_application_and_recheck_the_argument() {
         for expected in [pq, jp] {
             let h = d.fresh(pq).unwrap();
             let wrong = d.apps(f, &[g, p, q, h]).unwrap();
-            assert!(matches!(d.check(wrong, expected), Err(KErr::Unsupported)));
+            assert!(matches!(
+                d.check(wrong, expected),
+                Err(KErr::Rejected(Negative::RenovationConcreteMismatch))
+            ));
             assert_eq!(d.info(wrong).ty(), NONE);
         }
         // A conversion-only type cannot certify the original proof.
@@ -963,7 +1012,10 @@ fn flat_calls_match_the_entire_application_and_recheck_the_argument() {
         // application whose last argument has the wrong intrinsic type.
         assert_eq!(d.known(wrong).unwrap(), qp);
         assert_eq!(d.info(wrong).ty(), NONE);
-        assert!(matches!(d.check(wrong, qp), Err(KErr::Unsupported)));
+        assert!(matches!(
+            d.check(wrong, qp),
+            Err(KErr::Rejected(Negative::RenovationConcreteMismatch))
+        ));
         assert_eq!(d.info(wrong).ty(), NONE);
 
         // An original can retain a beta redex. The identity candidate
@@ -981,10 +1033,10 @@ fn flat_calls_match_the_entire_application_and_recheck_the_argument() {
         assert_eq!(d.signature_result(ty, redex_args).unwrap(), Some(q));
 
         // Even an exact match must charge for reading all edges.
-        let saved = d.k.bounds;
+        let saved = d.k.limit;
         d.k.limit_total(d.k.steps + 2);
         let stopped = d.matches_flat(start + 6, start + 10, args, qp);
-        d.k.restore_bounds(saved);
+        d.k.restore_limit(saved);
         assert!(matches!(stopped, Err(KErr::Abort)));
     });
 }
@@ -1058,7 +1110,10 @@ fn matching_an_application_rechecks_the_prefix_and_every_nested_operand() {
             (bad_proof, exact),
             (bad_prefix, exact),
         ] {
-            assert!(matches!(d.check(bad, expected), Err(KErr::Unsupported)));
+            assert!(matches!(
+                d.check(bad, expected),
+                Err(KErr::Rejected(Negative::RenovationConcreteMismatch))
+            ));
             assert_eq!(d.info(bad).ty(), NONE);
         }
         assert_eq!(d.info(forged).ty(), NONE);
@@ -1108,9 +1163,6 @@ fn closed_signature_operands_distinguish_instances_of_one_constant() {
         .levels
         .append(LevelKind::Param(u), &case.names, &mut case.budget)
         .unwrap();
-    case.levels
-        .observe_decoded_param(u, l, &case.names, &mut case.budget)
-        .unwrap();
     let one = case
         .levels
         .append(
@@ -1152,7 +1204,10 @@ fn closed_signature_operands_distinguish_instances_of_one_constant() {
             d.check(good, sort).unwrap();
             assert!(address(d.info(ty).whnf).is_some());
             let bad = d.apps(f, &[g, instances[1 - i].2]).unwrap();
-            assert!(matches!(d.check(bad, sort), Err(KErr::Unsupported)));
+            assert!(matches!(
+                d.check(bad, sort),
+                Err(KErr::Rejected(Negative::RenovationConcreteMismatch))
+            ));
             assert_eq!(d.info(bad).ty(), NONE);
         }
     });
@@ -1290,7 +1345,10 @@ fn first_argument_survives_the_program_arity_limit() {
             // Neither path may ignore a bad operand discarded by reduction.
             args[1] = sort;
             let bad = d.apps(h, &args).unwrap();
-            assert!(matches!(d.check(bad, sort), Err(KErr::Unsupported)));
+            assert!(matches!(
+                d.check(bad, sort),
+                Err(KErr::Rejected(Negative::RenovationConcreteMismatch))
+            ));
             assert_eq!(d.info(bad).ty(), NONE);
         });
     }
@@ -1397,9 +1455,6 @@ fn paired_binders_preserve_the_depth_limit_and_require_prop() {
         .levels
         .append(LevelKind::Param(u), &case.names, &mut case.budget)
         .unwrap();
-    case.levels
-        .observe_decoded_param(u, level, &case.names, &mut case.budget)
-        .unwrap();
     let sort = case.push(Sort(level));
     let x = case.push(Bound(0));
     let y = case.push(Bound(1));
@@ -1426,6 +1481,29 @@ fn paired_binders_preserve_the_depth_limit_and_require_prop() {
         d.k.depth = 0;
         d.check_roots(ty, value, Kind::Definition, &mut true)
             .unwrap();
+    });
+}
+
+#[test]
+fn signature_open_cannot_capture_a_generated_local() {
+    let mut case = Example::new();
+    let n = NameId::ANONYMOUS;
+    let prop = case.push(Sort(LevelId::ZERO));
+    let p = case.push(Free(0));
+    let body = case.push(Pi(n, prop, p, Explicit));
+    let sig = case.push(Pi(n, prop, body, Explicit));
+    case.run(|d| {
+        let ty = d.eval(sig, 0, 0).unwrap();
+        let f = d.fresh(ty).unwrap();
+        let sort = d.eval(prop, 0, 0).unwrap();
+        let arg = d.fresh(sort).unwrap();
+        let call = d.apps(f, &[arg, arg]).unwrap();
+        let (_, args) = d.parts(call);
+        // The second call compiles. Its result needs a local outside
+        // the argument list. Decline this plan, not the judgment.
+        assert_eq!(d.signature_plan(ty, args, NONE).unwrap(), None);
+        assert_eq!(d.signature_plan(ty, args, NONE).unwrap(), None);
+        assert_eq!(d.signature_result(ty, args).unwrap(), None);
     });
 }
 
@@ -1462,7 +1540,7 @@ fn signature_bitmap_covers_the_last_domain_at_full_arity() {
         let (_, bad) = d.parts(wrong);
         assert!(matches!(
             d.signature_plan(ty, bad, NONE),
-            Err(KErr::Unsupported)
+            Err(KErr::Rejected(Negative::RenovationConcreteMismatch))
         ));
         assert_eq!(d.info(wrong).ty(), NONE);
     });
@@ -1492,7 +1570,7 @@ fn unary_signature_checks_its_only_argument_before_returning_it() {
         let (_, args) = d.parts(bad);
         assert!(matches!(
             d.signature_plan(ty, args, NONE),
-            Err(KErr::Unsupported)
+            Err(KErr::Rejected(Negative::RenovationConcreteMismatch))
         ));
         assert_eq!(d.info(bad).ty(), NONE);
     });
@@ -1533,7 +1611,7 @@ fn template_field_selection_preserves_original_constructor_premises() {
         let universes = source.original_scope();
         let mut levels = Levels::worker();
         levels
-            .advance_original(scope.level_end, source, Some(&universes))
+            .advance_original(scope.level_end, source, universes)
             .unwrap();
         levels.start_graph().unwrap();
         let mut lane = Lane::default();
@@ -1572,13 +1650,13 @@ fn template_field_selection_preserves_original_constructor_premises() {
         assert_eq!(d.info(alias).normal(), NONE);
         assert_eq!(d.whnf(alias).unwrap(), record);
         assert_eq!(d.template_projection(sci, 1, alias).unwrap(), high);
-        let saved = d.k.bounds;
+        let saved = d.k.limit;
         d.k.limit_total(d.k.steps);
         assert!(matches!(
             d.template_projection(sci, 1, alias),
             Err(KErr::Abort)
         ));
-        d.k.restore_bounds(saved);
+        d.k.restore_limit(saved);
         assert!(matches!(
             d.template_projection(sci, 2, record),
             Err(KErr::Unsupported)
@@ -1609,12 +1687,15 @@ fn template_field_selection_preserves_original_constructor_premises() {
             let invalid_call = d.apps(f, &args).unwrap();
             assert!(matches!(
                 d.check(invalid_call, expected),
-                Err(KErr::Unsupported)
+                Err(KErr::Rejected(Negative::RenovationConcreteMismatch))
             ));
             assert_eq!(d.info(invalid_call).ty(), NONE);
         }
         let bad = d.body(raw, invalid).unwrap();
-        assert!(matches!(d.infer(bad), Err(KErr::Unsupported)));
+        assert!(matches!(
+            d.infer(bad),
+            Err(KErr::Rejected(Negative::RenovationConcreteMismatch))
+        ));
         assert_eq!(d.info(bad).ty(), NONE);
         assert_eq!(d.k.depth, 0);
     });
@@ -1733,14 +1814,9 @@ fn signature_identity_preserves_the_universe_arguments_on_the_constant() {
     let mut case = Example::new();
     let [u, v, c] = ["u", "v", "C"].map(|x| case.name(x));
     let [a, b] = [u, v].map(|name| {
-        let l = case
-            .levels
-            .append(LevelKind::Param(name), &case.names, &mut case.budget)
-            .unwrap();
         case.levels
-            .observe_decoded_param(name, l, &case.names, &mut case.budget)
-            .unwrap();
-        l
+            .append(LevelKind::Param(name), &case.names, &mut case.budget)
+            .unwrap()
     });
     let n = NameId::ANONYMOUS;
     let x = case.push(Bound(0));
@@ -1818,12 +1894,15 @@ fn protected_beta_never_discharges_a_discarded_source_argument() {
                 let (head, args) = d.parts(original);
                 assert!(matches!(d.node(head), Node::Lam(..)));
                 assert_eq!(d.slice(args), &[sort]);
-                assert!(matches!(d.check(original, sort), Err(KErr::Unsupported)));
+                assert!(matches!(
+                    d.check(original, sort),
+                    Err(KErr::Rejected(Negative::RenovationConcreteMismatch))
+                ));
                 assert_eq!(d.info(original).ty(), NONE);
-                let end = d.k.expression_end;
-                d.k.expression_end = bad.slot() as usize;
+                let end = d.source_end;
+                d.source_end = bad.slot() as usize;
                 assert!(matches!(d.eval(bad, env, NONE), Err(KErr::Unsupported)));
-                d.k.expression_end = end;
+                d.source_end = end;
             }
         }
     });
@@ -1858,15 +1937,15 @@ fn protected_calls_keep_colliding_shared_dags_bounded_after_interruption() {
         let env = d.push(0, g).unwrap();
         let env = d.push(env, sort).unwrap();
         d.conflict_work = CONTEXTS as u64;
-        let saved = d.k.bounds;
+        let saved = d.k.limit;
         d.k.limit_total(d.k.steps + 40);
         let stopped = d.eval(root, env, NONE);
-        d.k.restore_bounds(saved);
+        d.k.restore_limit(saved);
         assert!(matches!(stopped, Err(KErr::Abort)));
         assert_eq!(d.k.depth, 0);
         d.k.limit_total(d.k.steps + 4096);
         let mut value = d.eval(root, env, NONE).unwrap();
-        d.k.restore_bounds(saved);
+        d.k.restore_limit(saved);
         let child = d.apps(g, &[sort]).unwrap();
         for _ in 0..24 {
             let (head, args) = d.parts(value);
@@ -1962,10 +2041,10 @@ fn open_result_replaces_incomplete_code_and_charges_the_environment() {
         // One domain word and four result words. No part of the failed
         // nested application compilation may survive.
         assert_eq!(d.h.code[at], 0b1_0001);
-        let saved = d.k.bounds;
+        let saved = d.k.limit;
         d.k.limit_total(d.k.steps + 4);
         let stopped = d.signature_result(ty, args);
-        d.k.restore_bounds(saved);
+        d.k.restore_limit(saved);
         assert!(matches!(stopped, Err(KErr::Abort)));
         assert_eq!(d.info(ty).whnf, tag);
         assert_eq!(d.signature_result(ty, args).unwrap(), Some(interpreted));
@@ -1997,10 +2076,10 @@ fn interrupted_signature_compilation_cannot_publish_a_partial_result() {
         let interpreted = d.infer(call).unwrap();
         assert_eq!(d.info(ty).whnf, SEEN_ONCE);
         let before = d.h.code.len();
-        let saved = d.k.bounds;
+        let saved = d.k.limit;
         d.k.limit_total(d.k.steps + 8);
         let stopped = d.signature_plan(ty, args, NONE);
-        d.k.restore_bounds(saved);
+        d.k.restore_limit(saved);
         assert!(matches!(stopped, Err(KErr::Abort)));
         assert_eq!(d.k.depth, 0);
         assert_eq!(d.h.code.len(), before);
@@ -2066,14 +2145,9 @@ fn signature_identity_checks_the_entire_committed_universe_list() {
         let levels: Vec<_> = formals
             .iter()
             .map(|&name| {
-                let l = case
-                    .levels
-                    .append(LevelKind::Param(name), &case.names, &mut case.budget)
-                    .unwrap();
                 case.levels
-                    .observe_decoded_param(name, l, &case.names, &mut case.budget)
-                    .unwrap();
-                l
+                    .append(LevelKind::Param(name), &case.names, &mut case.budget)
+                    .unwrap()
             })
             .collect();
         // f (A : Sort last) : Sort last := A
@@ -2148,25 +2222,24 @@ fn failed_first_visit_has_no_result_and_forces_an_exact_retry() {
         let env = d.push(parent, ty).unwrap();
         let before = d.reserved;
         d.conflict_work = CONTEXTS as u64;
-        let bounds = d.k.bounds;
+        let bounds = d.k.limit;
         d.k.limit_total(d.k.steps);
         assert!(matches!(d.eval(app, env, NONE), Err(KErr::Abort)));
-        d.k.restore_bounds(bounds);
+        d.k.restore_limit(bounds);
         assert_eq!(d.k.depth, 0);
         assert_eq!(d.reserved - before, Contexts::BYTES);
         assert_eq!(d.cached(app, env, NONE), None);
-        // The mark is retained even after an unsupported graph attempt.
-        // The original evaluation still has to run to completion.
-        assert!(!d.finish(Err(KErr::Unsupported), 0).unwrap());
-        d.restore_graph().unwrap();
+        // A failed first visit cannot authorize a cache hit. Retry
+        // the original evaluation within this graph.
         d.conflict_work = CONTEXTS as u64;
         let id = d.eval(app, env, NONE).unwrap();
         assert_eq!(d.cached(app, env, NONE), Some(id));
         assert_eq!(id, d.apps(g, &[ty]).unwrap());
         let parked = d.reserved;
         let live = d.k.b.snapshot().live_capacity_bytes;
-        assert!(matches!(d.finish(Err(KErr::Abort), 0), Err(KErr::Abort)));
+        assert!(!d.finish(Err(KErr::Unsupported), 0).unwrap());
         assert_eq!(d.k.b.snapshot().live_capacity_bytes, live - parked);
+        assert_eq!(d.k.dag_graph.reserved, 0);
     });
 }
 
@@ -2196,11 +2269,11 @@ fn protected_bits_survive_direct_growth_and_graph_ownership_transfer() {
         d.h.contexts.grow(d.k.b, &mut d.reserved).unwrap();
         let saved = d.reserved;
         assert!(d.finish(Ok(()), 0).unwrap());
-        owner.stores_for_attempt().0.capture(d.k).unwrap();
+        owner.capture(d.k).unwrap();
         d.k.levels.end_graph(d.k.b).unwrap();
         owner.publish();
         d.k.levels.start_graph().unwrap();
-        assert!(owner.stores_for_attempt().0.restore(d.k).unwrap());
+        assert!(owner.restore(d.k).unwrap());
         d.restore_graph().unwrap();
         assert!(
             !d.h.contexts
@@ -2231,7 +2304,6 @@ fn wide_masks_cross_a_binder_and_compare_both_captures() {
     let too_far = case.push(Bound(65));
     let beyond = case.push(Pi(n, one, too_far, Explicit));
     case.run(|d| {
-        assert_eq!(d.k.read_plan(body).unwrap(), Some([(1 << 63) | 2, 0, 0, 0]));
         // Every lookup collides in this one-row table. An incomplete walk
         // must not certify any mask, even on a subsequent request.
         let mut cache = [[NONE, 0, 0]];
@@ -2444,18 +2516,18 @@ fn every_reopened_body_starts_at_its_own_source_frontier() {
             panic!()
         };
         let call = d.body(scope, sort).unwrap();
-        let saved = d.k.expression_end;
+        let saved = d.source_end;
         for protect in [0, CONTEXTS as u64] {
             d.conflict_work = protect;
             // The children are still in range. Neither a warm context
             // nor a visible head may stand in for this root check.
-            d.k.expression_end = body.slot() as usize;
+            d.source_end = body.slot() as usize;
             assert!(matches!(d.body(scope, sort), Err(KErr::Unsupported)));
             assert!(matches!(d.eval(body, 0, NONE), Err(KErr::Unsupported)));
-            d.k.expression_end += 1;
+            d.source_end += 1;
             assert_eq!(d.body(scope, sort).unwrap(), call);
             assert!(matches!(d.eval(lam, 0, NONE), Err(KErr::Unsupported)));
-            d.k.expression_end = saved;
+            d.source_end = saved;
             assert_eq!(d.eval(lam, 0, NONE).unwrap(), fun);
         }
     });
@@ -2522,9 +2594,6 @@ fn canonical_closures_keep_the_inner_slot_and_the_winning_witness() {
     let param = case
         .levels
         .append(LevelKind::Param(u), &case.names, &mut case.budget)
-        .unwrap();
-    case.levels
-        .observe_decoded_param(u, param, &case.names, &mut case.budget)
         .unwrap();
     let one = case
         .levels
@@ -2698,24 +2767,20 @@ fn final_probes_respect_outer_limits_and_other_equations() {
         let b = d.apps(f, &[u, v]).unwrap();
         let c = d.apps(f, &[x, x]).unwrap();
         d.k.steps_by(12 * ARGS_BUDGET).unwrap();
-        let saved = d.k.bounds;
+        let saved = d.k.limit;
         d.k.limit_total(d.k.steps + 2 * ARGS_BUDGET);
         assert!(matches!(d.require_type_equal(a, b), Err(KErr::Abort)));
-        assert_eq!(d.finishing, 0);
+        assert!(!d.finishing);
         assert_eq!(d.k.depth, 0);
-        d.k.restore_bounds(saved);
+        d.k.restore_limit(saved);
 
-        // Neither probe alone is too expensive. Together they cannot fit
-        // this equation's extension. The second leaves it for replay.
-        assert!(matches!(d.require_type_equal(a, b), Err(KErr::Unsupported)));
-        assert_eq!(d.finishing, 0);
-
-        // A fresh attempt can now establish the equation. Neither the
-        // comparison nor the extra work grants the application a type.
+        // The heads are rigid non-proofs. With no outer limit,
+        // both arguments are required and complete in this attempt.
+        // The comparison grants neither application a checked type.
         d.require_type_equal(a, b).unwrap();
         assert_eq!(d.info(b).ty(), NONE);
         assert!(matches!(d.require_type_equal(a, c), Err(KErr::Unsupported)));
-        assert_eq!(d.finishing, 0);
+        assert!(!d.finishing);
         assert_eq!(d.k.depth, 0);
     });
 }
@@ -2759,7 +2824,10 @@ fn a_typed_let_can_read_a_previous_binder_without_forcing_its_value() {
         assert_eq!(d.h.envs.len(), before);
         // The original ill-typed value still has to check against Prop.
         let raw = d.eval(skip, env, NONE).unwrap();
-        assert!(matches!(d.infer(raw), Err(KErr::Unsupported)));
+        assert!(matches!(
+            d.infer(raw),
+            Err(KErr::Rejected(Negative::RenovationConcreteMismatch))
+        ));
     });
 }
 
@@ -2781,13 +2849,13 @@ fn a_suspended_application_needs_the_same_verified_prefix() {
         }
         let call = d.apps(head, &values).unwrap();
         let args = d.parts(call).1;
-        let saved = d.k.bounds;
+        let saved = d.k.limit;
         d.k.limit_total(d.k.steps + 7);
         assert!(matches!(
             d.applied_tail::<true>(root, args),
             Err(KErr::Abort)
         ));
-        d.k.restore_bounds(saved);
+        d.k.restore_limit(saved);
         assert!(matches!(
             d.frame(),
             Some(Frame::Apply {

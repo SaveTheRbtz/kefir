@@ -383,6 +383,23 @@ class VariationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "report differs"):
             check(current, "decline")
 
+    def test_published_graph_comparison_requires_known_profile_and_exact_diagnostic(self):
+        report = dict(build="b", specification="s", resource_profile=arena.PROFILE_514,
+                      outcome="reject", code="type", location={"declaration": 3},
+                      accounting=dict(work_charged="10", peak_live_capacity_bytes="20"))
+        ref = dict(exit_code=1, stdout=json.dumps(report))
+
+        def compare(profile, declaration=3):
+            actual = dict(report, resource_profile=profile, location={"declaration": declaration})
+            return arena.compare_report("one", actual, ref, published=True, allow_accounting_changes=True)
+
+        for revision in (21, 22):
+            self.assertEqual(compare(arena.STANDARD_PROFILES[revision]), {})
+        with self.assertRaisesRegex(ValueError, "report differs"):
+            compare(arena.STANDARD_PROFILES[22], 4)
+        with self.assertRaisesRegex(ValueError, "report differs"):
+            compare(arena.STANDARD_PROFILES[18])
+
     def test_cpu_service_uses_concurrent_elapsed_time_and_allows_old_reports(self):
         a, b = run(10), run(8)
         a["child_cpu_seconds"] = 40

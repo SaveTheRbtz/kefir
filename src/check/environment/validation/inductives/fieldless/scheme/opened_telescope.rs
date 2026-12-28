@@ -32,9 +32,8 @@ impl Assumptions {
             return Ok(false);
         }
         work.budget.charge_work(self.len as u64 + 1)?;
-        if self.ids[..self.len].contains(&id)
-            || work.context.get(id, work.budget)?.value().is_some()
-        {
+        work.context.get(id, work.budget)?;
+        if self.ids[..self.len].contains(&id) {
             return Ok(false);
         }
         self.args[self.len] = arg;
@@ -151,9 +150,9 @@ fn query(
             // Each matched Pi domain already has a sort. This consumer only
             // asks for existence of the iterated imax of those sorts and the
             // checked suffix sort; neither a level nor a path escapes.
-            Query::RecursorType => Ok(work
-                .try_formation_sort(opened, scope, environment)?
-                .is_some()),
+            Query::RecursorType => work
+                .formation_sort(opened, scope, environment)
+                .map(|_| true),
         }
     })()?;
     work.retire_rule_probe(expressions, levels)?;

@@ -233,12 +233,11 @@ impl Dag<'_, '_, '_, '_> {
                 env,
                 scope,
                 (names, source, exprs),
-                &universe,
+                universe,
                 &mut child,
                 &mut pending,
                 |k| {
-                    k.deadline =
-                        crate::decode::primitive_decode::ordinary_session::WITNESS_PROBE_WORK;
+                    k.deadline = ARGUMENT_WORK;
                     k.init()?;
                     let mut d = Dag::new(k);
                     let attempt = d
@@ -284,20 +283,32 @@ impl Dag<'_, '_, '_, '_> {
         formed: &mut bool,
     ) -> R<()> {
         let request = scoped.request();
-        debug_assert!(Retention::eligible(self.k, request));
-        let Some(value) = request.value else {
-            return no();
-        };
         self.k.steps_by(3 + request.parameters.len() as u64)?;
         // ScopedRequest proves both roots closed. The worker still has
         // to see those roots and the exact same universe parameters.
         if self.k.params != request.parameters
             || request.ty.slot() as usize >= self.k.expression_end
-            || value.slot() as usize >= self.k.expression_end
+            || request
+                .value
+                .is_some_and(|v| v.slot() as usize >= self.k.expression_end)
         {
             return no();
         }
-        self.check_roots(request.ty, value, request.kind, formed)
+        if let Some(value) = request.value {
+            if self.k.mode != Mode::Unsafe || request.kind != Kind::Definition {
+                return self.check_roots(request.ty, value, request.kind, formed);
+            }
+            // Only the private body phase can see the recursive candidate.
+            // Staging required this exact type to pass in the prior prefix.
+            if self.k.formation.is_some() {
+                return self.check_roots(request.ty, value, request.kind, &mut true);
+            }
+        } else if request.kind != Kind::Axiom {
+            return no();
+        }
+        let t = self.eval(request.ty, 0, NONE)?;
+        let ty = self.infer(t)?;
+        self.require_sort::<true>(ty).map(drop)
     }
 
     // A matched Pi and lambda share one local. The statement is a
@@ -337,7 +348,7 @@ impl Dag<'_, '_, '_, '_> {
                 let d = self.eval(dom, env, NONE)?;
                 if !*formed {
                     let dt = self.infer(d)?;
-                    self.sort_of(dt)?;
+                    self.require_sort::<true>(dt)?;
                 }
                 let x = self.fresh(d)?;
                 env = self.push(env, x)?;
@@ -347,7 +358,7 @@ impl Dag<'_, '_, '_, '_> {
             let expected = self.eval(t, env, NONE)?;
             if !*formed {
                 let ty = self.infer(expected)?;
-                let sort = self.sort_of(ty)?;
+                let sort = self.require_sort::<true>(ty)?;
                 if kind == Kind::Theorem && !self.k.is_zero(sort)? {
                     // Only a completed direct sort judgment refutes formation.
                     // A failed conversion supplies no negative evidence.
@@ -390,7 +401,11 @@ impl Dag<'_, '_, '_, '_> {
                         _ => {}
                     }
                 }
-                return self.require_type_equal(actual, expected);
+                return if self.uncertain {
+                    self.require_type_equal(actual, expected)
+                } else {
+                    self.verify_equal(actual, expected)
+                };
             }
             self.check(value, expected)
         })();
@@ -403,12 +418,20 @@ impl Dag<'_, '_, '_, '_> {
 
     #[inline]
     pub(super) fn sort_of(&mut self, ty: Id) -> R<LevelId> {
+        self.require_sort::<false>(ty)
+    }
+
+    // A failed probe cannot refute a declaration. Only demanded formation
+    // premises can consume evidence that a head cannot reduce to a sort.
+    #[inline]
+    pub(super) fn require_sort<const VERIFY: bool>(&mut self, ty: Id) -> R<LevelId> {
         if let Node::Sort(level) = self.node(ty) {
             return Ok(level);
         }
         let w = self.whnf(ty)?;
         match self.node(w) {
             Node::Sort(level) => Ok(level),
+            _ if VERIFY && self.rigid(w)? => Err(KErr::Rejected(Negative::RenovationRigidNonSort)),
             _ => no(),
         }
     }
@@ -459,7 +482,7 @@ impl Dag<'_, '_, '_, '_> {
             return self.derive_uncached::<VERIFY>(t, expected, info.inferred);
         }
         if VERIFY && expected != NONE && ty != expected {
-            self.require_type_equal(ty, expected)?;
+            self.verify_equal(ty, expected)?;
         }
         Ok(ty)
     }
@@ -476,7 +499,7 @@ impl Dag<'_, '_, '_, '_> {
             }
             let ty = self.checked_lambda_type(t)?;
             if VERIFY && expected != NONE && ty != expected {
-                self.require_type_equal(ty, expected)?;
+                self.verify_equal(ty, expected)?;
             }
             return Ok(ty);
         }
@@ -491,8 +514,8 @@ impl Dag<'_, '_, '_, '_> {
             // A completed premise earns at most the work spent so far.
             // Hits, mere construction and known-only queries earn nothing.
             let k = &mut self.k;
-            if k.steps > k.deadline / 2 && k.deadline < MAX_STEPS {
-                k.deadline = k.steps.saturating_mul(2).min(MAX_STEPS);
+            if k.steps > k.deadline / 2 && k.deadline != u64::MAX {
+                k.deadline = k.steps.saturating_mul(2);
             }
         } else {
             self.info_mut(t).remember(ty);
@@ -505,14 +528,10 @@ impl Dag<'_, '_, '_, '_> {
         if actual == expected || self.equal(actual, expected, Compared::Types)? {
             return Ok(());
         }
-        // An earlier congruence probe ran out of speculative work.
-        // Retry only the equation that would otherwise replay the declaration.
-        if self.uncertain && self.finishing == 0 {
-            // One last comparison can avoid replaying the declaration.
-            // Give its probes a shared extension equal to the work
-            // already spent. Short probes keep their usual allowance
-            // after this deadline. An outer limit always takes priority.
-            self.finishing = self.k.steps.saturating_mul(2);
+        // A bounded congruence probe may have interrupted the only way
+        // to prove this equation. Resume it once under the caller's limit.
+        if self.uncertain && !self.finishing {
+            self.finishing = true;
             // The interrupted probe may have left frames for this equation.
             if self.suspended.is_empty() {
                 drop(std::mem::take(&mut self.misses));
@@ -522,7 +541,7 @@ impl Dag<'_, '_, '_, '_> {
                 self.misses.clear();
             }
             let r = self.equal(actual, expected, Compared::Types);
-            self.finishing = 0;
+            self.finishing = false;
             if r? {
                 return Ok(());
             }
@@ -541,7 +560,7 @@ impl Dag<'_, '_, '_, '_> {
             Node::Const(ci, li) => self.signature_type(ci, li)?,
             Node::Small(..) | Node::Wide(_) => {
                 let Some((nat, _, _)) = self.k.nat_ctors()? else {
-                    return no();
+                    return self.missing_literal("Nat");
                 };
                 self.mk(Node::Const(nat, 0))?
             }
@@ -549,21 +568,22 @@ impl Dag<'_, '_, '_, '_> {
             Node::App(f, args, _) => self.applied_type::<VERIFY>(f, args, expected)?,
             Node::Pi(domain, scope) => {
                 let dt = self.derive::<VERIFY>(domain, NONE)?;
-                let u = self.sort_of(dt)?;
+                let u = self.require_sort::<VERIFY>(dt)?;
                 let x = self.fresh(domain)?;
                 let body = self.body(scope, x)?;
                 let bt = self.derive::<VERIFY>(body, NONE)?;
-                let v = self.sort_of(bt)?;
+                let v = self.require_sort::<VERIFY>(bt)?;
                 let level = self.k.imax(u, v)?;
                 self.inferred_sort(level)?
             }
             Node::Lam(domain, scope) => {
+                let mut result = NONE;
                 if VERIFY {
                     let dt = self.infer(domain)?;
-                    self.sort_of(dt)?;
+                    self.require_sort::<true>(dt)?;
                     if expected != NONE {
-                        let (other, range) = self.function_type(expected)?;
-                        self.require_type_equal(domain, other)?;
+                        let (other, range) = self.function_type::<true>(expected)?;
+                        self.verify_equal(domain, other)?;
                         let x = self.fresh(domain)?;
                         self.check_lambda_pair(scope, range, x)?;
                         // A comparison can be the last use. Preserve
@@ -581,9 +601,19 @@ impl Dag<'_, '_, '_, '_> {
                     }
                     let x = self.fresh(domain)?;
                     let body = self.body(scope, x)?;
-                    self.infer(body)?;
+                    result = self.infer(body)?;
                 }
-                self.mk(Node::Fun(domain, scope))?
+                let ty = self.mk(Node::Fun(domain, scope))?;
+                // A sort or a bare constant contains no term variables.
+                // Substitution leaves this inferred type unchanged, so
+                // opening the synthetic Pi need not retype the body.
+                if VERIFY
+                    && matches!(self.node(result), Node::Const(..) | Node::Sort(_))
+                    && self.info(ty).whnf == NONE
+                {
+                    self.info_mut(ty).whnf = TYPED_BIT | result;
+                }
+                ty
             }
             Node::Fun(domain, _) if !VERIFY => {
                 // Sort of Π x : domain, typeof(body[x]).
@@ -603,16 +633,16 @@ impl Dag<'_, '_, '_, '_> {
                 // authorize an unchecked argument in a source occurrence.
                 if VERIFY {
                     let dt = self.infer(annotation)?;
-                    self.sort_of(dt)?;
+                    self.require_sort::<true>(dt)?;
                     self.check(x, annotation)?;
                 }
                 annotation
             }
-            Node::Let(annotation, scope) => {
+            Node::Let(annotation, scope, _) => {
                 if VERIFY {
                     let value = self.slot(scope.env, 0)?;
                     let dt = self.infer(annotation)?;
-                    self.sort_of(dt)?;
+                    self.require_sort::<true>(dt)?;
                     self.check(value, annotation)?;
                 }
                 // The annotation and RHS remain mandatory even if the body
@@ -639,7 +669,7 @@ impl Dag<'_, '_, '_, '_> {
             Node::Proj(sci, index, x) => self.projected_type::<VERIFY>(sci, index, x)?,
         };
         if VERIFY && expected != NONE && expected != ty {
-            self.require_type_equal(ty, expected)?;
+            self.verify_equal(ty, expected)?;
         }
         Ok(ty)
     }
@@ -655,8 +685,8 @@ impl Dag<'_, '_, '_, '_> {
             let value = self.body(term, x)?;
             return self.check(value, expected);
         };
-        if (term.li == NONE && term.body.slot() as usize >= self.k.expression_end)
-            || (ty.li == NONE && ty.body.slot() as usize >= self.k.expression_end)
+        if (term.li == NONE && term.body.slot() as usize >= self.source_end)
+            || (ty.li == NONE && ty.body.slot() as usize >= self.source_end)
         {
             return no();
         }
@@ -675,7 +705,7 @@ impl Dag<'_, '_, '_, '_> {
                 self.k.b.observe(crate::resource::Event::Inferences, 1);
                 let dt = self.infer(domain)?;
                 self.sort_of(dt)?;
-                self.require_type_equal(domain, target)?;
+                self.verify_equal(domain, target)?;
                 let y = self.fresh(domain)?;
                 let expected = self.body(
                     Scope {
@@ -731,8 +761,10 @@ impl Dag<'_, '_, '_, '_> {
     // identity, never the original-syntax marker.
     #[inline]
     fn signature_substitution(&mut self, li: u32) -> R<u32> {
-        if li == 0 {
-            return Ok(0);
+        // A matching formal name does not imply an unchanged decoded
+        // parameter slot. Let exact substitution decide whether to rebuild.
+        if li == 0 || self.k.preserve_level_slots() {
+            return Ok(li);
         }
         let inst = self.k.linsts[li as usize];
         let formals: &[NameId] = match &inst.owner {
@@ -751,6 +783,20 @@ impl Dag<'_, '_, '_, '_> {
         Ok(0)
     }
 
+    #[cold]
+    fn missing_literal(&mut self, name: &str) -> R<Id> {
+        let k = &mut self.k;
+        if k.mode == Mode::Safe
+            && k.checked_context.is_none()
+            && let Some(reason) = k
+                .env
+                .literal_mismatch(name, k.before, k.names, k.exprs, k.levels, k.b)?
+        {
+            return Err(KErr::Rejected(reason));
+        }
+        no()
+    }
+
     fn literal_type(&mut self, e: ExprId) -> R<Id> {
         match self.literal(e)? {
             ExprKind::ByteArray(_) => {
@@ -760,7 +806,7 @@ impl Dag<'_, '_, '_, '_> {
             }
             ExprKind::Natural(_) => {
                 let Some((nat, _, _)) = self.k.nat_ctors()? else {
-                    return no();
+                    return self.missing_literal("Nat");
                 };
                 self.mk(Node::Const(nat, 0))
             }
@@ -774,7 +820,7 @@ impl Dag<'_, '_, '_, '_> {
                     self.k.b,
                 )?
                 else {
-                    return no();
+                    return self.missing_literal("String");
                 };
                 self.eval(ty, 0, 0)
             }
@@ -783,7 +829,7 @@ impl Dag<'_, '_, '_, '_> {
     }
 
     #[inline]
-    fn function_type(&mut self, ty: Id) -> R<(Id, Codomain)> {
+    fn function_type<const VERIFY: bool>(&mut self, ty: Id) -> R<(Id, Codomain)> {
         let binder = match self.node(ty) {
             Node::Pi(..) | Node::Fun(..) => ty,
             _ => self.whnf(ty)?,
@@ -791,6 +837,9 @@ impl Dag<'_, '_, '_, '_> {
         match self.node(binder) {
             Node::Pi(d, scope) => Ok((d, Codomain::Source(scope))),
             Node::Fun(d, _) => Ok((d, Codomain::Inferred(binder))),
+            _ if VERIFY && self.rigid(binder)? => {
+                Err(KErr::Rejected(Negative::RenovationConcreteMismatch))
+            }
             _ => no(),
         }
     }
@@ -841,7 +890,7 @@ impl Dag<'_, '_, '_, '_> {
                 next = i;
                 let (domain, range) = match pending {
                     Some(s) => (ty, Codomain::Source(s)),
-                    None => self.function_type(ty)?,
+                    None => self.function_type::<VERIFY>(ty)?,
                 };
                 let arg = self.arg(args, i);
                 if VERIFY {
@@ -900,25 +949,39 @@ impl Dag<'_, '_, '_, '_> {
         let Node::Const(ci, li) = self.node(head) else {
             return no();
         };
-        if ci != sci {
-            return no();
-        }
         let Some(ind) = self.k.const_view(ci)?.ind() else {
             return no();
         };
+        if ci != sci {
+            return if VERIFY {
+                Err(KErr::Rejected(Negative::RenovationProjectionFamily))
+            } else {
+                no()
+            };
+        }
         if !ind.permissions.has_projections() || ind.nidx != 0 || args.len != ind.nparams {
-            return no();
+            return if VERIFY {
+                Err(KErr::Rejected(Negative::RenovationProjectionForbidden))
+            } else {
+                no()
+            };
         }
         let [rule] = ind.ctors.rule_slice(self.k.env)? else {
             return no();
         };
         if index >= rule.num_fields {
-            return no();
+            return if VERIFY {
+                Err(KErr::Rejected(Negative::RenovationProjectionField))
+            } else {
+                no()
+            };
         }
         // A resume point proves the prefix *before* the stored field.
-        // Every earlier domain must be a proof when eliminating from Prop.
+        // Only earlier fields mentioned by the raw remaining telescope
+        // need a projection. Eliminating from Prop requires each such
+        // field and the selected field to be proofs.
         // Never resume a verified elimination from a known-only one.
-        let from_prop = VERIFY && self.known_prop_sort(record)?;
+        let from_prop = VERIFY && self.known_prop_sort::<true>(record)?;
         let key = (x, record | if VERIFY { TYPED_BIT } else { 0 });
         let previous = if index > 0 {
             self.projection_prefix
@@ -943,16 +1006,34 @@ impl Dag<'_, '_, '_, '_> {
                 let cli = self.k.rebind_instance(cci, li)?;
                 let mut ty = self.signature_type(cci, cli)?;
                 for i in 0..args.len {
-                    let (_, range) = self.function_type(ty)?;
+                    let (_, range) = self.function_type::<false>(ty)?;
                     ty = self.open_codomain(range, self.arg(args, i))?;
                 }
                 (0, ty)
             }
         };
         for j in start..=index {
-            let (domain, range) = self.function_type(ty)?;
-            if from_prop && !self.known_prop_sort(domain)? {
-                return no();
+            let (domain, range) = self.function_type::<false>(ty)?;
+            if from_prop {
+                let mut required = j == index;
+                if !required && let Codomain::Source(s) = range {
+                    let body = self.k.exprs.get(s.body, self.k.b)?;
+                    if body.ignores_innermost_binder() {
+                        // Open with the same unused slot as extend_for_body.
+                        // Never issue a judgment for this skipped projection.
+                        ty = self.open_body(s, body, 0)?;
+                        continue;
+                    }
+                    // A range alone cannot witness a forbidden dependency.
+                    required = body.plain_binding_mask().is_some();
+                }
+                if !self.known_prop_sort::<false>(domain)? {
+                    return if required {
+                        Err(KErr::Rejected(Negative::RenovationProjectionForbidden))
+                    } else {
+                        no()
+                    };
+                }
             }
             if j == index {
                 if index < rule.num_fields - 1 {
@@ -981,9 +1062,9 @@ impl Dag<'_, '_, '_, '_> {
         no()
     }
 
-    fn known_prop_sort(&mut self, ty: Id) -> R<bool> {
+    fn known_prop_sort<const VERIFY: bool>(&mut self, ty: Id) -> R<bool> {
         let tt = self.known(ty)?;
-        let level = self.sort_of(tt)?;
+        let level = self.require_sort::<VERIFY>(tt)?;
         self.k.is_zero(level)
     }
 }
@@ -1128,7 +1209,7 @@ fn original_judgments_require_every_operand_even_with_cached_results() {
     assert_eq!(d.info(identity).normal(), NONE);
     assert!(matches!(
         d.check(identity, different),
-        Err(KErr::Unsupported)
+        Err(KErr::Rejected(Negative::RenovationConcreteMismatch))
     ));
     let own = d.known(identity).unwrap();
     assert!(matches!(d.node(own), Node::Fun(..)));
@@ -1157,7 +1238,10 @@ fn original_judgments_require_every_operand_even_with_cached_results() {
     d.check(value, expected).unwrap();
     let own = d.infer(value).unwrap();
     assert!(matches!(d.node(own), Node::Fun(..)));
-    assert!(matches!(d.check(value, plain), Err(KErr::Unsupported)));
+    assert!(matches!(
+        d.check(value, plain),
+        Err(KErr::Rejected(Negative::RenovationConcreteMismatch))
+    ));
     let arg = d.fresh(p).unwrap();
     let app = d.apps(value, &[arg]).unwrap();
     assert_eq!(d.infer(app).unwrap(), d.infer(p).unwrap());
@@ -1173,7 +1257,10 @@ fn original_judgments_require_every_operand_even_with_cached_results() {
         assert_eq!(d.known(call).unwrap(), p);
         assert_eq!(d.info(call).ty(), NONE);
         assert_eq!(d.infer(call).unwrap(), p);
-        assert!(matches!(d.infer(wrong), Err(KErr::Unsupported)));
+        assert!(matches!(
+            d.infer(wrong),
+            Err(KErr::Rejected(Negative::RenovationConcreteMismatch))
+        ));
         assert_eq!(d.info(wrong).ty(), NONE);
     }
     let good = d.eval(good_let, 0, NONE).unwrap();
@@ -1191,7 +1278,10 @@ fn original_judgments_require_every_operand_even_with_cached_results() {
     assert!(matches!(d.node(through_template), Node::Let(..)));
     let bad = d.eval(under_lambda, 0, NONE).unwrap();
     for _ in 0..2 {
-        assert!(matches!(d.infer(bad), Err(KErr::Unsupported)));
+        assert!(matches!(
+            d.infer(bad),
+            Err(KErr::Rejected(Negative::RenovationConcreteMismatch))
+        ));
         assert_eq!(d.info(bad).ty(), NONE);
     }
     let conflicts = d.conflict_work;
@@ -1199,7 +1289,10 @@ fn original_judgments_require_every_operand_even_with_cached_results() {
     assert_eq!(d.eval(spilled, 0, 0).unwrap(), p);
     let unverified = d.eval(spilled, 0, NONE).unwrap();
     assert_ne!(unverified, p);
-    assert!(matches!(d.infer(unverified), Err(KErr::Unsupported)));
+    assert!(matches!(
+        d.infer(unverified),
+        Err(KErr::Rejected(Negative::RenovationConcreteMismatch))
+    ));
     d.conflict_work = conflicts;
     let mark = d.next_local;
     for e in [bad_app, bad_let, bad_lam] {
@@ -1209,9 +1302,15 @@ fn original_judgments_require_every_operand_even_with_cached_results() {
         d.info_mut(bad).remember(t);
         d.info_mut(bad).whnf = p;
         d.info_mut(bad).reduction = p;
-        assert!(matches!(d.check(bad, t), Err(KErr::Unsupported)));
+        assert!(matches!(
+            d.check(bad, t),
+            Err(KErr::Rejected(Negative::RenovationConcreteMismatch))
+        ));
         assert_eq!(d.info(bad).ty(), NONE);
-        assert!(matches!(d.infer(bad), Err(KErr::Unsupported)));
+        assert!(matches!(
+            d.infer(bad),
+            Err(KErr::Rejected(Negative::RenovationConcreteMismatch))
+        ));
         assert_eq!(d.next_local, mark);
         assert_eq!(d.k.depth, 0);
     }
@@ -1235,7 +1334,7 @@ fn original_judgments_require_every_operand_even_with_cached_results() {
     request.value = Some(bad_let);
     assert!(matches!(
         check(&mut d, &request, true),
-        Err(KErr::Unsupported)
+        Err(KErr::Rejected(Negative::RenovationConcreteMismatch))
     ));
     request.value = Some(prop);
     request.kind = Kind::Theorem;
@@ -1254,7 +1353,7 @@ fn original_judgments_require_every_operand_even_with_cached_results() {
     // h : (A : Type) → A → A. A previous check of h Prop x can
     // establish that x's type converts to Prop. When checking h Prop y,
     // comparing y's type to x's would bypass the blocked comparison
-    // with the actual domain. Keep that failure on the ordinary path.
+    // with the actual domain. Require the full comparison in that case.
     let h = d.fresh(pi).unwrap();
     let x_type = d.mk(Node::Ascribed(t, p)).unwrap();
     let y_type = d.mk(Node::Ascribed(t, x_type)).unwrap();
@@ -1302,14 +1401,14 @@ fn only_incomplete_search_can_retry_a_missed_type_equation() {
         // Pay for the previous lookup. A retry cannot extend the
         // enclosing allowance or publish the interrupted comparison.
         d.uncertain = true;
-        let saved = d.k.bounds;
+        let saved = d.k.limit;
         d.k.limit_total(d.k.steps + (d.k.steps - start));
         assert!(matches!(
             d.require_type_equal(prop, proxy),
             Err(KErr::Abort)
         ));
-        d.k.restore_bounds(saved);
-        assert_eq!(d.finishing, 0);
+        d.k.restore_limit(saved);
+        assert!(!d.finishing);
         assert!(d.h.equal_pairs[0].is_empty());
         assert_eq!(d.scratch_bytes, 0);
         assert_eq!(d.k.b.snapshot().live_capacity_bytes, live);
@@ -1331,7 +1430,7 @@ fn only_incomplete_search_can_retry_a_missed_type_equation() {
             Err(KErr::Unsupported)
         ));
         assert_eq!((d.k.depth, d.next_local), depth);
-        assert_eq!(d.finishing, 0);
+        assert!(!d.finishing);
         drop(std::mem::take(&mut d.misses));
         d.k.b.release(std::mem::take(&mut d.scratch_bytes)).unwrap();
     });
@@ -1348,7 +1447,7 @@ fn projection_prefixes_respect_subject_and_verification() {
         let universes = source.original_scope();
         let mut levels = Levels::worker();
         levels
-            .advance_original(scope.level_end, source, Some(&universes))
+            .advance_original(scope.level_end, source, universes)
             .unwrap();
         levels.start_graph().unwrap();
         let mut lane = Lane::default();

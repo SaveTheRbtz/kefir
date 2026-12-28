@@ -218,7 +218,7 @@ impl<'source> Environment<'source> {
                 slot: (recursor_start + member) as u32,
                 family: m.family,
                 rules,
-                nonrecursive: m.nonrecursive,
+
                 permissions: m.explicit_permissions.unwrap_or_else(|| {
                     InductivePermissions::legacy(
                         m.elimination,

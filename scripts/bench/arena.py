@@ -28,13 +28,16 @@ except ImportError:
     resource = None
 
 
-# All three profiles have a 16 GiB cap. Revision 21 also raises the context
-# and expression depth limits from 65,536 to 98,304.
+# All standard profiles have a 16 GiB cap. Revision 21 also raises the context
+# and expression depth limits from 65,536 to 98,304. Revision 22 accounts for graph-only
+# checking at the same limits.
 STANDARD_PROFILES = {
     17: "sha256:071e4734f38fcfc62fa4b35684892a3b7f0289453ea88a149c481f8409a05ecc",
     18: "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
     21: "sha256:6587a855f8b838ce336247b19ba136cc224f0ce83d404759ffcbfb82ad31b328",
+    22: "sha256:7cfb9c990a726f1b7e2f7676a6d6a680880ced1ffd80baf715ae44e3de2bb685",
 }
+LOCAL_PROFILES_514 = (STANDARD_PROFILES[21], STANDARD_PROFILES[22])
 
 # Published native Kefir hashes its execution policy into profile 21.
 # Pin that oracle separately from this branch's numeric profile.
@@ -279,9 +282,9 @@ def compare_report(name, actual, reference, *, published, allow_accounting_chang
         expected.pop(field)
     profile = actual["resource_profile"]
     reference_profile = PROFILE_514 if published else STANDARD_PROFILES[17]
-    allowed = (21,) if published else (18, 21)
+    allowed = LOCAL_PROFILES_514 if published else (STANDARD_PROFILES[18], *LOCAL_PROFILES_514)
     if (allow_accounting_changes and expected["resource_profile"] == reference_profile
-            and any(profile == STANDARD_PROFILES[n] for n in allowed)):
+            and profile in allowed):
         expected["resource_profile"] = profile
     accounting_changes = {}
     for field in ("work_charged", "peak_live_capacity_bytes"):
@@ -627,7 +630,7 @@ def main():
                         help="include per-export cache counts and suite totals from a cache-stats build")
     parser.add_argument("--allow-accounting-changes", action="store_true",
                         help="record work and capacity changes and allow pinned profile transitions "
-                             "(17 to 18 or 21, or published 21 to local 21 for --arena-514)")
+                             "(17 to 18, 21 or 22, or published 21 to local 21 or 22 for --arena-514)")
     parser.add_argument("--output", type=Path, help="write the summary and per-case counts as JSON")
     args = parser.parse_args()
     if args.interval_ms is not None:

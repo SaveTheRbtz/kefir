@@ -22,7 +22,7 @@ pub(super) fn parse_nat(bytes: &[u8], b: &mut Budget, reserved: &mut u64) -> R<N
     }
     Ok(NatLit::Small(n))
 }
-/// NONE is the zero constructor; other IDs come only from nat_value_in.
+/// NONE denotes the zero constructor. Other IDs index the literal store.
 /// The literal store is append-only throughout operand observation.
 pub(super) fn nat_literal(nats: &[NatLit], id: u32) -> &NatLit {
     if id == NONE {
@@ -146,52 +146,6 @@ pub(super) fn compare_naturals(
     let (x, y) = (x.as_bytes(), y.as_bytes());
     budget.charge_work((x.len() + y.len() + 4) as u64)?;
     Ok(x.len().cmp(&y.len()).then_with(|| x.cmp(y)))
-}
-
-pub(super) fn nat_eq(a: &NatLit, b: &NatLit, budget: &mut Budget) -> R<bool> {
-    Ok(match (a, b) {
-        (NatLit::Evicted(_), _) | (_, NatLit::Evicted(_)) => {
-            return Err(ResourceError::Invariant.into());
-        }
-        (NatLit::Small(x), NatLit::Small(y)) => x == y,
-        (NatLit::Big(x), NatLit::Big(y)) => x == y,
-        (NatLit::Computed(..), _) | (_, NatLit::Computed(..)) => {
-            compare_naturals(a, b, budget)?.is_eq()
-        }
-        _ => false,
-    })
-}
-pub(super) fn nat_pred(n: &NatLit, budget: &mut Budget, reserved: &mut u64) -> R<NatLit> {
-    match n {
-        NatLit::Evicted(_) => Err(ResourceError::Invariant.into()),
-        NatLit::Small(v) => Ok(NatLit::Small(v - 1)),
-        x @ NatLit::Computed(..) => {
-            computed_nat(Operation::Sub, x, &NatLit::Small(1), budget, reserved)
-        }
-        // This is the sole canonical big input whose predecessor is small.
-        NatLit::Big(bytes) if bytes == b"18446744073709551616" => Ok(NatLit::Small(u64::MAX)),
-        NatLit::Big(bytes) => {
-            // The only owned buffer is the retained result. Reserve its actual
-            // capacity before copying; failures retain ownership until rollback.
-            charge_bytes(budget, reserved, bytes.len())?;
-            let mut digits = copied(bytes)?;
-            let mut i = digits.len();
-            while i > 0 {
-                i -= 1;
-                if digits[i] == b'0' {
-                    digits[i] = b'9';
-                } else {
-                    digits[i] -= 1;
-                    break;
-                }
-            }
-            if digits[0] == b'0' {
-                digits.remove(0);
-            }
-            // Removing a leading zero does not shrink capacity or its charge.
-            Ok(NatLit::Big(digits))
-        }
-    }
 }
 
 pub(super) fn nat_small(

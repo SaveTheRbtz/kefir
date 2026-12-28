@@ -175,27 +175,14 @@ impl Kernel<'_, '_, '_> {
         }
         Ok(id)
     }
-    pub(super) fn store_product(&mut self, recipe: Recipe) -> R<u32> {
-        let id = self.product_id(recipe)?;
-        self.push(Val::Nat(id))
+    /// Operand observations borrow this append-only store. The byte
+    /// reservation remains in `self.reserved` until this attempt retires.
+    pub(super) fn store_nat(&mut self, n: NatLit) -> R<u32> {
+        let id = self.nats.len() as u32;
+        room(self.b, &mut self.reserved, &mut self.nats, 1)?;
+        self.nats.push(n);
+        Ok(id)
     }
-    pub(super) fn adjacent_computed(&mut self, id: u32, op: Operation) -> R<u32> {
-        let right = self.store_nat(NatLit::Small(1))?;
-        self.store_product(Recipe {
-            op,
-            left: id,
-            right,
-        })
-    }
-    pub(super) fn predecessor_value(&mut self, id: u32) -> R<u32> {
-        self.observe_natural(id, NONE)?;
-        if matches!(self.nats[id as usize], NatLit::Computed(..)) {
-            return self.adjacent_computed(id, Operation::Sub);
-        }
-        let n = nat_pred(&self.nats[id as usize], self.b, &mut self.reserved)?;
-        self.nat(n)
-    }
-
     fn remember_natural(&mut self, id: u32, recipe: Recipe, bytes: u64, pin: u32) -> R<()> {
         let store = &mut self.natural_store;
         let power = if recipe.op == Operation::Pow {

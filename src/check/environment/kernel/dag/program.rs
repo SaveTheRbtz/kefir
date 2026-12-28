@@ -73,6 +73,9 @@ impl<'w> Dag<'_, '_, 'w, '_> {
     pub(super) fn named_beta(&mut self, h: Id, s: Scope, args: Args) -> R<Id> {
         debug_assert_eq!(s.env, 0);
         debug_assert_ne!(s.li, NONE);
+        if self.preserve_syntax {
+            return self.beta(s, args);
+        }
         let mut tag = self.info(h).whnf;
         if tag == NONE {
             tag = self.compile_delta(s, args.len)?;
@@ -94,7 +97,7 @@ impl<'w> Dag<'_, '_, 'w, '_> {
         cache_event!(DagProgramRun, lookup(true));
         cache_event!(DagProgramWords, score(true, u64::from(inputs)));
         // Preserve the beta span. Charge all additional instruction reads.
-        self.k.application_span(u64::from(inputs) + 1)?;
+        self.k.steps_by(u64::from(inputs) + 1)?;
         let len = header & 255;
         self.k.steps_by(u64::from(len))?;
         let pc = start + 1;
@@ -194,7 +197,7 @@ impl<'w> Dag<'_, '_, 'w, '_> {
                     // The hint is the verified intrinsic type of this very
                     // operand. Neither substitution nor conversion can
                     // change that judgment. Finish it without deriving twice.
-                    self.require_type_equal(hint, domain)?;
+                    self.verify_equal(hint, domain)?;
                     checked += 1;
                     pc = end;
                     continue;
@@ -477,13 +480,8 @@ impl<'w> Dag<'_, '_, 'w, '_> {
         }
         // A partial use may precede a complete use. Don't disable the
         // signature merely because this particular call stopped too soon.
-        if self
-            .k
-            .exprs
-            .get(body, self.k.b)?
-            .pi_operands(self.k.exprs, self.k.b)?
-            .is_some()
-        {
+        let row = self.k.exprs.get(body, self.k.b)?;
+        if row.pi_operands(self.k.exprs, self.k.b)?.is_some() {
             return Ok(NONE);
         }
         let start = p.len;
@@ -491,7 +489,12 @@ impl<'w> Dag<'_, '_, 'w, '_> {
             // Discard only the incomplete piece. No partial domain can
             // reach this point or supply a typing premise.
             p.len = start;
+            // OPEN can capture only arguments of this call. A generated
+            // signature may also refer to checked locals. In that case
+            // leave the application to the graph's ordinary Pi traversal.
             if p.inputs == 1
+                || row.has_free()
+                || row.loose_range() > p.inputs
                 || !p.emit(TYPED_BIT | (p.inputs - 1))
                 || !p.emit(OPEN)
                 || !p.emit(body.slot())

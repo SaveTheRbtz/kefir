@@ -7,7 +7,6 @@ use std::sync::Mutex;
 enum Measures {
     Probes,
     Entries,
-    Direct,
     Bytes,
     Limited,
 }
@@ -22,33 +21,19 @@ caches! {
     DenseBinderRuns => "resident_binders", Probes;
     DenseAppRuns => "resident_app_continuations", Probes;
     SourceProofs => "original_proof_frontiers", Probes;
-    Normalized => "full_normalization", Limited;
-    Templates => "ordinary_instantiations", Bytes;
-    RulePrefixes => "closed_rule_prefixes", Probes;
-    StructuralPairs => "structural_pairs", Limited;
-    Exposed => "ordinary_heads", Bytes;
-    SessionInference => "session_inference", Probes;
-    Dependencies => "inference_dependencies", Probes;
     BindingsMemo => "binding_substitutions", Bytes;
-    BindingPlans => "binding_plans", Probes;
     SharedLevels => "shared_normalized_levels", Bytes;
     LevelPairs => "universe_pairs", Probes;
     LevelTemplates => "universe_substitutions", Bytes;
     Schema => "schema_matches", Probes;
     FieldWalk => "fieldless_walks", Probes;
-    NoRule => "negative_recursor_rules", Probes;
-    Ancestors => "environment_ancestors", Direct;
-    DirectBinding => "direct_environment_edges", Probes;
     AliasPath => "completed_alias_links", Probes;
     DagStolen => "independent_stolen_branch", Probes;
     DagGoalReuse => "independent_shared_premise", Probes;
     DagFork => "independent_argument_fork", Probes;
     DagAttempt => "independent_attempt", Probes;
     DagSteps => "independent_steps", Probes;
-    ReplaySteps => "ordinary_after_independent_steps", Probes;
     DagTime => "independent_ns", Probes;
-    ReplayOutcome => "ordinary_replay_completed", Probes;
-    ReplayTime => "ordinary_after_independent_ns", Probes;
     DagSources => "independent_sources", Probes;
     DagFieldRange => "field_ranges", Probes;
     DagAbsent => "independent_absent", Probes;
@@ -76,76 +61,22 @@ caches! {
     SignatureIdentity => "flat_signature_match", Probes;
     DagProgramWords => "named_delta_bindings_skipped", Probes;
     DagContexts => "independent_context_rows", Bytes;
-    DagSpill => "independent_protected_sources", Probes;
     Interned => "interned_graph_nodes", Bytes;
-    WeakHeads => "weak_head_values", Probes;
-    CorePairs => "converted_core_pairs", Probes;
-    CoreHeads => "delta_free_values", Probes;
     Views => "restored_constant_views", Probes;
-    Nearby => "nearby_thunks", Direct;
-    BindingPrefix => "evaluation_binding_prefix", Direct;
-    WideBindingPrefix => "wide_evaluation_binding_prefix", Direct;
-    BoundValue => "evaluation_bound_values", Probes;
-    CheckedArguments => "checked_arguments", Direct;
-    NeutralSourceDemand => "bounded_neutral_sources", Probes;
-    Leaves => "leaf_results", Direct;
-    CopiedNodes => "theorem_copy_nodes", Bytes;
     UniverseWalk => "universe_walk", Bytes;
-    HeadPairs => "compared_head_keys", Bytes;
-    Readback => "derived_readback", Entries;
-    Absent => "absent", Entries;
-    AlphaTypes => "alpha_types", Entries;
-    ArgProofStatus => "arg_proof_status", Entries;
-    ArgsFail => "args_fail", Entries;
     CanonOf => "canon_of", Entries;
-    ConstBody => "const_body", Entries;
     ConstByCanon => "const_by_canon", Entries;
-    ConstType => "const_type", Entries;
-    FreeValues => "free_values", Entries;
-    Inference => "infer_cache", Entries;
-    LargeReadNodes => "large_read_nodes", Entries;
-    LargeReadTypes => "large_read_types", Entries;
     LevelEq => "level_eq", Entries;
     LevelIndex => "level_index", Entries;
     LevelSubst => "level_subst", Entries;
     LinstIndex => "linst_index", Entries;
     DirectLevelScope => "direct_level_scope", Probes;
-    LocalIndex => "local_index", Entries;
-    ReadEnvironments => "read_environments", Entries;
-    DistantReuse => "distant_read_result", Probes;
-    ReadBounds => "distant_read_bounds", Entries;
-    ReadPlans => "read_plans", Entries;
-    RenameIds => "rename_ids", Entries;
-    RenamedEnvs => "renamed_envs", Entries;
-    RenamedSpines => "renamed_spines", Entries;
-    RenamedValues => "renamed_values", Entries;
-    RuleTrees => "derived_rule_trees", Entries;
-    RuleFailures => "attempt_rule_failures", Entries;
-    RuleRhs => "rule_rhs", Entries;
-    SourceSupport => "source_support", Entries;
-    StrExpansion => "str_expansion", Entries;
     SuccOf => "succ_of", Entries;
-    WideReadEnvironments => "wide_read_environments", Entries;
-    ClosedChecks => "closed_source_checks", Probes;
-    OpenChecks => "open_source_checks", Probes;
-    KnownTypes => "evaluated_value_types", Probes;
     Producers => "committed_producers", Bytes;
     Naturals => "computed_naturals", Bytes;
     Graph => "retained_graph", Limited;
     Donors => "proof_statement_donors", Bytes;
     Evaluation => "evaluation_memo", Bytes;
-    LeafValues => "evaluated_leaves", Bytes;
-    Closures => "closure_index", Bytes;
-    PowerComparisons => "natural_power_comparisons", Probes;
-    DirectEqual => "direct_equal_values", Direct;
-    FreshSpine => "uncollided_equal_spine", Probes;
-    FreshEqual => "uncollided_equal_values", Probes;
-    Equality => "value_equality", Bytes;
-    Values => "value_index", Bytes;
-    Cells => "cell_index", Bytes;
-    Syntax => "syntax_equality", Bytes;
-    EvalReadKeys => "evaluation_read_keys", Direct;
-    TypeReadKeys => "type_read_keys", Direct;
 }
 const COUNT: usize = CACHES.len();
 
@@ -271,9 +202,6 @@ pub fn write(mut out: impl Write) -> std::io::Result<()> {
             Measures::Probes => fields.retain(|key, _| key == "hits" || key == "misses"),
             Measures::Entries => {
                 fields.remove("peak_bytes");
-            }
-            Measures::Direct => {
-                fields.remove("peak_entries");
             }
             Measures::Bytes | Measures::Limited => {}
         }

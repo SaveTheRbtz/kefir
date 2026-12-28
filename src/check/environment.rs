@@ -27,13 +27,11 @@ mod annotations;
 mod constant_use;
 mod finite;
 pub(crate) mod kernel;
-pub(crate) use finite::{FiniteRequest, Referent as FiniteReferent};
-pub(crate) mod instantiation;
+
 mod native_natural;
 pub(crate) mod natural;
 mod predicates;
 mod quotient;
-mod raw_universe;
 mod string;
 mod unsafe_candidate;
 use crate::decode::primitive_decode::quotients::Role as QuotientRole;
@@ -107,10 +105,9 @@ impl Formation {
 struct AuxiliaryTemplates {
     expression_end: u32,
     level_end: NonZeroU32,
-    readback: bool,
 }
 #[cfg(target_pointer_width = "64")]
-const _: [(); 12] = [(); size_of::<Option<AuxiliaryTemplates>>()];
+const _: [(); 8] = [(); size_of::<Option<AuxiliaryTemplates>>()];
 #[derive(Clone, Copy)]
 struct Stage {
     phase: Formation,
@@ -140,7 +137,7 @@ impl PreparedCommit<'_, '_> {
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(size_of::<Formation>() == 8);
 #[cfg(target_pointer_width = "64")]
-const _: [(); 28] = [(); size_of::<Option<Stage>>()];
+const _: [(); 24] = [(); size_of::<Option<Stage>>()];
 
 #[derive(Clone, Copy, Default, Eq, PartialEq)]
 struct Span {
@@ -161,11 +158,6 @@ enum Payload {
 }
 #[derive(Clone, Copy)]
 struct Template {
-    // CHECKED_ORIGINAL_JUDGMENT: a definition certifies its checked open
-    // application body; a theorem certifies completed original proposition
-    // formation. Readers match kind. RAW_UNIVERSE: the mark of
-    // `raw_universe`, set at publication.
-    marks: u8,
     name: NameId,
     // Interpreted only with kind: original slot, or inert quotient payload.
     type_slot: u32,
@@ -178,16 +170,6 @@ struct Template {
 }
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(size_of::<Template>() == 48);
-const CHECKED_ORIGINAL_JUDGMENT: u8 = 1;
-const RAW_UNIVERSE: u8 = 2;
-impl Template {
-    fn checked_original_judgment(&self) -> bool {
-        self.marks & CHECKED_ORIGINAL_JUDGMENT != 0
-    }
-    fn raw_universe(&self) -> bool {
-        self.marks & RAW_UNIVERSE != 0
-    }
-}
 
 /// Every usable entry must have completed all semantic obligations before
 /// publication. `publish_validated` is private to this module and its validator child;
@@ -220,18 +202,11 @@ pub(crate) struct Environment<'source> {
     committed: u32,
     epoch: u32,
     stage: Option<Stage>,
-    /// Run-lifetime "no rule" memo: one bit per canonical name key,
-    /// covering `by_name`. A set bit means a full-allowance derivation of that
-    /// constant found no rule; it only withholds an optional derivation, and
-    /// no result, equality or failure is concluded from it. Scope: this run's
-    /// environment, all declarations, attempts and modes; bits are never
-    /// cleared, so a stale bit (a retired staged name) costs speed only.
-    no_rule: Vec<std::sync::atomic::AtomicU64>,
 }
 // Six columns can own the decoder's storage or borrow a worker's
-// prefix. The no-rule memo stays private to each environment.
+// prefix.
 #[cfg(target_pointer_width = "64")]
-const _: [(); 1152] = [(); size_of::<Environment>()];
+const _: [(); 1128] = [(); size_of::<Environment>()];
 // Preparation-only, same-owner checkpoint minted before begin_stage. It cannot
 // authorize publication or generated-root lookup; it only bounds retirement.
 struct SignatureStageCheckpoint {
@@ -408,7 +383,6 @@ impl Environment<'_> {
         self.by_name.grow(b, index_end)?;
         self.names.grow(b, name_end)?;
         self.hints.grow(b, hint_end)?;
-        b.grow_vec(&mut self.no_rule, index_end.div_ceil(64))?;
         let type_slot = match (request.kind, request.ty) {
             (StoredKind::Quotient(a), TypeSource::Quotient(b)) if a == b => 0,
             (StoredKind::Signature(_), TypeSource::Auxiliary(slot))
@@ -425,7 +399,6 @@ impl Environment<'_> {
             _ => return Err(ResourceError::Invariant),
         };
         let entry = Template {
-            marks: 0,
             name: request.name,
             type_slot,
             value: request.value,
@@ -443,8 +416,6 @@ impl Environment<'_> {
         while self.by_name.len() < index_end {
             self.by_name.push(std::sync::atomic::AtomicU32::new(0));
         }
-        self.no_rule
-            .resize_with(index_end.div_ceil(64), Default::default);
         self.names.owned()?.extend_from_slice(request.parameters);
         self.names.owned()?.extend_from_slice(request.all);
         self.hints.owned()?.extend_from_slice(bytes);
@@ -544,7 +515,6 @@ impl Environment<'_> {
                 .ok()
                 .and_then(NonZeroU32::new)
                 .ok_or(ResourceError::Invariant)?,
-            readback: false,
         };
         let phase = self.begin_stage(expression_end, level_end, b)?;
         self.stage

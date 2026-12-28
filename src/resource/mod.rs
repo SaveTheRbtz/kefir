@@ -50,10 +50,10 @@ pub(crate) enum ResourceError {
     Invariant,
 }
 
-/// Counter for a demanded reduction route, not total work fuel.
-/// Only a new independent declaration request may start at zero. Every child
-/// continuation inherits its parent's current counter; completed reductions
-/// carry the advanced counter onward. Copying it cannot authorize a reset.
+/// A staged telescope carries the head rewrites performed by its graph
+/// queries. Each query accumulates fresh head steps, including dependent
+/// calls. Cache reads charge work but do not repeat completed rewrites.
+/// Independent declaration graphs use the global work bound.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct ReductionPath(u32);
 impl ReductionPath {
@@ -67,25 +67,6 @@ impl ReductionPath {
 
     pub(crate) fn start() -> Self {
         Self(0)
-    }
-    /// Completed route distance, used certificates. The caller must
-    /// supply this route's incoming counter, never an unrelated/reset route.
-    pub(crate) fn height_since(self, incoming: Self) -> Result<u32, ResourceError> {
-        self.0
-            .checked_sub(incoming.0)
-            .ok_or(ResourceError::Invariant)
-    }
-    /// Replay a completed height certificate without executing or
-    /// counting reductions. The caller must have validated cache scope/key.
-    pub(crate) fn after_height(self, height: u32) -> Result<Self, ResourceError> {
-        let next = self
-            .0
-            .checked_add(height)
-            .ok_or(ResourceError::ReductionPath)?;
-        if next > Self::limit() {
-            return Err(ResourceError::ReductionPath);
-        }
-        Ok(Self(next))
     }
     /// Reserve a possible successful step before executing it. This value is
     /// published only with a completed reduction; failure returns no new route.
@@ -168,26 +149,15 @@ impl Budget {
     }
 
     #[cfg(feature = "introspection")]
-    pub(crate) fn capture_failure(
-        &mut self,
-        mut snapshot: crate::report::failure_snapshot::Snapshot,
-    ) {
+    pub(crate) fn capture_failure(&mut self, snapshot: crate::report::failure_snapshot::Snapshot) {
         match &mut self.failure_snapshot {
             None => self.failure_snapshot = Some(snapshot),
             Some(current) if !current.has_rules() && snapshot.has_rules() => {
-                snapshot.merge_context(current);
                 *current = snapshot;
             }
-            Some(current) if current.has_rules() && !snapshot.has_rules() => {
-                current.merge_context(&snapshot);
-            }
+
             Some(_) => {}
         }
-    }
-
-    #[cfg(feature = "introspection")]
-    pub(crate) fn clear_trial_failure(&mut self) {
-        self.failure_snapshot = None;
     }
 
     #[cfg(feature = "introspection")]

@@ -188,34 +188,15 @@ fn match_restored_rule_type(
     row: &recursors::Rule,
     scope: Scope<'_>,
     work: &mut Working<'_>,
-    environment: &mut Environment,
+    environment: &Environment,
 ) -> Result<(), Stop> {
     let phase = scope.formation.ok_or(ResourceError::Invariant)?;
     environment.check_visibility(scope.before, Some(phase))?;
-    let templates = environment
-        .stage
-        .as_mut()
-        .and_then(|stage| stage.auxiliary.as_mut())
-        .ok_or(ResourceError::Invariant)?;
-    if templates.readback {
-        return Err(ResourceError::Invariant.into());
-    }
-    templates.readback = true;
-    let result = work
-        .infer_at(row.rhs, ReductionPath::start(), scope, environment)
-        .and_then(|actual| {
-            if scheme::matches(work, actual.ty, row.ty)? {
-                Ok(())
-            } else {
-                // A generated-template mismatch cannot reject the input.
-                Err(Stop::Unsupported)
-            }
-        });
     environment
         .stage
-        .as_mut()
-        .and_then(|stage| stage.auxiliary.as_mut())
-        .ok_or(ResourceError::Invariant)?
-        .readback = false;
-    result
+        .as_ref()
+        .and_then(|stage| stage.auxiliary.as_ref())
+        .ok_or(ResourceError::Invariant)?;
+    work.check_formation_rule(row.rhs, row.ty, scope, environment)
+        .and_then(|ok| if ok { Ok(()) } else { Err(Stop::Unsupported) })
 }

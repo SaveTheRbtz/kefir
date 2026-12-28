@@ -9,9 +9,9 @@ use std::cmp::Ordering;
 mod group;
 mod manifest;
 mod matching;
-mod runtime;
+
 mod schema;
-pub(crate) use runtime::{Referent, Request as FiniteRequest};
+
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub(super) struct Certificate {
     masks: [[u32; manifest::MASK_WORDS]; 2],

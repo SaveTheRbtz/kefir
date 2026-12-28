@@ -529,7 +529,10 @@ impl Dag<'_, '_, '_, '_> {
             Node::Lam(d, s) => (d, fingerprint([3, d, s.body.slot(), s.env, s.li])),
             Node::Pi(d, s) => (d, fingerprint([4, d, s.body.slot(), s.env, s.li])),
             Node::Fun(d, s) => (d, fingerprint([5, d, s.body.slot(), s.env, s.li])),
-            Node::Let(t, s) => (t, fingerprint([6, t, s.body.slot(), s.env, s.li])),
+            Node::Let(t, s, nondep) => (
+                t,
+                fingerprint([6, t, s.body.slot(), s.env, s.li, nondep as u32]),
+            ),
             Node::Proj(ci, i, x) => (x, fingerprint([7, ci, i, x])),
             Node::Lit(e) => (0, fingerprint([8, e.slot()])),
             Node::Wide(i) => (0, fingerprint([13, i])),
@@ -787,14 +790,17 @@ impl Dag<'_, '_, '_, '_> {
         li: u32,
     ) -> R<Id> {
         debug_assert!((1..=MAX_ARITY).contains(&ids.len()));
-        if !SRC && let Node::Lam(_, s) = self.node(f) {
+        if !SRC
+            && !self.preserve_syntax
+            && let Node::Lam(_, s) = self.node(f)
+        {
             cache_event!(ResolvedCall, lookup(false));
             return self.read_beta(s, ids, env, li);
         }
         let mut key = CallKey::new(f);
         for x in ids.iter_mut() {
             // Each original operand precedes the already visible root.
-            debug_assert!(!SRC || (*x as usize) < self.k.expression_end);
+            debug_assert!(!SRC || (*x as usize) < self.source_end);
             let row = self
                 .k
                 .exprs
@@ -1275,10 +1281,10 @@ mod tests {
             }
             let entry = d.h.rows.len;
             let edges = d.h.edges.len();
-            let bounds = d.k.bounds;
+            let bounds = d.k.limit;
             d.k.limit_total(d.k.steps + 3);
             let denied = d.apps(f, &[z, y, x]);
-            d.k.restore_bounds(bounds);
+            d.k.restore_limit(bounds);
             assert!(matches!(denied, Err(KErr::Abort)));
             assert_eq!(entry, d.h.rows.len);
             assert_eq!(edges, d.h.edges.len());
@@ -1326,10 +1332,10 @@ mod tests {
             // the same hash. No payload may escape the interrupted call.
             let start = d.k.steps;
             let before = (d.h.rows.len, d.h.edges.len());
-            let bounds = d.k.bounds;
+            let bounds = d.k.limit;
             d.k.limit_total(start + 3);
             let denied = d.apps(f, &[y, x]);
-            d.k.restore_bounds(bounds);
+            d.k.restore_limit(bounds);
             assert!(matches!(denied, Err(KErr::Abort)));
             assert_eq!(d.k.steps - start, 5);
             assert_eq!((d.h.rows.len, d.h.edges.len()), before);
@@ -1443,12 +1449,12 @@ mod tests {
         with_empty(|d| {
             let t = d.mk(Node::Sort(LevelId::ZERO)).unwrap();
             let f = d.fresh(t).unwrap();
-            let saved = d.k.bounds;
+            let saved = d.k.limit;
             let reserved = d.reserved;
             let owner = d.k.reserved;
             d.k.limit_total(d.k.steps);
             assert!(matches!(d.apps(f, &[t, f]), Err(KErr::Abort)));
-            d.k.restore_bounds(saved);
+            d.k.restore_limit(saved);
             assert!(d.h.edges.is_empty());
             assert_eq!(d.reserved, reserved);
             let app = d.apps(f, &[t, f]).unwrap();

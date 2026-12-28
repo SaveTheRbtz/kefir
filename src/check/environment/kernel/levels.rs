@@ -3,7 +3,7 @@
 use super::*;
 
 impl<'e, 'w> Kernel<'e, 'w, '_> {
-    #[inline]
+    #[cfg(test)]
     pub(super) fn subst_level(&mut self, l: LevelId, li: u32) -> R<LevelId> {
         if li != 0 {
             let node = self.levels.get(l, self.b)?;
@@ -175,11 +175,25 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         };
         Ok(r)
     }
+    /// In the 3.1 ordered comparison, succ(imax(u, 1)) can differ from
+    /// succ(max(u, 1)). Substitution keeps the raw parent iff both children
+    /// retain their original slots, even for a second spelling of u. An
+    /// argument can be forwarded through other templates, so preserve its
+    /// identity before seeing which declaration will consume it. In 3.2
+    /// universe equality is extensional and cannot observe this distinction.
+    #[inline]
+    pub(super) fn preserve_level_slots(&self) -> bool {
+        self.levels.has_raw_imax_rebuild()
+            && self.levels.profile() == crate::check::rules::RuleProfile::LeanExport310
+    }
+
     /// One representative per structurally equal level: the level store gives
     /// every constructed node a fresh identity, which would otherwise split
     /// equal constant instances and sorts.
     pub(super) fn canon_level(&mut self, l: LevelId) -> R<LevelId> {
-        if l == LevelId::ZERO {
+        if l == LevelId::ZERO
+            || (self.preserve_level_slots() && self.levels.get(l, self.b)?.has_param())
+        {
             return Ok(l);
         }
         if let Some(&c) = cache_get!(CanonOf, self.canon_of, &l.slot()) {

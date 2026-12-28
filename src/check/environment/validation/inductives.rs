@@ -33,7 +33,7 @@ fn capture(
         rules,
         identities,
         invariant,
-        delayed: None,
+
         mismatch: None,
         sources: Sources {
             expressions,

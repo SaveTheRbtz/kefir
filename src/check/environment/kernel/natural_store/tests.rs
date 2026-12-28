@@ -108,7 +108,7 @@ fn an_unpinned_power_is_still_evictable() {
 }
 
 #[test]
-fn witness_literals_without_a_recipe_are_never_relinked() {
+fn literals_without_a_recipe_are_never_relinked() {
     with_product(|k, recipe| {
         let value = computed_nat(
             recipe.op,
@@ -119,7 +119,7 @@ fn witness_literals_without_a_recipe_are_never_relinked() {
         )
         .unwrap();
         let id = k.nats.len() as u32;
-        k.nat(value).unwrap();
+        k.store_nat(value).unwrap();
         k.observe_natural(id, NONE).unwrap();
         assert!(k.natural_store.is_empty());
     });
@@ -142,8 +142,8 @@ fn with_product(test: impl FnOnce(&mut Kernel<'_, '_, '_>, Recipe)) {
     let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
     k.init().unwrap();
     let left = k.nats.len() as u32;
-    k.nat(NatLit::Small(u64::MAX)).unwrap();
-    k.nat(NatLit::Small(2)).unwrap();
+    k.store_nat(NatLit::Small(u64::MAX)).unwrap();
+    k.store_nat(NatLit::Small(2)).unwrap();
     let recipe = Recipe {
         op: Operation::Mul,
         left,
@@ -156,7 +156,7 @@ fn with_wide_product(test: impl FnOnce(&mut Kernel<'_, '_, '_>, Recipe)) {
     with_product(|k, mut product| {
         product.left = k.nats.len() as u32;
         let wide = parse_nat(&[b'9'; 640], k.b, &mut k.reserved).unwrap();
-        k.nat(wide).unwrap();
+        k.store_nat(wide).unwrap();
         test(k, product);
     });
 }
@@ -166,7 +166,7 @@ fn compact_products_outlive_the_replay_depth_and_stay_with_the_graph() {
     with_product(|k, mut product| {
         for _ in 0..64 {
             let next = k.nats.len() as u32;
-            k.store_product(product).unwrap();
+            k.product_id(product).unwrap();
             product.left = next;
         }
         k.observe_natural(product.left, NONE).unwrap();
@@ -191,7 +191,7 @@ fn early_results_of_a_long_chain_do_not_need_deep_replay() {
         let first = k.nats.len() as u32;
         for _ in 0..513 {
             let next = k.nats.len() as u32;
-            k.store_product(product).unwrap();
+            k.product_id(product).unwrap();
             product.left = next;
         }
         // A 256-entry cache used to evict both operands, leaving more
@@ -211,14 +211,14 @@ fn early_results_of_a_long_chain_do_not_need_deep_replay() {
 fn oversized_pair_stays_available_until_next_admission() {
     with_wide_product(|k, recipe| {
         let x = k.nats.len() as u32;
-        k.store_product(recipe).unwrap();
+        k.product_id(recipe).unwrap();
         // Model a single oversized result by increasing its reservation.
         // A second equal product evicts it. Replaying it later has real size.
         k.b.reserve(BYTES).unwrap();
         k.reserved += BYTES;
         k.natural_store.entries[0].bytes += BYTES;
         k.natural_store.bytes += BYTES;
-        k.store_product(recipe).unwrap();
+        k.product_id(recipe).unwrap();
         assert!(matches!(k.nats[x as usize], NatLit::Evicted(_)));
         let y = x + 1;
         // The other operand is also oversized. It must stay live during replay.
@@ -233,7 +233,7 @@ fn oversized_pair_stays_available_until_next_admission() {
                 .is_eq()
         );
         assert_eq!(k.natural_store.len, 2);
-        k.store_product(recipe).unwrap();
+        k.product_id(recipe).unwrap();
         assert!(matches!(k.nats[y as usize], NatLit::Evicted(_)));
         assert!(k.natural_store.bytes < BYTES);
     });
@@ -252,7 +252,7 @@ fn only_products_above_the_scalar_boundary_need_recipes() {
         )
         .unwrap();
         product.left = k.nats.len() as u32;
-        k.nat(start).unwrap();
+        k.store_nat(start).unwrap();
         for (op, resident) in [
             (Operation::Mul, true),
             (Operation::Mul, false),
@@ -260,7 +260,7 @@ fn only_products_above_the_scalar_boundary_need_recipes() {
         ] {
             let result = k.nats.len() as u32;
             product.op = op;
-            k.store_product(product).unwrap();
+            k.product_id(product).unwrap();
             let NatLit::Computed(_, slot) = k.nats[result as usize] else {
                 panic!()
             };

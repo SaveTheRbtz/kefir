@@ -49,6 +49,7 @@ impl<'w> Dag<'_, '_, 'w, '_> {
 
     #[inline]
     pub(super) fn equal(&mut self, a: Id, b: Id, mode: Compared) -> R<bool> {
+        self.k.b.observe(crate::resource::Event::ConversionSteps, 1);
         if a == b {
             return Ok(true);
         }
@@ -68,8 +69,8 @@ impl<'w> Dag<'_, '_, 'w, '_> {
             return Ok(true);
         }
         // Failed search is a scheduling hint in precisely one declaration.
-        // A completed positive receipt always wins. Reusing a failure can
-        // only send this obligation to the ordinary complete evaluator.
+        // A completed positive receipt always wins. A saved failure
+        // cannot witness a contradiction.
         let blocked = (
             a | ((class as u32 & 1) << 31),
             b | (((class as u32 >> 1) & 1) << 31),
@@ -150,6 +151,12 @@ impl<'w> Dag<'_, '_, 'w, '_> {
                 _ => {}
             }
 
+            if let Some((x, y)) = self.cancel_offsets(a, b)? {
+                a = x;
+                b = y;
+                continue;
+            }
+
             // Meet on the raw head before exposing either eliminator's major
             // or entering a definition. A failed probe is never inequality.
             if self.conv_aligned(a, b, proofs)? {
@@ -184,7 +191,21 @@ impl<'w> Dag<'_, '_, 'w, '_> {
                 a = x;
                 b = y;
             } else {
-                let (p, q) = (self.conv_priority(a)?, self.conv_priority(b)?);
+                let (mut p, mut q) = (self.conv_priority(a)?, self.conv_priority(b)?);
+                // A definition on the opposite side can expose the very
+                // same sum, before we demand either expensive argument.
+                if p.is_some() && q.is_some() {
+                    if p >= q && self.exposes_argument(b, a)?
+                        || q >= p && self.exposes_argument(a, b)?
+                    {
+                        return Ok(true);
+                    }
+                    if p >= q && self.addition(a)? {
+                        p = None;
+                    } else if q >= p && self.addition(b)? {
+                        q = None;
+                    }
+                }
                 if p.is_none() && q.is_none() {
                     break;
                 }
@@ -220,6 +241,85 @@ impl<'w> Dag<'_, '_, 'w, '_> {
             (_, Node::Lit(_) | Node::Wide(_)) => self.conv_wide(b, a),
             _ => self.conv_structure(a, b),
         }
+    }
+
+    // A selector may return its operand unchanged. Before unfolding an
+    // operand visible on the opposite side, try to reach that exact ID.
+    // Discard an inconclusive search and resume ordinary delta order.
+    fn exposes_argument(&mut self, call: Id, argument: Id) -> R<bool> {
+        let (_, args) = self.parts(call);
+        if args.len == 0 {
+            return Ok(false);
+        }
+        self.k.steps_by(u64::from(args.len))?;
+        if !self.slice(args).contains(&argument) {
+            return Ok(false);
+        }
+        self.probe_arguments(|d| {
+            let mut t = call;
+            loop {
+                t = d.core(t)?;
+                if t == argument {
+                    return Ok(true);
+                }
+                let Some(next) = d.delta(t)? else {
+                    return Ok(false);
+                };
+                if next == argument {
+                    return Ok(true);
+                }
+                t = next;
+                d.k.step()?;
+            }
+        })
+    }
+
+    pub(super) fn addition(&mut self, t: Id) -> R<bool> {
+        let (h, xs) = self.parts(t);
+        Ok(xs.len == 2
+            && matches!(self.node(h),Node::Const(c,0) if self.k.natop(c)?==Some(Operation::Add)))
+    }
+
+    // In Nat, x + n and y + m have the same final min(n,m)
+    // successors. First compare just the differing argument if the
+    // other is identical. Only certified addition has this rule, and
+    // at least one addition disappears.
+    #[inline]
+    fn cancel_offsets(&mut self, a: Id, b: Id) -> R<Option<(Id, Id)>> {
+        let (f, xs) = self.parts(a);
+        let (g, ys) = self.parts(b);
+        if f != g || xs.len != 2 || ys.len != 2 {
+            return Ok(None);
+        }
+        let Node::Const(ci, 0) = self.node(f) else {
+            return Ok(None);
+        };
+        if self.k.natop(ci)? != Some(Operation::Add) {
+            return Ok(None);
+        }
+        let (x, y) = (self.arg(xs, 0), self.arg(ys, 0));
+        let (n, m) = (self.arg(xs, 1), self.arg(ys, 1));
+        if n == m {
+            return Ok(Some((x, y)));
+        }
+        if x == y {
+            return Ok(Some((n, m)));
+        }
+        let (Some(n), Some(m)) = (self.natural_operand(n)?, self.natural_operand(m)?) else {
+            return Ok(None);
+        };
+        let result = match self.natural_order(n, m)? {
+            std::cmp::Ordering::Equal => (x, y),
+            std::cmp::Ordering::Less => {
+                let rest = self.arithmetic(Operation::Sub, m, n)?;
+                (x, self.apps(f, &[y, rest])?)
+            }
+            std::cmp::Ordering::Greater => {
+                let rest = self.arithmetic(Operation::Sub, n, m)?;
+                (self.apps(f, &[x, rest])?, y)
+            }
+        };
+        Ok(Some(result))
     }
 
     // Inspect each visible signature only at an uncached proof query.
@@ -366,6 +466,9 @@ impl<'w> Dag<'_, '_, 'w, '_> {
             // it before proof irrelevance can erase a computing major.
             Node::Lam(..) | Node::Let(..) | Node::Ascribed(..) => return Ok(false),
             Node::Var(..) => true,
+            // A stuck projection must compare its receivers even when
+            // the selected field has no further arguments.
+            Node::Proj(..) if self.finishing => self.core(a)? == a && self.core(b)? == b,
             Node::Const(ci, _) => {
                 let view = self.k.const_view(ci)?;
                 // A quotient in Prop can eliminate into Type. Erasing
@@ -378,43 +481,57 @@ impl<'w> Dag<'_, '_, 'w, '_> {
                     if self.core(a)? != a || self.core(b)? != b {
                         return Ok(false);
                     }
-                    false
+                    // Both eliminators are stuck. Their operands can no
+                    // longer be discarded by a head step in this equation.
+                    self.finishing
+                } else if let Some(rec) = view.rec() {
+                    // A data recursor on a neutral major cannot discard
+                    // arguments. Establish that fact on both sides first.
+                    self.finishing && rec.data_major && self.core(a)? == a && self.core(b)? == b
                 } else {
-                    view.rec().is_none() && view.quot().is_none() && view.delta().is_none()
+                    view.quot().is_none() && view.delta().is_none()
                 }
             }
             _ => false,
         };
-        if !proofs && rigid {
-            return self.conv_span(xs, ys);
-        }
-
-        // Beta, iota, delta, projection or proof irrelevance can discard
-        // arbitrarily expensive arguments. Bound the entire positive probe,
-        // sharing its deadline with every nested comparison.
-        let saved = self.k.bounds;
-        let deadline = if self.finishing != 0 {
-            self.k
-                .steps
-                .saturating_add(ARGS_BUDGET * 8)
-                .max(self.finishing)
-        } else {
-            self.k.steps.saturating_add(ARGS_BUDGET)
-        };
-        self.k.limit_total(deadline);
-        let result = (|| {
+        let congruent = |d: &mut Self| {
             if let Some((x, y)) = projections
-                && !self.equal(x, y, Compared::Terms)?
+                && !d.equal(x, y, Compared::Terms)?
             {
                 return Ok(false);
             }
-            self.conv_span(xs, ys)
-        })();
-        self.k.restore_bounds(saved);
+            d.conv_span(xs, ys)
+        };
+        // At an irreducible head on the final attempt, proof irrelevance
+        // is the last way to avoid comparing arguments.
+        if rigid && (!proofs || self.finishing) {
+            if proofs {
+                let ty = self.known(a)?;
+                if self.conv_prop(ty)? {
+                    return Ok(false);
+                }
+            }
+            return congruent(self);
+        }
+
+        // Reducing either head may discard the arguments. Limit the
+        // initial probe, including any comparisons beneath it. On a
+        // demanded retry only the enclosing limits apply.
+        if self.finishing {
+            return congruent(self);
+        }
+        self.probe_arguments(congruent)
+    }
+
+    fn probe_arguments(&mut self, congruent: impl FnOnce(&mut Self) -> R<bool>) -> R<bool> {
+        let saved = self.k.limit;
+        self.k.limit_total(self.k.steps.saturating_add(ARGS_BUDGET));
+        let result = congruent(self);
+        self.k.restore_limit(saved);
         match result {
             Err(e @ (KErr::Resource(_) | KErr::LiteralArithmetic | KErr::StepLimit)) => Err(e),
             Err(KErr::Abort) if self.k.steps > self.k.limit => Err(KErr::Abort),
-            _ if self.k.exhausted()? => step_limit(),
+            _ if self.k.exhausted() => step_limit(),
             Err(KErr::Abort) => {
                 self.uncertain = true;
                 Ok(false)
@@ -489,6 +606,17 @@ impl<'w> Dag<'_, '_, 'w, '_> {
         self.equal(body, applied, Compared::Terms)
     }
 
+    pub(super) fn record_fields(&mut self, t: Id, family: u32, arity: u32) -> R<Option<Args>> {
+        let (h, args) = self.parts(t);
+        if args.len == arity
+            && let Node::Const(c, _) = self.node(h)
+            && matches!(self.k.const_view(c)?.ctor(), Some((parent,_)) if parent == family)
+        {
+            return Ok(Some(args));
+        }
+        Ok(None)
+    }
+
     fn conv_structure(&mut self, a: Id, b: Id) -> R<bool> {
         let ta = self.known(a)?;
         let record = self.whnf(ta)?;
@@ -533,19 +661,16 @@ impl<'w> Dag<'_, '_, 'w, '_> {
         if !ind.permissions.has_projections() || self.conv_prop(record)? {
             return Ok(false);
         }
-        let ctor = |this: &mut Self, t| -> R<Option<Args>> {
-            let (h, args) = this.parts(t);
-            if ind.nparams.checked_add(count) == Some(args.len)
-                && let Node::Const(c, _) = this.node(h)
-                && matches!(this.k.const_view(c)?.ctor(), Some((parent,_)) if parent == family)
-            {
-                return Ok(Some(args));
-            }
-            Ok(None)
-        };
+        let arity = ind
+            .nparams
+            .checked_add(count)
+            .ok_or(ResourceError::Counter)?;
         // If both are constructors of this family then the aligned-head
         // comparison already tried the same field equations.
-        let (fields, x) = match (ctor(self, a)?, ctor(self, b)?) {
+        let (fields, x) = match (
+            self.record_fields(a, family, arity)?,
+            self.record_fields(b, family, arity)?,
+        ) {
             (Some(fields), None) => (fields, b),
             (None, Some(fields)) => (fields, a),
             (None, None) if renovation => {
@@ -723,7 +848,10 @@ fn dependent_congruence_transports_only_equal_prefixes() {
     assert_eq!(d.info(v).ty(), NONE);
     // An independently required argument check must still fail.
     let wrong = d.apps(bare, &[p, z]).unwrap();
-    assert!(matches!(d.check(wrong, sort), Err(KErr::Unsupported)));
+    assert!(matches!(
+        d.check(wrong, sort),
+        Err(KErr::Rejected(Negative::RenovationConcreteMismatch))
+    ));
     assert_eq!(d.info(wrong).ty(), NONE);
     let f = d.fresh(ty).unwrap();
     let a = d.apps(f, &[p, x]).unwrap();
@@ -732,15 +860,15 @@ fn dependent_congruence_transports_only_equal_prefixes() {
     for t in [a, b, c] {
         d.check(t, sort).unwrap();
     }
-    let saved = d.k.bounds;
+    let saved = d.k.limit;
     d.k.limit_total(d.k.steps + 1);
     assert!(matches!(d.equal(a, b, Compared::Terms), Err(KErr::Abort)));
     assert_eq!(d.k.depth, 0);
-    d.k.restore_bounds(saved);
+    d.k.restore_limit(saved);
     // A failed or aborted derivation cannot supply a hit in one step.
     d.k.limit_total(d.k.steps + 1);
     assert!(matches!(d.equal(b, a, Compared::Terms), Err(KErr::Abort)));
-    d.k.restore_bounds(saved);
+    d.k.restore_limit(saved);
     assert!(d.equal(a, b, Compared::Types).unwrap());
     assert!(!d.equal(a, c, Compared::Types).unwrap());
     for (lhs, rhs, mode, hit) in [
@@ -751,7 +879,7 @@ fn dependent_congruence_transports_only_equal_prefixes() {
     ] {
         d.k.limit_total(d.k.steps + 1);
         let outcome = d.equal(lhs, rhs, mode);
-        d.k.restore_bounds(saved);
+        d.k.restore_limit(saved);
         if hit {
             assert!(matches!(outcome, Ok(true)));
         } else {
@@ -773,7 +901,7 @@ fn dependent_congruence_transports_only_equal_prefixes() {
     for mode in [Compared::Types, Compared::NonProof, Compared::Terms] {
         d.k.limit_total(d.k.steps + 1);
         let result = d.equal(b, a, mode);
-        d.k.restore_bounds(saved);
+        d.k.restore_limit(saved);
         if mode == Compared::Terms {
             assert!(matches!(result, Err(KErr::Abort)));
         } else {
@@ -798,7 +926,7 @@ fn dependent_congruence_transports_only_equal_prefixes() {
     d.check(rhs, sort).unwrap();
     d.k.limit_total(d.k.steps + 32 * HEIGHT);
     assert!(d.equal(lhs, rhs, Compared::Types).unwrap());
-    d.k.restore_bounds(saved);
+    d.k.restore_limit(saved);
     let (_, args) = d.parts(rhs);
     let different_local = d.apps_from(alt, args).unwrap();
     d.check(different_local, sort).unwrap();
@@ -833,7 +961,7 @@ fn dependent_congruence_transports_only_equal_prefixes() {
     for mode in [Compared::Types, Compared::Terms] {
         d.k.limit_total(d.k.steps + 1);
         assert!(d.equal(pi, fun, mode).unwrap());
-        d.k.restore_bounds(saved);
+        d.k.restore_limit(saved);
     }
     assert!(!d.confirmed(pair, 1));
     assert!(!d.equal(fun, other, Compared::Types).unwrap());
@@ -850,7 +978,7 @@ fn dependent_congruence_transports_only_equal_prefixes() {
         d.equal(fixed, id, Compared::Terms),
         Err(KErr::Abort)
     ));
-    d.k.restore_bounds(saved);
+    d.k.restore_limit(saved);
     assert_eq!(d.next_local, mark);
     assert!(!d.equal(fixed, id, Compared::Terms).unwrap());
     assert_eq!(d.next_local, mark);
@@ -876,9 +1004,24 @@ fn dependent_congruence_transports_only_equal_prefixes() {
     for operand in [g, alias] {
         d.k.limit_total(d.k.steps + 1);
         assert!(d.equal(operand, lam, Compared::Terms).unwrap());
-        d.k.restore_bounds(saved);
+        d.k.restore_limit(saved);
     }
     assert!(!d.equal(h, lam, Compared::Terms).unwrap());
+
+    // g (h p) and g (h slow) have the same non-proof local heads.
+    // The operand needs more work than either speculative allowance.
+    // Changing p to q must still invalidate the equation.
+    let mut slow = p;
+    for _ in 0..=8 * ARGS_BUDGET {
+        slow = d.mk(Node::Ascribed(sort, slow)).unwrap();
+    }
+    let [left, right, wrong] = [p, slow, q].map(|arg| {
+        let inner = d.apps(h, &[arg]).unwrap();
+        d.apps(g, &[inner]).unwrap()
+    });
+    d.require_type_equal(left, right).unwrap();
+    assert!(d.require_type_equal(left, wrong).is_err());
+    assert_eq!(d.info(left).ty(), NONE);
     assert_eq!(d.k.depth, 0);
     let bytes = d.reserved;
     drop(d);
@@ -897,7 +1040,6 @@ fn data_results_require_universal_positivity() {
         ["u", "F", "G"].map(|name| names.append(n, Component::String(name), &mut b).unwrap());
     let mut levels = Levels::new(&mut b).unwrap();
     let l = levels.append(LevelKind::Param(u), &names, &mut b).unwrap();
-    levels.observe_decoded_param(u, l, &names, &mut b).unwrap();
     let high = levels.append(LevelKind::Succ(l), &names, &mut b).unwrap();
     let mut exprs = Expressions::default();
     let mut push = |kind| exprs.append(kind, &levels, &names, &mut b).unwrap();
@@ -976,13 +1118,13 @@ fn resume_only_the_exact_interrupted_argument_pair() {
         let x = span(d, p, p);
         let y = span(d, p, proxy);
         let other = span(d, t, proxy);
-        let saved = d.k.bounds;
+        let saved = d.k.limit;
         d.k.limit_total(d.k.steps + 64);
         assert!(matches!(d.conv_span(x, y), Err(KErr::Abort)));
-        d.k.restore_bounds(saved);
+        d.k.restore_limit(saved);
         assert!(!d.conv_span(x, other).unwrap());
         d.k.limit_total(d.k.steps + 16);
         assert!(d.conv_span(x, y).unwrap());
-        d.k.restore_bounds(saved);
+        d.k.restore_limit(saved);
     })
 }

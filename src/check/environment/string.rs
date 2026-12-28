@@ -196,25 +196,6 @@ impl Certificate {
 }
 
 impl Environment<'_> {
-    pub(super) fn is_byte_family(
-        &self,
-        canon: u32,
-        names: &Names,
-        b: &mut Budget,
-    ) -> Result<bool, ResourceError> {
-        if self.string.byte_frontier == 0 {
-            return Ok(false);
-        }
-        let slot = self.string.byte_slots[0]
-            .checked_sub(1)
-            .ok_or(ResourceError::Invariant)?;
-        let family = self
-            .entries
-            .get(slot as usize)
-            .ok_or(ResourceError::Invariant)?;
-        Ok(names.summary(family.name, b)?.canonical == canon)
-    }
-
     /// Only a committed complete constructor closure at this
     /// prefix may supply these exact names. A visible reader must belong
     /// to that same pin, including its transitive dependencies. A missing

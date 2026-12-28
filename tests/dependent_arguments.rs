@@ -334,10 +334,50 @@ fn forwarding_aliases_do_not_repeat_a_failed_argument_probe_at_each_layer() {
 }
 
 #[test]
+fn raw_imax_rebuild_depends_on_the_decoded_argument_slot() {
+    // A.{u} : Sort (succ (imax u 1)). Slots 2 and 3 denote the same
+    // parameter. Substituting slot 2 preserves the decoded imax, but
+    // slot 3 changes a child and rebuilds it as max. The surrounding
+    // succ makes that distinction observable in the 3.1 ordered check.
+    let input = r#"{"meta":{"exporter":{"name":"test","version":"1"},"format":{"version":"VERSION"},"lean":{"version":"test","githash":"0000000000000000000000000000000000000000"}}}
+{"in":1,"str":{"pre":0,"str":"u"}}
+{"in":2,"str":{"pre":0,"str":"A"}}
+{"in":3,"str":{"pre":0,"str":"B"}}
+{"il":1,"succ":0}
+{"il":2,"param":1}
+{"il":3,"param":1}
+{"il":4,"imax":[2,1]}
+{"il":5,"succ":4}
+{"il":6,"max":[3,1]}
+{"il":7,"succ":6}
+{"ie":0,"sort":5}
+{"axiom":{"isUnsafe":false,"levelParams":[1],"name":2,"type":0}}
+{"ie":1,"sort":EXPECT}
+{"ie":2,"const":{"name":2,"us":[ACTUAL]}}
+{"def":{"all":[3],"name":3,"hints":"abbrev","levelParams":[1],"safety":"safe","type":1,"value":2}}
+"#;
+    for version in ["3.1.0", "3.2.0"] {
+        for (actual, ty) in [("2", "5"), ("2", "7"), ("3", "5"), ("3", "7")] {
+            let source = input
+                .replace("VERSION", version)
+                .replace("ACTUAL", actual)
+                .replace("EXPECT", ty);
+            let expected = if version == "3.2.0" || (actual == "2") == (ty == "5") {
+                Outcome::Accept
+            } else {
+                Outcome::Reject
+            };
+            let mut report = Vec::new();
+            let result = Run::new(false).check(&mut source.as_bytes(), &mut report);
+            assert_eq!(result, expected, "{version}, argument {actual}, type {ty}");
+        }
+    }
+}
+
+#[test]
 fn a_chain_of_type_projections_checks_both_arguments() {
     use std::fmt::Write;
-    // D E : Type, choose : Type → Type → Type, x : D. The raw imax
-    // exercises ordinary conversion even on builds with the graph enabled.
+    // D E : Type, choose : Type → Type → Type, x : D.
     let prefix = INPUT
         .split_once(r#"{"axiom":{"isUnsafe":false,"levelParams":[],"name":5"#)
         .unwrap()
@@ -409,4 +449,42 @@ fn exposing_the_sort_of_a_lambda_type_keeps_its_parameter_live() {
     let report: serde_json::Value = serde_json::from_slice(&report).unwrap();
     assert_eq!(report["location"]["declaration"], "27");
     assert_eq!(report["code"], "checking.failed");
+}
+
+#[test]
+fn raw_imax_survives_indirect_declarations() {
+    // B instantiates the raw universe in A's type. The next axiom uses B.
+    let input = r#"{"meta":{"exporter":{"name":"test","version":"1"},"format":{"version":"3.1.0"},"lean":{"version":"test","githash":"0000000000000000000000000000000000000000"}}}
+{"in":1,"str":{"pre":0,"str":"u"}}
+{"in":2,"str":{"pre":0,"str":"A"}}
+{"in":3,"str":{"pre":0,"str":"B"}}
+{"in":4,"str":{"pre":0,"str":"b"}}
+{"in":5,"str":{"pre":0,"str":"P"}}
+{"in":6,"str":{"pre":0,"str":"h"}}
+{"in":7,"str":{"pre":0,"str":"t"}}
+{"il":1,"succ":0}
+{"il":2,"param":1}
+{"il":3,"imax":[2,1]}
+{"ie":0,"sort":3}
+{"axiom":{"isUnsafe":false,"levelParams":[1],"name":2,"type":0}}
+{"ie":1,"sort":1}
+{"ie":2,"const":{"name":2,"us":[0]}}
+{"def":{"all":[3],"name":3,"hints":"abbrev","levelParams":[],"safety":"safe","type":1,"value":2}}
+{"ie":3,"const":{"name":3,"us":[]}}
+{"axiom":{"isUnsafe":false,"levelParams":[],"name":4,"type":3}}
+{"ie":4,"sort":0}
+{"axiom":{"isUnsafe":false,"levelParams":[],"name":5,"type":4}}
+{"ie":5,"const":{"name":5,"us":[]}}
+{"axiom":{"isUnsafe":false,"levelParams":[],"name":6,"type":5}}
+{"ie":6,"const":{"name":6,"us":[]}}
+{"app":{"arg":1,"fn":1},"ie":7}
+{"app":{"arg":7,"fn":3},"ie":8}
+{"forallE":{"binderInfo":"default","body":8,"name":0,"type":7},"ie":9}
+{"thm":{"all":[7],"name":7,"levelParams":[],"type":5,"value":6}}
+"#;
+    let mut report = Vec::new();
+    assert_eq!(
+        Run::new(false).check(&mut input.as_bytes(), &mut report),
+        Outcome::Accept
+    );
 }

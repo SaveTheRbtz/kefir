@@ -142,6 +142,54 @@ fn constructor_domains_may_need_universe_conversion_at_zero_height() {
 }
 
 #[test]
+fn exposing_a_family_preserves_lets_inside_the_recursor_schema() {
+    // PolyFrame's family reduces to a Pi. Its parameter type is
+    // (let _ : Switch := Switch.high; Sort (v+1)). The recursor and
+    // both rules must keep the inner let, including its nondep bit.
+    let mut input = String::new();
+    for line in include_str!("recursor_universes.ndjson").lines() {
+        let row: Value = serde_json::from_str(line).unwrap();
+        if row["inductive"]["types"][0]["name"] != 15 {
+            input.push_str(line);
+            input.push('\n');
+            continue;
+        }
+        input.push_str(
+            r#"{"ie":93,"letE":{"type":3,"value":5,"body":36,"name":0,"nondep":true}}
+{"ie":94,"forallE":{"type":93,"body":36,"name":18,"binderInfo":"default"}}
+{"ie":95,"letE":{"type":3,"value":5,"body":94,"name":0,"nondep":false}}
+{"in":28,"str":{"pre":0,"str":"Family"}}
+{"il":6,"succ":5}
+{"ie":96,"sort":6}
+{"def":{"name":28,"levelParams":[14],"type":96,"value":94,"hints":"abbrev","safety":"safe","all":[28]}}
+{"ie":97,"const":{"name":28,"us":[4]}}
+{"ie":98,"forallE":{"type":93,"body":91,"name":18,"binderInfo":"default"}}
+{"ie":99,"lam":{"type":93,"body":69,"name":18,"binderInfo":"default"}}
+{"ie":100,"lam":{"type":93,"body":86,"name":18,"binderInfo":"default"}}
+{"ie":101,"letE":{"type":3,"value":5,"body":36,"name":0,"nondep":false}}
+{"ie":102,"lam":{"type":101,"body":69,"name":18,"binderInfo":"default"}}
+"#,
+        );
+        // Exercise source zeta reduction and typed delta unfolding.
+        for family in [95, 97] {
+            let mut block = row.clone();
+            block["inductive"]["types"][0]["type"] = family.into();
+            let check = |block: &Value| outcome(&format!("{input}{block}\n"));
+            assert_eq!(check(&block), Outcome::Reject);
+            let rec = &mut block["inductive"]["recs"][0];
+            rec["type"] = 98.into();
+            rec["rules"][0]["rhs"] = 99.into();
+            rec["rules"][1]["rhs"] = 100.into();
+            assert_eq!(check(&block), Outcome::Accept);
+            block["inductive"]["recs"][0]["rules"][0]["rhs"] = 102.into();
+            assert_eq!(check(&block), Outcome::Reject);
+        }
+        return;
+    }
+    panic!("missing PolyFrame in fixture");
+}
+
+#[test]
 fn a_recursive_field_keeps_its_original_universes_and_parameter() {
     const POLY: &str = include_str!("recursor_universes.ndjson");
     assert_eq!(outcome(POLY), Outcome::Accept);
@@ -232,6 +280,18 @@ fn quotient_lift_reduces_before_comparing_proof_arguments() {
         true
     });
     assert_eq!(outcome(&both_stuck), Outcome::Accept);
+    // The first descriptor installs the whole independently checked
+    // quartet. Later confirmations supply original type slots only.
+    for (input, expected) in [(INPUT, Outcome::Decline), (&both_stuck, Outcome::Accept)] {
+        let mut sparse = String::new();
+        for line in input.lines() {
+            if !line.starts_with(r#"{"quot":"#) || line.contains(r#""kind":"type""#) {
+                sparse.push_str(line);
+                sparse.push('\n');
+            }
+        }
+        assert_eq!(outcome(&sparse), expected);
+    }
 }
 
 #[test]
@@ -436,4 +496,25 @@ fn discarded_arguments_of_the_family_type_are_checked_before_staging() {
     assert_eq!(check(27), Outcome::Reject); // (fun _ : Sort (u+1) => Prop) (Sort u)
     assert_eq!(check(3), Outcome::Reject); // Switch
     assert_eq!(check(23), Outcome::Reject); // Switch via another name slot
+}
+
+#[test]
+fn projection_from_prop_follows_raw_field_dependencies() {
+    // R : Prop, R.mk : (A : Prop) → P → R. Selecting the proof is
+    // allowed even though an earlier, unused field is not a proof.
+    let input = include_str!("prop_fields.ndjson");
+    assert_eq!(outcome(input), Outcome::Accept);
+    // Selecting A itself remains forbidden, even with the right result type.
+    let selected = input.replace(r#""idx":1"#, r#""idx":0"#).replace(
+        r#""body":1,"name":0,"type":2"#,
+        r#""body":0,"name":0,"type":2"#,
+    );
+    assert_eq!(outcome(&selected), Outcome::Reject);
+
+    // Replace P in all three telescopes with (λ _ : Prop, P) A. It
+    // reduces to P, but its syntax now requires the forbidden projection.
+    let dependent = input.replace(r#""type":1}"#, r#""type":7}"#);
+    let (prefix, _) = dependent.split_once(r#"{"ie":27,"#).unwrap();
+    assert_eq!(outcome(prefix), Outcome::Accept);
+    assert_eq!(outcome(&dependent), Outcome::Reject);
 }

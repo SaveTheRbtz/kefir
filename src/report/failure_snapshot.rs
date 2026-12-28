@@ -1,11 +1,9 @@
 //! Fixed, owned failure evidence for test and introspection builds.
 //! Captures are read-only and uncharged. They grant no semantic judgment and
 //! never participate in outcome or reason-code selection.
-use crate::check::delayed::environment::{EnvId, Environment};
 use crate::check::diagnostic::{self, Limits, Sources};
 use crate::syntax::expressions::ExprId;
 use crate::syntax::levels::{LevelId, NameId};
-use crate::syntax::local_context::LocalContext;
 #[cfg(target_pointer_width = "64")]
 use std::mem::size_of;
 
@@ -13,8 +11,6 @@ const NAME_BYTES: usize = 1_024;
 const RULES: usize = 12;
 const IDENTITIES: usize = 16;
 const VALUES: usize = 8;
-const BINDINGS: usize = 32;
-const LOCALS: usize = 32;
 const TERMS: usize = 2;
 const TERM_BYTES: usize = 256;
 const TERM_DEPTH: u32 = 32;
@@ -156,14 +152,6 @@ pub(crate) struct InvariantEvidence<'a> {
     pub values: &'a [Value],
 }
 
-#[derive(Clone, Copy)]
-pub(crate) struct Delayed<'a> {
-    pub expression: ExprId,
-    pub environment: EnvId,
-    pub environments: &'a Environment,
-    pub locals: &'a LocalContext,
-}
-
 /// The two checked types a failed conversion compared, in the caller's
 /// expected/actual orientation. Evidence only; it grants no semantic judgment.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -189,7 +177,6 @@ pub(crate) struct Capture<'a> {
     pub rules: &'a [Rule],
     pub identities: &'a [Identity],
     pub invariant: Option<InvariantEvidence<'a>>,
-    pub delayed: Option<Delayed<'a>>,
     pub mismatch: Option<Mismatch>,
     pub sources: Sources<'a>,
 }
@@ -200,19 +187,7 @@ pub(crate) struct Truncated {
     pub rules: bool,
     pub identities: bool,
     pub invariant_values: bool,
-    pub environment: bool,
-    pub locals: bool,
-    pub delayed_context: bool,
     pub terms: bool,
-}
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(crate) struct Local {
-    pub id: u32,
-    pub active: bool,
-    pub name: u32,
-    pub ty: u32,
-    pub value: Option<u32>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -226,19 +201,13 @@ pub(crate) struct Snapshot {
     invariant: Option<Invariant>,
     values: [Option<Value>; VALUES],
     values_len: u8,
-    delayed_expression: Option<u32>,
-    delayed_environment: Option<u32>,
-    bindings: [u32; BINDINGS],
-    bindings_len: u8,
-    locals: [Local; LOCALS],
-    locals_len: u8,
     terms: [Term; TERMS],
     terms_len: u8,
     mismatch: Option<(u32, u32)>,
     truncated: Truncated,
 }
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(size_of::<Snapshot>() == 2_768);
+const _: () = assert!(size_of::<Snapshot>() <= 2048);
 
 impl Snapshot {
     fn empty() -> Self {
@@ -252,12 +221,6 @@ impl Snapshot {
             invariant: None,
             values: [None; VALUES],
             values_len: 0,
-            delayed_expression: None,
-            delayed_environment: None,
-            bindings: [0; BINDINGS],
-            bindings_len: 0,
-            locals: [Local::default(); LOCALS],
-            locals_len: 0,
             terms: [Term {
                 role: Role::Declaration,
                 slot: 0,
@@ -276,13 +239,6 @@ impl Snapshot {
         snapshot.rules[0] = Some(rule);
         snapshot.rules_len = 1;
         snapshot.invariant = invariant;
-        snapshot
-    }
-
-    #[cfg(feature = "introspection")]
-    pub(crate) fn unavailable_delayed_context() -> Self {
-        let mut snapshot = Self::empty();
-        snapshot.truncated.delayed_context = true;
         snapshot
     }
 
@@ -342,66 +298,7 @@ impl Snapshot {
             snapshot.mismatch = Some((mismatch.expected.slot(), mismatch.actual.slot()));
             snapshot.truncated.terms = expected_cut || actual_cut;
         }
-        if let Some(delayed) = input.delayed {
-            snapshot.delayed_expression = Some(delayed.expression.slot());
-            snapshot.delayed_environment = Some(delayed.environment.diagnostic_slot());
-            let length = match delayed.environments.diagnostic_len(delayed.environment) {
-                Ok(length) => length,
-                Err(_) => {
-                    snapshot.truncated.environment = true;
-                    0
-                }
-            };
-            let retained = usize::try_from(length).unwrap_or(usize::MAX).min(BINDINGS);
-            for index in 0..retained {
-                match delayed
-                    .environments
-                    .diagnostic_lookup(delayed.environment, index as u32)
-                {
-                    Ok(binding) => snapshot.bindings[index] = binding.slot(),
-                    Err(_) => {
-                        snapshot.truncated.environment = true;
-                        break;
-                    }
-                }
-                snapshot.bindings_len += 1;
-            }
-            snapshot.truncated.environment |=
-                usize::try_from(length).unwrap_or(usize::MAX) > retained;
-            let local_len = delayed.locals.diagnostic_len();
-            let retained = local_len.min(LOCALS);
-            for id in 0..retained {
-                let Some((local, active)) = delayed.locals.diagnostic_get(id as u32) else {
-                    snapshot.truncated.locals = true;
-                    break;
-                };
-                snapshot.locals[id] = Local {
-                    id: id as u32,
-                    active,
-                    name: local.name().0,
-                    ty: local.ty().slot(),
-                    value: local.value().map(ExprId::slot),
-                };
-                snapshot.locals_len += 1;
-            }
-            snapshot.truncated.locals |= local_len > retained;
-        }
         snapshot
-    }
-
-    #[cfg(feature = "introspection")]
-    pub(crate) fn merge_context(&mut self, context: &Self) {
-        if self.delayed_expression.is_none() {
-            self.delayed_expression = context.delayed_expression;
-            self.delayed_environment = context.delayed_environment;
-            self.bindings = context.bindings;
-            self.bindings_len = context.bindings_len;
-            self.locals = context.locals;
-            self.locals_len = context.locals_len;
-            self.truncated.environment |= context.truncated.environment;
-            self.truncated.locals |= context.truncated.locals;
-            self.truncated.delayed_context |= context.truncated.delayed_context;
-        }
     }
 
     #[cfg(feature = "introspection")]
@@ -444,15 +341,6 @@ impl Snapshot {
                     .copied(),
             )
         })
-    }
-
-    pub(crate) fn delayed(&self) -> Option<(u32, u32, &[u32], &[Local])> {
-        Some((
-            self.delayed_expression?,
-            self.delayed_environment?,
-            &self.bindings[..usize::from(self.bindings_len)],
-            &self.locals[..usize::from(self.locals_len)],
-        ))
     }
 
     pub(crate) fn terms(&self) -> impl Iterator<Item = &Term> + '_ {
@@ -565,7 +453,6 @@ const _: () = {
     let _ = Snapshot::rules;
     let _ = Snapshot::identities;
     let _ = Snapshot::invariant;
-    let _ = Snapshot::delayed;
     let _ = Snapshot::terms;
     let _ = Snapshot::mismatch;
     let _ = Snapshot::truncation;

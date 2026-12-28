@@ -9,7 +9,6 @@ mod helpers;
 pub(crate) use helpers::UniverseComparison;
 pub(crate) use helpers::substitution::expressions::Instance;
 pub(crate) use helpers::substitution::scope::{OriginalScopeSummary, ScopeError};
-pub(crate) use helpers::{SharedMemo, SharedTable};
 
 /// Valid only in the originating run's level table. A numeric bounds check
 /// cannot distinguish foreign handles: callers must never mix run/table origins.
@@ -18,10 +17,6 @@ pub(crate) struct LevelId(u32);
 
 impl LevelId {
     pub(crate) const ZERO: Self = Self(0);
-
-    pub(crate) fn remap(&mut self, map: &mut dyn FnMut(u32) -> u32) {
-        self.0 = map(self.0);
-    }
 
     pub(crate) fn slot(self) -> u32 {
         self.0
@@ -81,8 +76,7 @@ const ZERO: u32 = 4;
 // A decoded parametric imax with a positive or raw max right operand can
 // change shape under an identity substitution. Every ancestor inherits
 // this marker, independently of whether that ancestor is itself decoded.
-const RAW_IMAX: u32 = 8;
-const DEPTH_SHIFT: u32 = (HAS_PARAM | POSITIVE | ZERO | RAW_IMAX).ilog2() + 1;
+const DEPTH_SHIFT: u32 = (HAS_PARAM | POSITIVE | ZERO).ilog2() + 1;
 const _: () = assert!(STRUCTURE_DEPTH <= u32::MAX >> DEPTH_SHIFT);
 
 /// The total identically-zero decision, named in the type
@@ -124,11 +118,6 @@ impl Level {
         capacity as u64 * crate::resource::charged::bytes::<Self>() as u64
     }
 
-    /// Collision-prone structural filter; never evidence of equality by itself.
-    pub(crate) fn structural_hash(self) -> u32 {
-        self.hash
-    }
-
     pub(crate) fn kind(self) -> LevelKind {
         self.kind
     }
@@ -139,10 +128,6 @@ impl Level {
 
     pub(crate) fn has_param(self) -> bool {
         self.summary & HAS_PARAM != 0
-    }
-
-    pub(crate) fn has_raw_imax(self) -> bool {
-        self.summary & RAW_IMAX != 0
     }
 
     /// The one-sided positivity probe: `Proven` means positive under
@@ -181,54 +166,37 @@ fn check_level_count(required: usize, budget_bytes: u64) -> Result<(), ResourceE
     Ok(())
 }
 
-const DECODED_PARAM_CAPACITY: usize = 256;
-// The binary-search work bound uses the exact base-two logarithm.
-const _: () = assert!(DECODED_PARAM_CAPACITY.is_power_of_two());
-
 /// Whole-input flat syntax storage. Child handles precede the node that owns
 /// them, so traversal and drop never follow Rust ownership recursively. Keep
 /// this store with its ledger; dropping it retires that ledger too. Declaration
 /// watermark compaction remains a separate integration obligation.
 pub(crate) struct Levels<'rows> {
-    decoded_params: [(u32, LevelId); DECODED_PARAM_CAPACITY],
-    decoded_param_count: usize,
-    frozen_scope: Option<&'rows OriginalUniverseScope>,
-    raw_imax_rebuild: bool,
-    profile: crate::check::rules::RuleProfile,
+    scope: OriginalUniverseScope,
     nodes: crate::syntax::column::Column<'rows, Level>,
     graph: Option<Vec<Level>>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// The only universe state a job needs beyond its level prefix. Retain
+/// the marker at publication, even if the decoder later encounters imax.
+#[derive(Clone, Copy)]
 pub(crate) struct OriginalUniverseScope {
-    decoded_params: [(u32, LevelId); DECODED_PARAM_CAPACITY],
-    count: usize,
     raw: bool,
     profile: crate::check::rules::RuleProfile,
 }
 
 impl<'rows> Levels<'rows> {
     pub(crate) fn original_scope(&self) -> OriginalUniverseScope {
-        if let Some(scope) = self.frozen_scope {
-            return *scope;
-        }
-        OriginalUniverseScope {
-            decoded_params: self.decoded_params,
-            count: self.decoded_param_count,
-            raw: self.raw_imax_rebuild,
-            profile: self.profile,
-        }
+        self.scope
     }
-    /// Decoder nodes are immutable until all scoped workers join. A
-    /// worker only changes the visible upper bound. Its tagged graph
-    /// holds every generated level, including retained ones.
+    /// A worker borrows published rows and holds the precise universe
+    /// scope of the job it is checking. Its tagged graph holds every
+    /// generated level, including retained ones.
     pub(crate) fn worker() -> Self {
         Self {
-            decoded_params: [(0, LevelId::ZERO); DECODED_PARAM_CAPACITY],
-            decoded_param_count: 0,
-            frozen_scope: None,
-            raw_imax_rebuild: false,
-            profile: crate::check::rules::RuleProfile::LeanExport310,
+            scope: OriginalUniverseScope {
+                raw: false,
+                profile: crate::check::rules::RuleProfile::LeanExport310,
+            },
             nodes: Default::default(),
             graph: None,
         }
@@ -237,17 +205,15 @@ impl<'rows> Levels<'rows> {
         &mut self,
         end: usize,
         source: &'rows Self,
-        scope: Option<&'rows OriginalUniverseScope>,
+        scope: OriginalUniverseScope,
     ) -> Result<(), ResourceError> {
         if self.graph.is_some() || source.graph.is_some() || end == 0 || end < self.nodes.len() {
             return Err(ResourceError::Invariant);
         }
+        // A borrowed prefix cannot be re-published or used to start a
+        // repair. The column transfers neither ownership nor an Arc.
         self.nodes = source.nodes.prefix(end)?;
-        if let Some(s) = scope {
-            self.frozen_scope = Some(s);
-            self.raw_imax_rebuild = s.raw;
-            self.profile = s.profile;
-        }
+        self.scope = scope;
         Ok(())
     }
     /// Optional read-only inspection; unlike semantic accessors this is uncharged.
@@ -272,13 +238,8 @@ impl<'rows> Levels<'rows> {
             base: LevelId::ZERO,
         });
         Ok(Self {
-            decoded_params: [(0, LevelId::ZERO); DECODED_PARAM_CAPACITY],
-            decoded_param_count: 0,
-            frozen_scope: None,
-            raw_imax_rebuild: false,
-            profile: crate::check::rules::RuleProfile::LeanExport310,
             nodes,
-            graph: None,
+            ..Self::worker()
         })
     }
 
@@ -286,11 +247,11 @@ impl<'rows> Levels<'rows> {
     /// or checked judgment has entered this store. All helper calls share it.
     pub(crate) fn set_profile(&mut self, profile: crate::check::rules::RuleProfile) {
         debug_assert_eq!(self.nodes.len(), 1);
-        self.profile = profile;
+        self.scope.profile = profile;
     }
 
     pub(crate) fn profile(&self) -> crate::check::rules::RuleProfile {
-        self.profile
+        self.scope.profile
     }
 
     /// Only decoded input levels set this monotone flag. A fresh substitution
@@ -305,70 +266,13 @@ impl<'rows> Levels<'rows> {
             && (row.positive() == LevelPositive::Proven
                 || matches!(self.raw_get(right)?.kind(), LevelKind::Max(_, _)))
         {
-            // Only the just-appended input row can be marked: changing a
-            // published child would leave an earlier parent unmarked.
-            let rows = self.nodes.owned()?;
-            if rows.len().checked_sub(1) != Some(id.slot() as usize) {
-                return Err(ResourceError::Invariant);
-            }
-            rows[id.slot() as usize].summary |= RAW_IMAX;
-            self.raw_imax_rebuild = true;
+            self.scope.raw = true;
         }
         Ok(())
-    }
-
-    /// Only the decoder calls this after appending an input parameter. Slots
-    /// are never evicted. Zero permanently marks a duplicate structured name.
-    pub(crate) fn observe_decoded_param(
-        &mut self,
-        name: NameId,
-        level: LevelId,
-        names: &impl LevelNames,
-        b: &mut Budget,
-    ) -> Result<(), ResourceError> {
-        let canonical = names.summary(name, b)?.canonical;
-        b.charge_work(Self::DECODED_PARAM_SEARCH_WORK)?;
-        if self.frozen_scope.is_some() {
-            return Err(ResourceError::Invariant);
-        }
-        match self.decoded_param_position(canonical) {
-            Ok(i) => self.decoded_params[i].1 = LevelId::ZERO,
-            Err(i) if self.decoded_param_count < DECODED_PARAM_CAPACITY => {
-                // Sorting changes physical order only. A full registry still
-                // recognizes all earlier admissions and never replaces one.
-                let len = self.decoded_param_count;
-                b.charge_work((len - i) as u64)?;
-                self.decoded_params.copy_within(i..len, i + 1);
-                self.decoded_params[i] = (canonical, level);
-                self.decoded_param_count += 1;
-            }
-            Err(_) => {}
-        }
-        Ok(())
-    }
-
-    // At most log2(capacity) decisions and one final key comparison.
-    pub(crate) const DECODED_PARAM_SEARCH_WORK: u64 = DECODED_PARAM_CAPACITY.ilog2() as u64 + 1;
-
-    fn parameters(&self) -> &[(u32, LevelId)] {
-        match self.frozen_scope {
-            Some(s) => &s.decoded_params[..s.count],
-            None => &self.decoded_params[..self.decoded_param_count],
-        }
-    }
-    fn decoded_param_position(&self, canonical: u32) -> Result<usize, usize> {
-        self.parameters().binary_search_by_key(&canonical, |r| r.0)
-    }
-
-    pub(crate) fn unique_decoded_param(&self, canonical: u32, effective: LevelId) -> bool {
-        effective != LevelId::ZERO
-            && self
-                .decoded_param_position(canonical)
-                .is_ok_and(|i| self.parameters()[i].1 == effective)
     }
 
     pub(crate) fn has_raw_imax_rebuild(&self) -> bool {
-        self.raw_imax_rebuild
+        self.scope.raw
     }
 
     /// Exclusive slot frontier. While a kernel graph is active, membership
@@ -378,67 +282,6 @@ impl<'rows> Levels<'rows> {
             Some(rows) => GENERATED + rows.len(),
             None => self.nodes.len(),
         }
-    }
-
-    // Both level stores use the same child-before-parent order. The
-    // generated graph, when present, uses its own disjoint slot range.
-    pub(crate) fn compact_suffix(
-        &mut self,
-        start: usize,
-        mut roots: impl FnMut(&mut dyn FnMut(u32) -> u32) -> Result<(), ResourceError>,
-        b: &mut Budget,
-    ) -> Result<(), ResourceError> {
-        use crate::syntax::compact::Marks;
-        let end = self.len();
-        let base = start;
-        Marks::with_suffix(start, end, b, |marks, b| {
-            let rows = match self.graph.as_mut() {
-                Some(v) => v
-                    .get_mut(
-                        start
-                            .checked_sub(GENERATED)
-                            .ok_or(ResourceError::Invariant)?..,
-                    )
-                    .ok_or(ResourceError::Invariant)?,
-                None => self
-                    .nodes
-                    .range_mut(start)
-                    .ok_or(ResourceError::Invariant)?,
-            };
-
-            roots(&mut |slot| {
-                marks.mark(slot);
-                slot
-            })?;
-            marks.trace(b, |slot, m| {
-                match rows[slot as usize - base].kind {
-                    LevelKind::Zero | LevelKind::Param(_) => {}
-                    LevelKind::Succ(a) => m.mark(a.0),
-                    LevelKind::Max(a, c) | LevelKind::IMax(a, c) => {
-                        m.mark(a.0);
-                        m.mark(c.0);
-                    }
-                }
-                Ok(())
-            })?;
-            let live = marks.slide_suffix(rows, |node| {
-                // The base is reachable through the ordinary child edges.
-                node.base.0 = marks.forward(node.base.0);
-                match &mut node.kind {
-                    LevelKind::Zero | LevelKind::Param(_) => {}
-                    LevelKind::Succ(a) => a.0 = marks.forward(a.0),
-                    LevelKind::Max(a, c) | LevelKind::IMax(a, c) => {
-                        a.0 = marks.forward(a.0);
-                        c.0 = marks.forward(c.0);
-                    }
-                }
-            });
-            match self.graph.as_mut() {
-                Some(v) => v.truncate(start - GENERATED + live),
-                None => self.nodes.truncate(start + live),
-            }
-            roots(&mut |slot| marks.forward(slot))
-        })
     }
 
     pub(crate) fn start_graph(&mut self) -> Result<(), ResourceError> {
@@ -515,10 +358,6 @@ impl<'rows> Levels<'rows> {
         budget.observe(crate::resource::Event::TableLookups, 1);
         self.raw_resolve_slot(slot)
     }
-    #[cfg(debug_assertions)]
-    pub(crate) fn debug_resolve_slot(&self, slot: u32) -> Result<LevelId, ResourceError> {
-        self.raw_resolve_slot(slot)
-    }
     fn raw_resolve_slot(&self, slot: u32) -> Result<LevelId, ResourceError> {
         let slot = slot as usize;
         if slot < self.nodes.len()
@@ -578,7 +417,7 @@ impl<'rows> Levels<'rows> {
                 (
                     mix(1, a.hash, 0),
                     a.depth(),
-                    (a.summary & (HAS_PARAM | RAW_IMAX)) | POSITIVE,
+                    (a.summary & HAS_PARAM) | POSITIVE,
                 )
             }
             LevelKind::Max(a, b) | LevelKind::IMax(a, b) => {
@@ -600,7 +439,7 @@ impl<'rows> Levels<'rows> {
                 (
                     mix(if is_max { 2 } else { 3 }, a.hash, b.hash),
                     a.depth().max(b.depth()),
-                    ((a.summary | b.summary) & (HAS_PARAM | RAW_IMAX))
+                    ((a.summary | b.summary) & HAS_PARAM)
                         | if positive { POSITIVE } else { 0 }
                         | if zero { ZERO } else { 0 },
                 )
@@ -654,36 +493,19 @@ crate::resource::charged::charged! {
 }
 
 impl Levels<'static> {
-    /// The registry of unique decoded parameters and the imax marker are
-    /// declaration-local. A later publication can already contain a second
-    /// occurrence of an earlier parameter or the first marked imax.
+    /// A later publication may contain the first marked imax.
     pub(crate) fn repair_prefix(
         &self,
         end: usize,
-        scope: &OriginalUniverseScope,
+        scope: OriginalUniverseScope,
         b: &mut Budget,
     ) -> Result<Self, ResourceError> {
-        if self.graph.is_some()
-            || self.frozen_scope.is_some()
-            || end == 0
-            || scope.profile != self.profile
-            || scope.count > DECODED_PARAM_CAPACITY
-        {
+        if self.graph.is_some() || end == 0 || scope.profile != self.scope.profile {
             return Err(ResourceError::Invariant);
         }
-        b.charge_work(1 + scope.count as u64)?;
-        if scope.decoded_params[..scope.count]
-            .iter()
-            .any(|(_, id)| id.slot() as usize >= end)
-        {
-            return Err(ResourceError::Invariant);
-        }
+        b.charge_work(1)?;
         Ok(Self {
-            decoded_params: scope.decoded_params,
-            decoded_param_count: scope.count,
-            frozen_scope: None,
-            raw_imax_rebuild: scope.raw,
-            profile: scope.profile,
+            scope,
             nodes: self.nodes.repair_prefix(end, b)?,
             graph: None,
         })
@@ -694,16 +516,12 @@ impl Levels<'static> {
     }
 
     pub(crate) fn freeze(&mut self, b: &mut crate::resource::Budget) -> Option<Self> {
-        if self.graph.is_some() || self.frozen_scope.is_some() {
+        if self.graph.is_some() {
             return None;
         }
         Some(Self {
             nodes: self.nodes.freeze(b)?,
-            decoded_params: self.decoded_params,
-            decoded_param_count: self.decoded_param_count,
-            frozen_scope: None,
-            raw_imax_rebuild: self.raw_imax_rebuild,
-            profile: self.profile,
+            scope: self.scope,
             graph: None,
         })
     }
@@ -740,20 +558,17 @@ mod graph_tests {
         let child = source.append(Succ(marked), &names, &mut b).unwrap();
         let late = source.original_scope();
         let mut worker = Levels::worker();
-        worker.advance_original(end, &source, Some(&early)).unwrap();
+        worker.advance_original(end, &source, early).unwrap();
         assert!(!worker.has_raw_imax_rebuild());
         worker
-            .advance_original(source.len(), &source, Some(&late))
+            .advance_original(source.len(), &source, late)
             .unwrap();
         assert!(worker.has_raw_imax_rebuild());
-        for id in [u, one, plain, base] {
-            assert!(!worker.get(id, &mut b).unwrap().has_raw_imax());
-        }
         worker.start_graph().unwrap();
         let generated = worker.append(Max(u, child), &names, &mut b).unwrap();
         let parent = worker.append(IMax(second, u), &names, &mut b).unwrap();
-        for id in [marked, second, child, generated, parent] {
-            assert!(worker.get(id, &mut b).unwrap().has_raw_imax());
+        for id in [generated, parent] {
+            assert!(worker.get(id, &mut b).unwrap().has_param());
         }
         assert_eq!(
             worker.get(child, &mut b).unwrap().depth(),
@@ -816,7 +631,7 @@ mod graph_tests {
     }
 
     #[test]
-    fn successor_bases_follow_moved_rows_and_frozen_prefixes() {
+    fn successor_bases_distinguish_both_level_stores() {
         use crate::syntax::names::Component;
         for graph in [false, true] {
             let mut b = Budget::new();
@@ -829,10 +644,6 @@ mod graph_tests {
             if graph {
                 levels.start_graph().unwrap();
             }
-            let start = levels.len();
-            // A dead row forces the live base to move. A syntactic max is
-            // a base even when a later normalization could simplify it.
-            let dead = levels.append(LevelKind::Succ(p), &names, &mut b).unwrap();
             let base = levels.append(LevelKind::Max(p, p), &names, &mut b).unwrap();
             let mut chain = base;
             for _ in 0..32 {
@@ -840,22 +651,11 @@ mod graph_tests {
                     .append(LevelKind::Succ(chain), &names, &mut b)
                     .unwrap();
             }
-            let mut other = levels.append(LevelKind::Succ(p), &names, &mut b).unwrap();
-            levels
-                .compact_suffix(
-                    start,
-                    |map| {
-                        chain.remap(map);
-                        other.remap(map);
-                        Ok(())
-                    },
-                    &mut b,
-                )
-                .unwrap();
+            let other = levels.append(LevelKind::Succ(p), &names, &mut b).unwrap();
             levels
                 .with_helpers(&names, &mut b, |h| {
-                    assert_eq!(h.offset(dead)?, (dead, 0));
-                    assert_eq!(h.offset(chain)?, (dead, 32));
+                    assert_eq!(h.offset(base)?, (base, 0));
+                    assert_eq!(h.offset(chain)?, (base, 32));
                     assert_eq!(h.offset(other)?, (p, 1));
                     Ok(())
                 })
@@ -864,61 +664,20 @@ mod graph_tests {
     }
 
     #[test]
-    fn later_duplicates_do_not_change_a_published_parameter_scope() {
-        use crate::syntax::names::Component;
-
-        let mut budget = Budget::new();
-        let mut names = Names::new(&mut budget).unwrap();
-        let name = names
-            .append(NameId::ANONYMOUS, Component::String("u"), &mut budget)
-            .unwrap();
-        let key = names.summary(name, &mut budget).unwrap().canonical;
-        let mut source = Levels::new(&mut budget).unwrap();
-        let mut append = |source: &mut Levels| {
-            let level = source
-                .append(LevelKind::Param(name), &names, &mut budget)
-                .unwrap();
-            source
-                .observe_decoded_param(name, level, &names, &mut budget)
-                .unwrap();
-            level
-        };
-        let first = append(&mut source);
-        let end = source.len();
-        let early = source.original_scope();
-        let second = append(&mut source);
-        let late = source.original_scope();
-        assert!(!source.unique_decoded_param(key, first));
-
-        let mut reader = Levels::worker();
-        reader.advance_original(end, &source, Some(&early)).unwrap();
-        assert!(reader.unique_decoded_param(key, first));
-        assert!(
-            reader
-                .observe_decoded_param(name, second, &names, &mut budget)
-                .is_err()
-        );
-        assert!(reader.unique_decoded_param(key, first));
-        reader
-            .advance_original(source.len(), &source, Some(&late))
-            .unwrap();
-        assert!(!reader.unique_decoded_param(key, first));
-        assert!(!reader.unique_decoded_param(key, second));
-    }
-
-    #[test]
-    fn a_worker_borrows_only_its_original_prefix_and_owns_graph_rows() {
+    fn a_worker_inherits_the_profile_and_keeps_its_graph_private() {
         let mut b = Budget::new();
         let names = Names::new(&mut b).unwrap();
         let mut source = Levels::new(&mut b).unwrap();
+        source.set_profile(crate::check::rules::RuleProfile::LeanExport320);
         let old = source.original_scope();
         let next = source
             .append(LevelKind::Succ(LevelId::ZERO), &names, &mut b)
             .unwrap();
         let before = b.snapshot().live_capacity_bytes;
         let mut reader = Levels::worker();
-        reader.advance_original(1, &source, Some(&old)).unwrap();
+        reader.advance_original(1, &source, old).unwrap();
         assert_eq!(reader.nodes.as_ptr(), source.nodes.as_ptr());
+        assert!(reader.profile() == source.profile());
         assert!(reader.get(next, &mut b).is_err());
         assert!(
             reader
@@ -931,13 +690,13 @@ mod graph_tests {
             .unwrap();
         assert!(reader.get(own, &mut b).is_ok());
         assert!(source.get(own, &mut b).is_err());
-        assert!(reader.advance_original(2, &source, None).is_err());
+        assert!(reader.advance_original(2, &source, old).is_err());
         reader.end_graph(&mut b).unwrap();
-        reader.advance_original(2, &source, None).unwrap();
+        reader.advance_original(2, &source, old).unwrap();
         assert!(reader.get(next, &mut b).is_ok());
         assert!(reader.get(own, &mut b).is_err());
-        assert!(reader.advance_original(1, &source, None).is_err());
-        assert!(reader.advance_original(3, &source, None).is_err());
+        assert!(reader.advance_original(1, &source, old).is_err());
+        assert!(reader.advance_original(3, &source, old).is_err());
         assert_eq!(b.snapshot().live_capacity_bytes, before);
     }
 

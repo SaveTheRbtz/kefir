@@ -186,14 +186,6 @@ impl SharedMemo {
         release(std::mem::replace(&mut self.entries, next), session, b)?;
         Ok(true)
     }
-
-    pub(crate) fn retire(
-        self,
-        session: &mut SessionCacheBudget,
-        b: &mut Budget,
-    ) -> Result<(), ResourceError> {
-        release(self.entries, session, b)
-    }
 }
 
 fn release(

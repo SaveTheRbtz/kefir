@@ -87,11 +87,11 @@ impl State {
                 Ok(Some(Negative::RenovationInductiveMismatch)) => {
                     Ok(Admission::RenovationMismatch)
                 }
-                Ok(Some(Negative::MissingConstant | Negative::ExpectedPi))
-                    if publication.original_constructor_failure =>
-                {
-                    Ok(Admission::RenovationMismatch)
-                }
+                Ok(Some(
+                    Negative::MissingConstant
+                    | Negative::ExpectedPi
+                    | Negative::RenovationConcreteMismatch,
+                )) if publication.original_constructor_failure => Ok(Admission::RenovationMismatch),
                 Ok(Some(_)) => Admission::profile_dependent_mismatch(decoder),
                 Ok(None) if duplicate => Ok(Admission::Duplicate),
                 Ok(None) if publication.renovation_mismatch => Ok(Admission::RenovationMismatch),
@@ -102,15 +102,11 @@ impl State {
                         .checked_add(publication.constructors.len())
                         .and_then(|n| n.checked_add(publication.recursors.len()))
                         .ok_or_else(|| resource(ResourceError::Counter))?;
-                    let before = publication.before;
                     let plan = std::mem::take(&mut publication);
                     let prepared = plan.prepare(request, &mut self.environment, decoder, budget);
                     plan.retire(budget).map_err(resource)?;
                     let prepared = prepared.map_err(resource)?;
                     prepared.commit();
-                    self.environment
-                        .mark_all_raw_universe(before, decoder.syntax().1)
-                        .map_err(resource)?;
                     self.checked = ordinal;
                     budget.checked_declarations(ordinal);
                     budget.observe(Event::DeclarationsInstalled, count as u64);
@@ -162,13 +158,15 @@ impl State {
         for family in request.types {
             let parameters = list(request.names, family.parameters)?;
             work.check_input_scope(parameters, &[family.ty])?;
-            work.check_type(
-                family.ty,
-                false,
-                ReductionPath::start(),
-                scope(parameters, None),
-                &self.environment,
-            )?;
+            work.with_pre_staging_sorts(|work| {
+                work.check_type(
+                    family.ty,
+                    false,
+                    ReductionPath::start(),
+                    scope(parameters, None),
+                    &self.environment,
+                )
+            })?;
         }
         let mut names = Vec::new();
         let mut order = Order::default();

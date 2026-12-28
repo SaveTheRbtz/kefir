@@ -55,7 +55,6 @@ pub(crate) struct RecursorView<'a> {
 pub(crate) struct InductiveView<'a> {
     /// Validated range in the committed rule table for graph-local handles.
     pub(super) rule_span: Span,
-    pub nonrecursive: bool,
     pub permissions: InductivePermissions,
     pub num_params: u32,
     pub num_indices: u32,
@@ -71,7 +70,6 @@ pub(super) struct RecursorRecord {
     slot: u32,
     family: NameId,
     rules: Span,
-    nonrecursive: bool,
     permissions: InductivePermissions,
     num_params: u32,
     num_indices: u32,
@@ -181,13 +179,7 @@ impl InductivePermissions {
     }
 }
 
-impl<'a> InductiveView<'a> {
-    pub(crate) fn projection_constructor(&self) -> Option<&'a NullaryRule> {
-        self.permissions
-            .has_projections()
-            .then(|| &self.constructors[0])
-    }
-}
+impl<'a> InductiveView<'a> {}
 
 fn same_parameters(
     left: &[NameId],
@@ -409,7 +401,6 @@ impl<'source> Environment<'source> {
                 slot: (recursor_start + member) as u32,
                 family: m.family,
                 rules,
-                nonrecursive: m.nonrecursive,
                 permissions: m.explicit_permissions.unwrap_or_else(|| {
                     InductivePermissions::legacy(
                         m.elimination,
@@ -486,7 +477,6 @@ impl<'source> Environment<'source> {
         }
         Ok(Some(InductiveView {
             rule_span: record.rules,
-            nonrecursive: record.nonrecursive,
             permissions: record.permissions,
             num_params: record.num_params,
             num_indices: record.num_indices,
@@ -573,8 +563,7 @@ impl<'source> Environment<'source> {
             + self.names.allocation()
             + self.hints.allocation()
             + self.recursors.allocation()
-            + self.rules.allocation()
-            + self.no_rule.capacity() as u64 * crate::resource::charged::bytes::<u64>() as u64;
+            + self.rules.allocation();
         drop(self);
         b.release(bytes)
     }
@@ -639,7 +628,6 @@ mod tests {
                 std::sync::atomic::Ordering::Relaxed,
             );
             env.entries.owned().unwrap().push(Template {
-                marks: 0,
                 name,
                 type_slot: 0,
                 value: None,
@@ -655,7 +643,6 @@ mod tests {
                 slot,
                 family,
                 rules: Span::default(),
-                nonrecursive: false,
                 permissions: InductivePermissions(0),
                 num_params,
                 num_indices: 0,
