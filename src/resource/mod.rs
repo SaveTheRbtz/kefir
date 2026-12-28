@@ -147,6 +147,8 @@ enum Role {
 pub(crate) struct Budget {
     work_bound: u64,
     owners: Vec<Arc<dyn Reclaim>>,
+    // Already paid for by the reader, available to the next record.
+    spare: u32,
     role: Role,
     shared: Option<Arc<Shared>>,
     snapshot: Snapshot,
@@ -170,6 +172,7 @@ impl Budget {
             shared: None,
             work_bound: WORK,
             owners: Vec::new(),
+            spare: 0,
             role: Role::Required,
             snapshot: Snapshot::default(),
             progress: Progress::default(),
@@ -355,19 +358,26 @@ impl Budget {
         if bytes == 0 {
             return Ok(());
         }
-        let _live = if let Some(pool) = &self.shared {
-            let free = match pool.take(bytes) {
+        let spare = u64::from(self.spare);
+        if bytes <= spare {
+            self.spare -= bytes as u32;
+        } else if let Some(pool) = &self.shared {
+            let extra = bytes - spare;
+            let _free = match pool.take(extra) {
                 Ok(free) => free,
-                Err(_) => self.shortage(bytes)?,
+                Err(_) => self.shortage(extra)?,
             };
-            STORAGE - free + bytes
+            self.spare = 0;
+            cache_event!(ManagedStorage, peak(STORAGE - _free + extra));
         } else if next > STORAGE {
             return Err(ResourceError::Storage);
         } else {
-            next
-        };
-        cache_event!(ManagedStorage, lookup(self.shared.is_none()));
-        cache_event!(ManagedStorage, peak(_live));
+            cache_event!(ManagedStorage, peak(next));
+        }
+        cache_event!(
+            ManagedStorage,
+            lookup(bytes <= spare || self.shared.is_none())
+        );
         self.snapshot.live_capacity_bytes = next;
         self.snapshot.peak_live_capacity_bytes = self.snapshot.peak_live_capacity_bytes.max(next);
         #[cfg(feature = "introspection")]
@@ -378,7 +388,7 @@ impl Budget {
     }
 
     #[cold]
-    fn shortage(&mut self, bytes: u64) -> Result<u64, ResourceError> {
+    fn shortage(&mut self, extra: u64) -> Result<u64, ResourceError> {
         if self.tentative() {
             self.role = Role::Displaced;
             return Err(ResourceError::Storage);
@@ -386,10 +396,10 @@ impl Budget {
         let pool = self.shared.as_ref().ok_or(ResourceError::Invariant)?;
         // The input cannot be replayed. Never wait with a publication lock.
         // Reclaim only as many private owners as the request needs.
-        if bytes <= self.remaining_storage() {
+        if extra <= self.remaining_storage() - u64::from(self.spare) {
             while let Some(owner) = self.owners.pop() {
                 owner.reclaim()?;
-                if let Ok(free) = pool.take(bytes) {
+                if let Ok(free) = pool.take(extra) {
                     return Ok(free);
                 }
             }
@@ -433,7 +443,15 @@ impl Budget {
         if bytes != 0
             && let Some(pool) = &self.shared
         {
-            pool.bytes.fetch_add(bytes, Relaxed);
+            // Only the reader watches provisional graphs. Keep at most
+            // one input buffer's worth of returned scratch per run.
+            let refund = bytes + u64::from(self.spare);
+            if !self.owners.is_empty() && refund <= READER_BUFFER_BYTES as u64 {
+                self.spare = refund as u32;
+            } else {
+                self.spare = 0;
+                pool.bytes.fetch_add(refund, Relaxed);
+            }
         }
         Ok(())
     }
@@ -794,6 +812,16 @@ impl Budget {
     }
     pub(crate) fn unwatch(&mut self) {
         self.owners = Vec::new();
+        self.return_spare();
+    }
+
+    pub(crate) fn return_spare(&mut self) {
+        if self.spare != 0
+            && let Some(pool) = &self.shared
+        {
+            pool.bytes
+                .fetch_add(u64::from(std::mem::take(&mut self.spare)), Relaxed);
+        }
     }
 
     pub(crate) fn child(&self) -> Self {
@@ -903,6 +931,55 @@ fn nested_work_adds_without_summing_scratch_peaks() {
     }
     assert_eq!(b.snapshot().work_charged, 30);
     assert_eq!(b.snapshot().live_capacity_bytes, 10);
+}
+
+#[test]
+fn reader_scratch_returns_to_the_same_pool_at_any_fork_depth() {
+    struct Owner(std::sync::Mutex<Option<Budget>>);
+    impl Reclaim for Owner {
+        fn reclaim(&self) -> Result<(), ResourceError> {
+            self.0.lock().unwrap().take().unwrap().discard()
+        }
+    }
+    fn nested(b: &mut Budget, depth: usize, bytes: u64) {
+        if depth == 0 {
+            b.reserve(bytes).unwrap();
+            b.release(bytes).unwrap();
+        } else {
+            let mut child = b.child();
+            nested(&mut child, depth - 1, bytes);
+            b.merge(child, 0).unwrap();
+        }
+    }
+
+    let mut reader = Budget::new();
+    reader.share(24).unwrap();
+    let owner = Arc::new(Owner(Default::default()));
+    let mut lane = reader.watch(owner.clone()).unwrap();
+    let available = reader.remaining_storage();
+    let free = || lane.shared.as_ref().unwrap().bytes.load(Relaxed);
+    for size in [1024, 512, 1024] {
+        reader.reserve(size).unwrap();
+        reader.release(size).unwrap();
+        assert_eq!(free(), available - 1024);
+        assert_eq!(reader.remaining_storage(), available);
+    }
+    reader.return_spare();
+    nested(&mut lane, 4, available);
+    assert_eq!(lane.snapshot().peak_live_capacity_bytes, available);
+
+    // Reclaim one byte from the worker. The rest of the request fits
+    // only if the reader also consumes its own outstanding reservation.
+    lane.reserve(1).unwrap();
+    *owner.0.lock().unwrap() = Some(lane);
+    reader.reserve(1024).unwrap();
+    reader.release(1024).unwrap();
+    reader.reserve(available).unwrap();
+    assert!(owner.0.lock().unwrap().is_none());
+    reader.release(available).unwrap();
+    reader.unwatch();
+    reader.close().unwrap();
+    assert!(reader.conflict().is_none());
 }
 
 #[test]

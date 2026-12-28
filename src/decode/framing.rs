@@ -206,6 +206,8 @@ impl<'a, R: Read> Framer<'a, R> {
         if self.eof {
             return Ok(false);
         }
+        // A pipe can stay open indefinitely while proofs need the space.
+        b.return_spare();
         if self.pos == self.chunk.len() {
             self.pos = 0;
             self.end = 0;

@@ -218,8 +218,12 @@ at a time. Take the larger of the reader peak and the retained input plus
 the largest private graph peak. For nested premises, the parent keeps the
 storage it holds at the fork while the child runs.
 
-The physical counter admits only reservations that fit alongside current
-live allocations. On contention the reader has priority. A displaced owner
+The physical counter covers all live allocations. While proof workers
+are active, the reader can reuse returned capacity up to the size of
+one input buffer per run. It reserves only the difference when it needs
+more. It returns the spare before a blocking read or reconstruction.
+Workers return every released byte immediately, including at nested forks.
+On contention the reader has priority. A displaced owner
 drops its graph. Once other graphs retire, the same checker rebuilds just
 the affected sequences using the original immutable input and job slots.
 Rebuilding from the start of that sequence reproduces its cache history.
@@ -420,8 +424,8 @@ cargo build --release --features short-graph-hash,cache-stats
 IN=export.ndjson target/release/kefir --single-pass --cache-stats 2> cache.json
 ```
 
-Use `managed_storage.peak_bytes` for the actual high-water mark of live
-managed reservations, including brief overlaps. The profiler reads the
+Use `managed_storage.peak_bytes` for the high-water mark of physical
+reservations, including brief overlaps and the reader's spare. The profiler reads the
 balance returned by the reservation itself. This measurement varies with
 scheduling and excludes unmanaged memory. In `managed_storage` and
 `work_charges`, hits count successful local operations and misses count
