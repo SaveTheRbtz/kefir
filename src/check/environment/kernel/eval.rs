@@ -5,7 +5,14 @@ use super::*;
 
 // These are kernel constant and universe-instance IDs, never value IDs.
 // Each evaluator builds the spine in its own arena.
-type StringExpansion<'s> = (&'s str, [(u32, u32); 5]);
+pub(super) struct ListLiteral {
+    pub(super) element: u32,
+    pub(super) convert: u32,
+    pub(super) nil: (u32, u32),
+    pub(super) cons: (u32, u32),
+    pub(super) array: Option<(u32, u32)>,
+    pub(super) wrap: u32,
+}
 
 // Only delay_probed publishes a suspension. It may later redirect to
 // its result, so keep the tag through both states. All other entries are
@@ -688,61 +695,37 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             .ok_or(KErr::Abort)
     }
 
-    /// The exact checked closure fixes every constructor, its
-    /// universe arguments, and UInt8.ofNat : Nat → UInt8. No observer
-    /// result is assumed. Evaluation is delayed by thunk_general and
-    /// memoized by the ordinary source memo. Only this expansion shares
-    /// element applications, keyed exactly by their closed byte value.
-    #[inline(never)]
-    fn expand_bytes(&mut self, bytes: &[u8]) -> R<u32> {
-        let [_, uint, convert, nil, cons, array, wrap] = self.byte_symbols()?;
-        let ty_ci = self.const_info(uint)?;
-        let of_nat = self.const_info(convert)?;
-        let nil = self.const_info(nil)?;
-        let cons = self.const_info(cons)?;
-        let array = self.const_info(array)?;
-        let wrap = self.const_info(wrap)?;
-        self.b.charge_work(256 + bytes.len() as u64)?;
+    // Both certificates specify List.{0}. The optional Array constructor
+    // distinguishes ByteArray.mk (Array.mk ..) from String.ofList.
+    fn list_literal(
+        &mut self,
+        [element, convert, nil, cons, wrap]: [NameId; 5],
+        array: Option<NameId>,
+    ) -> R<ListLiteral> {
         let zero = self.canon_level(LevelId::ZERO)?;
-        let nil_li = self.intern_li(nil, &[zero])?;
-        let cons_li = self.intern_li(cons, &[zero])?;
-        let array_li = self.intern_li(array, &[zero])?;
-        let ty = self.push(Val::constant(ty_ci, 0, 0))?;
-        let type_arg = self.cell(0, ty, 0)?;
-        let mut tail = self.push(Val::constant(nil, nil_li, type_arg))?;
-        let mut elements = [NONE; 256];
-        for &byte in bytes.iter().rev() {
-            self.step()?;
-            let element = &mut elements[usize::from(byte)];
-            if *element == NONE {
-                let lit = self.nat(NatLit::Small(u64::from(byte)))?;
-                let spine = self.cell(0, lit, 0)?;
-                *element = self.push(Val::constant(of_nat, 0, spine))?;
-            }
-            let head = self.cell(type_arg, *element, 0)?;
-            let spine = self.cell(head, tail, 0)?;
-            tail = self.push(Val::constant(cons, cons_li, spine))?;
-        }
-        let spine = self.cell(type_arg, tail, 0)?;
-        let field = self.push(Val::constant(array, array_li, spine))?;
-        let spine = self.cell(0, field, 0)?;
-        self.push(Val::constant(wrap, 0, spine))
+        let mut at_zero = |name| -> R<_> {
+            let ci = self.const_info(name)?;
+            Ok((ci, self.intern_li(ci, &[zero])?))
+        };
+        Ok(ListLiteral {
+            nil: at_zero(nil)?,
+            cons: at_zero(cons)?,
+            array: array.map(at_zero).transpose()?,
+            element: self.const_info(element)?,
+            convert: self.const_info(convert)?,
+            wrap: self.const_info(wrap)?,
+        })
     }
 
-    /// Resolve the committed expansion interface for this exact frontier.
-    /// The graph uses the same literal node for strings and large naturals.
-    pub(super) fn string_expansion(&mut self, e: ExprId) -> R<Option<StringExpansion<'w>>> {
-        let bytes = match self
-            .exprs
-            .get(e, self.b)?
-            .kind(self.exprs, self.levels, self.b)?
-        {
-            ExprKind::String(bytes) => bytes,
-            ExprKind::Natural(_) => return Ok(None),
-            _ => return no(),
-        };
+    pub(super) fn byte_expansion(&mut self, bytes: &[u8]) -> R<ListLiteral> {
+        let [_, uint, convert, nil, cons, array, wrap] = self.byte_symbols()?;
+        self.b.charge_work(bytes.len() as u64)?;
+        self.list_literal([uint, convert, nil, cons, wrap], Some(array))
+    }
+
+    pub(super) fn string_expansion(&mut self, bytes: &'w [u8]) -> R<(&'w str, ListLiteral)> {
         let env = self.env;
-        let Some([char_n, of_nat_n, nil_n, cons_n, of_list_n]) = env.string_symbols(
+        let Some(symbols) = env.string_symbols(
             self.before,
             self.formation,
             self.expression_end,
@@ -758,52 +741,65 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
             return no();
         };
 
-        let (char_ci, of_nat_ci, nil_ci, cons_ci, of_list_ci) = (
-            self.const_info(char_n)?,
-            self.const_info(of_nat_n)?,
-            self.const_info(nil_n)?,
-            self.const_info(cons_n)?,
-            self.const_info(of_list_n)?,
-        );
-        let zero = self.canon_level(LevelId::ZERO)?;
-        let list_li_nil = self.intern_li(nil_ci, &[zero])?;
-        let list_li_cons = self.intern_li(cons_ci, &[zero])?;
-        Ok(Some((
-            text,
-            [
-                (char_ci, 0),
-                (of_nat_ci, 0),
-                (nil_ci, list_li_nil),
-                (cons_ci, list_li_cons),
-                (of_list_ci, 0),
-            ],
-        )))
+        Ok((text, self.list_literal(symbols, None)?))
     }
 
-    /// Expand a string literal to `String.ofList [Char.ofNat c₁, …]`.
+    fn expand_list(
+        &mut self,
+        list: ListLiteral,
+        values: impl DoubleEndedIterator<Item = u32>,
+        elements: &mut [u32],
+    ) -> R<u32> {
+        let ty = self.push(Val::constant(list.element, 0, 0))?;
+        let type_arg = self.cell(0, ty, 0)?;
+        let mut tail = self.push(Val::constant(list.nil.0, list.nil.1, type_arg))?;
+        for n in values.rev() {
+            self.step()?;
+            let element = if let Some(&cached) = elements.get(n as usize)
+                && cached != NONE
+            {
+                cached
+            } else {
+                let lit = self.nat(NatLit::Small(u64::from(n)))?;
+                let spine = self.cell(0, lit, 0)?;
+                let v = self.push(Val::constant(list.convert, 0, spine))?;
+                if let Some(slot) = elements.get_mut(n as usize) {
+                    *slot = v;
+                }
+                v
+            };
+            let head = self.cell(type_arg, element, 0)?;
+            let spine = self.cell(head, tail, 0)?;
+            tail = self.push(Val::constant(list.cons.0, list.cons.1, spine))?;
+        }
+        if let Some((ci, li)) = list.array {
+            let spine = self.cell(type_arg, tail, 0)?;
+            tail = self.push(Val::constant(ci, li, spine))?;
+        }
+        let spine = self.cell(0, tail, 0)?;
+        self.push(Val::constant(list.wrap, 0, spine))
+    }
+
+    #[inline(never)]
+    fn expand_bytes(&mut self, bytes: &[u8]) -> R<u32> {
+        let list = self.byte_expansion(bytes)?;
+        self.b.charge_work(256)?;
+        self.expand_list(list, bytes.iter().copied().map(u32::from), &mut [NONE; 256])
+    }
+
     pub(super) fn expand_str(&mut self, e: ExprId) -> R<u32> {
         if let Some(&v) = cache_get!(StrExpansion, self.str_expansion, &e.slot()) {
             return Ok(v);
         }
-        let Some((text, [ty, of_nat, nil, cons, of_list])) = self.string_expansion(e)? else {
+        let ExprKind::String(bytes) =
+            self.exprs
+                .get(e, self.b)?
+                .kind(self.exprs, self.levels, self.b)?
+        else {
             return no();
         };
-        let head = |(ci, li), spine| Val::constant(ci, li, spine);
-        let char_ty = self.push(head(ty, 0))?;
-        let nil_spine = self.cell(0, char_ty, 0)?;
-        let mut tail = self.push(head(nil, nil_spine))?;
-        for c in text.chars().rev().map(u32::from) {
-            self.step()?;
-            let lit = self.nat(NatLit::Small(u64::from(c)))?;
-            let ch_spine = self.cell(0, lit, 0)?;
-            let ch = self.push(head(of_nat, ch_spine))?;
-            let s1 = self.cell(0, char_ty, 0)?;
-            let s2 = self.cell(s1, ch, 0)?;
-            let s3 = self.cell(s2, tail, 0)?;
-            tail = self.push(head(cons, s3))?;
-        }
-        let sp = self.cell(0, tail, 0)?;
-        let v = self.push(head(of_list, sp))?;
+        let (text, list) = self.string_expansion(bytes)?;
+        let v = self.expand_list(list, text.chars().map(u32::from), &mut [])?;
         cache_map_put!(
             StrExpansion,
             self.b,

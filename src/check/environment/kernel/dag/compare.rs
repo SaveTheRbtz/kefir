@@ -118,9 +118,13 @@ impl<'w> Dag<'_, '_, 'w, '_> {
                     return Ok(self.natural_order(a, b)?.is_eq());
                 }
                 (Node::Lit(x), Node::Lit(y)) => {
-                    let (nat, xs) = self.conv_literal(x)?;
-                    let (other, ys) = self.conv_literal(y)?;
-                    if nat != other || xs.len() != ys.len() {
+                    let (xs, ys) = match (self.literal(x)?, self.literal(y)?) {
+                        (ExprKind::Natural(x), ExprKind::Natural(y))
+                        | (ExprKind::String(x), ExprKind::String(y))
+                        | (ExprKind::ByteArray(x), ExprKind::ByteArray(y)) => (x, y),
+                        _ => return Ok(false),
+                    };
+                    if xs.len() != ys.len() {
                         return Ok(false);
                     }
                     self.k.steps_by(xs.len() as u64)?;
@@ -488,6 +492,20 @@ impl<'w> Dag<'_, '_, 'w, '_> {
     fn conv_structure(&mut self, a: Id, b: Id) -> R<bool> {
         let ta = self.known(a)?;
         let record = self.whnf(ta)?;
+        let renovation = self.k.levels.profile() == crate::check::rules::RuleProfile::LeanExport320;
+        // At a common function type, compare applications to the same
+        // eigenvariable. This exposes partial recursors and functions
+        // returning a unit-like value without synthesizing lambda syntax.
+        if renovation && let Node::Pi(domain, _) | Node::Fun(domain, _) = self.node(record) {
+            let tb = self.known(b)?;
+            if !self.equal(record, tb, Compared::Types)? {
+                return Ok(false);
+            }
+            let x = self.fresh(domain)?;
+            let left = self.apps(a, &[x])?;
+            let right = self.apps(b, &[x])?;
+            return self.equal(left, right, Compared::Terms);
+        }
         let (head, params) = self.parts(record);
         let Node::Const(ci, _) = self.node(head) else {
             return Ok(false);
@@ -530,6 +548,14 @@ impl<'w> Dag<'_, '_, 'w, '_> {
         let (fields, x) = match (ctor(self, a)?, ctor(self, b)?) {
             (Some(fields), None) => (fields, b),
             (None, Some(fields)) => (fields, a),
+            (None, None) if renovation => {
+                let mut memo = Map::default();
+                let mut bytes = 0;
+                let result = self.unit_type(record, &mut memo, &mut bytes);
+                drop(memo);
+                self.k.b.release(bytes)?;
+                return result;
+            }
             _ => return Ok(false),
         };
         self.k.steps_by(u64::from(count))?;
@@ -541,6 +567,64 @@ impl<'w> Dag<'_, '_, 'w, '_> {
             }
         }
         Ok(true)
+    }
+
+    // All inhabitants of this type convert if every field is a proof
+    // or itself unit-like. Check dependent fields under fresh locals.
+    // A shared subtree is reusable only after its entire telescope passes.
+    fn unit_type(&mut self, ty: Id, memo: &mut Map<(Id, Id), ()>, bytes: &mut u64) -> R<bool> {
+        self.k.enter()?;
+        let mark = self.next_local;
+        let outcome = (|| {
+            let record = self.whnf(ty)?;
+            if let Node::Pi(domain, _) | Node::Fun(domain, _) = self.node(record) {
+                let x = self.fresh(domain)?;
+                let body = self.inst(record, x)?;
+                return self.unit_type(body, memo, bytes);
+            }
+            let (head, params) = self.parts(record);
+            let Node::Const(ci, li) = self.node(head) else {
+                return Ok(false);
+            };
+            let view = self.k.const_view(ci)?;
+            let Some(ind) = view.ind() else {
+                return Ok(false);
+            };
+            if !ind.permissions.has_eta() || ind.nidx != 0 || params.len != ind.nparams {
+                return Ok(false);
+            }
+            let [rule] = ind.ctors.rule_slice(self.k.env)? else {
+                return no();
+            };
+            let key = (head, record);
+            self.k.step()?;
+            if rule.num_fields == 0 || memo.contains_key(&key) {
+                return Ok(true);
+            }
+            let constructor = self.k.const_info(rule.constructor)?;
+            let instance = self.k.rebind_instance(constructor, li)?;
+            let ctor = self.mk(Node::Const(constructor, instance))?;
+            let applied = self.apps_from(ctor, params)?;
+            let mut telescope = self.known(applied)?;
+            for i in 0..rule.num_fields {
+                let binder = self.whnf(telescope)?;
+                let (Node::Pi(domain, _) | Node::Fun(domain, _)) = self.node(binder) else {
+                    return no();
+                };
+                if !self.conv_prop(domain)? && !self.unit_type(domain, memo, bytes)? {
+                    return Ok(false);
+                }
+                if i + 1 < rule.num_fields {
+                    let x = self.fresh(domain)?;
+                    telescope = self.inst(binder, x)?;
+                }
+            }
+            map_put(self.k.b, bytes, memo, key, ())?;
+            Ok(true)
+        })();
+        self.next_local = mark;
+        self.k.leave();
+        outcome
     }
 
     fn conv_wide(&mut self, wide: Id, other: Id) -> R<bool> {
@@ -568,17 +652,6 @@ impl<'w> Dag<'_, '_, 'w, '_> {
                 }
                 _ => return Ok(false),
             }
-        }
-    }
-    pub(super) fn conv_literal(&mut self, e: ExprId) -> R<(bool, &'w [u8])> {
-        let exprs = self.k.exprs;
-        match exprs
-            .get(e, self.k.b)?
-            .kind(exprs, self.k.levels, self.k.b)?
-        {
-            ExprKind::String(bytes) => Ok((false, bytes)),
-            ExprKind::Natural(bytes) => Ok((true, bytes)),
-            _ => no(),
         }
     }
 }

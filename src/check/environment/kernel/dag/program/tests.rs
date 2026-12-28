@@ -82,6 +82,27 @@ impl Example {
 }
 
 #[test]
+fn identical_payloads_need_the_same_literal_kind_and_a_visible_certificate() {
+    let mut case = Example::new();
+    case.levels
+        .set_profile(crate::check::rules::RuleProfile::LeanExport320);
+    let x = case.push(ByteArray(b"123"));
+    let y = case.push(ByteArray(b"123"));
+    let other = case.push(ByteArray(b"321"));
+    let string = case.push(String(b"123"));
+    case.run(|d| {
+        let [x, y, other, string] = [x, y, other, string].map(|e| d.eval(e, 0, NONE).unwrap());
+        assert!(d.equal(x, y, Compared::Terms).unwrap());
+        assert!(!d.equal(x, other, Compared::Terms).unwrap());
+        assert!(!d.equal(x, string, Compared::Terms).unwrap());
+        assert!(matches!(d.infer(x), Err(KErr::Abort)));
+        assert!(matches!(d.whnf(x), Err(KErr::Abort)));
+        assert_eq!(d.info(x).ty(), NONE);
+        assert_eq!(d.info(x).normal(), NONE);
+    });
+}
+
+#[test]
 fn word_overflow_continues_in_the_same_graph() {
     let mut case = Example::new();
     let boundary = case.push(Natural(b"18446744073709551616"));

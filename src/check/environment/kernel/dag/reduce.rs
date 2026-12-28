@@ -21,7 +21,7 @@ impl Args {
     }
 }
 
-impl Dag<'_, '_, '_, '_> {
+impl<'w> Dag<'_, '_, 'w, '_> {
     #[inline]
     pub(super) fn whnf(&mut self, t: Id) -> R<Id> {
         let v = self.info(t).normal();
@@ -340,7 +340,7 @@ impl Dag<'_, '_, '_, '_> {
                     }
                     Node::Lam(_, s) if args.len != 0 => self.beta(s, args)?,
                     Node::Lit(e) if args.len == 0 => {
-                        let Some(value) = self.string_head(e)? else {
+                        let Some(value) = self.literal_head(e)? else {
                             return Ok(cur);
                         };
                         value
@@ -384,27 +384,51 @@ impl Dag<'_, '_, '_, '_> {
     // Direct literal comparisons never request a head. Mixed comparisons,
     // projections and recursors all share this reduction after it completes.
     #[inline(never)]
-    fn string_head(&mut self, e: ExprId) -> R<Option<Id>> {
-        let Some((text, symbols)) = self.k.string_expansion(e)? else {
-            return Ok(None);
+    fn literal_head(&mut self, e: ExprId) -> R<Option<Id>> {
+        let value = match self.literal(e)? {
+            ExprKind::Natural(_) => return Ok(None),
+            ExprKind::ByteArray(bytes) => {
+                let list = self.k.byte_expansion(bytes)?;
+                self.list_value(list, bytes.iter().copied().map(u32::from))?
+            }
+            ExprKind::String(bytes) => {
+                let (text, list) = self.k.string_expansion(bytes)?;
+                self.list_value(list, text.chars().map(u32::from))?
+            }
+            _ => return no(),
         };
-        self.string_value(text, symbols).map(Some)
+        Ok(Some(value))
     }
 
-    fn string_value(&mut self, text: &str, symbols: [(u32, u32); 5]) -> R<Id> {
-        let mut heads = [0; 5];
-        for (out, (ci, li)) in heads.iter_mut().zip(symbols) {
-            *out = self.mk(Node::Const(ci, li))?;
-        }
-        let [ty, of_nat, nil, cons, of_list] = heads;
+    pub(super) fn literal(&mut self, e: ExprId) -> R<ExprKind<'w>> {
+        let exprs = self.k.exprs;
+        Ok(exprs
+            .get(e, self.k.b)?
+            .kind(exprs, self.k.levels, self.k.b)?)
+    }
+
+    fn list_value(
+        &mut self,
+        list: super::super::eval::ListLiteral,
+        values: impl DoubleEndedIterator<Item = u32>,
+    ) -> R<Id> {
+        let ty = self.mk(Node::Const(list.element, 0))?;
+        let of_nat = self.mk(Node::Const(list.convert, 0))?;
+        let nil = self.mk(Node::Const(list.nil.0, list.nil.1))?;
+        let cons = self.mk(Node::Const(list.cons.0, list.cons.1))?;
         let mut tail = self.apps(nil, &[ty])?;
-        for c in text.chars().rev() {
+        for scalar in values.rev() {
             self.k.step()?;
-            let n = self.small(u64::from(u32::from(c)))?;
-            let ch = self.apps(of_nat, &[n])?;
-            tail = self.apps(cons, &[ty, ch, tail])?;
+            let n = self.small(u64::from(scalar))?;
+            let elem = self.apps(of_nat, &[n])?;
+            tail = self.apps(cons, &[ty, elem, tail])?;
         }
-        self.apps(of_list, &[tail])
+        if let Some((ci, li)) = list.array {
+            let array = self.mk(Node::Const(ci, li))?;
+            tail = self.apps(array, &[ty, tail])?;
+        }
+        let wrap = self.mk(Node::Const(list.wrap, 0))?;
+        self.apps(wrap, &[tail])
     }
 
     // Applied lambdas already have well-typed inputs. Evaluate the
@@ -886,7 +910,7 @@ impl Dag<'_, '_, '_, '_> {
             Node::Wide(i) => return Ok(i),
             Node::Small(a, b) => NatLit::Small(a as u64 | ((b as u64) << 32)),
             Node::Lit(e) => {
-                let (true, bytes) = self.conv_literal(e)? else {
+                let ExprKind::Natural(bytes) = self.literal(e)? else {
                     return no();
                 };
                 self.k.steps_by(bytes.len() as u64)?;
@@ -1000,23 +1024,34 @@ impl Dag<'_, '_, '_, '_> {
 
 #[cfg(test)]
 #[test]
-fn string_spines_use_scalars_in_source_order_and_obey_the_step_limit() {
+fn list_literals_keep_source_order_and_obey_the_step_limit() {
     with_empty(|d| {
         // Exercise construction in isolation. These stand-in heads have no
         // declarations, so the test never unfolds them or grants authority.
+        let list = || super::super::eval::ListLiteral {
+            element: 11,
+            convert: 12,
+            nil: (13, 0),
+            cons: (14, 0),
+            array: None,
+            wrap: 15,
+        };
         let symbols = [(11, 0), (12, 0), (13, 0), (14, 0), (15, 0)];
         let [ty, of_nat, nil, cons, of_list] =
             symbols.map(|(ci, li)| d.mk(Node::Const(ci, li)).unwrap());
         let empty = d.apps(nil, &[ty]).unwrap();
         let wrapped = d.apps(of_list, &[empty]).unwrap();
-        assert_eq!(d.string_value("", symbols).unwrap(), wrapped);
+        assert_eq!(d.list_value(list(), std::iter::empty()).unwrap(), wrapped);
 
         let text = "\0é🦀";
         let saved = d.k.bounds;
         d.k.limit_total(d.k.steps + 9);
-        assert!(matches!(d.string_value(text, symbols), Err(KErr::Abort)));
+        assert!(matches!(
+            d.list_value(list(), text.chars().map(u32::from)),
+            Err(KErr::Abort)
+        ));
         d.k.restore_bounds(saved);
-        let result = d.string_value(text, symbols).unwrap();
+        let result = d.list_value(list(), text.chars().map(u32::from)).unwrap();
         let (head, args) = d.parts(result);
         assert_eq!((head, args.len), (of_list, 1));
         let mut tail = d.arg(args, 0);
@@ -1026,6 +1061,30 @@ fn string_spines_use_scalars_in_source_order_and_obey_the_step_limit() {
             let (f, xs) = d.parts(d.arg(args, 1));
             assert_eq!((f, xs.len), (of_nat, 1));
             assert_eq!(d.arg(xs, 0), d.small(scalar).unwrap());
+            tail = d.arg(args, 2);
+        }
+        assert_eq!(tail, empty);
+        // ByteArray.mk takes Array.mk UInt8 xs, even for an empty xs.
+        let array = d.mk(Node::Const(16, 0)).unwrap();
+        let bytes = || super::super::eval::ListLiteral {
+            array: Some((16, 0)),
+            ..list()
+        };
+        let view = d.apps(array, &[ty, empty]).unwrap();
+        let wrapped = d.apps(of_list, &[view]).unwrap();
+        assert_eq!(d.list_value(bytes(), std::iter::empty()).unwrap(), wrapped);
+        let vs = [255, 0, 255];
+        let result = d.list_value(bytes(), vs.into_iter()).unwrap();
+        let (head, args) = d.parts(result);
+        assert_eq!((head, args.len), (of_list, 1));
+        let (head, args) = d.parts(d.arg(args, 0));
+        assert_eq!((head, args.len, d.arg(args, 0)), (array, 2, ty));
+        let mut tail = d.arg(args, 1);
+        for x in vs {
+            let (head, args) = d.parts(tail);
+            assert_eq!((head, args.len, d.arg(args, 0)), (cons, 3, ty));
+            let n = d.small(u64::from(x)).unwrap();
+            assert_eq!(d.arg(args, 1), d.apps(of_nat, &[n]).unwrap());
             tail = d.arg(args, 2);
         }
         assert_eq!(tail, empty);
@@ -1419,6 +1478,34 @@ fn eta_reduction_of_a_proof_uses_the_checked_minor() {
 "#;
     assert!(graph_checks_theorem(&INPUT.replace("RESULT", "1")));
     assert!(!graph_checks_theorem(&INPUT.replace("RESULT", "2")));
+
+    // Lift Wrap to Type. Two distinct neutrals of type Wrap (or
+    // A → Wrap) coincide exactly when the field is a proof. Changing
+    // A : Prop to A : Type must invalidate both equations.
+    let (prefix, _) = INPUT.split_once(r#"{"ie":21,"#).unwrap();
+    let (family, group) = prefix.rsplit_once(r#"{"inductive":"#).unwrap();
+    let group = group.replace(r#""name":2,"type":0"#, r#""name":2,"type":21"#);
+    let theorem = r#"{"thm":{"all":[6],"levelParams":[],"name":6,"type":1,"value":1}}"#;
+    let input = format!("{family}{{\"ie\":21,\"sort\":2}}\n{{\"inductive\":{group}{theorem}\n");
+    let data = input.replace(r#""ie":0,"sort":0"#, r#""ie":0,"sort":2"#);
+    for (input, proof) in [(&input, true), (&data, false)] {
+        with_projection_fixture(input, [1, 2, 4], |d, [a, wrap, arrow]| {
+            let other = d.fresh(a).unwrap();
+            for ty in [wrap, arrow] {
+                let x = d.fresh(ty).unwrap();
+                let y = d.fresh(ty).unwrap();
+                let mark = d.next_local;
+                let saved = d.k.bounds;
+                d.k.limit_total(d.k.steps);
+                assert!(matches!(d.equal(x, y, Compared::Terms), Err(KErr::Abort)));
+                d.k.restore_bounds(saved);
+                assert_eq!(d.next_local, mark);
+                assert_eq!(d.equal(x, y, Compared::Terms).unwrap(), proof);
+                assert!(!d.equal(x, other, Compared::Terms).unwrap());
+                assert_eq!(d.next_local, mark);
+            }
+        });
+    }
 
     // Box.make : Wrap → Box. Use the partial Wrap.rec at row 25
     // as the minor of Box.rec. On a local b : Box, the inner recursor

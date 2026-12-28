@@ -752,8 +752,12 @@ impl Dag<'_, '_, '_, '_> {
     }
 
     fn literal_type(&mut self, e: ExprId) -> R<Id> {
-        let row = self.k.exprs.get(e, self.k.b)?;
-        match row.kind(self.k.exprs, self.k.levels, self.k.b)? {
+        match self.literal(e)? {
+            ExprKind::ByteArray(_) => {
+                let [family, ..] = self.k.byte_symbols()?;
+                let ci = self.k.const_info(family)?;
+                self.mk(Node::Const(ci, 0))
+            }
             ExprKind::Natural(_) => {
                 let Some((nat, _, _)) = self.k.nat_ctors()? else {
                     return no();

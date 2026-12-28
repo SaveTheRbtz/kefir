@@ -1185,7 +1185,7 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
                 }
                 Node::Lit(n.id())
             }
-            ExprKind::String(_) => Node::Lit(n.id()),
+            ExprKind::String(_) | ExprKind::ByteArray(_) => Node::Lit(n.id()),
             _ => return no(),
         };
         self.mk(tag)
