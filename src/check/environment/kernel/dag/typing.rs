@@ -5,33 +5,49 @@
 
 use super::*;
 
-// Only names and original syntax cross a graph boundary. A result
-// certifies this one application premise, with the caller's exact authority.
-#[derive(Clone, Copy, Eq, PartialEq)]
-enum Domain {
-    // Only the first goal may need a type private to the planning graph.
-    Local,
-    Constant(NameId),
-    Argument(ExprId),
-}
-
+// The planning graph has checked the prefix f of f a b. Identify a
+// domain by its position in that signature, never by a private graph ID.
+// Even a function-valued or universe-instantiated domain can cross a fork.
 #[derive(Clone, Copy, Eq, PartialEq)]
 struct Goal {
     term: ExprId,
-    expected: Domain,
+    prefix: ExprId,
+    second: bool,
 }
 crate::resource::charged::charged! { Goal => 12 }
 
 impl Dag<'_, '_, '_, '_> {
-    fn domain(&mut self, expected: Domain, locals: u32, local: Option<Id>) -> R<Id> {
-        match expected {
-            Domain::Local => local.ok_or(ResourceError::Invariant.into()),
-            Domain::Constant(n) => {
-                let ci = self.k.const_info(n)?;
-                self.mk(Node::Const(ci, 0))
-            }
-            Domain::Argument(e) => self.eval(e, locals, NONE),
+    fn independent_pair(&mut self, ty: Id) -> R<Option<(Id, Id, Scope)>> {
+        let Node::Pi(left, s) = self.node(ty) else {
+            return Ok(None);
+        };
+        if !self
+            .k
+            .exprs
+            .get(s.body, self.k.b)?
+            .ignores_innermost_binder()
+        {
+            return Ok(None);
         }
+        // Substitution cannot read this placeholder. In particular the
+        // second worker need never construct the first argument.
+        let rest = self.body(s, left)?;
+        let Node::Pi(right, t) = self.node(rest) else {
+            return Ok(None);
+        };
+        Ok(Some((left, right, t)))
+    }
+
+    fn domain(&mut self, goal: Goal, locals: u32) -> R<Id> {
+        // The planner verified this exact prefix under the same binders.
+        // Recover its type without rechecking the prefix or certifying
+        // either operand. An unavailable spelling is inconclusive.
+        let f = self.eval(goal.prefix, locals, NONE)?;
+        let ty = self.known(f)?;
+        let Some((left, right, _)) = self.independent_pair(ty)? else {
+            return no();
+        };
+        Ok(if goal.second { right } else { left })
     }
 
     // Reopen just the checked prefix. Original binder annotations, authority
@@ -55,34 +71,9 @@ impl Dag<'_, '_, '_, '_> {
         Ok(locals)
     }
 
-    fn portable_domain(&mut self, mut prefix: ExprId, ty: Id, locals: u32) -> R<Option<Domain>> {
-        if let Node::Const(ci, 0) = self.node(ty) {
-            let info = self.k.const_view(ci)?;
-            if info.params.is_empty() {
-                return Ok(Some(Domain::Constant(info.name)));
-            }
-        }
-        // An identical, checked parameter supplies a portable spelling of
-        // the domain (e.g. the second proposition in And.intro).
-        let exprs = self.k.exprs;
-        while let Some((f, x)) = exprs.get(prefix, self.k.b)?.application_operands(self.k.b) {
-            if self.eval(x, locals, NONE)? == ty {
-                return Ok(Some(Domain::Argument(x)));
-            }
-            prefix = f;
-        }
-        Ok(None)
-    }
-
     // For f a b, infer f once. Fork only when the remaining telescope
     // ignores both operands. Then neither value needs to escape its owner.
-    fn children(
-        &mut self,
-        root: ExprId,
-        locals: u32,
-        expected: Id,
-        local: &mut Option<Id>,
-    ) -> R<Option<[Goal; 2]>> {
+    fn children(&mut self, root: ExprId, locals: u32, expected: Id) -> R<Option<[Goal; 2]>> {
         let exprs = self.k.exprs;
         let Some((fun, b)) = exprs.get(root, self.k.b)?.application_operands(self.k.b) else {
             return Ok(None);
@@ -90,40 +81,19 @@ impl Dag<'_, '_, '_, '_> {
         let Some((prefix, a)) = exprs.get(fun, self.k.b)?.application_operands(self.k.b) else {
             return Ok(None);
         };
-        let f = self.eval(prefix, locals, NONE)?;
-        let ty = self.infer(f)?;
-        let Node::Pi(left, s) = self.node(ty) else {
-            return Ok(None);
-        };
-        if !exprs.get(s.body, self.k.b)?.ignores_innermost_binder() {
+        // Leave repeated arguments to the usual shared type memo.
+        if a == b {
             return Ok(None);
         }
-        // The masks prove these dummy arguments are never read.
-        let rest = self.body(s, left)?;
-        let Node::Pi(right, t) = self.node(rest) else {
+        let f = self.eval(prefix, locals, NONE)?;
+        let ty = self.infer(f)?;
+        let Some((_, right, t)) = self.independent_pair(ty)? else {
             return Ok(None);
         };
         if !exprs.get(t.body, self.k.b)?.ignores_innermost_binder() {
             return Ok(None);
         }
         let result = self.body(t, right)?;
-        // The ordinary graph checks a repeated argument once when the
-        // domains agree, and still compares it to both when they differ.
-        if a == b {
-            return Ok(None);
-        }
-        let Some(y) = self.portable_domain(prefix, right, locals)? else {
-            return Ok(None);
-        };
-        let x = if left == right {
-            y
-        } else if let Some(x) = self.portable_domain(prefix, left, locals)? {
-            x
-        } else if local.is_none() {
-            Domain::Local
-        } else {
-            return Ok(None);
-        };
         // The codomain is independent of both premises. This comparison
         // never fills a checked type for the application. Every leaf below
         // must still succeed before the enclosing judgment can be returned.
@@ -133,17 +103,16 @@ impl Dag<'_, '_, '_, '_> {
             Err(KErr::Unsupported) => return Ok(None),
             outcome => outcome?,
         }
-        if x == Domain::Local {
-            *local = Some(left);
-        }
         Ok(Some([
             Goal {
                 term: a,
-                expected: x,
+                prefix,
+                second: false,
             },
             Goal {
                 term: b,
-                expected: y,
+                prefix,
+                second: true,
             },
         ]))
     }
@@ -151,13 +120,7 @@ impl Dag<'_, '_, '_, '_> {
     // Expand parents before children. An identical leaf can serve more
     // than one parent, but only in this exact checked binder context,
     // at the same expected type. No arrival order can change the plan.
-    fn plan(
-        &mut self,
-        pair: [Goal; 2],
-        locals: u32,
-        width: usize,
-        local: &mut Option<Id>,
-    ) -> R<Vec<Goal>> {
+    fn plan(&mut self, pair: [Goal; 2], locals: u32, width: usize) -> R<Vec<Goal>> {
         let mut jobs = Vec::new();
         room(self.k.b, &mut self.scratch_bytes, &mut jobs, width)?;
         jobs.extend(pair);
@@ -171,19 +134,21 @@ impl Dag<'_, '_, '_, '_> {
                 .max_by_key(|&i| jobs[i].term.slot())
                 .unwrap();
             let item = jobs[i];
-            let ty = self.domain(item.expected, locals, *local)?;
-            // Replacing the local leaf frees its place for a child.
-            let mut next = if item.expected == Domain::Local {
-                None
-            } else {
-                *local
-            };
-            if let Some(children) = self.children(item.term, locals, ty, &mut next)? {
-                *local = next;
+            let ty = self.domain(item, locals)?;
+            if let Some(children) = self.children(item.term, locals, ty)? {
                 jobs.swap_remove(i);
                 for child in children {
                     self.k.steps_by(jobs.len() as u64)?;
-                    let shared = jobs.contains(&child);
+                    let mut shared = false;
+                    for &other in &jobs {
+                        if other.term == child.term
+                            && (other == child
+                                || self.domain(other, locals)? == self.domain(child, locals)?)
+                        {
+                            shared = true;
+                            break;
+                        }
+                    }
                     cache_event!(DagGoalReuse, lookup(shared));
                     if !shared {
                         jobs.push(child);
@@ -194,9 +159,6 @@ impl Dag<'_, '_, '_, '_> {
                 ready += 1;
             }
         }
-        if let Some(i) = jobs.iter().position(|j| j.expected == Domain::Local) {
-            jobs.swap(0, i);
-        }
         Ok(jobs)
     }
 
@@ -206,14 +168,13 @@ impl Dag<'_, '_, '_, '_> {
     fn discharge(
         &mut self,
         jobs: &[Goal],
-        local: Option<Id>,
         locals: u32,
         context: (ExprId, u32),
         source: &Levels,
         scope: &super::super::Scope,
     ) -> R<()> {
         if let [goal] = jobs {
-            let ty = self.domain(goal.expected, locals, local)?;
+            let ty = self.domain(*goal, locals)?;
             let value = self.eval(goal.term, locals, NONE)?;
             return self.check(value, ty);
         }
@@ -227,7 +188,9 @@ impl Dag<'_, '_, '_, '_> {
         #[cfg(feature = "cache-stats")]
         let owner = std::thread::current().id();
         let mut check_right = || {
-            cache_event!(DagStolen, lookup(owner != std::thread::current().id()));
+            #[cfg(feature = "cache-stats")]
+            let stolen = owner != std::thread::current().id();
+            cache_event!(DagStolen, lookup(stolen));
             #[cfg(feature = "cache-stats")]
             let _flush = crate::cache_stats::Worker;
             if env.stage.is_some() || env.entries.len() != env.len() {
@@ -241,14 +204,16 @@ impl Dag<'_, '_, '_, '_> {
             levels.start_graph()?;
             let mut k =
                 Kernel::new_in(env, names, exprs, &mut levels, &mut child, scope, &mut lane);
-            k.deadline = ARGUMENT_WORK;
             let result = k.init().and_then(|()| {
                 let mut d = Dag::new(&mut k);
                 let attempt = d
                     .reopen(context)
-                    .and_then(|e| d.discharge(right, None, e, context, source, scope));
+                    .and_then(|e| d.discharge(right, e, context, source, scope));
                 if d.finish(attempt, 0)? { Ok(()) } else { no() }
             });
+            // Each private graph reports only its own steps. A nested
+            // right branch accounts for itself, even when run inline.
+            cache_event!(DagBranchSteps, score(stolen, k.steps));
             let operation = match result {
                 Err(KErr::Resource(e)) => Err(e),
                 _ => Ok(()),
@@ -257,7 +222,7 @@ impl Dag<'_, '_, '_, '_> {
             result
         };
         let parallel = self.k.b.tentative();
-        let mut check_left = || self.discharge(left, local, locals, context, source, scope);
+        let mut check_left = || self.discharge(left, locals, context, source, scope);
         let (first, second) = if parallel {
             crate::run::parallelism::join(check_left, check_right)
         } else {
@@ -274,10 +239,68 @@ impl Dag<'_, '_, '_, '_> {
             return Err(e.into());
         }
         first?;
-        match second {
-            Err(KErr::StepLimit) => no(),
-            other => other,
+        second
+    }
+
+    // Most applications finish inline. For a small source, start exactly
+    // the usual check. A long conversion or inference can make a tiny
+    // application worth splitting. Keep its graph and exact resume frames.
+    fn check_application(
+        &mut self,
+        root: ExprId,
+        locals: u32,
+        expected: Id,
+        context: (ExprId, u32),
+        (source, scope, width): (&Levels, &super::super::Scope, usize),
+    ) -> R<()> {
+        let value = if width == 1 {
+            let value = self.eval(root, locals, NONE)?;
+            let Node::App(_, args, _) = self.node(value) else {
+                return self.check(value, expected);
+            };
+            if args.len < 2 {
+                return self.check(value, expected);
+            }
+            let a = self.arg(args, args.len - 2);
+            let b = self.arg(args, args.len - 1);
+            if a == b
+                || !matches!(self.node(a), Node::App(..) | Node::Lam(..))
+                || !matches!(self.node(b), Node::App(..) | Node::Lam(..))
+            {
+                return self.check(value, expected);
+            }
+            let saved = self.k.limit;
+            self.k
+                .limit_total(self.k.steps.saturating_add(ARGUMENT_WORK));
+            let trial = self.check(value, expected);
+            self.k.restore_limit(saved);
+            if !matches!(trial, Err(KErr::Abort)) {
+                return trial;
+            }
+            // If a premise already finished there is no pair to steal.
+            if [a, b]
+                .into_iter()
+                .any(|t| self.info(t).ty() != NONE || self.info(t).inferred == CHECKED_LAMBDA)
+            {
+                return self.check(value, expected);
+            }
+            Some(value)
+        } else {
+            None
+        };
+        self.k.planned = true;
+        if let Some(pair) = self.children(root, locals, expected)? {
+            if width <= 2 {
+                return self.discharge(&pair, locals, context, source, scope);
+            }
+            let plan = self.plan(pair, locals, width)?;
+            return self.discharge(&plan, locals, context, source, scope);
         }
+        let value = match value {
+            Some(v) => v,
+            None => self.eval(root, locals, NONE)?,
+        };
+        self.check(value, expected)
     }
 }
 
@@ -384,12 +407,10 @@ impl Dag<'_, '_, '_, '_> {
                 // roots for the rest of this attempt, even if the body stalls.
                 *formed = true;
             }
-            let mut local = None;
-            if let Some((source, scope, width)) = self.fork
-                && let Some(pair) = self.children(v, env, expected, &mut local)?
+            if let Some(fork) = self.fork
+                && self.k.exprs.get(v, self.k.b)?.is_application()
             {
-                let plan = self.plan(pair, env, width, &mut local)?;
-                return self.discharge(&plan, local, env, (statement, entered), source, scope);
+                return self.check_application(v, env, expected, (statement, entered), fork);
             }
             let value = self.eval(v, env, NONE)?;
             // In this telescope the locals are eigenvariables, never let
@@ -524,12 +545,6 @@ impl Dag<'_, '_, '_, '_> {
         let ty = result?;
         if VERIFY {
             self.info_mut(t).verify(ty);
-            // A completed premise earns at most the work spent so far.
-            // Hits, mere construction and known-only queries earn nothing.
-            let k = &mut self.k;
-            if k.steps > k.deadline / 2 && k.deadline != u64::MAX {
-                k.deadline = k.steps.saturating_mul(2);
-            }
         } else {
             self.info_mut(t).remember(ty);
         }

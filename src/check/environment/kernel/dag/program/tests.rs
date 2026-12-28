@@ -2789,26 +2789,6 @@ fn final_probes_respect_outer_limits_and_other_equations() {
 }
 
 #[test]
-fn only_new_checked_premises_extend_an_attempt() {
-    let mut case = Example::new();
-    let prop = case.push(Sort(LevelId::ZERO));
-    case.run(|d| {
-        d.k.deadline = ARGS_BUDGET;
-        d.k.steps_by(ARGS_BUDGET - 64).unwrap();
-        let t = d.eval(prop, 0, NONE).unwrap();
-        let ty = d.known(t).unwrap();
-        assert_eq!(d.k.deadline, ARGS_BUDGET);
-        assert_eq!(d.infer(t).unwrap(), ty);
-        let earned = d.k.deadline;
-        assert_eq!(earned, d.k.steps * 2);
-        d.k.step().unwrap();
-        assert_eq!(d.infer(t).unwrap(), ty);
-        assert_eq!(d.k.deadline, earned);
-        assert!(matches!(d.k.steps_by(earned), Err(KErr::StepLimit)));
-    });
-}
-
-#[test]
 fn a_typed_let_can_read_a_previous_binder_without_forcing_its_value() {
     let mut case = Example::new();
     let name = NameId::ANONYMOUS;

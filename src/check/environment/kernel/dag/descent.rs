@@ -69,7 +69,7 @@ impl Dag<'_, '_, '_, '_> {
         self.k.restore_limit(saved);
         self.next_local = mark;
         match ok {
-            Err(e @ (KErr::Resource(_) | KErr::LiteralArithmetic | KErr::StepLimit)) => {
+            Err(e @ (KErr::Resource(_) | KErr::LiteralArithmetic)) => {
                 return Err(e);
             }
             Err(KErr::Abort) if self.k.steps > saved => return Err(KErr::Abort),

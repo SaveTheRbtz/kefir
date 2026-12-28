@@ -34,6 +34,7 @@ caches! {
     FieldWalk => "fieldless_walks", Probes;
     AliasPath => "completed_alias_links", Probes;
     DagStolen => "independent_stolen_branch", Probes;
+    DagBranchSteps => "independent_argument_steps", Probes;
     DagGoalReuse => "independent_shared_premise", Probes;
     DagFork => "independent_argument_fork", Probes;
     DagAttempt => "independent_attempt", Probes;

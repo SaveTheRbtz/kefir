@@ -903,43 +903,109 @@ fn both_application_premises_must_finish_in_the_original_scope() {
         (5, nodes[0], 6, Some(1), "accept", true),
         (5, nodes[0], 6, Some(0), "reject", true),
     ] {
-        file.set_len(0).unwrap();
+        check_premises(
+            &mut file,
+            &finish(f, left, right, binder),
+            expected,
+            split,
+            left == diamond.0 || left == invalid.0,
+        );
+    }
+}
+
+#[test]
+fn a_compact_proof_can_expose_a_second_premise_during_inference() {
+    // f : P → P, cases : (P → P) → ((P → P) → P) → P.
+    // Each let reuses f^n #0 with a different binding. The syntax is
+    // linear, but the number of distinct applications is quadratic.
+    let mut file = fixture_file("compact-premises");
+    for (n, bad) in [(8, false), (384, false), (384, true)] {
+        let mut data = proposition_and_proof();
+        let mut emit = |row: Value| writeln!(data, "{row}").unwrap();
+        for (i, s) in [(3, "f"), (4, "cases"), (5, "proof")] {
+            emit(json!({"in":i,"str":{"pre":0,"str":s}}));
+        }
+        for (id, ty, body) in [(2, 1, 1), (3, 2, 1), (4, 3, 1), (5, 2, 4)] {
+            emit(
+                json!({"ie":id,"forallE":{"name":0,"type":ty,"body":body,"binderInfo":"default"}}),
+            );
+        }
+        for (name, ty, id) in [(3, 2, 6), (4, 5, 7)] {
+            emit(json!({"axiom":{"isUnsafe":false,"levelParams":[],"name":name,"type":ty}}));
+            emit(json!({"ie":id,"const":{"name":name,"us":[]}}));
+        }
+        emit(json!({"ie":8,"const":{"name":2,"us":[]}}));
+        emit(json!({"ie":9,"bvar":0}));
+        for i in 10..10 + n {
+            emit(json!({"ie":i,"app":{"fn":6,"arg":i-1}}));
+        }
+        let mut body = 9;
+        for i in 10 + n..10 + 2 * n {
+            emit(json!({"ie":i,"letE":{"name":0,"type":1,"value":9+n,"body":body,"nondep":false}}));
+            body = i;
+        }
+        // The right lambda returns h p or, incorrectly, h. Its #0 has
+        // a different type from #0 in the interrupted left branch.
+        emit(json!({"ie":body+1,"app":{"fn":9,"arg":8}}));
+        for (i, ty, b) in [
+            (body + 2, 1, body),
+            (body + 3, 2, if bad { 9 } else { body + 1 }),
+        ] {
+            emit(json!({"ie":i,"lam":{"name":0,"type":ty,"body":b,"binderInfo":"default"}}));
+        }
+        emit(json!({"ie":body+4,"app":{"fn":7,"arg":body+2}}));
+        emit(json!({"ie":body+5,"app":{"fn":body+4,"arg":body+3}}));
+        emit(json!({"thm":{"all":[5],"levelParams":[],"name":5,"type":1,"value":body+5}}));
+        check_premises(
+            &mut file,
+            &data,
+            if bad { "reject" } else { "accept" },
+            n > 8,
+            false,
+        );
+    }
+}
+
+fn check_premises(file: &mut File, data: &[u8], expected: &str, split: bool, diamond: bool) {
+    let size = data.len();
+    file.set_len(0).unwrap();
+    file.rewind().unwrap();
+    file.write_all(data).unwrap();
+    let mut first = None;
+    for threads in [1, 4] {
         file.rewind().unwrap();
-        file.write_all(&finish(f, left, right, binder)).unwrap();
-        let mut first = None;
-        for threads in [1, 4] {
-            file.rewind().unwrap();
-            let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_kefir"));
-            cmd.stdin(file.try_clone().unwrap())
-                .env("IN", "/dev/stdin")
-                .arg(format!("--proof-threads={threads}"));
-            if cfg!(feature = "cache-stats") {
-                cmd.arg("--cache-stats");
+        let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_kefir"));
+        cmd.stdin(file.try_clone().unwrap())
+            .env("IN", "/dev/stdin")
+            .arg(format!("--proof-threads={threads}"));
+        if cfg!(feature = "cache-stats") {
+            cmd.arg("--cache-stats");
+        }
+        let out = cmd.output().unwrap();
+        let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(doc["outcome"], expected, "{doc}");
+        assert_eq!(&out.stdout, first.get_or_insert_with(|| out.stdout.clone()));
+        if cfg!(feature = "cache-stats") {
+            let report: Value = serde_json::from_slice(&out.stderr).unwrap();
+            let forks = &report["caches"]["independent_argument_fork"];
+            if diamond && std::thread::available_parallelism().is_ok_and(|n| n.get() >= 4) {
+                assert_eq!(report["caches"]["independent_shared_premise"]["hits"], 1);
+                assert!(forks["hits"].as_u64().unwrap() + forks["misses"].as_u64().unwrap() >= 2);
             }
-            let out = cmd.output().unwrap();
-            let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
-            assert_eq!(doc["outcome"], expected, "{doc}");
-            assert_eq!(&out.stdout, first.get_or_insert_with(|| out.stdout.clone()));
-            if cfg!(feature = "cache-stats") {
-                let report: Value = serde_json::from_slice(&out.stderr).unwrap();
-                let forks = &report["caches"]["independent_argument_fork"];
-                if (left == diamond.0 || left == invalid.0)
-                    && std::thread::available_parallelism().is_ok_and(|n| n.get() >= 4)
-                {
-                    assert_eq!(report["caches"]["independent_shared_premise"]["hits"], 1);
-                    assert!(
-                        forks["hits"].as_u64().unwrap() + forks["misses"].as_u64().unwrap() >= 2
-                    );
-                }
-                let hits = forks["hits"].as_u64().unwrap();
-                let misses = forks["misses"].as_u64().unwrap();
-                assert_eq!(hits + misses > 0, split, "{f} {left} {right}");
-                assert_eq!(
-                    misses > 0,
-                    split && expected == "reject",
-                    "{f} {left} {right}"
-                );
+            let hits = forks["hits"].as_u64().unwrap();
+            let misses = forks["misses"].as_u64().unwrap();
+            let steps = &report["caches"]["independent_argument_steps"];
+            let stolen = steps["hits"].as_u64().unwrap();
+            if threads == 1 {
+                assert_eq!(stolen, 0);
             }
+            assert_eq!(stolen + steps["misses"].as_u64().unwrap() > 0, split);
+            assert_eq!(hits + misses > 0, split, "{expected} ({size} bytes)");
+            assert_eq!(
+                misses > 0,
+                split && expected == "reject",
+                "{expected} ({size} bytes)"
+            );
         }
     }
 }

@@ -104,8 +104,8 @@ const STACK_BUDGET: usize = CHECK_STACK - (64 << 20);
 pub(super) use crate::resource::WORK_BLOCK as CHARGE_BLOCK;
 /// Step allowance for trying a shared head's arguments before unfolding it.
 const ARGS_BUDGET: u64 = 1 << 14;
-/// A fresh graph for an independent argument earns a larger deadline
-/// as it discharges premises.
+/// After this much graph work, look for a second mandatory premise even
+/// on a small application. This checkpoint never ends a judgment.
 const ARGUMENT_WORK: u64 = 1 << 20;
 
 #[derive(Clone, Copy, Debug)]
@@ -114,8 +114,6 @@ pub(crate) enum KErr {
     /// this contradiction. It carries no handles through graph retirement.
     Rejected(Negative),
     Unsupported,
-    /// Exhaustion detected at an existing global step guard.
-    StepLimit,
     LiteralArithmetic,
     /// A bounded optional sub-attempt ran out of its step allowance.
     Abort,
@@ -138,9 +136,6 @@ impl From<UseError> for KErr {
 type R<T> = Result<T, KErr>;
 fn no<T>() -> R<T> {
     Err(KErr::Unsupported)
-}
-fn step_limit<T>() -> R<T> {
-    Err(KErr::StepLimit)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -385,7 +380,9 @@ pub(crate) struct Kernel<'e, 'w, 'rows> {
     depth: u32,
     stack_range: StackRange,
     steps: u64,
-    deadline: u64,
+    // Only an attempted source partition can warrant a new unsplit
+    // attempt when there was no retained graph.
+    planned: bool,
     charged: u64,
     reserved: u64,
     limit: u64,
@@ -428,9 +425,7 @@ impl<'e, 'w, 'rows> Kernel<'e, 'w, 'rows> {
             depth: 0,
             stack_range: StackRange::from_base(lane.stack_base),
             steps: 0,
-            // Only optional splits have an additional effort limit.
-            // Mandatory checking is charged to the public work budget.
-            deadline: u64::MAX,
+            planned: false,
             charged: 0,
             reserved: 0,
             limit: u64::MAX,
@@ -470,10 +465,6 @@ impl<'e, 'w, 'rows> Kernel<'e, 'w, 'rows> {
         Ok(())
     }
 
-    #[inline]
-    fn exhausted(&self) -> bool {
-        self.steps > self.deadline
-    }
     fn limit_total(&mut self, end: u64) {
         self.restore_limit(self.limit.min(end));
     }
@@ -517,7 +508,6 @@ impl<'e, 'w, 'rows> Kernel<'e, 'w, 'rows> {
         Ok(())
     }
     /// Admission checkpoints are rare compared with individual step updates.
-    /// Charge mandatory work before testing the attempt deadline.
     #[cold]
     fn flush_steps(&mut self, pending: u64) -> R<()> {
         self.b.charge_work(pending)?;
@@ -525,9 +515,6 @@ impl<'e, 'w, 'rows> Kernel<'e, 'w, 'rows> {
         self.fast_step_limit = self
             .limit
             .min(self.charged.saturating_add(CHARGE_BLOCK - 1));
-        if self.exhausted() {
-            return step_limit();
-        }
         Ok(())
     }
     #[inline]
@@ -784,7 +771,7 @@ pub(super) fn frozen_declaration(
     retention: &mut Retention,
     lane: &mut Lane,
     formation_proven: bool,
-    source: Option<(&Levels, usize)>,
+    source: (&Levels, usize),
 ) -> Result<Attempt, super::normalization::HeadError> {
     let request = scoped.request();
     if !eligible(request, scope) || !matches!(request.kind, Kind::Theorem | Kind::Definition) {
@@ -809,10 +796,10 @@ pub(super) fn frozen_declaration(
     )
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 struct Frozen<'a> {
     formation_proven: bool,
-    source: Option<(&'a Levels<'a>, usize)>,
+    source: (&'a Levels<'a>, usize),
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -832,11 +819,12 @@ fn attempt(
     let mut k = Kernel::new_in(environment, names, exprs, levels, budget, scope, lane);
     #[cfg(feature = "introspection")]
     let begin = markers::start();
-    let Frozen {
-        mut formation_proven,
-        source,
-    } = frozen.unwrap_or_default();
-    let fork = source.map(|(s, width)| (s, scope, width));
+    let mut formation_proven = frozen.is_some_and(|f| f.formation_proven);
+    let fork = frozen.map(
+        |Frozen {
+             source: (s, width), ..
+         }| (s, scope, width),
+    );
     let request = scoped.request();
     k.quot_types = quot_types;
     let retain =
@@ -893,6 +881,7 @@ fn attempt(
         k.steps,
         result.is_ok(),
     );
+    let planned = k.planned;
     let mut cleanup = k.retire();
     if graph_started {
         cleanup = select_cleanup([cleanup, levels.end_graph(budget)]);
@@ -901,7 +890,7 @@ fn attempt(
     // A fresh serial graph with the same authority would repeat this miss.
     // Repair can supply quotient types, discard a retained graph or retry
     // a split proof without partitioning.
-    if frozen.is_some() && answer == Attempt::Miss && !restored_graph && source.is_none() {
+    if frozen.is_some() && answer == Attempt::Miss && !restored_graph && !planned {
         return Err(super::normalization::HeadError::Unsupported);
     }
     Ok(answer)

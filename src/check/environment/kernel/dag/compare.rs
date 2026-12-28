@@ -529,9 +529,8 @@ impl<'w> Dag<'_, '_, 'w, '_> {
         let result = congruent(self);
         self.k.restore_limit(saved);
         match result {
-            Err(e @ (KErr::Resource(_) | KErr::LiteralArithmetic | KErr::StepLimit)) => Err(e),
+            Err(e @ (KErr::Resource(_) | KErr::LiteralArithmetic)) => Err(e),
             Err(KErr::Abort) if self.k.steps > self.k.limit => Err(KErr::Abort),
-            _ if self.k.exhausted() => step_limit(),
             Err(KErr::Abort) => {
                 self.uncertain = true;
                 Ok(false)

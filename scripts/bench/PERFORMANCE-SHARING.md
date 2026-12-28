@@ -647,14 +647,25 @@ last two arguments, the remaining Pi bodies must each ignore their latest
 binder. The resulting type must match the expectation. A failure to show
 this during planning leaves the ordinary application check available.
 
-The planner expands independent arguments recursively, bounded by available
-CPUs and fresh source rows. One domain can remain private to the parent.
-Every other branch needs an exact spelling of its domain in the input.
-It reopens the same checked binders with the original universe scope and
-authority. The parent can reuse a leaf only for the same term and expected
-domain in that context. Neither graph IDs nor speculative results escape.
+Fresh source rows and available CPUs bound the initial plan. A small
+application with two distinct application or lambda operands can also
+yield after 2²⁰ graph steps. If both operands still need checking, the
+planner tries the same independence checks. The parent keeps its graph,
+including completed judgments and available continuation frames. A
+mandatory child uses the shared resource budget through completion.
 
-The [argument counters](evidence/frontiers-arguments.csv) use separate
+A branch names its operand, the checked function prefix and a position
+in that prefix's signature. It reopens the same binders with the original
+universe scope and authority. This works even for function-valued domains.
+The planner can reuse a leaf only for the same term and expected domain
+in that context. No private graph identity crosses a fork.
+
+Use [argument steps](README.md) to count actual work per placement.
+The [compact proof test](../../tests/proof_workers.rs) repeats one open
+expression under distinct bindings. Its syntax grows linearly and the
+number of applications checked grows quadratically.
+
+The following [historical argument counters](evidence/frontiers-arguments.csv) use separate
 release builds with statistics enabled. Each library ran once per image.
 The closed-only planner found no splits. Reopening checked binders, omitting
 a private name index and considering a split after one block of new rows

@@ -438,9 +438,13 @@ Use `independent_attempt` to count declaration attempts. A hit means
 the graph completed the verification. A miss can be a contradiction or
 an incomplete attempt. One declaration can require another attempt with a
 fresh graph or a quotient signature.
-`independent_steps` and `independent_ns` split work between successful
-and unsuccessful attempts. These counters exclude private formation
-queries. Use a separate build without `cache-stats` for timing.
+`independent_steps` counts the parent graph's steps and `independent_ns`
+includes time spent joining its branches. Both distinguish successful
+from unsuccessful attempts. Add both columns of `independent_argument_steps`
+to the parent steps for total graph work. Hits are steps in stolen branches,
+misses are steps in branches run inline. Nested branches count once.
+These counters exclude private formation queries. Use a separate build
+without `cache-stats` for timing.
 
 Look up `committed_producers` for repeated declaration checks. Since
 `9d396ee` this counter includes the judgments previously recorded in
