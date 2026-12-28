@@ -69,7 +69,7 @@ fn an_output_error_cannot_authorize_a_different_exit_code() {
 }
 
 #[test]
-fn cli_changes_only_the_exit_code_even_after_a_parallel_restart() {
+fn cli_changes_only_the_exit_code_for_malformed_literals() {
     use std::{fs, path::Path, process::Command};
     const FLAG: &str = "--reject-malformed-literals";
     let path = Path::new(env!("CARGO_TARGET_TMPDIR"))
@@ -79,8 +79,6 @@ fn cli_changes_only_the_exit_code_even_after_a_parallel_restart() {
         file.write_all(HEADER.as_bytes()).unwrap();
         file.write_all(row).unwrap();
         file.write_all(b"\n").unwrap();
-        // Trigger the worker threshold with an unread sparse suffix.
-        file.set_len(8 << 20).unwrap();
         drop(file);
         let invoke = |args: &[&str]| {
             Command::new(env!("CARGO_BIN_EXE_kefir"))

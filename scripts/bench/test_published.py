@@ -117,14 +117,9 @@ class Published(unittest.TestCase):
         with (evidence / "arena-514-intel-runs.csv").open(newline="") as f:
             runs = list(csv.DictReader(f))
         self.assertEqual(len({r["binary_sha256"] for r in runs}), 1)
-        with (evidence / "arena-514-intel-direct.csv").open(newline="") as f:
-            direct = list(csv.DictReader(f))
-        self.assertEqual(len(direct), 4)
-        self.assertEqual(len({r["run_id"] for r in runs + direct}), 12)
-        for row in direct:
-            self.assertEqual(row["binary_sha256"], runs[0]["binary_sha256"])
-            self.assertEqual(int(row["matched"]), len(cases))
-            self.assertGreater(float(row["verification_s"]), 0)
+        self.assertEqual(len({r["run_id"] for r in runs}), 8)
+        self.assertEqual(len({r["revision"] for r in runs}), 1)
+        self.assertTrue(all(float(r["verification_s"]) > 0 for r in runs))
         self.assertEqual([r["mode"] for r in runs].count("direct"), 4)
         self.assertEqual([r["mode"] for r in runs].count("pmu"), 4)
         for i, run in enumerate(runs, 1):

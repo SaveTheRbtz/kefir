@@ -44,6 +44,17 @@ record count. Inspect ledger differences whenever changing the execution order.
 
 ### Intel Linux
 
+On an i5-10210U with eight logical CPUs, all eight runs of `a2c696d` matched
+all 514 expected reports and exits. The local accounting ledger for each
+export was identical across runs. The four unwrapped runs took 73.34 ± 5.91 s
+and 523.73 ± 8.70 CPU-seconds. Other activity accounted for approximately
+21.75 ± 10.92 CPU-seconds per run. Treat this as a shared-host measurement.
+The four separate counter runs retired 900.08 ± 0.04 billion user instructions.
+These 95% intervals describe one native PGO and fat LTO binary.
+
+[Individual runs](evidence/arena-514-intel-runs.csv) ·
+[Per-export ledgers and counters](evidence/arena-514-intel-exports.csv)
+
 Use a separate run for hardware counters. Check `minimum_coverage_percent`
 and keep the raw JSON for each observation. `instructions:u` counts user-space
 instructions. Use `instructions` for both user and kernel execution when
