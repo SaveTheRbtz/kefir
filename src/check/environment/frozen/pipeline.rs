@@ -57,7 +57,7 @@ fn run(
 #[derive(Default)]
 pub(in crate::check::environment) struct Pipeline {
     lanes: Vec<Lane>,
-    allowance: Option<Budget>,
+    allowance: Option<(Budget, u64)>,
     space: u64,
     published: usize,
 }
@@ -83,7 +83,7 @@ impl Pipeline {
             b.release(self.space).ok()?;
             return None;
         }
-        let allowance = b.fork_reader()?;
+        let (allowance, prior) = b.fork()?;
         for _ in 0..n {
             let worker = Worker {
                 b: allowance.worker_budget(n as u64)?,
@@ -101,7 +101,7 @@ impl Pipeline {
                 })),
             });
         }
-        self.allowance = Some(allowance);
+        self.allowance = Some((allowance, prior));
         Some(())
     }
 
@@ -205,7 +205,7 @@ impl Pipeline {
         b: &mut Budget,
     ) -> Option<Option<Problem>> {
         let mut failure = None;
-        if let Some(mut child) = self.allowance.take() {
+        if let Some((mut child, prior)) = self.allowance.take() {
             for lane in self.lanes.drain(..) {
                 let slot = Arc::try_unwrap(lane.slot).ok()?.into_inner().ok()?;
                 let mut w = slot.idle?;
@@ -227,7 +227,7 @@ impl Pipeline {
             }
             drop(self.lanes);
             b.release(self.space).ok()?;
-            b.join_reader(child)?;
+            b.join((child, prior))?;
         }
         jobs.resolve(self.published, failure, env, decoder, threads, b)
     }

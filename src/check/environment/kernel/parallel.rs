@@ -561,107 +561,111 @@ struct Part<'a> {
     progress: &'a [Progress],
 }
 
-impl Environment<'_> {
-    // A no-rule hit suppresses work. Concurrent writes to even one shared bit
-    // would make the ledger depend on which part got there first. Borrow all
-    // six frozen columns and start each part with a private, cold memo.
-    fn part_reader(&self, b: &mut Budget) -> Option<Environment<'_>> {
-        if self.stage.is_some() || self.entries.len() != self.len() {
-            return None;
-        }
-        let mut no_rule = Vec::new();
-        let words = self.by_name.len().div_ceil(64);
-        b.grow_vec(&mut no_rule, words).ok()?;
-        no_rule.resize_with(words, Default::default);
-        Some(Environment {
-            entries: self.entries.prefix(self.entries.len()).ok()?,
-            by_name: self.by_name.prefix(self.by_name.len()).ok()?,
-            names: self.names.prefix(self.names.len()).ok()?,
-            hints: self.hints.prefix(self.hints.len()).ok()?,
-            recursors: self.recursors.prefix(self.recursors.len()).ok()?,
-            rules: self.rules.prefix(self.rules.len()).ok()?,
-            natural: self.natural,
-            native_natural: self.native_natural,
-            predicates: self.predicates,
-            string: self.string,
-            finite: self.finite,
-            quotient: self.quotient,
-            annotation_identity: self.annotation_identity,
-            committed: self.committed,
-            epoch: self.epoch,
-            stage: None,
-            no_rule,
-        })
+// Both an application branch and a recovery partition see the exact same
+// immutable columns as their parent. Generated levels and all
+// derived values stay local. Only the completed judgment crosses the join.
+pub(super) fn on_prefix(
+    env: &Environment,
+    scope: &Scope<'_>,
+    (names, source, exprs): (&Names, &Levels, &Expressions),
+    (universes, progress): (
+        &crate::syntax::levels::OriginalUniverseScope,
+        Option<&[Progress]>,
+    ),
+    b: &mut Budget,
+    uncharged: &mut u64,
+    check: impl FnOnce(&mut Kernel<'_, '_, '_>) -> R<()>,
+) -> R<()> {
+    #[cfg(feature = "cache-stats")]
+    let _flush = crate::cache_stats::Worker;
+    let anchor = 0u8;
+    let mut lane = Lane::default();
+    lane.set_stack_base(&anchor);
+    let mut levels = Levels::worker();
+    levels.advance_original(scope.level_end, source, Some(universes))?;
+    levels.start_graph()?;
+    if env.stage.is_some() || env.entries.len() != env.len() {
+        return Err(ResourceError::Invariant.into());
     }
-}
+    let mut k = Kernel::new_in(env, names, exprs, &mut levels, b, scope, &mut lane);
+    // A peer observing a concurrent negative memo write could skip charged
+    // work. Keep its private failure table, without a name-sized bitmap.
+    k.no_rule = &[];
 
+    k.progress = progress;
+    let result = check(&mut k);
+    let pending = k.steps - k.charged;
+    let reserved = k.reserved;
+    drop(k);
+    let charge = b.charge_work(pending);
+    let cleanup = select_cleanup([b.release(reserved), levels.end_graph(b)]);
+    if charge == Err(ResourceError::Work) {
+        // Do not lose the unflushed steps if the worker ran out of its
+        // local allowance. The parent admits the sum at the join.
+        *uncharged = pending;
+    }
+
+    let operation = match result {
+        Err(KErr::Resource(e)) => Err(e),
+        _ => Ok(()),
+    };
+    select_cleanup([operation, charge, cleanup])?;
+    result
+}
 impl Part<'_> {
     fn run(
         mut self,
         env: &Environment,
         request: &Request<'_>,
         scope: &Scope<'_>,
-        (names, source, exprs): (&Names, &Levels, &Expressions),
+        syntax: (&Names, &Levels, &Expressions),
         b: &mut Budget,
         uncharged: &mut u64,
     ) -> Option<bool> {
-        #[cfg(feature = "cache-stats")]
-        let _flush = crate::cache_stats::Worker;
-        let anchor = 0u8;
-        let mut lane = Lane::default();
-        lane.set_stack_base(&anchor);
-        let universes = source.original_scope();
-        let mut levels = Levels::worker();
-        levels
-            .advance_original(scope.level_end, source, Some(&universes))
-            .ok()?;
-        levels.start_graph().ok()?;
-        let reader = env.part_reader(b)?;
-        let mut k = Kernel::new_in(&reader, names, exprs, &mut levels, b, scope, &mut lane);
-        k.progress = Some(self.progress);
-        k.checked_at_review = Some(0);
         let body = request.value?;
-        #[cfg(feature = "introspection")]
-        let begin = markers::start();
-        let result = (|| {
-            k.init()?;
-            let tt = k.infer(request.ty, 0, 0, true)?;
-            let sort = k.sort_of(tt)?;
-            if request.kind == Kind::Theorem && !k.is_zero(sort)? {
-                return no();
-            }
-            let expected = k.eval(request.ty, 0, 0)?;
-            self.check(&mut k, body, expected, 0)
-        })();
-        #[cfg(feature = "introspection")]
-        markers::finish(
-            begin,
-            "Part",
-            request.name,
-            names,
-            scope.before,
-            k.steps,
-            result.is_ok(),
-        );
-        let pending = k.steps - k.charged;
-        let reserved = k.reserved;
-        drop(k);
-        let charge = b.charge_work(pending);
-        let cleanup = select_cleanup([b.release(reserved), levels.end_graph(b), reader.retire(b)]);
-        if charge == Err(ResourceError::Work) {
-            // Do not lose the unflushed steps if the worker ran out of its
-            // local allowance. The parent admits the sum at the join.
-            *uncharged = pending;
-        }
-        let ok = match finish_attempt(result, charge, cleanup, false) {
-            Ok((ok, _)) => ok,
-            Err(e) if e == ResourceError::Storage.into() => false,
-            Err(e) if e == ResourceError::Work.into() => false,
-            Err(_) => return None,
-        };
-        Some(ok)
-    }
+        let checked = on_prefix(
+            env,
+            scope,
+            syntax,
+            (&syntax.1.original_scope(), Some(self.progress)),
+            b,
+            uncharged,
+            |k| {
+                k.checked_at_review = Some(0);
 
+                #[cfg(feature = "introspection")]
+                let begin = markers::start();
+                let result = (|| {
+                    k.init()?;
+                    let tt = k.infer(request.ty, 0, 0, true)?;
+                    let sort = k.sort_of(tt)?;
+                    if request.kind == Kind::Theorem && !k.is_zero(sort)? {
+                        return no();
+                    }
+                    let expected = k.eval(request.ty, 0, 0)?;
+                    self.check(k, body, expected, 0)
+                })();
+                #[cfg(feature = "introspection")]
+                markers::finish(
+                    begin,
+                    "Part",
+                    request.name,
+                    syntax.0,
+                    scope.before,
+                    k.steps,
+                    result.is_ok(),
+                );
+
+                result
+            },
+        );
+        match checked {
+            Ok(()) => Some(true),
+            Err(KErr::Resource(ResourceError::Storage | ResourceError::Work)) => Some(false),
+            Err(KErr::Resource(_) | KErr::LiteralArithmetic) => None,
+            Err(_) => Some(false),
+        }
+    }
     // Split large, independent sites in source order. A small annotation
     // can still be expensive to reduce. Keep those sites on their stable
     // syntax owners so they do not steer consecutive large ones.
@@ -1043,8 +1047,8 @@ mod tests {
         }
     }
 
-    // The application owner needs both f and g. Their domains go to
-    // consecutive owners, so it must consume another worker's premise.
+    // The application uses both f and g. Their domains are checked by
+    // consecutive owners. Neither a good body nor a peer can waive a check.
     fn rescued_telescope(fault: &str, workers: usize) -> Snapshot {
         let mut b = Budget::new();
         let names = Names::new(&mut b).unwrap();

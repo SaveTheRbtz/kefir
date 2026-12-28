@@ -693,23 +693,50 @@ crate::resource::charged::charged! {
 }
 
 impl Budget {
-    pub(crate) fn fork_reader(&mut self) -> Option<Self> {
+    // Split the remaining allowance before either branch starts. Peaks can
+    // overlap within this fork, never with an earlier, completed phase.
+    pub(crate) fn fork(&mut self) -> Option<(Self, u64)> {
         let child = self.worker_budget(2)?;
         self.work_limit -= child.work_limit;
         self.storage_limit -= child.storage_limit;
-        Some(child)
+        let prior = std::mem::replace(
+            &mut self.snapshot.peak_live_capacity_bytes,
+            self.snapshot.live_capacity_bytes,
+        );
+        Some((child, prior))
     }
-    pub(crate) fn join_reader(&mut self, child: Self) -> Option<()> {
+    pub(crate) fn join(&mut self, (child, prior): (Self, u64)) -> Option<()> {
         self.work_limit = self.work_limit.checked_add(child.work_limit)?;
         self.storage_limit = self.storage_limit.checked_add(child.storage_limit)?;
         self.charge_work(child.snapshot.work_charged).ok()?;
         self.snapshot.peak_live_capacity_bytes = self
             .snapshot
             .peak_live_capacity_bytes
-            .checked_add(child.snapshot.peak_live_capacity_bytes)?;
+            .checked_add(child.snapshot.peak_live_capacity_bytes)?
+            .max(prior);
         if self.snapshot.peak_live_capacity_bytes > self.storage_limit {
             return None;
         }
         Some(())
     }
+}
+
+#[test]
+fn disjoint_forks_add_work_and_only_overlap_concurrent_peaks() {
+    let mut b = Budget::new();
+    b.reserve(100).unwrap();
+    b.release(90).unwrap();
+    for (size, peak) in [(20, 100), (120, 140), (30, 140)] {
+        let (mut other, prior) = b.fork().unwrap();
+        other.reserve(size).unwrap();
+        other.release(size).unwrap();
+        other.charge_work(3).unwrap();
+        b.reserve(10).unwrap();
+        b.release(10).unwrap();
+        b.charge_work(7).unwrap();
+        b.join((other, prior)).unwrap();
+        assert_eq!(b.snapshot().peak_live_capacity_bytes, peak);
+    }
+    assert_eq!(b.snapshot().work_charged, 30);
+    assert_eq!(b.snapshot().live_capacity_bytes, 10);
 }

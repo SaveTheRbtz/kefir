@@ -1,6 +1,6 @@
 //! Positive conversion for independently well-typed terms in one immutable DAG.
-//! No comparison writes a verified type. Failure leaves the whole declaration
-//! to the ordinary checker, including every check of an original argument.
+//! No comparison writes a verified type. An interrupted comparison can
+//! resume at its first outstanding argument in this graph.
 
 use super::*;
 
@@ -449,7 +449,8 @@ impl<'w> Dag<'_, '_, 'w, '_> {
         };
         self.k.steps_by(u64::from(xs.len - next))?;
         let result = (|| {
-            for i in next..xs.len {
+            let first = next;
+            for i in first..xs.len {
                 next = i;
                 // Conversion can grow the edge array. Retain only immutable IDs.
                 let (x, y) = (self.arg(xs, i), self.arg(ys, i));

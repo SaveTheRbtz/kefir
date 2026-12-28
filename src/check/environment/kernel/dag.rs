@@ -435,6 +435,7 @@ enum Frame {
 crate::resource::charged::charged! { Frame => 40 }
 
 struct Dag<'k, 'e, 'w, 'r> {
+    fork: Option<(&'k Levels<'k>, &'k super::Scope<'k>)>,
     k: &'k mut Kernel<'e, 'w, 'r>,
     h: heap::Heap,
     reserved: u64,
@@ -466,9 +467,11 @@ pub(super) fn run(
     k: &mut Kernel<'_, '_, '_>,
     scoped: ScopedRequest<'_, '_>,
     formed: &mut bool,
+    fork: Option<(&Levels, &super::Scope)>,
 ) -> R<bool> {
     let depth = k.depth;
     let mut dag = Dag::new(k);
+    dag.fork = fork;
     let result = dag.restore_graph().and_then(|()| {
         let mark = dag.next_local;
         let checked = dag.declaration(scoped, formed);
@@ -489,6 +492,7 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
             0
         };
         Self {
+            fork: None,
             k,
             h: heap::Heap::default(),
             reserved: 0,
@@ -1824,7 +1828,7 @@ fn restored_formals_can_move_but_constant_actuals_cannot() {
             let mut k = Kernel::new_in(env, names, exprs, &mut levels, b, scope, &mut lane);
             k.levels.start_graph().unwrap();
             k.init().unwrap();
-            assert!(run(&mut k, first, &mut false).unwrap());
+            assert!(run(&mut k, first, &mut false, None).unwrap());
             owner.stores_for_attempt().0.capture(&mut k).unwrap();
             k.levels.end_graph(k.b).unwrap();
             owner.publish();
@@ -1832,7 +1836,7 @@ fn restored_formals_can_move_but_constant_actuals_cannot() {
             k.levels.start_graph().unwrap();
             assert!(owner.stores_for_attempt().0.restore(&mut k).unwrap());
             assert_eq!(
-                run(&mut k, second, &mut false).unwrap(),
+                run(&mut k, second, &mut false, None).unwrap(),
                 expected,
                 "row {slot}"
             );

@@ -295,6 +295,26 @@ struct Split {
 }
 
 impl Kernel<'_, '_, '_> {
+    /// Whether the memo records no rule for canonical name `canon`.
+    fn no_rule(&mut self, ci: u32) -> R<bool> {
+        let canon = self.const_view(ci)?.canon;
+        use std::sync::atomic::Ordering::Relaxed;
+        let found = self
+            .no_rule
+            .get(canon as usize / 64)
+            .is_some_and(|w| w.load(Relaxed) >> (canon % 64) & 1 == 1);
+        cache_event!(NoRule, lookup(found));
+        Ok(found)
+    }
+    /// Record no rule for `canon`; a private branch has no shared memo.
+    fn set_no_rule(&self, canon: u32) {
+        use std::sync::atomic::Ordering::Relaxed;
+        // One checking thread at a time owns the environment; a load and a
+        // store (not a read-modify-write) suffice.
+        if let Some(w) = self.no_rule.get(canon as usize / 64) {
+            w.store(w.load(Relaxed) | 1 << (canon % 64), Relaxed);
+        }
+    }
     /// Rule use for `ci` at level instance `li` applied to `spine`, counting the
     /// fresh unfolding first. `Some(v)`: `v` is on the reduction path of the
     /// call. `None`: unfold ordinarily.
@@ -315,7 +335,7 @@ impl Kernel<'_, '_, '_> {
                 if cache_get!(RuleFailures, self.derived.failures, &(ci, li)).is_some()
                     || self.derived.deriving
                     || self.derived.derivations >= MAX_DERIVATIONS
-                    || self.env.no_rule(self.const_view(ci)?.canon)
+                    || self.no_rule(ci)?
                 {
                     return Ok(None);
                 }
@@ -788,7 +808,7 @@ impl Kernel<'_, '_, '_> {
         if tree == 0 && allowance >= DERIVE_BUDGET {
             let info = *self.const_view(ci)?;
             if info.value().is_some() {
-                self.env.set_no_rule(info.canon);
+                self.set_no_rule(info.canon);
             }
         }
         if tree == 0 {

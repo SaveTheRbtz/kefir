@@ -647,3 +647,138 @@ fn a_definition_of_a_proposition_cannot_serve_as_a_theorem_of_prop() {
         }
     }
 }
+
+#[test]
+fn both_application_premises_must_finish_in_the_original_scope() {
+    // merge : P → P → P. Both halves are closed.
+    let mut data = proposition_and_proof();
+    let mut emit = |row: Value| writeln!(data, "{row}").unwrap();
+    emit(json!({"ie":2,"const":{"name":2,"us":[]}}));
+    emit(json!({"in":3,"str":{"pre":0,"str":"merge"}}));
+    for (id, body) in [(3, 1), (4, 3)] {
+        emit(json!({"ie":id,"forallE":{"name":0,"type":1,"body":body,"binderInfo":"default"}}));
+    }
+    emit(json!({"axiom":{"isUnsafe":false,"levelParams":[],"name":3,"type":4}}));
+    emit(json!({"ie":5,"const":{"name":3,"us":[]}}));
+    emit(json!({"in":4,"str":{"pre":0,"str":"root"}}));
+    // select : ∀ Q : Prop, Q → Q → P. With Q = P → P, the second
+    // domain has to travel as an original expression, not a constant.
+    emit(json!({"in":5,"str":{"pre":0,"str":"select"}}));
+    emit(json!({"ie":6,"bvar":0}));
+    emit(json!({"ie":7,"bvar":1}));
+    for (id, ty, body) in [(8, 7, 1), (9, 6, 8), (10, 0, 9), (11, 0, 3)] {
+        emit(json!({"ie":id,"forallE":{"name":0,"type":ty,"body":body,"binderInfo":"default"}}));
+    }
+    emit(json!({"axiom":{"isUnsafe":false,"levelParams":[],"name":5,"type":10}}));
+    emit(json!({"ie":12,"const":{"name":5,"us":[]}}));
+    // consume : Prop → P → P. The same syntax can have two obligations.
+    emit(json!({"in":6,"str":{"pre":0,"str":"consume"}}));
+    emit(json!({"axiom":{"isUnsafe":false,"levelParams":[],"name":6,"type":11}}));
+    emit(json!({"ie":13,"const":{"name":6,"us":[]}}));
+    emit(json!({"ie":14,"forallE":{"name":0,"type":0,"body":1,"binderInfo":"default"}}));
+    // Each codomain reads one of the last two arguments. Replacing it
+    // with a dummy would change the type of the complete application.
+    for (id, ty, body) in [(15, 1, 7), (16, 0, 15), (17, 0, 6), (18, 1, 17)] {
+        emit(json!({"ie":id,"forallE":{"name":0,"type":ty,"body":body,"binderInfo":"default"}}));
+    }
+    for (name, label, ty, id) in [(7, "returnsFirst", 16, 19), (8, "returnsSecond", 18, 20)] {
+        emit(json!({"in":name,"str":{"pre":0,"str":label}}));
+        emit(json!({"axiom":{"isUnsafe":false,"levelParams":[],"name":name,"type":ty}}));
+        emit(json!({"ie":id,"const":{"name":name,"us":[]}}));
+    }
+    // Two independent balanced trees of mandatory applications.
+    let mut nodes = vec![2; 4096];
+    let mut next = 21;
+    let mut apply = |f, a| {
+        let id = next;
+        emit(json!({"ie":id,"app":{"fn":f,"arg":a}}));
+        next += 1;
+        id
+    };
+    while nodes.len() > 2 {
+        nodes = nodes
+            .chunks_exact(2)
+            .map(|pair| {
+                let half = apply(5, pair[0]);
+                apply(half, pair[1])
+            })
+            .collect();
+    }
+    let select = apply(12, 3);
+    let l = apply(5, nodes[0]);
+    let r = apply(5, nodes[1]);
+    let finish = |f, left, right, binder| {
+        let mut input = data.clone();
+        writeln!(input, "{}", json!({"ie":next,"app":{"fn":f,"arg":left}})).unwrap();
+        writeln!(
+            input,
+            "{}",
+            json!({"ie":next+1,"app":{"fn":next,"arg":right}})
+        )
+        .unwrap();
+        let (ty, term) = if let Some(domain) = binder {
+            writeln!(input,"{}",json!({"ie":next+2,"lam":{"name":0,"type":domain,"body":next+1,"binderInfo":"default"}})).unwrap();
+            (if domain == 1 { 3 } else { 14 }, next + 2)
+        } else {
+            (1, next + 1)
+        };
+        writeln!(
+            input,
+            "{}",
+            json!({"thm":{"all":[4],"levelParams":[],"name":4,"type":ty,"value":term}})
+        )
+        .unwrap();
+        input
+    };
+
+    let mut file = fixture_file("arguments");
+    for (f, left, right, binder, expected, split) in [
+        (5, nodes[0], nodes[1], None, "accept", true),
+        (5, nodes[0], nodes[0], None, "accept", false),
+        (5, 1, nodes[1], None, "reject", true),
+        (5, nodes[0], 1, None, "reject", true),
+        (13, 1, 1, None, "reject", false),
+        (19, 1, nodes[1], None, "accept", false),
+        (19, 3, nodes[1], None, "reject", false),
+        (20, nodes[0], 1, None, "accept", false),
+        (20, nodes[0], 3, None, "reject", false),
+        (select, l, r, None, "accept", true),
+        (select, l, nodes[1], None, "reject", true),
+        // The same #0 is a proof in one branch and a proposition in the other.
+        (5, nodes[0], 6, Some(1), "accept", true),
+        (5, nodes[0], 6, Some(0), "reject", true),
+    ] {
+        file.set_len(0).unwrap();
+        file.rewind().unwrap();
+        file.write_all(&finish(f, left, right, binder)).unwrap();
+        let mut first = None;
+        for threads in [1, 4] {
+            file.rewind().unwrap();
+            let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_kefir"));
+            cmd.stdin(file.try_clone().unwrap())
+                .env("IN", "/dev/stdin")
+                .arg(format!("--proof-threads={threads}"));
+            if cfg!(feature = "cache-stats") {
+                cmd.arg("--cache-stats");
+            }
+            let out = cmd.output().unwrap();
+            let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(doc["outcome"], expected, "{doc}");
+            assert_eq!(&out.stdout, first.get_or_insert_with(|| out.stdout.clone()));
+            if cfg!(feature = "cache-stats") {
+                let report: Value = serde_json::from_slice(&out.stderr).unwrap();
+                let forks = &report["caches"]["independent_argument_fork"];
+                assert_eq!(
+                    forks["hits"],
+                    u64::from(split && expected == "accept"),
+                    "{f} {left} {right}"
+                );
+                assert_eq!(
+                    forks["misses"],
+                    u64::from(split && expected == "reject"),
+                    "{f} {left} {right}"
+                );
+            }
+        }
+    }
+}

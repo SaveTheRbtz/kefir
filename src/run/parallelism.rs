@@ -55,12 +55,13 @@ fn windows_process_cpus() -> Option<usize> {
 // The pool schedules runnable work, never semantic reservations. In particular
 // limiting execution threads must not repartition already assigned judgments.
 use rayon_core::{Scope, ThreadPool, ThreadPoolBuilder};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::{Arc, OnceLock};
 
 fn build(n: usize) -> Option<Arc<ThreadPool>> {
     ThreadPoolBuilder::new()
         .num_threads(n)
+        .start_handler(|_| WORKER.set(true))
         .stack_size(crate::check::environment::kernel::CHECK_STACK)
         .build()
         .ok()
@@ -73,6 +74,7 @@ pub(super) fn pool() -> Option<&'static Arc<ThreadPool>> {
 }
 
 thread_local! {
+    static WORKER: Cell<bool> = const { Cell::new(false) };
     static READER: RefCell<Option<Arc<ThreadPool>>> = const { RefCell::new(None) };
 }
 
@@ -80,18 +82,20 @@ pub(crate) fn enabled() -> bool {
     READER.with_borrow(Option::is_some)
 }
 
-// Borrowed parser inputs cannot outlive the join. A blocking reader stays on
-// its own stack and runs one half even when every pool thread is occupied.
+// An evaluator running in our pool can offer the second premise to a
+// thief. A blocking reader runs the first half on its own stack. Never
+// enter a caller-owned Rayon pool with an unknown stack size.
 pub(crate) fn join<A: Send, B: Send>(
     a: impl FnOnce() -> A + Send,
     b: impl FnOnce() -> B + Send,
 ) -> (A, B) {
+    if WORKER.get() {
+        return rayon_core::join(a, b);
+    }
     let Some(p) = READER.with_borrow(Clone::clone) else {
         return (a(), b());
     };
-    if p.current_thread_index().is_some() {
-        return rayon_core::join(a, b);
-    }
+
     let mut right = None;
     let left = p.in_place_scope(|s| {
         s.spawn(|_| right = Some(b()));

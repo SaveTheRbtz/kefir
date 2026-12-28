@@ -211,7 +211,7 @@ const STACK_BUDGET: usize = CHECK_STACK - (64 << 20);
 /// completing new checked inferences. The mandatory work limit always holds.
 pub(super) const MAX_STEPS: u64 = 1 << 28;
 /// Work is charged to the mandatory budget in blocks of this many steps.
-const CHARGE_BLOCK: u64 = 4096;
+pub(super) const CHARGE_BLOCK: u64 = 4096;
 /// Step allowance for trying a shared head's arguments before unfolding it.
 const ARGS_BUDGET: u64 = 1 << 14;
 /// Maximum number of ordered scheduling facts in one declaration attempt.
@@ -1051,6 +1051,7 @@ impl StackRange {
 pub(crate) struct Kernel<'e, 'w, 'rows> {
     body_probe: OriginalBodyProbe,
     env: &'e Environment<'e>,
+    no_rule: &'e [std::sync::atomic::AtomicU64],
     names: &'w Names<'w>,
     exprs: &'w Expressions,
     levels: &'w mut Levels<'rows>,
@@ -1267,6 +1268,7 @@ impl<'e, 'w, 'rows> Kernel<'e, 'w, 'rows> {
         a.local_index.clear();
         Self {
             env,
+            no_rule: &env.no_rule,
             names,
             exprs,
             levels,
@@ -1933,6 +1935,7 @@ pub(super) fn frozen_declaration(
     retention: &mut Retention,
     lane: &mut Lane,
     formation_proven: bool,
+    source: Option<&Levels>,
 ) -> Result<Attempt, super::normalization::HeadError> {
     let request = scoped.request();
     // Only original roots screened by Ordinary::check can become jobs.
@@ -1952,6 +1955,7 @@ pub(super) fn frozen_declaration(
         Some(retention),
         lane,
         Trial::Frozen {
+            source,
             formation_proven,
             scoped,
         },
@@ -1966,6 +1970,7 @@ enum Trial<'a, 'r> {
         repair: bool,
     },
     Frozen {
+        source: Option<&'a Levels<'a>>,
         formation_proven: bool,
         scoped: ScopedRequest<'a, 'r>,
     },
@@ -1987,12 +1992,13 @@ fn attempt(
     let mut k = Kernel::new_in(environment, names, exprs, levels, budget, scope, lane);
     #[cfg(feature = "introspection")]
     let begin = markers::start();
-    let (scoped, mut formation_proven) = match trial {
-        Trial::Serial { scoped, .. } => (scoped, false),
+    let (scoped, mut formation_proven, fork) = match trial {
+        Trial::Serial { scoped, .. } => (scoped, false, None),
         Trial::Frozen {
             formation_proven,
             scoped,
-        } => (scoped, formation_proven),
+            source,
+        } => (scoped, formation_proven, source.map(|s| (s, scope))),
     };
     let request = scoped.request();
     k.quot_types = quot_types;
@@ -2049,7 +2055,7 @@ fn attempt(
             use crate::decode::primitive_decode::ordinary_session::WITNESS_PROBE_WORK;
             let saved = k.deadline;
             k.deadline = k.steps.saturating_add(WITNESS_PROBE_WORK).min(saved);
-            let result = dag::run(&mut k, scoped, &mut formation_proven);
+            let result = dag::run(&mut k, scoped, &mut formation_proven, fork);
             let stalled = k.deadline < saved && k.steps > k.deadline;
             let probe = stalled
                 && request.kind == Kind::Theorem

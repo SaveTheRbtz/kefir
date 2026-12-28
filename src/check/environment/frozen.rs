@@ -641,6 +641,11 @@ impl Pending {
                     retention,
                     lane,
                     job.reuse_formation,
+                    // Offer a new work unit only after a full block of fresh input.
+                    (u64::from(job.expr_end.saturating_sub(
+                        index.checked_sub(1).map_or(0, |i| self.jobs[i].expr_end),
+                    )) >= kernel::CHARGE_BLOCK)
+                        .then_some(syntax.1),
                 ) {
                     Ok(kernel::Attempt::Checked) => break Attempt::Verified,
                     Ok(kernel::Attempt::NotProposition) => {

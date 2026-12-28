@@ -40,6 +40,7 @@ caches! {
     Ancestors => "environment_ancestors", Direct;
     DirectBinding => "direct_environment_edges", Probes;
     AliasPath => "completed_alias_links", Probes;
+    DagFork => "independent_argument_fork", Probes;
     DagAttempt => "independent_attempt", Probes;
     DagSteps => "independent_steps", Probes;
     ReplaySteps => "ordinary_after_independent_steps", Probes;

@@ -5,6 +5,165 @@
 
 use super::*;
 
+// Only names and original syntax cross a graph boundary. A result
+// certifies this one application premise, with the caller's exact authority.
+#[derive(Clone, Copy)]
+enum Domain {
+    Constant(NameId),
+    Argument(ExprId),
+}
+
+impl Domain {
+    fn verify(
+        self,
+        k: &mut Kernel<'_, '_, '_>,
+        term: ExprId,
+        (mut root, depth): (ExprId, u32),
+    ) -> R<()> {
+        k.deadline = crate::decode::primitive_decode::ordinary_session::WITNESS_PROBE_WORK;
+        k.init()?;
+        let mut d = Dag::new(k);
+        let attempt = (|| {
+            // Reopen the parent's checked Pi prefix with private local IDs.
+            // Paired lambda domains are identical source rows. No inference,
+            // conversion, or proof of the prefix is repeated here.
+            let mut locals = 0;
+            for _ in 0..depth {
+                let Some((domain, body)) =
+                    d.k.exprs.get(root, d.k.b)?.pi_operands(d.k.exprs, d.k.b)?
+                else {
+                    return Err(ResourceError::Invariant.into());
+                };
+                let domain = d.eval(domain, locals, NONE)?;
+                let x = d.fresh(domain)?;
+                locals = d.push(locals, x)?;
+                root = body;
+            }
+            let ty = match self {
+                Domain::Constant(n) => {
+                    let ci = d.k.const_info(n)?;
+                    d.mk(Node::Const(ci, 0))?
+                }
+                Domain::Argument(e) => d.eval(e, locals, NONE)?,
+            };
+            let value = d.eval(term, locals, NONE)?;
+            d.check(value, ty)
+        })();
+        if d.finish(attempt, 0)? { Ok(()) } else { no() }
+    }
+}
+
+impl Dag<'_, '_, '_, '_> {
+    fn portable_domain(&mut self, mut prefix: ExprId, ty: Id, locals: u32) -> R<Option<Domain>> {
+        if let Node::Const(ci, 0) = self.node(ty) {
+            let info = self.k.const_view(ci)?;
+            if info.params.is_empty() {
+                return Ok(Some(Domain::Constant(info.name)));
+            }
+        }
+        // An identical, checked parameter supplies a portable spelling of
+        // the domain (e.g. the second proposition in And.intro).
+        let exprs = self.k.exprs;
+        while let Some((f, x)) = exprs.get(prefix, self.k.b)?.application_operands(self.k.b) {
+            if self.eval(x, locals, NONE)? == ty {
+                return Ok(Some(Domain::Argument(x)));
+            }
+            prefix = f;
+        }
+        Ok(None)
+    }
+
+    // For f a b, infer f once. Fork only when the remaining telescope
+    // ignores both operands. Then neither value needs to escape its owner.
+    fn split_arguments(
+        &mut self,
+        root: ExprId,
+        locals: u32,
+        context: (ExprId, u32),
+        expected: Id,
+        source: &Levels,
+        scope: &super::super::Scope,
+    ) -> R<bool> {
+        let exprs = self.k.exprs;
+        let Some((fun, b)) = exprs.get(root, self.k.b)?.application_operands(self.k.b) else {
+            return Ok(false);
+        };
+        let Some((prefix, a)) = exprs.get(fun, self.k.b)?.application_operands(self.k.b) else {
+            return Ok(false);
+        };
+        let f = self.eval(prefix, locals, NONE)?;
+        let ty = self.infer(f)?;
+        let Node::Pi(left, s) = self.node(ty) else {
+            return Ok(false);
+        };
+        if !exprs.get(s.body, self.k.b)?.ignores_innermost_binder() {
+            return Ok(false);
+        }
+        // The masks prove these dummy arguments are never read.
+        let rest = self.body(s, left)?;
+        let Node::Pi(right, t) = self.node(rest) else {
+            return Ok(false);
+        };
+        if !exprs.get(t.body, self.k.b)?.ignores_innermost_binder() {
+            return Ok(false);
+        }
+        let result = self.body(t, right)?;
+        if a == b {
+            let value = self.eval(a, locals, NONE)?;
+            self.check(value, left)?;
+            if left != right {
+                self.check(value, right)?;
+            }
+        } else {
+            let Some(domain) = self.portable_domain(prefix, right, locals)? else {
+                return Ok(false);
+            };
+            let env = self.k.env;
+            let names = self.k.names;
+            let universe = self.k.levels.original_scope();
+            let (mut child, prior) = self.k.b.fork().ok_or(ResourceError::Invariant)?;
+            let check_left = || {
+                let value = self.eval(a, locals, NONE)?;
+                self.check(value, left)
+            };
+            let mut pending = 0;
+            let check_right = || {
+                parallel::on_prefix(
+                    env,
+                    scope,
+                    (names, source, exprs),
+                    (&universe, None),
+                    &mut child,
+                    &mut pending,
+                    |k| domain.verify(k, b, context),
+                )
+            };
+            // Rayon executes the left branch locally and offers the right
+            // to idle workers. Inline execution uses exactly the same split.
+            let (first, second) = crate::run::parallelism::join(check_left, check_right);
+            self.k
+                .b
+                .join((child, prior))
+                .ok_or(ResourceError::Invariant)?;
+
+            self.k.b.charge_work(pending)?;
+            cache_event!(DagFork, lookup(first.is_ok() && second.is_ok()));
+            // Neither half alone establishes this application. Preserve
+            // resource failures even if the other side also missed.
+            if let Err(KErr::Resource(e)) = second {
+                return Err(e.into());
+            }
+            first?;
+            match second {
+                Err(KErr::StepLimit) => return no(),
+                other => other?,
+            }
+        }
+        self.require_type_equal(result, expected)?;
+        Ok(true)
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Codomain {
     Source(Scope),
@@ -49,6 +208,7 @@ impl Dag<'_, '_, '_, '_> {
     ) -> R<()> {
         let mut env = 0;
         let mark = self.next_local;
+        let statement = t;
         let mut entered = 0;
         let result = (|| {
             while let Some((dom, cod)) = self
@@ -94,6 +254,11 @@ impl Dag<'_, '_, '_, '_> {
                 // No graph IDs escape. This premise belongs to these exact
                 // roots for the rest of this attempt, even if the body stalls.
                 *formed = true;
+            }
+            if let Some((source, scope)) = self.fork
+                && self.split_arguments(v, env, (statement, entered), expected, source, scope)?
+            {
+                return Ok(());
             }
             let value = self.eval(v, env, NONE)?;
             self.check(value, expected)
@@ -536,7 +701,8 @@ impl Dag<'_, '_, '_, '_> {
             _ => (0, root, None),
         };
         let result = (|| {
-            for i in next..args.len {
+            let first = next;
+            for i in first..args.len {
                 next = i;
                 let (domain, range) = match pending {
                     Some(s) => (ty, Codomain::Source(s)),

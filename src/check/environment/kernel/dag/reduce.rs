@@ -1002,7 +1002,7 @@ fn graph_checks_theorem(input: &str) -> bool {
             let checked = crate::check::environment::frozen::ScopedRequest::for_test(
                 req, k.names, k.levels, k.exprs, k.b,
             );
-            let result = super::run(&mut k, checked, &mut false).unwrap();
+            let result = super::run(&mut k, checked, &mut false, None).unwrap();
             assert_eq!(k.depth, 0);
             result
         },
