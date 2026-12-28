@@ -280,25 +280,25 @@ impl<'w> Dag<'_, '_, 'w, '_> {
             && matches!(self.node(h),Node::Const(c,0) if self.k.natop(c)?==Some(Operation::Add)))
     }
 
-    // In Nat, x + n and y + m have the same final min(n,m)
-    // successors. First compare just the differing argument if the
-    // other is identical. Only certified addition has this rule, and
-    // at least one addition disappears.
+    // Nat.add x n and Nat.add y m share min(n, m) final successors.
+    // Each successful cancellation removes at least one offset.
     #[inline]
-    fn cancel_offsets(&mut self, a: Id, b: Id) -> R<Option<(Id, Id)>> {
+    pub(super) fn cancel_offsets(&mut self, a: Id, b: Id) -> R<Option<(Id, Id)>> {
         let (f, xs) = self.parts(a);
         let (g, ys) = self.parts(b);
-        if f != g || xs.len != 2 || ys.len != 2 {
-            return Ok(None);
-        }
-        let Node::Const(ci, 0) = self.node(f) else {
-            return Ok(None);
+        // A constructor already exposes one successor. Treat it as an
+        // offset of one here, before delta can force the base of the sum.
+        let (f, n, m) = match (xs.len, ys.len) {
+            (2, 2) if f == g && self.addition(a)? => (f, self.arg(xs, 1), self.arg(ys, 1)),
+            (1, 2) if self.addition(b)? && self.successor(f)? => {
+                (g, self.small(1)?, self.arg(ys, 1))
+            }
+            (2, 1) if self.addition(a)? && self.successor(g)? => {
+                (f, self.arg(xs, 1), self.small(1)?)
+            }
+            _ => return Ok(None),
         };
-        if self.k.natop(ci)? != Some(Operation::Add) {
-            return Ok(None);
-        }
         let (x, y) = (self.arg(xs, 0), self.arg(ys, 0));
-        let (n, m) = (self.arg(xs, 1), self.arg(ys, 1));
         if n == m {
             return Ok(Some((x, y)));
         }
@@ -325,6 +325,11 @@ impl<'w> Dag<'_, '_, 'w, '_> {
             }
         };
         Ok(Some(result))
+    }
+
+    fn successor(&mut self, head: Id) -> R<bool> {
+        Ok(matches!(self.node(head), Node::Const(c, 0)
+            if self.k.nat_ctors()?.is_some_and(|(_, _, s)| c == s)))
     }
 
     // Inspect each visible signature only at an uncached proof query.

@@ -1289,8 +1289,20 @@ fn binary_call_meets_its_alias_before_arithmetic_or_descent() {
         let right = d.apps(alias, &[indirect, other]).unwrap();
         d.check(left, nat).unwrap();
         d.check(right, nat).unwrap();
+        let (_, _, s) = d.k.nat_ctors().unwrap().unwrap();
+        let succ = d.mk(Node::Const(s, 0)).unwrap();
+        let two = d.small(2).unwrap();
+        let inc = d.apps(alias, &[costly, one]).unwrap();
+        let next = d.apps(succ, &[inc]).unwrap();
+        let sum = d.apps(alias, &[costly, two]).unwrap();
+        let different = d.apps(succ, &[costly]).unwrap();
+        let untrusted = d.apps(plus, &[costly, two]).unwrap();
         d.k.limit_total(d.k.steps + ARGS_BUDGET);
         assert!(d.equal(left, right, Compared::NonProof).unwrap());
+        assert_eq!(d.cancel_offsets(untrusted, next).unwrap(), None);
+        assert_eq!(d.cancel_offsets(sum, different).unwrap(), Some((two, one)));
+        assert_eq!(d.cancel_offsets(next, sum).unwrap(), Some((inc, inc)));
+        assert!(d.equal(sum, next, Compared::NonProof).unwrap());
         assert_eq!(d.info(costly).normal(), NONE);
     });
 }
