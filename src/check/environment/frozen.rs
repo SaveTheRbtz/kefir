@@ -2,10 +2,9 @@
 //! Submission is provisional. All jobs must either check at their captured
 //! frontiers or be replayed through the ordinary declaration checker.
 //!
-//! Each worker retains its own evaluation graph. Group related names while
-//! the graph is likely to fit. For larger exports, keep neighbors together
-//! in source order so they can reuse entries before the graph is retired.
-//! Placement never changes which declarations a job can see.
+//! Each job owns its completion. A worker can prove the judgment or leave
+//! an explicit retry. Neither seeing a later result nor a worker exiting
+//! constitutes evidence for an unfinished job.
 use super::*;
 use crate::syntax::column::Column;
 mod pipeline;
@@ -89,9 +88,65 @@ impl<'a, 'r> ScopedRequest<'a, 'r> {
     }
 }
 
-#[derive(Clone, Copy)]
+use std::sync::atomic::{AtomicU8, Ordering};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Attempt {
+    Verified,
+    Strategy,
+    Storage,
+    Work,
+}
+
+// The column stores rows without destructors. One byte records the first
+// attempt and whether there was enough work to consider partitioning it.
+// A retry is never a positive verdict. Only the owner may resolve it after
+// the readers leave.
+#[derive(Default)]
+struct Completion(AtomicU8);
+impl Completion {
+    const VERIFIED: u8 = 1;
+    const EXPENSIVE: u8 = 8;
+
+    fn record(&self, attempt: Attempt, expensive: bool) -> Option<()> {
+        let state = match attempt {
+            Attempt::Verified => Self::VERIFIED,
+            Attempt::Strategy => 2,
+            Attempt::Storage => 3,
+            Attempt::Work => 4,
+        };
+        let flag = if expensive && attempt != Attempt::Verified {
+            Self::EXPENSIVE
+        } else {
+            0
+        };
+        self.0
+            .compare_exchange(0, state | flag, Ordering::Release, Ordering::Relaxed)
+            .ok()?;
+        Some(())
+    }
+    fn verified(&self) -> bool {
+        self.0.load(Ordering::Acquire) == Self::VERIFIED
+    }
+    fn retry(&self) -> Option<(Attempt, bool)> {
+        let state = self.0.load(Ordering::Acquire);
+        let reason = match state & !Self::EXPENSIVE {
+            2 => Attempt::Strategy,
+            3 => Attempt::Storage,
+            4 => Attempt::Work,
+            _ => return None,
+        };
+        Some((reason, state & Self::EXPENSIVE != 0))
+    }
+    fn repaired(&self) -> Option<()> {
+        self.retry()?;
+        self.0.store(Self::VERIFIED, Ordering::Release);
+        Some(())
+    }
+}
+
 struct Job {
-    reflection: Option<std::num::NonZeroU32>,
+    result: Completion,
     formed_by: Option<std::num::NonZeroU32>,
     ordinal: u64,
     mark: crate::syntax::expressions::Watermark,
@@ -108,18 +163,12 @@ struct Job {
     ty: ExprId,
     body: ExprId,
 }
-struct Miss {
-    index: u32,
-    expensive: bool,
-}
-type WorkerResult = (crate::resource::Snapshot, Vec<Miss>);
-type WorkerHandle<'scope> = std::thread::ScopedJoinHandle<'scope, Option<WorkerResult>>;
+type WorkerHandle<'scope> =
+    std::thread::ScopedJoinHandle<'scope, Option<crate::resource::Snapshot>>;
 charged! {
     Job => 104,
-    Miss => 8,
     Authorities => 920,
     OriginalUniverseScope => 2064,
-    WorkerResult => 48,
     WorkerHandle<'_> => 24,
 }
 impl Job {
@@ -153,19 +202,17 @@ impl Job {
 }
 #[derive(Default)]
 pub(super) struct Pending {
-    outstanding: Option<Vec<Miss>>,
-    start: usize,
+    verified: usize,
     // Buckets select an earlier job. Reuse requires the full original type,
     // declaration kind and ordered universe parameters to match.
     statements: Vec<u32>,
     #[cfg(feature = "cache-stats")]
     occupied_statements: usize,
     jobs: Column<'static, Job>,
-    reflections: u32,
     authorities: Column<'static, Authorities>,
     universes: Column<'static, OriginalUniverseScope>,
 }
-fn append<T: crate::resource::charged::Charged + Copy>(
+fn append<T: crate::resource::charged::Charged>(
     vec: &mut Column<'static, T>,
     value: T,
     b: &mut Budget,
@@ -188,309 +235,6 @@ fn snapshot<T: crate::resource::charged::Charged + Copy + PartialEq>(
 fn u32len(n: usize) -> Result<u32, ResourceError> {
     u32::try_from(n).map_err(|_| ResourceError::Storage)
 }
-// A very small body can ask the kernel to compute the answer to a
-// decision procedure. Its input may live in much earlier definitions.
-// A head name is only a scheduling hint. Every job still checks in full.
-fn reflection(
-    request: &Request<'_>,
-    names: &Names,
-    levels: &Levels,
-    expressions: &Expressions,
-    b: &mut Budget,
-) -> Result<bool, ResourceError> {
-    if request.kind != Kind::Theorem || !request.parameters.is_empty() {
-        return Ok(false);
-    }
-    b.charge_work(4)?;
-    let mut id = request.value.ok_or(ResourceError::Invariant)?;
-    for _ in 0..3 {
-        let Some((head, _)) = expressions.get(id, b)?.application_operands(b) else {
-            return Ok(false);
-        };
-        id = head;
-    }
-    let crate::syntax::expressions::ExprKind::Constant(name, _) =
-        expressions.get(id, b)?.kind(expressions, levels, b)?
-    else {
-        return Ok(false);
-    };
-    Ok(
-        names.prefix_with_string(name, "of_decide_eq_true", b)? == Some(NameId::ANONYMOUS)
-            || names.prefix_with_string(name, "of_decide_eq_false", b)? == Some(NameId::ANONYMOUS),
-    )
-}
-
-// The ordering hint is independent of the proof frontier. For ordinary names,
-// use the first two components. For very deep names, use a nearer ancestor
-// so even a shared path of maximum depth costs at most 32 lookups per job.
-fn family(mut name: NameId, names: &Names, b: &mut Budget) -> Option<NameId> {
-    let mut key = name;
-    for _ in 0..32 {
-        b.charge_work(1).ok()?;
-        let parent = names.prefix(name, b).ok()?;
-        let Some(parent) = parent.filter(|&p| p != NameId::ANONYMOUS) else {
-            break;
-        };
-        key = name;
-        name = parent;
-    }
-    Some(key)
-}
-
-const END: u32 = u32::MAX;
-
-#[derive(Default)]
-struct Lanes {
-    heads: Vec<u32>,
-    // One slot per job. Bucket numbers during planning, then forward links.
-    next: Vec<u32>,
-}
-
-impl Lanes {
-    fn build(
-        ends: &mut [u64],
-        mut next: Vec<u32>,
-        n: usize,
-        mut job: impl FnMut(usize) -> Option<(u64, Option<std::num::NonZeroU32>)>,
-    ) -> Option<Self> {
-        let mut heads = Vec::new();
-        heads.try_reserve_exact(n).ok()?;
-        heads.resize(n, END);
-        let mut total = 0u64;
-        for end in &mut *ends {
-            total = total.checked_add(*end)?;
-            *end = total;
-        }
-        // Remove jobs from the right end of each bucket. The midpoint selects
-        // the lane, so a large family can span lanes. Prepending in reverse
-        // source order keeps each worker's declaration frontier monotone.
-        for (i, slot) in next.iter_mut().enumerate().rev() {
-            let (weight, reflection) = job(i)?;
-            let lane = if let Some(rank) = reflection {
-                (rank.get() as usize - 1) % n
-            } else {
-                let end = &mut ends[*slot as usize];
-                *end = end.checked_sub(weight)?;
-                let mid = *end + weight / 2;
-                (u128::from(mid) * n as u128 / u128::from(total)) as usize
-            };
-            *slot = std::mem::replace(heads.get_mut(lane)?, i as u32);
-        }
-        Some(Self { heads, next })
-    }
-    fn assigned(&self, lane: usize, jobs: usize) -> impl Iterator<Item = usize> + '_ {
-        let mut i = self.heads.get(lane).copied().unwrap_or(END);
-        let sequential = if self.heads.is_empty() { jobs } else { 0 };
-        (0..sequential).chain(std::iter::from_fn(move || {
-            if i == END {
-                return None;
-            }
-            let j = i as usize;
-            i = self.next[j];
-            Some(j)
-        }))
-    }
-}
-
-impl Pending {
-    fn earlier(&self) -> &[Job] {
-        &self.jobs.as_slice()[..self.start]
-    }
-    fn batch(&self) -> &[Job] {
-        &self.jobs.as_slice()[self.start..]
-    }
-    fn plan(
-        &self,
-        syntax: (&Names, &Levels, &Expressions),
-        n: usize,
-        b: &mut Budget,
-    ) -> Option<Lanes> {
-        match n {
-            0 => return None,
-            1 => return Some(Lanes::default()),
-            _ => {}
-        }
-        let scratch = self
-            .batch()
-            .len()
-            .checked_next_power_of_two()?
-            .checked_mul(bytes::<u64>())? as u64;
-        if !b.has_storage_headroom(scratch)
-            || !kernel::Retention::fits_source(self.batch().last()?.expr_end, n, b)
-        {
-            return self.by_range(n, b);
-        }
-        b.reserve(scratch).ok()?;
-        let plan = self.by_namespace(syntax, n, b);
-        b.release(scratch).ok()?;
-        plan
-    }
-
-    // Keep temporal neighbors together when the per-lane working set
-    // outlives its graph. Use the same complementary ranges as the source
-    // schedule and keep decision lemmas strided by their original rank.
-    fn by_range(&self, n: usize, b: &mut Budget) -> Option<Lanes> {
-        let jobs = self.batch().len();
-        if jobs > END as usize {
-            return None;
-        }
-        b.charge_work(jobs as u64 * 2 + n as u64 * 2).ok()?;
-        let mut heads = Vec::new();
-        heads.try_reserve_exact(n).ok()?;
-        heads.resize(n, END);
-        let mut next = Vec::new();
-        next.try_reserve_exact(jobs).ok()?;
-        next.resize(jobs, END);
-        let frontier = |j: &Job| u128::from(j.expr_end) + u128::from(j.ordinal) * 32;
-        let base = self.earlier().last().map_or(0, frontier);
-        let cost = |j: &Job| frontier(j) - base;
-        let total = cost(self.batch().last()?);
-        let parts = n.checked_mul(2)?;
-        let mut part = parts - 1;
-        let threshold = |i: usize| total * i as u128 / parts as u128;
-        let mut start = threshold(part);
-        for (i, j) in self.batch().iter().enumerate().rev() {
-            while cost(j) < start {
-                part -= 1;
-                start = threshold(part);
-            }
-            let lane = match j.reflection {
-                Some(rank) => (rank.get() as usize - 1) % n,
-                None => part.min(parts - 1 - part),
-            };
-            next[i] = std::mem::replace(&mut heads[lane], i as u32);
-        }
-        Some(Lanes { heads, next })
-    }
-
-    // A name here is a scheduling hint, never a visibility decision.
-    // Charge at most one visit per new expression and one per job, even
-    // if every body starts with the same deep, shared application.
-    fn body_head(
-        mut body: ExprId,
-        limit: u32,
-        levels: &Levels,
-        xs: &Expressions,
-        b: &mut Budget,
-    ) -> Result<Option<NameId>, ResourceError> {
-        use crate::syntax::expressions::ExprKind;
-        for _ in 0..=limit {
-            b.charge_work(1)?;
-            let row = xs.get(body, b)?;
-            if let Some((f, _)) = row.application_operands(b) {
-                body = f;
-                continue;
-            }
-            if let Some((_, v)) = row.lambda_operands(xs, b)? {
-                body = v;
-                continue;
-            }
-            match row.kind(xs, levels, b)? {
-                ExprKind::Constant(name, _) => return Ok(Some(name)),
-                ExprKind::Let(_, _, _, v, _) => body = v,
-                _ => return Ok(None),
-            }
-        }
-        Ok(None)
-    }
-
-    // Each scratch word is a family size in its low half. Use the high
-    // half as a separate, direct index of earlier jobs by exact name.
-    // A collision hides a possible move. It cannot create a dependency.
-    fn group_singletons(
-        &self,
-        keys: &mut [u32],
-        scratch: &mut [u64],
-        levels: &Levels,
-        xs: &Expressions,
-        b: &mut Budget,
-    ) -> Option<()> {
-        let width = scratch.len() as u64;
-        let bucket =
-            |name: NameId| ((u64::from(name.0.wrapping_mul(0x9e37_79b9)) * width) >> 32) as usize;
-        let mut start = self.earlier().last().map_or(0, |j| j.expr_end);
-        for (i, j) in self.batch().iter().enumerate() {
-            let limit = j.expr_end.checked_sub(start)?;
-            start = j.expr_end;
-            if j.reflection.is_some() {
-                continue;
-            }
-            if scratch[keys[i] as usize] as u32 == 1
-                && let Some(name) = Self::body_head(j.body, limit, levels, xs, b).ok()?
-                && let Some(prior) = ((scratch[bucket(name)] >> 32) as usize).checked_sub(1)
-                && self.batch()[prior].name == name
-            {
-                keys[i] = keys[prior];
-            }
-            let slot = &mut scratch[bucket(j.name)];
-            *slot = (*slot & u64::from(u32::MAX)) | (((i + 1) as u64) << 32);
-        }
-        Some(())
-    }
-
-    fn by_namespace(
-        &self,
-        (names, levels, xs): (&Names, &Levels, &Expressions),
-        n: usize,
-        b: &mut Budget,
-    ) -> Option<Lanes> {
-        let len = self.batch().len();
-        let buckets = len.checked_next_power_of_two()?;
-        if len > END as usize {
-            return None;
-        }
-        b.charge_work(len as u64 * 16 + 2 * buckets as u64).ok()?;
-        let mut weights = Vec::new();
-        weights.try_reserve_exact(buckets).ok()?;
-        weights.resize(buckets, 0u64);
-        let mut keys = Vec::new();
-        keys.try_reserve_exact(len).ok()?;
-        let cost = |j: &Job| {
-            j.ordinal
-                .checked_mul(32)?
-                .checked_add(u64::from(j.expr_end))
-        };
-        let weight = |i: usize| {
-            let prior = match i
-                .checked_sub(1)
-                .map(|j| &self.batch()[j])
-                .or_else(|| self.earlier().last())
-            {
-                Some(j) => cost(j)?,
-                None => 0,
-            };
-            cost(&self.batch()[i])?.checked_sub(prior)
-        };
-        for j in self.batch() {
-            if j.reflection.is_some() {
-                keys.push(0);
-                continue;
-            }
-            let key = family(j.name, names, b)?;
-            let bucket = (u64::from(key.0.wrapping_mul(0x9e37_79b9)) * buckets as u64) >> 32;
-            keys.push(bucket as u32);
-            // len <= END, so the count always fits the low word.
-            weights[bucket as usize] += 1;
-        }
-        self.group_singletons(&mut keys, &mut weights, levels, xs, b)?;
-        weights.fill(0);
-        for (i, &key) in keys.iter().enumerate() {
-            if self.batch()[i].reflection.is_some() {
-                continue;
-            }
-            let amount = weight(i)?;
-            if amount == 0 {
-                return None;
-            }
-            let sum = &mut weights[key as usize];
-            *sum = sum.checked_add(amount)?;
-        }
-        Lanes::build(&mut weights, keys, n, |i| {
-            Some((weight(i)?, self.batch()[i].reflection))
-        })
-    }
-}
-
 impl Pending {
     /// Original expression IDs enter the stream once. When both requested
     /// roots were already present, the first job that could see them often
@@ -580,15 +324,6 @@ impl Pending {
         }
         cache_event!(Donors, lookup(formed_by.is_some()));
         b.charge_work((bytes::<Authorities>() + bytes::<OriginalUniverseScope>()) as u64)?;
-        let reflection = if reflection(request, names, levels, work.expressions, b)? {
-            self.reflections = self
-                .reflections
-                .checked_add(1)
-                .ok_or(ResourceError::Counter)?;
-            std::num::NonZeroU32::new(self.reflections)
-        } else {
-            None
-        };
         let authority = snapshot(&mut self.authorities, Authorities::from(env), b)?;
         let universes = if let Some(last) = self.jobs.last()
             && last.level_end as usize == levels.len()
@@ -600,7 +335,7 @@ impl Pending {
         append(
             &mut self.jobs,
             Job {
-                reflection,
+                result: Completion::default(),
                 formed_by,
                 mark,
                 ordinal,
@@ -637,6 +372,17 @@ impl Pending {
         }
         Ok(())
     }
+    fn advance(&mut self) {
+        while self
+            .jobs
+            .get(self.verified)
+            .is_some_and(|j| j.result.verified())
+        {
+            self.verified += 1;
+        }
+        #[cfg(test)]
+        crate::run::LAST_VERIFIED.set(self.verified);
+    }
     pub(super) fn verify(
         mut self,
         env: &Environment,
@@ -646,15 +392,16 @@ impl Pending {
         b: &mut Budget,
     ) -> bool {
         let allocation = self.allocation();
-        let checked = if self.jobs.is_empty() {
-            Some(true)
-        } else {
-            self.outstanding
-                .take()
-                .and_then(|review| self.resolve(review, env, decoder, policy, threads, b))
-        };
+        let checked = b.progress().checked_declarations;
+        self.advance();
+        let ok = self.verified == self.jobs.len()
+            || (self.repair(env, decoder, policy, threads, b).is_some() && {
+                self.advance();
+                self.verified == self.jobs.len()
+            });
+        b.checked_declarations(checked);
         drop(self);
-        b.release(allocation).is_ok() && checked == Some(true)
+        b.release(allocation).is_ok() && ok
     }
     pub(super) fn allocation(&self) -> u64 {
         self.statements.capacity() as u64 * bytes::<u32>() as u64
@@ -662,36 +409,21 @@ impl Pending {
             + self.authorities.capacity() as u64 * bytes::<Authorities>() as u64
             + self.universes.capacity() as u64 * bytes::<OriginalUniverseScope>() as u64
     }
-    fn resolve(
-        &self,
-        mut misses: Vec<Miss>,
-        source: &Environment,
-        decoder: &mut Decoder,
-        policy: crate::AxiomPolicy,
-        threads: usize,
-        b: &mut Budget,
-    ) -> Option<bool> {
-        let checked = b.progress().checked_declarations;
-        let allocation = (misses.capacity() * size_of::<Miss>()) as u64;
-        let completed = self.repair(&mut misses, source, decoder, policy, threads, b);
-        b.checked_declarations(checked);
-        drop(misses);
-        b.release(allocation).ok()?;
-        completed
-    }
     fn repair(
         &self,
-        misses: &mut Vec<Miss>,
         source: &Environment,
         decoder: &mut Decoder,
         policy: crate::AxiomPolicy,
         threads: usize,
         b: &mut Budget,
-    ) -> Option<bool> {
+    ) -> Option<()> {
         let mut env = Environment::default();
-        while let Some(miss) = misses.pop() {
-            let index = miss.index as usize;
+        for index in (self.verified..self.jobs.len()).rev() {
             let job = self.jobs.get(index)?;
+            if job.result.verified() {
+                continue;
+            }
+            let (_, expensive) = job.result.retry()?;
             let authority = self.authorities.get(job.authority as usize)?;
             let universes = self.universes.get(job.universes as usize)?;
             // All workers have joined. Visit frontiers in reverse order.
@@ -712,7 +444,7 @@ impl Pending {
             // The restored prefix ends just before the current declaration.
             // Read its own mark from the source row matched by job.request.
             let raw_imax_rebuild = source.raw_universe(job.before);
-            if !raw_imax_rebuild && miss.expensive && threads > 1 {
+            if !raw_imax_rebuild && expensive && threads > 1 {
                 let scope = Scope {
                     formation: None,
                     parameters: request.parameters,
@@ -731,10 +463,11 @@ impl Pending {
                     threads,
                     b,
                 )? {
+                    job.result.repaired()?;
                     continue;
                 }
             }
-            if !super::validation::State::verify_original_declaration(
+            if super::validation::State::verify_original_declaration(
                 &env,
                 &request,
                 raw_imax_rebuild,
@@ -742,12 +475,15 @@ impl Pending {
                 decoder,
                 b,
                 policy,
-            )? {
-                return Some(false);
+            )
+            .ok()?
+            .is_some()
+            {
+                return None;
             }
+            job.result.repaired()?;
         }
-        env.retire(b).ok()?;
-        Some(true)
+        env.retire(b).ok()
     }
     fn worker(
         &self,
@@ -760,7 +496,6 @@ impl Pending {
             b,
             lane,
             retention,
-            missed,
             no_rule,
         } = worker;
         let anchor = 0u8;
@@ -825,7 +560,7 @@ impl Pending {
             // graph retired. The source, scope and remaining work are identical.
             let mut retry_cold = retention.has_published_graph();
             let start = b.snapshot().work_charged;
-            let checked = loop {
+            let attempt = loop {
                 // Job::request recovered both exact roots and the original
                 // parameter slice from the job's own committed entry.
                 match kernel::frozen_declaration(
@@ -840,36 +575,27 @@ impl Pending {
                     lane,
                     job.formed_by.is_some(),
                 ) {
-                    Ok(checked) => break checked,
+                    Ok(true) => break Attempt::Verified,
+                    Ok(false) => break Attempt::Strategy,
                     Err(e) if e == ResourceError::Storage.into() && retry_cold => {
                         retention.retire(b).ok()?;
                         retry_cold = false;
                     }
-                    // A single operation can exceed this lane's work share
-                    // and fit the owner’s remaining budget. Keep the charges
-                    // for the attempt and send the original obligation through
-                    // the same ordered repair as a storage miss.
-                    Err(e)
-                        if e == ResourceError::Storage.into()
-                            || e == ResourceError::Work.into() =>
-                    {
-                        break false;
-                    }
+                    Err(e) if e == ResourceError::Storage.into() => break Attempt::Storage,
+                    Err(e) if e == ResourceError::Work.into() => break Attempt::Work,
                     Err(_) => return None,
                 }
             };
-            if checked {
+            if attempt == Attempt::Verified {
                 retention.take_checked_judgment();
                 retention.publish();
             } else {
                 retention.retire(b).ok()?;
-                let miss = Miss {
-                    index: u32::try_from(index).ok()?,
-                    expensive: b.snapshot().work_charged - start >= kernel::MAX_STEPS,
-                };
-                b.grow_vec(missed, missed.len() + 1).ok()?;
-                missed.push(miss);
             }
+            job.result.record(
+                attempt,
+                b.snapshot().work_charged - start >= kernel::MAX_STEPS,
+            )?;
         }
         *no_rule = env.no_rule;
         Some(())
@@ -940,7 +666,6 @@ struct Worker {
     b: Budget,
     lane: kernel::Lane,
     retention: kernel::Retention,
-    missed: Vec<Miss>,
     no_rule: Vec<std::sync::atomic::AtomicU64>,
 }
 
@@ -950,205 +675,24 @@ mod tests {
     use crate::syntax::names::Component;
 
     #[test]
-    fn pressure_restores_complementary_ranges_even_on_boundary_ties() {
-        let mut b = Budget::new();
-        let mut names = Names::new(&mut b).unwrap();
-        let name = names
-            .append(NameId::ANONYMOUS, Component::String("a"), &mut b)
-            .unwrap();
-        let mark = Expressions::default().watermark();
-        let mut pending = Pending::default();
-        for i in 0..2048 {
-            pending.jobs.grow(&mut b, pending.jobs.len() + 1).unwrap();
-            pending.jobs.push(Job {
-                reflection: None,
-                formed_by: None,
-                ordinal: i + 1,
-                mark,
-                before: 0,
-                expr_end: if i < 1024 { 1 } else { 2 },
-                level_end: 0,
-                name_end: 0,
-                index_end: 0,
-                labels: 0,
-                hints: 0,
-                authority: 0,
-                universes: 0,
-                name,
-                ty: ExprId::from_stored_original(0),
-                body: ExprId::from_stored_original(0),
-            });
+    fn unassigned_slots_are_not_repairs_and_retries_are_not_successes() {
+        let results: [Completion; 4] = Default::default();
+        let prefix = || results.iter().take_while(|r| r.verified()).count();
+        results[3].record(Attempt::Verified, true).unwrap();
+        assert_eq!(prefix(), 0);
+        assert_eq!(results[0].repaired(), None);
+        results[0].record(Attempt::Verified, false).unwrap();
+        assert_eq!(prefix(), 1);
+        for (slot, reason) in results[1..3].iter().zip([Attempt::Work, Attempt::Storage]) {
+            slot.record(reason, true).unwrap();
+            assert_eq!(slot.retry(), Some((reason, true)));
+            assert_eq!(slot.record(Attempt::Verified, false), None);
         }
-        let levels = Levels::new(&mut b).unwrap();
-        let xs = Expressions::default();
-        let normal = pending.plan((&names, &levels, &xs), 4, &mut b).unwrap();
-        assert!(normal.assigned(0, 2048).eq(0..512));
-        // Even a batch with two expressions can require a large
-        // histogram. Deny just the temporary storage for that histogram.
-        let available =
-            crate::resource::profile::MANAGED_LIVE_BYTES - b.snapshot().live_capacity_bytes;
-        b.reserve(available - (2048 * 8 - 1)).unwrap();
-        let tight = pending.plan((&names, &levels, &xs), 4, &mut b).unwrap();
-        let cost = |j: &Job| u128::from(j.expr_end) + 32 * u128::from(j.ordinal);
-        let total = cost(pending.jobs.last().unwrap());
-        assert_eq!(cost(&pending.jobs[1023]), total / 2);
-        let boundary = |i: usize| {
-            if i == 8 {
-                pending.jobs.len()
-            } else {
-                pending
-                    .jobs
-                    .as_slice()
-                    .partition_point(|j| cost(j) < total * i as u128 / 8)
-            }
-        };
-        for i in 0..4 {
-            let expected = (boundary(i)..boundary(i + 1)).chain(boundary(7 - i)..boundary(8 - i));
-            assert!(tight.assigned(i, 2048).eq(expected));
-        }
-    }
-
-    #[test]
-    fn singleton_producers_respect_scope_and_do_not_split_families() {
-        use crate::syntax::expressions::{BinderInfo::Default as Explicit, ExprKind::*};
-        let mut b = Budget::new();
-        let mut names = Names::new(&mut b).unwrap();
-        let ids = ["a", "b", "c", "d", "e", "f", "g"].map(|s| {
-            names
-                .append(NameId::ANONYMOUS, Component::String(s), &mut b)
-                .unwrap()
-        });
-        let levels = Levels::new(&mut b).unwrap();
-        let mut xs = Expressions::default();
-        let mut push = |kind| xs.append(kind, &levels, &names, &mut b).unwrap();
-        let a = push(Constant(ids[0], &[]));
-        let later = push(Constant(ids[6], &[]));
-        let v = push(Bound(0));
-        let call = push(App(a, v));
-        let body = push(Lambda(NameId::ANONYMOUS, a, call, Explicit));
-        let c = push(Constant(ids[2], &[]));
-        let d = push(Constant(ids[3], &[]));
-        assert_eq!(
-            Pending::body_head(body, 1, &levels, &xs, &mut b).unwrap(),
-            None
-        );
-        assert_eq!(
-            Pending::body_head(body, 2, &levels, &xs, &mut b).unwrap(),
-            Some(ids[0])
-        );
-        let mut pending = Pending::default();
-        for (i, body) in [later, later, body, c, d, d, a].into_iter().enumerate() {
-            pending.jobs.grow(&mut b, pending.jobs.len() + 1).unwrap();
-            pending.jobs.push(Job {
-                reflection: if i == 4 {
-                    std::num::NonZeroU32::new(1)
-                } else {
-                    None
-                },
-                formed_by: None,
-                ordinal: i as u64 + 1,
-                mark: xs.watermark(),
-                before: 0,
-                expr_end: 8 * (i as u32 + 1),
-                level_end: 0,
-                name_end: 0,
-                index_end: 0,
-                labels: 0,
-                hints: 0,
-                authority: 0,
-                universes: 0,
-                name: ids[i],
-                ty: a,
-                body,
-            });
-        }
-        let mut bins = [0u64; 16];
-        let mut keys = [0, 1, 2, 3, 0, 5, 5];
-        bins[..6].copy_from_slice(&[1, 1, 1, 1, 0, 2]);
-        pending
-            .group_singletons(&mut keys, &mut bins, &levels, &xs, &mut b)
-            .unwrap();
-        // Two forward references cannot move. The next jobs form a
-        // chain headed by a. Reflections and multiple users keep their keys.
-        assert_eq!(keys, [0, 1, 0, 0, 0, 5, 5]);
-    }
-
-    #[test]
-    fn namespace_hints_bound_work_on_shared_deep_paths() {
-        let mut b = Budget::new();
-        let mut names = Names::new(&mut b).unwrap();
-        let mut name = NameId::ANONYMOUS;
-        assert_eq!(family(name, &names, &mut b), Some(name));
-        let mut path = Vec::new();
-        for _ in 0..100 {
-            name = names.append(name, Component::String("A"), &mut b).unwrap();
-            path.push(name);
-        }
-        for (i, expected) in [(0, 0), (1, 1), (2, 1), (31, 1), (99, 68)] {
-            let before = b.snapshot().work_charged;
-            assert_eq!(family(path[i], &names, &mut b), Some(path[expected]));
-            assert!(b.snapshot().work_charged - before <= 32);
-        }
-        let single = Lanes::default();
-        assert!(single.assigned(0, 100).eq(0..100));
-    }
-
-    #[test]
-    fn namespace_partition_preserves_frontiers_and_retry_ownership() {
-        const JOBS: usize = 9;
-        for n in [1, 2, 3, 4, 8, JOBS] {
-            for mask in 0..(1usize << JOBS) {
-                let mut weights = [0; 4];
-                let mut rank = 0;
-                let mut jobs = Vec::new();
-                let mut keys = Vec::new();
-                for i in 0..JOBS {
-                    let slot = i % 4;
-                    let w = (i + 1) as u64;
-                    let special = if mask & (1 << i) != 0 {
-                        rank += 1;
-                        std::num::NonZeroU32::new(rank)
-                    } else {
-                        weights[slot] += w;
-                        None
-                    };
-                    keys.push(slot as u32);
-                    jobs.push((w, special));
-                }
-                let order = Lanes::build(&mut weights, keys, n, |i| Some(jobs[i])).unwrap();
-                let mut owners = [None; JOBS];
-                let mut workers = Vec::new();
-                for lane in 0..n {
-                    let mut last = None;
-                    let mut misses = Vec::new();
-                    for index in order.assigned(lane, JOBS) {
-                        if index % 2 == 0 {
-                            misses.push(Miss {
-                                index: index as u32,
-                                expensive: false,
-                            });
-                        }
-                        assert!(last < Some(index));
-                        last = Some(index);
-                        assert!(owners[index].replace(lane).is_none());
-                    }
-                    workers.push((Budget::new().snapshot(), misses));
-                }
-                let repair = pipeline::merge_misses(workers, &mut Budget::new()).unwrap();
-                assert!(
-                    repair
-                        .iter()
-                        .map(|m| m.index as usize)
-                        .eq((0..JOBS).step_by(2))
-                );
-                for (i, owner) in owners.into_iter().enumerate() {
-                    assert!(owner.is_some());
-                    if let Some(r) = jobs[i].1 {
-                        assert_eq!(owner, Some((r.get() as usize - 1) % n));
-                    }
-                }
-            }
-        }
+        results[2].repaired().unwrap();
+        assert_eq!(prefix(), 1);
+        results[1].repaired().unwrap();
+        assert_eq!(prefix(), 4);
+        assert_eq!(results[1].repaired(), None);
     }
 
     #[test]

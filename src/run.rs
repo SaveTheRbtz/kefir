@@ -562,6 +562,8 @@ impl Run {
 
 #[cfg(test)]
 std::thread_local! {
+    pub(crate) static PAUSE_FIRST: std::cell::Cell<Option<std::sync::mpsc::Receiver<()>>> = const { std::cell::Cell::new(None) };
+    pub(crate) static LATER_DONE: std::cell::Cell<Option<std::sync::mpsc::Sender<()>>> = const { std::cell::Cell::new(None) };
     pub(crate) static LAST_VERIFIED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -620,6 +622,11 @@ fn proofs_advance_on_an_open_stream_and_late_failure_blocks_publication() {
           b"{\"in\":4099,\"str\":{\"pre\":0,\"str\":\"bad\"}}\n{\"thm\":{\"all\":[4099],\"levelParams\":[],\"name\":4099,\"type\":1,\"value\":0}}\n"] {
             let mut rows=data.clone();
             rows.extend_from_slice(tail);
+            // The first worker cannot start its job until another worker has
+            // checked the 128th. The writer has to keep publishing throughout.
+            let (tx, rx) = std::sync::mpsc::channel();
+            PAUSE_FIRST.set(Some(rx));
+            LATER_DONE.set(Some(tx));
             LAST_VERIFIED.set(0);
             let eof=Cell::new(false);
             let mut input=Input{rows:&rows,eof:&eof,progress:vec![]};
@@ -627,6 +634,7 @@ fn proofs_advance_on_an_open_stream_and_late_failure_blocks_publication() {
             let mut run=Run::new(false);
             run.proof_threads=4;
             let result=run.check_here(&mut input,None,&mut output);
+            assert!(LATER_DONE.take().is_none());
             assert!(input.progress.len()>=2,"{:?}",input.progress);
             if tail.is_empty() {
                 assert!(matches!(result,Ok(Outcome::Accept)));

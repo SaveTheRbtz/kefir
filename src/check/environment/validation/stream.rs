@@ -273,7 +273,7 @@ pub(crate) fn check_with_axiom_policy<R: Read>(
                         && let Some(batch) = pending.as_mut()
                     {
                         pipeline
-                            .offer(batch, &mut state.environment, decoder, budget, false)
+                            .offer(batch, &mut state.environment, decoder, budget)
                             .ok_or_else(super::unsupported)?;
                     }
                     if admission != Admission::Installed {
@@ -309,16 +309,7 @@ pub(crate) fn check_with_axiom_policy<R: Read>(
         if result.is_ok()
             && rejection.is_none()
             && let Some(batch) = pending.as_mut()
-            && (pipeline
-                .offer(
-                    batch,
-                    &mut state.environment,
-                    stream.decoder(),
-                    budget,
-                    true,
-                )
-                .is_none()
-                || pipeline.finish(batch, stream.decoder(), budget).is_none())
+            && pipeline.finish(batch, stream.decoder(), budget).is_none()
         {
             return Err(Mapped::Consumer(super::unsupported()));
         }

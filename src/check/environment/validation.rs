@@ -733,15 +733,15 @@ impl State {
         decoder: &mut Decoder,
         budget: &mut Budget,
         policy: crate::AxiomPolicy,
-    ) -> Option<bool> {
+    ) -> Result<Option<Admission>, FailureReport> {
         if !matches!(req.kind, Kind::Theorem | Kind::Definition)
             || req.safety != Safety::Safe
             || req.value.is_none()
             || req.all != [req.name]
         {
-            return None;
+            return Err(ResourceError::Invariant.failure_report());
         }
-        let mut state = Self::new(budget).ok()?;
+        let mut state = Self::new(budget).map_err(ResourceError::failure_report)?;
         #[cfg(feature = "introspection")]
         let _span = super::kernel::repair_span(ordinal, req.name, decoder.syntax().0);
         budget.begin_declaration(ordinal, req.name, decoder.syntax().0);
@@ -756,8 +756,10 @@ impl State {
         .check(req, ordinal, decoder, budget, policy, None);
         state.theorem_judgments.finish(matches!(result, Ok(None)));
         budget.switch_bucket(crate::resource::Bucket::Input);
-        state.retire(budget).ok()?;
-        Some(matches!(result, Ok(None)))
+        state
+            .retire(budget)
+            .map_err(ResourceError::failure_report)?;
+        result
     }
     pub(super) fn check_with_axiom_policy(
         &mut self,

@@ -1,6 +1,6 @@
 //! One writer, one stable address range. The owner and a sealed view
 //! have independent bounds. A borrowed worker prefix owns no capacity.
-use crate::resource::{Budget, ResourceError, charged::Charged, profile::MANAGED_LIVE_BYTES};
+use crate::resource::{Budget, ResourceError, charged::Charged};
 use ResourceError::{Allocation, Invariant};
 use std::{
     marker::PhantomData,
@@ -10,6 +10,7 @@ use std::{
 };
 
 struct Space {
+    #[cfg(any(target_os = "linux", windows))]
     base: NonNull<u8>,
     bytes: usize,
 }
@@ -43,7 +44,8 @@ impl Space {
         if size_of::<T>() == 0 || align_of::<T>() > 4096 {
             return Err(Invariant);
         }
-        let rows = (MANAGED_LIVE_BYTES / (size_of::<T>() as u64)).min(1 << 32);
+        let rows =
+            (crate::resource::profile::MANAGED_LIVE_BYTES / (size_of::<T>() as u64)).min(1 << 32);
         let bytes = usize::try_from(rows)
             .ok()
             .and_then(|r| r.checked_mul(size_of::<T>()))
@@ -105,6 +107,10 @@ impl Drop for Space {
 }
 
 enum Storage<T> {
+    #[cfg_attr(
+        not(any(target_os = "linux", all(windows, target_pointer_width = "64"))),
+        expect(dead_code)
+    )]
     Mapped(Arc<Space>),
     Heap(Vec<T>),
 }

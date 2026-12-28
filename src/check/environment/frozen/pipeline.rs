@@ -1,131 +1,171 @@
-//! A single writer publishes immutable source prefixes in order. Workers
-//! retain one lookahead interval per lane. Only an explicit
-//! end of input and a complete, gap-free review permit acceptance.
+//! A reader pulls a newer view only when it runs out of work. The writer
+//! can replace any unread view: the new prefix includes every earlier job.
+//! The only queue entries are indices into the shared job column.
 use super::*;
-use std::{
-    sync::{
-        Arc,
-        mpsc::{self, Receiver, SyncSender},
-    },
-    thread::{Builder, Scope},
-};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::{Builder, Scope};
 
-struct Publication {
+// The ordering hint is independent of the proof frontier. For ordinary names,
+// use the first two components. For very deep names, use a nearer ancestor
+// so even a shared path of maximum depth costs at most 32 lookups per job.
+fn family(mut name: NameId, names: &Names, b: &mut Budget) -> Option<NameId> {
+    let mut key = name;
+    for _ in 0..32 {
+        b.charge_work(1).ok()?;
+        let parent = names.prefix(name, b).ok()?;
+        let Some(parent) = parent.filter(|&p| p != NameId::ANONYMOUS) else {
+            break;
+        };
+        key = name;
+        name = parent;
+    }
+    Some(key)
+}
+
+struct View {
+    assigned: Column<'static, u32>,
     jobs: Pending,
     env: Environment<'static>,
     source: Decoder,
-    order: Lanes,
 }
 
-struct Port<'s> {
-    send: SyncSender<Arc<Publication>>,
-    ack: Receiver<(usize, Option<usize>)>,
-    thread: WorkerHandle<'s>,
+#[derive(Default)]
+struct Frontier {
+    latest: Option<Box<View>>,
+    closed: bool,
+}
+#[derive(Default)]
+struct Inbox {
+    state: Mutex<Frontier>,
+    ready: Condvar,
+}
+
+struct Lane<'a> {
+    assigned: Column<'static, u32>,
+    inbox: Arc<Inbox>,
+    handle: WorkerHandle<'a>,
 }
 
 fn run_lane(
-    id: usize,
     b: Budget,
-    input: Receiver<Arc<Publication>>,
-    done: SyncSender<(usize, Option<usize>)>,
-) -> Option<WorkerResult> {
+    inbox: Arc<Inbox>,
+    #[cfg(test)] pause: Option<std::sync::mpsc::Receiver<()>>,
+) -> Option<crate::resource::Snapshot> {
     #[cfg(feature = "cache-stats")]
     let _flush = crate::cache_stats::Worker;
+    #[cfg(test)]
+    if let Some(pause) = pause {
+        pause
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .unwrap();
+    }
     let mut worker = Worker {
         b,
         lane: Default::default(),
         retention: Default::default(),
-        missed: Vec::new(),
         no_rule: Vec::new(),
     };
     let mut next = 0;
-    for packet in input {
-        let batch = &packet.jobs;
-        if batch.start != next {
-            return None;
-        }
-        let end = batch.jobs.len();
-        let range = packet.order.assigned(id, end - next).map(|i| next + i);
-        batch.worker(range, &packet.env, packet.source.syntax(), &mut worker)?;
-        // Drop every reader view before the producer can publish again.
-        drop(packet);
-        next = end;
-        let gap = worker.missed.first().map(|m| m.index as usize);
-        done.send((end, gap)).ok()?;
+    loop {
+        let mut state = inbox
+            .ready
+            .wait_while(inbox.state.lock().ok()?, |f| {
+                !f.closed && f.latest.is_none()
+            })
+            .ok()?;
+        let Some(view) = state.latest.take() else {
+            break;
+        };
+        drop(state);
+        let indices = view.assigned.as_slice().get(next..)?;
+        view.jobs.worker(
+            indices.iter().map(|&i| i as usize),
+            &view.env,
+            view.source.syntax(),
+            &mut worker,
+        )?;
+        next = view.assigned.len();
     }
     worker.retention.retire(&mut worker.b).ok()?;
-    Some((worker.b.snapshot(), worker.missed))
+    Some(worker.b.snapshot())
 }
 
 pub(in crate::check::environment) struct Pipeline<'s, 'e> {
     scope: &'s Scope<'s, 'e>,
-    threads: usize,
-    ports: Vec<Port<'s>>,
+    lanes: usize,
+    workers: Vec<Lane<'s>>,
+    space: u64,
     allowance: Option<Budget>,
-    // Each message covers an adjacent interval in source order. Only the
-    // leading interval can retire. A failed check pins the verified frontier.
-    flight: std::collections::VecDeque<(usize, u64)>,
     published: usize,
-    verified: usize,
+}
+impl Drop for Pipeline<'_, '_> {
+    fn drop(&mut self) {
+        // Also wake readers if decoding fails or a thread cannot start.
+        self.close();
+    }
 }
 impl<'s, 'e> Pipeline<'s, 'e> {
     pub(in crate::check::environment) fn new(scope: &'s Scope<'s, 'e>, threads: usize) -> Self {
         Self {
             scope,
-            threads,
-            ports: Vec::new(),
+            lanes: threads.saturating_sub(1).max(1),
+            space: 0,
+            workers: Vec::new(),
             allowance: None,
-            flight: Default::default(),
             published: 0,
-            verified: 0,
         }
     }
-    fn start(&mut self, n: usize, b: &mut Budget) -> Option<()> {
-        // One active publication plus one queued interval per lane.
-        // A slow lane need not stall all independent lanes on every block.
-        let depth = n.checked_add(1)?;
-        self.flight.try_reserve_exact(depth).ok()?;
-        let overhead = size_of::<Port<'_>>()
+    fn close(&self) {
+        for lane in &self.workers {
+            lane.inbox
+                .state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .closed = true;
+            lane.inbox.ready.notify_one();
+        }
+    }
+    fn start(&mut self, _first: usize, b: &mut Budget) -> Option<()> {
+        let n = self.lanes;
+        // At most a current and an unread view per worker, plus the writer.
+        let bytes = size_of::<Lane>()
             + size_of::<Worker>()
-            + size_of::<WorkerResult>()
-            + depth
-                .checked_mul(size_of::<(usize, Option<usize>)>() + size_of::<Arc<Publication>>())?
-            + size_of::<(usize, u64)>();
-        b.reserve(n.checked_mul(overhead)? as u64).ok()?;
-        self.ports.try_reserve_exact(n).ok()?;
+            + size_of::<crate::resource::Snapshot>()
+            + size_of::<Inbox>()
+            + 16
+            + 2 * size_of::<View>();
+        self.space = n.checked_mul(bytes)?.checked_add(size_of::<View>())? as u64;
+        b.reserve(self.space).ok()?;
+        self.workers.try_reserve_exact(n).ok()?;
         let allowance = b.fork_reader()?;
-        for id in 0..n {
+        for _id in 0..n {
             let budget = allowance.worker_budget(n as u64)?;
-            let (send, input) = mpsc::sync_channel(depth);
-            let (done, ack) = mpsc::sync_channel(depth);
-            let thread = Builder::new()
+            let inbox = Arc::<Inbox>::default();
+            let input = Arc::clone(&inbox);
+            #[cfg(test)]
+            let pause = if _id == _first {
+                crate::run::PAUSE_FIRST.take()
+            } else {
+                None
+            };
+            let handle = Builder::new()
                 .stack_size(kernel::CHECK_STACK)
-                .spawn_scoped(self.scope, move || run_lane(id, budget, input, done))
+                .spawn_scoped(self.scope, move || {
+                    run_lane(
+                        budget,
+                        input,
+                        #[cfg(test)]
+                        pause,
+                    )
+                })
                 .ok()?;
-            self.ports.push(Port { send, ack, thread });
+            self.workers.push(Lane {
+                assigned: Default::default(),
+                inbox,
+                handle,
+            });
         }
         self.allowance = Some(allowance);
-        Some(())
-    }
-
-    fn retire(&mut self, b: &mut Budget) -> Option<()> {
-        let (end, space) = self.flight.pop_front()?;
-        let mut through = end;
-        for p in &self.ports {
-            let (seen, gap) = p.ack.recv().ok()?;
-            if seen != end {
-                return None;
-            }
-            through = through.min(gap.unwrap_or(end));
-        }
-        if through < self.verified {
-            return None;
-        }
-        self.verified = through;
-        #[cfg(test)]
-        crate::run::LAST_VERIFIED.set(through);
-
-        b.release(space).ok()?;
         Some(())
     }
 
@@ -135,48 +175,45 @@ impl<'s, 'e> Pipeline<'s, 'e> {
         env: &mut Environment,
         decoder: &mut Decoder,
         b: &mut Budget,
-        eof: bool,
     ) -> Option<()> {
         let end = jobs.jobs.len();
-        let count = end.checked_sub(self.published)?;
-        // Amortize each publication over at least its own size of job
-        // descriptors, with enough work for every lane.
-        let available = self.threads.checked_sub(1)?.max(1);
-        if count == 0
-            || !eof && count < available.max(size_of::<Publication>().div_ceil(size_of::<Job>()))
-        {
+        if self.published == end {
             return Some(());
         }
-        if self.ports.is_empty() {
-            self.start(available.min(count), b)?;
+        if end != self.published + 1 {
+            return None;
         }
-        if self.flight.len() > self.ports.len() {
-            self.retire(b)?;
+        let family = family(jobs.jobs.last()?.name, decoder.syntax().0, b)?;
+        let owner = family.0.wrapping_mul(0x9e37_79b9);
+        let id = ((owner as u128 * self.lanes as u128) >> 32) as usize;
+        if self.workers.is_empty() {
+            self.start(id, b)?;
         }
-        let n = self.ports.len();
-        let space = (size_of::<Publication>() + 16)
-            .checked_add(count.checked_add(n)?.checked_mul(size_of::<u32>())?)?
-            as u64;
-        b.reserve(space).ok()?;
-        let snapshot = Pending {
-            start: self.published,
-            jobs: jobs.jobs.freeze(b)?,
-            authorities: jobs.authorities.freeze(b)?,
-            universes: jobs.universes.freeze(b)?,
-            ..Pending::default()
-        };
-        let order = snapshot.plan(decoder.syntax(), n, b)?;
-        let publication = Arc::new(Publication {
-            jobs: snapshot,
+        jobs.advance();
+        #[cfg(test)]
+        if jobs.jobs.get(127).is_some_and(|job| job.result.verified())
+            && let Some(done) = crate::run::LATER_DONE.take()
+        {
+            assert_eq!(jobs.verified, 0);
+            done.send(()).unwrap();
+        }
+        let lane = &mut self.workers[id];
+        append(&mut lane.assigned, u32::try_from(self.published).ok()?, b).ok()?;
+        let view = Box::new(View {
+            assigned: lane.assigned.freeze(b)?,
+            jobs: Pending {
+                jobs: jobs.jobs.freeze(b)?,
+                authorities: jobs.authorities.freeze(b)?,
+                universes: jobs.universes.freeze(b)?,
+                ..Default::default()
+            },
             env: env.freeze(b)?,
             source: decoder.freeze(b)?,
-            order,
         });
-        for port in &self.ports {
-            port.send.send(publication.clone()).ok()?;
+        if lane.inbox.state.lock().ok()?.latest.replace(view).is_none() {
+            lane.inbox.ready.notify_one();
         }
         self.published = end;
-        self.flight.push_back((end, space));
         Some(())
     }
 
@@ -192,55 +229,20 @@ impl<'s, 'e> Pipeline<'s, 'e> {
         if self.published == 0 {
             return Some(());
         }
-        while !self.flight.is_empty() {
-            self.retire(b)?;
-        }
-        let mut workers = Vec::new();
-        workers.try_reserve_exact(self.ports.len()).ok()?;
+        self.close();
         let mut child = self.allowance.take()?;
-        let mut capacity = 0_u64;
-        let mut missed = 0;
-        for port in self.ports {
-            drop(port.send);
-            let w = port.thread.join().ok()??;
-            child.charge_work(w.0.work_charged).ok()?;
-            child.reserve(w.0.peak_live_capacity_bytes).ok()?;
-            missed += w.1.len();
-            capacity = capacity.checked_add((w.1.capacity() * size_of::<Miss>()) as u64)?;
-            workers.push(w);
+        for lane in self.workers.drain(..) {
+            let usage = lane.handle.join().ok()??;
+            b.release((lane.assigned.capacity() * bytes::<u32>()) as u64)
+                .ok()?;
+            child.charge_work(usage.work_charged).ok()?;
+            child.reserve(usage.peak_live_capacity_bytes).ok()?;
         }
+        b.release(self.space).ok()?;
         b.join_reader(child)?;
         decoder.thaw()?;
         decoder.restore_publication(b)?;
-        if (missed == 0) != (self.verified == self.published) {
-            return None;
-        }
-        b.reserve(capacity).ok()?;
-        jobs.outstanding = Some(merge_misses(workers, b)?);
-        b.release(capacity).ok()?;
+        jobs.advance();
         Some(())
     }
-}
-
-// The number of repairs can be far smaller than the number of jobs.
-// Retain just their indices and flags, never a job-sized owner array.
-pub(super) fn merge_misses(workers: Vec<WorkerResult>, b: &mut Budget) -> Option<Vec<Miss>> {
-    let mut rows = Vec::new();
-    let total = workers
-        .iter()
-        .try_fold(0usize, |n, (_, v)| n.checked_add(v.len()))?;
-    if total == 0 {
-        return Some(rows);
-    }
-    b.grow_vec(&mut rows, total).ok()?;
-    b.charge_work((total as u64).checked_mul(u64::from(total.ilog2()) + 2)?)
-        .ok()?;
-    for (_, part) in workers {
-        rows.extend(part);
-    }
-    rows.sort_unstable_by_key(|v| v.index);
-    if rows.windows(2).any(|p| p[0].index == p[1].index) {
-        return None;
-    }
-    Some(rows)
 }
