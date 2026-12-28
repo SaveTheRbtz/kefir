@@ -3,6 +3,10 @@
 use super::values::NeutralHead;
 use super::*;
 
+// These are kernel constant and universe-instance IDs, never value IDs.
+// Each evaluator builds the spine in its own arena.
+type StringExpansion<'s> = (&'s str, [(u32, u32); 5]);
+
 // Only delay_probed publishes a suspension. It may later redirect to
 // its result, so keep the tag through both states. All other entries are
 // finished values and stay that way. The strict bound keeps even a tagged
@@ -725,12 +729,18 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         self.push(Val::constant(wrap, 0, spine))
     }
 
-    /// Expand a string literal to `String.ofList [Char.ofNat c₁, …]` under the
-    /// committed String certificate, as the existing route does.
-    pub(super) fn expand_str(&mut self, e: ExprId) -> R<u32> {
-        if let Some(&v) = cache_get!(StrExpansion, self.str_expansion, &e.slot()) {
-            return Ok(v);
-        }
+    /// Resolve the committed expansion interface for this exact frontier.
+    /// The graph uses the same literal node for strings and large naturals.
+    pub(super) fn string_expansion(&mut self, e: ExprId) -> R<Option<StringExpansion<'w>>> {
+        let bytes = match self
+            .exprs
+            .get(e, self.b)?
+            .kind(self.exprs, self.levels, self.b)?
+        {
+            ExprKind::String(bytes) => bytes,
+            ExprKind::Natural(_) => return Ok(None),
+            _ => return no(),
+        };
         let env = self.env;
         let Some([char_n, of_nat_n, nil_n, cons_n, of_list_n]) = env.string_symbols(
             self.before,
@@ -743,17 +753,10 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         else {
             return no();
         };
-        let ExprKind::String(bytes) =
-            self.exprs
-                .get(e, self.b)?
-                .kind(self.exprs, self.levels, self.b)?
-        else {
-            return no();
-        };
+        self.b.charge_work(2 * bytes.len() as u64 + 32)?;
         let Ok(text) = std::str::from_utf8(bytes) else {
             return no();
         };
-        self.b.charge_work(2 * bytes.len() as u64 + 32)?;
 
         let (char_ci, of_nat_ci, nil_ci, cons_ci, of_list_ci) = (
             self.const_info(char_n)?,
@@ -765,21 +768,42 @@ impl<'e, 'w> Kernel<'e, 'w, '_> {
         let zero = self.canon_level(LevelId::ZERO)?;
         let list_li_nil = self.intern_li(nil_ci, &[zero])?;
         let list_li_cons = self.intern_li(cons_ci, &[zero])?;
-        let char_ty = self.push(Val::constant(char_ci, 0, 0))?;
+        Ok(Some((
+            text,
+            [
+                (char_ci, 0),
+                (of_nat_ci, 0),
+                (nil_ci, list_li_nil),
+                (cons_ci, list_li_cons),
+                (of_list_ci, 0),
+            ],
+        )))
+    }
+
+    /// Expand a string literal to `String.ofList [Char.ofNat c₁, …]`.
+    pub(super) fn expand_str(&mut self, e: ExprId) -> R<u32> {
+        if let Some(&v) = cache_get!(StrExpansion, self.str_expansion, &e.slot()) {
+            return Ok(v);
+        }
+        let Some((text, [ty, of_nat, nil, cons, of_list])) = self.string_expansion(e)? else {
+            return no();
+        };
+        let head = |(ci, li), spine| Val::constant(ci, li, spine);
+        let char_ty = self.push(head(ty, 0))?;
         let nil_spine = self.cell(0, char_ty, 0)?;
-        let mut tail = self.push(Val::constant(nil_ci, list_li_nil, nil_spine))?;
+        let mut tail = self.push(head(nil, nil_spine))?;
         for c in text.chars().rev().map(u32::from) {
             self.step()?;
             let lit = self.nat(NatLit::Small(u64::from(c)))?;
             let ch_spine = self.cell(0, lit, 0)?;
-            let ch = self.push(Val::constant(of_nat_ci, 0, ch_spine))?;
+            let ch = self.push(head(of_nat, ch_spine))?;
             let s1 = self.cell(0, char_ty, 0)?;
             let s2 = self.cell(s1, ch, 0)?;
             let s3 = self.cell(s2, tail, 0)?;
-            tail = self.push(Val::constant(cons_ci, list_li_cons, s3))?;
+            tail = self.push(head(cons, s3))?;
         }
         let sp = self.cell(0, tail, 0)?;
-        let v = self.push(Val::constant(of_list_ci, 0, sp))?;
+        let v = self.push(head(of_list, sp))?;
         cache_map_put!(
             StrExpansion,
             self.b,

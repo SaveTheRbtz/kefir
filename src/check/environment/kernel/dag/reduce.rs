@@ -339,6 +339,12 @@ impl Dag<'_, '_, '_, '_> {
                         self.apps_from(b, args)?
                     }
                     Node::Lam(_, s) if args.len != 0 => self.beta(s, args)?,
+                    Node::Lit(e) if args.len == 0 => {
+                        let Some(value) = self.string_head(e)? else {
+                            return Ok(cur);
+                        };
+                        value
+                    }
                     Node::Proj(sci, i, x) => {
                         let Some(value) = self.select_operand(h, sci, i, x, args.len != 0)? else {
                             return Ok(cur);
@@ -374,6 +380,33 @@ impl Dag<'_, '_, '_, '_> {
         self.info_mut(t).reduction = result;
         Ok(result)
     }
+
+    // Direct literal comparisons never request a head. Mixed comparisons,
+    // projections and recursors all share this reduction after it completes.
+    #[inline(never)]
+    fn string_head(&mut self, e: ExprId) -> R<Option<Id>> {
+        let Some((text, symbols)) = self.k.string_expansion(e)? else {
+            return Ok(None);
+        };
+        self.string_value(text, symbols).map(Some)
+    }
+
+    fn string_value(&mut self, text: &str, symbols: [(u32, u32); 5]) -> R<Id> {
+        let mut heads = [0; 5];
+        for (out, (ci, li)) in heads.iter_mut().zip(symbols) {
+            *out = self.mk(Node::Const(ci, li))?;
+        }
+        let [ty, of_nat, nil, cons, of_list] = heads;
+        let mut tail = self.apps(nil, &[ty])?;
+        for c in text.chars().rev() {
+            self.k.step()?;
+            let n = self.small(u64::from(u32::from(c)))?;
+            let ch = self.apps(of_nat, &[n])?;
+            tail = self.apps(cons, &[ty, ch, tail])?;
+        }
+        self.apps(of_list, &[tail])
+    }
+
     // Applied lambdas already have well-typed inputs. Evaluate the
     // substituted body once at the end of a syntactic lambda sequence.
     pub(super) fn beta(&mut self, s: Scope, args: Args) -> R<Id> {
@@ -947,6 +980,40 @@ impl Dag<'_, '_, '_, '_> {
             self.mk(Node::Const(ci, 0)).map(Some)
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn string_spines_use_scalars_in_source_order_and_obey_the_step_limit() {
+    with_empty(|d| {
+        // Exercise construction in isolation. These stand-in heads have no
+        // declarations, so the test never unfolds them or grants authority.
+        let symbols = [(11, 0), (12, 0), (13, 0), (14, 0), (15, 0)];
+        let [ty, of_nat, nil, cons, of_list] =
+            symbols.map(|(ci, li)| d.mk(Node::Const(ci, li)).unwrap());
+        let empty = d.apps(nil, &[ty]).unwrap();
+        let wrapped = d.apps(of_list, &[empty]).unwrap();
+        assert_eq!(d.string_value("", symbols).unwrap(), wrapped);
+
+        let text = "\0é🦀";
+        let saved = d.k.bounds;
+        d.k.limit_total(d.k.steps + 9);
+        assert!(matches!(d.string_value(text, symbols), Err(KErr::Abort)));
+        d.k.restore_bounds(saved);
+        let result = d.string_value(text, symbols).unwrap();
+        let (head, args) = d.parts(result);
+        assert_eq!((head, args.len), (of_list, 1));
+        let mut tail = d.arg(args, 0);
+        for scalar in [0, 0xe9, 0x1f980] {
+            let (head, args) = d.parts(tail);
+            assert_eq!((head, args.len, d.arg(args, 0)), (cons, 3, ty));
+            let (f, xs) = d.parts(d.arg(args, 1));
+            assert_eq!((f, xs.len), (of_nat, 1));
+            assert_eq!(d.arg(xs, 0), d.small(scalar).unwrap());
+            tail = d.arg(args, 2);
+        }
+        assert_eq!(tail, empty);
+    });
 }
 
 #[cfg(test)]

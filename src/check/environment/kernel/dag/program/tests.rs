@@ -131,6 +131,34 @@ fn word_boundary_is_the_same_for_originals_and_templates() {
 }
 
 #[test]
+fn string_head_requires_a_visible_certificate_even_after_literal_comparison() {
+    let mut case = Example::new();
+    let a = case.push(String("é".as_bytes()));
+    let b = case.push(String("é".as_bytes()));
+    let c = case.push(String("e\u{301}".as_bytes()));
+    let wide = case.push(Natural(b"18446744073709551616"));
+    case.run(|d| {
+        let [a, b, c, wide] = [a, b, c, wide].map(|e| d.eval(e, 0, NONE).unwrap());
+        assert!(d.equal(a, b, Compared::Terms).unwrap());
+        assert!(!d.equal(a, c, Compared::Terms).unwrap());
+        assert_eq!(d.info(a).reduction, NONE);
+        assert_eq!(d.core(wide).unwrap(), wide);
+        let sort = d.mk(Node::Sort(LevelId::ZERO)).unwrap();
+        let neutral = d.fresh(sort).unwrap();
+        for (x, y) in [(a, neutral), (neutral, a)] {
+            assert!(matches!(
+                d.equal(x, y, Compared::NonProof),
+                Err(KErr::Unsupported)
+            ));
+        }
+        assert!(matches!(d.whnf(a), Err(KErr::Unsupported)));
+        assert!(matches!(d.known(a), Err(KErr::Unsupported)));
+        assert_eq!(d.info(a).reduction, NONE);
+        assert_eq!(d.info(a).normal(), NONE);
+    });
+}
+
+#[test]
 fn opening_a_body_can_find_its_capture_before_extending_the_environment() {
     let mut case = Example::new();
     let n = NameId::ANONYMOUS;
