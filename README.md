@@ -29,14 +29,13 @@ Time and instructions sum completed checks. ± gives the 95% confidence interval
 [Revisions, coverage and counters](scripts/bench/README.md#zen-3-comparison)
 <!-- zen3:end -->
 
-[Newer runs of Arena, Navier–Stokes and SharpMordell](scripts/bench/README.md#native-graph-storage)
-measure the effect of cache eviction and smaller graph rows.
+In a [96 GiB follow-up on Zen 3](scripts/bench/README.md#runtime-memory-limits),
+`19331a0` checked Arena in **17.24 ± 0.45 s** and accepted Fermat in
+**424.55 s** (one run). Navier–Stokes and SharpMordell also passed.
 
-On [Intel Linux](scripts/bench/README.md#intel-linux), `a2c696d` matched all 514
-[Arena results](https://github.com/leanprover/lean-kernel-arena/actions/runs/52196526819).
-Four fresh checks of the suite took **73.34 ± 5.91 s** on eight logical CPUs.
-Four separate runs measured **900.08 ± 0.04 billion user instructions**
-(95% intervals).
+On Intel Linux the same checker matched all 514
+[Arena results](https://github.com/leanprover/lean-kernel-arena/actions/runs/52196526819)
+with **908.22 ± 0.04 billion user instructions** at 48 GiB (95% interval).
 The [public leaderboard](https://arena.lean-lang.org/) measures upstream
 Kefir on Arena’s own runners.
 

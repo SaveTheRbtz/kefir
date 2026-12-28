@@ -71,8 +71,9 @@ python3 -B scripts/bench/variation.py --run target/instructions.json --clocks
 
 The [Arena runner](https://github.com/leanprover/lean-kernel-arena/blob/master/lka.py)
 classifies a checker by exit status. Matching the exact cost of each
-execution was a Kefir requirement. Revision 27 measures work performed
-and simultaneous managed capacity.
+execution was a Kefir requirement. Since revision 27, Kefir measures work
+performed and simultaneous managed capacity. Revision 28 includes the
+runtime memory limit in the profile.
 Compare verdicts, assumptions, input progress and diagnostics across runs.
 Keep `work_charged` and `peak_live_capacity_bytes` as measurements. Thread
 placement, cache reuse and overlapping allocations can change both. Near a
@@ -357,6 +358,46 @@ and 1.00 over the final 28 minutes. The CSV aggregates one-second observations
 in minute intervals from the end, splitting at the read boundary. Time starts
 at the first sample. These observations establish a long serial tail.
 They cannot identify which proof or allocation caused it.
+
+### Runtime memory limits
+
+The [Zen 3 runs](evidence/runtime-memory.csv) used one native PGO and
+fat LTO binary with static mimalloc and `--memory=98304`. Its checker
+source matches `19331a0`. The CSV identifies the staged source and executable
+before the test and documentation updates. This focused check covers four
+workloads from the [repository sweep](../../README.md#zen-3-benchmarks).
+
+| Workload | Time (s) | Instructions (billions) | Peak RAM (GiB) | Median RAM (GiB) | Active CPUs of 24 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Arena | 17.24 ± 0.45 | 1,062.44 ± 14.41 | 8.96 ± 0.25 | 5.19 ± 0.39 | 17.05 ± 0.50 |
+| Fermat | 424.55 | 20,645.01 | 66.68 | 29.61 | 11.85 |
+| Navier–Stokes | 15.11 ± 0.25 | 553.73 ± 0.55 | 12.95 ± 0.03 | 6.28 ± 0.14 | 9.57 ± 0.48 |
+| SharpMordell | 7.81 ± 0.20 | 372.74 ± 0.02 | 10.33 ± 0.10 | 4.89 ± 0.15 | 10.79 ± 0.25 |
+
+Intervals are 95% Student intervals across three runs. Fermat ran once.
+Active CPUs equal process CPU time divided by elapsed time. All 514 Arena
+cases matched. Fermat accepted all 1,044,230 declarations. The reader
+reached the end at 61 seconds, but the last 108 seconds averaged just
+one active CPU. The run establishes completion, with limited parallelism
+at the end.
+
+A separate 16 GiB Fermat diagnostic stopped after two memory pauses.
+The scheduler retried seven unfinished judgments together at the first
+pause and four together at the second. All eleven finished without an
+isolated retry. This partial check has no final verdict.
+
+On Intel Linux we compared a fixed 48 GiB build with `--memory=49152`.
+Both builds matched the 514 outcomes, exits and work charges in each of
+two runs with full user instruction counter coverage. Mathlib went from
+416.77 ± 0.03 to 417.24 ± 0.05 billion instructions and Arena from
+907.13 ± 0.03 to 908.22 ± 0.04 billion (+0.12%). The 95% intervals
+cover repeated executions. Independent PGO training and code layout may
+contribute to the difference.
+
+We retained the existing lane assignment. Choosing between two lanes by
+outstanding work missed a required proof split in the heavy-lane test.
+The experimental build matched the Arena verdicts but used 973.11 and
+995.76 billion instructions in two runs.
 
 ### Native graph storage
 
