@@ -493,6 +493,7 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
         self.edge_limit = state.edge_limit;
         self.conflict_work = 0;
         self.display.root = 0;
+        self.display.depth = 0;
         Ok(())
     }
 
@@ -1197,6 +1198,13 @@ fn saturated_display_wraps_and_drops_discarded_paths() {
 
         assert!(matches!(d.finish(Err(KErr::Abort), 0), Err(KErr::Abort)));
         d.resume().unwrap();
+        // Root zero is the empty environment. Neither a cached parent
+        // nor a binding from the discarded graph exists there.
+        assert_eq!(d.ancestor(0, 0).unwrap(), 0);
+        assert!(d.ancestor(0, 1).is_err());
+        let before = d.k.steps;
+        assert!(d.slot(0, 0).is_err());
+        assert_eq!(d.k.steps, before);
         let zero = d.mk(Node::Sort(LevelId::ZERO)).unwrap();
         let other = d.fresh(zero).unwrap();
         d.push(0, zero).unwrap();

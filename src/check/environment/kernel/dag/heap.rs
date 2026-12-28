@@ -1043,14 +1043,17 @@ impl Dag<'_, '_, '_, '_> {
     }
     #[inline]
     pub(super) fn slot(&mut self, mut env: u32, i: u32) -> R<Id> {
+        // Every cached edge already has a binding. Only a miss needs
+        // the numeric bound on the length of the chain.
+        let d = &self.display;
+        if d.root == env && (i as usize) < d.depth {
+            self.k.steps_by(u64::from(i) + 1)?;
+            return Ok(d.at(i as usize).1);
+        }
         if i >= env {
             return no();
         }
         self.k.steps_by(u64::from(i) + 1)?;
-        let d = &self.display;
-        if d.root == env && (i as usize) < d.depth {
-            return Ok(d.at(i as usize).1);
-        }
         if i >= 8 {
             if i < WINDOW as u32 {
                 self.resolve_ancestor(env, i + 1)?;
