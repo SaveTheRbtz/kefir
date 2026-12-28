@@ -11,7 +11,7 @@ use super::{
 use crate::check::environment::normalization::{Mode, Scope};
 use crate::check::natural::Operation;
 use crate::decode::primitive_decode::declarations::{Hint, Kind, Request, Safety};
-use crate::decode::primitive_decode::ordinary_session::{Negative, Stop};
+use crate::decode::primitive_decode::ordinary_session::{Negative, Stop, Working};
 use crate::resource::{Budget, ReductionPath, ResourceError};
 use crate::syntax::expressions::{ExprId, ExprKind, Expression, Expressions};
 use crate::syntax::hash::{FastHasher, GraphHasher};
@@ -554,21 +554,27 @@ pub(crate) fn eligible(request: &Request<'_>, scope: &Scope<'_>) -> bool {
 pub(super) enum Attempt {
     Checked,
     Rejected(Negative),
+    NeedsQuotient,
     Miss,
 }
 
-#[allow(clippy::too_many_arguments)]
+impl Attempt {
+    fn judgment(self) -> Result<(), Stop> {
+        match self {
+            Self::Checked => Ok(()),
+            Self::Rejected(reason) => Err(Stop::Judgment(reason)),
+            Self::NeedsQuotient | Self::Miss => Err(Stop::Unsupported),
+        }
+    }
+}
+
 pub(super) fn check(
     environment: &Environment,
     scoped: ScopedRequest<'_, '_>,
     scope: &Scope<'_>,
-    names: &Names,
-    exprs: &mut Expressions,
-    levels: &mut Levels,
-    budget: &mut Budget,
+    work: &mut Working<'_>,
     retention: Option<&mut Retention>,
-    lane: &mut Lane,
-) -> Result<Attempt, super::normalization::HeadError> {
+) -> Result<(), Stop> {
     let request = scoped.request();
     if request.kind == Kind::Definition && request.safety == Safety::Unsafe {
         if scope.mode != Mode::Unsafe || retention.is_some() || request.value.is_none() {
@@ -581,49 +587,60 @@ pub(super) fn check(
             scope.level_end,
         )?;
     } else if !eligible(request, scope) {
-        return Ok(Attempt::Miss);
+        return Err(Stop::Unsupported);
     }
-    let (answer, wants_quot) = attempt(
+    let answer = attempt(
         environment,
         scope,
-        names,
-        exprs,
-        levels,
-        budget,
+        work.names,
+        work.expressions,
+        work.levels,
+        work.budget,
         None,
         retention,
-        lane,
+        work.session.lane,
         scoped,
         None,
-    )?;
-    if answer != Attempt::Miss || !wants_quot {
-        return Ok(answer);
+    )
+    .map_err(Stop::Normalization)?;
+    if answer == Attempt::NeedsQuotient {
+        return check_with_quotient(environment, scoped, scope, work);
     }
-    let expression_mark = exprs.watermark();
-    let level_mark = levels.len();
-    let result = match quotient_types(environment, exprs, levels, names, budget)? {
-        Some(types) => attempt(
-            environment,
-            scope,
-            names,
-            exprs,
-            levels,
-            budget,
-            Some(types),
-            None, // private schemas never enter a retained graph
-            lane,
-            scoped,
-            None,
-        )
-        .map(|(answer, _)| answer),
-        None => Ok(Attempt::Miss),
-    };
-    // Levels remain referenced if expression rollback fails. Preserve an
-    // earlier internal failure even when this dependent cleanup exhausts work.
-    let cleanup = exprs
-        .discard_since(expression_mark, budget)
-        .and_then(|()| levels.discard_since(level_mark, budget));
-    finish_rollback(result, cleanup)
+    answer.judgment()
+}
+
+// The declaration session owns and retires the generated suffix. A frozen
+// miss which requested it can start here without replaying the first attempt.
+pub(super) fn check_with_quotient(
+    environment: &Environment,
+    scoped: ScopedRequest<'_, '_>,
+    scope: &Scope<'_>,
+    work: &mut Working<'_>,
+) -> Result<(), Stop> {
+    let types = quotient_types(
+        environment,
+        work.expressions,
+        work.levels,
+        work.names,
+        work.budget,
+    )
+    .map_err(Stop::Normalization)?
+    .ok_or(Stop::Unsupported)?;
+    let answer = attempt(
+        environment,
+        scope,
+        work.names,
+        work.expressions,
+        work.levels,
+        work.budget,
+        Some(types),
+        None,
+        work.session.lane,
+        scoped,
+        None,
+    )
+    .map_err(Stop::Normalization)?;
+    answer.judgment()
 }
 
 /// Derive private type templates. Only a successful lookup at the
@@ -665,19 +682,6 @@ fn quotient_types(
         };
     }
     Ok(Some(types))
-}
-
-fn finish_rollback<T>(
-    result: Result<T, super::normalization::HeadError>,
-    cleanup: Result<(), ResourceError>,
-) -> Result<T, super::normalization::HeadError> {
-    if let Some(error) = super::normalization::select_failure([
-        result.as_ref().err().copied(),
-        cleanup.err().map(Into::into),
-    ]) {
-        return Err(error);
-    }
-    result
 }
 
 /// A formed field is scoped to the active staged constructor telescope that
@@ -743,15 +747,15 @@ pub(crate) fn formation(
         drop(k);
         let charge = budget.charge_work(steps);
         let release = budget.release(reserved);
-        match finish_attempt(result.map(drop), charge, release)? {
+        match finish_attempt(result.map(drop), charge, release, wants && types.is_none())? {
             Attempt::Checked => {
                 *path = completed;
                 return result.map_err(|_| ResourceError::Invariant.into());
             }
             Attempt::Rejected(reason) => return Err(Stop::Judgment(reason)),
-            Attempt::Miss if wants && types.is_none() => {
-                // The session owns the scratch suffix. Unlike ordinary
-                // declaration checking, the returned sort may still need it.
+            Attempt::NeedsQuotient => {
+                // The session owns the scratch suffix, including any
+                // generated levels used by the returned sort.
                 types = Some(
                     quotient_types(environment, exprs, levels, names, budget)?
                         .ok_or(Stop::Unsupported)?,
@@ -778,10 +782,10 @@ pub(super) fn frozen_declaration(
 ) -> Result<Attempt, super::normalization::HeadError> {
     let request = scoped.request();
     if !eligible(request, scope) || !matches!(request.kind, Kind::Theorem | Kind::Definition) {
-        return Ok(Attempt::Miss);
+        return Err(ResourceError::Invariant.into());
     }
     environment.check_scope(scope.before, None, scope.expression_end, scope.level_end)?;
-    let (ok, _) = attempt(
+    attempt(
         environment,
         scope,
         names,
@@ -796,8 +800,7 @@ pub(super) fn frozen_declaration(
             formation_proven,
             source,
         }),
-    )?;
-    Ok(ok)
+    )
 }
 
 #[derive(Clone, Copy, Default)]
@@ -819,7 +822,7 @@ fn attempt(
     lane: &mut Lane,
     scoped: ScopedRequest<'_, '_>,
     frozen: Option<Frozen<'_>>,
-) -> Result<(Attempt, bool), super::normalization::HeadError> {
+) -> Result<Attempt, super::normalization::HeadError> {
     let mut k = Kernel::new_in(environment, names, exprs, levels, budget, scope, lane);
     #[cfg(feature = "introspection")]
     let begin = markers::start();
@@ -894,19 +897,19 @@ fn attempt(
     } else {
         Ok(())
     };
-    let answer = finish_attempt(result, charge, select_cleanup([release, cleanup]))?;
+    let answer = finish_attempt(
+        result,
+        charge,
+        select_cleanup([release, cleanup]),
+        wants_quot,
+    )?;
     // A fresh serial graph with the same authority would repeat this miss.
     // Repair can supply quotient types, discard a retained graph or retry
     // a split proof without partitioning.
-    if frozen.is_some()
-        && answer == Attempt::Miss
-        && !wants_quot
-        && !restored_graph
-        && source.is_none()
-    {
+    if frozen.is_some() && answer == Attempt::Miss && !restored_graph && source.is_none() {
         return Err(super::normalization::HeadError::Unsupported);
     }
-    Ok((answer, wants_quot))
+    Ok(answer)
 }
 
 /// All three operations have completed before selecting a failure. A cleanup
@@ -915,6 +918,7 @@ fn finish_attempt(
     result: R<()>,
     charge: Result<(), ResourceError>,
     release: Result<(), ResourceError>,
+    needs_quotient: bool,
 ) -> Result<Attempt, super::normalization::HeadError> {
     let operation = match result {
         Err(KErr::Resource(error)) => Some(error.into()),
@@ -933,6 +937,7 @@ fn finish_attempt(
     Ok(match result {
         Ok(()) => Attempt::Checked,
         Err(KErr::Rejected(reason)) => Attempt::Rejected(reason),
+        Err(_) if needs_quotient => Attempt::NeedsQuotient,
         Err(_) => Attempt::Miss,
     })
 }

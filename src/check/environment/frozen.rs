@@ -95,7 +95,8 @@ use std::sync::atomic::{AtomicU8, Ordering};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Attempt {
     Verified,
-    Strategy,
+    Fresh,
+    Quotient,
     Storage,
     Work,
 }
@@ -109,9 +110,10 @@ impl Completion {
     fn record(&self, attempt: Attempt) -> Option<()> {
         let state = match attempt {
             Attempt::Verified => Self::VERIFIED,
-            Attempt::Strategy => 2,
+            Attempt::Fresh => 2,
             Attempt::Storage => 3,
             Attempt::Work => 4,
+            Attempt::Quotient => 5,
         };
         self.0
             .compare_exchange(0, state, Ordering::Release, Ordering::Relaxed)
@@ -123,9 +125,10 @@ impl Completion {
     }
     fn retry(&self) -> Option<Attempt> {
         match self.0.load(Ordering::Acquire) {
-            2 => Some(Attempt::Strategy),
+            2 => Some(Attempt::Fresh),
             3 => Some(Attempt::Storage),
             4 => Some(Attempt::Work),
+            5 => Some(Attempt::Quotient),
             _ => None,
         }
     }
@@ -170,6 +173,17 @@ fn declaration_kind(request: &Request<'_>) -> Option<DeclarationKind> {
     }
 }
 impl Job {
+    fn scope<'a>(&self, req: &Request<'a>) -> Scope<'a> {
+        Scope {
+            formation: None,
+            parameters: req.parameters,
+            before: self.before as usize,
+            mode: Mode::Safe,
+            expression_end: self.expr_end as usize,
+            level_end: self.level_end as usize,
+        }
+    }
+
     fn problem(
         &self,
         index: usize,
@@ -190,7 +204,13 @@ impl Job {
         let StoredKind::Ordinary(kind @ (Kind::Theorem | Kind::Definition)) = e.kind else {
             return None;
         };
-        if e.name != self.name || e.type_slot != self.ty.slot() || e.value != Some(self.body) {
+        let all = view(&source.names, e.all).ok()?;
+        if e.name != self.name
+            || e.type_slot != self.ty.slot()
+            || e.value != Some(self.body)
+            || e.safety != Safety::Safe
+            || all != [self.name]
+        {
             return None;
         }
         Some(Request {
@@ -199,7 +219,7 @@ impl Job {
             parameters: view(&source.names, e.parameters).ok()?,
             ty: self.ty,
             value: e.value,
-            all: view(&source.names, e.all).ok()?,
+            all,
             safety: e.safety,
             hint: match e.payload {
                 Payload::Constructor { .. }
@@ -411,7 +431,6 @@ impl Pending {
                 problem = failure;
                 break;
             }
-            job.result.retry()?;
             let mut env = Environment::default();
             env.borrow_prefix(
                 source,
@@ -447,6 +466,7 @@ impl Pending {
         b: &mut Budget,
     ) -> Option<Option<Problem>> {
         let job = self.jobs.get(index)?;
+        let reason = job.result.retry()?;
         let mut scratch = b.worker_budget(1)?;
         let budget = &mut scratch;
         let result = match decoder.repair(
@@ -459,15 +479,28 @@ impl Pending {
             Ok(mut private) => {
                 let anchor = 0;
                 private.set_stack_base(&anchor);
-                let outcome = super::validation::State::verify_original_declaration(
-                    env,
-                    req,
-                    job.ordinal,
-                    &mut private,
-                    budget,
-                );
+                #[cfg(feature = "introspection")]
+                let _span = kernel::repair_span(job.ordinal, req.name, private.syntax().0);
+                // Job::request recovered the scoped roots, parameters and
+                // authority. Never repeat admission or publish a second time.
+                let scope = job.scope(req);
+                let result = private.declaration_session(budget, |work| {
+                    let scoped = ScopedRequest(req);
+                    if reason == Attempt::Quotient {
+                        kernel::check_with_quotient(env, scoped, &scope, work)
+                    } else {
+                        kernel::check(env, scoped, &scope, work, None)
+                    }
+                });
+                let result = match result {
+                    Ok(None) => Ok(None),
+                    Ok(Some(reason)) => {
+                        super::validation::Admission::negative(reason, &private).map(Some)
+                    }
+                    Err(e) => Err(e.failure_report()),
+                };
                 private.retire_repair(budget).ok()?;
-                outcome
+                result
             }
             Err(e) => Err(e.failure_report()),
         };
@@ -523,14 +556,7 @@ impl Pending {
             .ok()?;
             last_authority = Some(job.authority);
             let request = job.request(source)?;
-            let scope = Scope {
-                formation: None,
-                parameters: request.parameters,
-                before: env.len(),
-                mode: Mode::Safe,
-                expression_end: job.expr_end as usize,
-                level_end: job.level_end as usize,
-            };
+            let scope = job.scope(&request);
             // A storage refusal retires this lane's retained state. Retry
             // once in resolution, when the other lanes have returned their
             // allowances and this job can use the remaining file budget.
@@ -554,14 +580,19 @@ impl Pending {
                 },
             ) {
                 Ok(kernel::Attempt::Checked) => Attempt::Verified,
-                Ok(kernel::Attempt::Rejected(_)) => {
+                Ok(kernel::Attempt::Rejected(reason)) => {
                     // Leave the obligation unverified. Resolution still
                     // checks every earlier job before selecting this one.
                     retention.retire(b).ok()?;
-                    *failure = Some(job.problem(index, declaration_kind(&request)?, None));
+                    *failure = Some(job.problem(
+                        index,
+                        declaration_kind(&request)?,
+                        super::validation::Admission::negative(reason, decoder).err(),
+                    ));
                     break;
                 }
-                Ok(kernel::Attempt::Miss) => Attempt::Strategy,
+                Ok(kernel::Attempt::NeedsQuotient) => Attempt::Quotient,
+                Ok(kernel::Attempt::Miss) => Attempt::Fresh,
                 Err(super::normalization::HeadError::Unsupported) => {
                     retention.retire(b).ok()?;
                     *failure = Some(job.problem(
@@ -581,7 +612,7 @@ impl Pending {
                 retention.retire(b).ok()?;
             }
             job.result.record(attempt)?;
-            if attempt == Attempt::Strategy {
+            if matches!(attempt, Attempt::Fresh | Attempt::Quotient) {
                 let problem = self.repair(index, &request, &env, decoder, b)?;
                 if let Some(p) = problem
                     && !p.resource_miss()
@@ -594,8 +625,7 @@ impl Pending {
     }
 }
 impl<'source> Environment<'source> {
-    // The scope joins all workers before the decoder can rewind any
-    // table. A canonical slot may have been filled by a later job, so
+    // A canonical slot may have been filled by a later job, so
     // readers must also check the encoded declaration against before.
     fn borrow_prefix(
         &mut self,
@@ -751,7 +781,19 @@ r#"{"def":{"all":[1],"hints":"abbrev","levelParams":[],"name":1,"safety":"safe",
                         .unwrap();
                     let frozen = decoder.freeze(b).unwrap();
                     let mut lane = Budget::new();
-                    jobs.jobs[0].result.record(Attempt::Strategy).unwrap();
+                    // With a schema request the next step must construct
+                    // the schema. This environment has no quotient package.
+                    // Replaying the plain attempt would reject instead.
+                    let slot = &mut jobs.jobs[0].result;
+                    slot.record(Attempt::Quotient).unwrap();
+                    let absent = jobs
+                        .repair(0, &req, &env, &frozen, &mut lane)
+                        .unwrap()
+                        .unwrap();
+                    assert_eq!(absent.error, Some(super::super::validation::unsupported()));
+                    assert_eq!(lane.snapshot().live_capacity_bytes, 0);
+                    jobs.jobs[0].result = Completion::default();
+                    jobs.jobs[0].result.record(Attempt::Fresh).unwrap();
                     let problem = jobs
                         .repair(0, &req, &env, &frozen, &mut lane)
                         .unwrap()

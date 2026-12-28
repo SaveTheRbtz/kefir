@@ -68,23 +68,7 @@ fn check_phase(
         .declaration_session(budget, |work| {
             let result = (|| {
                 let scoped = ScopedRequest::check(work, request, None)?;
-                match kernel::check(
-                    environment,
-                    scoped,
-                    &scope,
-                    work.names,
-                    work.expressions,
-                    work.levels,
-                    work.budget,
-                    None,
-                    work.session.lane,
-                )
-                .map_err(Stop::Normalization)?
-                {
-                    Attempt::Checked => Ok(()),
-                    Attempt::Rejected(reason) => Err(Stop::Judgment(reason)),
-                    Attempt::Miss => Err(Stop::Unsupported),
-                }
+                kernel::check(environment, scoped, &scope, work, None)
             })();
             #[cfg(feature = "introspection")]
             if let Err(error) = result {

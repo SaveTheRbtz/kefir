@@ -1,5 +1,5 @@
 //! Initial /15 ordinary validation. No whole-input verdict or public API.
-use super::{Environment, kernel::Attempt};
+use super::Environment;
 use crate::check::environment::normalization::{Mode, Scope};
 use crate::decode::primitive_decode::{
     Decoder,
@@ -226,27 +226,40 @@ impl Admission {
             Ok(Self::TypeMismatch)
         }
     }
-}
-/// Validation has read-only access to its historical declaration prefix.
-/// Only the admitting stream can prepare certificates and publish a result.
-struct Ordinary<'a> {
-    // Set from the original roots at admission, before any body is copied.
-    environment: &'a Environment<'a>,
-    retention: &'a mut super::kernel::Retention,
-    theorem_judgments: &'a mut theorem_judgments::RootJudgments,
-    scope_summary: &'a mut Option<OriginalScopeSummary>,
+    pub(super) fn negative(negative: Negative, decoder: &Decoder) -> Result<Self, FailureReport> {
+        match negative {
+            Negative::RenovationInductiveMismatch => Err(ResourceError::Invariant.failure_report()),
+            Negative::RenovationSortMismatch
+            | Negative::RenovationRigidTypeMismatch
+            | Negative::RenovationConcreteMismatch
+            | Negative::RenovationProjectionForbidden
+            | Negative::RenovationProjectionFamily
+            | Negative::RenovationProjectionField
+            | Negative::RenovationLiteralCarrier
+            | Negative::RenovationRigidNonSort => Ok(Admission::RenovationMismatch),
+            Negative::ExpectedProposition
+            | Negative::DuplicateUniverseParameter
+            | Negative::UnknownUniverseParameter
+            | Negative::OpenDeclaration
+            | Negative::MissingConstant
+            | Negative::UnsafeReference
+            | Negative::UniverseArity => Ok(Admission::TypeMismatch),
+            Negative::ExpectedSort | Negative::ExpectedPi | Negative::TypeMismatch => {
+                Admission::profile_dependent_mismatch(decoder)
+            }
+        }
+    }
 }
 
-impl Ordinary<'_> {
-    fn check(
-        self,
+impl State {
+    fn check_declaration(
+        &mut self,
         request: &Request<'_>,
         ordinal: u64,
         decoder: &mut Decoder,
         budget: &mut Budget,
-        // A repair has already passed admission and cannot publish another producer.
-        axiom_policy: Option<crate::AxiomPolicy>,
-        mut pending: Option<&mut super::frozen::Pending>,
+        axiom_policy: crate::AxiomPolicy,
+        pending: Option<&mut super::frozen::Pending>,
     ) -> Result<Option<Admission>, FailureReport> {
         let (_, levels, expressions) = decoder.syntax();
         let expression_end = expressions.len();
@@ -257,7 +270,7 @@ impl Ordinary<'_> {
         } else {
             Mode::Safe
         };
-        let scope = || Scope {
+        let scope = Scope {
             formation: None,
             parameters: request.parameters,
             before,
@@ -269,29 +282,14 @@ impl Ordinary<'_> {
         // single Decoder throughout; generated/staged requests never enter here.
         let mut producer_key = None;
         let root_work_before = budget.snapshot().work_charged;
-        let mut positive = |work: &mut Working<'_>, scoped| {
-            super::kernel::check(
-                self.environment,
-                scoped,
-                &scope(),
-                work.names,
-                work.expressions,
-                work.levels,
-                work.budget,
-                Some(&mut *self.retention),
-                work.session.lane,
-            )
-            .map_err(Stop::Normalization)
-        };
         let check = |work: &mut Working<'_>| {
             let result = (|| {
-                let kernel_scope = scope();
-                let eligible = super::kernel::eligible(request, &kernel_scope);
+                let eligible = super::kernel::eligible(request, &scope);
                 let theorem_judgments::Obligation::Check(scoped, key) =
                     self.theorem_judgments.obligation(
                         request,
-                        axiom_policy.filter(|_| eligible),
-                        self.environment,
+                        eligible.then_some(axiom_policy),
+                        &self.environment,
                         work,
                         self.scope_summary.as_mut().filter(|_| {
                             pending.is_some() || expression_end >= SERIAL_SCOPE_MIN_EXPRESSIONS
@@ -303,25 +301,24 @@ impl Ordinary<'_> {
                     return Ok(());
                 };
                 producer_key = key;
-                if eligible {
-                    if let Some(jobs) = pending.as_deref_mut()
-                        && matches!(request.kind, Kind::Theorem | Kind::Definition)
-                        && request.safety == Safety::Safe
-                        && request.all == [request.name]
-                        && request.value.is_some()
-                    {
-                        jobs.submit(self.environment, work, expression_end, ordinal, scoped)
-                            .map_err(Stop::Resource)?;
-                        producer_key = None;
-                        return Ok(());
-                    }
-                    match positive(work, scoped)? {
-                        Attempt::Checked => return Ok(()),
-                        Attempt::Rejected(reason) => return Err(Stop::Judgment(reason)),
-                        Attempt::Miss => {}
-                    }
+                if eligible
+                    && let Some(jobs) = pending
+                    && matches!(request.kind, Kind::Theorem | Kind::Definition)
+                    && request.safety == Safety::Safe
+                    && request.all == [request.name]
+                    && request.value.is_some()
+                {
+                    jobs.submit(&self.environment, work, expression_end, ordinal, scoped)?;
+                    producer_key = None;
+                    return Ok(());
                 }
-                Err(Stop::Unsupported)
+                super::kernel::check(
+                    &self.environment,
+                    scoped,
+                    &scope,
+                    work,
+                    Some(&mut self.retention),
+                )
             })();
             #[cfg(feature = "introspection")]
             if let Err(stop) = result {
@@ -335,36 +332,14 @@ impl Ordinary<'_> {
         // A captured negative is usable only after all session cleanup succeeds.
         // It never installs this declaration or enables further semantic checking.
         if let Some(negative) = formation_negative {
-            return match negative {
-                Negative::RenovationInductiveMismatch => {
-                    Err(ResourceError::Invariant.failure_report())
-                }
-                Negative::RenovationSortMismatch
-                | Negative::RenovationRigidTypeMismatch
-                | Negative::RenovationConcreteMismatch
-                | Negative::RenovationProjectionForbidden
-                | Negative::RenovationProjectionFamily
-                | Negative::RenovationProjectionField
-                | Negative::RenovationLiteralCarrier
-                | Negative::RenovationRigidNonSort => Ok(Some(Admission::RenovationMismatch)),
-                Negative::ExpectedProposition
-                | Negative::DuplicateUniverseParameter
-                | Negative::UnknownUniverseParameter
-                | Negative::OpenDeclaration
-                | Negative::MissingConstant
-                | Negative::UnsafeReference
-                | Negative::UniverseArity => Ok(Some(Admission::TypeMismatch)),
-                Negative::ExpectedSort | Negative::ExpectedPi | Negative::TypeMismatch => {
-                    Admission::profile_dependent_mismatch(decoder).map(Some)
-                }
-            };
+            return Admission::negative(negative, decoder).map(Some);
         }
         let root_work = budget
             .snapshot()
             .work_charged
             .saturating_sub(root_work_before);
         self.theorem_judgments
-            .prepare(producer_key, root_work, self.environment, budget)
+            .prepare(producer_key, root_work, &self.environment, budget)
             .map_err(ResourceError::failure_report)?;
         Ok(None)
     }
@@ -382,45 +357,6 @@ impl State {
             checked: 0,
             failure: None,
         })
-    }
-    // The stream already admitted this exact safe singleton provisionally,
-    // including policy, freshness and all certificate preparation. Verify the
-    // remaining judgment at its original frontier. Publishing it a second
-    // time would require a private copy of the entire preceding environment.
-    pub(super) fn verify_original_declaration(
-        env: &Environment,
-        req: &Request<'_>,
-        ordinal: u64,
-        decoder: &mut Decoder,
-        budget: &mut Budget,
-    ) -> Result<Option<Admission>, FailureReport> {
-        if !matches!(req.kind, Kind::Theorem | Kind::Definition)
-            || req.safety != Safety::Safe
-            || req.value.is_none()
-            || req.all != [req.name]
-        {
-            return Err(ResourceError::Invariant.failure_report());
-        }
-        let mut state = Self::new(budget).map_err(ResourceError::failure_report)?;
-        #[cfg(feature = "introspection")]
-        let _span = super::kernel::repair_span(ordinal, req.name, decoder.syntax().0);
-        budget.begin_declaration(ordinal, req.name, decoder.syntax().0);
-        let result = Ordinary {
-            // Admission already excluded raw imax rebuilds. Only the
-            // original-positive kernel can stage a retained graph. Copied
-            // syntax and the private quotient-schema retry never use it.
-            environment: env,
-            retention: &mut state.retention,
-            theorem_judgments: &mut state.theorem_judgments,
-            scope_summary: &mut state.scope_summary,
-        }
-        .check(req, ordinal, decoder, budget, None, None);
-        state.theorem_judgments.finish(matches!(result, Ok(None)));
-        budget.switch_bucket(crate::resource::Bucket::Input);
-        state
-            .retire(budget)
-            .map_err(ResourceError::failure_report)?;
-        result
     }
     pub(super) fn check_with_axiom_policy(
         &mut self,
@@ -539,20 +475,8 @@ impl State {
         if request.kind == Kind::Definition && request.safety == Safety::Unsafe {
             return self.check_unsafe_candidate(request, next, decoder, budget);
         }
-        let judgment = Ordinary {
-            environment: &self.environment,
-            retention: &mut self.retention,
-            theorem_judgments: &mut self.theorem_judgments,
-            scope_summary: &mut self.scope_summary,
-        };
-        let result = judgment.check(
-            request,
-            ordinal,
-            decoder,
-            budget,
-            Some(axiom_policy),
-            pending,
-        )?;
+        let result =
+            self.check_declaration(request, ordinal, decoder, budget, axiom_policy, pending)?;
         if let Some(negative) = result {
             return Ok(negative);
         }
