@@ -239,7 +239,7 @@ impl<T> Column<'_, T> {
     where
         T: 'static,
     {
-        if self.len == 0 {
+        if self.is_empty() {
             return Some(Column::default());
         }
         let o = self.owner.as_mut()?;

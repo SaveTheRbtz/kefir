@@ -5,23 +5,6 @@ use super::*;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{Builder, Scope};
 
-// The ordering hint is independent of the proof frontier. For ordinary names,
-// use the first two components. For very deep names, use a nearer ancestor
-// so even a shared path of maximum depth costs at most 32 lookups per job.
-fn family(mut name: NameId, names: &Names, b: &mut Budget) -> Option<NameId> {
-    let mut key = name;
-    for _ in 0..32 {
-        b.charge_work(1).ok()?;
-        let parent = names.prefix(name, b).ok()?;
-        let Some(parent) = parent.filter(|&p| p != NameId::ANONYMOUS) else {
-            break;
-        };
-        key = name;
-        name = parent;
-    }
-    Some(key)
-}
-
 struct View {
     assigned: Column<'static, u32>,
     jobs: Pending,
@@ -183,7 +166,17 @@ impl<'s, 'e> Pipeline<'s, 'e> {
         if end != self.published + 1 {
             return None;
         }
-        let family = family(jobs.jobs.last()?.name, decoder.syntax().0, b)?;
+        // One namespace lookup keeps siblings on the same evaluator.
+        // Unqualified declarations have no shared parent to prefer.
+        let name = jobs.jobs.last()?.name;
+        b.charge_work(1).ok()?;
+        let family = decoder
+            .syntax()
+            .0
+            .prefix(name, b)
+            .ok()?
+            .filter(|&p| p != NameId::ANONYMOUS)
+            .unwrap_or(name);
         let owner = family.0.wrapping_mul(0x9e37_79b9);
         let id = ((owner as u128 * self.lanes as u128) >> 32) as usize;
         if self.workers.is_empty() {
