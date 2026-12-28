@@ -258,9 +258,7 @@ fn room_slow<T: crate::resource::charged::Charged>(
     Ok(())
 }
 /// Fallible physical growth with no storage reservation of its own. The caller
-/// must supply the owner's charge or an explicit fixed bound. In particular,
-/// a bound on one spine does not bound nested buffers: all pooled u32 traversal
-/// buffers use `scratch_room` instead of this helper.
+/// must supply the owner's charge or an explicit fixed bound.
 pub(super) fn spare<T>(v: &mut Vec<T>, extra: usize) -> R<()> {
     if v.capacity() - v.len() >= extra {
         return Ok(());

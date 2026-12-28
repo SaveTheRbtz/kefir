@@ -111,9 +111,7 @@ impl crate::resource::Reclaim for Slot {
         scheduler::lane(self, |l| l.discarded += u64::from(queued.is_some()));
         drop(queued);
         w.displace()?;
-        lock!(self, reclaim)
-            .ok_or(ResourceError::Invariant)?
-            .worker = Some(w);
+        lock!(self, reclaim).ok_or(ResourceError::Invariant)?.worker = Some(w);
         Ok(true)
     }
 }
@@ -581,7 +579,7 @@ fn pressure_preserves_the_cold_prefix_and_its_scheduling_and_resource_history() 
             w.b.charge_work(saved).unwrap();
             w.next = 2;
             w.fork_end = 4;
-            w.checkpoint().unwrap();
+            w.checkpoint();
 
             w.b.reserve(128).unwrap();
             w.b.charge_work(kernel::CHARGE_BLOCK * 2).unwrap();

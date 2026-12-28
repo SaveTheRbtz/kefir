@@ -186,6 +186,19 @@ pub(crate) struct Budget {
     failure_snapshot: Option<crate::report::failure_snapshot::Snapshot>,
 }
 
+/// All storage in a flat vector of Copy values belongs to the vector itself.
+/// Return its charge only after the allocation has been dropped.
+pub(crate) fn release_vec<T: Copy + charged::Charged>(
+    values: Vec<T>,
+    budget: &mut Budget,
+) -> Result<(), ResourceError> {
+    let bytes = (values.capacity() as u64)
+        .checked_mul(charged::bytes::<T>() as u64)
+        .ok_or(ResourceError::Counter)?;
+    drop(values);
+    budget.release(bytes)
+}
+
 impl Budget {
     pub(crate) fn new() -> Self {
         #[cfg(feature = "introspection")]
@@ -585,41 +598,17 @@ impl Budget {
         values: &mut Vec<T>,
         required: usize,
     ) -> Result<(), ResourceError> {
-        if required <= values.capacity() {
-            return Ok(());
-        }
-        let old = values.capacity();
-        let capacity = old
-            .checked_mul(2)
-            .ok_or(ResourceError::Counter)?
-            .max(required)
-            .max(8);
-        // Byte counts are u64 on every target: a 32-bit usize must not turn a
-        // charge that native makes into a counter overflow.
-        let item = charged::bytes::<T>() as u64;
-        let new_bytes = (capacity as u64)
-            .checked_mul(item)
-            .ok_or(ResourceError::Counter)?;
-        let old_bytes = (old as u64)
-            .checked_mul(item)
-            .ok_or(ResourceError::Counter)?;
-        // Reallocation can copy the entire old requested layout. Charge once
-        // before entering the allocator; the loop is bounded by this byte span.
-        self.charge_work(old_bytes.checked_add(1).ok_or(ResourceError::Counter)?)?;
-        self.reserve(new_bytes)?;
-        if values.try_reserve_exact(capacity - values.len()).is_err() {
-            self.release(new_bytes)?;
-            return Err(ResourceError::Allocation);
-        }
-        // One physically successful semantic allocator request.
-        // A later invariant failure does not undo that observed allocation.
-        self.observe(Event::Allocations, 1);
-        // Rust may expose allocator excess capacity. Such an allocator requires a
-        // separate layout argument; do not continue with undercharged storage.
+        let mut capacity = values.capacity();
+        self.grow_logical::<T>(&mut capacity, required, |next| {
+            values
+                .try_reserve_exact(next - values.len())
+                .map_err(|_| ResourceError::Allocation)
+        })?;
+        // Do not expose allocator slack without a matching reservation.
         if values.capacity() != capacity {
             return Err(ResourceError::Invariant);
         }
-        self.release(old_bytes)
+        Ok(())
     }
 
     /// Charge growth of a logical vector of `T` whose charged capacity is
@@ -627,7 +616,7 @@ impl Budget {
     /// the same doubling, copy charge, reserve, release and allocation event.
     /// `allocate` provides the new capacity physically (or nothing, for storage
     /// that is already reserved); on its failure the new bytes are released and
-    /// the old capacity kept. Uses this where physical layout differs
+    /// the old capacity kept. Use this where physical layout differs
     /// from the streaming vector whose charges it follows.
     pub(crate) fn grow_logical<T: charged::Charged>(
         &mut self,
@@ -1036,6 +1025,28 @@ impl Budget {
             .max(peak.min(STORAGE));
         Some(())
     }
+}
+
+#[test]
+fn vector_growth_reserves_before_replacing_and_releases_after_use() {
+    let mut b = Budget::new();
+    let mut values = Vec::<u32>::new();
+    b.grow_vec(&mut values, 4).unwrap();
+    values.extend(0..4);
+    let old = b.snapshot().live_capacity_bytes;
+    assert_eq!(old, 8 * 4);
+    // One byte short of fitting both the old and new buffers.
+    let hold = b.remaining_storage() - (2 * old - 1);
+    b.reserve(hold).unwrap();
+    assert_eq!(b.grow_vec(&mut values, 9), Err(ResourceError::Storage));
+    assert_eq!(values.capacity(), 8);
+    assert_eq!(b.snapshot().live_capacity_bytes, hold + old);
+    b.release(hold).unwrap();
+    b.grow_vec(&mut values, 9).unwrap();
+    assert_eq!(values, [0, 1, 2, 3]);
+    assert_eq!(b.snapshot().live_capacity_bytes, 2 * old);
+    release_vec(values, &mut b).unwrap();
+    assert_eq!(b.snapshot().live_capacity_bytes, 0);
 }
 
 #[test]

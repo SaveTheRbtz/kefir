@@ -69,7 +69,9 @@ python3 -B scripts/bench/variation.py --run target/instructions.json --clocks
 
 ### Accounting
 
-The current resource profile is revision 25. Each owner charges work
+Revision 26 charges temporary vectors as they grow and releases them
+at the end of the operation. The retained graph header lives in its owner.
+Each owner charges work
 before an operation and posts it in blocks of 4,096 units or on a larger
 charge. Joins include the last partial block. The logical limit is
 independent of which thread runs the proof.
@@ -85,7 +87,9 @@ are active, the reader can reuse returned capacity up to the size of
 one input buffer per run. It reserves only the difference when it needs
 more. It returns the spare before a blocking read or reconstruction.
 Workers return every released byte immediately, including at nested forks.
-On contention the reader has priority. Whenever a verified declaration
+On contention the reader reclaims parked graphs first. If it still needs
+capacity, it requests a release at a worker checkpoint. Displaced lanes
+keep their assignments without scheduling more tasks. When a verified declaration
 leaves no graph to reuse, the owner saves its next job, outstanding fork
 range and resource counters. A displaced owner drops its graph and keeps
 that checkpoint. Once the other graphs retire, the checker processes
@@ -350,12 +354,12 @@ They cannot identify which proof or allocation caused it.
 
 ### Follow-up on table growth
 
-The [exact cache](../../src/check/environment/kernel/table.rs) now grows
-two columns in place on Linux and 64-bit Windows. Each additional bucket
-needs four directory bytes plus room for ¾ of a 20-byte entry. The two
-growth steps above therefore need 1,216 and 2,432 MiB of additional
-capacity, down from 2,530 and 5,090 MiB. Splitting the directory still
-visits every bucket.
+The [exact cache](../../src/check/environment/kernel/table.rs) grows its
+directory and dense entries independently in place on Linux and 64-bit
+Windows. At the two boundaries above, the directory alone needs another
+256 and 512 MiB respectively. Each new block of entries adds at most
+30 MiB. Rebuilding the directory visits every entry and preserves its ID.
+Growing both columns together previously needed 1,216 and 2,432 MiB.
 
 On Zen 3, two PGO + fat LTO checks of SharpMordell at `41cfceb` accepted all
 253,363 declarations with identical accounting and a 2.19 GiB managed

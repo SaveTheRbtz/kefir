@@ -10,21 +10,17 @@ struct Snapshot {
     source_level_end: usize,
     source_expression_end: usize,
     before: usize,
-    // Payload only. The persistent one-slot allocation belongs to Retention.
     reserved: u64,
 }
 
-/// At most one exclusive attempt can borrow this State-owned container.
-/// Construction invariant: slot capacity/length are at most one; a populated
-/// unpublished slot is pending and cannot be queried before State installs it.
-/// The header stays charged while empty; payload charges move with its graph.
+/// A captured graph becomes visible only after its declaration commits.
+/// The snapshot header lives inline with its owner. Only its payload moves
+/// between the current attempt and the retained graph's reservation.
 #[derive(Default)]
 pub(in crate::check::environment) struct Retention {
-    slot: Vec<Snapshot>,
+    slot: Option<Snapshot>,
     published: bool,
 }
-#[cfg(target_pointer_width = "64")]
-const _: () = assert!(size_of::<Retention>() == 32);
 
 /// Evaluate every cleanup first. An internal failure dominates a resource
 /// decline, matching the existing attempt/session cleanup selection.
@@ -70,44 +66,15 @@ impl Retention {
     /// Called only after session cleanup, publication and checked-count update.
     /// No allocation, charge or other fallible operation follows installation.
     pub(in crate::check::environment) fn publish(&mut self) {
-        self.published = !self.slot.is_empty();
-    }
-
-    fn allocate_header(&mut self, budget: &mut Budget) -> Result<(), ResourceError> {
-        if self.slot.capacity() == 1 {
-            return Ok(());
-        }
-        if self.slot.capacity() != 0 || !self.slot.is_empty() {
-            return Err(ResourceError::Invariant);
-        }
-        budget.charge_work(1)?;
-        let bytes = crate::resource::charged::bytes::<Snapshot>() as u64;
-        budget.reserve(bytes)?;
-        let mut slot = Vec::new();
-        if slot.try_reserve_exact(1).is_err() {
-            let release = budget.release(bytes);
-            return select_cleanup([Err(ResourceError::Allocation), release]);
-        }
-        if slot.capacity() != 1 {
-            drop(slot);
-            let release = budget.release(bytes);
-            return select_cleanup([Err(ResourceError::Invariant), release]);
-        }
-        budget.observe(crate::resource::Event::Allocations, 1);
-        self.slot = slot;
-        Ok(())
+        self.published = self.slot.is_some();
     }
 
     pub(super) fn restore(&mut self, k: &mut Kernel<'_, '_, '_>) -> R<bool> {
-        if k.reserved != 0
-            || self.slot.len() > 1
-            || self.slot.capacity() > 1
-            || self.published == self.slot.is_empty()
-        {
+        if k.reserved != 0 || self.published != self.slot.is_some() {
             return Err(ResourceError::Invariant.into());
         }
         self.published = false; // clear before any fallible work or ownership move
-        let Some(snapshot) = self.slot.pop() else {
+        let Some(snapshot) = self.slot.take() else {
             cache_event!(Graph, lookup(false));
             return Ok(false);
         };
@@ -150,17 +117,14 @@ impl Retention {
         if !k.natural_store.is_empty() || k.quot_types.is_some() || k.checked_context.is_some() {
             return Ok(());
         }
-        if !self.slot.is_empty() || self.published {
+        if self.slot.is_some() || self.published {
             return Err(ResourceError::Invariant.into());
         }
 
         let level_bytes = k.levels.graph_bytes();
         // Count each live allocation once. Future growth must be admitted
         // against the budget when it happens, even in a restored graph.
-        let footprint = k
-            .reserved
-            .saturating_add(level_bytes)
-            .saturating_add(crate::resource::charged::bytes::<Snapshot>() as u64);
+        let footprint = k.reserved.saturating_add(level_bytes);
         // Keep room for another working set of this size. A graph that
         // cannot grow alongside its replacement should be retired now.
         if footprint > crate::resource::profile::CACHE_BYTES_PER_SESSION
@@ -169,7 +133,6 @@ impl Retention {
             cache_event!(Graph, capacity_rejection());
             return Ok(());
         }
-        self.allocate_header(k.b)?;
         k.reserved = k
             .reserved
             .checked_add(level_bytes)
@@ -180,7 +143,7 @@ impl Retention {
         let graph = std::mem::take(&mut k.graph);
         let reserved = std::mem::replace(&mut k.reserved, 0);
         cache_event!(Graph, admit(1, 1, reserved));
-        self.slot.push(Snapshot {
+        self.slot = Some(Snapshot {
             raw_imax_rebuild: k.levels.has_raw_imax_rebuild(),
             graph,
             levels,
@@ -197,34 +160,11 @@ impl Retention {
         budget: &mut Budget,
     ) -> Result<(), ResourceError> {
         self.published = false;
-        let mut slot = std::mem::take(&mut self.slot);
-        let header = (slot.capacity() * crate::resource::charged::bytes::<Snapshot>()) as u64;
-        let invalid = slot.capacity() > 1 || slot.len() > 1;
-        let snapshot = slot.pop();
-        // The single-slot invariant is by construction; retain an internal
-        // failure if a future edit violates it rather than dropping extra facts.
-        let mut result = if invalid {
-            Err(ResourceError::Invariant)
-        } else {
-            Ok(())
-        };
-        for extra in slot.drain(..) {
-            let cleanup = retire_snapshot(extra, budget);
-            result = select_cleanup([result, cleanup]);
+        if let Some(snapshot) = self.slot.take() {
+            retire_snapshot(snapshot, budget)?;
         }
-        drop(slot);
-        if let Some(snapshot) = snapshot {
-            let cleanup = retire_snapshot(snapshot, budget);
-            result = select_cleanup([result, cleanup]);
-        }
-        let release = budget.release(header);
-        select_cleanup([result, release])
+        Ok(())
     }
-}
-
-// Charged sizes (64-bit layout) of this module's stored types.
-crate::resource::charged::charged! {
-    Snapshot => 432 + crate::resource::charged::bytes::<dag::Stored>(),
 }
 
 #[test]

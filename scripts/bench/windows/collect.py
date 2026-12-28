@@ -24,8 +24,9 @@ TRAINING = {
     "training_sha256": "9dda1b88af239bc1bdcb4292aa3141be54f577bfc3c34b8238f9ca08cf35a488",
     "invalid_sha256": "f18502a63c3414b3866f4095cd58bbdec1af22e76da4fca9deb473bc714f01c6",
 }
-PROFILES = {16: arena.STANDARD_PROFILES[25],
-            96: "sha256:b12b608ee324120c222efbd9405517b2e7fd804aaf01c9d474bd51b8c45b3b35"}
+ALLOCATOR = "mimalloc 3.3.2 (static)"
+PROFILES = {16: arena.STANDARD_PROFILES[26],
+            96: "sha256:8cdd34624ddbe92deb065054fb127de7a06be062f3edcedc3b8a5987259cdbd6"}
 NATIVE = {
     "ns": "26f0c44e978c3069112027a76ac5bf2a9a157829a504e5b0dc62804152481877",
     "grh": "5ea74b912147c5c93cc2b6d70cc727cf908df2f62ac6a20480a3fa02f6be244e",
@@ -226,7 +227,7 @@ def image(spec, root):
     expected = dict(source_manifest_id=key, mode="pgo", lto="fat", cpu="znver3",
                     target="x86_64-pc-windows-msvc", codegen_units=1, opt_level=3,
                     features=[],
-                    overflow_checks=True, allocator="Windows system")
+                    overflow_checks=True, allocator=ALLOCATOR)
     require(all(info[k] == v for k, v in expected.items()), info)
     verify_training(root, info)
     for file, field in ((exe, "sha256"),

@@ -10,7 +10,7 @@ import re
 import arena
 from variation import sample
 from windows import math_cases
-from windows.collect import GIB, GRH_TIMEOUT, PROFILES, TRAINING, inventory, read, require
+from windows.collect import ALLOCATOR, GIB, GRH_TIMEOUT, PROFILES, TRAINING, inventory, read, require
 
 HERE = Path(__file__).resolve().parent
 EVIDENCE = HERE / "evidence/zen3.json"
@@ -69,10 +69,19 @@ def collect(folder):
 def validate(data):
     builds = data["builds"]
     require(set(builds) == {"16", "96"}, "Expected two build receipts")
+    # Keep the archived system-heap release verifiable. New measurements
+    # must pass the stricter build check in windows.collect.image.
+    allocator = builds["16"]["allocator"]
+    profiles = {
+        "Windows system": {16: arena.STANDARD_PROFILES[25],
+                           96: "sha256:b12b608ee324120c222efbd9405517b2e7fd804aaf01c9d474bd51b8c45b3b35"},
+        ALLOCATOR: PROFILES,
+    }.get(allocator)
+    require(profiles is not None, "Unknown allocator")
     for image in builds.values():
         require(image["mode"] == "pgo" and image["lto"] == "fat" and image["cpu"] == "znver3"
                 and image["opt_level"] == 3 and image["codegen_units"] == 1 and image["overflow_checks"]
-                and image["allocator"] == "Windows system" and image["features"] == []
+                and image["allocator"] == allocator and image["features"] == []
                 and image["target"] == "x86_64-pc-windows-msvc",
                 "Expected an optimized, uninstrumented PGO build")
         require(all(image[key].lower() == h for key, h in TRAINING.items()), "Changed training inputs")
@@ -110,7 +119,7 @@ def validate(data):
             flags.append("--reject-malformed-literals")
         require(r["file_scheduling"] == "shared" and r["proof_threads"] is None and r["options"] == flags
                 and r["logical_cpus"] == 24 and r["jobs"] == min(count, r["logical_cpus"])
-                and r["resource_profile"] == PROFILES[budget] and re.fullmatch("[a-f0-9]{64}", r["report_sha256"]), name)
+                and r["resource_profile"] == profiles[budget] and re.fullmatch("[a-f0-9]{64}", r["report_sha256"]), name)
         require(isfinite(r["seconds"]) and r["seconds"] > 0 and 0 < r["median"] <= r["sampled_peak"] <= r["peak"]
                 and r["samples"] > 0 and r["bytes"] > 0 and r["cpu_s"] > 0, name)
         if r["instructions"] is not None:

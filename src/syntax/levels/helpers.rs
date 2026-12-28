@@ -2,7 +2,7 @@
 //! No entry is an algorithmic universe or conversion judgment. All referenced
 //! nodes/names are immutable, and all memo storage is released at operation end.
 use super::{LevelId, LevelKind, LevelNames, LevelPositive, Levels};
-use crate::resource::{Budget, ResourceError};
+use crate::resource::{Budget, ResourceError, release_vec};
 use std::hash::Hasher;
 #[cfg(target_pointer_width = "64")]
 use std::mem::size_of;
@@ -137,20 +137,6 @@ impl Memo {
         let old = std::mem::replace(&mut self.entries, replacement);
         release_vec(old, budget)
     }
-}
-
-/// Flat Copy payloads have no child-following destruction. A caller precharges
-/// its bounded number of allocation releases; cleanup still runs on failure.
-fn release_vec<T: Copy + crate::resource::charged::Charged>(
-    values: Vec<T>,
-    budget: &mut Budget,
-) -> Result<(), ResourceError> {
-    let bytes = values
-        .capacity()
-        .checked_mul(crate::resource::charged::bytes::<T>())
-        .ok_or(ResourceError::Counter)?;
-    drop(values);
-    budget.release(bytes as u64)
 }
 
 #[derive(Clone, Copy)]

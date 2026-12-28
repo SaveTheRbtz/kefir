@@ -99,9 +99,7 @@ impl Rejection {
 }
 // Includes the exact Nat.div/Nat.mod frontiers.
 #[cfg(target_pointer_width = "64")]
-const _: [(); 1280
-    + std::mem::size_of::<super::theorem_judgments::RootJudgments>()
-    + std::mem::size_of::<super::OriginalScopeSummary>()] = [(); std::mem::size_of::<Complete>()];
+const _: [(); 40 + std::mem::size_of::<State>()] = [(); std::mem::size_of::<Complete>()];
 impl Complete {
     pub(crate) fn rejection(&self) -> Option<Rejection> {
         self.rejection

@@ -22,8 +22,6 @@ use crate::syntax::local_context::LocalContext;
 use crate::syntax::names::Names;
 use std::collections::HashMap;
 use std::hash::BuildHasherDefault;
-#[cfg(target_pointer_width = "64")]
-use std::mem::size_of;
 
 mod constants;
 #[cfg(feature = "introspection")]
@@ -37,11 +35,9 @@ mod levels;
 mod natural;
 mod retention;
 mod table;
-pub(super) use retention::{Retention, select_cleanup};
-mod scratch;
 use crate::syntax::column::Column;
 use natural::*;
-use scratch::Scratch;
+pub(super) use retention::{Retention, select_cleanup};
 use table::*;
 
 type Map<K, V> = HashMap<K, V, BuildHasherDefault<GraphHasher>>;
@@ -349,7 +345,6 @@ struct GraphState {
     canon_of: Map<u32, LevelId>,
     level_index: Map<(u8, u32, u32), LevelId>,
     succ_of: Map<u32, LevelId>,
-    scratch: Vec<Scratch>,
     nat_ctors: Option<(u32, u32, u32)>,
 }
 
@@ -441,15 +436,8 @@ impl<'e, 'w, 'rows> Kernel<'e, 'w, 'rows> {
         ])
     }
 
-    /// Reserve the scratch pool and seed the identity universe instance.
+    /// Seed the identity universe instance.
     fn init(&mut self) -> R<()> {
-        // A fixed upper bound for the existing optional 64-entry pool itself.
-        // Buffer payloads have separate live reservations, including in-pool.
-        charge_bytes(
-            self.b,
-            &mut self.reserved,
-            64 * crate::resource::charged::bytes::<Scratch>(),
-        )?;
         room(self.b, &mut self.reserved, &mut self.graph.linsts, 1)?;
         self.graph.linsts.push(LInst {
             owner: InstanceOwner::Declared { ci: NONE, arity: 0 },

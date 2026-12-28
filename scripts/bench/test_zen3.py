@@ -74,6 +74,20 @@ class Publish(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Duplicate"):
             zen3.render(self.data)
 
+    def test_reject_mixed_heaps_and_unrelated_accounting_profiles(self):
+        for build in self.data["builds"].values():
+            build["allocator"] = zen3.ALLOCATOR
+        for row in self.data["runs"]:
+            if "resource_profile" in row:
+                row["resource_profile"] = zen3.PROFILES[row["budget"]]
+        zen3.validate(self.data)
+        self.data["builds"]["96"]["allocator"] = "Windows system"
+        with self.assertRaises(RuntimeError):
+            zen3.validate(self.data)
+        self.data["builds"]["16"]["allocator"] = "Windows system"
+        with self.assertRaises(RuntimeError):
+            zen3.validate(self.data)
+
     def test_reject_mixed_and_instrumented_profiles(self):
         for field, value in (("features", ["cache-stats"]), ("lto", "off"),
                              ("mode", "generate"), ("opt_level", 1), ("training_sha256", "a"*64),

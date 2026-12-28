@@ -15,6 +15,7 @@
 //! See heap for structural identity, typing for the two inference modes,
 //! reduce for head reduction and compare for exact conversion receipts.
 use super::*;
+use crate::resource::release_vec;
 
 mod apart;
 mod compare;
@@ -172,7 +173,6 @@ pub(super) struct Stored {
 crate::resource::charged::charged! {
     Vec<u64> => 24,
     Vec<Id> => 24,
-    Stored => 472,
 }
 
 // A direct context entry is the entire input triple and a graph handle.
@@ -1059,14 +1059,12 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
         self.k.leave();
         r
     }
-    // Do not repeatedly flatten a growing prefix on wide input. Borrow
-    // the scratch allocator already charged to this kernel attempt.
+    // Collect a wide application spine once, in reverse order.
     #[cold]
     fn wide(&mut self, mut head: ExprId, suffix: &[u32], env: u32, li: u32) -> R<Id> {
-        let mut args = self.k.graph.scratch.pop().unwrap_or_default();
-        args.clear();
+        let mut args = Vec::new();
         let r = (|| {
-            self.k.scratch_room(&mut args, suffix.len())?;
+            self.k.b.grow_vec(&mut args, suffix.len())?;
             args.extend(suffix.iter().rev().copied());
             loop {
                 let node = self.k.exprs.get(head, self.k.b)?;
@@ -1074,7 +1072,8 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
                     break;
                 };
                 self.k.step()?;
-                self.k.scratch_room(&mut args, 1)?;
+                let needed = args.len() + 1;
+                self.k.b.grow_vec(&mut args, needed)?;
                 args.push(a.slot());
                 head = f;
             }
@@ -1085,7 +1084,8 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
             }
             self.apps(f, &args)
         })();
-        self.k.scratch_finish(r, [args])
+        release_vec(args, self.k.b)?;
+        r
     }
 
     // Only a typed template may reduce on entry. Original

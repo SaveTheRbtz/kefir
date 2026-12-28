@@ -891,10 +891,9 @@ impl Dag<'_, '_, '_, '_> {
         prop: bool,
     ) -> R<Option<Id>> {
         self.k.steps_by(u64::from(count))?;
-        let mut fields = self.k.graph.scratch.pop().unwrap_or_default();
-        fields.clear();
+        let mut fields = Vec::new();
         let result = (|| {
-            self.k.scratch_room(&mut fields, count as usize)?;
+            self.k.b.grow_vec(&mut fields, count as usize)?;
             for i in 0..count {
                 let pi = match self.node(ty) {
                     Node::Pi(..) | Node::Fun(..) => ty,
@@ -924,7 +923,8 @@ impl Dag<'_, '_, '_, '_> {
             }
             self.apps(prefix, &fields).map(Some)
         })();
-        self.k.scratch_finish(result, [fields])
+        release_vec(fields, self.k.b)?;
+        result
     }
 }
 

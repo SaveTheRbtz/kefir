@@ -32,6 +32,7 @@ except ImportError:
 # and expression depth limits from 65,536 to 98,304. Revision 22 accounts for graph-only
 # checking. Revision 23 lends credit to active lanes. Revision 24 shares capacity.
 # Revision 25 enforces the byte limit only against live reservations.
+# Revision 26 charges temporary vectors as they grow and embeds retained state.
 STANDARD_PROFILES = {
     17: "sha256:071e4734f38fcfc62fa4b35684892a3b7f0289453ea88a149c481f8409a05ecc",
     18: "sha256:64521728e3dbb9cb9f6495653568bedeccb3248e0de8c04bcbe47a4549bdd9bf",
@@ -40,8 +41,9 @@ STANDARD_PROFILES = {
     23: "sha256:4d263abe74be43f45a589aaa95f4ff49a6c26fbe84a322d6dbe0ba5c6532bebd",
     24: "sha256:e049bf2fe82b69879694e8f85465986f929ad766d65a541fb123a09a2bdd967c",
     25: "sha256:e2ad0e60756a6e32bd6eba5821fc44869d7e7b2f2cc6e3331bc96bd88da09003",
+    26: "sha256:872ac8d7eba30b5f27c172e339af5305ff7df085245848d572cd7ea27940b1e3",
 }
-LOCAL_PROFILES_514 = tuple(STANDARD_PROFILES[n] for n in (21, 22, 23, 24, 25))
+LOCAL_PROFILES_514 = tuple(STANDARD_PROFILES[n] for n in (21, 22, 23, 24, 25, 26))
 
 # Published native Kefir hashes its execution policy into profile 21.
 # Pin that oracle separately from this branch's numeric profile.

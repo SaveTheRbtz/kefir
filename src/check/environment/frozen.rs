@@ -601,7 +601,7 @@ impl Pending {
                         worker.fork_end = worker.next + count as usize;
                     }
                     if !worker.retention.has_published_graph() && !worker.b.displaced() {
-                        worker.checkpoint()?;
+                        worker.checkpoint();
                     }
                     // Pick up declarations published during the long proof.
                     if worker.next < worker.fork_end && worker.b.tentative() {
@@ -763,16 +763,14 @@ impl Worker {
         self.b.merge(later.b, self.b.snapshot().live_capacity_bytes)
     }
 
-    fn checkpoint(&mut self) -> Option<()> {
-        // An empty retention slot can still own its allocation header.
-        self.retire_graph()?;
+    fn checkpoint(&mut self) {
+        debug_assert!(!self.retention.has_published_graph());
         self.cold = Checkpoint {
             next: self.next,
             fork_end: self.fork_end,
             charges: self.b.snapshot(),
         };
         debug_assert_eq!(self.cold.charges.live_capacity_bytes, 0);
-        Some(())
     }
 
     fn displace(&mut self) -> Result<(), ResourceError> {
