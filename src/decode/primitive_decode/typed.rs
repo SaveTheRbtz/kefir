@@ -6,7 +6,6 @@ use std::{fmt, marker::PhantomData};
 mod fast;
 mod integrity;
 mod literal_error;
-pub(super) mod parallel;
 use crate::decode::record_schema::Table;
 use serde::Deserialize;
 use serde_json::value::RawValue;
@@ -1406,6 +1405,7 @@ pub(super) struct DenseApp {
     id: u32,
 }
 
+#[derive(Default)]
 pub(super) struct DenseRun {
     pub(super) bytes: usize,
     pub(super) count: u64,
@@ -1478,24 +1478,6 @@ impl Decoder {
     }
 }
 impl Decoder {
-    pub(super) fn dense_app(&self, window: &[u8]) -> Option<(usize, DenseApp)> {
-        let (len, app) = fast::app_line(window)?;
-        (self.expression_ids.next_dense(app.id) && app.function < app.id && app.argument < app.id)
-            .then_some((len, app))
-    }
-
-    pub(super) fn dense_binder(&self, window: &[u8]) -> Option<(usize, DenseLine)> {
-        self.binder_candidate(fast::binder_line(window)?)
-    }
-
-    fn binder_candidate(&self, (len, binder): (usize, DenseBinder)) -> Option<(usize, DenseLine)> {
-        (self.expression_ids.next_dense(binder.id)
-            && self.name_ids.in_prefix(binder.name)
-            && binder.ty < binder.id
-            && binder.body < binder.id)
-            .then_some((len, DenseLine::Binder(binder)))
-    }
-
     pub(super) fn publish_dense_binder(
         &mut self,
         binder: DenseBinder,
@@ -1545,92 +1527,85 @@ impl Decoder {
         b.release(reserved).map_err(resource).and(result)
     }
 
-    /// For a dense run the growing prefix is itself the expression ID index.
-    /// Keep its frontier private until the run ends. The first line already
-    /// passed dense_app. Every later line uses the same
-    /// parser and checks its three IDs against the latest published prefix.
-    /// Never read across a chunk, declaration, or slow-path admission.
+    /// Decode into the reserved tail in source order. Each successful push
+    /// makes exactly one more ID available to the next row. The first record
+    /// needing growth or diagnostics stays at the head of the input.
     #[inline(never)]
     pub(super) fn publish_dense_run(
         &mut self,
         window: &[u8],
         line_room: usize,
-        first: (usize, DenseApp),
         scratch: &mut Scratch,
         b: &mut Budget,
     ) -> Result<DenseRun, Failure> {
-        if cfg!(feature = "introspection") {
-            return Ok(DenseRun {
-                bytes: 0,
-                count: 0,
-                refused: Some((first.0, DenseLine::App(first.1))),
-            });
+        let start = self.expressions.len() as u32;
+        if !self.expression_ids.next_dense(start) {
+            return Ok(DenseRun::default());
         }
-        let start = first.1.id;
-        debug_assert!(self.expression_ids.next_dense(start));
-        // No allocation or other reservation can occur inside this span.
-        // One LF is excluded from each line's scratch requirement.
-        let room = (line_room as u64).min(b.remaining_storage() / SCRATCH_FACTOR + 1) as usize;
-        let mut pending = Some(first);
-        let mut blocked = None;
+        // Each line's scratch charge excludes its LF. No allocation can
+        // intervene until the span closes.
+        let room = if cfg!(feature = "introspection") {
+            0
+        } else {
+            (line_room as u64).min(b.remaining_storage() / SCRATCH_FACTOR + 1) as usize
+        };
+        let name = |id| {
+            if !self.name_ids.in_prefix(id) {
+                return None;
+            }
+            Self::name_slot(self.name_gap, id).ok().map(NameId)
+        };
         let mut remaining = window;
         let mut longest = 1;
+        let mut refused = None;
         let next = self
             .expressions
             .append_resident_syntax(start, b, |span| {
-                while let Some((take, app)) = pending {
-                    if take > room || !span.append(app.id, app.function, app.argument) {
-                        break;
-                    }
-                    cache_event!(DenseAppRuns, lookup(app.id != start));
-                    longest = longest.max(take);
-                    remaining = &remaining[take..];
-                    // Stay in this reservation through consecutive binders
-                    // that fit existing capacity. Keep any refused binder at its
-                    // original line until the successful prefix is committed.
-                    loop {
-                        pending = fast::app_line(remaining);
-                        if pending.is_some() {
+                loop {
+                    let take = if let Some((len, app)) = fast::app_line(remaining) {
+                        if len > room || !span.append(app.id, app.function, app.argument) {
+                            refused = Some((len, DenseLine::App(app)));
                             break;
                         }
-                        let Some((take, binder)) = fast::binder_line(remaining) else {
-                            return;
-                        };
-                        if take > room || !self.name_ids.in_prefix(binder.name) {
-                            blocked = Some((take, binder));
-                            return;
-                        }
-                        let Ok(slot) = Self::name_slot(self.name_gap, binder.name) else {
-                            blocked = Some((take, binder));
-                            return;
-                        };
-                        let admitted = span.append_binder(
-                            binder.id,
-                            NameId(slot),
-                            [binder.ty, binder.body],
-                            binder.pi,
-                            binder.info,
-                            &self.names,
-                        );
+                        cache_event!(DenseAppRuns, lookup(app.id != start));
+                        len
+                    } else if let Some((len, row)) = fast::binder_line(remaining) {
+                        let Some(binder) = name(row.name) else { break };
+                        let admitted = len <= room
+                            && span.append_binder(
+                                row.id,
+                                binder,
+                                [row.ty, row.body],
+                                row.pi,
+                                row.info,
+                                &self.names,
+                            );
                         cache_event!(DenseBinderRuns, lookup(admitted));
                         if !admitted {
-                            blocked = Some((take, binder));
-                            return;
+                            refused = Some((len, DenseLine::Binder(row)));
+                            break;
                         }
-                        longest = longest.max(take);
-                        remaining = &remaining[take..];
-                    }
+                        len
+                    } else if let Some((len, id, index)) = fast::monomorphic_line(remaining) {
+                        let Some(constant) = name(index) else { break };
+                        if len > room || !span.append_monomorphic(id, constant, &self.names) {
+                            break;
+                        }
+                        len
+                    } else {
+                        break;
+                    };
+                    longest = longest.max(take);
+                    remaining = &remaining[take..];
                 }
             })
             .map_err(resource)?;
         let count = self.commit_dense_run(start, next, longest, scratch, b)?;
-        let refused = if let Some(binder) = blocked {
-            self.binder_candidate(binder)
-        } else {
-            pending
-                .filter(|(_, row)| row.id == next && row.function < next && row.argument < next)
-                .map(|(len, row)| (len, DenseLine::App(row)))
-        };
+        // Only a fresh ID with existing operands can bypass the full parser.
+        let refused = refused.filter(|(_, row)| match row {
+            DenseLine::App(a) => a.id == next && a.function < next && a.argument < next,
+            DenseLine::Binder(d) => d.id == next && d.ty < next && d.body < next,
+        });
         Ok(DenseRun {
             bytes: window.len() - remaining.len(),
             count,
@@ -1660,7 +1635,7 @@ impl Decoder {
         Ok(count)
     }
 
-    /// dense_app proved both references exist and that this ID is fresh.
+    /// publish_dense_run checked both references and the fresh ID.
     /// No intervening record can modify the index between recognition and commit.
     pub(super) fn publish_dense_app(
         &mut self,

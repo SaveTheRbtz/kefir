@@ -55,78 +55,51 @@ fn windows_process_cpus() -> Option<usize> {
 // The pool schedules runnable work, never semantic reservations. In particular
 // limiting execution threads must not repartition already assigned judgments.
 use rayon_core::{Scope, ThreadPool, ThreadPoolBuilder};
-use std::cell::{Cell, RefCell};
-use std::sync::{Arc, OnceLock};
+use std::cell::Cell;
+use std::sync::OnceLock;
 
-fn build(n: usize) -> Option<Arc<ThreadPool>> {
+fn build(n: usize) -> Option<ThreadPool> {
     ThreadPoolBuilder::new()
         .num_threads(n)
         .start_handler(|_| WORKER.set(true))
         .stack_size(crate::check::environment::kernel::CHECK_STACK)
         .build()
         .ok()
-        .map(Arc::new)
 }
 
-pub(super) fn pool() -> Option<&'static Arc<ThreadPool>> {
-    static POOL: OnceLock<Option<Arc<ThreadPool>>> = OnceLock::new();
+pub(super) fn pool() -> Option<&'static ThreadPool> {
+    static POOL: OnceLock<Option<ThreadPool>> = OnceLock::new();
     POOL.get_or_init(|| build(available())).as_ref()
 }
 
 thread_local! {
     static WORKER: Cell<bool> = const { Cell::new(false) };
-    static READER: RefCell<Option<Arc<ThreadPool>>> = const { RefCell::new(None) };
 }
 
-/// An external reader executes one branch itself. Pooled readers already
-/// occupy one of the team's threads.
-pub(crate) fn reader_width() -> usize {
-    READER.with_borrow(|team| {
-        team.as_ref().map_or(1, |pool| {
-            pool.current_num_threads() + usize::from(!WORKER.get())
-        })
-    })
-}
-
-// An evaluator running in our pool can offer the second premise to a
-// thief. A blocking reader runs the first half on its own stack. Never
-// enter a caller-owned Rayon pool with an unknown stack size.
+// Only pool workers have the checker's stack and can offer a premise
+// to a thief. Inline execution must never enter a caller-owned Rayon pool.
 pub(crate) fn join<A: Send, B: Send>(
     a: impl FnOnce() -> A + Send,
     b: impl FnOnce() -> B + Send,
 ) -> (A, B) {
     if WORKER.get() {
-        return rayon_core::join(a, b);
+        rayon_core::join(a, b)
+    } else {
+        (a(), b())
     }
-    let Some(p) = READER.with_borrow(Clone::clone) else {
-        return (a(), b());
-    };
-
-    let mut right = None;
-    let left = p.in_place_scope(|s| {
-        s.spawn(|_| right = Some(b()));
-        a()
-    });
-    (left, right.unwrap())
 }
 
-// No global lock is held while parsing, checking, doing I/O or waiting for
-// a sibling. Restore the calling reader across nested checks and unwinding.
 pub(crate) fn scope<R>(threads: usize, f: impl FnOnce(Option<&Scope<'_>>) -> R) -> R {
-    let team = if threads <= 1 {
-        None
-    } else if threads < available() {
-        build(threads - 1)
-    } else {
-        pool().cloned()
-    };
-    struct Restore(Option<Arc<ThreadPool>>);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            READER.replace(self.0.take());
-        }
+    if threads <= 1 {
+        return f(None);
     }
-    let _reset = Restore(READER.replace(team.clone()));
+    let limited;
+    let team = if threads < available() {
+        limited = build(threads - 1);
+        limited.as_ref()
+    } else {
+        pool()
+    };
     match team {
         Some(p) => p.in_place_scope(|s| f(Some(s))),
         None => f(None),

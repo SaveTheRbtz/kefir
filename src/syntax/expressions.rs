@@ -5,7 +5,7 @@ use crate::resource::{Budget, EXPRESSION_DEPTH, ResourceError};
 use crate::syntax::levels::{LevelId, LevelNames, Levels, NameId};
 
 pub(crate) mod binding;
-pub(crate) mod dense;
+mod dense;
 mod nodes;
 mod shape;
 

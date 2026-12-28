@@ -1,5 +1,5 @@
 //! One ordered input stream, not a semantic checker or verdict publisher.
-use super::typed::{DenseLine, parallel::Window};
+use super::typed::DenseLine;
 use super::{Decoder, Failure as RecordFailure, Item, Scratch};
 use crate::decode::export_header;
 use crate::decode::framing::{FrameError, Framer};
@@ -37,8 +37,6 @@ pub(crate) struct Stream<'r, 'd, R: Read, E> {
     framer: Framer<'r, R>,
     decoder: &'d mut Decoder,
     body_scratch: Scratch,
-    parser_width: usize,
-    parallel: Option<Window>,
     decoded_records: u64,
     ended: bool,
     failure: Option<Failure<E>>,
@@ -74,8 +72,6 @@ impl<'r, 'd, R: Read, E: Copy> Stream<'r, 'd, R, E> {
             framer: Framer::new(reader, b)?,
             decoder,
             body_scratch: Scratch::default(),
-            parser_width: 1,
-            parallel: None,
             decoded_records: 0,
             ended: false,
             failure: None,
@@ -129,58 +125,34 @@ impl<'r, 'd, R: Read, E: Copy> Stream<'r, 'd, R, E> {
     fn consume_dense_syntax(&mut self, b: &mut Budget) -> Result<(), Failure<E>> {
         loop {
             let window = self.framer.window();
-            if self.parser_width > 1 && self.parallel.is_none() && Window::eligible(window) {
-                self.parallel = Some(Window::new(self.parser_width));
-            }
-            let prepared = match &mut self.parallel {
-                None => Ok(None),
-                Some(cache) => cache.publish(
-                    self.decoder,
+            let run = self
+                .decoder
+                .publish_dense_run(
                     window,
-                    self.framer.admitted_bytes(),
                     self.framer.resident_line_bytes(),
                     &mut self.body_scratch,
                     b,
-                ),
-            };
-            let run = match prepared {
-                Ok(None) => self.decoder.dense_app(window).map(|first| {
-                    self.decoder.publish_dense_run(
-                        window,
-                        self.framer.resident_line_bytes(),
-                        first,
-                        &mut self.body_scratch,
-                        b,
-                    )
-                }),
-                other => other.transpose(),
-            };
-            let scalar = if let Some(run) = run {
-                let run = run.map_err(|failure| {
+                )
+                .map_err(|failure| {
                     self.decoder.failure = Some(failure);
                     Failure::Record {
                         failure,
                         repeated_metadata: false,
                     }
                 })?;
-                if run.count != 0 {
-                    self.framer
-                        .admit_run(run.bytes, b)
-                        .map_err(Failure::Framing)?;
-                    self.decoded_records =
-                        self.decoded_records
-                            .checked_add(run.count)
-                            .ok_or(Failure::Framing(FrameError::Resource(
-                                ResourceError::Counter,
-                            )))?;
-                    b.decoded_records(self.decoded_records);
-                }
-                debug_assert!(run.refused.is_some() || run.count != 0);
-                run.refused
-            } else {
-                self.decoder.dense_binder(window)
-            };
-            let published = if let Some((take, candidate)) = scalar {
+            if run.count != 0 {
+                self.framer
+                    .admit_run(run.bytes, b)
+                    .map_err(Failure::Framing)?;
+                self.decoded_records =
+                    self.decoded_records
+                        .checked_add(run.count)
+                        .ok_or(Failure::Framing(FrameError::Resource(
+                            ResourceError::Counter,
+                        )))?;
+                b.decoded_records(self.decoded_records);
+            }
+            let published = if let Some((take, candidate)) = run.refused {
                 let line = self.framer.admit_line(take, b).map_err(Failure::Framing)?;
                 match candidate {
                     DenseLine::App(app) => {
@@ -254,9 +226,6 @@ impl<'r, 'd, R: Read, E: Copy> Stream<'r, 'd, R, E> {
             if self.decoded_records == 0 {
                 let profile = super::typed::header(line, b).map_err(Failure::Header)?;
                 self.decoder.levels.set_profile(profile);
-                if !cfg!(feature = "introspection") {
-                    self.parser_width = crate::run::parallelism::reader_width();
-                }
                 self.decoded_records = 1;
                 b.decoded_records(1);
                 return Ok(Next::Header);
@@ -334,13 +303,11 @@ mod run_tests {
         assert_eq!(s.next(&mut b, |_, _, _| Ok(())), Ok(Next::Header));
         assert_eq!(s.next(&mut b, |_, _, _| Ok(())), Ok(Next::Item(())));
         let bytes = s.framer.window();
-        let first = s.decoder.dense_app(bytes).unwrap();
         let run = s
             .decoder
             .publish_dense_run(
                 bytes,
                 s.framer.resident_line_bytes(),
-                first,
                 &mut s.body_scratch,
                 &mut b,
             )
@@ -364,13 +331,11 @@ mod run_tests {
         // A syntactically valid line with a forward reference must be
         // left for the precise record parser, including its failure code.
         let bytes = s.framer.window();
-        let first = s.decoder.dense_app(bytes).unwrap();
         let run = s
             .decoder
             .publish_dense_run(
                 bytes,
                 s.framer.resident_line_bytes(),
-                first,
                 &mut s.body_scratch,
                 &mut b,
             )
@@ -401,13 +366,11 @@ mod run_tests {
         b.reserve(b.remaining_storage() - 65536).unwrap();
         let before = b.snapshot().live_capacity_bytes;
         let bytes = s.framer.window();
-        let first = s.decoder.dense_app(bytes).unwrap();
         let run = s
             .decoder
             .publish_dense_run(
                 bytes,
                 s.framer.resident_line_bytes(),
-                first,
                 &mut s.body_scratch,
                 &mut b,
             )
@@ -440,15 +403,6 @@ mod run_tests {
         limit: Limit,
         runs: bool,
     ) -> (Progress, Snapshot, usize, Option<Failure<()>>) {
-        decode_with_window(input, limit, runs, 1)
-    }
-
-    fn decode_with_window(
-        input: &str,
-        limit: Limit,
-        runs: bool,
-        width: usize,
-    ) -> (Progress, Snapshot, usize, Option<Failure<()>>) {
         let mut reader = input.as_bytes();
         let mut b = Budget::new();
         let mut d = Decoder::new(&mut b).unwrap();
@@ -462,9 +416,6 @@ mod run_tests {
                 assert_eq!(s.next(&mut b, |_, _, _| Ok(())), Ok(Next::Item(())));
             }
         }
-        // Exercise the same ordered merge even in builds where diagnostic
-        // observation keeps production on its single-record path.
-        s.parser_width = width;
         let used = b.snapshot();
         match limit {
             Limit::None => (),
@@ -498,16 +449,13 @@ mod run_tests {
     }
 
     #[test]
-    fn prepared_windows_match_scalar_across_chunks_and_error_boundaries() {
+    fn dense_runs_match_scalar_across_chunks_and_error_boundaries() {
         let data = generate(2200);
         for limit in [Limit::None, Limit::Work, Limit::Storage, Limit::Scratch] {
             let expected = decode(&data, limit, false);
-            for width in [2, 3, 7, 32] {
-                assert_eq!(decode_with_window(&data, limit, true, width), expected);
-            }
+            assert_eq!(decode(&data, limit, true), expected);
         }
-        // Other partitions may contain later well-formed records. They cannot
-        // hide an earlier malformed line or supply its forward reference.
+        // Later valid records cannot hide an earlier failure.
         let mut input = generate(1100);
         let mut tail = String::new();
         for id in 1102..=4200 {
@@ -531,7 +479,7 @@ mod run_tests {
             writeln!(input, "{line}").unwrap();
             input.push_str(&tail);
             assert_eq!(
-                decode_with_window(&input, Limit::None, true, 7),
+                decode(&input, Limit::None, true),
                 decode(&input, Limit::None, false),
                 "{line}"
             );
@@ -540,12 +488,17 @@ mod run_tests {
     }
 
     #[test]
-    fn consecutive_prepared_windows_merge_in_order() {
+    fn mixed_expression_runs_commit_in_order() {
         let mut data = PREFIX.to_owned();
         for id in 1..=4000 {
             match id % 5 {
                 0 => writeln!(data, r#"{{"const":{{"name":0,"us":[]}},"ie":{id}}}"#),
                 1 => writeln!(data, r#"{{"const":{{"name":0,"us":[0]}},"ie":{id}}}"#),
+                3 => writeln!(
+                    data,
+                    r#"{{"ie":{id},"lam":{{"binderInfo":"default","body":{},"name":0,"type":0}}}}"#,
+                    id - 1
+                ),
                 _ => writeln!(data, r#"{{"app":{{"arg":{},"fn":0}},"ie":{id}}}"#, id - 1),
             }
             .unwrap();
@@ -553,11 +506,7 @@ mod run_tests {
         let scalar = decode(&data, Limit::None, false);
         assert_eq!(scalar.2, 4001);
         assert_eq!(scalar.3, None);
-        crate::run::parallelism::scope(3, |_| {
-            for width in [3, 8, 23] {
-                assert_eq!(decode_with_window(&data, Limit::None, true, width), scalar);
-            }
-        });
+        assert_eq!(decode(&data, Limit::None, true), scalar);
     }
 
     #[test]
@@ -725,13 +674,11 @@ mod run_tests {
             assert_eq!(s.next(&mut b, |_, _, _| Ok(())), Ok(Next::Item(())));
         }
         let bytes = s.framer.window();
-        let first = s.decoder.dense_app(bytes).unwrap();
         let run = s
             .decoder
             .publish_dense_run(
                 bytes,
                 s.framer.resident_line_bytes(),
-                first,
                 &mut s.body_scratch,
                 &mut b,
             )

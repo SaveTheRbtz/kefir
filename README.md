@@ -136,9 +136,11 @@ declaration reports and targets without stable mappings check declarations
 in order. They use the same streaming decoder and source identifiers.
 
 The [value graph](scripts/bench/PERFORMANCE-SHARING.md#what-can-a-second-worker-verify)
-can divide an application into independent checks. Workers use the same
-pool for decoding and proof checking. Every required check must
-succeed, including those that finish after their consumers.
+can divide an application into independent checks. Each reader decodes
+records in order and shares an immutable snapshot with workers before
+reading more input. Workers can check proofs while the reader continues.
+Every required check must succeed, including those that finish after
+their consumers.
 
 For a build tuned to the machine it runs on, use
 `RUSTFLAGS="-C target-cpu=native" cargo build --release --locked`.

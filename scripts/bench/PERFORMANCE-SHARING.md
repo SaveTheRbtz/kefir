@@ -429,45 +429,48 @@ required every worker to acknowledge each interval before the reader
 could reuse its storage. Even an empty assignment needed an answer.
 The [next experiment](https://github.com/SaveTheRbtz/kefir/compare/9bc5551...35f325d) removed that rendezvous.
 
-The [checker](../../src/check/environment/frozen/pipeline.rs) now publishes
-one obligation at a time on Linux and 64-bit Windows. Files and pipes use the
-same path. The writer appends to stable storage. Each job keeps its original
-visibility limits, universe scope and authority. The mutable name interning
-index stays with the writer. A later declaration can fill an atomic name slot,
-but a reader still checks its original frontier before using the entry.
+On Linux and 64-bit Windows the [reader](../../src/check/environment/validation/stream.rs)
+assigns each proof as it arrives. Before it can block for more input, open
+a private declaration stage or stop, it publishes one immutable view to
+all lanes with new work. This also works on a pipe that stays open.
+Each job keeps its own visibility limits, universe scope and authority.
+The writer retains the name index. A proof sees exactly its original
+name and byte prefixes, even when later records share the same view.
+A later declaration can fill an atomic name slot, so a reader checks
+the declaration ordinal before using the entry.
 
-A lane owns a deterministic sequence of jobs, a private evaluator and a
-resource allowance. The immediate namespace selects a preferred lane.
+A [lane](../../src/check/environment/frozen/pipeline.rs) owns a deterministic
+sequence of jobs, a private evaluator and its resource ledger.
+The immediate namespace selects a preferred lane.
 Count one unit per new source expression and one per obligation. When the
 preferred lane would exceed the mean by more than the largest obligation
 seen, use the least loaded lane. Even if all names share one prefix, that
 lane's previous load is at most the old mean, and adding the next job
 preserves the bound. This estimates input volume. A short reduction can
 cost more than a long proof.
+
 A free pool thread can steal a runnable lane together with its cache and
-allowance. A busy lane retains only its current view and the newest pending
-view, which spans all unseen indices. Workers write results in the original
-slots. The reader advances the verified prefix lazily. Neither a late result
-nor a missing worker can justify acceptance.
+ledger. A busy lane retains only its current view and the newest pending
+view, which spans all unseen indices. Replacing a view releases the old
+one outside the inbox lock. Workers publish results in the original slots.
+The reader advances the verified prefix at publication and final resolution.
+An earlier failed proof takes precedence over a later input error.
 
-Workers can [retry a declaration](../../src/check/environment/frozen.rs)
-against its original prefix with a private writable suffix while other lanes
-continue. Small misses retry locally. One reserved share handles stalled
-and expensive strategy misses in order. A worker borrows this share only
-when it is free. There is no dedicated recovery thread. If an attempt still
-needs more resources, the final pass can use the returned allowances. It
-walks the jobs in order, so an earlier error takes precedence over a later
-decoder error. All attempts count toward the budget.
+Workers can [check a miss privately](../../src/check/environment/frozen.rs)
+against the original prefix while other lanes continue. The reader and
+workers draw from a [shared budget](README.md#accounting). If memory
+pressure displaces a graph, the checker rebuilds only the affected lane
+after the other graphs retire.
 
-Concurrent regular file checks in one process share the same pool for
-reading, [decoding records](../../src/decode/primitive_decode/typed/parallel.rs)
-and verifying proofs. The decoder divides resident input at complete lines
-and prepares applications, binders and monomorphic constants in disjoint
-ranges of one fixed scratch array. Workers can compute application metadata
-from the published prefix or a preceding local result. The reader resolves
-remaining references, checks resource limits and commits in order. It still
-decodes irregular records itself. A pipe can block on a separate reader
-stack. The Arena harness launches a process per export.
+Concurrent regular file checks in one process share a pool. Within each
+file the [decoder](../../src/decode/primitive_decode/typed.rs) appends
+applications, binders and monomorphic constants directly to reserved
+storage while workers check earlier proofs. The
+[previous decoder](https://github.com/SaveTheRbtz/kefir/blob/b795cdb/src/decode/primitive_decode/typed/parallel.rs)
+split a resident buffer among workers, wrote proposals to scratch and
+merged them in order. The direct path avoids these joins and computes
+metadata once the preceding operands are available. A pipe can block on
+a separate reader stack. The Arena harness launches a process per export.
 
 An [open-stream test](../../src/run.rs) holds the first proof until a proof
 beyond the first 127 finishes and observes verification progress twice before EOF. The
