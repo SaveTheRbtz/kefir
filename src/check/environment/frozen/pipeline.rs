@@ -201,11 +201,12 @@ impl Pipeline {
             env,
             source,
         });
-        let idle = {
+        let (idle, retired) = {
             let mut state = lane.slot.lock().ok()?;
-            state.latest = Some(view);
-            state.idle.take()
+            (state.idle.take(), state.latest.replace(view))
         };
+        // Releasing a snapshot can drop many column handles and free its box.
+        drop(retired);
         if let Some(worker) = idle {
             let slot = Arc::clone(&lane.slot);
             #[cfg(test)]
