@@ -441,7 +441,9 @@ the declaration ordinal before using the entry.
 
 A [lane](../../src/check/environment/frozen/pipeline.rs) owns a deterministic
 sequence of jobs, a private evaluator and its resource ledger.
-The immediate namespace selects a preferred lane.
+The immediate namespace selects a preferred lane. Consecutive jobs
+in that namespace try the last assigned lane first. This lets a run of
+siblings reuse one graph even after moving to a less loaded lane.
 Count one unit per new source expression and one per obligation. When the
 preferred lane would exceed the mean by more than the largest obligation
 seen, use the least loaded lane. Even if all names share one prefix, that
