@@ -23,7 +23,7 @@ def run(seconds, count=100, sha="build"):
 
 class VariationTests(unittest.TestCase):
     def test_fresh_measurement_sums_work_across_overlapping_checks(self):
-        args = SimpleNamespace(jobs=2, single_pass=False, proof_threads=None,
+        args = SimpleNamespace(jobs=2, proof_threads=None,
                                allocator_env=[], system_events="")
         rows = [dict(outcome="accept", resource_profile="p", accounting_changes={},
                      counts={"instructions": n}, coverage_percent={"instructions": 100})
@@ -207,7 +207,7 @@ class VariationTests(unittest.TestCase):
                 arena.interval_counts(StringIO(bad), events)
 
     def test_intervals_keep_the_measured_clock_and_omit_unreliable_child_time(self):
-        args = SimpleNamespace(jobs=1, single_pass=False, proof_threads=None,
+        args = SimpleNamespace(jobs=1, proof_threads=None,
                                allocator_env=[], system_events="", interval_ms=250)
         counts = {"instructions": 6_000_000_000, "task-clock": 1200}
         row = dict(outcome="accept", resource_profile="p", accounting_changes={}, counts=counts,
@@ -316,7 +316,7 @@ class VariationTests(unittest.TestCase):
             self.assertIsNone(arena.host_busy_seconds())
 
     def test_host_measurement_survives_missing_or_reset_counters(self):
-        args = SimpleNamespace(jobs=1, single_pass=False, proof_threads=None,
+        args = SimpleNamespace(jobs=1, proof_threads=None,
                                allocator_env=[], system_events="")
         row = dict(outcome="accept", counts={}, resource_profile="p", accounting_changes={})
         for host, expected in [((10, 13), 3), ((None, 13), None), ((10, None), None), ((10, 8), None)]:
@@ -343,7 +343,7 @@ class VariationTests(unittest.TestCase):
         self.assertNotIn("mean_other_busy_cpus", legacy)
 
     def test_unexpected_exit_preserves_the_checker_verdict_and_fails_the_trial(self):
-        args = SimpleNamespace(exports=Path("."), checker="kefir", single_pass=False,
+        args = SimpleNamespace(exports=Path("."), checker="kefir",
                                proof_threads=None, allow_accounting_changes=True)
         for events, stdout, detail in [
             (["instructions:u"], b'{"outcome":"reject","code":"checking.failed"}',
@@ -360,7 +360,7 @@ class VariationTests(unittest.TestCase):
                 self.assertIn("warning", str(error.exception))
 
     def test_accounting_comparison_still_checks_limits_and_verdicts(self):
-        args = SimpleNamespace(exports=Path("."), checker="kefir", single_pass=True,
+        args = SimpleNamespace(exports=Path("."), checker="kefir",
                                proof_threads=None, allow_accounting_changes=False)
         report = dict(build="b", specification="s", outcome="accept",
                       resource_profile=arena.STANDARD_PROFILES[17],

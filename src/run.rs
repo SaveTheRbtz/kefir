@@ -49,7 +49,6 @@ pub struct Run {
     requested: bool,
     axiom_policy: AxiomPolicy,
     malformed_literal: bool,
-    proof_threads: usize,
 }
 impl Run {
     fn identities() -> Identities {
@@ -73,7 +72,6 @@ impl Run {
             requested: declarations,
             axiom_policy,
             malformed_literal: false,
-            proof_threads: 1,
         }
     }
     /// Binary bridge for the optional exit policy. Only a successfully
@@ -175,50 +173,22 @@ impl Run {
         self.read(reader, output, parallelism::available())
     }
 
+    #[cfg(target_family = "wasm")]
     fn read(
         &mut self,
         reader: &mut (impl Read + Send),
         output: &mut (impl Write + Send),
         threads: usize,
     ) -> Outcome {
-        #[cfg(target_family = "wasm")]
-        {
-            let _ = threads;
-            self.check_here(reader, output)
-        }
-        #[cfg(not(target_family = "wasm"))]
-        self.on_check_thread(output, move |this, output| {
-            this.proof_threads = if this.requested { 1 } else { threads };
-            this.check_here(reader, output)
-        })
+        self.check_here(reader, output, threads)
     }
 
-    /// Check a file with the CPUs available to this process. Proofs run as soon
-    /// as their original declaration frontiers become available.
-    /// A regular file starts at byte zero. Other readers start at the current position.
-    pub fn check_file(
-        &mut self,
-        file: &mut std::fs::File,
-        output: &mut (impl Write + Send),
-    ) -> Outcome {
-        self.check_file_workers(file, output, None, false)
-    }
-
-    /// Use the same automatic worker selection and stream from the current file position.
-    pub fn check_file_single_pass(
-        &mut self,
-        file: &mut std::fs::File,
-        output: &mut (impl Write + Send),
-    ) -> Outcome {
-        self.check_file_workers(file, output, None, true)
-    }
-
-    /// Run `check` on one scoped thread with the checking stack.
     #[cfg(not(target_family = "wasm"))]
-    fn on_check_thread<W: Write + Send>(
+    fn read(
         &mut self,
-        output: &mut W,
-        check: impl FnOnce(&mut Self, &mut W) -> Outcome + Send,
+        reader: &mut (impl Read + Send),
+        output: &mut (impl Write + Send),
+        threads: usize,
     ) -> Outcome {
         let checked = std::thread::scope(|scope| {
             let this = &mut *self;
@@ -228,7 +198,7 @@ impl Run {
                 .spawn_scoped(scope, move || {
                     #[cfg(feature = "cache-stats")]
                     let _flush = crate::cache_stats::Worker;
-                    check(this, output)
+                    this.check_here(reader, output, threads)
                 });
             thread
                 .ok()
@@ -247,6 +217,18 @@ impl Run {
             ),
         }
     }
+
+    /// Check a file with the CPUs available to this process. Proofs run as soon
+    /// as their original declaration frontiers become available.
+    /// A regular file starts at byte zero. Other readers start at the current position.
+    pub fn check_file(
+        &mut self,
+        file: &mut std::fs::File,
+        output: &mut (impl Write + Send),
+    ) -> Outcome {
+        self.check_file_workers(file, output, None)
+    }
+
     /// Largest supported worker limit. The process CPU set caps actual execution.
     pub const MAX_PROOF_THREADS: usize = usize::MAX / 2;
 
@@ -261,7 +243,7 @@ impl Run {
         if threads == 0 || threads > Self::MAX_PROOF_THREADS {
             return self.input_error(InputError::Arguments, output);
         }
-        self.check_file_workers(file, output, Some(threads), true)
+        self.check_file_workers(file, output, Some(threads))
     }
 
     fn check_file_workers(
@@ -269,7 +251,6 @@ impl Run {
         file: &mut std::fs::File,
         output: &mut (impl Write + Send),
         requested: Option<usize>,
-        single_pass: bool,
     ) -> Outcome {
         use std::io::Seek;
         #[cfg(target_family = "wasm")]
@@ -279,7 +260,7 @@ impl Run {
         let available = parallelism::available();
         let threads = requested.unwrap_or(available).min(available);
         let regular = file.metadata().is_ok_and(|m| m.is_file());
-        if regular && !single_pass && file.rewind().is_err() {
+        if regular && requested.is_none() && file.rewind().is_err() {
             return self.input_error(InputError::Io, output);
         }
         // Regular readers and their children run in the same bounded pool,
@@ -291,17 +272,21 @@ impl Run {
             && threads > 1
             && let Some(pool) = parallelism::pool()
         {
-            self.proof_threads = threads;
             return pool.install(|| {
                 #[cfg(feature = "cache-stats")]
                 let _flush = crate::cache_stats::Worker;
-                self.check_here(file, output)
+                self.check_here(file, output, threads)
             });
         }
         self.read(file, output, threads)
     }
 
-    fn check_here(&mut self, reader: &mut impl Read, output: &mut impl Write) -> Outcome {
+    fn check_here(
+        &mut self,
+        reader: &mut impl Read,
+        output: &mut impl Write,
+        threads: usize,
+    ) -> Outcome {
         let stack_anchor = 0u8;
         if self.phase != Phase::Ready {
             return Outcome::InternalError;
@@ -324,7 +309,7 @@ impl Run {
             target_os = "linux",
             all(windows, target_pointer_width = "64")
         )) && !self.requested)
-            .then_some(self.proof_threads);
+            .then_some(threads);
         let result = stream::check_with_axiom_policy(
             reader,
             &mut decoder,
@@ -464,8 +449,7 @@ fn proofs_advance_on_an_open_stream_and_late_failure_blocks_publication() {
             let mut input=Input{rows:&rows,eof:&eof,progress:vec![]};
             let mut output=Output(&eof,Vec::new(),false);
             let mut run=Run::new(false);
-            run.proof_threads=4;
-            let result=run.check_here(&mut input,&mut output);
+            let result=run.check_here(&mut input,&mut output,4);
             assert!(LATER_DONE.take().is_none());
             assert!(input.progress.len()>=2,"{:?}",input.progress);
             let report:serde_json::Value=serde_json::from_slice(&output.1).unwrap();

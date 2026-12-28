@@ -9,12 +9,6 @@ case ${1-} in
         shift
         ;;
 esac
-workers=${KEFIR_PGO_PROOF_THREADS:-auto}
-case $workers in
-    auto) ;;
-    ''|0*|*[!0-9]*) echo "KEFIR_PGO_PROOF_THREADS must be auto or a positive integer." >&2; exit 2 ;;
-    *) ;;
-esac
 synthetic=false
 if [ "${1-}" = "--synthetic" ]; then
     synthetic=true
@@ -50,10 +44,7 @@ trap 'exit 1' HUP INT TERM
 # Encoded flags preserve spaces in the profile path. An explicit host target
 # applies instrumentation to the checker and its dependencies only.
 separator=$(printf '\037')
-cpu_flags="-Ctarget-cpu=${KEFIR_PGO_TARGET_CPU:-native}"
-if [ -n "${KEFIR_PGO_TUNE_CPU:-}" ]; then
-    cpu_flags="${cpu_flags}${separator}-Ztune-cpu=$KEFIR_PGO_TUNE_CPU"
-fi
+cpu_flags="-Ctarget-cpu=native"
 build() {
     CARGO_ENCODED_RUSTFLAGS="${cpu_flags}${separator}$1" \
         cargo build --release --locked --target "$host" --target-dir "$work" \
@@ -62,37 +53,22 @@ build() {
 
 if [ "$synthetic" = true ]; then
     export CARGO_PROFILE_RELEASE_LTO="${CARGO_PROFILE_RELEASE_LTO-fat}"
-    rounds=900
-    if [ "$workers" != 1 ]; then
-        # Generate enough declarations and bytes to exercise the worker path.
-        rounds=2048
-    fi
-    python3 "$(dirname "$0")/workload.py" "$work/training.ndjson" "$work/invalid.ndjson" "$rounds"
+    python3 "$(dirname "$0")/workload.py" "$work/training.ndjson" "$work/invalid.ndjson" 2048
     set -- "$work/training.ndjson" "$work/invalid.ndjson"
 fi
 
-instrument=-Cprofile-generate
-if [ "$workers" != 1 ]; then
-    instrument="$instrument${separator}-Cllvm-args=--instrprof-atomic-counter-update-all"
-fi
-build "$instrument"
+# Train the inline and pooled paths with the same inputs.
+build "-Cprofile-generate${separator}-Cllvm-args=--instrprof-atomic-counter-update-all"
 checker=$work/$host/release/kefir
 for input do
     status=0
     IN="$input" LLVM_PROFILE_FILE="$work/%m.profraw" "$checker" "$policy" --proof-threads=1 >/dev/null || status=$?
-    if [ "$workers" != 1 ]; then
-        parallel_status=0
-        if [ "$workers" = auto ]; then
-            worker_option=--single-pass
-        else
-            worker_option=--proof-threads=$workers
-        fi
-        IN="$input" LLVM_PROFILE_FILE="$work/worker-%m.profraw" \
-            "$checker" "$policy" "$worker_option" >/dev/null || parallel_status=$?
-        if [ "$parallel_status" -ne "$status" ]; then
-            echo "Training exit codes differ on $input ($status and $parallel_status)." >&2
-            exit 1
-        fi
+    parallel_status=0
+    IN="$input" LLVM_PROFILE_FILE="$work/worker-%m.profraw" \
+        "$checker" "$policy" >/dev/null || parallel_status=$?
+    if [ "$parallel_status" -ne "$status" ]; then
+        echo "Training exit codes differ on $input ($status and $parallel_status)." >&2
+        exit 1
     fi
     if [ "$synthetic" = true ]; then
         case "$input:$status" in

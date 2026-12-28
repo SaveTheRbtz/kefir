@@ -25,7 +25,7 @@ def batch(number, changes, population="idle"):
                     elapsed_seconds=seconds, child_cpu_seconds=6 * seconds,
                     host_busy_cpu_seconds=6.1 * seconds + rival, rival_cpu_seconds=rival,
                     jobs=8, cpus="0,1,2,3,4,5,6,7", environment={}, proof_threads=None,
-                    file_scheduling="shared", single_pass=False,
+                    file_scheduling="shared",
                     load_condition=condition, cases=278, outcomes={"accept": 162, "reject": 116},
                     counts={}, results=[dict(name=str(i), outcome="accept" if i < 162 else "reject",
                                               seconds=seconds / 278, counts={}, accounting_changes={}) for i in range(278)])

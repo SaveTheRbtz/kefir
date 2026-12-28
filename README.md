@@ -130,8 +130,7 @@ rebuild its proof sequence once from the input already in memory.
 [How memory limits and work charges are calculated](scripts/bench/README.md#accounting)
 
 `Run::check_file` starts regular files at byte zero.
-`Run::check_file_single_pass` and `Run::check_file_parallel` start at the
-current position. Pipes always start at the current position. Detailed
+`Run::check` and `Run::check_file_parallel` start at the current position. Pipes always start at the current position. Detailed
 declaration reports and targets without stable mappings check declarations
 in order. They use the same streaming decoder and source identifiers.
 
@@ -152,17 +151,15 @@ Run it from the repository root.
 
 ```sh
 rustup component add llvm-tools-preview
-KEFIR_PGO_FEATURES=short-graph-hash \
-  scripts/pgo/build.sh --synthetic
-IN=path/to/export.ndjson ./target/pgo/kefir --single-pass
+scripts/pgo/build.sh --synthetic
+IN=path/to/export.ndjson ./target/pgo/kefir
 ```
 
 The generated workload exercises dependent functions, universe instantiation,
 finite inductives and their recursors, proof comparison and rejection. The
 command trains the same checker with one thread and then with the CPUs
 available to the process.
-`KEFIR_PGO_PROOF_THREADS=N` limits its worker count, and `1` selects
-serial-only training. To train on your own exports, pass their paths to
+To train on your own exports, pass their paths to
 `scripts/pgo/build.sh`. The script builds for the current CPU and
 writes the checker to `target/pgo/kefir` (under `CARGO_TARGET_DIR` when set).
 `KEFIR_PGO_FEATURES` selects Cargo features for both build stages and defaults

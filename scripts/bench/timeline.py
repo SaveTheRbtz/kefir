@@ -85,7 +85,7 @@ def record_windows(directory, args):
     options = parser.parse_args(args)
     case = dict(name=options.input.stem, path=options.input.resolve(strict=True),
                 size=options.input.stat().st_size)
-    flags = ["--axiom-policy=allow-all-declared-axioms", "--single-pass"]
+    flags = ["--axiom-policy=allow-all-declared-axioms"]
     if options.proof_threads is not None:
         flags.append(f"--proof-threads={options.proof_threads}")
     directory.mkdir(parents=True, exist_ok=False)

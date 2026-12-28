@@ -26,9 +26,7 @@ ARMS = ("baseline", "candidate")
 PIN = "0dd088221d2a36ce0479ee4652ca35a09a16cb97"
 CORPUS = "976172edd79b686fc0b223165e532ddbbe0453815b124725d232fa498afec321"
 SETTINGS = dict(CARGO_PROFILE_RELEASE_LTO="fat", CARGO_PROFILE_RELEASE_OPT_LEVEL="3",
-                CARGO_PROFILE_RELEASE_CODEGEN_UNITS="1", CARGO_INCREMENTAL="0",
-                KEFIR_PGO_TARGET_CPU="native", KEFIR_PGO_PROOF_THREADS="auto",
-                KEFIR_PGO_FEATURES="short-graph-hash")
+                CARGO_PROFILE_RELEASE_CODEGEN_UNITS="1", CARGO_INCREMENTAL="0")
 
 
 def source_id(root):
@@ -143,7 +141,7 @@ def measure(args):
     paths = {name: (args.builds / name / "pgo/kefir").resolve(strict=True) for name in ARMS}
     options = argparse.Namespace(
         baseline=paths["baseline"], checker=paths["candidate"], exports=args.exports,
-        allow_accounting_changes=True, proof_threads=None, single_pass=False, arena_514=corpus != CORPUS,
+        allow_accounting_changes=True, proof_threads=None, arena_514=corpus != CORPUS,
         jobs=None, pairs=args.pairs,
         candidate_first=args.candidate_first, also=[], concurrency=[], system_events="",
         allocator_env=args.allocator_env, baseline_allocator_env=args.allocator_env)
@@ -184,7 +182,7 @@ def check_run(run, build, reference, published, corpus):
         raise ValueError("wrong build for this run")
     if (run["counts"] or run.get("system_counters") or run.get("trace_pids")
             or run.get("interval_ms") or run.get("cache_stats_enabled")
-            or run["proof_threads"] is not None or run["single_pass"]):
+            or run["proof_threads"] is not None or run.get("single_pass")):
         raise ValueError("expected direct production checks")
     config = ("arena", "environment", "cpus", "jobs", "file_scheduling", "resource_profile", "load_condition")
     if published:

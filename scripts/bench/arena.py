@@ -314,8 +314,6 @@ def check(case, reference, args, events, pool_start):
         command.append("--reject-malformed-literals")
     if getattr(args, "cache_stats", False):
         command.append("--cache-stats")
-    if args.single_pass:
-        command.append("--single-pass")
     if args.proof_threads is not None:
         command.append(f"--proof-threads={args.proof_threads}")
     env = {**os.environ, **dict(getattr(args, "allocator_env", ())),
@@ -446,7 +444,7 @@ def measure(args, cases, refs, events, binary_hash, arena):
         raise ValueError("resource profile changed across exports")
     summary = dict(run_id=uuid4().hex, arena=arena["meta"]["git_revision"], checker_sha256=binary_hash,
                    resource_profile=profiles.pop(),
-                   cases=len(results), jobs=workers, single_pass=args.single_pass, proof_threads=args.proof_threads,
+                   cases=len(results), jobs=workers, proof_threads=args.proof_threads,
                    elapsed_seconds=elapsed, outcomes=Counter(r["outcome"] for r in results),
                    counts=counts, accounting_changed=sum(bool(r["accounting_changes"]) for r in results),
                    minimum_coverage_percent={e: min(r["coverage_percent"][e] for r in results) for e in events})
@@ -632,7 +630,6 @@ def main():
                         help="comma-separated system-wide perf events over the checker interval")
     parser.add_argument("--proof-threads", type=int, metavar="N",
                         help="number of proof workers per checker process")
-    parser.add_argument("--single-pass", action="store_true", help="pass --single-pass to the checker")
     parser.add_argument("--trace-pids", action="store_true",
                         help="include checker PIDs and monotonic timestamps for timeline.py")
     parser.add_argument("--cache-stats", action="store_true",

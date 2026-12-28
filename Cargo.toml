@@ -21,7 +21,6 @@ debug = "line-tables-only"
 default = []
 introspection = []
 cache-stats = []
-short-graph-hash = []
 
 [dependencies]
 rayon-core = "=1.13.0"

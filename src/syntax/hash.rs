@@ -15,12 +15,8 @@ const SEED: u64 = 0x243f_6a88_85a3_08d3;
 const MULTIPLY: u64 = 0x9e37_79b9_7f4a_7c15;
 
 pub(crate) type FastHasher = LookupHasher<false>;
-/// Compare full keys in both modes. The shorter hash trades some locality
-/// for fewer instructions on large native checks.
-#[cfg(feature = "short-graph-hash")]
+// Exact graph maps always compare full keys after probing.
 pub(crate) type GraphHasher = LookupHasher<true>;
-#[cfg(not(feature = "short-graph-hash"))]
-pub(crate) type GraphHasher = FastHasher;
 
 #[derive(Clone, Copy)]
 pub(crate) struct LookupHasher<const GRAPH: bool>(u64);

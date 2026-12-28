@@ -22,7 +22,7 @@ class Published(unittest.TestCase):
 
     def request(self, *, actual=None, code=1, enabled=True, changes=True):
         args = SimpleNamespace(checker="kefir", exports=Path("."), proof_threads=8,
-                               allow_accounting_changes=changes, arena_514=enabled, single_pass=False)
+                               allow_accounting_changes=changes, arena_514=enabled)
         child = SimpleNamespace(returncode=code, stdout=json.dumps(actual or self.report), stderr=b"")
         with patch.object(arena.subprocess, "run", return_value=child) as launch:
             row = arena.check(self.case, self.ref, args, [], 0)

@@ -129,7 +129,7 @@ fn automatic_file_workers_preserve_the_reader_position_contracts() {
     file.seek(SeekFrom::Start(prefix.len() as u64)).unwrap();
     let mut streaming = Vec::new();
     assert_eq!(
-        Run::new(false).check_file_single_pass(&mut file, &mut streaming),
+        Run::new(false).check(&mut file, &mut streaming),
         Outcome::Accept
     );
     assert_eq!(streaming, explicit);
@@ -382,7 +382,7 @@ fn a_cached_definition_cannot_certify_a_theorem_with_the_same_roots() {
             let diagnostic = Command::new(env!("CARGO_BIN_EXE_kefir"))
                 .stdin(file.try_clone().unwrap())
                 .env("IN", "/dev/stdin")
-                .args(["--single-pass", "--declarations", "--cache-stats"])
+                .args(["--declarations", "--cache-stats"])
                 .output()
                 .unwrap();
             let stats: Value = serde_json::from_slice(&diagnostic.stderr).unwrap();
@@ -394,7 +394,7 @@ fn a_cached_definition_cannot_certify_a_theorem_with_the_same_roots() {
         let result = Command::new(env!("CARGO_BIN_EXE_kefir"))
             .stdin(file)
             .env("IN", "/dev/stdin")
-            .args(["--single-pass", "--proof-threads=1", "--cache-stats"])
+            .args(["--proof-threads=1", "--cache-stats"])
             .output()
             .unwrap();
         let report: Value = serde_json::from_slice(&result.stdout).unwrap();
@@ -449,11 +449,7 @@ fn repeated_original_proofs_keep_their_earliest_obligation() {
             Command::new(env!("CARGO_BIN_EXE_kefir"))
                 .stdin(file.try_clone().unwrap())
                 .env("IN", "/dev/stdin")
-                .args([
-                    "--single-pass",
-                    "--cache-stats",
-                    &format!("--proof-threads={threads}"),
-                ])
+                .args(["--cache-stats", &format!("--proof-threads={threads}")])
                 .output()
                 .unwrap()
         };

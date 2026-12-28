@@ -20,7 +20,6 @@ fn exit_code(outcome: Outcome) -> i32 {
 struct Arguments {
     declarations: bool,
     reject_malformed_literals: bool,
-    single_pass: bool,
     cache_stats: bool,
     proof_threads: Option<usize>,
     policy: AxiomPolicy,
@@ -47,8 +46,6 @@ fn arguments_from(
             flags.cache_stats = true;
         } else if arg == "--reject-malformed-literals" && !flags.reject_malformed_literals {
             flags.reject_malformed_literals = true;
-        } else if arg == "--single-pass" && !flags.single_pass {
-            flags.single_pass = true;
         } else if arg == "--axiom-policy=exclude-native-marked" && policy.is_none() {
             policy = Some(AxiomPolicy::ExcludeNativeMarked);
         } else if arg == "--axiom-policy=allow-all-declared-axioms" && policy.is_none() {
@@ -129,8 +126,6 @@ fn run_main() -> i32 {
         };
         if let Some(threads) = args.proof_threads {
             run.check_file_parallel(&mut input, &mut output, threads)
-        } else if args.single_pass {
-            run.check_file_single_pass(&mut input, &mut output)
         } else {
             run.check_file(&mut input, &mut output)
         }
