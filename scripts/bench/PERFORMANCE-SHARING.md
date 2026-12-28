@@ -449,12 +449,27 @@ lane's previous load is at most the old mean, and adding the next job
 preserves the bound. This estimates input volume. A short reduction can
 cost more than a long proof.
 
-A free pool thread can steal a runnable lane together with its cache and
-ledger. A busy lane retains only its current view and the newest pending
-view, which spans all unseen indices. Replacing a view releases the old
-one outside the inbox lock. Workers publish results in the original slots.
-The reader advances the verified prefix at publication and final resolution.
-An earlier failed proof takes precedence over a later input error.
+A free pool thread can steal a lane or a [branch of its queued
+declarations](../../src/check/environment/frozen.rs). After a lane has
+charged a full work block, a proof that costs more than all its predecessors
+triggers a look at the latest published view. Divide that proof's charge
+by the preceding charge, rounding up, to estimate how many successors
+to expose. Cap this count at the length of the processed prefix. Stop at
+the first body whose root was visible to the preceding queued declaration,
+since the lane may already have checked that expression.
+
+Each selected job gets its own graph and ledger even when run inline.
+Workers split the available indices in two recursively. Short reads can
+change the shape of that tree. They cannot change the selected jobs.
+The owner retains its original graph, adds the work of both branches
+and accounts for the larger scratch peak above the retained bytes.
+The optional `stolen_declaration_branch` counter records a hit when a
+different thread runs the right branch.
+
+Each lane holds at most its running view and the newest pending view.
+Workers write results into the original slots. Once they join, the reader
+checks the consecutive verified prefix. An earlier failed proof takes
+precedence over a later input error.
 
 Workers can [check a miss privately](../../src/check/environment/frozen.rs)
 against the original prefix while other lanes continue. The reader and

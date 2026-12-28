@@ -1,5 +1,5 @@
-//! A lane is a sequence of judgments, not a thread. Only its current task
-//! can use its cache. A thief takes the owner and its ledger together.
+//! A lane owns a deterministic cache history. Independent successors
+//! can run on other threads without taking the cache or its owner lock.
 //! Each publication supersedes an unread view, including all unseen indices.
 use super::*;
 use rayon_core::Scope;
@@ -88,22 +88,30 @@ fn run(slot: Arc<Slot>, #[cfg(test)] pause: Option<std::sync::mpsc::Receiver<()>
             .unwrap();
     }
     let mut worker = slot.owner.lock().ok()?;
+    let mut current = None;
     loop {
         let mut inbox = slot.inbox.lock().ok()?;
-        let Some(view) = inbox.latest.take() else {
+        let latest = inbox.latest.take();
+        if latest.is_none() && current.is_none() {
             inbox.active = false;
             return Some(());
-        };
+        }
         let Some(w) = worker.as_mut() else {
             drop(inbox);
             continue;
         };
-        // Return the old assignment handle for the next publication.
-        std::mem::swap(&mut w.assigned, &mut inbox.assigned);
+        if latest.is_some() {
+            std::mem::swap(&mut w.assigned, &mut inbox.assigned);
+        }
         drop(inbox);
+        // A newer prefix covers the entire unconsumed suffix. Retire
+        // the old view outside the publication lock.
+        let view = latest.or(current.take())?;
         view.jobs.worker(&view.env, &view.source, w)?;
         if w.b.displaced() {
             worker.take()?.discard().ok()?;
+        } else if w.next < w.assigned.len() {
+            current = Some(view);
         }
     }
 }

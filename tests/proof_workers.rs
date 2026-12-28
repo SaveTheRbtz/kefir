@@ -721,6 +721,82 @@ fn a_definition_of_a_proposition_cannot_serve_as_a_theorem_of_prop() {
 }
 
 #[test]
+fn a_heavy_lane_can_fork_without_changing_the_report_at_a_read_boundary() {
+    use std::io::Read;
+    use std::process::Command;
+
+    // One namespace. Warm up with f^512 p, then check f^1536 p.
+    // Its successors either use old subterms or introduce fresh roots.
+    let mut prefix = proposition_and_proof();
+    let mut emit = |row: Value| writeln!(prefix, "{row}").unwrap();
+    emit(json!({"in":3,"str":{"pre":0,"str":"f"}}));
+    emit(json!({"ie":2,"forallE":{"name":0,"type":1,"body":1,"binderInfo":"default"}}));
+    emit(json!({"axiom":{"isUnsafe":false,"levelParams":[],"name":3,"type":2}}));
+    emit(json!({"ie":3,"const":{"name":3,"us":[]}}));
+    emit(json!({"ie":4,"const":{"name":2,"us":[]}}));
+    for i in 5..=1540 {
+        emit(json!({"ie":i,"app":{"fn":3,"arg":i-1}}));
+    }
+    emit(json!({"in":4,"str":{"pre":1,"str":"warm"}}));
+    emit(json!({"thm":{"all":[4],"levelParams":[],"name":4,"type":1,"value":516}}));
+    let mut file = fixture_file("continuations");
+    for (fresh, invalid) in [(false, 0), (true, 0), (true, 7), (true, 6)] {
+        let mut data = prefix.clone();
+        let mut boundary = 0;
+        for id in 5..=8 {
+            let mut emit = |row: Value| writeln!(data, "{row}").unwrap();
+            emit(json!({"in":id,"str":{"pre":1,"str":format!("t{id}")}}));
+            let mut value = 1545 - id;
+            if fresh && id > 5 {
+                value = 1535 + id;
+                let arg = if invalid != 0 && id >= invalid { 0 } else { 4 };
+                emit(json!({"ie":value,"app":{"fn":3,"arg":arg}}));
+            }
+            emit(json!({"thm":{"all":[id],"levelParams":[],"name":id,"type":1,"value":value}}));
+            if id == 6 {
+                boundary = data.len();
+            }
+        }
+        file.rewind().unwrap();
+        file.set_len(0).unwrap();
+        file.write_all(&data).unwrap();
+        let mut expected = None;
+        for threads in [1, 4] {
+            file.rewind().unwrap();
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_kefir"));
+            cmd.stdin(file.try_clone().unwrap())
+                .env("IN", "/dev/stdin")
+                .arg(format!("--proof-threads={threads}"));
+            if cfg!(feature = "cache-stats") {
+                cmd.arg("--cache-stats");
+            }
+            let out = cmd.output().unwrap();
+            let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+            if invalid == 0 {
+                assert_eq!(doc["outcome"], "accept");
+            } else {
+                assert_eq!(doc["outcome"], "reject");
+                assert_eq!(doc["location"]["declaration"], invalid.to_string());
+            }
+            if cfg!(feature = "cache-stats") {
+                let stats: Value = serde_json::from_slice(&out.stderr).unwrap();
+                let forks = &stats["caches"]["stolen_declaration_branch"];
+                let attempts = forks["hits"].as_u64().unwrap() + forks["misses"].as_u64().unwrap();
+                assert_eq!(attempts, u64::from(fresh));
+            }
+            assert_eq!(
+                &out.stdout,
+                expected.get_or_insert_with(|| out.stdout.clone())
+            );
+        }
+        let (a, b) = data.split_at(boundary);
+        let mut output = Vec::new();
+        Run::new(false).check(&mut a.chain(b), &mut output);
+        assert_eq!(output, expected.unwrap());
+    }
+}
+
+#[test]
 fn both_application_premises_must_finish_in_the_original_scope() {
     // merge : P → P → P. Both halves are closed.
     let mut data = proposition_and_proof();

@@ -95,9 +95,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 #[derive(Default)]
 struct Completion(AtomicBool);
 impl Completion {
-    // Only the assigned lane writes this flag. Its owner lock serializes
-    // deliveries, and a displaced lane is rebuilt only after the join.
-    // The load detects a duplicate under that exclusive ownership.
+    // A lane hands out disjoint slices of its own assignment prefix.
+    // Each slot still has a single writer. Reconstruction starts after
+    // every branch has joined. Detect duplicate publication by that owner.
     fn verify(&self) -> Option<()> {
         if self.verified() {
             return None;
@@ -151,6 +151,13 @@ fn declaration_kind(request: &Request<'_>) -> Option<DeclarationKind> {
     }
 }
 impl Job {
+    // A root that predates this declaration may already have a derivation
+    // in the lane's graph. Keep it with that graph. A new root can still
+    // share subterms, so this is only a scheduling hint.
+    fn new_body(&self) -> bool {
+        self.body.slot() as usize >= self.mark.expression_end() - self.fresh_rows as usize
+    }
+
     fn scope<'a>(&self, req: &Request<'a>) -> Scope<'a> {
         Scope {
             formation: None,
@@ -458,21 +465,59 @@ impl Pending {
     }
 
     fn worker(&self, source: &Environment, decoder: &Decoder, worker: &mut Worker) -> Option<()> {
+        let assigned = std::mem::take(&mut worker.assigned);
+        let jobs = assigned.as_slice().get(worker.next..)?;
+        let result = self.execute(source, decoder, worker, jobs);
+        worker.assigned = assigned;
+        result
+    }
+
+    fn execute(
+        &self,
+        source: &Environment,
+        decoder: &Decoder,
+        worker: &mut Worker,
+        mut jobs: &[u32],
+    ) -> Option<()> {
         let syntax = decoder.syntax();
         let anchor = 0u8;
         let mut env = Environment::default();
         let mut levels = Levels::worker();
         let mut last_authority = None;
         worker.lane.set_stack_base(&anchor);
-        let end = worker.assigned.len();
-        if worker.next > end {
-            return None;
-        }
-        for slot in worker.next..end {
-            if worker.failure.is_some() || worker.b.displaced() {
+        let end = worker.next + jobs.len();
+        while let Some((&index, rest)) = jobs.split_first() {
+            if worker.b.displaced() {
                 break;
             }
-            let index = worker.assigned[slot] as usize;
+            if worker.next < worker.fork_end {
+                // Read boundaries can change which leaves run together, never
+                // which leaves get private graphs or pay their own charges.
+                let n = (worker.fork_end - worker.next).min(jobs.len());
+                let ready = jobs[..n]
+                    .iter()
+                    .take_while(|&&i| self.jobs[i as usize].new_body())
+                    .count();
+                if ready < n {
+                    worker.fork_end = worker.next + ready;
+                }
+                if ready == 0 {
+                    continue;
+                }
+                let mut branch = Worker::new(worker.lanes, worker.b.child(), Column::default());
+                self.independent(source, decoder, &mut branch, &jobs[..ready])?;
+                worker.join(branch)?;
+                worker.next += ready;
+                jobs = &jobs[ready..];
+                continue;
+            }
+            if worker.failure.is_some() {
+                break;
+            }
+            jobs = rest;
+            worker.next += 1;
+            let start = worker.b.snapshot().work_charged;
+            let index = index as usize;
             let job = &self.jobs[index];
             let request = job.request(source)?;
             // A refused shared reservation ends admission on every lane.
@@ -535,6 +580,21 @@ impl Pending {
                     if job.result.verify().is_none() && worker.b.tentative() {
                         return None;
                     }
+                    let cost = worker.b.snapshot().work_charged - start;
+                    // A cold graph can spend its first block just populating
+                    // shared entries, e.g. the first projection of a record.
+                    if start >= kernel::CHARGE_BLOCK && cost > start {
+                        // The last proof alone outweighed the entire preceding
+                        // lane. Offer one independent successor per prefix's
+                        // worth of work, never more than another prefix.
+                        let count = cost.div_ceil(start).min(worker.next as u64);
+                        worker.fork_end = worker.next + count as usize;
+                        // Pick up declarations published during the long proof.
+                        // Reconstruction already has the complete assignment.
+                        if worker.b.tentative() {
+                            return Some(());
+                        }
+                    }
                     continue;
                 }
                 Ok(Some(reason)) => super::validation::Admission::negative(reason, decoder).err(),
@@ -545,6 +605,46 @@ impl Pending {
         }
         worker.next = end;
         Some(())
+    }
+
+    // No graph identities cross a fork. The original cache stays pinned
+    // until its continuation, and every leaf retires before we merge it.
+    fn independent(
+        &self,
+        source: &Environment,
+        decoder: &Decoder,
+        branch: &mut Worker,
+        jobs: &[u32],
+    ) -> Option<()> {
+        debug_assert!(!jobs.is_empty());
+        if jobs.len() == 1 {
+            self.execute(source, decoder, branch, jobs)?;
+            return branch.retire_graph();
+        }
+        let (first, second) = jobs.split_at(jobs.len() / 2);
+        let mut sibling = Worker::new(branch.lanes, branch.b.child(), Column::default());
+        let parallel = branch.b.tentative();
+        #[cfg(feature = "cache-stats")]
+        let owner = std::thread::current().id();
+        let mut left = || self.independent(source, decoder, branch, first);
+        let mut right = || {
+            #[cfg(feature = "cache-stats")]
+            let _flush = crate::cache_stats::Worker;
+            cache_event!(
+                DeclarationStolen,
+                lookup(owner != std::thread::current().id())
+            );
+            self.independent(source, decoder, &mut sibling, second)
+        };
+        let (a, b) = if parallel {
+            crate::run::parallelism::join(left, right)
+        } else {
+            // A displaced lane must fit with only one branch resident.
+            (left(), right())
+        };
+        a?;
+        b?;
+        branch.join(sibling)
     }
 }
 impl<'source> Environment<'source> {
@@ -614,6 +714,7 @@ struct Worker {
     lanes: usize,
     assigned: Column<'static, u32>,
     next: usize,
+    fork_end: usize,
     failure: Option<Problem>,
     b: Budget,
     lane: kernel::Lane,
@@ -627,11 +728,18 @@ impl Worker {
             b,
             assigned,
             next: 0,
+            fork_end: 0,
             failure: None,
             lane: Default::default(),
             retention: Default::default(),
         }
     }
+    fn join(&mut self, later: Self) -> Option<()> {
+        // All failures in the earlier slice precede every later one.
+        self.failure = self.failure.or(later.failure);
+        self.b.merge(later.b, self.b.snapshot().live_capacity_bytes)
+    }
+
     fn discard(self) -> Result<(), ResourceError> {
         if self
             .failure
