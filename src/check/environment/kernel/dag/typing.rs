@@ -491,7 +491,7 @@ impl Dag<'_, '_, '_, '_> {
             return no();
         };
         let ty = self.mk(Node::Fun(domain, scope))?;
-        self.info_mut(t).verify(ty);
+        self.info_mut(t)?.verify(ty);
         Ok(ty)
     }
 
@@ -535,9 +535,9 @@ impl Dag<'_, '_, '_, '_> {
         self.k.leave();
         let ty = result?;
         if VERIFY {
-            self.info_mut(t).verify(ty);
+            self.info_mut(t)?.verify(ty);
         } else {
-            self.info_mut(t).remember(ty);
+            self.info_mut(t)?.remember(ty);
         }
         Ok(ty)
     }
@@ -611,7 +611,7 @@ impl Dag<'_, '_, '_, '_> {
                             // Lambda rows cannot hold programs. Normalization
                             // can overwrite this optional receipt at any time.
                             if self.info(t).whnf == NONE {
-                                self.info_mut(t).whnf = TYPED_BIT | expected;
+                                self.info_mut(t)?.whnf = TYPED_BIT | expected;
                             }
                             Ok(CHECKED_LAMBDA)
                         } else {
@@ -630,7 +630,7 @@ impl Dag<'_, '_, '_, '_> {
                     && matches!(self.node(result), Node::Const(..) | Node::Sort(_))
                     && self.info(ty).whnf == NONE
                 {
-                    self.info_mut(ty).whnf = TYPED_BIT | result;
+                    self.info_mut(ty)?.whnf = TYPED_BIT | result;
                 }
                 ty
             }
@@ -1071,10 +1071,10 @@ impl Dag<'_, '_, '_, '_> {
             // Keep known-only premises separate from checked originals.
             if VERIFY {
                 if self.info(field).ty() == NONE {
-                    self.info_mut(field).verify(domain);
+                    self.info_mut(field)?.verify(domain);
                 }
             } else {
-                self.info_mut(field).remember(domain);
+                self.info_mut(field)?.remember(domain);
             }
             ty = self.open_codomain(range, field)?;
         }
@@ -1318,9 +1318,9 @@ fn original_judgments_require_every_operand_even_with_cached_results() {
         let bad = d.eval(e, 0, NONE).unwrap();
         // Simulate misleading conversion facts without performing conversion
         // on an ill-typed source. Both bad operands would be discarded.
-        d.info_mut(bad).remember(t);
-        d.info_mut(bad).whnf = p;
-        d.info_mut(bad).reduction = p;
+        d.info_mut(bad).unwrap().remember(t);
+        d.info_mut(bad).unwrap().whnf = p;
+        d.info_mut(bad).unwrap().reduction = p;
         assert!(matches!(
             d.check(bad, t),
             Err(KErr::Rejected(Negative::RenovationConcreteMismatch))

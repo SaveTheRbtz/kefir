@@ -1006,7 +1006,7 @@ fn flat_calls_match_the_entire_application_and_recheck_the_argument() {
         }
         // A conversion-only type cannot certify the original proof.
         let bad = d.fresh(qp).unwrap();
-        d.info_mut(bad).remember(pq);
+        d.info_mut(bad).unwrap().remember(pq);
         let wrong = d.apps(f, &[g, p, q, bad]).unwrap();
         // Even a successful conversion-only replay cannot certify an
         // application whose last argument has the wrong intrinsic type.
@@ -1098,11 +1098,11 @@ fn matching_an_application_rechecks_the_prefix_and_every_nested_operand() {
         let bad_result = d.apps(f, &[g, p, q, r, h]).unwrap();
         let wrong = d.fresh(changed).unwrap();
         let forged = d.mk(Node::Ascribed(exact, wrong)).unwrap();
-        d.info_mut(forged).remember(exact);
+        d.info_mut(forged).unwrap().remember(exact);
         let bad_proof = d.apps(f, &[g, p, q, p, forged]).unwrap();
         let id = d.eval(identity, 0, NONE).unwrap();
         let invalid = d.apps(id, &[sort]).unwrap();
-        d.info_mut(invalid).remember(sort);
+        d.info_mut(invalid).unwrap().remember(sort);
         let bad_prefix = d.apps(f, &[g, p, q, invalid, h]).unwrap();
         for (bad, expected) in [
             (bad_domain, changed),
@@ -1247,7 +1247,7 @@ fn typed_plan_rechecks_dependent_arguments_on_every_call() {
         assert_eq!(d.info(c).ty(), NONE);
         assert_eq!(d.infer(c).unwrap(), sort);
         let bad = d.apps(g, &[q, y]).unwrap();
-        d.info_mut(bad).remember(sort);
+        d.info_mut(bad).unwrap().remember(sort);
         assert!(d.check(bad, sort).is_err());
         assert_eq!(d.info(bad).ty(), NONE);
         let ty2 = d.eval(returning, 0, 0).unwrap();
@@ -1259,7 +1259,7 @@ fn typed_plan_rechecks_dependent_arguments_on_every_call() {
         let captured = d.push(0, x).unwrap();
         let raw = d.eval(invalid, captured, NONE).unwrap();
         let wrong = d.apps(g, &[p, raw]).unwrap();
-        d.info_mut(raw).remember(p);
+        d.info_mut(raw).unwrap().remember(p);
         assert!(d.infer(wrong).is_err());
         assert_eq!(d.info(wrong).ty(), NONE);
         assert_eq!(d.whnf(ty).unwrap(), ty);

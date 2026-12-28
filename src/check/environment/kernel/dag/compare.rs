@@ -35,7 +35,7 @@ impl<'w> Dag<'_, '_, 'w, '_> {
 
     #[inline]
     fn confirm(&mut self, key: (Id, Id), class: usize) -> R<()> {
-        if key.1 < (1 << 30) && self.record_first(key.1, key.0 << 2 | class as u32) {
+        if key.1 < (1 << 30) && self.record_first(key.1, key.0 << 2 | class as u32)? {
             return Ok(());
         }
         map_put(

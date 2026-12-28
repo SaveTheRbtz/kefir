@@ -7,14 +7,14 @@ use crate::resource::charged::bytes;
 
 struct Row {
     node: Node,
-    info: Info,
+    // NONE, a reduced value, or a tagged index of the full annotations.
+    info: u32,
 }
 
 crate::resource::charged::charged! {
     Node => 20,
     Info => 12,
-    Row => 32,
-    Vec<Row> => 24,
+    Row => 24,
 }
 
 const EMPTY: Info = Info {
@@ -23,18 +23,33 @@ const EMPTY: Info = Info {
     whnf: NONE,
 };
 
-// A row ID addresses a 16 MiB block and its offset. Only the last block
-// grows. All completed blocks keep their original storage.
-const SPAN: usize = (16 << 20) / bytes::<Row>();
+// Grow private columns by at most one graph block of slack. Wide spans
+// can claim their entire range, and small graphs still grow geometrically.
+#[inline]
+fn ensure<T: crate::resource::charged::Charged>(
+    store: &mut Column<'static, T>,
+    end: usize,
+    b: &mut Budget,
+    reserved: &mut u64,
+) -> R<()> {
+    if end > store.capacity() {
+        if end > isize::MAX as usize / bytes::<T>() {
+            return no();
+        }
+        let block = (16 << 20) / bytes::<T>();
+        let next = logical(end).min(store.capacity() + block).max(end);
+        *reserved += store.grow_exact(b, next)?;
+    }
+    Ok(())
+}
 
 #[derive(Default)]
 pub(super) struct Heap {
     pub(super) masks: Vec<[u32; 3]>,
-    rows: Vec<Vec<Row>>,
-    row_count: Id,
-    row_limit: Id,
+    rows: Column<'static, Row>,
+    annotations: Column<'static, Info>,
     edges: Column<'static, Id>,
-    pub(super) envs: Vec<(u32, Id)>,
+    pub(super) envs: Column<'static, (u32, Id)>,
     // Only entries strictly below next_local are active. Reuse the
     // high-water allocation across derive/equal returns and graph handoffs.
     pub(super) domains: Vec<Id>,
@@ -48,34 +63,6 @@ pub(super) struct Heap {
     pub(super) equal_pairs: [Map<(Id, Id), ()>; 3],
 }
 
-impl Heap {
-    #[cold]
-    fn grow_rows(&mut self, b: &mut Budget, reserved: &mut u64) -> R<()> {
-        let index = self.row_count as usize / SPAN;
-        if index == self.rows.len() {
-            room(b, reserved, &mut self.rows, 1)?;
-            self.rows.push(Vec::new());
-        }
-        let extra = (self.row_count as usize).clamp(4, SPAN);
-        room(b, reserved, &mut self.rows[index], extra)?;
-        self.row_limit += extra as Id;
-        Ok(())
-    }
-
-    #[inline]
-    fn row(&self, id: Id) -> &Row {
-        &self.rows[id as usize / SPAN][id as usize % SPAN]
-    }
-
-    #[inline]
-    fn row_mut(&mut self, id: Id) -> &mut Row {
-        &mut self.rows[id as usize / SPAN][id as usize % SPAN]
-    }
-}
-
-// A single directory serves both stores. It tests the whole hash
-// before calling the candidate predicate. The high bit identifies the store.
-// Both use one-based entries because zero denotes a vacant bucket.
 const ENV: u32 = 1 << 31;
 
 #[derive(Clone, Copy)]
@@ -260,59 +247,93 @@ impl Heap {
 impl Dag<'_, '_, '_, '_> {
     #[inline]
     pub(super) fn node(&self, x: Id) -> Node {
-        self.h.row(x).node
+        self.h.rows.base()[x as usize].node
     }
 
     #[inline]
     pub(super) fn info(&self, x: Id) -> Info {
-        self.h.row(x).info
+        let word = self.h.rows.base()[x as usize].info;
+        if word == NONE || word < TYPED_BIT {
+            Info {
+                reduction: word,
+                ..EMPTY
+            }
+        } else {
+            self.h.annotations.base()[(word ^ TYPED_BIT) as usize]
+        }
     }
 
     #[inline]
-    pub(super) fn info_mut(&mut self, x: Id) -> &mut Info {
-        &mut self.h.row_mut(x).info
+    pub(super) fn record_core(&mut self, x: Id, core: Id) {
+        debug_assert!(core < TYPED_BIT);
+        let word = &mut self.h.rows[x as usize].info;
+        if *word == NONE || *word < TYPED_BIT {
+            *word = core;
+        } else {
+            self.h.annotations[(*word ^ TYPED_BIT) as usize].reduction = core;
+        }
+    }
+
+    #[inline]
+    pub(super) fn info_mut(&mut self, x: Id) -> R<&mut Info> {
+        let word = &mut self.h.rows[x as usize].info;
+        let info = &mut self.h.annotations;
+        if *word == NONE || *word < TYPED_BIT {
+            // At most one entry per row. The row limit in publish()
+            // ensures a tagged index cannot alias NONE.
+            let n = info.len();
+            ensure(info, n + 1, self.k.b, &mut self.reserved)?;
+            info.push(Info {
+                reduction: *word,
+                ..EMPTY
+            });
+            *word = TYPED_BIT | n as u32;
+        }
+        Ok(&mut info[(*word ^ TYPED_BIT) as usize])
     }
 
     // No in-progress marker. A nested proof can occupy this position
     // while we compare. Preserve that equation and spill the next one.
     #[inline]
-    pub(super) fn record_first(&mut self, hi: Id, receipt: u32) -> bool {
-        let row = self.h.row_mut(hi);
+    pub(super) fn record_first(&mut self, hi: Id, receipt: u32) -> R<bool> {
+        let row = &mut self.h.rows[hi as usize];
         if let Node::App(_, _, first) = &mut row.node
             && (*first == NONE || *first == receipt)
         {
             *first = receipt;
-            return true;
+            return Ok(true);
         }
         if binder_owner(hi, row.node) {
             debug_assert!(receipt < TYPED_BIT && receipt & 3 != 3);
-            let word = &mut row.info.reduction;
+            let word = &mut self.info_mut(hi)?.reduction;
             debug_assert!(*word == hi || *word >= TYPED_BIT);
             let tag = TYPED_BIT | receipt;
             if *word == NONE || *word == hi || *word == tag {
                 *word = tag;
-                return true;
+                return Ok(true);
             }
         }
-        false
+        Ok(false)
     }
 
     #[inline]
     fn publish(&mut self, entry: Option<(u32, usize, u32)>, node: Node) -> R<Id> {
-        let id = self.h.row_count;
+        let id = self.h.rows.base().len() as Id;
         if id >= TYPED_BIT - 1 {
             return no();
         }
-        if id == self.h.row_limit {
-            self.h.grow_rows(self.k.b, &mut self.reserved)?;
-        }
+        ensure(
+            &mut self.h.rows,
+            id as usize + 1,
+            self.k.b,
+            &mut self.reserved,
+        )?;
         if let Some((owner, at, hash)) = entry {
             self.h
                 .index
                 .insert(owner, at, hash, id + 1, self.k.b, &mut self.reserved)?;
         }
-        self.h.rows[id as usize / SPAN].push(Row { node, info: EMPTY });
-        self.h.row_count += 1;
+        self.h.rows.push(Row { node, info: NONE });
         Ok(id)
     }
 
@@ -674,7 +695,7 @@ impl Dag<'_, '_, '_, '_> {
             return self.flat_call(
                 head,
                 args,
-                CallKey::for_join(self.h.row_count, head, &[], args),
+                CallKey::for_join(self.h.rows.base().len() as Id, head, &[], args),
             );
         }
         self.join(head, before, Tail::Input(args))
@@ -695,7 +716,8 @@ impl Dag<'_, '_, '_, '_> {
     fn flat_call(&mut self, head: Id, args: &[Id], key: CallKey) -> R<Id> {
         debug_assert!(
             key == CallKey::collect(head, &[], args)
-                || (key.newest + 1 == self.h.row_count && args.last() == Some(&key.newest))
+                || (key.newest + 1 == self.h.rows.base().len() as Id
+                    && args.last() == Some(&key.newest))
         );
         self.intern_call(head, Args::default(), Tail::Input(args), Some(key))
     }
@@ -724,7 +746,7 @@ impl Dag<'_, '_, '_, '_> {
         let len = before.len + suffix.len() as u32;
         self.k.steps_by(u64::from(len) + 1)?;
         let prefix = self.slice(before);
-        let next = self.h.row_count;
+        let next = self.h.rows.base().len() as Id;
         cache_event!(FlatCall, lookup(key.is_some()));
         let key = key.unwrap_or_else(|| CallKey::for_join(next, head, prefix, suffix));
         let adjacent = key.newest + 1;
@@ -795,16 +817,7 @@ impl Dag<'_, '_, '_, '_> {
                     edges.len() as u32
                 };
                 let end = edges.len() + extra as usize;
-                if end > edges.capacity() {
-                    if end > isize::MAX as usize / bytes::<Id>() {
-                        return no();
-                    }
-                    // Bound unused operands by one graph block. As with the
-                    // row store, a single wider request can claim its span.
-                    const BLOCK: usize = SPAN * bytes::<Row>() / bytes::<Id>();
-                    let next = logical(end).min(edges.capacity() + BLOCK).max(end);
-                    self.reserved += edges.grow_exact(self.k.b, next)?;
-                }
+                ensure(edges, end, self.k.b, &mut self.reserved)?;
                 let mut append = |span| {
                     for i in range(span) {
                         edges.push(edges[i]);
@@ -838,12 +851,7 @@ impl Dag<'_, '_, '_, '_> {
             return no();
         }
         let end = len + values.len();
-        if end > isize::MAX as usize / std::mem::size_of::<(u32, Id)>() {
-            return no();
-        }
-        if len == 0 || end > logical(len) || end > table.capacity() {
-            room(self.k.b, &mut self.reserved, table, values.len())?;
-        }
+        ensure(table, end, self.k.b, &mut self.reserved)?;
         let id = end as u32;
 
         let mut parent = 0;
@@ -872,7 +880,12 @@ impl Dag<'_, '_, '_, '_> {
             if env >= NONE - 1 {
                 return no();
             }
-            room(self.k.b, &mut self.reserved, &mut self.h.envs, 1)?;
+            ensure(
+                &mut self.h.envs,
+                env as usize + 1,
+                self.k.b,
+                &mut self.reserved,
+            )?;
             self.h.envs.push((env, x));
             return Ok(env + 1);
         }
@@ -887,7 +900,7 @@ impl Dag<'_, '_, '_, '_> {
             return no();
         }
         let id = self.h.envs.len() as u32 + 1;
-        room(self.k.b, &mut self.reserved, &mut self.h.envs, 1)?;
+        ensure(&mut self.h.envs, id as usize, self.k.b, &mut self.reserved)?;
         self.h
             .index
             .insert(env.max(x), at, hash, id, self.k.b, &mut self.reserved)?;
@@ -1014,41 +1027,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn row_blocks_keep_prior_values_and_reserve_before_inserting() {
-        let mut h = Heap::default();
-        let mut b = Budget::new();
-        let mut reserved = 0;
-        for i in 0..2 * SPAN {
-            if h.row_count == h.row_limit {
-                h.grow_rows(&mut b, &mut reserved).unwrap();
-            }
-            h.rows[i / SPAN].push(Row {
-                node: Node::Small(i as Id, 0),
-                info: EMPTY,
-            });
-            h.row_count += 1;
-            if i == SPAN - 1 {
-                h.row_mut(4).info.remember(0);
-            }
-        }
-        let block_bytes = (SPAN * bytes::<Row>()) as u64;
-        assert_eq!(reserved, 2 * block_bytes + 4 * bytes::<Vec<Row>>() as u64);
-        assert_eq!(b.snapshot().live_capacity_bytes, reserved);
-        let hold = b.remaining_storage() - block_bytes + 1;
-        b.reserve(hold).unwrap();
-        assert!(matches!(
-            h.grow_rows(&mut b, &mut reserved),
-            Err(KErr::Resource(ResourceError::Storage))
-        ));
-        assert_eq!(h.row_count, h.row_limit);
-        b.release(hold).unwrap();
-        h.grow_rows(&mut b, &mut reserved).unwrap();
-        assert_eq!(h.rows.len(), 3);
-        assert_eq!(reserved, 3 * block_bytes + 4 * bytes::<Vec<Row>>() as u64);
-        assert_eq!(h.row(4).info.known(), 0);
-        for i in [0, 3, 4, SPAN - 1, SPAN, 2 * SPAN - 1] {
-            assert!(h.row(i as Id).node == Node::Small(i as Id, 0));
-        }
+    fn only_successful_annotation_growth_promotes_an_inline_reduction() {
+        with_empty(|d| {
+            let id = d.mk(Node::Sort(LevelId::ZERO)).unwrap();
+            assert_eq!(d.info(id).core(id), NONE);
+            d.record_core(id, id);
+            let remaining = d.k.b.remaining_storage();
+            d.k.b.reserve(remaining).unwrap();
+            assert!(matches!(
+                d.info_mut(id),
+                Err(KErr::Resource(ResourceError::Storage))
+            ));
+            assert_eq!(d.info(id).known(), NONE);
+            assert!(d.h.annotations.is_empty());
+            assert_eq!(d.info(id).core(id), id);
+            d.k.b.release(remaining).unwrap();
+            d.info_mut(id).unwrap().remember(0);
+            assert_eq!(d.info(id).known(), 0);
+            assert_eq!(d.info(id).core(id), id);
+            let other = d.mk(Node::Small(1, 0)).unwrap();
+            d.record_core(id, other);
+            assert_eq!(d.info(id).core(id), other);
+            assert_eq!(d.info(id).known(), 0);
+        });
     }
 
     #[test]
@@ -1074,16 +1075,16 @@ mod tests {
                     assert_eq!(d.apps_from(prefix, span.after(split as u32)).unwrap(), call);
                 }
             }
-            let entry = d.h.row_count;
+            let entry = d.h.rows.len();
             let edges = d.h.edges.len();
             let bounds = d.k.limit;
             d.k.limit_total(d.k.steps + 3);
             let denied = d.apps(f, &[z, y, x]);
             d.k.restore_limit(bounds);
             assert!(matches!(denied, Err(KErr::Abort)));
-            assert_eq!(entry, d.h.row_count);
+            assert_eq!(entry, d.h.rows.len());
             assert_eq!(edges, d.h.edges.len());
-            assert_eq!(d.apps(f, &[z, y, x]).unwrap(), entry);
+            assert_eq!(d.apps(f, &[z, y, x]).unwrap(), entry as Id);
         });
     }
 
@@ -1126,17 +1127,17 @@ mod tests {
             // Allow the base scan, but not a failed comparison under
             // the same hash. No payload may escape the interrupted call.
             let start = d.k.steps;
-            let before = (d.h.row_count, d.h.edges.len());
+            let before = (d.h.rows.len(), d.h.edges.len());
             let bounds = d.k.limit;
             d.k.limit_total(start + 3);
             let denied = d.apps(f, &[y, x]);
             d.k.restore_limit(bounds);
             assert!(matches!(denied, Err(KErr::Abort)));
             assert_eq!(d.k.steps - start, 5);
-            assert_eq!((d.h.row_count, d.h.edges.len()), before);
+            assert_eq!((d.h.rows.len(), d.h.edges.len()), before);
             let fyx = d.apps(f, &[y, x]).unwrap();
             assert_ne!(fyx, fxy);
-            d.info_mut(fxy).remember(t);
+            d.info_mut(fxy).unwrap().remember(t);
             assert_eq!(d.info(fxy).ty(), NONE);
             assert_eq!(d.info(fyx).known(), NONE);
 
@@ -1200,7 +1201,7 @@ mod tests {
             let x = d.fresh(t).unwrap();
             d.apps(f, &[x; 4]).unwrap();
             let y = d.fresh(t).unwrap();
-            let before = (d.h.row_count, d.reserved);
+            let before = (d.h.rows.len(), d.reserved);
             let remaining =
                 crate::resource::profile::MANAGED_LIVE_BYTES - d.k.b.snapshot().live_capacity_bytes;
             d.k.b.reserve(remaining).unwrap();
@@ -1208,7 +1209,7 @@ mod tests {
                 d.apps(f, &[y]),
                 Err(KErr::Resource(ResourceError::Storage))
             ));
-            assert_eq!((d.h.row_count, d.reserved), before);
+            assert_eq!((d.h.rows.len(), d.reserved), before);
             assert_eq!(d.h.edges.as_slice(), &[x; 4]);
             assert_eq!(d.h.edges.capacity(), 4);
             d.k.b.release(remaining).unwrap();

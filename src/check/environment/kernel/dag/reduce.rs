@@ -92,7 +92,7 @@ impl<'w> Dag<'_, '_, 'w, '_> {
             self.remember_path(t, result, hops)?;
         }
         // Only a direct request replaces the program with its WHNF.
-        self.info_mut(t).whnf = result;
+        self.info_mut(t)?.whnf = result;
         self.k.b.observe(Event::NormalizationCacheInsertions, 1);
         if matches!(self.descent, Descent::Seeking) && self.k.steps - start_steps > ARGS_BUDGET {
             self.try_descent(t)?;
@@ -118,7 +118,7 @@ impl<'w> Dag<'_, '_, 'w, '_> {
             let vacant = self.info(next).whnf == NONE;
             cache_event!(AliasPath, lookup(vacant));
             if vacant {
-                self.info_mut(next).whnf = result;
+                self.info_mut(next)?.whnf = result;
             }
             t = next;
         }
@@ -179,7 +179,7 @@ impl<'w> Dag<'_, '_, 'w, '_> {
         }
         self.reduced()?;
         if self.info(t).reduction == t {
-            self.info_mut(t).reduction = TYPED_BIT | result;
+            self.info_mut(t)?.reduction = TYPED_BIT | result;
         }
         Ok(Some(result))
     }
@@ -353,7 +353,7 @@ impl<'w> Dag<'_, '_, 'w, '_> {
             v
         };
         if applied && self.info(h).whnf == NONE {
-            self.info_mut(h).whnf = TYPED_BIT | value;
+            self.info_mut(h)?.whnf = TYPED_BIT | value;
         }
         Ok(Some(value))
     }
@@ -409,9 +409,9 @@ impl<'w> Dag<'_, '_, 'w, '_> {
         // Only after success can we memoize the last uncached head.
         // Preserve any delta link installed by a completed nested call.
         if cur != t && self.info(cur).reduction == NONE {
-            self.info_mut(cur).reduction = result;
+            self.record_core(cur, result);
         }
-        self.info_mut(t).reduction = result;
+        self.record_core(t, result);
         Ok(result)
     }
 
@@ -914,7 +914,7 @@ impl Dag<'_, '_, '_, '_> {
                 let p = self.mk(Node::Proj(family, i, major))?;
                 // The instantiated field telescope justifies known-only
                 // inference. Original projections must still pass verification.
-                let info = self.info_mut(p);
+                let info = self.info_mut(p)?;
                 info.remember(domain);
                 fields.push(p);
                 if i + 1 < count {
@@ -1442,7 +1442,7 @@ fn nat_rec_preserves_function_valued_ih_and_extra_argument() {
 fn aliases_share_a_completed_whnf_without_overwriting_code() {
     with_empty(|d| {
         let ty = d.mk(Node::Sort(LevelId::ZERO)).unwrap();
-        d.info_mut(ty).reduction = ty;
+        d.info_mut(ty).unwrap().reduction = ty;
         // Only applications and constants can own a delta link.
         let aliases = (0..64)
             .map(|_| {
@@ -1452,11 +1452,11 @@ fn aliases_share_a_completed_whnf_without_overwriting_code() {
             .collect::<Vec<_>>();
         let mut next = ty;
         for &id in aliases.iter().rev() {
-            d.info_mut(id).reduction = TYPED_BIT | next;
+            d.info_mut(id).unwrap().reduction = TYPED_BIT | next;
             next = id;
         }
         let code = TYPED_BIT | 21;
-        d.info_mut(aliases[20]).whnf = code;
+        d.info_mut(aliases[20]).unwrap().whnf = code;
         let saved = d.k.limit;
         d.k.limit_total(d.k.steps + 10);
         assert!(matches!(d.whnf(aliases[0]), Err(KErr::Abort)));
@@ -1488,7 +1488,7 @@ fn intermediate_cores_are_published_only_after_success() {
         let inner = d.mk(Node::Ascribed(ty, value)).unwrap();
         let outer = d.mk(Node::Ascribed(ty, inner)).unwrap();
         let code = TYPED_BIT | 31;
-        d.info_mut(value).whnf = code;
+        d.info_mut(value).unwrap().whnf = code;
         let saved = d.k.limit;
         d.k.limit_total(d.k.steps + 1);
         assert!(matches!(d.core(outer), Err(KErr::Abort)));
@@ -1519,7 +1519,7 @@ fn intermediate_cores_are_published_only_after_success() {
         // Visiting it through another wrapper must not replace that link.
         let head = d.fresh(ty).unwrap();
         let old = d.apps(head, &[ty]).unwrap();
-        d.info_mut(old).reduction = TYPED_BIT | value;
+        d.info_mut(old).unwrap().reduction = TYPED_BIT | value;
         let wrapper = d.mk(Node::Ascribed(ty, old)).unwrap();
         assert_eq!(d.core(wrapper).unwrap(), old);
         assert_eq!(d.cached_delta(old), value);

@@ -178,9 +178,9 @@ impl Exact {
                         break at;
                     }
                     Probe::Vacant(_) => {
-                        if self.slots.allocation() + self.entries.allocation()
-                            >= crate::resource::profile::CACHE_BYTES_PER_SESSION
-                        {
+                        // Once this graph cannot be retained, spend additional
+                        // storage on its values instead of growing this index.
+                        if *reserved >= crate::resource::profile::CACHE_BYTES_PER_SESSION {
                             self.replace_home(k, v);
                             return Ok(());
                         }
@@ -516,9 +516,17 @@ mod evaluation_tests {
         for i in 0..16 {
             memo.insert(key(i), i, &mut b, &mut reserved).unwrap();
         }
-        memo.replace_home([8, 0, 0, 0], 17); // Empty home. No room to append.
+        let limit = crate::resource::profile::CACHE_BYTES_PER_SESSION;
+        b.reserve(limit - reserved).unwrap();
+        reserved = limit;
+        // At the graph limit a vacant home skips the hint, an occupied
+        // home replaces one entry. Neither may grow the directory.
+        memo.insert([8, 0, 0, 0], 17, &mut b, &mut reserved)
+            .unwrap();
         assert_eq!(memo.slots[8], NONE);
-        memo.replace_home(key(16), 16);
+        memo.insert(key(16), 16, &mut b, &mut reserved).unwrap();
+        assert_eq!(reserved, limit);
+        assert_eq!(b.snapshot().live_capacity_bytes, limit);
         assert!(matches!(memo.locate(&key(7)), Probe::Vacant(_)));
         for i in (0..=16).filter(|&i| i != 7) {
             assert!(matches!(memo.locate(&key(i)), Probe::Found(id)

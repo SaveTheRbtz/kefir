@@ -81,7 +81,7 @@ impl<'w> Dag<'_, '_, 'w, '_> {
             tag = self.compile_delta(s, args.len)?;
             // A shorter call or an unfinished compilation cannot publish.
             if tag != NONE && self.info(h).whnf == NONE {
-                self.info_mut(h).whnf = tag;
+                self.info_mut(h)?.whnf = tag;
             }
         }
         let Some(start) = address(tag) else {
@@ -418,7 +418,7 @@ impl<'w> Dag<'_, '_, 'w, '_> {
         }
         let mut tag = self.info(ty).whnf;
         if tag == NONE {
-            self.info_mut(ty).whnf = SEEN_ONCE;
+            self.info_mut(ty)?.whnf = SEEN_ONCE;
             return Ok(None);
         }
         if tag == SEEN_ONCE {
@@ -430,7 +430,7 @@ impl<'w> Dag<'_, '_, 'w, '_> {
             // If resolving closed constants populated the actual WHNF, leave
             // that result in place. No unfinished program is visible.
             if self.info(ty).whnf == SEEN_ONCE {
-                self.info_mut(ty).whnf = tag;
+                self.info_mut(ty)?.whnf = tag;
             }
         }
         let Some(at) = address(tag) else {
