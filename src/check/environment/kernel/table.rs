@@ -178,9 +178,9 @@ impl Exact {
                         break at;
                     }
                     Probe::Vacant(_) => {
-                        // Once this graph cannot be retained, spend additional
-                        // storage on its values instead of growing this index.
-                        if *reserved >= crate::resource::profile::CACHE_BYTES_PER_SESSION {
+                        // Double the optional index only while another working
+                        // set of this size fits in the graph cache.
+                        if *reserved >= crate::resource::profile::CACHE_BYTES_PER_SESSION / 2 {
                             self.replace_home(k, v);
                             return Ok(());
                         }
