@@ -30,3 +30,6 @@ serde_json = { version = "=1.0.145", features = ["raw_value"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "=0.61.2", features = ["Win32_System_Memory", "Win32_System_Threading"] }
+
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
+mimalloc = "=0.1.52"
