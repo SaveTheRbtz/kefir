@@ -105,8 +105,8 @@ answers mean, and how it computes.
   fits the session cache limit and leaves room for another graph of that size.
 - **Proofs start while input arrives.** Each proof sees only the declarations
   available at its original position. Workers share the immutable input
-  rows and keep their own temporary values. A failed check can retry one
-  declaration. Acceptance waits for the end of input and every proof.
+  rows and keep their own temporary values. Acceptance waits for the end
+  of input and every proof.
 
 ## Build and run
 
@@ -122,10 +122,13 @@ IN=path/to/export.ndjson ./target/release/kefir
 On Linux and 64-bit Windows, regular files and pipes use the same streaming
 checker. By default it uses the CPUs available to the process. Concurrent
 file checks in one process share a worker pool. `--proof-threads=N` limits
-execution, including `1` for a single thread. Work assignments and resource
-allowances stay with each sequence of proofs when another thread takes over.
-Workers borrow capacity when they receive their first proof. Under pressure
-the reader collects unused capacity and resumes at the next record.
+execution, including `1` for a single thread.
+
+Each check has one managed budget. The reader and workers draw from it
+as needed. To keep results independent of thread timing, Kefir counts
+the peaks of potentially concurrent workers together. If the total exceeds
+the limit, `resource.concurrent` reports the prefix before parallel checking
+and leaves the failing declaration unspecified.
 
 `Run::check_file` starts regular files at byte zero.
 `Run::check_file_single_pass` and `Run::check_file_parallel` start at the
@@ -135,7 +138,7 @@ in order. They use the same streaming decoder and source identifiers.
 
 The [value graph](scripts/bench/PERFORMANCE-SHARING.md#what-can-a-second-worker-verify)
 can divide an application into independent checks. Workers use the same
-pool for decoding, proof checking and retries. Every required check must
+pool for decoding and proof checking. Every required check must
 succeed, including those that finish after their consumers.
 
 For a build tuned to the machine it runs on, use

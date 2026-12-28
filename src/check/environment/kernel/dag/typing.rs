@@ -222,8 +222,7 @@ impl Dag<'_, '_, '_, '_> {
         let names = self.k.names;
         let exprs = self.k.exprs;
         let universe = self.k.levels.original_scope();
-        let (mut child, prior) = self.k.b.fork(right.len(), jobs.len());
-        let mut pending = 0;
+        let (mut child, prior) = self.k.b.fork();
         #[cfg(feature = "cache-stats")]
         let owner = std::thread::current().id();
         let check_right = || {
@@ -234,7 +233,6 @@ impl Dag<'_, '_, '_, '_> {
                 (names, source, exprs),
                 universe,
                 &mut child,
-                &mut pending,
                 |k| {
                     k.deadline = ARGUMENT_WORK;
                     k.init()?;
@@ -254,7 +252,6 @@ impl Dag<'_, '_, '_, '_> {
             .b
             .join((child, prior))
             .ok_or(ResourceError::Invariant)?;
-        self.k.b.charge_work(pending)?;
         cache_event!(DagFork, lookup(first.is_ok() && second.is_ok()));
         if let Err(KErr::Resource(e)) = second {
             return Err(e.into());

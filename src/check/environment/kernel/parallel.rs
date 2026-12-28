@@ -6,7 +6,6 @@ pub(super) fn on_prefix(
     (names, source, exprs): (&Names, &Levels, &Expressions),
     universes: crate::syntax::levels::OriginalUniverseScope,
     b: &mut Budget,
-    uncharged: &mut u64,
     check: impl FnOnce(&mut Kernel<'_, '_, '_>) -> R<()>,
 ) -> R<()> {
     #[cfg(feature = "cache-stats")]
@@ -27,12 +26,6 @@ pub(super) fn on_prefix(
     drop(k);
     let charge = b.charge_work(pending);
     let cleanup = select_cleanup([b.release(reserved), levels.end_graph(b)]);
-    if charge == Err(ResourceError::Work) {
-        // Do not lose the unflushed steps if the worker ran out of its
-        // local allowance. The parent admits the sum at the join.
-        *uncharged = pending;
-    }
-
     let operation = match result {
         Err(KErr::Resource(e)) => Err(e),
         _ => Ok(()),

@@ -90,8 +90,10 @@ impl Run {
         }
     }
     fn frozen(&self) -> Frozen {
-        let p = self.budget.progress();
-        let b = self.budget.snapshot();
+        let (p, b) = self
+            .budget
+            .conflict()
+            .unwrap_or_else(|| (self.budget.progress(), self.budget.snapshot()));
         Frozen {
             checked_declarations: p.checked_declarations,
             input_bytes: p.input_bytes,
@@ -316,23 +318,20 @@ impl Run {
             Err(error) => return self.emit(error.failure_report(), None, None, output),
         };
         decoder.set_stack_base(&stack_anchor);
-        // One physical thread executes the same reservations, domains and
-        // retries inline. Detailed attribution tracks one declaration at
-        // a time. Portable targets lack a mapped prefix.
-        let defer = cfg!(any(
+        // Thread limits only change where the same proof owners run.
+        // Detailed attribution observes one declaration at a time.
+        let schedule = (cfg!(any(
             target_os = "linux",
             all(windows, target_pointer_width = "64")
-        )) && !self.requested;
-        let threads = if defer { self.proof_threads } else { 1 };
-        let result = parallelism::with_team(threads, || {
-            stream::check_with_axiom_policy(
-                reader,
-                &mut decoder,
-                &mut self.budget,
-                self.axiom_policy,
-                defer,
-            )
-        });
+        )) && !self.requested)
+            .then_some(self.proof_threads);
+        let result = stream::check_with_axiom_policy(
+            reader,
+            &mut decoder,
+            &mut self.budget,
+            self.axiom_policy,
+            schedule,
+        );
         let malformed_literal = decoder.malformed_literal;
         drop(decoder); // remaining completion owns only report bytes and flat retirement
         match result {

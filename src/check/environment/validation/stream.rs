@@ -171,7 +171,7 @@ pub(crate) fn check_with_axiom_policy<R: Read>(
     decoder: &mut Decoder,
     budget: &mut Budget,
     axiom_policy: crate::AxiomPolicy,
-    defer: bool,
+    schedule: Option<usize>,
 ) -> Result<Complete, Stopped> {
     let mut state = match State::new(budget) {
         Ok(state) => state,
@@ -218,102 +218,92 @@ pub(crate) fn check_with_axiom_policy<R: Read>(
     };
     // Only this invocation can see provisional entries. Its caller publishes a
     // result after resolving all preceding obligations in source order.
-    let mut pending = defer.then(super::super::frozen::Pending::default);
+    let mut pending = schedule.map(|_| super::super::frozen::Pending::default());
     let mut attempted = 0u64;
     let mut rejection = None;
     let mut kind = None;
     budget.switch_bucket(crate::resource::Bucket::Input);
     let mut pipeline = super::super::frozen::Pipeline::default();
-    let mut result = loop {
-        let end = crate::run::parallelism::scope(|scope| {
-            loop {
-                // This is evidence for this callback only, never the preceding record.
-                kind = None;
-                let next = stream.next_ignoring_syntax(budget, |item, decoder, budget| {
-                    let declaration_kind = match &item {
-                        Item::Declaration(request) => Some(match request.kind {
-                            Kind::Axiom => DeclarationKind::Axiom,
-                            Kind::Definition => DeclarationKind::Definition,
-                            Kind::Theorem => DeclarationKind::Theorem,
-                            Kind::Opaque => DeclarationKind::Opaque,
-                        }),
-                        Item::Inductive(_) => Some(DeclarationKind::Inductive),
-                        Item::Quotient(_) => Some(DeclarationKind::Quotient),
-                        Item::Syntax => None,
+    let mut result = crate::run::parallelism::scope(schedule.unwrap_or(1), |scope| {
+        loop {
+            // This is evidence for this callback only, never the preceding record.
+            kind = None;
+            let next = stream.next_ignoring_syntax(budget, |item, decoder, budget| {
+                let declaration_kind = match &item {
+                    Item::Declaration(request) => Some(match request.kind {
+                        Kind::Axiom => DeclarationKind::Axiom,
+                        Kind::Definition => DeclarationKind::Definition,
+                        Kind::Theorem => DeclarationKind::Theorem,
+                        Kind::Opaque => DeclarationKind::Opaque,
+                    }),
+                    Item::Inductive(_) => Some(DeclarationKind::Inductive),
+                    Item::Quotient(_) => Some(DeclarationKind::Quotient),
+                    Item::Syntax => None,
+                };
+                if let Some(declaration_kind) = declaration_kind {
+                    attempted = attempted
+                        .checked_add(1)
+                        .ok_or_else(|| ResourceError::Counter.failure_report())?;
+                    kind = Some(declaration_kind);
+                    let admission = match item {
+                        Item::Declaration(request) => state.check_with_axiom_policy(
+                            &request,
+                            attempted,
+                            decoder,
+                            budget,
+                            axiom_policy,
+                            pending.as_mut(),
+                        )?,
+                        Item::Inductive(request) => {
+                            state.check_inductive(&request, attempted, decoder, budget)?
+                        }
+                        Item::Quotient(request) => {
+                            state.check_quotient(&request, attempted, decoder, budget)?
+                        }
+                        Item::Syntax => return Err(ResourceError::Invariant.failure_report()),
                     };
-                    if let Some(declaration_kind) = declaration_kind {
-                        attempted = attempted
-                            .checked_add(1)
-                            .ok_or_else(|| ResourceError::Counter.failure_report())?;
-                        kind = Some(declaration_kind);
-                        let admission = match item {
-                            Item::Declaration(request) => state.check_with_axiom_policy(
-                                &request,
-                                attempted,
-                                decoder,
-                                budget,
-                                axiom_policy,
-                                pending.as_mut(),
-                            )?,
-                            Item::Inductive(request) => {
-                                state.check_inductive(&request, attempted, decoder, budget)?
-                            }
-                            Item::Quotient(request) => {
-                                state.check_quotient(&request, attempted, decoder, budget)?
-                            }
-                            Item::Syntax => return Err(ResourceError::Invariant.failure_report()),
-                        };
-                        if admission == Admission::Installed
-                            && let Some(jobs) = pending.as_mut()
-                        {
-                            pipeline
-                                .offer(scope, jobs, &mut state.environment, decoder, budget)
-                                .ok_or_else(super::unsupported)?;
-                        }
-                        if admission != Admission::Installed {
-                            rejection = Some(Rejection {
-                                record: std::num::NonZeroU64::new(budget.progress().records)
-                                    .ok_or_else(|| ResourceError::Invariant.failure_report())?,
-                                declaration: std::num::NonZeroU64::new(attempted)
-                                    .ok_or_else(|| ResourceError::Counter.failure_report())?,
-                                kind: declaration_kind,
-                            });
-                        }
+                    if admission == Admission::Installed
+                        && let Some(jobs) = pending.as_mut()
+                    {
+                        pipeline
+                            .offer(scope, jobs, &mut state.environment, decoder, budget)
+                            .ok_or_else(super::unsupported)?;
                     }
-                    Ok(())
-                });
-                match next {
-                    Ok(Next::End) => break Some(Ok(())),
-                    Ok(Next::Item(())) if rejection.is_some() => break Some(Ok(())),
-                    Ok(Next::Header | Next::Item(())) => {
-                        if pipeline.needs_credit(budget) {
-                            break None;
-                        }
-                    }
-                    Err(error) => {
-                        #[cfg(feature = "introspection")]
-                        if !matches!(error, Failure::Consumer(_)) {
-                            capture(
-                                budget,
-                                stream.diagnostic_syntax(),
-                                &[crate::report::failure_snapshot::Rule::Decode],
-                                None,
-                            );
-                        }
-                        break Some(Err(error.facts()));
+                    if admission != Admission::Installed {
+                        rejection = Some(Rejection {
+                            record: std::num::NonZeroU64::new(budget.progress().records)
+                                .ok_or_else(|| ResourceError::Invariant.failure_report())?,
+                            declaration: std::num::NonZeroU64::new(attempted)
+                                .ok_or_else(|| ResourceError::Counter.failure_report())?,
+                            kind: declaration_kind,
+                        });
                     }
                 }
+                Ok(())
+            });
+            match next {
+                Ok(Next::End) => break Ok(()),
+                Ok(Next::Item(())) if rejection.is_some() => break Ok(()),
+                Ok(Next::Header | Next::Item(())) => {
+                    if budget.conflict().is_some() {
+                        break Err(Mapped::Consumer(crate::resource::failure::CONCURRENT));
+                    }
+                }
+                Err(error) => {
+                    #[cfg(feature = "introspection")]
+                    if !matches!(error, Failure::Consumer(_)) {
+                        capture(
+                            budget,
+                            stream.diagnostic_syntax(),
+                            &[crate::report::failure_snapshot::Rule::Decode],
+                            None,
+                        );
+                    }
+                    break Err(error.facts());
+                }
             }
-        });
-        if let Some(outcome) = end {
-            break outcome;
         }
-        match pipeline.settle(budget) {
-            Some(true) => continue,
-            Some(false) => break Ok(()),
-            None => break Err(Mapped::Consumer(ResourceError::Invariant.failure_report())),
-        }
-    };
+    });
     let mut records = stream.decoded_records();
     let mut input_bytes = stream.admitted_bytes();
     let mut record = stream.failure_record();
@@ -327,7 +317,7 @@ pub(crate) fn check_with_axiom_policy<R: Read>(
     // declaration. Work and storage include the attempted speculation.
     if let Some(jobs) = pending {
         let all_published = pipeline.complete(&jobs);
-        let resolved = pipeline.finish(jobs, &state.environment, decoder, budget);
+        let resolved = pipeline.finish(jobs, budget);
         match resolved {
             Some(None) if all_published || result.is_err() || rejection.is_some() => {}
             Some(Some(problem))
@@ -361,6 +351,21 @@ pub(crate) fn check_with_axiom_policy<R: Read>(
             Some(Some(_)) => {}
             _ => result = Err(Mapped::Consumer(ResourceError::Invariant.failure_report())),
         }
+    }
+    // Aggregate exhaustion has no schedule-independent failing job. Only
+    // the prefix at publication is reproducible. Preserve internal errors.
+    if let Some((prefix, _)) = budget.conflict()
+        && result
+            .as_ref()
+            .err()
+            .is_none_or(|e| mapped_report(e).outcome != FailureOutcome::InternalError)
+    {
+        state.checked = prefix.checked_declarations;
+        records = prefix.records;
+        input_bytes = prefix.input_bytes;
+        record = None;
+        kind = None;
+        result = Err(Mapped::Consumer(crate::resource::failure::CONCURRENT));
     }
     let result_cause = result.err();
     #[cfg(feature = "introspection")]
@@ -477,11 +482,7 @@ pub(in crate::check::environment) fn with_theorem_fixture<T>(
     any(target_os = "linux", all(windows, target_pointer_width = "64"))
 ))]
 #[test]
-fn pressure_returns_credit_without_republishing_a_verified_prefix() {
-    use super::super::frozen::{Pending, Pipeline};
-
-    // Two distinct proofs under the same namespace. The second offer must
-    // start at the end of the first assignment even after its owner retired.
+fn shared_exhaustion_has_no_racing_declaration_location() {
     let input = br#"{"meta":{"exporter":{"name":"test","version":"1"},"format":{"version":"3.1.0"},"lean":{"version":"test","githash":"0000000000000000000000000000000000000000"}}}
 {"in":1,"str":{"pre":0,"str":"ns"}}
 {"in":2,"str":{"pre":1,"str":"a"}}
@@ -494,82 +495,46 @@ fn pressure_returns_credit_without_republishing_a_verified_prefix() {
 {"ie":4,"lam":{"binderInfo":"default","name":0,"type":0,"body":1}}
 {"def":{"all":[3],"hints":"abbrev","levelParams":[],"name":3,"safety":"safe","type":2,"value":4}}
 "#;
-    for refuse in [false, true] {
-        let mut reader = &input[..];
-        let mut b = Budget::new();
-        let mut decoder = Decoder::new(&mut b).unwrap();
-        let mut state = State::new(&mut b).unwrap();
-        let mut stream = Stream::<_, FailureReport>::new(&mut reader, &mut decoder, &mut b)
-            .ok()
-            .unwrap();
-        let mut jobs = Pending::default();
-        let mut pipe = Pipeline::default();
-        let mut ordinal = 0;
-        crate::run::parallelism::with_team(2, || {
-            loop {
-                let next = stream.next_ignoring_syntax(&mut b, |item, decoder, b| {
-                    let Item::Declaration(req) = item else {
-                        return Ok(());
-                    };
-                    ordinal += 1;
-                    let status = state.check_with_axiom_policy(
-                        &req,
-                        ordinal,
-                        decoder,
-                        b,
-                        crate::AxiomPolicy::default(),
-                        Some(&mut jobs),
-                    )?;
-                    assert!(status == Admission::Installed);
-                    assert!(!pipe.complete(&jobs));
-                    if ordinal == 2 && refuse {
-                        let held = b.remaining_storage() - 256;
-                        b.reserve(held).unwrap();
-                        assert!(
-                            pipe.offer(None, &mut jobs, &mut state.environment, decoder, b)
-                                .is_none()
-                        );
-                        b.release(held).unwrap();
-                    } else {
-                        crate::run::parallelism::scope(|scope| {
-                            pipe.offer(scope, &mut jobs, &mut state.environment, decoder, b)
-                                .unwrap();
-                        });
-                    }
-                    if ordinal == 1 {
-                        let held = b.remaining_storage();
-                        b.reserve(held).unwrap();
-                        assert!(pipe.needs_credit(b));
-                        let free = b.remaining_storage();
-                        assert_eq!(pipe.settle(b), Some(true));
-                        assert!(b.remaining_storage() > free);
-                        b.release(held).unwrap();
-                        assert!(!pipe.needs_credit(b));
-                    }
-                    Ok(())
-                });
-                if matches!(next, Ok(Next::End)) {
-                    break;
-                }
-                assert!(matches!(next, Ok(Next::Header | Next::Item(()))));
+    let mut b = Budget::new();
+    let mut decoder = Decoder::new(&mut b).unwrap();
+    let mut reader = &input[..];
+    let policy = crate::AxiomPolicy::default();
+    let completed =
+        check_with_axiom_policy(&mut reader, &mut decoder, &mut b, policy, Some(1)).unwrap();
+    let cost = b.snapshot();
+    assert_eq!(completed.checked(), 2);
+    for (bytes, work) in [
+        (cost.peak_live_capacity_bytes - 1, 0),
+        (0, cost.work_charged - 1),
+    ] {
+        let mut prefix = None;
+        for threads in [1, 2, 4] {
+            let mut b = Budget::new();
+            if bytes > 0 {
+                b.reserve(b.remaining_storage() - bytes).unwrap();
             }
-        });
-        assert_eq!(ordinal, 2);
-        assert_eq!(pipe.complete(&jobs), !refuse);
-        stream.retire(&mut b).unwrap();
-        assert!(
-            pipe.finish(jobs, &state.environment, &decoder, &mut b)
-                .unwrap()
-                .is_none()
-        );
-        state.retire(&mut b).unwrap();
-        assert_eq!(
-            b.remaining_work() + b.snapshot().work_charged,
-            crate::resource::profile::WORK_CHARGED
-        );
-        assert_eq!(
-            b.remaining_storage() + b.snapshot().live_capacity_bytes,
-            crate::resource::profile::MANAGED_LIVE_BYTES
-        );
+            if work > 0 {
+                b.charge_work(b.remaining_work() - work).unwrap();
+            }
+            let mut decoder = Decoder::new(&mut b).unwrap();
+            let mut reader = &input[..];
+            let stopped =
+                check_with_axiom_policy(&mut reader, &mut decoder, &mut b, policy, Some(threads))
+                    .err()
+                    .unwrap();
+            assert_eq!(
+                stopped.selected(),
+                crate::resource::failure::CONCURRENT,
+                "{bytes} bytes / {work} work, {threads} threads: {stopped:?}"
+            );
+            assert_eq!(stopped.checked, 0);
+            assert!(
+                stopped.record.is_none() && stopped.declaration.is_none() && stopped.kind.is_none()
+            );
+            assert_eq!(
+                prefix.get_or_insert(b.conflict().unwrap()),
+                &b.conflict().unwrap()
+            );
+        }
     }
 }

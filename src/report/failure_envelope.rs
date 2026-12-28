@@ -85,6 +85,7 @@ const DECLINE: &[&str] = &[
     "resource.reduction_path",
     "resource.work",
     "resource.storage",
+    "resource.concurrent",
     "resource.report",
     "resource.counter",
 ];

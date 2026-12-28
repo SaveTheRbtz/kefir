@@ -557,7 +557,7 @@ mod run_tests {
         let scalar = decode(&data, Limit::None, false);
         assert_eq!(scalar.2, 4001);
         assert_eq!(scalar.3, None);
-        crate::run::parallelism::with_team(3, || {
+        crate::run::parallelism::scope(3, |_| {
             for width in [3, 8, 23] {
                 assert_eq!(decode_with_window(&data, Limit::None, true, width), scalar);
             }

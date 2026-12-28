@@ -3,14 +3,14 @@
 //! frontiers or receive a definitive failure at their source position.
 //!
 //! Each job owns its completion. A worker can prove the judgment, report
-//! a contradiction at its source position or leave an explicit retry.
+//! a contradiction at its source position or decline it.
 //! A later result cannot discharge an earlier obligation.
 use super::*;
 use crate::syntax::column::Column;
 mod pipeline;
 use crate::check::environment::normalization::{Mode, Scope};
 use crate::decode::primitive_decode::declarations::{Hint, Kind, Request};
-use crate::decode::primitive_decode::ordinary_session::{Stop, Working};
+use crate::decode::primitive_decode::ordinary_session::{Negative, Stop, Working};
 use crate::decode::primitive_decode::{DeclarationKind, Decoder};
 use crate::resource::charged::{bytes, charged};
 use crate::resource::failure::FailureReport;
@@ -90,52 +90,19 @@ impl<'a, 'r> ScopedRequest<'a, 'r> {
     }
 }
 
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Attempt {
-    Verified,
-    Fresh,
-    Quotient,
-    Storage,
-    Work,
-}
-
-// Zero means no worker has completed the obligation. Neither a miss nor
-// the publication of a later result can advance the acceptance cursor.
 #[derive(Default)]
-struct Completion(AtomicU8);
+struct Completion(AtomicBool);
 impl Completion {
-    const VERIFIED: u8 = 1;
-    fn record(&self, attempt: Attempt) -> Option<()> {
-        let state = match attempt {
-            Attempt::Verified => Self::VERIFIED,
-            Attempt::Fresh => 2,
-            Attempt::Storage => 3,
-            Attempt::Work => 4,
-            Attempt::Quotient => 5,
-        };
+    fn verify(&self) -> Option<()> {
         self.0
-            .compare_exchange(0, state, Ordering::Release, Ordering::Relaxed)
-            .ok()?;
-        Some(())
+            .compare_exchange(false, true, Ordering::Release, Ordering::Relaxed)
+            .ok()
+            .map(drop)
     }
     fn verified(&self) -> bool {
-        self.0.load(Ordering::Acquire) == Self::VERIFIED
-    }
-    fn retry(&self) -> Option<Attempt> {
-        match self.0.load(Ordering::Acquire) {
-            2 => Some(Attempt::Fresh),
-            3 => Some(Attempt::Storage),
-            4 => Some(Attempt::Work),
-            5 => Some(Attempt::Quotient),
-            _ => None,
-        }
-    }
-    fn repaired(&self) -> Option<()> {
-        self.retry()?;
-        self.0.store(Self::VERIFIED, Ordering::Release);
-        Some(())
+        self.0.load(Ordering::Acquire)
     }
 }
 
@@ -182,6 +149,43 @@ impl Job {
             expression_end: self.expr_end as usize,
             level_end: self.level_end as usize,
         }
+    }
+
+    // Only a missing quotient schema or an inconclusive retained or
+    // split graph requires private syntax. Preserve the original authority.
+    fn check_private(
+        &self,
+        req: &Request<'_>,
+        env: &Environment,
+        decoder: &Decoder,
+        budget: &mut Budget,
+        reason: kernel::Attempt,
+    ) -> Result<Option<Negative>, FailureReport> {
+        let mut private = decoder
+            .repair(
+                self.mark,
+                self.name_end as usize,
+                self.level_end as usize,
+                self.universes,
+                budget,
+            )
+            .map_err(ResourceError::failure_report)?;
+        let anchor = 0;
+        private.set_stack_base(&anchor);
+        #[cfg(feature = "introspection")]
+        let _span = kernel::repair_span(self.ordinal, req.name, private.syntax().0);
+        let scope = self.scope(req);
+        let result = private.declaration_session(budget, |work| {
+            if reason == kernel::Attempt::NeedsQuotient {
+                kernel::check_with_quotient(env, ScopedRequest(req), &scope, work)
+            } else {
+                kernel::check(env, ScopedRequest(req), &scope, work, None)
+            }
+        });
+        private
+            .retire_repair(budget)
+            .map_err(ResourceError::failure_report)?;
+        result.map_err(|e| e.failure_report())
     }
 
     fn problem(
@@ -260,11 +264,11 @@ fn u32len(n: usize) -> Result<u32, ResourceError> {
 impl Pending {
     // Publication and graph splitting use the same deterministic estimate.
     // Each full block of fresh input can open one more independent premise.
-    fn demand(&self, index: usize, lanes: usize) -> Option<(u64, usize)> {
+    fn fresh_rows(&self, index: usize) -> Option<u64> {
         let before = index.checked_sub(1).map_or(0, |i| self.jobs[i].expr_end);
-        let fresh = u64::from(self.jobs.get(index)?.expr_end.checked_sub(before)?);
-        let width = (1 + fresh / kernel::CHARGE_BLOCK).min(lanes.max(2) as u64);
-        Some((fresh + 1, width as usize))
+        Some(u64::from(
+            self.jobs.get(index)?.expr_end.checked_sub(before)?,
+        ))
     }
 
     /// Original expression IDs enter the stream once. When both requested
@@ -418,114 +422,24 @@ impl Pending {
             + self.jobs.allocation()
             + self.authorities.allocation()
     }
-    // An outstanding job after the pool drains gets the released capacity.
-    // A definitive negative stops resolution in declaration order. Never
-    // evaluate the suffix again or report a later decoder error over it.
+    // The first unverified slot must be the first failed judgment.
+    // This pass never executes a proof.
     fn resolve(
         mut self,
         published: usize,
         failure: Option<Problem>,
-        source: &Environment,
-        decoder: &Decoder,
         b: &mut Budget,
     ) -> Option<Option<Problem>> {
         self.advance();
-        let mut problem = None;
-        for index in self.verified..published {
-            let job = self.jobs.get(index)?;
-            if job.result.verified() {
-                continue;
-            }
-            if failure.is_some_and(|p| p.index == index) {
-                problem = failure;
-                break;
-            }
-            let mut env = Environment::default();
-            env.borrow_prefix(
-                source,
-                job,
-                Some(self.authorities.get(job.authority as usize)?),
-            )
-            .ok()?;
-            let req = job.request(source)?;
-            problem = self.repair(index, &req, &env, decoder, b)?;
-            env.retire(b).ok()?;
-            if problem.is_some() {
-                break;
-            }
-        }
-        self.advance();
-        if problem.map_or(published, |p| p.index) != self.verified {
+        if failure.map_or(published, |p| p.index) != self.verified {
             return None;
         }
         let allocation = self.allocation();
         drop(self);
         b.release(allocation).ok()?;
-        Some(problem)
+        Some(failure)
     }
 
-    // Every repair gets a fresh private tail at the original IDs. Neither
-    // partial construction nor failure can modify any published syntax.
-    fn repair(
-        &self,
-        index: usize,
-        req: &Request<'_>,
-        env: &Environment,
-        decoder: &Decoder,
-        b: &mut Budget,
-    ) -> Option<Option<Problem>> {
-        let job = self.jobs.get(index)?;
-        let reason = job.result.retry()?;
-        let (mut scratch, prior) = b.fork(1, 1);
-        let budget = &mut scratch;
-        let result = match decoder.repair(
-            job.mark,
-            job.name_end as usize,
-            job.level_end as usize,
-            job.universes,
-            budget,
-        ) {
-            Ok(mut private) => {
-                let anchor = 0;
-                private.set_stack_base(&anchor);
-                #[cfg(feature = "introspection")]
-                let _span = kernel::repair_span(job.ordinal, req.name, private.syntax().0);
-                // Job::request recovered the scoped roots, parameters and
-                // authority. Never repeat admission or publish a second time.
-                let scope = job.scope(req);
-                let result = private.declaration_session(budget, |work| {
-                    let scoped = ScopedRequest(req);
-                    if reason == Attempt::Quotient {
-                        kernel::check_with_quotient(env, scoped, &scope, work)
-                    } else {
-                        kernel::check(env, scoped, &scope, work, None)
-                    }
-                });
-                let result = match result {
-                    Ok(None) => Ok(None),
-                    Ok(Some(reason)) => {
-                        super::validation::Admission::negative(reason, &private).map(Some)
-                    }
-                    Err(e) => Err(e.failure_report()),
-                };
-                private
-                    .retire_repair(budget)
-                    .map_err(ResourceError::failure_report)
-                    .and(result)
-            }
-            Err(e) => Err(e.failure_report()),
-        };
-        b.join((scratch, prior))?;
-        if matches!(result, Ok(None)) {
-            job.result.repaired()?;
-            return Some(None);
-        }
-        Some(Some(job.problem(
-            index,
-            declaration_kind(req)?,
-            result.err(),
-        )))
-    }
     fn worker(
         &self,
         indices: impl Iterator<Item = usize>,
@@ -534,21 +448,14 @@ impl Pending {
         worker: &mut Worker,
     ) -> Option<()> {
         let syntax = decoder.syntax();
-        let Worker {
-            failure,
-            next: _,
-            lanes,
-            b,
-            lane,
-            retention,
-        } = worker;
+        use super::normalization::{HeadError, UseError};
         let anchor = 0u8;
         let mut env = Environment::default();
         let mut levels = Levels::worker();
         let mut last_authority = None;
-        lane.set_stack_base(&anchor);
+        worker.lane.set_stack_base(&anchor);
         for index in indices {
-            if failure.is_some() {
+            if worker.failure.is_some() {
                 break;
             }
             let job = &self.jobs[index];
@@ -566,64 +473,47 @@ impl Pending {
             last_authority = Some(job.authority);
             let request = job.request(source)?;
             let scope = job.scope(&request);
-            // A storage refusal retires this lane's retained state. Retry
-            // once in resolution, when the other lanes have returned their
-            // allowances and this job can use the remaining file budget.
-            let (_, width) = self.demand(index, *lanes)?;
-            let attempt = match kernel::frozen_declaration(
+            let width = (1 + self.fresh_rows(index)? / kernel::CHARGE_BLOCK)
+                .min(worker.lanes.max(2) as u64) as usize;
+            let attempt = kernel::frozen_declaration(
                 &env,
                 ScopedRequest(&request),
                 &scope,
                 &names,
                 syntax.2,
                 &mut levels,
-                b,
-                retention,
-                lane,
+                &mut worker.b,
+                &mut worker.retention,
+                &mut worker.lane,
                 job.reuse_formation,
                 (width > 1).then_some((syntax.1, width)),
-            ) {
-                Ok(kernel::Attempt::Checked) => Attempt::Verified,
-                Ok(kernel::Attempt::Rejected(reason)) => {
-                    // Leave the obligation unverified. Resolution still
-                    // checks every earlier job before selecting this one.
-                    retention.retire(b).ok()?;
-                    *failure = Some(job.problem(
-                        index,
-                        declaration_kind(&request)?,
-                        super::validation::Admission::negative(reason, decoder).err(),
-                    ));
-                    break;
+            );
+            if attempt != Ok(kernel::Attempt::Checked) {
+                worker.retire_graph()?;
+            }
+            let result = match attempt {
+                Ok(kernel::Attempt::Checked) => {
+                    worker.retention.publish();
+                    Ok(None)
                 }
-                Ok(kernel::Attempt::NeedsQuotient) => Attempt::Quotient,
-                Ok(kernel::Attempt::Miss) => Attempt::Fresh,
-                Err(super::normalization::HeadError::Unsupported) => {
-                    retention.retire(b).ok()?;
-                    *failure = Some(job.problem(
-                        index,
-                        declaration_kind(&request)?,
-                        Some(super::validation::unsupported()),
-                    ));
-                    break;
+                Ok(kernel::Attempt::Rejected(reason)) => Ok(Some(reason)),
+                Ok(reason @ (kernel::Attempt::NeedsQuotient | kernel::Attempt::Miss)) => {
+                    job.check_private(&request, &env, decoder, &mut worker.b, reason)
                 }
-                Err(e) if e == ResourceError::Storage.into() => Attempt::Storage,
-                Err(e) if e == ResourceError::Work.into() => Attempt::Work,
+                Err(HeadError::Unsupported) => Err(super::validation::unsupported()),
+                Err(HeadError::Use(UseError::Resource(e))) => Err(e.failure_report()),
                 Err(_) => return None,
             };
-            if attempt == Attempt::Verified {
-                retention.publish();
-            } else {
-                retention.retire(b).ok()?;
-            }
-            job.result.record(attempt)?;
-            if matches!(attempt, Attempt::Fresh | Attempt::Quotient) {
-                let problem = self.repair(index, &request, &env, decoder, b)?;
-                if let Some(p) = problem
-                    && !p.resource_miss()
-                {
-                    *failure = Some(p);
+            let error = match result {
+                Ok(None) => {
+                    job.result.verify()?;
+                    continue;
                 }
-            }
+                Ok(Some(reason)) => super::validation::Admission::negative(reason, decoder).err(),
+                Err(error) => Some(error),
+            };
+            worker.failure = Some(job.problem(index, declaration_kind(&request)?, error));
+            break;
         }
         Some(())
     }
@@ -693,15 +583,6 @@ pub(super) struct Problem {
     pub(super) kind: DeclarationKind,
     pub(super) error: Option<FailureReport>,
 }
-impl Problem {
-    fn resource_miss(self) -> bool {
-        self.error.is_some_and(|e| {
-            e == ResourceError::Work.failure_report()
-                || e == ResourceError::Storage.failure_report()
-        })
-    }
-}
-
 struct Worker {
     lanes: usize,
     next: usize,
@@ -711,35 +592,37 @@ struct Worker {
     retention: kernel::Retention,
 }
 
+impl Worker {
+    fn retire_graph(&mut self) -> Option<()> {
+        // Dropping a retained graph charges its final literals. A failed
+        // debit is already recorded against the entire shared run.
+        match self.retention.retire(&mut self.b) {
+            Ok(()) => Some(()),
+            Err(ResourceError::Work) if self.b.conflict().is_some() => Some(()),
+            Err(_) => None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::syntax::names::Component;
 
     #[test]
-    fn unassigned_slots_are_not_repairs_and_retries_are_not_successes() {
+    fn only_consecutive_successes_advance_the_prefix() {
         let results: [Completion; 4] = Default::default();
         let prefix = || results.iter().take_while(|r| r.verified()).count();
-        results[3].record(Attempt::Verified).unwrap();
-        assert_eq!(prefix(), 0);
-        assert_eq!(results[0].repaired(), None);
-        results[0].record(Attempt::Verified).unwrap();
-        assert_eq!(prefix(), 1);
-        for (slot, reason) in results[1..3].iter().zip([Attempt::Work, Attempt::Storage]) {
-            slot.record(reason).unwrap();
-            assert_eq!(slot.retry(), Some(reason));
-            assert_eq!(slot.record(Attempt::Verified), None);
+        for (i, count) in [(3, 0), (0, 1), (2, 1), (1, 4)] {
+            results[i].verify().unwrap();
+            assert_eq!(prefix(), count);
+            assert_eq!(results[i].verify(), None);
         }
-        results[2].repaired().unwrap();
-        assert_eq!(prefix(), 1);
-        results[1].repaired().unwrap();
-        assert_eq!(prefix(), 4);
-        assert_eq!(results[1].repaired(), None);
     }
 
     #[cfg(any(target_os = "linux", all(windows, target_pointer_width = "64")))]
     #[test]
-    fn cold_repair_distinguishes_a_rigid_contradiction_from_a_retry() {
+    fn private_check_distinguishes_a_rigid_contradiction_from_a_missing_schema() {
         use crate::decode::primitive_decode::{
             Item,
             stream::{Next, Stream},
@@ -789,22 +672,24 @@ r#"{"def":{"all":[1],"hints":"abbrev","levelParams":[],"name":1,"safety":"safe",
                     // With a schema request the next step must construct
                     // the schema. This environment has no quotient package.
                     // Replaying the plain attempt would reject instead.
-                    let slot = &mut jobs.jobs[0].result;
-                    slot.record(Attempt::Quotient).unwrap();
-                    let absent = jobs
-                        .repair(0, &req, &env, &frozen, &mut lane)
-                        .unwrap()
-                        .unwrap();
-                    assert_eq!(absent.error, Some(super::super::validation::unsupported()));
+                    let job = &jobs.jobs[0];
+                    let absent = job.check_private(
+                        &req,
+                        &env,
+                        &frozen,
+                        &mut lane,
+                        kernel::Attempt::NeedsQuotient,
+                    );
+                    assert_eq!(absent, Err(super::super::validation::unsupported()));
                     assert_eq!(lane.snapshot().live_capacity_bytes, 0);
-                    jobs.jobs[0].result = Completion::default();
-                    jobs.jobs[0].result.record(Attempt::Fresh).unwrap();
-                    let problem = jobs
-                        .repair(0, &req, &env, &frozen, &mut lane)
+                    let reason = job
+                        .check_private(&req, &env, &frozen, &mut lane, kernel::Attempt::Miss)
                         .unwrap()
                         .unwrap();
-                    assert_eq!(problem.ordinal, 1);
-                    assert!(problem.error.is_none(), "{version} {body}");
+                    assert!(
+                        super::super::validation::Admission::negative(reason, &frozen).is_ok(),
+                        "{version} {body}"
+                    );
                     assert!(!jobs.jobs[0].result.verified());
                     assert_eq!(lane.snapshot().live_capacity_bytes, 0);
                     checked = true;

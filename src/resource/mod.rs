@@ -2,6 +2,11 @@
 #[cfg(target_pointer_width = "64")]
 use std::mem::size_of;
 
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
+};
+
 pub(crate) mod failure;
 
 pub(crate) mod charged;
@@ -99,9 +104,28 @@ pub(crate) struct Progress {
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(size_of::<Progress>() == 24);
 
+// Shared counters grant capacity. They never supply cache policy, proof
+// order or a public high-water mark. No graph data is published through them.
+struct Shared {
+    bytes: AtomicU64,
+    work: AtomicU64,
+    exhausted: AtomicBool,
+    start: (Progress, Snapshot),
+}
+
+impl Shared {
+    fn claim(&self, free: &AtomicU64, n: u64, error: ResourceError) -> Result<(), ResourceError> {
+        free.fetch_update(Relaxed, Relaxed, |left| left.checked_sub(n))
+            .map(|_| ())
+            .map_err(|_| {
+                self.exhausted.store(true, Relaxed);
+                error
+            })
+    }
+}
+
 pub(crate) struct Budget {
-    work_limit: u64,
-    storage_limit: u64,
+    shared: Option<Arc<Shared>>,
     snapshot: Snapshot,
     progress: Progress,
     frames: usize,
@@ -115,14 +139,12 @@ pub(crate) struct Budget {
 
 impl Budget {
     pub(crate) fn new() -> Self {
-        let (work_limit, storage_limit) = (WORK, STORAGE);
         #[cfg(feature = "introspection")]
         let mut diagnostics = Diagnostics::default();
         #[cfg(feature = "introspection")]
         let rows = Some(crate::report::attribution::Rows::new(&mut diagnostics));
         Self {
-            work_limit,
-            storage_limit,
+            shared: None,
             snapshot: Snapshot::default(),
             progress: Progress::default(),
             frames: 0,
@@ -275,7 +297,13 @@ impl Budget {
             .work_charged
             .checked_add(units)
             .ok_or(ResourceError::Counter)?;
-        if next > self.work_limit {
+        // Evaluator steps and syntax spans already arrive in blocks. Debit the
+        // exact count, including the final partial block, once per flush.
+        if let Some(pool) = &self.shared {
+            if units != 0 {
+                pool.claim(&pool.work, units, ResourceError::Work)?;
+            }
+        } else if next > WORK {
             return Err(ResourceError::Work);
         }
         self.snapshot.work_charged = next;
@@ -289,7 +317,11 @@ impl Budget {
             .live_capacity_bytes
             .checked_add(bytes)
             .ok_or(ResourceError::Counter)?;
-        if next > self.storage_limit {
+        if let Some(pool) = &self.shared {
+            if bytes != 0 {
+                pool.claim(&pool.bytes, bytes, ResourceError::Storage)?;
+            }
+        } else if next > STORAGE {
             return Err(ResourceError::Storage);
         }
         self.snapshot.live_capacity_bytes = next;
@@ -304,11 +336,11 @@ impl Budget {
     /// Upper bounds for a private span that cannot interleave other charges.
     /// The span must still publish the exact charges for its completed prefix.
     pub(crate) fn remaining_work(&self) -> u64 {
-        self.work_limit - self.snapshot.work_charged
+        WORK - self.snapshot.work_charged
     }
 
     pub(crate) fn remaining_storage(&self) -> u64 {
-        self.storage_limit - self.snapshot.live_capacity_bytes
+        STORAGE - self.snapshot.live_capacity_bytes
     }
 
     /// Test whether a complete arithmetic plan fits before selecting its algorithm.
@@ -316,7 +348,7 @@ impl Budget {
         self.snapshot
             .work_charged
             .checked_add(work)
-            .is_some_and(|end| end <= self.work_limit)
+            .is_some_and(|end| end <= WORK)
     }
 
     /// Deterministic optional-cache admission check; this does not reserve any
@@ -325,7 +357,7 @@ impl Budget {
         self.snapshot
             .live_capacity_bytes
             .checked_add(bytes)
-            .is_some_and(|next| next <= self.storage_limit)
+            .is_some_and(|next| next <= STORAGE)
     }
     /// Call only after the corresponding requested allocation is no longer owned.
     pub(crate) fn release(&mut self, bytes: u64) -> Result<(), ResourceError> {
@@ -334,6 +366,11 @@ impl Budget {
             .live_capacity_bytes
             .checked_sub(bytes)
             .ok_or(ResourceError::Invariant)?;
+        if bytes != 0
+            && let Some(pool) = &self.shared
+        {
+            pool.bytes.fetch_add(bytes, Relaxed);
+        }
         Ok(())
     }
 
@@ -654,67 +691,111 @@ crate::resource::charged::charged! {
 }
 
 impl Budget {
-    // A split owns disjoint credit. Count only the peaks that can actually
-    // overlap, and return all unused credit after joining the owners.
-    pub(crate) fn begin_overlap(&mut self) -> Snapshot {
-        let prior = self.snapshot;
-        self.snapshot.peak_live_capacity_bytes = prior.live_capacity_bytes;
-        prior
+    /// The first deferred declaration starts one concurrent accounting
+    /// interval. All descendants draw from this same run's physical pool.
+    pub(crate) fn share(&mut self) -> Result<(), ResourceError> {
+        if self.shared.is_some() {
+            return Err(ResourceError::Invariant);
+        }
+        self.reserve(Self::POOL_BYTES)?;
+        // The reader has installed the first provisional declaration.
+        let mut prefix = self.progress;
+        prefix.checked_declarations = prefix.checked_declarations.saturating_sub(1);
+        self.shared = Some(Arc::new(Shared {
+            bytes: AtomicU64::new(self.remaining_storage()),
+            work: AtomicU64::new(self.remaining_work()),
+            exhausted: AtomicBool::new(false),
+            start: (prefix, self.snapshot),
+        }));
+        self.snapshot.peak_live_capacity_bytes = self.snapshot.live_capacity_bytes;
+        Ok(())
+    }
+    const POOL_BYTES: u64 =
+        (std::mem::size_of::<Shared>() + 2 * std::mem::size_of::<usize>()) as u64;
+
+    pub(crate) fn child(&self) -> Self {
+        Self {
+            shared: self.shared.clone(),
+            ..Self::new()
+        }
     }
 
-    pub(crate) fn lend(&mut self, part: usize, total: usize) -> Self {
-        assert!(part > 0 && part <= total);
-        let share = |free: u64| ((u128::from(free) * part as u128) / total as u128) as u64;
-        let mut child = Self::new();
-        child.work_limit = share(self.remaining_work());
-        // A later borrower overlaps the same interval. Keep the reader's
-        // peak covered even if some of that memory has since been freed.
-        child.storage_limit = share(self.storage_limit - self.snapshot.peak_live_capacity_bytes);
-        self.work_limit -= child.work_limit;
-        self.storage_limit -= child.storage_limit;
-        child
+    // A physical shortage can belong to different tasks under different
+    // schedules. Only the prefix preceding the concurrent interval can
+    // supply public counters for a failed aggregate reservation.
+    pub(crate) fn conflict(&self) -> Option<(Progress, Snapshot)> {
+        let pool = self.shared.as_ref()?;
+        pool.exhausted.load(Relaxed).then_some(pool.start)
     }
 
-    pub(crate) fn reclaim(&mut self, child: Self) -> Option<()> {
-        self.work_limit = self.work_limit.checked_add(child.work_limit)?;
-        self.storage_limit = self.storage_limit.checked_add(child.storage_limit)?;
-        self.charge_work(child.snapshot.work_charged).ok()?;
+    pub(crate) fn close(&mut self) -> Option<()> {
+        if let Some(pool) = &self.shared {
+            if Arc::strong_count(pool) != 1
+                || pool.bytes.load(Relaxed) != self.remaining_storage()
+                || pool.work.load(Relaxed) != self.remaining_work()
+            {
+                return None;
+            }
+            self.snapshot.peak_live_capacity_bytes = self
+                .snapshot
+                .peak_live_capacity_bytes
+                .max(pool.start.1.peak_live_capacity_bytes);
+            if !pool.exhausted.load(Relaxed) {
+                self.shared = None;
+                self.release(Self::POOL_BYTES).ok()?;
+            }
+        }
+        Some(())
+    }
+
+    // Work adds exactly once. Sum overlapping owners' independent peaks
+    // even when the thread pool happened to run them one after another.
+    pub(crate) fn merge(&mut self, child: Self) -> Option<()> {
+        // Each child must retire its own allocations exactly once.
+        if child.snapshot.live_capacity_bytes != 0
+            || !Arc::ptr_eq(self.shared.as_ref()?, child.shared.as_ref()?)
+        {
+            return None;
+        }
+        self.snapshot.work_charged = self
+            .snapshot
+            .work_charged
+            .checked_add(child.snapshot.work_charged)?;
         let peak = self
             .snapshot
             .peak_live_capacity_bytes
             .checked_add(child.snapshot.peak_live_capacity_bytes)?;
-        if peak > self.storage_limit {
-            return None;
+        if peak > STORAGE {
+            self.shared.as_ref()?.exhausted.store(true, Relaxed);
         }
-        self.snapshot.peak_live_capacity_bytes = peak;
+        self.snapshot.peak_live_capacity_bytes = peak.min(STORAGE);
         Some(())
     }
 
-    pub(crate) fn end_overlap(&mut self, prior: Snapshot) {
-        self.snapshot.peak_live_capacity_bytes = self
-            .snapshot
-            .peak_live_capacity_bytes
-            .max(prior.peak_live_capacity_bytes);
+    pub(crate) fn fork(&mut self) -> (Self, u64) {
+        let peak = std::mem::replace(
+            &mut self.snapshot.peak_live_capacity_bytes,
+            self.snapshot.live_capacity_bytes,
+        );
+        (self.child(), peak)
     }
 
-    pub(crate) fn fork(&mut self, part: usize, total: usize) -> (Self, Snapshot) {
-        let prior = self.begin_overlap();
-        (self.lend(part, total), prior)
-    }
-    pub(crate) fn join(&mut self, (child, prior): (Self, Snapshot)) -> Option<()> {
-        self.reclaim(child)?;
-        self.end_overlap(prior);
+    pub(crate) fn join(&mut self, (child, peak): (Self, u64)) -> Option<()> {
+        self.merge(child)?;
+        self.snapshot.peak_live_capacity_bytes = self.snapshot.peak_live_capacity_bytes.max(peak);
         Some(())
     }
 }
 
 #[test]
 fn disjoint_forks_add_work_and_only_overlap_concurrent_peaks() {
-    let mut b = Budget::new();
+    let mut reader = Budget::new();
+    reader.share().unwrap();
+    let mut b = reader.child();
     b.reserve(100).unwrap();
     b.release(90).unwrap();
     for (size, peak) in [(20, 100), (120, 140), (30, 140)] {
-        let (mut other, prior) = b.fork(1, 2);
+        let (mut other, prior) = b.fork();
         other.reserve(size).unwrap();
         other.release(size).unwrap();
         other.charge_work(3).unwrap();
@@ -729,42 +810,55 @@ fn disjoint_forks_add_work_and_only_overlap_concurrent_peaks() {
 }
 
 #[test]
-fn late_loans_cover_prior_peaks_and_return_unused_credit() {
-    for reverse in [false, true] {
-        let mut b = Budget::new();
-        b.storage_limit = 300;
-        b.work_limit = 90;
-        b.reserve(250).unwrap();
-        b.release(250).unwrap();
-        let prior = b.begin_overlap();
-        let mut first = b.lend(1, 3);
-        assert_eq!(
-            (first.remaining_storage(), first.remaining_work()),
-            (100, 30)
-        );
-        b.reserve(190).unwrap();
-        b.release(190).unwrap();
-        let mut later = b.lend(1, 2);
-        assert_eq!((later.remaining_storage(), later.remaining_work()), (5, 30));
-        assert_eq!(later.reserve(6), Err(ResourceError::Storage));
-        assert_eq!(b.charge_work(31), Err(ResourceError::Work));
-        first.charge_work(7).unwrap();
-        later.charge_work(4).unwrap();
-        b.charge_work(1).unwrap();
-        for mut child in if reverse {
-            [later, first]
-        } else {
-            [first, later]
-        } {
-            let bytes = child.remaining_storage();
-            child.reserve(bytes).unwrap();
-            child.release(bytes).unwrap();
-            b.reclaim(child).unwrap();
+fn one_owner_can_use_all_unclaimed_capacity() {
+    let mut b = Budget::new();
+    b.charge_work(1).unwrap();
+    b.share().unwrap();
+    let mut first = b.child();
+    let mut second = b.child();
+    let bytes = b.remaining_storage();
+    let big = bytes * 3 / 4;
+    first.reserve(big).unwrap();
+    second.reserve(bytes - big).unwrap();
+    first.charge_work(WORK - 2).unwrap();
+    second.charge_work(1).unwrap();
+    first.release(big).unwrap();
+    second.release(bytes - big).unwrap();
+    b.merge(first).unwrap();
+    b.merge(second).unwrap();
+    b.close().unwrap();
+    assert_eq!(b.conflict(), None);
+    assert_eq!(
+        b.snapshot(),
+        Snapshot {
+            work_charged: WORK,
+            live_capacity_bytes: 0,
+            peak_live_capacity_bytes: STORAGE
         }
-        b.end_overlap(prior);
-        assert_eq!(b.snapshot().peak_live_capacity_bytes, 295);
-        assert_eq!((b.remaining_storage(), b.remaining_work()), (300, 78));
-        b.charge_work(78).unwrap();
-        b.reserve(300).unwrap();
+    );
+}
+
+#[test]
+fn scheduling_cannot_change_aggregate_exhaustion() {
+    for overlap in [false, true] {
+        let mut b = Budget::new();
+        b.share().unwrap();
+        let mut left = b.child();
+        let mut right = b.child();
+        let half = b.remaining_storage() / 2 + 1;
+        left.reserve(half).unwrap();
+        if overlap {
+            assert_eq!(right.reserve(half), Err(ResourceError::Storage));
+            assert_eq!(right.snapshot(), Snapshot::default());
+            assert!(b.conflict().is_some());
+        }
+        left.release(half).unwrap();
+        right.reserve(half).unwrap();
+        right.release(half).unwrap();
+        assert_eq!(b.conflict().is_some(), overlap);
+        b.merge(left).unwrap();
+        b.merge(right).unwrap();
+        b.close().unwrap();
+        assert!(b.conflict().is_some());
     }
 }

@@ -112,7 +112,7 @@ pub(crate) fn join<A: Send, B: Send>(
 
 // No global lock is held while parsing, checking, doing I/O or waiting for
 // a sibling. Restore the calling reader across nested checks and unwinding.
-pub(crate) fn with_team<R>(threads: usize, f: impl FnOnce() -> R) -> R {
+pub(crate) fn scope<R>(threads: usize, f: impl FnOnce(Option<&Scope<'_>>) -> R) -> R {
     let team = if threads <= 1 {
         None
     } else if threads < available() {
@@ -126,14 +126,8 @@ pub(crate) fn with_team<R>(threads: usize, f: impl FnOnce() -> R) -> R {
             READER.replace(self.0.take());
         }
     }
-    let _reset = Restore(READER.replace(team));
-    f()
-}
-
-// Joining outstanding work returns unused capacity. The reader keeps the
-// same pool across these joins, including when the user limits its size.
-pub(crate) fn scope<R>(f: impl FnOnce(Option<&Scope<'_>>) -> R) -> R {
-    match READER.with_borrow(Clone::clone) {
+    let _reset = Restore(READER.replace(team.clone()));
+    match team {
         Some(p) => p.in_place_scope(|s| f(Some(s))),
         None => f(None),
     }
