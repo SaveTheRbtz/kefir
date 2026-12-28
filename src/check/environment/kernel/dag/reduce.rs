@@ -1276,6 +1276,22 @@ fn binary_call_meets_its_alias_before_arithmetic_or_descent() {
         assert!(d.k.natop(ci).unwrap().is_none());
         let bad = d.apps(plus, &[flag, zero]).unwrap();
         assert!(d.check(bad, nat).is_err());
+
+        // Model a certified outer sum. Matching its distinct offsets
+        // only requires reducing one + zero, never the inner recursion.
+        let Node::Const(add, 0) = d.node(alias) else {
+            panic!()
+        };
+        d.k.const_view_mut(add).unwrap().natop = 2;
+        assert_eq!(d.k.natop(add).unwrap(), Some(Operation::Add));
+        let other = d.apps(plus, &[cheap, huge]).unwrap();
+        let left = d.apps(alias, &[direct, costly]).unwrap();
+        let right = d.apps(alias, &[indirect, other]).unwrap();
+        d.check(left, nat).unwrap();
+        d.check(right, nat).unwrap();
+        d.k.limit_total(d.k.steps + ARGS_BUDGET);
+        assert!(d.equal(left, right, Compared::NonProof).unwrap());
+        assert_eq!(d.info(costly).normal(), NONE);
     });
 }
 

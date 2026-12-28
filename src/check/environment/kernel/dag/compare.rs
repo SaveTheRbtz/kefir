@@ -305,6 +305,11 @@ impl<'w> Dag<'_, '_, 'w, '_> {
         if x == y {
             return Ok(Some((n, m)));
         }
+        // Offsets can agree without computing either numeral. Probe just
+        // these arguments so long chains of sums still peel iteratively.
+        if self.probe_arguments(|d| d.equal(n, m, Compared::NonProof))? {
+            return Ok(Some((x, y)));
+        }
         let (Some(n), Some(m)) = (self.natural_operand(n)?, self.natural_operand(m)?) else {
             return Ok(None);
         };
