@@ -606,6 +606,9 @@ exclusive Windows host. Put one object in `spec.json` with the Git
 beside its `.tar.gz` archive. The runner sets the budget at launch and
 records a single `results/build.json` for all workloads.
 
+Use the compiler pinned in `rust-toolchain.toml` and its bundled
+`llvm-profdata`. Train and rebuild at `-Copt-level=3` with
+`-Ctarget-cpu=znver3` on the 5900X and `-Ctarget-cpu=native` on Intel.
 Prepare the three training files with
 `python scripts/pgo/workload.py training.ndjson invalid.ndjson 2048 arithmetic.ndjson`.
 The generator verifies the pinned arithmetic export before writing it.
@@ -617,7 +620,7 @@ using the matching `llvm-profdata` with weight 10 for each generated input
 and 1 for arithmetic. Record `arithmetic_sha256` alongside the two generated
 input hashes in the receipt. Rebuild the regular checker with
 `-Cprofile-use`. Keep the resulting
-`bin/hostworkers-<key>-rust1.95.0-msvc-znver3-o3-fat-pgo.exe` and its
+`bin/hostworkers-<key>-rust<version>-msvc-znver3-o3-fat-pgo.exe` and its
 same-stem JSON build receipt together. Set the receipt's `allocator`
 to `mimalloc 3.3.2 (static)` after checking the linked binary. The
 archived system-heap builds use their original revision 25 receipts.

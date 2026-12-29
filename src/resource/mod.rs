@@ -148,7 +148,7 @@ impl Shared {
 
     fn take(&self, bytes: u64) -> Result<u64, u64> {
         self.bytes
-            .fetch_update(Relaxed, Relaxed, |free| free.checked_sub(bytes))
+            .try_update(Relaxed, Relaxed, |free| free.checked_sub(bytes))
     }
 }
 
@@ -378,7 +378,7 @@ impl Budget {
         let pool = self.shared.as_ref().ok_or(ResourceError::Work)?;
         let last = self.work_bound - PARTIAL;
         pool.work
-            .fetch_update(Relaxed, Relaxed, |free| free.checked_sub(next - last))
+            .try_update(Relaxed, Relaxed, |free| free.checked_sub(next - last))
             .map_err(|_free| {
                 #[cfg(feature = "cache-stats")]
                 self.refusal("work", next - last, _free, 0);

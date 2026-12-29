@@ -118,7 +118,8 @@ answers mean, and how it computes.
 
 ## Build and run
 
-Use Rust 1.95.0 or newer. The repository pins 1.95.0 for rustup users.
+The repository pins Rust 1.101.0 (LLVM 23.1.8) with rustup. The minimum
+supported Rust version is 1.95.0.
 The Linux and Windows CLI links mimalloc statically for all heap allocation
 sizes. Install a C compiler on Linux or the Visual Studio C++ build tools
 on Windows. Library callers choose their own global allocator.

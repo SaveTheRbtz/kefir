@@ -878,10 +878,12 @@ fn both_application_premises_must_finish_in_the_original_scope() {
     };
     while nodes.len() > 2 {
         nodes = nodes
-            .chunks_exact(2)
-            .map(|pair| {
-                let half = apply(5, pair[0]);
-                apply(half, pair[1])
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&[left, right]| {
+                let half = apply(5, left);
+                apply(half, right)
             })
             .collect();
     }

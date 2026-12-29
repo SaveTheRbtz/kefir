@@ -12,6 +12,7 @@ import statistics
 import subprocess
 import threading
 import time
+import tomllib
 
 import arena
 
@@ -229,9 +230,11 @@ def image(spec, root):
     require(arena.digest(manifest) == spec["manifest"] and key == spec["manifest"][:12], "Manifest changed")
     for path, digest in read(manifest)["files"].items():
         require(arena.digest(directory / path) == digest, path)
-    name = f"hostworkers-{key}-rust1.95.0-msvc-znver3-o3-fat-pgo"
+    version = tomllib.loads((directory / "rust-toolchain.toml").read_text())["toolchain"]["channel"]
+    name = f"hostworkers-{key}-rust{version}-msvc-znver3-o3-fat-pgo"
     exe = root / "bin" / (name + ".exe")
     info = read(exe.with_suffix(".json"))
+    require(f"release: {version}" in info["rust"].splitlines(), "Wrong Rust toolchain")
     expected = dict(source_manifest_id=key, mode="pgo", lto="fat", cpu="znver3",
                     target="x86_64-pc-windows-msvc", codegen_units=1, opt_level=3,
                     features=[],
