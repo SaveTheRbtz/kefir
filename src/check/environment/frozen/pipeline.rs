@@ -139,12 +139,36 @@ impl Queue {
 
     fn run(&self) -> Option<bool> {
         #[cfg(feature = "cache-stats")]
-        return scheduler::task(|| self.claim());
+        return scheduler::task(|| self.execute());
         #[cfg(not(feature = "cache-stats"))]
-        self.claim()
+        self.execute()
     }
 
-    fn claim(&self) -> Option<bool> {
+    // The mutex published the view. This cursor only assigns indices.
+    // Take a shrinking share of the backlog to reuse nearby computations.
+    // With at most one proof per worker left, every claim is a single proof.
+    fn claims(&self, end: usize, threads: usize) -> impl Iterator<Item = usize> {
+        let until = move |i: usize| i + (end - i).div_ceil(threads);
+        std::iter::from_fn(move || {
+            let i = self
+                .next
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |i| {
+                    (i < end).then(|| until(i))
+                })
+                .ok()?;
+            #[cfg(test)]
+            if i == 0 {
+                let pause = self.state.lock().unwrap().pause.take();
+                if let Some(rx) = pause {
+                    rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+                }
+            }
+            Some(i..until(i))
+        })
+        .flatten()
+    }
+
+    fn execute(&self) -> Option<bool> {
         let mut state = self.state.lock().ok()?;
         let (view, end) = state.latest.as_ref()?;
         let end = *end;
@@ -172,24 +196,7 @@ impl Queue {
         };
         drop(state);
         let w = active.worker.as_deref_mut()?;
-        // The view was published under the mutex. The cursor grants an
-        // index exactly once and carries no data between workers.
-        let jobs = std::iter::from_fn(|| {
-            let i = self
-                .next
-                .try_update(Ordering::Relaxed, Ordering::Relaxed, |i| {
-                    (i < end).then(|| i + 1)
-                })
-                .ok()?;
-            #[cfg(test)]
-            if i == 0 {
-                let pause = self.state.lock().unwrap().pause.take();
-                if let Some(rx) = pause {
-                    rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
-                }
-            }
-            Some(i)
-        });
+        let jobs = self.claims(end, w.threads);
         view.jobs.execute(&view.env, &view.source, w, jobs)?;
         // Earlier jobs have all been claimed. They still have to finish
         // before we can select the first failure in source order.
@@ -417,4 +424,19 @@ fn a_slow_reader_only_pins_its_own_version() {
     drop(decoder);
     assert_eq!(first.source.syntax().2.len(), 1);
     assert_eq!(third.source.syntax().2.len(), 3);
+}
+
+#[test]
+fn a_failure_stops_new_claims_without_cancelling_earlier_work() {
+    let queue = Queue {
+        next: AtomicUsize::new(0),
+        state: Mutex::default(),
+    };
+    let mut early = queue.claims(8, 2);
+    assert_eq!(early.next(), Some(0));
+    // A later publication extends visibility while the first proof is busy.
+    assert_eq!(queue.claims(10, 2).next(), Some(4));
+    queue.next.store(usize::MAX, Ordering::Relaxed);
+    assert!(early.eq(1..4));
+    assert_eq!(queue.claims(12, 2).next(), None);
 }
