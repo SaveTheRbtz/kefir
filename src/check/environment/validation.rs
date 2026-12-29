@@ -314,6 +314,7 @@ impl State {
                     &scope,
                     work,
                     Some(&mut self.retention),
+                    None,
                 )
             })();
             #[cfg(feature = "introspection")]

@@ -205,6 +205,7 @@ impl Job {
         decoder: &Decoder,
         budget: &mut Budget,
         reason: kernel::Attempt,
+        fork: Option<kernel::Fork<'_>>,
     ) -> Result<Option<Negative>, FailureReport> {
         let mut private = decoder
             .repair(
@@ -221,11 +222,14 @@ impl Job {
         let _span = kernel::repair_span(self.ordinal, req.name, private.syntax().0);
         let scope = self.scope(req);
         let result = private.declaration_session(budget, |work| {
-            if reason == kernel::Attempt::NeedsQuotient {
-                kernel::check_with_quotient(env, ScopedRequest(req), &scope, work)
-            } else {
-                kernel::check(env, ScopedRequest(req), &scope, work, None)
-            }
+            kernel::check(
+                env,
+                ScopedRequest(req),
+                &scope,
+                work,
+                None,
+                Some((reason, fork)),
+            )
         });
         private
             .retire_repair(budget)
@@ -623,6 +627,11 @@ impl Pending {
             .ok()?;
         env.borrow_prefix(source, job, authority).ok()?;
         let scope = job.scope(&request);
+        let fork = (worker.threads > 1).then_some(kernel::Fork {
+            source: syntax.1,
+            scope: &scope,
+            large,
+        });
         let attempt = kernel::frozen_declaration(
             &env,
             ScopedRequest(&request),
@@ -634,7 +643,7 @@ impl Pending {
             &mut worker.retention,
             stack,
             job.reuse_formation,
-            (worker.threads > 1).then_some((syntax.1, large)),
+            fork,
         );
         if attempt != Ok(kernel::Attempt::Checked) {
             worker.retire_graph()?;
@@ -646,7 +655,7 @@ impl Pending {
             }
             Ok(kernel::Attempt::Rejected(reason)) => Ok(Some(reason)),
             Ok(reason @ (kernel::Attempt::NeedsQuotient | kernel::Attempt::Miss)) => {
-                job.check_private(&request, &env, decoder, &mut worker.b, reason)
+                job.check_private(&request, &env, decoder, &mut worker.b, reason, fork)
             }
             Err(HeadError::Unsupported) => Err(super::validation::unsupported()),
             Err(HeadError::Use(UseError::Resource(e))) => Err(e.failure_report()),
@@ -857,11 +866,19 @@ r#"{"def":{"all":[1],"hints":"abbrev","levelParams":[],"name":1,"safety":"safe",
                         &frozen,
                         &mut private,
                         kernel::Attempt::NeedsQuotient,
+                        None,
                     );
                     assert_eq!(absent, Err(super::super::validation::unsupported()));
                     assert_eq!(private.snapshot().live_capacity_bytes, 0);
                     let reason = job
-                        .check_private(&req, &env, &frozen, &mut private, kernel::Attempt::Miss)
+                        .check_private(
+                            &req,
+                            &env,
+                            &frozen,
+                            &mut private,
+                            kernel::Attempt::Miss,
+                            None,
+                        )
                         .unwrap()
                         .unwrap();
                     assert!(

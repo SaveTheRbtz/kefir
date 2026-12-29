@@ -214,6 +214,37 @@ impl<'rows> Levels<'rows> {
         self.scope = scope;
         Ok(())
     }
+
+    // Only quotient schemas add untagged levels to a private session.
+    // Keep their slot numbers, never a later input row or a graph-local ID.
+    pub(crate) fn fork_schema(
+        &self,
+        end: usize,
+        parent: &Levels<'_>,
+        b: &mut Budget,
+    ) -> Result<Self, ResourceError> {
+        let rows = parent
+            .nodes
+            .range(end..parent.nodes.len())
+            .ok_or(ResourceError::Invariant)?;
+        let mut nodes = self.nodes.repair_prefix(end, b)?;
+        if let Err(error) = nodes.grow(b, parent.nodes.len()) {
+            nodes.retire_repair(b)?;
+            return Err(error);
+        }
+        for &row in rows {
+            nodes.push(row);
+        }
+        Ok(Levels {
+            nodes,
+            scope: parent.scope,
+            graph: None,
+        })
+    }
+    pub(crate) fn retire_repair(mut self, b: &mut Budget) -> Result<(), ResourceError> {
+        self.end_graph(b).and(self.nodes.retire_repair(b))
+    }
+
     /// Optional read-only inspection; unlike semantic accessors this is uncharged.
     #[cfg(feature = "introspection")]
     pub(crate) fn diagnostic_kind(&self, id: LevelId) -> Result<LevelKind, ResourceError> {
@@ -507,10 +538,6 @@ impl Levels<'static> {
             nodes: self.nodes.repair_prefix(end, b)?,
             graph: None,
         })
-    }
-
-    pub(crate) fn retire_repair(mut self, b: &mut Budget) -> Result<(), ResourceError> {
-        self.end_graph(b).and(self.nodes.retire_repair(b))
     }
 
     pub(crate) fn freeze_into(&mut self, view: &mut Self) -> Option<()> {

@@ -543,7 +543,8 @@ pub(super) fn check(
     scoped: ScopedRequest<'_, '_>,
     scope: &Scope<'_>,
     work: &mut Working<'_>,
-    retention: Option<&mut Retention>,
+    mut retention: Option<&mut Retention>,
+    retry: Option<(Attempt, Option<Fork<'_>>)>,
 ) -> Result<(), Stop> {
     let request = scoped.request();
     if request.kind == Kind::Definition && request.safety == Safety::Unsafe {
@@ -559,58 +560,46 @@ pub(super) fn check(
     } else if !eligible(request, scope) {
         return Err(Stop::Unsupported);
     }
-    let answer = attempt(
-        environment,
-        scope,
-        work.names,
-        work.expressions,
-        work.levels,
-        work.budget,
-        None,
-        retention,
-        *work.stack_range,
-        scoped,
-        None,
-    )
-    .map_err(Stop::Normalization)?;
-    if answer == Attempt::NeedsQuotient {
-        return check_with_quotient(environment, scoped, scope, work);
+    // A private session can start with a requested schema. A failed
+    // decomposition still has to admit the ordinary unsplit judgment.
+    let mut schema = retry.is_some_and(|(a, _)| a == Attempt::NeedsQuotient);
+    let mut fork = retry.and_then(|(_, f)| f);
+    let mut types = None;
+    loop {
+        if schema && types.is_none() {
+            types = Some(
+                quotient_types(
+                    environment,
+                    work.expressions,
+                    work.levels,
+                    work.names,
+                    work.budget,
+                )
+                .map_err(Stop::Normalization)?
+                .ok_or(Stop::Unsupported)?,
+            );
+        }
+        let answer = attempt(
+            environment,
+            scope,
+            work.names,
+            work.expressions,
+            work.levels,
+            work.budget,
+            types,
+            retention.take(),
+            *work.stack_range,
+            scoped,
+            None,
+            fork,
+        )
+        .map_err(Stop::Normalization)?;
+        match answer {
+            Attempt::NeedsQuotient => schema = true,
+            Attempt::Miss if fork.take().is_some() => (),
+            _ => return answer.judgment(),
+        }
     }
-    answer.judgment()
-}
-
-// The declaration session owns and retires the generated suffix. A frozen
-// miss which requested it can start here without replaying the first attempt.
-pub(super) fn check_with_quotient(
-    environment: &Environment,
-    scoped: ScopedRequest<'_, '_>,
-    scope: &Scope<'_>,
-    work: &mut Working<'_>,
-) -> Result<(), Stop> {
-    let types = quotient_types(
-        environment,
-        work.expressions,
-        work.levels,
-        work.names,
-        work.budget,
-    )
-    .map_err(Stop::Normalization)?
-    .ok_or(Stop::Unsupported)?;
-    let answer = attempt(
-        environment,
-        scope,
-        work.names,
-        work.expressions,
-        work.levels,
-        work.budget,
-        Some(types),
-        None,
-        *work.stack_range,
-        scoped,
-        None,
-    )
-    .map_err(Stop::Normalization)?;
-    answer.judgment()
 }
 
 /// Derive private type templates. Only a successful lookup at the
@@ -743,7 +732,7 @@ pub(super) fn frozen_declaration(
     retention: &mut Retention,
     stack: StackRange,
     formation_proven: bool,
-    source: Option<(&Levels, bool)>,
+    fork: Option<Fork<'_>>,
 ) -> Result<Attempt, super::normalization::HeadError> {
     let request = scoped.request();
     if !eligible(request, scope) || !matches!(request.kind, Kind::Theorem | Kind::Definition) {
@@ -761,29 +750,17 @@ pub(super) fn frozen_declaration(
         Some(retention),
         stack,
         scoped,
-        Some(Frozen {
-            formation_proven,
-            fork: source.map(|(source, large)| Fork {
-                source,
-                scope,
-                large,
-            }),
-        }),
+        Some(formation_proven),
+        fork,
     )
 }
 
 // A source-size hint at entry. Every nested premise can offer more work.
 #[derive(Clone, Copy)]
-struct Fork<'a> {
-    source: &'a Levels<'a>,
-    scope: &'a Scope<'a>,
-    large: bool,
-}
-
-#[derive(Clone, Copy)]
-struct Frozen<'a> {
-    formation_proven: bool,
-    fork: Option<Fork<'a>>,
+pub(super) struct Fork<'a> {
+    pub(super) source: &'a Levels<'a>,
+    pub(super) scope: &'a Scope<'a>,
+    pub(super) large: bool,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -798,13 +775,14 @@ fn attempt(
     mut retention: Option<&mut Retention>,
     stack: StackRange,
     scoped: ScopedRequest<'_, '_>,
-    frozen: Option<Frozen<'_>>,
+    frozen_formation: Option<bool>,
+    fork: Option<Fork<'_>>,
 ) -> Result<Attempt, super::normalization::HeadError> {
     let mut k = Kernel::new_in(environment, names, exprs, levels, budget, scope, stack);
     #[cfg(feature = "introspection")]
     let begin = markers::start();
-    let mut formation_proven = frozen.is_some_and(|f| f.formation_proven);
-    let fork = frozen.and_then(|f| f.fork);
+    let frozen = frozen_formation.is_some();
+    let mut formation_proven = frozen_formation.unwrap_or_default();
     let request = scoped.request();
     k.quot_types = quot_types;
     let retain =
@@ -813,9 +791,11 @@ fn attempt(
     let mut restored_graph = false;
 
     let result = (|| -> R<()> {
-        let restored = if retain {
+        if retain || fork.is_some() {
             k.levels.start_graph()?;
             graph_started = true;
+        }
+        let restored = if retain {
             retention
                 .as_deref_mut()
                 .ok_or(ResourceError::Invariant)?
@@ -843,18 +823,16 @@ fn attempt(
     // Only a completed attempt may stage a snapshot. Publication belongs to
     // State, after all attempt/session cleanup and declaration installation.
     let result = match result {
-        Ok(()) if retain && (restored_graph || k.steps >= CHARGE_BLOCK || frozen.is_some()) => {
-            retention
-                .ok_or(ResourceError::Invariant)
-                .map_err(KErr::from)
-                .and_then(|owner| owner.capture(&mut k))
-        }
+        Ok(()) if retain && (restored_graph || k.steps >= CHARGE_BLOCK || frozen) => retention
+            .ok_or(ResourceError::Invariant)
+            .map_err(KErr::from)
+            .and_then(|owner| owner.capture(&mut k)),
         other => other,
     };
     #[cfg(feature = "introspection")]
     markers::finish(
         begin,
-        if frozen.is_none() { "Serial" } else { "Frozen" },
+        if frozen { "Frozen" } else { "Serial" },
         request.name,
         names,
         scope.before,
@@ -870,7 +848,7 @@ fn attempt(
     // A fresh serial graph with the same authority would repeat this miss.
     // Repair can supply quotient types, discard a retained graph or retry
     // a split proof without partitioning.
-    if frozen.is_some() && answer == Attempt::Miss && !restored_graph && !planned {
+    if (frozen || fork.is_some()) && answer == Attempt::Miss && !restored_graph && !planned {
         return Err(super::normalization::HeadError::Unsupported);
     }
     Ok(answer)

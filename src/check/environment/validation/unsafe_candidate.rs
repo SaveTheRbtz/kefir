@@ -68,7 +68,7 @@ fn check_phase(
         .declaration_session(budget, |work| {
             let result = (|| {
                 let scoped = ScopedRequest::check(work, request, None)?;
-                kernel::check(environment, scoped, &scope, work, None)
+                kernel::check(environment, scoped, &scope, work, None, None)
             })();
             #[cfg(feature = "introspection")]
             if let Err(error) = result {

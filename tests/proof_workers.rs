@@ -811,6 +811,41 @@ fn workers_claim_each_judgment_once_and_report_the_first_failure() {
 }
 
 #[test]
+fn private_quotient_templates_travel_with_parallel_premises() {
+    // Forming Quot r → P needs a private schema before checking the body.
+    // The right premise of combine x (Quot.mk r x) needs that schema too.
+    let mut file = fixture_file("private-quotient");
+    let (prefix, _) = include_str!("quotient_major.ndjson")
+        .split_once(r#"{"in":18,"#)
+        .unwrap();
+    let mut data = prefix.as_bytes().to_vec();
+    data.extend_from_slice(
+        br#"{"in":18,"str":{"pre":0,"str":"combine"}}
+{"ie":128,"forallE":{"name":0,"type":107,"body":87,"binderInfo":"default"}}
+{"ie":129,"forallE":{"name":0,"type":87,"body":128,"binderInfo":"default"}}
+{"axiom":{"name":18,"levelParams":[],"type":129,"isUnsafe":false}}
+{"ie":130,"const":{"name":18,"us":[]}}
+{"ie":131,"app":{"fn":130,"arg":110}}
+{"in":19,"str":{"pre":0,"str":"claim"}}
+"#,
+    );
+    for i in 132..4228 {
+        writeln!(data, r#"{{"ie":{i},"sort":0}}"#).unwrap();
+    }
+    for (arg, verdict) in [(114, "accept"), (87, "reject")] {
+        let mut input = data.clone();
+        writeln!(input, r#"{{"ie":4228,"app":{{"fn":131,"arg":{arg}}}}}"#).unwrap();
+        input.extend_from_slice(
+            br#"{"ie":4229,"lam":{"name":0,"type":107,"body":4228,"binderInfo":"default"}}
+{"thm":{"name":19,"levelParams":[],"all":[19],"type":128,"value":4229}}
+{"il":5,"succ":4}
+"#,
+        );
+        check_premises(&mut file, &input, verdict, Split::Pair);
+    }
+}
+
+#[test]
 fn both_application_premises_must_finish_in_the_original_scope() {
     // merge : P → P → P. Both halves are closed.
     let mut data = proposition_and_proof();

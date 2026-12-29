@@ -386,6 +386,13 @@ impl Dag<'_, '_, '_, '_> {
         let names = self.k.names;
         let exprs = self.k.exprs;
         let universe = self.k.levels.original_scope();
+        let types = self.k.quot_types;
+        let mut levels = if types.is_some() {
+            source.fork_schema(scope.level_end, self.k.levels, self.k.b)?
+        } else {
+            Levels::worker()
+        };
+        let mut wants_quot = false;
         let mut child = self.k.b.child();
         let check_right = || {
             #[cfg(feature = "cache-stats")]
@@ -395,10 +402,12 @@ impl Dag<'_, '_, '_, '_> {
             }
             let anchor = 0u8;
             let stack = StackRange::at(&anchor);
-            let mut levels = Levels::worker();
-            levels.advance_original(scope.level_end, source, universe)?;
-            levels.start_graph()?;
+            if types.is_none() {
+                levels.advance_original(scope.level_end, source, universe)?;
+            }
             let mut k = Kernel::new_in(env, names, exprs, &mut levels, &mut child, scope, stack);
+            k.quot_types = types;
+            k.levels.start_graph()?;
             let result = k.init().and_then(|()| {
                 let mut d = Dag::new(&mut k);
                 let attempt = d
@@ -411,6 +420,7 @@ impl Dag<'_, '_, '_, '_> {
                 Err(KErr::Resource(e)) => Err(e),
                 _ => Ok(()),
             };
+            wants_quot = k.graph.wants_quot;
             select_cleanup([operation, k.retire(), levels.end_graph(&mut child)])?;
             result
         };
@@ -420,6 +430,10 @@ impl Dag<'_, '_, '_, '_> {
             || self.discharge(left, locals, context, fork),
             |stolen| stolen.then(check_right),
         );
+        self.k.graph.wants_quot |= wants_quot;
+        if types.is_some() {
+            levels.retire_repair(self.k.b)?;
+        }
         self.k.b.merge(child).ok_or(ResourceError::Invariant)?;
         cache_event!(DagStolen, lookup(stolen.is_some()));
         let second = stolen.unwrap_or_else(|| {
