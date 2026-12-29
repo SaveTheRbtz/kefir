@@ -5252,6 +5252,59 @@
       "judgment_sha256": "647c94f333f5e94984fa78b18c8c4e1adba5c5916b1ebcd6c5b1400273319a09"
     },
     {
+      "utc": "2026-12-29T11:07:50.899003+00:00",
+      "seconds": 808.921805799997,
+      "peak": 36114817024,
+      "sampled_peak": 36088074240,
+      "median": 25904615424,
+      "samples": 16179,
+      "period": 0.05,
+      "max_gap": 0.06420189997879788,
+      "jobs": 1,
+      "file_scheduling": "shared",
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--memory=98304"
+      ],
+      "resource_profile": "sha256:3d5abe18d8180ff64f333e118296a2ab24a212cef67cedaf78af47518a0995f0",
+      "outcomes": {
+        "accept": 1
+      },
+      "instructions": 19119977149658,
+      "switches": 845196,
+      "threads": 31,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "cpu_s": 2778.140625,
+      "read_bytes": 37764476885,
+      "task": "flt",
+      "group": "fermat",
+      "block": 0,
+      "budget": 96,
+      "revision": "5fb06b49d1bd041b470a950f5d17fd8e2295d767",
+      "binary": "96D5823DB71F0B6B5109DFCC9BAAD30CF2628B0ADB28CEE3961BDE17D2E2193B",
+      "source": "70f0794bcd978d82a91383ad6f62d6c1b0f5baed9ef21f5db4b23d8f65706673",
+      "proof_threads": null,
+      "logical_cpus": 24,
+      "bytes": 37764476885,
+      "input": "27fe6e87cf1f92bf4aa9210a17108e466fb7db051a2c869d89ac54b932e7c83b",
+      "report_sha256": "d355b61109bdc05df4329c4e2100db3b4e9403ace9bfddda2576d512a8bb3369",
+      "judgment_sha256": "c5e22329d5a9e828448d9ba65fdb155eaa00d30752feb37c6f9c87b9b4ec8bc6",
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "1044230",
+        "accounting": {
+          "input_bytes": "37764476885",
+          "records": "665142093",
+          "work_charged": "805417451643",
+          "peak_live_capacity_bytes": "37477830452"
+        }
+      }
+    },
+    {
       "utc": "2026-12-29T10:17:26.014146+00:00",
       "seconds": 2.193417500006035,
       "peak": 3210579968,
