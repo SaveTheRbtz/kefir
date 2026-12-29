@@ -856,9 +856,24 @@ fn both_application_premises_must_finish_in_the_original_scope() {
         emit(json!({"axiom":{"isUnsafe":false,"levelParams":[],"name":name,"type":ty}}));
         emit(json!({"ie":id,"const":{"name":name,"us":[]}}));
     }
+    // combine : P → P → P → P → P.
+    for (id, body) in [(21, 4), (22, 21)] {
+        emit(json!({"ie":id,"forallE":{"name":0,"type":1,"body":body,"binderInfo":"default"}}));
+    }
+    emit(json!({"in":9,"str":{"pre":0,"str":"combine"}}));
+    emit(json!({"axiom":{"isUnsafe":false,"levelParams":[],"name":9,"type":22}}));
+    emit(json!({"ie":23,"const":{"name":9,"us":[]}}));
+    // consumeLater : ∀ Q : Prop, P → P → Q → P.
+    emit(json!({"ie":24,"bvar":2}));
+    for (id, ty, body) in [(25, 24, 1), (26, 1, 25), (27, 1, 26), (28, 0, 27)] {
+        emit(json!({"ie":id,"forallE":{"name":0,"type":ty,"body":body,"binderInfo":"default"}}));
+    }
+    emit(json!({"in":10,"str":{"pre":0,"str":"consumeLater"}}));
+    emit(json!({"axiom":{"isUnsafe":false,"levelParams":[],"name":10,"type":28}}));
+    emit(json!({"ie":29,"const":{"name":10,"us":[]}}));
     // Two independent balanced trees of mandatory applications.
     let mut nodes = vec![2; 8192];
-    let mut next = 21;
+    let mut next = 30;
     let mut apply = |f, a| {
         let id = next;
         emit(json!({"ie":id,"app":{"fn":f,"arg":a}}));
@@ -889,8 +904,7 @@ fn both_application_premises_must_finish_in_the_original_scope() {
     let continuation = apply(local, inner);
     let bad_inner = apply(l, 1);
     let bad_continuation = apply(local, bad_inner);
-    // The outer split leaves two execution slots for this lambda. Its
-    // two children still need to see each other's shared premise.
+    // A nested split must still notice the common premise with two workers.
     let half = apply(5, diamond.0);
     let shared = apply(half, diamond.1);
     let half = apply(5, invalid.0);
@@ -898,6 +912,19 @@ fn both_application_premises_must_finish_in_the_original_scope() {
     // The same node is checked against P by merge and Prop by consume.
     let mixed = apply(13, nodes[0]);
     let different = apply(mixed, 2);
+    // A local third argument keeps the final pair inline. Only the
+    // earlier arguments of combine can account for a fork here.
+    let good = apply(23, nodes[1]);
+    let broken = apply(23, invalid.1);
+    let first = apply(broken, nodes[1]);
+    let second = apply(good, invalid.1);
+    let both = apply(good, diamond.1);
+    let branch = apply(23, diamond.0);
+    let early_diamond = apply(branch, diamond.1);
+    let branch = apply(23, invalid.0);
+    let bad_diamond = apply(branch, invalid.1);
+    let takes_function = apply(29, 3);
+    let later = apply(takes_function, nodes[0]);
     for (i, (rhs, body)) in [
         (6, continuation),
         (6, bad_continuation),
@@ -942,6 +969,13 @@ fn both_application_premises_must_finish_in_the_original_scope() {
     use Split::*;
     for (f, left, right, binder, expected, split) in [
         (5, nodes[0], nodes[1], None, "accept", Pair),
+        (both, 6, 2, Some(1), "accept", Pair),
+        (early_diamond, 6, 2, Some(1), "accept", Shared),
+        (bad_diamond, 6, 2, Some(1), "reject", Shared),
+        (later, 6, r, Some(1), "accept", Pair),
+        (later, 6, 2, Some(1), "reject", Dependent),
+        (first, 6, 2, Some(1), "reject", Pair),
+        (second, 6, 2, Some(1), "reject", Pair),
         (5, nodes[0], nodes[0], None, "accept", Inline),
         (5, 1, nodes[1], None, "reject", Pair),
         (5, nodes[0], 1, None, "reject", Pair),

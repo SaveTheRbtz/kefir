@@ -219,27 +219,79 @@ impl Dag<'_, '_, '_, '_> {
         Ok(Some((prefix, [a, b])))
     }
 
+    // The prefix of f a b can itself end in two independent premises.
+    // Use the same domain check and join. Only after both succeed may
+    // their values instantiate the rest of the dependent signature.
+    fn infer_prefix(
+        &mut self,
+        f: Id,
+        root: ExprId,
+        env: u32,
+        path: &mut Spine<'_>,
+        fork: Fork<'_>,
+    ) -> R<Option<Id>> {
+        let (_, args) = self.parts(f);
+        if args.len < 2 {
+            return Ok(None);
+        }
+        // Original applications retain their ordered operands even if
+        // a substituted head contributed more arguments on the left.
+        let x = self.arg(args, args.len - 2);
+        let y = self.arg(args, args.len - 1);
+        if x == y
+            || [x, y].into_iter().any(|arg| {
+                self.info(arg).inferred <= CHECKED_LAMBDA
+                    || !matches!(
+                        self.node(arg),
+                        Node::App(..) | Node::Lam(..) | Node::Pi(..) | Node::Let(..)
+                    )
+            })
+        {
+            return Ok(None);
+        }
+        let Some((pair, _, s)) = self.pair(root, env, NONE, None)? else {
+            return Ok(None);
+        };
+        let exprs = self.k.exprs;
+        let Some((dom, _)) = exprs.get(s.body, self.k.b)?.pi_operands(exprs, self.k.b)? else {
+            return Ok(None);
+        };
+        if !exprs.get(dom, self.k.b)?.ignores_innermost_binder() {
+            return Ok(None);
+        }
+        self.check_pair(pair, env, path, fork)?;
+        let ty = self.body(s, x)?;
+        let Node::Pi(_, t) = self.node(ty) else {
+            return no();
+        };
+        self.body(t, y).map(Some)
+    }
+
     fn pair(
         &mut self,
         root: ExprId,
         locals: u32,
         expected: Id,
+        context: Option<(&mut Spine<'_>, Fork<'_>)>,
     ) -> R<Option<([Goal; 2], Id, Scope)>> {
         let Some((prefix, [a, b])) = self.operands(root)? else {
             return Ok(None);
         };
         let f = self.eval(prefix, locals, NONE)?;
-        let ty = if self.k.steps >= ARGUMENT_WORK
-            && self.info(f).ty() == NONE
-            && let Some(ty) = self.shared_parameters(f, expected)?
-        {
-            // This is the constructor's instantiated intrinsic type.
-            // A domain lookup in this graph can now reuse it directly.
-            self.info_mut(f)?.verify(ty);
-            ty
-        } else {
-            self.infer(f)?
-        };
+        if self.info(f).ty() == NONE {
+            if expected != NONE
+                && self.k.steps >= ARGUMENT_WORK
+                && let Some(ty) = self.shared_parameters(f, expected)?
+            {
+                self.info_mut(f)?.verify(ty);
+            } else if let Some((path, fork)) = context
+                && (fork.large || self.k.steps >= ARGUMENT_WORK)
+                && let Some(ty) = self.infer_prefix(f, prefix, locals, path, fork)?
+            {
+                self.info_mut(f)?.verify(ty);
+            }
+        }
+        let ty = self.infer(f)?;
         let Node::Pi(left, s) = self.node(ty) else {
             return Ok(None);
         };
@@ -254,7 +306,7 @@ impl Dag<'_, '_, '_, '_> {
     // Flatten only a fully independent subtree. A dependent return needs
     // its own join before it can use the original arguments.
     fn children(&mut self, root: ExprId, locals: u32, expected: Id) -> R<Option<[Goal; 2]>> {
-        let Some((pair, left, s)) = self.pair(root, locals, expected)? else {
+        let Some((pair, left, s)) = self.pair(root, locals, expected, None)? else {
             return Ok(None);
         };
         let exprs = self.k.exprs;
@@ -314,6 +366,33 @@ impl Dag<'_, '_, '_, '_> {
             }
         }
         Ok(&jobs[..count])
+    }
+
+    fn check_pair(
+        &mut self,
+        pair: [Goal; 2],
+        env: u32,
+        path: &mut Spine<'_>,
+        fork: Fork<'_>,
+    ) -> R<()> {
+        let mut slots = [pair[0]; 4];
+        let jobs = self.premises(&pair, env, &mut slots)?;
+        let shared = &mut path.shared;
+        // An earlier join in this scope has finished. Reuse only
+        // the storage, never the facts from that application.
+        shared.clear();
+        // The leftmost goal always executes in this graph.
+        for g in &jobs[1..] {
+            self.k.steps_by(shared.len() as u64)?;
+            if !shared.iter().any(|view| view.prefix == g.prefix)
+                && let Some(view) = Frontier::capture(self, env, g.prefix)?
+            {
+                let end = shared.len() + 1;
+                self.k.b.grow_vec(shared, end)?;
+                shared.push(view);
+            }
+        }
+        self.discharge(jobs, env, path, fork)
     }
 
     // The calling worker takes the left subtree. Each right subtree can
@@ -480,7 +559,8 @@ impl Dag<'_, '_, '_, '_> {
                 }
                 continue;
             }
-            let Some((pair, left, s)) = self.pair(root, env, expected)? else {
+            path.end = root;
+            let Some((pair, left, s)) = self.pair(root, env, expected, Some((path, fork)))? else {
                 break;
             };
             let [a, b] = pair;
@@ -498,22 +578,7 @@ impl Dag<'_, '_, '_, '_> {
             let follow =
                 !needs_b && (dependent || exprs.get(a.term, self.k.b)?.bound_index().is_some());
             if !follow {
-                path.end = root;
-                let mut slots = [a; 4];
-                let jobs = self.premises(&pair, env, &mut slots)?;
-                let shared = &mut path.shared;
-                // The leftmost goal always executes in this graph.
-                for g in &jobs[1..] {
-                    self.k.steps_by(shared.len() as u64)?;
-                    if !shared.iter().any(|view| view.prefix == g.prefix)
-                        && let Some(view) = Frontier::capture(self, env, g.prefix)?
-                    {
-                        let end = shared.len() + 1;
-                        self.k.b.grow_vec(shared, end)?;
-                        shared.push(view);
-                    }
-                }
-                self.discharge(jobs, env, path, fork)?;
+                self.check_pair(pair, env, path, fork)?;
             }
             let x = if follow || !tail.ignores_innermost_binder() {
                 self.eval(a.term, env, NONE)?
@@ -1746,7 +1811,7 @@ fn a_constructor_cannot_borrow_parameters_at_another_universe() {
         d.infer(target).unwrap();
         d.k.steps_by(ARGUMENT_WORK).unwrap();
         let root = d.k.exprs.resolve_slot(113, d.k.b).unwrap();
-        assert!(d.pair(root, 0, target).unwrap().is_some());
+        assert!(d.pair(root, 0, target, None).unwrap().is_some());
         assert_ne!(d.info(f).ty(), NONE);
         assert_eq!(d.shared_parameters(bad, target).unwrap(), None);
         assert_eq!(d.info(bad).ty(), NONE);
