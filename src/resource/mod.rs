@@ -499,6 +499,12 @@ impl Budget {
         result
     }
 
+    pub(crate) fn reader_waiting(&self) -> bool {
+        self.shared
+            .as_ref()
+            .is_some_and(|pool| pool.waiting.load(Relaxed))
+    }
+
     pub(crate) fn parked(&self) {
         if let Some(pool) = &self.shared {
             pool.signal();

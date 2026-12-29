@@ -257,9 +257,9 @@ open **Proof scheduler**. Use **Inspect final** to see which threads were
 running after the last publication. The interval ends at the last worker
 judgment, before process exit. Missing endpoints give no interval.
 
-In each export’s `scheduler` entry, `snapshots` counts publications and
-`consumed` counts those used by at least one task. Several tasks can pull
-judgments from one snapshot. Compare `judgments` with `retained_graph`
+In the process’s `scheduler` entry, `snapshots` counts publications and
+`consumed` counts those used by at least one task. A consumer task can
+claim several judgments, one at a time. Compare `judgments` with `retained_graph`
 misses to spot cold starts. Reader intervals count outermost proof tasks
 during admission, inline checking and pool drain.
 

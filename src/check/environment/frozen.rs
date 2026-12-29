@@ -534,11 +534,9 @@ impl Pending {
             });
             let mut branch = Worker::new(threads, b.child());
             self.retry(source, decoder, &mut branch, &ready)?;
-            branch.retire_graph()?;
-            b.merge(branch.b)?;
-            if let Some(problem) = branch.failure {
+            branch.finish(b, &mut failure)?;
+            if let Some(problem) = failure {
                 end = problem.index;
-                failure = Some(problem);
             }
             // Only the jobs we just ran could have changed. Resume at
             // the earliest skipped, unfinished or unexamined slot.
@@ -591,8 +589,7 @@ impl Pending {
         );
         a?;
         b?;
-        other.retire_graph()?;
-        w.join(other)
+        other.finish(&mut w.b, &mut w.failure)
     }
 
     fn execute(
@@ -746,10 +743,14 @@ impl Worker {
             retention: Default::default(),
         }
     }
-    fn join(&mut self, later: Self) -> Option<()> {
-        // All failures in the earlier slice precede every later one.
-        self.failure = self.failure.or(later.failure);
-        self.b.merge(later.b)
+    fn finish(mut self, b: &mut Budget, failure: &mut Option<Problem>) -> Option<()> {
+        self.retire_graph()?;
+        if let Some(problem) = self.failure
+            && failure.is_none_or(|p| problem.index < p.index)
+        {
+            *failure = Some(problem);
+        }
+        b.merge(self.b)
     }
 
     fn retire_graph(&mut self) -> Option<()> {

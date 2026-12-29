@@ -285,9 +285,11 @@ fn cache_statistics_follow_joined_workers_and_preserve_the_verdict() {
         assert!(scheduler["tail_ns"].is_u64());
         if threads == 1 {
             assert_eq!(n("consumed"), n("snapshots"));
+            assert_eq!(n("tasks"), n("snapshots"));
+            assert!(n("tasks") < n("judgments"));
             assert_eq!(n("reader_pool_ns"), 0);
         }
-        assert!(n("tasks") >= n("consumed"));
+        assert!((1..=n("judgments")).contains(&n("tasks")));
         assert_eq!(n("judgments"), 2052);
         let rows = report["caches"].as_object().unwrap();
         // All publications in this chain fit in each worker's graph.

@@ -66,9 +66,9 @@ struct Queue {
 #[derive(Default)]
 struct State {
     // Installation can still fail after a job has been appended.
-    latest: Option<(Arc<View>, usize)>,
+    latest: Option<Arc<View>>,
+    ready: std::ops::Range<usize>,
     workers: Vec<Option<Box<Worker>>>,
-    next: usize,
     scheduled: usize,
     failed: bool,
     #[cfg(feature = "cache-stats")]
@@ -78,13 +78,11 @@ struct State {
 }
 
 impl State {
-    fn claim(&mut self, end: usize) -> Option<usize> {
-        let index = self.next;
-        if index >= end {
-            return None;
-        }
-        self.next += 1;
-        Some(index)
+    fn extend(&mut self, end: usize) -> usize {
+        self.ready.end = end;
+        let wake = self.ready.len().min(self.workers.len() - self.scheduled);
+        self.scheduled += wake;
+        wake
     }
 }
 
@@ -153,50 +151,59 @@ impl Queue {
         self.execute()
     }
 
-    // A worker helping a nested join must be able to return to its
-    // suspended proof between judgments, even with a long backlog.
     fn execute(&self) -> Option<bool> {
+        let mut active = Running {
+            queue: self,
+            worker: None,
+        };
         let mut state = self.state.lock().ok()?;
-        let end = state.latest.as_ref()?.1;
-        let Some(index) = state.claim(end) else {
+        if state.ready.is_empty() {
             state.scheduled -= 1;
             return Some(false);
-        };
-        let view = Arc::clone(&state.latest.as_ref()?.0);
-        #[cfg(feature = "cache-stats")]
-        {
-            let first = !std::mem::replace(&mut state.consumed, true);
-            scheduler::update(|s| {
-                s.consumed += u64::from(first);
-                s.tasks += 1;
-            });
         }
         // A nested join may already be using this thread's preferred graph.
         let slots = &mut state.workers;
         let id = rayon_core::current_thread_index()
             .filter(|&i| slots.get(i).is_some_and(Option::is_some))
             .or_else(|| slots.iter().position(Option::is_some))?;
-        let mut active = Running {
-            queue: self,
-            worker: slots[id].take(),
-        };
-        #[cfg(test)]
-        let pause = state.pause.take();
-        drop(state);
-        #[cfg(test)]
-        if let Some(rx) = pause {
-            rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
-        }
+        active.worker = slots[id].take();
         let w = active.worker.as_deref_mut()?;
-        view.jobs.execute(&view.env, &view.source, w, index)?;
-        drop(view);
-        let mut state = self.state.lock().ok()?;
-        // Earlier jobs have all been claimed. They still have to finish
-        // before we can select the first failure in source order.
-        if w.failure.is_some() {
-            state.next = usize::MAX;
+        // Keep the graph while work is ready. Refresh the snapshot only
+        // when the next individual claim falls outside the current view.
+        let (mut snapshot, mut end) = (None, 0);
+        while let Some(index) = state.ready.next() {
+            if index >= end {
+                #[cfg(feature = "cache-stats")]
+                {
+                    let first = !std::mem::replace(&mut state.consumed, true);
+                    scheduler::update(|s| {
+                        s.consumed += u64::from(first);
+                        s.tasks += u64::from(snapshot.is_none());
+                    });
+                }
+                snapshot = state.latest.clone();
+                end = state.ready.end;
+            }
+            #[cfg(test)]
+            let pause = state.pause.take();
+            drop(state);
+            #[cfg(test)]
+            if let Some(rx) = pause {
+                rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+            }
+            let view = snapshot.as_ref()?;
+            view.jobs.execute(&view.env, &view.source, w, index)?;
+            state = self.state.lock().ok()?;
+            if w.failure.is_some() {
+                // Later publications must not reopen this queue.
+                state.ready.start = usize::MAX;
+                break;
+            }
+            if crate::run::parallelism::helping() || w.b.reader_waiting() {
+                break;
+            }
         }
-        let again = state.next < state.latest.as_ref()?.1;
+        let again = !state.ready.is_empty();
         if !again {
             state.scheduled -= 1;
         }
@@ -305,10 +312,8 @@ impl Pipeline {
         {
             state.consumed = false;
         }
-        let retired = state.latest.replace((Arc::clone(view), self.published));
-        let ready = self.published.saturating_sub(state.next);
-        let wake = ready.min(state.workers.len() - state.scheduled);
-        state.scheduled += wake;
+        let retired = state.latest.replace(Arc::clone(view));
+        let wake = state.extend(self.published);
         drop(state);
         drop(retired);
         #[cfg(feature = "cache-stats")]
@@ -350,14 +355,7 @@ impl Pipeline {
             drop(state.latest);
             threads = state.workers.len();
             for worker in state.workers {
-                let mut w = worker?;
-                w.retire_graph()?;
-                if let Some(problem) = w.failure
-                    && failure.is_none_or(|x| problem.index < x.index)
-                {
-                    failure = Some(problem);
-                }
-                b.merge(w.b)?;
+                worker?.finish(b, &mut failure)?;
             }
         }
         let pending = if b.deferred() { threads } else { 0 };
@@ -417,9 +415,14 @@ fn a_slow_reader_only_pins_its_own_version() {
 #[test]
 fn a_failure_stops_new_claims_without_cancelling_earlier_work() {
     let mut state = State::default();
-    let first = state.claim(8);
-    assert_eq!(state.claim(10), Some(1));
-    state.next = usize::MAX;
-    assert_eq!(state.claim(12), None);
+    state.workers.push(None);
+    assert_eq!(state.extend(8), 1);
+    let first = state.ready.next();
+    assert_eq!(state.extend(10), 0);
+    assert_eq!(state.ready.next(), Some(1));
+    state.ready.start = usize::MAX;
+    state.scheduled -= 1;
+    assert_eq!(state.extend(12), 0);
+    assert_eq!(state.ready.next(), None);
     assert_eq!(first, Some(0));
 }
