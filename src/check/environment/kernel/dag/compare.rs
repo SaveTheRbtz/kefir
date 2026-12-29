@@ -515,9 +515,19 @@ impl<'w> Dag<'_, '_, 'w, '_> {
             Node::Var(..) | Node::Inherited(..) => true,
             // A stuck projection must compare its receivers even when
             // the selected field has no further arguments.
-            Node::Proj(..) if self.finishing => self.core(a)? == a && self.core(b)? == b,
+            Node::Proj(..) if self.finishing => {
+                if self.core(a)? != a || self.core(b)? != b {
+                    return Ok(false);
+                }
+                true
+            }
             Node::Const(ci, _) => {
                 let view = self.k.const_view(ci)?;
+                // On retry, unfold abbreviations (including field accessors)
+                // before spending unbounded work comparing discarded fields.
+                if self.finishing && view.delta() == Some((2, 0)) {
+                    return Ok(false);
+                }
                 // A quotient in Prop can eliminate into Type. Erasing
                 // the proof-valued major before reducing Quot.lift can
                 // equate a stuck lift with one that must compute.
@@ -1215,4 +1225,40 @@ fn a_lower_regular_wrapper_can_reveal_the_other_head() {
             assert_eq!(d.cached_delta(wrapped), direct);
         });
     }
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+#[test]
+fn demanded_field_equality_skips_the_rest_of_the_record() {
+    let fixture = include_str!("../../../../../tests/recursor_fields.ndjson");
+    let (prefix, _) = fixture.split_once(r#"{"in":43,"#).unwrap();
+    let input = prefix.to_owned()
+        + r#"{"in":43,"str":{"pre":0,"str":"first"}}
+{"in":44,"str":{"pre":0,"str":"test"}}
+{"ie":135,"forallE":{"binderInfo":"default","name":0,"type":83,"body":3}}
+{"ie":136,"proj":{"idx":0,"struct":8,"typeName":29}}
+{"ie":137,"lam":{"binderInfo":"default","name":0,"type":83,"body":136}}
+{"def":{"all":[43],"hints":"abbrev","levelParams":[],"name":43,"safety":"safe","type":135,"value":137}}
+{"ie":138,"const":{"name":43,"us":[]}}
+{"ie":139,"app":{"fn":26,"arg":9}}
+{"thm":{"all":[44],"levelParams":[],"name":44,"type":139,"value":133}}
+"#;
+    reduce::with_projection_fixture(
+        &input,
+        [138, 90, 3, 5, 9],
+        |d, [first, make, ty, hi, lo]| {
+            let mut slow = lo;
+            for _ in 0..4096 {
+                slow = d.mk(Node::Ascribed(ty, slow)).unwrap();
+            }
+            let [a, b, c] = [[hi, hi], [hi, slow], [lo, hi]].map(|fields| {
+                let pair = d.apps(make, &fields).unwrap();
+                d.apps(first, &[pair]).unwrap()
+            });
+            d.finishing = true;
+            d.k.limit_total(d.k.steps + 1024);
+            assert!(d.equal(a, b, Compared::NonProof).unwrap());
+            assert!(!d.equal(a, c, Compared::NonProof).unwrap());
+        },
+    );
 }
