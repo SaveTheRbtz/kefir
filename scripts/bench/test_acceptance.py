@@ -52,6 +52,17 @@ class AcceptanceTests(unittest.TestCase):
                      exit_code=refs[c["name"]]["exit_code"], seconds=run["elapsed_seconds"]/len(cases),
                      counts={}, accounting_changes={}) for c in cases]
         self.assertEqual(acceptance.summarize([block])["cases"], 514)
+        grouped = deepcopy(block)
+        for arm in acceptance.ARMS:
+            run = grouped["trials"][0][arm]
+            run.update(file_scheduling="single-process", jobs=1,
+                       process=dict(process_exit=1, seconds=run["elapsed_seconds"], start_seconds=0))
+            for r in run["results"]:
+                del r["exit_code"], r["seconds"], r["counts"]
+        self.assertEqual(acceptance.summarize([grouped])["cases"], 514)
+        run["process"]["process_exit"] = 3
+        with self.assertRaisesRegex(ValueError, "process exit"):
+            acceptance.summarize([grouped])
         old = deepcopy(block)
         revision = "2c1a9450204a53fb49a15d32725f036e224f717c"
         native, digest = arena.PUBLICATIONS_514[revision]

@@ -42,6 +42,7 @@ class Published(unittest.TestCase):
             self.assertEqual(launch.call_args.args[0][-3:], ["--", "negative.ndjson", "yes.ndjson"])
             self.assertEqual(result["jobs"], 1)
             self.assertEqual(result["process"]["process_exit"], 1)
+            self.assertTrue(all("exit_code" not in r for r in result["results"]))
             self.assertEqual([r["outcome"] for r in result["results"]], ["input_error", "accept"])
             from variation import summarize
             self.assertEqual(summarize([[result]], repeated=True)["by_case"], {})

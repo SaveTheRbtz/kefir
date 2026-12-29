@@ -381,10 +381,9 @@ def invoke(cases, refs, args, events, pool_start):
             result = dict(name=name, outcome=actual["outcome"], resource_profile=actual["resource_profile"],
                           accounting_changes=changes)
             if published:
-                # These pinned inputs include 16 malformed literals with exit policy 1.
-                result.update(exit_code=int(actual["outcome"] != "accept"), expected=case["outcome"])
-                if result["exit_code"] != refs[name]["exit_code"]:
-                    raise ValueError(f"{name}: inconsistent Arena verdict")
+                result["expected"] = case["outcome"]
+                if len(cases) == 1:
+                    result["exit_code"] = run.returncode
             results.append(result)
         if interval:
             counts, coverage, samples = interval_counts(stat, events)
@@ -491,7 +490,8 @@ def measure(args, cases, refs, events, binary_hash, arena):
         revision, oracle = PUBLICATIONS_514[summary["arena"]]
         summary["reference"] = dict(revision=revision, oracle_sha256=oracle,
                                     resource_profile=PROFILE_514, reject_malformed_literals=True)
-        summary["arena_verdicts"] = Counter(("accept", "reject")[r["exit_code"]] for r in results)
+        # The pinned suite includes 16 malformed literals scored as rejections.
+        summary["arena_verdicts"] = Counter("accept" if r["outcome"] == "accept" else "reject" for r in results)
     if getattr(args, "interval_ms", None):
         # With perf stat -I, RUSAGE_CHILDREN can include just perf itself.
         # Keep task-clock separate and suppress misleading occupancy estimates.

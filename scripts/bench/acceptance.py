@@ -187,7 +187,13 @@ def check_run(run, build, reference, published, corpus):
         raise ValueError("expected direct production checks")
     config = ("arena", "environment", "cpus", "jobs", "file_scheduling", "resource_profile", "load_condition")
     if published:
-        observed = {r["name"]: (r["outcome"], r.get("exit_code")) for r in run["results"]}
+        if run["file_scheduling"] == "single-process":
+            if run["jobs"] != 1 or run["process"]["process_exit"] != max(v[1] for v in published.values()):
+                raise ValueError("wrong Arena process exit or count")
+            observed = {r["name"]: r["outcome"] for r in run["results"]}
+            published = {k: v[0] for k, v in published.items()}
+        else:
+            observed = {r["name"]: (r["outcome"], r.get("exit_code")) for r in run["results"]}
         receipt = run.get("reference", {})
         if (arena.PUBLICATIONS_514.get(run["arena"]) != (receipt.get("revision"), corpus)
                 or receipt.get("oracle_sha256") != corpus or run["cases"] != 514
