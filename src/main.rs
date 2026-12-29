@@ -15,6 +15,7 @@ fn exit_code(outcome: Outcome) -> i32 {
 }
 #[derive(Default)]
 struct Arguments {
+    file: Option<std::ffi::OsString>,
     declarations: bool,
     reject_malformed_literals: bool,
     cache_stats: bool,
@@ -27,7 +28,23 @@ fn arguments_from(
 ) -> Result<Arguments, InputError> {
     let mut flags = Arguments::default();
     let mut policy = None;
+    let mut positional_only = false;
+    let mut args = args.into_iter().peekable();
+    let check = args.next_if(|arg| arg == "check").is_some();
     for arg in args {
+        if !positional_only && arg == "--" {
+            if flags.file.is_some() {
+                return Err(InputError::Arguments);
+            }
+            positional_only = true;
+            continue;
+        }
+        if positional_only || !arg.as_encoded_bytes().starts_with(b"-") {
+            if arg.is_empty() || flags.file.replace(arg).is_some() {
+                return Err(InputError::Arguments);
+            }
+            continue;
+        }
         if cfg!(feature = "introspection") && arg == "--declarations" && !flags.declarations {
             flags.declarations = true;
         } else if let Some(value) = arg
@@ -56,6 +73,9 @@ fn arguments_from(
         } else {
             return Err(InputError::Arguments);
         }
+    }
+    if (check || positional_only) && flags.file.is_none() {
+        return Err(InputError::Arguments);
     }
     flags.policy = policy.unwrap_or_default();
     Ok(flags)
@@ -105,7 +125,10 @@ fn run_main() -> i32 {
         if let Some(outcome) = run.bootstrap_error(&mut output) {
             return outcome;
         }
-        let Some(path) = std::env::var_os("IN").filter(|path| !path.is_empty()) else {
+        let Some(path) = args
+            .file
+            .or_else(|| std::env::var_os("IN").filter(|path| !path.is_empty()))
+        else {
             return run.input_error(InputError::Io, &mut output);
         };
         let mut input = match std::fs::File::open(path) {

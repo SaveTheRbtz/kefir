@@ -124,12 +124,24 @@ The Linux and Windows CLI links mimalloc statically for all heap allocation
 sizes. Install a C compiler on Linux or the Visual Studio C++ build tools
 on Windows. Library callers choose their own global allocator.
 
-Build the checker and point `IN` at a lean4export NDJSON file.
+Pass a lean4export NDJSON file directly or set `IN` for Arena.
 
 ```sh
 cargo build --release --locked
+./target/release/kefir check path/to/export.ndjson
+./target/release/kefir path/to/export.ndjson
 IN=path/to/export.ndjson ./target/release/kefir
 ```
+
+A filename takes precedence over `IN`. Use `--` before a filename starting
+with a dash or named `check`. For Lean Comparator, include this entry in
+the challenge configuration with the absolute path to the executable.
+
+```json
+{ "external_kernels": { "kefir": ["/path/to/kefir", "check"] } }
+```
+
+Comparator appends the export path. Only an accepted export exits with zero.
 
 On Linux and 64-bit Windows, regular files and pipes use the same streaming
 checker. By default it uses the CPUs available to the process. Concurrent

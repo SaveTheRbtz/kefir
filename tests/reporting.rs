@@ -108,3 +108,38 @@ fn memory_is_per_run_and_zero_means_unlimited() {
         "input.arguments"
     );
 }
+
+#[test]
+fn positional_and_comparator_paths_override_arena_input() {
+    let path = "tests/prop_fields.ndjson";
+    let check = |args: &[&str], exit| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_kefir"))
+            .env("IN", "tests/binder_value.ndjson")
+            .args(args)
+            .output()
+            .unwrap();
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(out.status.code(), Some(exit), "{args:?} {report}");
+        report
+    };
+    for args in [
+        &[path][..],
+        &["check", path],
+        &["--memory=128", "--", path],
+        &["check", path, "--proof-threads=1"],
+    ] {
+        assert_eq!(check(args, 0)["outcome"], "accept");
+    }
+    check(&["check", "tests/binder_value.ndjson"], 1);
+    for args in [
+        &["check"][..],
+        &[""],
+        &["--"],
+        &[path, "--"],
+        &[path, path],
+        &["--unknown"],
+    ] {
+        assert_eq!(check(args, 3)["code"], "input.arguments");
+    }
+    assert_eq!(check(&["--", "--unknown"], 3)["code"], "input.io");
+}
