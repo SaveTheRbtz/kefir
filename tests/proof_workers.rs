@@ -889,16 +889,31 @@ fn both_application_premises_must_finish_in_the_original_scope() {
     let continuation = apply(local, inner);
     let bad_inner = apply(l, 1);
     let bad_continuation = apply(local, bad_inner);
-    for (i, (rhs, body)) in [(6, continuation), (6, bad_continuation), (1, continuation)]
-        .into_iter()
-        .enumerate()
+    // The outer split leaves two execution slots for this lambda. Its
+    // two children still need to see each other's shared premise.
+    let half = apply(5, diamond.0);
+    let shared = apply(half, diamond.1);
+    let half = apply(5, invalid.0);
+    let failing = apply(half, invalid.1);
+    // The same node is checked against P by merge and Prop by consume.
+    let mixed = apply(13, nodes[0]);
+    let different = apply(mixed, 2);
+    for (i, (rhs, body)) in [
+        (6, continuation),
+        (6, bad_continuation),
+        (1, continuation),
+        (6, shared),
+        (6, failing),
+    ]
+    .into_iter()
+    .enumerate()
     {
         let id = next + 2 * i as u32;
         emit(json!({"ie":id,"letE":{"name":0,"type":1,"value":rhs,"body":body,"nondep":false}}));
         emit(json!({"ie":id+1,"lam":{"name":0,"type":1,"body":id,"binderInfo":"default"}}));
     }
     let nested = next + 1;
-    next += 6;
+    next += 10;
     let finish = |f, left, right, binder| {
         let mut input = data.clone();
         writeln!(input, "{}", json!({"ie":next,"app":{"fn":f,"arg":left}})).unwrap();
@@ -945,6 +960,9 @@ fn both_application_premises_must_finish_in_the_original_scope() {
         (select, l, nested, None, "accept", Nested),
         (select, l, nested + 2, None, "reject", Nested),
         (select, l, nested + 4, None, "reject", Pair),
+        (select, l, nested + 6, None, "accept", Shared),
+        (select, l, nested + 8, None, "reject", Shared),
+        (5, diamond.0, different, None, "reject", Pair),
     ] {
         check_premises(&mut file, &finish(f, left, right, binder), expected, split);
     }

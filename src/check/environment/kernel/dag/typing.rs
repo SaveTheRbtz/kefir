@@ -22,13 +22,26 @@ struct Spine<'a> {
     parent: Option<&'a Spine<'a>>,
     start: ExprId,
     end: ExprId,
+    // Let bindings for which the checked value already had the annotation.
+    direct: Vec<ExprId>,
+    shared: Vec<Frontier>,
 }
+
+mod frontier;
+use frontier::Frontier;
 
 impl Dag<'_, '_, '_, '_> {
     // The parent checked the prefix. Only the second domain needs to
     // ignore the first argument. Never substitute a dummy in the result.
-    fn domain(&mut self, goal: Goal, locals: u32) -> R<Id> {
+    fn domain(&mut self, goal: Goal, locals: u32, shared: &[Frontier]) -> R<Id> {
         let f = self.eval(goal.prefix, locals, NONE)?;
+        // Link only on first demand in a graph missing this prefix's type.
+        if !shared.is_empty() && self.info(f).known() == NONE {
+            self.k.steps_by(shared.len() as u64)?;
+            if let Some(view) = shared.iter().find(|view| view.prefix == goal.prefix) {
+                view.link(self, f)?;
+            }
+        }
         let ty = self.known(f)?;
         let Node::Pi(left, s) = self.node(ty) else {
             return no();
@@ -47,8 +60,8 @@ impl Dag<'_, '_, '_, '_> {
         self.open_body(Scope { body, ..s }, d, left)
     }
 
-    // Only the checked lexical spine is shared. Enter its original
-    // binders in order, without repeating their typing judgments.
+    // Enter the original binders in order, without repeating their
+    // typing judgments. Reproduce the same let representation on both sides.
     fn reopen(&mut self, path: &Spine<'_>) -> R<u32> {
         let mut root = path.start;
         let mut env = match path.parent {
@@ -56,6 +69,7 @@ impl Dag<'_, '_, '_, '_> {
             None => 0,
         };
         let exprs = self.k.exprs;
+        let mut direct = path.direct.iter().peekable();
         while root != path.end {
             self.k.step()?;
             match exprs
@@ -71,8 +85,13 @@ impl Dag<'_, '_, '_, '_> {
                 ExprKind::Let(_, d, v, body, _) => {
                     let ty = self.eval(d, env, NONE)?;
                     let value = self.eval(v, env, NONE)?;
-                    let x = self.mk(Node::Ascribed(ty, value))?;
-                    // The owner checked this exact let before entering its body.
+                    // Only the owner's exact intrinsic type permits reusing
+                    // the value itself. A convertible annotation keeps its wrapper.
+                    let x = if direct.next_if_eq(&&root).is_some() {
+                        value
+                    } else {
+                        self.mk(Node::Ascribed(ty, value))?
+                    };
                     self.info_mut(x)?.verify(ty);
                     env = self.push(env, x)?;
                     root = body;
@@ -183,12 +202,7 @@ impl Dag<'_, '_, '_, '_> {
         Ok(Some(ty))
     }
 
-    fn pair(
-        &mut self,
-        root: ExprId,
-        locals: u32,
-        expected: Id,
-    ) -> R<Option<([Goal; 2], Id, Scope)>> {
+    fn operands(&mut self, root: ExprId) -> R<Option<(ExprId, [ExprId; 2])>> {
         let exprs = self.k.exprs;
         let Some((fun, b)) = exprs.get(root, self.k.b)?.application_operands(self.k.b) else {
             return Ok(None);
@@ -199,6 +213,18 @@ impl Dag<'_, '_, '_, '_> {
         if a == b {
             return Ok(None);
         }
+        Ok(Some((prefix, [a, b])))
+    }
+
+    fn pair(
+        &mut self,
+        root: ExprId,
+        locals: u32,
+        expected: Id,
+    ) -> R<Option<([Goal; 2], Id, Scope)>> {
+        let Some((prefix, [a, b])) = self.operands(root)? else {
+            return Ok(None);
+        };
         let f = self.eval(prefix, locals, NONE)?;
         let ty = if self.k.steps >= ARGUMENT_WORK
             && self.info(f).ty() == NONE
@@ -251,6 +277,14 @@ impl Dag<'_, '_, '_, '_> {
     // than one parent, but only in this exact checked binder context,
     // at the same expected type. No arrival order can change the plan.
     fn plan(&mut self, jobs: &mut Vec<Goal>, pair: [Goal; 2], locals: u32, width: usize) -> R<()> {
+        // Discover a diamond even if its two parents fill this subtree's
+        // execution slots. The source overlap is only a hint. Both domains
+        // must still agree before the two premises can share a check.
+        let overlap = matches!(
+            (self.operands(pair[0].term)?, self.operands(pair[1].term)?),
+            (Some((_, a)), Some((_, b))) if a.iter().any(|x| b.contains(x))
+        );
+        let width = if overlap { width.max(4) } else { width };
         self.k.b.grow_vec(jobs, width)?;
         jobs.extend(pair);
         let mut ready = 0;
@@ -260,10 +294,10 @@ impl Dag<'_, '_, '_, '_> {
             }
             self.k.steps_by(jobs.len() as u64)?;
             let i = (ready..jobs.len())
-                .max_by_key(|&i| jobs[i].term.slot())
+                .max_by_key(|&i| (overlap && pair.contains(&jobs[i]), jobs[i].term.slot()))
                 .unwrap();
             let item = jobs[i];
-            let ty = self.domain(item, locals)?;
+            let ty = self.domain(item, locals, &[])?;
             if let Some(children) = self.children(item.term, locals, ty)? {
                 jobs.swap_remove(i);
                 for child in children {
@@ -272,7 +306,8 @@ impl Dag<'_, '_, '_, '_> {
                     for &other in jobs.iter() {
                         if other.term == child.term
                             && (other == child
-                                || self.domain(other, locals)? == self.domain(child, locals)?)
+                                || self.domain(other, locals, &[])?
+                                    == self.domain(child, locals, &[])?)
                         {
                             shared = true;
                             break;
@@ -307,27 +342,29 @@ impl Dag<'_, '_, '_, '_> {
             width,
             ..
         } = fork;
-        if let [goal] = jobs {
-            let ty = self.domain(*goal, locals)?;
-            if width == 1 {
+        if width == 1 {
+            for &goal in jobs {
+                let ty = self.domain(goal, locals, &context.shared)?;
                 let value = self.eval(goal.term, locals, NONE)?;
-                return self.check(value, ty);
+                self.check(value, ty)?;
             }
+            return Ok(());
+        }
+        if let [goal] = jobs {
+            let ty = self.domain(*goal, locals, &context.shared)?;
             let mark = self.next_local;
-            let path = Spine {
-                parent: Some(context),
-                start: goal.term,
-                end: goal.term,
-            };
-            let result = self.check_application(path, locals, ty, fork);
+            let result =
+                self.check_application(Some(context), goal.term, goal.term, locals, ty, fork);
             self.next_local = mark;
             return result;
         }
         let (left, right) = jobs.split_at(jobs.len().div_ceil(2));
-        // Each live leaf owns at least one place, including nested forks.
-        let spare = width - jobs.len();
         let l = Fork {
-            width: left.len() + spare.div_ceil(2),
+            width: if jobs.len() > width {
+                width.div_ceil(2)
+            } else {
+                left.len() + (width - jobs.len()).div_ceil(2)
+            },
             ..fork
         };
         let r = Fork {
@@ -392,12 +429,34 @@ impl Dag<'_, '_, '_, '_> {
         second
     }
 
+    fn check_application(
+        &mut self,
+        parent: Option<&Spine<'_>>,
+        start: ExprId,
+        end: ExprId,
+        env: u32,
+        expected: Id,
+        fork: Fork<'_>,
+    ) -> R<()> {
+        let mut path = Spine {
+            parent,
+            start,
+            end,
+            direct: Vec::new(),
+            shared: Vec::new(),
+        };
+        let result = self.check_spine(&mut path, env, expected, fork);
+        release_vec(path.direct, self.k.b)?;
+        release_vec(path.shared, self.k.b)?;
+        result
+    }
+
     // Follow the demanded continuation through checked lets, lambdas and
     // eliminators. A local scrutinee is cheap. Check it here and keep
     // looking for independent work in the continuation.
-    fn check_application(
+    fn check_spine(
         &mut self,
-        mut path: Spine<'_>,
+        path: &mut Spine<'_>,
         mut env: u32,
         mut expected: Id,
         mut fork: Fork<'_>,
@@ -422,6 +481,11 @@ impl Dag<'_, '_, '_, '_> {
                         let value = self.eval(v, env, NONE)?;
                         let slot = self.push(env, value)?;
                         env = self.let_env::<true>(ty, slot)?;
+                        if env == slot {
+                            let end = path.direct.len() + 1;
+                            self.k.b.grow_vec(&mut path.direct, end)?;
+                            path.direct.push(root);
+                        }
                         root = body;
                     }
                     _ => break,
@@ -454,9 +518,22 @@ impl Dag<'_, '_, '_, '_> {
                 }
                 path.end = root;
                 let mut jobs = Vec::new();
-                let result = self
-                    .plan(&mut jobs, pair, env, fork.width)
-                    .and_then(|()| self.discharge(&jobs, env, &path, fork));
+                let result = (|| {
+                    self.plan(&mut jobs, pair, env, fork.width)?;
+                    let shared = &mut path.shared;
+                    // The leftmost goal always executes in this graph.
+                    for g in &jobs[1..] {
+                        self.k.steps_by(shared.len() as u64)?;
+                        if !shared.iter().any(|view| view.prefix == g.prefix)
+                            && let Some(view) = Frontier::capture(self, env, g.prefix)?
+                        {
+                            let end = shared.len() + 1;
+                            self.k.b.grow_vec(shared, end)?;
+                            shared.push(view);
+                        }
+                    }
+                    self.discharge(&jobs, env, path, fork)
+                })();
                 release_vec(jobs, self.k.b)?;
                 result?;
             }
@@ -633,12 +710,7 @@ impl Dag<'_, '_, '_, '_> {
                         return self.check(value, expected);
                     }
                 }
-                let path = Spine {
-                    parent: None,
-                    start,
-                    end: v,
-                };
-                return self.check_application(path, env, expected, fork);
+                return self.check_application(None, start, v, env, expected, fork);
             }
             let value = self.eval(v, env, NONE)?;
             // In this telescope the locals are eigenvariables, never let

@@ -32,7 +32,7 @@ fn address(tag: u32) -> Option<usize> {
 // two immediate words. A binder stores body, instance and capture mask.
 // Bound visits independently of emission so a deep
 // left spine cannot consume an unbounded stack before its first output.
-const WORDS: usize = u32::BITS as usize;
+pub(super) const WORDS: usize = u32::BITS as usize;
 const CALL: u32 = 3 << 30;
 // A result too large for the remaining code can still use the compiled
 // domains. Its final argument precedes the opcode, source and instance.
