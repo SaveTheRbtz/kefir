@@ -569,11 +569,17 @@ impl Pending {
         let mut last_authority = None;
         let mut lane = kernel::Lane::default();
         lane.set_stack_base(&anchor);
-        while !jobs.is_empty() && worker.failure.is_none() {
-            // Offer a suffix before checking its predecessor. An unclaimed
-            // suffix keeps this graph and runs in the same source order.
-            if jobs.len() > 1
+        while let Some((&index, rest)) = jobs.split_first()
+            && worker.failure.is_none()
+        {
+            let index = index as usize;
+            let job = &self.jobs[index];
+            // Use the same source-size hint for the proof and its queue.
+            // Keep short proofs together while this worker has a warm graph.
+            let large = job.fresh_rows >= 4096 || job.result.0.load(Ordering::Relaxed) != 0;
+            if !rest.is_empty()
                 && worker.lanes > 1
+                && (large || !worker.retention.has_published_graph())
                 && rayon_core::current_thread_has_pending_tasks() == Some(false)
             {
                 let (left, right) = jobs.split_at(jobs.len().div_ceil(2));
@@ -598,10 +604,7 @@ impl Pending {
                 jobs = right;
                 continue;
             }
-            let (&index, rest) = jobs.split_first()?;
             jobs = rest;
-            let index = index as usize;
-            let job = &self.jobs[index];
             let request = job.request(source)?;
             // A refused shared reservation ends admission on every lane.
             // Report the gap without running the rest of a queued suffix.
@@ -626,8 +629,6 @@ impl Pending {
             .ok()?;
             last_authority = Some(job.authority);
             let scope = job.scope(&request);
-            let large = u64::from(job.fresh_rows) >= kernel::CHARGE_BLOCK
-                || job.result.0.load(Ordering::Relaxed) != 0;
             let attempt = kernel::frozen_declaration(
                 &env,
                 ScopedRequest(&request),

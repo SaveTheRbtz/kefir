@@ -95,7 +95,7 @@ pub(crate) const CHECK_STACK: usize = crate::resource::wasm_layout::STACK_BYTES 
 /// the reservation less a margin for the frames between checks.
 const STACK_BUDGET: usize = CHECK_STACK - (64 << 20);
 /// Work is charged to the mandatory budget in blocks of this many steps.
-pub(super) use crate::resource::WORK_BLOCK as CHARGE_BLOCK;
+use crate::resource::WORK_BLOCK as CHARGE_BLOCK;
 /// Step allowance for trying a shared head's arguments before unfolding it.
 const ARGS_BUDGET: u64 = 1 << 14;
 /// After this much graph work, look for a second mandatory premise even
