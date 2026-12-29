@@ -134,5 +134,60 @@
     "url": "https://math.mit.edu/~drew/zilber-pink/exports/EffectiveZilberPink.solution.ndjson.zst",
     "compressed_bytes": 596927118,
     "sha256": "18efc65b3565c1260761fedb5255c4e976b33db2b7a799b87a6402af27d1eb81"
+  },
+  "AbelianVarietyLFunctionNonvanishing": {
+    "url": "https://math.mit.edu/~drew/full-bsd/exports/AbelianVarietyLFunctionNonvanishing-solution.ndjson.zst",
+    "compressed_bytes": 1039673982,
+    "sha256": "052e0d917cac9dfaa807c64f3f7f4f9e31a58b06829bb7b84edbcbdd4ecb1d7e"
+  },
+  "ConjugateEigenformRanks": {
+    "url": "https://math.mit.edu/~drew/full-bsd/exports/ConjugateEigenformRanks-solution.ndjson.zst",
+    "compressed_bytes": 1065602300,
+    "sha256": "d2ecc8c8558067035176ed3132110e2f95c3e8b37ac345005daac2fc9ea2ed91"
+  },
+  "EllipticCurveRiemannHypothesis": {
+    "url": "https://math.mit.edu/~drew/full-bsd/exports/EllipticCurveRiemannHypothesis-solution.ndjson.zst",
+    "compressed_bytes": 454947861,
+    "sha256": "d22b88c50f77b2aa9f2fbdd5e5e09ddcca590795d5ca1a98dfa899862267d73d"
+  },
+  "EquivariantBSDRank": {
+    "url": "https://math.mit.edu/~drew/full-bsd/exports/EquivariantBSDRank-solution.ndjson.zst",
+    "compressed_bytes": 1025983403,
+    "sha256": "061db2ee14150eeb51984cd0655e7b01a3830d2f3c0cd3aaed43c8b95e77fe41"
+  },
+  "FCStrongBSD": {
+    "url": "https://math.mit.edu/~drew/full-bsd/exports/FCStrongBSD-solution.ndjson.zst",
+    "compressed_bytes": 1276552887,
+    "sha256": "d7788bf96f90b6e404f528e00f650aad2fc1e490f7dfdf6b7f913dd8a28a22ed"
+  },
+  "KatoMainConjecture": {
+    "url": "https://math.mit.edu/~drew/full-bsd/exports/KatoMainConjecture-solution.ndjson.zst",
+    "compressed_bytes": 1302628628,
+    "sha256": "197cbe6517a92d86746cf957de24cc997cf69739c1bb4dc65df62250e2602c40"
+  },
+  "MonodromyIndependence": {
+    "url": "https://math.mit.edu/~drew/full-bsd/exports/MonodromyIndependence-solution.ndjson.zst",
+    "compressed_bytes": 372376149,
+    "sha256": "2b05252f17de3a9df056ab478eed5f9dbb50619049387d22b89243b31aeeba0e"
+  },
+  "NumberFieldBSD": {
+    "url": "https://math.mit.edu/~drew/full-bsd/exports/NumberFieldBSD-solution.ndjson.zst",
+    "compressed_bytes": 1039520183,
+    "sha256": "0f39d2b6aafc271a9219d27f95445c3a0bb18f9f01087fb64c4a283642475459"
+  },
+  "PrescribedSha": {
+    "url": "https://math.mit.edu/~drew/full-bsd/exports/PrescribedSha-solution.ndjson.zst",
+    "compressed_bytes": 1327394987,
+    "sha256": "b01836a9e8b3b916fd53c4e8edcdcb98b5e9e91a0e7a09a295aef9bb51c23bf4"
+  },
+  "SatoTate": {
+    "url": "https://math.mit.edu/~drew/full-bsd/exports/SatoTate-solution.ndjson.zst",
+    "compressed_bytes": 778343809,
+    "sha256": "88379be449d0f46d0c5297d278cd8a4f45cedd7318d923dc4c1f1a0c67bb48bf"
+  },
+  "StrongBSD": {
+    "url": "https://math.mit.edu/~drew/full-bsd/exports/StrongBSD-solution.ndjson.zst",
+    "compressed_bytes": 1267463150,
+    "sha256": "32ae8856652b42504feb605f9b10553ad4332ed0a93eefb14321734796cf6da0"
   }
 }

@@ -287,13 +287,10 @@ This checks a stream with all declared axioms allowed. The collector checks for 
 
 ## Zen 3 comparison
 
-The [release measurements](evidence/zen3.json) record a single checker revision
-on a Windows Ryzen 9 5900X. This archived comparison used two independently
-trained binaries with Rust 1.95.0 for MSVC, `znver3`, optimization level 3,
-one codegen unit, fat LTO, overflow checking and the Windows system allocator.
-Only GRH used 96 GiB and a two-hour timeout. Other inputs used 16 GiB.
-[Current campaigns](#reproducing-the-measurements) use one binary and
-one runtime limit across inputs.
+The [measurements](evidence/zen3.json) use one Windows x64 binary on a
+Ryzen 9 5900X with 24 logical CPUs. We trained PGO with Rust 1.101.0 for
+MSVC (LLVM 23.1.8), `znver3`, O3, one codegen unit, fat LTO and static
+mimalloc. Every check had one hour and 96 GiB (`--memory=98304`).
 
 The README adds elapsed time and retired instructions across successful
 checks in each complete pass. For Arena, success means agreement with the
@@ -310,26 +307,22 @@ mark. Peak RAM across a repository is the maximum over all completed checks.
 
 ### Coverage
 
-The README counts the exports actually tested. Each of the 514 Arena cases,
-ten formal-math exports, Navier–Stokes and two short GRH proofs has four
-observations. The larger repository sweeps have one observation per input.
+Arena, formal-math, Navier–Stokes and both short GRH variants each have
+four passes. Navier–Stokes ranged from 16.6 to 46.1 seconds. All four
+observations contribute to its interval. The other projects have one pass.
 
-The OpenAI set covers 29 of [456 configurations](windows/jobs.csv), including
-27 [prebuilt solutions](windows/published.json), `PartitionConsistency`
-and a fresh export of `LogBrunnMinkowski`.
-The catalog targets [`0a7d702`](https://github.com/openai/math/tree/0a7d702ba75db81ba09de7600adeefcd637588c1/lean).
-The [published EffectiveZilberPink export](https://math.mit.edu/~drew/zilber-pink/)
-now comes from `d8a83e9`. Both coverage and input bytes differ from the earlier
-137-case sweep.
+[Project pins](windows/projects.csv) identify the full library exports.
+Lean4Lean has three import groups with conflicting declarations. Foundation
+has a library and two executables that each define `main`. PFR includes
+the solution and a separate challenge statement. Times for these groups
+include the dependencies of each export. The checker allows declared axioms,
+including `sorryAx` where present.
 
-Across four runs, Arena averaged 15.90 ± 0.39 active logical CPUs and
-4.56 ± 0.36 GiB median sampled working set. Navier–Stokes averaged
-6.42 ± 0.10 CPUs and 6.82 ± 0.04 GiB. Its time rose from the earlier
-19.4 ± 0.4 s to 25.3 ± 0.8 s and peak working set rose from 8.42 to
-12.99 GiB. The two short GRH checks together rose from 28.9 ± 2.5 to
-58.9 ± 15.9 s. These are separate release campaigns.
+The [OpenAI catalog](windows/jobs.csv) tracks 474 configurations at
+[`0364b3e`](https://github.com/openai/math/tree/0364b3e06d1c3b91010358658966a9ae79491f15/lean).
+Prepared [solutions](windows/published.json) cover a subset.
 
-### Resource declines
+### Earlier resource declines
 
 GRH, Fermat and Alpoge's `02-SharpMordellConjectureProved` completed on
 [the previous release](https://github.com/SaveTheRbtz/kefir/blob/a18cd3299eb444917df8e0ae4d3b2dd48b8a5564/README.md#zen-3-benchmarks).
@@ -636,7 +629,7 @@ Place inputs under `exports/<group>/<case>.ndjson`. Stage the entire
 Other groups can be added as exports become available. Verify the names
 and digests against the [OpenAI catalog](windows/jobs.csv),
 [prebuilt proofs](windows/published.json), [formal-math catalog](windows/formal-math.csv),
-[source exports](windows/source-inputs.csv) and [MIT solutions](windows/mit-solutions.csv).
+[source exports](windows/source-inputs.csv), [project pins](windows/projects.csv) and [MIT solutions](windows/mit-solutions.csv).
 An OpenAI export outside the pinned set requires a matching JSON source receipt.
 
 In an elevated x64 developer prompt, set `RELEASE` to the staged directory.

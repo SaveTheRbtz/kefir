@@ -233,7 +233,7 @@ class Sources(unittest.TestCase):
         self.assertEqual(generate.call_args.args[0], jobs | library)
         unmeasured = generate.call_args.args[0].keys() - generate.call_args.kwargs["checks"].keys()
         self.assertEqual(unmeasured, published.keys() | library.keys())
-        self.assertEqual(len({jobs[n]["solution_module"] for n in unmeasured if n in jobs}), 23)
+        self.assertEqual(len({jobs[n]["solution_module"] for n in unmeasured if n in jobs}), 34)
 
     def test_windows_aintlib_checkout_keeps_the_pin_and_checks_the_filtered_tree(self):
         marker = "100644 blob e69de29bb2d1d6434b8b29ae775ad8c2e48c5391\t2026-07-16T07:39:08Z\0"

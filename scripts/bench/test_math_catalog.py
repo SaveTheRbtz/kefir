@@ -29,7 +29,7 @@ class MathInventory(unittest.TestCase):
 
     def test_prepared_solutions(self):
         pinned = json.loads((self.directory / "published.json").read_bytes())
-        self.assertEqual(len(pinned), 27)
+        self.assertEqual(len(pinned), 38)
         self.assertEqual(len({p["sha256"] for p in pinned.values()}), len(pinned))
         self.assertTrue(pinned.keys() <= self.jobs.keys())
         for name, spec in pinned.items():

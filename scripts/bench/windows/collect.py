@@ -249,12 +249,13 @@ def image(spec, root):
     return exe, info
 
 
+def records(name):
+    with (HERE / name).open(newline="", encoding="utf-8") as f:
+        return list(csv.DictReader(f))
+
+
 def inventory():
     from windows import math_cases
-
-    def records(name):
-        with (HERE / name).open(newline="") as f:
-            return list(csv.DictReader(f))
 
     pins = {r["case"]: r["sha256"] for r in records("source-inputs.csv")}
     prepared = read(HERE / "published.json")
@@ -262,6 +263,7 @@ def inventory():
     jobs = math_cases.names(HERE / "jobs.csv")
     result = {"arena": {"arena514": None}, "math": {n: pins.get(n) for n in jobs},
               "formal": {r["case"]: pins[r["case"]] for r in records("formal-math.csv")}}
+    result["library"] = {r["case"]: r["sha256"] for r in records("projects.csv")}
     for name, digest in NATIVE.items():
         result[name] = {name: digest}
     for r in records("mit-solutions.csv"):

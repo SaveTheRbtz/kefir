@@ -10,7 +10,7 @@ import re
 import arena
 from variation import sample
 from windows import math_cases
-from windows.collect import ALLOCATOR, BUDGET_GIB, GIB, TIMEOUT, MEMORY, TRAINING, inventory, read, require
+from windows.collect import ALLOCATOR, BUDGET_GIB, GIB, TIMEOUT, MEMORY, TRAINING, inventory, read, records, require
 
 HERE = Path(__file__).resolve().parent
 EVIDENCE = HERE / "evidence/zen3.json"
@@ -23,7 +23,8 @@ LABELS = {
     "math": "[openai/math](https://github.com/openai/math/tree/main/lean)",
     "fermat": "[Fermat’s Last Theorem](https://github.com/anthropics/fermats-last-theorem)",
     "alpoge": "[Alpoge](https://github.com/AndrewVSutherland/alpoge-anon-claude)",
-    "short-grh": "[Other Lean projects](https://github.com/lsernau/grh-lean)",
+    "shortgrh-compact": "[Short GRH, compact](https://github.com/lsernau/grh-lean)",
+    "shortgrh-readable": "[Short GRH, readable](https://github.com/lsernau/grh-lean)",
 }
 
 
@@ -65,49 +66,37 @@ def collect(folder):
                 r["judgment_sha256"] = digest(judgment(report))
                 r["report"] = {k: report[k] for k in ("outcome", "code", "checked_declarations", "accounting")}
         require(not r.pop("mismatches", []), path)
-        r.pop("prior137", None)
-        if "physical_cpus" in r:
-            r["logical_cpus"] = r.pop("physical_cpus")
         rows.append(r)
     return dict(builds={str(BUDGET_GIB): info}, runs=rows)
 
 
 def validate(data):
-    builds = data["builds"]
-    # Only the archived comparison predates the runtime limit.
-    archived = set(builds) == {"16", "96"}
-    require(archived or set(builds) == {str(BUDGET_GIB)}, "Expected one release")
-    allocator = "Windows system" if archived else ALLOCATOR
-    profiles = ({16: arena.STANDARD_PROFILES[25],
-                 96: "sha256:b12b608ee324120c222efbd9405517b2e7fd804aaf01c9d474bd51b8c45b3b35"}
-                if archived else {BUDGET_GIB: arena.ZEN3_PROFILE})
-    for image in builds.values():
-        require(image["mode"] == "pgo" and image["lto"] == "fat" and image["cpu"] == "znver3"
-                and image["opt_level"] == 3 and image["codegen_units"] == 1 and image["overflow_checks"]
-                and image["allocator"] == allocator and image["features"] == []
-                and image["target"] == "x86_64-pc-windows-msvc",
-                "Expected an optimized, uninstrumented PGO build")
-        require(all(image.get(key, "").lower() == h for key, h in TRAINING.items()
-                    if not archived or key != "arithmetic_sha256"), "Changed training inputs")
-        for key in ("sha256", "profile_sha256", "source_archive_sha256"):
-            require(re.fullmatch("[0-9a-fA-F]{64}", image[key]), key)
-    for key in ("sha256", "profile_sha256", "source_manifest_id"):
-        require(len({i[key].lower() for i in builds.values()}) == len(builds), f"Expected distinct {key}")
+    require(set(data["builds"]) == {str(BUDGET_GIB)}, "Expected one release")
+    image = data["builds"][str(BUDGET_GIB)]
+    require(image["mode"] == "pgo" and image["lto"] == "fat" and image["cpu"] == "znver3"
+            and image["opt_level"] == 3 and image["codegen_units"] == 1 and image["overflow_checks"]
+            and image["allocator"] == ALLOCATOR and image["features"] == []
+            and image["target"] == "x86_64-pc-windows-msvc",
+            "Expected an optimized, uninstrumented PGO build")
+    require(all(image.get(key, "").lower() == h for key, h in TRAINING.items()), "Changed training inputs")
+    for key in ("sha256", "profile_sha256", "source_archive_sha256"):
+        require(re.fullmatch("[0-9a-fA-F]{64}", image[key]), key)
     revisions = {r["revision"] for r in data["runs"]}
     require(len(revisions) == 1 and re.fullmatch("[0-9a-f]{40}", next(iter(revisions))), "Mixed revisions")
     _, refs = arena.workload(read(arena.PINNED_RESULTS), arena_514=True)
     expected = inventory()
+    projects = {r["case"]: f"[{r['project']}](https://github.com/{r['repository']}/tree/{r['revision']})"
+                for r in records("projects.csv")}
     groups = defaultdict(lambda: defaultdict(dict))
     for r in data["runs"]:
         group, name, block = r["group"], r["task"], r["block"]
         require(group in expected and name in expected[group], f"Unknown export {name}")
         pin = expected[group][name]
         require(re.fullmatch("[a-f0-9]{64}", r["input"]) and (not pin or r["input"] == pin), name)
-        budget = 16 if archived and group != "grh" else BUDGET_GIB
-        image = builds[str(budget)]
-        require(r["budget"] == budget and r["binary"] == image["sha256"]
+        require(r["budget"] == BUDGET_GIB and r["binary"] == image["sha256"]
                 and re.fullmatch("[0-9a-f]{64}", r["source"]) and r["source"][:12] == image["source_manifest_id"], name)
-        blocks = groups[group][name]
+        label = projects[name] if group == "library" else name if group == "short-grh" else group
+        blocks = groups[label][name]
         require(type(block) is int and block >= 0 and block not in blocks, f"Duplicate block for {name}")
         blocks[block] = r
         if group == "math" and pin is None:
@@ -118,14 +107,12 @@ def validate(data):
             continue
         published = group == "arena"
         count = len(refs) if published else 1
-        flags = ["--axiom-policy=allow-all-declared-axioms"]
-        if not archived:
-            flags.append(MEMORY)
+        flags = ["--axiom-policy=allow-all-declared-axioms", MEMORY]
         if published:
             flags.append("--reject-malformed-literals")
         require(r["file_scheduling"] == "shared" and r["proof_threads"] is None and r["options"] == flags
                 and r["logical_cpus"] == 24 and r["jobs"] == min(count, r["logical_cpus"])
-                and r["resource_profile"] == profiles[budget] and re.fullmatch("[a-f0-9]{64}", r["report_sha256"]), name)
+                and r["resource_profile"] == arena.ZEN3_PROFILE and re.fullmatch("[a-f0-9]{64}", r["report_sha256"]), name)
         if "judgment_sha256" in r:
             require(re.fullmatch("[a-f0-9]{64}", r["judgment_sha256"]), name)
         require(isfinite(r["seconds"]) and r["seconds"] > 0 and 0 < r["median"] <= r["sampled_peak"] <= r["peak"]
@@ -144,6 +131,8 @@ def validate(data):
             require(report["outcome"] in {"accept", "reject", "decline"}, name)
             if report["outcome"] == "accept":
                 require(report["code"] == "checked" and int(report["accounting"]["input_bytes"]) == r["bytes"], name)
+    for name, project in projects.items():
+        require(project not in groups or name in groups[project], f"Incomplete project {project}")
     return revisions.pop(), groups
 
 
@@ -184,7 +173,7 @@ def estimate(values):
 def render(data):
     revision, groups = validate(data)
     header = ["## Zen 3 benchmarks", "",
-              f"Ryzen 9 5900X · Windows · PGO + fat LTO · `{revision[:7]}`", "",
+              f"Ryzen 9 5900X · Windows · 96 GiB limit · PGO + fat LTO · `{revision[:7]}`", "",
               "| Workload | Completed / tested | Check time (s) | Instructions (billions) | Peak RAM (GiB) |",
               "| --- | ---: | ---: | ---: | ---: |"]
     rows = []
@@ -199,10 +188,9 @@ def render(data):
             row = next(iter(task.values()))
             reason = row.get("status") or row["report"]["outcome"]
             coverage += f" ({reason})"
-        order = 0 if group == "arena" else 2 if group == "short-grh" else 1
-        rows.append((order, -fsum(seconds) / max(1, len(seconds)),
-                     f"| {LABELS[group]} | {coverage} | **{estimate(seconds)}** | {estimate(insn)} | {peak} |"))
-    footer = ["", "Time and instructions sum completed checks. ± gives the 95% confidence interval.",
+        rows.append((group != "arena", -fsum(seconds) / max(1, len(seconds)),
+                     f"| {LABELS.get(group, group)} | {coverage} | **{estimate(seconds)}** | {estimate(insn)} | {peak} |"))
+    footer = ["", "Times and instructions are totals per pass. ± gives the 95% confidence interval across repeated passes.",
               "[Revisions, coverage and counters](scripts/bench/README.md#zen-3-comparison)"]
     return "\n".join(header + [row for _, _, row in sorted(rows)] + footer)
 

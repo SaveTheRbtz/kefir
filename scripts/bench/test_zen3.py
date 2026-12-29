@@ -20,20 +20,22 @@ class Publish(unittest.TestCase):
         self.assertEqual(text, zen3.update(text, table))
         rows = [line for line in table.splitlines() if line.startswith("| ")][2:]
         self.assertIn("Arena | 514/514", rows[0])
-        groups = {r["group"] for r in self.data["runs"]}
-        self.assertEqual(len(rows), len(groups))
-        if "short-grh" in groups:
-            self.assertIn("Other Lean projects", rows[-1])
-            rows.pop()
-        self.assertEqual(sum("openai/math" in row for row in rows), 1)
+        self.assertNotIn("Other Lean projects", table)
+        self.assertEqual(table.count("Short GRH,"), 2)
+        self.assertIn("Lean4Lean", table)
         times = [float(row.split("**")[1].split()[0].replace(",", ""))
                  for row in rows[1:] if "**—**" not in row and "timeout" not in row]
         self.assertEqual(times, sorted(times, reverse=True))
 
     def test_inventory_retains_all_repositories(self):
-        self.assertEqual({k: len(v) for k, v in zen3.inventory().items()},
+        self.assertEqual({k: len(v) for k, v in zen3.inventory().items() if k != "library"},
                          {"arena": 1, "math": 474, "formal": 10, "ns": 1, "grh": 1,
                           "short-grh": 2, "fermat": 1, "alpoge": 56})
+
+    def test_cannot_drop_a_project_root(self):
+        self.data["runs"] = [r for r in self.data["runs"] if r["task"] != "lean4lean-2"]
+        with self.assertRaisesRegex(RuntimeError, "Incomplete project"):
+            zen3.render(self.data)
 
     def test_sum_same_accepted_inputs_once_per_complete_pass(self):
         checks = {"a": {0: accepted(1), 1: accepted(2), 2: accepted(5)},
@@ -72,7 +74,7 @@ class Publish(unittest.TestCase):
                 zen3.totals({"a": {0: accepted(1), 1: dict(accepted(2), **{key: "changed"})}})
 
     def test_reject_mismatched_release_or_measurement(self):
-        for field, value in (("budget", 96), ("input", "0"*64), ("proof_threads", 8),
+        for field, value in (("budget", 16), ("input", "0"*64), ("proof_threads", 8),
                              ("revision", "0"*40), ("binary", "wrong"), ("trace_lost", 10),
                              ("jobs", 2), ("logical_cpus", 8), ("gaps", 1), ("seconds", float("nan"))):
             data = deepcopy(self.data)
@@ -85,14 +87,8 @@ class Publish(unittest.TestCase):
             zen3.render(self.data)
 
     def test_one_release_and_one_runtime_budget_for_all_current_exports(self):
-        del self.data["builds"]["16"]
         build = self.data["builds"]["96"]
-        build["allocator"] = zen3.ALLOCATOR
-        for row in self.data["runs"]:
-            row.update(budget=96, binary=build["sha256"], source=build["source_manifest_id"] + "0" * 52)
-            if "resource_profile" in row:
-                row["resource_profile"] = zen3.arena.ZEN3_PROFILE
-                row["options"].insert(1, "--memory=98304")
+        del build["arithmetic_sha256"]
         with self.assertRaisesRegex(RuntimeError, "training inputs"):
             zen3.validate(self.data)
         build["arithmetic_sha256"] = zen3.TRAINING["arithmetic_sha256"]
@@ -109,9 +105,9 @@ class Publish(unittest.TestCase):
     def test_reject_mixed_and_instrumented_profiles(self):
         for field, value in (("features", ["cache-stats"]), ("lto", "off"),
                              ("mode", "generate"), ("opt_level", 1), ("training_sha256", "a"*64),
-                             ("profile_sha256", self.data["builds"]["96"]["profile_sha256"])):
+                             ("profile_sha256", "")):
             data = deepcopy(self.data)
-            data["builds"]["16"][field] = value
+            data["builds"]["96"][field] = value
             with self.subTest(field=field), self.assertRaises(RuntimeError):
                 zen3.validate(data)
 

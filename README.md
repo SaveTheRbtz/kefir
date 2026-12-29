@@ -12,35 +12,26 @@ inductive types and their recursors from the declarations.
 <!-- zen3:start -->
 ## Zen 3 benchmarks
 
-Ryzen 9 5900X · Windows · PGO + fat LTO · `a2c696d`
+Ryzen 9 5900X · Windows · 96 GiB limit · PGO + fat LTO · `5fb06b4`
 
 | Workload | Completed / tested | Check time (s) | Instructions (billions) | Peak RAM (GiB) |
 | --- | ---: | ---: | ---: | ---: |
-| Arena | 514/514 | **19.4 ± 0.6** | 1,073.4 ± 17.7 | 8.85 |
-| [Alpoge](https://github.com/AndrewVSutherland/alpoge-anon-claude) | 55/56 | **481.6** | 13,546.1 | 13.77 |
-| [openai/math](https://github.com/openai/math/tree/main/lean) | 29/29 | **103.4** | 3,240.1 | 6.73 |
-| [anthropics/formal-math](https://github.com/anthropics/formal-math/tree/6bb031d7ecd6f25331359cd20e5d4333f389da9b) | 10/10 | **42.2 ± 0.8** | 1,210.4 ± 6.4 | 10.24 |
-| Navier–Stokes | 1/1 | **25.3 ± 0.8** | 597.4 ± 14.4 | 12.99 |
-| GRH | 0/1 (decline) | **—** | — | — |
-| [Fermat’s Last Theorem](https://github.com/anthropics/fermats-last-theorem) | 0/1 (decline) | **—** | — | — |
-| [Other Lean projects](https://github.com/lsernau/grh-lean) | 2/2 | **58.9 ± 15.9** | 1,160.7 ± 92.4 | 13.52 |
+| Arena | 514/514 | **20.5 ± 0.5** | 1,184.3 ± 13.5 | 16.10 |
+| [anthropics/formal-math](https://github.com/anthropics/formal-math/tree/6bb031d7ecd6f25331359cd20e5d4333f389da9b) | 10/10 | **40.2 ± 0.5** | 1,400.2 ± 17.0 | 11.37 |
+| [Short GRH, compact](https://github.com/lsernau/grh-lean) | 1/1 | **29.7 ± 5.8** | 960.7 ± 29.1 | 9.72 |
+| Navier–Stokes | 1/1 | **25.6 ± 22.1** | 710.9 ± 18.3 | 13.70 |
+| [LeanBio](https://github.com/fractastical/leanbio/tree/23c38ad2d4b9c46a6f1b0158faae973751545635) | 1/1 | **19.4** | 660.6 | 13.58 |
+| [Short GRH, readable](https://github.com/lsernau/grh-lean) | 1/1 | **14.7 ± 2.9** | 600.8 ± 9.3 | 8.85 |
+| [PFR](https://github.com/teorth/pfr/tree/7849ee69585c43b67f166e11a00e6cb1a3c0bde5) | 2/2 | **13.6** | 434.3 | 4.31 |
+| [FormalChem](https://github.com/FormalChem/FormalChem/tree/1a355a93e469f271d230b3289f8fc8bc3443cdbe) | 1/1 | **11.0** | 400.8 | 8.79 |
+| [Formalized Formal Logic](https://github.com/FormalizedFormalLogic/Foundation/tree/9a1b8963da1e9669ce60034a7fa761ea9593bc2c) | 3/3 | **9.6** | 296.6 | 2.51 |
+| [Lean4Lean](https://github.com/digama0/lean4lean/tree/d0d21c1f65677ea6b6cbf302e3c5f4b5d55c1436) | 3/3 | **8.9** | 282.3 | 2.21 |
 
-Time and instructions sum completed checks. ± gives the 95% confidence interval.
+Times and instructions are totals per pass. ± gives the 95% confidence interval across repeated passes.
 [Revisions, coverage and counters](scripts/bench/README.md#zen-3-comparison)
 <!-- zen3:end -->
 
-In a [96 GiB follow-up on Zen 3](scripts/bench/README.md#sharing-within-a-proof),
-`e07ecb6` matched all 514 Arena results in **17.29 ± 0.20 s** and
-accepted all 1,044,230 declarations of Fermat’s Last Theorem in **387 s**
-and **452 s** across two runs.
-[Navier–Stokes and SharpMordell](scripts/bench/README.md#runtime-memory-limits)
-also passed at `19331a0`.
-
-On Intel Linux `e07ecb6` matched all 514
-[Arena results](https://github.com/leanprover/lean-kernel-arena/actions/runs/52196526819)
-with **905.46 ± 0.64 billion user instructions** at 48 GiB (95% interval).
-The [public leaderboard](https://arena.lean-lang.org/) measures upstream
-Kefir on Arena’s own runners.
+The refresh is in progress. [Earlier results](https://github.com/SaveTheRbtz/kefir/blob/5fb06b49d1bd041b470a950f5d17fd8e2295d767/README.md#zen-3-benchmarks) cover the remaining workloads.
 
 Acceptance is relative to the axioms the report lists. It does not establish that
 a theorem states the intended claim or that its assumptions are justified.
