@@ -144,7 +144,13 @@ class ProcessTrace(unittest.TestCase):
         self.assertIsNone(sample(p, 22.5, 1024))
 
     def test_every_twentieth_poll_only_when_requested(self):
+        def times(*fields):
+            for ptr, value in zip(fields, (30, 40, 25), strict=True):
+                ct.cast(ptr, ct.POINTER(ct.c_ulonglong))[0] = value * 10_000_000
+            return 1
+
         for enabled in (False, True):
+            self.collect.K32.GetSystemTimes = Mock(side_effect=times)
             trace = []
             monitor = self.collect.Monitor(service=trace if enabled else None)
             monitor.live[1] = object()
@@ -157,4 +163,5 @@ class ProcessTrace(unittest.TestCase):
             self.assertIsNone(monitor.error)
             self.assertEqual(len(monitor.samples), 41)
             self.assertEqual(poll.call_count, 2 if enabled else 0)
-            self.assertEqual(trace, [(7, 2, 3, 100)] if enabled else [])
+            self.assertEqual(self.collect.K32.GetSystemTimes.call_count, int(enabled))
+            self.assertEqual(trace, [(7, 2, 3, 100, 35)] if enabled else [])

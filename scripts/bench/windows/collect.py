@@ -99,6 +99,13 @@ def process_sample(proc, timestamp, working_set):
     return None
 
 
+def busy_seconds():
+    """Cumulative CPU service across the host. Windows includes idle time in kernel time."""
+    idle, kernel, user = ct.c_ulonglong(), ct.c_ulonglong(), ct.c_ulonglong()
+    if K32.GetSystemTimes(ct.byref(idle), ct.byref(kernel), ct.byref(user)):
+        return (kernel.value + user.value - idle.value) / 1e7
+
+
 class Monitor:
     def __init__(self, timeout=None, service=None):
         self.timeout = timeout
@@ -125,7 +132,7 @@ class Monitor:
                     proc, = live.values()
                     row = process_sample(proc, t, value)
                     if row is not None:
-                        self.service.append(row)
+                        self.service.append((*row, busy_seconds()))
                 if len(self.samples) % 1200 == 0:
                     print(now(), "live", len(live), "resident", value, flush=True)
                 deadline += PERIOD
@@ -372,7 +379,7 @@ def record(output, group, name, cases, meta, spec, exe, info, timeline=None):
             continue
         require(room() >= (BUDGET_GIB + 8) * GIB, "Insufficient free memory")
         print(now(), "start", name, block, flush=True)
-        service = [] if group == "grh" else None
+        service = [] if len(cases) == 1 else None
         row = measure(group, cases, exe, service=service, timeline=timeline)
         if row.get("status") != "timeout":
             require(row["jobs"] == min(arena.available_cpus(), len(cases)), "Unexpected scheduler width")

@@ -635,6 +635,11 @@ The runner requires 104 GiB available before each check and stops if
 headroom falls below 8 GiB. Each check has a one-hour timeout. The runner
 resumes completed measurements by identity.
 
+For a single file the runner saves a `.service` trace every second.
+Each row gives monotonic time, checker CPU seconds, bytes read, resident
+bytes and total busy CPU seconds on the host. Divide changes in CPU
+seconds by elapsed time to distinguish idle cores from competing load.
+
 ```bat
 cd scripts\bench
 cl /nologo /O2 /std:c++17 /EHsc /Fe:windows\instructions.exe windows\instructions.cpp advapi32.lib ole32.lib
