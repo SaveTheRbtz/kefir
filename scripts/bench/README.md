@@ -403,11 +403,11 @@ The experimental build matched the Arena verdicts but used 973.11 and
 
 ### Sharing within a proof
 
-Workers can [check independent arguments](../../src/check/environment/kernel/dag/typing.rs)
-under lambdas and lets. A local branch keeps the caller’s graph. A stolen
-branch reopens the same scope and imports small [completed results](../../src/check/environment/kernel/dag/typing/frontier.rs)
-by position in the checked application. Only verified types can discharge
-typing obligations. Work first discovered by both siblings can still repeat.
+The [scheduler](../../src/check/environment/frozen.rs) offers queued suffixes
+before checking their predecessors. A worker with other tasks ready to steal
+keeps checking locally. The same pool [checks independent arguments](../../src/check/environment/kernel/dag/typing.rs)
+under lambdas and lets. A stolen branch reopens the checked scope in its own
+graph. The parent checks common premises once and joins both results.
 
 [Production runs](evidence/recursive-proofs.csv) matched all 514 Arena
 outcomes. Each revision used its own native PGO and fat LTO build.
@@ -420,20 +420,13 @@ ran with eight logical CPUs and 48 GiB under varying load. Zen 3 used
 | Local reuse (`b693ce5`) | 905.86 ± 1.03 | 1,081.16 ± 5.28 | 17.30 ± 0.24 |
 | Cross-worker reuse (`e07ecb6`) | 905.46 ± 0.64 | 1,080.79 ± 3.39 | 17.29 ± 0.20 |
 
-The Arena difference is within run-to-run variation. In a separate
-[Intel diagnostic](evidence/graph-reuse.csv), workers read 1,077 of 2,197
-transferred types and neither of the two transferred weak-head results.
-A second pass checked each of 586 stolen leaf branches twice, using fresh
-graphs with and without imports. All pairs agreed, including one inconclusive
-check. After reopening the common scope, imports saved 1,057 graph rows and
-added 46,873 evaluator steps (0.02%). Preparing results for all branches
-took another 52,015 steps.
-
-Forcing all 3,500 leaf branches into fresh graphs made the comparison
-independent of which leaves were stolen. Importing reduced their work
-by 2.62 million steps (0.19%). Extending imports to carry source universe
-substitutions added 93,431 steps and another 146,206 during preparation.
-We kept the smaller implementation.
+The Arena difference was within run-to-run variation. We repeated the
+[import experiment](evidence/graph-reuse.csv) on Intel at `45ed57c` with
+lazy inherited binders. Each [stolen branch](evidence/paired-branches.csv)
+ran twice in fresh graphs, with nested siblings kept local. All 729 pairs
+succeeded. After the common scope was reopened, importing saved 281,996
+of 289,182,304 evaluator steps. Preparing the transfers took 332,677 steps.
+We removed the transfer code and kept local reuse.
 
 On **full Fermat**, both builds accepted all 1,044,230 declarations.
 We repeated the comparison in reverse order using the same two binaries.

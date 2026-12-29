@@ -111,11 +111,10 @@ answers mean, and how it computes.
 - **Proofs start while input arrives.** Each proof sees only the declarations
   available at its original position. Acceptance waits for the end of input
   and every proof.
-- **Workers share a pool.** Independent [argument checks](src/check/environment/kernel/dag/typing.rs)
-  can split recursively while inferring a function's type. A stolen branch
-  opens the checked scope, evaluates binder types on demand and can reuse
-  [verified types and completed reductions](src/check/environment/kernel/dag/typing/frontier.rs)
-  from that application.
+- **Workers share a pool.** They can steal queued declarations and independent
+  [argument checks](src/check/environment/kernel/dag/typing.rs). Local branches
+  keep their graph. A stolen branch reopens the checked scope and evaluates
+  binder types on demand.
 
 ## Build and run
 

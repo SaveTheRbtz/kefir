@@ -23,24 +23,13 @@ struct Spine<'a> {
     end: ExprId,
     // Let bindings for which the checked value already had the annotation.
     direct: Vec<ExprId>,
-    shared: Vec<Frontier>,
 }
-
-mod frontier;
-use frontier::Frontier;
 
 impl Dag<'_, '_, '_, '_> {
     // The parent checked the prefix. Only the second domain needs to
     // ignore the first argument. Never substitute a dummy in the result.
-    fn domain(&mut self, goal: Goal, locals: u32, shared: &[Frontier]) -> R<Id> {
+    fn domain(&mut self, goal: Goal, locals: u32) -> R<Id> {
         let f = self.eval(goal.prefix, locals, NONE)?;
-        // Link only on first demand in a graph missing this prefix's type.
-        if !shared.is_empty() && self.info(f).known() == NONE {
-            self.k.steps_by(shared.len() as u64)?;
-            if let Some(view) = shared.iter().find(|view| view.prefix == goal.prefix) {
-                view.link(self, f)?;
-            }
-        }
         let ty = self.known(f)?;
         let Node::Pi(left, s) = self.node(ty) else {
             return no();
@@ -227,7 +216,7 @@ impl Dag<'_, '_, '_, '_> {
         f: Id,
         root: ExprId,
         env: u32,
-        path: &mut Spine<'_>,
+        path: &Spine<'_>,
         fork: Fork<'_>,
     ) -> R<Option<Id>> {
         let (_, args) = self.parts(f);
@@ -272,7 +261,7 @@ impl Dag<'_, '_, '_, '_> {
         root: ExprId,
         locals: u32,
         expected: Id,
-        context: Option<(&mut Spine<'_>, Fork<'_>)>,
+        context: Option<(&Spine<'_>, Fork<'_>)>,
     ) -> R<Option<([Goal; 2], Id, Scope)>> {
         let Some((prefix, [a, b])) = self.operands(root)? else {
             return Ok(None);
@@ -345,7 +334,7 @@ impl Dag<'_, '_, '_, '_> {
         }
         let mut count = 0;
         for &parent in pair {
-            let ty = self.domain(parent, locals, &[])?;
+            let ty = self.domain(parent, locals)?;
             let Some(children) = self.children(parent.term, locals, ty)? else {
                 return Ok(pair);
             };
@@ -353,8 +342,7 @@ impl Dag<'_, '_, '_, '_> {
                 for &other in &jobs[..count] {
                     if other.term == child.term
                         && (other == child
-                            || self.domain(other, locals, &[])?
-                                == self.domain(child, locals, &[])?)
+                            || self.domain(other, locals)? == self.domain(child, locals)?)
                     {
                         cache_event!(DagGoalReuse, lookup(true));
                         continue 'child;
@@ -368,30 +356,9 @@ impl Dag<'_, '_, '_, '_> {
         Ok(&jobs[..count])
     }
 
-    fn check_pair(
-        &mut self,
-        pair: [Goal; 2],
-        env: u32,
-        path: &mut Spine<'_>,
-        fork: Fork<'_>,
-    ) -> R<()> {
+    fn check_pair(&mut self, pair: [Goal; 2], env: u32, path: &Spine<'_>, fork: Fork<'_>) -> R<()> {
         let mut slots = [pair[0]; 4];
         let jobs = self.premises(&pair, env, &mut slots)?;
-        let shared = &mut path.shared;
-        // An earlier join in this scope has finished. Reuse only
-        // the storage, never the facts from that application.
-        shared.clear();
-        // The leftmost goal always executes in this graph.
-        for g in &jobs[1..] {
-            self.k.steps_by(shared.len() as u64)?;
-            if !shared.iter().any(|view| view.prefix == g.prefix)
-                && let Some(view) = Frontier::capture(self, env, g.prefix)?
-            {
-                let end = shared.len() + 1;
-                self.k.b.grow_vec(shared, end)?;
-                shared.push(view);
-            }
-        }
         self.discharge(jobs, env, path, fork)
     }
 
@@ -407,7 +374,7 @@ impl Dag<'_, '_, '_, '_> {
     ) -> R<()> {
         let Fork { source, scope, .. } = fork;
         if let [goal] = jobs {
-            let ty = self.domain(*goal, locals, &context.shared)?;
+            let ty = self.domain(*goal, locals)?;
             let mark = self.next_local;
             let result =
                 self.check_application(Some(context), goal.term, goal.term, locals, ty, fork);
@@ -509,12 +476,10 @@ impl Dag<'_, '_, '_, '_> {
             start,
             end,
             direct: Vec::new(),
-            shared: Vec::new(),
         };
         let result = self.check_spine(&mut path, env, expected, fork);
         self.k.leave();
         release_vec(path.direct, self.k.b)?;
-        release_vec(path.shared, self.k.b)?;
         result
     }
 
