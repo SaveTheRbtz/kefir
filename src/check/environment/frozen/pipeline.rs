@@ -151,7 +151,6 @@ impl Drop for Running<'_> {
 
 #[derive(Default)]
 struct Lane {
-    load: u64,
     assigned: Column<'static, u32>,
     slot: Option<Arc<Slot>>,
 }
@@ -234,7 +233,6 @@ pub(in crate::check::environment) struct Pipeline {
     lanes: Vec<Lane>,
     views: Vec<Arc<View>>,
     published: usize,
-    largest: u64,
     previous: Option<(NameId, usize)>,
     dirty: bool,
 }
@@ -258,33 +256,30 @@ impl Pipeline {
     const LANE_BYTES: usize =
         size_of::<Lane>() + size_of::<crate::resource::Owner>() + 2 * size_of::<Arc<View>>();
 
-    fn assign(&mut self, parent: NameId, cost: u64, total: u64, b: &mut Budget) -> Option<usize> {
+    fn assign(&mut self, parent: NameId, jobs: &Pending) -> usize {
         let lanes = self.lanes.len();
-        // After moving an overloaded namespace, try its new lane for
-        // subsequent siblings. Apply the same load bound to every job.
-        let id = match self.previous {
+        let preferred = match self.previous {
             Some((prefix, id)) if prefix == parent => id,
             _ => ((u128::from(parent.0.wrapping_mul(0x9e37_79b9)) * lanes as u128) >> 32) as usize,
         };
-        // Preserve namespace locality within one indivisible proof of
-        // the mean. A single namespace can then feed the entire pool.
-        // Count each new source row and each obligation once. Unlike
-        // queue length this estimate is independent of completion order.
-        self.largest = self.largest.max(cost);
-        let mean = total.div_ceil(lanes as u64);
-        let id = if self.lanes[id].load + cost <= mean + self.largest {
-            id
+        // Keep unpublished siblings together. Between deliveries, try a
+        // rotating alternative if the preferred lane is still occupied.
+        // A stolen tail can finish first, so this is only a placement hint.
+        let idle = |id: usize| {
+            self.lanes[id]
+                .assigned
+                .last()
+                .is_none_or(|&i| jobs.jobs[i as usize].result.verified())
+        };
+        let other = self.published % lanes;
+        let id = if !self.lanes[preferred].assigned.unpublished() && !idle(preferred) && idle(other)
+        {
+            other
         } else {
-            b.charge_work(lanes as u64).ok()?;
-            self.lanes
-                .iter()
-                .enumerate()
-                .min_by_key(|(_, lane)| lane.load)?
-                .0
+            preferred
         };
         self.previous = Some((parent, id));
-        self.lanes[id].load += cost;
-        Some(id)
+        id
     }
 
     pub(in crate::check::environment) fn offer(
@@ -328,9 +323,7 @@ impl Pipeline {
             .filter(|&p| p != NameId::ANONYMOUS)
             .unwrap_or(name);
         let lanes = self.lanes.len();
-        let cost = u64::from(job.fresh_rows) + 1;
-        let total = (job.mark.expression_end() - jobs.base) as u64 + end as u64;
-        let id = self.assign(parent, cost, total, b)?;
+        let id = self.assign(parent, jobs);
         let lane = &mut self.lanes[id];
         // Charge the logical publication independently of input chunking.
         b.charge_work(1).ok()?;
@@ -544,24 +537,4 @@ fn a_slow_reader_only_pins_its_own_version() {
     drop(decoder);
     assert_eq!(first.source.syntax().2.len(), 1);
     assert_eq!(third.source.syntax().2.len(), 3);
-}
-
-#[test]
-fn a_moved_namespace_keeps_its_new_lane_only_while_it_fits() {
-    let mut p = Pipeline::default();
-    p.lanes.resize_with(4, Lane::default);
-    let mut b = Budget::new();
-    // One large job followed by many tiny siblings. An overflow should
-    // not scatter those siblings across every other cold graph.
-    let prefix = NameId(1);
-    let mut previous = p.assign(prefix, 12, 12, &mut b).unwrap();
-    for total in 13u64..=72 {
-        let bound = total.div_ceil(4) + 12;
-        let fits = p.lanes[previous].load < bound;
-        let lane = p.assign(prefix, 1, total, &mut b).unwrap();
-        assert_eq!(lane == previous, fits);
-        assert!(p.lanes.iter().all(|l| l.load <= bound));
-        previous = lane;
-    }
-    assert!(p.lanes.iter().all(|l| l.load > 0));
 }

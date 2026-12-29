@@ -416,7 +416,10 @@ fn proofs_advance_on_an_open_stream_and_late_failure_blocks_publication() {
                 assert!(self.progress.len() >= 2, "{:?}", self.progress);
                 self.eof.set(true);
             }
-            self.rows.read(buf)
+            // Deliver fewer than 127 proofs at a time. To unblock the
+            // first lane, later publications must reach another lane.
+            let len = buf.len().min(4096);
+            self.rows.read(&mut buf[..len])
         }
     }
     struct Output<'a>(&'a Cell<bool>, Vec<u8>, bool);
