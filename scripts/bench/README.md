@@ -239,7 +239,7 @@ Keep raw traces local because they can contain paths and addresses.
 
 ### Scheduler observations
 
-Use the cache profiler to find work held behind a lane owner and storage
+Use the cache profiler to inspect publication, graph reuse and storage
 refusals. Use a separate uninstrumented build for timing.
 
 ```sh
@@ -255,14 +255,11 @@ open **Proof scheduler**. Use **Inspect final** to see which threads were
 running after the last publication. The interval ends at the last worker
 judgment, before process exit. Missing endpoints give no interval.
 
-The per-export `scheduler` entry in `summary.json` separates unique snapshots
-from deliveries to individual lanes. Each delivery was picked up or replaced.
-Queue depths sample the pending suffix and its independently
-executable prefix at pickup. The two maxima can occur at different times.
-Lock acquisition includes time off CPU and timer overhead. Reader intervals
-count outermost proof tasks during admission, inline checking and pool drain.
-The decoder currently runs inline. The stolen and inline counts refer to
-proof branches.
+In each export’s `scheduler` entry, `snapshots` counts publications and
+`consumed` counts those used by at least one task. Several tasks can pull
+judgments from one snapshot. Compare `judgments` with `retained_graph`
+misses to spot cold starts. Reader intervals count outermost proof tasks
+during admission, inline checking and pool drain.
 
 Refusals record the amount requested from the shared pool, the balance at
 the failed reservation and local spare credit. Storage uses bytes and work
@@ -527,10 +524,13 @@ no library speedup. Full Fermat timings above predate these changes.
 
 ### Stealing queued declarations
 
-At `8441002` a worker can offer half its queue **before** checking a proof.
-It does this on a cold graph, at a large proof or on retry when Rayon has
-no other local work. An unstolen range keeps the same graph. The cost of
-previous arithmetic no longer affects when a lane splits.
+Workers now pull individual proofs from one input cursor. A thread takes
+its previous graph when available. During a nested join it can use another
+free graph. The cursor advances monotonically, so each graph sees proofs
+in increasing order. No graph can cross an input boundary.
+
+The earlier scheduler at `8441002` offered half a queue on a cold graph,
+at a large proof or on retry when Rayon had no other local work.
 
 [Diagnostic runs](evidence/proof-ranges.csv) on eight Intel threads used
 `cache-stats`, 48 GiB and native release builds without PGO. We alternated

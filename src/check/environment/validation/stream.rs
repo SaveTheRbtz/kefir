@@ -299,7 +299,7 @@ pub(crate) fn check_with_axiom_policy<R: Read>(
                             && let Some(jobs) = pending.as_mut()
                         {
                             pipeline
-                                .offer(jobs, decoder, budget, threads)
+                                .offer(jobs, budget, threads)
                                 .ok_or_else(super::unsupported)?;
                         }
                         if admission != Admission::Installed {
@@ -566,7 +566,7 @@ mod pressure {
     fn check_split_input() {
         // Make the first proof run inline before reading the second chunk.
         // A byte below its normal peak forces cache retirement. With the
-        // lane released it fits, and the reader must continue where it left off.
+        // graph released it fits, and the reader must continue where it left off.
         let mut prefix = std::str::from_utf8(INPUT)
             .unwrap()
             .split_once(r#"{"def""#)
@@ -626,34 +626,36 @@ mod pressure {
 
     #[test]
     fn shared_exhaustion_has_no_racing_declaration_location() {
+        // The cheapest run of this pair reuses one graph. A second
+        // worker can start cold, so only the warm cost is reproducible.
+        let run = |b: &mut Budget, threads| {
+            let mut decoder = Decoder::new(b).unwrap();
+            check_with_axiom_policy(
+                &mut &INPUT[..],
+                &mut decoder,
+                b,
+                crate::AxiomPolicy::default(),
+                Some(threads),
+            )
+        };
+        let mut b = Budget::new();
+        assert_eq!(run(&mut b, 1).unwrap().checked(), 2);
+        let work = b.snapshot().work_charged;
+
+        let mut exact = Budget::new();
+        exact.charge_work(exact.remaining_work() - work).unwrap();
+        let completed = run(&mut exact, 1).unwrap();
+        assert_eq!(completed.checked(), 2);
+        assert!(completed.rejection().is_none());
+        assert_eq!(exact.remaining_work(), 0);
+        assert_eq!(exact.conflict(), None);
+
         for threads in [1, 2, 4] {
-            let run = |b: &mut Budget| {
-                let mut decoder = Decoder::new(b).unwrap();
-                check_with_axiom_policy(
-                    &mut &INPUT[..],
-                    &mut decoder,
-                    b,
-                    crate::AxiomPolicy::default(),
-                    Some(threads),
-                )
-            };
-            let mut b = Budget::new();
-            assert_eq!(run(&mut b).unwrap().checked(), 2);
-            let work = b.snapshot().work_charged;
-
-            let mut exact = Budget::new();
-            exact.charge_work(exact.remaining_work() - work).unwrap();
-            let completed = run(&mut exact).unwrap();
-            assert_eq!(completed.checked(), 2);
-            assert!(completed.rejection().is_none());
-            assert_eq!(exact.remaining_work(), 0);
-            assert_eq!(exact.conflict(), None);
-
             let mut short = Budget::new();
             short
                 .charge_work(short.remaining_work() - work + 1)
                 .unwrap();
-            let stopped = run(&mut short).err().unwrap();
+            let stopped = run(&mut short, threads).err().unwrap();
             assert_eq!(stopped.selected(), crate::resource::failure::CONCURRENT);
             assert_eq!(stopped.checked, 0);
             assert!(
@@ -707,7 +709,7 @@ mod pressure {
                             Some(&mut pending)
                         )? == Admission::Installed
                     );
-                    pipeline.offer(&mut pending, decoder, b, 2).unwrap();
+                    pipeline.offer(&pending, b, 2).unwrap();
                     let hold = if ordinal <= gaps {
                         b.remaining_storage()
                     } else {

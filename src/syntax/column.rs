@@ -344,9 +344,6 @@ impl<T> Column<'_, T> {
         drop(self);
         b.release(bytes)
     }
-    pub(crate) fn unpublished(&self) -> bool {
-        self.owner.as_ref().is_some_and(|o| self.len > o.cut)
-    }
     /// Advance a private snapshot before handing it to a reader. Reuse the
     /// mapping handle only for the same origin. Empty columns can acquire
     /// their first mapping at any later publication.
@@ -762,7 +759,7 @@ mod tests {
         other.push(33);
         assert!(other.freeze_into(&mut view).is_none());
         assert!(source.freeze_into(&mut other).is_none());
-        assert!(other.unpublished());
+        assert!(other.range_mut(0).is_some());
         drop(source);
         assert_eq!(view.as_slice(), &[11, 22]);
     }

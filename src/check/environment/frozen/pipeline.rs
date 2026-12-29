@@ -1,24 +1,11 @@
-//! A lane owns a sequence of jobs and an optional cache. Independent successors
-//! can run on other threads. The mailbox only protects the handoff.
-//! Each publication supersedes an unread view, including all unseen indices.
+//! Workers pull judgments in publication order. A cache belongs to this
+//! input and one execution stack at a time, including during nested joins.
 use super::*;
 #[cfg(feature = "cache-stats")]
 use crate::cache_stats::scheduler;
+use crate::resource::{Reclaim, Reclaimed};
 use rayon_core::Scope;
-use std::sync::{Arc, Mutex};
-
-macro_rules! lock {
-    ($slot:expr, $metric:ident) => {{
-        #[cfg(feature = "cache-stats")]
-        {
-            scheduler::lock($slot.id, &$slot.inbox, |l| &mut l.$metric)
-        }
-        #[cfg(not(feature = "cache-stats"))]
-        {
-            $slot.inbox.lock().ok()
-        }
-    }};
-}
+use std::sync::{Arc, Mutex, atomic::AtomicUsize};
 
 struct View {
     jobs: Pending,
@@ -26,7 +13,7 @@ struct View {
     source: Decoder,
 }
 impl View {
-    /// Only the reader clones these handles. Once every lane has let go of
+    /// Only the reader clones these handles. Once every worker has let go of
     /// a version it can be refreshed in place, including after a short read.
     fn publish<'a>(
         views: &'a mut Vec<Arc<Self>>,
@@ -72,168 +59,160 @@ impl View {
     }
 }
 
+// Only the cursor is shared on the judgment path. The lock protects the
+// current input view and exclusive checkout of a graph between deliveries.
+struct Queue {
+    next: AtomicUsize,
+    state: Mutex<State>,
+}
+
 #[derive(Default)]
-struct Mailbox {
-    // A queued task has no ownership. Only a running check takes this box.
-    worker: Option<Box<Worker>>,
+struct State {
+    // Installation can still fail after a job has been appended.
+    latest: Option<(Arc<View>, usize)>,
+    workers: Vec<Option<Box<Worker>>>,
+    scheduled: usize,
     failed: bool,
-    retiring: bool,
-    latest: Option<Arc<View>>,
-    assigned: Column<'static, u32>,
-}
-
-struct Slot {
     #[cfg(feature = "cache-stats")]
-    id: usize,
-    inbox: Mutex<Mailbox>,
+    consumed: bool,
+    #[cfg(test)]
+    pause: Option<std::sync::mpsc::Receiver<()>>,
 }
 
-impl Slot {
-    fn new(lanes: usize, b: Budget, _id: usize) -> Self {
-        Self {
-            #[cfg(feature = "cache-stats")]
-            id: _id,
-            inbox: Mutex::new(Mailbox {
-                worker: Some(Box::new(Worker::new(lanes, b))),
-                ..Default::default()
-            }),
-        }
-    }
-}
-
-impl crate::resource::Reclaim for Slot {
-    fn reclaim(&self, caller: &mut Budget) -> Result<bool, ResourceError> {
-        let mut inbox = lock!(self, reclaim).ok_or(ResourceError::Invariant)?;
-        if inbox.failed {
+impl Reclaim for Queue {
+    fn reclaim(&self, caller: &mut Budget) -> Result<Reclaimed, ResourceError> {
+        let mut state = self.state.lock().map_err(|_| ResourceError::Invariant)?;
+        if state.failed {
             return Err(ResourceError::Invariant);
         }
-        if inbox.retiring {
-            return Ok(false);
-        }
-        let Some(w) = &mut inbox.worker else {
-            return Ok(false);
+        let Some(w) = state
+            .workers
+            .iter_mut()
+            .flatten()
+            .find(|w| w.retention.has_published_graph())
+        else {
+            return Ok(if state.workers.iter().any(Option::is_none) {
+                Reclaimed::Busy
+            } else {
+                Reclaimed::Empty
+            });
         };
-        if w.retention.has_published_graph() {
-            let mut cache = std::mem::take(&mut w.retention);
-            let mut storage = w.b.take_storage();
-            // The reader must see an in-flight release as busy until its
-            // bytes are back. The worker can already take another job.
-            inbox.retiring = true;
-            drop(inbox);
-            let result = cache.retire(&mut storage);
-            lock!(self, reclaim)
-                .ok_or(ResourceError::Invariant)?
-                .retiring = false;
-            caller.parked();
-            result?;
-            caller.merge(storage).ok_or(ResourceError::Invariant)?;
-            cache_event!(Graph, evict());
-        }
-        Ok(true)
+        let mut cache = std::mem::take(&mut w.retention);
+        let mut storage = w.b.take_storage();
+        drop(state);
+        cache.retire(&mut storage)?;
+        caller.merge(storage).ok_or(ResourceError::Invariant)?;
+        cache_event!(Graph, evict());
+        Ok(Reclaimed::Released)
     }
 }
 
-// A failed task or panic must wake a waiting reader. The join also
-// checks that every borrowed worker was returned successfully.
+// A panic or invariant failure must also wake a reader waiting for memory.
 struct Running<'a> {
-    slot: &'a Slot,
+    queue: &'a Queue,
     worker: Option<Box<Worker>>,
 }
 impl Drop for Running<'_> {
     fn drop(&mut self) {
         if let Some(w) = &self.worker {
-            let mut inbox = self.slot.inbox.lock().unwrap_or_else(|e| e.into_inner());
-            inbox.failed = true;
+            self.queue
+                .state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .failed = true;
             w.b.parked();
         }
     }
 }
 
-#[derive(Default)]
-struct Lane {
-    assigned: Column<'static, u32>,
-    slot: Option<Arc<Slot>>,
-}
+impl Queue {
+    fn schedule(self: &Arc<Self>, scope: &Scope<'_>) {
+        let queue = Arc::clone(self);
+        scope.spawn(move |scope| {
+            #[cfg(feature = "cache-stats")]
+            let _flush = crate::cache_stats::Worker;
+            if queue.run() == Some(true) {
+                queue.schedule(scope);
+            }
+        });
+    }
 
-// Return to Rayon between deliveries. A thread awaiting a stolen
-// premise can run this lane without draining every later publication
-// before it can resume the original proof.
-fn schedule(
-    scope: &Scope<'_>,
-    slot: Arc<Slot>,
-    #[cfg(test)] pause: Option<std::sync::mpsc::Receiver<()>>,
-) {
-    scope.spawn(move |scope| {
-        let task = || {
-            run(
-                &slot,
-                #[cfg(test)]
-                pause,
-            )
-        };
+    fn run(&self) -> Option<bool> {
         #[cfg(feature = "cache-stats")]
-        let task = || scheduler::task(task);
-        if task() == Some(true) {
-            schedule(
-                scope,
-                slot,
-                #[cfg(test)]
-                None,
-            );
-        }
-    });
-}
+        return scheduler::task(|| self.claim());
+        #[cfg(not(feature = "cache-stats"))]
+        self.claim()
+    }
 
-// Consume one published frontier. A newer view covers the unseen suffix.
-fn run(slot: &Slot, #[cfg(test)] pause: Option<std::sync::mpsc::Receiver<()>>) -> Option<bool> {
-    #[cfg(feature = "cache-stats")]
-    let _flush = crate::cache_stats::Worker;
-    #[cfg(test)]
-    if let Some(pause) = pause {
-        pause
-            .recv_timeout(std::time::Duration::from_secs(10))
-            .unwrap();
+    fn claim(&self) -> Option<bool> {
+        let mut state = self.state.lock().ok()?;
+        let (view, end) = state.latest.as_ref()?;
+        let end = *end;
+        if self.next.load(Ordering::Relaxed) >= end {
+            state.scheduled -= 1;
+            return Some(false);
+        }
+        let view = Arc::clone(view);
+        #[cfg(feature = "cache-stats")]
+        {
+            let first = !std::mem::replace(&mut state.consumed, true);
+            scheduler::update(|s| {
+                s.consumed += u64::from(first);
+                s.tasks += 1;
+            });
+        }
+        // A nested join may already be using this thread's preferred graph.
+        let slots = &mut state.workers;
+        let id = rayon_core::current_thread_index()
+            .filter(|&i| slots.get(i).is_some_and(Option::is_some))
+            .or_else(|| slots.iter().position(Option::is_some))?;
+        let mut active = Running {
+            queue: self,
+            worker: slots[id].take(),
+        };
+        drop(state);
+        let w = active.worker.as_deref_mut()?;
+        // The view was published under the mutex. The cursor grants an
+        // index exactly once and carries no data between workers.
+        let jobs = std::iter::from_fn(|| {
+            let i = self
+                .next
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |i| {
+                    (i < end).then(|| i + 1)
+                })
+                .ok()?;
+            #[cfg(test)]
+            if i == 0 {
+                let pause = self.state.lock().unwrap().pause.take();
+                if let Some(rx) = pause {
+                    rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+                }
+            }
+            Some(i)
+        });
+        view.jobs.execute(&view.env, &view.source, w, jobs)?;
+        // Earlier jobs have all been claimed. They still have to finish
+        // before we can select the first failure in source order.
+        if w.failure.is_some() {
+            self.next.store(usize::MAX, Ordering::Relaxed);
+        }
+        drop(view);
+        let mut state = self.state.lock().ok()?;
+        let again = self.next.load(Ordering::Relaxed) < state.latest.as_ref()?.1;
+        if !again {
+            state.scheduled -= 1;
+        }
+        state.workers[id] = active.worker.take();
+        state.workers[id].as_ref()?.b.parked();
+        Some(again)
     }
-    let mut active = Running { slot, worker: None };
-    // The assignment belongs to this delivery. Neither forked proofs nor
-    // exclusive attempts need a copy of the lane's assignment column.
-    let mut inbox = lock!(slot, take)?;
-    active.worker = inbox.worker.take();
-    let w = active.worker.as_deref_mut()?;
-    let view = inbox.latest.take()?;
-    let assigned = std::mem::take(&mut inbox.assigned);
-    drop(inbox);
-    #[cfg(feature = "cache-stats")]
-    {
-        scheduler::consume(view.jobs.jobs.last()?.ordinal as usize);
-        scheduler::lane(slot.id, |l| l.consumed += 1);
-    }
-    let jobs = assigned.as_slice().get(w.next..)?;
-    #[cfg(feature = "cache-stats")]
-    scheduler::lane(slot.id, |l| {
-        l.max_pending = l.max_pending.max(jobs.len());
-    });
-    view.jobs.execute(&view.env, &view.source, w, jobs)?;
-    w.next = assigned.len();
-    drop(view);
-    let mut inbox = lock!(slot, take)?;
-    inbox.worker = active.worker.take();
-    inbox.worker.as_ref()?.b.parked();
-    // A pending view keeps the task queued. If the inbox was empty,
-    // the next publisher sees the returned worker and wakes it up.
-    let pending = inbox.latest.is_some();
-    if !pending {
-        inbox.assigned = assigned;
-    }
-    Some(pending)
 }
 
 #[derive(Default)]
 pub(in crate::check::environment) struct Pipeline {
-    lanes: Vec<Lane>,
+    queue: Option<Arc<Queue>>,
     views: Vec<Arc<View>>,
     published: usize,
-    previous: Option<(NameId, usize)>,
     dirty: bool,
 }
 
@@ -245,113 +224,47 @@ impl Pipeline {
         self.published == jobs.jobs.len()
     }
 
-    // A lane can pin two versions (running and queued). The writer needs
-    // one more. Reserve their handles up front, and charge the payloads
-    // only for active lanes, independently of thread interleavings.
-    const VIEW_BYTES: usize = size_of::<View>() + 2 * size_of::<usize>();
-    const WRITER_BYTES: usize = Self::VIEW_BYTES + size_of::<Arc<View>>();
-    const SLOT_BYTES: u64 =
-        (size_of::<Slot>() + size_of::<Worker>() + 2 * size_of::<usize>() + 2 * Self::VIEW_BYTES)
-            as u64;
-    const LANE_BYTES: usize =
-        size_of::<Lane>() + size_of::<crate::resource::Owner>() + 2 * size_of::<Arc<View>>();
-
-    fn assign(&mut self, parent: NameId, jobs: &Pending) -> usize {
-        let lanes = self.lanes.len();
-        let preferred = match self.previous {
-            Some((prefix, id)) if prefix == parent => id,
-            _ => ((u128::from(parent.0.wrapping_mul(0x9e37_79b9)) * lanes as u128) >> 32) as usize,
-        };
-        // Keep unpublished siblings together. Between deliveries, try a
-        // rotating alternative if the preferred lane is still occupied.
-        // A stolen tail can finish first, so this is only a placement hint.
-        let idle = |id: usize| {
-            self.lanes[id]
-                .assigned
-                .last()
-                .is_none_or(|&i| jobs.jobs[i as usize].result.verified())
-        };
-        let other = self.published % lanes;
-        let id = if !self.lanes[preferred].assigned.unpublished() && !idle(preferred) && idle(other)
-        {
-            other
-        } else {
-            preferred
-        };
-        self.previous = Some((parent, id));
-        id
+    // One view per running task, the latest publication and the writer.
+    fn bytes(n: usize) -> u64 {
+        let arc = 2 * size_of::<usize>();
+        (size_of::<Queue>()
+            + arc
+            + n * (size_of::<Option<Box<Worker>>>() + size_of::<Worker>())
+            + (n + 2) * (size_of::<View>() + arc + size_of::<Arc<View>>())) as u64
     }
-
     pub(in crate::check::environment) fn offer(
         &mut self,
-        jobs: &mut Pending,
-        decoder: &Decoder,
+        jobs: &Pending,
         b: &mut Budget,
         threads: usize,
     ) -> Option<()> {
         let end = jobs.jobs.len();
-        if self.published == end {
+        if end == self.published {
             return Some(());
         }
-        if end != self.published + 1 {
-            return None;
-        }
-        if self.lanes.is_empty() {
-            let n = threads;
-            let bytes = n
-                .checked_mul(Self::LANE_BYTES)?
-                .checked_add(Self::WRITER_BYTES)? as u64;
-            b.reserve(bytes).ok()?;
-            if self.lanes.try_reserve_exact(n).is_err()
-                || self.views.try_reserve_exact(2 * n + 1).is_err()
-            {
-                self.lanes = Vec::new();
-                b.release(bytes).ok()?;
-                return None;
-            }
-            self.lanes.resize_with(n, Lane::default);
-            b.share(n).ok()?;
-        }
-        let job = jobs.jobs.last()?;
-        let name = job.name;
         b.charge_work(1).ok()?;
-        let parent = decoder
-            .syntax()
-            .0
-            .prefix(name, b)
-            .ok()?
-            .filter(|&p| p != NameId::ANONYMOUS)
-            .unwrap_or(name);
-        let lanes = self.lanes.len();
-        let id = self.assign(parent, jobs);
-        let lane = &mut self.lanes[id];
-        // Charge the logical publication independently of input chunking.
-        b.charge_work(1).ok()?;
-        let old = lane.assigned.len();
-        // Each successive job goes to exactly one lane. Only its owner
-        // can consume that lane's growing assignment prefix.
-        append(&mut lane.assigned, u32::try_from(self.published).ok()?, b).ok()?;
-        if lane.slot.is_none() {
-            if b.reserve(Self::SLOT_BYTES).is_err() {
-                lane.assigned.truncate(old);
-                return None;
-            }
-            let slot = b.watch(id, |budget| Slot::new(lanes, budget, id)).ok()?;
-            #[cfg(all(
-                feature = "cache-stats",
-                target_os = "linux",
-                target_pointer_width = "64"
-            ))]
-            scheduler::region(Arc::as_ptr(&slot), size_of::<Slot>());
-            lane.slot = Some(slot);
+        if self.queue.is_none() {
+            let mut state = State::default();
+            b.reserve(Self::bytes(threads)).ok()?;
+            self.views.try_reserve_exact(threads + 2).ok()?;
+            state.workers.try_reserve_exact(threads).ok()?;
+            b.share().ok()?;
+            state
+                .workers
+                .resize_with(threads, || Some(Box::new(Worker::new(threads, b.child()))));
+            self.queue = Some(
+                b.watch(Queue {
+                    next: AtomicUsize::new(0),
+                    state: Mutex::new(state),
+                })
+                .ok()?,
+            );
         }
         self.published = end;
         self.dirty = true;
         Some(())
     }
 
-    /// Publish one immutable snapshot to all lanes with new work. An active
-    /// lane can consume it without a wakeup. No lane waits for another.
     pub(in crate::check::environment) fn dispatch(
         &mut self,
         scope: Option<&Scope<'_>>,
@@ -381,57 +294,35 @@ impl Pipeline {
                 crate::run::LATER_DONE.set(Some(done));
             }
         }
+        let queue = self.queue.as_ref()?;
         let view = View::publish(&mut self.views, jobs, env, decoder)?;
-        for lane in &mut self.lanes {
-            if !lane.assigned.unpublished() {
-                continue;
-            }
-            let slot = lane.slot.as_ref()?;
-            let next = Arc::clone(view);
-            #[cfg(feature = "cache-stats")]
-            let published;
-            let (idle, retired) = {
-                let mut state = lock!(slot.as_ref(), publish)?;
-                if state.failed {
-                    return None;
-                }
-                lane.assigned.freeze_into(&mut state.assigned)?;
-                let old = state.latest.replace(next);
-                #[cfg(feature = "cache-stats")]
-                {
-                    published = std::time::Instant::now();
-                }
-                (state.worker.is_some() && old.is_none(), old)
-            };
-            #[cfg(feature = "cache-stats")]
-            {
-                scheduler::publication(published);
-                scheduler::lane(slot.id, |l| {
-                    l.delivered += 1;
-                    l.superseded += u64::from(retired.is_some());
-                });
-            }
-            drop(retired);
-            if idle {
-                let slot = Arc::clone(slot);
-                #[cfg(test)]
-                let pause = (lane.assigned[0] == 0)
-                    .then(|| crate::run::PAUSE_FIRST.take())
-                    .flatten();
-                if let Some(scope) = scope {
-                    schedule(
-                        scope,
-                        slot,
-                        #[cfg(test)]
-                        pause,
-                    );
-                } else {
-                    run(
-                        &slot,
-                        #[cfg(test)]
-                        pause,
-                    )?;
-                }
+        let mut state = queue.state.lock().ok()?;
+        if state.failed {
+            return None;
+        }
+        #[cfg(test)]
+        if state.latest.is_none() {
+            state.pause = crate::run::PAUSE_FIRST.take();
+        }
+        #[cfg(feature = "cache-stats")]
+        {
+            state.consumed = false;
+        }
+        let retired = state.latest.replace((Arc::clone(view), self.published));
+        let ready = self
+            .published
+            .saturating_sub(queue.next.load(Ordering::Relaxed));
+        let wake = ready.min(state.workers.len() - state.scheduled);
+        state.scheduled += wake;
+        drop(state);
+        drop(retired);
+        #[cfg(feature = "cache-stats")]
+        scheduler::publication(std::time::Instant::now());
+        for _ in 0..wake {
+            if let Some(scope) = scope {
+                queue.schedule(scope);
+            } else {
+                queue.run()?;
             }
         }
         Some(())
@@ -445,7 +336,6 @@ impl Pipeline {
         b: &mut Budget,
         team: Option<&rayon_core::ThreadPool>,
     ) -> Option<Option<Problem>> {
-        let lanes = self.lanes.len();
         #[cfg(all(
             feature = "cache-stats",
             target_os = "linux",
@@ -456,40 +346,30 @@ impl Pipeline {
         }
         drop(self.views);
         let mut failure: Option<Problem> = None;
-        let mut bytes = if self.lanes.is_empty() {
-            0
-        } else {
-            Self::WRITER_BYTES as u64
-        };
-        for lane in self.lanes {
-            bytes += Self::LANE_BYTES as u64 + lane.assigned.allocation();
-            let Some(slot) = lane.slot else { continue };
-            bytes += Self::SLOT_BYTES;
-            #[cfg(feature = "cache-stats")]
-            scheduler::lane(slot.id, |l| l.assigned += lane.assigned.len());
-            #[cfg(all(
-                feature = "cache-stats",
-                target_os = "linux",
-                target_pointer_width = "64"
-            ))]
-            scheduler::region(Arc::as_ptr(&slot), 0);
-            let inbox = Arc::try_unwrap(slot).ok()?.inbox.into_inner().ok()?;
-            let mut w = inbox.worker?;
-            if inbox.failed || inbox.latest.is_some() || w.next != lane.assigned.len() {
+        let mut threads = 0;
+        if let Some(queue) = self.queue {
+            let state = Arc::try_unwrap(queue).ok()?.state.into_inner().ok()?;
+            if state.failed || state.scheduled != 0 {
                 return None;
             }
-            w.retire_graph()?;
-            if let Some(problem) = w.failure
-                && failure.is_none_or(|x| problem.index < x.index)
-            {
-                failure = Some(problem);
+            drop(state.latest);
+            threads = state.workers.len();
+            for worker in state.workers {
+                let mut w = worker?;
+                w.retire_graph()?;
+                if let Some(problem) = w.failure
+                    && failure.is_none_or(|x| problem.index < x.index)
+                {
+                    failure = Some(problem);
+                }
+                b.merge(w.b)?;
             }
-            b.merge(w.b)?;
         }
-        // A lane's reservation now covers at most one pending job index.
-        let pending = if b.deferred() { lanes } else { 0 };
+        let pending = if b.deferred() { threads } else { 0 };
         let scratch = (pending * size_of::<u32>()) as u64;
-        b.retire_lanes(bytes - scratch)?;
+        if threads > 0 {
+            b.retire_workers(Self::bytes(threads) - scratch)?;
+        }
         let resolve = || jobs.resolve(self.published, failure, env, decoder, b, pending);
         // A retry may leave the reader for a pool thread, including when
         // checking a pipe. Flush that thread's counters before returning.

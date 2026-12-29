@@ -245,7 +245,7 @@ impl Run {
     pub const MAX_PROOF_THREADS: usize = usize::MAX / 2;
 
     /// Consume any file or pipe from its current position in one pass.
-    /// A single worker drives the same logical proof lanes inline.
+    /// A single worker checks the same queue inline.
     pub fn check_file_parallel(
         &mut self,
         file: &mut std::fs::File,
@@ -417,7 +417,7 @@ fn proofs_advance_on_an_open_stream_and_late_failure_blocks_publication() {
                 self.eof.set(true);
             }
             // Deliver fewer than 127 proofs at a time. To unblock the
-            // first lane, later publications must reach another lane.
+            // first worker, later publications must reach another worker.
             let len = buf.len().min(4096);
             self.rows.read(&mut buf[..len])
         }

@@ -1149,7 +1149,7 @@ fn probes_only_run_bounded_arithmetic() {
         assert!(matches!(d.node(value), Node::Wide(_)));
         // The result is not compact, but its construction fit in the probe.
         // A refused probe must leave the shared pool usable by other work.
-        d.k.b.share(1).unwrap();
+        d.k.b.share().unwrap();
         let mut other = d.k.b.child();
         other.charge_work(d.k.b.remaining_work() - 100_000).unwrap();
         let before = d.k.b.snapshot();

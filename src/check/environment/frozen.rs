@@ -477,7 +477,7 @@ impl Pending {
         source: &Environment,
         decoder: &Decoder,
         b: &mut Budget,
-        lanes: usize,
+        threads: usize,
     ) -> Option<Option<Problem>> {
         let mut end = failure.map_or(published, |p| p.index);
         #[cfg(test)]
@@ -485,7 +485,7 @@ impl Pending {
         let unit = Completion::unit(b);
         let mut cursor = 0;
         let mut ready = Vec::new();
-        ready.try_reserve_exact(lanes).ok()?;
+        ready.try_reserve_exact(threads).ok()?;
         while cursor < end && b.conflict().is_none() {
             // A refusal says how much the graph needed at that point, not
             // its final size. Only a refusal with no peers is conclusive.
@@ -497,7 +497,7 @@ impl Pending {
                 if need == 0 {
                     continue;
                 }
-                if lanes == 0 {
+                if threads == 0 {
                     return None;
                 }
                 if !ready.is_empty() && need > free {
@@ -506,7 +506,7 @@ impl Pending {
                 }
                 ready.push(i as u32);
                 free = free.saturating_sub(need);
-                if ready.len() == lanes || free < unit {
+                if ready.len() == threads || free < unit {
                     next = next.min(i + 1);
                     break;
                 }
@@ -519,8 +519,8 @@ impl Pending {
                 s.storage_retries += ready.len() as u64;
                 s.storage_isolated += u64::from(ready.len() == 1);
             });
-            let mut branch = Worker::new(lanes, b.child());
-            self.execute(source, decoder, &mut branch, &ready)?;
+            let mut branch = Worker::new(threads, b.child());
+            self.retry(source, decoder, &mut branch, &ready)?;
             branch.retire_graph()?;
             b.merge(branch.b)?;
             if let Some(problem) = branch.failure {
@@ -555,12 +555,39 @@ impl Pending {
         Some(failure)
     }
 
+    // Memory admission selects at most one unfinished proof per worker.
+    fn retry(
+        &self,
+        source: &Environment,
+        decoder: &Decoder,
+        w: &mut Worker,
+        jobs: &[u32],
+    ) -> Option<()> {
+        if let [index] = jobs {
+            return self.execute(source, decoder, w, std::iter::once(*index as usize));
+        }
+        let (left, right) = jobs.split_at(jobs.len() / 2);
+        let mut other = Worker::new(w.threads, w.b.child());
+        let (a, b) = crate::run::parallelism::join(
+            || self.retry(source, decoder, w, left),
+            |_| {
+                #[cfg(feature = "cache-stats")]
+                let _flush = crate::cache_stats::Worker;
+                self.retry(source, decoder, &mut other, right)
+            },
+        );
+        a?;
+        b?;
+        other.retire_graph()?;
+        w.join(other)
+    }
+
     fn execute(
         &self,
         source: &Environment,
         decoder: &Decoder,
         worker: &mut Worker,
-        mut jobs: &[u32],
+        jobs: impl Iterator<Item = usize>,
     ) -> Option<()> {
         let syntax = decoder.syntax();
         let anchor = 0u8;
@@ -569,44 +596,11 @@ impl Pending {
         let mut last_authority = None;
         let mut lane = kernel::Lane::default();
         lane.set_stack_base(&anchor);
-        while let Some((&index, rest)) = jobs.split_first()
-            && worker.failure.is_none()
-        {
-            let index = index as usize;
+        for index in jobs {
             let job = &self.jobs[index];
-            // Use the same source-size hint for the proof and its queue.
-            // Keep short proofs together while this worker has a warm graph.
             let large = job.fresh_rows >= 4096 || job.result.0.load(Ordering::Relaxed) != 0;
-            if !rest.is_empty()
-                && worker.lanes > 1
-                && (large || !worker.retention.has_published_graph())
-                && rayon_core::current_thread_has_pending_tasks() == Some(false)
-            {
-                let (left, right) = jobs.split_at(jobs.len().div_ceil(2));
-                let mut sibling = Worker::new(worker.lanes, worker.b.child());
-                let (first, stolen) = crate::run::parallelism::join(
-                    || self.execute(source, decoder, worker, left),
-                    |stolen| {
-                        stolen.then(|| {
-                            #[cfg(feature = "cache-stats")]
-                            let _flush = crate::cache_stats::Worker;
-                            self.execute(source, decoder, &mut sibling, right)?;
-                            sibling.retire_graph()
-                        })
-                    },
-                );
-                cache_event!(DeclarationStolen, lookup(stolen.is_some()));
-                first?;
-                if let Some(result) = stolen {
-                    result?;
-                    return worker.join(sibling);
-                }
-                jobs = right;
-                continue;
-            }
-            jobs = rest;
             let request = job.request(source)?;
-            // A refused shared reservation ends admission on every lane.
+            // A refused shared reservation ends admission on every worker.
             // Report the gap without running the rest of a queued suffix.
             if worker.b.conflict().is_some() {
                 worker.failure = Some(job.problem(
@@ -640,7 +634,7 @@ impl Pending {
                 &mut worker.retention,
                 &mut lane,
                 job.reuse_formation,
-                (worker.lanes > 1).then_some((syntax.1, large)),
+                (worker.threads > 1).then_some((syntax.1, large)),
             );
             if attempt != Ok(kernel::Attempt::Checked) {
                 worker.retire_graph()?;
@@ -745,19 +739,17 @@ pub(super) struct Problem {
     pub(super) error: Option<FailureReport>,
 }
 struct Worker {
-    lanes: usize,
-    next: usize,
+    threads: usize,
     failure: Option<Problem>,
     b: Budget,
     retention: kernel::Retention,
 }
 
 impl Worker {
-    fn new(lanes: usize, b: Budget) -> Self {
+    fn new(threads: usize, b: Budget) -> Self {
         Self {
-            lanes,
+            threads,
             b,
-            next: 0,
             failure: None,
             retention: Default::default(),
         }

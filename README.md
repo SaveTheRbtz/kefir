@@ -111,10 +111,10 @@ answers mean, and how it computes.
 - **Proofs start while input arrives.** Each proof sees only the declarations
   available at its original position. Acceptance waits for the end of input
   and every proof.
-- **Workers share a pool.** They can steal queued declarations and independent
-  [argument checks](src/check/environment/kernel/dag/typing.rs). Local branches
-  keep their graph. A stolen branch reopens the checked scope and evaluates
-  binder types on demand.
+- **Workers share a queue.** They claim proofs in source order and reuse
+  their own evaluator graphs. Rayon can steal independent
+  [argument checks](src/check/environment/kernel/dag/typing.rs). Stolen
+  branches reopen the checked scope and evaluate binder types on demand.
 
 ## Build and run
 

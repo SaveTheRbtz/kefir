@@ -269,7 +269,7 @@ fn cache_statistics_follow_joined_workers_and_preserve_the_verdict() {
         }
         cmd.output().unwrap()
     };
-    for threads in [1, 2] {
+    for threads in [1, 2, 4] {
         let normal = run(threads, false);
         let observed = run(threads, true);
         assert!(normal.status.success() && observed.status.success());
@@ -287,15 +287,12 @@ fn cache_statistics_follow_joined_workers_and_preserve_the_verdict() {
             assert_eq!(n("consumed"), n("snapshots"));
             assert_eq!(n("reader_pool_ns"), 0);
         }
-        let lanes = scheduler["lanes"].as_array().unwrap();
-        assert!(!lanes.is_empty());
-        for row in lanes {
-            let v = |field: &str| row[field].as_u64().unwrap();
-            assert_eq!(v("delivered"), v("superseded") + v("consumed"));
-            assert_eq!(row["publish"]["calls"], v("delivered"));
-            assert!(v("assigned") >= v("max_pending") && v("max_pending") > 0);
-        }
+        assert!(n("tasks") >= n("consumed"));
+        assert_eq!(n("judgments"), 2052);
         let rows = report["caches"].as_object().unwrap();
+        // All publications in this chain fit in each worker's graph.
+        let cold = rows["retained_graph"]["misses"].as_u64().unwrap();
+        assert!((1..=threads as u64).contains(&cold));
         assert!(rows["managed_storage"]["peak_bytes"].as_u64().unwrap() > 0);
         assert_eq!(n("storage_retries"), 0);
         assert_eq!(n("storage_isolated"), 0);
@@ -736,7 +733,7 @@ fn a_definition_of_a_proposition_cannot_serve_as_a_theorem_of_prop() {
 }
 
 #[test]
-fn a_queued_suffix_can_fork_without_changing_the_first_failure() {
+fn workers_claim_each_judgment_once_and_report_the_first_failure() {
     use std::io::Read;
     use std::process::Command;
 
@@ -795,14 +792,13 @@ fn a_queued_suffix_can_fork_without_changing_the_first_failure() {
             }
             if cfg!(feature = "cache-stats") {
                 let stats: Value = serde_json::from_slice(&out.stderr).unwrap();
-                let forks = &stats["caches"]["stolen_declaration_branch"];
-                let attempts = forks["hits"].as_u64().unwrap() + forks["misses"].as_u64().unwrap();
-                // The whole suffix is available before the first proof runs.
-                // Both reused and fresh roots are eligible, even on a cold lane.
-                assert_eq!(
-                    attempts > 0,
-                    threads > 1 && std::thread::available_parallelism().is_ok_and(|n| n.get() > 1)
-                );
+                let count = stats["scheduler"]["judgments"].as_u64().unwrap();
+                // Later claims may already be in flight when a check fails.
+                if invalid == 0 {
+                    assert_eq!(count, 5);
+                } else {
+                    assert!((invalid - 3..=5).contains(&count));
+                }
             }
             let report = judgment(&out.stdout);
             assert_eq!(&report, expected.get_or_insert_with(|| report.clone()));

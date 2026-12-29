@@ -129,15 +129,6 @@ impl<'a> Names<'a> {
         })
     }
 
-    pub(crate) fn prefix(
-        &self,
-        id: NameId,
-        b: &mut Budget,
-    ) -> Result<Option<NameId>, ResourceError> {
-        b.observe(crate::resource::Event::TableLookups, 1);
-        let n = self.get(id)?;
-        Ok((n.tag() != 0).then_some(NameId(n.prefix)))
-    }
     pub(crate) fn len(&self) -> usize {
         self.nodes.len()
     }
