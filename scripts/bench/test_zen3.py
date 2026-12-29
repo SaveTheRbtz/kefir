@@ -122,6 +122,33 @@ class Publish(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             zen3.render(self.data)
 
+    def test_single_process_arena_has_one_exit_and_counter(self):
+        row = next(r for r in self.data["runs"] if r["group"] == "arena")
+        row.update(file_scheduling="single-process", process_exit=1, jobs=1, matched=1)
+        del row["case_instructions"]
+        zen3.validate(self.data)
+        row["process_exit"] = 3
+        with self.assertRaises(RuntimeError):
+            zen3.validate(self.data)
+
+    def test_project_time_requires_all_reports_and_full_acceptance(self):
+        cases = [r for r in self.data["runs"] if r["task"].startswith("lean4lean-")]
+        members = {r["task"]: dict(size=r["bytes"], input=r["input"]) for r in cases}
+        reports = {r["task"]: r["report"] for r in cases}
+        row = dict(cases[0], file_scheduling="single-process", members=members, report=reports,
+                   bytes=sum(r["bytes"] for r in cases), outcomes={"accept": len(cases)}, process_exit=0)
+        self.data["runs"] = [row]
+        zen3.validate(self.data)
+        tasks = {row["task"]: {0: row}}
+        self.assertEqual(zen3.totals(tasks), (len(cases), [(row["seconds"], row["instructions"], row["peak"])]))
+        reports["lean4lean-2"].update(outcome="decline", code="resource.concurrent")
+        row.update(process_exit=2, outcomes={"accept": len(cases) - 1, "decline": 1})
+        zen3.validate(self.data)
+        self.assertEqual(zen3.totals(tasks), (len(cases) - 1, []))
+        del reports["lean4lean-2"]
+        with self.assertRaises(RuntimeError):
+            zen3.validate(self.data)
+
 
 if __name__ == "__main__":
     unittest.main()

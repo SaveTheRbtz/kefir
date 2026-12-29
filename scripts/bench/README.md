@@ -33,9 +33,11 @@ python3 -B scripts/bench/arena.py --checker target/pgo/kefir \
 
 Add `--case std` to focus on one input. The runner validates the publication
 before selecting cases and hashes the selected files outside the timer.
-Each export gets a fresh process. The timer includes checker startup, I/O,
-proof checks, reporting and exit. The default schedule divides the available
-CPUs between active files.
+The runner passes all selected exports to one process. The timer includes
+startup, I/O, proof checks, reporting and exit. Each report is checked in
+argument order. Counters and wall time cover the entire invocation.
+Use `--jobs=N` for an isolated process per file with up to N running at
+once. PID tracing also uses isolated processes.
 
 `--allow-accounting-changes` permits known resource profile transitions.
 The runner records differences in charged work and peak managed capacity.
@@ -298,12 +300,14 @@ reference, including rejections. Each row uses the same inputs throughout.
 A single observation has no interval. Repeated observations show the mean
 and a two-sided 95% Student interval for repeat runs of those binaries.
 
-Windows counts instructions at context switches with ETW. Each case is
-identified by PID and process lifetime. Lost events, gaps and incomplete
-process coverage invalidate a count. Arena memory is the largest simultaneous
-sum of process working sets sampled at 50 ms intervals. Short peaks can fall
-between samples. Single processes use the Windows working set high-water
-mark. Peak RAM across a repository is the maximum over all completed checks.
+The Windows runner now starts one checker per staged project per pass,
+including all 514 Arena inputs together. The one-hour timeout covers the
+invocation. Each input has its own managed memory limit. ETW counts
+instructions by PID and process lifetime. Lost events, gaps and incomplete
+coverage invalidate a count. Peak RAM is the process working set high-water
+mark. The published runs below used separate processes per export. Their
+Arena peaks sum simultaneous working sets sampled every 50 ms, which can
+miss short peaks. Other projects report the largest individual peak.
 
 ### Coverage
 

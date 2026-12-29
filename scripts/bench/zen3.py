@@ -2,7 +2,7 @@
 import argparse
 import hashlib
 import json
-from collections import defaultdict
+from collections import Counter, defaultdict
 from math import fsum, isfinite
 from pathlib import Path
 import re
@@ -10,7 +10,8 @@ import re
 import arena
 from variation import sample
 from windows import math_cases
-from windows.collect import ALLOCATOR, BUDGET_GIB, GIB, TIMEOUT, MEMORY, TRAINING, inventory, read, records, require
+from windows.collect import (ALLOCATOR, BUDGET_GIB, CODES, GIB, TIMEOUT, MEMORY, TRAINING,
+                             inventory, project_inputs, read, records, require)
 
 HERE = Path(__file__).resolve().parent
 EVIDENCE = HERE / "evidence/zen3.json"
@@ -49,22 +50,27 @@ def collect(folder):
         r = read(path)
         require(path.stem == f"{r['task']}-{r['block']}", path)
         if r.get("status") != "timeout":
+            reports = r.pop("native_reports", None) or {r["task"]: r["report"]}
+            require(all(v["resource_profile"] == r["resource_profile"] for v in reports.values()), path)
+            require(Counter(v["outcome"] for v in reports.values()) == r["outcomes"], path)
             if r["group"] == "arena":
-                reports = r.pop("native_reports")
-                exits = r.pop("case_exits")
-                require(exits.keys() == reports.keys() == r.pop("case_usage").keys() == refs.keys(), path)
-                require(r["bytes"] == sum(c["size"] for c in cases), path)
+                require(reports.keys() == refs.keys() and r["bytes"] == sum(c["size"] for c in cases), path)
+                if r["file_scheduling"] == "shared":
+                    require(r.pop("case_usage").keys() == refs.keys()
+                            and r.pop("case_exits") == {k: v["exit_code"] for k, v in refs.items()}, path)
                 for name, ref in refs.items():
-                    require(exits[name] == ref["exit_code"] and reports[name]["resource_profile"] == r["resource_profile"], name)
                     arena.compare_report(name, reports[name], ref, published=True, allow_accounting_changes=True)
-                r["report_sha256"] = digest(reports)
-                r["judgment_sha256"] = digest({k: judgment(v) for k, v in reports.items()})
             else:
-                report = r.pop("report")
-                require(report["resource_profile"] == r["resource_profile"], path)
+                fields = ("outcome", "code", "checked_declarations", "accounting")
+                compact = {n: {k: v[k] for k in fields} for n, v in reports.items()}
+                r["report"] = compact if "members" in r else compact[r["task"]]
+            if len(reports) == 1:
+                report, = reports.values()
                 r["report_sha256"] = digest(report)
                 r["judgment_sha256"] = digest(judgment(report))
-                r["report"] = {k: report[k] for k in ("outcome", "code", "checked_declarations", "accounting")}
+            else:
+                r["report_sha256"] = digest(reports)
+                r["judgment_sha256"] = digest({k: judgment(v) for k, v in reports.items()})
         require(not r.pop("mismatches", []), path)
         rows.append(r)
     return dict(builds={str(BUDGET_GIB): info}, runs=rows)
@@ -88,29 +94,45 @@ def validate(data):
     projects = {r["case"]: f"[{r['project']}](https://github.com/{r['repository']}/tree/{r['revision']})"
                 for r in records("projects.csv")}
     groups = defaultdict(lambda: defaultdict(dict))
+    projects_by_input = {}
+    for g, tasks in expected.items():
+        for names in project_inputs(g, tasks):
+            projects_by_input.update(dict.fromkeys(names, set(names)))
+    covered = {}
     for r in data["runs"]:
         group, name, block = r["group"], r["task"], r["block"]
         require(group in expected and name in expected[group], f"Unknown export {name}")
-        pin = expected[group][name]
-        require(re.fullmatch("[a-f0-9]{64}", r["input"]) and (not pin or r["input"] == pin), name)
+        members = r.get("members", {name: r})
+        if "members" in r:
+            require(len(members) > 1 and name in members and members.keys() == projects_by_input[name]
+                    and sum(c["size"] for c in members.values()) == r["bytes"]
+                    and r["input"] == members[name]["input"], f"Incomplete project {name}")
+        for n, member in members.items():
+            pin = expected[group][n]
+            require(re.fullmatch("[a-f0-9]{64}", member["input"]) and (not pin or member["input"] == pin), n)
+            if group == "math" and pin is None:
+                math_cases.verify_export(member.get("export"))
         require(r["budget"] == BUDGET_GIB and r["binary"] == image["sha256"]
                 and re.fullmatch("[0-9a-f]{64}", r["source"]) and r["source"][:12] == image["source_manifest_id"], name)
         label = projects[name] if group == "library" else name if group == "short-grh" else group
         blocks = groups[label][name]
         require(type(block) is int and block >= 0 and block not in blocks, f"Duplicate block for {name}")
         blocks[block] = r
-        if group == "math" and pin is None:
-            math_cases.verify_export(r.get("export"))
+        for n in members:
+            owner = (name, "members" in r)
+            require(covered.setdefault(n, owner) == owner, f"Duplicate input {n}")
         if "status" in r:
             require(r["status"] == "timeout" and r["limit_s"] == TIMEOUT
                     and "seconds" not in r, name)
             continue
         published = group == "arena"
-        count = len(refs) if published else 1
+        single = r["file_scheduling"] == "single-process"
+        count = len(refs) if published and not single else 1
         flags = ["--axiom-policy=allow-all-declared-axioms", MEMORY]
         if published:
             flags.append("--reject-malformed-literals")
-        require(r["file_scheduling"] == "shared" and r["proof_threads"] is None and r["options"] == flags
+        require((single or (r["file_scheduling"] == "shared" and "members" not in r))
+                and r["proof_threads"] is None and r["options"] == flags
                 and r["logical_cpus"] == 24 and r["jobs"] == min(count, r["logical_cpus"])
                 and r["resource_profile"] == arena.ZEN3_PROFILE and re.fullmatch("[a-f0-9]{64}", r["report_sha256"]), name)
         if "judgment_sha256" in r:
@@ -122,20 +144,26 @@ def validate(data):
                     and r["trace_lost"] == r["buffers_lost"] == r["gaps"] == 0, name)
         if published:
             require(r["corpus"] == arena.ARENA_514 and r["oracle_sha256"] == arena.ORACLE_514
-                    and r["reference"] == arena.KEFIR_514 and r["case_instructions"].keys() == refs.keys()
-                    and sum(r["case_instructions"].values()) == r["instructions"]
+                    and r["reference"] == arena.KEFIR_514
                     and r["outcomes"] == {"accept": 273, "reject": 225, "input_error": 16}, name)
+            if single:
+                require(r["process_exit"] == 1 and "case_instructions" not in r, name)
+            else:
+                require(r["case_instructions"].keys() == refs.keys()
+                        and sum(r["case_instructions"].values()) == r["instructions"], name)
         else:
-            report = r["report"]
-            require(r["outcomes"] == {report["outcome"]: 1}, name)
-            require(report["outcome"] in {"accept", "reject", "decline"}, name)
-            if report["outcome"] == "accept":
-                require(report["code"] == "checked" and int(report["accounting"]["input_bytes"]) == r["bytes"], name)
-    for name, project in projects.items():
-        require(project not in groups or name in groups[project], f"Incomplete project {project}")
-    for group in ("alpoge", "formal", "math"):
-        if group in groups:
-            require(groups[group].keys() == expected[group].keys(), f"Incomplete project {group}")
+            reports = r["report"] if "members" in r else {name: r["report"]}
+            require(reports.keys() == members.keys()
+                    and Counter(v["outcome"] for v in reports.values()) == r["outcomes"], name)
+            for n, report in reports.items():
+                require(report["outcome"] in CODES, n)
+                if report["outcome"] == "accept":
+                    size = members[n]["size"] if "members" in r else r["bytes"]
+                    require(report["code"] == "checked" and int(report["accounting"]["input_bytes"]) == size, n)
+            if single:
+                require(r["process_exit"] == max(CODES[k] for k in r["outcomes"]), name)
+    for name in covered:
+        require(projects_by_input[name] <= covered.keys(), f"Incomplete project {name}")
     return revisions.pop(), groups
 
 
@@ -143,10 +171,18 @@ def totals(tasks):
     """Sum the same successful inputs per complete pass. Never pool partial passes."""
     accepted = []
     for name, blocks in tasks.items():
-        signatures = {(r["input"], r.get("status"), r.get("judgment_sha256", r.get("report_sha256")))
+        signatures = {(digest(r.get("members", r["input"])), r.get("status"), r.get("judgment_sha256", r.get("report_sha256")))
                       for r in blocks.values()}
         require(len(signatures) == 1, f"Inconsistent repeated check of {name}")
         row = next(iter(blocks.values()))
+        if "members" in row:
+            require(len(tasks) == 1, "Mixed project measurements")
+            if row.get("status") == "timeout":
+                return 0, []
+            passed = row["outcomes"].get("accept", 0)
+            if passed != len(row["members"]):
+                return passed, []
+            return passed, [(r["seconds"], r["instructions"], r["peak"]) for r in blocks.values()]
         if row.get("status") != "timeout" and (row["group"] == "arena" or row["outcomes"] == {"accept": 1}):
             accepted.append(blocks)
     if not accepted:
@@ -182,11 +218,13 @@ def render(data):
     rows = []
     for group, tasks in groups.items():
         passed, runs = totals(tasks)
-        coverage = f"{passed}/{len(tasks)}" if group != "arena" else "514/514"
+        first = next(iter(next(iter(tasks.values())).values()))
+        count = len(first.get("members", tasks))
+        coverage = f"{passed}/{count}" if group != "arena" else "514/514"
         seconds = [r[0] for r in runs]
         insn = [r[1] / 1e9 if r[1] else None for r in runs]
         peak = f"{max(r[2] for r in runs)/GIB:.2f}" if runs else "—"
-        if not passed and len(tasks) == 1:
+        if not passed and count == 1:
             task, = tasks.values()
             row = next(iter(task.values()))
             reason = row.get("status") or row["report"]["outcome"]

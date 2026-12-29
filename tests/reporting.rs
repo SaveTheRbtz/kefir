@@ -136,10 +136,52 @@ fn positional_and_comparator_paths_override_arena_input() {
         &[""],
         &["--"],
         &[path, "--"],
-        &[path, path],
         &["--unknown"],
     ] {
         assert_eq!(check(args, 3)["code"], "input.arguments");
     }
     assert_eq!(check(&["--", "--unknown"], 3)["code"], "input.io");
+}
+
+#[test]
+fn files_have_independent_reports_in_argument_order() {
+    let accepted = "tests/prop_fields.ndjson";
+    let rejected = "tests/binder_value.ndjson";
+    let missing = "tests/nonexistent-export.ndjson";
+    for threads in [1, 2, 4] {
+        for (files, exit, expected) in [
+            (vec![accepted, accepted], 0, vec!["accept", "accept"]),
+            (vec![rejected, accepted], 1, vec!["reject", "accept"]),
+            (
+                vec![accepted, missing, rejected, accepted],
+                3,
+                vec!["accept", "input_error", "reject", "accept"],
+            ),
+        ] {
+            let out = std::process::Command::new(env!("CARGO_BIN_EXE_kefir"))
+                .env("IN", missing)
+                .arg("check")
+                .arg(format!("--proof-threads={threads}"))
+                .arg("--")
+                .args(files)
+                .output()
+                .unwrap();
+            let reports: Vec<serde_json::Value> = std::str::from_utf8(&out.stdout)
+                .unwrap()
+                .lines()
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect();
+            assert_eq!(out.status.code(), Some(exit), "{reports:?}");
+            assert_eq!(
+                reports
+                    .iter()
+                    .map(|r| r["outcome"].as_str().unwrap())
+                    .collect::<Vec<_>>(),
+                expected
+            );
+            if exit == 3 {
+                assert_eq!(reports[1]["code"], "input.io");
+            }
+        }
+    }
 }

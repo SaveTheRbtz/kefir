@@ -323,7 +323,13 @@ def compare_report(name, actual, reference, *, published, allow_accounting_chang
 
 
 def check(case, reference, args, events, pool_start):
-    name = case["name"]
+    process, (report,) = invoke([case], {case["name"]: reference}, args, events, pool_start)
+    return {**process, **report}
+
+
+def invoke(cases, refs, args, events, pool_start):
+    name = cases[0]["name"] if len(cases) == 1 else f"{len(cases)} exports"
+    expected_exit = max(refs[c["name"]]["exit_code"] for c in cases)
     interval = getattr(args, "interval_ms", None)
     command = [str(args.checker), "--axiom-policy=allow-all-declared-axioms", INTEL_MEMORY]
     published = getattr(args, "arena_514", False)
@@ -333,8 +339,8 @@ def check(case, reference, args, events, pool_start):
         command.append("--cache-stats")
     if args.proof_threads is not None:
         command.append(f"--proof-threads={args.proof_threads}")
-    env = {**os.environ, **dict(getattr(args, "allocator_env", ())),
-           "IN": str(args.exports / (name + ".ndjson")), "LC_ALL": "C"}
+    command.extend(["--", *(str(args.exports / (c["name"] + ".ndjson")) for c in cases)])
+    env = {**os.environ, **dict(getattr(args, "allocator_env", ())), "LC_ALL": "C"}
     with (tempfile.TemporaryFile(mode="w+") if events else nullcontext()) as stat:
         perf_fds = ()
         if events:
@@ -361,26 +367,31 @@ def check(case, reference, args, events, pool_start):
             run = interval_exit(run)
         if env.get("LD_PRELOAD") and b"cannot be preloaded" in run.stderr:
             raise ValueError(f"{name}: {run.stderr.decode(errors='replace').strip()}")
-        if run.returncode != reference["exit_code"]:
+        if run.returncode != expected_exit:
             command_name = "perf stat" if events and not interval else "checker"
             raise ValueError(f"{name}: {command_name} exit {run.returncode}, "
-                             f"expected {reference['exit_code']}, {exit_report(run.stdout)}, "
+                             f"expected {expected_exit}, {exit_report(run.stdout)}, "
                              f"stderr={run.stderr.decode(errors='replace')!r}")
-        actual = json.loads(run.stdout)
-        profile = actual["resource_profile"]
-        accounting_changes = compare_report(name, actual, reference, published=published,
-                                            allow_accounting_changes=args.allow_accounting_changes)
+        results = []
+        for case, line in zip(cases, run.stdout.splitlines(), strict=True):
+            actual = json.loads(line)
+            name = case["name"]
+            changes = compare_report(name, actual, refs[name], published=published,
+                                     allow_accounting_changes=args.allow_accounting_changes)
+            result = dict(name=name, outcome=actual["outcome"], resource_profile=actual["resource_profile"],
+                          accounting_changes=changes)
+            if published:
+                # These pinned inputs include 16 malformed literals with exit policy 1.
+                result.update(exit_code=int(actual["outcome"] != "accept"), expected=case["outcome"])
+                if result["exit_code"] != refs[name]["exit_code"]:
+                    raise ValueError(f"{name}: inconsistent Arena verdict")
+            results.append(result)
         if interval:
             counts, coverage, samples = interval_counts(stat, events)
         else:
             counts, coverage = counters(stat, events) if events else ({}, {})
-    row = dict(name=name, outcome=actual["outcome"], resource_profile=profile,
-                start_seconds=start - pool_start, seconds=seconds, counts=counts,
-                coverage_percent=coverage, accounting_changes=accounting_changes)
-    if published:
-        # Sixteen input_error reports have a verified malformed-literal
-        # exit of 1. Never relabel the JSON outcome or allow exit 3.
-        row.update(exit_code=run.returncode, expected=case["outcome"])
+    row = dict(start_seconds=start - pool_start, seconds=seconds, counts=counts,
+               coverage_percent=coverage, process_exit=run.returncode)
     if interval:
         row["intervals"] = samples
     if getattr(args, "trace_pids", False):
@@ -393,7 +404,7 @@ def check(case, reference, args, events, pool_start):
         if getattr(args, "trace_pids", False) and "KEFIR_PROOF_RANGES" in env:
             row["allocation_ranges"] = [line.decode("ascii") for line in run.stderr.splitlines()
                                         if line.startswith(b"PROOF_RANGE ")]
-    return row
+    return row, results
 
 
 def available_cpus():
@@ -446,15 +457,22 @@ def measure(args, cases, refs, events, binary_hash, arena):
         cpu_start = child_cpu_seconds()
         start = monotonic()
 
-        def check_one(case):
-            return check(case, refs[case["name"]], args, events, start)
+        # Only an explicit process comparison or PID trace needs isolated checkers.
+        shared = args.jobs is None and not getattr(args, "trace_pids", False) and len(cases) > 1
+        if shared:
+            process, results = invoke(cases, refs, args, events, start)
+            measurements, workers = [process], 1
+        else:
+            def check_one(case):
+                return check(case, refs[case["name"]], args, events, start)
 
-        results, workers = run_files(cases, args.jobs, check_one)
+            results, workers = run_files(cases, args.jobs, check_one)
+            measurements = results
         elapsed = monotonic() - start
         cpu_end = child_cpu_seconds()
         host_end = host_busy_seconds()
     counts = Counter()
-    for row in results:
+    for row in measurements:
         counts.update(row["counts"])
     profiles = {row["resource_profile"] for row in results}
     # Earlier arithmetic controls also used 48 GiB. Never mix revisions
@@ -468,7 +486,7 @@ def measure(args, cases, refs, events, binary_hash, arena):
                    cases=len(results), jobs=workers, proof_threads=args.proof_threads,
                    elapsed_seconds=elapsed, outcomes=Counter(r["outcome"] for r in results),
                    counts=counts, accounting_changed=sum(bool(r["accounting_changes"]) for r in results),
-                   minimum_coverage_percent={e: min(r["coverage_percent"][e] for r in results) for e in events})
+                   minimum_coverage_percent={e: min(r["coverage_percent"][e] for r in measurements) for e in events})
     if getattr(args, "arena_514", False):
         revision, oracle = PUBLICATIONS_514[summary["arena"]]
         summary["reference"] = dict(revision=revision, oracle_sha256=oracle,
@@ -486,7 +504,10 @@ def measure(args, cases, refs, events, binary_hash, arena):
         summary["trace_pids"] = True
         summary["monotonic_start"] = start
         summary["checker_path"] = str(args.checker)
-    if args.jobs is None:
+    if shared:
+        summary["file_scheduling"] = "single-process"
+        summary["process"] = process
+    elif args.jobs is None:
         summary["file_scheduling"] = "shared"
     if hasattr(os, "sched_getaffinity"):
         summary["cpus"] = ",".join(map(str, sorted(os.sched_getaffinity(0))))
@@ -498,12 +519,12 @@ def measure(args, cases, refs, events, binary_hash, arena):
         summary["system_counters"] = system
     if getattr(args, "cache_stats", False):
         summary["cache_stats_enabled"] = True
-        summary["cache_stats"] = aggregate_caches(results)
+        summary["cache_stats"] = aggregate_caches(measurements)
     if events:
         from variation import counter_times
 
         # Do all conversions after stopping the pool timer.
-        for row in [summary, *results]:
+        for row in [summary, *measurements]:
             row.update(counter_times([[row]], lambda values: values[0][0]))
             for sample in row.get("intervals", ()):
                 sample.update(counter_times([[sample]], lambda values: values[0][0]))
@@ -643,7 +664,7 @@ def main():
     parser.add_argument("--candidate-first", action="store_true", help="reverse the first pair's order")
     parser.add_argument("--case", action="append", help="select a named case (default: full Arena)")
     parser.add_argument("--jobs", type=int,
-                        help="fixed number of checker processes (default: use available CPUs)")
+                        help="run isolated checkers for process comparisons (default: one invocation)")
     parser.add_argument("--events", default="", help="comma-separated perf hardware events or task-clock")
     parser.add_argument("--interval-ms", type=int,
                         help="record per-check perf intervals, defaulting to both instruction clocks and task-clock")
@@ -654,7 +675,7 @@ def main():
     parser.add_argument("--trace-pids", action="store_true",
                         help="include checker PIDs and monotonic timestamps for timeline.py")
     parser.add_argument("--cache-stats", action="store_true",
-                        help="include per-export cache counts and suite totals from a cache-stats build")
+                        help="include process cache counters from a cache-stats build")
     parser.add_argument("--allow-accounting-changes", action="store_true",
                         help="record work and capacity changes and allow known resource profile transitions")
     parser.add_argument("--output", type=Path, help="write the summary and per-case counts as JSON")

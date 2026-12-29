@@ -28,6 +28,28 @@ class Published(unittest.TestCase):
             row = arena.check(self.case, self.ref, args, [], 0)
             return row, launch.call_args.args[0]
 
+    def test_suite_has_one_exit_and_one_report_per_export(self):
+        args = SimpleNamespace(checker="kefir", exports=Path("."), proof_threads=None, jobs=None,
+                               allow_accounting_changes=True, arena_514=True, system_events="", allocator_env=[])
+        cases = [self.case, dict(self.case, name="yes", outcome="accept")]
+        yes = dict(self.report, outcome="accept", code="checked")
+        refs = dict(negative=self.ref, yes=dict(stdout=json.dumps(yes), exit_code=0))
+        reports = [json.dumps(dict(r, resource_profile=arena.INTEL_PROFILE)) for r in [self.report, yes]]
+        child = SimpleNamespace(returncode=1, stdout="\n".join(reports), stderr=b"")
+        with patch.object(arena.subprocess, "run", return_value=child) as launch:
+            result = arena.measure(args, cases, refs, [], "bin", {"meta": {"git_revision": arena.ARENA_514}})
+            self.assertEqual(launch.call_count, 1)
+            self.assertEqual(launch.call_args.args[0][-3:], ["--", "negative.ndjson", "yes.ndjson"])
+            self.assertEqual(result["jobs"], 1)
+            self.assertEqual(result["process"]["process_exit"], 1)
+            self.assertEqual([r["outcome"] for r in result["results"]], ["input_error", "accept"])
+            from variation import summarize
+            self.assertEqual(summarize([[result]], repeated=True)["by_case"], {})
+            for lines in (reports[:1], reports + reports, reports[::-1]):
+                child.stdout = "\n".join(lines)
+                with self.assertRaises(ValueError):
+                    arena.invoke(cases, refs, args, [], 0)
+
     def test_exit_one_is_required_even_for_malformed_literals(self):
         row, command = self.request()
         self.assertIn("--memory=49152", command)

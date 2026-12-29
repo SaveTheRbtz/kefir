@@ -5,7 +5,6 @@ import ctypes as ct
 from collections import Counter
 from datetime import datetime, timezone
 import json
-from math import fsum
 import os
 from pathlib import Path
 import statistics
@@ -111,9 +110,7 @@ class Monitor:
     def __init__(self, timeout=None, service=None):
         self.timeout = timeout
         self.service = service
-        self.live = {}
-        self.usage = {}
-        self.exits = {}
+        self.live = None
         self.stopped = threading.Event()
         self.samples = []
         self.error = None
@@ -125,34 +122,36 @@ class Monitor:
             while not self.stopped.is_set():
                 if room() < 8 * GIB:
                     raise MemoryError("Host headroom below 8 GiB")
-                live = self.live.copy()
-                value = sum(resident(p) for p in live.values())
+                proc = self.live
+                value = resident(proc) if proc else 0
                 t = time.monotonic()
                 self.samples.append((t, value))
-                if self.service is not None and len(self.samples) % 20 == 0 and live:
-                    proc, = live.values()
+                if self.service is not None and len(self.samples) % 20 == 0 and proc:
                     row = process_sample(proc, t, value)
                     if row is not None:
                         self.service.append((*row, busy_seconds()))
                 if len(self.samples) % 1200 == 0:
-                    print(now(), "live", len(live), "resident", value, flush=True)
+                    print(now(), "resident", value, flush=True)
                 deadline += PERIOD
                 if deadline < t:
                     deadline = t + PERIOD
                 self.stopped.wait(deadline - t)
         except BaseException as err:
             self.error = err
-            for child in self.live.copy().values():
+            if child := self.live:
                 child.kill()
 
-    def check(self, case, exe, options):
+    def check(self, cases, exe, options):
         if self.error:
             raise self.error
-        args = [str(exe), *options]
-        env = dict(os.environ, IN=str(case["path"]), LC_ALL="C")
+        # The full Arena fits in a Windows command line using relative paths.
+        paths = [Path(case["path"]).absolute() for case in cases]
+        cwd = os.path.commonpath([p.parent for p in paths])
+        args = [str(Path(exe).absolute()), *options, "--", *(os.path.relpath(p, cwd) for p in paths)]
+        env = dict(os.environ, LC_ALL="C")
         start = qpc()
-        with subprocess.Popen(args, env=env, stdout=-1, stderr=-1) as child:
-            self.live[child.pid] = child
+        with subprocess.Popen(args, cwd=cwd, env=env, stdout=-1, stderr=-1) as child:
+            self.live = child
             try:
                 if self.error:
                     child.kill()
@@ -170,29 +169,31 @@ class Monitor:
                     out, err = child.communicate()
                 end = qpc()
                 high = resident(child, peak=True)
-                # The process handle still names this invocation after exit.
-                # A PID alone can already identify a different Arena child.
-                final = process_sample(child, end, high)
-                if final is not None:
-                    _, cpu, reads, _ = final
-                    self.usage[case["name"]] = dict(cpu_s=cpu, read_bytes=reads)
+                usage = process_sample(child, end, high)
             finally:
-                self.live.pop(child.pid, None)
+                self.live = None
         if self.error:
             raise self.error
-        require(child.returncode in CODES.values(), (case["name"], child.returncode, out[:2048], err[:256]))
-        report = json.loads(out)
-        if "reference" in case:
-            require(child.returncode == case["reference"]["exit_code"], case["name"])
-            self.exits[case["name"]] = child.returncode
-        else:
-            require(child.returncode == CODES[report["outcome"]], "Inconsistent checker exit")
-        if report["outcome"] == "accept":
-            require(int(report["accounting"]["input_bytes"]) == case["size"], "Truncated acceptance")
-        return (child.pid, start, end), report, high
+        require(child.returncode in CODES.values(), (child.returncode, out[:2048], err[:256]))
+        reports = [json.loads(line) for line in out.splitlines()]
+        require(len(reports) == len(cases), "Missing or extra checker report")
+        exits = []
+        for case, report in zip(cases, reports, strict=True):
+            if "reference" in case:
+                arena.compare_report(case["name"], report, case["reference"],
+                                     published=True, allow_accounting_changes=True)
+                exits.append(case["reference"]["exit_code"])
+            else:
+                exits.append(CODES[report["outcome"]])
+            if report["outcome"] == "accept":
+                require(int(report["accounting"]["input_bytes"]) == case["size"], "Truncated acceptance")
+        require(child.returncode == max(exits), "Inconsistent checker exit")
+        require(usage, "Missing process statistics")
+        self.usage = dict(cpu_s=usage[1], read_bytes=usage[2], process_exit=child.returncode)
+        return (child.pid, start, end), reports, high
 
 
-def count(meter, targets, cases=None):
+def count(meter, targets):
     lines = "".join("%d %d %d\n" % item for item in targets)
     text, _ = meter.communicate(lines, timeout=60)
     header, *rows = text.splitlines()
@@ -208,12 +209,6 @@ def count(meter, targets, cases=None):
                   switches=sum(r[2] for r in counts), threads=sum(r[4] for r in counts),
                   trace_lost=int(lost), buffers_lost=int(buffers), matched=len(counts),
                   gaps=sum(r[3] for r in counts))
-    if valid and cases is not None:
-        # The collector resolves each PID within its start/end bounds and
-        # returns rows in request order. Keep that order across PID reuse.
-        result["case_instructions"] = {c["name"]: row[1]
-                                       for c, row in zip(cases, counts, strict=True)}
-        require(len(result["case_instructions"]) == len(counts), "Duplicate export")
     return result
 
 
@@ -294,16 +289,13 @@ def measure(task, cases, exe, *, service=None, timeline=None):
         timeline.mkdir(parents=True, exist_ok=False)
     with subprocess.Popen([str(collector)], cwd=timeline, stdin=-1, stdout=-1, text=True) as meter:
         require(meter.stdout.readline().strip() == "ready", "Cannot start instruction counters")
-        def check(case):
-            return watcher.check(case, exe, options)
-
         when = now()
         if timeline:
             start_tick = qpc()
         start = time.monotonic()
         watcher.thread.start()
         try:
-            jobs, workers = arena.run_files(cases, None, check)
+            target, reports, peak = watcher.check(cases, exe, options)
             end = time.monotonic()
             if timeline:
                 end_tick = qpc()
@@ -319,32 +311,23 @@ def measure(task, cases, exe, *, service=None, timeline=None):
             watcher.thread.join()
         if watcher.error:
             raise watcher.error
-        targets, reports, peaks = zip(*jobs)
-        counters = count(meter, targets, cases if published else None)
-    require(len(watcher.usage) == len(cases), "Missing process statistics")
-    counters.update(cpu_s=fsum(v["cpu_s"] for v in watcher.usage.values()),
-                    read_bytes=sum(v["read_bytes"] for v in watcher.usage.values()))
+        counters = count(meter, [target])
+    counters.update(watcher.usage)
     profile = arena.ZEN3_PROFILE
     require(all(r["resource_profile"] == profile for r in reports), "Unexpected resource profile")
-    if published:
-        counters["case_usage"] = watcher.usage
+    if len(cases) > 1:
         counters["native_reports"] = {c["name"]: r for c, r in zip(cases, reports, strict=True)}
-        counters["case_exits"] = watcher.exits
-        for case, report in zip(cases, reports, strict=True):
-            arena.compare_report(case["name"], report, case["reference"],
-                                 published=True, allow_accounting_changes=True)
+        require(len(counters["native_reports"]) == len(cases), "Duplicate export")
     stamps, rss = zip(*watcher.samples)
     gaps = [b-a for a,b in zip([start, *stamps], [*stamps, end])]
-    # A maximum across distinct per-process peaks is not the batch peak.
-    peak = max(rss) if published else peaks[0]
     require(peak >= max(rss), "Inconsistent Windows high-water mark")
     if timeline:
-        save_schedule(timeline, start_tick, end_tick, cases, targets, counters)
+        save_schedule(timeline, start_tick, end_tick, [dict(name=task)], [target], counters)
     return dict(utc=when, seconds=end-start, peak=peak, sampled_peak=max(rss),
                 median=statistics.median(rss),
-                samples=len(rss), period=PERIOD, max_gap=max(gaps), jobs=workers, file_scheduling="shared",
+                samples=len(rss), period=PERIOD, max_gap=max(gaps), jobs=1, file_scheduling="single-process",
                 options=options, resource_profile=profile, outcomes=Counter(r["outcome"] for r in reports),
-                report=None if published else reports[0], **counters)
+                report=reports[0] if len(cases) == 1 else None, **counters)
 
 
 def prepare(exports, group, name, pin):
@@ -380,7 +363,7 @@ def record(output, group, name, cases, meta, spec, exe, info, timeline=None):
             previous = read(path)
             require(stamp.items() <= previous.items(), f"Conflicting receipt for {name}")
             if previous.get("status") != "timeout":
-                require(previous["jobs"] == min(arena.available_cpus(), len(cases)), "Conflicting schedule")
+                require(previous["jobs"] == 1, "Conflicting schedule")
             continue
         require(room() >= (BUDGET_GIB + 8) * GIB, "Insufficient free memory")
         print(now(), "start", name, block, flush=True)
@@ -391,7 +374,7 @@ def record(output, group, name, cases, meta, spec, exe, info, timeline=None):
             if service:
                 save(path.with_suffix(".service"), service)
         if row.get("status") != "timeout":
-            require(row["jobs"] == min(arena.available_cpus(), len(cases)), "Unexpected scheduler width")
+            require(row["jobs"] == 1, "Unexpected scheduler width")
             if row["instructions"] is None:
                 save(path.with_suffix(".gap"), dict(row, **stamp))
                 raise RuntimeError(f"Missing counters for {name}")
@@ -420,12 +403,33 @@ def campaign(root, timeline=None):
         if timeline and group != "arena":
             continue
         exports = root / "exports" / group
-        for name, pin in tasks.items():
-            if group != "arena" and not (exports / (name + ".ndjson")).exists():
-                print("No staged input for", name)
+        for names in project_inputs(group, tasks):
+            missing = [n for n in names if group != "arena" and not (exports / (n + ".ndjson")).exists()]
+            if missing:
+                print("No staged input for", *missing)
                 continue
-            cases, meta = prepare(exports, group, name, pin)
-            record(output, group, name, cases, meta, *build, timeline)
+            if len(names) == 1:
+                cases, meta = prepare(exports, group, names[0], tasks[names[0]])
+            else:
+                cases, members = [], {}
+                for name in names:
+                    (case,), source = prepare(exports, group, name, tasks[name])
+                    cases.append(case)
+                    members[name] = dict(source, size=case["size"])
+                meta = dict(members=members, input=members[names[0]]["input"])
+            record(output, group, names[0], cases, meta, *build, timeline)
+
+
+def project_inputs(group, tasks):
+    # Keep the two short GRH variants as separately reported workloads.
+    if group == "library":
+        projects = {}
+        for row in records("projects.csv"):
+            projects.setdefault(row["repository"], []).append(row["case"])
+        return projects.values()
+    if group == "short-grh":
+        return [[n] for n in tasks]
+    return [list(tasks)]
 
 
 if __name__ == "__main__":

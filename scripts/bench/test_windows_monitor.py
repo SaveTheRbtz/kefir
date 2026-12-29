@@ -20,7 +20,7 @@ class ProcessTrace(unittest.TestCase):
               patch.object(collect.arena, "verify_inputs") as verify,
               patch.object(collect, "room", return_value=104 << 30),
               patch.object(collect, "measure", return_value=dict(
-                  jobs=min(collect.arena.available_cpus(), 514), instructions=2)) as run):
+                  jobs=1, instructions=2)) as run):
             folder = Path(directory)
             cases, meta = collect.prepare(folder, "arena", "arena514", None)
             verify.assert_called_once_with(cases, folder)
@@ -70,23 +70,39 @@ class ProcessTrace(unittest.TestCase):
             self.assertEqual(runner.read(dest / "cases.json")["cases"], [
                 dict(name="x", pid=4, start=7, end=11), dict(name="y", pid=4, start=12, end=18)])
 
-    def test_export_counts_follow_lifetimes_even_when_windows_reuses_a_pid(self):
+    def test_project_uses_one_process_and_reports_every_input(self):
+        cases = [dict(name=n, size=i, path=Path("exports", n + ".ndjson"))
+                 for i, n in enumerate(["a", "b"], 1)]
+        with (patch.object(collect.subprocess, "Popen") as start,
+              patch.object(collect, "resident", return_value=81),
+              patch.object(collect, "process_sample", return_value=(0, 2, 3, 81))):
+            child = start.return_value.__enter__.return_value
+            child.returncode = 1
+            good = b'{"outcome":"accept","accounting":{"input_bytes":"1"}}\n'
+            bad = b'{"outcome":"reject"}\n'
+            child.communicate.return_value = good + bad, b""
+            monitor = collect.Monitor()
+            _, reports, peak = monitor.check(cases, "exe", [])
+            self.assertEqual(start.call_count, 1)
+            self.assertEqual(start.call_args.args[0][1:], ["--", "a.ndjson", "b.ndjson"])
+            self.assertEqual([r["outcome"] for r in reports], ["accept", "reject"])
+            self.assertEqual((monitor.usage, peak), (dict(cpu_s=2, read_bytes=3, process_exit=1), 81))
+            for output in (good, good + bad * 2, bad + good):
+                child.communicate.return_value = output, b""
+                with self.assertRaises(RuntimeError):
+                    monitor.check(cases, "exe", [])
+            child.communicate.return_value = good + bad, b""
+            child.returncode = 0
+            with self.assertRaisesRegex(RuntimeError, "exit"):
+                monitor.check(cases, "exe", [])
+
+    def test_counter_receipt_covers_just_the_checker(self):
         meter = Mock(returncode=0)
-        rows = "17 123 4 0 1\n17 456 7 0 2\n"
-        meter.communicate.return_value = ("trace 20 20 0 0\n" + rows, None)
-        targets = [(17, 10, 20), (17, 30, 60)]
-        cases = [dict(name="one"), dict(name="two")]
-        result = self.collect.count(meter, targets, cases)
-        meter.communicate.assert_called_once_with("17 10 20\n17 30 60\n", timeout=60)
-        self.assertEqual(result["case_instructions"], {"one": 123, "two": 456})
-        self.assertEqual(result["instructions"], 579)
-        with self.assertRaisesRegex(RuntimeError, "Duplicate export"):
-            self.collect.count(meter, targets, cases[:1] * 2)
-        for trace in ("trace 20 20 0 1\n" + rows, "trace 20 20 0 0\n" + rows.splitlines()[0]):
-            meter.communicate.return_value = (trace, None)
+        for trace, value in [("trace 20 20 0 0", 123), ("trace 20 20 0 1", None)]:
+            meter.communicate.return_value = (trace + "\n17 123 4 0 1\n", None)
             with patch("builtins.print"):
-                result = self.collect.count(meter, targets, cases)
-            self.assertIsNone(result["instructions"])
+                result = collect.count(meter, [(17, 10, 20)])
+            self.assertEqual(result["instructions"], value)
             self.assertNotIn("case_instructions", result)
 
     def test_training_must_match_both_receipt_and_generator(self):
@@ -116,7 +132,7 @@ class ProcessTrace(unittest.TestCase):
 
             def fail(group, cases, exe, *, service, **kwargs):
                 service.append([1, 2, 3, 4, 5])
-                collect.Monitor().check(cases[0], exe, [])
+                collect.Monitor().check(cases, exe, [])
 
             measure.side_effect = fail
             out = Path(folder)
@@ -164,6 +180,20 @@ class ProcessTrace(unittest.TestCase):
         kernel.GetProcessIoCounters.return_value = 0
         self.assertIsNone(sample(p, 22.5, 1024))
 
+    def test_minute_update_keeps_the_checker_running(self):
+        monitor = collect.Monitor()
+        monitor.live = Mock()
+        monitor.samples = [(0, 100)] * 1199
+        with (patch.object(collect, "resident", return_value=100),
+              patch.object(collect, "room", return_value=64 << 30),
+              patch.object(collect.time, "monotonic", return_value=60),
+              patch.object(monitor.stopped, "wait", side_effect=lambda _: monitor.stopped.set()),
+              patch("builtins.print") as log):
+            monitor.sample()
+        self.assertIsNone(monitor.error)
+        monitor.live.kill.assert_not_called()
+        log.assert_called_once()
+
     def test_every_twentieth_poll_only_when_requested(self):
         def times(*fields):
             for ptr, value in zip(fields, (30, 40, 25), strict=True):
@@ -174,7 +204,7 @@ class ProcessTrace(unittest.TestCase):
             self.collect.K32.GetSystemTimes = Mock(side_effect=times)
             trace = []
             monitor = self.collect.Monitor(service=trace if enabled else None)
-            monitor.live[1] = object()
+            monitor.live = object()
             with (patch.object(self.collect, "resident", return_value=100),
                   patch.object(self.collect, "room", return_value=64 << 30),
                   patch.object(self.collect, "process_sample", side_effect=[None, (7, 2, 3, 100)]) as poll,

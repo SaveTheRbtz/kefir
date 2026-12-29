@@ -1,4 +1,19 @@
+// The CLI selects the process pool once, before opening any inputs.
+// Library callers can still request a smaller team for a single Run.
+static CLI_THREADS: OnceLock<usize> = OnceLock::new();
+
+impl super::Run {
+    #[doc(hidden)]
+    pub fn cli_threads(limit: Option<usize>) -> usize {
+        *CLI_THREADS.get_or_init(|| limit.unwrap_or(usize::MAX).min(detect()).max(1))
+    }
+}
+
 pub(crate) fn available() -> usize {
+    CLI_THREADS.get().copied().unwrap_or_else(detect)
+}
+
+fn detect() -> usize {
     #[cfg(windows)]
     if let Some(cpus) = windows_process_cpus() {
         return cpus;

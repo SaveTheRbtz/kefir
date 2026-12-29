@@ -123,24 +123,28 @@ The Linux and Windows CLI links mimalloc statically for all heap allocation
 sizes. Install a C compiler on Linux or the Visual Studio C++ build tools
 on Windows. Library callers choose their own global allocator.
 
-Pass a lean4export NDJSON file directly or set `IN` for Arena.
+Pass one or more lean4export NDJSON files, or set `IN` for Arena.
 
 ```sh
 cargo build --release --locked
 ./target/release/kefir check path/to/export.ndjson
-./target/release/kefir path/to/export.ndjson
+./target/release/kefir first.ndjson second.ndjson
 IN=path/to/export.ndjson ./target/release/kefir
 ```
 
-A filename takes precedence over `IN`. Use `--` before a filename starting
-with a dash or named `check`. For Lean Comparator, include this entry in
-the challenge configuration with the absolute path to the executable.
+Filenames take precedence over `IN`. Use `--` before a filename starting
+with a dash or named `check`. Each file gets an independent check. Kefir
+writes one JSON report per line in argument order and returns the highest
+exit code across the files.
+
+For Lean Comparator, include this entry in the challenge configuration
+with the absolute path to the executable.
 
 ```json
 { "external_kernels": { "kefir": ["/path/to/kefir", "check"] } }
 ```
 
-Comparator appends the export path. Only an accepted export exits with zero.
+Comparator appends the export path.
 
 On Linux and 64-bit Windows, regular files and pipes use the same streaming
 checker. By default it uses the CPUs available to the process. Concurrent
@@ -149,8 +153,8 @@ execution, including `1` for a single thread.
 
 By default Kefir sets no memory cap. Use `--memory=N` to limit managed
 storage per check in MiB (1,048,576 bytes). For example, `--memory=4096`
-allows 4 GiB. Zero restores the default. Leave room for stacks, allocator
-overhead and other processes when choosing a limit.
+allows 4 GiB per file. Zero restores the default. Allow for concurrent
+files, stacks and allocator overhead when choosing a limit.
 
 All workers share the limit. Under pressure Kefir releases
 idle caches and can pause input. It retries unfinished proofs together
@@ -194,8 +198,7 @@ to the standard feature set. To select a training axiom policy, pass the CLI's
 Synthetic PGO builds default to fat LTO during training and final compilation.
 `CARGO_PROFILE_RELEASE_LTO` applies to both stages.
 
-The CLI reads the file named by `IN` and writes its JSON report to stdout.
-It does not elaborate Lean source or run tactics. The same checker is available
+Kefir does not elaborate Lean source or run tactics. The checker is available
 in process through `Run::new(false).check(reader, writer)`. Use
 `Run::with_memory(false, policy, memory_mb)` to set the same limit in Rust.
 

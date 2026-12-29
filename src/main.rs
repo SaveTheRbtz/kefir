@@ -3,6 +3,8 @@
 static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 use kefir::{AxiomPolicy, InputError, Outcome, Run};
+use std::ffi::{OsStr, OsString};
+use std::io::Write;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 fn exit_code(outcome: Outcome) -> i32 {
@@ -15,7 +17,7 @@ fn exit_code(outcome: Outcome) -> i32 {
 }
 #[derive(Default)]
 struct Arguments {
-    file: Option<std::ffi::OsString>,
+    files: Vec<OsString>,
     declarations: bool,
     reject_malformed_literals: bool,
     cache_stats: bool,
@@ -23,26 +25,22 @@ struct Arguments {
     memory_mb: Option<u32>,
     policy: AxiomPolicy,
 }
-fn arguments_from(
-    args: impl IntoIterator<Item = std::ffi::OsString>,
-) -> Result<Arguments, InputError> {
+fn arguments_from(args: impl IntoIterator<Item = OsString>) -> Result<Arguments, InputError> {
     let mut flags = Arguments::default();
     let mut policy = None;
-    let mut positional_only = false;
+    let mut positional_after = None;
     let mut args = args.into_iter().peekable();
     let check = args.next_if(|arg| arg == "check").is_some();
     for arg in args {
-        if !positional_only && arg == "--" {
-            if flags.file.is_some() {
-                return Err(InputError::Arguments);
-            }
-            positional_only = true;
+        if positional_after.is_none() && arg == "--" {
+            positional_after = Some(flags.files.len());
             continue;
         }
-        if positional_only || !arg.as_encoded_bytes().starts_with(b"-") {
-            if arg.is_empty() || flags.file.replace(arg).is_some() {
+        if positional_after.is_some() || !arg.as_encoded_bytes().starts_with(b"-") {
+            if arg.is_empty() {
                 return Err(InputError::Arguments);
             }
+            flags.files.push(arg);
             continue;
         }
         if cfg!(feature = "introspection") && arg == "--declarations" && !flags.declarations {
@@ -53,6 +51,7 @@ fn arguments_from(
         {
             let threads = value.parse::<usize>().map_err(|_| InputError::Arguments)?;
             if !(1..=Run::MAX_PROOF_THREADS).contains(&threads)
+                || (cfg!(target_family = "wasm") && threads > 1)
                 || flags.proof_threads.replace(threads).is_some()
             {
                 return Err(InputError::Arguments);
@@ -74,84 +73,96 @@ fn arguments_from(
             return Err(InputError::Arguments);
         }
     }
-    if (check || positional_only) && flags.file.is_none() {
+    if (check && flags.files.is_empty()) || positional_after == Some(flags.files.len()) {
         return Err(InputError::Arguments);
     }
     flags.policy = policy.unwrap_or_default();
     Ok(flags)
 }
-fn arguments() -> Result<Arguments, InputError> {
-    arguments_from(std::env::args_os().skip(1))
-}
-fn main() {
-    std::process::exit(run_main());
+
+impl Arguments {
+    fn check(&self, path: Option<&OsStr>, out: &mut (impl Write + Send)) -> i32 {
+        let mut run = Run::with_memory(
+            self.declarations,
+            self.policy,
+            self.memory_mb.unwrap_or_default(),
+        );
+        let outcome = catch_unwind(AssertUnwindSafe(|| {
+            if let Some(outcome) = run.bootstrap_error(out) {
+                return outcome;
+            }
+            let Some(mut file) = path.and_then(|p| std::fs::File::open(p).ok()) else {
+                return run.input_error(InputError::Io, out);
+            };
+            run.check_file(&mut file, out)
+        }))
+        .unwrap_or_else(|_| run.report_panic(out));
+        if self.reject_malformed_literals
+            && outcome == Outcome::InputError
+            && run.malformed_literal()
+        {
+            1
+        } else {
+            exit_code(outcome)
+        }
+    }
+
+    fn run(&self) -> i32 {
+        let threads = Run::cli_threads(self.proof_threads);
+        let mut stdout = std::io::stdout();
+        match self.files.as_slice() {
+            [] => return self.check(std::env::var_os("IN").as_deref(), &mut stdout),
+            [file] => return self.check(Some(file), &mut stdout),
+            _ => {}
+        }
+        // Each driver waits outside the shared pool while its reader and
+        // proofs execute there. Never wait for a pipe or stdout on a worker.
+        let mut reports = vec![(3, Vec::new()); self.files.len()];
+        let pending = std::sync::Mutex::new(self.files.iter().zip(&mut reports));
+        let drive = || loop {
+            let Some((path, (status, out))) = pending.lock().unwrap().next() else {
+                break;
+            };
+            *status = self.check(Some(path), out);
+        };
+        std::thread::scope(|scope| {
+            for _ in 1..threads.min(self.files.len()) {
+                if std::thread::Builder::new()
+                    .spawn_scoped(scope, drive)
+                    .is_err()
+                {
+                    break;
+                }
+            }
+            drive();
+        });
+        let mut status = 0;
+        for (code, report) in reports {
+            if report.is_empty() || stdout.write_all(&report).is_err() {
+                return 3;
+            }
+            status = status.max(code);
+        }
+        if stdout.flush().is_err() { 3 } else { status }
+    }
 }
 
-fn run_main() -> i32 {
+fn main() {
     // No raw panic payload or attacker-controlled string reaches stderr.
     std::panic::set_hook(Box::new(|_| {}));
-    let setup = catch_unwind(|| {
-        let arguments = arguments();
-        let (declarations, policy, memory) = arguments
-            .as_ref()
-            .map(|args| {
-                (
-                    args.declarations,
-                    args.policy,
-                    args.memory_mb.unwrap_or_default(),
-                )
-            })
-            .unwrap_or_default();
-        (Run::with_memory(declarations, policy, memory), arguments)
-    });
-    let (mut run, arguments) = match setup {
-        Ok(setup) => setup,
-        // No returned run/buffer exists from which to fabricate a report.
-        Err(_) => std::process::exit(3),
-    };
-    // `Run::check` checks on its own thread, so the writer must be `Send`;
-    // the unlocked handle is.
-    let reject_literals = arguments
-        .as_ref()
-        .is_ok_and(|args| args.reject_malformed_literals);
-    let mut output = std::io::stdout();
-    #[cfg(feature = "cache-stats")]
-    let cache_stats = arguments.as_ref().is_ok_and(|args| args.cache_stats);
-    let outcome = catch_unwind(AssertUnwindSafe(|| {
-        let args = match arguments {
+    let status = catch_unwind(|| {
+        let args = match arguments_from(std::env::args_os().skip(1)) {
             Ok(args) => args,
-            Err(error) => return run.input_error(error, &mut output),
+            Err(error) => {
+                return exit_code(Run::new(false).input_error(error, &mut std::io::stdout()));
+            }
         };
-        if let Some(outcome) = run.bootstrap_error(&mut output) {
-            return outcome;
+        let status = args.run();
+        #[cfg(feature = "cache-stats")]
+        if args.cache_stats {
+            let _ = kefir::cache_stats::write(std::io::stderr().lock());
         }
-        let Some(path) = args
-            .file
-            .or_else(|| std::env::var_os("IN").filter(|path| !path.is_empty()))
-        else {
-            return run.input_error(InputError::Io, &mut output);
-        };
-        let mut input = match std::fs::File::open(path) {
-            Ok(input) => input,
-            Err(_) => return run.input_error(InputError::Io, &mut output),
-        };
-        if let Some(threads) = args.proof_threads {
-            run.check_file_parallel(&mut input, &mut output, threads)
-        } else {
-            run.check_file(&mut input, &mut output)
-        }
-    }))
-    .unwrap_or_else(|_| {
-        catch_unwind(AssertUnwindSafe(|| run.report_panic(&mut output)))
-            .unwrap_or(Outcome::InternalError)
+        status
     });
-    #[cfg(feature = "cache-stats")]
-    if cache_stats {
-        let _ = kefir::cache_stats::write(std::io::stderr().lock());
-    }
-    // Reports have been flushed. Do not run session destructors after publication.
-    if reject_literals && outcome == Outcome::InputError && run.malformed_literal() {
-        std::process::exit(1);
-    }
-    std::process::exit(exit_code(outcome));
+    std::process::exit(status.unwrap_or(3));
 }

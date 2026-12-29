@@ -180,7 +180,7 @@ def other_cpu_seconds(run):
 
 def process_pool(run):
     elapsed = run["elapsed_seconds"]
-    rows = run["results"]
+    rows = [run["process"]] if "process" in run else run["results"]
     occupied = sum(r["seconds"] for r in rows)
     pool = dict(mean_active_checkers=occupied / elapsed)
     if "child_cpu_seconds" in run:
@@ -509,6 +509,10 @@ def summarize(blocks, *, repeated=False, crossed=False, selected_cases=(), targe
         design = dict(blocks=len(blocks), arms=dict(zip(CROSS_ARMS, configurations)))
     else:
         design = dict(pairs=len(blocks), baseline=configurations[0], candidate=configurations[1])
+    if any("process" in run for block in blocks for run in block):
+        if selected_cases:
+            raise ValueError("Per-export timings require isolated checkers (--jobs)")
+        return dict(**design, cases=first["cases"], arena=first["arena"], suite=suite, by_case={})
     if selected_cases:
         selection = selected_work(blocks, by_case, selected_cases, statistic)
         design["selected_cases"] = dict(names=list(selected_cases), **selection)
