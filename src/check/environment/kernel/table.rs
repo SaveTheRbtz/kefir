@@ -290,23 +290,6 @@ fn room_slow<T: crate::resource::charged::Charged>(
     }
     Ok(())
 }
-/// Fallible physical growth with no storage reservation of its own. The caller
-/// must supply the owner's charge or an explicit fixed bound.
-pub(super) fn spare<T>(v: &mut Vec<T>, extra: usize) -> R<()> {
-    if v.capacity() - v.len() >= extra {
-        return Ok(());
-    }
-    let want = (v.len() + extra).max(v.capacity() * 2).max(8);
-    v.try_reserve_exact(want - v.len())
-        .map_err(|_| alloc_failed())
-}
-/// A fallible copy of a short slice (level instances, literal digits).
-pub(super) fn copied<T: Copy>(s: &[T]) -> R<Vec<T>> {
-    let mut v = Vec::new();
-    spare(&mut v, s.len())?;
-    v.extend_from_slice(s);
-    Ok(v)
-}
 /// Bytes charged for a hash table able to hold `capacity` entries (at most
 /// two buckets per entry, one control byte each, plus a group of slack).
 pub(super) fn map_bytes<K, V>(capacity: usize) -> usize

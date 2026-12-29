@@ -114,7 +114,7 @@ impl Retention {
     }
 
     pub(super) fn capture(&mut self, k: &mut Kernel<'_, '_, '_>) -> R<()> {
-        if !k.natural_store.is_empty() || k.quot_types.is_some() || k.checked_context.is_some() {
+        if k.quot_types.is_some() || k.checked_context.is_some() {
             return Ok(());
         }
         if self.slot.is_some() || self.published {

@@ -305,7 +305,6 @@ fn cache_statistics_follow_joined_workers_and_preserve_the_verdict() {
         }
         for required in [
             "committed_producers",
-            "computed_naturals",
             "retained_graph",
             "evaluation_memo",
             "independent_sources",

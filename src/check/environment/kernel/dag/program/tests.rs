@@ -329,6 +329,9 @@ fn word_boundary_is_the_same_for_originals_and_templates() {
                 id
             });
             assert!(d.equal(first, same, Compared::Terms).unwrap());
+            assert!(d.natural_order(last, first).unwrap().is_lt());
+            assert!(d.natural_order(first, last).unwrap().is_gt());
+            assert!(d.natural_order(last, text).is_err());
             assert!(!d.equal(first, long, Compared::Terms).unwrap());
             assert!(!d.equal(first, text, Compared::Terms).unwrap());
             // A neutral supplies no constructor evidence in either order.

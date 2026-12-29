@@ -9,7 +9,7 @@ use super::{
     Environment, Formation, NullaryRule, QuotientRole, SignatureKind, StoredKind, TypeSource,
 };
 use crate::check::environment::normalization::{Mode, Scope};
-use crate::check::natural::Operation;
+use crate::check::natural::{BinaryNat, Operation};
 use crate::decode::primitive_decode::declarations::{Hint, Kind, Request, Safety};
 use crate::decode::primitive_decode::ordinary_session::{Negative, Stop, Working};
 use crate::resource::{Budget, ReductionPath, ResourceError};
@@ -280,16 +280,6 @@ impl InstanceOwner {
     }
 }
 
-mod natural_store;
-use natural_store::{Recipe, Store};
-enum NatLit {
-    Small(u64),
-    /// Canonical decimal digits of a value above `u64::MAX`.
-    Big(Vec<u8>),
-    Computed(Box<[crate::check::natural::BinaryNat; 1]>, u32),
-    Evicted(Recipe),
-}
-
 /// The anchor belongs to the stack on which this lane is checked.
 #[derive(Default)]
 pub(crate) struct Lane {
@@ -343,7 +333,7 @@ struct GraphState {
     linsts: Vec<LInst>,
     linst_levels: Vec<LevelId>,
     linst_index: Map<u64, u32>,
-    nats: Vec<NatLit>,
+    nats: Vec<BinaryNat>,
     level_subst: Map<(u32, u32), LevelId>,
     level_eq: Map<(u32, u32), bool>,
     canon_of: Map<u32, LevelId>,
@@ -367,7 +357,6 @@ pub(crate) struct Kernel<'e, 'w, 'rows> {
     level_end: usize,
     subst_end: usize,
     graph: GraphState,
-    natural_store: Store,
     quot_types: Option<[ExprId; 4]>,
     formation_path: ReductionPath,
     depth: u32,
@@ -412,7 +401,6 @@ impl<'e, 'w, 'rows> Kernel<'e, 'w, 'rows> {
                 constant_epoch: 1,
                 ..GraphState::default()
             },
-            natural_store: Store::default(),
             quot_types: None,
             formation_path: ReductionPath::start(),
             depth: 0,
@@ -433,7 +421,6 @@ impl<'e, 'w, 'rows> Kernel<'e, 'w, 'rows> {
     /// A retained graph has already transferred its charge to its owner.
     fn retire(self) -> Result<(), ResourceError> {
         drop(self.graph);
-        drop(self.natural_store);
         select_cleanup([
             self.b.charge_work(self.steps - self.charged),
             self.b.release(self.reserved),
@@ -918,7 +905,7 @@ fn finish_attempt(
 }
 
 crate::resource::charged::charged! {
-    NatLit => 24,
+    BinaryNat => 24,
     LInst => 20,
     (u64, u32) => 16,
     ((u32, u32), ()) => 8,

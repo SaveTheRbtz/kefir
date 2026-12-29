@@ -79,7 +79,6 @@ caches! {
     DirectLevelScope => "direct_level_scope", Probes;
     SuccOf => "succ_of", Entries;
     Producers => "committed_producers", Bytes;
-    Naturals => "computed_naturals", Bytes;
     Graph => "retained_graph", Limited;
     Donors => "proof_statement_donors", Bytes;
     Evaluation => "evaluation_memo", Bytes;

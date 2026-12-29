@@ -934,38 +934,73 @@ impl Dag<'_, '_, '_, '_> {
     pub(super) fn small(&mut self, x: u64) -> R<Id> {
         self.mk(Node::Small(x as u32, (x >> 32) as u32))
     }
-}
-impl Dag<'_, '_, '_, '_> {
-    // Keep word arithmetic allocation-free. On overflow continue with the
-    // already reduced operands. Both representations use the same charged
-    // digit store and replay recipes, independent of graph row numbers.
-    fn natural_id(&mut self, t: Id) -> R<u32> {
-        let value = match self.node(t) {
-            Node::Wide(i) => return Ok(i),
-            Node::Small(a, b) => NatLit::Small(a as u64 | ((b as u64) << 32)),
-            Node::Lit(e) => {
-                let ExprKind::Natural(bytes) = self.literal(e)? else {
-                    return no();
-                };
-                self.k.steps_by(bytes.len() as u64)?;
-                parse_nat(bytes, self.k.b, &mut self.k.reserved)?
-            }
-            _ => return no(),
-        };
-        self.k.store_nat(value)
+
+    // Wide results live with the graph. Borrow them across operations and
+    // release temporary conversions of source digits before returning.
+    fn with_naturals<T>(
+        &mut self,
+        x: Id,
+        y: Id,
+        f: impl FnOnce(&BinaryNat, &BinaryNat, &mut Budget, &mut u64) -> R<T>,
+    ) -> R<T> {
+        use std::borrow::Cow;
+        let (a, b) = (self.node(x), self.node(y));
+        let k = &mut self.k;
+        let nats = &k.graph.nats;
+        let mut scratch = 0;
+        let result = (|| {
+            let mut operand = |node| -> R<Cow<'_, BinaryNat>> {
+                Ok(match node {
+                    Node::Wide(i) => Cow::Borrowed(&nats[i as usize]),
+                    Node::Small(a, b) => {
+                        Cow::Owned(BinaryNat::small(u64::from(a) | (u64::from(b) << 32)))
+                    }
+                    Node::Lit(e) => {
+                        let row = k.exprs.get(e, k.b)?;
+                        let ExprKind::Natural(bytes) = row.kind(k.exprs, k.levels, k.b)? else {
+                            return no();
+                        };
+                        Cow::Owned(
+                            crate::check::natural::parse_binary(bytes, k.b, &mut scratch)
+                                .map_err(binary_error)?,
+                        )
+                    }
+                    _ => return no(),
+                })
+            };
+            f(
+                operand(a)?.as_ref(),
+                operand(b)?.as_ref(),
+                k.b,
+                &mut k.reserved,
+            )
+        })();
+        k.b.release(scratch)?;
+        result
     }
 
     pub(super) fn natural_order(&mut self, x: Id, y: Id) -> R<std::cmp::Ordering> {
-        if let (Node::Small(a, b), Node::Small(c, d)) = (self.node(x), self.node(y)) {
-            return Ok((b, a).cmp(&(d, c)));
+        use std::cmp::Ordering;
+        match (self.node(x), self.node(y)) {
+            (Node::Small(a, b), Node::Small(c, d)) => Ok((b, a).cmp(&(d, c))),
+            // Evaluation represents every natural that fits in u64 as Small.
+            (Node::Small(..), Node::Lit(e)) if matches!(self.literal(e)?, ExprKind::Natural(_)) => {
+                Ok(Ordering::Less)
+            }
+            (Node::Lit(e), Node::Small(..)) if matches!(self.literal(e)?, ExprKind::Natural(_)) => {
+                Ok(Ordering::Greater)
+            }
+            (Node::Lit(a), Node::Lit(b)) => {
+                let (ExprKind::Natural(a), ExprKind::Natural(b)) =
+                    (self.literal(a)?, self.literal(b)?)
+                else {
+                    return no();
+                };
+                self.k.b.charge_work((a.len() + b.len() + 4) as u64)?;
+                Ok(a.len().cmp(&b.len()).then_with(|| a.cmp(b)))
+            }
+            _ => self.with_naturals(x, y, |a, b, budget, _| Ok(a.compare(b, budget)?)),
         }
-        let (x, y) = (self.natural_id(x)?, self.natural_id(y)?);
-        self.k.observe_pair(x, y)?;
-        compare_naturals(
-            nat_literal(&self.k.graph.nats, x),
-            nat_literal(&self.k.graph.nats, y),
-            self.k.b,
-        )
     }
 
     pub(super) fn arithmetic(&mut self, op: Operation, x: Id, y: Id) -> R<Id> {
@@ -979,13 +1014,19 @@ impl Dag<'_, '_, '_, '_> {
         {
             return self.small(n);
         }
-        let (left, right) = (self.natural_id(x)?, self.natural_id(y)?);
-        self.k.observe_pair(left, right)?;
-        let id = self.k.product_id(Recipe { op, left, right })?;
-        match self.k.graph.nats[id as usize] {
-            NatLit::Small(n) => self.small(n),
-            _ => self.mk(Node::Wide(id)),
+        let probe = self.k.limit != u64::MAX;
+        let value = self.with_naturals(x, y, |a, b, budget, reserved| {
+            crate::check::natural::binary_arithmetic(op, a, b, budget, reserved, probe)
+                .map_err(binary_error)
+        })?;
+        if let Some(n) = value.as_small() {
+            return self.small(n);
         }
+        let nats = &mut self.k.graph.nats;
+        let id = u32::try_from(nats.len()).map_err(|_| ResourceError::Counter)?;
+        room(self.k.b, &mut self.k.reserved, nats, 1)?;
+        nats.push(value);
+        self.mk(Node::Wide(id))
     }
 
     pub(super) fn natural_operand(&mut self, x: Id) -> R<Option<Id>> {
@@ -1883,6 +1924,27 @@ fn eta_reduction_of_a_proof_uses_the_checked_minor() {
             }
         });
     }
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+#[test]
+fn earlier_wide_results_survive_a_long_chain() {
+    with_projection_fixture(&binary_fixture(), [], |d, []| {
+        let one = d.small(1).unwrap();
+        let width = d.small(1 << 20).unwrap();
+        let mut n = d.arithmetic(Operation::ShiftLeft, one, width).unwrap();
+        let mut saved = n;
+        for i in 0..128 {
+            n = d.arithmetic(Operation::Add, n, one).unwrap();
+            if i == 39 {
+                saved = n;
+            }
+        }
+        // Reading an earlier result used to exhaust the 32-level replay stack.
+        let delta = d.arithmetic(Operation::Sub, n, saved).unwrap();
+        let expected = d.small(88).unwrap();
+        assert!(d.natural_order(delta, expected).unwrap().is_eq());
+    });
 }
 
 #[cfg(all(test, not(target_family = "wasm")))]

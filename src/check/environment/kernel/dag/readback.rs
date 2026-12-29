@@ -39,13 +39,10 @@ impl Readback {
         self.rows.push(row);
         Ok(index)
     }
-    fn natural(&mut self, b: &mut Budget, n: &NatLit) -> R<Row> {
-        if !matches!(n, NatLit::Small(_) | NatLit::Big(_)) {
-            return no();
-        }
+    fn natural(&mut self, b: &mut Budget, n: u64) -> R<Row> {
         let start = u32::try_from(self.digits.len()).map_err(|_| ResourceError::Counter)?;
-        let digits = nat_digits(n)?;
-        let bytes = digits.as_bytes();
+        let mut digits = [0; 20];
+        let bytes = crate::syntax::decimal(n, &mut digits);
         room(b, &mut self.reserved, &mut self.digits, bytes.len())?;
         self.digits.extend_from_slice(bytes);
         Ok(Row::Natural(
@@ -130,11 +127,8 @@ impl Readback {
             Node::Proj(c, i, x) => Row::Projection(d.k.const_view(c)?.name, i, self.quote(d, x)?),
             Node::Ascribed(_, x) => return self.quote(d, x),
             Node::Lit(e) => Row::Existing(e),
-            Node::Small(a, b) => {
-                self.natural(d.k.b, &NatLit::Small(u64::from(a) | (u64::from(b) << 32)))?
-            }
-            Node::Wide(i) => self.natural(d.k.b, nat_literal(&d.k.graph.nats, i))?,
-            Node::Fun(..) => return no(),
+            Node::Small(a, b) => self.natural(d.k.b, u64::from(a) | (u64::from(b) << 32))?,
+            Node::Wide(_) | Node::Fun(..) => return no(),
         };
         self.add(d, row)
     }

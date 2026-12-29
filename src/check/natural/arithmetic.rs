@@ -438,14 +438,6 @@ impl BinaryNat {
     pub(crate) fn small(value: u64) -> Self {
         Self(Magnitude::Small(value))
     }
-    /// Values up to the scalar formatter boundary used to stay resident
-    /// as decimal digits. Keep that lifetime for binary intermediates.
-    pub(crate) fn fits_scalar_format(&self) -> bool {
-        match &self.0 {
-            Magnitude::Small(_) => true,
-            Magnitude::Big(n) => n.bits() <= SCALAR_FORMAT_BITS,
-        }
-    }
     pub(crate) fn as_small(&self) -> Option<u64> {
         match self.0 {
             Magnitude::Small(n) => Some(n),

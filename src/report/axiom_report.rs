@@ -68,7 +68,7 @@ impl Axioms {
         // The committed prefix is authority; Drop is cleanup, not correctness.
         self.bytes.truncate(self.committed_len);
         let mut number = [0; 20];
-        let digits = decimal(declaration, &mut number);
+        let digits = crate::syntax::decimal(declaration, &mut number);
         let comma = self.count != 0;
         let mut size = START.len() + digits.len() + MIDDLE.len() + END.len() + usize::from(comma);
         let mut current = name;
@@ -182,17 +182,6 @@ fn escaped_len(bytes: &[u8]) -> Result<usize, ResourceError> {
             _ => 1,
         })
         .sum())
-}
-fn decimal(mut value: u64, buffer: &mut [u8; 20]) -> &[u8] {
-    let mut start = buffer.len();
-    loop {
-        start -= 1;
-        buffer[start] = b'0' + (value % 10) as u8;
-        value /= 10;
-        if value == 0 {
-            return &buffer[start..];
-        }
-    }
 }
 struct Backward<'a> {
     bytes: &'a mut [u8],

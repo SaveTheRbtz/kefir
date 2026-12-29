@@ -211,7 +211,7 @@ def results(run):
     # can vary with scheduling. Keep the measurements in the receipts.
     profile = run["resource_profile"]
     variable = (*[p for n, p in arena.STANDARD_PROFILES.items() if n >= 27],
-                arena.ZEN3_PROFILE_28, arena.ZEN3_PROFILE)
+                *arena.ZEN3_PROFILES.values())
     ignore = arena.VARIABLE_COSTS if profile in variable else ()
     return profile, [(r["name"], r["outcome"], {k: v for k, v in r["accounting_changes"].items() if k not in ignore})
                      for r in run["results"]]
