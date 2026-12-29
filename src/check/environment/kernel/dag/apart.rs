@@ -33,7 +33,7 @@ impl Dag<'_, '_, '_, '_> {
         loop {
             let (h, args) = self.parts(term);
             let next = match self.node(h) {
-                Node::Var(..) => return Ok(true),
+                Node::Var(..) | Node::Inherited(..) => return Ok(true),
                 Node::Sort(_) | Node::Pi(..) | Node::Fun(..) => return Ok(root),
                 Node::Proj(_, _, x) => x,
                 Node::Const(c, _) => match self.k.const_view(c)?.body {
@@ -236,7 +236,7 @@ impl Dag<'_, '_, '_, '_> {
                         return Ok(false);
                     }
                 }
-                Node::Sort(_) | Node::Var(..) => {}
+                Node::Sort(_) | Node::Var(..) | Node::Inherited(..) => {}
                 _ => return Ok(false),
             }
         }

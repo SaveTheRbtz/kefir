@@ -75,7 +75,7 @@ impl Readback {
             Node::Var(i, _) if (Dag::FIRST_FREE..Dag::DEPTH_KEY).contains(&i) => {
                 Row::Free(i - Dag::FIRST_FREE)
             }
-            Node::Var(..) => {
+            Node::Var(..) | Node::Inherited(..) => {
                 d.k.steps_by(self.bound.len() as u64)?;
                 let Some(i) = self.bound.iter().rev().position(|&x| x == v) else {
                     return no();

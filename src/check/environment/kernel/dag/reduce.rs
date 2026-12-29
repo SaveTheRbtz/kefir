@@ -781,7 +781,7 @@ impl Dag<'_, '_, '_, '_> {
             match self.node(h) {
                 // A restored helper may receive a projection of another
                 // restored record. The target family must justify eta.
-                Node::Var(..) | Node::Const(..) | Node::Proj(..) => {}
+                Node::Var(..) | Node::Inherited(..) | Node::Const(..) | Node::Proj(..) => {}
                 // Substitution may expose an applied closure or a let.
                 // Derive its type without forcing the major. The result
                 // family must independently permit eta below.
@@ -1027,7 +1027,10 @@ impl Dag<'_, '_, '_, '_> {
         }
         let b = self.arg(args, 1);
         // Even applied to arguments, a local head cannot reveal a numeral.
-        if matches!(self.node(self.parts(b).0), Node::Var(..)) {
+        if matches!(
+            self.node(self.parts(b).0),
+            Node::Var(..) | Node::Inherited(..)
+        ) {
             return Ok(None);
         }
         let a = self.arg(args, 0);

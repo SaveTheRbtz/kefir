@@ -380,6 +380,9 @@ impl Dag<'_, '_, '_, '_> {
     #[inline]
     pub(super) fn mk(&mut self, n: Node) -> R<Id> {
         let (owner, hash) = match n {
+            // Every stolen branch opens its single inherited context
+            // once. Each source binder introduces a distinct variable.
+            Node::Inherited(..) => return self.publish(None, n),
             Node::Var(rank, ty) => (ty, fingerprint([0, rank, ty])),
             Node::Sort(l) => (0, fingerprint([1, l.slot()])),
             Node::Const(ci, li) => {

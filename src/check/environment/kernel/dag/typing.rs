@@ -81,8 +81,7 @@ impl Dag<'_, '_, '_, '_> {
                 .kind(exprs, self.k.levels, self.k.b)?
             {
                 ExprKind::Lambda(_, d, body, _) => {
-                    let ty = self.eval(d, env, NONE)?;
-                    let x = self.fresh(ty)?;
+                    let x = self.mk(Node::Inherited(d, env))?;
                     env = self.push(env, x)?;
                     root = body;
                 }
@@ -861,6 +860,7 @@ impl Dag<'_, '_, '_, '_> {
         self.k.b.observe(crate::resource::Event::Inferences, 1);
         let ty = match self.node(t) {
             Node::Var(_, domain) => domain,
+            Node::Inherited(d, env) => self.eval(d, env, NONE)?,
             Node::Sort(level) => {
                 let succ = self.k.succ(level)?;
                 self.inferred_sort(succ)?

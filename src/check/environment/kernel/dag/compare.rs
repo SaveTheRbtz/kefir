@@ -475,7 +475,7 @@ impl<'w> Dag<'_, '_, 'w, '_> {
             // Even a shared wrapper can expose an eliminator. Reduce
             // it before proof irrelevance can erase a computing major.
             Node::Lam(..) | Node::Let(..) | Node::Ascribed(..) => return Ok(false),
-            Node::Var(..) => true,
+            Node::Var(..) | Node::Inherited(..) => true,
             // A stuck projection must compare its receivers even when
             // the selected field has no further arguments.
             Node::Proj(..) if self.finishing => self.core(a)? == a && self.core(b)? == b,

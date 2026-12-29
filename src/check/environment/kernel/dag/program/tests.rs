@@ -82,6 +82,31 @@ impl Example {
 }
 
 #[test]
+fn inherited_domains_resolve_in_their_own_checked_prefix() {
+    let mut c = Example::new();
+    let prop = c.push(Sort(LevelId::ZERO));
+    let last = c.push(Bound(0));
+    let prior = c.push(Bound(1));
+    c.run(|d| {
+        let a = d.mk(Node::Inherited(prop, 0)).unwrap();
+        let env = d.push(0, a).unwrap();
+        let b = d.mk(Node::Inherited(prop, env)).unwrap();
+        let env = d.push(env, b).unwrap();
+        let x = d.mk(Node::Inherited(prior, env)).unwrap();
+        let y = d.mk(Node::Inherited(last, env)).unwrap();
+        assert_ne!(a, b);
+        assert_eq!(d.infer(x).unwrap(), a);
+        assert_eq!(d.known(y).unwrap(), b);
+        assert_eq!(d.info(y).ty(), NONE);
+        assert_eq!(d.infer(y).unwrap(), b);
+        assert_eq!(d.info(a).known(), NONE);
+        let ty = d.infer(a).unwrap();
+        assert_eq!(d.infer(b).unwrap(), ty);
+        assert_ne!(d.fresh(ty).unwrap(), a);
+    });
+}
+
+#[test]
 fn a_weakened_statement_requires_the_same_outer_bindings_and_exact_cutoffs() {
     let mut c = Example::new();
     let [i, j, k] = [0, 1, 2].map(|n| c.push(Bound(n)));

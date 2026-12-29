@@ -50,7 +50,8 @@ struct Args {
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Node {
-    Var(u32, Id), // Rank among variables with exactly this domain.
+    Inherited(ExprId, u32), // A checked domain and its original environment.
+    Var(u32, Id),           // Rank among variables with exactly this domain.
     Sort(LevelId),
     Const(u32, u32), // Constant and universe instance.
     // Head and operands are immutable. Only the unused fourth
