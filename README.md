@@ -91,7 +91,7 @@ answers mean, and how it computes.
 
 ### How it computes
 
-- **One value graph checks every judgment.** Declarations, generated
+- **One graph evaluator checks every judgment.** Declarations, generated
   inductive rules and quotient signatures use the same evaluator. It
   unfolds definitions on demand and can resume interrupted reductions,
   argument comparisons and application checks within a proof.
@@ -109,10 +109,13 @@ answers mean, and how it computes.
   statements and proofs. A worker can keep its graph if the actual storage
   fits the session cache limit and leaves room for another graph of that size.
 - **Proofs start while input arrives.** Each proof sees only the declarations
-  available at its original position. Workers can split independent
-  [argument checks](src/check/environment/kernel/dag/typing.rs) and reuse
+  available at its original position. Acceptance waits for the end of input
+  and every proof.
+- **Workers share a pool.** Independent [argument checks](src/check/environment/kernel/dag/typing.rs)
+  can split recursively while inferring a function's type. A stolen branch
+  opens the checked scope, evaluates binder types on demand and can reuse
   [verified types and completed reductions](src/check/environment/kernel/dag/typing/frontier.rs)
-  from the same application. Acceptance waits for the end of input and every proof.
+  from that application.
 
 ## Build and run
 

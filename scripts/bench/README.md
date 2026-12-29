@@ -449,6 +449,85 @@ The workers used 24 of 35 transferred types. Reopening their scopes still
 cost 21.27 million steps. These instrumented runs checked one declaration
 against its original environment. Only the full runs establish acceptance.
 
+### Recursive scheduling
+
+At `f37f1b4` a recursive branch can offer another pair to Rayon even if
+its siblings have already used every worker. The checker looks through
+one level of overlapping arguments to check a common premise once. The
+source and required domain must both agree.
+
+In separate [Zen 3 diagnostics on declaration 873304](evidence/fermat-873304.csv),
+removing fixed widths while keeping the wide plan (v26) increased stolen
+branches from 19 to 89. Reopening scopes cost 113.38 million steps.
+Planning pairs (v28) brought that down to 48 steals and 59.98 million
+steps. Replacing the checked statement at every expensive lambda (v29)
+lost reuse and took 30.50 s. Keeping the original statement and learning
+one in a branch that lacked it (v32) took 10.24 s and 1.23 billion
+steps, down from 12.79 s and 1.40 billion at `e07ecb6`. The first fork
+still came about 8.17 s into v32. Each prototype ran once, before the
+changes below.
+
+At `2750235` a stolen branch gives each inherited lambda a distinct local
+and remembers its domain expression and environment. The first lookup
+evaluates that type. To isolate this cost we [forced every right branch
+into a private graph](evidence/inherited-domains.csv) on Intel across
+Std, Cedar, CSLib and Mathlib. All four reports agreed on verdicts,
+declarations and assumptions. Reopening dropped from 235.18 to 102.59
+million steps. Including subsequent checking, those graphs went from
+3.884 to 3.794 billion steps (−2.31%). The runs created 18,040 and
+18,030 branches respectively. The work done so far can change where a
+proof splits.
+
+At `2d52d60` inference can split an earlier pair in the function prefix.
+Both checks must complete before the checker uses their values to form
+the remaining signature. The [ordinary work-stealing diagnostic](evidence/early-inference.csv)
+counts calls to the early join, fork attempts made by that join and
+stolen right branches. A pair with a shared premise can produce several
+attempts. Across the same four exports the checker found 2,521 pairs
+and offered 2,909 branches. Other workers took 90 of them, including 53
+on Mathlib. Those 90 graphs spent 456,752 steps opening scopes and
+13,377,842 checking. These counts exclude work in other graphs and
+depend on when workers were free.
+
+The [single-proof control](evidence/recursive-proofs.csv) checks
+`fun x => h F G x p` for `p : P` and
+`h : (P → P) → (P → P) → P → P → P`. Each of `F` and `G` starts
+with its own parameter and nests 1,152 lets. Each let applies its
+branch's opaque function 1,152 times to the preceding binding. The local
+`x` keeps the final pair inline, so only the earlier pair can split.
+
+| Intel, seconds | Automatic at `f37f1b4` | Automatic at `2d52d60` | One thread at `2d52d60` |
+| --- | ---: | ---: | ---: |
+| Low external load | 0.490 ± 0.014 | 0.259 ± 0.011 | 0.502 ± 0.015 |
+| About one other CPU busy | 0.655 ± 0.027 | 0.347 ± 0.014 | 0.682 ± 0.019 |
+
+Each row repeats the three configurations in table order and then in
+reverse, three times. The 95% Student intervals cover six fresh processes
+per cell without profiling wrappers. At low load the automatic runs
+averaged 1.00 and 1.95 active CPUs. Peak managed capacity grew from
+189.5 to 211.4 MiB. This measures a balanced pair in one synthetic proof.
+
+We kept the existing declaration scheduler. In single [Intel Arena
+runs](evidence/recursive-proofs.csv), offering half a queue after a block
+of input or work (v34) or enough new rows in the offered half (v37) used
+957.37 and 952.67 billion instructions. The matching control (v30) used
+909.30 billion.
+
+Each production build and prototype matched the 514 reference reports
+with variable resource charges allowed. Two runs per independently trained
+binary averaged 913.04 billion user instructions at `f37f1b4`, 913.98
+when splitting the first two inputs of constant heads (v39), 917.43
+when splitting the last two inputs of the prefix (v40) and 918.75 at
+`2d52d60` with shared-premise checks at both joins. The final build used
+0.63% more instructions than `f37f1b4` and 1.47% more than `e07ecb6`.
+Host contention varied during these runs.
+
+For unwrapped library timings we alternated build order across four
+pairs. From `f37f1b4` to `2d52d60` the mean paired time changes were
+−5.2% on Std and +3.5% on Cedar. Both 95% Student intervals include
+zero (−23.1% to +12.7% and −6.2% to +13.3%). These samples establish
+no library speedup. Full Fermat timings above predate these changes.
+
 ### Native graph storage
 
 On Zen 3, `e02428b` checked all 514 Arena exports, all 747,561 declarations
