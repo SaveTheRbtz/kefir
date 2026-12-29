@@ -34,7 +34,8 @@ pub(crate) struct State {
 }
 // Declaration entries remain unchanged.
 #[cfg(target_pointer_width = "64")]
-const _: [(); 1208
+const _: [(); 80
+    + size_of::<Environment>()
     + size_of::<super::kernel::Retention>()
     + size_of::<theorem_judgments::RootJudgments>()
     + size_of::<Option<OriginalScopeSummary>>()] = [(); size_of::<State>()];

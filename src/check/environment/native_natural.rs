@@ -20,7 +20,7 @@ static MANIFEST: Manifest = Manifest {
     expressions: &manifest::EXPRESSIONS,
 };
 
-const PIN_COUNT: usize = manifest::PIN_CLOSURE_MASKS.len();
+const PIN_COUNT: usize = manifest::OPERATION_CLOSURES.len();
 
 fn pins(profile: RuleProfile) -> u32 {
     match profile {
@@ -36,8 +36,7 @@ pub(super) struct Certificate {
     frontiers: [u32; 6],
 }
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(size_of::<Certificate>() == 408);
-const _: () = assert!(PIN_COUNT == manifest::OPERATION_CLOSURES.len());
+const _: () = assert!(size_of::<Certificate>() == 468);
 impl Certificate {
     pub(super) fn complete(&self) -> bool {
         self.frontiers.iter().all(|&x| x != 0)
@@ -159,7 +158,7 @@ impl Environment<'_> {
             Kind::Axiom => 5,
             _ => return Ok(previous),
         };
-        let Some(referent) = MANIFEST.candidate(request.name, n, b, None)? else {
+        let Some(referent) = MANIFEST.candidate(request.name, n, b, Some(&manifest::ORDER))? else {
             return Ok(previous);
         };
         let expected_name = manifest::REFERENT_NAMES[referent];
@@ -232,5 +231,35 @@ impl Environment<'_> {
                 .ok_or(ResourceError::Counter)?,
         )?;
         Ok(next)
+    }
+}
+
+#[test]
+fn each_operation_requires_one_complete_dependency_closure_per_pin() {
+    use manifest::*;
+    assert_eq!(PINS_310 & PINS_320, 0);
+    assert_eq!(PINS_310 | PINS_320, (1 << PIN_COUNT) - 1);
+    for (pin, required) in OPERATION_CLOSURES.iter().enumerate() {
+        for (root, expected) in ROOTS.into_iter().zip(required) {
+            let mut seen = [0u32; MASK_WORDS];
+            let mut pending = vec![root];
+            while let Some(i) = pending.pop() {
+                let bit = 1 << (i % 32);
+                if seen[i / 32] & bit != 0 {
+                    continue;
+                }
+                seen[i / 32] |= bit;
+                let mut rows = REFERENT_ALTERNATIVES[i]
+                    .into_iter()
+                    .filter_map(|id| id.checked_sub(1).map(|j| j as usize))
+                    .filter(|&j| ALTERNATIVE_PIN_MASKS[j] & (1 << pin) != 0);
+                let row = DECLARATIONS[rows.next().unwrap()];
+                assert!(rows.next().is_none());
+                assert_eq!(row[0], REFERENT_NAMES[i]);
+                let deps = DEPENDENCY_MASKS[row[10] as usize - 1];
+                pending.extend((0..REFERENTS).filter(|&j| deps[j / 32] & (1 << (j % 32)) != 0));
+            }
+            assert_eq!(&seen, expected);
+        }
     }
 }

@@ -207,7 +207,7 @@ pub(crate) struct Environment<'source> {
 // Six columns can own the decoder's storage or borrow a worker's
 // prefix.
 #[cfg(target_pointer_width = "64")]
-const _: [(); 1128] = [(); size_of::<Environment>()];
+const _: [(); 1184] = [(); size_of::<Environment>()];
 // Preparation-only, same-owner checkpoint minted before begin_stage. It cannot
 // authorize publication or generated-root lookup; it only bounds retirement.
 struct SignatureStageCheckpoint {

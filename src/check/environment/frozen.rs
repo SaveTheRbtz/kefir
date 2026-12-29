@@ -165,7 +165,7 @@ const _: () = assert!(std::mem::offset_of!(Job, result) == 56);
 
 charged! {
     Job => 112,
-    Authorities => 920,
+    Authorities => 984,
     OriginalUniverseScope => 2,
 }
 fn declaration_kind(request: &Request<'_>) -> Option<DeclarationKind> {
