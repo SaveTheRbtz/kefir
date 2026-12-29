@@ -29,6 +29,7 @@ Ryzen 9 5900X · Windows · 96 GiB limit · PGO + fat LTO · `151a519`
 | [Formalized Formal Logic](https://github.com/FormalizedFormalLogic/Foundation/tree/9a1b8963da1e9669ce60034a7fa761ea9593bc2c) | 3/3 | **8.9** | 295.5 | 2.53 |
 | [FloatLib](https://github.com/lean-dojo/FloatLib/tree/fdbbf09499c5693bbbdb49c3d3e32ec414521a89) | 1/1 | **8.5** | 365.3 | 8.92 |
 | [Lean4Lean](https://github.com/digama0/lean4lean/tree/d0d21c1f65677ea6b6cbf302e3c5f4b5d55c1436) | 3/3 | **8.2** | 283.2 | 2.42 |
+| GRH | 0/1 (timeout) | **—** | — | — |
 
 Times and instructions are totals per pass. ± gives the 95% confidence interval across repeated passes.
 [Revisions, coverage and counters](scripts/bench/README.md#zen-3-comparison)
