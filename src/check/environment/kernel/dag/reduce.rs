@@ -1833,11 +1833,11 @@ fn eta_reduction_of_a_proof_uses_the_checked_minor() {
 }
 
 #[cfg(all(test, not(target_family = "wasm")))]
-fn with_projection_fixture<const N: usize>(
+pub(super) fn with_projection_fixture<const N: usize, T>(
     input: &str,
     slots: [u32; N],
-    check: impl Fn(&mut Dag<'_, '_, '_, '_>, [Id; N]),
-) {
+    check: impl Fn(&mut Dag<'_, '_, '_, '_>, [Id; N]) -> T,
+) -> T {
     use crate::check::environment::validation::stream::with_theorem_fixture;
     with_theorem_fixture(input, |env, _, scope, decoder, b| {
         let (names, source, exprs) = decoder.syntax();
@@ -1855,13 +1855,14 @@ fn with_projection_fixture<const N: usize>(
             let id = exprs.resolve_slot(slot, d.k.b).unwrap();
             d.eval(id, 0, NONE).unwrap()
         });
-        check(&mut d, values);
+        let result = check(&mut d, values);
         assert_eq!(d.k.depth, 0);
-    });
+        result
+    })
 }
 
 #[cfg(all(test, not(target_family = "wasm")))]
-fn literal_field_fixture(middle: u32, index: u32, proof: u32) -> String {
+pub(super) fn literal_field_fixture(middle: u32, index: u32, proof: u32) -> String {
     // pack.{u} x y z := Parcel.make (combine.{u} x z) z
     // reverse x y z := Parcel.make z x
     // half := Parcel.make low has function type.

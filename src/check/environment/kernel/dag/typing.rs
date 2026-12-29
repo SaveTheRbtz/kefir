@@ -1771,23 +1771,30 @@ fn only_incomplete_search_can_retry_a_missed_type_equation() {
 
 #[cfg(all(test, not(target_family = "wasm")))]
 #[test]
+fn a_constructor_cannot_borrow_parameters_at_another_universe() {
+    let fixture = include_str!("../../../../../tests/recursor_universes.ndjson").replace(
+        r#"{"thm":{"all":[28]"#,
+        r#"{"const":{"name":17,"us":[1]},"ie":118}
+{"app":{"arg":93,"fn":118},"ie":119}
+{"thm":{"all":[28]"#,
+    );
+    super::reduce::with_projection_fixture(&fixture, [99, 110, 119], |d, [target, f, bad]| {
+        d.infer(target).unwrap();
+        d.k.steps_by(ARGUMENT_WORK).unwrap();
+        let root = d.k.exprs.resolve_slot(113, d.k.b).unwrap();
+        assert!(d.pair(root, 0, target).unwrap().is_some());
+        assert_ne!(d.info(f).ty(), NONE);
+        assert_eq!(d.shared_parameters(bad, target).unwrap(), None);
+        assert_eq!(d.info(bad).ty(), NONE);
+        assert!(d.infer(bad).is_err());
+    });
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+#[test]
 fn projection_prefixes_respect_subject_and_verification() {
-    use crate::check::environment::validation::stream::with_theorem_fixture;
     let fixture = include_str!("../../../../../tests/recursor_fields.ndjson");
-    with_theorem_fixture(fixture, |env, _, scope, decoder, b| {
-        let (names, source, exprs) = decoder.syntax();
-        let parcel = exprs.resolve_slot(83, b).unwrap();
-        let universes = source.original_scope();
-        let mut levels = Levels::worker();
-        levels
-            .advance_original(scope.level_end, source, universes)
-            .unwrap();
-        levels.start_graph().unwrap();
-        let mut lane = Lane::default();
-        let mut k = Kernel::new_in(env, names, exprs, &mut levels, b, scope, &mut lane);
-        k.init().unwrap();
-        let mut d = Dag::new(&mut k);
-        let ty = d.eval(parcel, 0, NONE).unwrap();
+    super::reduce::with_projection_fixture(fixture, [83], |d, [ty]| {
         let Node::Const(ci, _) = d.node(ty) else {
             panic!()
         };

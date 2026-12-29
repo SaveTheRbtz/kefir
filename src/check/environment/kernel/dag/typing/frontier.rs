@@ -199,3 +199,65 @@ impl Frontier {
         Ok(())
     }
 }
+
+#[cfg(all(test, not(target_family = "wasm")))]
+mod tests {
+    use super::super::super::reduce::{literal_field_fixture, with_projection_fixture};
+    use super::*;
+
+    #[test]
+    fn a_worker_resolves_the_function_and_its_operands_in_its_own_graph() {
+        // make low : Switch → Parcel. Allocate the same graph in a
+        // different order on the receiver so that no numeric ID agrees.
+        let input = literal_field_fixture(9, 1, 134);
+        let (view, owner_fn, owner_arg) =
+            with_projection_fixture(&input, [155, 9], |d, [f, arg]| {
+                d.infer(f).unwrap();
+                assert_ne!(d.info(arg).ty(), NONE);
+                let prefix = d.k.exprs.resolve_slot(155, d.k.b).unwrap();
+                (Frontier::capture(d, 0, prefix).unwrap().unwrap(), f, arg)
+            });
+        std::thread::spawn(move || {
+            with_projection_fixture(
+                &input,
+                [5, 83, 3, 84, 9, 155],
+                |d, [_, _, switch, expected, arg, f]| {
+                    assert_ne!(owner_fn, f);
+                    assert_ne!(owner_arg, arg);
+                    assert_eq!(d.info(f).known(), NONE);
+                    assert_eq!(d.info(arg).known(), NONE);
+                    view.link(d, f).unwrap();
+                    assert_eq!(d.info(arg).ty(), switch);
+                    let actual = d.info(f).ty();
+                    assert_ne!(actual, NONE);
+                    d.verify_equal(actual, expected).unwrap();
+                },
+            );
+        })
+        .join()
+        .unwrap();
+    }
+
+    #[test]
+    fn a_transferred_reduction_cannot_verify_a_discarded_bad_argument() {
+        // pack low (low high) high projects to high even though its
+        // middle argument is ill-typed. Only the reduction may cross.
+        let input = literal_field_fixture(157, 1, 134);
+        let view = with_projection_fixture(&input, [161, 5], |d, [projection, hi]| {
+            assert_eq!(d.whnf(projection).unwrap(), hi);
+            let hinted = d.known(projection).unwrap();
+            assert_eq!(d.info(projection).known(), hinted);
+            assert_eq!(d.info(projection).ty(), NONE);
+            let prefix = d.k.exprs.resolve_slot(161, d.k.b).unwrap();
+            Frontier::capture(d, 0, prefix).unwrap().unwrap()
+        });
+        with_projection_fixture(&input, [5, 161], |d, [hi, projection]| {
+            view.link(d, projection).unwrap();
+            assert_eq!(d.info(projection).normal(), hi);
+            assert_eq!(d.info(projection).core(projection), hi);
+            assert_eq!(d.info(projection).known(), NONE);
+            assert!(d.infer(projection).is_err());
+            assert_eq!(d.info(projection).ty(), NONE);
+        });
+    }
+}
