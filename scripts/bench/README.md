@@ -544,19 +544,21 @@ shared cursor. It refreshes its snapshot only on crossing the publication
 frontier. It returns the graph when the queue empties, a reader needs
 memory or the thread is helping a nested Rayon join.
 
-[Three trials per variant](evidence/proof-queue.csv) compared lanes at
-`9446528`, single claims and guided claims as in `c9e779d`. For each input,
-all nine reports agreed apart from build and cost fields. The prototypes
-predate the stack guard cleanup. As in the [earlier range trials](evidence/proof-ranges.csv),
-we used eight Intel threads, 48 GiB and `cache-stats` without PGO. These runs
-used Rust 1.101.0 and native O3. Host contention rules out timing claims.
+[Zen 3 runs](evidence/consumers.csv) used one process per workload, a
+96 GiB limit and one PGO build per revision. All 526 inputs agreed on
+verdicts, assumptions and diagnostics. Times cover four passes per binary
+with 95% Student intervals, except for one Dedekind pass.
 
-| Export | Mean user instructions in billions, lanes → single → guided | Mean graph misses, lanes → guided | Mean peak RSS in MiB, lanes → guided |
-|---|---:|---:|---:|
-| Std | 48.91 → 48.32 → 46.68 | 135 → 11 | 1,421 → 1,410 |
-| Cedar | 65.76 → 64.70 → 63.59 | 265 → 65 | 1,729 → 1,828 |
-| CSLib | 182.05 → 192.69 → 178.61 | 456 → 88 | 2,998 → 3,141 |
-| 32 queued proofs | 2.74 → 2.75 → 2.75 | 6 → 8 | 182 → 267 |
+| Workload | Inputs | Task per judgment `46abe55` (s) | Persistent consumers `f8951cd` (s) |
+| --- | ---: | ---: | ---: |
+| Arena | 514 | 19.2 ± 0.6 | 19.7 ± 0.6 |
+| formal-math | 10 | 19.0 ± 0.6 | 18.8 ± 1.2 |
+| Dedekind C and E | 2 | 8.49 | 8.57 |
+
+There was no clear speedup. On Intel, two instrumented passes each
+counted 1,480–3,616 consumer activations for Std and 5,631–5,684 for
+Cedar, down from over 105,000 and 130,000. See also the earlier
+[queue](evidence/proof-queue.csv) and [range](evidence/proof-ranges.csv) trials.
 
 In separate single-claim runs we counted steps inside `compile_signature`,
 including unsuccessful attempts. They accounted for 0.33% of evaluator

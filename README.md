@@ -39,7 +39,7 @@ Times and instructions are totals per pass. ± gives the 95% confidence interval
 
 Full GRH hit an allocation error on this build and timed out on a follow-up.
 [OpenAI/math and TauCeti](scripts/bench/README.md#coverage) are still in progress.
-The table excludes partial exports.
+The table excludes partial exports. [Single-process measurements](scripts/bench/README.md#sharing-a-proof-queue) cover the newer scheduler.
 
 Acceptance is relative to the axioms the report lists. It does not establish that
 a theorem states the intended claim or that its assumptions are justified.
