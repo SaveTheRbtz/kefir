@@ -8239,6 +8239,59 @@
       }
     },
     {
+      "utc": "2026-12-29T14:28:16.422431+00:00",
+      "seconds": 11.73467619999974,
+      "peak": 16558727168,
+      "sampled_peak": 16528351232,
+      "median": 5528113152,
+      "samples": 235,
+      "period": 0.05,
+      "max_gap": 0.06912209999973129,
+      "jobs": 1,
+      "file_scheduling": "shared",
+      "options": [
+        "--axiom-policy=allow-all-declared-axioms",
+        "--memory=98304"
+      ],
+      "resource_profile": "sha256:3d5abe18d8180ff64f333e118296a2ab24a212cef67cedaf78af47518a0995f0",
+      "outcomes": {
+        "accept": 1
+      },
+      "instructions": 590923114768,
+      "switches": 766840,
+      "threads": 28,
+      "trace_lost": 0,
+      "buffers_lost": 0,
+      "matched": 1,
+      "gaps": 0,
+      "cpu_s": 168.78125,
+      "read_bytes": 5322538710,
+      "task": "physlib",
+      "group": "library",
+      "block": 0,
+      "budget": 96,
+      "revision": "151a5190879f251cb4d9d284f5cf099079273e72",
+      "binary": "E8D055B4D24B265A16A6422133C410A5350AEDA193C09B30E63440FBE0A6B1B6",
+      "source": "88113cad567db16822ca97c44d43bcfb0b2828c0e454da4adb3bd43bffb94f1c",
+      "proof_threads": null,
+      "logical_cpus": 24,
+      "bytes": 5322538710,
+      "input": "1758c5c4bddce38f0aa2aa8031f356facf1fe3a2ed6fb286a52a74298bb2450a",
+      "report_sha256": "5b0ea475e098d8855b0154d64be353f7fa6f5304c8c5480b911017b258a6b508",
+      "judgment_sha256": "f4af3b22e3cefa54882873d784d66f7b83d401ec1c7269b8ad042732f6021baf",
+      "report": {
+        "outcome": "accept",
+        "code": "checked",
+        "checked_declarations": "625281",
+        "accounting": {
+          "input_bytes": "5322538710",
+          "records": "94392706",
+          "work_charged": "20391563599",
+          "peak_live_capacity_bytes": "17189427100"
+        }
+      }
+    },
+    {
       "utc": "2026-12-29T12:03:20.060145+00:00",
       "seconds": 24.42465649999997,
       "peak": 11039776768,

@@ -315,16 +315,18 @@ passes contribute to its interval. The other projects have one pass.
 [Project pins](windows/projects.csv) identify the full library exports.
 Lean4Lean has three import groups with conflicting declarations. Foundation
 has a library and two executables that each define `main`. PFR includes
-the solution and a separate challenge statement. Times for these groups
+the solution and a separate challenge statement. Physlib includes
+`Physlib`, `PhyslibAlpha` and `QuantumInfo`. Times for these groups
 include the dependencies of each export. The checker allows declared axioms,
 including `sorryAx` where present. The Alpoge pass covered all 56
 [published solution exports](windows/mit-solutions.csv), including SharpMordell.
 
 The [OpenAI/math catalog](windows/jobs.csv) at
 [`0364b3e`](https://github.com/openai/math/tree/0364b3e06d1c3b91010358658966a9ae79491f15/lean)
-maps 474 configurations to 466 solution modules. The export plan includes
-[941 additional roots](windows/library-roots.txt) and covers 256,342 proof
-modules. The [published solutions](windows/published.json) cover a subset.
+maps 474 configurations to 466 solution modules. Including
+[941 additional roots](windows/library-roots.txt), 144 groups of imports
+cover all 256,342 proof modules. The [published solutions](windows/published.json)
+cover a subset and are checked separately.
 [TauCeti](https://github.com/TauCetiProject/TauCeti/tree/5913d8b60a940c8c57897a33cf1351bfc45298aa)
 requires 20,779 import roots to cover its 100,237 library modules.
 

@@ -25,6 +25,7 @@ Ryzen 9 5900X · Windows · 96 GiB limit · PGO + fat LTO · `151a519`
 | [Short GRH, readable](https://github.com/lsernau/grh-lean) | 1/1 | **17.2 ± 3.2** | 646.4 ± 18.7 | 9.14 |
 | Navier–Stokes | 1/1 | **16.7 ± 1.3** | 720.5 ± 19.5 | 13.82 |
 | [PFR](https://github.com/teorth/pfr/tree/7849ee69585c43b67f166e11a00e6cb1a3c0bde5) | 2/2 | **12.7** | 434.9 | 4.32 |
+| [Physlib](https://github.com/leanprover-community/physlib/tree/4e76aaeaa484b64526fcd10b6ac9b8f347642c59) | 1/1 | **11.7** | 590.9 | 15.42 |
 | [FormalChem](https://github.com/FormalChem/FormalChem/tree/1a355a93e469f271d230b3289f8fc8bc3443cdbe) | 1/1 | **10.3** | 399.6 | 8.81 |
 | [Formalized Formal Logic](https://github.com/FormalizedFormalLogic/Foundation/tree/9a1b8963da1e9669ce60034a7fa761ea9593bc2c) | 3/3 | **8.9** | 295.5 | 2.53 |
 | [FloatLib](https://github.com/lean-dojo/FloatLib/tree/fdbbf09499c5693bbbdb49c3d3e32ec414521a89) | 1/1 | **8.5** | 365.3 | 8.92 |
@@ -35,7 +36,8 @@ Times and instructions are totals per pass. ± gives the 95% confidence interval
 [Revisions, coverage and counters](scripts/bench/README.md#zen-3-comparison)
 <!-- zen3:end -->
 
-The refresh is in progress. [Earlier results](https://github.com/SaveTheRbtz/kefir/blob/5fb06b49d1bd041b470a950f5d17fd8e2295d767/README.md#zen-3-benchmarks) cover the remaining workloads.
+Whole-library runs for [OpenAI/math and TauCeti](scripts/bench/README.md#coverage)
+are underway. The table excludes partial exports.
 
 Acceptance is relative to the axioms the report lists. It does not establish that
 a theorem states the intended claim or that its assumptions are justified.
