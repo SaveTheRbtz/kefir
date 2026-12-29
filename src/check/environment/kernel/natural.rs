@@ -71,6 +71,7 @@ fn binary_error(error: crate::check::natural::Error) -> KErr {
     match error {
         crate::check::natural::Error::Resource(e) => KErr::Resource(e),
         crate::check::natural::Error::Unsupported => KErr::LiteralArithmetic,
+        crate::check::natural::Error::Deferred => KErr::Abort,
     }
 }
 
@@ -112,9 +113,11 @@ pub(super) fn computed_nat(
     b: &NatLit,
     budget: &mut Budget,
     retained: &mut u64,
+    probe: bool,
 ) -> R<NatLit> {
     let value = with_binary_operands(a, b, budget, |a, b, budget| {
-        crate::check::natural::binary_arithmetic(op, a, b, budget, retained).map_err(binary_error)
+        crate::check::natural::binary_arithmetic(op, a, b, budget, retained, probe)
+            .map_err(binary_error)
     })?;
     Ok(match value.as_small() {
         Some(n) => NatLit::Small(n),

@@ -164,6 +164,7 @@ impl Kernel<'_, '_, '_> {
             nat_literal(&self.graph.nats, recipe.right),
             self.b,
             &mut self.reserved,
+            self.limit != u64::MAX,
         )?;
         // Compact intermediates can travel with the graph like source
         // digits. Recording recipes for them would prevent retention
@@ -273,7 +274,7 @@ fn replay(
             let value = left
                 .as_ref()
                 .unwrap_or_else(|| nat_literal(nats, recipe.left));
-            return computed_nat(recipe.op, value, value, b, retained);
+            return computed_nat(recipe.op, value, value, b, retained, false);
         }
         let right = operand(recipe.right)?;
         computed_nat(
@@ -285,6 +286,7 @@ fn replay(
                 .unwrap_or_else(|| nat_literal(nats, recipe.right)),
             b,
             retained,
+            false,
         )
     })();
     b.release(tmp)?;

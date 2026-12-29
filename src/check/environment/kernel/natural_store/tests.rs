@@ -116,6 +116,7 @@ fn literals_without_a_recipe_are_never_relinked() {
             &NatLit::Small(2),
             k.b,
             &mut k.reserved,
+            false,
         )
         .unwrap();
         let id = k.graph.nats.len() as u32;
@@ -253,6 +254,7 @@ fn only_products_above_the_scalar_boundary_need_recipes() {
             &NatLit::Small(2014),
             k.b,
             &mut k.reserved,
+            false,
         )
         .unwrap();
         product.left = k.graph.nats.len() as u32;

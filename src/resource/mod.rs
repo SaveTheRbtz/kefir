@@ -524,6 +524,19 @@ impl Budget {
             .is_some_and(|end| end <= WORK)
     }
 
+    // A discarded argument must not cause a failed reservation to mark
+    // the shared run exhausted. Include this lane's unposted work. Real
+    // charges below the estimate still have to win admission independently.
+    pub(crate) fn probe_fits(&self, work: u64, bytes: u64) -> bool {
+        self.has_work_headroom(work)
+            && self.has_storage_headroom(bytes)
+            && self.shared.as_ref().is_none_or(|pool| {
+                let pending = self.snapshot.work_charged - (self.work_bound - PARTIAL);
+                work + pending <= pool.work.load(Relaxed)
+                    && bytes.saturating_sub(u64::from(self.spare)) <= pool.bytes.load(Relaxed)
+            })
+    }
+
     /// Deterministic optional-cache admission check; this does not reserve any
     /// storage. The owner must reserve immediately before attempting allocation.
     pub(crate) fn has_storage_headroom(&self, bytes: u64) -> bool {

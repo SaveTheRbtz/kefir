@@ -441,12 +441,9 @@ impl BinaryNat {
     /// Values up to the scalar formatter boundary used to stay resident
     /// as decimal digits. Keep that lifetime for binary intermediates.
     pub(crate) fn fits_scalar_format(&self) -> bool {
-        self.bits() <= SCALAR_FORMAT_BITS
-    }
-    pub(crate) fn bits(&self) -> u64 {
         match &self.0 {
-            Magnitude::Small(x) => u64::from(64 - x.leading_zeros()),
-            Magnitude::Big(n) => n.bits(),
+            Magnitude::Small(_) => true,
+            Magnitude::Big(n) => n.bits() <= SCALAR_FORMAT_BITS,
         }
     }
     pub(crate) fn as_small(&self) -> Option<u64> {
@@ -518,6 +515,7 @@ pub(crate) fn binary_arithmetic(
     right: &BinaryNat,
     b: &mut Budget,
     retained: &mut u64,
+    probe: bool,
 ) -> Result<BinaryNat, Error> {
     // Both potential u64-to-BigUint temporaries remain covered until drop.
     let mut scratch = 0;
@@ -568,6 +566,30 @@ pub(crate) fn binary_arithmetic(
             } else {
                 plan?
             };
+            if probe {
+                // A recursive plan has no up-front price. Use the existing
+                // whole-operation estimates for admission only. A demanded
+                // computation always pays for the steps it actually reaches.
+                let estimate = match action {
+                    Action::MeteredPow(e) => plans::wide_base_power(ab, e).map(|(_, w)| w),
+                    Action::MeteredMul => {
+                        plans::multiply_operands(ab.div_ceil(32), bb.div_ceil(32)).map(|(_, w)| w)
+                    }
+                    Action::Gcd => {
+                        // Each pair of Euclidean steps at least halves the divisor.
+                        let width = ab.max(bb);
+                        general_division_plan(Operation::Mod, width, width).and_then(
+                            |(_, _, step)| plans::add(&[work, plans::mul(&[step, 2 * bb + 1])?]),
+                        )
+                    }
+                    _ => Ok(work),
+                };
+                // Allow for keeping the normalized output while scratch is live.
+                let bytes = space.saturating_mul(2).saturating_add(40);
+                if !estimate.is_ok_and(|w| b.probe_fits(w.saturating_add(space), bytes)) {
+                    return Err(Error::Deferred);
+                }
+            }
             b.charge_work(work)?;
             reserve_more(space, &mut scratch, b)?;
             if asymmetric {

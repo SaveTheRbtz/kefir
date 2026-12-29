@@ -968,25 +968,6 @@ impl Dag<'_, '_, '_, '_> {
         )
     }
 
-    // Bound the width without parsing a decimal or replaying an evicted value.
-    fn probe_bits(&mut self, x: Id) -> R<u64> {
-        match self.node(x) {
-            Node::Small(lo, hi) => {
-                let n = u64::from(lo) | (u64::from(hi) << 32);
-                Ok(u64::from(64 - n.leading_zeros()))
-            }
-            Node::Wide(i) => match &self.k.graph.nats[i as usize] {
-                NatLit::Computed(n, _) => Ok(n[0].bits()),
-                _ => Err(KErr::Abort),
-            },
-            Node::Lit(e) => match self.literal(e)? {
-                ExprKind::Natural(digits) => Ok(4 * digits.len() as u64),
-                _ => no(),
-            },
-            _ => Err(KErr::Abort),
-        }
-    }
-
     pub(super) fn arithmetic(&mut self, op: Operation, x: Id, y: Id) -> R<Id> {
         if let (Node::Small(a, b), Node::Small(c, d)) = (self.node(x), self.node(y))
             && let Some(n) = nat_small(
@@ -997,28 +978,6 @@ impl Dag<'_, '_, '_, '_> {
             )?
         {
             return self.small(n);
-        }
-        // A single bigint operation can dwarf a whole argument probe.
-        // Allow compact multiword arithmetic (e.g. 2^64), but leave large
-        // operands and expanding results to the demanded comparison.
-        if self.k.limit != u64::MAX {
-            let bits = self.probe_bits(x)?;
-            let bound = match op {
-                Operation::Pow | Operation::ShiftLeft => {
-                    let Node::Small(count, 0) = self.node(y) else {
-                        return Err(KErr::Abort);
-                    };
-                    if op == Operation::Pow {
-                        bits.saturating_mul(u64::from(count))
-                    } else {
-                        bits.saturating_add(u64::from(count))
-                    }
-                }
-                _ => bits.max(self.probe_bits(y)?),
-            };
-            if bound > crate::check::natural::SCALAR_FORMAT_BITS {
-                return Err(KErr::Abort);
-            }
         }
         let (left, right) = (self.natural_id(x)?, self.natural_id(y)?);
         self.k.observe_pair(left, right)?;
@@ -1145,20 +1104,22 @@ fn probes_only_run_bounded_arithmetic() {
             d.natural_order(doubled, wide).unwrap(),
             std::cmp::Ordering::Greater
         );
+        let value = d.arithmetic(Operation::Pow, base, exp).unwrap();
+        assert!(matches!(d.node(value), Node::Wide(_)));
+        // The result is not compact, but its construction fit in the probe.
+        // A refused probe must leave the shared pool usable by other work.
+        d.k.b.share(1).unwrap();
+        let mut other = d.k.b.child();
+        other.charge_work(d.k.b.remaining_work() - 100_000).unwrap();
         let before = d.k.b.snapshot();
         assert!(matches!(
             d.arithmetic(Operation::Pow, base, exp),
             Err(KErr::Abort)
         ));
-        assert_eq!(d.k.b.snapshot(), before);
-        d.k.restore_limit(saved);
-        let value = d.arithmetic(Operation::Pow, base, exp).unwrap();
-        assert!(matches!(d.node(value), Node::Wide(_)));
-        d.k.limit_total(d.k.steps + ARGS_BUDGET);
-        assert!(matches!(
-            d.arithmetic(Operation::Mul, value, value),
-            Err(KErr::Abort)
-        ));
+        assert_eq!(d.k.b.snapshot().work_charged, before.work_charged);
+        assert!(d.k.b.conflict().is_none());
+        d.k.b.merge(other).unwrap();
+        d.k.b.close().unwrap();
         d.k.restore_limit(saved);
     });
 }

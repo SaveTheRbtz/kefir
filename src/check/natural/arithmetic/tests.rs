@@ -18,6 +18,7 @@ fn exact_word_powers_match_arbitrary_precision() {
                 &BinaryNat::small(exponent.into()),
                 &mut budget,
                 &mut retained,
+                false,
             )
             .unwrap();
             assert_eq!(binary.operand().as_ref(), &expected);
@@ -64,6 +65,7 @@ fn power_capacity_refusal_keeps_no_binary_storage() {
         &BinaryNat::small(u32::MAX.into()),
         &mut budget,
         &mut retained,
+        false,
     );
     assert!(matches!(
         refused,
@@ -99,6 +101,7 @@ fn wide_word_power_uses_exact_squares_and_survives_tight_work() {
         &BinaryNat::small(256),
         &mut budget,
         &mut retained,
+        false,
     )
     .unwrap();
     assert_eq!(&*value.operand(), &expected);
@@ -151,7 +154,8 @@ fn large_binary_powers_charge_the_scan_and_release_scratch() {
         let mut budget = Budget::new();
         let mut retained = 0;
         let result =
-            binary_arithmetic(Operation::Pow, &base, &e, &mut budget, &mut retained).unwrap();
+            binary_arithmetic(Operation::Pow, &base, &e, &mut budget, &mut retained, false)
+                .unwrap();
         let expected = BigUint::from(odd.pow(exponent)) << (zeros * exponent);
         assert_eq!(*result.operand(), expected);
         assert_eq!(budget.snapshot().live_capacity_bytes, retained);
@@ -184,6 +188,7 @@ fn wide_multiplication_recognizes_only_exact_binary_powers() {
             &BinaryNat(Magnitude::Big(y.clone())),
             &mut budget,
             &mut retained,
+            false,
         )
         .unwrap();
         assert_eq!(result.operand().as_ref(), &expected);
@@ -214,6 +219,7 @@ fn gcd_charges_the_remainders_it_computes() {
             &BinaryNat(Magnitude::Big(y.clone())),
             b,
             retained,
+            false,
         )
     };
     let result = gcd(x.clone(), &mut b, &mut retained).unwrap();
@@ -270,7 +276,7 @@ fn metered_products_and_powers_match_the_backend_and_stop_midway() {
         } else {
             &*x.operand() * &*rhs.operand()
         };
-        let result = binary_arithmetic(op, &x, &rhs, &mut b, &mut retained).unwrap();
+        let result = binary_arithmetic(op, &x, &rhs, &mut b, &mut retained, false).unwrap();
         assert_eq!(*result.operand(), expected);
         drop(result);
         b.release(retained).unwrap();
@@ -279,7 +285,7 @@ fn metered_products_and_powers_match_the_backend_and_stop_midway() {
         b.charge_work(b.remaining_work() - before_last).unwrap();
         retained = 0;
         assert!(matches!(
-            binary_arithmetic(op, &x, &rhs, &mut b, &mut retained),
+            binary_arithmetic(op, &x, &rhs, &mut b, &mut retained, false),
             Err(Error::Resource(ResourceError::Work))
         ));
         assert!(b.remaining_work() < before_last);

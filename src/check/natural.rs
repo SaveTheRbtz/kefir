@@ -11,6 +11,7 @@ pub(crate) use arithmetic::{BinaryNat, Operation, binary_arithmetic, parse_binar
 pub(crate) enum Error {
     Resource(ResourceError),
     Unsupported,
+    Deferred,
 }
 impl From<ResourceError> for Error {
     fn from(value: ResourceError) -> Self {
@@ -19,4 +20,4 @@ impl From<ResourceError> for Error {
 }
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(core::mem::size_of::<BigUint>() == 24);
-pub(super) const SCALAR_FORMAT_BITS: u64 = 2016;
+const SCALAR_FORMAT_BITS: u64 = 2016;
