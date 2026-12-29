@@ -23,6 +23,7 @@ Ryzen 9 5900X · Windows · 96 GiB limit · PGO + fat LTO · `f8b7bd1`
 | Navier–Stokes | 1/1 | **20.5 ± 7.8** | 727.5 ± 24.8 | 13.82 |
 | [Equational Theories](https://github.com/teorth/equational_theories/tree/c680a76783d26778c910823416cc40a48df7518d) | 1/1 | **18.1** | 518.1 | 11.97 |
 | [LeanBio](https://github.com/fractastical/leanbio/tree/23c38ad2d4b9c46a6f1b0158faae973751545635) | 1/1 | **18.0** | 664.5 | 13.85 |
+| [ThinMatMul](https://github.com/izulin/thinmatmul/tree/f0ff8b1c08585df3914ebe0dfd036a4f5131fe49) | 3/3 | **17.5** | 663.9 | 6.08 |
 | [Short GRH, readable](https://github.com/lsernau/grh-lean) | 1/1 | **15.9 ± 3.8** | 648.0 ± 10.2 | 9.17 |
 | [PFR](https://github.com/teorth/pfr/tree/7849ee69585c43b67f166e11a00e6cb1a3c0bde5) | 2/2 | **12.5** | 432.1 | 4.31 |
 | [Physlib](https://github.com/leanprover-community/physlib/tree/4e76aaeaa484b64526fcd10b6ac9b8f347642c59) | 1/1 | **11.9** | 588.5 | 15.51 |

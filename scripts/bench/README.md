@@ -315,8 +315,9 @@ twice with code 3. The second run reported `internal.allocation` at
 
 [Project pins](windows/projects.csv) identify the full library exports.
 Lean4Lean has three import groups with conflicting declarations. Foundation
-has a library and two executables that each define `main`. PFR includes
-the solution and a separate challenge statement. Physlib includes
+has a library and two executables that each define `main`. ThinMatMul covers
+`lean`, `lean-real` and `section-three`. PFR includes the solution and a
+separate challenge statement. Physlib includes
 `Physlib`, `PhyslibAlpha` and `QuantumInfo`. For Equational Theories we
 removed the UTF-8 byte order mark from `Generated/Z3GenNonImp.lean`
 in the build copy so Lean could parse it. Times for these groups
