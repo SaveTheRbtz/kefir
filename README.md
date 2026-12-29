@@ -37,9 +37,9 @@ Times and instructions are totals per pass. ± gives the 95% confidence interval
 [Revisions, coverage and counters](scripts/bench/README.md#zen-3-comparison)
 <!-- zen3:end -->
 
-Full GRH ended with `internal.allocation`. The table excludes failed timings
-and partial exports. [OpenAI/math and TauCeti](scripts/bench/README.md#coverage)
-are still running.
+Full GRH hit an allocation error on this build and timed out on a follow-up.
+[OpenAI/math and TauCeti](scripts/bench/README.md#coverage) are still in progress.
+The table excludes partial exports.
 
 Acceptance is relative to the axioms the report lists. It does not establish that
 a theorem states the intended claim or that its assumptions are justified.

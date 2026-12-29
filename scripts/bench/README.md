@@ -311,7 +311,8 @@ Arena, formal-math, Navier–Stokes and both short GRH variants have four
 passes each. Other rows have one. Fermat timed out after reading the file
 in 41 seconds. It averaged 1.07 active CPUs over the hour. Full GRH exited
 twice with code 3. The second run reported `internal.allocation` at
-`GlobalTheory.Mem.R3.SelC.pack_heq` (declaration 855,111).
+`GlobalTheory.Mem.R3.SelC.pack_heq` (declaration 855,111). A separate run
+of `1adb93d` read all 61.6 GB in 82 seconds and timed out after one hour.
 
 [Project pins](windows/projects.csv) identify the full library exports.
 Lean4Lean has three import groups with conflicting declarations. Foundation
@@ -329,10 +330,16 @@ The [OpenAI/math catalog](windows/jobs.csv) at
 [`0364b3e`](https://github.com/openai/math/tree/0364b3e06d1c3b91010358658966a9ae79491f15/lean)
 maps 474 configurations to 466 solution modules. Including
 [941 additional roots](windows/library-roots.txt), 144 groups of imports
-cover all 256,342 proof modules. The [published solutions](windows/published.json)
-cover a subset and are checked separately.
+cover all 256,342 proof modules. Check the [published subset](windows/published.json)
+separately. To reproduce the groups, export the Beal and Fermat solutions
+individually. Sort the remaining modules with no importers by name. Export
+each `ComparatorChallenges` root separately. Pack consecutive OAI roots
+until adding the next would exceed 2,000 distinct local modules including
+imports. A larger root keeps its whole dependency closure.
+
 [TauCeti](https://github.com/TauCetiProject/TauCeti/tree/5913d8b60a940c8c57897a33cf1351bfc45298aa)
-requires 20,779 import roots to cover its 100,237 library modules.
+has 20,779 roots under `TauCeti` with no local importers. Export them
+together in name order to cover all 100,237 library modules.
 
 ### Earlier resource declines
 
