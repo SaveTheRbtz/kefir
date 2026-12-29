@@ -5,7 +5,7 @@ use super::*;
 use crate::cache_stats::scheduler;
 use crate::resource::{Reclaim, Reclaimed};
 use rayon_core::Scope;
-use std::sync::{Arc, Mutex, atomic::AtomicUsize};
+use std::sync::{Arc, Mutex};
 
 struct View {
     jobs: Pending,
@@ -59,10 +59,7 @@ impl View {
     }
 }
 
-// Only the cursor is shared on the judgment path. The lock protects the
-// current input view and exclusive checkout of a graph between deliveries.
 struct Queue {
-    next: AtomicUsize,
     state: Mutex<State>,
 }
 
@@ -71,12 +68,24 @@ struct State {
     // Installation can still fail after a job has been appended.
     latest: Option<(Arc<View>, usize)>,
     workers: Vec<Option<Box<Worker>>>,
+    next: usize,
     scheduled: usize,
     failed: bool,
     #[cfg(feature = "cache-stats")]
     consumed: bool,
     #[cfg(test)]
     pause: Option<std::sync::mpsc::Receiver<()>>,
+}
+
+impl State {
+    fn claim(&mut self, end: usize) -> Option<usize> {
+        let index = self.next;
+        if index >= end {
+            return None;
+        }
+        self.next += 1;
+        Some(index)
+    }
 }
 
 impl Reclaim for Queue {
@@ -144,39 +153,16 @@ impl Queue {
         self.execute()
     }
 
-    // The mutex published the view. This cursor only assigns indices.
-    // Take a shrinking share of the backlog to reuse nearby computations.
-    // With at most one proof per worker left, every claim is a single proof.
-    fn claims(&self, end: usize, threads: usize) -> impl Iterator<Item = usize> {
-        let until = move |i: usize| i + (end - i).div_ceil(threads);
-        std::iter::from_fn(move || {
-            let i = self
-                .next
-                .try_update(Ordering::Relaxed, Ordering::Relaxed, |i| {
-                    (i < end).then(|| until(i))
-                })
-                .ok()?;
-            #[cfg(test)]
-            if i == 0 {
-                let pause = self.state.lock().unwrap().pause.take();
-                if let Some(rx) = pause {
-                    rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
-                }
-            }
-            Some(i..until(i))
-        })
-        .flatten()
-    }
-
+    // A worker helping a nested join must be able to return to its
+    // suspended proof between judgments, even with a long backlog.
     fn execute(&self) -> Option<bool> {
         let mut state = self.state.lock().ok()?;
-        let (view, end) = state.latest.as_ref()?;
-        let end = *end;
-        if self.next.load(Ordering::Relaxed) >= end {
+        let end = state.latest.as_ref()?.1;
+        let Some(index) = state.claim(end) else {
             state.scheduled -= 1;
             return Some(false);
-        }
-        let view = Arc::clone(view);
+        };
+        let view = Arc::clone(&state.latest.as_ref()?.0);
         #[cfg(feature = "cache-stats")]
         {
             let first = !std::mem::replace(&mut state.consumed, true);
@@ -194,18 +180,23 @@ impl Queue {
             queue: self,
             worker: slots[id].take(),
         };
+        #[cfg(test)]
+        let pause = state.pause.take();
         drop(state);
+        #[cfg(test)]
+        if let Some(rx) = pause {
+            rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+        }
         let w = active.worker.as_deref_mut()?;
-        let jobs = self.claims(end, w.threads);
-        view.jobs.execute(&view.env, &view.source, w, jobs)?;
+        view.jobs.execute(&view.env, &view.source, w, index)?;
+        drop(view);
+        let mut state = self.state.lock().ok()?;
         // Earlier jobs have all been claimed. They still have to finish
         // before we can select the first failure in source order.
         if w.failure.is_some() {
-            self.next.store(usize::MAX, Ordering::Relaxed);
+            state.next = usize::MAX;
         }
-        drop(view);
-        let mut state = self.state.lock().ok()?;
-        let again = self.next.load(Ordering::Relaxed) < state.latest.as_ref()?.1;
+        let again = state.next < state.latest.as_ref()?.1;
         if !again {
             state.scheduled -= 1;
         }
@@ -261,7 +252,6 @@ impl Pipeline {
                 .resize_with(threads, || Some(Box::new(Worker::new(threads, b.child()))));
             self.queue = Some(
                 b.watch(Queue {
-                    next: AtomicUsize::new(0),
                     state: Mutex::new(state),
                 })
                 .ok()?,
@@ -316,9 +306,7 @@ impl Pipeline {
             state.consumed = false;
         }
         let retired = state.latest.replace((Arc::clone(view), self.published));
-        let ready = self
-            .published
-            .saturating_sub(queue.next.load(Ordering::Relaxed));
+        let ready = self.published.saturating_sub(state.next);
         let wake = ready.min(state.workers.len() - state.scheduled);
         state.scheduled += wake;
         drop(state);
@@ -329,7 +317,7 @@ impl Pipeline {
             if let Some(scope) = scope {
                 queue.schedule(scope);
             } else {
-                queue.run()?;
+                while queue.run()? {}
             }
         }
         Some(())
@@ -428,15 +416,10 @@ fn a_slow_reader_only_pins_its_own_version() {
 
 #[test]
 fn a_failure_stops_new_claims_without_cancelling_earlier_work() {
-    let queue = Queue {
-        next: AtomicUsize::new(0),
-        state: Mutex::default(),
-    };
-    let mut early = queue.claims(8, 2);
-    assert_eq!(early.next(), Some(0));
-    // A later publication extends visibility while the first proof is busy.
-    assert_eq!(queue.claims(10, 2).next(), Some(4));
-    queue.next.store(usize::MAX, Ordering::Relaxed);
-    assert!(early.eq(1..4));
-    assert_eq!(queue.claims(12, 2).next(), None);
+    let mut state = State::default();
+    let first = state.claim(8);
+    assert_eq!(state.claim(10), Some(1));
+    state.next = usize::MAX;
+    assert_eq!(state.claim(12), None);
+    assert_eq!(first, Some(0));
 }

@@ -573,7 +573,7 @@ impl Pending {
         jobs: &[u32],
     ) -> Option<()> {
         if let [index] = jobs {
-            return self.execute(source, decoder, w, std::iter::once(*index as usize));
+            return self.execute(source, decoder, w, *index as usize);
         }
         let (left, right) = jobs.split_at(jobs.len() / 2);
         let mut other = Worker::new(w.threads, w.b.child());
@@ -596,84 +596,74 @@ impl Pending {
         source: &Environment,
         decoder: &Decoder,
         worker: &mut Worker,
-        jobs: impl Iterator<Item = usize>,
+        index: usize,
     ) -> Option<()> {
         let syntax = decoder.syntax();
         let anchor = 0u8;
         let mut env = Environment::default();
         let mut levels = Levels::worker();
-        let mut last_authority = None;
         let stack = kernel::StackRange::at(&anchor);
-        for index in jobs {
-            let job = &self.jobs[index];
-            let large = job.fresh_rows >= 4096 || job.result.0.load(Ordering::Relaxed) != 0;
-            let request = job.request(source)?;
-            // A refused shared reservation ends admission on every worker.
-            // Report the gap without running the rest of a queued suffix.
-            if worker.b.conflict().is_some() {
-                worker.failure = Some(job.problem(
-                    index,
-                    declaration_kind(&request)?,
-                    Some(crate::resource::failure::CONCURRENT),
-                ));
-                break;
-            }
-            let authority = self.authorities.get(job.authority as usize)?;
-            let names = syntax.0.borrow_prefix(job.name_end as usize).ok()?;
-            levels
-                .advance_original(job.level_end as usize, syntax.1, job.universes)
-                .ok()?;
-            env.borrow_prefix(
-                source,
-                job,
-                (last_authority != Some(job.authority)).then_some(authority),
-            )
-            .ok()?;
-            last_authority = Some(job.authority);
-            let scope = job.scope(&request);
-            let attempt = kernel::frozen_declaration(
-                &env,
-                ScopedRequest(&request),
-                &scope,
-                &names,
-                syntax.2,
-                &mut levels,
-                &mut worker.b,
-                &mut worker.retention,
-                stack,
-                job.reuse_formation,
-                (worker.threads > 1).then_some((syntax.1, large)),
-            );
-            if attempt != Ok(kernel::Attempt::Checked) {
-                worker.retire_graph()?;
-            }
-            let result = match attempt {
-                Ok(kernel::Attempt::Checked) => {
-                    worker.retention.publish();
-                    Ok(None)
-                }
-                Ok(kernel::Attempt::Rejected(reason)) => Ok(Some(reason)),
-                Ok(reason @ (kernel::Attempt::NeedsQuotient | kernel::Attempt::Miss)) => {
-                    job.check_private(&request, &env, decoder, &mut worker.b, reason)
-                }
-                Err(HeadError::Unsupported) => Err(super::validation::unsupported()),
-                Err(HeadError::Use(UseError::Resource(e))) => Err(e.failure_report()),
-                Err(_) => return None,
-            };
-            #[cfg(feature = "cache-stats")]
-            crate::cache_stats::scheduler::judgment();
-            let error = match result {
-                Ok(None) => {
-                    job.result.verify()?;
-                    continue;
-                }
-                Ok(Some(reason)) => super::validation::Admission::negative(reason, decoder).err(),
-                Err(error) if job.result.defer(error, &mut worker.b)? => continue,
-                Err(error) => Some(error),
-            };
-            worker.failure = Some(job.problem(index, declaration_kind(&request)?, error));
-            break;
+        let job = &self.jobs[index];
+        let large = job.fresh_rows >= 4096 || job.result.0.load(Ordering::Relaxed) != 0;
+        let request = job.request(source)?;
+        // A refused shared reservation ends admission on every worker.
+        // Report the gap without running the rest of a queued suffix.
+        if worker.b.conflict().is_some() {
+            worker.failure = Some(job.problem(
+                index,
+                declaration_kind(&request)?,
+                Some(crate::resource::failure::CONCURRENT),
+            ));
+            return Some(());
         }
+        let authority = self.authorities.get(job.authority as usize)?;
+        let names = syntax.0.borrow_prefix(job.name_end as usize).ok()?;
+        levels
+            .advance_original(job.level_end as usize, syntax.1, job.universes)
+            .ok()?;
+        env.borrow_prefix(source, job, authority).ok()?;
+        let scope = job.scope(&request);
+        let attempt = kernel::frozen_declaration(
+            &env,
+            ScopedRequest(&request),
+            &scope,
+            &names,
+            syntax.2,
+            &mut levels,
+            &mut worker.b,
+            &mut worker.retention,
+            stack,
+            job.reuse_formation,
+            (worker.threads > 1).then_some((syntax.1, large)),
+        );
+        if attempt != Ok(kernel::Attempt::Checked) {
+            worker.retire_graph()?;
+        }
+        let result = match attempt {
+            Ok(kernel::Attempt::Checked) => {
+                worker.retention.publish();
+                Ok(None)
+            }
+            Ok(kernel::Attempt::Rejected(reason)) => Ok(Some(reason)),
+            Ok(reason @ (kernel::Attempt::NeedsQuotient | kernel::Attempt::Miss)) => {
+                job.check_private(&request, &env, decoder, &mut worker.b, reason)
+            }
+            Err(HeadError::Unsupported) => Err(super::validation::unsupported()),
+            Err(HeadError::Use(UseError::Resource(e))) => Err(e.failure_report()),
+            Err(_) => return None,
+        };
+        #[cfg(feature = "cache-stats")]
+        crate::cache_stats::scheduler::judgment();
+        let error = match result {
+            Ok(None) => {
+                job.result.verify()?;
+                return Some(());
+            }
+            Ok(Some(reason)) => super::validation::Admission::negative(reason, decoder).err(),
+            Err(error) if job.result.defer(error, &mut worker.b)? => return Some(()),
+            Err(error) => Some(error),
+        };
+        worker.failure = Some(job.problem(index, declaration_kind(&request)?, error));
         Some(())
     }
 }
@@ -684,25 +674,15 @@ impl<'source> Environment<'source> {
         &mut self,
         source: &'source Self,
         job: &Job,
-        changed: Option<&Authorities>,
+        a: &Authorities,
     ) -> Result<(), ResourceError> {
         self.entries = source.entries.prefix(job.before as usize)?;
         self.by_name = source.by_name.prefix(job.index_end as usize)?;
         self.names = source.names.prefix(job.labels as usize)?;
         self.hints = source.hints.prefix(job.hints as usize)?;
-        // Reuse the worker's scalar certificates while the captured
-        // authority version (including both metadata ends) is unchanged.
-        if let Some(a) = changed {
-            let [recursors, rules] = a.metadata;
-            self.recursors = source.recursors.prefix(recursors)?;
-            self.rules = source.rules.prefix(rules)?;
-            self.install_authorities(job, a);
-        } else {
-            self.committed = job.before;
-        }
-        Ok(())
-    }
-    fn install_authorities(&mut self, job: &Job, a: &Authorities) {
+        let [recursors, rules] = a.metadata;
+        self.recursors = source.recursors.prefix(recursors)?;
+        self.rules = source.rules.prefix(rules)?;
         self.natural = a.natural;
         self.native_natural = a.native;
         self.string = a.string;
@@ -712,6 +692,7 @@ impl<'source> Environment<'source> {
         self.annotation_identity = a.annotation;
         self.epoch = a.epoch;
         self.committed = job.before;
+        Ok(())
     }
 }
 

@@ -536,10 +536,9 @@ no library speedup. Full Fermat timings above predate these changes.
 
 ### Sharing a proof queue
 
-Workers claim adjacent proofs in source order. Each claim takes the remaining
-count divided by the worker count, rounded up. This shrinks to one proof as
-the queue empties. Each thread prefers its previous graph and can take
-another free graph during a nested join. Graphs stay within one input.
+Each task claims one proof in source order and returns its graph to the
+input's queue before offering more work to Rayon. Each thread prefers its
+previous graph and can take another free graph during a nested join.
 
 [Three trials per variant](evidence/proof-queue.csv) compared lanes at
 `9446528`, single claims and guided claims as in `c9e779d`. For each input,
