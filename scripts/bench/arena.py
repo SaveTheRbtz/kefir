@@ -452,7 +452,10 @@ def measure(args, cases, refs, events, binary_hash, arena):
     for row in results:
         counts.update(row["counts"])
     profiles = {row["resource_profile"] for row in results}
-    if profiles != {INTEL_PROFILE}:
+    # The pre-arithmetic control also used 48 GiB. Never mix revisions
+    # within a run, even when comparing two different accounting models.
+    if profiles != {INTEL_PROFILE} and not (
+            profiles == {STANDARD_PROFILES[28]} and args.allow_accounting_changes):
         raise ValueError(f"expected the Intel {INTEL_MEMORY} resource profile on every export")
     summary = dict(run_id=uuid4().hex, arena=arena["meta"]["git_revision"], checker_sha256=binary_hash,
                    resource_profile=profiles.pop(),

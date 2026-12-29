@@ -22,6 +22,24 @@ def run(seconds, count=100, sha="build"):
 
 
 class VariationTests(unittest.TestCase):
+    def test_old_intel_control_requires_an_explicit_accounting_comparison(self):
+        def measure(*profiles, allow=True):
+            args = SimpleNamespace(jobs=1, proof_threads=None, allocator_env=[], system_events="",
+                                   allow_accounting_changes=allow)
+            rows = [dict(outcome="accept", counts={}, accounting_changes={}, resource_profile=p)
+                    for p in profiles]
+            with patch.object(arena, "run_files", return_value=(rows, 1)):
+                return arena.measure(args, [], {}, [], "build", {"meta": {"git_revision": "r"}})
+
+        old = arena.STANDARD_PROFILES[28]
+        self.assertEqual(measure(old)["resource_profile"], old)
+        with self.assertRaises(ValueError):
+            measure(old, allow=False)
+        with self.assertRaises(ValueError):
+            measure(old, arena.INTEL_PROFILE)
+        with self.assertRaises(ValueError):
+            measure(arena.ZEN3_PROFILE)
+
     def test_fresh_measurement_sums_work_across_overlapping_checks(self):
         args = SimpleNamespace(jobs=2, proof_threads=None,
                                allocator_env=[], system_events="")
