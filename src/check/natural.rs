@@ -19,4 +19,4 @@ impl From<ResourceError> for Error {
 }
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(core::mem::size_of::<BigUint>() == 24);
-const SCALAR_FORMAT_BITS: u64 = 2016;
+pub(super) const SCALAR_FORMAT_BITS: u64 = 2016;
