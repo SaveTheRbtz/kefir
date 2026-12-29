@@ -169,7 +169,7 @@ def estimate(values):
     result = f"{mean:,.1f}"
     if ci:
         radius = ci[1] - mean
-        result += f" ± {radius:.1f}" if radius >= .05 else " ± <0.05"
+        result += f" ± {radius:,.1f}" if radius >= .05 else " ± <0.05"
     return result
 
 

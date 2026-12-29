@@ -308,8 +308,9 @@ mark. Peak RAM across a repository is the maximum over all completed checks.
 ### Coverage
 
 Arena, formal-math, Navier–Stokes and both short GRH variants each have
-four passes. Navier–Stokes ranged from 16.6 to 46.1 seconds. All four
-observations contribute to its interval. The other projects have one pass.
+four passes. Compact GRH took 24.4, 26.7, 270.9 and 30.6 seconds. The third
+pass retired 3.24 trillion instructions and peaked at 63.86 GiB. All four
+passes contribute to its interval. The other projects have one pass.
 
 [Project pins](windows/projects.csv) identify the full library exports.
 Lean4Lean has three import groups with conflicting declarations. Foundation
@@ -319,9 +320,13 @@ include the dependencies of each export. The checker allows declared axioms,
 including `sorryAx` where present. The Alpoge pass covered all 56
 [published solution exports](windows/mit-solutions.csv), including SharpMordell.
 
-The [OpenAI catalog](windows/jobs.csv) tracks 474 configurations at
-[`0364b3e`](https://github.com/openai/math/tree/0364b3e06d1c3b91010358658966a9ae79491f15/lean).
-Prepared [solutions](windows/published.json) cover a subset.
+The [OpenAI/math catalog](windows/jobs.csv) at
+[`0364b3e`](https://github.com/openai/math/tree/0364b3e06d1c3b91010358658966a9ae79491f15/lean)
+maps 474 configurations to 466 solution modules. The export plan includes
+[941 additional roots](windows/library-roots.txt) and covers 256,342 proof
+modules. The [published solutions](windows/published.json) cover a subset.
+[TauCeti](https://github.com/TauCetiProject/TauCeti/tree/5913d8b60a940c8c57897a33cf1351bfc45298aa)
+requires 20,779 import roots to cover its 100,237 library modules.
 
 ### Earlier resource declines
 
