@@ -1056,7 +1056,7 @@ fn check_premises(file: &mut File, data: &[u8], expected: &str, mode: Split) {
             let split = mode != Split::Inline && threads > 1 && cpus > 1;
             let hits = forks["hits"].as_u64().unwrap();
             let misses = forks["misses"].as_u64().unwrap();
-            if split && cpus.min(threads) >= 4 {
+            if split {
                 if mode == Split::Shared {
                     assert_eq!(report["caches"]["independent_shared_premise"]["hits"], 1);
                 }

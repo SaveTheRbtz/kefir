@@ -632,12 +632,8 @@ impl Pending {
             .ok()?;
             last_authority = Some(job.authority);
             let scope = job.scope(&request);
-            let width = if job.result.0.load(Ordering::Relaxed) == 0 {
-                (1 + u64::from(job.fresh_rows) / kernel::CHARGE_BLOCK).min(worker.lanes as u64)
-                    as usize
-            } else {
-                worker.lanes
-            };
+            let large = u64::from(job.fresh_rows) >= kernel::CHARGE_BLOCK
+                || job.result.0.load(Ordering::Relaxed) != 0;
             let attempt = kernel::frozen_declaration(
                 &env,
                 ScopedRequest(&request),
@@ -649,7 +645,7 @@ impl Pending {
                 &mut worker.retention,
                 &mut worker.lane,
                 job.reuse_formation,
-                (worker.lanes > 1).then_some((syntax.1, width, worker.lanes)),
+                (worker.lanes > 1).then_some((syntax.1, large)),
             );
             if attempt != Ok(kernel::Attempt::Checked) {
                 worker.retire_graph()?;

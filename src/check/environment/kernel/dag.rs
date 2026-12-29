@@ -413,7 +413,7 @@ crate::resource::charged::charged! {
 }
 
 struct Dag<'k, 'e, 'w, 'r> {
-    // Checked statement, original lexical environment and its graph value.
+    // Checked statement or motive, its lexical environment and graph value.
     target: Option<(Expression<'w>, u32, Id)>,
     fork: Option<Fork<'k>>,
     k: &'k mut Kernel<'e, 'w, 'r>,
@@ -798,7 +798,11 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
     ) -> R<bool> {
         let by = row.loose_range() - base.loose_range();
         self.k.steps_by(u64::from(by))?;
-        if self.ancestor(env, by - 1)? != outer {
+        let prefix = self.ancestor(env, by - 1)?;
+        let skip = u32::from(prefix != outer);
+        // A motive may have been checked with a different scrutinee.
+        // In that case its body must never read the mismatched slot.
+        if skip != 0 && (prefix == 0 || outer == 0 || self.outer(prefix) != self.outer(outer)) {
             return Ok(false);
         }
         let mut bytes = 0;
@@ -826,7 +830,7 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
                 let b = b.kind(exprs, self.k.levels, self.k.b)?;
                 match (a, b) {
                     (Bound(i), Bound(j)) if i < bound && i == j => (),
-                    (Bound(i), Bound(j)) if i >= bound && i.checked_add(by) == Some(j) => (),
+                    (Bound(i), Bound(j)) if i >= bound + skip && i.checked_add(by) == Some(j) => (),
                     (App(f, x), App(g, y)) => todo.extend([(x, y, bound), (f, g, bound)]),
                     (Lambda(_, d, t, _), Lambda(_, e, u, _)) | (Pi(_, d, t, _), Pi(_, e, u, _)) => {
                         todo.extend([(t, u, bound + 1), (d, e, bound)])

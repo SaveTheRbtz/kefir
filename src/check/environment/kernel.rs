@@ -757,7 +757,7 @@ pub(super) fn frozen_declaration(
     retention: &mut Retention,
     lane: &mut Lane,
     formation_proven: bool,
-    source: Option<(&Levels, usize, usize)>,
+    source: Option<(&Levels, bool)>,
 ) -> Result<Attempt, super::normalization::HeadError> {
     let request = scoped.request();
     if !eligible(request, scope) || !matches!(request.kind, Kind::Theorem | Kind::Definition) {
@@ -777,23 +777,21 @@ pub(super) fn frozen_declaration(
         scoped,
         Some(Frozen {
             formation_proven,
-            fork: source.map(|(source, width, lanes)| Fork {
+            fork: source.map(|(source, large)| Fork {
                 source,
                 scope,
-                width,
-                lanes,
+                large,
             }),
         }),
     )
 }
 
-// Width is the share of the team still available to this subtree.
+// A source-size hint at entry. Every nested premise can offer more work.
 #[derive(Clone, Copy)]
 struct Fork<'a> {
     source: &'a Levels<'a>,
     scope: &'a Scope<'a>,
-    width: usize,
-    lanes: usize,
+    large: bool,
 }
 
 #[derive(Clone, Copy)]

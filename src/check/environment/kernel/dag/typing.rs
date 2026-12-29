@@ -14,7 +14,6 @@ struct Goal {
     prefix: ExprId,
     second: bool,
 }
-crate::resource::charged::charged! { Goal => 12 }
 
 // A link for each live join, borrowing only the path of checked binders.
 // Descending an application does not change its lexical environment.
@@ -65,7 +64,12 @@ impl Dag<'_, '_, '_, '_> {
     fn reopen(&mut self, path: &Spine<'_>) -> R<u32> {
         let mut root = path.start;
         let mut env = match path.parent {
-            Some(p) => self.reopen(p)?,
+            Some(p) => {
+                self.k.enter()?;
+                let result = self.reopen(p);
+                self.k.leave();
+                result?
+            }
             None => 0,
         };
         let exprs = self.k.exprs;
@@ -273,57 +277,44 @@ impl Dag<'_, '_, '_, '_> {
         }
     }
 
-    // Expand parents before children. An identical leaf can serve more
-    // than one parent, but only in this exact checked binder context,
-    // at the same expected type. No arrival order can change the plan.
-    fn plan(&mut self, jobs: &mut Vec<Goal>, pair: [Goal; 2], locals: u32, width: usize) -> R<()> {
-        // Discover a diamond even if its two parents fill this subtree's
-        // execution slots. The source overlap is only a hint. Both domains
-        // must still agree before the two premises can share a check.
+    // Normally offer just the two current premises. Look through a
+    // diamond before forking so both parents can use one checked leaf.
+    fn premises<'a>(
+        &mut self,
+        pair: &'a [Goal; 2],
+        locals: u32,
+        jobs: &'a mut [Goal; 4],
+    ) -> R<&'a [Goal]> {
         let overlap = matches!(
             (self.operands(pair[0].term)?, self.operands(pair[1].term)?),
             (Some((_, a)), Some((_, b))) if a.iter().any(|x| b.contains(x))
         );
-        let width = if overlap { width.max(4) } else { width };
-        self.k.b.grow_vec(jobs, width)?;
-        jobs.extend(pair);
-        let mut ready = 0;
-        for _ in 2..width {
-            if ready == jobs.len() {
-                break;
-            }
-            self.k.steps_by(jobs.len() as u64)?;
-            let i = (ready..jobs.len())
-                .max_by_key(|&i| (overlap && pair.contains(&jobs[i]), jobs[i].term.slot()))
-                .unwrap();
-            let item = jobs[i];
-            let ty = self.domain(item, locals, &[])?;
-            if let Some(children) = self.children(item.term, locals, ty)? {
-                jobs.swap_remove(i);
-                for child in children {
-                    self.k.steps_by(jobs.len() as u64)?;
-                    let mut shared = false;
-                    for &other in jobs.iter() {
-                        if other.term == child.term
-                            && (other == child
-                                || self.domain(other, locals, &[])?
-                                    == self.domain(child, locals, &[])?)
-                        {
-                            shared = true;
-                            break;
-                        }
-                    }
-                    cache_event!(DagGoalReuse, lookup(shared));
-                    if !shared {
-                        jobs.push(child);
+        if !overlap {
+            return Ok(pair);
+        }
+        let mut count = 0;
+        for &parent in pair {
+            let ty = self.domain(parent, locals, &[])?;
+            let Some(children) = self.children(parent.term, locals, ty)? else {
+                return Ok(pair);
+            };
+            'child: for child in children {
+                for &other in &jobs[..count] {
+                    if other.term == child.term
+                        && (other == child
+                            || self.domain(other, locals, &[])?
+                                == self.domain(child, locals, &[])?)
+                    {
+                        cache_event!(DagGoalReuse, lookup(true));
+                        continue 'child;
                     }
                 }
-            } else {
-                jobs.swap(i, ready);
-                ready += 1;
+                cache_event!(DagGoalReuse, lookup(false));
+                jobs[count] = child;
+                count += 1;
             }
         }
-        Ok(())
+        Ok(&jobs[..count])
     }
 
     // The calling worker takes the left subtree. Each right subtree can
@@ -336,20 +327,7 @@ impl Dag<'_, '_, '_, '_> {
         context: &Spine<'_>,
         fork: Fork<'_>,
     ) -> R<()> {
-        let Fork {
-            source,
-            scope,
-            width,
-            ..
-        } = fork;
-        if width == 1 {
-            for &goal in jobs {
-                let ty = self.domain(goal, locals, &context.shared)?;
-                let value = self.eval(goal.term, locals, NONE)?;
-                self.check(value, ty)?;
-            }
-            return Ok(());
-        }
+        let Fork { source, scope, .. } = fork;
         if let [goal] = jobs {
             let ty = self.domain(*goal, locals, &context.shared)?;
             let mark = self.next_local;
@@ -359,18 +337,6 @@ impl Dag<'_, '_, '_, '_> {
             return result;
         }
         let (left, right) = jobs.split_at(jobs.len().div_ceil(2));
-        let l = Fork {
-            width: if jobs.len() > width {
-                width.div_ceil(2)
-            } else {
-                left.len() + (width - jobs.len()).div_ceil(2)
-            },
-            ..fork
-        };
-        let r = Fork {
-            width: width - l.width,
-            ..fork
-        };
         let env = self.k.env;
         let names = self.k.names;
         let exprs = self.k.exprs;
@@ -394,7 +360,7 @@ impl Dag<'_, '_, '_, '_> {
                 let mut d = Dag::new(&mut k);
                 let attempt = d
                     .reopen(context)
-                    .and_then(|e| d.discharge(right, e, context, r));
+                    .and_then(|e| d.discharge(right, e, context, fork));
                 if d.finish(attempt, 0)? { Ok(()) } else { no() }
             });
             cache_event!(DagBranchSteps, score(true, k.steps));
@@ -408,7 +374,7 @@ impl Dag<'_, '_, '_, '_> {
         // Only a thief needs a private graph. If the sibling stayed on
         // this worker, the join returns our graph with all left-side facts.
         let (first, stolen) = crate::run::parallelism::join(
-            || self.discharge(left, locals, context, l),
+            || self.discharge(left, locals, context, fork),
             |stolen| stolen.then(check_right),
         );
         self.k.b.merge(child).ok_or(ResourceError::Invariant)?;
@@ -417,7 +383,7 @@ impl Dag<'_, '_, '_, '_> {
             first?;
             #[cfg(feature = "cache-stats")]
             let start = self.k.steps;
-            let result = self.discharge(right, locals, context, r);
+            let result = self.discharge(right, locals, context, fork);
             cache_event!(DagBranchSteps, score(false, self.k.steps - start));
             result
         });
@@ -438,6 +404,28 @@ impl Dag<'_, '_, '_, '_> {
         expected: Id,
         fork: Fork<'_>,
     ) -> R<()> {
+        // Source size is an early hint only. A compact proof can earn
+        // the full team by doing expensive work in this same graph.
+        let probe = match parent {
+            Some(_) => self.k.exprs.get(end, self.k.b)?.is_application(),
+            None => !fork.large && self.k.steps < ARGUMENT_WORK,
+        };
+        if probe {
+            let value = self.eval(end, env, NONE)?;
+            let saved = self.k.limit;
+            self.k
+                .limit_total(self.k.steps.saturating_add(ARGUMENT_WORK));
+            let result = self.check(value, expected);
+            self.k.restore_limit(saved);
+            if !matches!(result, Err(KErr::Abort)) {
+                return result;
+            }
+            // A finished inference can only be waiting on conversion.
+            if self.info(value).ty() != NONE {
+                return self.check(value, expected);
+            }
+        }
+        self.k.enter()?;
         let mut path = Spine {
             parent,
             start,
@@ -446,6 +434,7 @@ impl Dag<'_, '_, '_, '_> {
             shared: Vec::new(),
         };
         let result = self.check_spine(&mut path, env, expected, fork);
+        self.k.leave();
         release_vec(path.direct, self.k.b)?;
         release_vec(path.shared, self.k.b)?;
         result
@@ -459,7 +448,7 @@ impl Dag<'_, '_, '_, '_> {
         path: &mut Spine<'_>,
         mut env: u32,
         mut expected: Id,
-        mut fork: Fork<'_>,
+        fork: Fork<'_>,
     ) -> R<()> {
         let exprs = self.k.exprs;
         let mut root = path.end;
@@ -510,32 +499,22 @@ impl Dag<'_, '_, '_, '_> {
             let follow =
                 !needs_b && (dependent || exprs.get(a.term, self.k.b)?.bound_index().is_some());
             if !follow {
-                // Credit measured work before the first split. Nested joins
-                // stay within their inherited share of the same team.
-                if path.parent.is_none() {
-                    let earned = 1 + self.k.steps / ARGUMENT_WORK;
-                    fork.width = earned.clamp(fork.width.max(2) as u64, fork.lanes as u64) as usize;
-                }
                 path.end = root;
-                let mut jobs = Vec::new();
-                let result = (|| {
-                    self.plan(&mut jobs, pair, env, fork.width)?;
-                    let shared = &mut path.shared;
-                    // The leftmost goal always executes in this graph.
-                    for g in &jobs[1..] {
-                        self.k.steps_by(shared.len() as u64)?;
-                        if !shared.iter().any(|view| view.prefix == g.prefix)
-                            && let Some(view) = Frontier::capture(self, env, g.prefix)?
-                        {
-                            let end = shared.len() + 1;
-                            self.k.b.grow_vec(shared, end)?;
-                            shared.push(view);
-                        }
+                let mut slots = [a; 4];
+                let jobs = self.premises(&pair, env, &mut slots)?;
+                let shared = &mut path.shared;
+                // The leftmost goal always executes in this graph.
+                for g in &jobs[1..] {
+                    self.k.steps_by(shared.len() as u64)?;
+                    if !shared.iter().any(|view| view.prefix == g.prefix)
+                        && let Some(view) = Frontier::capture(self, env, g.prefix)?
+                    {
+                        let end = shared.len() + 1;
+                        self.k.b.grow_vec(shared, end)?;
+                        shared.push(view);
                     }
-                    self.discharge(&jobs, env, path, fork)
-                })();
-                release_vec(jobs, self.k.b)?;
-                result?;
+                }
+                self.discharge(jobs, env, path, fork)?;
             }
             let x = if follow || !tail.ignores_innermost_binder() {
                 self.eval(a.term, env, NONE)?
@@ -686,30 +665,6 @@ impl Dag<'_, '_, '_, '_> {
                     ExprKind::App(..) | ExprKind::Let(..) | ExprKind::Lambda(..)
                 )
             {
-                // Source size is an early hint only. A compact proof can earn
-                // the full team by doing expensive work in this same graph.
-                if fork.width == 1 && self.k.steps < ARGUMENT_WORK {
-                    let value = self.eval(v, env, NONE)?;
-                    let saved = self.k.limit;
-                    self.k
-                        .limit_total(self.k.steps.saturating_add(ARGUMENT_WORK));
-                    let result = self.check(value, expected);
-                    self.k.restore_limit(saved);
-                    if !matches!(result, Err(KErr::Abort)) {
-                        return result;
-                    }
-                    // Do not send an already verified argument to a fresh graph.
-                    if let Node::App(_, args, _) = self.node(value)
-                        && self
-                            .slice(args)
-                            .iter()
-                            .rev()
-                            .take(2)
-                            .any(|&x| self.info(x).inferred <= CHECKED_LAMBDA)
-                    {
-                        return self.check(value, expected);
-                    }
-                }
                 return self.check_application(None, start, v, env, expected, fork);
             }
             let value = self.eval(v, env, NONE)?;
@@ -1062,8 +1017,17 @@ impl Dag<'_, '_, '_, '_> {
             result
         } else {
             let expected = self.open_body(ty, pi, x)?;
+            // A stolen branch may have no statement of its own. Remember
+            // the outermost costly motive as we unwind. Once present, a
+            // checked statement must survive later, unrelated lambdas.
+            let remember = self.target.is_none() && term.li == NONE && self.k.planned;
+            let start = self.k.steps;
             let value = self.open_body(term, lambda, x)?;
-            self.check(value, expected)
+            self.check(value, expected)?;
+            if remember && self.k.steps - start >= ARGUMENT_WORK && lambda.has_loose_bvars() {
+                self.target = Some((lambda, self.push(term.env, x)?, value));
+            }
+            Ok(())
         }
     }
     fn inferred_sort(&mut self, level: LevelId) -> R<Id> {

@@ -129,6 +129,46 @@ fn a_weakened_statement_requires_the_same_outer_bindings_and_exact_cutoffs() {
 }
 
 #[test]
+fn a_repeated_motive_can_ignore_only_an_unused_scrutinee() {
+    let mut c = Example::new();
+    let [i, j, k] = [1, 2, 3].map(|n| c.push(Bound(n)));
+    let [base, copy, reads, shifted] = [(i, j), (j, k), (i, i), (j, j)]
+        .map(|(a, b)| c.push(Pi(NameId::ANONYMOUS, a, b, Explicit)));
+    c.run(|d| {
+        let p = d.mk(Node::Sort(LevelId::ZERO)).unwrap();
+        let x = d.fresh(p).unwrap();
+        let y = d.fresh(p).unwrap();
+        let z = d.fresh(p).unwrap();
+        let env = d.push(0, x).unwrap();
+        let original = d.push(env, y).unwrap();
+        let other = d.push(env, z).unwrap();
+        let different = d.push(0, y).unwrap();
+        let different = d.push(different, z).unwrap();
+        let [ty, next, reads, shifted] =
+            [base, copy, reads, shifted].map(|e| d.k.exprs.get(e, d.k.b).unwrap());
+        let value = d.eval(base, original, NONE).unwrap();
+        d.infer(value).unwrap();
+        d.target = Some((ty, original, value));
+        assert!(d.weakened(ty, original, next, other).unwrap());
+        assert!(!d.weakened(ty, original, next, different).unwrap());
+        // #1 inside the Pi reads the original scrutinee.
+        assert!(!d.weakened(reads, original, shifted, other).unwrap());
+        assert_eq!(
+            d.body(
+                Scope {
+                    body: copy,
+                    env: other,
+                    li: NONE
+                },
+                y
+            )
+            .unwrap(),
+            value
+        );
+    });
+}
+
+#[test]
 fn sharing_parameters_checks_captures_and_even_erased_arguments() {
     let mut c = Example::new();
     let n = NameId::ANONYMOUS;
