@@ -32,7 +32,7 @@ class Publish(unittest.TestCase):
 
     def test_inventory_retains_all_repositories(self):
         self.assertEqual({k: len(v) for k, v in zen3.inventory().items()},
-                         {"arena": 1, "math": 456, "formal": 10, "ns": 1, "grh": 1,
+                         {"arena": 1, "math": 474, "formal": 10, "ns": 1, "grh": 1,
                           "short-grh": 2, "fermat": 1, "alpoge": 56})
 
     def test_sum_same_accepted_inputs_once_per_complete_pass(self):

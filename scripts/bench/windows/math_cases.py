@@ -6,12 +6,12 @@ import json
 from pathlib import Path
 import re
 
-REVISION = "0a7d702ba75db81ba09de7600adeefcd637588c1"
+REVISION = "0364b3e06d1c3b91010358658966a9ae79491f15"
 EXPORTER = "076e8e57707e813375e8f9da8bf989799ace9680"
 LEAN = "5045d0056413266e57c625dcd7c365b10e377c52"
 MATHLIB = "d13f23b723b8a846827a245b89c10fc7d3f11612"
-JOBS = "940c3d0ba0e1fc03cf9cafbbea82acf00c371f5586022f010e37f2e5df0c8775"
-ROOTS = "0d827dc3de25e860dc27f33cdf425f242a1fae570114e956faadee5bb607b917"
+JOBS = "f8af168c157bebc2a9cac4bb0392fe23ace8cdbc0105fd048b26fc8509636cd1"
+ROOTS = "396d37aeeb025849eec0f9b95469c0318ce201efb0816b49ef1d00c4b03a5fe8"
 
 
 def library_jobs(path=Path(__file__).with_name("library-roots.txt")):
@@ -24,8 +24,8 @@ def library_jobs(path=Path(__file__).with_name("library-roots.txt")):
             for i, module in enumerate(data.decode().splitlines(), 1)}
 
 
-def verify_export(source, *, revision=REVISION):
-    expected = dict(math=revision, mathlib=MATHLIB, lean=LEAN, lean4export=EXPORTER)
+def verify_export(source):
+    expected = dict(math=REVISION, mathlib=MATHLIB, lean=LEAN, lean4export=EXPORTER)
     if (not isinstance(source, dict) or not expected.items() <= source.items()
             or not isinstance(source.get("full"), bool)
             or not all(re.fullmatch("[0-9a-f]{64}", source.get(k, ""))
@@ -60,12 +60,12 @@ def build_receipts(directory):
     return receipts
 
 
-def compiled_modules(jobs, receipts, *, revision=REVISION):
+def compiled_modules(jobs, receipts):
     """Require a pinned build receipt for each locally compiled module."""
     built = set()
     for name, row in receipts.items():
         job = jobs.get(name)
-        verify_export(row["build"], revision=revision)
+        verify_export(row["build"])
         if (not job or row["module"] != job["solution_module"] or row["config"] != job["config"]
                 or not re.fullmatch("[0-9a-f]{64}", row["olean_sha256"])):
             raise ValueError(f"Unrelated build receipt for {name}")

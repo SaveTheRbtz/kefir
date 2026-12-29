@@ -12,10 +12,10 @@ class MathInventory(unittest.TestCase):
         self.jobs = math_cases.names(self.directory / "jobs.csv")
 
     def test_solution_roots(self):
-        self.assertEqual(len(self.jobs), 456)
-        self.assertEqual(len({j["solution_module"] for j in self.jobs.values()}), 449)
+        self.assertEqual(len(self.jobs), 474)
+        self.assertEqual(len({j["solution_module"] for j in self.jobs.values()}), 466)
         targets = [t for j in self.jobs.values() for t in j["targets"].split()]
-        self.assertEqual((len(targets), len(set(targets))), (630, 629))
+        self.assertEqual((len(targets), len(set(targets))), (649, 648))
         self.assertIn("OAI.elementaryPositivityWitness", targets)
         self.assertEqual(self.jobs["HodgeConjectureCMAbelianVarieties"]["config"],
                          "ComparatorChallenges/HodgeConjectureCMAbelianVarieties/main.json")
@@ -37,7 +37,7 @@ class MathInventory(unittest.TestCase):
                 self.assertRegex(spec["sha256"], r"^[0-9a-f]{64}$")
                 self.assertGreater(spec["compressed_bytes"], 0)
                 self.assertTrue(spec["url"].startswith("https://math.mit.edu/~drew/"))
-                self.assertTrue(spec["url"].endswith("/" + name + ".solution.ndjson.zst"))
+                self.assertRegex(spec["url"], "/" + name + r"[.-]solution\.ndjson\.zst$")
 
 
 if __name__ == "__main__":

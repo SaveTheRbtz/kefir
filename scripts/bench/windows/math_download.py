@@ -14,7 +14,7 @@ from tempfile import TemporaryDirectory
 def download(name, spec, directory):
     url = spec["url"]
     if not re.fullmatch(r"https://math\.mit\.edu/~drew/[a-z0-9-]+/exports/" + re.escape(name) +
-                        r"\.solution\.ndjson\.zst", url):
+                        r"[.-]solution\.ndjson\.zst", url):
         raise ValueError(f"Unexpected solution address for {name}")
     archive = directory / (name + ".ndjson.zst")
     if not archive.exists():

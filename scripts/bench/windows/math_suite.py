@@ -9,25 +9,20 @@ import math_export
 import math_modules
 import math_prepare
 from collect import BUDGET_GIB, HERE, inventory, now, read, record, release, require
-from math_cases import LEAN, REVISION, library_jobs, names, verify_export
+from math_cases import LEAN, library_jobs, names, verify_export
 
 
-def generated(jobs, *, checks=None, full=False, batch_size=None, source_workspace=None):
+def generated(jobs, *, checks=None, full=False, batch_size=None):
     """Compile each module once. Consume temporary exports before retiring their inputs."""
     checks = checks or {}
-    work = source_workspace or math_prepare.Workspace(full=full)
-    directory, revision = HERE, REVISION
-    if source_workspace is not None:
-        require(not checks, "A source update can only compile")
-        revision = work.revision
-        directory = HERE / revision
+    work = math_prepare.Workspace(full=full)
     work.verify_checkout()
     require(work.receipt.exists(), "Run math_prepare.py prepare for this mode first")
     roots = {job["solution_module"] for job in jobs.values()}
     graph, extra = math_modules.parse_graph(work, roots, lambda n: print(now(), "read", n, "modules", flush=True))
     plan = math_modules.schedule(jobs, graph, extra, mathlib_only=not work.full)
     del graph, extra
-    logs = directory / "source-logs"
+    logs = HERE / "source-logs"
     logs.mkdir(parents=True, exist_ok=True)
     failed = []
     for group in plan:
@@ -35,7 +30,7 @@ def generated(jobs, *, checks=None, full=False, batch_size=None, source_workspac
         print(now(), "building", group["module"], flush=True)
         try:
             with (logs / (name + ".log")).open("ab") as log:
-                math_builds.compile_root(directory, work, name, jobs[name], log, batch_size, revision=revision)
+                math_builds.compile_root(HERE, work, name, jobs[name], log, batch_size)
                 for name in group["jobs"]:
                     if name in checks:
                         with math_export.solution(name, jobs[name], work, log) as (path, sha, source):

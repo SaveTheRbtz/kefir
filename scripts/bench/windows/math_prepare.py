@@ -25,12 +25,12 @@ import zipfile
 
 from math_cases import EXPORTER as EXPORT, LEAN, MATHLIB, REVISION as MATH
 
-ROOT = Path(r"D:\kfm-0a7d")
-TREE = "3c4f656aec8dc5163e2d477d5c5267c50b92ab56"
+ROOT = Path(r"D:\kfm-0364")
+TREE = "0560a05364b949b9d32fcb12118f5e3b1bc65d61"
 TOOL = "lean-4.34.1-windows"
 ARCHIVE = "457698d4e2132243e899ff32178d7ae63c16431d09ed9ad524d859c3581992af"
 FILES = {
-    "lakefile.lean": "ee45fe3b2f1ecf8fbdb0513b00fc6ed9195a612db9327cd76fc9b792de63190f",
+    "lakefile.lean": "94ba68e133812a2dd4cc0efe5b2fecdf0cdb608e5220ded266b8c2d875857400",
     "lean-toolchain": "d5edba4e4b8faad9c1baeadb265716d20d03be4d1a2647dc5e35b0c0325bea7b",
     "lake-manifest.json": "b0848e3682e0e50761a717d4ea92a40321db8d695a22d3790b3e8b8b13814168",
 }
@@ -72,10 +72,6 @@ def minimal_config(project):
 
 
 class Workspace:
-    revision = MATH
-    tree = TREE
-    challenges = 456
-
     def __init__(self, root=ROOT, full=False, toolchain=None, *, batch_width=None):
         self.root = Path(root).resolve()
         self.full = full
@@ -120,7 +116,7 @@ class Workspace:
         from math_modules import retire
 
         receipt = json.loads(self.receipt.read_bytes())
-        verify_export(receipt, revision=self.revision)
+        verify_export(receipt)
         check(receipt["full"] == self.full and receipt["project"] == str(self.project)
               and self.project.resolve() == self.project,
               "unexpected recovery directory")
@@ -131,9 +127,9 @@ class Workspace:
         def git(*args):
             return subprocess.check_output(["git", *args], cwd=self.project.parent, env=self.env)
 
-        check(git("rev-parse", "HEAD", "HEAD:lean").decode().splitlines() == [self.revision, self.tree],
+        check(git("rev-parse", "HEAD", "HEAD:lean").decode().splitlines() == [MATH, TREE],
               "unexpected checkout for recovery")
-        paths = git("ls-tree", "-rz", "--name-only", self.tree, "--", "OAI", "ComparatorChallenges")
+        paths = git("ls-tree", "-rz", "--name-only", TREE, "--", "OAI", "ComparatorChallenges")
         modules = (module_name(p) for p in paths.decode().split("\0") if p.endswith(".lean"))
         return retire(self, dict(start=modules, retire=()), apply=apply)
 
@@ -181,9 +177,9 @@ class Workspace:
         check(git("rev-parse", "HEAD", read=True) == rev, f"unexpected revision at {path}")
 
     def checkout(self):
-        self.repo(self.project.parent, "https://github.com/openai/math.git", self.revision, sparse=True)
+        self.repo(self.project.parent, "https://github.com/openai/math.git", MATH, sparse=True)
         self.verify_checkout()
-        print("Verified lean/ at", self.revision, flush=True)
+        print("Verified lean/ at", MATH, flush=True)
 
     def verify_checkout(self):
         self.verify_sources()
@@ -193,12 +189,12 @@ class Workspace:
                  "diff", "--quiet", "HEAD", "--", "lean")
 
     def verify_sources(self):
-        check(self.run(self.project, "git", "rev-parse", "HEAD", read=True) == self.revision, self.revision)
-        check(self.run(self.project, "git", "rev-parse", "HEAD:lean", read=True) == self.tree, self.tree)
+        check(self.run(self.project, "git", "rev-parse", "HEAD", read=True) == MATH, MATH)
+        check(self.run(self.project, "git", "rev-parse", "HEAD:lean", read=True) == TREE, TREE)
         for name, expected in FILES.items():
             data = (self.project / name).read_bytes().replace(b"\r\n", b"\n")
             check(hashlib.sha256(data).hexdigest() == expected, f"wrong {name}")
-        check(len(list((self.project / "ComparatorChallenges").rglob("*.json"))) == self.challenges,
+        check(len(list((self.project / "ComparatorChallenges").rglob("*.json"))) == 474,
               "incomplete challenge checkout")
 
     def install(self):
@@ -264,7 +260,7 @@ class Workspace:
             check(key in deps, key)
             cwd = self.packages / key  # also the repo root for lemmata/lean
             # Lake checks the on-disk file again while loading the project.
-            data = subprocess.check_output(["git", "cat-file", "blob", f"{self.revision}:lean/patches/{patch.name}"],
+            data = subprocess.check_output(["git", "cat-file", "blob", f"{MATH}:lean/patches/{patch.name}"],
                                            cwd=self.project, env=self.env)
             restore_patch_bytes(patch, data)
             path = str(patch.resolve())
@@ -284,7 +280,7 @@ class Workspace:
         check((ml / ".lake/build/lib/lean/Mathlib.olean").is_file(), "Mathlib cache incomplete")
         self.run(ml, "git", "diff", "--quiet", "HEAD")
         self.verify_sources()
-        record = dict(math=self.revision, mathlib=MATHLIB, lean=LEAN, lean4export=EXPORT,
+        record = dict(math=MATH, mathlib=MATHLIB, lean=LEAN, lean4export=EXPORT,
                       full=self.full, project=str(self.project), lake=self.lake,
                       config_sha256=sha(self.project / ("lakefile.lean" if self.full else MINIMAL)),
                       exporter=str(self.exporter), exporter_sha256=sha(self.exporter))
