@@ -102,16 +102,25 @@ impl Completion {
         b.storage_limit().div_ceil(254)
     }
 
-    fn defer(&self, need: u64, unit: u64) -> Option<()> {
-        let size = match self.0.load(Ordering::Relaxed) {
-            Self::VERIFIED => return None,
-            0 => need.div_ceil(unit).clamp(1, 254) as u8,
-            // A second refusal means this estimate was too low. Give the
-            // proof the whole remaining pool on its next attempt.
-            _ => Self::VERIFIED - 1,
+    fn defer(&self, error: FailureReport, b: &mut Budget) -> Option<bool> {
+        let previous = self.0.load(Ordering::Relaxed);
+        if previous == Self::VERIFIED {
+            return None;
+        }
+        // The OS can refuse a charged allocation while other graphs are
+        // resident. Try it alone once. Preserve a repeated allocator error.
+        let allocation = error == ResourceError::Allocation.failure_report();
+        if error != ResourceError::Storage.failure_report() && !(allocation && previous == 0) {
+            return Some(false);
+        }
+        let need = b.defer_storage();
+        let size = if allocation || previous != 0 {
+            Self::VERIFIED - 1
+        } else {
+            need.div_ceil(Self::unit(b)).clamp(1, 254) as u8
         };
         self.0.store(size, Ordering::Release);
-        Some(())
+        Some(true)
     }
 
     fn need(&self, unit: u64) -> Option<u64> {
@@ -659,13 +668,7 @@ impl Pending {
                     continue;
                 }
                 Ok(Some(reason)) => super::validation::Admission::negative(reason, decoder).err(),
-                Err(error) if error == ResourceError::Storage.failure_report() => {
-                    // The failed attempt is already retired and fully charged.
-                    // Later judgments can still finish on the original input.
-                    job.result
-                        .defer(worker.b.defer_storage(), Completion::unit(&worker.b))?;
-                    continue;
-                }
+                Err(error) if job.result.defer(error, &mut worker.b)? => continue,
                 Err(error) => Some(error),
             };
             worker.failure = Some(job.problem(index, declaration_kind(&request)?, error));
@@ -777,20 +780,40 @@ mod tests {
 
     #[test]
     fn only_consecutive_successes_advance_the_prefix() {
-        let budget = Budget::new();
+        let mut budget = Budget::new();
+        budget.share().unwrap();
+        let storage = ResourceError::Storage.failure_report();
         let unit = Completion::unit(&budget);
         let results: [Completion; 4] = Default::default();
         let prefix = || results.iter().take_while(|r| r.verified()).count();
-        results[1].defer(1, unit).unwrap();
+        assert_eq!(results[1].defer(storage, &mut budget), Some(true));
         assert_eq!(results[1].need(unit), Some(unit));
-        results[1].defer(1, unit).unwrap();
+        assert_eq!(results[1].defer(storage, &mut budget), Some(true));
         assert!(results[1].need(unit).unwrap() >= budget.storage_limit());
         for (i, count) in [(3, 0), (0, 1), (2, 1), (1, 4)] {
             results[i].verify().unwrap();
             assert_eq!(prefix(), count);
             assert_eq!(results[i].verify(), None);
-            assert_eq!(results[i].defer(1, unit), None);
+            assert_eq!(results[i].defer(storage, &mut budget), None);
         }
+    }
+
+    #[test]
+    fn allocator_refusal_gets_one_isolated_attempt() {
+        let mut b = Budget::new();
+        b.share().unwrap();
+        let result = Completion::default();
+        let allocation = ResourceError::Allocation.failure_report();
+        assert_eq!(
+            result.defer(ResourceError::Invariant.failure_report(), &mut b),
+            Some(false)
+        );
+        assert!(!b.deferred());
+        assert_eq!(result.defer(allocation, &mut b), Some(true));
+        assert!(b.deferred());
+        assert!(result.need(Completion::unit(&b)).unwrap() >= b.storage_limit());
+        assert_eq!(result.defer(allocation, &mut b), Some(false));
+        assert!(!result.verified());
     }
 
     #[cfg(any(target_os = "linux", all(windows, target_pointer_width = "64")))]
