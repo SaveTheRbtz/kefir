@@ -82,6 +82,94 @@ impl Example {
 }
 
 #[test]
+fn a_weakened_statement_requires_the_same_outer_bindings_and_exact_cutoffs() {
+    let mut c = Example::new();
+    let [i, j, k] = [0, 1, 2].map(|n| c.push(Bound(n)));
+    let n = NameId::ANONYMOUS;
+    let base = c.push(Pi(n, i, j, Explicit));
+    let shifted = c.push(Pi(n, j, k, Explicit));
+    let wrong = c.push(Pi(n, i, k, Explicit));
+    // The pair (#0,#1) is a valid shift in the domain and invalid under its binder.
+    let local = c.push(Pi(n, i, i, Explicit));
+    let captured = c.push(Pi(n, j, j, Explicit));
+    c.run(|d| {
+        let p = d.mk(Node::Sort(LevelId::ZERO)).unwrap();
+        let x = d.fresh(p).unwrap();
+        let y = d.fresh(p).unwrap();
+        let env = d.push(0, x).unwrap();
+        let sibling = d.push(0, y).unwrap();
+        let [ty, copy, wrong, local, captured] =
+            [base, shifted, wrong, local, captured].map(|e| d.k.exprs.get(e, d.k.b).unwrap());
+        let value = d.eval(base, env, NONE).unwrap();
+        d.infer(value).unwrap();
+        d.target = Some((ty, env, value));
+        let prior = d.k.b.remaining_storage();
+        assert!(d.weakened(ty, env, copy, env).unwrap());
+        assert!(!d.weakened(ty, env, copy, sibling).unwrap());
+        assert!(!d.weakened(ty, env, wrong, env).unwrap());
+        assert!(!d.weakened(local, env, captured, env).unwrap());
+        assert_eq!(d.k.b.remaining_storage(), prior);
+        let scope = Scope {
+            body: shifted,
+            env,
+            li: NONE,
+        };
+        assert_eq!(d.body(scope, y).unwrap(), value);
+        let other = Scope {
+            env: sibling,
+            ..scope
+        };
+        let changed = Scope {
+            body: wrong.id(),
+            ..scope
+        };
+        assert_ne!(d.body(other, x).unwrap(), value);
+        assert_ne!(d.body(changed, y).unwrap(), value);
+    });
+}
+
+#[test]
+fn sharing_parameters_checks_captures_and_even_erased_arguments() {
+    let mut c = Example::new();
+    let n = NameId::ANONYMOUS;
+    let [i, j, k] = [0, 1, 2].map(|i| c.push(Bound(i)));
+    let prop = c.push(Sort(LevelId::ZERO));
+    let local = c.push(Lambda(n, prop, i, Explicit));
+    // Exceed the short closure comparison so these retain distinct IDs.
+    let [lam, copy] = [j, k].map(|mut body| {
+        for _ in 0..36 {
+            body = c.push(App(local, body));
+        }
+        c.push(Lambda(n, prop, body, Explicit))
+    });
+    let good = c.push(App(lam, i));
+    let bad = c.push(App(lam, prop));
+    c.run(|d| {
+        let p = d.eval(prop, 0, NONE).unwrap();
+        let x = d.fresh(p).unwrap();
+        let y = d.fresh(p).unwrap();
+        let env = d.push(0, x).unwrap();
+        let nested = d.push(env, y).unwrap();
+        let a = d.eval(lam, env, NONE).unwrap();
+        let b = d.eval(copy, nested, NONE).unwrap();
+        let changed = d.eval(lam, nested, NONE).unwrap();
+        let identity = d.eval(local, env, NONE).unwrap();
+        let mark = d.next_local;
+        assert_ne!(a, b);
+        assert!(d.same_value(a, b).unwrap());
+        assert!(!d.same_value(a, changed).unwrap());
+        assert!(!d.same_value(a, identity).unwrap());
+        assert_eq!(d.next_local, mark);
+        let good = d.eval(good, env, NONE).unwrap();
+        let bad = d.eval(bad, env, NONE).unwrap();
+        assert_eq!(d.whnf(good).unwrap(), d.whnf(bad).unwrap());
+        assert!(!d.same_value(good, bad).unwrap());
+        assert!(d.infer(good).is_ok());
+        assert!(d.infer(bad).is_err());
+    });
+}
+
+#[test]
 fn an_inferred_constant_codomain_does_not_check_an_argument() {
     let mut c = Example::new();
     let level = c

@@ -16,64 +16,179 @@ struct Goal {
 }
 crate::resource::charged::charged! { Goal => 12 }
 
+// A link for each live join, borrowing only the path of checked binders.
+// Descending an application does not change its lexical environment.
+struct Spine<'a> {
+    parent: Option<&'a Spine<'a>>,
+    start: ExprId,
+    end: ExprId,
+}
+
 impl Dag<'_, '_, '_, '_> {
-    fn independent_pair(&mut self, ty: Id) -> R<Option<(Id, Id, Scope)>> {
+    // The parent checked the prefix. Only the second domain needs to
+    // ignore the first argument. Never substitute a dummy in the result.
+    fn domain(&mut self, goal: Goal, locals: u32) -> R<Id> {
+        let f = self.eval(goal.prefix, locals, NONE)?;
+        let ty = self.known(f)?;
         let Node::Pi(left, s) = self.node(ty) else {
+            return no();
+        };
+        if !goal.second {
+            return Ok(left);
+        }
+        let exprs = self.k.exprs;
+        let Some((body, _)) = exprs.get(s.body, self.k.b)?.pi_operands(exprs, self.k.b)? else {
+            return no();
+        };
+        let d = exprs.get(body, self.k.b)?;
+        if !d.ignores_innermost_binder() {
+            return no();
+        }
+        self.open_body(Scope { body, ..s }, d, left)
+    }
+
+    // Only the checked lexical spine is shared. Enter its original
+    // binders in order, without repeating their typing judgments.
+    fn reopen(&mut self, path: &Spine<'_>) -> R<u32> {
+        let mut root = path.start;
+        let mut env = match path.parent {
+            Some(p) => self.reopen(p)?,
+            None => 0,
+        };
+        let exprs = self.k.exprs;
+        while root != path.end {
+            self.k.step()?;
+            match exprs
+                .get(root, self.k.b)?
+                .kind(exprs, self.k.levels, self.k.b)?
+            {
+                ExprKind::Lambda(_, d, body, _) => {
+                    let ty = self.eval(d, env, NONE)?;
+                    let x = self.fresh(ty)?;
+                    env = self.push(env, x)?;
+                    root = body;
+                }
+                ExprKind::Let(_, d, v, body, _) => {
+                    let ty = self.eval(d, env, NONE)?;
+                    let value = self.eval(v, env, NONE)?;
+                    let x = self.mk(Node::Ascribed(ty, value))?;
+                    // The owner checked this exact let before entering its body.
+                    self.info_mut(x)?.verify(ty);
+                    env = self.push(env, x)?;
+                    root = body;
+                }
+                ExprKind::App(_, continuation) => root = continuation,
+                _ => return Err(ResourceError::Invariant.into()),
+            }
+        }
+        Ok(env)
+    }
+
+    // Check raw graph identity under binders. A conversion shortcut could
+    // erase an invalid argument, so every supplied argument must agree.
+    fn identical(
+        &mut self,
+        a: Id,
+        b: Id,
+        seen: &mut Map<(Id, Id), ()>,
+        bytes: &mut u64,
+    ) -> R<bool> {
+        if a == b || seen.contains_key(&(a, b)) {
+            return Ok(true);
+        }
+        self.k.enter()?;
+        let mark = self.next_local;
+        let result = (|| match (self.node(a), self.node(b)) {
+            (Node::App(f, x, _), Node::App(g, y, _)) if f == g && x.len == y.len => {
+                self.k.steps_by(u64::from(x.len))?;
+                for i in 0..x.len {
+                    if !self.identical(self.arg(x, i), self.arg(y, i), seen, bytes)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+            (Node::Lam(d, s), Node::Lam(e, t)) | (Node::Pi(d, s), Node::Pi(e, t))
+                if s.li == NONE && t.li == NONE =>
+            {
+                if !self.identical(d, e, seen, bytes)? {
+                    return Ok(false);
+                }
+                let x = self.fresh(d)?;
+                let a = self.body(s, x)?;
+                let b = self.body(t, x)?;
+                self.identical(a, b, seen, bytes)
+            }
+            (Node::Proj(c, i, x), Node::Proj(d, j, y)) if c == d && i == j => {
+                self.identical(x, y, seen, bytes)
+            }
+            _ => Ok(false),
+        })();
+        self.next_local = mark;
+        self.k.leave();
+        if result? {
+            map_put(self.k.b, bytes, seen, (a, b), ())?;
+        }
+        result
+    }
+
+    pub(super) fn same_value(&mut self, a: Id, b: Id) -> R<bool> {
+        let mut bytes = 0;
+        let result = self.identical(a, b, &mut Map::default(), &mut bytes);
+        self.k.b.release(bytes)?;
+        result
+    }
+
+    // For a constructor targeting I p₁ … pₙ, the expected type already
+    // supplies checked arguments. Compare formed domains, then require raw
+    // identity of the arguments. Only the field checks remain independent.
+    fn shared_parameters(&mut self, f: Id, expected: Id) -> R<Option<Id>> {
+        let (head, args) = self.parts(f);
+        let Node::Const(c, _) = self.node(head) else {
             return Ok(None);
         };
-        if !self
-            .k
-            .exprs
-            .get(s.body, self.k.b)?
-            .ignores_innermost_binder()
+        let Some((family, _)) = self.k.const_view(c)?.ctor() else {
+            return Ok(None);
+        };
+        let out = self.core(expected)?;
+        let (ind, params) = self.parts(out);
+        let Node::Const(i, _) = self.node(ind) else {
+            return Ok(None);
+        };
+        let info = self.k.const_view(i)?;
+        if family != info.canon
+            || args.len != params.len
+            || info.ind().is_none_or(|m| m.nparams != args.len)
         {
             return Ok(None);
         }
-        // Substitution cannot read this placeholder. In particular the
-        // second worker need never construct the first argument.
-        let rest = self.body(s, left)?;
-        let Node::Pi(right, t) = self.node(rest) else {
-            return Ok(None);
-        };
-        Ok(Some((left, right, t)))
-    }
-
-    fn domain(&mut self, goal: Goal, locals: u32) -> R<Id> {
-        // The planner verified this exact prefix under the same binders.
-        // Recover its type without rechecking the prefix or certifying
-        // either operand. An unavailable spelling is inconclusive.
-        let f = self.eval(goal.prefix, locals, NONE)?;
-        let ty = self.known(f)?;
-        let Some((left, right, _)) = self.independent_pair(ty)? else {
-            return no();
-        };
-        Ok(if goal.second { right } else { left })
-    }
-
-    // Reopen just the checked prefix. Original binder annotations, authority
-    // and universe scope are the same for every obligation in this join.
-    fn reopen(&mut self, (mut root, depth): (ExprId, u32)) -> R<u32> {
-        let mut locals = 0;
-        for _ in 0..depth {
-            let Some((domain, body)) = self
-                .k
-                .exprs
-                .get(root, self.k.b)?
-                .pi_operands(self.k.exprs, self.k.b)?
-            else {
-                return Err(ResourceError::Invariant.into());
+        self.k.steps_by(u64::from(args.len))?;
+        let mut ty = self.infer(head)?;
+        let mut source = self.infer(ind)?;
+        for n in 0..args.len {
+            let (Node::Pi(d, s), Node::Pi(e, t)) = (self.node(ty), self.node(source)) else {
+                return Ok(None);
             };
-            let domain = self.eval(domain, locals, NONE)?;
-            let x = self.fresh(domain)?;
-            locals = self.push(locals, x)?;
-            root = body;
+            if d != e && !self.equal(d, e, Compared::Types)? {
+                return Ok(None);
+            }
+            let a = self.arg(args, n);
+            let b = self.arg(params, n);
+            if !self.same_value(a, b)? {
+                return Ok(None);
+            }
+            ty = self.body(s, a)?;
+            source = self.body(t, b)?;
         }
-        Ok(locals)
+        Ok(Some(ty))
     }
 
-    // For f a b, infer f once. Fork only when the remaining telescope
-    // ignores both operands. Then neither value needs to escape its owner.
-    fn children(&mut self, root: ExprId, locals: u32, expected: Id) -> R<Option<[Goal; 2]>> {
+    fn pair(
+        &mut self,
+        root: ExprId,
+        locals: u32,
+        expected: Id,
+    ) -> R<Option<([Goal; 2], Id, Scope)>> {
         let exprs = self.k.exprs;
         let Some((fun, b)) = exprs.get(root, self.k.b)?.application_operands(self.k.b) else {
             return Ok(None);
@@ -81,48 +196,59 @@ impl Dag<'_, '_, '_, '_> {
         let Some((prefix, a)) = exprs.get(fun, self.k.b)?.application_operands(self.k.b) else {
             return Ok(None);
         };
-        // Leave repeated arguments to the usual shared type memo.
         if a == b {
             return Ok(None);
         }
         let f = self.eval(prefix, locals, NONE)?;
-        let ty = self.infer(f)?;
-        let Some((_, right, t)) = self.independent_pair(ty)? else {
+        let ty = if self.k.steps >= ARGUMENT_WORK
+            && self.info(f).ty() == NONE
+            && let Some(ty) = self.shared_parameters(f, expected)?
+        {
+            ty
+        } else {
+            self.infer(f)?
+        };
+        let Node::Pi(left, s) = self.node(ty) else {
             return Ok(None);
+        };
+        let goal = |term, second| Goal {
+            term,
+            prefix,
+            second,
+        };
+        Ok(Some(([goal(a, false), goal(b, true)], left, s)))
+    }
+
+    // Flatten only a fully independent subtree. A dependent return needs
+    // its own join before it can use the original arguments.
+    fn children(&mut self, root: ExprId, locals: u32, expected: Id) -> R<Option<[Goal; 2]>> {
+        let Some((pair, left, s)) = self.pair(root, locals, expected)? else {
+            return Ok(None);
+        };
+        let exprs = self.k.exprs;
+        if !exprs.get(s.body, self.k.b)?.ignores_innermost_binder() {
+            return Ok(None);
+        }
+        let rest = self.body(s, left)?;
+        let Node::Pi(right, t) = self.node(rest) else {
+            return no();
         };
         if !exprs.get(t.body, self.k.b)?.ignores_innermost_binder() {
             return Ok(None);
         }
         let result = self.body(t, right)?;
-        // The codomain is independent of both premises. This comparison
-        // never fills a checked type for the application. Every leaf below
-        // must still succeed before the enclosing judgment can be returned.
-        // An inconclusive conversion leaves the obligation intact for
-        // its usual check. In particular it cannot reject during planning.
         match self.require_type_equal(result, expected) {
-            Err(KErr::Unsupported) => return Ok(None),
-            outcome => outcome?,
+            Err(KErr::Unsupported) => Ok(None),
+            Err(e) => Err(e),
+            Ok(()) => Ok(Some(pair)),
         }
-        Ok(Some([
-            Goal {
-                term: a,
-                prefix,
-                second: false,
-            },
-            Goal {
-                term: b,
-                prefix,
-                second: true,
-            },
-        ]))
     }
 
     // Expand parents before children. An identical leaf can serve more
     // than one parent, but only in this exact checked binder context,
     // at the same expected type. No arrival order can change the plan.
-    fn plan(&mut self, pair: [Goal; 2], locals: u32, width: usize) -> R<Vec<Goal>> {
-        let mut jobs = Vec::new();
-        room(self.k.b, &mut self.scratch_bytes, &mut jobs, width)?;
+    fn plan(&mut self, jobs: &mut Vec<Goal>, pair: [Goal; 2], locals: u32, width: usize) -> R<()> {
+        self.k.b.grow_vec(jobs, width)?;
         jobs.extend(pair);
         let mut ready = 0;
         for _ in 2..width {
@@ -140,7 +266,7 @@ impl Dag<'_, '_, '_, '_> {
                 for child in children {
                     self.k.steps_by(jobs.len() as u64)?;
                     let mut shared = false;
-                    for &other in &jobs {
+                    for &other in jobs.iter() {
                         if other.term == child.term
                             && (other == child
                                 || self.domain(other, locals)? == self.domain(child, locals)?)
@@ -159,7 +285,7 @@ impl Dag<'_, '_, '_, '_> {
                 ready += 1;
             }
         }
-        Ok(jobs)
+        Ok(())
     }
 
     // The calling worker takes the left subtree. Each right subtree can
@@ -169,16 +295,42 @@ impl Dag<'_, '_, '_, '_> {
         &mut self,
         jobs: &[Goal],
         locals: u32,
-        context: (ExprId, u32),
-        source: &Levels,
-        scope: &super::super::Scope,
+        context: &Spine<'_>,
+        fork: Fork<'_>,
     ) -> R<()> {
+        let Fork {
+            source,
+            scope,
+            width,
+            ..
+        } = fork;
         if let [goal] = jobs {
             let ty = self.domain(*goal, locals)?;
-            let value = self.eval(goal.term, locals, NONE)?;
-            return self.check(value, ty);
+            if width == 1 {
+                let value = self.eval(goal.term, locals, NONE)?;
+                return self.check(value, ty);
+            }
+            let mark = self.next_local;
+            let path = Spine {
+                parent: Some(context),
+                start: goal.term,
+                end: goal.term,
+            };
+            let result = self.check_application(path, locals, ty, fork);
+            self.next_local = mark;
+            return result;
         }
         let (left, right) = jobs.split_at(jobs.len().div_ceil(2));
+        // Each live leaf owns at least one place, including nested forks.
+        let spare = width - jobs.len();
+        let l = Fork {
+            width: left.len() + spare.div_ceil(2),
+            ..fork
+        };
+        let r = Fork {
+            width: width - l.width,
+            ..fork
+        };
         let env = self.k.env;
         let names = self.k.names;
         let exprs = self.k.exprs;
@@ -207,7 +359,7 @@ impl Dag<'_, '_, '_, '_> {
                 let mut d = Dag::new(&mut k);
                 let attempt = d
                     .reopen(context)
-                    .and_then(|e| d.discharge(right, e, context, source, scope));
+                    .and_then(|e| d.discharge(right, e, context, r));
                 if d.finish(attempt, 0)? { Ok(()) } else { no() }
             });
             // Each private graph reports only its own steps. A nested
@@ -220,10 +372,8 @@ impl Dag<'_, '_, '_, '_> {
             select_cleanup([operation, k.retire(), levels.end_graph(&mut child)])?;
             result
         };
-        let (first, second) = crate::run::parallelism::join(
-            || self.discharge(left, locals, context, source, scope),
-            check_right,
-        );
+        let (first, second) =
+            crate::run::parallelism::join(|| self.discharge(left, locals, context, l), check_right);
         self.k.b.merge(child).ok_or(ResourceError::Invariant)?;
         cache_event!(DagFork, lookup(first.is_ok() && second.is_ok()));
         if let Err(KErr::Resource(e)) = second {
@@ -233,64 +383,100 @@ impl Dag<'_, '_, '_, '_> {
         second
     }
 
-    // Most applications finish inline. For a small source, start exactly
-    // the usual check. A long conversion or inference can make a tiny
-    // application worth splitting. Keep its graph and exact resume frames.
+    // Follow the demanded continuation through checked lets, lambdas and
+    // eliminators. A local scrutinee is cheap. Check it here and keep
+    // looking for independent work in the continuation.
     fn check_application(
         &mut self,
-        root: ExprId,
-        locals: u32,
-        expected: Id,
-        context: (ExprId, u32),
-        (source, scope, width): (&Levels, &super::super::Scope, usize),
+        mut path: Spine<'_>,
+        mut env: u32,
+        mut expected: Id,
+        mut fork: Fork<'_>,
     ) -> R<()> {
-        let value = if width == 1 {
-            let value = self.eval(root, locals, NONE)?;
-            let Node::App(_, args, _) = self.node(value) else {
-                return self.check(value, expected);
-            };
-            if args.len < 2 {
-                return self.check(value, expected);
-            }
-            let a = self.arg(args, args.len - 2);
-            let b = self.arg(args, args.len - 1);
-            if a == b
-                || !matches!(self.node(a), Node::App(..) | Node::Lam(..))
-                || !matches!(self.node(b), Node::App(..) | Node::Lam(..))
-            {
-                return self.check(value, expected);
-            }
-            let saved = self.k.limit;
-            self.k
-                .limit_total(self.k.steps.saturating_add(ARGUMENT_WORK));
-            let trial = self.check(value, expected);
-            self.k.restore_limit(saved);
-            if !matches!(trial, Err(KErr::Abort)) {
-                return trial;
-            }
-            // If a premise already finished there is no pair to steal.
-            if [a, b]
-                .into_iter()
-                .any(|t| self.info(t).ty() != NONE || self.info(t).inferred == CHECKED_LAMBDA)
-            {
-                return self.check(value, expected);
-            }
-            Some(value)
-        } else {
-            None
-        };
+        let exprs = self.k.exprs;
+        let mut root = path.end;
         self.k.planned = true;
-        if let Some(pair) = self.children(root, locals, expected)? {
-            if width <= 2 {
-                return self.discharge(&pair, locals, context, source, scope);
+        loop {
+            self.k.step()?;
+            let row = exprs.get(root, self.k.b)?;
+            if !row.is_application() {
+                match row.kind(exprs, self.k.levels, self.k.b)? {
+                    ExprKind::Lambda(_, d, body, _) => {
+                        let domain = self.eval(d, env, NONE)?;
+                        let (x, range) = self.enter_lambda(domain, expected)?;
+                        expected = self.open_codomain(range, x)?;
+                        env = self.push(env, x)?;
+                        root = body;
+                    }
+                    ExprKind::Let(_, d, v, body, _) => {
+                        let ty = self.eval(d, env, NONE)?;
+                        let value = self.eval(v, env, NONE)?;
+                        let slot = self.push(env, value)?;
+                        env = self.let_env::<true>(ty, slot)?;
+                        root = body;
+                    }
+                    _ => break,
+                }
+                continue;
             }
-            let plan = self.plan(pair, locals, width)?;
-            return self.discharge(&plan, locals, context, source, scope);
+            let Some((pair, left, s)) = self.pair(root, env, expected)? else {
+                break;
+            };
+            let [a, b] = pair;
+            let tail = exprs.get(s.body, self.k.b)?;
+            let Some((dom, result)) = tail.pi_operands(exprs, self.k.b)? else {
+                break;
+            };
+            let dependent = !exprs.get(dom, self.k.b)?.ignores_innermost_binder();
+            let needs_b = !exprs.get(result, self.k.b)?.ignores_innermost_binder();
+            if dependent && needs_b {
+                break;
+            }
+            // We can tail-call the continuation only after checking the
+            // first argument and settling the result without the second.
+            let follow =
+                !needs_b && (dependent || exprs.get(a.term, self.k.b)?.bound_index().is_some());
+            if !follow {
+                // Credit measured work before the first split. Nested joins
+                // stay within their inherited share of the same team.
+                if path.parent.is_none() {
+                    let earned = 1 + self.k.steps / ARGUMENT_WORK;
+                    fork.width = earned.clamp(fork.width.max(2) as u64, fork.lanes as u64) as usize;
+                }
+                path.end = root;
+                let mut jobs = Vec::new();
+                let result = self
+                    .plan(&mut jobs, pair, env, fork.width)
+                    .and_then(|()| self.discharge(&jobs, env, &path, fork));
+                release_vec(jobs, self.k.b)?;
+                result?;
+            }
+            let x = if follow || !tail.ignores_innermost_binder() {
+                self.eval(a.term, env, NONE)?
+            } else {
+                left
+            };
+            if follow {
+                self.check(x, left)?;
+            }
+            let rest = self.body(s, x)?;
+            let Node::Pi(right, t) = self.node(rest) else {
+                return no();
+            };
+            let y = if needs_b {
+                self.eval(b.term, env, NONE)?
+            } else {
+                right
+            };
+            let actual = self.body(t, y)?;
+            self.require_type_equal(actual, expected)?;
+            if !follow {
+                return Ok(());
+            }
+            root = b.term;
+            expected = right;
         }
-        let value = match value {
-            Some(v) => v,
-            None => self.eval(root, locals, NONE)?,
-        };
+        let value = self.eval(root, env, NONE)?;
         self.check(value, expected)
     }
 }
@@ -351,7 +537,7 @@ impl Dag<'_, '_, '_, '_> {
     ) -> R<()> {
         let mut env = 0;
         let mark = self.next_local;
-        let statement = t;
+        let start = v;
         let mut entered = 0;
         let result = (|| {
             while let Some((dom, cod)) = self
@@ -398,10 +584,52 @@ impl Dag<'_, '_, '_, '_> {
                 // roots for the rest of this attempt, even if the body stalls.
                 *formed = true;
             }
+            // Only walk copies of a statement that was expensive to form.
+            if self.k.steps >= ARGUMENT_WORK {
+                let target = self.k.exprs.get(t, self.k.b)?;
+                if target.has_loose_bvars() {
+                    self.target = Some((target, env, expected));
+                }
+            }
             if let Some(fork) = self.fork
-                && self.k.exprs.get(v, self.k.b)?.is_application()
+                && matches!(
+                    self.k
+                        .exprs
+                        .get(v, self.k.b)?
+                        .kind(self.k.exprs, self.k.levels, self.k.b)?,
+                    ExprKind::App(..) | ExprKind::Let(..) | ExprKind::Lambda(..)
+                )
             {
-                return self.check_application(v, env, expected, (statement, entered), fork);
+                // Source size is an early hint only. A compact proof can earn
+                // the full team by doing expensive work in this same graph.
+                if fork.width == 1 && self.k.steps < ARGUMENT_WORK {
+                    let value = self.eval(v, env, NONE)?;
+                    let saved = self.k.limit;
+                    self.k
+                        .limit_total(self.k.steps.saturating_add(ARGUMENT_WORK));
+                    let result = self.check(value, expected);
+                    self.k.restore_limit(saved);
+                    if !matches!(result, Err(KErr::Abort)) {
+                        return result;
+                    }
+                    // Do not send an already verified argument to a fresh graph.
+                    if let Node::App(_, args, _) = self.node(value)
+                        && self
+                            .slice(args)
+                            .iter()
+                            .rev()
+                            .take(2)
+                            .any(|&x| self.info(x).inferred <= CHECKED_LAMBDA)
+                    {
+                        return self.check(value, expected);
+                    }
+                }
+                let path = Spine {
+                    parent: None,
+                    start,
+                    end: v,
+                };
+                return self.check_application(path, env, expected, fork);
             }
             let value = self.eval(v, env, NONE)?;
             // In this telescope the locals are eigenvariables, never let
@@ -434,6 +662,7 @@ impl Dag<'_, '_, '_, '_> {
             }
             self.check(value, expected)
         })();
+        self.target = None;
         self.next_local = mark;
         for _ in 0..entered {
             self.k.leave();
@@ -568,6 +797,30 @@ impl Dag<'_, '_, '_, '_> {
         no()
     }
 
+    fn enter_lambda(&mut self, domain: Id, expected: Id) -> R<(Id, Codomain)> {
+        let dt = self.infer(domain)?;
+        self.require_sort::<true>(dt)?;
+        let (other, range) = self.function_type::<true>(expected)?;
+        self.verify_equal(domain, other)?;
+        Ok((self.fresh(domain)?, range))
+    }
+
+    fn let_env<const VERIFY: bool>(&mut self, annotation: Id, env: u32) -> R<u32> {
+        let value = self.slot(env, 0)?;
+        if VERIFY {
+            let dt = self.infer(annotation)?;
+            self.require_sort::<true>(dt)?;
+            self.check(value, annotation)?;
+        }
+        // Keep the declared type even if the RHS has a distinct convertible type.
+        if self.info(value).known() == annotation {
+            Ok(env)
+        } else {
+            let x = self.mk(Node::Ascribed(annotation, value))?;
+            self.push(self.outer(env), x)
+        }
+    }
+
     fn derive_miss<const VERIFY: bool>(&mut self, t: Id, expected: Id) -> R<Id> {
         self.k.b.observe(crate::resource::Event::Inferences, 1);
         let ty = match self.node(t) {
@@ -598,12 +851,8 @@ impl Dag<'_, '_, '_, '_> {
             Node::Lam(domain, scope) => {
                 let mut result = NONE;
                 if VERIFY {
-                    let dt = self.infer(domain)?;
-                    self.require_sort::<true>(dt)?;
                     if expected != NONE {
-                        let (other, range) = self.function_type::<true>(expected)?;
-                        self.verify_equal(domain, other)?;
-                        let x = self.fresh(domain)?;
+                        let (x, range) = self.enter_lambda(domain, expected)?;
                         self.check_lambda_pair(scope, range, x)?;
                         // A comparison can be the last use. Preserve
                         // any previously established intrinsic identity.
@@ -618,6 +867,8 @@ impl Dag<'_, '_, '_, '_> {
                             self.mk(Node::Fun(domain, scope))
                         };
                     }
+                    let dt = self.infer(domain)?;
+                    self.require_sort::<true>(dt)?;
                     let x = self.fresh(domain)?;
                     let body = self.body(scope, x)?;
                     result = self.infer(body)?;
@@ -658,25 +909,7 @@ impl Dag<'_, '_, '_, '_> {
                 annotation
             }
             Node::Let(annotation, scope, _) => {
-                if VERIFY {
-                    let value = self.slot(scope.env, 0)?;
-                    let dt = self.infer(annotation)?;
-                    self.require_sort::<true>(dt)?;
-                    self.check(value, annotation)?;
-                }
-                // The annotation and RHS remain mandatory even if the body
-                // does not read the binding. Use the substituted term only
-                // after they pass, or under known's independent premise.
-                // The declared type can be convertible but distinct from
-                // the RHS type. Keep it for inference. Reduction can
-                // expose the original value without changing that fact.
-                let value = self.slot(scope.env, 0)?;
-                let env = if self.info(value).known() == annotation {
-                    scope.env
-                } else {
-                    let x = self.mk(Node::Ascribed(annotation, value))?;
-                    self.push(self.outer(scope.env), x)?
-                };
+                let env = self.let_env::<VERIFY>(annotation, scope.env)?;
                 let body = self.eval(scope.body, env, scope.li)?;
                 let ty = self.derive::<VERIFY>(body, expected)?;
                 return if ty == CHECKED_LAMBDA {

@@ -846,8 +846,8 @@ fn both_application_premises_must_finish_in_the_original_scope() {
     emit(json!({"axiom":{"isUnsafe":false,"levelParams":[],"name":6,"type":11}}));
     emit(json!({"ie":13,"const":{"name":6,"us":[]}}));
     emit(json!({"ie":14,"forallE":{"name":0,"type":0,"body":1,"binderInfo":"default"}}));
-    // Each codomain reads one of the last two arguments. Replacing it
-    // with a dummy would change the type of the complete application.
+    // The two domains are independent even when the result reads an
+    // argument. Both branches must pass before testing its actual value.
     for (id, ty, body) in [(15, 1, 7), (16, 0, 15), (17, 0, 6), (18, 1, 17)] {
         emit(json!({"ie":id,"forallE":{"name":0,"type":ty,"body":body,"binderInfo":"default"}}));
     }
@@ -882,6 +882,23 @@ fn both_application_premises_must_finish_in_the_original_scope() {
     let bad = apply(5, 1);
     let diamond = (apply(l, nodes[1]), apply(l, 2));
     let invalid = (apply(bad, nodes[1]), apply(bad, 2));
+    // select (P → P) (λ h, ...) (λ h, ...). Neither lambda can be
+    // expanded by the surrounding application's independent goal list.
+    let local = apply(5, 6);
+    let inner = apply(l, 7);
+    let continuation = apply(local, inner);
+    let bad_inner = apply(l, 1);
+    let bad_continuation = apply(local, bad_inner);
+    for (i, (rhs, body)) in [(6, continuation), (6, bad_continuation), (1, continuation)]
+        .into_iter()
+        .enumerate()
+    {
+        let id = next + 2 * i as u32;
+        emit(json!({"ie":id,"letE":{"name":0,"type":1,"value":rhs,"body":body,"nondep":false}}));
+        emit(json!({"ie":id+1,"lam":{"name":0,"type":1,"body":id,"binderInfo":"default"}}));
+    }
+    let nested = next + 1;
+    next += 6;
     let finish = |f, left, right, binder| {
         let mut input = data.clone();
         writeln!(input, "{}", json!({"ie":next,"app":{"fn":f,"arg":left}})).unwrap();
@@ -907,31 +924,29 @@ fn both_application_premises_must_finish_in_the_original_scope() {
     };
 
     let mut file = fixture_file("arguments");
+    use Split::*;
     for (f, left, right, binder, expected, split) in [
-        (5, nodes[0], nodes[1], None, "accept", true),
-        (5, nodes[0], nodes[0], None, "accept", false),
-        (5, 1, nodes[1], None, "reject", true),
-        (5, nodes[0], 1, None, "reject", true),
-        (13, 1, 1, None, "reject", false),
-        (19, 1, nodes[1], None, "accept", false),
-        (19, 3, nodes[1], None, "reject", false),
-        (20, nodes[0], 1, None, "accept", false),
-        (20, nodes[0], 3, None, "reject", false),
-        (select, l, r, None, "accept", true),
-        (select, l, nodes[1], None, "reject", true),
-        (5, diamond.0, diamond.1, None, "accept", true),
-        (5, invalid.0, invalid.1, None, "reject", true),
+        (5, nodes[0], nodes[1], None, "accept", Pair),
+        (5, nodes[0], nodes[0], None, "accept", Inline),
+        (5, 1, nodes[1], None, "reject", Pair),
+        (5, nodes[0], 1, None, "reject", Pair),
+        (13, 1, 1, None, "reject", Inline),
+        (19, 1, nodes[1], None, "accept", Dependent),
+        (19, 3, nodes[1], None, "reject", Dependent),
+        (20, nodes[0], 1, None, "accept", Dependent),
+        (20, nodes[0], 3, None, "reject", Dependent),
+        (select, l, r, None, "accept", Pair),
+        (select, l, nodes[1], None, "reject", Pair),
+        (5, diamond.0, diamond.1, None, "accept", Shared),
+        (5, invalid.0, invalid.1, None, "reject", Shared),
         // The same #0 is a proof in one branch and a proposition in the other.
-        (5, nodes[0], 6, Some(1), "accept", true),
-        (5, nodes[0], 6, Some(0), "reject", true),
+        (5, nodes[0], 6, Some(1), "accept", Pair),
+        (5, nodes[0], 6, Some(0), "reject", Pair),
+        (select, l, nested, None, "accept", Nested),
+        (select, l, nested + 2, None, "reject", Nested),
+        (select, l, nested + 4, None, "reject", Pair),
     ] {
-        check_premises(
-            &mut file,
-            &finish(f, left, right, binder),
-            expected,
-            split,
-            left == diamond.0 || left == invalid.0,
-        );
+        check_premises(&mut file, &finish(f, left, right, binder), expected, split);
     }
 }
 
@@ -982,13 +997,21 @@ fn a_compact_proof_can_expose_a_second_premise_during_inference() {
             &mut file,
             &data,
             if bad { "reject" } else { "accept" },
-            n > 8,
-            false,
+            if n > 8 { Split::Pair } else { Split::Inline },
         );
     }
 }
 
-fn check_premises(file: &mut File, data: &[u8], expected: &str, split: bool, diamond: bool) {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Split {
+    Inline,
+    Pair,
+    Shared,
+    Dependent,
+    Nested,
+}
+
+fn check_premises(file: &mut File, data: &[u8], expected: &str, mode: Split) {
     let size = data.len();
     file.set_len(0).unwrap();
     file.rewind().unwrap();
@@ -1011,16 +1034,18 @@ fn check_premises(file: &mut File, data: &[u8], expected: &str, split: bool, dia
         if cfg!(feature = "cache-stats") {
             let report: Value = serde_json::from_slice(&out.stderr).unwrap();
             let forks = &report["caches"]["independent_argument_fork"];
-            let split = split
-                && threads > 1
-                && std::thread::available_parallelism().is_ok_and(|n| n.get() > 1);
-            if diamond && split && std::thread::available_parallelism().is_ok_and(|n| n.get() >= 4)
-            {
-                assert_eq!(report["caches"]["independent_shared_premise"]["hits"], 1);
-                assert!(forks["hits"].as_u64().unwrap() + forks["misses"].as_u64().unwrap() >= 2);
-            }
+            let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
+            let split = mode != Split::Inline && threads > 1 && cpus > 1;
             let hits = forks["hits"].as_u64().unwrap();
             let misses = forks["misses"].as_u64().unwrap();
+            if split && cpus >= 4 {
+                if mode == Split::Shared {
+                    assert_eq!(report["caches"]["independent_shared_premise"]["hits"], 1);
+                }
+                if matches!(mode, Split::Shared | Split::Nested) {
+                    assert!(hits + misses >= 2, "expected at least two forks");
+                }
+            }
             let steps = &report["caches"]["independent_argument_steps"];
             let stolen = steps["hits"].as_u64().unwrap();
             if threads == 1 {
@@ -1030,7 +1055,7 @@ fn check_premises(file: &mut File, data: &[u8], expected: &str, split: bool, dia
             assert_eq!(hits + misses > 0, split, "{expected} ({size} bytes)");
             assert_eq!(
                 misses > 0,
-                split && expected == "reject",
+                split && expected == "reject" && mode != Split::Dependent,
                 "{expected} ({size} bytes)"
             );
         }

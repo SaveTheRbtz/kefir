@@ -10,7 +10,7 @@ mod nodes;
 mod shape;
 
 /// A handle is meaningful only in its originating expression table and ledger.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub(crate) struct ExprId(u32);
 impl ExprId {
     /// Restore a slot previously captured from an original ExprId by private

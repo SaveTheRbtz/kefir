@@ -406,10 +406,16 @@ enum Frame {
         pending: Option<Scope>,
     },
 }
-crate::resource::charged::charged! { Frame => 40 }
+crate::resource::charged::charged! {
+    Frame => 40,
+    (ExprId, ExprId, u32) => 12,
+    ((ExprId, ExprId, u32), ()) => 12,
+}
 
 struct Dag<'k, 'e, 'w, 'r> {
-    fork: Option<(&'k Levels<'k>, &'k super::Scope<'k>, usize)>,
+    // Checked statement, original lexical environment and its graph value.
+    target: Option<(Expression<'w>, u32, Id)>,
+    fork: Option<Fork<'k>>,
     k: &'k mut Kernel<'e, 'w, 'r>,
     h: heap::Heap,
     // Input syntax available for checking. Private formation queries include
@@ -441,7 +447,7 @@ pub(super) fn run(
     k: &mut Kernel<'_, '_, '_>,
     scoped: ScopedRequest<'_, '_>,
     formed: &mut bool,
-    fork: Option<(&Levels, &super::Scope, usize)>,
+    fork: Option<Fork<'_>>,
 ) -> R<bool> {
     let depth = k.depth;
     let mut dag = Dag::new(k);
@@ -520,6 +526,7 @@ pub(super) fn formation(
 impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
     fn new(k: &'k mut Kernel<'e, 'w, 'r>) -> Self {
         Self {
+            target: None,
             fork: None,
             source_end: k.expression_end,
             source_levels: k.level_end,
@@ -767,11 +774,79 @@ impl<'k, 'e, 'w, 'r> Dag<'k, 'e, 'w, 'r> {
         }
         debug_assert_ne!(arg, NONE);
         if s.li == NONE {
+            if let Some((base, outer, id)) = self.target
+                && row.depth() == base.depth()
+                && row.loose_range() > base.loose_range()
+                && self.weakened(base, outer, row, s.env)?
+            {
+                return Ok(id);
+            }
             self.read_scoped::<true>(row, s.env, NONE, arg)
         } else {
             self.read_scoped::<false>(row, s.env, s.li, arg)
         }
     }
+    // A motive often repeats the checked statement under extra binders.
+    // Its newest slot is still pending. Neither depth nor ancestry proves
+    // equality: verify every shifted free index and every local binder.
+    fn weakened(
+        &mut self,
+        base: Expression<'w>,
+        outer: u32,
+        row: Expression<'w>,
+        env: u32,
+    ) -> R<bool> {
+        let by = row.loose_range() - base.loose_range();
+        self.k.steps_by(u64::from(by))?;
+        if self.ancestor(env, by - 1)? != outer {
+            return Ok(false);
+        }
+        let mut bytes = 0;
+        let mut todo = Vec::new();
+        let result = (|| {
+            use ExprKind::*;
+            let exprs = self.k.exprs;
+            let mut seen = Map::default();
+            self.k.b.grow_vec(&mut todo, 1)?;
+            todo.push((base.id(), row.id(), 0));
+            while let Some((x, y, bound)) = todo.pop() {
+                self.k.step()?;
+                let a = exprs.get(x, self.k.b)?;
+                if x == y && a.loose_range() <= bound || seen.contains_key(&(x, y, bound)) {
+                    continue;
+                }
+                let b = exprs.get(y, self.k.b)?;
+                if a.depth() != b.depth() {
+                    return Ok(false);
+                }
+                map_put(self.k.b, &mut bytes, &mut seen, (x, y, bound), ())?;
+                let needed = todo.len() + 3;
+                self.k.b.grow_vec(&mut todo, needed)?;
+                let a = a.kind(exprs, self.k.levels, self.k.b)?;
+                let b = b.kind(exprs, self.k.levels, self.k.b)?;
+                match (a, b) {
+                    (Bound(i), Bound(j)) if i < bound && i == j => (),
+                    (Bound(i), Bound(j)) if i >= bound && i.checked_add(by) == Some(j) => (),
+                    (App(f, x), App(g, y)) => todo.extend([(x, y, bound), (f, g, bound)]),
+                    (Lambda(_, d, t, _), Lambda(_, e, u, _)) | (Pi(_, d, t, _), Pi(_, e, u, _)) => {
+                        todo.extend([(t, u, bound + 1), (d, e, bound)])
+                    }
+                    (Projection(c, i, x), Projection(d, j, y)) if c == d && i == j => {
+                        todo.push((x, y, bound))
+                    }
+                    (Let(_, d, v, t, k), Let(_, e, w, u, l)) if k == l => {
+                        todo.extend([(t, u, bound + 1), (v, w, bound), (d, e, bound)])
+                    }
+                    _ => return Ok(false),
+                }
+            }
+            Ok(true)
+        })();
+        release_vec(todo, self.k.b)?;
+        self.k.b.release(bytes)?;
+        result
+    }
+
     #[inline]
     fn inst(&mut self, binder: Id, arg: Id) -> R<Id> {
         match self.node(binder) {

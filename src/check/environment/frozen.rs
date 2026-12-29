@@ -649,7 +649,7 @@ impl Pending {
                 &mut worker.retention,
                 &mut worker.lane,
                 job.reuse_formation,
-                (worker.lanes > 1).then_some((syntax.1, width)),
+                (worker.lanes > 1).then_some((syntax.1, width, worker.lanes)),
             );
             if attempt != Ok(kernel::Attempt::Checked) {
                 worker.retire_graph()?;

@@ -757,7 +757,7 @@ pub(super) fn frozen_declaration(
     retention: &mut Retention,
     lane: &mut Lane,
     formation_proven: bool,
-    source: Option<(&Levels, usize)>,
+    source: Option<(&Levels, usize, usize)>,
 ) -> Result<Attempt, super::normalization::HeadError> {
     let request = scoped.request();
     if !eligible(request, scope) || !matches!(request.kind, Kind::Theorem | Kind::Definition) {
@@ -777,15 +777,29 @@ pub(super) fn frozen_declaration(
         scoped,
         Some(Frozen {
             formation_proven,
-            source,
+            fork: source.map(|(source, width, lanes)| Fork {
+                source,
+                scope,
+                width,
+                lanes,
+            }),
         }),
     )
+}
+
+// Width is the share of the team still available to this subtree.
+#[derive(Clone, Copy)]
+struct Fork<'a> {
+    source: &'a Levels<'a>,
+    scope: &'a Scope<'a>,
+    width: usize,
+    lanes: usize,
 }
 
 #[derive(Clone, Copy)]
 struct Frozen<'a> {
     formation_proven: bool,
-    source: Option<(&'a Levels<'a>, usize)>,
+    fork: Option<Fork<'a>>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -806,9 +820,7 @@ fn attempt(
     #[cfg(feature = "introspection")]
     let begin = markers::start();
     let mut formation_proven = frozen.is_some_and(|f| f.formation_proven);
-    let fork = frozen
-        .and_then(|f| f.source)
-        .map(|(s, width)| (s, scope, width));
+    let fork = frozen.and_then(|f| f.fork);
     let request = scoped.request();
     k.quot_types = quot_types;
     let retain =
