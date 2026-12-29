@@ -51,7 +51,10 @@ impl Authorities {
 /// declaration's parameters permits a job. It grants no typing judgment,
 /// constant visibility or authority to use the declaration being checked.
 #[derive(Clone, Copy)]
-pub(super) struct ScopedRequest<'a, 'r>(&'a Request<'r>);
+pub(super) struct ScopedRequest<'a, 'r> {
+    request: &'a Request<'r>,
+    pub(super) formed: Option<&'a AtomicBool>,
+}
 
 impl<'a, 'r> ScopedRequest<'a, 'r> {
     pub(super) fn check(
@@ -61,11 +64,14 @@ impl<'a, 'r> ScopedRequest<'a, 'r> {
     ) -> Result<Self, Stop> {
         let originals = [request.ty, request.value.unwrap_or(request.ty)];
         work.check_input_scope_with_summary(request.parameters, &originals, summary)?;
-        Ok(Self(request))
+        Ok(Self {
+            request,
+            formed: None,
+        })
     }
 
     pub(super) fn request(self) -> &'a Request<'r> {
-        self.0
+        self.request
     }
 
     #[cfg(test)]
@@ -86,11 +92,14 @@ impl<'a, 'r> ScopedRequest<'a, 'r> {
                 None,
             )
             .unwrap();
-        Self(request)
+        Self {
+            request,
+            formed: None,
+        }
     }
 }
 
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 #[derive(Default)]
 struct Completion(AtomicU8);
@@ -161,7 +170,7 @@ struct Job {
     hints: u32,
     authority: u32,
     result: Completion,
-    reuse_formation: bool,
+    formed: AtomicBool,
     universes: OriginalUniverseScope,
     name: NameId,
     ty: ExprId,
@@ -185,6 +194,13 @@ fn declaration_kind(request: &Request<'_>) -> Option<DeclarationKind> {
     }
 }
 impl Job {
+    fn scoped<'a, 'r>(&'a self, request: &'a Request<'r>) -> ScopedRequest<'a, 'r> {
+        ScopedRequest {
+            request,
+            formed: Some(&self.formed),
+        }
+    }
+
     fn scope<'a>(&self, req: &Request<'a>) -> Scope<'a> {
         Scope {
             formation: None,
@@ -224,7 +240,7 @@ impl Job {
         let result = private.declaration_session(budget, |work| {
             kernel::check(
                 env,
-                ScopedRequest(req),
+                self.scoped(req),
                 &scope,
                 work,
                 None,
@@ -443,7 +459,7 @@ impl Pending {
                 hints: u32len(env.hints.len())?,
                 authority,
                 result: Completion::default(),
-                reuse_formation,
+                formed: AtomicBool::new(reuse_formation),
                 universes: levels.original_scope(),
                 name: request.name,
                 ty: request.ty,
@@ -631,7 +647,7 @@ impl Pending {
         });
         let attempt = kernel::frozen_declaration(
             &env,
-            ScopedRequest(&request),
+            job.scoped(&request),
             &scope,
             &names,
             syntax.2,
@@ -639,7 +655,6 @@ impl Pending {
             &mut worker.b,
             &mut worker.retention,
             stack,
-            job.reuse_formation,
             fork,
         );
         if attempt != Ok(kernel::Attempt::Checked) {
@@ -861,33 +876,24 @@ r#"{"def":{"all":[1],"hints":"abbrev","levelParams":[],"name":1,"safety":"safe",
                     // the schema. This environment has no quotient package.
                     // Replaying the plain attempt would reject instead.
                     let job = &jobs.jobs[0];
-                    let absent = job.check_private(
-                        &req,
-                        &env,
-                        &frozen,
-                        &mut private,
-                        kernel::Attempt::NeedsQuotient,
-                        None,
+                    let retry = |reason, b: &mut Budget| {
+                        let outcome = job.check_private(&req, &env, &frozen, b, reason, None);
+                        assert_eq!(b.snapshot().live_capacity_bytes, 0);
+                        outcome
+                    };
+                    assert_eq!(
+                        retry(kernel::Attempt::NeedsQuotient, &mut private),
+                        Err(super::super::validation::unsupported())
                     );
-                    assert_eq!(absent, Err(super::super::validation::unsupported()));
-                    assert_eq!(private.snapshot().live_capacity_bytes, 0);
-                    let reason = job
-                        .check_private(
-                            &req,
-                            &env,
-                            &frozen,
-                            &mut private,
-                            kernel::Attempt::Miss,
-                            None,
-                        )
-                        .unwrap()
-                        .unwrap();
+                    assert!(!job.formed.load(Ordering::Relaxed));
+                    let reason = retry(kernel::Attempt::Miss, &mut private).unwrap().unwrap();
+                    assert!(job.formed.load(Ordering::Relaxed));
+                    assert_eq!(retry(kernel::Attempt::Miss, &mut private), Ok(Some(reason)));
                     assert!(
                         super::super::validation::Admission::negative(reason, &frozen).is_ok(),
                         "{version} {body}"
                     );
-                    assert!(!jobs.jobs[0].result.verified());
-                    assert_eq!(private.snapshot().live_capacity_bytes, 0);
+                    assert!(!job.result.verified());
                     checked = true;
                     Ok(())
                 });

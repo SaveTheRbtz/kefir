@@ -369,7 +369,7 @@ impl<'w> Dag<'_, '_, 'w, '_> {
                 let (h, args) = self.parts(cur);
                 let next = match self.node(h) {
                     Node::Ascribed(_, x) => self.apps_from(x, args)?,
-                    Node::Let(_, s, _) => {
+                    Node::Let(_, s, _) | Node::InheritedLet(_, s) => {
                         let b = self.eval(s.body, s.env, s.li)?;
                         self.apps_from(b, args)?
                     }
@@ -787,7 +787,7 @@ impl Dag<'_, '_, '_, '_> {
                 // Substitution may expose an applied closure or a let.
                 // Derive its type without forcing the major. The result
                 // family must independently permit eta below.
-                Node::Ascribed(..) | Node::Let(..) if rec.eta => {}
+                Node::Ascribed(..) | Node::Let(..) | Node::InheritedLet(..) if rec.eta => {}
                 Node::Lam(..) if rec.eta && args.len != 0 => {}
                 _ => return Ok(None),
             }

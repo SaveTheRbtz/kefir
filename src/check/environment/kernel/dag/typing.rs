@@ -21,8 +21,6 @@ struct Spine<'a> {
     parent: Option<&'a Spine<'a>>,
     start: ExprId,
     end: ExprId,
-    // Let bindings for which the checked value already had the annotation.
-    direct: Vec<ExprId>,
 }
 
 impl Dag<'_, '_, '_, '_> {
@@ -48,8 +46,8 @@ impl Dag<'_, '_, '_, '_> {
         self.open_body(Scope { body, ..s }, d, left)
     }
 
-    // Enter the original binders in order, without repeating their
-    // typing judgments. Reproduce the same let representation on both sides.
+    // The parent checked both the annotation and the value of each let.
+    // A thief can demand their type and reduction independently.
     fn reopen(&mut self, path: &Spine<'_>) -> R<u32> {
         let mut root = path.start;
         let mut env = match path.parent {
@@ -62,7 +60,6 @@ impl Dag<'_, '_, '_, '_> {
             None => 0,
         };
         let exprs = self.k.exprs;
-        let mut direct = path.direct.iter().peekable();
         while root != path.end {
             self.k.step()?;
             match exprs
@@ -75,16 +72,14 @@ impl Dag<'_, '_, '_, '_> {
                     root = body;
                 }
                 ExprKind::Let(_, d, v, body, _) => {
-                    let ty = self.eval(d, env, NONE)?;
-                    let value = self.eval(v, env, NONE)?;
-                    // Only the owner's exact intrinsic type permits reusing
-                    // the value itself. A convertible annotation keeps its wrapper.
-                    let x = if direct.next_if_eq(&&root).is_some() {
-                        value
-                    } else {
-                        self.mk(Node::Ascribed(ty, value))?
-                    };
-                    self.info_mut(x)?.verify(ty);
+                    let x = self.mk(Node::InheritedLet(
+                        d,
+                        Scope {
+                            body: v,
+                            env,
+                            li: NONE,
+                        },
+                    ))?;
                     env = self.push(env, x)?;
                     root = body;
                 }
@@ -483,15 +478,9 @@ impl Dag<'_, '_, '_, '_> {
             }
         }
         self.k.enter()?;
-        let mut path = Spine {
-            parent,
-            start,
-            end,
-            direct: Vec::new(),
-        };
+        let mut path = Spine { parent, start, end };
         let result = self.check_spine(&mut path, env, expected, fork);
         self.k.leave();
-        release_vec(path.direct, self.k.b)?;
         result
     }
 
@@ -525,11 +514,6 @@ impl Dag<'_, '_, '_, '_> {
                         let value = self.eval(v, env, NONE)?;
                         let slot = self.push(env, value)?;
                         env = self.let_env::<true>(ty, slot)?;
-                        if env == slot {
-                            let end = path.direct.len() + 1;
-                            self.k.b.grow_vec(&mut path.direct, end)?;
-                            path.direct.push(root);
-                        }
                         root = body;
                     }
                     _ => break,
@@ -902,7 +886,9 @@ impl Dag<'_, '_, '_, '_> {
         self.k.b.observe(crate::resource::Event::Inferences, 1);
         let ty = match self.node(t) {
             Node::Var(_, domain) => domain,
-            Node::Inherited(d, env) => self.eval(d, env, NONE)?,
+            Node::Inherited(d, env) | Node::InheritedLet(d, Scope { env, .. }) => {
+                self.eval(d, env, NONE)?
+            }
             Node::Sort(level) => {
                 let succ = self.k.succ(level)?;
                 self.inferred_sort(succ)?

@@ -128,7 +128,7 @@ impl Readback {
             Node::Ascribed(_, x) => return self.quote(d, x),
             Node::Lit(e) => Row::Existing(e),
             Node::Small(a, b) => self.natural(d.k.b, u64::from(a) | (u64::from(b) << 32))?,
-            Node::Wide(_) | Node::Fun(..) => return no(),
+            Node::Wide(_) | Node::Fun(..) | Node::InheritedLet(..) => return no(),
         };
         self.add(d, row)
     }

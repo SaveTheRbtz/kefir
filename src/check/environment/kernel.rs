@@ -590,7 +590,6 @@ pub(super) fn check(
             retention.take(),
             *work.stack_range,
             scoped,
-            None,
             fork,
         )
         .map_err(Stop::Normalization)?;
@@ -731,7 +730,6 @@ pub(super) fn frozen_declaration(
     budget: &mut Budget,
     retention: &mut Retention,
     stack: StackRange,
-    formation_proven: bool,
     fork: Option<Fork<'_>>,
 ) -> Result<Attempt, super::normalization::HeadError> {
     let request = scoped.request();
@@ -750,7 +748,6 @@ pub(super) fn frozen_declaration(
         Some(retention),
         stack,
         scoped,
-        Some(formation_proven),
         fork,
     )
 }
@@ -775,14 +772,14 @@ fn attempt(
     mut retention: Option<&mut Retention>,
     stack: StackRange,
     scoped: ScopedRequest<'_, '_>,
-    frozen_formation: Option<bool>,
     fork: Option<Fork<'_>>,
 ) -> Result<Attempt, super::normalization::HeadError> {
     let mut k = Kernel::new_in(environment, names, exprs, levels, budget, scope, stack);
     #[cfg(feature = "introspection")]
     let begin = markers::start();
-    let frozen = frozen_formation.is_some();
-    let mut formation_proven = frozen_formation.unwrap_or_default();
+    use std::sync::atomic::Ordering::Relaxed;
+    let frozen = scoped.formed.is_some() && retention.is_some();
+    let mut formed = scoped.formed.is_some_and(|v| v.load(Relaxed));
     let request = scoped.request();
     k.quot_types = quot_types;
     let retain =
@@ -809,7 +806,7 @@ fn attempt(
         }
         #[cfg(feature = "cache-stats")]
         let start = (k.steps, std::time::Instant::now());
-        let result = dag::run(&mut k, scoped, &mut formation_proven, fork);
+        let result = dag::run(&mut k, scoped, &mut formed, fork);
         #[cfg(feature = "cache-stats")]
         let verified = matches!(result, Ok(true));
         cache_event!(DagSteps, score(verified, k.steps - start.0));
@@ -843,6 +840,15 @@ fn attempt(
     let mut cleanup = k.retire();
     if graph_started {
         cleanup = select_cleanup([cleanup, levels.end_graph(budget)]);
+    }
+    // Retries belong to this exact job and never overlap. Preserve only
+    // the statement judgment, even when the body ran out of storage.
+    if cleanup.is_ok()
+        && formed
+        && result.is_err()
+        && let Some(slot) = scoped.formed
+    {
+        slot.store(true, Relaxed);
     }
     let answer = finish_attempt(result, cleanup, wants_quot)?;
     // A fresh serial graph with the same authority would repeat this miss.

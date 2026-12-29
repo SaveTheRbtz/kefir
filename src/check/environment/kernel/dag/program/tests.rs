@@ -87,6 +87,7 @@ fn inherited_domains_resolve_in_their_own_checked_prefix() {
     let prop = c.push(Sort(LevelId::ZERO));
     let last = c.push(Bound(0));
     let prior = c.push(Bound(1));
+    let first = c.push(Bound(2));
     c.run(|d| {
         let a = d.mk(Node::Inherited(prop, 0)).unwrap();
         let env = d.push(0, a).unwrap();
@@ -100,6 +101,21 @@ fn inherited_domains_resolve_in_their_own_checked_prefix() {
         assert_eq!(d.info(y).ty(), NONE);
         assert_eq!(d.infer(y).unwrap(), b);
         assert_eq!(d.info(a).known(), NONE);
+        // let h : a := x. Asking for its type leaves the RHS unevaluated.
+        let env = d.push(env, x).unwrap();
+        let binding = d
+            .mk(Node::InheritedLet(
+                first,
+                Scope {
+                    body: last,
+                    env,
+                    li: NONE,
+                },
+            ))
+            .unwrap();
+        assert_eq!(d.infer(binding).unwrap(), a);
+        assert_eq!(d.info(binding).reduction, NONE);
+        assert_eq!(d.whnf(binding).unwrap(), x);
         let ty = d.infer(a).unwrap();
         assert_eq!(d.infer(b).unwrap(), ty);
         assert_ne!(d.fresh(ty).unwrap(), a);
