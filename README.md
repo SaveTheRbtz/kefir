@@ -12,32 +12,33 @@ inductive types and their recursors from the declarations.
 <!-- zen3:start -->
 ## Zen 3 benchmarks
 
-Ryzen 9 5900X · Windows · 96 GiB limit · PGO + fat LTO · `151a519`
+Ryzen 9 5900X · Windows · 96 GiB limit · PGO + fat LTO · `f8b7bd1`
 
 | Workload | Completed / tested | Check time (s) | Instructions (billions) | Peak RAM (GiB) |
 | --- | ---: | ---: | ---: | ---: |
-| Arena | 514/514 | **19.3 ± 0.5** | 1,202.0 ± 15.2 | 15.09 |
-| [Fermat’s Last Theorem](https://github.com/anthropics/fermats-last-theorem) | 1/1 | **1,473.2** | 30,655.9 | 51.71 |
-| [Alpoge](https://github.com/AndrewVSutherland/alpoge-anon-claude) | 56/56 | **479.7** | 17,622.6 | 10.29 |
-| [Short GRH, compact](https://github.com/lsernau/grh-lean) | 1/1 | **88.2 ± 193.9** | 1,565.6 ± 1,776.9 | 63.86 |
-| [anthropics/formal-math](https://github.com/anthropics/formal-math/tree/6bb031d7ecd6f25331359cd20e5d4333f389da9b) | 10/10 | **32.3 ± 0.6** | 1,353.5 ± 21.9 | 10.54 |
-| [LeanBio](https://github.com/fractastical/leanbio/tree/23c38ad2d4b9c46a6f1b0158faae973751545635) | 1/1 | **17.6** | 667.2 | 13.83 |
-| [Short GRH, readable](https://github.com/lsernau/grh-lean) | 1/1 | **17.2 ± 3.2** | 646.4 ± 18.7 | 9.14 |
-| Navier–Stokes | 1/1 | **16.7 ± 1.3** | 720.5 ± 19.5 | 13.82 |
-| [PFR](https://github.com/teorth/pfr/tree/7849ee69585c43b67f166e11a00e6cb1a3c0bde5) | 2/2 | **12.7** | 434.9 | 4.32 |
-| [Physlib](https://github.com/leanprover-community/physlib/tree/4e76aaeaa484b64526fcd10b6ac9b8f347642c59) | 1/1 | **11.7** | 590.9 | 15.42 |
-| [FormalChem](https://github.com/FormalChem/FormalChem/tree/1a355a93e469f271d230b3289f8fc8bc3443cdbe) | 1/1 | **10.3** | 399.6 | 8.81 |
-| [Formalized Formal Logic](https://github.com/FormalizedFormalLogic/Foundation/tree/9a1b8963da1e9669ce60034a7fa761ea9593bc2c) | 3/3 | **8.9** | 295.5 | 2.53 |
-| [FloatLib](https://github.com/lean-dojo/FloatLib/tree/fdbbf09499c5693bbbdb49c3d3e32ec414521a89) | 1/1 | **8.5** | 365.3 | 8.92 |
-| [Lean4Lean](https://github.com/digama0/lean4lean/tree/d0d21c1f65677ea6b6cbf302e3c5f4b5d55c1436) | 3/3 | **8.2** | 283.2 | 2.42 |
-| GRH | 0/1 (timeout) | **—** | — | — |
+| Arena | 514/514 | **19.0 ± 0.2** | 1,196.3 ± 17.5 | 16.27 |
+| [Alpoge](https://github.com/AndrewVSutherland/alpoge-anon-claude) | 56/56 | **492.9** | 17,642.5 | 11.23 |
+| [anthropics/formal-math](https://github.com/anthropics/formal-math/tree/6bb031d7ecd6f25331359cd20e5d4333f389da9b) | 10/10 | **31.8 ± 0.6** | 1,355.0 ± 29.9 | 10.44 |
+| [Short GRH, compact](https://github.com/lsernau/grh-lean) | 1/1 | **28.9 ± 8.3** | 1,025.1 ± 39.7 | 11.07 |
+| Navier–Stokes | 1/1 | **20.5 ± 7.8** | 727.5 ± 24.8 | 13.82 |
+| [Equational Theories](https://github.com/teorth/equational_theories/tree/c680a76783d26778c910823416cc40a48df7518d) | 1/1 | **18.1** | 518.1 | 11.97 |
+| [LeanBio](https://github.com/fractastical/leanbio/tree/23c38ad2d4b9c46a6f1b0158faae973751545635) | 1/1 | **18.0** | 664.5 | 13.85 |
+| [Short GRH, readable](https://github.com/lsernau/grh-lean) | 1/1 | **15.9 ± 3.8** | 648.0 ± 10.2 | 9.17 |
+| [PFR](https://github.com/teorth/pfr/tree/7849ee69585c43b67f166e11a00e6cb1a3c0bde5) | 2/2 | **12.5** | 432.1 | 4.31 |
+| [Physlib](https://github.com/leanprover-community/physlib/tree/4e76aaeaa484b64526fcd10b6ac9b8f347642c59) | 1/1 | **11.9** | 588.5 | 15.51 |
+| [FormalChem](https://github.com/FormalChem/FormalChem/tree/1a355a93e469f271d230b3289f8fc8bc3443cdbe) | 1/1 | **10.5** | 396.9 | 8.79 |
+| [Formalized Formal Logic](https://github.com/FormalizedFormalLogic/Foundation/tree/9a1b8963da1e9669ce60034a7fa761ea9593bc2c) | 3/3 | **8.9** | 299.5 | 2.52 |
+| [FloatLib](https://github.com/lean-dojo/FloatLib/tree/fdbbf09499c5693bbbdb49c3d3e32ec414521a89) | 1/1 | **8.5** | 368.4 | 9.36 |
+| [Lean4Lean](https://github.com/digama0/lean4lean/tree/d0d21c1f65677ea6b6cbf302e3c5f4b5d55c1436) | 3/3 | **8.5** | 284.1 | 2.54 |
+| [Fermat’s Last Theorem](https://github.com/anthropics/fermats-last-theorem) | 0/1 (timeout) | **—** | — | — |
 
 Times and instructions are totals per pass. ± gives the 95% confidence interval across repeated passes.
 [Revisions, coverage and counters](scripts/bench/README.md#zen-3-comparison)
 <!-- zen3:end -->
 
-Whole-library runs for [OpenAI/math and TauCeti](scripts/bench/README.md#coverage)
-are underway. The table excludes partial exports.
+Full GRH ended with `internal.allocation`. The table excludes failed timings
+and partial exports. [OpenAI/math and TauCeti](scripts/bench/README.md#coverage)
+are still running.
 
 Acceptance is relative to the axioms the report lists. It does not establish that
 a theorem states the intended claim or that its assumptions are justified.

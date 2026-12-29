@@ -307,16 +307,19 @@ mark. Peak RAM across a repository is the maximum over all completed checks.
 
 ### Coverage
 
-Arena, formal-math, Navier–Stokes and both short GRH variants each have
-four passes. Compact GRH took 24.4, 26.7, 270.9 and 30.6 seconds. The third
-pass retired 3.24 trillion instructions and peaked at 63.86 GiB. All four
-passes contribute to its interval. The other projects have one pass.
+Arena, formal-math, Navier–Stokes and both short GRH variants have four
+passes each. Other rows have one. Fermat timed out after reading the file
+in 41 seconds. It averaged 1.07 active CPUs over the hour. Full GRH exited
+twice with code 3. The second run reported `internal.allocation` at
+`GlobalTheory.Mem.R3.SelC.pack_heq` (declaration 855,111).
 
 [Project pins](windows/projects.csv) identify the full library exports.
 Lean4Lean has three import groups with conflicting declarations. Foundation
 has a library and two executables that each define `main`. PFR includes
 the solution and a separate challenge statement. Physlib includes
-`Physlib`, `PhyslibAlpha` and `QuantumInfo`. Times for these groups
+`Physlib`, `PhyslibAlpha` and `QuantumInfo`. For Equational Theories we
+removed the UTF-8 byte order mark from `Generated/Z3GenNonImp.lean`
+in the build copy so Lean could parse it. Times for these groups
 include the dependencies of each export. The checker allows declared axioms,
 including `sorryAx` where present. The Alpoge pass covered all 56
 [published solution exports](windows/mit-solutions.csv), including SharpMordell.
