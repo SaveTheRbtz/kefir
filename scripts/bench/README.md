@@ -504,7 +504,7 @@ per cell without profiling wrappers. At low load the automatic runs
 averaged 1.00 and 1.95 active CPUs. Peak managed capacity grew from
 189.5 to 211.4 MiB. This measures a balanced pair in one synthetic proof.
 
-We kept the existing declaration scheduler. In single [Intel Arena
+In single [Intel Arena
 runs](evidence/recursive-proofs.csv), offering half a queue after a block
 of input or work (v34) or enough new rows in the offered half (v37) used
 957.37 and 952.67 billion instructions. The matching control (v30) used
@@ -524,6 +524,23 @@ pairs. From `f37f1b4` to `2d52d60` the mean paired time changes were
 −5.2% on Std and +3.5% on Cedar. Both 95% Student intervals include
 zero (−23.1% to +12.7% and −6.2% to +13.3%). These samples establish
 no library speedup. Full Fermat timings above predate these changes.
+
+### Stealing queued declarations
+
+At `8441002` a worker can offer half its queue **before** checking a proof.
+It does this on a cold graph, at a large proof or on retry when Rayon has
+no other local work. An unstolen range keeps the same graph. The cost of
+previous arithmetic no longer affects when a lane splits.
+
+[Diagnostic runs](evidence/proof-ranges.csv) on eight Intel threads used
+`cache-stats`, 48 GiB and native release builds without PGO. We alternated
+offering at every opportunity (`every`) and at the boundaries above
+(`boundary`) four times. All checks passed. Mean user instructions fell
+from 57.2 to 50.4 billion on Std, 78.8 to 66.9 on Cedar and 214.0 to 186.4
+on CSLib. These are increases over single observations of 47.8, 64.6 and
+183.9 billion on `45ed57c`. On 32 queued proofs in one namespace the
+old scheduler exposed no ranges and the new one had five stolen per run.
+These counts under contention do not establish a wall-clock improvement.
 
 ### Native graph storage
 
