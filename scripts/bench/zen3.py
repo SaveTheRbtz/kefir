@@ -133,6 +133,9 @@ def validate(data):
                 require(report["code"] == "checked" and int(report["accounting"]["input_bytes"]) == r["bytes"], name)
     for name, project in projects.items():
         require(project not in groups or name in groups[project], f"Incomplete project {project}")
+    for group in ("alpoge", "formal", "math"):
+        if group in groups:
+            require(groups[group].keys() == expected[group].keys(), f"Incomplete project {group}")
     return revisions.pop(), groups
 
 

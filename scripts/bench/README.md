@@ -316,7 +316,8 @@ Lean4Lean has three import groups with conflicting declarations. Foundation
 has a library and two executables that each define `main`. PFR includes
 the solution and a separate challenge statement. Times for these groups
 include the dependencies of each export. The checker allows declared axioms,
-including `sorryAx` where present.
+including `sorryAx` where present. The Alpoge pass covered all 56
+[published solution exports](windows/mit-solutions.csv), including SharpMordell.
 
 The [OpenAI catalog](windows/jobs.csv) tracks 474 configurations at
 [`0364b3e`](https://github.com/openai/math/tree/0364b3e06d1c3b91010358658966a9ae79491f15/lean).
@@ -329,7 +330,7 @@ GRH, Fermat and Alpoge's `02-SharpMordellConjectureProved` completed on
 All three returned `resource.concurrent` on `a2c696d` after reading their inputs.
 Their working sets peaked at 78.38, 14.65 and 13.81 GiB respectively. The
 [accounting rules](#accounting) distinguish these measurements from managed
-capacity. Alpoge's total covers the 55 successful checks. A repository with
+capacity. The old Alpoge total covered 55 successful checks. A repository with
 no completed checks has no timing or instruction total.
 
 Separate Windows runs with cache counters and allocation logging found

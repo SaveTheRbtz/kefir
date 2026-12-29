@@ -33,9 +33,10 @@ class Publish(unittest.TestCase):
                           "short-grh": 2, "fermat": 1, "alpoge": 56})
 
     def test_cannot_drop_a_project_root(self):
-        self.data["runs"] = [r for r in self.data["runs"] if r["task"] != "lean4lean-2"]
-        with self.assertRaisesRegex(RuntimeError, "Incomplete project"):
-            zen3.render(self.data)
+        for name in ("lean4lean-2", "formal-eth", "02-SharpMordellConjectureProved"):
+            other = [r for r in self.data["runs"] if r["task"] != name]
+            with self.subTest(name=name), self.assertRaisesRegex(RuntimeError, "Incomplete project"):
+                zen3.render(dict(self.data, runs=other))
 
     def test_sum_same_accepted_inputs_once_per_complete_pass(self):
         checks = {"a": {0: accepted(1), 1: accepted(2), 2: accepted(5)},
