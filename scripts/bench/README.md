@@ -522,25 +522,31 @@ pairs. From `f37f1b4` to `2d52d60` the mean paired time changes were
 zero (−23.1% to +12.7% and −6.2% to +13.3%). These samples establish
 no library speedup. Full Fermat timings above predate these changes.
 
-### Stealing queued declarations
+### Sharing a proof queue
 
-Workers now pull individual proofs from one input cursor. A thread takes
-its previous graph when available. During a nested join it can use another
-free graph. The cursor advances monotonically, so each graph sees proofs
-in increasing order. No graph can cross an input boundary.
+Workers claim adjacent proofs in source order. Each claim takes the remaining
+count divided by the worker count, rounded up. This shrinks to one proof as
+the queue empties. Each thread prefers its previous graph and can take
+another free graph during a nested join. Graphs stay within one input.
 
-The earlier scheduler at `8441002` offered half a queue on a cold graph,
-at a large proof or on retry when Rayon had no other local work.
+[Three trials per variant](evidence/proof-queue.csv) compared lanes at
+`9446528`, single claims and guided claims as in `c9e779d`. For each input,
+all nine reports agreed apart from build and cost fields. The prototypes
+predate the stack guard cleanup. As in the [earlier range trials](evidence/proof-ranges.csv),
+we used eight Intel threads, 48 GiB and `cache-stats` without PGO. These runs
+used Rust 1.101.0 and native O3. Host contention rules out timing claims.
 
-[Diagnostic runs](evidence/proof-ranges.csv) on eight Intel threads used
-`cache-stats`, 48 GiB and native release builds without PGO. We alternated
-offering at every opportunity (`every`) and at the boundaries above
-(`boundary`) four times. All checks passed. Mean user instructions fell
-from 57.2 to 50.4 billion on Std, 78.8 to 66.9 on Cedar and 214.0 to 186.4
-on CSLib. These are increases over single observations of 47.8, 64.6 and
-183.9 billion on `45ed57c`. On 32 queued proofs in one namespace the
-old scheduler exposed no ranges and the new one had five stolen per run.
-These counts under contention do not establish a wall-clock improvement.
+| Export | Mean user instructions in billions, lanes → single → guided | Mean graph misses, lanes → guided | Mean peak RSS in MiB, lanes → guided |
+|---|---:|---:|---:|
+| Std | 48.91 → 48.32 → 46.68 | 135 → 11 | 1,421 → 1,410 |
+| Cedar | 65.76 → 64.70 → 63.59 | 265 → 65 | 1,729 → 1,828 |
+| CSLib | 182.05 → 192.69 → 178.61 | 456 → 88 | 2,998 → 3,141 |
+| 32 queued proofs | 2.74 → 2.75 → 2.75 | 6 → 8 | 182 → 267 |
+
+In separate single-claim runs we counted steps inside `compile_signature`,
+including unsuccessful attempts. They accounted for 0.33% of evaluator
+steps on Std, 0.37% on Cedar and 0.68% on CSLib. Programs stay with their
+graph because closed operands and universe instances use its local IDs.
 
 ### Native graph storage
 
