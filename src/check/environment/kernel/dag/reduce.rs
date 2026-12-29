@@ -4,6 +4,8 @@ use super::*;
 
 use super::descent::Descent;
 
+mod powers;
+
 impl Args {
     #[inline]
     pub(super) fn after(self, n: u32) -> Self {
@@ -1059,27 +1061,32 @@ impl Dag<'_, '_, '_, '_> {
                 _ => {}
             }
         }
-        let Some(x) = self.natural_operand(a)? else {
-            return Ok(None);
-        };
-        let Some(y) = self.natural_operand(b)? else {
-            return Ok(None);
-        };
-        if let Some(op) = op {
-            self.arithmetic(op, x, y).map(Some)
+        let answer = if let Some(equality) = pred
+            && let Some(answer) = self.compare_powers(a, b, equality)?
+        {
+            answer
         } else {
+            let Some(x) = self.natural_operand(a)? else {
+                return Ok(None);
+            };
+            let Some(y) = self.natural_operand(b)? else {
+                return Ok(None);
+            };
+            if let Some(op) = op {
+                return self.arithmetic(op, x, y).map(Some);
+            }
             let order = self.natural_order(x, y)?;
-            let v = if pred == Some(true) {
+            if pred == Some(true) {
                 order.is_eq()
             } else {
-                !order.is_gt()
-            };
-            let Some(name) = self.k.env.natural_predicate_constructor(v) else {
-                return no();
-            };
-            let ci = self.k.const_info(name)?;
-            self.mk(Node::Const(ci, 0)).map(Some)
-        }
+                order.is_le()
+            }
+        };
+        let Some(name) = self.k.env.natural_predicate_constructor(answer) else {
+            return no();
+        };
+        let ci = self.k.const_info(name)?;
+        self.mk(Node::Const(ci, 0)).map(Some)
     }
 }
 
@@ -1262,11 +1269,8 @@ fn matching_the_zero_case_is_insufficient_for_structural_indexing() {
 }
 
 #[cfg(all(test, not(target_family = "wasm")))]
-#[test]
-fn binary_call_meets_its_alias_before_arithmetic_or_descent() {
-    // Both definitions are checked. This local addition has no certificate:
-    // a demand must still use the ordinary recursive equation.
-    let input = nat_fixture_prefix()
+fn binary_fixture() -> String {
+    nat_fixture_prefix()
         + r#"{"in":43,"str":{"pre":0,"str":"plus"}}
 {"in":44,"str":{"pre":0,"str":"alias"}}
 {"in":45,"str":{"pre":0,"str":"test"}}
@@ -1287,7 +1291,15 @@ fn binary_call_meets_its_alias_before_arithmetic_or_descent() {
 {"ie":147,"const":{"name":44,"us":[]}}
 {"ie":148,"app":{"fn":26,"arg":9}}
 {"thm":{"all":[45],"levelParams":[],"name":45,"type":148,"value":133}}
-"#;
+"#
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+#[test]
+fn binary_call_meets_its_alias_before_arithmetic_or_descent() {
+    // Both definitions are checked. This local addition has no certificate:
+    // a demand must still use the ordinary recursive equation.
+    let input = binary_fixture();
     with_projection_fixture(&input, [146, 147, 104, 5], |d, [plus, alias, nat, flag]| {
         let Node::Const(ci, 0) = d.node(plus) else {
             panic!()

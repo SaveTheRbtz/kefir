@@ -327,7 +327,7 @@ impl<'w> Dag<'_, '_, 'w, '_> {
         Ok(Some(result))
     }
 
-    fn successor(&mut self, head: Id) -> R<bool> {
+    pub(super) fn successor(&mut self, head: Id) -> R<bool> {
         Ok(matches!(self.node(head), Node::Const(c, 0)
             if self.k.nat_ctors()?.is_some_and(|(_, _, s)| c == s)))
     }
