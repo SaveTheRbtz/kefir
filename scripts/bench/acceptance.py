@@ -39,7 +39,8 @@ def source_id(root):
 def recipe(root):
     return dict(settings=SETTINGS,
                 rustc=subprocess.check_output(["rustc", "-vV"], cwd=root, text=True),
-                builder=arena.digest(PGO / "build.sh"), generator=arena.digest(PGO / "workload.py"))
+                builder=arena.digest(PGO / "build.sh"), generator=arena.digest(PGO / "workload.py"),
+                arithmetic=arena.digest(PGO / "arithmetic.ndjson.gz"))
 
 
 def build(root, dest):
@@ -57,7 +58,7 @@ def build(root, dest):
     hashes = {name: digest for digest, name in
               (line.split() for line in (dest / "pgo/training.sha256").read_text().splitlines())}
     profile = hashes.pop("merged.profdata")
-    if set(hashes) != {"training.ndjson", "invalid.ndjson"}:
+    if set(hashes) != {"training.ndjson", "invalid.ndjson", "arithmetic.ndjson"}:
         raise ValueError("missing synthetic training digests")
     return dict(build_id=uuid4().hex, source=before, recipe=config, training=hashes,
                 profile=profile, image=arena.digest(dest / "pgo/kefir"))

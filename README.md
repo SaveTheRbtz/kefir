@@ -169,7 +169,7 @@ For a build tuned to the machine it runs on, use
 `RUSTFLAGS="-C target-cpu=native" cargo build --release --locked`.
 The ordinary build above remains the reference build.
 
-For a profile-guided native build, the following command generates its own
+For a profile-guided native build, the following command prepares its own
 training exports. It needs Python 3.9 or newer and the Rust LLVM tools.
 Run it from the repository root.
 
@@ -180,9 +180,11 @@ IN=path/to/export.ndjson ./target/pgo/kefir
 ```
 
 The generated workload exercises dependent functions, universe instantiation,
-finite inductives and their recursors, proof comparison and rejection. The
-command trains the same checker with one thread and then with the CPUs
-available to the process.
+finite inductives and their recursors, proof comparison and rejection.
+The build also checks [wide natural arithmetic](scripts/pgo/arithmetic.lean)
+using a pinned export from upstream Kefir. Each input runs with one thread
+and with all available CPUs. Profile merging gives the generated inputs
+weight 10 and arithmetic weight 1.
 To train on your own exports, pass their paths to
 `scripts/pgo/build.sh`. The script builds for the current CPU and
 writes the checker to `target/pgo/kefir` (under `CARGO_TARGET_DIR` when set).

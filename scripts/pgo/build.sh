@@ -53,18 +53,24 @@ build() {
 
 if [ "$synthetic" = true ]; then
     export CARGO_PROFILE_RELEASE_LTO="${CARGO_PROFILE_RELEASE_LTO-fat}"
-    python3 "$(dirname "$0")/workload.py" "$work/training.ndjson" "$work/invalid.ndjson" 2048
-    set -- "$work/training.ndjson" "$work/invalid.ndjson"
+    python3 "$(dirname "$0")/workload.py" "$work/training.ndjson" "$work/invalid.ndjson" 2048 "$work/arithmetic.ndjson"
+    set -- "$work/training.ndjson" "$work/invalid.ndjson" "$work/arithmetic.ndjson"
 fi
 
 # Train the inline and pooled paths with the same inputs.
 build "-Cprofile-generate${separator}-Cllvm-args=--instrprof-atomic-counter-update-all"
 checker=$work/$host/release/kefir
 for input do
+    # Upstream's 10:1 balance keeps wide arithmetic visible without making
+    # it the dominant workload. User-supplied files retain equal weights.
+    weight=1
+    if [ "$synthetic" = true ] && [ "$input" != "$work/arithmetic.ndjson" ]; then
+        weight=10
+    fi
     status=0
-    IN="$input" LLVM_PROFILE_FILE="$work/%m.profraw" "$checker" "$policy" --proof-threads=1 >/dev/null || status=$?
+    IN="$input" LLVM_PROFILE_FILE="$work/$weight-single-%m.profraw" "$checker" "$policy" --proof-threads=1 >/dev/null || status=$?
     parallel_status=0
-    IN="$input" LLVM_PROFILE_FILE="$work/worker-%m.profraw" \
+    IN="$input" LLVM_PROFILE_FILE="$work/$weight-worker-%m.profraw" \
         "$checker" "$policy" >/dev/null || parallel_status=$?
     if [ "$parallel_status" -ne "$status" ]; then
         echo "Training exit codes differ on $input ($status and $parallel_status)." >&2
@@ -72,7 +78,7 @@ for input do
     fi
     if [ "$synthetic" = true ]; then
         case "$input:$status" in
-            "$work/training.ndjson:0"|"$work/invalid.ndjson:1") ;;
+            "$work/training.ndjson:0"|"$work/arithmetic.ndjson:0"|"$work/invalid.ndjson:1") ;;
             *) echo "Unexpected generated training result for $input (exit $status)." >&2; exit 1 ;;
         esac
     fi
@@ -81,12 +87,17 @@ for input do
         *) echo "Training stopped on $input (exit $status)." >&2; exit "$status" ;;
     esac
 done
-"$profdata" merge -o "$work/merged.profdata" "$work"/*.profraw
+set --
+for raw in "$work"/*.profraw; do
+    name=${raw##*/}
+    set -- "$@" "--weighted-input=${name%%-*},$raw"
+done
+"$profdata" merge -o "$work/merged.profdata" "$@"
 build "-Cprofile-use=$work/merged.profdata"
 # The acceptance runner needs these digests before the private build
 # directory disappears. Leave ordinary builds and user inputs alone.
 if [ "$synthetic" = true ] && [ "${KEFIR_PGO_RECEIPT:-}" = 1 ]; then
-    (cd "$work" && sha256sum training.ndjson invalid.ndjson merged.profdata) > "$out/training.sha256"
+    (cd "$work" && sha256sum training.ndjson invalid.ndjson arithmetic.ndjson merged.profdata) > "$out/training.sha256"
 fi
 mv "$checker" "$out/kefir"
 echo "$out/kefir"

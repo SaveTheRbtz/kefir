@@ -93,6 +93,9 @@ class Publish(unittest.TestCase):
             if "resource_profile" in row:
                 row["resource_profile"] = zen3.arena.ZEN3_PROFILE
                 row["options"].insert(1, "--memory=98304")
+        with self.assertRaisesRegex(RuntimeError, "training inputs"):
+            zen3.validate(self.data)
+        build["arithmetic_sha256"] = zen3.TRAINING["arithmetic_sha256"]
         zen3.validate(self.data)
         build["allocator"] = "Windows system"
         with self.assertRaises(RuntimeError):

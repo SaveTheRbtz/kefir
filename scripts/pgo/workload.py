@@ -1,5 +1,7 @@
-"""Generate two deterministic lean4export inputs without an installed Lean library."""
+"""Prepare deterministic PGO inputs without an installed Lean library."""
 from functools import cache
+import gzip
+from hashlib import sha256
 from itertools import count
 import json
 from pathlib import Path
@@ -352,3 +354,8 @@ if __name__ == "__main__":
     for destination, rounds, invalid in [(sys.argv[1], valid_rounds, False), (sys.argv[2], 2, True)]:
         with Path(destination).open("w", encoding="utf-8") as output:
             generate(output, rounds, invalid)
+    if len(sys.argv) > 4:
+        data = gzip.decompress(Path(__file__).with_name("arithmetic.ndjson.gz").read_bytes())
+        if sha256(data).hexdigest() != "8b59c39c74427ea79f65c0eb50c1f729cb2bf6be1da121dbaed1d3e22f2ba6cf":
+            raise ValueError("wide arithmetic training export changed")
+        Path(sys.argv[4]).write_bytes(data)

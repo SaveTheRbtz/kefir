@@ -212,13 +212,13 @@ class AcceptanceTests(unittest.TestCase):
                 out = Path(env["CARGO_TARGET_DIR"]) / "pgo"
                 out.mkdir()
                 (out / "kefir").write_bytes(b"checker")
-                (out / "training.sha256").write_text("a  training.ndjson\nb  invalid.ndjson\nc  merged.profdata\n")
+                (out / "training.sha256").write_text("a  training.ndjson\nb  invalid.ndjson\nd  arithmetic.ndjson\nc  merged.profdata\n")
 
             with patch("acceptance.recipe", return_value=config), patch("acceptance.source_id", return_value="src"), \
                     patch("acceptance.subprocess.run", side_effect=fake_build):
                 b = acceptance.build(root, dest)
                 self.assertEqual(b["profile"], "c")
                 self.assertEqual(b["image"], acceptance.arena.digest(dest / "pgo/kefir"))
-                self.assertEqual(b["training"], {"training.ndjson": "a", "invalid.ndjson": "b"})
+                self.assertEqual(b["training"], {"training.ndjson": "a", "invalid.ndjson": "b", "arithmetic.ndjson": "d"})
                 with self.assertRaises(FileExistsError):
                     acceptance.build(root, dest)

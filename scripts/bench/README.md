@@ -594,13 +594,16 @@ exclusive Windows host. Put one object in `spec.json` with the Git
 beside its `.tar.gz` archive. The runner sets the budget at launch and
 records a single `results/build.json` for all workloads.
 
-Generate `training.ndjson` and `invalid.ndjson` with
-[the synthetic generator](../pgo/workload.py) and scale 2048.
+Prepare the three training files with
+`python scripts/pgo/workload.py training.ndjson invalid.ndjson 2048 arithmetic.ndjson`.
+The generator verifies the pinned arithmetic export before writing it.
 Build with `-Cprofile-generate -Cllvm-args=--instrprof-atomic-counter-update-all`.
-Run both inputs with one worker and with all processors, excluding native-marked
+Run all three inputs with one worker and with all processors, excluding native-marked
 axioms. Flush the instrumented MSVC training driver with
-`__llvm_profile_write_file` before process exit. Merge the four profiles
-using the matching `llvm-profdata` and rebuild the regular checker with
+`__llvm_profile_write_file` before process exit. Merge the six profiles
+using the matching `llvm-profdata` with weight 10 for each generated input
+and 1 for arithmetic. Record `arithmetic_sha256` alongside the two generated
+input hashes in the receipt. Rebuild the regular checker with
 `-Cprofile-use`. Keep the resulting
 `bin/hostworkers-<key>-rust1.95.0-msvc-znver3-o3-fat-pgo.exe` and its
 same-stem JSON build receipt together. Set the receipt's `allocator`

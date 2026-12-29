@@ -610,3 +610,10 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
+
+scripts/pgo/arithmetic.lean and scripts/pgo/arithmetic.ndjson.gz
+From upstream Kefir, https://github.com/DmitryKorolev/kefir/tree/9f2ddbe/pgo
+The training export is lean4export 3.1.0 output of Lean 4.36.0. It contains
+arithmetic.lean together with the core declarations it uses.
+Lean 4 is licensed under the Apache License, Version 2.0.
+See https://github.com/leanprover/lean4.

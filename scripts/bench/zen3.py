@@ -87,7 +87,8 @@ def validate(data):
                 and image["allocator"] == allocator and image["features"] == []
                 and image["target"] == "x86_64-pc-windows-msvc",
                 "Expected an optimized, uninstrumented PGO build")
-        require(all(image[key].lower() == h for key, h in TRAINING.items()), "Changed training inputs")
+        require(all(image.get(key, "").lower() == h for key, h in TRAINING.items()
+                    if not archived or key != "arithmetic_sha256"), "Changed training inputs")
         for key in ("sha256", "profile_sha256", "source_archive_sha256"):
             require(re.fullmatch("[0-9a-fA-F]{64}", image[key]), key)
     for key in ("sha256", "profile_sha256", "source_manifest_id"):

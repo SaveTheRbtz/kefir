@@ -21,6 +21,7 @@ PERIOD = 0.05
 GRH_TIMEOUT = 2 * 60 * 60
 K32 = ct.WinDLL("kernel32", use_last_error=True) if os.name == "nt" else None
 TRAINING = {
+    "arithmetic_sha256": "8b59c39c74427ea79f65c0eb50c1f729cb2bf6be1da121dbaed1d3e22f2ba6cf",
     "training_sha256": "9dda1b88af239bc1bdcb4292aa3141be54f577bfc3c34b8238f9ca08cf35a488",
     "invalid_sha256": "f18502a63c3414b3866f4095cd58bbdec1af22e76da4fca9deb473bc714f01c6",
 }
