@@ -1713,6 +1713,31 @@ fn original_judgments_require_every_operand_even_with_cached_results() {
 
 #[cfg(test)]
 #[test]
+fn refilling_interrupted_comparison_scratch_reuses_its_reservation() {
+    with_empty(|d| {
+        d.suspend(Frame::Empty).unwrap();
+        let mut path = Vec::new();
+        let fill = |d: &mut Dag<'_, '_, '_, '_>, path: &mut Vec<u32>| {
+            for i in 0..56 {
+                room(d.k.b, &mut d.scratch_bytes, path, 1).unwrap();
+                path.push(i);
+                map_put(d.k.b, &mut d.scratch_bytes, &mut d.misses, (i, 0), 1).unwrap();
+            }
+        };
+        fill(d, &mut path);
+        let live = d.k.b.snapshot().live_capacity_bytes;
+        for _ in 0..8 {
+            map_put(d.k.b, &mut d.scratch_bytes, &mut d.misses, (0, 0), 2).unwrap();
+            path.clear();
+            d.misses.clear();
+            fill(d, &mut path);
+            assert_eq!(d.k.b.snapshot().live_capacity_bytes, live);
+        }
+    });
+}
+
+#[cfg(test)]
+#[test]
 fn only_incomplete_search_can_retry_a_missed_type_equation() {
     with_empty(|d| {
         let prop = d.mk(Node::Sort(LevelId::ZERO)).unwrap();

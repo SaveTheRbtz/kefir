@@ -249,11 +249,8 @@ pub(super) fn charge_bytes(b: &mut Budget, reserved: &mut u64, bytes: usize) -> 
 pub(super) fn logical(n: usize) -> usize {
     n.max(4).next_power_of_two()
 }
-/// Room for `extra` more elements of a long-lived store. Charges follow the
-/// logical capacity, which depends only on this attempt's length: storage is
-/// reserved whenever it doubles, before any fallible reallocation. Capacity
-/// kept from earlier attempts is reused. Copying on growth is not charged as
-/// work: it is bounded by twice the reserved storage.
+/// Popping or clearing scratch leaves its allocation charged. Only grow
+/// the reservation when the backing store actually grows.
 #[inline]
 pub(super) fn room<T: crate::resource::charged::Charged>(
     b: &mut Budget,
@@ -261,44 +258,21 @@ pub(super) fn room<T: crate::resource::charged::Charged>(
     v: &mut Vec<T>,
     extra: usize,
 ) -> R<()> {
-    let n = v.len();
-    // Only an empty store or a power-of-two length can cross a logical step.
-    if extra == 1 && n != 0 && (n < 4 || !n.is_power_of_two()) && v.capacity() > n {
-        return Ok(());
-    }
-    room_slow(b, reserved, v, extra)
-}
-#[cold]
-fn room_slow<T: crate::resource::charged::Charged>(
-    b: &mut Budget,
-    reserved: &mut u64,
-    v: &mut Vec<T>,
-    extra: usize,
-) -> R<()> {
-    let (now, next) = (logical(v.len()), logical(v.len() + extra));
-    if next > now || v.is_empty() {
-        let from = if v.is_empty() { 0 } else { now };
+    if extra > v.capacity() - v.len() {
+        let next = logical(v.len() + extra);
         charge_bytes(
             b,
             reserved,
-            (next - from) * crate::resource::charged::bytes::<T>(),
+            (next - v.capacity()) * crate::resource::charged::bytes::<T>(),
         )?;
-    }
-    if v.capacity() - v.len() < extra {
         v.try_reserve_exact(next - v.len())
             .map_err(|_| alloc_failed())?;
     }
     Ok(())
 }
-/// Bytes charged for a hash table able to hold `capacity` entries (at most
-/// two buckets per entry, one control byte each, plus a group of slack).
-pub(super) fn map_bytes<K, V>(capacity: usize) -> usize
-where
-    (K, V): crate::resource::charged::Charged,
-{
-    2 * capacity * (crate::resource::charged::bytes::<(K, V)>() + 1) + 16
-}
-/// Insert into an exact table, growing it fallibly with storage reserved first.
+
+/// Only a full table can allocate. Reserve the replacement while the old
+/// buckets are still live, including control bytes and a group of slack.
 pub(super) fn map_put<K: std::hash::Hash + Eq, V>(
     b: &mut Budget,
     reserved: &mut u64,
@@ -310,51 +284,26 @@ where
     (K, V): crate::resource::charged::Charged,
 {
     let n = m.len();
-    if n != 0 && (n < 4 || !n.is_power_of_two()) && n < m.capacity() {
-        m.insert(k, v);
-        return Ok(());
-    }
-    // Replacing an existing inline value creates no slot: neither logical
-    // storage nor physical capacity grows, even at an admission checkpoint.
-    if n != 0
-        && let Some(old) = m.get_mut(&k)
-    {
-        *old = v;
-        return Ok(());
-    }
-    // A nonempty physical rehash owns old and replacement buffers together,
-    // even when logical capacity is unchanged (for example, at length seven).
-    // Reuse the existing coarse replacement bound; failed admission/allocation
-    // leaves every successful reservation with the attempt's cleanup owner.
-    let overlap = if n != 0 && n == m.capacity() {
-        map_bytes::<K, V>(logical(n + 1))
-    } else {
-        0
-    };
-    if overlap != 0 {
-        charge_bytes(b, reserved, overlap)?;
-    }
-    // Charged by logical capacity, as `room` does.
-    let (now, next) = (logical(m.len()), logical(m.len() + 1));
-    if next > now || m.is_empty() {
-        let from = if m.is_empty() {
-            0
-        } else {
-            map_bytes::<K, V>(now)
-        };
-        charge_bytes(b, reserved, map_bytes::<K, V>(next) - from)?;
-    }
-    if m.len() == m.capacity() {
-        m.try_reserve(next - m.len()).map_err(|_| alloc_failed())?;
+    if n == m.capacity() {
+        if let Some(old) = m.get_mut(&k) {
+            *old = v;
+            return Ok(());
+        }
+        let bytes =
+            |buckets: usize| buckets * (crate::resource::charged::bytes::<(K, V)>() + 1) + 16;
+        let next = logical(n + 1);
+        charge_bytes(b, reserved, bytes(2 * next))?;
+        m.try_reserve(next - n).map_err(|_| alloc_failed())?;
+        if m.capacity().next_power_of_two() != 2 * next {
+            return Err(ResourceError::Invariant.into());
+        }
+        if n != 0 {
+            let old = bytes(n.next_power_of_two()) as u64;
+            b.release(old)?;
+            *reserved -= old;
+        }
     }
     m.insert(k, v);
-    if overlap != 0 {
-        let remaining = reserved
-            .checked_sub(overlap as u64)
-            .ok_or(ResourceError::Invariant)?;
-        b.release(overlap as u64)?;
-        *reserved = remaining;
-    }
     Ok(())
 }
 #[cfg(test)]

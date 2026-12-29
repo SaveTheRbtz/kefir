@@ -968,12 +968,13 @@ impl Dag<'_, '_, '_, '_> {
                     _ => return no(),
                 })
             };
-            f(
-                operand(a)?.as_ref(),
-                operand(b)?.as_ref(),
-                k.b,
-                &mut k.reserved,
-            )
+            let lhs = operand(a)?;
+            let rhs = if x == y {
+                Cow::Borrowed(lhs.as_ref())
+            } else {
+                operand(b)?
+            };
+            f(&lhs, &rhs, k.b, &mut k.reserved)
         })();
         k.b.release(scratch)?;
         result
@@ -1075,36 +1076,36 @@ impl Dag<'_, '_, '_, '_> {
             return Ok(None);
         }
         let a = self.arg(args, 0);
-        // One successor can be exposed without demanding its predecessor.
-        // The next consumer may never use it. In a chain of increments
-        // natural_operand walks the predecessors on its own iterative loop.
-        if op == Some(Operation::Add)
-            && !matches!(self.node(a), Node::Small(..) | Node::Wide(_) | Node::Lit(_))
-        {
-            let Some(y) = self.natural_operand(b)? else {
-                return Ok(None);
-            };
-            match self.node(y) {
-                Node::Small(0, 0) => return Ok(Some(a)),
-                Node::Small(1, 0) => {
-                    let Some((_, _, s)) = self.k.nat_ctors()? else {
-                        return no();
-                    };
-                    let f = self.mk(Node::Const(s, 0))?;
-                    return self.apps(f, &[a]).map(Some);
-                }
-                _ => {}
-            }
-        }
         let answer = if let Some(equality) = pred
             && let Some(answer) = self.compare_powers(a, b, equality)?
         {
             answer
         } else {
-            let Some(x) = self.natural_operand(a)? else {
+            // For a + 0 and a + 1 expose the result without demanding a.
+            let right_first = op == Some(Operation::Add)
+                && !matches!(self.node(a), Node::Small(..) | Node::Wide(_) | Node::Lit(_));
+            let (first, second) = if right_first { (b, a) } else { (a, b) };
+            let Some(x) = self.natural_operand(first)? else {
                 return Ok(None);
             };
-            let Some(y) = self.natural_operand(b)? else {
+            if right_first {
+                match self.node(x) {
+                    Node::Small(0, 0) => return Ok(Some(a)),
+                    Node::Small(1, 0) => {
+                        let Some((_, _, s)) = self.k.nat_ctors()? else {
+                            return no();
+                        };
+                        let f = self.mk(Node::Const(s, 0))?;
+                        return self.apps(f, &[a]).map(Some);
+                    }
+                    _ => {}
+                }
+            }
+            let y = if a == b {
+                x
+            } else if let Some(y) = self.natural_operand(second)? {
+                y
+            } else {
                 return Ok(None);
             };
             if let Some(op) = op {
