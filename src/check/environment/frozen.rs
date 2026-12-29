@@ -721,16 +721,11 @@ impl Pending {
         }
         let (first, second) = jobs.split_at(jobs.len() / 2);
         let mut sibling = Worker::new(branch.lanes, branch.b.child());
-        #[cfg(feature = "cache-stats")]
-        let owner = std::thread::current().id();
         let left = || self.independent(source, decoder, branch, first);
-        let right = || {
+        let right = |_stolen| {
             #[cfg(feature = "cache-stats")]
             let _flush = crate::cache_stats::Worker;
-            cache_event!(
-                DeclarationStolen,
-                lookup(owner != std::thread::current().id())
-            );
+            cache_event!(DeclarationStolen, lookup(_stolen));
             self.independent(source, decoder, &mut sibling, second)
         };
         let (a, b) = crate::run::parallelism::join(left, right);

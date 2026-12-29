@@ -75,17 +75,18 @@ thread_local! {
 }
 
 // Only pool workers have the checker's stack and can offer a premise
-// to a thief. Inline execution must never enter a caller-owned Rayon pool.
+// to a thief. The sibling learns whether it migrated. An inline pair
+// must never enter a caller-owned Rayon pool.
 pub(crate) fn join<A: Send, B: Send>(
     a: impl FnOnce() -> A + Send,
-    b: impl FnOnce() -> B + Send,
+    b: impl FnOnce(bool) -> B + Send,
 ) -> (A, B) {
     if WORKER.get() {
         #[cfg(feature = "cache-stats")]
-        let b = move || crate::cache_stats::scheduler::task(b);
-        rayon_core::join(a, b)
+        let b = move |stolen| crate::cache_stats::scheduler::task(|| b(stolen));
+        rayon_core::join_context(|_| a(), |cx| b(cx.migrated()))
     } else {
-        (a(), b())
+        (a(), b(false))
     }
 }
 

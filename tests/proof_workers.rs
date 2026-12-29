@@ -1051,7 +1051,17 @@ fn check_premises(file: &mut File, data: &[u8], expected: &str, mode: Split) {
             if threads == 1 {
                 assert_eq!(stolen, 0);
             }
-            assert_eq!(stolen + steps["misses"].as_u64().unwrap() > 0, split);
+            let offers = &report["caches"]["independent_stolen_branch"];
+            assert_eq!(
+                offers["hits"].as_u64().unwrap() + offers["misses"].as_u64().unwrap(),
+                hits + misses
+            );
+            // A failed left premise cancels an unclaimed right branch.
+            if split && stolen + steps["misses"].as_u64().unwrap() == 0 {
+                assert_eq!(expected, "reject");
+                assert_eq!(offers["hits"], 0);
+                assert_eq!(hits, 0);
+            }
             assert_eq!(hits + misses > 0, split, "{expected} ({size} bytes)");
             assert_eq!(
                 misses > 0,

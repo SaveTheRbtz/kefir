@@ -204,6 +204,9 @@ impl Dag<'_, '_, '_, '_> {
             && self.info(f).ty() == NONE
             && let Some(ty) = self.shared_parameters(f, expected)?
         {
+            // This is the constructor's instantiated intrinsic type.
+            // A domain lookup in this graph can now reuse it directly.
+            self.info_mut(f)?.verify(ty);
             ty
         } else {
             self.infer(f)?
@@ -336,12 +339,7 @@ impl Dag<'_, '_, '_, '_> {
         let exprs = self.k.exprs;
         let universe = self.k.levels.original_scope();
         let mut child = self.k.b.child();
-        #[cfg(feature = "cache-stats")]
-        let owner = std::thread::current().id();
         let check_right = || {
-            #[cfg(feature = "cache-stats")]
-            let stolen = owner != std::thread::current().id();
-            cache_event!(DagStolen, lookup(stolen));
             #[cfg(feature = "cache-stats")]
             let _flush = crate::cache_stats::Worker;
             if env.stage.is_some() || env.entries.len() != env.len() {
@@ -362,9 +360,7 @@ impl Dag<'_, '_, '_, '_> {
                     .and_then(|e| d.discharge(right, e, context, r));
                 if d.finish(attempt, 0)? { Ok(()) } else { no() }
             });
-            // Each private graph reports only its own steps. A nested
-            // right branch accounts for itself, even when run inline.
-            cache_event!(DagBranchSteps, score(stolen, k.steps));
+            cache_event!(DagBranchSteps, score(true, k.steps));
             let operation = match result {
                 Err(KErr::Resource(e)) => Err(e),
                 _ => Ok(()),
@@ -372,9 +368,22 @@ impl Dag<'_, '_, '_, '_> {
             select_cleanup([operation, k.retire(), levels.end_graph(&mut child)])?;
             result
         };
-        let (first, second) =
-            crate::run::parallelism::join(|| self.discharge(left, locals, context, l), check_right);
+        // Only a thief needs a private graph. If the sibling stayed on
+        // this worker, the join returns our graph with all left-side facts.
+        let (first, stolen) = crate::run::parallelism::join(
+            || self.discharge(left, locals, context, l),
+            |stolen| stolen.then(check_right),
+        );
         self.k.b.merge(child).ok_or(ResourceError::Invariant)?;
+        cache_event!(DagStolen, lookup(stolen.is_some()));
+        let second = stolen.unwrap_or_else(|| {
+            first?;
+            #[cfg(feature = "cache-stats")]
+            let start = self.k.steps;
+            let result = self.discharge(right, locals, context, r);
+            cache_event!(DagBranchSteps, score(false, self.k.steps - start));
+            result
+        });
         cache_event!(DagFork, lookup(first.is_ok() && second.is_ok()));
         if let Err(KErr::Resource(e)) = second {
             return Err(e.into());
