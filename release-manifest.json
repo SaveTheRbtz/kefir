@@ -179,7 +179,7 @@
     "src/check/environment/validation/quotients.rs": "2fc7f8319dbb9856f67cf0f60e97201baac5d0413587487a3ed95da05f845e97",
     "src/check/environment/validation/schema_match.rs": "1f0fb50884ac7c13e0fa971077334e3757c17269a378a800e8935c30ed50e54f",
     "src/check/environment/validation/schema_match/memo.rs": "1cf21a93f6f1e2fd8982baa3bea87030ffaf3b3de6291be3c82a0c846711be89",
-    "src/check/environment/validation/stream.rs": "6cc8b4eee41980b49cf65451d48738daf75b6d5dbae237440e064b351ce20c87",
+    "src/check/environment/validation/stream.rs": "fce5d30cc82ad1950f4666d9d26633e385208b8bdcad3f1d75a9c3d3ea8463c6",
     "src/check/environment/validation/theorem_judgments.rs": "d525844178f6b3a757fc5019c3f7224cafbd0499514f77f244d474280d71dafb",
     "src/check/environment/validation/unsafe_candidate.rs": "1605c56e2ee0787450a5828c3263dcfbf00633229c4840bc1e48cd11a8f8f125",
     "src/check/mod.rs": "b4111d1acc09f3847da2b61420aee9f0e6407adaf48f6b2593c98d447ffdfa03",

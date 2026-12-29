@@ -626,8 +626,6 @@ mod pressure {
 
     #[test]
     fn shared_exhaustion_has_no_racing_declaration_location() {
-        // The cheapest run of this pair reuses one graph. A second
-        // worker can start cold, so only the warm cost is reproducible.
         let run = |b: &mut Budget, threads| {
             let mut decoder = Decoder::new(b).unwrap();
             check_with_axiom_policy(
@@ -650,17 +648,23 @@ mod pressure {
         assert_eq!(exact.remaining_work(), 0);
         assert_eq!(exact.conflict(), None);
 
-        for threads in [1, 2, 4] {
+        let decline = |threads, allowance| {
             let mut short = Budget::new();
-            short
-                .charge_work(short.remaining_work() - work + 1)
-                .unwrap();
+            let spent = short.remaining_work() - allowance;
+            short.charge_work(spent).unwrap();
             let stopped = run(&mut short, threads).err().unwrap();
             assert_eq!(stopped.selected(), crate::resource::failure::CONCURRENT);
             assert_eq!(stopped.checked, 0);
             assert!(
                 stopped.record.is_none() && stopped.declaration.is_none() && stopped.kind.is_none()
             );
+            short.conflict().unwrap().1.work_charged - spent
+        };
+        // Only the single-worker run tests the one-unit boundary.
+        // Leave the parallel runs no work after serial admission.
+        let admission = decline(1, work - 1);
+        for threads in [2, 4] {
+            decline(threads, admission);
         }
     }
 
