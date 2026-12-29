@@ -113,7 +113,7 @@
     "src/check/environment/kernel/constants.rs": "0162bb87e8c6322ddb81ab1837f02fb663b1450b99b3c928f90582732583e45a",
     "src/check/environment/kernel/dag.rs": "8c1b1eb4b34f02d9718dfc88ab3b7bcc0f7af7bc4466e2909d28e1d9f67d6cb9",
     "src/check/environment/kernel/dag/apart.rs": "f43abeb1287cac2e7edb797a46ad0bc834f5e1629335e96240ac5fb97d75cf2b",
-    "src/check/environment/kernel/dag/compare.rs": "59b7beacef452c2694eeca7af19341a1cbef08006e787ac5a41debdd216d07af",
+    "src/check/environment/kernel/dag/compare.rs": "a3d7be9a84045f1e807d13f23333a35ddaccb8ec955e5345e6d09dbb75a54245",
     "src/check/environment/kernel/dag/descent.rs": "0193b6bc1c359a670f2b4a9712a79344389ed42c8399ae7d2419e4072e1bbe62",
     "src/check/environment/kernel/dag/directory.rs": "ec0515d932e17d25d2c40f38c40dee1a09a7e14242c18c3525679798ef5cd550",
     "src/check/environment/kernel/dag/heap.rs": "7131b56ea53e21e0b3afef65f447b8cfef0b794d898ede93a2ecc23c2e105d41",

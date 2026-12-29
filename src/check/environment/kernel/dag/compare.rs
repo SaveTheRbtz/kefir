@@ -200,10 +200,12 @@ impl<'w> Dag<'_, '_, 'w, '_> {
                     {
                         return Ok(true);
                     }
-                    if p >= q && self.addition(a)? {
-                        p = None;
-                    } else if q >= p && self.addition(b)? {
-                        q = None;
+                    match (p, q) {
+                        _ if p >= q && self.addition(a)? => p = None,
+                        _ if q >= p && self.addition(b)? => q = None,
+                        (Some((1, x)), Some((1, y))) if x > y && self.forwards_head(b)? => p = None,
+                        (Some((1, x)), Some((1, y))) if y > x && self.forwards_head(a)? => q = None,
+                        _ => {}
                     }
                 }
                 if p.is_none() && q.is_none() {
@@ -241,6 +243,41 @@ impl<'w> Dag<'_, '_, 'w, '_> {
             (_, Node::Lit(_) | Node::Wide(_)) => self.conv_wide(b, a),
             _ => self.conv_structure(a, b),
         }
+    }
+
+    // Unfold a wrapper like (fun f x => f x) before opening f, regardless
+    // of their regular heights. Only leading lambdas bind supplied arguments.
+    // This bounded hint selects a delta step and never establishes equality.
+    fn forwards_head(&mut self, call: Id) -> R<bool> {
+        let (h, args) = self.parts(call);
+        if args.len == 0 {
+            return Ok(false);
+        }
+        let Node::Const(ci, _) = self.node(h) else {
+            return Ok(false);
+        };
+        let Some(mut body) = self.k.const_view(ci)?.value() else {
+            return Ok(false);
+        };
+        let mut binders = 0;
+        let mut spine = false;
+        for _ in 0..16 {
+            self.k.step()?;
+            let row = self.k.exprs.get(body, self.k.b)?;
+            if let Some((f, _)) = row.application_operands(self.k.b) {
+                spine = true;
+                body = f;
+            } else if !spine
+                && binders < args.len
+                && let Some((_, next)) = row.lambda_operands(self.k.exprs, self.k.b)?
+            {
+                binders += 1;
+                body = next;
+            } else {
+                return Ok(row.bound_index().is_some_and(|i| i < binders));
+            }
+        }
+        Ok(false)
     }
 
     // A selector may return its operand unchanged. Before unfolding an
@@ -1136,4 +1173,46 @@ fn resume_only_the_exact_interrupted_argument_pair() {
         assert!(d.conv_span(x, y).unwrap());
         d.k.restore_limit(saved);
     })
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+#[test]
+fn a_lower_regular_wrapper_can_reveal_the_other_head() {
+    let fixture = include_str!("../../../../../tests/recursor_fields.ndjson");
+    let (prefix, _) = fixture.split_once(r#"{"in":43,"#).unwrap();
+    // f := fun x => high, pass := fun g x => g x.
+    let input = prefix.to_owned()
+        + r#"{"in":43,"str":{"pre":0,"str":"f"}}
+{"in":44,"str":{"pre":0,"str":"pass"}}
+{"in":45,"str":{"pre":0,"str":"test"}}
+{"ie":135,"lam":{"binderInfo":"default","name":0,"type":3,"body":5}}
+{"def":{"all":[43],"hints":{"regular":9},"levelParams":[],"name":43,"safety":"safe","type":29,"value":135}}
+{"ie":136,"const":{"name":43,"us":[]}}
+{"ie":137,"forallE":{"binderInfo":"default","name":0,"type":29,"body":29}}
+{"ie":138,"app":{"fn":4,"arg":8}}
+{"ie":139,"lam":{"binderInfo":"default","name":0,"type":3,"body":138}}
+{"ie":140,"lam":{"binderInfo":"default","name":0,"type":29,"body":139}}
+{"def":{"all":[44],"hints":{"regular":1},"levelParams":[],"name":44,"safety":"safe","type":137,"value":140}}
+{"ie":141,"const":{"name":44,"us":[]}}
+{"ie":142,"app":{"fn":26,"arg":9}}
+{"thm":{"all":[45],"levelParams":[],"name":45,"type":142,"value":133}}
+"#;
+    for reverse in [false, true] {
+        reduce::with_projection_fixture(&input, [136, 141, 9], |d, [f, pass, low]| {
+            let direct = d.apps(f, &[low]).unwrap();
+            let partial = d.apps(pass, &[f]).unwrap();
+            let wrapped = d.apps(partial, &[low]).unwrap();
+            assert!(!d.forwards_head(partial).unwrap());
+            assert!(!d.forwards_head(direct).unwrap());
+            assert!(d.forwards_head(wrapped).unwrap());
+            let (x, y) = if reverse {
+                (wrapped, direct)
+            } else {
+                (direct, wrapped)
+            };
+            assert!(d.equal(x, y, Compared::NonProof).unwrap());
+            assert_eq!(d.cached_delta(direct), NONE);
+            assert_eq!(d.cached_delta(wrapped), direct);
+        });
+    }
 }
