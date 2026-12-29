@@ -39,13 +39,19 @@ fn exact_word_powers_match_arbitrary_precision() {
         let b = BigUint::from(exponent);
         let (action, _, _) = power_plan(&a, &b).unwrap();
         assert!(!matches!(action, Action::SingleBit(_)));
-        assert_eq!(apply(action, &a, &b), a.pow(exponent));
+        assert_eq!(
+            apply(action, &a, &b, &mut Budget::new()).unwrap(),
+            a.pow(exponent)
+        );
     }
     let above_word = BigUint::from(1u8) << 64;
     let two = BigUint::from(2u8);
     let (plan, _, _) = power_plan(&above_word, &two).unwrap();
     assert!(matches!(plan, Action::SingleBit(128)));
-    assert_eq!(apply(plan, &above_word, &two), above_word.pow(2));
+    assert_eq!(
+        apply(plan, &above_word, &two, &mut Budget::new()).unwrap(),
+        above_word.pow(2)
+    );
 }
 
 #[test]
@@ -79,7 +85,7 @@ fn wide_word_power_uses_exact_squares_and_survives_tight_work() {
     let (plan, _, square_work) = power_plan(&a, &e).unwrap();
     assert!(matches!(plan, Action::SquareWord(1155, 256)));
     let expected = a.pow(256);
-    assert_eq!(apply(plan, &a, &e), expected);
+    assert_eq!(apply(plan, &a, &e, &mut Budget::new()).unwrap(), expected);
     let limbs = (a.bits() * 256).div_ceil(32);
     let scalar_work = 64 * (limbs + 4) * 257;
     assert!(square_work > scalar_work + limbs + 1);
@@ -110,7 +116,7 @@ fn arbitrary_word_powers_match_full_backend() {
         for e in [0u32, 1, 2, 7, 128, 255, 256, 257, 513] {
             let (a, z) = (BigUint::from(n), BigUint::from(e));
             let (action, _, _) = power_plan(&a, &z).unwrap();
-            assert_eq!(apply(action, &a, &z), a.pow(e));
+            assert_eq!(apply(action, &a, &z, &mut Budget::new()).unwrap(), a.pow(e));
         }
     }
 }
@@ -127,7 +133,10 @@ fn shifted_powers_keep_every_significant_bit() {
                 matches!(action, Action::ShiftedPower { .. }),
                 matches!(exponent, 31 | 288)
             );
-            assert_eq!(apply(action, &a, &e), a.pow(exponent));
+            assert_eq!(
+                apply(action, &a, &e, &mut Budget::new()).unwrap(),
+                a.pow(exponent)
+            );
         }
     }
 }
@@ -185,6 +194,95 @@ fn wide_multiplication_recognizes_only_exact_binary_powers() {
     let mut budget = Budget::new();
     let (action, _, _) =
         operation_plan(Operation::Mul, &factor, &(power + 1u32), &mut budget).unwrap();
-    assert!(matches!(action, Action::Mul));
+    assert!(matches!(action, Action::MeteredMul));
     assert!(budget.snapshot().work_charged > 0);
+}
+
+#[test]
+fn gcd_charges_the_remainders_it_computes() {
+    // At this size even one exact division used to exceed the entire
+    // budget when priced as a worst-case sequence of remainders.
+    let y = (BigUint::from(1u8) << 100_000usize) + 3u8;
+    let x = &y * 9u8;
+    let (mut b, mut retained) = (Budget::new(), 0);
+    let (_, _, setup) = operation_plan(Operation::Gcd, &x, &y, &mut b).unwrap();
+    let (_, _, division) = general_division_plan(Operation::Mod, x.bits(), y.bits()).unwrap();
+    let gcd = |x, b: &mut Budget, retained: &mut u64| {
+        binary_arithmetic(
+            Operation::Gcd,
+            &BinaryNat(Magnitude::Big(x)),
+            &BinaryNat(Magnitude::Big(y.clone())),
+            b,
+            retained,
+        )
+    };
+    let result = gcd(x.clone(), &mut b, &mut retained).unwrap();
+    assert_eq!(*result.operand(), y);
+    assert_eq!(
+        b.snapshot().work_charged,
+        setup + division + y.bits().div_ceil(32) + 1
+    );
+    drop(result);
+    b.release(retained).unwrap();
+
+    let mut b = Budget::new();
+    b.charge_work(b.remaining_work() - setup - division)
+        .unwrap();
+    retained = 0;
+    assert!(matches!(
+        gcd(x + 1u8, &mut b, &mut retained),
+        Err(Error::Resource(ResourceError::Work))
+    ));
+    assert_eq!(
+        (
+            b.remaining_work(),
+            b.snapshot().live_capacity_bytes,
+            retained
+        ),
+        (0, 0, 0)
+    );
+}
+
+#[test]
+fn metered_products_and_powers_match_the_backend_and_stop_midway() {
+    let ones = |bits: usize| (BigUint::from(1u8) << bits) - 1u8;
+    for (x, y) in [
+        (16_384, 16_385),
+        (16_385, 16_387),
+        (65_535, 32_768),
+        (100_002, 19_001),
+    ] {
+        let (a, z) = (ones(x), ones(y) - 32u8);
+        for (l, r) in [(&a, &z), (&z, &a)] {
+            let mut b = Budget::new();
+            assert_eq!(product(l, r, &mut b).unwrap(), l * r);
+        }
+    }
+    for (op, rhs) in [
+        (Operation::Pow, BinaryNat::small(5)),
+        (Operation::Mul, BinaryNat(Magnitude::Big(ones(20_000)))),
+    ] {
+        let x = BinaryNat(Magnitude::Big(ones(19_001)));
+        let mut b = Budget::new();
+        let mut retained = 0;
+        let expected = if op == Operation::Pow {
+            x.operand().pow(5)
+        } else {
+            &*x.operand() * &*rhs.operand()
+        };
+        let result = binary_arithmetic(op, &x, &rhs, &mut b, &mut retained).unwrap();
+        assert_eq!(*result.operand(), expected);
+        drop(result);
+        b.release(retained).unwrap();
+        let before_last = b.snapshot().work_charged - expected.bits().div_ceil(32) - 2;
+        let mut b = Budget::new();
+        b.charge_work(b.remaining_work() - before_last).unwrap();
+        retained = 0;
+        assert!(matches!(
+            binary_arithmetic(op, &x, &rhs, &mut b, &mut retained),
+            Err(Error::Resource(ResourceError::Work))
+        ));
+        assert!(b.remaining_work() < before_last);
+        assert_eq!((retained, b.snapshot().live_capacity_bytes), (0, 0));
+    }
 }

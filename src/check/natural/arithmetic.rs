@@ -1,4 +1,4 @@
-//! Exact BigUint arithmetic with coarse size-dependent admission.
+//! Exact BigUint arithmetic with reserved scratch and incremental work charges.
 use super::*;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -26,6 +26,8 @@ enum Action {
     Add,
     Mul,
     Pow(u32),
+    MeteredMul,
+    MeteredPow(u32),
     SingleBit(u64),
     ShiftedPower { zeros: u64, exponent: u32 },
     SquareWord(u32, u32),
@@ -44,12 +46,19 @@ enum Action {
     ShiftRight(usize),
 }
 
+// Bound the recursive route and its scratch arithmetic on both pointer widths.
+// Beyond this width retain the whole-call quotes for the bigint backend.
+const MAX_DIRECT_BITS: u64 = 1 << 26;
+
 /// Both operands are bounded before planning. The pinned borrowed division
 /// backend uses normalized digit division; its quotient, remainder reuse and
 /// clone/grow/shrink overlaps fit the reviewed additional envelope.
 /// Zero is intercepted by the caller before this plan or any backend call.
 fn general_division_plan(op: Operation, ab: u64, bb: u64) -> Result<(Action, u64, u64), Error> {
     let size = plans::add(&[ab.div_ceil(32), bb.div_ceil(32), 4])?;
+    // Normalized division scans at most a divisor and
+    // constant slack per quotient position, including correction.
+    let span = size.min(4 * (bb.div_ceil(32) + 4));
     Ok((
         if op == Operation::Div {
             Action::GeneralDiv
@@ -57,7 +66,7 @@ fn general_division_plan(op: Operation, ab: u64, bb: u64) -> Result<(Action, u64
             Action::GeneralMod
         },
         plans::mul(&[128, size])?,
-        plans::mul(&[128, size, size])?,
+        plans::mul(&[128, size, span])?,
     ))
 }
 
@@ -97,16 +106,10 @@ fn operation_plan(
                     plans::mul(&[32, plans::add(&[m, 2])?])?,
                 ));
             }
-            // Every two Euclidean iterations halve the smaller initial width.
-            // Include working clones beside the audited borrowed remainder's
-            // normalized division vectors; no recursive gcd or new dependency.
+            // Both clones fit throughout Euclidean descent. Charge each
+            // remainder at the operand sizes actually reached.
             let n = plans::add(&[ab.div_ceil(32), bb.div_ceil(32), 4])?;
-            let iterations = plans::add(&[plans::mul(&[2, ab.min(bb)])?, 1])?;
-            Ok((
-                Action::Gcd,
-                plans::mul(&[192, n])?,
-                plans::mul(&[128, n, n, iterations])?,
-            ))
+            Ok((Action::Gcd, plans::mul(&[192, n])?, plans::mul(&[64, n])?))
         }
         Operation::Land | Operation::Lor | Operation::Xor => {
             let n = plans::add(&[ab.max(bb).div_ceil(32), 1])?;
@@ -179,6 +182,13 @@ fn operation_plan(
                     let n = plans::mul(&[2, digits])?;
                     return Ok((action, plans::mul(&[48, n])?, plans::mul(&[64, n])?));
                 }
+                if ab + bb <= MAX_DIRECT_BITS {
+                    return Ok((
+                        Action::MeteredMul,
+                        576 * (ab.div_ceil(64) + bb.div_ceil(64) + 16),
+                        0,
+                    ));
+                }
                 let (bytes, work) = plans::multiply_operands(ab.div_ceil(32), bb.div_ceil(32))?;
                 return Ok((Action::Mul, bytes, work));
             }
@@ -246,6 +256,13 @@ fn operation_plan(
                     // then multiply by the original single-word factor.
                     let (bytes, work) = plans::wide_scalar_power(ab, exponent)?;
                     return Ok((Action::SquareWord(base, exponent), bytes, work));
+                }
+                if bits <= MAX_DIRECT_BITS {
+                    return Ok((
+                        Action::MeteredPow(exponent),
+                        576 * (bits.div_ceil(64) + 16),
+                        0,
+                    ));
                 }
                 let (bytes, work) = plans::wide_base_power(ab, exponent)?;
                 return Ok((Action::Pow(exponent), bytes, work));
@@ -322,14 +339,52 @@ fn reserve_more(bytes: u64, reserved: &mut u64, b: &mut Budget) -> Result<(), Re
     Ok(())
 }
 
-fn apply(action: Action, a: &BigUint, z: &BigUint) -> BigUint {
-    match action {
+// A split pays for its shifts, sums and differences. Once the shorter
+// operand fits the prepaid leaf, num-bigint handles the complete subtree.
+// Each child halves the longer operand (plus at most one carry bit).
+fn product(x: &BigUint, y: &BigUint, b: &mut Budget) -> Result<BigUint, Error> {
+    let (x, y) = if x.bits() < y.bits() { (y, x) } else { (x, y) };
+    let (m, n) = (x.bits().div_ceil(64), y.bits().div_ceil(64));
+    let split = 1024 * (m + n + 16);
+    if n <= 256 {
+        b.charge_work(split + 128 * (m + 2) * (n + 2))?;
+        return Ok(x * y);
+    }
+    b.charge_work(split)?;
+    let shift = 64 * (m / 2);
+    let mask = (BigUint::from(1u8) << shift) - 1u8;
+    let (xl, xh) = (x & &mask, x >> shift);
+    if y.bits() <= shift {
+        return Ok((product(&xh, y, b)? << shift) + product(&xl, y, b)?);
+    }
+    let (yl, yh) = (y & mask, y >> shift);
+    let low = product(&xl, &yl, b)?;
+    let high = product(&xh, &yh, b)?;
+    // The cross term is xl*yh + xh*yl. Both subtractions are exact.
+    let mid = product(&(xl + xh), &(yl + yh), b)? - &low - &high;
+    Ok((((high << shift) + mid) << shift) + low)
+}
+
+fn apply(action: Action, a: &BigUint, z: &BigUint, b: &mut Budget) -> Result<BigUint, Error> {
+    Ok(match action {
         Action::Zero => BigUint::ZERO,
         Action::One => BigUint::from(1u32),
         Action::Left => a.clone(),
         Action::Right => z.clone(),
         Action::Add => a + z,
         Action::Mul => a * z,
+        Action::MeteredMul => product(a, z, b)?,
+        Action::MeteredPow(exponent) => {
+            b.charge_work(a.bits().div_ceil(64))?;
+            let mut value = a.clone();
+            for bit in (0..exponent.ilog2()).rev() {
+                value = product(&value, &value, b)?;
+                if exponent & (1 << bit) != 0 {
+                    value = product(&value, a, b)?;
+                }
+            }
+            value
+        }
         Action::Pow(exponent) => a.pow(exponent),
         Action::ShiftedPower { zeros, exponent } => {
             (a >> zeros).pow(exponent) << (zeros * u64::from(exponent))
@@ -349,6 +404,10 @@ fn apply(action: Action, a: &BigUint, z: &BigUint) -> BigUint {
         Action::Gcd => {
             let (mut x, mut y) = (a.clone(), z.clone());
             while y != BigUint::ZERO {
+                // A nonzero divisor and a strictly smaller remainder keep
+                // both widths within the initial joint storage envelope.
+                let (_, _, work) = general_division_plan(Operation::Mod, x.bits(), y.bits())?;
+                b.charge_work(work)?;
                 let next = &x % &y;
                 x = y;
                 y = next;
@@ -361,7 +420,7 @@ fn apply(action: Action, a: &BigUint, z: &BigUint) -> BigUint {
         Action::ShiftLeft(n) => a << n,
         Action::ShiftSecondLeft(n) => z << n,
         Action::ShiftRight(n) => a >> n,
-    }
+    })
 }
 
 // A value in a single value-kernel graph. All large values are normalized
@@ -510,9 +569,12 @@ pub(crate) fn binary_arithmetic(
             reserve_more(space, &mut scratch, b)?;
             if asymmetric {
                 let (long, short) = if ab >= bb { (&*a, &*z) } else { (&*z, &*a) };
-                separated_product(long, short, b)?.unwrap_or_else(|| apply(action, &a, &z))
+                match separated_product(long, short, b)? {
+                    Some(value) => value,
+                    None => apply(action, &a, &z, b)?,
+                }
             } else {
-                apply(action, &a, &z)
+                apply(action, &a, &z, b)?
             }
         };
         keep_binary(&value, b, retained)

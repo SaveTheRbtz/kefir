@@ -47,10 +47,13 @@ STANDARD_PROFILES = {
     26: "sha256:872ac8d7eba30b5f27c172e339af5305ff7df085245848d572cd7ea27940b1e3",
     27: "sha256:b94bcc7e6c4f1571bf7585a29346b2df70a69c4541b16e6fa21ca0c6a5382f2b",
     28: "sha256:96b00fd7d5cd5083e05220c0431e955a5e5d894d74c9c36e653fbb365434ab00",
+    29: "sha256:5470b41508177846c9a426df0cf78952e0763938e033906d3bb02f4f681328c5",
 }
-ZEN3_PROFILE = "sha256:52a7771f624d78bde8771b6bb772c24cacd853307582080a238e3b29055c034a"
+INTEL_PROFILE = STANDARD_PROFILES[29]
+ZEN3_PROFILE = "sha256:304a2f575679b1185ba803677471b286259b8f33c8d1853267eb0faee9872e2e"
+ZEN3_PROFILE_28 = "sha256:52a7771f624d78bde8771b6bb772c24cacd853307582080a238e3b29055c034a"
 VARIABLE_COSTS = ("work_charged", "peak_live_capacity_bytes")
-LOCAL_PROFILES_514 = tuple(p for n, p in STANDARD_PROFILES.items() if n >= 21) + (ZEN3_PROFILE,)
+LOCAL_PROFILES_514 = tuple(p for n, p in STANDARD_PROFILES.items() if n >= 21) + (ZEN3_PROFILE_28, ZEN3_PROFILE)
 
 # Published native Kefir hashes its execution policy into profile 21.
 # Pin that oracle separately from this branch's numeric profile.
@@ -449,7 +452,7 @@ def measure(args, cases, refs, events, binary_hash, arena):
     for row in results:
         counts.update(row["counts"])
     profiles = {row["resource_profile"] for row in results}
-    if profiles != {STANDARD_PROFILES[28]}:
+    if profiles != {INTEL_PROFILE}:
         raise ValueError(f"expected the Intel {INTEL_MEMORY} resource profile on every export")
     summary = dict(run_id=uuid4().hex, arena=arena["meta"]["git_revision"], checker_sha256=binary_hash,
                    resource_profile=profiles.pop(),

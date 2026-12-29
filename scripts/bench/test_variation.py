@@ -25,7 +25,7 @@ class VariationTests(unittest.TestCase):
     def test_fresh_measurement_sums_work_across_overlapping_checks(self):
         args = SimpleNamespace(jobs=2, proof_threads=None,
                                allocator_env=[], system_events="")
-        rows = [dict(outcome="accept", resource_profile=arena.STANDARD_PROFILES[28], accounting_changes={},
+        rows = [dict(outcome="accept", resource_profile=arena.INTEL_PROFILE, accounting_changes={},
                      counts={"instructions": n}, coverage_percent={"instructions": 100})
                 for n in (6_000_000_000, 12_000_000_000)]
         with (patch.object(arena, "run_files", return_value=(rows, 2)),
@@ -210,7 +210,7 @@ class VariationTests(unittest.TestCase):
         args = SimpleNamespace(jobs=1, proof_threads=None,
                                allocator_env=[], system_events="", interval_ms=250)
         counts = {"instructions": 6_000_000_000, "task-clock": 1200}
-        row = dict(outcome="accept", resource_profile=arena.STANDARD_PROFILES[28], accounting_changes={}, counts=counts,
+        row = dict(outcome="accept", resource_profile=arena.INTEL_PROFILE, accounting_changes={}, counts=counts,
                    coverage_percent=dict.fromkeys(counts, 100), intervals=[{"counts": counts}])
         with (patch.object(arena, "run_files", return_value=([row], 1)),
               patch.object(arena, "child_cpu_seconds", side_effect=(0, 0.01))):
@@ -318,7 +318,7 @@ class VariationTests(unittest.TestCase):
     def test_host_measurement_survives_missing_or_reset_counters(self):
         args = SimpleNamespace(jobs=1, proof_threads=None,
                                allocator_env=[], system_events="")
-        row = dict(outcome="accept", counts={}, resource_profile=arena.STANDARD_PROFILES[28], accounting_changes={})
+        row = dict(outcome="accept", counts={}, resource_profile=arena.INTEL_PROFILE, accounting_changes={})
         for host, expected in [((10, 13), 3), ((None, 13), None), ((10, None), None), ((10, 8), None)]:
             with (patch.object(arena, "run_files", return_value=([row], 1)),
                   patch.object(arena, "host_busy_seconds", side_effect=host),

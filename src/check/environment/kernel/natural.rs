@@ -149,16 +149,13 @@ pub(super) fn compare_naturals(
 }
 
 pub(super) fn nat_small(
-    op: crate::check::natural::Operation,
-    a: &NatLit,
-    c: &NatLit,
-) -> Option<u64> {
-    use crate::check::natural::Operation::*;
-    let (NatLit::Small(x), NatLit::Small(y)) = (a, c) else {
-        return None;
-    };
-    let (x, y) = (*x, *y);
-    match op {
+    op: Operation,
+    x: u64,
+    y: u64,
+    k: &mut Kernel<'_, '_, '_>,
+) -> R<Option<u64>> {
+    use Operation::*;
+    Ok(match op {
         Add => x.checked_add(y),
         Mul => x.checked_mul(y),
         Sub => Some(x.saturating_sub(y)),
@@ -181,11 +178,12 @@ pub(super) fn nat_small(
         Gcd => {
             let (mut a, mut b) = (x, y);
             while b != 0 {
+                k.step()?;
                 let next = a % b;
                 a = b;
                 b = next;
             }
             Some(a)
         }
-    }
+    })
 }

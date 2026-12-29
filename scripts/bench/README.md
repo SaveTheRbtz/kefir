@@ -73,7 +73,9 @@ The [Arena runner](https://github.com/leanprover/lean-kernel-arena/blob/master/l
 classifies a checker by exit status. Matching the exact cost of each
 execution was a Kefir requirement. Since revision 27, Kefir measures work
 performed and simultaneous managed capacity. Revision 28 includes the
-runtime memory limit in the profile.
+runtime memory limit in the profile. Revision 29 charges each Euclidean
+remainder at its current operand widths and meters wide products and powers
+as they execute.
 Compare verdicts, assumptions, input progress and diagnostics across runs.
 Keep `work_charged` and `peak_live_capacity_bytes` as measurements. Thread
 placement, cache reuse and overlapping allocations can change both. Near a

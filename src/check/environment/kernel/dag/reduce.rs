@@ -967,17 +967,21 @@ impl Dag<'_, '_, '_, '_> {
     }
 
     pub(super) fn arithmetic(&mut self, op: Operation, x: Id, y: Id) -> R<Id> {
-        if op == Operation::Gcd {
-            self.k.steps_by(129)?;
-        }
         if let (Node::Small(a, b), Node::Small(c, d)) = (self.node(x), self.node(y))
             && let Some(n) = nat_small(
                 op,
-                &NatLit::Small(a as u64 | ((b as u64) << 32)),
-                &NatLit::Small(c as u64 | ((d as u64) << 32)),
-            )
+                a as u64 | ((b as u64) << 32),
+                c as u64 | ((d as u64) << 32),
+                self.k,
+            )?
         {
             return self.small(n);
+        }
+        // A bounded probe can discard this argument. A single bigint
+        // operation can exceed its entire allowance independently of DAG
+        // steps. Leave it to the demanded comparison with the same operands.
+        if self.k.limit != u64::MAX {
+            return Err(KErr::Abort);
         }
         let (left, right) = (self.natural_id(x)?, self.natural_id(y)?);
         self.k.observe_pair(left, right)?;
@@ -1077,6 +1081,30 @@ impl Dag<'_, '_, '_, '_> {
             self.mk(Node::Const(ci, 0)).map(Some)
         }
     }
+}
+
+#[test]
+fn probes_only_run_bounded_arithmetic() {
+    with_empty(|d| {
+        let [x, y] = [48, 18].map(|n| d.small(n).unwrap());
+        let start = d.k.steps;
+        let gcd = d.arithmetic(Operation::Gcd, x, y).unwrap();
+        assert_eq!(d.k.steps - start, 3); // 48 % 18, 18 % 12, 12 % 6
+        assert_eq!(gcd, d.small(6).unwrap());
+
+        let [base, exp] = [3, 10_000].map(|n| d.small(n).unwrap());
+        let saved = d.k.limit;
+        d.k.limit_total(d.k.steps + ARGS_BUDGET);
+        let before = d.k.b.snapshot();
+        assert!(matches!(
+            d.arithmetic(Operation::Pow, base, exp),
+            Err(KErr::Abort)
+        ));
+        assert_eq!(d.k.b.snapshot(), before);
+        d.k.restore_limit(saved);
+        let value = d.arithmetic(Operation::Pow, base, exp).unwrap();
+        assert!(matches!(d.node(value), Node::Wide(_)));
+    });
 }
 
 #[cfg(test)]
