@@ -1035,7 +1035,7 @@ fn check_premises(file: &mut File, data: &[u8], expected: &str, mode: Split) {
     file.rewind().unwrap();
     file.write_all(data).unwrap();
     let mut first = None;
-    for threads in [1, 4] {
+    for threads in [1, 2, 4] {
         file.rewind().unwrap();
         let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_kefir"));
         cmd.stdin(file.try_clone().unwrap())
@@ -1056,7 +1056,7 @@ fn check_premises(file: &mut File, data: &[u8], expected: &str, mode: Split) {
             let split = mode != Split::Inline && threads > 1 && cpus > 1;
             let hits = forks["hits"].as_u64().unwrap();
             let misses = forks["misses"].as_u64().unwrap();
-            if split && cpus >= 4 {
+            if split && cpus.min(threads) >= 4 {
                 if mode == Split::Shared {
                     assert_eq!(report["caches"]["independent_shared_premise"]["hits"], 1);
                 }

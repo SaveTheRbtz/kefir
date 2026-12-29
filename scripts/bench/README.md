@@ -399,6 +399,56 @@ outstanding work missed a required proof split in the heavy-lane test.
 The experimental build matched the Arena verdicts but used 973.11 and
 995.76 billion instructions in two runs.
 
+### Sharing within a proof
+
+Workers can [check independent arguments](../../src/check/environment/kernel/dag/typing.rs)
+under lambdas and lets. A local branch keeps the caller’s graph. A stolen
+branch reopens the same scope and imports small [completed results](../../src/check/environment/kernel/dag/typing/frontier.rs)
+by position in the checked application. Only verified types can discharge
+typing obligations. Work first discovered by both siblings can still repeat.
+
+[Production runs](evidence/recursive-proofs.csv) matched all 514 Arena
+outcomes. Each revision used its own native PGO and fat LTO build.
+The 95% Student intervals below cover four executions per binary. Intel
+ran with eight logical CPUs and 48 GiB under varying load. Zen 3 used
+24 logical CPUs and 96 GiB.
+
+| Arena | Intel user instructions (billions) | Zen 3 instructions (billions) | Zen 3 time (s) |
+| --- | ---: | ---: | ---: |
+| Local reuse (`b693ce5`) | 905.86 ± 1.03 | 1,081.16 ± 5.28 | 17.30 ± 0.24 |
+| Cross-worker reuse (`e07ecb6`) | 905.46 ± 0.64 | 1,080.79 ± 3.39 | 17.29 ± 0.20 |
+
+The Arena difference is within run-to-run variation. In a separate
+[Intel diagnostic](evidence/graph-reuse.csv), workers read 1,077 of 2,197
+transferred types and neither of the two transferred weak-head results.
+A second pass checked each of 586 stolen leaf branches twice, using fresh
+graphs with and without imports. All pairs agreed, including one inconclusive
+check. After reopening the common scope, imports saved 1,057 graph rows and
+added 46,873 evaluator steps (0.02%). Preparing results for all branches
+took another 52,015 steps.
+
+Forcing all 3,500 leaf branches into fresh graphs made the comparison
+independent of which leaves were stolen. Importing reduced their work
+by 2.62 million steps (0.19%). Extending imports to carry source universe
+substitutions added 93,431 steps and another 146,206 during preparation.
+We kept the smaller implementation.
+
+On **full Fermat**, both builds accepted all 1,044,230 declarations.
+We repeated the comparison in reverse order using the same two binaries.
+Cross-worker reuse took longer both times (451.56 vs 324.58 s and
+387.30 vs 368.27 s). The first comparison averaged 8.05 vs 12.52 active
+CPUs, the second 9.32 vs 10.04. Other processes averaged under half a CPU.
+The longest continuous interval below two active CPUs varied from 3 to
+137 seconds on the same build. Two observations cannot isolate the cause.
+
+For [Fermat declaration 873304](evidence/fermat-873304.csv), recursive checking
+and reuse reduced graph construction from 147.25 million rows in the initial
+trace to 34.20 million at `b693ce5`. Cross-worker reuse saved another 8,193
+rows and 267,655 steps (0.02%). All 19 branches were stolen in both runs.
+The workers used 24 of 35 transferred types. Reopening their scopes still
+cost 21.27 million steps. These instrumented runs checked one declaration
+against its original environment. Only the full runs establish acceptance.
+
 ### Native graph storage
 
 On Zen 3, `e02428b` checked all 514 Arena exports, all 747,561 declarations

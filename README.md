@@ -29,13 +29,16 @@ Time and instructions sum completed checks. ± gives the 95% confidence interval
 [Revisions, coverage and counters](scripts/bench/README.md#zen-3-comparison)
 <!-- zen3:end -->
 
-In a [96 GiB follow-up on Zen 3](scripts/bench/README.md#runtime-memory-limits),
-`19331a0` checked Arena in **17.24 ± 0.45 s** and accepted Fermat in
-**424.55 s** (one run). Navier–Stokes and SharpMordell also passed.
+In a [96 GiB follow-up on Zen 3](scripts/bench/README.md#sharing-within-a-proof),
+`e07ecb6` matched all 514 Arena results in **17.29 ± 0.20 s** and
+accepted all 1,044,230 declarations of Fermat’s Last Theorem in **387 s**
+and **452 s** across two runs.
+[Navier–Stokes and SharpMordell](scripts/bench/README.md#runtime-memory-limits)
+also passed at `19331a0`.
 
-On Intel Linux the same checker matched all 514
+On Intel Linux `e07ecb6` matched all 514
 [Arena results](https://github.com/leanprover/lean-kernel-arena/actions/runs/52196526819)
-with **908.22 ± 0.04 billion user instructions** at 48 GiB (95% interval).
+with **905.46 ± 0.64 billion user instructions** at 48 GiB (95% interval).
 The [public leaderboard](https://arena.lean-lang.org/) measures upstream
 Kefir on Arena’s own runners.
 
@@ -106,10 +109,10 @@ answers mean, and how it computes.
   statements and proofs. A worker can keep its graph if the actual storage
   fits the session cache limit and leaves room for another graph of that size.
 - **Proofs start while input arrives.** Each proof sees only the declarations
-  available at its original position. Workers share the immutable input
-  rows and keep their own temporary values. A worker can split independent
-  [application checks](src/check/environment/kernel/dag/typing.rs) within
-  a proof. Acceptance waits for the end of input and every proof.
+  available at its original position. Workers can split independent
+  [argument checks](src/check/environment/kernel/dag/typing.rs) and reuse
+  [verified types and completed reductions](src/check/environment/kernel/dag/typing/frontier.rs)
+  from the same application. Acceptance waits for the end of input and every proof.
 
 ## Build and run
 

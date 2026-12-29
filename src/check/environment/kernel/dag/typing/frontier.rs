@@ -239,6 +239,25 @@ mod tests {
     }
 
     #[test]
+    fn a_relocated_closure_keeps_captures_across_unused_binders() {
+        // reverse low = fun _ z => Parcel.make z low
+        let input = literal_field_fixture(5, 1, 134).replace(r#""fn":145"#, r#""fn":154"#);
+        let view = with_projection_fixture(&input, [158], |d, [f]| {
+            d.whnf(f).unwrap();
+            let prefix = d.k.exprs.resolve_slot(158, d.k.b).unwrap();
+            Frontier::capture(d, 0, prefix).unwrap().unwrap()
+        });
+        with_projection_fixture(&input, [5, 9, 90, 158], |d, [high, low, make, f]| {
+            view.link(d, f).unwrap();
+            let g = d.info(f).normal();
+            assert_ne!(g, NONE);
+            let app = d.apps(g, &[high, high]).unwrap();
+            let expected = d.apps(make, &[high, low]).unwrap();
+            assert_eq!(d.whnf(app).unwrap(), expected);
+        });
+    }
+
+    #[test]
     fn a_transferred_reduction_cannot_verify_a_discarded_bad_argument() {
         // pack low (low high) high projects to high even though its
         // middle argument is ill-typed. Only the reduction may cross.
