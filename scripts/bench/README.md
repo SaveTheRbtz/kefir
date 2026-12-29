@@ -620,8 +620,8 @@ An OpenAI export outside the pinned set requires a matching JSON source receipt.
 
 In an elevated x64 developer prompt, set `RELEASE` to the staged directory.
 The runner requires 104 GiB available before each check and stops if
-headroom falls below 8 GiB. It records a GRH timeout after two hours
-and resumes completed measurements by identity.
+headroom falls below 8 GiB. Each check has a one-hour timeout. The runner
+resumes completed measurements by identity.
 
 ```bat
 cd scripts\bench

@@ -105,12 +105,12 @@ class ProcessTrace(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "invalid.ndjson"):
                     collect.verify_training(root, matching)
 
-    def test_grh_keeps_a_timeout_on_resume(self):
+    def test_timeout_is_final_on_resume(self):
         with (TemporaryDirectory() as folder, patch("builtins.print"),
               patch.object(collect, "room", return_value=104 << 30) as free,
-              patch.object(collect, "measure", return_value=dict(status="timeout", limit_s=7200)) as run):
+              patch.object(collect, "measure", return_value=dict(status="timeout", limit_s=3600)) as run):
             spec = dict(manifest="source", revision="branch")
-            args = Path(folder), "grh", "grh", [dict(size=12)], dict(input="x"), spec, "exe", {"sha256": "y"}
+            args = Path(folder), "fermat", "flt", [dict(size=12)], dict(input="x"), spec, "exe", {"sha256": "y"}
             free.return_value -= 1
             with self.assertRaisesRegex(RuntimeError, "Insufficient"):
                 collect.record(*args)
@@ -118,7 +118,7 @@ class ProcessTrace(unittest.TestCase):
             collect.record(*args)
             collect.record(*args)
             run.assert_called_once()
-            self.assertEqual(collect.read(Path(folder) / "grh-0.json")["limit_s"], 7200)
+            self.assertEqual(collect.read(Path(folder) / "flt-0.json")["limit_s"], 3600)
 
     def test_cumulative_cpu_and_reads(self):
         def times(handle, *fields):

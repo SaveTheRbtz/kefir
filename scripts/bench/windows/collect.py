@@ -18,7 +18,7 @@ import arena
 HERE = Path(__file__).resolve().parent
 GIB = 1 << 30
 PERIOD = 0.05
-GRH_TIMEOUT = 2 * 60 * 60
+TIMEOUT = 60 * 60
 K32 = ct.WinDLL("kernel32", use_last_error=True) if os.name == "nt" else None
 TRAINING = {
     "arithmetic_sha256": "8b59c39c74427ea79f65c0eb50c1f729cb2bf6be1da121dbaed1d3e22f2ba6cf",
@@ -276,7 +276,7 @@ def measure(task, cases, exe, *, service=None, timeline=None):
     options = ["--axiom-policy=allow-all-declared-axioms", MEMORY]
     if published:
         options.append("--reject-malformed-literals")
-    watcher = Monitor(GRH_TIMEOUT, service) if task == "grh" else Monitor()
+    watcher = Monitor(TIMEOUT, service)
     collector = HERE / ("timeline.exe" if timeline else "instructions.exe")
     if timeline:
         timeline.mkdir(parents=True, exist_ok=False)
@@ -301,7 +301,7 @@ def measure(task, cases, exe, *, service=None, timeline=None):
             if watcher.error:
                 raise watcher.error
             return dict(status="timeout", started=when, last_sample=stopped.last_sample,
-                        runner_exit=now(), exit_code=stopped.exit_code, limit_s=GRH_TIMEOUT)
+                        runner_exit=now(), exit_code=stopped.exit_code, limit_s=TIMEOUT)
         finally:
             watcher.stopped.set()
             watcher.thread.join()

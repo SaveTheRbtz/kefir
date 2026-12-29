@@ -10,7 +10,7 @@ import re
 import arena
 from variation import sample
 from windows import math_cases
-from windows.collect import ALLOCATOR, BUDGET_GIB, GIB, GRH_TIMEOUT, MEMORY, TRAINING, inventory, read, require
+from windows.collect import ALLOCATOR, BUDGET_GIB, GIB, TIMEOUT, MEMORY, TRAINING, inventory, read, require
 
 HERE = Path(__file__).resolve().parent
 EVIDENCE = HERE / "evidence/zen3.json"
@@ -113,7 +113,7 @@ def validate(data):
         if group == "math" and pin is None:
             math_cases.verify_export(r.get("export"))
         if "status" in r:
-            require(group == "grh" and r["status"] == "timeout" and r["limit_s"] == GRH_TIMEOUT
+            require(r["status"] == "timeout" and r["limit_s"] == TIMEOUT
                     and "seconds" not in r, name)
             continue
         published = group == "arena"
