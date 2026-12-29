@@ -5,13 +5,13 @@
 
 use super::*;
 
-// The planning graph has checked the prefix f of f a b. Identify a
-// domain by its position in that signature, never by a private graph ID.
-// Even a function-valued or universe-instantiated domain can cross a fork.
-#[derive(Clone, Copy, Eq, PartialEq)]
+// Keep a resolved domain while local. A thief must recover it from
+// the checked prefix and position in its own graph.
+#[derive(Clone, Copy)]
 struct Goal {
     term: ExprId,
     prefix: ExprId,
+    domain: Id,
     second: bool,
 }
 
@@ -27,6 +27,9 @@ impl Dag<'_, '_, '_, '_> {
     // The parent checked the prefix. Only the second domain needs to
     // ignore the first argument. Never substitute a dummy in the result.
     fn domain(&mut self, goal: Goal, locals: u32) -> R<Id> {
+        if goal.domain != NONE {
+            return Ok(goal.domain);
+        }
         let f = self.eval(goal.prefix, locals, NONE)?;
         let ty = self.known(f)?;
         let Node::Pi(left, s) = self.node(ty) else {
@@ -233,7 +236,7 @@ impl Dag<'_, '_, '_, '_> {
         {
             return Ok(None);
         }
-        let Some((pair, _, s)) = self.pair(root, env, NONE, None)? else {
+        let Some((pair, s)) = self.pair(root, env, NONE, None)? else {
             return Ok(None);
         };
         let exprs = self.k.exprs;
@@ -257,53 +260,59 @@ impl Dag<'_, '_, '_, '_> {
         locals: u32,
         expected: Id,
         context: Option<(&Spine<'_>, Fork<'_>)>,
-    ) -> R<Option<([Goal; 2], Id, Scope)>> {
+    ) -> R<Option<([Goal; 2], Scope)>> {
         let Some((prefix, [a, b])) = self.operands(root)? else {
             return Ok(None);
         };
         let f = self.eval(prefix, locals, NONE)?;
-        if self.info(f).ty() == NONE {
-            if expected != NONE
-                && self.k.steps >= ARGUMENT_WORK
-                && let Some(ty) = self.shared_parameters(f, expected)?
-            {
-                self.info_mut(f)?.verify(ty);
-            } else if let Some((path, fork)) = context
-                && (fork.large || self.k.steps >= ARGUMENT_WORK)
-                && let Some(ty) = self.infer_prefix(f, prefix, locals, path, fork)?
-            {
-                self.info_mut(f)?.verify(ty);
-            }
-        }
-        let ty = self.infer(f)?;
+        let cached = self.info(f).ty();
+        let ty = if cached != NONE {
+            cached
+        } else if expected != NONE
+            && self.k.steps >= ARGUMENT_WORK
+            && let Some(ty) = self.shared_parameters(f, expected)?
+        {
+            self.info_mut(f)?.verify(ty);
+            ty
+        } else if let Some((path, fork)) = context
+            && (fork.large || self.k.steps >= ARGUMENT_WORK)
+            && let Some(ty) = self.infer_prefix(f, prefix, locals, path, fork)?
+        {
+            self.info_mut(f)?.verify(ty);
+            ty
+        } else {
+            self.infer(f)?
+        };
         let Node::Pi(left, s) = self.node(ty) else {
             return Ok(None);
         };
-        let goal = |term, second| Goal {
+        let goal = |term, domain, second| Goal {
             term,
             prefix,
+            domain,
             second,
         };
-        Ok(Some(([goal(a, false), goal(b, true)], left, s)))
+        Ok(Some(([goal(a, left, false), goal(b, NONE, true)], s)))
     }
 
     // Flatten only a fully independent subtree. A dependent return needs
     // its own join before it can use the original arguments.
     fn children(&mut self, root: ExprId, locals: u32, expected: Id) -> R<Option<[Goal; 2]>> {
-        let Some((pair, left, s)) = self.pair(root, locals, expected, None)? else {
+        let Some((mut pair, s)) = self.pair(root, locals, expected, None)? else {
             return Ok(None);
         };
         let exprs = self.k.exprs;
         if !exprs.get(s.body, self.k.b)?.ignores_innermost_binder() {
             return Ok(None);
         }
-        let rest = self.body(s, left)?;
+        let rest = self.body(s, pair[0].domain)?;
         let Node::Pi(right, t) = self.node(rest) else {
             return no();
         };
         if !exprs.get(t.body, self.k.b)?.ignores_innermost_binder() {
             return Ok(None);
         }
+        pair[1].domain = right;
         let result = self.body(t, right)?;
         match self.require_type_equal(result, expected) {
             Err(KErr::Unsupported) => Ok(None),
@@ -314,47 +323,41 @@ impl Dag<'_, '_, '_, '_> {
 
     // Normally offer just the two current premises. Look through a
     // diamond before forking so both parents can use one checked leaf.
-    fn premises<'a>(
+    fn check_pair(
         &mut self,
-        pair: &'a [Goal; 2],
+        mut pair: [Goal; 2],
         locals: u32,
-        jobs: &'a mut [Goal; 4],
-    ) -> R<&'a [Goal]> {
+        path: &Spine<'_>,
+        fork: Fork<'_>,
+    ) -> R<()> {
         let overlap = matches!(
             (self.operands(pair[0].term)?, self.operands(pair[1].term)?),
             (Some((_, a)), Some((_, b))) if a.iter().any(|x| b.contains(x))
         );
         if !overlap {
-            return Ok(pair);
+            return self.discharge(&mut pair, locals, path, fork);
         }
+        let mut jobs = [pair[0]; 4];
         let mut count = 0;
-        for &parent in pair {
-            let ty = self.domain(parent, locals)?;
-            let Some(children) = self.children(parent.term, locals, ty)? else {
-                return Ok(pair);
+        for parent in &mut pair {
+            parent.domain = self.domain(*parent, locals)?;
+            let Some(children) = self.children(parent.term, locals, parent.domain)? else {
+                return self.discharge(&mut pair, locals, path, fork);
             };
-            'child: for child in children {
-                for &other in &jobs[..count] {
-                    if other.term == child.term
-                        && (other == child
-                            || self.domain(other, locals)? == self.domain(child, locals)?)
-                    {
-                        cache_event!(DagGoalReuse, lookup(true));
-                        continue 'child;
-                    }
+            for child in children {
+                if jobs[..count]
+                    .iter()
+                    .any(|g| g.term == child.term && g.domain == child.domain)
+                {
+                    cache_event!(DagGoalReuse, lookup(true));
+                    continue;
                 }
                 cache_event!(DagGoalReuse, lookup(false));
                 jobs[count] = child;
                 count += 1;
             }
         }
-        Ok(&jobs[..count])
-    }
-
-    fn check_pair(&mut self, pair: [Goal; 2], env: u32, path: &Spine<'_>, fork: Fork<'_>) -> R<()> {
-        let mut slots = [pair[0]; 4];
-        let jobs = self.premises(&pair, env, &mut slots)?;
-        self.discharge(jobs, env, path, fork)
+        self.discharge(&mut jobs[..count], locals, path, fork)
     }
 
     // The calling worker takes the left subtree. Each right subtree can
@@ -362,7 +365,7 @@ impl Dag<'_, '_, '_, '_> {
     // is joined cooperatively, so its parent can execute other ready work.
     fn discharge(
         &mut self,
-        jobs: &[Goal],
+        jobs: &mut [Goal],
         locals: u32,
         context: &Spine<'_>,
         fork: Fork<'_>,
@@ -376,7 +379,7 @@ impl Dag<'_, '_, '_, '_> {
             self.next_local = mark;
             return result;
         }
-        let (left, right) = jobs.split_at(jobs.len().div_ceil(2));
+        let (left, right) = jobs.split_at_mut(jobs.len().div_ceil(2));
         let env = self.k.env;
         let names = self.k.names;
         let exprs = self.k.exprs;
@@ -394,6 +397,9 @@ impl Dag<'_, '_, '_, '_> {
             let _flush = crate::cache_stats::Worker;
             if env.stage.is_some() || env.entries.len() != env.len() {
                 return Err(ResourceError::Invariant.into());
+            }
+            for goal in &mut *right {
+                goal.domain = NONE;
             }
             let anchor = 0u8;
             let stack = StackRange::at(&anchor);
@@ -521,7 +527,7 @@ impl Dag<'_, '_, '_, '_> {
                 continue;
             }
             path.end = root;
-            let Some((pair, left, s)) = self.pair(root, env, expected, Some((path, fork)))? else {
+            let Some((pair, s)) = self.pair(root, env, expected, Some((path, fork)))? else {
                 break;
             };
             let [a, b] = pair;
@@ -544,10 +550,10 @@ impl Dag<'_, '_, '_, '_> {
             let x = if follow || !tail.ignores_innermost_binder() {
                 self.eval(a.term, env, NONE)?
             } else {
-                left
+                a.domain
             };
             if follow {
-                self.check(x, left)?;
+                self.check(x, a.domain)?;
             }
             let rest = self.body(s, x)?;
             let Node::Pi(right, t) = self.node(rest) else {
