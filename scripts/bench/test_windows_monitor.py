@@ -105,6 +105,27 @@ class ProcessTrace(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "invalid.ndjson"):
                     collect.verify_training(root, matching)
 
+    def test_checker_error_keeps_diagnostic_and_trace_without_publishing(self):
+        with (TemporaryDirectory() as folder, patch("builtins.print"),
+              patch.object(collect, "room", return_value=104 << 30),
+              patch.object(collect.subprocess, "Popen") as start,
+              patch.object(collect, "measure") as measure):
+            child = start.return_value.__enter__.return_value
+            child.returncode = 3
+            child.communicate.return_value = b'{"code":"internal.allocation"}', b""
+
+            def fail(group, cases, exe, *, service, **kwargs):
+                service.append([1, 2, 3, 4, 5])
+                collect.Monitor().check(cases[0], exe, [])
+
+            measure.side_effect = fail
+            out = Path(folder)
+            with self.assertRaisesRegex(RuntimeError, "internal.allocation"):
+                collect.record(out, "grh", "grh", [dict(size=12, path="input", name="grh")], {},
+                               dict(revision="rev", manifest="source"), "exe", {"sha256": "bin"})
+            self.assertEqual(collect.read(out / "grh-0.service"), [[1, 2, 3, 4, 5]])
+            self.assertFalse((out / "grh-0.json").exists())
+
     def test_timeout_is_final_on_resume(self):
         with (TemporaryDirectory() as folder, patch("builtins.print"),
               patch.object(collect, "room", return_value=104 << 30) as free,

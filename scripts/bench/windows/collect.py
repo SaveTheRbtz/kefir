@@ -180,7 +180,7 @@ class Monitor:
                 self.live.pop(child.pid, None)
         if self.error:
             raise self.error
-        require(child.returncode in CODES.values(), (case["name"], child.returncode, err[:256]))
+        require(child.returncode in CODES.values(), (case["name"], child.returncode, out[:2048], err[:256]))
         report = json.loads(out)
         if "reference" in case:
             require(child.returncode == case["reference"]["exit_code"], case["name"])
@@ -385,15 +385,17 @@ def record(output, group, name, cases, meta, spec, exe, info, timeline=None):
         require(room() >= (BUDGET_GIB + 8) * GIB, "Insufficient free memory")
         print(now(), "start", name, block, flush=True)
         service = [] if len(cases) == 1 else None
-        row = measure(group, cases, exe, service=service, timeline=timeline)
+        try:
+            row = measure(group, cases, exe, service=service, timeline=timeline)
+        finally:
+            if service:
+                save(path.with_suffix(".service"), service)
         if row.get("status") != "timeout":
             require(row["jobs"] == min(arena.available_cpus(), len(cases)), "Unexpected scheduler width")
             if row["instructions"] is None:
                 save(path.with_suffix(".gap"), dict(row, **stamp))
                 raise RuntimeError(f"Missing counters for {name}")
         save(path, dict(row, **stamp))
-        if service:
-            save(path.with_suffix(".service"), service)
 
 
 def release(root, timeline=None):
