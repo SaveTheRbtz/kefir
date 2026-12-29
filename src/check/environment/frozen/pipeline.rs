@@ -209,23 +209,13 @@ fn run(slot: &Slot, #[cfg(test)] pause: Option<std::sync::mpsc::Receiver<()>>) -
         scheduler::consume(view.jobs.jobs.last()?.ordinal as usize);
         scheduler::lane(slot.id, |l| l.consumed += 1);
     }
-    while w.next < assigned.len() {
-        let jobs = assigned.as_slice().get(w.next..)?;
-        #[cfg(feature = "cache-stats")]
-        {
-            let n = w.fork_end.saturating_sub(w.next).min(jobs.len());
-            let ready = if w.failure.is_none() {
-                view.jobs.independent_prefix(&jobs[..n]).max(1)
-            } else {
-                0
-            };
-            scheduler::lane(slot.id, |l| {
-                l.max_pending = l.max_pending.max(jobs.len());
-                l.max_ready = l.max_ready.max(ready);
-            });
-        }
-        view.jobs.execute(&view.env, &view.source, w, jobs)?;
-    }
+    let jobs = assigned.as_slice().get(w.next..)?;
+    #[cfg(feature = "cache-stats")]
+    scheduler::lane(slot.id, |l| {
+        l.max_pending = l.max_pending.max(jobs.len());
+    });
+    view.jobs.execute(&view.env, &view.source, w, jobs)?;
+    w.next = assigned.len();
     drop(view);
     let mut inbox = lock!(slot, take)?;
     inbox.worker = active.worker.take();

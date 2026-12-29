@@ -28,7 +28,6 @@ pub(crate) struct Lane {
     pub superseded: u64,
     pub consumed: u64,
     pub max_pending: usize,
-    pub max_ready: usize,
     pub publish: Lock,
     pub take: Lock,
     pub reclaim: Lock,
@@ -42,7 +41,6 @@ impl Lane {
         self.superseded += x.superseded;
         self.consumed += x.consumed;
         self.max_pending = self.max_pending.max(x.max_pending);
-        self.max_ready = self.max_ready.max(x.max_ready);
         self.publish.add(&x.publish);
         self.take.add(&x.take);
         self.reclaim.add(&x.reclaim);

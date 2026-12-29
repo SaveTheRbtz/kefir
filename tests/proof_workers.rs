@@ -293,8 +293,7 @@ fn cache_statistics_follow_joined_workers_and_preserve_the_verdict() {
             let v = |field: &str| row[field].as_u64().unwrap();
             assert_eq!(v("delivered"), v("superseded") + v("consumed"));
             assert_eq!(row["publish"]["calls"], v("delivered"));
-            assert!(v("assigned") >= v("max_pending") && v("max_pending") >= v("max_ready"));
-            assert!(v("max_ready") > 0);
+            assert!(v("assigned") >= v("max_pending") && v("max_pending") > 0);
         }
         let rows = report["caches"].as_object().unwrap();
         assert!(rows["managed_storage"]["peak_bytes"].as_u64().unwrap() > 0);
@@ -738,7 +737,7 @@ fn a_definition_of_a_proposition_cannot_serve_as_a_theorem_of_prop() {
 }
 
 #[test]
-fn a_heavy_lane_can_fork_without_changing_the_report_at_a_read_boundary() {
+fn a_queued_suffix_can_fork_without_changing_the_first_failure() {
     use std::io::Read;
     use std::process::Command;
 
@@ -799,13 +798,11 @@ fn a_heavy_lane_can_fork_without_changing_the_report_at_a_read_boundary() {
                 let stats: Value = serde_json::from_slice(&out.stderr).unwrap();
                 let forks = &stats["caches"]["stolen_declaration_branch"];
                 let attempts = forks["hits"].as_u64().unwrap() + forks["misses"].as_u64().unwrap();
+                // The whole suffix is available before the first proof runs.
+                // Both reused and fresh roots are eligible, even on a cold lane.
                 assert_eq!(
-                    attempts,
-                    u64::from(
-                        fresh
-                            && threads > 1
-                            && std::thread::available_parallelism().is_ok_and(|n| n.get() > 1)
-                    )
+                    attempts > 0,
+                    threads > 1 && std::thread::available_parallelism().is_ok_and(|n| n.get() > 1)
                 );
             }
             let report = judgment(&out.stdout);

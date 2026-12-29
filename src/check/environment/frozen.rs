@@ -176,13 +176,6 @@ fn declaration_kind(request: &Request<'_>) -> Option<DeclarationKind> {
     }
 }
 impl Job {
-    // A root that predates this declaration may already have a derivation
-    // in the lane's graph. Keep it with that graph. A new root can still
-    // share subterms, so this is only a scheduling hint.
-    fn new_body(&self) -> bool {
-        self.body.slot() as usize >= self.mark.expression_end() - self.fresh_rows as usize
-    }
-
     fn scope<'a>(&self, req: &Request<'a>) -> Scope<'a> {
         Scope {
             formation: None,
@@ -527,7 +520,8 @@ impl Pending {
                 s.storage_isolated += u64::from(ready.len() == 1);
             });
             let mut branch = Worker::new(lanes, b.child());
-            self.independent(source, decoder, &mut branch, &ready)?;
+            self.execute(source, decoder, &mut branch, &ready)?;
+            branch.retire_graph()?;
             b.merge(branch.b)?;
             if let Some(problem) = branch.failure {
                 end = problem.index;
@@ -561,12 +555,6 @@ impl Pending {
         Some(failure)
     }
 
-    fn independent_prefix(&self, jobs: &[u32]) -> usize {
-        jobs.iter()
-            .take_while(|&&i| self.jobs[i as usize].new_body())
-            .count()
-    }
-
     fn execute(
         &self,
         source: &Environment,
@@ -579,33 +567,39 @@ impl Pending {
         let mut env = Environment::default();
         let mut levels = Levels::worker();
         let mut last_authority = None;
-        worker.lane.set_stack_base(&anchor);
-        let end = worker.next + jobs.len();
-        while let Some((&index, rest)) = jobs.split_first() {
-            if worker.failure.is_some() {
-                break;
-            }
-            if worker.next < worker.fork_end {
-                // Read boundaries can change which leaves run together, never
-                // which leaves get private graphs or pay their own charges.
-                let n = (worker.fork_end - worker.next).min(jobs.len());
-                let ready = self.independent_prefix(&jobs[..n]);
-                if ready < n {
-                    worker.fork_end = worker.next + ready;
+        let mut lane = kernel::Lane::default();
+        lane.set_stack_base(&anchor);
+        while !jobs.is_empty() && worker.failure.is_none() {
+            // Offer a suffix before checking its predecessor. An unclaimed
+            // suffix keeps this graph and runs in the same source order.
+            if jobs.len() > 1
+                && worker.lanes > 1
+                && rayon_core::current_thread_has_pending_tasks() == Some(false)
+            {
+                let (left, right) = jobs.split_at(jobs.len().div_ceil(2));
+                let mut sibling = Worker::new(worker.lanes, worker.b.child());
+                let (first, stolen) = crate::run::parallelism::join(
+                    || self.execute(source, decoder, worker, left),
+                    |stolen| {
+                        stolen.then(|| {
+                            #[cfg(feature = "cache-stats")]
+                            let _flush = crate::cache_stats::Worker;
+                            self.execute(source, decoder, &mut sibling, right)?;
+                            sibling.retire_graph()
+                        })
+                    },
+                );
+                cache_event!(DeclarationStolen, lookup(stolen.is_some()));
+                first?;
+                if let Some(result) = stolen {
+                    result?;
+                    return worker.join(sibling);
                 }
-                if ready == 0 {
-                    continue;
-                }
-                let mut branch = Worker::new(worker.lanes, worker.b.child());
-                self.independent(source, decoder, &mut branch, &jobs[..ready])?;
-                worker.join(branch)?;
-                worker.next += ready;
-                jobs = &jobs[ready..];
+                jobs = right;
                 continue;
             }
+            let (&index, rest) = jobs.split_first()?;
             jobs = rest;
-            worker.next += 1;
-            let start = worker.b.snapshot().work_charged;
             let index = index as usize;
             let job = &self.jobs[index];
             let request = job.request(source)?;
@@ -643,7 +637,7 @@ impl Pending {
                 &mut levels,
                 &mut worker.b,
                 &mut worker.retention,
-                &mut worker.lane,
+                &mut lane,
                 job.reuse_formation,
                 (worker.lanes > 1).then_some((syntax.1, large)),
             );
@@ -668,20 +662,6 @@ impl Pending {
             let error = match result {
                 Ok(None) => {
                     job.result.verify()?;
-                    let cost = worker.b.snapshot().work_charged - start;
-                    // A cold graph can spend its first block just populating
-                    // shared entries, e.g. the first projection of a record.
-                    if worker.lanes > 1 && start >= kernel::CHARGE_BLOCK && cost > start {
-                        // The last proof alone outweighed the entire preceding
-                        // lane. Offer one independent successor per prefix's
-                        // worth of work, never more than another prefix.
-                        let count = cost.div_ceil(start).min(worker.next as u64);
-                        worker.fork_end = worker.next + count as usize;
-                    }
-                    // Pick up declarations published during the long proof.
-                    if worker.next < worker.fork_end {
-                        return Some(());
-                    }
                     continue;
                 }
                 Ok(Some(reason)) => super::validation::Admission::negative(reason, decoder).err(),
@@ -697,37 +677,7 @@ impl Pending {
             worker.failure = Some(job.problem(index, declaration_kind(&request)?, error));
             break;
         }
-        worker.next = end;
         Some(())
-    }
-
-    // No graph identities cross a fork. The original cache stays pinned
-    // until its continuation, and every leaf retires before we merge it.
-    fn independent(
-        &self,
-        source: &Environment,
-        decoder: &Decoder,
-        branch: &mut Worker,
-        jobs: &[u32],
-    ) -> Option<()> {
-        debug_assert!(!jobs.is_empty());
-        if jobs.len() == 1 {
-            self.execute(source, decoder, branch, jobs)?;
-            return branch.retire_graph();
-        }
-        let (first, second) = jobs.split_at(jobs.len() / 2);
-        let mut sibling = Worker::new(branch.lanes, branch.b.child());
-        let left = || self.independent(source, decoder, branch, first);
-        let right = |_stolen| {
-            #[cfg(feature = "cache-stats")]
-            let _flush = crate::cache_stats::Worker;
-            cache_event!(DeclarationStolen, lookup(_stolen));
-            self.independent(source, decoder, &mut sibling, second)
-        };
-        let (a, b) = crate::run::parallelism::join(left, right);
-        a?;
-        b?;
-        branch.join(sibling)
     }
 }
 impl<'source> Environment<'source> {
@@ -796,10 +746,8 @@ pub(super) struct Problem {
 struct Worker {
     lanes: usize,
     next: usize,
-    fork_end: usize,
     failure: Option<Problem>,
     b: Budget,
-    lane: kernel::Lane,
     retention: kernel::Retention,
 }
 
@@ -809,9 +757,7 @@ impl Worker {
             lanes,
             b,
             next: 0,
-            fork_end: 0,
             failure: None,
-            lane: Default::default(),
             retention: Default::default(),
         }
     }
