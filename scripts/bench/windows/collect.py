@@ -193,23 +193,18 @@ class Monitor:
         return (child.pid, start, end), reports, high
 
 
-def count(meter, targets):
-    lines = "".join("%d %d %d\n" % item for item in targets)
-    text, _ = meter.communicate(lines, timeout=60)
+def count(meter, target):
+    text, _ = meter.communicate("%d %d %d\n" % target, timeout=60)
     header, *rows = text.splitlines()
-    marker, total, measured, lost, buffers = header.split()
-    counts = [list(map(int, line.split())) for line in rows]
+    marker, _, _, lost, buffers = header.split()
+    require(len(rows) == 1, "Expected counters for one checker")
+    pid, instructions, switches, gaps, threads = map(int, rows[0].split())
     valid = (meter.returncode == 0 and marker == "trace" and int(lost) == int(buffers) == 0
-             and [r[0] for r in counts] == [t[0] for t in targets]
-             and all(n and switches and not gaps and threads
-                     for _, n, switches, gaps, threads in counts))
+             and pid == target[0] and instructions > 0 and switches > 0 and threads > 0 and gaps == 0)
     if not valid:
-        print("Counter unavailable", header, len(rows), [r for r in counts if r[3]][:10])
-    result = dict(instructions=sum(r[1] for r in counts) if valid else None,
-                  switches=sum(r[2] for r in counts), threads=sum(r[4] for r in counts),
-                  trace_lost=int(lost), buffers_lost=int(buffers), matched=len(counts),
-                  gaps=sum(r[3] for r in counts))
-    return result
+        print("Counter unavailable", header, rows[0])
+    return dict(instructions=instructions if valid else None, switches=switches, threads=threads,
+                trace_lost=int(lost), buffers_lost=int(buffers), matched=int(pid == target[0]), gaps=gaps)
 
 
 def verify_training(root, info):
@@ -268,11 +263,11 @@ def inventory():
     return result
 
 
-def save_schedule(directory, start, end, cases, targets, counters):
+def save_schedule(directory, start, end, task, target, counters):
     require(counters["instructions"] is not None, "Incomplete schedule counters")
     require((directory / "switches.txt").is_file(), "Missing ETW timeline")
-    bounds = [dict(name=case["name"], pid=pid, start=lo, end=hi)
-              for case, (pid, lo, hi) in zip(cases, targets, strict=True)]
+    pid, lo, hi = target
+    bounds = [dict(name=task, pid=pid, start=lo, end=hi)]
     fields = ("trace_lost", "buffers_lost", "gaps", "matched", "switches")
     save(directory / "cases.json", dict(start=start, end=end, cases=bounds, cpu_count=os.cpu_count(),
                                         **{key: counters[key] for key in fields}))
@@ -311,7 +306,7 @@ def measure(task, cases, exe, *, service=None, timeline=None):
             watcher.thread.join()
         if watcher.error:
             raise watcher.error
-        counters = count(meter, [target])
+        counters = count(meter, target)
     counters.update(watcher.usage)
     profile = arena.ZEN3_PROFILE
     require(all(r["resource_profile"] == profile for r in reports), "Unexpected resource profile")
@@ -322,7 +317,7 @@ def measure(task, cases, exe, *, service=None, timeline=None):
     gaps = [b-a for a,b in zip([start, *stamps], [*stamps, end])]
     require(peak >= max(rss), "Inconsistent Windows high-water mark")
     if timeline:
-        save_schedule(timeline, start_tick, end_tick, [dict(name=task)], [target], counters)
+        save_schedule(timeline, start_tick, end_tick, task, target, counters)
     return dict(utc=when, seconds=end-start, peak=peak, sampled_peak=max(rss),
                 median=statistics.median(rss),
                 samples=len(rss), period=PERIOD, max_gap=max(gaps), jobs=1, file_scheduling="single-process",

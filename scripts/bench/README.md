@@ -179,8 +179,8 @@ python3 -B scripts/bench/arena.py --baseline target/before/kefir --checker targe
 python3 -B scripts/bench/variation.py --batch target/paired-init.json
 ```
 
-Remove `--case init` for the full comparison. Check `suite.event_changes`
-and `suite.case_reversals` to find a local win that moves work elsewhere.
+Remove `--case init` for the full comparison. For per-export diagnostics
+such as `suite.event_changes` and `suite.case_reversals`, also set `--jobs`.
 Report the interval on the paired change. Fixed-image repeats estimate
 execution noise. Independently trained pairs measure build variation too.
 
@@ -197,10 +197,9 @@ cargo build --release --features cache-stats
 IN=export.ndjson target/release/kefir --cache-stats 2> cache.json
 ```
 
-Use `managed_storage.peak_bytes` for the high-water mark of physical
-reservations, including brief overlaps and the reader's spare. The profiler reads the
-balance returned by the reservation itself. This measurement varies with
-scheduling and excludes unmanaged memory. In `managed_storage` and
+Use `managed_storage.peak_bytes` for the largest individual check's managed
+reservations, including brief overlaps and the reader's spare. Concurrent
+files have separate budgets. In `managed_storage` and
 `work_charges`, hits count successful local operations and misses count
 successful updates to the shared counter. Storage counts nonzero reservations
 only. Work includes partial blocks posted during joins. Graph evictions count
@@ -258,8 +257,8 @@ running after the last publication. The interval ends at the last worker
 judgment, before process exit. Missing endpoints give no interval.
 
 In the process’s `scheduler` entry, `snapshots` counts publications and
-`consumed` counts those used by at least one task. A consumer task can
-claim several judgments, one at a time. Compare `judgments` with `retained_graph`
+`consumed` counts those used by at least one task. `tasks` counts consumer
+activations, including those that find an empty queue. Compare `judgments` with `retained_graph`
 misses to spot cold starts. Reader intervals count outermost proof tasks
 during admission, inline checking and pool drain.
 
@@ -540,9 +539,10 @@ no library speedup. Full Fermat timings above predate these changes.
 
 ### Sharing a proof queue
 
-Each task claims one proof in source order and returns its graph to the
-input's queue before offering more work to Rayon. Each thread prefers its
-previous graph and can take another free graph during a nested join.
+A consumer takes a warm graph and claims one proof at a time from the
+shared cursor. It refreshes its snapshot only on crossing the publication
+frontier. It returns the graph when the queue empties, a reader needs
+memory or the thread is helping a nested Rayon join.
 
 [Three trials per variant](evidence/proof-queue.csv) compared lanes at
 `9446528`, single claims and guided claims as in `c9e779d`. For each input,

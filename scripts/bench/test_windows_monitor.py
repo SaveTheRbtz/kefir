@@ -55,12 +55,12 @@ class ProcessTrace(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 collect.prepare(directory, "ns", "ns", pin)
 
-    def test_schedule_preserves_exact_lifetimes_across_reused_process_ids(self):
+    def test_schedule_preserves_the_checker_lifetime(self):
         runner = self.collect
-        counters = dict(instructions=42, trace_lost=0, buffers_lost=0, gaps=0, matched=2, switches=2)
+        counters = dict(instructions=42, trace_lost=0, buffers_lost=0, gaps=0, matched=1, switches=2)
         with TemporaryDirectory() as name:
             dest = Path(name)
-            args = dest, 5, 19, [dict(name="x"), dict(name="y")], [(4, 7, 11), (4, 12, 18)]
+            args = dest, 5, 19, "arena", (4, 7, 18)
             with self.assertRaisesRegex(RuntimeError, "Missing ETW"):
                 runner.save_schedule(*args, counters)
             (dest / "switches.txt").touch()
@@ -68,7 +68,7 @@ class ProcessTrace(unittest.TestCase):
                 runner.save_schedule(*args, {**counters, "instructions": None})
             runner.save_schedule(*args, counters)
             self.assertEqual(runner.read(dest / "cases.json")["cases"], [
-                dict(name="x", pid=4, start=7, end=11), dict(name="y", pid=4, start=12, end=18)])
+                dict(name="arena", pid=4, start=7, end=18)])
 
     def test_project_uses_one_process_and_reports_every_input(self):
         cases = [dict(name=n, size=i, path=Path("exports", n + ".ndjson"))
@@ -96,12 +96,31 @@ class ProcessTrace(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "exit"):
                 monitor.check(cases, "exe", [])
 
+    def test_timeline_records_one_input(self):
+        import timeline
+        with (TemporaryDirectory() as folder, patch.object(collect.subprocess, "Popen") as start,
+              patch.object(collect, "Monitor") as monitor):
+            path, out = Path(folder) / "std.ndjson", Path(folder) / "trace"
+            path.write_bytes(b"x")
+            meter = start.return_value.__enter__.return_value
+            meter.stdout.readline.return_value = "ready\n"
+            meter.returncode = 0
+            meter.communicate.return_value = ("trace 20 20 0 0\n17 123 4 0 1\n", None)
+            report = dict(outcome="accept", resource_profile=collect.arena.ZEN3_PROFILE)
+            check = monitor.return_value.check
+            check.return_value = ((17, 10, 20), [report], 81)
+            timeline.record_windows(out, ["--collector", str(path), "--checker", str(path),
+                                          "--input", str(path), "--expected", "accept"])
+            self.assertEqual(check.call_args.args[0][0]["name"], "std")
+            receipt = collect.read(out / "windows.json")
+            self.assertEqual((receipt["report"], receipt["instructions"]), (report, 123))
+
     def test_counter_receipt_covers_just_the_checker(self):
         meter = Mock(returncode=0)
         for trace, value in [("trace 20 20 0 0", 123), ("trace 20 20 0 1", None)]:
             meter.communicate.return_value = (trace + "\n17 123 4 0 1\n", None)
             with patch("builtins.print"):
-                result = collect.count(meter, [(17, 10, 20)])
+                result = collect.count(meter, (17, 10, 20))
             self.assertEqual(result["instructions"], value)
             self.assertNotIn("case_instructions", result)
 

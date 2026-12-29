@@ -289,7 +289,7 @@ fn cache_statistics_follow_joined_workers_and_preserve_the_verdict() {
             assert!(n("tasks") < n("judgments"));
             assert_eq!(n("reader_pool_ns"), 0);
         }
-        assert!((1..=n("judgments")).contains(&n("tasks")));
+        assert!(n("tasks") > 0);
         assert_eq!(n("judgments"), 2052);
         let rows = report["caches"].as_object().unwrap();
         // All publications in this chain fit in each worker's graph.

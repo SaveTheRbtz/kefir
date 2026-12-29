@@ -95,11 +95,11 @@ def record_windows(directory, args):
         collect.require(meter.stdout.readline().strip() == "ready", "Cannot start ETW")
         watcher.thread.start()
         try:
-            target, report, peak = watcher.check(case, options.checker.resolve(strict=True), flags)
+            target, (report,), peak = watcher.check([case], options.checker.resolve(strict=True), flags)
         finally:
             watcher.stopped.set()
             watcher.thread.join()
-        counts = collect.count(meter, [target])
+        counts = collect.count(meter, target)
     collect.require(counts["instructions"] is not None, "Incomplete capture")
     collect.require(report["resource_profile"] == arena.ZEN3_PROFILE, "Unexpected resource profile")
     collect.require(report["outcome"] == options.expected, "Unexpected checker verdict")

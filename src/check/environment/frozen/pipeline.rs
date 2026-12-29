@@ -152,6 +152,9 @@ impl Queue {
     }
 
     fn execute(&self) -> Option<bool> {
+        // Count the activation even if another consumer got the last job.
+        #[cfg(feature = "cache-stats")]
+        scheduler::update(|s| s.tasks += 1);
         let mut active = Running {
             queue: self,
             worker: None,
@@ -174,12 +177,9 @@ impl Queue {
         while let Some(index) = state.ready.next() {
             if index >= end {
                 #[cfg(feature = "cache-stats")]
-                {
-                    let first = !std::mem::replace(&mut state.consumed, true);
-                    scheduler::update(|s| {
-                        s.consumed += u64::from(first);
-                        s.tasks += u64::from(snapshot.is_none());
-                    });
+                if !state.consumed {
+                    state.consumed = true;
+                    scheduler::update(|s| s.consumed += 1);
                 }
                 snapshot = state.latest.clone();
                 end = state.ready.end;
