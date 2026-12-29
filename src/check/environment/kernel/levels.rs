@@ -706,8 +706,8 @@ fn affine_witnesses_respect_offsets_floors_and_guards() {
         level_end: levels.len(),
     };
     let env = Environment::default();
-    let mut lane = Lane::default();
-    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+    let stack = StackRange::default();
+    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, stack);
     k.init().unwrap();
     let before = k.b.remaining_work();
     assert!(k.same_maximum(twins, deep).unwrap());

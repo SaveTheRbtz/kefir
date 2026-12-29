@@ -221,12 +221,6 @@ impl Interrupted {
             .unwrap_or(SelectedSource::Synthesized)
     }
 }
-/// A fresh ordinary-session ledger borrowing the stream's reusable evaluator.
-/// One reference keeps Working within its existing stack-size bound.
-pub(crate) struct WorkSession<'a> {
-    pub(crate) lane: &'a mut crate::check::environment::kernel::Lane,
-}
-
 /// Internal checking work must not export generated handles through captured
 /// state, install generated roots, replace stores/ledger, or retain any context,
 /// memo or frame after returning. Original templates alone may outlive this
@@ -242,7 +236,7 @@ pub(crate) struct Working<'a> {
     pub budget: &'a mut Budget,
     original_expressions: usize,
     original_levels: usize,
-    pub(crate) session: &'a mut WorkSession<'a>,
+    pub(crate) stack_range: &'a crate::check::environment::kernel::StackRange,
     // Pre-staging authority: set only by `with_pre_staging_sorts`,
     // which the inductive validators call around their pre-staging family
     // typing. While set, a formation-free positive Sort query may use the
@@ -396,9 +390,6 @@ impl Decoder {
             owned_work: None,
             cleanup: None,
         })?;
-        let mut session = WorkSession {
-            lane: &mut self.lane,
-        };
         let mut working = Working {
             names: &mut self.names,
             levels: &mut self.levels,
@@ -407,7 +398,7 @@ impl Decoder {
             budget,
             original_expressions: expression_end,
             original_levels: level_end,
-            session: &mut session,
+            stack_range: &self.stack_range,
             pre_staging_sorts: false,
             owned_failure: None,
             owned_cleanup: None,

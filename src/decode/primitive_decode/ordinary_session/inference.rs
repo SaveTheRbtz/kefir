@@ -49,7 +49,7 @@ impl Working<'_> {
             self.expressions,
             self.levels,
             self.budget,
-            self.session.lane,
+            *self.stack_range,
         );
         self.owned_failure = result.as_ref().err().copied();
         result

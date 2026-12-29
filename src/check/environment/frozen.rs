@@ -594,8 +594,7 @@ impl Pending {
         let mut env = Environment::default();
         let mut levels = Levels::worker();
         let mut last_authority = None;
-        let mut lane = kernel::Lane::default();
-        lane.set_stack_base(&anchor);
+        let stack = kernel::StackRange::at(&anchor);
         for index in jobs {
             let job = &self.jobs[index];
             let large = job.fresh_rows >= 4096 || job.result.0.load(Ordering::Relaxed) != 0;
@@ -632,7 +631,7 @@ impl Pending {
                 &mut levels,
                 &mut worker.b,
                 &mut worker.retention,
-                &mut lane,
+                stack,
                 job.reuse_formation,
                 (worker.threads > 1).then_some((syntax.1, large)),
             );
@@ -843,7 +842,7 @@ r#"{"def":{"all":[1],"hints":"abbrev","levelParams":[],"name":1,"safety":"safe",
                         .unwrap();
                     let mut frozen = Decoder::empty_view();
                     decoder.freeze_into(&mut frozen).unwrap();
-                    let mut lane = Budget::new();
+                    let mut private = Budget::new();
                     // With a schema request the next step must construct
                     // the schema. This environment has no quotient package.
                     // Replaying the plain attempt would reject instead.
@@ -852,13 +851,13 @@ r#"{"def":{"all":[1],"hints":"abbrev","levelParams":[],"name":1,"safety":"safe",
                         &req,
                         &env,
                         &frozen,
-                        &mut lane,
+                        &mut private,
                         kernel::Attempt::NeedsQuotient,
                     );
                     assert_eq!(absent, Err(super::super::validation::unsupported()));
-                    assert_eq!(lane.snapshot().live_capacity_bytes, 0);
+                    assert_eq!(private.snapshot().live_capacity_bytes, 0);
                     let reason = job
-                        .check_private(&req, &env, &frozen, &mut lane, kernel::Attempt::Miss)
+                        .check_private(&req, &env, &frozen, &mut private, kernel::Attempt::Miss)
                         .unwrap()
                         .unwrap();
                     assert!(
@@ -866,7 +865,7 @@ r#"{"def":{"all":[1],"hints":"abbrev","levelParams":[],"name":1,"safety":"safe",
                         "{version} {body}"
                     );
                     assert!(!jobs.jobs[0].result.verified());
-                    assert_eq!(lane.snapshot().live_capacity_bytes, 0);
+                    assert_eq!(private.snapshot().live_capacity_bytes, 0);
                     checked = true;
                     Ok(())
                 });

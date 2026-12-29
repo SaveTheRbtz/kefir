@@ -1567,8 +1567,8 @@ fn with_empty(check: impl FnOnce(&mut Dag<'_, '_, '_, '_>)) {
         level_end: levels.len(),
     };
     let env = Environment::default();
-    let mut lane = Lane::default();
-    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+    let stack = StackRange::default();
+    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, stack);
     k.init().unwrap();
     let mut dag = Dag::new(&mut k);
     check(&mut dag);
@@ -1589,7 +1589,7 @@ fn formation_keeps_generated_locals_distinct_from_bound_variables() {
     let mut levels = Levels::new(&mut b).unwrap();
     let mut exprs = Expressions::default();
     let mut env = Environment::default();
-    let mut lane = Lane::default();
+    let stack = StackRange::default();
     let mut locals = LocalContext::new(&mut b).unwrap();
     let mut scope = super::Scope {
         formation: None,
@@ -1646,7 +1646,7 @@ fn formation_keeps_generated_locals_distinct_from_bound_variables() {
     // A source read of the very same Pi overwrites the direct cache
     // between two occurrences of one checked local. Its identity is fixed.
     {
-        let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+        let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, stack);
         k.checked_context = Some(&locals);
         k.init().unwrap();
         let mut dag = Dag::new(&mut k);
@@ -1684,7 +1684,7 @@ fn formation_keeps_generated_locals_distinct_from_bound_variables() {
             &mut exprs,
             &mut levels,
             &mut b,
-            &mut lane,
+            stack,
         )
     };
     assert_eq!(sort(false), Err(Stop::Unsupported));
@@ -1705,7 +1705,7 @@ fn formation_keeps_generated_locals_distinct_from_bound_variables() {
             &mut exprs,
             &mut levels,
             &mut b,
-            &mut lane,
+            stack,
         )
         .is_ok()
     };
@@ -1717,7 +1717,7 @@ fn formation_keeps_generated_locals_distinct_from_bound_variables() {
     assert!(!check(bad_rule, type_));
     assert!(!check(prop, bad_type));
 
-    // Even on the same lane a previous success cannot outlive its context.
+    // Even with the same graph a previous success cannot outlive its context.
     locals.leave(h_id, &mut b).unwrap();
     let live = b.snapshot().live_capacity_bytes;
     assert_eq!(
@@ -1732,7 +1732,7 @@ fn formation_keeps_generated_locals_distinct_from_bound_variables() {
             &mut exprs,
             &mut levels,
             &mut b,
-            &mut lane
+            stack
         ),
         Err(Stop::Inference(ResourceError::Invariant.into()))
     );
@@ -1757,7 +1757,7 @@ fn formation_uses_staged_signatures_and_checks_unused_level_arguments() {
     let mut levels = Levels::new(&mut b).unwrap();
     let mut exprs = Expressions::default();
     let mut env = Environment::default();
-    let mut lane = Lane::default();
+    let stack = StackRange::default();
     let locals = LocalContext::new(&mut b).unwrap();
     let level_end = levels.len();
     let prop = exprs
@@ -1810,7 +1810,7 @@ fn formation_uses_staged_signatures_and_checks_unused_level_arguments() {
             &mut exprs,
             &mut levels,
             &mut b,
-            &mut lane,
+            stack,
         )
     };
     assert_eq!(sort(Expression(good), scope).unwrap(), Some(LevelId::ZERO));
@@ -1978,8 +1978,8 @@ fn restored_judgments_respect_captured_universe_parameters() {
         level_end: levels.len(),
     };
     let env = Environment::default();
-    let mut lane = Lane::default();
-    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+    let stack = StackRange::default();
+    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, stack);
     let mut owner = Retention::default();
     k.levels.start_graph().unwrap();
     k.init().unwrap();
@@ -2152,8 +2152,8 @@ fn repeated_conflicts_promote_uncovered_source_work_to_exact_storage() {
         level_end: levels.len(),
     };
     let env = Environment::default();
-    let mut lane = Lane::default();
-    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+    let stack = StackRange::default();
+    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, stack);
     k.init().unwrap();
     let mut d = Dag::new(&mut k);
     d.restore_graph().unwrap();
@@ -2246,8 +2246,8 @@ fn restored_formals_can_move_but_constant_actuals_cannot() {
                 .advance_original(scope.level_end, source, universes)
                 .unwrap();
             let mut owner = Retention::default();
-            let mut lane = Lane::default();
-            let mut k = Kernel::new_in(env, names, exprs, &mut levels, b, scope, &mut lane);
+            let stack = StackRange::default();
+            let mut k = Kernel::new_in(env, names, exprs, &mut levels, b, scope, stack);
             k.levels.start_graph().unwrap();
             k.init().unwrap();
             assert!(run(&mut k, first, &mut false, None).unwrap());

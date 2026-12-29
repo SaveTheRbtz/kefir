@@ -394,13 +394,11 @@ impl Dag<'_, '_, '_, '_> {
                 return Err(ResourceError::Invariant.into());
             }
             let anchor = 0u8;
-            let mut lane = Lane::default();
-            lane.set_stack_base(&anchor);
+            let stack = StackRange::at(&anchor);
             let mut levels = Levels::worker();
             levels.advance_original(scope.level_end, source, universe)?;
             levels.start_graph()?;
-            let mut k =
-                Kernel::new_in(env, names, exprs, &mut levels, &mut child, scope, &mut lane);
+            let mut k = Kernel::new_in(env, names, exprs, &mut levels, &mut child, scope, stack);
             let result = k.init().and_then(|()| {
                 let mut d = Dag::new(&mut k);
                 let attempt = d
@@ -1452,8 +1450,8 @@ fn original_judgments_require_every_operand_even_with_cached_results() {
         level_end: levels.len(),
     };
     let env = Environment::default();
-    let mut lane = Lane::default();
-    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+    let stack = StackRange::default();
+    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, stack);
     k.init().unwrap();
     let mut d = Dag::new(&mut k);
     let p = d.eval(prop, 0, NONE).unwrap();
@@ -1846,8 +1844,8 @@ fn nested_argument_checks_domains_body_and_original_scope() {
         level_end: levels.len(),
     };
     let env = Environment::default();
-    let mut lane = Lane::default();
-    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+    let stack = StackRange::default();
+    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, stack);
     k.init().unwrap();
     let mut d = Dag::new(&mut k);
     let expected = d.eval(ty, 0, NONE).unwrap();
@@ -1904,8 +1902,8 @@ fn nested_shared_arguments_do_not_repeat_the_whole_telescope() {
             level_end: levels.len(),
         };
         let env = Environment::default();
-        let mut lane = Lane::default();
-        let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+        let stack = StackRange::default();
+        let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, stack);
         k.init().unwrap();
         let mut d = Dag::new(&mut k);
         let p = d.eval(prop, 0, NONE).unwrap();

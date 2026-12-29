@@ -1057,9 +1057,9 @@ fn reader_scratch_returns_to_the_same_pool_at_any_fork_depth() {
     struct Owner(std::sync::Mutex<Option<Budget>>);
     impl Reclaim for Owner {
         fn reclaim(&self, caller: &mut Budget) -> Result<Reclaimed, ResourceError> {
-            let mut lane = self.0.lock().unwrap().take().unwrap();
-            lane.release(lane.snapshot.live_capacity_bytes)?;
-            caller.merge(lane).ok_or(ResourceError::Invariant)?;
+            let mut worker = self.0.lock().unwrap().take().unwrap();
+            worker.release(worker.snapshot.live_capacity_bytes)?;
+            caller.merge(worker).ok_or(ResourceError::Invariant)?;
             Ok(Reclaimed::Released)
         }
     }
@@ -1079,9 +1079,9 @@ fn reader_scratch_returns_to_the_same_pool_at_any_fork_depth() {
     let owner = reader
         .watch(Owner(std::sync::Mutex::new(Some(reader.child()))))
         .unwrap();
-    let mut lane = owner.0.lock().unwrap().take().unwrap();
+    let mut worker = owner.0.lock().unwrap().take().unwrap();
     let available = reader.remaining_storage();
-    let free = || lane.shared.as_ref().unwrap().bytes.load(Relaxed);
+    let free = || worker.shared.as_ref().unwrap().bytes.load(Relaxed);
     for size in [1024, 512, 1024] {
         reader.reserve(size).unwrap();
         reader.release(size).unwrap();
@@ -1089,13 +1089,13 @@ fn reader_scratch_returns_to_the_same_pool_at_any_fork_depth() {
         assert_eq!(reader.remaining_storage(), available);
     }
     reader.return_spare();
-    nested(&mut lane, 4, available);
-    assert_eq!(lane.snapshot().peak_live_capacity_bytes, TEST_STORAGE);
+    nested(&mut worker, 4, available);
+    assert_eq!(worker.snapshot().peak_live_capacity_bytes, TEST_STORAGE);
 
     // Reclaim one byte from the worker. The rest of the request fits
     // only if the reader also consumes its own outstanding reservation.
-    lane.reserve(1).unwrap();
-    *owner.0.lock().unwrap() = Some(lane);
+    worker.reserve(1).unwrap();
+    *owner.0.lock().unwrap() = Some(worker);
     reader.reserve(1024).unwrap();
     reader.release(1024).unwrap();
     reader.reserve(available).unwrap();
@@ -1205,18 +1205,18 @@ fn work_blocks_are_local_but_the_last_unit_is_global() {
         let mut reader = Budget::new();
         reader.charge_work(WORK - 2 * WORK_BLOCK).unwrap();
         reader.share().unwrap();
-        let mut lane = reader.child();
-        let mut child = lane.child();
+        let mut worker = reader.child();
+        let mut child = worker.child();
         for _ in 0..PARTIAL {
-            lane.charge_work(1).unwrap();
+            worker.charge_work(1).unwrap();
             child.charge_work(1).unwrap();
         }
         let available = || reader.shared.as_ref().unwrap().work.load(Relaxed);
         assert_eq!(available(), 2 * WORK_BLOCK);
-        lane.merge(child).unwrap();
+        worker.merge(child).unwrap();
         assert_eq!(available(), 2);
         reader.charge_work(2 + extra).unwrap();
-        reader.merge(lane).unwrap();
+        reader.merge(worker).unwrap();
         reader.close().unwrap();
         assert_eq!(reader.conflict().is_some(), extra != 0);
         assert_eq!(reader.snapshot().work_charged, WORK);

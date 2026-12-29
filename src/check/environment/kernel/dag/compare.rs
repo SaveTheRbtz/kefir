@@ -858,8 +858,8 @@ fn dependent_congruence_transports_only_equal_prefixes() {
         level_end: levels.len(),
     };
     let env = Environment::default();
-    let mut lane = Lane::default();
-    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+    let stack = StackRange::default();
+    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, stack);
     k.init().unwrap();
     let mut d = Dag::new(&mut k);
 
@@ -1132,8 +1132,8 @@ fn data_results_require_universal_positivity() {
         expression_end: exprs.len(),
         level_end: levels.len(),
     };
-    let mut lane = Lane::default();
-    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+    let stack = StackRange::default();
+    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, stack);
     k.init().unwrap();
     let mut d = Dag::new(&mut k);
     // F.{0} x can be Prop. G.{u} x lives strictly above Prop for any u.

@@ -61,7 +61,7 @@ impl Example {
             expression_end: self.exprs.len(),
             level_end: self.levels.len(),
         };
-        let mut lane = Lane::default();
+        let stack = StackRange::default();
         let mut k = Kernel::new_in(
             &self.env,
             &self.names,
@@ -69,7 +69,7 @@ impl Example {
             &mut self.levels,
             &mut self.budget,
             &scope,
-            &mut lane,
+            stack,
         );
         k.init().unwrap();
         let mut dag = Dag::new(&mut k);
@@ -1770,8 +1770,8 @@ fn template_field_selection_preserves_original_constructor_premises() {
             .advance_original(scope.level_end, source, universes)
             .unwrap();
         levels.start_graph().unwrap();
-        let mut lane = Lane::default();
-        let mut k = Kernel::new_in(env, names, exprs, &mut levels, b, scope, &mut lane);
+        let stack = StackRange::default();
+        let mut k = Kernel::new_in(env, names, exprs, &mut levels, b, scope, stack);
         k.init().unwrap();
         let mut d = Dag::new(&mut k);
         let high = d.eval(hi, 0, NONE).unwrap();
@@ -2709,7 +2709,7 @@ fn canonical_closure_checks_its_own_positions_even_under_a_fold_collision() {
         expression_end: end,
         level_end: case.levels.len(),
     };
-    let mut lane = Lane::default();
+    let stack = StackRange::default();
     let mut k = Kernel::new_in(
         &case.env,
         &case.names,
@@ -2717,7 +2717,7 @@ fn canonical_closure_checks_its_own_positions_even_under_a_fold_collision() {
         &mut case.levels,
         &mut case.budget,
         &scope,
-        &mut lane,
+        stack,
     );
     k.init().unwrap();
     let mut dag = Dag::new(&mut k);
@@ -2806,7 +2806,7 @@ fn canonical_closures_keep_the_inner_slot_and_the_winning_witness() {
         expression_end: end,
         level_end: case.levels.len(),
     };
-    let mut lane = Lane::default();
+    let stack = StackRange::default();
     let mut k = Kernel::new_in(
         &case.env,
         &case.names,
@@ -2814,7 +2814,7 @@ fn canonical_closures_keep_the_inner_slot_and_the_winning_witness() {
         &mut case.levels,
         &mut case.budget,
         &scope,
-        &mut lane,
+        stack,
     );
     k.init().unwrap();
     let mut d = Dag::new(&mut k);

@@ -1247,8 +1247,8 @@ fn graph_checks_theorem(input: &str) -> bool {
                 .unwrap();
             assert!(levels.profile() == source.profile());
             levels.start_graph().unwrap();
-            let mut lane = Lane::default();
-            let mut k = Kernel::new_in(env, names, exprs, &mut levels, b, scope, &mut lane);
+            let stack = StackRange::default();
+            let mut k = Kernel::new_in(env, names, exprs, &mut levels, b, scope, stack);
             k.init().unwrap();
             let checked = crate::check::environment::frozen::ScopedRequest::for_test(
                 req, k.names, k.levels, k.exprs, k.b,
@@ -1962,8 +1962,8 @@ pub(super) fn with_projection_fixture<const N: usize, T>(
             .advance_original(scope.level_end, source, universes)
             .unwrap();
         levels.start_graph().unwrap();
-        let mut lane = Lane::default();
-        let mut k = Kernel::new_in(env, names, exprs, &mut levels, b, scope, &mut lane);
+        let stack = StackRange::default();
+        let mut k = Kernel::new_in(env, names, exprs, &mut levels, b, scope, stack);
         k.init().unwrap();
         let mut d = Dag::new(&mut k);
         let values = slots.map(|slot| {

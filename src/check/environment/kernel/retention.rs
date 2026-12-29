@@ -186,10 +186,10 @@ fn level_comparisons_expire_with_the_generated_rows() {
         expression_end: exprs.len(),
         level_end: levels.len(),
     };
-    let mut lane = Lane::default();
+    let stack = StackRange::default();
     let mut keep = Retention::default();
 
-    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, stack);
     k.levels.start_graph().unwrap();
     k.init().unwrap();
     let generated = k
@@ -203,7 +203,7 @@ fn level_comparisons_expire_with_the_generated_rows() {
     levels.end_graph(&mut b).unwrap();
     keep.publish();
 
-    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, stack);
     k.levels.start_graph().unwrap();
     assert!(keep.restore(&mut k).unwrap());
     assert_eq!(k.graph.level_eq.len(), 2);
@@ -216,7 +216,7 @@ fn level_comparisons_expire_with_the_generated_rows() {
     keep.retire(&mut b).unwrap();
 
     // The next graph owns the same numerical slot, now denoting zero.
-    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, stack);
     k.levels.start_graph().unwrap();
     assert!(!keep.restore(&mut k).unwrap());
     k.init().unwrap();

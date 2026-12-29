@@ -280,24 +280,23 @@ impl InstanceOwner {
     }
 }
 
-/// The anchor belongs to the stack on which this lane is checked.
-#[derive(Default)]
-pub(crate) struct Lane {
-    stack_base: usize,
-}
-impl Lane {
-    pub(crate) fn set_stack_base(&mut self, anchor: &u8) {
-        self.stack_base = std::ptr::from_ref(anchor) as usize;
-    }
-}
-
 #[derive(Clone, Copy)]
-struct StackRange {
+pub(crate) struct StackRange {
     low: usize,
     width: usize,
 }
 
+impl Default for StackRange {
+    fn default() -> Self {
+        Self::from_base(0)
+    }
+}
+
 impl StackRange {
+    pub(crate) fn at(anchor: &u8) -> Self {
+        Self::from_base(std::ptr::from_ref(anchor) as usize)
+    }
+
     fn from_base(base: usize) -> Self {
         if base == 0 {
             return Self {
@@ -380,7 +379,7 @@ impl<'e, 'w, 'rows> Kernel<'e, 'w, 'rows> {
         levels: &'w mut Levels<'rows>,
         b: &'w mut Budget,
         scope: &Scope<'e>,
-        lane: &mut Lane,
+        stack_range: StackRange,
     ) -> Self {
         let subst_end = levels.len();
         Self {
@@ -404,7 +403,7 @@ impl<'e, 'w, 'rows> Kernel<'e, 'w, 'rows> {
             quot_types: None,
             formation_path: ReductionPath::start(),
             depth: 0,
-            stack_range: StackRange::from_base(lane.stack_base),
+            stack_range,
             steps: 0,
             planned: false,
             charged: 0,
@@ -569,7 +568,7 @@ pub(super) fn check(
         work.budget,
         None,
         retention,
-        work.session.lane,
+        *work.stack_range,
         scoped,
         None,
     )
@@ -606,7 +605,7 @@ pub(super) fn check_with_quotient(
         work.budget,
         Some(types),
         None,
-        work.session.lane,
+        *work.stack_range,
         scoped,
         None,
     )
@@ -681,7 +680,7 @@ pub(crate) fn formation(
     exprs: &mut Expressions,
     levels: &mut Levels,
     budget: &mut Budget,
-    lane: &mut Lane,
+    stack: StackRange,
 ) -> Result<Option<LevelId>, Stop> {
     if scope.mode != Mode::Safe
         || (scope.formation.is_none()
@@ -706,7 +705,7 @@ pub(crate) fn formation(
     let source = (exprs.len(), levels.len());
     let mut types = None;
     loop {
-        let mut k = Kernel::new_in(environment, names, exprs, levels, budget, scope, lane);
+        let mut k = Kernel::new_in(environment, names, exprs, levels, budget, scope, stack);
         k.quot_types = types;
         k.checked_context = Some(context);
         k.formation_path = *path;
@@ -742,7 +741,7 @@ pub(super) fn frozen_declaration(
     levels: &mut Levels,
     budget: &mut Budget,
     retention: &mut Retention,
-    lane: &mut Lane,
+    stack: StackRange,
     formation_proven: bool,
     source: Option<(&Levels, bool)>,
 ) -> Result<Attempt, super::normalization::HeadError> {
@@ -760,7 +759,7 @@ pub(super) fn frozen_declaration(
         budget,
         None,
         Some(retention),
-        lane,
+        stack,
         scoped,
         Some(Frozen {
             formation_proven,
@@ -797,11 +796,11 @@ fn attempt(
     budget: &mut Budget,
     quot_types: Option<[ExprId; 4]>,
     mut retention: Option<&mut Retention>,
-    lane: &mut Lane,
+    stack: StackRange,
     scoped: ScopedRequest<'_, '_>,
     frozen: Option<Frozen<'_>>,
 ) -> Result<Attempt, super::normalization::HeadError> {
-    let mut k = Kernel::new_in(environment, names, exprs, levels, budget, scope, lane);
+    let mut k = Kernel::new_in(environment, names, exprs, levels, budget, scope, stack);
     #[cfg(feature = "introspection")]
     let begin = markers::start();
     let mut formation_proven = frozen.is_some_and(|f| f.formation_proven);

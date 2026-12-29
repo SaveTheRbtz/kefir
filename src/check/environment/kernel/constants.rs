@@ -501,9 +501,9 @@ fn retained_constants_follow_the_committed_prefix_but_forget_local_probes() {
         expression_end: exprs.len(),
         level_end: levels.len(),
     };
-    let mut lane = Lane::default();
+    let stack = StackRange::default();
     let mut keep = Retention::default();
-    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, stack);
     k.levels.start_graph().unwrap();
     k.init().unwrap();
     let ci = k.const_info(f).unwrap();
@@ -517,7 +517,7 @@ fn retained_constants_follow_the_committed_prefix_but_forget_local_probes() {
 
     publish(&mut env, g, &mut b);
     scope.before = env.len();
-    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, stack);
     k.levels.start_graph().unwrap();
     assert!(keep.restore(&mut k).unwrap());
     assert_eq!(k.const_info(f).unwrap(), ci);
@@ -533,7 +533,7 @@ fn retained_constants_follow_the_committed_prefix_but_forget_local_probes() {
     keep.publish();
 
     scope.expression_end -= 1;
-    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, stack);
     k.levels.start_graph().unwrap();
     assert!(!keep.restore(&mut k).unwrap());
     assert!(k.graph.consts.is_empty());
@@ -596,9 +596,8 @@ fn retained_quotient_uses_the_current_descriptor() {
                 expression_end: exprs.len(),
                 level_end: levels.len(),
             };
-            let mut lane = Lane::default();
-            let mut k =
-                Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+            let stack = StackRange::default();
+            let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, stack);
             k.quot_types = Some([ty; 4]);
             k.init().unwrap();
             let lift = k.const_info(ids[later.index() + 1]).unwrap();
@@ -622,8 +621,8 @@ fn retained_quotient_uses_the_current_descriptor() {
         level_end: levels.len(),
     };
     let mut keep = Retention::default();
-    let mut lane = Lane::default();
-    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+    let stack = StackRange::default();
+    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, stack);
     k.levels.start_graph().unwrap();
     k.init().unwrap();
     let ci = k.const_info(ids[later.index() + 1]).unwrap();
@@ -637,7 +636,7 @@ fn retained_quotient_uses_the_current_descriptor() {
 
     // Confirmation changes authority even without a new declaration.
     env.quotient.as_mut().unwrap().seen = NonZeroU8::new(first.mask() | later.mask()).unwrap();
-    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, &mut lane);
+    let mut k = Kernel::new_in(&env, &names, &exprs, &mut levels, &mut b, &scope, stack);
     k.levels.start_graph().unwrap();
     assert!(keep.restore(&mut k).unwrap());
     k.before = 0;

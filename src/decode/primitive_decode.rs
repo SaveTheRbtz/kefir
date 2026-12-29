@@ -146,7 +146,7 @@ impl Scratch {
 /// Any failure is terminal: an append followed by failed ID insertion may leave
 /// an unreachable raw node, never a published mapping or reusable session.
 pub(crate) struct Decoder {
-    lane: crate::check::environment::kernel::Lane,
+    stack_range: crate::check::environment::kernel::StackRange,
     names: Names<'static>,
     levels: Levels<'static>,
     expressions: Expressions,
@@ -176,7 +176,7 @@ impl Decoder {
     /// Check a deferred singleton at its original frontier. The source is a
     /// sealed publication (or its still-sealed producer), possibly covering
     /// later declarations. Only levels and expressions need private scratch.
-    /// The caller sets the new lane's stack base and retires both private stores.
+    /// The caller sets the private decoder’s stack base and retires both private stores.
     pub(crate) fn repair(
         &self,
         mark: crate::syntax::expressions::Watermark,
@@ -225,7 +225,7 @@ impl Decoder {
         name_gap: [u32; 2],
     ) -> Self {
         Self {
-            lane: Default::default(),
+            stack_range: Default::default(),
             names,
             levels,
             expressions,
@@ -240,7 +240,7 @@ impl Decoder {
     }
 
     pub(crate) fn set_stack_base(&mut self, anchor: &u8) {
-        self.lane.set_stack_base(anchor);
+        self.stack_range = crate::check::environment::kernel::StackRange::at(anchor);
     }
 
     /// One grammar/reference pass selects syntax or a temporary declaration.
