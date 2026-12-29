@@ -156,7 +156,37 @@ struct Lane {
     slot: Option<Arc<Slot>>,
 }
 
-fn run(slot: Arc<Slot>, #[cfg(test)] pause: Option<std::sync::mpsc::Receiver<()>>) -> Option<()> {
+// Return to Rayon between deliveries. A thread awaiting a stolen
+// premise can run this lane without draining every later publication
+// before it can resume the original proof.
+fn schedule(
+    scope: &Scope<'_>,
+    slot: Arc<Slot>,
+    #[cfg(test)] pause: Option<std::sync::mpsc::Receiver<()>>,
+) {
+    scope.spawn(move |scope| {
+        let task = || {
+            run(
+                &slot,
+                #[cfg(test)]
+                pause,
+            )
+        };
+        #[cfg(feature = "cache-stats")]
+        let task = || scheduler::task(task);
+        if task() == Some(true) {
+            schedule(
+                scope,
+                slot,
+                #[cfg(test)]
+                None,
+            );
+        }
+    });
+}
+
+// Consume one published frontier. A newer view covers the unseen suffix.
+fn run(slot: &Slot, #[cfg(test)] pause: Option<std::sync::mpsc::Receiver<()>>) -> Option<bool> {
     #[cfg(feature = "cache-stats")]
     let _flush = crate::cache_stats::Worker;
     #[cfg(test)]
@@ -165,59 +195,48 @@ fn run(slot: Arc<Slot>, #[cfg(test)] pause: Option<std::sync::mpsc::Receiver<()>
             .recv_timeout(std::time::Duration::from_secs(10))
             .unwrap();
     }
-    let mut active = Running {
-        slot: &slot,
-        worker: None,
-    };
+    let mut active = Running { slot, worker: None };
     // The assignment belongs to this delivery. Neither forked proofs nor
     // exclusive attempts need a copy of the lane's assignment column.
-    let mut assigned = Column::default();
-    let mut inbox = lock!(slot.as_ref(), take)?;
+    let mut inbox = lock!(slot, take)?;
     active.worker = inbox.worker.take();
-    let mut current = None;
-    loop {
-        let w = active.worker.as_deref_mut()?;
-        let latest = inbox.latest.take();
-        if latest.is_none() && current.is_none() {
-            std::mem::swap(&mut assigned, &mut inbox.assigned);
-            inbox.worker = active.worker.take();
-            inbox.worker.as_ref()?.b.parked();
-            return Some(());
-        }
-        if latest.is_some() {
-            std::mem::swap(&mut assigned, &mut inbox.assigned);
-        }
-        drop(inbox);
-        // A newer prefix covers the entire unconsumed suffix. Retire
-        // the old view outside the publication lock.
-        #[cfg(feature = "cache-stats")]
-        let delivered = latest.is_some();
-        let view = latest.or(current.take())?;
+    let w = active.worker.as_deref_mut()?;
+    let view = inbox.latest.take()?;
+    let assigned = std::mem::take(&mut inbox.assigned);
+    drop(inbox);
+    #[cfg(feature = "cache-stats")]
+    {
+        scheduler::consume(view.jobs.jobs.last()?.ordinal as usize);
+        scheduler::lane(slot.id, |l| l.consumed += 1);
+    }
+    while w.next < assigned.len() {
         let jobs = assigned.as_slice().get(w.next..)?;
         #[cfg(feature = "cache-stats")]
         {
-            if delivered {
-                scheduler::consume(view.jobs.jobs.last()?.ordinal as usize);
-            }
             let n = w.fork_end.saturating_sub(w.next).min(jobs.len());
-            // A pending queue can still have a single runnable owner.
-            let ready = if !jobs.is_empty() && w.failure.is_none() {
+            let ready = if w.failure.is_none() {
                 view.jobs.independent_prefix(&jobs[..n]).max(1)
             } else {
                 0
             };
             scheduler::lane(slot.id, |l| {
-                l.consumed += u64::from(delivered);
                 l.max_pending = l.max_pending.max(jobs.len());
                 l.max_ready = l.max_ready.max(ready);
             });
         }
         view.jobs.execute(&view.env, &view.source, w, jobs)?;
-        if w.next < assigned.len() {
-            current = Some(view);
-        }
-        inbox = lock!(slot.as_ref(), take)?;
     }
+    drop(view);
+    let mut inbox = lock!(slot, take)?;
+    inbox.worker = active.worker.take();
+    inbox.worker.as_ref()?.b.parked();
+    // A pending view keeps the task queued. If the inbox was empty,
+    // the next publisher sees the returned worker and wakes it up.
+    let pending = inbox.latest.is_some();
+    if !pending {
+        inbox.assigned = assigned;
+    }
+    Some(pending)
 }
 
 #[derive(Default)]
@@ -416,21 +435,19 @@ impl Pipeline {
                 let pause = (lane.assigned[0] == 0)
                     .then(|| crate::run::PAUSE_FIRST.take())
                     .flatten();
-                let task = move || {
-                    run(
+                if let Some(scope) = scope {
+                    schedule(
+                        scope,
                         slot,
                         #[cfg(test)]
                         pause,
-                    )
-                };
-                #[cfg(feature = "cache-stats")]
-                let task = move || scheduler::task(task);
-                if let Some(scope) = scope {
-                    scope.spawn(move |_| {
-                        task();
-                    });
+                    );
                 } else {
-                    task()?;
+                    run(
+                        &slot,
+                        #[cfg(test)]
+                        pause,
+                    )?;
                 }
             }
         }
