@@ -197,13 +197,17 @@ impl Queue {
             }
             #[cfg(test)]
             let pause = state.pause.take();
+            // A full team with declarations still queued already has
+            // independent work. Otherwise let this proof offer premises.
+            let split = state.ready.is_empty() || state.workers.iter().any(Option::is_some);
             drop(state);
             #[cfg(test)]
             if let Some(rx) = pause {
                 rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
             }
             let view = snapshot.as_ref()?;
-            view.jobs.execute(&view.env, &view.source, w, index)?;
+            view.jobs
+                .execute(&view.env, &view.source, w, index, split)?;
             state = self.state.lock().ok()?;
             if w.failure.is_some() {
                 // Later publications must not reopen this queue.

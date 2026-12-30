@@ -226,8 +226,7 @@ pub(crate) fn check_with_axiom_policy<R: Read>(
     let team = crate::run::parallelism::team(schedule.unwrap_or(1), &mut limited);
     let threads = team.map_or(1, |pool| pool.current_num_threads());
     let (mut result, resolved, retained_cleanup) = loop {
-        let mut pending = schedule
-            .map(|_| super::super::frozen::Pending::since(stream.decoder().syntax().2.len()));
+        let mut pending = schedule.map(|_| super::super::frozen::Pending::default());
         let mut pipeline = super::super::frozen::Pipeline::default();
         let result = crate::run::parallelism::scope(team, |scope| {
             #[cfg(feature = "cache-stats")]

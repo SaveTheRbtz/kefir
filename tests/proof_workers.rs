@@ -1,6 +1,6 @@
 #![cfg(unix)]
 
-mod common;
+pub mod common;
 use common::judgment;
 
 use kefir::{Outcome, Run};
@@ -826,19 +826,24 @@ fn private_quotient_templates_travel_with_parallel_premises() {
 {"ie":129,"forallE":{"name":0,"type":87,"body":128,"binderInfo":"default"}}
 {"axiom":{"name":18,"levelParams":[],"type":129,"isUnsafe":false}}
 {"ie":130,"const":{"name":18,"us":[]}}
-{"ie":131,"app":{"fn":130,"arg":110}}
 {"in":19,"str":{"pre":0,"str":"claim"}}
 "#,
     );
-    for i in 132..4228 {
-        writeln!(data, r#"{{"ie":{i},"sort":0}}"#).unwrap();
-    }
     for (arg, verdict) in [(114, "accept"), (87, "reject")] {
         let mut input = data.clone();
-        writeln!(input, r#"{{"ie":4228,"app":{{"fn":131,"arg":{arg}}}}}"#).unwrap();
+        for (i, body) in [(131, 110), (132, arg)] {
+            writeln!(
+                input,
+                "{}",
+                json!({"ie":i,"letE":{"name":0,"type":87,"value":110,"body":body,"nondep":false}})
+            )
+            .unwrap();
+        }
         input.extend_from_slice(
-            br#"{"ie":4229,"lam":{"name":0,"type":107,"body":4228,"binderInfo":"default"}}
-{"thm":{"name":19,"levelParams":[],"all":[19],"type":128,"value":4229}}
+            br#"{"ie":133,"app":{"fn":130,"arg":131}}
+{"ie":134,"app":{"fn":133,"arg":132}}
+{"ie":135,"lam":{"name":0,"type":107,"body":134,"binderInfo":"default"}}
+{"thm":{"name":19,"levelParams":[],"all":[19],"type":128,"value":135}}
 {"il":5,"succ":4}
 "#,
         );
@@ -899,8 +904,8 @@ fn both_application_premises_must_finish_in_the_original_scope() {
     emit(json!({"in":10,"str":{"pre":0,"str":"consumeLater"}}));
     emit(json!({"axiom":{"isUnsafe":false,"levelParams":[],"name":10,"type":28}}));
     emit(json!({"ie":29,"const":{"name":10,"us":[]}}));
-    // Two independent balanced trees of mandatory applications.
-    let mut nodes = vec![2; 8192];
+    // Two balanced trees with a linear chain in each leaf.
+    let mut nodes = vec![2; 16];
     let mut next = 30;
     let mut apply = |f, a| {
         let id = next;
@@ -908,6 +913,10 @@ fn both_application_premises_must_finish_in_the_original_scope() {
         next += 1;
         id
     };
+    for x in &mut nodes {
+        let half = apply(5, *x);
+        *x = apply(half, 2);
+    }
     while nodes.len() > 2 {
         nodes = nodes
             .as_chunks::<2>()
@@ -959,6 +968,17 @@ fn both_application_premises_must_finish_in_the_original_scope() {
     };
     let hidden = (wrap(diamond.0, x), wrap(diamond.1, y));
     let mismatch = wrap(different, y);
+    // Many cheap wrappers can precede or follow a branching subtree.
+    let cheap = apply(5, 2);
+    let mut leading = nodes.clone();
+    let mut trailing = nodes.clone();
+    for _ in 0..16 {
+        for (a, b) in leading.iter_mut().zip(&mut trailing) {
+            *a = apply(cheap, *a);
+            let half = apply(5, *b);
+            *b = apply(half, 2);
+        }
+    }
     // A local third argument keeps the final pair inline. Only the
     // earlier arguments of combine can account for a fork here.
     let good = apply(23, nodes[1]);
@@ -988,6 +1008,18 @@ fn both_application_premises_must_finish_in_the_original_scope() {
     }
     let nested = next + 1;
     next += 10;
+    // Two different let scopes reference the same older proof at every
+    // layer. Planning both recursively would produce 2^32 paths.
+    let mut older = 2;
+    for _ in 0..32 {
+        for i in [next, next + 1] {
+            emit(json!({"ie":i,"letE":{"name":0,"type":1,"value":2,"body":older,"nondep":false}}));
+        }
+        emit(json!({"ie":next+2,"app":{"fn":5,"arg":next}}));
+        emit(json!({"ie":next+3,"app":{"fn":next+2,"arg":next+1}}));
+        older = next + 3;
+        next += 4;
+    }
     let finish = |f, left, right, binder| {
         let mut input = data.clone();
         writeln!(input, "{}", json!({"ie":next,"app":{"fn":f,"arg":left}})).unwrap();
@@ -1015,22 +1047,36 @@ fn both_application_premises_must_finish_in_the_original_scope() {
     let mut file = fixture_file("arguments");
     use Split::*;
     for (f, left, right, binder, expected, split) in [
+        (5, older, older, None, "accept", Scopes),
         (5, nodes[0], nodes[1], None, "accept", Nested),
         (5, nodes[0], 2, None, "accept", Nested),
         (5, 2, nodes[1], None, "accept", Nested),
-        (5, shared_chain.0, shared_chain.1, None, "accept", Shared),
-        (5, diamond.0, nodes[1], None, "accept", Overlap),
-        (5, nodes[0], diamond.0, None, "accept", Overlap),
+        (
+            5,
+            shared_chain.0,
+            shared_chain.1,
+            None,
+            "accept",
+            SharedNested,
+        ),
+        (5, diamond.0, nodes[1], None, "accept", Shared),
+        (5, nodes[0], diamond.0, None, "accept", Shared),
+        (5, leading[0], nodes[0], None, "accept", SharedNested),
+        (5, nodes[1], trailing[1], None, "accept", SharedNested),
+        (5, leading[0], leading[1], None, "accept", Nested),
+        (5, trailing[0], trailing[1], None, "accept", Nested),
+        (5, invalid.0, nodes[1], None, "reject", Inline),
+        (5, nodes[0], different, None, "reject", Pair),
         (both, 6, 2, Some(1), "accept", Pair),
         (early_diamond, 6, 2, Some(1), "accept", Shared),
-        (bad_diamond, 6, 2, Some(1), "reject", Shared),
+        (bad_diamond, 6, 2, Some(1), "reject", Inline),
         (later, 6, r, Some(1), "accept", Pair),
         (later, 6, 2, Some(1), "reject", Dependent),
         (first, 6, 2, Some(1), "reject", Pair),
         (second, 6, 2, Some(1), "reject", Pair),
-        (5, nodes[0], nodes[0], None, "accept", Inline),
-        (5, 1, nodes[1], None, "reject", Pair),
-        (5, nodes[0], 1, None, "reject", Pair),
+        (5, nodes[0], nodes[0], None, "accept", SharedNested),
+        (5, 1, nodes[1], None, "reject", Inline),
+        (5, nodes[0], 1, None, "reject", Inline),
         (13, 1, 1, None, "reject", Inline),
         (19, 1, nodes[1], None, "accept", Dependent),
         (19, 3, nodes[1], None, "reject", Dependent),
@@ -1039,17 +1085,17 @@ fn both_application_premises_must_finish_in_the_original_scope() {
         (select, l, r, None, "accept", Pair),
         (select, l, nodes[1], None, "reject", Pair),
         (5, diamond.0, diamond.1, None, "accept", Shared),
-        (5, hidden.0, hidden.1, None, "accept", Shared),
-        (5, hidden.0, mismatch, None, "reject", Pair),
-        (5, invalid.0, invalid.1, None, "reject", Shared),
+        (5, hidden.0, hidden.1, None, "accept", SharedNested),
+        (5, hidden.0, mismatch, None, "reject", Shared),
+        (5, invalid.0, invalid.1, None, "reject", Inline),
         // The same #0 is a proof in one branch and a proposition in the other.
         (5, nodes[0], 6, Some(1), "accept", Pair),
-        (5, nodes[0], 6, Some(0), "reject", Pair),
-        (select, l, nested, None, "accept", Nested),
-        (select, l, nested + 2, None, "reject", Nested),
+        (5, nodes[0], 6, Some(0), "reject", Inline),
+        (select, l, nested, None, "accept", Pair),
+        (select, l, nested + 2, None, "reject", Pair),
         (select, l, nested + 4, None, "reject", Pair),
         (select, l, nested + 6, None, "accept", Shared),
-        (select, l, nested + 8, None, "reject", Shared),
+        (select, l, nested + 8, None, "reject", Pair),
         (5, diamond.0, different, None, "reject", Pair),
     ] {
         check_premises(&mut file, &finish(f, left, right, binder), expected, split);
@@ -1087,23 +1133,28 @@ fn a_compact_proof_can_expose_a_second_premise_during_inference() {
             emit(json!({"ie":i,"letE":{"name":0,"type":1,"value":9+n,"body":body,"nondep":false}}));
             body = i;
         }
-        // The right lambda returns h p or, incorrectly, h. Its #0 has
-        // a different type from #0 in the interrupted left branch.
-        emit(json!({"ie":body+1,"app":{"fn":9,"arg":8}}));
+        // Return f^n (h p) or, incorrectly, f^n h. The right lambda's
+        // #0 has a different type from #0 in the left branch.
+        let mut right = body + 1;
+        emit(json!({"ie":right,"app":{"fn":9,"arg":8}}));
+        for _ in 0..n {
+            right += 1;
+            emit(json!({"ie":right,"app":{"fn":6,"arg":right-1}}));
+        }
         for (i, ty, b) in [
-            (body + 2, 1, body),
-            (body + 3, 2, if bad { 9 } else { body + 1 }),
+            (right + 1, 1, body),
+            (right + 2, 2, if bad { 9 + n } else { right }),
         ] {
             emit(json!({"ie":i,"lam":{"name":0,"type":ty,"body":b,"binderInfo":"default"}}));
         }
-        emit(json!({"ie":body+4,"app":{"fn":7,"arg":body+2}}));
-        emit(json!({"ie":body+5,"app":{"fn":body+4,"arg":body+3}}));
-        emit(json!({"thm":{"all":[5],"levelParams":[],"name":5,"type":1,"value":body+5}}));
+        emit(json!({"ie":right+3,"app":{"fn":7,"arg":right+1}}));
+        emit(json!({"ie":right+4,"app":{"fn":right+3,"arg":right+2}}));
+        emit(json!({"thm":{"all":[5],"levelParams":[],"name":5,"type":1,"value":right+4}}));
         check_premises(
             &mut file,
             &data,
             if bad { "reject" } else { "accept" },
-            if n > 8 { Split::Pair } else { Split::Inline },
+            Split::Pair,
         );
     }
 }
@@ -1112,8 +1163,9 @@ fn a_compact_proof_can_expose_a_second_premise_during_inference() {
 enum Split {
     Inline,
     Pair,
-    Overlap,
+    SharedNested,
     Shared,
+    Scopes,
     Dependent,
     Nested,
 }
@@ -1142,19 +1194,19 @@ fn check_premises(file: &mut File, data: &[u8], expected: &str, mode: Split) {
             let report: Value = serde_json::from_slice(&out.stderr).unwrap();
             let forks = &report["caches"]["independent_argument_fork"];
             let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
-            let split = mode != Split::Inline && threads > 1 && cpus > 1;
+            let parallel = threads > 1 && cpus > 1;
+            let split = parallel && !matches!(mode, Split::Inline);
             let hits = forks["hits"].as_u64().unwrap();
             let misses = forks["misses"].as_u64().unwrap();
-            if split {
-                if mode == Split::Overlap {
-                    assert_eq!(hits + misses, 1, "repeated a sibling below the join");
-                }
-                if mode == Split::Shared {
-                    assert_eq!(report["caches"]["independent_shared_premise"]["hits"], 1);
-                }
-                if matches!(mode, Split::Shared | Split::Nested) {
-                    assert!(hits + misses >= 2, "expected at least two forks");
-                }
+            if parallel && matches!(mode, Split::Shared | Split::SharedNested) {
+                let reuse = &report["caches"]["independent_shared_premise"];
+                assert!(reuse["hits"].as_u64().unwrap() > 0);
+            }
+            if split && matches!(mode, Split::Nested | Split::SharedNested) {
+                assert!(hits + misses >= 2, "expected nested forks");
+            }
+            if mode == Split::Scopes {
+                assert!(hits + misses <= 32);
             }
             let steps = &report["caches"]["independent_argument_steps"];
             let stolen = steps["hits"].as_u64().unwrap();

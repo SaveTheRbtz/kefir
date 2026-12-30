@@ -99,7 +99,7 @@ impl<'a, 'r> ScopedRequest<'a, 'r> {
     }
 }
 
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 #[derive(Default)]
 struct Completion(AtomicU8);
@@ -153,15 +153,12 @@ impl Completion {
     }
 }
 
-// Jobs start at offset 0 or 32 modulo 64 in the page-aligned column.
-// Both completion flags sit on a line entirely inside their own job.
 #[repr(C)]
 struct Job {
     bytes: u64,
     record: u64,
     ordinal: u64,
     before: u32,
-    fresh_rows: u32,
     level_end: u32,
     name_end: u32,
     index_end: u32,
@@ -177,11 +174,8 @@ struct Job {
     mark: crate::syntax::expressions::Watermark<u32>,
 }
 
-#[cfg(target_pointer_width = "64")]
-const _: () = assert!(std::mem::offset_of!(Job, result) == 56);
-
 charged! {
-    Job => 96,
+    Job => 88,
     Authorities => 984,
     OriginalUniverseScope => 2,
 }
@@ -303,7 +297,6 @@ impl Job {
 }
 #[derive(Default)]
 pub(super) struct Pending {
-    base: usize,
     // Buckets select an earlier job. Reuse requires the full original type,
     // declaration kind and ordered universe parameters to match.
     statements: Vec<u32>,
@@ -326,13 +319,6 @@ fn u32len(n: usize) -> Result<u32, ResourceError> {
     u32::try_from(n).map_err(|_| ResourceError::Storage)
 }
 impl Pending {
-    pub(super) fn since(base: usize) -> Self {
-        Self {
-            base,
-            ..Self::default()
-        }
-    }
-
     /// Original expression IDs enter the stream once. When both requested
     /// roots were already present, the first job that could see them often
     /// owns the original proof. Its job remains available after a bucket is
@@ -433,16 +419,6 @@ impl Pending {
             append(&mut self.authorities, current, b)?;
         }
         let authority = u32len(self.authorities.len() - 1)?;
-        // The original frontier is already in the watermark. Store
-        // its delta once so a worker never has to read the preceding job
-        // (which can be completing on another core) to size a proof split.
-        let previous = self
-            .jobs
-            .last()
-            .map_or(self.base, |job| job.mark.expression_end());
-        let fresh_rows = u32len(expr_end)?
-            .checked_sub(u32len(previous)?)
-            .ok_or(ResourceError::Invariant)?;
         append(
             &mut self.jobs,
             Job {
@@ -450,7 +426,6 @@ impl Pending {
                 record: b.progress().records,
                 ordinal,
                 before: u32len(env.len())?,
-                fresh_rows,
                 level_end: u32len(levels.len())?,
                 name_end: u32len(names.len())?,
                 index_end: u32len(env.by_name.len())?,
@@ -592,7 +567,7 @@ impl Pending {
         jobs: &[u32],
     ) -> Option<()> {
         if let [index] = jobs {
-            self.execute(source, decoder, w, *index as usize)?;
+            self.execute(source, decoder, w, *index as usize, true)?;
             return w.retention.retire_worker(&mut w.b);
         }
         let (left, right) = jobs.split_at(jobs.len() / 2);
@@ -616,6 +591,7 @@ impl Pending {
         decoder: &Decoder,
         worker: &mut Worker,
         index: usize,
+        split: bool,
     ) -> Option<()> {
         let syntax = decoder.syntax();
         let anchor = 0u8;
@@ -641,18 +617,16 @@ impl Pending {
             .ok()?;
         env.borrow_prefix(source, job, authority).ok()?;
         let scope = job.scope(&request);
-        // One running and one stealable branch per worker is enough to
-        // get started. No subtree gets a fixed share of the pool.
-        let early = (worker.pool.is_some()
-            && (job.fresh_rows >= 1 << kernel::PREMISE_DEPTH
-                || job.result.0.load(Ordering::Relaxed) != 0))
-            .then(|| AtomicUsize::new(2 * rayon_core::current_num_threads()));
-        let fork = worker.pool.as_ref().map(|pool| kernel::Fork {
-            pool,
-            source: syntax.1,
-            scope: &scope,
-            early: early.as_ref(),
-        });
+        let fork = worker
+            .pool
+            .as_ref()
+            .filter(|_| split)
+            .map(|pool| kernel::Fork {
+                first: 0,
+                pool,
+                source: syntax.1,
+                scope: &scope,
+            });
         let attempt = kernel::frozen_declaration(
             &env,
             job.scoped(&request),

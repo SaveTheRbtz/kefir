@@ -413,10 +413,11 @@ The experimental build matched the Arena verdicts but used 973.11 and
 ### Sharing within a proof
 
 Workers [claim one declaration at a time](../../src/check/environment/frozen/pipeline.rs).
-Within a large proof, [nested argument pairs](../../src/check/environment/kernel/dag/typing.rs)
-can skip the initial sequential probe up to twice the pool size in total.
-Recognized overlaps use the ordinary probe after factoring out shared premises.
-Expensive checks can still split later. Only a thief opens a private graph.
+When a worker is free or the queue empties, the [checker](../../src/check/environment/kernel/dag/typing.rs)
+opens independent applications newest first. Earlier expressions cannot
+refer to later ones, so identical terms with the same domain in one
+scope need one check. Linear chains stay intact. Rayon can steal groups
+of ready checks. Only stolen groups build a private graph.
 
 [Production runs](evidence/recursive-proofs.csv) matched all 514 Arena
 outcomes. Each revision used its own native PGO and fat LTO build.

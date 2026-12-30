@@ -1,3 +1,4 @@
+pub mod common;
 use kefir::{Outcome, Run};
 use std::io::Cursor;
 
@@ -315,15 +316,7 @@ fn forwarding_aliases_do_not_repeat_a_failed_argument_probe_at_each_layer() {
             }})
         )
         .unwrap();
-        let mut report = Vec::new();
-        let result = Run::new(false).check(&mut Cursor::new(input), &mut report);
-        assert_eq!(result, expected, "{}", String::from_utf8_lossy(&report));
-        let report: serde_json::Value = serde_json::from_slice(&report).unwrap();
-        report["accounting"]["work_charged"]
-            .as_str()
-            .unwrap()
-            .parse::<u64>()
-            .unwrap()
+        common::work(&input, expected)
     };
     check(4, 5, false, Outcome::Accept);
     check(4, 4, true, Outcome::Accept);

@@ -10,7 +10,7 @@ mod nodes;
 mod shape;
 
 /// A handle is meaningful only in its originating expression table and ledger.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub(crate) struct ExprId(u32);
 impl ExprId {
     /// Restore a slot previously captured from an original ExprId by private
@@ -125,7 +125,8 @@ pub(crate) struct Expression<'a> {
 }
 
 // Bits 4..7 hold a small operand or the ordinal of an escaped one.
-// Bit 8 marks an escaped operand. Application rows leave bits 4..8 clear.
+// Bit 8 marks an escaped operand. Applications have no third operand and
+// use the ordinal bits to summarize work along the application spine.
 // raw_descriptor removes the packed operand bits and decodes depth.
 const STORED_ESCAPE: u32 = 1 << 8;
 const STORED_ORDINAL_SHIFT: u32 = 4;
@@ -155,6 +156,8 @@ const _: () = assert!(RANGE_ONLY_DEPTH > 1);
 // this bit lets the row keep both ends of the interval in `loose`.
 // Otherwise the full u32 is still available for the upper bound.
 const WIDE_APP_BIT: u32 = 1 << BINDER_SHIFT;
+const LINEAR: u32 = 1 << STORED_ORDINAL_SHIFT;
+const BRANCH: u32 = LINEAR << 1;
 
 #[derive(Clone, Copy)]
 enum BoundReads {
@@ -223,7 +226,33 @@ impl StoredExpression {
         }
     }
 
+    fn is_composite(self) -> bool {
+        matches!(self.header & TAG_MASK, 3..=5 | 7 | 8)
+    }
+
+    // A second composite argument offers a possible split. Propagate
+    // existing splits through wrappers, leaving linear chains intact.
+    fn app_work(self) -> u32 {
+        if self.header & TAG_MASK == 3 {
+            self.header & (LINEAR | BRANCH)
+        } else {
+            0
+        }
+    }
+
+    fn app_summary(x: Self, y: Self) -> u32 {
+        let work = x.app_work();
+        if !y.is_composite() {
+            work
+        } else if work != 0 || y.app_work() == BRANCH {
+            BRANCH
+        } else {
+            LINEAR
+        }
+    }
+
     fn finish_app(&mut self, x: Self, y: Self) {
+        self.header |= Self::app_summary(x, y);
         if self.stored_depth() >= RANGE_ONLY_DEPTH && self.loose <= u16::MAX as u32 {
             // Application introduces no binder, so both children use the
             // same coordinates. A mask already supplies its own lower end.
@@ -406,7 +435,11 @@ impl Expression<'_> {
             fields: [
                 self.stored.fields[0],
                 self.stored.fields[1],
-                self.third(expressions)?,
+                if self.is_application() {
+                    0
+                } else {
+                    self.third(expressions)?
+                },
             ],
         })
     }
@@ -471,6 +504,18 @@ impl Expression<'_> {
     pub(crate) fn is_application(self) -> bool {
         self.tag() == 3
     }
+    pub(crate) fn may_branch(self) -> bool {
+        self.stored.app_work() == BRANCH
+    }
+
+    pub(crate) fn can_plan(self) -> bool {
+        matches!(self.tag(), 4 | 7) || self.may_branch()
+    }
+
+    pub(crate) fn is_composite(self) -> bool {
+        self.stored.is_composite()
+    }
+
     /// Read the two inline operands when walking an application spine.
     /// A non-application is decoded by kind() at the head of the spine.
     #[inline]
@@ -1158,7 +1203,7 @@ impl Expressions {
         let descriptor = Descriptor::new(3, BinderInfo::Default, depth + 1, 0, [a.0, b.0, 0]);
         let summary = inherited | u64::from(descriptor.header);
         self.nodes.push(StoredExpression {
-            header: summary as u32,
+            header: summary as u32 | StoredExpression::app_summary(x, y),
             fields: [a.0, b.0],
             loose: (summary >> 32) as u32,
         });
@@ -1802,7 +1847,20 @@ mod storage_tests {
         let original = descriptor(&store, &mut b);
         assert_eq!(original.1[2], 0);
         assert_eq!(store.raw_get(child).unwrap().stored.header & STORED_BITS, 0);
-        store.append_application(x, child, &mut b).unwrap();
+        let linear = store.append_application(x, child, &mut b).unwrap();
+        assert!(!store.raw_get(linear).unwrap().may_branch());
+        let branch = store.append_application(linear, child, &mut b).unwrap();
+        for id in [
+            branch,
+            store.append_application(x, branch, &mut b).unwrap(),
+            store.append_application(branch, x, &mut b).unwrap(),
+        ] {
+            let row = store.raw_get(id).unwrap();
+            assert!(row.may_branch());
+            let d = row.raw_descriptor(&store).unwrap();
+            assert_eq!(d.header & STORED_BITS, 0);
+            assert_eq!(d.fields[2], 0);
+        }
         assert_eq!(descriptor(&store, &mut b), original);
         store.append_application(child, x, &mut b).unwrap();
         assert_eq!(descriptor(&store, &mut b), original);

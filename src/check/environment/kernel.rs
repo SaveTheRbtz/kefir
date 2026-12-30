@@ -66,9 +66,8 @@ const STACK_BUDGET: usize = CHECK_STACK - (64 << 20);
 use crate::resource::WORK_BLOCK as CHARGE_BLOCK;
 /// Step allowance for trying a shared head's arguments before unfolding it.
 const ARGS_BUDGET: u64 = 1 << 14;
-/// After this much graph work, look for a second mandatory premise even
-/// on a small application. This checkpoint never ends a judgment.
-const ARGUMENT_WORK: u64 = 1 << 20;
+/// Look for reusable constructor parameters and motives after expensive formation.
+const REUSE_WORK: u64 = 1 << 20;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum KErr {
@@ -730,16 +729,13 @@ pub(super) fn frozen_declaration(
     )
 }
 
-// A balanced binary tree with 4096 leaves has depth 12. Size and depth
-// only guide early planning. The Pi domains determine independence.
-pub(super) const PREMISE_DEPTH: u32 = 12;
-
 #[derive(Clone, Copy)]
 pub(super) struct Fork<'a> {
+    // Only the oldest sibling plans nested splits in shared source.
+    pub(super) first: u32,
     pub(super) pool: &'a std::sync::Arc<crate::resource::Shared>,
     pub(super) source: &'a Levels<'a>,
     pub(super) scope: &'a Scope<'a>,
-    pub(super) early: Option<&'a std::sync::atomic::AtomicUsize>,
 }
 
 #[allow(clippy::too_many_arguments)]
