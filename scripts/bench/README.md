@@ -634,11 +634,57 @@ includes the controlled competitor when present.
 Workers claim adjacent proofs in publication order. Each claim takes the
 number of ready proofs divided by the worker count, rounded up. The proofs
 share a snapshot and a warm evaluator graph. Ranges shrink to single
-proofs as the queue drains. A worker helping a nested Rayon join always
-takes one proof. Only single claims offer parallel premises.
-Workers check for reader memory pressure between claims and
-stop at the first failure in their range. Earlier claims still resolve in
-declaration order.
+proofs as the queue drains. Only single claims offer parallel premises.
+Each Rayon task checks one range, drops its snapshot and parks the graph
+before offering another task. This lets a waiting reader reclaim storage
+and gives a worker helping a nested join a chance to resume its proof.
+Workers stop at the first failure in their range. Earlier claims still
+resolve in declaration order.
+
+#### One range per task
+
+Previously a consumer kept taking ranges until the queue drained or the
+reader needed memory. A thread-local flag limited helpers in nested joins
+to one proof. `77df881` removes that distinction.
+
+[Full Arena measurements](evidence/arena-range.csv) compare fixed PGO
+builds of `2e9df7c` and `77df881`. All 514 reports matched in every run.
+On Windows Zen 3 with 24 logical CPUs and 96 GiB per input, each build
+ran first in three of six direct pairs. Other work used 0.34–0.56 CPUs
+per pass on average. Intervals below are two-sided
+95% Student intervals on paired log ratios. They describe run variation
+for these builds. Three separate ETW pairs measured instructions.
+
+| Metric | Previous | One range | Paired change (95% CI) |
+| --- | ---: | ---: | ---: |
+| Elapsed (s) | 15.49 | 15.28 | −1.32% [−2.56%, −0.06%] |
+| CPU (s) | 321.84 | 313.21 | −2.69% [−4.20%, −1.15%] |
+| Peak working set (GiB) | 7.10 | 6.94 | −2.43% [−5.76%, +1.02%] |
+| Instructions (billions) | 1,089.11 | 1,077.53 | −1.07% [−4.19%, +2.15%] |
+
+The CPU saving is clearer than the elapsed saving. Both memory and
+instruction intervals include zero. In [two more pairs](evidence/arena-range-low.csv)
+at 8 GiB per input, both builds verified the GF3 matrix product at the
+same 7.33 GiB managed peak.
+
+[One scheduler trace per build](evidence/arena-range-occupancy.csv)
+showed fewer context switches (297,091 to 225,892). Almost all of the
+difference came after 12 seconds. Time with no runnable checker thread
+for an available CPU grew from 42.13 to 48.28 CPU-seconds. The largest
+gap was still near startup, with about 11 CPUs running in the second
+one-second window on both builds.
+
+On eight Intel logical CPUs, two `perf` pairs measured a change in user
+instructions of −0.31% [−2.31%, +1.72%]. Both direct pairs and a pair
+with a controlled competitor exceeded the background load limit for the
+[ten-second target](PERFORMANCE.md). Their timings are diagnostic only.
+The CSV includes the competitor in `other_cpus` and records its CPU time
+separately in `rival_cpu_s`.
+
+#### Guided claims
+
+The following experiment introduced guided ranges with the earlier
+consumer and helper rules.
 
 [Full Arena runs](evidence/arena-claims.csv) compared two fixed PGO images
 on the shared Zen 3 host with 24 logical CPUs and 96 GiB per input.
