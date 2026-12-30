@@ -586,10 +586,53 @@ no library speedup. Full Fermat timings above predate these changes.
 
 ### Sharing a proof queue
 
-A consumer takes a warm graph and claims one proof at a time from the
-shared cursor. It refreshes its snapshot only on crossing the publication
-frontier. It returns the graph when the queue empties, a reader needs
-memory or the thread is helping a nested Rayon join.
+Workers claim adjacent proofs in publication order. Each claim takes the
+number of ready proofs divided by the worker count, rounded up. The proofs
+share a snapshot and a warm evaluator graph. Ranges shrink to single
+proofs as the queue drains. A worker helping a nested Rayon join always
+takes one proof. Only single claims offer parallel premises.
+Workers check for reader memory pressure between claims and
+stop at the first failure in their range. Earlier claims still resolve in
+declaration order.
+
+[Full Arena runs](evidence/arena-claims.csv) compared two fixed PGO images
+on the shared Zen 3 host with 24 logical CPUs and 96 GiB per input.
+Every completed process matched all 514 reference reports.
+
+| Claim | Wall (s) | CPU (s) | Mean peak RAM (GiB) | Instructions (billions) |
+| --- | ---: | ---: | ---: | ---: |
+| Single `7aab257` | 17.96 ± 0.48 | 379.32 ± 5.72 | 7.90 ± 0.15 | 1,275.89 ± 14.56 |
+| Guided `8c683ab` | **15.80 ± 0.28** | 321.02 ± 5.15 | 7.89 ± 0.08 | 1,101.13 ± 17.20 |
+
+Each image ran first in three of six complete pairs. The direct timings
+cover process launch through output collection. Background load averaged
+0.26–1.53 CPUs per pass. The single-claim arm of the original second pair
+timed out after 140 s. We kept both rows as `interrupted` in the CSV and
+repeated the whole pair in the same order.
+Three separate pairs counted instructions with lossless ETW traces.
+Intervals are two-sided 95% Student intervals. Paired log ratios showed
+12.04% less elapsed time (9.95–14.08%), 15.37% less CPU time (13.57–17.13%)
+and 13.70% fewer instructions (12.29–15.08%).
+The paired change in peak working set was −0.01 ± 0.20 GiB.
+
+Two [scheduler traces](evidence/arena-claims-occupancy.csv), one per
+binary, show a tradeoff. Empty slots with no runnable checker thread
+increased from 44.3 to 49.7 CPU-seconds. The guided run averaged 13.9
+busy CPUs in the first three seconds, 23.7 over the next nine, then
+18.5 until exit. From 12 s to exit, it recorded 219,094 context
+switches, up from 25,263. All three instruction pairs also showed more context
+switches. The shorter run used less CPU time overall.
+
+On eight Intel logical CPUs, two separate `perf` pairs measured 13.47%
+fewer user instructions (11.20–15.68%) with full counter coverage. Both
+direct timing batches exceeded the background load allowance, with and
+without a dedicated CPU competitor. We kept these runs as diagnostics.
+Neither batch qualifies for the [ten-second target](PERFORMANCE.md).
+In the CSV, `other_cpus` includes the competitor when present.
+`source_sha256` identifies the release manifest on Windows and the
+[build inputs](acceptance.py) on Linux.
+
+#### Earlier consumer experiment
 
 [Zen 3 runs](evidence/consumers.csv) used one process per workload, a
 96 GiB limit and one PGO build per revision. All 526 inputs agreed on
